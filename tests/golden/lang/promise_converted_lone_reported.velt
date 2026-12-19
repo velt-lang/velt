@@ -1,7 +1,10 @@
+// check: no leaks
 // A converted promise nobody handles is still reported when it rejects, and it is the one
 // reported: `lone` is never awaited, while `given` went to a `Promise.all` that had already
 // rejected, which handles it (#3272). Both reject when the gate opens. Node reports `lone` and
-// exits 1.
+// exits 1. Both `lone` and the promise it stands for reject unclaimed, and the report of the
+// first ends the program while its task still lists the second: with the block counters on,
+// that exit gives the second back too.
 async function check(value: unknown, gate: Promise<void> | null): Promise<number> {
   if (gate !== null) {
     await gate;

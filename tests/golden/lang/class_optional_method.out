@@ -1,0 +1,11 @@
+true true false false
+[ 'name' ]
+[ 'name' ] [ 'name' ]
+true [ 'name', 'onEvent' ] got click
+got key
+{ label: 'c' }
+Counted { label: 'c' } [ 'label' ] {"label":"c"} false { label: 'c' }
+false false [ 'label' ] [ [ 'label', 'c' ] ] { label: 'c' } 9
+[ '', 'label' ]
+Counted { label: 'c', count: 3 } [ 'label', 'count' ] {"label":"c","count":3} true { label: 'c', count: 3 }
+true true [ 'label', 'count' ] [ [ 'label', 'c' ], [ 'count', 3 ] ] { label: 'c', count: 3 }

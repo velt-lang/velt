@@ -60,8 +60,9 @@ pub struct Plan {
     /// `golden` job compares every golden ([`Self::vir_identity_pr`]), the queue the sample
     /// ([`Self::vir_identity_queue`]), and the report suggests every golden locally too.
     pub vir_identity_all: bool,
-    /// `tests/difftest`: `cargo fmt`, clippy and its unit tests.
-    pub difftest: bool,
+    /// The [`OWN_CRATES`] (`tests/difftest`, `sdk/rust/velt_native`) that changed: their
+    /// `cargo fmt`, clippy and unit tests.
+    pub own_crates: BTreeSet<&'static str>,
     /// The VS Code extension (`editors/vscode`): `npm ci`, then `npm test` (tsc and its unit
     /// tests).
     pub vscode: bool,
@@ -133,7 +134,7 @@ impl Plan {
             vir_identity: true,
             // (Only a hint for a known change: without one there is nothing to tell its author.)
             vir_identity_all: false,
-            difftest: true,
+            own_crates: OWN_CRATES.iter().copied().collect(),
             vscode: true,
             // `--full` (the merge queue, nightly) knows no changes: the environment chooses
             // (`VELT_ROBUSTNESS`, as `cargo xtask affected` sets it for the queue).
@@ -175,7 +176,7 @@ impl Plan {
             velt_fmt: false,
             vir_identity: false,
             vir_identity_all: false,
-            difftest: false,
+            own_crates: BTreeSet::new(),
             vscode: false,
             sweep: Sweep::Default,
             fmt_corpus: Sweep::Default,
@@ -248,10 +249,10 @@ impl Plan {
                     };
                 }
                 Effect::Nothing => {}
-                Effect::Difftest => {
+                Effect::OwnCrate(dir) => {
                     plan.reasons
-                        .push(format!("{path}: the differential tester"));
-                    plan.difftest = true;
+                        .push(format!("{path}: the crate {dir}, outside the workspace"));
+                    plan.own_crates.insert(dir);
                 }
                 Effect::Vscode => {
                     plan.reasons.push(format!("{path}: the VS Code extension"));
@@ -621,10 +622,13 @@ impl Plan {
                 }
             }
         ));
-        out.push_str(&format!(
-            "  tests/difftest (fmt, clippy, unit tests): {}\n",
-            yes(self.difftest)
-        ));
+        for dir in OWN_CRATES {
+            out.push_str(&format!(
+                "  {} (fmt, clippy, unit tests): {}\n",
+                dir.trim_end_matches('/'),
+                yes(self.own_crates.contains(dir))
+            ));
+        }
         out.push_str(&format!(
             "  editors/vscode (npm ci, npm test): {}\n",
             yes(self.vscode)
@@ -659,7 +663,8 @@ impl Plan {
 enum Effect {
     Everything,
     Nothing,
-    Difftest,
+    /// One of the [`OWN_CRATES`].
+    OwnCrate(&'static str),
     /// The VS Code extension's sources and tests (`editors/vscode/`, other than the templates the
     /// `debugger` test reads).
     Vscode,
@@ -693,8 +698,8 @@ fn classify(graph: &Graph, path: &str) -> Effect {
     if path.starts_with("std/") {
         return Effect::Std;
     }
-    if under(DIFFTEST) {
-        return Effect::Difftest;
+    if let Some(dir) = OWN_CRATES.iter().find(|d| under(d)) {
+        return Effect::OwnCrate(dir);
     }
     for (prefix, packages, binaries) in READ_BY_TESTS {
         if under(prefix) {

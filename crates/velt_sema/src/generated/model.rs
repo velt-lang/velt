@@ -157,7 +157,8 @@ impl Builder {
     /// (`ModelType::key_order`): the program's literals' orders, merged for the type `d` is
     /// erased to (velt_sema `readonly`), whose fields are `d`'s by name.
     fn key_order(&mut self, cx: &Ctx, d: DefId) -> (Vec<u32>, bool) {
-        if cx.key_orders.is_empty() {
+        // A class's objects may carry their own order without any literal (key_order.rs).
+        if cx.key_orders.is_empty() && cx.adt(d).is_none_or(|a| a.kind != AdtKind::Class) {
             return (vec![], false);
         }
         // The twin `readonly::erase` gives `d`, also one holding read-only arrays.
@@ -172,7 +173,8 @@ impl Builder {
             entries.extend(crate::readonly::twin_orders(cx, twin_of));
             let fields = |x: DefId| cx.adt(x).map_or(0, |a| a.fields.len());
             let eligible = |x: DefId| crate::key_order::may_carry_order_in(cx, x);
-            self.key_orders = Some((n, crate::key_order::key_orders(&entries, fields, eligible)));
+            let orders = crate::key_order::key_orders_in(cx, &entries, fields, eligible);
+            self.key_orders = Some((n, orders));
         }
         let Some((_, orders)) = &self.key_orders else {
             return (vec![], false);
@@ -434,6 +436,8 @@ impl Builder {
                 } else {
                     if kind != AdtKind::Class && !decl_c_struct {
                         (m.key_order, m.per_object) = self.key_order(cx, d);
+                    } else if kind == AdtKind::Class {
+                        m.per_object = self.key_order(cx, d).1;
                     }
                     for (name, declared, optional, readonly, private, has_default, at, extra) in
                         fields

@@ -22,7 +22,10 @@
 //! the head needs (a value the loop carries), the append jumps to the copy's head instead
 //! ([`restarts_iteration`]): the copy runs that iteration again from its start, so the original
 //! loop's exits keep only what the head needs live (in a shift loop `a[i] = a[i - 1]`, keeping
-//! the rest of the iteration's values alive cost LLVM a worse induction variable).
+//! the rest of the iteration's values alive cost LLVM a worse induction variable). Each append
+//! is decided on its own: of two stores in a row (`v[i] = a; v[i + 1] = b`), the first starts
+//! over and the second, after a write, goes on. If the first went on too, `b`'s parts would be
+//! live across its call, and an inner loop computing them would keep them in memory (Cranelift).
 //!
 //! **A detour instead of a copy.** A loop `invariant_reads` takes its reads out of with the
 //! appends in (it writes nothing but elements, calls nothing but appends, and tests only
@@ -30,7 +33,11 @@
 //! the header and field values again after each append, the only thing an append changes for
 //! it, and the loop goes on in the same code. Copying it would keep the copy's values alive on
 //! every exit of the loop for nothing. Only loops of at most [`MAX_COPY_LOOP`] blocks are copied
-//! anyway, where the call and the reads after it would weigh on every iteration.
+//! anyway, where the call and the reads after it would weigh on every iteration. So are those
+//! where a float an inner loop computes is live across an append ([`holds_inner_floats`]):
+//! Cranelift would keep it in memory in the inner loop because of the call, which saves few
+//! float registers for its caller, or none (x86-64 System V). An integer has registers that
+//! stay as they are over a call, so it keeps the detour.
 //!
 //! An append outside every loop is left as it is: copying what it reaches would copy most of the
 //! function, for code that runs once.
@@ -206,10 +213,11 @@ pub(crate) fn run(
         return false;
     };
     // The loops that keep their appends as a detour (module doc): `invariant_reads` takes
-    // their reads out with the appends in, and they are larger than a copy loop.
+    // their reads out with the appends in, they are larger than a copy loop, and no float
+    // of an inner loop is live across an append.
     let detours = crate::invariant_reads::keeps_appends(aggs, kinds, func, (&loops, &doms));
     let keeps: Vec<bool> = (detours.into_iter().zip(&loops))
-        .map(|(d, l)| d && l.size > MAX_COPY_LOOP)
+        .map(|(d, l)| d && l.size > MAX_COPY_LOOP && !holds_inner_floats(func, &loops, l, &sites))
         .collect();
     let weight = |body: &[bool]| -> usize {
         (0..n)
@@ -236,16 +244,9 @@ pub(crate) fn run(
     let mut restarts: Vec<usize> = vec![];
     for (l, sites) in by_loop {
         let lp = &loops[l];
-        // The appends that start their iteration over in the copy; all of them or none.
-        let again: Vec<usize> = match sites.iter().all(|&s| restarts_iteration(func, lp, s)) {
-            true => sites.clone(),
-            false => vec![],
-        };
-        let on: Vec<usize> = sites
-            .iter()
-            .copied()
-            .filter(|s| !again.contains(s))
-            .collect();
+        // The appends that start their iteration over in the copy, and those that go on in it.
+        let (again, on): (Vec<usize>, Vec<usize>) =
+            (sites.iter().copied()).partition(|&s| restarts_iteration(func, lp, s));
         let after = rest(func, lp, &on);
         let cost = weight(&lp.body) + weight(&after);
         if cost <= budget {
@@ -281,6 +282,38 @@ pub(crate) fn run(
         }
     }
     !plans.is_empty()
+}
+
+/// Whether a float local that a loop inside `lp` sets is live after one of the appends (the blocks
+/// `sites`) of `lp`: `for j { a += …; b += … } v[i] = a; v[i + 1] = b`, `b` at the first append.
+fn holds_inner_floats(func: &Function, loops: &[Loop], lp: &Loop, sites: &[usize]) -> bool {
+    let mut set: Vec<Local> = vec![];
+    let mut seen = vec![false; func.locals.len()];
+    for b in (0..lp.body.len()).filter(|&b| lp.body[b]) {
+        if !(loops.iter()).any(|i| i.head != lp.head && lp.body[i.head] && i.body[b]) {
+            continue;
+        }
+        let block = &func.blocks[b];
+        let mut add = |d: &Place| {
+            let ty = func.locals[d.local.0 as usize].ty;
+            let float = ty.is_float() || ty == velt_vir::vir::Ty::V128;
+            if float && d.proj.is_empty() && !std::mem::replace(&mut seen[d.local.0 as usize], true)
+            {
+                set.push(d.local);
+            }
+        };
+        for st in &block.stmts {
+            if let Stmt::Assign(d, _) = st {
+                add(d);
+            }
+        }
+        if let Terminator::Call { dest: Some(d), .. } = &block.term {
+            add(d);
+        }
+    }
+    (sites.iter().filter(|&&s| lp.body[s]))
+        .flat_map(|&s| successors(&func.blocks[s].term))
+        .any(|next| set.iter().any(|&l| live_at(func, next.0 as usize, l)))
 }
 
 /// Whether the iteration of `lp` up to the append in block `site` can run again from the head:

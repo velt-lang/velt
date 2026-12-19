@@ -1,0 +1,23 @@
+// Two instantiations of one generic function whose deferred type fails to reduce, in a closure
+// group: each keeps its own error, with its instantiation's note, as without the group (#5158).
+// The two report the same message at the same span until they gain their notes.
+type Mapped<T> = { readonly [K in keyof T]: T[K] };
+
+function view<T>(value: T): Mapped<T> {
+  return value as Mapped<T>;
+}
+
+function createRenderer(prefix: string) {
+  function mount(items: number[], names: string[], n: number): string {
+    if (n > 0) return patch(items, names, n - 1);
+    const v = view(items);
+    const w = view(names);
+    return prefix + String((v as any)[0]) + String((w as any)[0]);
+  }
+  function patch(items: number[], names: string[], n: number): string {
+    return mount(items, names, n);
+  }
+  return mount;
+}
+
+console.log(createRenderer("> ")([1, 2], ["a"], 1));

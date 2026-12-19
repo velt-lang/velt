@@ -10,6 +10,14 @@ macro_rules! with_transfer_hooks {
     ($($rows:tt)*) => {
         with_yield_hooks! {
             $($rows)*
+            // many_walk.velt: the walk at a lock's `with` and at `shared(x)` past its budget,
+            // scoped, with a work list instead of a call per level (#2438).
+            /// Hands the scoped walk's check of an object (`(entry, tagged object)`) to the root.
+            many_push => lang_hooks_many_walk, "manyPush", sig((usize, usize) -> void), lowered, constructs(Transfer);
+            /// The root of the scoped walk runs what was handed on.
+            many_drain => lang_hooks_many_walk, "manyDrain", sig(() -> void), lowered, constructs(Transfer);
+            /// The scoped walk panics: its work list goes.
+            many_abort => lang_hooks_many_walk, "manyAbort", sig(() -> void), lowered, constructs(Transfer);
             // transfer.velt: the transfer map (#3584).
             /// The start of a transfer (nested ones nest).
             xfer_begin => lang_hooks_transfer, "xferBegin", sig(() -> void), lowered, constructs(Transfer),

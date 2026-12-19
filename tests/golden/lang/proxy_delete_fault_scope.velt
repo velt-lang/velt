@@ -1,0 +1,22 @@
+// A program that loads `Proxy`: a refused `delete` through `any` of a value that is no proxy is
+// the same runtime fault as without `Proxy` (lang/any_delete_fault_scope): a `catch` of the
+// function takes it, a caller's doesn't (Node's does), and the program stops, exit 1.
+const p: any = new Proxy({ a: 1 }, {});
+function local(o: any): string {
+  try {
+    delete o.length;
+    return "deleted";
+  } catch (e) {
+    return `local ${(e as Error).message}`;
+  }
+}
+function del(o: any): void {
+  delete o.length;
+}
+console.log(local([1, 2] as any), delete p.zz);
+try {
+  del("ab" as any);
+  console.log("not reached");
+} catch (e) {
+  console.log("caller", (e as Error).message);
+}

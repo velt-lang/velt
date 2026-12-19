@@ -1,8 +1,8 @@
 // velt/lang/hooks (internal): the tasks the monitor took off a worker and gives back (pinned or
-// anchored ones a rescue may not move, fresh ones no sleeping worker takes: sched_monitor.velt
-// `rescueOf` and `startFresh`, sched_monitor_lazy.velt `lazyRescue`) go back to its inbox in the
-// order they came, ahead of the tasks woken there since the take (#4454); and the moves' one-task
-// hand-overs to another worker or back.
+// anchored ones a rescue may not move, fresh ones no sleeping worker takes:
+// sched_monitor_rescue.velt `rescueOf`, sched_monitor.velt `startFresh`, sched_monitor_lazy.velt
+// `lazyRescue`) go back to its inbox in the order they came, ahead of the tasks woken there since
+// the take (#4454); and the moves' one-task hand-overs to another worker or back.
 
 import * as m from "./sched_mem";
 import * as t from "./sched_task";

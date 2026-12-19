@@ -1,0 +1,30 @@
+// An object literal's arrow for an interface method that declares fewer parameters than the
+// method, or writes a parameter as another object type (#5216, sigx's `serverFn({ handler })`):
+// its written parameters and result give the call's type parameters, an interface parameter
+// written as an object type gives them through its fields, and a type parameter only the
+// left-out parameters name takes its default.
+
+interface HandlerArgs<S> {
+  input: S;
+}
+
+interface FnOptions<S, R> {
+  id?: string;
+  handler(args: HandlerArgs<S>): R | Promise<R>;
+}
+
+function serverFn<S = string, R = unknown>(options: FnOptions<S, R>): (input: S) => Promise<R> {
+  return async (input: S) => await options.handler({ input });
+}
+
+const list = serverFn({ handler: async (): Promise<string[]> => ["a", "b"] });
+const one = serverFn({ handler: async ({ input }: { input: number }): Promise<string> => `#${input}` });
+const two = serverFn({ id: "x", handler: async (args: HandlerArgs<string>) => args.input.length });
+
+async function main() {
+  console.log(await one(7), await two("abc"));
+  const xs = await list("ignored");
+  console.log(xs.length, xs.join(","));
+}
+
+main();

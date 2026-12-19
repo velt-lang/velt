@@ -114,6 +114,14 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// A conversion out of a dynamic value was made here (`unbox_dynamic`): it may fail with a
+    /// `TypeError`, which a `catch` of this function takes (#4712). Counted in user modules only.
+    pub(crate) fn note_cast_fault(&mut self) {
+        if !self.cx.scopes[self.module].is_std {
+            self.f.cast_faults += 1;
+        }
+    }
+
     /// The errors of a write to a frozen value (std/lang/hooks/frozen.velt) the program has.
     pub(crate) fn frozen_fault_defs(&self) -> Vec<hir::DefId> {
         [
