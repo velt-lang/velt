@@ -135,3 +135,20 @@ fn class_elements_the_body_leaves_in_place_stay() {
         assert_eq!(elems_stay(&p, f), [false], "{f}");
     }
 }
+
+/// A `push` to an array of class instances moves the element pointers, not the objects: a loop
+/// over an array inside one of those objects may push to it (a BFS over `queue[i].next`). An
+/// element stored inline (a tuple) moves with the push: still an error.
+#[test]
+fn a_push_beside_a_loop_inside_an_element_object_is_allowed() {
+    ok_src(
+        "class N { d: i64 = 0; next: N[] = []; }
+         function main() { const queue: N[] = [new N()];
+           for (const nb of queue[0].next) { queue.push(nb); } console.log(queue.length); }",
+    );
+    let r = err_src(
+        "function main() { const rows: [i64[], i64][] = [[[1], 2]];
+           for (const x of rows[0][0]) { rows.push([[x], x]); } }",
+    );
+    assert!(r.contains("while a `for...of` loop iterates"), "{r}");
+}
