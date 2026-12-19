@@ -72,6 +72,19 @@ function cut(head: Node): number {
   return s;
 }
 
+// Unlinks the node it points to through the param before reading it: the node's only other
+// reference goes, the walker's own count keeps it.
+function unlinkAhead(head: Node): number {
+  let s = 0;
+  let p: Node | null = head.next;
+  while (p !== null) {
+    head.next = p.next;
+    s += p.v;
+    p = head.next;
+  }
+  return s;
+}
+
 async function main() {
   const c = chain(10);
   console.log(sum(c), await sumAsync(c), sum(null));
@@ -82,4 +95,6 @@ async function main() {
   t.kids[0].kids.push(new Node(3), new Node(4));
   console.log(deepest(t), deepest(t.kids[0].kids[0]));
   console.log(cut(chain(5)), sum(c));
+  const u = chain(6);
+  console.log(unlinkAhead(u), sum(u));
 }
