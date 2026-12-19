@@ -44,6 +44,8 @@ mod repeat_rust;
 mod requeue_tests;
 mod sweep;
 mod timing_lint;
+#[cfg(test)]
+mod yardstick_tests;
 mod zig;
 
 use std::path::{Path, PathBuf};

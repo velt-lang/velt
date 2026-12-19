@@ -30,10 +30,10 @@ generation. CPU time against the single-threaded Rust program
 
 | program | Velt `main` × | same-shape Rust | Rust-shaped Velt × |
 |---|---:|---|---|
-| mandelbrot | 5.24 | parity | `main_opt` (Copy struct of 8 `f64` lanes, vectorized) 1.55 |
-| spectral-norm | 1.75 | parity | `main_opt` (two-lane Copy struct) 1.18 |
-| fannkuch-redux | 1.44 | parity | `main_mt` on Rust #4's algorithm: 1.06 CPU, 1.10 wall |
-| n-body | 1.71 | Rust with `Box<Body>` is slower | `main_opt` 1.85 |
+| mandelbrot | 4.10 | parity | `main_opt` (Copy struct of 8 `f64` lanes, vectorized) 0.97 |
+| spectral-norm | 2.06 | parity | `main_opt` (two-lane Copy struct) 1.30 |
+| fannkuch-redux | 1.51 | parity | `main_mt` on Rust #4's algorithm: 1.42 CPU, 1.00 wall |
+| n-body | 1.27 | Rust with `Box<Body>` is slower | `main_opt` 1.45 |
 
 n-body is also about 1.3× a Rust `Vec` version that compiles to the same optimized IR. On x86_64,
 clang 22 and clang 18 compile `main.velt` and `main_opt.velt` to equally fast code (1.5–1.6×

@@ -68,6 +68,32 @@ s, p = d["summary"], d["latencyPercentiles"]
 print("%.0f %.2f %s" % (s["requestsPerSec"], (p["p99"] or 0) * 1000, s["successRate"]))'
 }
 
+# User and system CPU ticks of process $1 (all its threads): "utime stime".
+cpu_ticks() {
+  awk '{ sub(/^.*\) /, ""); print $12, $13 }' "/proc/$1/stat"
+}
+
+# measure, plus the server's CPU per request: "req/s p99_ms success_rate user_us sys_us" for a
+# DURATION run at CONNS connections against server process $2 (user and system CPU of all its
+# threads over the run, in microseconds per answered request; clock-tick resolution, 10 ms).
+measure_cpu() {
+  local before after
+  before="$(cpu_ticks "$2")"
+  ${CLIENT_PIN[@]+"${CLIENT_PIN[@]}"} "$OHA" -z "$DURATION" -c "${3:-$CONNS}" --no-tui \
+    --output-format json "$1" >"$WORK/oha.json"
+  after="$(cpu_ticks "$2")"
+  python3 - "$WORK/oha.json" "$before" "$after" "$(getconf CLK_TCK)" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+s, p = d["summary"], d["latencyPercentiles"]
+n = sum(d.get("statusCodeDistribution", {}).values()) or 1
+(u0, s0), (u1, s1) = (map(int, a.split()) for a in sys.argv[2:4])
+us = 1e6 / float(sys.argv[4]) / n
+print("%.0f %.2f %s %.2f %.2f" % (s["requestsPerSec"], (p["p99"] or 0) * 1000, s["successRate"],
+                                  (u1 - u0) * us, (s1 - s0) * us))
+PY
+}
+
 warm() {
   ${CLIENT_PIN[@]+"${CLIENT_PIN[@]}"} "$OHA" -z 1s -c "${2:-$CONNS}" --no-tui \
     --output-format quiet "$1" >/dev/null 2>&1 || true

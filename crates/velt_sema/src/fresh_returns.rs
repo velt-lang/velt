@@ -148,6 +148,7 @@ fn record_fill(cx: &Ctx, d: DefId) -> bool {
             "recordExtend"
                 | "recordExtendMaybe"
                 | "recordDelete"
+                | "recordDeleteFresh"
                 | "recordDeleteKeyed"
                 | "recordDeleteSym"
         )

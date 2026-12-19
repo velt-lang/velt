@@ -12,10 +12,11 @@ pub(super) fn key_orders(hir: &hir::Program) -> KeyOrders {
         hir::Def::Adt(a) => Some(a),
         _ => None,
     };
-    velt_sema::key_order::key_orders(
+    velt_sema::key_order::key_orders_with(
         &hir.key_orders,
         |d| adt(d).map_or(0, |a| a.fields.len()),
         |d| adt(d).is_some_and(velt_sema::key_order::may_carry_order),
+        &velt_sema::key_order::ordered_classes(hir),
     )
 }
 

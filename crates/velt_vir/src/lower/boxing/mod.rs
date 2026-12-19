@@ -92,6 +92,10 @@ pub(super) struct Boxing {
     /// answer for a call's copy and the check's entries have a strict walk (glue/transfer_env.rs,
     /// glue/many.rs).
     pub(super) shared_fns: bool,
+    /// A lock's `with` or `write`, or `shared(x)`, walks a value whose type can hold a cycle and
+    /// reach a function: the check's entries have a scoped walk, which that walk falls back to
+    /// past its budget (glue/many.rs, #2438).
+    pub(super) cycle_walks: bool,
     /// The prelude deletes a property of an `any` that is not a proxy (`AnyDelete`): the `any`
     /// tables have the delete slot (any_delete.rs).
     pub(super) any_delete: bool,
@@ -134,6 +138,11 @@ pub(super) struct Boxing {
     /// tells a weakly held object apart (weak.rs). Empty in a program without weak references.
     weak_roots: FxHashSet<DefId>,
     weak: FxHashSet<TyId>,
+    /// The cycle-capable blocks (cycles.rs), from the counted types and the facts of the pass
+    /// that closed. Computed on every build so that a pass's code can depend on them (the
+    /// collector's release sequence, docs/internals/design/cycles.md "The collector"); no code
+    /// reads them yet (`VELT_DEBUG_COUNTED` prints the same analysis of the final pass).
+    pub(super) cycles: cycles::ClosedCycles,
     /// `object` is a weak key or `WeakRef` target (issue #926): the concrete types that reach
     /// `object` (`dyn_types`) are counted and weak-capable, the `any` tables have the weak slot,
     /// and the trace glue looks into dynamic values (weak_object.rs). False in every other
@@ -377,6 +386,8 @@ pub(super) struct Facts {
     /// answer for a call's copy and the check's entries have a strict walk (glue/transfer_env.rs,
     /// glue/many.rs).
     shared_fns: bool,
+    /// A value that can hold a cycle and reach a function is walked (`Boxing::cycle_walks`).
+    cycle_walks: bool,
     /// A property of an `any` is deleted.
     any_delete: bool,
     /// An array with an owner is made (`Boxing::array_owners`).
@@ -472,6 +483,7 @@ impl Cx<'_> {
         next.any_members |= self.facts.any_member_call;
         next.any_has |= self.facts.any_has;
         next.shared_fns |= self.facts.shared_fns;
+        next.cycle_walks |= self.facts.cycle_walks;
         next.any_delete |= self.facts.any_delete;
         next.array_owners |= self.facts.array_owners;
         next.any_keys |= self.facts.any_keys;
@@ -557,6 +569,7 @@ impl Cx<'_> {
                 self.close_transfers(&mut next);
                 self.close_weak(&mut next);
                 self.close_locks(&mut next);
+                next.cycles = cycles::ClosedCycles(self.cycle_analysis(false).0);
                 return next;
             }
         }
@@ -674,6 +687,7 @@ impl Boxing {
             transferred,
             weak_roots,
             weak,
+            cycles,
             weak_object,
             dyn_types,
             dyn_to_any,

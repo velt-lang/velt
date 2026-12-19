@@ -548,6 +548,9 @@ fn lower_checked(
         // Generic instances shared by shape: debug builds only, for now (shape-sharing.md).
         shapes: !opts.release,
         no_cpu_extensions: Backend::of_build(opts) == Backend::Cranelift,
+        // Cranelift has no Windows `try_call`: its calls on Windows x64 get no cleanup pads (#2979).
+        no_cleanup_pads: Backend::of_build(opts) == Backend::Cranelift
+            && velt_vir::eh::Catching::of_triple(&target) == velt_vir::eh::Catching::Seh,
         counted_seed: seed_in.as_ref(),
         jit: dest == VirFor::Jit,
         heap_hooks: heap_hooks::heap_hooks(dest == VirFor::Jit, &target),
@@ -555,6 +558,8 @@ fn lower_checked(
         // report and check end the program (WebAssembly's hooks are wasi-libc's).
         heap_checks: debug_runtime() && !velt_codegen_llvm::is_wasm(&target),
         cycle_sites: false,
+        // A generator host's build prints nothing: its types are not the program's (#3633).
+        debug_report: !sess.generator_build,
     };
     let mut dev_opt = None;
     let lower = || -> Result<Result<vir::Program, Vec<velt_common::Diagnostic>>, BuildError> {

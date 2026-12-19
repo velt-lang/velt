@@ -11,7 +11,7 @@ macro_rules! with_fault_variant_hooks {
         with_ffi_hooks! {
             $($rows)*
             /// `any_delete_proxy`'s.
-            any_delete_proxy_or_throw => lang_hooks_proxy, "anyDeleteProxyOrThrow", sig((&any, move any) -> bool throws TypeError), lowered;
+            any_delete_proxy_or_throw => lang_hooks_proxy_delete, "anyDeleteProxyOrThrow", sig((&any, move any) -> bool throws TypeError), lowered;
             /// `any_delete_sym`'s.
             any_delete_sym_or_throw => lang_hooks_proxy, "anyDeleteSymOrThrow", sig((&any, move string, symbol) -> bool throws TypeError), lowered;
             /// `any_set_sym`'s.

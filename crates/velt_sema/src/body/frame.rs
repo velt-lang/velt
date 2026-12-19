@@ -243,6 +243,9 @@ pub(crate) struct Frame {
     pub frozen_faults: u32,
     /// How many calls of `JSON.stringify` it made so far (`FnCx::call_throws`, #4372).
     pub json_calls: u32,
+    /// Conversions out of a dynamic value that may fail with a `TypeError` (`AnyTo`), in user
+    /// modules: a runtime fault a `catch` of the same function takes (#4712), as `frozen_faults`.
+    pub cast_faults: u32,
     pub uncaught: Vec<ThrowSrc>,
     /// `super(...)` is allowed here: a root-level statement of a constructor that is the call
     /// itself, before any other `super(...)` (`stmt` sets it; the call takes it).
@@ -426,6 +429,7 @@ impl Frame {
             any_calls: 0,
             frozen_faults: 0,
             json_calls: 0,
+            cast_faults: 0,
             uncaught: vec![],
             super_ok: false,
             super_called: false,
