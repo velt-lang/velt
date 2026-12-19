@@ -3,6 +3,7 @@
 // woken; the task's last references given back.
 
 import { stateDrop } from "velt/lang/intrinsics";
+import * as cy from "./sched_cycles";
 import * as fg from "./sched_foreign";
 import * as jn from "./sched_join";
 import * as lk from "./sched_lock";
@@ -24,6 +25,9 @@ import * as wk from "./sched_wake";
  * without the slot's lock (`jn.joinDoneLazy`).
  */
 export function rootDone(e: usize, k: usize): void {
+  // Its root set of the cycle collector, if it made one: collected before the join completes, so
+  // what awaits the task finds its garbage gone.
+  cy.taskEnded(e, k);
   const tr = m.ld(k + t.T_TRANSFER);
   if (tr !== 0) {
     // SAFETY: the finished root's result is at its state's offset 0; the glue transfers it in
