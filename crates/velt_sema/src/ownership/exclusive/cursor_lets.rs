@@ -12,7 +12,9 @@
 //! owned param, the frame until it returns) holds them.
 
 use crate::ctx::Ctx;
-use crate::hir::{Callee, Expr, ExprKind as E, FnDef, Intrinsic, Lit, LocalId, Pat, PatKind};
+use crate::hir::{
+    Block, Callee, Expr, ExprKind as E, FnDef, Intrinsic, Lit, LocalId, Pat, PatKind,
+};
 use crate::hir::{Stmt, StmtKind as S, TyKind, UseMode};
 use crate::visit::{self, VisitMut};
 use crate::visit_ref::{self, Visit};
@@ -30,7 +32,11 @@ pub(super) fn mark(cx: &Ctx, f: &mut FnDef) {
         keep = keep && keeps(cx, e, true);
         closures |= matches!(e.kind, E::Closure(_));
     });
-    if !keep || closures {
+    if closures {
+        return;
+    }
+    borrowed_consts(cx, f);
+    if !keep {
         return;
     }
     let mut uses = Uses {
@@ -91,6 +97,87 @@ pub(super) fn mark(cx: &Ctx, f: &mut FnDef) {
         f.body.locals[i].cursor |= *c;
     }
     visit::block(&mut f.body.block, &mut Rewrite { cursor: &cursor });
+}
+
+/// By-reference `const`s of a class instance (`const cur = queue[head]`, sema `const_borrow`)
+/// whose rest of the block removes no element of any array and runs no code of the program:
+/// what they point to stays where it is, so lowering needs no share of it even when the place is
+/// reached through a counted object or array, which other references could change.
+fn borrowed_consts(cx: &Ctx, f: &mut FnDef) {
+    struct Consts<'a, 'm>(&'a Ctx<'m>, Vec<LocalId>);
+    impl Consts<'_, '_> {
+        fn scan(&mut self, b: &Block) {
+            for (i, s) in b.stmts.iter().enumerate() {
+                let S::LetPat { pat, .. } = &s.kind else {
+                    continue;
+                };
+                let PatKind::Binding(l, UseMode::Borrow) = pat.kind else {
+                    continue;
+                };
+                if !class_like(self.0, pat.ty) {
+                    continue;
+                }
+                let mut keep = true;
+                let mut check = |e: &Expr| keep = keep && keeps(self.0, e, false);
+                for r in &b.stmts[i + 1..] {
+                    visit_ref::stmt(r, &mut Each(&mut check));
+                }
+                if let Some(v) = &b.value {
+                    visit_ref::exprs_in(v, &mut check);
+                }
+                if keep {
+                    self.1.push(l);
+                }
+            }
+        }
+    }
+    impl Visit for Consts<'_, '_> {
+        fn stmt(&mut self, s: &Stmt) {
+            match &s.kind {
+                S::If { then, els, .. } => {
+                    self.scan(then);
+                    if let Some(b) = els {
+                        self.scan(b);
+                    }
+                }
+                S::While { body, .. } | S::ForOf { body, .. } | S::Block(body) => self.scan(body),
+                S::Try {
+                    body,
+                    catch,
+                    finally,
+                } => {
+                    self.scan(body);
+                    if let Some((_, b)) = catch {
+                        self.scan(b);
+                    }
+                    if let Some(b) = finally {
+                        self.scan(b);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        fn expr(&mut self, e: &Expr) {
+            if let E::Block(b) = &e.kind {
+                self.scan(b);
+            }
+        }
+    }
+    /// Calls the function on every expression.
+    struct Each<'f>(&'f mut dyn FnMut(&Expr));
+    impl Visit for Each<'_> {
+        fn expr(&mut self, e: &Expr) {
+            (self.0)(e);
+        }
+    }
+    let mut c = Consts(cx, vec![]);
+    c.scan(&f.body.block);
+    visit_ref::block(&f.body.block, &mut c);
+    for l in c.1 {
+        let ld = &mut f.body.locals[l.0 as usize];
+        ld.cursor = !ld.boxed && !ld.weak;
+    }
 }
 
 /// A class instance or `C | null`.
@@ -203,11 +290,16 @@ impl Visit for Writes<'_> {
     }
 }
 
-/// The local a borrowed place (`p`, `p.next`, `p!.next.next`) is reached from.
+/// The local a borrowed place (`p`, `p.next`, `p!.next.kids[0]`) is reached from.
 fn place_root(e: &Expr) -> Option<LocalId> {
     match &e.kind {
         E::Local(l, UseMode::Borrow | UseMode::Copy) => Some(*l),
         E::Field {
+            base,
+            mode: UseMode::Borrow,
+            ..
+        }
+        | E::Index {
             base,
             mode: UseMode::Borrow,
             ..

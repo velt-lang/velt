@@ -43,11 +43,10 @@ impl FnLower<'_, '_> {
 
     /// A value given to a cursor (`null`, a borrowed place, an option of one), uncounted.
     fn cursor_value(&mut self, value: &hir::Expr) -> Operand {
+        let t = self.sub(value.ty);
         match &value.kind {
             // A class pointer as `C | null`: the same pointer.
-            hir::ExprKind::WrapSome(inner) if self.cx.ty(self.sub(value.ty)) == Ty::Ptr => {
-                self.cursor_value(inner)
-            }
+            hir::ExprKind::WrapSome(inner) if self.cx.ty(t) == Ty::Ptr => self.cursor_value(inner),
             _ => self.expr(value),
         }
     }

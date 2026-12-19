@@ -190,6 +190,16 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
     }
 }
 
+/// Is `w`'s place inside an object that is an element of the array `u` is (`queue` and
+/// `queue[i].next[j]`)?
+fn in_element(u: &Use, w: &Use) -> bool {
+    let n = u.place.proj.len();
+    u.place.root == w.place.root
+        && w.place.proj.len() > n + 1
+        && w.place.proj.starts_with(&u.place.proj)
+        && w.place.proj[n] == Proj::Index
+}
+
 /// Is `e` already a share?
 fn iter_is_shared(e: &Expr) -> bool {
     matches!(
@@ -410,11 +420,18 @@ impl Checker<'_, '_> {
                 })
         };
         let relaxed = std::cell::OnceCell::new();
+        // `queue.push(nb)` with `nb` read from inside an object in `queue` (a BFS's
+        // `cur.next[i]`, `const cur = queue[head]`): the push moves the element pointers, not
+        // the objects (`iteration::through_pushed`).
+        let pushes_objects = matches!(callee, Some(Callee::Intrinsic(Intrinsic::ArrayPush)))
+            && matches!(self.cx.ty.kind(args[0].ty),
+                TyKind::Array(t) if self.cx.class_of(*t).is_some());
         let skip = |u: &Use, w: &Use| {
-            whole(u)
-                && whole(w)
-                && u.text != w.text
-                && *relaxed.get_or_init(|| callee.is_some_and(|c| self.relaxed_callee(c)))
+            (pushes_objects && (in_element(u, w) || in_element(w, u)))
+                || whole(u)
+                    && whole(w)
+                    && u.text != w.text
+                    && *relaxed.get_or_init(|| callee.is_some_and(|c| self.relaxed_callee(c)))
         };
         let mut conflict = first_conflict(&uses, &skip);
         let mut changed_shares = vec![];

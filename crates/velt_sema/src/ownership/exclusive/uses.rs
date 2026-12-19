@@ -13,7 +13,7 @@ use velt_common::Span;
 use crate::ctx::Ctx;
 use crate::hir::{
     Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalDef, LocalId, PassMode, Stmt,
-    UseMode,
+    TyKind, UseMode,
 };
 use crate::visit::{self, VisitMut};
 
@@ -90,8 +90,8 @@ pub(super) struct Use {
     /// A write through another reference to the place (a share temporary: `h.vs.length = 0`):
     /// it changes the value the place holds, never which value that is.
     pub inside: bool,
-    /// The array a `push` adds to: it may move the elements to a larger buffer, and releases
-    /// none of them.
+    /// The array of class instances a `push` adds to: it may move the elements (pointers) to a
+    /// larger buffer, and releases none of them, nor changes the objects they point to.
     pub grows: bool,
 }
 
@@ -403,7 +403,10 @@ impl VisitMut for Nested<'_, '_, '_> {
                 callee: Callee::Intrinsic(Intrinsic::ArrayPush),
                 args,
             } => {
-                if let Some(a) = args.first() {
+                let cx = self.col.cx;
+                if let Some(a) = args.first().filter(
+                    |a| matches!(cx.ty.kind(a.ty), TyKind::Array(t) if cx.class_of(*t).is_some()),
+                ) {
                     self.grows.insert(a as *const Expr);
                 }
             }

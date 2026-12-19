@@ -39,18 +39,22 @@ function main() {
 
   // Pops the element being visited.
   const one = filled(1);
+  const other = new H();
+  other.nb = one.nb;
   const popped: number[] = [];
   for (const n of one.nb) {
-    one.nb.pop();
+    other.nb.pop();
     popped.push(n.d + 7);
   }
   console.log(popped.join(","), one.nb.length);
 
   // A call that pops it.
   const two = filled(1);
+  const another = new H();
+  another.nb = two.nb;
   const called: number[] = [];
   for (const n of two.nb) {
-    dropLast(two.nb);
+    dropLast(another.nb);
     called.push(n.d + 9);
   }
   console.log(called.join(","), two.nb.length);
