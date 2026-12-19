@@ -92,6 +92,14 @@ export function recordShapedSetAt<K, V>(r: Record<K, V>, i: i64, value: V) {
   recordShapedOf<K, V, RecordShaped<V>>(r).slots[i as usize] = value;
 }
 
+/** The entries of the shaped record whose `RecordShaped` is `s`, set into its map `m` in order. */
+export function recordShapedFill<K, V>(m: Map<K, V>, s: RecordShaped<V>) {
+  const n = recordShapeLen(s.shape);
+  for (let i: usize = 0; i < n; i++) {
+    m.set(share(recordShapeKey<K>(s.shape, i)), share(s.slots[i]));
+  }
+}
+
 /** The number of entries of the shaped record `r`. */
 export function recordShapedSize<K, V>(r: Record<K, V>): usize {
   return recordShapeLen(recordShapedOf<K, V, RecordShaped<V>>(r).shape);

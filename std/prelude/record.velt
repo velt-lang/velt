@@ -25,8 +25,6 @@ import {
 } from "velt/lang/hooks/keys";
 import { arrayIndex, objectPrototypeKey } from "velt/lang/hooks/record";
 import {
-  recordShapeKey,
-  recordShapeLen,
   recordShapedClear,
   recordShapedIs,
   recordShapedOf,
@@ -38,11 +36,11 @@ import {
   recordViewKeys,
   recordViewSet,
   recordViewSync,
-  share,
 } from "velt/lang/intrinsics";
 import {
   RecordShaped,
   recordShapedExtend,
+  recordShapedFill,
   recordShapedGet,
   recordShapedHas,
   recordShapedKeyNames,
@@ -284,10 +282,7 @@ export class Record<K, V> {
   [RECORD_UNSHAPE]() {
     const s = recordShapedOf<K, V, RecordShaped<V>>(this);
     recordShapedClear(this);
-    const n = recordShapeLen(s.shape);
-    for (let i: usize = 0; i < n; i++) {
-      this.entries.set(share(recordShapeKey<K>(s.shape, i)), share(s.slots[i]));
-    }
+    recordShapedFill(this.entries, s);
   }
 
   /** Whether the record has the key `key` (the compiler calls it for `k in r`). */
