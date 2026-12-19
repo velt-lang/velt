@@ -10,7 +10,7 @@
 import { TcpStream } from "velt/net";
 import { AbortController, AbortSignal } from "velt/task";
 import { FieldList } from "velt/net/http/h2";
-import { SourceHold } from "../source_hold";
+import { endSource, letGoSource } from "../source_hold";
 import { RequestFields } from "./validate";
 import { copyBytes } from "../bytes";
 
@@ -87,8 +87,9 @@ export class H2Stream {
   /// The tunnel's directions that have ended.
   tunnelOut: bool = false;
   tunnelIn: bool = false;
-  /// The source of a streamed body being written.
-  source: SourceHold | null = null;
+  /// The slot of a streamed body's source while it is written (`holdSource`; -1: none), so that a
+  /// reset ends it. The stream doesn't hold the source itself.
+  sourceSlot: i64 = -1;
   private aborter: AbortController | null = null;
 
   /// Prepares a pooled stream for request `id`.
@@ -120,7 +121,10 @@ export class H2Stream {
     this.tunnelOut = false;
     this.tunnelIn = false;
     this.aborter = null;
-    this.source = null;
+    if (this.sourceSlot >= 0) {
+      letGoSource(this.sourceSlot);
+      this.sourceSlot = -1;
+    }
   }
 
   /// The END_STREAM of the request arrived.
@@ -138,11 +142,10 @@ export class H2Stream {
   /// The stream was reset (either way): aborts its signal and wakes its handler.
   resetNow() {
     this.reset = true;
-    const hold = this.source;
-    if (hold != null) {
-      this.source = null;
-      // Runs beside the wait for the source's next chunk, which it may end.
-      const ending = hold.end();
+    const slot = this.sourceSlot;
+    if (slot >= 0) {
+      this.sourceSlot = -1;
+      endSource(slot);
     }
     this.state = CLOSED;
     this.outStart = 0;

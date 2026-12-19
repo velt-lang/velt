@@ -18,7 +18,7 @@ import { EventStream } from "../event_stream";
 import { lengthValue } from "../fields";
 import { BodySink, HttpStream } from "../http_stream";
 import { HttpResponse } from "../response";
-import { SourceHold } from "../source_hold";
+import { endSource } from "../source_hold";
 import { lastChunk, oneChunk, pieceLength, writePiece } from "./chunks";
 import { ClientEnd, ClientWatch } from "./client_watch";
 import { FieldBuf } from "./fields_buf";
@@ -84,8 +84,11 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
   watch: ClientWatch;
   /** Where this response's bytes start in `out`. */
   outStart: i64 = 0;
-  /** The source of a streamed body being written. */
-  source: SourceHold | null = null;
+  /**
+   * The slot of a streamed body's source while it is written (`holdSource`; -1: none), so that a
+   * client going away ends it. The response doesn't hold the source itself.
+   */
+  sourceSlot: i64 = -1;
 
   constructor(conn: TcpStream, stopped: AbortSignal, request: Head, watch: ClientWatch) {
     super();
@@ -247,10 +250,10 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
   connectionFailed() {
     this.gone = true;
     this.failed.abort();
-    const hold = this.source;
-    if (hold != null) {
-      // Runs beside the wait for the source's next chunk, which it may end.
-      const ending = hold.end();
+    const slot = this.sourceSlot;
+    if (slot >= 0) {
+      this.sourceSlot = -1;
+      endSource(slot);
     }
   }
 
