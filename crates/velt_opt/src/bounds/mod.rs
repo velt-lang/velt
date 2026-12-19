@@ -311,14 +311,16 @@ fn analyse(aggs: &[AggLayout], appends: &[bool], func: &Function) -> Vec<(usize,
         if n * count > MAX_TRACKED_WORK || !worth_a_large_walk(appends, func, &whole, &tracked) {
             return vec![];
         }
-        let live = live::live_in(func, &tracked);
+        let rpo = rpo_rank(func);
+        let live = live::live_in(func, &tracked, &rpo);
         if n * live.most() > MAX_WORK {
             return vec![];
         }
-        return walk(aggs, appends, func, whole, tracked, &live);
+        return walk(aggs, appends, func, whole, tracked, &live, &rpo);
     }
-    let live = live::live_in(func, &tracked);
-    walk(aggs, appends, func, whole, tracked, &live)
+    let rpo = rpo_rank(func);
+    let live = live::live_in(func, &tracked, &rpo);
+    walk(aggs, appends, func, whole, tracked, &live, &rpo)
 }
 
 /// Whether a function past `MAX_WORK` blocks times tracked locals is worth its analysis: one
@@ -338,6 +340,7 @@ fn walk(
     whole: Vec<bool>,
     tracked: Vec<bool>,
     live: &live::Live,
+    rpo: &[usize],
 ) -> Vec<(usize, bool)> {
     let n = func.blocks.len();
     let frozen = frozen_fields(aggs, func);
@@ -373,11 +376,22 @@ fn walk(
     // entry is reached from outside too.
     let mut arrived: Vec<Vec<(usize, State)>> = vec![vec![]; n];
     arrived[0].push((usize::MAX, State::default()));
+    // Per block, the edges into it: a block with one has its state from that edge alone, with no
+    // join to keep the edge's state for.
+    let mut edges_in = vec![0u32; n];
+    edges_in[0] = 1;
+    for b in &func.blocks {
+        for s in successors(&b.term) {
+            if let Some(e) = edges_in.get_mut(s.0 as usize) {
+                *e += 1;
+            }
+        }
+    }
     ins[0] = Some(State::default());
     // Blocks in a reverse postorder with each loop before what follows it (`order`), the earliest
     // pending one first: a block's predecessors outside loops are done before it, so most blocks
     // are visited once or twice.
-    let (rank, heads) = order::visit_order(func, &rpo_rank(func));
+    let (rank, heads) = order::visit_order(func, rpo);
     let mut work = std::collections::BTreeSet::new();
     work.insert((rank[0], 0usize));
     let mut budget = n * 16;
@@ -396,16 +410,19 @@ fn walk(
             // The latest state along each edge into `succ`, and their join: what holds on every
             // way in now, not what held on every way in so far (a loop's exit taken on its first
             // walk, before the loop's facts were found, would keep them out for good).
-            match arrived[succ].iter_mut().find(|(p, _)| *p == bi) {
-                Some(e) => e.1 = edge,
-                None => arrived[succ].push((bi, edge)),
-            }
-            let mut joined =
+            let mut joined = if edges_in[succ] == 1 {
+                edge
+            } else {
+                match arrived[succ].iter_mut().find(|(p, _)| *p == bi) {
+                    Some(e) => e.1 = edge,
+                    None => arrived[succ].push((bi, edge)),
+                }
                 (arrived[succ].iter().skip(1)).fold(arrived[succ][0].1.clone(), |m, (_, e)| {
                     let mut x = meet(&m, e);
                     signed::related(&cx, &m, e, &mut x);
                     x
-                });
+                })
+            };
             // At a loop's head, reached again and again: widened, so that the walks end.
             if let (true, Some(old)) = (heads[succ], &ins[succ]) {
                 arrivals[succ] += 1;

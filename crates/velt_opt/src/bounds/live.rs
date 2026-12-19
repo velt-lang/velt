@@ -40,8 +40,9 @@ impl Live {
     }
 }
 
-/// Liveness of the `tracked` locals of `func`.
-pub(super) fn live_in(func: &Function, tracked: &[bool]) -> Live {
+/// Liveness of the `tracked` locals of `func`, whose blocks' ranks in a reverse postorder are
+/// `rpo` (`usize::MAX` for an unreachable one, never analysed).
+pub(super) fn live_in(func: &Function, tracked: &[bool], rpo: &[usize]) -> Live {
     let n = func.blocks.len();
     let mut index = vec![u32::MAX; func.locals.len()];
     let mut count = 0u32;
@@ -112,11 +113,15 @@ pub(super) fn live_in(func: &Function, tracked: &[bool]) -> Live {
                     .collect()
             })
             .collect();
+        // The reachable blocks in postorder: a block after its successors but along back edges,
+        // so that each round carries liveness around a loop once.
+        let mut post: Vec<usize> = (0..n).filter(|b| rpo[*b] != usize::MAX).collect();
+        post.sort_unstable_by_key(|b| std::cmp::Reverse(rpo[*b]));
         // Backwards to a fixpoint: live in = uses | (live out & !defs).
         let mut changed = true;
         while changed {
             changed = false;
-            for b in (0..n).rev() {
+            for &b in &post {
                 for w in 0..words {
                     let out = succ[b].iter().fold(0u64, |acc, s| acc | live[*s][w]);
                     let new = uses[b][w] | (out & !defs[b][w]);
