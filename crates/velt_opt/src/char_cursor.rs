@@ -354,7 +354,7 @@ fn wide_call<'c>(cursor: &'c Cursor, term: &Terminator) -> Option<(Local, &'c Ta
 }
 
 /// What holds the string `p` points to.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Holder {
     /// The local `l`, `p` being `&l` (or a copy of it).
     Local(Local),
