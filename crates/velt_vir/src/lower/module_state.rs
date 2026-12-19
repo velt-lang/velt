@@ -409,11 +409,13 @@ impl FnLower<'_, '_> {
         self.rvalue_temp(Ty::U64, Rvalue::Cast(p, Ty::U64))
     }
 
-    /// `(dst: ptr, src: ptr, n: u64)`: the module state's copy glue (#5224): each slot of block
+    /// `(dst: ptr, src: ptr, n: ptr)`: the module state's copy glue (#5224): each slot of block
     /// `src` below `n` (its initialized ones) cloned into the same slot of block `dst`, zeroed, and
     /// the clone transferred (its captured variables' cells its own). The
     /// caller (sched_isolate.velt) opens one transfer around it, so a value two slots reach is
-    /// copied once. A `weak` module `let`'s slot stays empty: its value is not the copy's.
+    /// copied once. A `weak` module `let`'s slot stays empty: its value is not the copy's. Its three
+    /// parameters are pointer-sized, as std's `addressCall3` passes its arguments (`n` too: on
+    /// wasm32 a call by address of another type traps).
     pub(super) fn build_module_copy(cx: &mut Cx<'_>) -> Function {
         let slots = (cx.hir.module_state.as_ref())
             .map(|m| m.slots.clone())
@@ -421,7 +423,13 @@ impl FnLower<'_, '_> {
         let mut lw = FnLower::bare(cx, vec![]);
         let dst = lw.new_local(Ty::Ptr, Some("dst".into()));
         let src = lw.new_local(Ty::Ptr, Some("src".into()));
-        let n = lw.new_local(Ty::U64, Some("n".into()));
+        let n_word = lw.new_local(Ty::Ptr, Some("n".into()));
+        let (dst, src) = (
+            Operand::Copy(Place::local(dst)),
+            Operand::Copy(Place::local(src)),
+        );
+        let n = Rvalue::Cast(Operand::Copy(Place::local(n_word)), Ty::U64);
+        let n = lw.rvalue_temp(Ty::U64, n);
         lw.push_scope(ScopeKind::Block);
         for (i, d) in slots.into_iter().enumerate() {
             let hir::Def::Global(g) = lw.cx.hir.def(d) else {
@@ -432,17 +440,13 @@ impl FnLower<'_, '_> {
             }
             let gty = lw.cx.canon(g.ty);
             let i = i as u32;
-            let below = Rvalue::Binary(
-                vir::BinOp::Lt,
-                cint(i as i128, Ty::U64),
-                Operand::Copy(Place::local(n)),
-            );
+            let below = Rvalue::Binary(vir::BinOp::Lt, cint(i as i128, Ty::U64), n.clone());
             let below = lw.rvalue_temp(Ty::Bool, below);
             let (copy, next) = (lw.new_block(), lw.new_block());
             lw.branch(below, copy, next);
             lw.switch_to(copy);
-            let from = lw.slot_in(Operand::Copy(Place::local(src)), i);
-            let to = lw.slot_in(Operand::Copy(Place::local(dst)), i);
+            let from = lw.slot_in(src.clone(), i);
+            let to = lw.slot_in(dst.clone(), i);
             lw.clone_into(from, to.clone(), gty);
             // A cloned closure still shares its captured variables' cells with the source:
             // transferring the copy gives it cells of its own, as `thread_copy` does.
@@ -454,7 +458,7 @@ impl FnLower<'_, '_> {
         lw.terminate(Terminator::Return(super::unit()));
         lw.finish(
             "_Gmodule_copy".into(),
-            vec![Ty::Ptr, Ty::Ptr, Ty::U64],
+            vec![Ty::Ptr, Ty::Ptr, Ty::Ptr],
             Ty::Unit,
         )
     }
