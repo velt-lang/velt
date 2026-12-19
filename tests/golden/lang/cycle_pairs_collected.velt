@@ -1,0 +1,27 @@
+// check: no leaks
+// Objects that point at each other, and one that points at itself: each is a cycle of
+// references, which the cycle collector frees once nothing outside refers to it (#3119).
+// Expected output: Node's.
+class Pair {
+  left: Pair | null = null;
+  right: Pair | null = null;
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+}
+
+function main() {
+  let total = 0;
+  for (let i = 0; i < 1000; i++) {
+    const a = new Pair(i);
+    const b = new Pair(i + 1);
+    a.right = b;
+    b.left = a;
+    total += a.n + b.n;
+  }
+  console.log(total);
+  const self = new Pair(7);
+  self.left = self;
+  console.log(self.left.n);
+}

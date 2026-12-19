@@ -95,6 +95,8 @@ impl<'h> Cx<'h> {
             hook_externs: std::cell::OnceCell::new(),
             held: Some(vec![]),
             statics_table: None,
+            cycle_descs: Default::default(),
+            cycle_table: None,
             value_ids: FxHashMap::default(),
             reassigned_slots: None,
             assigned_fields: None,

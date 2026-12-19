@@ -140,6 +140,21 @@ may) would make every program with a wrapper cycle-capable, since "any closure" 
 and to the interfaces converted to it (`Upcast`), not to every implementation of every
 interface.
 
+**Acyclic classes.** A type can hold itself without its objects ever forming a cycle: a
+copy-on-write tree edits a node only while no other reference reaches it and copies it
+otherwise, so a node is never added below itself. By type such a tree is cycle-capable, and
+every shared release of one of its nodes would go through the collector: a chain of a million
+JSON nodes walked by `x = x.at(0)` (`tests/golden/std/json_value_deep_build.velt`) ran 61% more
+instructions, 13 G of them buffering and tracing nodes that are never garbage of a cycle. std
+marks such a class `@acyclic()` (std/lang/intrinsics/decorators.velt, as Nim's `{.acyclic.}`),
+with a comment at the class saying why it holds; the analysis gives the class's node no edges
+of its fields (`boxing/cycles.rs` `owned`), so neither it nor what reaches itself only through
+it is cycle-capable. Only std can write it (sema: a class declared in std; a program can't
+import the intrinsics), and a marked class that the program extends is analysed as any other,
+since a reference of its type may hold a subclass with fields of its own. An entry of a weak map
+keyed by one keeps its ephemeron edge. Marked: `JsonTree` (std/encoding/json/tree.velt), which
+also takes `TreeObject` out.
+
 ## Compilation
 
 The analysis is `crates/velt_vir/src/lower/boxing/cycles.rs` (the graph and the set),

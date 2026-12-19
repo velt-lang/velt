@@ -45,6 +45,27 @@ impl Cx<'_> {
 }
 
 impl Cx<'_> {
+    /// Is `t` a class std marks `@acyclic()` (sema checked: a class declared in std) that nothing
+    /// in the program extends? Its objects are never in a reference cycle (a copy-on-write tree),
+    /// so the cycle analysis gives its node no edges of its fields (boxing/cycles.rs `owned`). A
+    /// subclass could hold what the marked class does not, behind a reference of its type, so an
+    /// extended one is analysed as any other.
+    pub(in crate::lower) fn acyclic_class(&mut self, t: TyId) -> bool {
+        let hir::TyKind::Adt(d, _) = self.kind(t) else {
+            return false;
+        };
+        if !self.is_class(t) {
+            return false;
+        }
+        let uses = self.hir.decorators.get(&hir::DecoratorTarget::Def(d));
+        let marked = (uses.map_or(&[][..], Vec::as_slice).iter()).any(|u| {
+            matches!(self.hir.def(u.def), hir::Def::ExternFn(x) if x.name == std_hook!(decorator_acyclic))
+        });
+        marked && !self.has_subclasses(d)
+    }
+}
+
+impl Cx<'_> {
     /// Whether struct `def` is `@repr("transparent")` (sema checked it is a struct of one field,
     /// neither optional nor `void`).
     fn transparent(&self, def: DefId) -> bool {

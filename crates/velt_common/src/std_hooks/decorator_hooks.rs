@@ -46,6 +46,10 @@ macro_rules! with_decorator_hooks {
             /// instance, so a subclass member of the name is never reached (`velt_sema`
             /// `decorators/own.rs`; #3792).
             decorator_own => lang_intrinsics_decorators, "own", decorator;
+            /// `@acyclic()` on a std class nothing extends: its objects are never in a reference
+            /// cycle (a copy-on-write tree), so the cycle analysis leaves it out (`velt_sema`
+            /// `decorators/acyclic.rs`, `velt_vir` `boxing/cycles.rs`; #3119).
+            decorator_acyclic => lang_intrinsics_decorators, "acyclic", decorator;
             // ffi/export.velt: `@export("c_name")`, a function C calls (#2203 step 5; `velt_sema`
             // `decorators/export.rs`, `velt_vir` lowering's `c_export.rs`).
             /// `@export("c_name")` on a top-level function: an unmangled symbol of that name with the C
