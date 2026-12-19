@@ -6,6 +6,7 @@
 
 import { TcpStream } from "velt/net";
 import { AbortSignal, catchPanic, PanicError } from "velt/task";
+import { closeFailedSocket } from "../websocket/failed";
 import { statusText } from "velt/net/http";
 import { BadRequest } from "./bad_request";
 import { H2Options } from "../h2/options";
@@ -162,7 +163,11 @@ export async function connection<E>(
             failed = true;
           }
           if (res.upgraded()) {
-            // The connection is the handler's now (also if it failed after switching).
+            // The connection is the handler's now (also if it failed after switching), but a
+            // WebSocket it accepted and then failed in is closed (1011).
+            if (failed) {
+              await closeFailedSocket(res);
+            }
             return;
           }
           if (!res.sent()) {

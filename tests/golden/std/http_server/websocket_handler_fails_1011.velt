@@ -1,0 +1,140 @@
+// A WebSocket handler that fails closes its client's socket with 1011 (internal error) instead
+// of leaving it open with the client waiting (#2156): a `serveHttp` handler that throws or
+// panics after `acceptWebSocket`, and a `serve` handler that throws or panics after
+// `upgradeWebSocket`. The server keeps serving: each case is a new connection to the same
+// server. The client is a raw TCP one, so the close frame's code is read as it was sent.
+import { serve, serveHttp, HttpRequest, HttpResponse } from "http-server";
+import { acceptWebSocket, isWebSocketRequest, upgradeWebSocket } from "http-server/websocket";
+import { WebSocket } from "velt/net/websocket";
+import { connect, TcpStream } from "velt/net";
+import { utf8Decode, utf8Encode } from "velt/encoding";
+
+// Opens a WebSocket to `port` at `path` and sends one masked text frame `text` once the 101
+// is in; returns the frames the server sent until it closed, as "text:<payload>" or
+// "close:<code>".
+async function client(port: number, path: string, text: string): Promise<string[]> {
+  const conn = await connect(`127.0.0.1:${port}`);
+  await conn.write(
+    `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+  );
+  let buf: u8[] = [];
+  // The 101's head.
+  let headEnd = -1;
+  while (headEnd < 0) {
+    const chunk = await conn.read();
+    if (chunk.length == 0) {
+      return ["no response"];
+    }
+    buf = buf.concat(chunk);
+    headEnd = endOfHead(buf);
+  }
+  const status = utf8Decode(buf.slice(0, 12));
+  buf = buf.slice(headEnd);
+  if (status != "HTTP/1.1 101") {
+    return [`status ${status}`];
+  }
+  await sendText(conn, text);
+  return await frames(conn, buf);
+}
+
+function endOfHead(buf: u8[]): i64 {
+  for (let i: i64 = 3; i < (buf.length as i64); i++) {
+    if (buf[i - 3] == 13u8 && buf[i - 2] == 10u8 && buf[i - 1] == 13u8 && buf[i] == 10u8) {
+      return i + 1;
+    }
+  }
+  return -1;
+}
+
+// A masked text frame (payloads under 126 bytes); the mask key is 0, which RFC 6455 allows.
+async function sendText(conn: TcpStream, text: string) {
+  const payload = utf8Encode(text);
+  const out: u8[] = [0x81u8, (0x80 + payload.length) as u8, 0u8, 0u8, 0u8, 0u8];
+  await conn.writeBytes(out.concat(payload));
+}
+
+// The server's frames until it closes the connection (its frames are short and unmasked).
+async function frames(conn: TcpStream, start: u8[]): Promise<string[]> {
+  let buf = start;
+  const out: string[] = [];
+  while (true) {
+    while (buf.length >= 2 && buf.length >= 2 + ((buf[1] & 0x7fu8) as i64)) {
+      const len = (buf[1] & 0x7fu8) as i64;
+      const payload = buf.slice(2, 2 + len);
+      const op = buf[0] & 0x0fu8;
+      if (op == 8u8) {
+        const code = len < 2 ? 0 : ((payload[0] as i64) << 8) | (payload[1] as i64);
+        out.push(`close:${code}`);
+      } else {
+        out.push(`text:${utf8Decode(payload)}`);
+      }
+      buf = buf.slice(2 + len);
+    }
+    let chunk: u8[] = [];
+    try {
+      chunk = await conn.read();
+    } catch (e) {
+      break;
+    }
+    if (chunk.length == 0) {
+      break;
+    }
+    buf = buf.concat(chunk);
+  }
+  conn.close();
+  return out;
+}
+
+// Echoes one message, then fails the way the message says.
+async function failAfterEcho(ws: WebSocket) {
+  const m = await ws.receive();
+  if (m == null) {
+    return;
+  }
+  await ws.send(`echo ${m.text}`);
+  if (m.text == "panic") {
+    const xs: i64[] = [];
+    console.log(xs[m.text.length]);
+  }
+  if (m.text != "ok") {
+    throw new Error(`handler failed on ${m.text}`);
+  }
+  await ws.close();
+}
+
+async function main() {
+  const httpServer = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+    const ws = acceptWebSocket(req, res);
+    if (ws != null) {
+      await failAfterEcho(ws);
+    }
+  });
+  for (const text of ["ok", "throw", "panic", "ok"]) {
+    const got = await client(httpServer.port, "/", text);
+    console.log("serveHttp", text, got.join(" "));
+  }
+  await httpServer.shutdown();
+
+  const webServer = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    if (!isWebSocketRequest(req)) {
+      return new Response("not a WebSocket request", { status: 400 });
+    }
+    const up = upgradeWebSocket(req);
+    const path = new URL(req.url).pathname;
+    if (path == "/throw") {
+      throw new Error("handler failed after the upgrade");
+    }
+    if (path == "/panic") {
+      const xs: i64[] = [];
+      console.log(xs[path.length]);
+    }
+    spawn(failAfterEcho(up.socket));
+    return up.response;
+  });
+  for (const path of ["/ok", "/throw", "/panic", "/ok"]) {
+    const got = await client(webServer.port, path, "ok");
+    console.log("serve", path, got.join(" "));
+  }
+  await webServer.shutdown();
+}
