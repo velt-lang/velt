@@ -61,6 +61,7 @@ pub(in crate::ownership::local_async) fn reaches(cx: &Ctx, w: &Why) -> String {
         Boundary::Mutex => "is put in a `Mutex` here, which other threads may lock",
         Boundary::Channel => "is sent on a channel here",
         Boundary::Settle => "settles a promise here, which another task may await",
+        Boundary::Install => "is installed on the workers here, and each worker runs its own copy",
     };
     // A holder of the closure's own kind (a function type the dynamic value was resolved to) says
     // nothing more than the closure itself.

@@ -35,7 +35,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use velt_common::{Diagnostic, Span};
+use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{
@@ -44,11 +44,10 @@ use crate::hir::{
 };
 use crate::ownership::local_closures::walk::{self, Visit};
 
-use super::labels::share_fix;
+use super::change_messages::{report, text};
 use super::reach::{constructor, plain, reached_locals, reaches};
 use super::record::writer;
 use super::targets::{any_apply_skip, Read};
-use super::Crossing;
 
 /// Bodies deeper than this are not followed.
 const MAX_DEPTH: u32 = 48;
@@ -169,60 +168,6 @@ pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
         }
         cx.defs[x.closure.0 as usize] = Some(Def::Fn(f));
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn report(
-    cx: &mut Ctx,
-    what: &str,
-    name: &str,
-    ty: TyId,
-    at: Span,
-    (place, via, site): (&str, Option<&str>, Option<&super::keyed::Site>),
-    x: &Crossing,
-) {
-    // `place` starts with the capture when it is written through it directly (`c.count`), and
-    // with `…` when it is reached through a value computed from it (`….visits`).
-    let direct = place == name || place.starts_with(&format!("{name}."));
-    let last = place
-        .rsplit_once('.')
-        .map(|(_, f)| f)
-        .filter(|f| !f.is_empty());
-    let field = match (last, direct) {
-        (Some(f), true) => format!("`{f}` of captured `{name}`"),
-        (Some(f), false) => format!("`{f}` of a value reached from captured `{name}`"),
-        (None, true) => format!("captured `{name}`"),
-        (None, false) => format!("a value reached from captured `{name}`"),
-    };
-    let through = match via {
-        Some(v) if direct => format!(" (`{v}` changes `{place}`)"),
-        Some(v) => format!(" (through `{v}`)"),
-        None => String::new(),
-    };
-    let fix = share_fix(cx, name, ty);
-    // A field of a new value fed by key: name the value and where it was stored, not a field
-    // the captured value does not have (#2081).
-    let msg = match site {
-        Some(s) => format!(
-            "this {what} changes `{place}`, which may be a value reached from captured `{name}`: {} stores one there by key, so it must stay on the task that created it",
-            s.text
-        ),
-        None => format!(
-            "this {what} changes {field}{through}, so it must stay on the task that created it"
-        ),
-    };
-    let mut d = Diagnostic::error(msg, at).with_label(x.at, x.label.clone());
-    if let Some(made) = x.made_dyn {
-        d = d.with_label(made, "made a dynamic value here");
-    }
-    if let Some(s) = site {
-        d = d.with_label(s.span, format!("stored here: {}", s.text));
-    }
-    let d = d
-    .with_note(format!(
-        "each call runs on another thread with its own copy of `{name}`, so the change would be lost: {fix}"
-    ));
-    cx.error(d);
 }
 
 /// Locals reaching a root: the root, and whether the local may hold the captured value itself
@@ -762,39 +707,4 @@ pub(super) fn callee_name(cx: &Ctx, d: DefId) -> Option<(String, bool)> {
     let short = name.rsplit('.').next().unwrap_or(name).to_string();
     let method = cx.try_fn(d).is_some_and(|i| i.this.is_some());
     Some((short, method))
-}
-
-/// Place `e` as written (`c.count`; `…` for a part computed by a call), for the message.
-fn text(cx: &Ctx, names: &[String], e: &Expr) -> String {
-    match &e.kind {
-        // A local of the compiler's (`<chain@…>` of an optional chain) is not written.
-        E::Local(l, _) => match names.get(l.0 as usize) {
-            Some(n) if !n.starts_with('<') => n.clone(),
-            _ => "…".to_string(),
-        },
-        E::Field { base, index, .. } => {
-            format!(
-                "{}.{}",
-                text(cx, names, base),
-                field_name(cx, base.ty, *index)
-            )
-        }
-        E::Index { base, .. } => format!("{}[…]", text(cx, names, base)),
-        E::UnwrapSome(base, _) | E::Downcast(base) | E::UnwrapVariant { expr: base, .. } => {
-            text(cx, names, base)
-        }
-        _ => "…".to_string(),
-    }
-}
-
-fn field_name(cx: &Ctx, t: TyId, index: u32) -> String {
-    match cx.ty.kind(t) {
-        TyKind::Adt(d, _) => match cx.info.get(d.0 as usize) {
-            Some(crate::defs::DefInfo::Adt(a)) => (a.fields.get(index as usize))
-                .map(|f| f.name.clone())
-                .unwrap_or_default(),
-            _ => String::new(),
-        },
-        _ => String::new(),
-    }
 }

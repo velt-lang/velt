@@ -129,6 +129,7 @@ pub(super) fn runs_program_code(i: I) -> Code {
         | I::ArraySwapNested
         | I::Subarray
         | I::ParamOrdering
+        | I::WorkerInstall
         | I::Hash
         | I::KeyEq
         | I::KeyOf

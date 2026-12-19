@@ -147,6 +147,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::ArraySwapNested
         | I::Subarray
         | I::ParamOrdering
+        | I::WorkerInstall
         | I::Hash
         | I::KeyEq
         | I::KeyOf

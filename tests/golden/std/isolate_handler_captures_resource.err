@@ -1,0 +1,3 @@
+isolate_handler_captures_resource.velt:15:33: error: this function is installed on the workers, which each get a copy of what it captures, but `store` can't be copied: `Store` owns a resource (`[Symbol.dispose]`) and has no `clone()`
+isolate_handler_captures_resource.velt:15:16: but it is installed on the workers here, and each worker runs its own copy
+  = note: give `Store` a `clone()` method that duplicates the resource (each worker then gets its own), or capture a shared one: `shared(new Mutex(…))`

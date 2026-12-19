@@ -20,6 +20,10 @@ pub(super) enum Boundary {
     Channel,
     /// A value that settles a promise, which another task may await.
     Settle,
+    /// Installed on the workers (`Intrinsic::WorkerInstall`, #5224): each worker runs its own copy,
+    /// made once. Not a crossing for the heap-by-type part (`Propagation::root`): what the value
+    /// reaches is copied with it, not shared with another thread.
+    Install,
 }
 
 /// Why a value crosses: the boundary, where (in the program when the boundary is in a library, std
@@ -171,5 +175,6 @@ crate::units::codec::enums! {
         2 => Mutex,
         3 => Channel,
         4 => Settle,
+        5 => Install,
     }
 }
