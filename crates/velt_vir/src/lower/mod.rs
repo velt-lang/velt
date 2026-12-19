@@ -424,6 +424,8 @@ struct FnLower<'c, 'h> {
     /// The next call lowered is awaited or spawned right away: its promise is not started
     /// (async_fn/start.rs).
     lazy_call: bool,
+    /// The return values of this synchronous function left unstarted (async_fn/lazy_return.rs).
+    lazy_returns: Vec<*const hir::Expr>,
     /// The next promise conversion lowered is an operand's before a later one that awaits: its
     /// wrapper awaits a view of the promise (async_fn/widen.rs, all_early.rs `converted_early`).
     view_widen: bool,

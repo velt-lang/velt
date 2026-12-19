@@ -6,6 +6,8 @@
 //! **Taken out, answered anew from the new program, and compared** (a different answer lowers
 //! the program whole); the answers a function's body decides:
 //! - `quiet`: whether a function runs user code (quiet.rs), from its body and its callees'.
+//! - `lazy_returns`: whether a synchronous function returns a call's promise unstarted
+//!   (async_fn/lazy_return.rs), from its body and its callees'.
 //! - `cpu_checks.known`: whether a call is a CPU check this build answers (cpu_checks.rs), from
 //!   the body of a function that only returns checks; transitive, so the whole map is compared.
 //! - `asyncs`: an async function's state (async_fn/), from its body.
@@ -92,6 +94,7 @@ use crate::vir;
 /// What [`Cx::forget_answers`] took out.
 pub(super) struct Asked {
     quiet: Vec<((DefId, quiet::Quiet), bool)>,
+    lazy_returns: Vec<(DefId, bool)>,
     states: Vec<((DefId, Vec<TyId>), Shape)>,
     envs: Vec<((DefId, Vec<TyId>), Shape)>,
     by_ref: FxHashSet<(DefId, Vec<TyId>)>,
@@ -169,6 +172,11 @@ impl Cx<'_> {
             .map(|(k, v)| (*k, *v))
             .collect();
         self.quiet.retain(|(d, _), _| !edited(*d));
+        let lazy_returns: Vec<_> = (self.lazy_returns.iter())
+            .filter(|(d, _)| edited(**d))
+            .map(|(d, r)| (*d, *r))
+            .collect();
+        self.lazy_returns.retain(|d, _| !edited(*d));
         let states: Vec<_> = (self.asyncs.iter())
             .filter(|((d, _), _)| edited(*d))
             .map(|(k, info)| (k.clone(), self.state_shape(info)))
@@ -199,6 +207,7 @@ impl Cx<'_> {
         };
         Asked {
             quiet,
+            lazy_returns,
             states,
             envs,
             by_ref,
@@ -216,6 +225,14 @@ impl Cx<'_> {
             if self.quiet_as(d, level) != was {
                 let name = name(self, d);
                 return Err(format!("the edit changes whether `{name}` runs user code"));
+            }
+        }
+        for (d, was) in asked.lazy_returns {
+            if self.returns_lazy(d) != was {
+                let name = name(self, d);
+                return Err(format!(
+                    "the edit changes whether `{name}` returns a promise unstarted"
+                ));
             }
         }
         for (key, was) in asked.states {

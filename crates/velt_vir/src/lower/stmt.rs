@@ -208,7 +208,14 @@ impl FnLower<'_, '_> {
     fn return_stmt(&mut self, e: Option<&hir::Expr>) {
         self.push_scope(ScopeKind::Temps);
         let v = e
-            .map(|e| self.consume(e))
+            .map(|e| {
+                // A call's promise returned unstarted (async_fn/lazy_return.rs).
+                self.lazy_call |= self.lazy_return(e);
+                let v = self.consume(e);
+                // Not taken in dead code (`expr`): it must not reach a later call.
+                self.lazy_call = false;
+                v
+            })
             .filter(|v| !matches!(v, Operand::Const(Const::Unit, _)));
         self.emit_return(v);
         self.pop_scope();
