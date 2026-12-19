@@ -100,7 +100,7 @@ async function servePlain<E>(
  * - by default, each worker accepts on a listener of its own where the OS spreads a port's
  *   connections over its listeners (`reusePortSpreads()`: Linux), else on the one listener;
  * - `shared`: each worker accepts on the one listener;
- * - `one`: one task accepts, and hands each connection to the workers in turn (`acceptSpread`).
+ * - `one`: one task accepts, and hands each connection to the workers in turn (`acceptOn`).
  */
 function acceptMode(): string {
   return process.env.VELT_SERVE_ACCEPT ?? "";
@@ -156,7 +156,7 @@ async function serveOn<E>(
   const reload = dev != null;
   // Spread over the workers when there are several, in a program with module state too (its
   // handlers that touch it take the module lock for each poll): each accepts the connections it
-  // serves (`acceptEach`), or one task hands them out (`acceptSpread`, `VELT_SERVE_ACCEPT=one`).
+  // serves (`acceptEach`), or one task hands them out (`acceptOn`, `VELT_SERVE_ACCEPT=one`).
   // With one, every connection is a promise of one task (`acceptAll`).
   let done: Promise<void>;
   const workers = listener.workers() as i64;
@@ -179,8 +179,10 @@ async function serveOn<E>(
     );
   } else if (workers > 1) {
     done = spawn(
-      acceptSpread(
+      acceptOn(
         listener,
+        -1,
+        workers,
         handler,
         maxHead,
         maxBody,
@@ -190,7 +192,6 @@ async function serveOn<E>(
         reload,
         h2,
         secure,
-        workers,
       ),
     );
   } else {
@@ -298,10 +299,65 @@ async function acceptEach<E>(
       for (let n: i64 = 0; n < workers; n++) {
         const l = n == 0 || others.length == 0 ? listener : others[n - 1];
         const loop = spawn(
-          acceptAll(l, handler, maxHead, maxBody, idle, limits, stopped, false, h2, secure),
+          acceptOn(l, n, workers, handler, maxHead, maxBody, idle, limits, stopped, false, h2, secure),
           { worker: n },
         );
         const task = scope.spawn(loop);
+      }
+    },
+    { cancelOnError: false },
+  );
+  if (reload) {
+    // Every connection finished: the program may stop for the next version.
+    drained();
+  }
+}
+
+/**
+ * `acceptAll` with each connection a task of its own pinned to worker `worker` (`acceptEach`'s
+ * loop of that worker, on a task pinned to it), or, with `worker` -1, to the `workers` workers in
+ * turn (`VELT_SERVE_ACCEPT=one`, #2744), so a connection stays on the worker it was given, as in
+ * thread-per-core servers. (A promise of this task, as `acceptAll`'s, would have every wake of a
+ * connection poll this task's node of it first: about 250 instructions a request more on four
+ * workers. Spawned unpinned, connections would all start on this worker and wait for the runtime
+ * to move them: a third less throughput on four workers.)
+ */
+async function acceptOn<E>(
+  listener: TcpListener,
+  worker: i64,
+  workers: i64,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  maxHead: i64,
+  maxBody: i64,
+  idle: i64,
+  limits: Limits,
+  stopped: AbortSignal,
+  reload: bool,
+  h2: H2Options | null,
+  secure: bool,
+): Promise<void> {
+  await taskScope(
+    async (scope: TaskScope<never>): Promise<void> => {
+      let backoff: i64 = 0;
+      let next: i64 = 0;
+      while (!stopped.aborted) {
+        try {
+          const conn = await listener.accept();
+          backoff = 0;
+          // A task from the call; the scope waits for its handle: nothing else awaits it.
+          const served = spawn(
+            connection(conn, handler, maxHead, maxBody, idle, limits, stopped, h2, secure),
+            { worker: worker >= 0 ? worker : next },
+          );
+          next = next + 1 == workers ? 0 : next + 1;
+          const task = scope.spawn(served);
+        } catch (e) {
+          if (stopped.aborted || (e instanceof IoError && e.code == "EBADF")) {
+            break;
+          }
+          backoff = backoff == 0 ? 5 : backoff >= 500 ? 1000 : backoff * 2;
+          await delay(backoff);
+        }
       }
     },
     { cancelOnError: false },
@@ -328,55 +384,3 @@ async function guarded(served: Promise<void>): Promise<void> {
   } catch (e) {}
 }
 
-/**
- * `acceptAll` for a program that spreads its connections over `workers` workers (#2744): each
- * connection is a task of its own, pinned to the workers in turn, so it stays on the worker it
- * was given, as in thread-per-core servers, and the connections share every core. (Started here
- * and handed to `scope.spawn`, as `acceptAll` does, a connection keeps running on this task;
- * spawned unpinned, they would all start on this worker and wait for the runtime to move them, a
- * third less throughput on four workers.)
- */
-async function acceptSpread<E>(
-  listener: TcpListener,
-  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
-  maxHead: i64,
-  maxBody: i64,
-  idle: i64,
-  limits: Limits,
-  stopped: AbortSignal,
-  reload: bool,
-  h2: H2Options | null,
-  secure: bool,
-  workers: i64,
-): Promise<void> {
-  await taskScope(
-    async (scope: TaskScope<never>): Promise<void> => {
-      let backoff: i64 = 0;
-      let next: i64 = 0;
-      while (!stopped.aborted) {
-        try {
-          const conn = await listener.accept();
-          backoff = 0;
-          // A task from the call; the scope waits for its handle: nothing else awaits it.
-          const served = spawn(
-            connection(conn, handler, maxHead, maxBody, idle, limits, stopped, h2, secure),
-            { worker: next },
-          );
-          next = next + 1 == workers ? 0 : next + 1;
-          const task = scope.spawn(served);
-        } catch (e) {
-          if (stopped.aborted || (e instanceof IoError && e.code == "EBADF")) {
-            break;
-          }
-          backoff = backoff == 0 ? 5 : backoff >= 500 ? 1000 : backoff * 2;
-          await delay(backoff);
-        }
-      }
-    },
-    { cancelOnError: false },
-  );
-  if (reload) {
-    // Every connection finished: the program may stop for the next version.
-    drained();
-  }
-}
