@@ -107,12 +107,18 @@ export function cycleRelease(obj: usize, desc: usize): bool {
     st64(obj - 8, w - 1);
     return false;
   }
-  // The last reference of a possible root: its dispose and fields go now, as at any last
-  // reference; its block stays in the root set, with no count, until the next collection. No
-  // collection starts while they go (a release among them may record the threshold's root): it
-  // would take the object as a live root and trace fields half released. One that is due runs
-  // after.
+  // The last reference of a possible root. When it is the root set's newest entry (shared for a
+  // moment, then released), the entry goes and the caller frees the object inline, as an
+  // unbuffered one.
   const rs = ownSet();
+  if (ld(rs + rt.RS_BUSY) === 0 && rt.popIfLast(rs, obj)) {
+    st64(obj - 8, w & ~RC_BUFFERED);
+    return true;
+  }
+  // Otherwise its dispose and fields go now, as at any last reference; its block stays in the
+  // root set, with no count, until the next collection. No collection starts while they go (a
+  // release among them may record the threshold's root): it would take the object as a live root
+  // and trace fields half released. One that is due runs after.
   const busy = ld(rs + rt.RS_BUSY);
   st(rs + rt.RS_BUSY, 1);
   dropNow(obj, desc);

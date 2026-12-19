@@ -106,12 +106,10 @@ describe("the cycle collector", () => {
     cycleCollect();
     expect(live() - before).toBe(1);
     expect(count(kept)).toBe(1);
-    // The garbage's release of `kept` left it shared no more but buffered: its last release
-    // drops it, and its block goes at the next collection.
+    // The garbage's release of `kept` left it shared no more but buffered, the root set's newest
+    // entry: its last release takes the entry back and frees it at once.
     expect(isBuffered(kept)).toBe(true);
     release(kept);
-    expect(live() - before).toBe(1);
-    cycleCollect();
     expect(live() - before).toBe(0);
   });
 
@@ -123,12 +121,34 @@ describe("the cycle collector", () => {
     retain(a);
     release(a);
     expect(isBuffered(a)).toBe(true);
+    // A newer possible root: `a`'s entry is not the newest.
+    const other = newObj(0, 0, 0);
+    retain(other);
+    release(other);
     // Its last reference: its fields go now, its block at the collection.
     release(a);
-    expect(live() - before).toBe(1);
+    expect(live() - before).toBe(2);
     expect(count(a)).toBe(0);
+    release(other);
     cycleCollect();
     expect(live() - before).toBe(0);
+  });
+
+  it("frees a possible root at once when its last reference goes while it is the newest", () => {
+    setUp();
+    const rs = ownSet();
+    const roots = rootCount(rs);
+    const before = live();
+    const runs = cycleCollections();
+    const child = newObj(0, 0, 0);
+    const a = newObj(child, 0, 0);
+    retain(a);
+    release(a);
+    expect(rootCount(rs) - roots).toBe(1);
+    release(a);
+    expect(live() - before).toBe(0);
+    expect(rootCount(rs) - roots).toBe(0);
+    expect(cycleCollections() - runs).toBe(0);
   });
 
   it("runs a collection by itself once a task has recorded enough possible roots", () => {

@@ -7,7 +7,7 @@
 // A root set is a block of the C library's (weak_mem.velt `alloc`), outside the leak counters,
 // as the collector's graph is.
 
-import { alloc, free, ld, st, vat, vecFree, vecLen, vecPush } from "./weak_mem";
+import { alloc, free, ld, st, vat, vecAt, vecFree, vecLen, vecPop, vecPush } from "./weak_mem";
 import { ownerSet, setOwnerSet } from "#cycles-owner";
 
 /** The roots: a vector of pairs (object, descriptor). */
@@ -49,6 +49,22 @@ export function record(rs: usize, o: usize, d: usize): bool {
   vecPush(rs + RS_ENTRIES, o);
   vecPush(rs + RS_ENTRIES, d);
   return ld(rs + RS_BUSY) === 0 && rootCount(rs) >= ld(rs + RS_THRESHOLD);
+}
+
+/**
+ * Removes object `o`'s pair from `rs` when it is the newest one; whether it was. A possible root
+ * whose last reference goes soon after it was recorded (a value shared for a moment) is usually
+ * the newest.
+ */
+export function popIfLast(rs: usize, o: usize): bool {
+  const f = rs + RS_ENTRIES;
+  const n = vecLen(f);
+  if (n === 0 || vecAt(f, n - 2) !== o) {
+    return false;
+  }
+  vecPop(f);
+  vecPop(f);
+  return true;
 }
 
 /** Takes the roots of `rs` (a vector of pairs, or 0), leaving it empty for new ones. */
