@@ -51,6 +51,7 @@ mod order;
 mod signed;
 mod terms;
 mod transfer;
+mod whole;
 
 use domain::{meet, unsigned, widen, State, WIDEN_AFTER};
 use edges::{decide, edge_states};
@@ -151,7 +152,8 @@ fn has_repeated_read_check(func: &Function) -> bool {
         let v = pl.local.0 as usize;
         match rv {
             Rvalue::Cast(op, Ty::U64) => {
-                signed[v] |= local(op).is_some_and(|l| func.locals[l].ty.is_signed());
+                signed[v] |= local(op)
+                    .is_some_and(|l| func.locals[l].ty.is_signed() || func.locals[l].ty == Ty::F64);
             }
             Rvalue::Use(op) => signed[v] |= local(op).is_some_and(|l| signed[l]),
             _ => {}
@@ -287,16 +289,21 @@ fn thread_bool_copies(func: &mut Function) -> bool {
     changed
 }
 
-/// Most blocks times tracked locals the analysis takes on.
+/// Most blocks times tracked locals live at once (`most_live`) the analysis takes on.
 const MAX_WORK: usize = 50_000;
 
 /// The branches whose comparison is decided, and to what.
 fn analyse(aggs: &[AggLayout], appends: &[bool], func: &Function) -> Vec<(usize, bool)> {
     let n = func.blocks.len();
-    let tracked = tracked_locals(func);
-    // Each visit meets states of up to one value per tracked local: past this size the
-    // analysis costs more compile time than its decisions are worth.
-    if n * tracked.iter().filter(|t| **t).count() > MAX_WORK {
+    let whole = whole::whole_locals(func);
+    let tracked = tracked_locals(func, &whole);
+    // Each visit meets states of up to one value per tracked local live there (`live::prune`):
+    // past this size the analysis costs more compile time than its decisions are worth.
+    if n > MAX_WORK {
+        return vec![];
+    }
+    let live = live::live_in(func);
+    if n * most_live(&live, &tracked) > MAX_WORK {
         return vec![];
     }
     let frozen = frozen_fields(aggs, func);
@@ -324,6 +331,7 @@ fn analyse(aggs: &[AggLayout], appends: &[bool], func: &Function) -> Vec<(usize,
         addr_of,
         escaped,
         built: terms::constant_aggregates(func),
+        whole,
     };
     let mut ins: Vec<Option<State>> = vec![None; n];
     let mut arrivals = vec![0u32; n];
@@ -336,7 +344,6 @@ fn analyse(aggs: &[AggLayout], appends: &[bool], func: &Function) -> Vec<(usize,
     // pending one first: a block's predecessors outside loops are done before it, so most blocks
     // are visited once or twice.
     let (rank, heads) = order::visit_order(func, &rpo_rank(func));
-    let live = live::live_in(func);
     let mut work = std::collections::BTreeSet::new();
     work.insert((rank[0], 0usize));
     let mut budget = n * 16;
@@ -403,13 +410,35 @@ fn analyse(aggs: &[AggLayout], appends: &[bool], func: &Function) -> Vec<(usize,
     decisions
 }
 
+/// The most tracked locals live at a block's entry (`live` per block, as bits): what a state
+/// holds values and facts of at most, the rest pruned (`live::prune`). In a large function most
+/// tracked locals are an index check's temporaries, live for a block or two.
+fn most_live(live: &[Vec<u64>], tracked: &[bool]) -> usize {
+    let mut bits = vec![0u64; tracked.len().div_ceil(64)];
+    for (i, _) in tracked.iter().enumerate().filter(|(_, t)| **t) {
+        bits[i / 64] |= 1 << (i % 64);
+    }
+    (live.iter())
+        .map(|b| {
+            (b.iter().zip(&bits))
+                .map(|(x, y)| (x & y).count_ones() as usize)
+                .sum::<usize>()
+        })
+        .max()
+        .unwrap_or(0)
+}
+
 /// Locals this pass reasons about: integers and bools never given away by address (signed ones
 /// as casts of unsigned values, and as the `u64` they are cast to).
-fn tracked_locals(func: &Function) -> Vec<bool> {
+fn tracked_locals(func: &Function, whole: &[bool]) -> Vec<bool> {
+    let bounds = whole::bounds_of_whole(func, whole);
     let mut t: Vec<bool> = func
         .locals
         .iter()
-        .map(|l| unsigned(l.ty) || l.ty.is_signed() || l.ty == Ty::Bool)
+        .enumerate()
+        .map(|(i, l)| {
+            unsigned(l.ty) || l.ty.is_signed() || l.ty == Ty::Bool || whole[i] || bounds[i]
+        })
         .collect();
     for b in &func.blocks {
         for s in &b.stmts {
@@ -534,3 +563,6 @@ mod append_tests;
 
 #[cfg(test)]
 mod loop_tests;
+
+#[cfg(test)]
+mod whole_tests;

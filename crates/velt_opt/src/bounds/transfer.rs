@@ -39,9 +39,16 @@ pub(super) struct Cx<'a> {
     pub(super) escaped: Vec<bool>,
     /// Per local: the constants of its one assignment (`terms::constant_aggregates`).
     pub(super) built: Vec<Option<Vec<Option<i128>>>>,
+    /// Per local: whether it is a double that only holds whole numbers (`whole`).
+    pub(super) whole: Vec<bool>,
 }
 
 impl Cx<'_> {
+    /// Whether local `l` is a whole double (`whole`).
+    pub(super) fn is_whole(&self, l: u32) -> bool {
+        self.whole.get(l as usize).copied().unwrap_or(false)
+    }
+
     /// Whether the analysis may name local `l`.
     pub(super) fn tracks(&self, l: u32) -> bool {
         self.tracked.get(l as usize).copied().unwrap_or(false)
@@ -74,7 +81,7 @@ impl Cx<'_> {
             .func
             .locals
             .get(s as usize)
-            .is_some_and(|l| l.ty.is_signed())
+            .is_some_and(|l| l.ty.is_signed() || l.ty == Ty::F64)
         {
             kill(st, self.signed_term(s));
             kill(st, self.pos_term(s));
@@ -334,6 +341,10 @@ pub(super) fn transfer_stmt(cx: &Cx, tracked: &[bool], st: &mut State, s: &Stmt)
         return;
     }
     let ty = cx.func.locals[v as usize].ty;
+    if ty == Ty::F64 {
+        super::whole::assigned(cx, st, v, rv);
+        return;
+    }
     if ty.is_signed() {
         let from = match rv {
             Rvalue::Cast(Operand::Copy(src), _) if src.proj.is_empty() => Some(src.local.0),
@@ -425,7 +436,8 @@ pub(super) fn transfer_stmt(cx: &Cx, tracked: &[bool], st: &mut State, s: &Stmt)
                 .map(|k| Cond { c: v, ..k.clone() }),
             _ => None,
         };
-        let signed_cond = super::signed::condition(cx, v, rv);
+        let signed_cond =
+            super::signed::condition(cx, v, rv).or_else(|| super::whole::condition(cx, v, rv));
         kill(st, v);
         if let Some(c) = cond {
             if !mentions(&c.a, v) && !mentions(&c.b, v) {
@@ -573,14 +585,31 @@ pub(super) fn eval(cx: &Cx, st: &State, rv: &Rvalue, ty: Ty) -> Option<Val> {
     }
     match rv {
         Rvalue::Use(op) => val_of(cx, st, op),
-        // A signed local sign-extended to 64 bits is its term (`Cx::signed_term`).
+        // A whole double as `u64` saturates at 0: `max(w, 0)` (`whole`).
+        Rvalue::Cast(Operand::Copy(p), Ty::U64)
+            if ty == Ty::U64
+                && p.proj.is_empty()
+                && cx.tracks(p.local.0)
+                && cx.is_whole(p.local.0) =>
+        {
+            Some(super::whole::cast_value(cx, st, p.local.0))
+        }
+        // A signed local sign-extended to 64 bits is its term (`Cx::signed_term`), or the
+        // interval it is known in when that is not below 0 (a counter below a constant count:
+        // `fields::eq_of` keeps the equality with the term).
         Rvalue::Cast(Operand::Copy(p), _)
             if ty == Ty::U64
                 && p.proj.is_empty()
                 && cx.tracks(p.local.0)
                 && cx.func.locals[p.local.0 as usize].ty.is_signed() =>
         {
-            Some(val_of_local(st, cx.signed_term(p.local.0)))
+            let l = p.local.0;
+            Some(match st.signed.ivs.get(&l) {
+                Some(&(lo, hi)) if lo >= 0 && hi < i128::from(i64::MAX) => {
+                    Val { base: None, lo, hi }
+                }
+                _ => val_of_local(st, cx.signed_term(l)),
+            })
         }
         Rvalue::Cast(op, _) => {
             // A widening of an unsigned value keeps it; anything else is unknown.

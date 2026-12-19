@@ -446,10 +446,57 @@ fn an_address_taken_local_proves_nothing() {
 
 #[test]
 fn a_function_past_the_work_limit_is_not_analysed() {
-    // The same check, in a function padded with unreachable blocks and comparisons of fresh
-    // locals until blocks times tracked locals passes `MAX_WORK`: the analysis is skipped, so
-    // the check that it decides above stays.
+    // The same check, in a function padded with unreachable blocks and fresh locals assigned in
+    // the first block and compared in the check's block, so that all are live in the blocks
+    // between, until blocks times tracked locals live at once passes `MAX_WORK`: the analysis is
+    // skipped, so the check that it decides above stays.
     let (mut p, b2) = check_program(126, false);
+    let f = &mut p.funcs[0];
+    let pad = MAX_WORK.isqrt() + 10;
+    let first = f.locals.len() as u32;
+    for _ in 0..pad {
+        f.locals.push(LocalDecl {
+            ty: Ty::U64,
+            name: None,
+            debug: None,
+        });
+        f.locals.push(LocalDecl {
+            ty: Ty::Bool,
+            name: None,
+            debug: None,
+        });
+    }
+    for i in 0..pad as u32 {
+        let (x, t) = (Local(first + 2 * i), Local(first + 2 * i + 1));
+        f.blocks[0].stmts.insert(
+            0,
+            Stmt::Assign(Place::local(x), Rvalue::Use(int(1, Ty::U64))),
+        );
+        f.blocks[b2.0 as usize].stmts.insert(
+            0,
+            Stmt::Assign(
+                Place::local(t),
+                bin(BinOp::Lt, copy_local(x), int(7, Ty::U64)),
+            ),
+        );
+        f.blocks.push(velt_vir::vir::BasicBlock {
+            stmts: vec![],
+            term: Terminator::Return(int(0, Ty::U64)),
+        });
+    }
+    f.locs.clear();
+    let blocks = f.blocks.len();
+    assert!(blocks * pad > MAX_WORK, "the padding passes the limit");
+    run(&[], &mut p.funcs[0]);
+    assert_eq!(decided(&p.funcs[0], b2), None);
+}
+
+#[test]
+fn locals_live_for_a_block_or_two_leave_a_large_function_analysed() {
+    // The same padding, each local compared in the block it is assigned in (an index check's
+    // temporaries): as many locals as above, few live at once, so the check is decided.
+    let (mut p, b2) = check_program(126, false);
+    let orig = p.clone();
     let f = &mut p.funcs[0];
     let pad = MAX_WORK.isqrt() + 10;
     let first = f.locals.len() as u32;
@@ -485,7 +532,11 @@ fn a_function_past_the_work_limit_is_not_analysed() {
     }
     f.locs.clear();
     let blocks = f.blocks.len();
-    assert!(blocks * pad > MAX_WORK, "the padding passes the limit");
+    assert!(blocks * pad > MAX_WORK, "as many tracked locals as above");
     run(&[], &mut p.funcs[0]);
-    assert_eq!(decided(&p.funcs[0], b2), None);
+    assert_valid(&p);
+    assert!(decided(&p.funcs[0], b2).is_some());
+    for (len, b) in [(200, 60), (200, 73), (300, 172), (128, 0)] {
+        assert_eq!(run_check(&p, len, b), run_check(&orig, len, b));
+    }
 }
