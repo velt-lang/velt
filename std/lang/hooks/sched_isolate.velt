@@ -98,20 +98,33 @@ function notCopied(slot: u64): never {
 /** The next access of module state on this thread takes the snapshot (velt/task's install). */
 export function ask(): void {
   if (ib.COPIES.load("acquire") !== 0) {
-    panic(
-      "installOnWorkers: the workers' copies of module state are made already; install every value before the first request",
-    );
+    tooLate();
   }
   ASKED.set(1);
 }
 
+/** An install after a worker's copy was made, or began: the copies can't change any more. */
+@noInline
+function tooLate(): never {
+  panic(
+    "installOnWorkers: the workers' copies of module state are made already; install every value before the first request",
+  );
+}
+
 /**
  * Takes the snapshot of block `p` of `desc` (the module lock held: nothing changes it meanwhile):
- * its initialized slots copied with copy glue `copy`, in one transfer.
+ * its initialized slots copied with copy glue `copy`, in one transfer. Under the lock of the
+ * copies (`MAKING`): a worker making its copy reads the snapshot this replaces, and one that began
+ * since the install asked (`ask`) refuses it.
  */
 @noInline
 function snapshot(desc: usize, copy: usize, p: usize): void {
   ASKED.set(0);
+  lock();
+  if (ib.COPIES.load("relaxed") !== 0) {
+    unlock();
+    tooLate();
+  }
   const old = ib.SNAP_BLOCK.load("acquire") as usize;
   if (old !== 0) {
     // An install before any copy was made: the newer snapshot replaces it.
@@ -133,6 +146,7 @@ function snapshot(desc: usize, copy: usize, p: usize): void {
   ib.SNAP_COPY.store(copy as u64, "relaxed");
   ib.SNAP_READY.store(n, "relaxed");
   ib.SNAP_BLOCK.store(s as u64, "release");
+  unlock();
 }
 
 /** Worker `e`'s copy of the module state of `desc`, made from the snapshot if it has none. */
@@ -149,6 +163,8 @@ function ensure(e: usize, desc: usize): void {
     unlock();
     panic("ICE: module state reached in a worker's isolate without a snapshot");
   }
+  // Counted as made from here on: an install now refuses to replace the snapshot (`snapshot`).
+  ib.COPIES.add(1, "release");
   const n = ib.SNAP_READY.load("relaxed");
   const b = ib.newBlock(desc);
   hookCall("xfer_begin");
@@ -158,7 +174,6 @@ function ensure(e: usize, desc: usize): void {
   }
   fi.copyIdentities(atomicAddress(ib.SNAP_IDS), e + isoF.E_ISO_IDS, e + isoF.E_ISO_PROPS);
   hookCall("xfer_end");
-  ib.COPIES.add(1, "release");
   unlock();
   m.st(e + isoF.E_ISO_BLOCK, b);
   m.st(e + isoF.E_ISO_READY, n as usize);
