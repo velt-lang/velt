@@ -1,6 +1,7 @@
-//! Interface values (`any` above all) holding a string, a number or a boolean (#2057), or a value
+//! Interface values (`any` above all) holding a string, a number or a boolean (#2057), a value
 //! type that owns parts and is never changed in place (`ShareKind::Value`: above all an object
-//! literal no field of which is assigned, #4045).
+//! literal no field of which is assigned, #4045), a function value, or a value that owns nothing
+//! and is never written in place (a symbol, `boolean | undefined`; not a struct or a tuple).
 //!
 //! **Shared boxes.** Such a value's data pointer is a heap box holding it. The value never
 //! changes in place, so the box is counted (the count in front of the value, as a counted
@@ -40,8 +41,23 @@ impl Cx<'_> {
         }
         match self.kind(ty) {
             TyKind::Str | TyKind::Float(_) | TyKind::Int(_) | TyKind::Bool => !self.boxed(ty),
-            _ => self.share_kind(ty) == ShareKind::Value,
+            _ => match self.share_kind(ty) {
+                // A function value never changes in place either: a shared box keeps its
+                // environment, so the copies are the same function (`f === g`).
+                ShareKind::Value | ShareKind::Closure => true,
+                ShareKind::Plain => self.immutable_plain(ty),
+                _ => false,
+            },
         }
+    }
+
+    /// Is `ty` a value that owns nothing and that nothing writes in place: a symbol, a
+    /// literal type, an option or union of such values (`boolean | undefined`)? Not a struct
+    /// or a tuple, whose fields can be assigned through any copy of the box.
+    fn immutable_plain(&mut self, ty: TyId) -> bool {
+        !matches!(self.kind(ty), TyKind::Adt(..) | TyKind::Tuple(_))
+            && !self.boxed(ty)
+            && self.in_place_parts(ty).is_empty()
     }
 }
 
