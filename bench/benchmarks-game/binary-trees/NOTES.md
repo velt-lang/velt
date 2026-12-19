@@ -28,10 +28,10 @@ Timings are in [../RESULTS.md](../RESULTS.md).
 - **Per-node allocation.** `main` allocates and frees 2^(d+1) nodes one by one through the
   runtime's mimalloc (`velt_heap_alloc` / `velt_heap_free` call `mi_malloc` / `mi_free` directly).
   `bottomUpTree` compiles to the same instructions as Rust's `bottom_up_tree` apart from the
-  allocator call, and `main` uses less CPU than Rust's `Box` + mimalloc version
-  (`binary-trees_box`). Against Rust #5, whose bumpalo arena turns each allocation into a pointer
-  bump and frees a whole tree at once, `main` takes 3.4× the CPU.
-- **Arena.** `main_arena` does what Rust #5 does and uses 0.94× the CPU of the single-threaded
+  allocator call, and `main` takes about the same CPU as Rust's `Box` + mimalloc
+  version (`binary-trees_box`). Against Rust #5, whose bumpalo arena turns each allocation into a pointer
+  bump and frees a whole tree at once, `main` takes 2.4× the CPU.
+- **Arena.** `main_arena` does what Rust #5 does and uses 0.96× the CPU of the single-threaded
   Rust.
 - **Multi-threaded.** `main_mt.velt` has one task per depth (9 equal tasks, like Node #6 and
   Go #2), while Rust #5 also splits each depth's iterations with rayon. Splitting each depth into

@@ -32,11 +32,11 @@ at N = 5500, both Velt backends included.
 
 Timings are in [../RESULTS.md](../RESULTS.md).
 
-- **`main.velt` (1.75× Rust CPU) and `main_mt.velt`: one dependency chain per row.** The
+- **`main.velt` (2.06× Rust CPU) and `main_mt.velt`: one dependency chain per row.** The
   Node #1 shape sums each row into one accumulator, so the loop runs at the latency of a
   dependent `fadd` chain. Rust #5 computes two rows at once, each in two lanes (even/odd `j`):
   four independent sums, which LLVM turns into `fdiv.2d`. A Rust program with exactly the
-  `main.velt` loops runs at parity with it; `main_opt.velt` (the Rust #5 shape) is within 1.18×
+  `main.velt` loops runs at parity with it; `main_opt.velt` (the Rust #5 shape) is within 1.30×
   of Rust. LLVM hoists the bounds check of `u[j]` out of the loop (loop versioning), so no bounds
   checks remain in the hot loop.
 - **`/ 2` on `i64`.** `(i + j) * (i + j + 1)` can wrap, so a range analysis cannot prove it
@@ -45,5 +45,6 @@ Timings are in [../RESULTS.md](../RESULTS.md).
 - **`main_mt.velt` peak RSS** grows with the worker count, not with N (each task allocates a
   copy of the input vector and a result array on its worker thread, and mimalloc keeps freed
   pages per thread).
-- **Cranelift** does not vectorize the `F64x2` lanes (`main_opt.velt` 1.2× LLVM, `main.velt`
-  1.5×).
+- **Cranelift** does not vectorize the `F64x2` lanes, and `main_opt.velt` takes 5.6× the CPU of
+  LLVM (`main.velt` 1.4×): every sum is written to the stack as two 8-byte stores and read back
+  with one 16-byte load in each iteration.

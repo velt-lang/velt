@@ -1,0 +1,39 @@
+// The walk at a lock's `with` of a value holding function values (glue/many.rs, #2438): a value
+// of 50 handlers, under the walk's budget, and a list of 2,000 objects with a function each, past
+// it (the scoped walk from the root). Rows: cachegrind of each `--release` build, base and head.
+class Handlers {
+  fs: (() => number)[] = [];
+}
+
+class Item {
+  next: Item | null = null;
+  f: () => number = () => 2;
+}
+
+function main(): void {
+  const h = shared(new Mutex<Handlers>(new Handlers()));
+  h.with((v) => {
+    for (let i = 0; i < 50; i++) {
+      v.fs.push(() => i);
+    }
+  });
+  let n = 0;
+  for (let r = 0; r < 20000; r++) {
+    n += h.with((v) => v.fs.length);
+  }
+  const l = shared(new Mutex<Item>(new Item()));
+  l.with((head) => {
+    let cur = head;
+    for (let i = 0; i < 2000; i++) {
+      const it = new Item();
+      cur.next = it;
+      cur = it;
+    }
+  });
+  for (let r = 0; r < 200; r++) {
+    n += l.with((head) => head.f());
+  }
+  console.log(n);
+}
+
+main();
