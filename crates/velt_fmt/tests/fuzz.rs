@@ -291,7 +291,8 @@ fn jsx_tag_byte(
 
 /// Does a `<` at `i` start a JSX element? Approximates the parser, which starts one where an
 /// expression starts and a name or `>` follows, unless it is a generic arrow (`<T,`, `<T extends`,
-/// or `<T>(` with `=>` later on the line, as `velt fmt` prints them).
+/// or `<T>(` with `=>` later on the line, as `velt fmt` prints them) or an optional method's
+/// type parameters (`m?<T>(`).
 fn jsx_may_start(bytes: &[u8], i: usize) -> bool {
     let next = bytes.get(i + 1).copied().unwrap_or(0);
     if !(next.is_ascii_alphabetic() || matches!(next, b'_' | b'$' | b'>')) {
@@ -309,10 +310,14 @@ fn jsx_may_start(bytes: &[u8], i: usize) -> bool {
     let after_name = rest.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
     let after_name = after_name.trim_start();
     let line = after_name.split('\n').next().unwrap_or("");
+    // An optional method's type parameters (`map?<T>(x: T): T;`): `?` right after the name.
+    let optional_method = i >= 2
+        && bytes[i - 1] == b'?'
+        && (bytes[i - 2].is_ascii_alphanumeric() || matches!(bytes[i - 2], b'_' | b'$'));
     let generic = after_name.len() < rest.len()
         && (after_name.starts_with(',')
             || after_name.starts_with("extends ")
-            || (after_name.starts_with(">(") && line.contains("=>")));
+            || (after_name.starts_with(">(") && (optional_method || line.contains("=>"))));
     operand_expected && !generic
 }
 
@@ -426,6 +431,20 @@ fn jsx_text_and_attribute_strings_are_not_perturbed() {
     assert!(points.contains(&after("{f(")), "{points:?}");
     assert!(points.contains(&after("(b,")), "{points:?}");
     assert!(points.contains(&after("<T,")), "{points:?}");
+}
+
+/// An optional method's type parameters (`map?<T>(x: T): T;`) start no JSX element: the code
+/// after them is still code, and a later template stays opaque.
+#[test]
+fn an_optional_generic_method_starts_no_jsx() {
+    let src = "class H {\n  map?<T>(x: T): T;\n}\nconst f = (k: string): string => `got ${k}`;\nf(1, 2);\n";
+    let points: Vec<usize> = insertion_points(src)
+        .into_iter()
+        .map(|(at, _, _)| at)
+        .collect();
+    let after = |needle: &str| src.find(needle).unwrap() + needle.len();
+    assert!(!points.contains(&after("${")), "{points:?}");
+    assert!(points.contains(&after("f(1,")), "{points:?}");
 }
 
 #[test]

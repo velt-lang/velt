@@ -14,6 +14,7 @@ import { serveHttp, serveHttpPlain } from "./serve";
 import { HttpServeOptions } from "./serve_options";
 import { HttpServer } from "./server";
 import { ServeInfo } from "./serve_info";
+import { closeFailedSocket } from "./websocket/failed";
 
 /**
  * Binds `host:port` (default host 127.0.0.1; port 0 picks a free port) and serves `handler` in
@@ -68,6 +69,8 @@ async function serveOne<E, F>(
     res = await handler(serverRequest(received), new ServeInfo(received));
   } catch (e) {
     console.error("request handler failed:", e);
+    // A WebSocket it accepted (`upgradeWebSocket`) before it threw is closed (1011).
+    await closeFailedSocket(out);
   }
   received.release();
   await answer(res, out);

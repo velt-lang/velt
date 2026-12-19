@@ -39,6 +39,12 @@ macro_rules! with_object_hooks {
             any_ctor_name_unsupported => lang_hooks_any_object, "anyCtorNameUnsupported", sig((&string) -> string);
             /// `delete o.k` / `delete o[k]` of an `any` that is no proxy (`velt_sema` `proxy.rs`).
             any_delete_member => lang_hooks_any_object, "anyDeleteMember", sig((&any, &any) -> bool);
+            /// `delete o.k` / `delete o[k]` of an `any` that is no proxy, strict code: `""`, or the
+            /// message of Node's `TypeError` the site throws (`velt_sema` `proxy.rs`).
+            any_delete_checked => lang_hooks_any_object, "anyDeleteChecked", sig((&any, &any) -> string);
+            /// `delete o.k` / `delete o[k]` of an `any` that is no proxy, strict code, in a program that
+            /// defines no properties: Node's `TypeError` as a runtime fault (`text_faults.rs`).
+            any_delete_fault => lang_hooks_any_object, "anyDeleteFault", sig((&any, &any) -> bool throws TypeError);
             /// `Object.prototype.hasOwnProperty` as a value (`object_prototypes.rs`, `velt_vir` `any_proxy.rs`).
             has_own_property => lang_hooks_any_object, "HasOwnProperty", class, lowered;
 

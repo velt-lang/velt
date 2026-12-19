@@ -87,7 +87,7 @@ structs! {
     Namespace { name, items, declare }
     Augment { module, items }
     // decls
-    Field { name, ty, default, readonly, optional, is_private, is_static, decorators, span }
+    Field { name, ty, default, readonly, optional, is_private, is_static, decorators, declared_only, span }
     Method { decl, is_static, is_private, is_getter, is_setter, is_override, is_abstract, is_property }
     TypeDecl {
         name, generics, extends, implements, fields, constructor, ctor_visibility, methods,

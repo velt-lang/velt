@@ -56,12 +56,6 @@ const KNOWN: &[(&str, Kind)] = &[
     // `catch` around `a(1)` may catch an `E2`; without them `F`'s set is `E1` alone, and the
     // `instanceof E2` test is rejected as always false. The same before #2590: #2602.
     ("site_vars_identity/review_u1.velt", Kind::Builds(true)),
-    // `F | K` of two aliases of one function type: with variables the members are twins and
-    // their sets one (`union_with`), without them `F`'s set is `E1` and `K`'s `E2`: #5181.
-    (
-        "site_vars_identity/review_rv6_u5.velt",
-        Kind::Vir("string | (i64) => i64::string"),
-    ),
     // A store a check without variables misses (an argument after a spread), so its VIR differs,
     // before #2590 too: #2603.
     (
@@ -164,6 +158,11 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/fn_array_throws.velt",
         Kind::Vir("spreadAsync::{closure#4} env"),
     ),
+    // A class field `f: (() => Promise<i64>) | null` written without `throws`, given async
+    // closures (#2438): with variables, what they reject with is solved in a second check, as
+    // for `fn_type_decided_rest` above; without them it is known in the first (#2602). The VIR
+    // is the same.
+    ("golden/lang/lock_walk_budget_finds.velt", Kind::Rounds),
 ];
 
 /// Where the VIR starts in what [`vir`] returns for a program that builds.

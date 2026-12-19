@@ -15,8 +15,9 @@
 // ever. The task outlives every such entry wherever the holder lives: the hub is freed, its
 // entries with it, before its node gives back its task's reference (sched_share_drop.velt
 // `free`).
-// Not listed: a node whose original is handed to another task and still held there (its node may
-// be dropped there), a hub that settled, a node of `main`'s root task. A node leaves the list as
+// Not listed: a hub that settled, a node of `main`'s root task. A node whose original is handed to
+// another task and still held there is listed too: it leaves the list before the roles are gone,
+// which is when that holder may drop it there (sched_share_drop.velt `release`, #4153). A node leaves the list as
 // any listed one does (it finishes, or is given up), and when a holder of it is handed to another
 // task (`handedOver`); its entries take their references back then (`unlisted`).
 
@@ -103,10 +104,14 @@ export function list(task: usize, n: usize): void {
   sweep(task, h);
 }
 
-/** May the node of hub `h` be listed: not settled, nor away, nor its original handed over? */
+/**
+ * May the node of hub `h` be listed: not settled, nor away? Its original may be handed to another
+ * task and held there (#4153): that holder frees the node and the hub on its task only once the
+ * roles are gone, and the last role's release takes the node off this list first, on this task's
+ * thread (sched_share_drop.velt `release`).
+ */
 function open(h: usize): bool {
-  const hf = m.load32(h + sh.H_FLAGS);
-  return (hf & (sh.DONE | sh.AWAY)) === 0 && (hf & (sh.ORIG_OUT | sh.ORIG_GONE)) !== sh.ORIG_OUT;
+  return (m.load32(h + sh.H_FLAGS) & (sh.DONE | sh.AWAY)) === 0;
 }
 
 /**

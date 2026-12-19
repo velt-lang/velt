@@ -1,0 +1,83 @@
+// http-server's connection read buffer (http1/parser.velt) over a real socket: it grows while
+// input fills it and goes back to its first size once the connection waits idle.
+import { Parser } from "../src/http1/parser";
+import { connect, listen, TcpStream } from "velt/net";
+import { describe, expect, it } from "velt/test";
+
+/// Reads everything `conn` sends until `total` bytes came, taking each read at once (as a body
+/// reader does); returns the largest buffer the parser had.
+async function drain(p: Parser, conn: TcpStream, total: i64): Promise<i64> {
+  let got: i64 = 0;
+  let largest: i64 = p.buf.length as i64;
+  while (got < total) {
+    const n = p.readFrom(conn);
+    if (n == null) {
+      break;
+    }
+    if (n == 0) {
+      await conn.readableWithin(5000);
+      continue;
+    }
+    got += n as i64;
+    p.pos = p.end;
+    if ((p.buf.length as i64) > largest) {
+      largest = p.buf.length as i64;
+    }
+  }
+  expect(got).toBe(total);
+  return largest;
+}
+
+describe("a connection's read buffer", () => {
+  it("grows during a 1 MB upload and is small again once the connection is idle", async () => {
+    const l = await listen("127.0.0.1:0");
+    const client = await connect(`127.0.0.1:${l.port}`);
+    const server = await l.accept();
+    const p = new Parser(16384, 1 << 30, 100);
+    const first = p.buf.length as i64;
+    const total: i64 = 1 << 20;
+    const sent = client.write("u".repeat(total as number));
+    const largest = await drain(p, server, total);
+    await sent;
+    // The upload's reads filled their room: the buffer grew past the size it shrinks from.
+    expect(largest > 16384).toBe(true);
+    // Nothing more comes: the read that finds nothing leaves the idle connection a small buffer.
+    expect(p.readFrom(server)).toBe(0);
+    expect(p.buf.length as i64).toBe(first);
+    // And it still reads what comes next.
+    await client.write("GET / HTTP/1.1\r\n");
+    await server.readableWithin(5000);
+    expect(p.readFrom(server)).toBe(16);
+    client.close();
+    server.close();
+  });
+
+  it("is small again when the last read before the wait filled all its room", async () => {
+    // Each step sends exactly the room the next read has, so every read fills it (the input of
+    // an upload arriving faster than it is taken) and the buffer doubles; the last one leaves
+    // nothing behind, and the connection then waits with the grown buffer unless the read that
+    // finds nothing shrinks it.
+    const l = await listen("127.0.0.1:0");
+    const client = await connect(`127.0.0.1:${l.port}`);
+    const server = await l.accept();
+    const p = new Parser(16384, 1 << 30, 100);
+    const first = p.buf.length as i64;
+    // The first read's room is the whole buffer but its 16 bytes of slack; after a read that
+    // filled its room, the buffer doubles first (while it is under 64 KB).
+    let room = first - 16;
+    while (true) {
+      await client.write("u".repeat(room as number));
+      await server.readableWithin(5000);
+      expect(p.readFrom(server)).toBe(room as number);
+      p.pos = p.end;
+      if ((p.buf.length as i64) > 16400) {
+        break;
+      }
+      room = 2 * (p.buf.length as i64) - 16;
+    }
+    expect(p.readFrom(server)).toBe(0);
+    expect(p.buf.length as i64).toBe(first);
+    client.close();
+    server.close();
+  });
+});
