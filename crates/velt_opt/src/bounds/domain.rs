@@ -44,6 +44,10 @@ pub(super) struct State {
     pub(super) conds: Vec<Cond>,
     /// `(v, u)`: signed `v` holds unsigned `u` cast (`xs.length` compared with a literal).
     pub(super) casts: Vec<(u32, u32)>,
+    /// `(v, t, c)`: local `v` is term `t` plus `c` (modulo 2^64), whatever their values (`fields`).
+    pub(super) eqs: Vec<(u32, u32, i128)>,
+    /// Locals of constants (`terms::constant_aggregates`) whose one assignment has run.
+    pub(super) built: Vec<u32>,
     /// Signed locals' intervals and comparisons (`signed`).
     pub(super) signed: super::signed::Signed,
 }
@@ -54,6 +58,8 @@ impl State {
         self.facts.sort_by_key(|f| (f.x, f.y, f.k));
         self.conds.sort_by_key(|c| c.c);
         self.casts.sort_unstable();
+        self.eqs.sort_unstable();
+        self.built.sort_unstable();
         self.signed.normalize();
     }
 }
@@ -106,13 +112,14 @@ pub(super) fn kill(st: &mut State, v: u32) {
     st.conds
         .retain(|c| c.c != v && !mentions(&c.a, v) && !mentions(&c.b, v));
     st.casts.retain(|(s, u)| *s != v && *u != v);
+    st.eqs.retain(|(l, t, _)| *l != v && *t != v);
     st.signed.kill(v);
 }
 
 /// Before `v` is forgotten: when a term `w` is `v + c` exactly (a counter's next value, `j2 = j +
 /// 1`, before `j = j2`), what is known of `v` is known of `w` shifted by `c`, the facts and the
-/// values based on `v`. Only when `v + c` does not wrap: a fact `v + K <= y` with `K >= c` (`y` is
-/// at most 2^64 - 1), or `v >= -c`.
+/// values based on `v`. Only when `v + c` does not wrap: `c` is 0, a fact `v + K <= y` with `K >=
+/// c` (`y` is at most 2^64 - 1), or `v >= -c`.
 fn rebase(st: &mut State, v: u32) {
     let Some((w, c)) = (st.vals.iter())
         .filter(|(w, x)| **w != v && x.base == Some(v) && x.lo == x.hi)
@@ -121,7 +128,10 @@ fn rebase(st: &mut State, v: u32) {
     else {
         return;
     };
-    let fits = if c >= 0 {
+    // `v + 0` is `v`: nothing to wrap (a header's length built from a local the pass forgets).
+    let fits = if c == 0 {
+        true
+    } else if c > 0 {
         st.facts.iter().any(|f| f.x == Some(v) && f.k >= c)
     } else {
         lower_bound(st, v) >= -c
@@ -240,8 +250,7 @@ pub(super) fn prove_le(st: &State, p: Val, extra: i128, q: Val) -> bool {
             p.lo >= 0 && ph <= q.lo && st.facts.iter().any(|f| f.x == Some(a) && f.k >= ph.max(0))
         }
         (Some(a), Some(b)) => {
-            p.lo >= 0
-                && reach(st, a, b).is_some_and(|k| ph - q.lo <= k && k + q.lo >= 0)
+            p.lo >= 0 && reach(st, a, b).is_some_and(|k| ph - q.lo <= k && k + q.lo >= 0)
         }
         (Some(_), None) => false,
     }
@@ -260,7 +269,10 @@ fn reach(st: &State, a: u32, b: u32) -> Option<i128> {
                 let sum = k + f.k;
                 if f.y == b {
                     best = Some(best.map_or(sum, |x| x.max(sum)));
-                } else if !next.iter().any(|(t, s): &(u32, i128)| *t == f.y && *s >= sum) {
+                } else if !next
+                    .iter()
+                    .any(|(t, s): &(u32, i128)| *t == f.y && *s >= sum)
+                {
                     next.push((f.y, sum));
                 }
             }
@@ -332,12 +344,20 @@ pub(super) fn meet(a: &State, b: &State) -> State {
         prove_terms(st, x, f.k, Term::Local(f.y)).then_some(f.k)
     };
     let mut facts: Vec<Fact> = (of_a.iter())
-        .filter_map(|f| Some(Fact { k: f.k.min(other(f, &of_b, b)?), ..*f }))
+        .filter_map(|f| {
+            Some(Fact {
+                k: f.k.min(other(f, &of_b, b)?),
+                ..*f
+            })
+        })
         .collect();
     for g in &of_b {
         if !facts.iter().any(|f| f.x == g.x && f.y == g.y) {
             if let Some(k) = other(g, &of_a, a) {
-                facts.push(Fact { k: g.k.min(k), ..*g });
+                facts.push(Fact {
+                    k: g.k.min(k),
+                    ..*g
+                });
             }
         }
     }
@@ -358,6 +378,14 @@ pub(super) fn meet(a: &State, b: &State) -> State {
         facts,
         conds,
         casts,
+        eqs: (a.eqs.iter())
+            .filter(|e| b.eqs.contains(e))
+            .copied()
+            .collect(),
+        built: (a.built.iter())
+            .filter(|l| b.built.contains(l))
+            .copied()
+            .collect(),
         signed: super::signed::Signed::meet(&a.signed, &b.signed),
     };
     st.normalize();
@@ -446,6 +474,8 @@ pub(super) fn widen(old: &State, new: &State, func: &Function) -> State {
         facts,
         conds: new.conds.clone(),
         casts: new.casts.clone(),
+        eqs: new.eqs.clone(),
+        built: new.built.clone(),
         signed: super::signed::Signed::widen(&old.signed, &new.signed, func),
     }
 }

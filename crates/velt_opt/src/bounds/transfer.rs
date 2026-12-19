@@ -33,6 +33,13 @@ pub(super) struct Cx<'a> {
     pub(super) tracked: Vec<bool>,
     /// Per function of the program: whether it is an append (`Cx::grow`).
     pub(super) appends: &'a [bool],
+    /// Per local: the local whose address it holds (`addresses::local_addresses`).
+    pub(super) addr_of: Vec<Option<u32>>,
+    /// Per local: whether its address goes where the analysis does not follow it, so that a
+    /// call or a store through another pointer may change it.
+    pub(super) escaped: Vec<bool>,
+    /// Per local: the constants of its one assignment (`terms::constant_aggregates`).
+    pub(super) built: Vec<Option<Vec<Option<i128>>>>,
 }
 
 impl Cx<'_> {
@@ -84,15 +91,40 @@ impl Cx<'_> {
     }
 
     /// The read terms a write into memory may change: those read through a pointer, and the
-    /// fields of a header held in a local whose address is taken (`header_locals`).
-    fn memory_terms(&self) -> impl Iterator<Item = u32> + '_ {
+    /// fields of a header held in a local whose address is taken (`header_locals`); with
+    /// `escaped`, only of a local whose address escapes (a call's or an unknown pointer's write).
+    fn memory_terms(&self, escaped: bool) -> impl Iterator<Item = u32> + '_ {
         let base = (self.func.locals.len() + self.frozen.len()) as u32;
         (self.reads.iter().enumerate())
-            .filter(|(_, (l, proj))| {
+            .filter(move |(_, (l, proj))| {
                 matches!(proj.first(), Some(Proj::Deref(_)))
-                    || self.headers.get(*l as usize) == Some(&true)
+                    || (self.headers.get(*l as usize) == Some(&true)
+                        && (!escaped || self.escaped.get(*l as usize) != Some(&false)))
             })
             .map(move |(i, _)| base + i as u32)
+    }
+
+    /// A store through pointer `p` to `place`, which holds the address of local `l`
+    /// (`addresses`): what pointers read may change, and `l`'s field the store names (all of
+    /// `l`'s, should it name more than one field).
+    pub(super) fn store_into(&self, st: &mut State, l: u32, place: &Place) {
+        self.clobber_pointers(st);
+        // A field of `l`'s own type (another type's field index is at another offset).
+        let ty = self.func.locals.get(l as usize).map(|d| d.ty);
+        let field = match place.proj.as_slice() {
+            [Proj::Deref(t), Proj::Field(f)] if Some(*t) == ty => Some(*f),
+            _ => None,
+        };
+        let base = (self.func.locals.len() + self.frozen.len()) as u32;
+        for (i, (m, proj)) in self.reads.iter().enumerate() {
+            if *m != l {
+                continue;
+            }
+            let same = matches!((field, proj.as_slice()), (Some(f), [Proj::Field(g)]) if f == *g);
+            if field.is_none() || same {
+                kill(st, base + i as u32);
+            }
+        }
     }
 
     /// The read terms' numbers.
@@ -115,7 +147,7 @@ impl Cx<'_> {
     pub(super) fn clobber(&self, st: &mut State, p: Option<u32>) {
         match p {
             None => {
-                for t in self.memory_terms() {
+                for t in self.memory_terms(true) {
                     kill(st, t);
                 }
             }
@@ -135,7 +167,7 @@ impl Cx<'_> {
     /// values based on it, the facts bounding something by it (`t + K <= y`) and the conditions
     /// naming it go.
     pub(super) fn grow(&self, st: &mut State) {
-        for t in self.memory_terms() {
+        for t in self.memory_terms(false) {
             let mut below: Vec<Fact> = st.facts.iter().filter(|f| f.y == t).copied().collect();
             // A term that was a local `b` (a header built from it) is at least `b` now, and at
             // least what bounded `b` from below.
@@ -180,6 +212,9 @@ pub(super) fn transfer_block(cx: &Cx, tracked: &[bool], bi: usize, mut st: State
             cx.clobber(&mut st, None);
         }
         if let Some(d) = dest {
+            if d.proj.iter().any(|p| matches!(p, Proj::Deref(_))) {
+                store_through(cx, &mut st, d);
+            }
             // What it returns into a header held in a local changes that header's fields.
             cx.clobber(&mut st, Some(d.local.0));
             if d.proj.is_empty() {
@@ -209,7 +244,7 @@ pub(super) fn transfer_stmt(cx: &Cx, tracked: &[bool], st: &mut State, s: &Stmt)
         let through = place.proj.iter().any(|p| matches!(p, Proj::Deref(_)));
         if through {
             if !crate::invariant_reads::elements::is_element_store(&cx.elem, place) {
-                cx.clobber(st, None);
+                store_through(cx, st, place);
             }
             return;
         }
@@ -224,11 +259,16 @@ pub(super) fn transfer_stmt(cx: &Cx, tracked: &[bool], st: &mut State, s: &Stmt)
         return;
     }
     if cx.headers[v as usize] {
-        cx.clobber(st, None);
+        // What pointers to it read changes; another local's fields do not (`clobber(Some(v))`
+        // below forgets its own).
+        cx.clobber_pointers(st);
     }
     // A pointer assigned points elsewhere: what was read through it is not what it reads now.
     cx.clobber(st, Some(v));
     if let Rvalue::Aggregate(_, ops) = rv {
+        if cx.built.get(v as usize).is_some_and(Option::is_some) && !st.built.contains(&v) {
+            st.built.push(v);
+        }
         // A header built in a local (`new Array(n)`'s `{ data, n, n }`): its fields are the
         // values it was built from.
         for (f, op) in ops.iter().enumerate() {
@@ -247,6 +287,42 @@ pub(super) fn transfer_stmt(cx: &Cx, tracked: &[bool], st: &mut State, s: &Stmt)
                     if let Some(val) = val_of(cx, st, op).filter(|x| x.base != Some(t)) {
                         st.vals.insert(t, val);
                     }
+                }
+            }
+        }
+    }
+    if let Rvalue::Use(Operand::Copy(w)) = rv {
+        // A header copied whole: its fields are the source's, or the constants it was built
+        // from (`terms::constant_aggregates`, an array literal).
+        if w.proj.is_empty() && w.local != place.local {
+            let built = (cx.built.get(w.local.0 as usize).and_then(Option::as_ref))
+                .filter(|_| st.built.contains(&w.local.0));
+            for (l, proj) in &cx.reads {
+                let (true, [Proj::Field(f)]) = (*l == v, proj.as_slice()) else {
+                    continue;
+                };
+                let to = Place {
+                    local: place.local,
+                    proj: proj.clone(),
+                };
+                let from = Place {
+                    local: w.local,
+                    proj: proj.clone(),
+                };
+                let Some(t) = cx.place_term(&to) else {
+                    continue;
+                };
+                if let Some(s) = cx.place_term(&from) {
+                    copy_term(st, s, t);
+                } else if let Some(c) = built.and_then(|b| b.get(*f as usize).copied().flatten()) {
+                    st.vals.insert(
+                        t,
+                        Val {
+                            base: None,
+                            lo: c,
+                            hi: c,
+                        },
+                    );
                 }
             }
         }
@@ -360,10 +436,16 @@ pub(super) fn transfer_stmt(cx: &Cx, tracked: &[bool], st: &mut State, s: &Stmt)
         st.signed.conds.extend(signed_cond);
         return;
     }
+    // A term plus a constant (`fields::eq_of`), known whatever the term's value.
+    let eq = (ty == Ty::U64)
+        .then(|| super::fields::eq_of(cx, st, rv))
+        .flatten()
+        .filter(|(t, _)| *t != v);
     // A copy carries the facts of its source.
     if let Rvalue::Use(Operand::Copy(src)) = rv {
         if src.proj.is_empty() && src.local.0 != v && tracked[src.local.0 as usize] {
             copy_term(st, src.local.0, v);
+            st.eqs.extend(eq.map(|(t, c)| (v, t, c)));
             return;
         }
     }
@@ -373,6 +455,24 @@ pub(super) fn transfer_stmt(cx: &Cx, tracked: &[bool], st: &mut State, s: &Stmt)
         if n.base != Some(v) {
             st.vals.insert(v, n);
         }
+    }
+    st.eqs.extend(eq.map(|(t, c)| (v, t, c)));
+}
+
+/// A store to `place`, through a pointer: into a local whose address the pointer holds
+/// (`addresses`) it changes that local's field, else any memory a pointer or a call may reach.
+fn store_through(cx: &Cx, st: &mut State, place: &Place) {
+    // Not through a pointer read from the local (a second `Deref`).
+    let derefs = place
+        .proj
+        .iter()
+        .filter(|p| matches!(p, Proj::Deref(_)))
+        .count();
+    match cx.addr_of.get(place.local.0 as usize).copied().flatten() {
+        Some(l) if derefs == 1 && matches!(place.proj.first(), Some(Proj::Deref(_))) => {
+            cx.store_into(st, l, place);
+        }
+        _ => cx.clobber(st, None),
     }
 }
 
@@ -622,6 +722,22 @@ pub(super) fn assume(cx: &Cx, tracked: &[bool], st: &mut State, cond: &Cond, tru
     if cond.signed && !matches!(p, Term::Const(_)) {
         return;
     }
+    // What each side is equal to (`fields::eq_of`: a copy of a length, an index's cast), whatever
+    // its value: a fact about those holds however the values change (an index that is `first`
+    // less 0 or 1 in a loop's first walks, widened later), so a join keeps it.
+    let equal = |t: Term| match t {
+        Term::Local(l) => Some(
+            (st.eqs.iter())
+                .find(|e| e.0 == l && e.2 == 0)
+                .map_or(l, |e| e.1),
+        ),
+        Term::Const(_) => None,
+    };
+    if let (Some(x), Some(y)) = (equal(p), equal(q)) {
+        if x != y {
+            add_fact(st, Fact { x: Some(x), k, y });
+        }
+    }
     let (pv, qv) = (val_of_term(st, p), val_of_term(st, q));
     let local = |t: Term| match t {
         Term::Local(l) if (l as usize) < cx.func.locals.len() && tracked[l as usize] => Some(l),
@@ -655,7 +771,26 @@ pub(super) fn assume(cx: &Cx, tracked: &[bool], st: &mut State, cond: &Cond, tru
         }
     }
     // Facts: `p + k <= q` with `q` = `t + ql` (exact when `t >= -ql`).
-    let Some(t) = qv.base else { return };
+    let Some(t) = qv.base else {
+        // `q` is a value now (a length while a loop is first walked), but the term it is still
+        // bounds `p` when that value is forgotten: a fact about the term (or the one `q` was read
+        // from, `fields::eq_of`), so that a later walk's fact is not one a join already dropped.
+        if let Term::Local(ql) = q {
+            let y = (st.eqs.iter())
+                .find(|e| e.0 == ql && e.2 == 0)
+                .map_or(ql, |e| e.1);
+            let x = match pv.base {
+                None => None,
+                Some(b) if pv.lo == 0 && pv.hi == 0 => Some(b),
+                _ => return,
+            };
+            let lower = if x.is_none() { pv.lo } else { 0 };
+            if x != Some(y) {
+                add_fact(st, Fact { x, k: k + lower, y });
+            }
+        }
+        return;
+    };
     // `p` is `b + 0`, so `b` itself: a local, or the term it was read or cast from.
     let x = match pv.base {
         None => None,

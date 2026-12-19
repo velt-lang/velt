@@ -185,3 +185,45 @@ pub(super) fn frozen_fields(aggs: &[AggLayout], func: &Function) -> Vec<(u32, Ve
     }
     out
 }
+
+/// Per local of `func`: the constants it is built from, when it is assigned once, by an aggregate
+/// of constants (`_18 = { 0, 0, 0 }`, an empty array literal), and its address is never taken: what
+/// a copy of it (`xs = _18`) gives the copy's fields (`transfer_stmt`).
+pub(super) fn constant_aggregates(func: &Function) -> Vec<Option<Vec<Option<i128>>>> {
+    let n = func.locals.len();
+    let mut writes = vec![0u32; n];
+    let mut built: Vec<Option<Vec<Option<i128>>>> = vec![None; n];
+    let mut addressed = vec![false; n];
+    for b in &func.blocks {
+        for s in &b.stmts {
+            crate::visit::stmt_places(s, &mut |pl, u| {
+                let l = pl.local.0 as usize;
+                match u {
+                    crate::visit::PlaceUse::Write => writes[l] += 1,
+                    crate::visit::PlaceUse::AddrOf => addressed[l] = true,
+                    crate::visit::PlaceUse::Read => {}
+                }
+            });
+            if let Stmt::Assign(pl, Rvalue::Aggregate(_, ops)) = s {
+                if pl.proj.is_empty() {
+                    let consts = ops.iter().map(|op| match op {
+                        Operand::Const(velt_vir::vir::Const::Int(c), t) if unsigned(*t) => {
+                            Some(crate::constfold::normalize(*c, *t))
+                        }
+                        _ => None,
+                    });
+                    built[pl.local.0 as usize] = Some(consts.collect());
+                }
+            }
+        }
+        if let Terminator::Call { dest: Some(d), .. } = &b.term {
+            writes[d.local.0 as usize] += 1;
+        }
+    }
+    for (l, b) in built.iter_mut().enumerate() {
+        if writes[l] != 1 || addressed[l] || l < func.params.len() {
+            *b = None;
+        }
+    }
+    built
+}

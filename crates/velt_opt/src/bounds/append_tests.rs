@@ -144,10 +144,9 @@ fn program(shape: Shape) -> (Program, BlockId, usize) {
     }
     let last = fb.block();
     match shape {
-        Shape::LengthWritten | Shape::InPlace => fb.push(
-            join,
-            Stmt::Assign(field(hv, 1), Rvalue::Use(copy_local(m))),
-        ),
+        Shape::LengthWritten | Shape::InPlace => {
+            fb.push(join, Stmt::Assign(field(hv, 1), Rvalue::Use(copy_local(m))))
+        }
         Shape::Rebuilt => fb.assign(
             join,
             hv,

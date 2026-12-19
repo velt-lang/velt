@@ -27,8 +27,8 @@
 //! - **Kills:** assigning a local forgets its value, every value based on it and every fact naming
 //!   it, so facts stay true although VIR locals are assigned more than once (loops).
 //! - **Joins** keep what all predecessors agree on (a local that is one value on one path and
-//!   another on the other keeps the facts both have), and widen the intervals of a join reached
-//!   repeatedly; a loop's own test then bounds its counter again on the edge into the body.
+//!   another on the other keeps the facts both have), and widen the intervals at a loop's head
+//!   reached repeatedly; a loop's own test then bounds its counter again on the edge into the body.
 //!
 //! **The no-wrap argument.** A proof that `b + hi <= y - d` with `x + K <= y` facts uses only
 //! non-negative offsets, so every partial sum along the way was at most `y`, below 2^64: none of
@@ -42,8 +42,11 @@ use velt_vir::vir::{
 
 use crate::visit::successors;
 
+mod addresses;
 mod domain;
 mod fields;
+mod live;
+mod order;
 mod signed;
 mod terms;
 mod transfer;
@@ -283,7 +286,7 @@ fn thread_bool_copies(func: &mut Function) -> bool {
 }
 
 /// Most blocks times tracked locals the analysis takes on.
-const MAX_WORK: usize = 50_000;
+const MAX_WORK: usize = 250_000;
 
 /// The branches whose comparison is decided, and to what.
 fn analyse(aggs: &[AggLayout], appends: &[bool], func: &Function) -> Vec<(usize, bool)> {
@@ -306,6 +309,7 @@ fn analyse(aggs: &[AggLayout], appends: &[bool], func: &Function) -> Vec<(usize,
     for (p, _) in &reads {
         through[*p as usize] = true;
     }
+    let (addr_of, escaped) = addresses::local_addresses(func, appends);
     let cx = Cx {
         func,
         frozen,
@@ -315,14 +319,22 @@ fn analyse(aggs: &[AggLayout], appends: &[bool], func: &Function) -> Vec<(usize,
         headers: header_locals(aggs, func),
         tracked: tracked.clone(),
         appends,
+        addr_of,
+        escaped,
+        built: terms::constant_aggregates(func),
     };
-    let preds = predecessors(func);
     let mut ins: Vec<Option<State>> = vec![None; n];
     let mut arrivals = vec![0u32; n];
+    // Per block, the state along each edge into it last walked (`(predecessor, state)`); the
+    // entry is reached from outside too.
+    let mut arrived: Vec<Vec<(usize, State)>> = vec![vec![]; n];
+    arrived[0].push((usize::MAX, State::default()));
     ins[0] = Some(State::default());
-    // Blocks in reverse postorder, the earliest pending one first: a block's predecessors
-    // outside loops are done before it, so most blocks are visited once or twice.
-    let rank = rpo_rank(func);
+    // Blocks in a reverse postorder with each loop before what follows it (`order`), the earliest
+    // pending one first: a block's predecessors outside loops are done before it, so most blocks
+    // are visited once or twice.
+    let (rank, heads) = order::visit_order(func, &rpo_rank(func));
+    let live = live::live_in(func);
     let mut work = std::collections::BTreeSet::new();
     work.insert((rank[0], 0usize));
     let mut budget = n * 16;
@@ -336,20 +348,27 @@ fn analyse(aggs: &[AggLayout], appends: &[bool], func: &Function) -> Vec<(usize,
         };
         let out = transfer_block(&cx, &tracked, bi, state);
         for (succ, edge) in edge_states(&cx, &tracked, bi, out) {
-            let joined = match &ins[succ] {
-                None => edge,
-                Some(old) => {
-                    let mut m = meet(old, &edge);
-                    signed::related(&cx, old, &edge, &mut m);
-                    if preds[succ] > 1 {
-                        arrivals[succ] += 1;
-                        if arrivals[succ] > WIDEN_AFTER {
-                            m = widen(old, &m, func);
-                        }
-                    }
-                    m
+            // The latest state along each edge into `succ`, and their join: what holds on every
+            // way in now, not what held on every way in so far (a loop's exit taken on its first
+            // walk, before the loop's facts were found, would keep them out for good).
+            match arrived[succ].iter_mut().find(|(p, _)| *p == bi) {
+                Some(e) => e.1 = edge,
+                None => arrived[succ].push((bi, edge)),
+            }
+            let mut joined =
+                (arrived[succ].iter().skip(1)).fold(arrived[succ][0].1.clone(), |m, (_, e)| {
+                    let mut x = meet(&m, e);
+                    signed::related(&cx, &m, e, &mut x);
+                    x
+                });
+            // At a loop's head, reached again and again: widened, so that the walks end.
+            if let (true, Some(old)) = (heads[succ], &ins[succ]) {
+                arrivals[succ] += 1;
+                if arrivals[succ] > WIDEN_AFTER {
+                    joined = widen(old, &joined, func);
                 }
-            };
+            }
+            live::prune(&cx, &mut joined, &live[succ]);
             if ins[succ].as_ref() != Some(&joined) {
                 ins[succ] = Some(joined);
                 work.insert((rank[succ], succ));
@@ -428,6 +447,15 @@ fn tracked_locals(func: &Function) -> Vec<bool> {
                 mark(&mut rel, x);
                 mark(&mut rel, y);
             }
+            // A value written into a field of an aggregate local (`xs.1 = l + 1`, a push's new
+            // length): what a check later compares the field with.
+            if let Stmt::Assign(pl, Rvalue::Use(op)) = s {
+                if matches!(pl.proj.as_slice(), [Proj::Field(_)])
+                    && matches!(func.locals[pl.local.0 as usize].ty, Ty::Agg(_))
+                {
+                    mark(&mut rel, op);
+                }
+            }
         }
         if let Terminator::Branch { cond, .. } = &b.term {
             mark(&mut rel, cond);
@@ -491,18 +519,6 @@ pub(crate) fn rpo_rank(func: &Function) -> Vec<usize> {
         rank[*b] = r;
     }
     rank
-}
-
-fn predecessors(func: &Function) -> Vec<u32> {
-    let mut p = vec![0u32; func.blocks.len()];
-    for b in &func.blocks {
-        for s in successors(&b.term) {
-            if let Some(x) = p.get_mut(s.0 as usize) {
-                *x += 1;
-            }
-        }
-    }
-    p
 }
 
 #[cfg(test)]

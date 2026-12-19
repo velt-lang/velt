@@ -43,7 +43,8 @@ impl Signed {
     pub(super) fn kill(&mut self, v: u32) {
         self.ivs.remove(&v);
         let names = |t: &STerm| matches!(t, STerm::Local(l) if *l == v);
-        self.conds.retain(|c| c.c != v && !names(&c.a) && !names(&c.b));
+        self.conds
+            .retain(|c| c.c != v && !names(&c.a) && !names(&c.b));
     }
 
     pub(super) fn normalize(&mut self) {
@@ -107,7 +108,14 @@ pub(super) fn related(cx: &Cx, a: &State, b: &State, m: &mut State) {
             };
             let k = (fa.lo - va.hi).min(fb.lo - vb.hi);
             if k >= 0 {
-                add_fact(m, Fact { x: Some(v), k, y: f });
+                add_fact(
+                    m,
+                    Fact {
+                        x: Some(v),
+                        k,
+                        y: f,
+                    },
+                );
             }
         }
     }
@@ -155,7 +163,12 @@ fn sterm(cx: &Cx, op: &Operand, ty: Ty) -> Option<STerm> {
 /// The interval and the `u64` view a signed local `v` of type `ty` takes from `rv`, computed
 /// before `v` is killed: a constant, a copy, a constant added or subtracted (when it cannot
 /// overflow), an unsigned value cast that fits.
-pub(super) fn assigned(cx: &Cx, st: &State, ty: Ty, rv: &Rvalue) -> (Option<(i128, i128)>, Option<Val>) {
+pub(super) fn assigned(
+    cx: &Cx,
+    st: &State,
+    ty: Ty,
+    rv: &Rvalue,
+) -> (Option<(i128, i128)>, Option<Val>) {
     let Some((min, max)) = limits(ty) else {
         return (None, None);
     };
@@ -232,7 +245,12 @@ pub(super) fn condition(cx: &Cx, v: u32, rv: &Rvalue) -> Option<SCond> {
     if a == STerm::Local(v) || b == STerm::Local(v) {
         return None;
     }
-    Some(SCond { c: v, op: *op, a, b })
+    Some(SCond {
+        c: v,
+        op: *op,
+        a,
+        b,
+    })
 }
 
 /// What a signed comparison holding (`truth`) or not tells: the intervals narrowed, and the
@@ -268,16 +286,23 @@ pub(super) fn assume(cx: &Cx, st: &mut State, cond: &SCond, truth: bool) {
         }
     }
     // `q >= 0`: `max(p, 0) + k <= q as u64`, when `q >= k` too (for `p < 0`, `max(p, 0)` is 0).
+    // And whatever `q as u64` is at most, `max(p, 0)` is: after a push loop, its counter is
+    // dead but the lengths it was at most stay at least `max(n, 0)`.
     if qi.0 >= 0 {
         if let STerm::Local(pl) = p {
-            add_fact(
-                st,
-                Fact {
-                    x: Some(cx.pos_term(pl)),
-                    k: k.min(qi.0),
-                    y: cx.signed_term(ql),
-                },
-            );
+            let (x, k, y) = (cx.pos_term(pl), k.min(qi.0), cx.signed_term(ql));
+            add_fact(st, Fact { x: Some(x), k, y });
+            let above: Vec<Fact> = (st.facts.iter())
+                .filter(|f| f.x == Some(y) && f.y != x && f.k >= 0)
+                .map(|f| Fact {
+                    x: Some(x),
+                    k: k + f.k,
+                    y: f.y,
+                })
+                .collect();
+            for f in above {
+                add_fact(st, f);
+            }
         }
     }
 }
