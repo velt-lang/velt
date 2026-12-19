@@ -74,11 +74,59 @@ pub(crate) fn calls_append(appends: &[bool], func: &Function) -> bool {
 /// [`run`], knowing which functions of the program are appends (`appends`, by index), whose
 /// calls only grow array headers (`transfer::Cx::grow`).
 pub(crate) fn run_with(aggs: &[AggLayout], appends: &[bool], func: &mut Function) -> bool {
-    let n = func.blocks.len();
-    if n == 0 {
+    if !has_range_check(func) && !has_repeated_read_check(func) {
         return false;
     }
-    if !has_range_check(func) && !has_repeated_read_check(func) {
+    decide_all(aggs, appends, func)
+}
+
+/// [`run`] for functions whose arrays `sroa` split into locals: also when a signed index as
+/// `u64` is compared with the same local twice (`cast j < len` for a read, again for a write).
+pub(crate) fn run_late(aggs: &[AggLayout], func: &mut Function) -> bool {
+    if !has_range_check(func) && !has_repeated_read_check(func) && !has_repeated_local_check(func) {
+        return false;
+    }
+    decide_all(aggs, &[], func)
+}
+
+/// Whether `func` compares a signed local as `u64` with one unsigned local more than once.
+fn has_repeated_local_check(func: &Function) -> bool {
+    let mut signed = vec![false; func.locals.len()];
+    let mut compared = vec![0u8; func.locals.len()];
+    let local = |op: &Operand| match op {
+        Operand::Copy(p) if p.proj.is_empty() => Some(p.local.0 as usize),
+        _ => None,
+    };
+    for s in func.blocks.iter().flat_map(|b| &b.stmts) {
+        let Stmt::Assign(pl, rv) = s else { continue };
+        if !pl.proj.is_empty() {
+            continue;
+        }
+        match rv {
+            Rvalue::Cast(op, Ty::U64) => {
+                signed[pl.local.0 as usize] |=
+                    local(op).is_some_and(|l| func.locals[l].ty.is_signed());
+            }
+            Rvalue::Binary(BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge, a, b) => {
+                for (index, other) in [(a, b), (b, a)] {
+                    if let (Some(i), Some(o)) = (local(index), local(other)) {
+                        if signed[i] && func.locals[o].ty == Ty::U64 {
+                            compared[o] = compared[o].saturating_add(1);
+                            if compared[o] > 1 {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn decide_all(aggs: &[AggLayout], appends: &[bool], func: &mut Function) -> bool {
+    if func.blocks.is_empty() {
         return false;
     }
     let threaded = thread_bool_copies(func);
@@ -534,3 +582,6 @@ mod append_tests;
 
 #[cfg(test)]
 mod loop_tests;
+
+#[cfg(test)]
+mod reverse_tests;

@@ -496,6 +496,12 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                     numrep_cleanup(aggs, func, t);
                 }
                 t.time("numrep", || numrep::step_counter::run(func));
+                // Element writes whose index `numrep` made an integer (an array of whole numbers
+                // stored as integers, #1599, a float counter stepped as an integer): the first
+                // `bounds` saw float indices.
+                if t.time("bounds", || bounds::run_late(aggs, func)) {
+                    t.time("simplify_cfg", || simplify_cfg::run(func));
+                }
                 t.time("divisions", || divisions::run(func));
                 t.time("dead_fills", || dead_fills::run(aggs, allocator, func));
                 if t.time("dropped_zeros", || dropped_zeros::run(&runtime, func)) {
