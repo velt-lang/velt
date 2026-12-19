@@ -123,6 +123,7 @@ impl<'h> Cx<'h> {
             tracked: FxHashMap::default(),
             tracked_size: FxHashMap::default(),
             quiet: FxHashMap::default(),
+            lazy_returns: FxHashMap::default(),
             field_writes: None,
             value_params: None,
             dispose_types: FxHashMap::default(),
