@@ -35,7 +35,11 @@ pub fn bundled_on(os: &str) -> Vec<&'static str> {
 /// themselves, by directory: an example app's `velt test` (`example_apps`) and its goldens
 /// (`demo*.velt` with an `.out`). The benchmarks that do (bench/chat, bench/db, bench/feed,
 /// bench/sqlite) are compiled by `bench_programs` and are no test file of their own.
-pub const DEPENDENTS: &[&str] = &["examples/apps/counter-window/", "examples/apps/todo-api/"];
+pub const DEPENDENTS: &[&str] = &[
+    "examples/apps/counter-window/",
+    "examples/apps/gui-tsx-poc/",
+    "examples/apps/todo-api/",
+];
 
 /// The `veltc` test binaries that build them: each package's `velt test` (`packages`), the
 /// example apps' (`example_apps`) and the benchmarks (`bench_programs`).

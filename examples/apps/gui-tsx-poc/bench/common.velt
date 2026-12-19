@@ -1,0 +1,39 @@
+// What the cost rows measure (POC.md, "Cost"): a list of `ROWS` rows (three widgets each) built
+// once, then clicks given straight to handlers, each followed by the effects and a layout, as the
+// loop does after an event.
+
+import { Widget, flush, layout, takeDirty } from "ui";
+import { TodoList } from "../src/todo";
+
+export const ROWS: i64 = 100;
+
+export function build(): Widget {
+  const root = <TodoList items={ROWS} />;
+  flush();
+  takeDirty();
+  layout(root, 0, 0);
+  return root;
+}
+
+/** A click on `w`, then the effects and the layout, as after an event. */
+export function click(root: Widget, w: Widget): void {
+  const h = w.onClick;
+  if (h !== null) {
+    h();
+  }
+  flush();
+  if (takeDirty()) {
+    layout(root, 0, 0);
+  }
+}
+
+/** `n` rounds of: add a row, then remove the first row. */
+export function churn(root: Widget, n: i64): void {
+  for (let i: i64 = 0; i < n; i++) {
+    // Each button bound first: passing a part of `root` with `root` is refused (exclusivity).
+    const add = root.children[0].children[0];
+    click(root, add);
+    const remove = root.children[1].children[0].children[1];
+    click(root, remove);
+  }
+}

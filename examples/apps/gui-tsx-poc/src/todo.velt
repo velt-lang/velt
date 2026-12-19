@@ -1,0 +1,50 @@
+// A keyed list: `add` appends an item, each row's button removes its own. Rows that stay keep
+// their widgets; the count line is the one other widget that changes.
+
+import { For, Signal, Widget, signal } from "ui";
+
+export type Todo = { id: string; label: string };
+
+export function TodoList(props: { items: i64 }): Widget {
+  const todos = signal<Todo[]>([]);
+  let next: i64 = 0;
+  const add = () => {
+    next += 1;
+    todos.set([...todos.get(), { id: `t${next}`, label: `item ${next}` }]);
+  };
+  const remove = (id: string) => {
+    todos.set(todos.get().filter((t) => t.id !== id));
+  };
+  for (let i: i64 = 0; i < props.items; i++) {
+    add();
+  }
+  return (
+    <column>
+      <row>
+        {/* `onClick={add}` is refused: a `() => void` value isn't a `Handler` (#4965). */}
+        <button
+          onClick={() => {
+            add();
+          }}
+        >
+          add
+        </button>
+        <text>{() => `${todos.get().length} items`}</text>
+      </row>
+      <For each={todos} by={(t) => t.id}>
+        {(t) => (
+          <row>
+            <text>{t.label}</text>
+            <button
+              onClick={() => {
+                remove(t.id);
+              }}
+            >
+              remove
+            </button>
+          </row>
+        )}
+      </For>
+    </column>
+  );
+}

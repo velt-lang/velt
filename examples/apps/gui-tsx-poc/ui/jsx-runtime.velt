@@ -1,0 +1,125 @@
+// The JSX provider (docs/internals/contracts/jsx.md): each tag makes a `Widget`, components run
+// once (as in Solid), and a child written as a function, `{() => `${count.get()}`}`, is text an
+// effect keeps up to date: when the signals it read change, that text alone is set again.
+
+import { Effect, effect } from "./signal";
+import { Handler, Widget, markDirty } from "./widget";
+
+export { Widget } from "./widget";
+export type { Handler } from "./widget";
+
+/** What JSX evaluates to. */
+export type Element = Widget;
+
+/** A child: a widget, widgets, text, a number, or text kept up to date (`() => string`). */
+export type Child = Widget | Widget[] | string | i64 | f64 | (() => string) | null;
+
+/** What a tag's attribute may hold. */
+export type AttrValue = string | i64 | f64 | bool | Handler | null;
+
+/** The tags: containers that lay out their children, and leaves that show text. */
+export type IntrinsicElements = { column: {}; row: {}; text: {}; button: { onClick?: Handler } };
+
+export type ElementChildrenAttribute = { children: Child };
+
+/** The text of a leaf's children, as it is now. */
+function textOf(parts: Child[]): string {
+  let s = "";
+  for (const p of parts) {
+    if (typeof p === "function") {
+      s += p();
+    } else if (typeof p === "string") {
+      s += p;
+    } else if (typeof p === "number") {
+      s += `${p}`;
+    }
+  }
+  return s;
+}
+
+function bound(parts: Child[]): bool {
+  for (const p of parts) {
+    if (typeof p === "function") {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Adds child `c` to container `w`: text becomes a `text` widget. */
+function addChild(w: Widget, c: Child): void {
+  if (c instanceof Widget) {
+    w.children.push(c);
+  } else if (Array.isArray(c)) {
+    for (const e of c) {
+      w.children.push(e);
+    }
+  } else if (c !== null) {
+    w.children.push(leaf("text", [c]));
+  }
+}
+
+/** A leaf showing `parts`; one with a bound part gets an effect that sets its text again. */
+function leaf(tag: string, parts: Child[]): Widget {
+  const w = new Widget(tag);
+  if (bound(parts)) {
+    // Made first, then pushed: `w.effects.push(effect(() => … w …))` is refused, since the
+    // closure reaches `w` while `push` changes `w.effects` (the exclusivity rule, POC.md).
+    const e = effect(() => {
+      w.text = textOf(parts);
+      markDirty();
+    });
+    w.effects.push(e);
+  } else {
+    w.text = textOf(parts);
+  }
+  return w;
+}
+
+/** `<tag a={x}>children</tag>`. */
+export function jsx(
+  tag: string,
+  names: string[],
+  values: AttrValue[],
+  children: Child[],
+  key: string | null,
+): Element {
+  const w = tag === "text" || tag === "button" ? leaf(tag, children) : new Widget(tag);
+  w.key = key;
+  for (let i = 0; i < names.length; i++) {
+    const v = values[i];
+    if (names[i] === "onClick" && typeof v === "function") {
+      w.onClick = v;
+    }
+  }
+  if (tag !== "text" && tag !== "button") {
+    for (const c of children) {
+      addChild(w, c);
+    }
+  }
+  return w;
+}
+
+/** `<>children</>`: a column of them. */
+export function Fragment(children: Child[], key: string | null): Element {
+  const w = new Widget("column");
+  w.key = key;
+  for (const c of children) {
+    addChild(w, c);
+  }
+  return w;
+}
+
+/** `<Card …/>`: the component runs once, now; signals keep its widgets up to date. */
+export function jsxComponent<P>(
+  component: (props: P) => Element,
+  props: P,
+  key: string | null,
+  name: string,
+): Element {
+  const w = component(props);
+  if (key !== null) {
+    w.key = key;
+  }
+  return w;
+}

@@ -1,0 +1,6 @@
+// The baseline: the runtime loaded, nothing built.
+import { widgetsMade } from "ui";
+
+function main() {
+  console.log(widgetsMade());
+}

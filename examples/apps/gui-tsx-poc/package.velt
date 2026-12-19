@@ -1,0 +1,14 @@
+import type { Package } from "velt/package";
+
+// A proof of concept (#4903): a GUI written in TSX on packages/gui. `ui/` is the JSX runtime
+// (signals, a widget tree, layout and the event loop); `src/` has the counter and a keyed list.
+export const pkg: Package = {
+  name: "gui-tsx-poc",
+  version: "0.1.0",
+  description: "TSX components on packages/gui: signals, a widget tree, a keyed list",
+  jsx: { importSource: "ui" },
+  paths: { "ui": "ui/index.velt", "ui/*": "ui/*" },
+  // gui binds GLFW through `declare c`.
+  allowNative: ["gui"],
+  dependencies: { gui: { path: "../../../packages/gui" } },
+};

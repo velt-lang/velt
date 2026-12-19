@@ -1,0 +1,33 @@
+// Frame times in a window: the list built in it, then 200 clicks given to the loop as events
+// (the hit test included); the frame time of each, from the event to the end of its layout.
+import { App } from "gui";
+import { Widget, mount } from "ui";
+import { TodoList } from "../src/todo";
+import { ROWS } from "./common";
+
+async function main() {
+  const out = await App.run(async (app) => {
+    const win = app.openWindow({ title: "frames", width: 640, height: 800 });
+    const t0 = performance.now();
+    const ui = mount(win, () => <TodoList items={ROWS} />);
+    const buildMs = performance.now() - t0;
+    const times: f64[] = [];
+    for (let i = 0; i < 100; i++) {
+      for (const which of [0, 1]) {
+        const target: Widget =
+          which === 0
+            ? ui.root.children[0].children[0]
+            : ui.root.children[1].children[0].children[1];
+        const x = target.x + target.w / 2;
+        const y = target.y + target.h / 2;
+        await ui.dispatch({ kind: "mouseButton", button: 0, pressed: true, mods: 0, x: x, y: y });
+        times.push(ui.stats.lastFrameUs);
+      }
+    }
+    win.close();
+    times.sort((a, b) => a - b);
+    const p = (q: f64) => times[Math.floor(q * (times.length - 1))];
+    return `widgets ${ui.root.count()}, build ${buildMs.toFixed(2)} ms, frames ${times.length}: median ${p(0.5).toFixed(1)} us, p95 ${p(0.95).toFixed(1)} us, max ${p(1).toFixed(1)} us`;
+  });
+  console.log(out);
+}

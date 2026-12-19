@@ -1,0 +1,54 @@
+// `<For each={items} by={(i) => i.id}>{(i) => <row>…</row>}</For>`: a keyed list. A signal holds
+// the items; when it changes, an item whose key was there keeps its widget (and its effects), a
+// new key gets a widget made once, and a key that went away has its widget disposed. This is the
+// one place the runtime compares anything: a list's keys, not a tree.
+
+import { Signal, effect, untracked } from "./signal";
+import { Widget, markDirty } from "./widget";
+
+export type ForProps<T> = {
+  each: Signal<T[]>;
+  /** The item's key (`key` itself is JSX's, taken out of the props). */
+  by: (item: T) => string;
+  children: (item: T) => Widget;
+};
+
+/** Widgets made by `For` lists so far (for the numbers). */
+let made: i64 = 0;
+
+export function widgetsMade(): i64 {
+  return made;
+}
+
+export function For<T>(props: ForProps<T>): Widget {
+  const box = new Widget("column");
+  let byKey = new Map<string, Widget>();
+  const e = effect(() => {
+    const items = props.each.get();
+    const next = new Map<string, Widget>();
+    const kids: Widget[] = [];
+    for (const item of items) {
+      const k = props.by(item);
+      let w = byKey.get(k);
+      if (w === undefined) {
+        // `untracked<Widget>`: without it `T` is inferred from `w`'s type, `Widget | undefined`,
+        // and `w` stays maybe-undefined after the assignment (#4966).
+        w = untracked<Widget>(() => props.children(item));
+        w.key = k;
+        made += 1;
+      }
+      kids.push(w);
+      next.set(k, w);
+    }
+    for (const [k, w] of byKey) {
+      if (!next.has(k)) {
+        w.dispose();
+      }
+    }
+    byKey = next;
+    box.children = kids;
+    markDirty();
+  });
+  box.effects.push(e);
+  return box;
+}

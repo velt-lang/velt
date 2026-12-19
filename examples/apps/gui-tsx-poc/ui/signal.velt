@@ -1,0 +1,148 @@
+// Signals: a value that remembers which effects read it, and effects that run again when a value
+// they read changes. Only the effects that read a changed signal run: a widget's text bound to a
+// signal is the one widget updated, with no re-render and no diff.
+
+/** What an effect reads: it can be told to forget the effect. */
+interface Source {
+  forget(e: Effect): void;
+}
+
+/** The effect running now, which the signals it reads record. */
+let current: Effect | null = null;
+/** Effects to run again, in the order they were scheduled; run by `flush()`. */
+let pending: Effect[] = [];
+/** Effects run since the program started (for the numbers). */
+let runs: i64 = 0;
+
+/** A value whose readers run again when it changes. */
+export class Signal<T> implements Source {
+  #value: T;
+  #readers: Effect[] = [];
+
+  constructor(value: T) {
+    this.#value = value;
+  }
+
+  /** The value; inside an effect, the effect runs again when it changes. */
+  get(): T {
+    const e = current;
+    if (e !== null && !this.#readers.includes(e)) {
+      this.#readers.push(e);
+      e.reads(this);
+    }
+    return this.#value;
+  }
+
+  /** The value, without subscribing the effect running now. */
+  peek(): T {
+    return this.#value;
+  }
+
+  /** Sets the value; the effects that read it run at the next `flush()`. */
+  set(value: T): void {
+    this.#value = value;
+    for (const e of this.#readers) {
+      e.schedule();
+    }
+  }
+
+  forget(e: Effect): void {
+    const i = this.#readers.indexOf(e);
+    if (i >= 0) {
+      this.#readers.splice(i, 1);
+    }
+  }
+}
+
+/** A function run once now and again after any signal it read changes. */
+export class Effect {
+  #fn: () => void;
+  #sources: Source[] = [];
+  #scheduled: bool = false;
+  #live: bool = true;
+
+  constructor(fn: () => void) {
+    this.#fn = fn;
+  }
+
+  reads(s: Source): void {
+    this.#sources.push(s);
+  }
+
+  schedule(): void {
+    if (this.#live && !this.#scheduled) {
+      this.#scheduled = true;
+      pending.push(this);
+    }
+  }
+
+  run(): void {
+    this.#scheduled = false;
+    if (!this.#live) {
+      return;
+    }
+    this.#forgetAll();
+    const outer = current;
+    current = this;
+    runs += 1;
+    this.#fn();
+    current = outer;
+  }
+
+  // The sources are taken out of the field first: calling `s.forget(this)` while iterating
+  // `this.#sources` is refused, since `forget` could reach `s` through `this` (the exclusivity rule, POC.md).
+  #forgetAll(): void {
+    const sources = this.#sources;
+    this.#sources = [];
+    const me = this;
+    for (const s of sources) {
+      s.forget(me);
+    }
+  }
+
+  /** Stops it: it runs no more and the signals it read forget it. */
+  dispose(): void {
+    this.#live = false;
+    this.#forgetAll();
+  }
+}
+
+/** `new Signal(value)`. */
+export function signal<T>(value: T): Signal<T> {
+  return new Signal<T>(value);
+}
+
+/** Runs `fn` now and again whenever a signal it read changes; returns it, to dispose. */
+export function effect(fn: () => void): Effect {
+  const e = new Effect(fn);
+  e.run();
+  return e;
+}
+
+/** `fn()` with no effect recording what it reads. */
+export function untracked<T>(fn: () => T): T {
+  const outer = current;
+  current = null;
+  const v = fn();
+  current = outer;
+  return v;
+}
+
+/** Runs the effects scheduled since the last flush (and those they schedule); how many ran. */
+export function flush(): i64 {
+  let n: i64 = 0;
+  while (pending.length > 0) {
+    const now = pending;
+    pending = [];
+    for (const e of now) {
+      e.run();
+      n += 1;
+    }
+  }
+  return n;
+}
+
+/** Effects run so far. */
+export function effectRuns(): i64 {
+  return runs;
+}
