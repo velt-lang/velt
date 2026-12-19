@@ -4,6 +4,10 @@
 // fired together in one poll, because of the second task poll each round, which is what Node's
 // order takes here (the join polls `a` before `b`'s timer has fired). In bench/nightly.sh so that
 // nothing lets it grow beyond that.
+// `step(0)`'s `sleep(0)` waits 1 ms (Node's `setTimeout(f, 0)`), so each round also parks once
+// and is woken by its timers' look: rows from before that change counted no park and are not
+// comparable.
+// The rounds are fewer for that wait (2,000: about 2 s).
 async function step(ms: i64): Promise<i64> {
   await sleep(ms);
   return ms + 1;
@@ -11,7 +15,7 @@ async function step(ms: i64): Promise<i64> {
 
 async function main() {
   let sum = 0;
-  for (let i = 0; i < 20000; i++) {
+  for (let i = 0; i < 2000; i++) {
     const b = step(0);
     const a = step(0);
     const r = await Promise.all([a, b]);
