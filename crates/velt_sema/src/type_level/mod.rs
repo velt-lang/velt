@@ -31,6 +31,7 @@ use crate::types::collect_params;
 mod builtins;
 pub(crate) mod inline;
 pub(crate) mod instances;
+pub(crate) mod kept;
 pub(crate) mod key_kinds;
 mod mapped;
 mod mapped_keys;
@@ -109,6 +110,9 @@ pub(crate) struct State {
     pub(crate) spread_into: rustc_hash::FxHashSet<u32>,
     /// Each deferred type with concrete arguments, reduced (`hir::Program::type_ops`).
     pub(crate) reduced: rustc_hash::FxHashMap<TyId, TyId>,
+    /// The errors each reduction in `reduced` reported (`Ctx::reduce_op`), to report again
+    /// where a rollback dropped them.
+    pub(crate) kept: kept::Kept,
     /// The deferred forms written outside aliases (`TyOp::Inline`).
     pub(crate) inline: inline::Forms,
     /// The alias each deferred alias is known by (`Ctx::canonical_alias`).
@@ -185,11 +189,25 @@ impl Ctx<'_> {
     }
 
     /// Deferred type `t`, whose arguments are now concrete, evaluated (memoized); `Error`, with
-    /// no second report, when an argument is one.
+    /// no second report, when an argument is one. The errors of its reduction are kept with the
+    /// memo: a use that finds it after a trial check dropped them (`recheck::Mark::rollback`, a
+    /// closure group's rounds) reports them again, so a program that checks clean never holds
+    /// an `Error` type that lowering would meet.
     pub(crate) fn reduce_op(&mut self, t: TyId) -> TyId {
         if let Some(&r) = self.type_level.reduced.get(&t) {
+            self.report_reduction_again(t);
             return r;
         }
+        let before = self.diags.len();
+        let r = self.reduce_op_once(t);
+        if self.type_level.reduced.contains_key(&t) {
+            self.keep_reduction_errors(t, before);
+        }
+        r
+    }
+
+    /// [`reduce_op`](Self::reduce_op) of a deferred type not memoized yet.
+    fn reduce_op_once(&mut self, t: TyId) -> TyId {
         let (o, args) = match self.ty.kind(t).clone() {
             TyKind::Op(o, args) if !matches!(o, TyOp::ErrSite(_)) => (o, args),
             _ => return t,

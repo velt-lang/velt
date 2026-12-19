@@ -41,6 +41,10 @@ const PATHS: &[&str] = &[
     "crates/vpm/src/native/c_build.rs",
     // A package's Rust `crate`, built with cargo into the same bundle (tests/c_crates.rs).
     "crates/vpm/src/native/crate_build.rs",
+    // The header written from a crate (cbindgen), and velt_native, which a crate completes calls
+    // with (tests/c_crates.rs builds one with it).
+    "crates/vpm/src/native/crate_header.rs",
+    "sdk/rust/velt_native/",
     // Which package may declare C functions, and from which source (#2379): the fetched-package
     // tests here depend on it.
     "crates/vpm/src/manifest/allow_native.rs",
@@ -73,7 +77,7 @@ const PATHS: &[&str] = &[
     "std/lang/hooks/unwind_itanium.velt",
     "std/net/calls_posix.velt",
     "std/net/fd_io.velt",
-    "std/net/fd_until.velt",
+    "std/net/tcp_sched.velt",
     "std/process/child/",
     "std/process/stdin_buffer.velt",
     "std/process/stdin_posix.velt",

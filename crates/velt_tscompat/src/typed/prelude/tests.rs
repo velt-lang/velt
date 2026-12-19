@@ -111,6 +111,7 @@ fn owner_of_extend(target: &ast::TypeExpr) -> &'static str {
             "i8" | "i16" | "i32" | "i64" | "isize" | "u8" | "u16" | "u32" | "u64" | "usize"
             | "f16" | "bf16" | "f32" | "f64" | "number" => "number",
             "Map" => "Map",
+            "Record" => "Record",
             "IterableIterator" => "IterableIterator",
             "IteratorObject" => "IteratorObject",
             "AsyncIterableIterator" => "AsyncIterableIterator",

@@ -1,9 +1,8 @@
 //! Catching a Velt panic that unwinds (docs/internals/design/unwinding.md), built with each
 //! backend: `catchUnwind` returns the panic's message and the process goes on, a panic outside
 //! any catch still ends the process, and another language's exception passes the catch (on
-//! Windows x64 under structured exceptions; there calls get no cleanup pads, so the tests of what
-//! unwound frames drop run on macOS and Linux only). The
-//! probe module re-exports std's internal `catchVeltPanic`, so std is copied with it added (as
+//! Windows x64 under structured exceptions), and the cleanup pads of the frames a panic unwinds
+//! drop what they own, in debug and release builds on every target that catches. The probe module re-exports std's internal `catchVeltPanic`, so std is copied with it added (as
 //! gated_dropped.rs does).
 
 use std::path::{Path, PathBuf};
@@ -360,7 +359,6 @@ fn a_program_without_catch_ends_a_panic_directly() {
 /// Frames that own values, 20 deep under the catch: strings, arrays, class instances (one with a
 /// `[Symbol.dispose]()` that prints) and a closure's environment. Cleanup pads drop them all as
 /// the panic unwinds (#2667), so the leak counters balance.
-#[cfg(not(windows))]
 const OWNING: &str = r#"
 import { catchVeltPanic } from "velt/zz_unwind";
 
@@ -405,7 +403,6 @@ function main() {
 }
 "#;
 
-#[cfg(not(windows))]
 const OWNING_OUT: &str = "disposed 0
 disposed 10
 disposed 20
@@ -414,7 +411,6 @@ index out of bounds: the len is 3 but the index is 6
 
 /// `(allocated, freed)` of the last report's `blocks=` and string `alloc=`/`free=` counts
 /// together (`rc_stats::balance`), and whether the report has the string counts.
-#[cfg(not(windows))]
 fn counts(stderr: &str) -> Option<(u64, u64)> {
     let line = rc_stats::last_report(stderr)?;
     let strings = line.contains(" alloc=") && line.contains(" free=");
@@ -423,7 +419,6 @@ fn counts(stderr: &str) -> Option<(u64, u64)> {
 
 /// `velt <args> main.velt` (with `PROBE`) with std's debug checks (a debug `velt`'s programs have them), which count blocks and
 /// strings and report a use after free or a double free (`velt debug-alloc:`).
-#[cfg(not(windows))]
 fn velt_counted(dir: &test_dir::TestDir, main: &str, args: &[&str]) -> Output {
     let std = std_dir(dir);
     let file = dir.path().join("main.velt");
@@ -441,7 +436,6 @@ fn velt_counted(dir: &test_dir::TestDir, main: &str, args: &[&str]) -> Output {
 }
 
 /// `main` prints `want` and ends with every block and string freed, with each of `runs`.
-#[cfg(not(windows))]
 fn assert_balanced(main: &str, runs: &[&[&str]], want: &str) {
     let dir = test_dir::TestDir::new();
     for args in runs {
@@ -456,10 +450,8 @@ fn assert_balanced(main: &str, runs: &[&[&str]], want: &str) {
     }
 }
 
-#[cfg(not(windows))]
 const DEBUG_AND_RELEASE: &[&[&str]] = &[&["run"], &["run", "--release"]];
 
-#[cfg(not(windows))]
 #[test]
 fn unwound_frames_drop_what_they_own() {
     let mut want = String::new();
@@ -473,7 +465,6 @@ fn unwound_frames_drop_what_they_own() {
 /// edge: `drain` pops strings out of an array its caller owns, then `boom` panics, and the
 /// closure's pad drops the array by its current length, not by the one `drain` loaded (a use
 /// after free). Release only: debug builds run no velt_opt.
-#[cfg(not(windows))]
 const PROMOTED: &str = r#"
 import { catchVeltPanic } from "velt/zz_unwind";
 
@@ -517,7 +508,6 @@ function main() {
 }
 "#;
 
-#[cfg(not(windows))]
 #[test]
 fn promoted_fields_are_current_when_a_call_unwinds() {
     assert_balanced(
@@ -533,7 +523,6 @@ fn promoted_fields_are_current_when_a_call_unwinds() {
 /// drops it quietly instead of closing a running generator (which panics, and aborts during a
 /// cleanup), and `next()` after the catch reports done. What the body's state held leaks with it,
 /// as a panicked async state machine's does.
-#[cfg(not(windows))]
 const GENERATORS: &str = r#"
 import { catchVeltPanic } from "velt/zz_unwind";
 
@@ -577,7 +566,6 @@ function main() {
 }
 "#;
 
-#[cfg(not(windows))]
 #[test]
 fn a_panic_in_a_generator_body_is_caught() {
     let dir = test_dir::TestDir::new();
@@ -600,7 +588,6 @@ fn a_panic_in_a_generator_body_is_caught() {
 /// block ending normally the same way (the first is still dropped), a reassignment whose old
 /// value's dispose panics, a `finally` that panics after the `return` in its `try` dropped the
 /// `try`'s locals, and one on a `break`.
-#[cfg(not(windows))]
 const EXIT_EDGES: &str = r#"
 import { catchVeltPanic } from "velt/zz_unwind";
 
@@ -675,7 +662,6 @@ function main() {
 }
 "#;
 
-#[cfg(not(windows))]
 const EXIT_EDGES_OUT: &str = "dispose 2
 dispose 1
 A true
@@ -693,7 +679,6 @@ dispose 4
 E true
 ";
 
-#[cfg(not(windows))]
 #[test]
 fn pads_on_exit_edges_drop_only_what_the_edge_has_not() {
     assert_balanced(EXIT_EDGES, DEBUG_AND_RELEASE, EXIT_EDGES_OUT);
@@ -702,7 +687,6 @@ fn pads_on_exit_edges_drop_only_what_the_edge_has_not() {
 /// A value whose transfer panics (a function value that captured a weak collection, going to
 /// `spawn`): the frame owns it while the transfer glue runs, so the pad drops it, as far as it
 /// was transferred (`keep`'s copy, the collection, the environment).
-#[cfg(not(windows))]
 const TRANSFER: &str = r#"
 import { catchVeltPanic } from "velt/zz_unwind";
 
@@ -739,7 +723,6 @@ async function main() {
 }
 "#;
 
-#[cfg(not(windows))]
 #[test]
 fn a_value_whose_transfer_panics_is_dropped() {
     assert_balanced(TRANSFER, DEBUG_AND_RELEASE, "true 7\ntrue 7\n");
@@ -750,7 +733,6 @@ fn a_value_whose_transfer_panics_is_dropped() {
 /// original's release is deferred only once the copy is settled, so the panic leaves it owned
 /// once, by `W`'s temporary, and the pad drops it once (no double release with the transfer's
 /// end in `caught()`); the half-settled copy is owned by the glue's frame, so its pad drops it.
-#[cfg(not(windows))]
 const SETTLE: &str = r#"
 import { catchVeltPanic } from "velt/zz_unwind";
 
@@ -808,7 +790,6 @@ async function main() {
 /// A resource whose own `clone()` returns an object it also stored (`this.saved`): the check
 /// after the copy panics, with the original still in its holder; it must not also be in the
 /// transfer's deferred list. The copy's reference is released before the panic.
-#[cfg(not(windows))]
 const SHARED_CLONE: &str = r#"
 import { catchVeltPanic } from "velt/zz_unwind";
 
@@ -848,13 +829,11 @@ async function main() {
 }
 "#;
 
-#[cfg(not(windows))]
 #[test]
 fn a_copy_whose_settling_panics_releases_the_original_once() {
     assert_balanced(SETTLE, DEBUG_AND_RELEASE, "true 5\ntrue 5\n");
 }
 
-#[cfg(not(windows))]
 #[test]
 fn a_clone_returning_a_stored_object_releases_the_original_once() {
     assert_balanced(SHARED_CLONE, DEBUG_AND_RELEASE, "true 3\ntrue 3\n");
@@ -862,7 +841,6 @@ fn a_clone_returning_a_stored_object_releases_the_original_once() {
 
 /// A drop in a cleanup pad that panics: the second panic aborts instead of unwinding through the
 /// frame whose cleanup is running (which would drop again what it is dropping).
-#[cfg(not(windows))]
 const PANIC_IN_CLEANUP: &str = r#"
 import { catchVeltPanic } from "velt/zz_unwind";
 
@@ -883,7 +861,6 @@ function main() {
 }
 "#;
 
-#[cfg(not(windows))]
 #[test]
 fn a_panic_during_a_cleanup_aborts() {
     let dir = test_dir::TestDir::new();
@@ -900,8 +877,10 @@ fn a_panic_during_a_cleanup_aborts() {
 }
 
 /// A program that doesn't catch has no unwind edges; one that catches has them where frames own
-/// values, on the Itanium targets only: Windows (no structured exceptions yet) and WebAssembly
-/// get none. Each target is named, so the result doesn't depend on the host running the test.
+/// values, on the targets that catch: the Itanium ones and Windows x64 (structured exceptions,
+/// in debug builds too: Cranelift's pads, velt_codegen_cl `eh_pads.rs`). Windows on arm64 (no
+/// catching yet) and WebAssembly get none. Each target is named, so the result doesn't depend on
+/// the host running the test.
 #[test]
 fn only_a_program_that_catches_gets_cleanup_pads() {
     let dir = test_dir::TestDir::new();
@@ -916,11 +895,11 @@ fn only_a_program_that_catches_gets_cleanup_pads() {
     let targets = [
         ("x86_64-unknown-linux-gnu", true),
         ("aarch64-apple-darwin", true),
-        ("x86_64-pc-windows-msvc", false),
+        ("x86_64-pc-windows-msvc", true),
         ("aarch64-pc-windows-msvc", false),
         ("wasm32-wasip1", false),
     ];
-    for (target, itanium) in targets {
+    for (target, unwinds) in targets {
         for (main, catches) in [(plain, false), (catching.as_str(), true)] {
             let out = velt(&dir, main, &["build", "--emit", "vir", "--target", target]);
             let vir = String::from_utf8_lossy(&out.stdout);
@@ -930,7 +909,7 @@ fn only_a_program_that_catches_gets_cleanup_pads() {
             let pads = vir.contains(" unwind bb") || vir.contains("velt_eh_resume");
             assert_eq!(
                 pads,
-                itanium && catches,
+                unwinds && catches,
                 "{target}, catches: {catches}\n{vir}"
             );
         }
@@ -941,7 +920,6 @@ fn only_a_program_that_catches_gets_cleanup_pads() {
 /// numbers (255): each function's LSDA had a section of its own, so ld64 crashed reading the
 /// object (http-server, whose catch reaches hundreds of functions with
 /// cleanup pads). The LSDAs now share one section; the program links and catches.
-#[cfg(not(windows))]
 #[test]
 fn an_object_with_hundreds_of_functions_with_pads_links() {
     let dir = test_dir::TestDir::new();

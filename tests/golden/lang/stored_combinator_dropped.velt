@@ -6,7 +6,7 @@
 // an outer join panics there, the awaiter's frame drops it: nothing can run it any more, and it is
 // given up with what it holds (#4239). Fulfilled and rejected, held across a call. One held in a
 // field is awaited without an adoption, so its step runs it, and it frees itself when it is done.
-// (The drops are the cleanup pads', which Windows' debug builds don't have yet: #2979.)
+// (The drops are the cleanup pads'.)
 import { catchPanic, PanicError } from "velt/task";
 
 class Held {
