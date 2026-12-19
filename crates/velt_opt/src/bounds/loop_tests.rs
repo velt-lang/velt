@@ -32,6 +32,10 @@ enum Shape {
     /// Between the loops, the length copied and checked to be above 0 in each of 70 blocks (102
     /// when it is not): facts about copies no later check reads, more than a state has room for.
     ManyCopies,
+    /// Both loops run to the constant 9 (`n` inlined), not `n`.
+    ConstN,
+    /// Pushes while `j < 9`, then checks while `i <= 9`: the last index is the length.
+    ConstUpTo,
 }
 
 /// `main(n)`: pushes `n` times (when `n > 0`) to an empty array literal copied into a local,
@@ -105,7 +109,11 @@ fn program(shape: Shape) -> (Program, BlockId) {
     // The push loop: `l = xs.1`; when it is the capacity, the grow path stores a larger capacity
     // through `&xs` and calls out; then `xs.1 = l + 1`.
     let c = fb.local(Ty::Bool);
-    fb.assign(head, c, bin(BinOp::Lt, copy_local(j), copy_local(n)));
+    let bound = |shape: Shape| match shape {
+        Shape::ConstN | Shape::ConstUpTo => int(9, Ty::I64),
+        _ => copy_local(n),
+    };
+    fb.assign(head, c, bin(BinOp::Lt, copy_local(j), bound(shape)));
     fb.branch(head, c, body, exit);
     let (l, full) = (fb.local(Ty::U64), fb.local(Ty::Bool));
     fb.assign(body, l, Rvalue::Use(copy_place(field(xs, 1))));
@@ -206,12 +214,12 @@ fn program(shape: Shape) -> (Program, BlockId) {
     fb.assign(start, i, Rvalue::Use(int(0, Ty::I64)));
     fb.goto(start, h2);
     let c2 = fb.local(Ty::Bool);
-    let op = if shape == Shape::UpToN {
+    let op = if matches!(shape, Shape::UpToN | Shape::ConstUpTo) {
         BinOp::Le
     } else {
         BinOp::Lt
     };
-    fb.assign(h2, c2, bin(op, copy_local(i), copy_local(n)));
+    fb.assign(h2, c2, bin(op, copy_local(i), bound(shape)));
     fb.branch(h2, c2, b2, ended);
     let (u, len, chk) = (fb.local(Ty::U64), fb.local(Ty::U64), fb.local(Ty::Bool));
     fb.assign(b2, u, Rvalue::Cast(copy_local(i), Ty::U64));
@@ -286,4 +294,10 @@ fn a_later_loop_inside_another_needs_no_check() {
 #[test]
 fn checks_of_copies_nothing_reads_again_leave_room_for_the_length_s_facts() {
     assert_eq!(decide_and_compare(Shape::ManyCopies), Some(true));
+}
+
+#[test]
+fn loops_to_a_constant_count_need_no_check_below_it() {
+    assert_eq!(decide_and_compare(Shape::ConstN), Some(true));
+    assert_eq!(decide_and_compare(Shape::ConstUpTo), None);
 }
