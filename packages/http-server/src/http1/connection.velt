@@ -71,6 +71,10 @@ export async function connection<E>(
   let first = true;
   // One timer for the waits for the next request and for the rest of a head.
   const waits = new ReadDeadline();
+  // What `catchPanic` runs for each request, made once: every request of the connection is read
+  // into `req` and answered through `res`.
+  const run = async () => await handler(req, res);
+  const ran = () => req.watch.handlerWaits(res);
   try {
     while (open) {
       const n = parser.readFrom(conn);
@@ -128,10 +132,7 @@ export async function connection<E>(
             // A panic in the handler is this request's failure, not the server's (#2008). The
             // handler runs in `catchPanic`'s own poll, and the watch learns when it ran up to its
             // first wait or to its end.
-            await catchPanic(
-              async () => await handler(req, res),
-              () => req.watch.handlerWaits(res),
-            );
+            await catchPanic(run, ran);
           } catch (e) {
             failed = true;
             if (req.bodyTooLarge() || req.timedOut() || req.bodyMalformed()) {
