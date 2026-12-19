@@ -6,6 +6,7 @@ mod atomics;
 #[cfg(unix)]
 mod debug_info;
 mod eh;
+mod eh_pads;
 mod entry;
 mod frames;
 mod half;
