@@ -36,6 +36,11 @@ pub struct FieldDef {
     /// the slot's target, retained, a write takes the new target's slot and gives up the old one,
     /// and the field is no edge of the ownership graph. Additive.
     pub weak: bool,
+    /// An optional field of a class that declares it without defining it (`declare x?: T`, an
+    /// optional method `m?(): R`): Node's object has no such property until the program
+    /// assigns one, so reflection (printing, keys, `in`, spreads, `for...in`) leaves it out
+    /// while it holds `undefined`, as for an optional field of an object type. Additive.
+    pub declared_only: bool,
 }
 
 /// An initializer a class gives a field it inherits: an error class's `name = "AppError"`

@@ -11,6 +11,12 @@ impl Cx<'_> {
         self.facts.shared_fns = true;
     }
 
+    /// Record that a value whose type can hold a cycle and reach a function is walked
+    /// (`Boxing::cycle_walks`).
+    pub(in crate::lower) fn note_cycle_walk(&mut self) {
+        self.facts.cycle_walks = true;
+    }
+
     /// Record that a value of type `t` is shared.
     pub(in crate::lower) fn note_share(&mut self, t: TyId) {
         self.facts.shares.insert(t);

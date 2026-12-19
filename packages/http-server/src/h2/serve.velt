@@ -10,6 +10,7 @@ import { H2Connection } from "./connection";
 import { H2Options } from "./options";
 import { H2Request } from "./request";
 import { H2Response } from "./response";
+import { closeFailedSocket } from "../websocket/failed";
 
 /**
  * Serves `conn` as an HTTP/2 connection until it ends (`initial`: the bytes read from it
@@ -30,6 +31,8 @@ export async function serveH2<E>(
       // `catchPanic`'s own poll.
       await catchPanic(async () => await handler(req, res));
     } catch (e) {
+      // A WebSocket the handler accepted on this stream is closed (1011).
+      await closeFailedSocket(res);
       try {
         if (req.bodyTooLarge() || req.timedOut()) {
           if (!res.sent()) {

@@ -187,6 +187,13 @@ impl FnLower<'_, '_> {
                 let outer = std::mem::replace(&mut self.read_target, true);
                 let p = self.place_expr(f);
                 self.read_target = outer;
+                // A class's declared field: by its rank (class_order.rs).
+                if let hir::ExprKind::Field { base, index, .. } = &f.kind {
+                    let bt = self.sub(base.ty);
+                    if let Some(present) = self.class_present(&p, bt, *index) {
+                        return present;
+                    }
+                }
                 match self.presence_place(f, &p) {
                     Some(fp) => Operand::Copy(fp),
                     None => ice("`FieldPresent` of a field without a presence flag"),
@@ -587,6 +594,7 @@ impl FnLower<'_, '_> {
             (I::AnyKeys, [o]) => self.any_keys(o, ty),
             (I::KeysInOrder(d), [x, names]) => self.keys_in_order(d, x, names),
             (I::KeyOrderWord, [x]) => self.key_order_word(x),
+            (I::KeyOrderWord, [x, k]) => self.key_order_at(x, k),
             (I::KeyOrderSet, [x, w]) => self.key_order_set(x, w),
             (I::AnyTruthy, [a]) => self.any_truthy(a),
             (I::AnyTag, [a]) => self.any_tag_value(a),

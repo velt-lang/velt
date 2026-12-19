@@ -282,6 +282,9 @@ pub struct LowerOptions<'a> {
     /// `velt_simd_has_<ext>` is false in this build, so what only such a check reaches is not
     /// lowered (lower/cpu_checks.rs). `false` leaves only the target's architecture to decide.
     pub no_cpu_extensions: bool,
+    /// The code generator gives calls no cleanup pads on this target (Cranelift on Windows x64,
+    /// #2979): calls get no unwind edges, and `velt_eh_pads()` ([`eh::PADS`]) is false.
+    pub no_cleanup_pads: bool,
     /// The counted types of the previous version of this program ([`lower_seeded`], `velt dev`):
     /// the first pass starts from them, so it is often the only one.
     pub counted_seed: Option<&'a CountedSeed>,

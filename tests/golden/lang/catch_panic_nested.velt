@@ -1,6 +1,7 @@
 // check: no leaks
-// requires: unix
-// (The panicking case leaks on Windows, which has no cleanup pads: #2979.)
+// requires: unwinding
+// (The panicking case leaks without cleanup pads, which Windows' debug builds don't have yet:
+// #2979.)
 // A `catchPanic` called in the first run of another `catchPanic`'s body took the outer one's
 // guarded promise away (#3221): the outer one no longer caught, so a later panic in its body
 // ended the process, and its promise kept a reference for good, one block a call.
