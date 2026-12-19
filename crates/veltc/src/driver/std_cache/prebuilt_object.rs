@@ -108,6 +108,7 @@ pub(super) fn build(
         target: Some(target),
         shapes: false,
         no_cpu_extensions: false,
+        native_threads: &[],
         counted_seed: None,
         jit: false,
         // The objects allocate as the program does: through std's hooks (mimalloc, or on

@@ -94,6 +94,7 @@ pub fn is_synthesized_import(import: &ast::Import) -> bool {
     let meta = hidden_import(import, ast::IMPORT_META_MODULE, ast::IMPORT_META_CLASS);
     meta || is_suppressed_error_import(import)
         || hidden_import(import, ast::NATIVE_CALL_MODULE, ast::NATIVE_CALL_FN)
+        || hidden_import(import, ast::NATIVE_CALL_MODULE, ast::NATIVE_THREADS_FN)
         || hidden_import(import, NATIVE_COMPLETE_MODULE, NATIVE_COMPLETE_FN)
         || hidden_import(import, NATIVE_COMPLETE_MODULE, COMPLETION_PROMISE)
         || (CALL_HOLDS.iter()).any(|h| hidden_import(import, h.module, h.local))

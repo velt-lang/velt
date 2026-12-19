@@ -123,15 +123,19 @@ impl<'a> Parser<'a> {
     }
 
     /// `import { nativeCall as __nativeCall } from "velt/ffi/native_call"`, the function an async
-    /// C function's calls go through (velt_sema `collect/c_async.rs`). As
+    /// C function's calls go through (velt_sema `collect/c_async.rs`), and `nativeThreads as
+    /// __nativeThreads`, the size of the library's pool they pass it. As
     /// [`Self::import_meta_import`], not in the source.
-    pub(super) fn native_call_import(&self) -> Item {
-        self.hidden_import("nativeCall", NATIVE_CALL_FN, NATIVE_CALL_MODULE)
+    pub(super) fn native_call_imports(&self) -> [Item; 2] {
+        [
+            self.hidden_import("nativeCall", NATIVE_CALL_FN, NATIVE_CALL_MODULE),
+            self.hidden_import("nativeThreads", NATIVE_THREADS_FN, NATIVE_CALL_MODULE),
+        ]
     }
 
     /// `import { nativeComplete as __nativeComplete } from "velt/ffi/native_complete"` and the
     /// type its calls return (`CompletionPromise as __CompletionPromise`), for an async C function
-    /// with a `Completion<R>` (velt_sema `collect/c_async.rs`). As [`Self::native_call_import`].
+    /// with a `Completion<R>` (velt_sema `collect/c_async.rs`). As [`Self::native_call_imports`].
     pub(super) fn native_complete_imports(&self) -> [Item; 2] {
         let mut promise = self.hidden_import(
             "CompletionPromise",
@@ -149,7 +153,7 @@ impl<'a> Parser<'a> {
 
     /// `import { holdLease as __holdLease } from "velt/ffi/held_lease"`, a function an async C
     /// function's arguments of a type are held by for the call (`crate::CALL_HOLDS`, velt_sema
-    /// `collect/c_async.rs`). As [`Self::native_call_import`].
+    /// `collect/c_async.rs`). As [`Self::native_call_imports`].
     pub(super) fn call_hold_import(&self, hold: &crate::CallHold) -> Item {
         self.hidden_import(hold.name, hold.local, hold.module)
     }

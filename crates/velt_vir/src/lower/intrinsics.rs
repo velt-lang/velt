@@ -522,6 +522,16 @@ impl FnLower<'_, '_> {
             (I::AnyIsList, [a]) => self.any_is_list(a),
             (I::AnyProxyTarget, [a]) => self.any_proxy_target(a),
             (I::AnyZeroSign, [a]) => self.any_zero_sign(a),
+            (I::NativeThreads, [library]) => {
+                // Not a literal (only sema's wrappers call it, with one): not set.
+                let n = match &library.kind {
+                    hir::ExprKind::Lit(hir::Lit::Str(l)) => (self.cx.native_threads.iter())
+                        .find(|(name, _)| name == l)
+                        .map_or(0, |(_, n)| *n),
+                    _ => 0,
+                };
+                Operand::Const(crate::vir::Const::Int(n as i128), self.vty(ty))
+            }
             (I::NoteStdUse, [name]) => {
                 if let hir::ExprKind::Lit(hir::Lit::Str(n)) = &name.kind {
                     self.cx.note_std_use(n);
