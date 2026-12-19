@@ -254,6 +254,7 @@ impl<'a> Parser<'a> {
                         is_private: false,
                         is_static: false,
                         decorators: vec![],
+                        declared_only: false,
                         span: sig.span,
                     }),
                     None => p.add_index_signature(&mut index, sig),

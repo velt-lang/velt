@@ -137,6 +137,9 @@ impl FnLower<'_, '_> {
             }
             None => (0, 0),
         };
+        if ctor.is_some() {
+            self.class_order_after_base(obj, ty, from);
+        }
         let adt = self.cx.adt_def(d);
         let ftys = self.cx.adt_field_tys(ty);
         let saved = std::mem::replace(&mut self.targs, cargs);

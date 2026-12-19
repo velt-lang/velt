@@ -1,7 +1,7 @@
 // check: no leaks
-// requires: unix
-// (What the panicked functions held is dropped by cleanup pads, which exist on Linux and macOS;
-// on Windows it still leaks: #2979.)
+// requires: unwinding
+// (What the panicked functions held is dropped by cleanup pads, which Windows' debug builds don't
+// have yet: there it still leaks, #2979.)
 // A promise that panicked is freed with its last reference, and its exception with it (#2818):
 // the executor kept every panicked promise for good, 3 blocks a caught panic in a handler that
 // panics on each request.

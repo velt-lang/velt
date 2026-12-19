@@ -1,0 +1,12 @@
+// A generator cannot be sent on a channel with `trySend` either: the value is copied for the
+// receiving thread, and a generator's suspended state cannot be.
+import { channel } from "velt/sync";
+
+function* nums(): Generator<i64> {
+  yield 1;
+}
+
+function main() {
+  const ch = channel<Generator<i64>>();
+  console.log(ch.trySend(nums()));
+}

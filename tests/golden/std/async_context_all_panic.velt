@@ -1,5 +1,5 @@
 // check: no leaks
-// requires: unix
+// requires: unwinding
 // velt/async_context: an inline `Promise.all` whose first child panics in its first poll, inside
 // a `run` (#4119). The unwind drops the second child, an embedded state that was made but never
 // polled, through its cancel-before-start path, which releases the `run`'s context it holds (the

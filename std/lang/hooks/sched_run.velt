@@ -258,7 +258,7 @@ function runWoken(e: usize, k: usize, fl: u32, rootTurn: usize): void {
     while (n !== 0) {
       const next = wn.nextWoken(n);
       node.run(k, n, true, 1);
-      if (spawned && jd.lone(n)) {
+      if (jd.ranOut(spawned, n)) {
         // A child of a join that only the join's record may have been waiting for
         // (sched_join_dead.velt).
         jd.release(n);
@@ -441,7 +441,7 @@ export function drain(e: usize, k: usize): void {
       pollRootAgain(e, k);
     } else if (node.ownNode(k, w)) {
       node.run(k, w, false, 1);
-      if (spawned && jd.lone(w)) {
+      if (jd.ranOut(spawned, w)) {
         jd.release(w);
       } else {
         node.release(w);

@@ -1,0 +1,1 @@
+generator_try_send.velt:11:15: error: a generator (`Generator<i64, never>`) cannot be passed to another task
