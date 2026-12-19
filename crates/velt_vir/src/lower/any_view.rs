@@ -68,10 +68,18 @@ impl FnLower<'_, '_> {
     /// program makes none, though `Proxy` may be there all the same (a build by units loads every
     /// std hook; view_table.rs `views_demanded`).
     fn view_maker(&mut self) -> Option<DefId> {
-        match self.views_on() {
-            true => self.cx.view_fn(),
-            false => None,
+        if !self.views_on() {
+            return None;
         }
+        let f = self.cx.view_fn();
+        // A program sema accepted views in has `Proxy`'s view method. By units, std's unit may
+        // hold `Proxy` without it, or no `Proxy` at all: the cast would convert without a view
+        // and stop where a whole-program build makes one, so lowering refuses and the program is
+        // built whole-program (veltc `units_lowering.rs`).
+        if f.is_none() && !self.cx.hir.object_views.pairs.is_empty() {
+            super::ice("views without `Proxy`'s view method");
+        }
+        f
     }
 
     /// In `AnyTo` to the proxiable `ty`, once the `any` at `p` (owned) holds neither a `ty` nor

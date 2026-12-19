@@ -641,6 +641,35 @@ fn a_build_by_units_compares_proxies_through_std_code_its_generated_functions_re
     }
 }
 
+/// A class instance cast through `unknown` to an object type, inside a function or an array
+/// literal (the golden `lang/object_view_concat_hint.velt`): a run by units prints what the
+/// whole-program run prints. Std's unit holds no `Proxy` view method, which a view is made by,
+/// so the cast converted without a view and stopped ("the value is not a V") where a
+/// whole-program build makes the view; lowering now refuses and the program is built
+/// whole-program.
+#[test]
+fn a_build_by_units_makes_the_views_a_whole_program_build_makes() {
+    let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/lang");
+    let name = "object_view_concat_hint";
+    let dir = test_dir::TestDir::new();
+    let src = std::fs::read_to_string(golden.join(format!("{name}.velt"))).unwrap();
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let built = velt_by_units(dir.path(), &["build", "main.velt", "-o", "main"]);
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{stderr}");
+    let exe = dir
+        .path()
+        .join(format!("main{}", std::env::consts::EXE_SUFFIX));
+    let ran = no_window::command(exe).output().unwrap();
+    let want = std::fs::read_to_string(golden.join(format!("{name}.out"))).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n"),
+        want.replace("\r\n", "\n"),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
 /// A generic class whose method returns the class at a type that triples as written out
 /// (`M<{ l: X[]; p: [X, X] }>`), called through `any` (the golden
 /// `lang/any_call_growing_width_mix.velt`): a build by units prints what the whole-program run
