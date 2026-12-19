@@ -228,8 +228,9 @@ impl PackageGraph {
                 let Some(n) = config.threads else { continue };
                 match sizes.get(lib.as_str()) {
                     Some(&(m, other)) if m != n && !root.is_some_and(|r| r.contains_key(lib)) => {
+                        let at = manifest_key(&p.root, "native", "threads");
                         return Err(format!(
-                            "packages `{other}` and `{}` give C library `{lib}` pools of {m} and \
+                            "{at}: packages `{other}` and `{}` give C library `{lib}` pools of {m} and \
                              {n} threads: its pool is one, so set `nativeThreads: {{ {lib}: <n> }}` \
                              in the root package",
                             p.name
@@ -246,8 +247,9 @@ impl PackageGraph {
             (sizes.into_iter()).map(|(l, (n, _))| (l, n)).collect();
         for (lib, &n) in root.into_iter().flatten() {
             if !(self.packages.iter()).any(|p| p.c_libraries.contains_key(lib)) {
+                let at = manifest_key(&self.packages[0].root, "nativeThreads", lib);
                 return Err(format!(
-                    "`nativeThreads` sets the pool of `{lib}`, which no package's `native.c` names"
+                    "{at}: `nativeThreads` sets the pool of `{lib}`, which no package's `native.c` \n                     names"
                 ));
             }
             out.insert(lib.clone(), n);
@@ -307,6 +309,31 @@ pub fn not_a_dependency(name: &str) -> String {
         );
     }
     format!("package `{name}` is not a dependency (add it with `velt add {name}`)")
+}
+
+/// Where `key` is in package `root`'s package.velt, the first time after `after`: `<path>:<line>:<col>`
+/// for an error (the graph keeps no positions of the manifests it was read from); the path alone
+/// when the text doesn't have it.
+fn manifest_key(root: &Path, after: &str, key: &str) -> String {
+    let file = root.join(crate::manifest::MANIFEST_FILE);
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let at = (text.find(after)).and_then(|a| {
+        text[a + after.len()..]
+            .find(key)
+            .map(|k| a + after.len() + k)
+    });
+    match at {
+        Some(at) => {
+            let before = &text[..at];
+            let line = before.matches('\n').count() + 1;
+            let col = before[before.rfind('\n').map_or(0, |n| n + 1)..]
+                .chars()
+                .count()
+                + 1;
+            format!("{}:{line}:{col}", file.display())
+        }
+        None => file.display().to_string(),
+    }
 }
 
 #[cfg(test)]
