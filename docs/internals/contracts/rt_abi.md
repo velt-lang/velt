@@ -915,6 +915,22 @@ Within one call of a compiled function (until the poll ends, or until `main`'s r
 the same block, still initialized up to `s`, with the lock still held. The compiler reuses it
 instead of calling again (`velt_opt` `module_state`), so a runtime change must keep this.
 
+**Isolates** (#5224). A program whose code calls std's `schedIsolateAsk` (velt/task
+`installOnWorkers`, which lowering sees when it builds that function: velt_vir `module_state.rs`
+`note_isolates`) reaches module state through `schedModuleStateIso(desc, copy, slot)` and
+`schedModuleBlockIso(desc, copy)` (std/lang/hooks/sched_isolate.velt), where `copy` is the program's copy glue
+`_Gmodule_copy(dst, src, n)`: each slot of block `src` below `n` cloned into block `dst`, zeroed
+(a `weak` slot left empty), in a transfer the caller opens, so a value two slots reach is copied
+once. A task flagged `ISOLATED` (sched_isolate_fields.velt) is in its worker's isolate: its accesses reach
+that worker's copy of the block, made from a snapshot on the first one, without the module lock;
+every other access is the one above, and the first one after an install's ask takes the snapshot
+(the lock held). A program that never installs keeps the hooks above and builds no copy glue.
+Within one call the block stays valid as above: a task in an isolate never leaves its worker.
+Function properties held as `any` are the isolate's too (its own table, reached without the
+table's lock: "Function properties" below), so `schedModuleTouch` and `schedModuleWith` take no
+module lock in an isolate. At a normal end with the debug counters on, the workers' copies, the
+snapshot and their identities are dropped with the shared block.
+
 ## Process statics
 
 ```c
@@ -1164,7 +1180,11 @@ shared as any `any` is and transferred through its table's transfer entry (as th
 transfer, which the checks see at the function), never under the table's lock. One table for the
 process, behind its own lock, which never yields the core (a source generator may write through
 `any`); its words are static atomics, its blocks the compiled code's allocator's (counted, and
-given back as the table empties). Its entries take `Ptr<u8>`, pointer-sized on every target.
+given back as the table empties). Its entries take `Ptr<u8>`, pointer-sized on every target. A
+worker's isolate (#5224, "Isolates" above) keeps the entries of the functions its tasks make or
+copy, and its identities, in maps of its own, which only its thread reaches and so without the
+lock (std/lang/hooks/fn_props_open.velt); a function leaving it for another thread takes its entry
+to the process's map.
 
 ## Added properties
 

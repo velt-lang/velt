@@ -123,6 +123,23 @@ export function mapRemove(field: usize, key: usize): usize {
   return value;
 }
 
+/** The keys of the map held at `field`, in slot order. */
+export function mapKeys(field: usize): usize[] {
+  const keys: usize[] = [];
+  const m = ld(field);
+  if (m === 0) {
+    return keys;
+  }
+  const n = ld(m + M_CAP);
+  for (let i: usize = 0; i < n; i++) {
+    const k = ld(pairAt(m, i));
+    if (k !== 0) {
+      keys.push(k);
+    }
+  }
+  return keys;
+}
+
 /** A key of the map held at `field`, or 0 when it is empty. */
 export function mapAnyKey(field: usize): usize {
   const m = ld(field);

@@ -159,6 +159,15 @@ export function moduleDrop(): void {
   dropAll();
 }
 
+/**
+ * How many slots of the block of `desc` are initialized (`u64::MAX`: all; 0: no block yet): for
+ * the snapshot of the workers' isolates (sched_isolate.velt, #5224), the lock held.
+ */
+export function moduleReadyOf(desc: usize): u64 {
+  const at = entryOf(desc);
+  return at === 0 ? 0 : (ld(at + 16) as u64);
+}
+
 /** The block of the program's descriptor `desc`, to reach slot `slot` (made on first use). */
 @inline("always")
 function state(desc: usize, slot: u64): usize {

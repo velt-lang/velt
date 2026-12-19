@@ -89,6 +89,8 @@ impl<'h> Cx<'h> {
             fut_header: None,
             sched_tasks: false,
             sched_used: false,
+            isolates: false,
+            isolate_mark: None,
             sched_observers: Default::default(),
             sched_steps: false,
             module_hooks_declared: std::cell::OnceCell::new(),
@@ -271,6 +273,7 @@ impl<'h> Cx<'h> {
                 | Work::Main
                 | Work::ModuleInit(..)
                 | Work::ModuleDrop
+                | Work::ModuleCopy
                 | Work::StaticsDrop
                 | Work::CExport(_)
                 | Work::CThunk(..)
@@ -368,6 +371,7 @@ impl<'h> Cx<'h> {
         }
         if let Some(d) = work_def(work) {
             self.assert_live(d);
+            self.note_isolates(d);
         }
         self.cur_def = work_def(work).or(outer);
         let site = self.fn_sites.get(&fid).copied();

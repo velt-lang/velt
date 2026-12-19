@@ -8,6 +8,7 @@ import { inline, noInline, statePoll, stdUsed } from "velt/lang/intrinsics";
 import * as jd from "./sched_join_dead";
 import * as bd from "./sched_budget";
 import * as fi from "./sched_fire";
+import * as iso from "./sched_isolate_pin";
 import * as jn from "./sched_join";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
@@ -24,6 +25,7 @@ import * as ri from "./sched_run_input";
 import * as rl from "./sched_run_locals";
 import * as sl from "./sched_sleep";
 import * as sc from "./sched_sleep_carry";
+import * as isoF from "./sched_isolate_fields";
 import * as t from "./sched_task";
 import * as lt from "./sched_task_lost";
 import * as sf from "./sched_spawn_first";
@@ -86,8 +88,10 @@ export function run(e: usize, k: usize, mode: u32): void {
   // One test on the straight path: the root polled, nothing else (a task whose root catches
   // panics, sched_node_catch.velt `T_CATCHES`, that made stored yields, or whose root's turn was
   // placed in the last poll, `ROOT_ALONE`, polls it in `runOther`). The first poll of a spawn
-  // input waits for (`MARKED`) drops the mark first.
-  const off = t.LOCALS | t.ROOT_DONE | t.TOUCHED | nc.T_CATCHES | t.FRESH | t.ROOT_ALONE;
+  // input waits for (`MARKED`) drops the mark first. A task in an isolate (`ISOLATED`) pins its
+  // spawns while its poll runs (`runOther`).
+  const off =
+    t.LOCALS | t.ROOT_DONE | t.TOUCHED | nc.T_CATCHES | t.FRESH | t.ROOT_ALONE | isoF.ISOLATED;
   if ((fl & (off | t.MARKED)) === 0) {
     pollRunning(e, k);
   } else if ((fl & off) === 0) {
@@ -106,6 +110,12 @@ export function run(e: usize, k: usize, mode: u32): void {
   }
   ended(e, k, mode, false);
 }
+
+/**
+ * The flags `runEnd` acts on besides the root's end: a spawn with input queued, the module lock, a
+ * timer's turn held, an opening, a task in an isolate (#5224).
+ */
+const AT_END: u32 = t.SPAWN_FIRST | t.TOUCHED | t.HOLDS | t.OPENING | isoF.ISOLATED;
 
 /**
  * The end of `run`'s poll of task `k`, once its root or its jobs ran: its microtasks, then the
@@ -135,14 +145,12 @@ function ended(e: usize, k: usize, mode: u32, yields: bool): void {
   // `runEnd` and `finish`, a wake's state CAS), the fence that pair needs; a release store would
   // not do (a store then a load may pass each other on x86-64 and arm64).
   const end = m.ld32(k + t.T_FLAGS);
-  if (yields && (end & (t.YIELDS | t.HOLDS | t.TOUCHED | t.SPAWN_FIRST | t.OPENING)) === t.YIELDS) {
+  if (yields && (end & (t.YIELDS | AT_END)) === t.YIELDS) {
     // A later turn (sched_turn_work.velt).
     tf.yields(k);
     yr.yielded(e, k);
     ri.requeue(e, k, mode);
-  } else if (
-    (end & (t.LOCALS | t.ROOT_DONE | t.HOLDS | t.TOUCHED | t.SPAWN_FIRST | t.OPENING)) !== 0
-  ) {
+  } else if ((end & (t.LOCALS | t.ROOT_DONE | AT_END)) !== 0) {
     runEnd(e, k, mode);
   } else {
     const was = m.cas32(k + t.T_STATE, t.RUNNING, t.IDLE);
@@ -196,6 +204,7 @@ function runOther(e: usize, k: usize, fl: u32): void {
   if ((fl & t.TOUCHED) !== 0) {
     mod.enter();
   }
+  iso.enterIf(e, fl);
   if ((fl & t.CANCEL) !== 0 && lt.lastPoll(k)) {
     // Nothing can wake it: its root is dropped, not polled (sched_task_lost.velt).
   } else if ((fl & t.LOCALS) !== 0) {
@@ -213,8 +222,10 @@ function runOther(e: usize, k: usize, fl: u32): void {
  * comes with yields listed (`runEnd` looks for those first); it is here so that this does not rest
  * on that.
  */
-const TURNS: u32 =
-  t.YIELDS | t.LOCALS | t.ROOT_ALONE | t.FRESH | t.TIMED | t.CARRIED | t.TOUCHED | t.CANCEL;
+const TURNS: u32 = SLEEPS_AND_YIELDS | t.TOUCHED | t.CANCEL | isoF.ISOLATED;
+
+/** `TURNS`' yields, sleeps and fresh roots. */
+const SLEEPS_AND_YIELDS: u32 = t.YIELDS | t.LOCALS | t.ROOT_ALONE | t.FRESH | t.TIMED | t.CARRIED;
 
 /**
  * `run`'s poll, from its jobs to its end, of a task whose only jobs are its yields' turns, the
@@ -293,7 +304,7 @@ function runEnd(e: usize, k: usize, mode: u32): void {
   // One load and one test for them all. (Passing in the word `ended` read kept it live through
   // the inlined poll: one more instruction per yield.)
   const end = m.ld32(k + t.T_FLAGS);
-  if ((end & (t.SPAWN_FIRST | t.TOUCHED | t.HOLDS | t.OPENING)) !== 0) {
+  if ((end & AT_END) !== 0) {
     if ((end & t.SPAWN_FIRST) !== 0) {
       // It spawned with input queued (sched_spawn_first.velt `markPoll`).
       sf.polledSpawned(e, k);
@@ -301,6 +312,7 @@ function runEnd(e: usize, k: usize, mode: u32): void {
     if ((end & t.TOUCHED) !== 0) {
       mod.leave();
     }
+    iso.leaveIf(e, end);
     if (stdUsed("nodeTimers") && (end & t.HOLDS) !== 0) {
       order.released(e, k);
     }

@@ -188,6 +188,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::ModuleDrop => Self::build_module_drop(cx),
             Work::StaticsDrop => Self::build_statics_drop(cx),
             Work::ModuleAccess(a) => Self::build_module_access(cx, *a),
+            Work::ModuleCopy => Self::build_module_copy(cx),
             Work::CExport(i) => Self::build_c_export(cx, *i),
             Work::CThunk(d, f) => Self::build_c_thunk(cx, *d, *f),
             Work::CTrampoline(c, k) => Self::build_c_trampoline(cx, *c, *k),

@@ -2,9 +2,11 @@
 // allocation (header, join handle, result slot, initial state) and its home worker.
 
 import { exportedAddress, inline, noInline } from "velt/lang/intrinsics";
+import * as iso from "./sched_isolate_pin";
 import * as jn from "./sched_join";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
+import * as isoF from "./sched_isolate_fields";
 import * as t from "./sched_task";
 import { refuseInRead } from "./sched_read";
 
@@ -113,21 +115,34 @@ export function joinTable(w: usize, table: u32): void {
 
 /**
  * The home of a task spawned now from worker `e`: `e`, or the worker the spawn is pinned to
- * (`schedPinned`, taken once); flag `PINNED` for a pinned one.
+ * (`schedPinned`, taken once); flag `PINNED` for a pinned one. A task in an isolate
+ * (`ISOLATED`) pins every spawn of its polls (sched_isolate_pin.velt `enter`).
  */
 @inline("always")
 export function home(e: usize, k: usize): void {
   const pin = m.ld(e + t.E_PIN);
   if (pin !== 0) {
-    pinned(e, k, pin - 1);
+    pinned(e, k, pin);
   }
 }
 
+/**
+ * Task `k` spawned from worker `e` with its pin `pin` (the worker plus 1): its home is that worker.
+ * It is in that worker's isolate when the spawning task is in one, or the spawn asked for it
+ * (sched_isolate_pin.velt `next`); a spawning task in an isolate pins its next spawn to its own
+ * worker again.
+ */
 @noInline
-function pinned(e: usize, k: usize, i: usize): void {
-  m.st(e + t.E_PIN, 0);
-  m.st(k + t.T_HOME, t.worker(i));
-  m.st32(k + t.T_FLAGS, m.ld32(k + t.T_FLAGS) | t.PINNED);
+function pinned(e: usize, k: usize, pin: usize): void {
+  m.st(k + t.T_HOME, t.worker(pin - 1));
+  let f = m.ld32(k + t.T_FLAGS) | t.PINNED;
+  const cur = m.ld(e + t.E_CURRENT);
+  const inIso = cur !== 0 && (m.ld32(cur + t.T_FLAGS) & isoF.ISOLATED) !== 0;
+  if (inIso || iso.takeNext()) {
+    f = f | isoF.ISOLATED;
+  }
+  m.st32(k + t.T_FLAGS, f);
+  m.st(e + t.E_PIN, inIso ? m.ld(e + t.E_INDEX) + 1 : 0);
 }
 
 /**

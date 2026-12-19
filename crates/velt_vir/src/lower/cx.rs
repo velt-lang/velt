@@ -128,6 +128,11 @@ pub(super) struct Cx<'h> {
     pub(super) fut_header: Option<crate::vir::AggId>, // a heap future's header (raw_memory.rs `fut_header`)
     pub(super) sched_tasks: bool, // the executor in Velt's hooks start promises or spawn tasks (sched.rs)
     pub(super) sched_used: bool, // a task or timer hook of the executor in Velt is called (module_state.rs)
+    /// The program installs values on the workers (velt/task `installOnWorkers`, #5224): module
+    /// state goes through the isolates' hooks (module_state.rs `note_isolates`).
+    pub(super) isolates: bool,
+    /// The definition whose build says so (std's `schedIsolateAsk`), once looked up.
+    pub(super) isolate_mark: Option<Option<hir::DefId>>,
     /// The observers of `await` steps (await_order.rs `OBSERVERS`, by the runtime function each
     /// stands for) the program calls as the executor in Velt's hooks, and whether it takes the
     /// steps as its hook (`sched_await_tick`): sched.rs.

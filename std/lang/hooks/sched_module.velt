@@ -28,6 +28,8 @@
 
 import { atomicAddress, hookCall, noInline } from "velt/lang/intrinsics";
 import * as r from "#reactor";
+import * as ib from "./sched_isolate_blocks";
+import { isolated } from "./sched_isolate_pin";
 import * as m from "./sched_mem";
 import * as mh from "./mutex_held";
 import * as t from "./sched_task";
@@ -130,7 +132,19 @@ export function dropAtExit(): void {
   DESC.store(0, "relaxed");
   READY.store(0, "relaxed");
   BLOCK.store(0, "relaxed");
+  // The workers' copies first (#5224): their values may share nothing with these, but the copies
+  // were made from them.
+  ib.dropAtExit();
   hookCall("module_drop");
+}
+
+/**
+ * How many slots of the block of `desc` are initialized (module_blocks.velt, by role): for the
+ * snapshot of isolates (sched_isolate.velt), the lock held. Not `READY`, which counts only the
+ * slots known to be initialized.
+ */
+export function readyOf(desc: usize): u64 {
+  return hookCall("module_ready_of", desc);
 }
 
 /**
@@ -186,6 +200,17 @@ export function held(): bool {
  */
 export function touch(): void {
   if (HELD.get() < IN_POLL) {
+    touchSlow();
+  }
+}
+
+/**
+ * `touch` without the lock held: taken, unless this thread's task is in a worker's isolate
+ * (sched_isolate.velt, #5224), whose functions' properties are its own (fn_props_here.velt).
+ */
+@noInline
+function touchSlow(): void {
+  if (isolated() === 0) {
     take(t.here());
   }
 }
@@ -196,7 +221,8 @@ export function touch(): void {
  * it (1), for the end.
  */
 export function withStart(): u8 {
-  if (HELD.get() !== NOT_HELD) {
+  if (HELD.get() !== NOT_HELD || isolated() !== 0) {
+    // Held already, or a task in a worker's isolate, which reaches no shared properties.
     return 0;
   }
   lock();

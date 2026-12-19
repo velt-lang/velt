@@ -1,0 +1,70 @@
+// velt/lang/hooks (tests): where entries of function properties go (fn_props_open.velt, #5224),
+// run by `velt test std/`. Keys and entries are made-up addresses (multiples of 8): nothing here
+// reads an entry.
+import { describe, expect, it } from "velt/test";
+import { propsField } from "velt/lang/hooks/fn_props_core";
+import { setIdsHere, setPropsMine } from "velt/lang/hooks/fn_props_here";
+import { mapGet, mapRemove } from "velt/lang/hooks/fn_props_map";
+import {
+  addNew,
+  addOpened,
+  close,
+  entryIn,
+  isMine,
+  open,
+  removeOpened,
+} from "velt/lang/hooks/fn_props_open";
+import { alloc, free } from "velt/lang/hooks/weak_mem";
+
+const KEY: usize = 0x7f00_0000_0008;
+const ENTRY: usize = 0x7f00_0000_1000;
+
+describe("fn_props_open", () => {
+  it("keeps an isolate's entries in its own map, found without the lock", () => {
+    const mine = alloc(8);
+    const ids = alloc(8);
+    setPropsMine(mine);
+    setIdsHere(ids);
+    const o = open(KEY);
+    expect(entryIn(o)).toBe(0);
+    expect(isMine(o)).toBe(false);
+    addOpened(o, KEY, ENTRY);
+    close(o);
+    expect(mapGet(mine, KEY)).toBe(ENTRY);
+    expect(mapGet(propsField(), KEY)).toBe(0);
+    // Found again in the isolate's map: no lock taken, none to give back.
+    const again = open(KEY);
+    expect(isMine(again)).toBe(true);
+    expect(entryIn(again)).toBe(ENTRY);
+    expect(removeOpened(again, KEY)).toBe(ENTRY);
+    close(again);
+    expect(mapGet(mine, KEY)).toBe(0);
+    // A copy made in the isolate (`addNew`) is the isolate's too.
+    addNew(KEY, ENTRY);
+    expect(mapGet(mine, KEY)).toBe(ENTRY);
+    expect(mapRemove(mine, KEY)).toBe(ENTRY);
+    setIdsHere(0);
+    setPropsMine(0);
+    free(mine);
+    free(ids);
+  });
+
+  it("finds the process's entries from an isolate, and adds outside one to the process's", () => {
+    const mine = alloc(8);
+    setPropsMine(mine);
+    // Outside a poll of the isolate (no identities field here): the process's map.
+    const o = open(KEY);
+    addOpened(o, KEY, ENTRY);
+    close(o);
+    expect(mapGet(propsField(), KEY)).toBe(ENTRY);
+    expect(mapGet(mine, KEY)).toBe(0);
+    const found = open(KEY);
+    expect(isMine(found)).toBe(false);
+    expect(entryIn(found)).toBe(ENTRY);
+    expect(removeOpened(found, KEY)).toBe(ENTRY);
+    close(found);
+    expect(mapGet(propsField(), KEY)).toBe(0);
+    setPropsMine(0);
+    free(mine);
+  });
+});

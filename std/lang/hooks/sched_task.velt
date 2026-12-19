@@ -398,7 +398,8 @@ export const E_CLOCK: usize = 1168;
  * publish (process.velt `firstWrite`).
  */
 export const E_HELD: usize = 1216;
-export const E_SIZE: usize = 1224;
+/** The size of a worker block: the fields above, then its isolate's (sched_isolate_fields.velt). */
+export const E_SIZE: usize = 1264;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */
