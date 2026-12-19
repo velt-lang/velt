@@ -14,6 +14,7 @@ Velt's HTTP servers (the `http-server` package on `velt/net`) against axum 0.8 a
 | `compare.ps1` | A/B of two compilers on `examples/http_hello.velt` with oha, plus an optional soak |
 | `fetch/` | the HTTP client ([fetch/README.md](fetch/README.md)) |
 | `techempower/run.sh` | the database-free TechEmpower routes ([techempower/RESULTS.md](techempower/RESULTS.md)) |
+| `workers/sigx/` | a sigx server render on 1..N cores: N Velt processes, `serve` with workers, Node `cluster`, Bun ([workers/sigx/README.md](workers/sigx/README.md)) |
 
 Shared helpers are in `lib.sh`. All results below were measured before native programs ran on
 the executor in Velt: the "Velt" rows ran on the runtime's tokio-based executor, and the
