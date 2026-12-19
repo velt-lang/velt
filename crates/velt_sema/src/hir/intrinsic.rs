@@ -783,4 +783,10 @@ pub enum Intrinsic {
     /// integer literals in range (sema checks them), so they are part of the operation: lowering
     /// calls the `velt_simd_<T>_shuffle_<i0>_<i1>…` extern (`velt_vir::simd`).
     SimdShuffle(super::SimdTy, [u8; 16]),
+    /// std only: `(value: owned T) -> T`, the value itself: `value` is installed on the workers
+    /// (velt/task `installOnWorkers`, #5224), each of which gets its own copy, made with the copy
+    /// of module state its isolate gets. For the ownership passes a boundary of its own
+    /// (`ownership::local_async`: a handler that changes what it captured; `ownership::boundary`:
+    /// what can't be copied for the workers). Additive.
+    WorkerInstall,
 }

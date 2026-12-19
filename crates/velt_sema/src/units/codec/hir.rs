@@ -641,7 +641,8 @@ enums! {
         253 => IsRestWrapper,
         254 => RestOf,
         255 => RecordViewProxy,
-        // Free: 175; the next new one is 256 (a tag is a `u16`, #4702).
+        175 => WorkerInstall,
+        // The next new one is 256 (a tag is a `u16`, #4702).
     }
 }
 

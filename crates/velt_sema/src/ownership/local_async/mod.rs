@@ -47,6 +47,7 @@
 
 mod call_sites;
 mod callbacks;
+mod change_messages;
 mod changes;
 mod containers;
 mod dyn_fields;
@@ -58,6 +59,7 @@ mod keyed;
 mod labels;
 mod reach;
 mod record;
+mod reports;
 mod rest_branches;
 mod settles;
 pub(in crate::ownership) mod targets;
@@ -73,14 +75,13 @@ pub(crate) use types::subclasses_from;
 
 use rustc_hash::FxHashMap;
 
-use velt_common::Diagnostic;
-
 use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, TyId, TyKind};
 
 use graph::{Boundary, Graph, Node, Why, CROSSES, STORED};
 use instances::{class_insts, instances, method_class};
-pub(in crate::ownership::local_async) use labels::{capture_ty, reaches, with_why};
+pub(in crate::ownership::local_async) use labels::{reaches, with_why};
+use reports::{report_atomics, report_generators, report_mutated};
 use why::heap_reaches;
 
 pub(crate) use changes::check_crossing_changes;
@@ -95,6 +96,8 @@ pub(crate) struct Crossing {
     pub label: String,
     /// Where the closure was made a dynamic value, when that is why it crosses (`Why::made_dyn`).
     pub made_dyn: Option<velt_common::Span>,
+    /// It is installed on the workers (`Boundary::Install`, #5224): each worker runs its own copy.
+    pub installed: bool,
 }
 
 /// Decide which async closures are local, mark them (`FnDef::shares_captures`), and report the
@@ -251,6 +254,7 @@ pub(crate) fn infer_local_async(cx: &mut Ctx) {
         let handed = |w: &Why| {
             (w.in_library && w.boundary == Boundary::Spawn)
                 || (sync && w.boundary == Boundary::Channel)
+                || w.boundary == Boundary::Install
         };
         let to_std = (p.why[n]).filter(|w| p.flags[n] & CROSSES != 0 && handed(w));
         if let (Some(w), false) = (to_std, reported.contains(&c)) {
@@ -273,6 +277,7 @@ pub(crate) fn infer_local_async(cx: &mut Ctx) {
                     at: w.span,
                     label,
                     made_dyn: w.made_dyn.map(|(s, _)| s),
+                    installed: false,
                 });
             }
         }
@@ -280,8 +285,13 @@ pub(crate) fn infer_local_async(cx: &mut Ctx) {
             // A library's spawn runs it on other threads, each with a copy: a captured resource
             // without `clone()` can't be copied. A channel or a promise hands one copy over, which
             // the transfer checks at run time.
-            if w.in_library && w.boundary == Boundary::Spawn {
-                let copied = crate::ownership::Copied::Crossing(w.span, reaches(cx, &w));
+            if (w.in_library && w.boundary == Boundary::Spawn) || w.boundary == Boundary::Install {
+                let copied = match w.boundary {
+                    Boundary::Install => {
+                        crate::ownership::Copied::Installed(w.span, reaches(cx, &w))
+                    }
+                    _ => crate::ownership::Copied::Crossing(w.span, reaches(cx, &w)),
+                };
                 crate::ownership::check_copied_closure(cx, c, &copied);
             }
             // Changes through calls are known once mutation inference ran (`changes`).
@@ -295,6 +305,7 @@ pub(crate) fn infer_local_async(cx: &mut Ctx) {
                     at: w.span,
                     label,
                     made_dyn: w.made_dyn.map(|(s, _)| s),
+                    installed: w.boundary == Boundary::Install,
                 });
             }
         }
@@ -445,83 +456,6 @@ fn finish(cx: &mut Ctx, c: DefId, local: bool, why: Option<Why>) {
     report_mutated(cx, c, why, "async closure");
     report_generators(cx, c, why);
     report_atomics(cx, c, why, false);
-}
-
-/// A non-local async closure copies what it captured for each call (and a plain closure's
-/// promise carries what the closure passed on), so a captured value holding an `Atomic` (outside
-/// a `shared`) would be changed in a copy the task that created it never sees: report it. A closure literal spawned where it is written is reported by the boundary
-/// check instead, which names the variable used again (`boundary.rs`).
-fn report_atomics(cx: &mut Ctx, c: DefId, why: Option<Why>, plain: bool) {
-    let closure = cx.def_spans.get(c.0 as usize).copied();
-    if let (Some(at), Some(w)) = (closure, why) {
-        if w.boundary == Boundary::Spawn
-            && at.file == w.span.file
-            && w.span.lo <= at.lo
-            && at.hi <= w.span.hi
-        {
-            return;
-        }
-    }
-    let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
-        return;
-    };
-    let caps: Vec<(TyId, String, velt_common::Span)> = f
-        .captures
-        .iter()
-        .map(|cap| &f.body.locals[cap.inner.0 as usize])
-        .map(|l| (l.ty, l.name.clone(), l.span))
-        .collect();
-    for (ty, name, at) in caps {
-        if cx.atomic_value(ty).is_some() || !cx.holds_atomic(ty) {
-            continue;
-        }
-        let tn = cx.display(ty);
-        let mut d = Diagnostic::error(
-            match plain {
-                true => format!("a closure whose promise may run on another thread captures `{name}`, whose `{tn}` holds an `Atomic`"),
-                false => format!("an async closure that may run on another thread captures `{name}`, whose `{tn}` holds an `Atomic`"),
-            },
-            at,
-        );
-        if let Some(w) = why {
-            d = with_why(cx, d, &w);
-        }
-        cx.error(d.with_note(format!(
-            "{}, and changes to the copy's atomics would not reach `{name}`: share it so every task changes the same atomics: `const {name} = shared(new {tn}(…))`",
-            match plain {
-                true => "the promise it returns goes to the other task with a copy of what the closure passed on",
-                false => "such a closure copies what it captured for each call",
-            }
-        )));
-    }
-}
-
-/// A non-local async closure copies what it captured for each call, and a generator's state
-/// cannot be copied: report each captured generator (a local one shares it, as in JS).
-fn report_generators(cx: &mut Ctx, c: DefId, why: Option<Why>) {
-    let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
-        return;
-    };
-    let caps: Vec<(TyId, String, velt_common::Span)> = f
-        .captures
-        .iter()
-        .map(|cap| &f.body.locals[cap.inner.0 as usize])
-        .map(|l| (l.ty, l.name.clone(), l.span))
-        .collect();
-    let gens: Vec<_> = caps
-        .into_iter()
-        .filter(|c| cx.holds_generator(c.0))
-        .collect();
-    for (_, name, at) in gens {
-        let mut d = Diagnostic::error(
-            format!("an async closure that may run on another thread cannot capture the generator `{name}`"),
-            at,
-        );
-        if let Some(w) = why {
-            d = with_why(cx, d, &w);
-        }
-        cx.error(d.with_note("such a closure copies what it captured for each call, and a generator's suspended state cannot be copied: create the generator inside the closure, or keep the closure on the task that created it"));
-    }
 }
 
 /// In [`Propagation::work`]: a node that crosses already reaches `shared(...)` too.
@@ -676,6 +610,11 @@ impl Propagation {
     /// A crossing node's value takes what it reaches with it: its type is a root of the
     /// type-based part. A function value of known origin is followed by the graph instead.
     fn root(&mut self, cx: &Ctx, g: &Graph, n: usize, f: u8, w: Why) {
+        // An installed value is copied once for each worker, with what it reaches: no other
+        // thread shares it, so the types it reaches stay where they are (#5224).
+        if w.boundary == Boundary::Install {
+            return;
+        }
         let ty = g.tys[n];
         let rooted = f == CROSSES && (g.unknown[n] || !types::fn_like(cx, ty));
         // A value of a generic type the program passed straight into std (`Promise.resolve(gs[0])`)
@@ -738,55 +677,5 @@ impl Propagation {
                 }
             }
         }
-    }
-}
-
-/// "this `what` modifies captured `x`" for each capture closure `c` modifies, naming the
-/// boundary `why` it reaches.
-fn report_mutated(cx: &mut Ctx, c: DefId, why: Option<Why>, what: &str) {
-    let mutated = std::mem::take(&mut cx.fn_info_mut(c).mutated_captures);
-    let closure = cx.def_spans.get(c.0 as usize).copied();
-    for (name, at) in mutated {
-        // Also through the closures that call `c` (`mutated_captures`): one change, one error.
-        if cx.reported_mutations.contains(&(name.clone(), at)) {
-            continue;
-        }
-        cx.reported_mutations.push((name.clone(), at));
-        // The capture is then moved into the closure: no second error for a later use of it.
-        if let Some(span) = closure {
-            cx.reported_captures.push((name.clone(), span));
-        }
-        let mut d = Diagnostic::error(
-            format!("this {what} modifies captured `{name}`, so it must stay on the task that created it"),
-            at,
-        );
-        if let Some(w) = why {
-            d = with_why(cx, d, &w);
-        }
-        let runs = match why.map(|w| w.boundary) {
-            Some(Boundary::Spawn) => "the spawned task runs it on another thread",
-            Some(Boundary::Shared | Boundary::Mutex) => {
-                "every thread holding the `shared` value may call it"
-            }
-            Some(Boundary::Channel) => "the task receiving it runs it on another thread",
-            Some(Boundary::Settle) => "the task awaiting the promise may run it on another thread",
-            None => "another thread may run it",
-        };
-        // `shared` holds a number (`add`) or any value (`get`/`set`); a collection or an object
-        // is changed in place, which needs a `Mutex`.
-        let share = match capture_ty(cx, c, &name).map(|t| cx.ty.kind(t).clone()) {
-            Some(TyKind::Int(_) | TyKind::Float(_)) => format!(
-                "share it with `shared`: `const {name} = shared(...)` and `{name}.add(1)` / `{name}.set(v)`"
-            ),
-            Some(TyKind::Str | TyKind::Bool | TyKind::Literal(_)) => format!(
-                "share it with `shared`: `const {name} = shared(...)` and `{name}.get()` / `{name}.set(v)`"
-            ),
-            _ => format!(
-                "share it in a `Mutex`: `const {name} = shared(new Mutex(...))`, changed with `{name}.with(...)`"
-            ),
-        };
-        cx.error(d.with_note(format!(
-            "{runs}, with its own copy of what it captured: pass `{name}` as a parameter instead, or {share}"
-        )));
     }
 }

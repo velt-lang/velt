@@ -1,0 +1,107 @@
+//! The message for a change a crossing callback makes to what it captured ([`super::changes`]),
+//! with the place written as the program wrote it.
+
+use velt_common::{Diagnostic, Span};
+
+use crate::ctx::Ctx;
+use crate::hir::{Expr, ExprKind as E, TyId, TyKind};
+
+use super::labels::share_fix;
+use super::Crossing;
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn report(
+    cx: &mut Ctx,
+    what: &str,
+    name: &str,
+    ty: TyId,
+    at: Span,
+    (place, via, site): (&str, Option<&str>, Option<&super::keyed::Site>),
+    x: &Crossing,
+) {
+    // `place` starts with the capture when it is written through it directly (`c.count`), and
+    // with `…` when it is reached through a value computed from it (`….visits`).
+    let direct = place == name || place.starts_with(&format!("{name}."));
+    let last = place
+        .rsplit_once('.')
+        .map(|(_, f)| f)
+        .filter(|f| !f.is_empty());
+    let field = match (last, direct) {
+        (Some(f), true) => format!("`{f}` of captured `{name}`"),
+        (Some(f), false) => format!("`{f}` of a value reached from captured `{name}`"),
+        (None, true) => format!("captured `{name}`"),
+        (None, false) => format!("a value reached from captured `{name}`"),
+    };
+    let through = match via {
+        Some(v) if direct => format!(" (`{v}` changes `{place}`)"),
+        Some(v) => format!(" (through `{v}`)"),
+        None => String::new(),
+    };
+    let fix = share_fix(cx, name, ty);
+    // A field of a new value fed by key: name the value and where it was stored, not a field
+    // the captured value does not have (#2081).
+    let msg = match site {
+        // Each worker runs its own copy of an installed value (#5224, E3).
+        _ if x.installed => {
+            format!("this {what} changes {field}{through}, but each worker runs its own copy of it")
+        }
+        Some(s) => format!(
+            "this {what} changes `{place}`, which may be a value reached from captured `{name}`: {} stores one there by key, so it must stay on the task that created it",
+            s.text
+        ),
+        None => format!(
+            "this {what} changes {field}{through}, so it must stay on the task that created it"
+        ),
+    };
+    let mut d = Diagnostic::error(msg, at).with_label(x.at, x.label.clone());
+    if let Some(made) = x.made_dyn {
+        d = d.with_label(made, "made a dynamic value here");
+    }
+    if let Some(s) = site {
+        d = d.with_label(s.span, format!("stored here: {}", s.text));
+    }
+    let d = match x.installed {
+        true => d.with_note(format!(
+            "a change one worker makes would not be seen on the others: {fix}"
+        )),
+        false => d.with_note(format!(
+            "each call runs on another thread with its own copy of `{name}`, so the change would be lost: {fix}"
+        )),
+    };
+    cx.error(d);
+}
+
+/// Place `e` as written (`c.count`; `…` for a part computed by a call), for the message.
+pub(super) fn text(cx: &Ctx, names: &[String], e: &Expr) -> String {
+    match &e.kind {
+        // A local of the compiler's (`<chain@…>` of an optional chain) is not written.
+        E::Local(l, _) => match names.get(l.0 as usize) {
+            Some(n) if !n.starts_with('<') => n.clone(),
+            _ => "…".to_string(),
+        },
+        E::Field { base, index, .. } => {
+            format!(
+                "{}.{}",
+                text(cx, names, base),
+                field_name(cx, base.ty, *index)
+            )
+        }
+        E::Index { base, .. } => format!("{}[…]", text(cx, names, base)),
+        E::UnwrapSome(base, _) | E::Downcast(base) | E::UnwrapVariant { expr: base, .. } => {
+            text(cx, names, base)
+        }
+        _ => "…".to_string(),
+    }
+}
+
+fn field_name(cx: &Ctx, t: TyId, index: u32) -> String {
+    match cx.ty.kind(t) {
+        TyKind::Adt(d, _) => match cx.info.get(d.0 as usize) {
+            Some(crate::defs::DefInfo::Adt(a)) => (a.fields.get(index as usize))
+                .map(|f| f.name.clone())
+                .unwrap_or_default(),
+            _ => String::new(),
+        },
+        _ => String::new(),
+    }
+}

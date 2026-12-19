@@ -1,0 +1,33 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// check: also with VELT_THREADS=1
+// What a handler installed on the workers (#5224) may do: read what it captured and module state,
+// change its own locals and the objects it makes, and change a `shared` value, which every worker
+// holds the same (one counter for the process, as in Node).
+import { installOnWorkers, workerCount } from "velt/task";
+
+const greeting = "hello";
+const names = ["a", "b", "c"];
+
+async function main() {
+  const prefix = ">";
+  const served = shared(new Atomic<i64>(0));
+  const inst = installOnWorkers((k: number): string => {
+    let out = "";
+    const parts: string[] = [];
+    for (const n of names) {
+      parts.push(`${n}${k}`);
+    }
+    out = `${prefix} ${greeting} ${parts.join(",")}`;
+    served.add(1);
+    return out;
+  });
+  const lines: string[] = [];
+  for (let w = 0; w < workerCount(); w++) {
+    lines.push(await inst.spawnOn(w, async (f: (k: number) => string): Promise<string> => f(w)));
+  }
+  console.log(lines[0]);
+  console.log(served.load() === workerCount());
+}
+
+await main();
