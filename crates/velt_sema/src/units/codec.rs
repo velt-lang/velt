@@ -192,6 +192,15 @@ impl Writer {
         push_uint(&mut self.out, v);
     }
 
+    /// An encoded enum's tag (`enums!`): a `u16` varint, one byte below 128.
+    #[inline(always)]
+    pub(crate) fn tag(&mut self, t: u16) {
+        match u8::try_from(t) {
+            Ok(b) if b < 0x80 => self.out.push(b),
+            _ => push_uint(&mut self.out, u64::from(t)),
+        }
+    }
+
     fn file(&mut self, f: FileId) {
         if let Some(t) = &self.key_files {
             let i = t
@@ -542,6 +551,21 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// An encoded enum's tag (`enums!`): one byte below 128, as most are, without the general
+    /// varint's range checks; a tag past `u16` is damage.
+    #[inline(always)]
+    pub(crate) fn tag(&mut self) -> u16 {
+        let b = self.byte();
+        if b < 0x80 {
+            return u16::from(b);
+        }
+        let v = self.uint_long(b);
+        u16::try_from(v).unwrap_or_else(|_| {
+            self.fail_damaged();
+            0
+        })
+    }
+
     #[inline(always)]
     fn u32(&mut self) -> u32 {
         let v = self.uint();
@@ -666,7 +690,7 @@ macro_rules! enums {
             fn enc(&self, w: &mut $crate::units::codec::Writer) {
                 match self {
                     $($ty::$v $(( $($t),* ))? $({ $($f),* })? => {
-                        $crate::units::codec::Codec::enc(&($tag as u16), w);
+                        w.tag($tag);
                         $($($crate::units::codec::Codec::enc($t, w);)*)?
                         $($($crate::units::codec::Codec::enc($f, w);)*)?
                     })*
@@ -687,7 +711,7 @@ macro_rules! enums {
                     ),
                     "an encoded enum needs a variant without fields at tag 0 (or `@fielded`)"
                 );
-                let tag: u16 = $crate::units::codec::Codec::dec(r);
+                let tag = r.tag();
                 match tag {
                     $($tag => $ty::$v
                         $(( $({ let $t = $crate::units::codec::Codec::dec(r); $t }),* ))?
