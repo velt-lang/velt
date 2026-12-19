@@ -544,3 +544,27 @@ fn a_check_nothing_lowers_leaves_lowerings_hooks_unchecked() {
         build.len()
     );
 }
+
+/// The cycle collector (`Cycles`) is demanded where live code has a class whose fields may hold
+/// counted values, which lowering may find cycle-capable: a parent pointer, an array of objects,
+/// a callback. A program of numbers, strings and classes of them alone, or of arrays and structs
+/// of them, never loads it.
+#[test]
+fn a_class_holding_objects_demands_the_cycle_collector() {
+    for with in [
+        "class Node { next: Node | null = null; }\nfunction main() { console.log(new Node().next === null); }",
+        "class Bag { items: Bag[] = []; }\nfunction main() { console.log(new Bag().items.length); }",
+        "class View { onClick: () => void = () => {}; }\nfunction main() { new View().onClick(); }",
+    ] {
+        let (present, _) = live(with);
+        assert!(present & Construct::Cycles.bit() != 0, "{with}: {present:#x}");
+    }
+    for without in [
+        "function fib(n: number): number { return n < 2 ? n : fib(n - 1) + fib(n - 2); }\nfunction main() { console.log(fib(20)); }",
+        "class P { x: number = 1; name: string = \"p\"; tags: string[] = []; }\nfunction main() { const p = new P(); console.log(p.x, p.name, p.tags.length); }",
+        "struct Pt { x: f64; y: f64; }\nclass Path { pts: Pt[] = []; }\nfunction main() { console.log(new Path().pts.length); }",
+    ] {
+        let (present, _) = live(without);
+        assert_eq!(present & Construct::Cycles.bit(), 0, "{without}: {present:#x}");
+    }
+}

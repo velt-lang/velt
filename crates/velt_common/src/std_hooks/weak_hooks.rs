@@ -63,12 +63,14 @@ macro_rules! with_weak_hooks {
             // "Cycle collector").
             /// A cycle-capable object's cold release: `(obj, descriptor)`, true when that was the
             /// last reference of an unbuffered object (the caller drops and frees it).
-            cycle_release => lang_hooks_cycles, "cycleRelease", sig((usize, usize) -> bool), lowered;
+            cycle_release => lang_hooks_cycles, "cycleRelease", sig((usize, usize) -> bool), lowered,
+                constructs(Cycles);
             /// The normal end, module state dropped: the root set outside every task collected.
-            cycles_exit => lang_hooks_cycles, "cyclesExit", sig(() -> void), lowered;
+            cycles_exit => lang_hooks_cycles, "cyclesExit", sig(() -> void), lowered,
+                constructs(Cycles);
             /// The program's descriptor table: `(at, n)`, `n` pairs `(trace glue, descriptor)`.
             cycle_table_set => lang_hooks_cycles_table, "cycleTableSet", sig((usize, usize) -> void),
-                lowered;
+                lowered, constructs(Cycles);
             // fn_props.velt: the properties of function values (#924, #2196; rt_abi.md
             // "Function properties"), keyed by the function's environment (`env`), in a
             // program that writes through `any` (velt_vir `any_fn_props.rs`).

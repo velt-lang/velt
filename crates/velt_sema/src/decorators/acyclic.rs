@@ -33,3 +33,22 @@ pub(super) fn check(cx: &mut Ctx, d: DefId) {
         cx.err("`@acyclic` applies to a class declared in std", span);
     }
 }
+
+/// Is class `d` declared in std with `@acyclic()`? Read from its declaration, so the live walk
+/// can ask before decorator uses are recorded (lazy_std `live.rs`, `Construct::Cycles`).
+pub(crate) fn marked(cx: &Ctx, d: DefId) -> bool {
+    let Some(a) = cx.adt(d) else {
+        return false;
+    };
+    let Some(decl) = a.decl.get().filter(|t| !t.decorators.is_empty()) else {
+        return false;
+    };
+    if !cx.declared_in_std(d) {
+        return false;
+    }
+    let Some(want) = role(cx) else {
+        return false;
+    };
+    let m = a.module;
+    (decl.decorators.iter()).any(|dec| super::known::written_def(cx, m, dec) == Some(want))
+}

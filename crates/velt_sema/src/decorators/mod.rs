@@ -6,7 +6,7 @@
 //! definition here, and nothing later. The decorators the compiler acts on itself are [`known`]'s,
 //! [`export`]'s and [`layout`]'s.
 
-mod acyclic;
+pub(crate) mod acyclic;
 mod consts;
 mod export;
 mod known;
