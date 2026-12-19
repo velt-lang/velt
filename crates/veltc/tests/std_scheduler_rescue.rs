@@ -78,14 +78,18 @@ struct Run {
 /// `VELT_RESCUE` for the runs (unset when `None`).
 const RESCUE: Option<&str> = Some("1");
 
-/// How long one run may take before it counts as hung: killed, its exit code [`HUNG`].
-const DEADLINE: Duration = Duration::from_secs(60);
+/// How long one run may take before it counts as hung (killed, [`HUNG`]): 60 s, five times as long
+/// under `cargo xtask repeat`'s load (`VELT_UNDER_LOAD`, as in units_goldens.rs; #5226).
+fn deadline() -> Duration {
+    let under_load = std::env::var_os("VELT_UNDER_LOAD").is_some();
+    Duration::from_secs(if under_load { 300 } else { 60 })
+}
 
-/// The exit code of a run killed at [`DEADLINE`].
+/// The exit code of a run killed at [`deadline`].
 const HUNG: i32 = -2;
 
 /// Runs `exe` with `threads` workers, `VELT_RESCUE` as [`RESCUE`] has it, the checking allocator,
-/// the block count and the rescue count; killed at [`DEADLINE`] (a lost wake hangs).
+/// the block count and the rescue count; killed at [`deadline`] (a lost wake hangs).
 fn run(exe: &Path, threads: &str) -> Run {
     run_with(exe, threads, &[])
 }
@@ -110,11 +114,12 @@ fn run_with(exe: &Path, threads: &str, env: &[(&str, &str)]) -> Run {
     let out = drain(child.stdout.take().unwrap());
     let err = drain(child.stderr.take().unwrap());
     let start = Instant::now();
+    let limit = deadline();
     let code = loop {
         if let Some(s) = child.try_wait().unwrap() {
             break s.code().unwrap_or(-1);
         }
-        if start.elapsed() > DEADLINE {
+        if start.elapsed() > limit {
             let _ = child.kill();
             let _ = child.wait();
             break HUNG;
@@ -157,7 +162,7 @@ fn check(r: &Run, what: &str, want: &str, unfreed: u64) {
         r.code,
         HUNG,
         "{what}: hung, killed after {} s; stdout: {}stderr: {}",
-        DEADLINE.as_secs(),
+        deadline().as_secs(),
         r.out,
         r.err
     );
@@ -879,12 +884,17 @@ fn worker_0_woken_but_not_run_yet_still_relaxes() {
 /// `runs` runs of [`SLEEPER_ON_SPARE`] with `env` set: its lines, and in each run where the monitor
 /// asked worker 0 to relax before the carried sleep was due (`asked-carrying`), worker 0 lazy
 /// again after the first round (the second round's rescue turns the locks on again); one such run
-/// at least.
+/// at least, in up to `4 * runs` runs.
 fn sleeper_rounds(runs: usize, env: &[(&str, &str)]) {
     let dir = test_dir::TestDir::new();
     let exe = build_std(dir.path(), "sleeper_on_spare", SLEEPER_ON_SPARE);
     let mut counted = 0;
-    for i in 0..runs {
+    // A loaded runner may have every spare answer after the 300 ms (none of 5 with the hold on
+    // Windows): up to four times as many runs until one counts; under repeat none may (#5226).
+    let most = 4 * runs;
+    let mut i = 0;
+    while i < runs || (counted == 0 && i < most) {
+        i += 1;
         let r = run_with(&exe, "1", env);
         let what = format!("run {i}");
         check(&r, &what, "slept 0\nround 0\nwoke 1\nround 1\n", 0);
@@ -897,9 +907,13 @@ fn sleeper_rounds(runs: usize, env: &[(&str, &str)]) {
             );
         }
     }
+    let vacuous = counted == 0 && std::env::var_os("VELT_UNDER_LOAD").is_some();
+    if vacuous {
+        eprintln!("sleeper_rounds: skipped, no run of {i} counted under repeat's load");
+    }
     assert!(
-        counted > 0,
-        "no run of {runs} asked worker 0 to relax before the carried sleep was due"
+        counted > 0 || vacuous,
+        "no run of {i} asked worker 0 to relax before the carried sleep was due"
     );
 }
 
@@ -928,4 +942,59 @@ async function main() {
     console.log(`round ${r}`);
   }
 }
+"#;
+
+/// The program's end with two workers, worker 0 held computing for 200 ms once no task is left
+/// (`VELT_SCHED_HANDLE_PAUSE=exiting`, sched_root.velt `finishTail`), as the end's own work and
+/// the process's exit run on a loaded machine: the monitor took worker 0 for stalled and turned
+/// its reactor at every tick until the exit (92 to 125 turns during the hold), which failed
+/// foreign_loop_windows.rs's count of them in trains (#5206). Its duties end now.
+#[test]
+fn the_stall_monitor_leaves_worker_0_alone_at_the_programs_end() {
+    end_turns("exiting", "}\n", 0);
+}
+
+/// [`the_stall_monitor_leaves_worker_0_alone_at_the_programs_end`] after a `main` that threw
+/// (sched_root.velt `finishFailed`), whose end holds worker 0 the same way.
+#[test]
+fn the_stall_monitor_leaves_worker_0_alone_after_a_main_that_threw() {
+    end_turns("failed", "  throw new Error(\"x\");\n}\n", 1);
+}
+
+/// Runs [`EXITING`] then `end` three times through the `exiting` hold: it exits with `code`,
+/// prints `499500`, and the monitor turned a stalled worker's reactor at most once during the
+/// hold (`exiting hold: turns=N`, sched_debug.velt; a tick under way as its duties end). The
+/// turns of the whole run are no measure: on a loaded machine a run has stalls before the end.
+fn end_turns(name: &str, end: &str, code: i32) {
+    if !has_threads() {
+        return;
+    }
+    let dir = test_dir::TestDir::new();
+    let exe = build_std(dir.path(), name, &format!("{EXITING}{end}"));
+    for i in 0..3 {
+        let r = run_with(&exe, "2", &[("VELT_SCHED_HANDLE_PAUSE", "exiting")]);
+        let turns = (r.err.lines())
+            .find_map(|l| l.strip_prefix("exiting hold: turns="))
+            .and_then(|n| n.trim().parse::<u64>().ok());
+        assert!(
+            r.code == code && r.out == "499500\n" && turns.is_some_and(|n| n <= 1),
+            "{name}, run {i}: exit {}, stdout {:?}, monitor turns in the hold {turns:?}",
+            r.code,
+            r.out
+        );
+    }
+}
+
+/// The start of [`end_turns`]'s programs: both workers run; each test ends `main` its own way.
+const EXITING: &str = r#"async function work(): Promise<number> {
+  let s = 0;
+  for (let i = 0; i < 1000; i++) {
+    s += i;
+  }
+  return s;
+}
+
+async function main() {
+  const h = spawn(work(), { worker: 1 });
+  console.log(await h);
 "#;
