@@ -588,14 +588,23 @@ fn import_closure(cx: &Ctx, reached: &[bool]) -> Vec<bool> {
 /// the std modules a program module imports directly, the prelude's (`std/prelude/…`), and the
 /// hooks' modules it loads with the prelude whose functions lowering calls by name with nothing
 /// of them in the program: the allocator's, and the methods of a value held as `any`
-/// (`velt_common::std_hooks::any_methods`).
+/// (`velt_common::std_hooks::any_methods`). In a check that expects views, also the global
+/// module of `Proxy`, which a whole-program check demands then (`object_view_demand::
+/// demand_proxy`): its slot makes the class live, and with it the view maker `[PROXY_VIEW]` and
+/// the traps lowering calls by name (`[PROXY_GET]`, …); without it a build by units lowered a
+/// cast that makes a view with no view maker and was refused.
 pub(crate) fn units_loaded_modules(cx: &Ctx) -> Vec<bool> {
     let mut loaded = program_loaded_modules(cx);
+    let proxy = crate::object_view_demand::proxy_demanded(cx);
+    let proxy = proxy.then_some(crate::object_view_demand::PROXY_GLOBAL);
     for path in [
         velt_common::std_module!(lang_hooks_heap),
         velt_common::std_module!(lang_hooks_any_methods),
         velt_common::std_module!(lang_hooks_any_array_methods),
-    ] {
+    ]
+    .into_iter()
+    .chain(proxy)
+    {
         if let Some(m) = crate::collect::exports::std_module(cx, path) {
             loaded[m] = true;
         }
