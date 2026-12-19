@@ -9,13 +9,27 @@
 
 use velt_sema::hir::{self, LocalId};
 
-use super::{FnLower, ScopeKind};
+use super::{unit, FnLower, ScopeKind};
 use crate::vir::{Operand, Place, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
     /// Does a cursor local of VIR type `t` hold no count (`LInfo::cursor`)?
     pub(super) fn bare_cursor(&self, t: Ty, cell: bool) -> bool {
         t == Ty::Ptr && !cell && !self.cx.has_proxies()
+    }
+
+    /// `x = value` of a cursor local `x` (`None` for another target).
+    pub(super) fn cursor_assign(
+        &mut self,
+        place: &hir::Expr,
+        value: &hir::Expr,
+    ) -> Option<Operand> {
+        let hir::ExprKind::Local(x, _) = place.kind else {
+            return None;
+        };
+        let bare = self.info[x.0 as usize].cursor?;
+        self.cursor_store(x, value, bare, true);
+        Some(unit())
     }
 
     /// `x = value` (`assign`) or `let x = value` of cursor local `x`.

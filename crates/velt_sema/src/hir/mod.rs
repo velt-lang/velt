@@ -35,6 +35,7 @@ mod fields;
 mod fresh;
 mod impl_bound;
 mod intrinsic;
+mod local_def;
 mod modes;
 mod module_state;
 mod nothing;
@@ -57,6 +58,7 @@ pub use fields::{AccessorDef, DynMember, DynMemberKind, FieldDef, FieldInit};
 pub use fresh::{FnWrapped, FreshClosure};
 pub use impl_bound::{ImplBound, ImplDef};
 pub use intrinsic::Intrinsic;
+pub use local_def::LocalDef;
 pub use modes::{Conversion, PassMode, UseMode};
 pub use module_state::{CConst, CGlobal, CValue, GlobalDef, ModuleState};
 pub use nothing::Nothing;
@@ -468,33 +470,6 @@ pub struct FnDef {
     /// Thrown error type (a union when several types can be thrown; see hir_encodings.md
     /// "Errors"). May mention type params; `Some(Never)` after substitution means non-throwing.
     pub throws: Option<TyId>,
-    pub span: Span,
-}
-
-#[derive(Clone, Debug)]
-pub struct LocalDef {
-    pub name: String,
-    pub ty: TyId,
-    /// Assigned (`let` locals, reassigned params) or, for params, contents modified by the body
-    /// (see hir_encodings.md "Mutation inference").
-    pub mutable: bool,
-    /// The variable lives in a counted cell shared with the escaping closures that capture it
-    /// (semantics stage 2, hir_encodings.md "Sharing"): one of them or the enclosing function
-    /// assigns it while another still sees it. Set on the enclosing local and on each capturing
-    /// closure's capture local; the variable is never moved from.
-    pub boxed: bool,
-    /// Declared `weak T | null` (docs/internals/design/cycles.md "`weak T`"): `ty` is the read
-    /// type, `T | null`, with `T` a class; the variable holds its target's slot in the weak core,
-    /// 0 for `null`. Its reads are `Intrinsic::WeakRead`; its `Let` initializer and assigned
-    /// values are borrowed. Additive (#3119).
-    pub weak: bool,
-    /// A cursor local (hir_encodings.md "Loops"): a `let` of a class type that only walks a
-    /// structure its function's params keep alive (`p = p.next`), holding no count (its
-    /// initializer and assigned values are borrowed places, it is never dropped, and its uses
-    /// that would move it share it); or a by-reference `const` of a class instance in a function
-    /// that removes no array element and runs no code of the program, which needs no share even
-    /// through a counted object. Set by the exclusive-access check.
-    pub cursor: bool,
     pub span: Span,
 }
 
