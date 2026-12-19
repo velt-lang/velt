@@ -558,6 +558,8 @@ fn lower_checked(
         // report and check end the program (WebAssembly's hooks are wasi-libc's).
         heap_checks: debug_runtime() && !velt_codegen_llvm::is_wasm(&target),
         cycle_sites: false,
+        // A generator host's build prints nothing: its types are not the program's (#3633).
+        debug_report: !sess.generator_build,
     };
     let mut dev_opt = None;
     let lower = || -> Result<Result<vir::Program, Vec<velt_common::Diagnostic>>, BuildError> {

@@ -34,13 +34,13 @@ match Rust for N = 1…10 (`main_mt.velt` handles fewer permutations than blocks
 
 Timings are in [../RESULTS.md](../RESULTS.md).
 
-- **`main.velt` (1.44× Rust CPU) is the algorithm, not the compiler.** It copies every
+- **`main.velt` (1.5× Rust CPU) is the algorithm, not the compiler.** It copies every
   permutation and reverses the whole prefix per flip (the classic program). Rust #4 skips
   permutations starting with 0 and, per flip, stores the old first value at its final place and
   reverses only the elements in between. A Rust program with exactly the `main.velt` loops
   (`Vec<i64>`) runs at parity with `main.velt`.
-- **`main_mt.velt`** uses Rust #4's algorithm and is within 1.06× of Rust in CPU time (1.10×
-  wall). What is left is data layout: Rust works on `[i32; 16]` stack arrays, Velt on heap
-  `i64[]` with bounds checks.
-- **Cranelift** is 1.8–2× slower than LLVM: no loop-invariant code motion, unrolling or
+- **`main_mt.velt`** uses Rust #4's algorithm and matches Rust's wall time (1.00×) with 1.17× the
+  CPU of the all-core Rust. What is left is data layout: Rust works on `[i32; 16]` stack arrays,
+  Velt on heap `i64[]` with bounds checks.
+- **Cranelift** is 1.7–2.7× slower than LLVM: no loop-invariant code motion, unrolling or
   vectorization.

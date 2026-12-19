@@ -32,7 +32,9 @@ pub(crate) fn check(cx: &mut Ctx) {
     if values.is_empty() {
         return;
     }
-    // The first type held as a dynamic value that isn't plain data, once asked.
+    // A type held as a dynamic value that isn't plain data, once asked: the first by name, so
+    // the message names the same type whatever order the types were interned in (a check by
+    // units interns them in another order than one of the whole program).
     let mut not_plain: Option<Option<TyId>> = None;
     let mut reported: FxHashSet<Span> = FxHashSet::default();
     for (t, span) in values {
@@ -42,7 +44,13 @@ pub(crate) fn check(cx: &mut Ctx) {
                     let mut held = crate::any_iface_sites::held_types(cx);
                     held.extend(given.iter().copied());
                     let mut seen = FxHashSet::default();
-                    held.into_iter().find(|&h| !plain_data(cx, h, &mut seen))
+                    held.iter().find(|&&h| !plain_data(cx, h, &mut seen))?;
+                    // Some type isn't: each asked on its own (a shared `seen` answers a type
+                    // met inside another as plain), and the first by name shown.
+                    let not: Vec<TyId> = (held.into_iter())
+                        .filter(|&h| !plain_data(cx, h, &mut FxHashSet::default()))
+                        .collect();
+                    not.into_iter().min_by_key(|&h| cx.display(h))
                 });
                 found.map(|h| {
                     let shown = cx.display(h);

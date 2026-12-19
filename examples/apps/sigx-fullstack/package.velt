@@ -1,0 +1,13 @@
+import type { Package } from "velt/package";
+
+// The server half of the app. sigx comes from npm (node_modules, after `pnpm install`): Velt
+// resolves `sigx` and `@sigx/*` as Node does and compiles their TypeScript sources.
+export const pkg: Package = {
+  name: "sigx-fullstack",
+  version: "0.1.0",
+  entry: "server/main.velt",
+  dependencies: { "http-server": { path: "../../../packages/http-server" } },
+  jsx: { importSource: "sigx" },
+  // What sigx's own build defines (its vite.config): the server build is a production one.
+  define: { __DEV__: "false", __SIGX_VERSION__: "\"1.0.2\"" },
+};

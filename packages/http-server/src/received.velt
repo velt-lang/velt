@@ -142,6 +142,11 @@ export class Received implements RequestSource, Peer {
     return [stream, this.req.takeUnread()];
   }
 
+  /** The response being written for the request. */
+  response(): HttpResponse {
+    return this.res;
+  }
+
   /** The client's "ip:port". */
   remoteAddr(): string {
     this.check();

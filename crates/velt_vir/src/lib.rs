@@ -305,10 +305,16 @@ pub struct LowerOptions<'a> {
     /// (`heap_end`), and every exit runs them first (`heap_exit`, which `velt_opt::heap_calls`
     /// calls in place of `endProcess`). Off, the program is the same without them.
     pub heap_checks: bool,
-    /// Record what the cycle analysis needs in every pass (closure environments, generator
-    /// frames), for [`lower_with_cycle_sites`]. Off, nothing is recorded that is not needed
-    /// anyway; the program is the same either way.
+    /// Record where each cycle-capable type's values are made (allocation sites), for
+    /// [`lower_with_cycle_sites`]. The facts the cycle analysis itself reads (closure
+    /// environments, interface tables, generator frames) are recorded in every build; the
+    /// program is the same either way.
     pub cycle_sites: bool,
+    /// This lowering is of the program the user built, not of a build the compiler makes for
+    /// itself (a source generator's host, a prebuilt std object): with `VELT_DEBUG_COUNTED` or
+    /// `VELT_DEBUG_PROXY` set, it prints its counted, weak-capable, cycle-capable and proxiable
+    /// types. Off, nothing is printed, so those lines are always the program's own (#3633).
+    pub debug_report: bool,
 }
 
 /// A cycle-capable entry of a program, for the `perf/cycle-capable` lint
