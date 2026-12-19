@@ -1,0 +1,55 @@
+// check: no leaks
+// A dynamic variable converted at its last use (`return r as T`) hands its value over; read
+// again after the conversion, it keeps its own. Built field by field, through a generic
+// `Pick`, from a parameter, in a loop, and read after the conversion.
+// Expected output: Node's.
+interface User {
+  id: number;
+  name: string;
+}
+
+function built(id: number): User {
+  const r = {} as any;
+  r.id = id;
+  r.name = "b" + id;
+  return r as User;
+}
+
+function pick<T, K extends keyof T>(o: T, ks: K[]): Pick<T, K> {
+  const r = {} as Pick<T, K>;
+  for (const k of ks) r[k] = o[k];
+  return r;
+}
+
+function fromParam(r: any): User {
+  return r as User;
+}
+
+function readAfter(): string {
+  const r = { id: 7, name: "seven" } as any;
+  const u = r as User;
+  return u.name + " " + (r.name as string) + " " + (r.id as number);
+}
+
+function inBranch(flag: boolean): User {
+  const r = { id: 1, name: "one" } as any;
+  if (flag) {
+    return r as User;
+  }
+  r.id = 2;
+  return r as User;
+}
+
+function main() {
+  let sum = 0;
+  for (let i = 0; i < 1000; i++) {
+    const u = built(i);
+    const p = pick(u, ["id", "name"]);
+    sum += p.id + p.name.length;
+  }
+  console.log(sum);
+  const f = fromParam({ id: 3, name: "three" } as any);
+  console.log(f.id, f.name);
+  console.log(readAfter());
+  console.log(inBranch(true).id, inBranch(false).id);
+}
