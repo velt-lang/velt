@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x1e";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x1f";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -273,6 +273,7 @@ mod special {
                 converts,
                 spread_into,
                 reduced,
+                kept,
                 inline,
                 alias_canon,
                 alias_shapes,
@@ -284,6 +285,9 @@ mod special {
             converts.enc(w);
             spread_into.enc(w);
             reduced.enc(w);
+            // Where each kept error was placed is this check's: not saved.
+            kept.of.enc(w);
+            kept.errors.enc(w);
             inline.enc(w);
             alias_canon.enc(w);
             alias_shapes.enc(w);
@@ -299,6 +303,8 @@ mod special {
             self.converts = Codec::dec(r);
             self.spread_into = Codec::dec(r);
             self.reduced = Codec::dec(r);
+            let of = Codec::dec(r);
+            self.kept = crate::type_level::kept::Kept::loaded(of, Codec::dec(r));
             self.inline = Codec::dec(r);
             self.alias_canon = Codec::dec(r);
             self.alias_shapes = Codec::dec(r);
