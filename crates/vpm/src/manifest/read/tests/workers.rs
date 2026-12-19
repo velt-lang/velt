@@ -64,11 +64,11 @@ fn workers_refuses_npm_modules() {
     let (message, covered) = error(&with(
         r#"workers: { perWorker: ["node_modules/x/index.js"] }"#,
     ));
-    assert!(
-        message.starts_with(
-            "`workers.perWorker` entry `node_modules/x/index.js` is a module of an npm package"
-        ) && message.contains("`workers.checked`"),
-        "{message}"
+    assert_eq!(
+        message,
+        "`workers.perWorker` entry `node_modules/x/index.js` is a module of an npm package: \
+         `perWorker` takes the package's own modules; name a dependency in `workers.checked` to \
+         check its module state as the package's"
     );
     assert_eq!(covered, "\"node_modules/x/index.js\"");
 }

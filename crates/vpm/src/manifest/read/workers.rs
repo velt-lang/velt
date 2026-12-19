@@ -105,7 +105,9 @@ fn check_module(field: &str, path: &str) -> Result<(), String> {
         .any(|s| s.eq_ignore_ascii_case("node_modules"))
     {
         Err(format!(
-            "`workers.{field}` entry `{path}` is a module of an npm package: `{field}` takes the              package's own modules; name a dependency in `workers.checked` to check its module              state as the package's"
+            "`workers.{field}` entry `{path}` is a module of an npm package: `{field}` takes the \
+             package's own modules; name a dependency in `workers.checked` to check its module \
+             state as the package's"
         ))
     } else if inside && module {
         Ok(())
