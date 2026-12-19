@@ -5,7 +5,7 @@ the program.
 
     yardstick.py [--velt PATH] [--sizes 10000,100000] [--modes check,debug,release,host]
                  [--release-sizes 10000] [--children] [--jobs N] [--budgets FILE] [--check]
-                 [--write-budgets] [--out DIR] [--reuse] [--md FILE]
+                 [--write-budgets] [--targets FILE] [--out DIR] [--reuse] [--md FILE]
 
 The modes check, debug and release run velt from a prefix under --out laid out as an installed
 toolchain (`prefix/bin/velt`, its runtime library in `prefix/lib`, the std it is measured with
@@ -59,6 +59,11 @@ which may not get worse; fixing it removes the line (the list only shrinks). Exi
 failure, with the failing rows marked **over** in the table. `--write-budgets` writes the file
 from this run (or, with `--reuse`, from the result.json files of another machine's run, such as
 the nightly job's artifact).
+
+Every report also sets each measured row against its target in the targets file (targets.tsv
+next to this script, `--targets`): the budgets main had before the standard library took over
+the runtime (#2196), where build speed is to get back to. A table lists the target, the measured
+value and the change; nothing fails on a target.
 
 Linux only (callgrind and taskset). Needs python3 and valgrind.
 """
@@ -521,6 +526,20 @@ def check(results, budgets_path):
     return growth_rows, budget_rows, failures
 
 
+def against_targets(results, path):
+    """Each measured metric that has a target in `path` (a budgets file's `budget` lines):
+    (mode, size, metric, target, measured), measured per line as the budgets are."""
+    _, targets, _ = read_budgets(path)
+    rows = []
+    for r in results:
+        for key, v in metrics(r).items():
+            t = targets.get((r["mode"], r["size"], key))
+            if t is not None:
+                rows.append((r["mode"], r["size"], key, t,
+                             v / r["lines"] if key.startswith("instr:") else v))
+    return rows
+
+
 def write_budgets(results, path, growth_rows):
     out = [
         "# Budgets of the build-speed yardstick (bench/compile/scale/yardstick.py, #2707).",
@@ -554,7 +573,7 @@ def write_budgets(results, path, growth_rows):
 
 # --- the report ----------------------------------------------------------------------------
 
-def report(results, growth_rows, budget_rows):
+def report(results, growth_rows, budget_rows, target_rows=()):
     out = []
     stages = []
     for r in results:
@@ -609,6 +628,15 @@ def report(results, growth_rows, budget_rows):
         out.append(f"Budgets: {len(budget_rows) - len(bad)} of {len(budget_rows)} within.")
         for (mode, n, key, per, b, _) in bad:
             out.append(f"- **over** {mode} {n // 1000}k {key}: {per:,.0f}, budget {b:,.0f}")
+    if target_rows:
+        out.append("")
+        out.append("#### Against the targets (targets.tsv: the budgets before #2196)")
+        out.append("")
+        out += ["| mode | lines | metric | target | measured | change |",
+                "|---|---|---|---:|---:|---:|"]
+        for (mode, n, key, t, v) in target_rows:
+            change = f"{(v / t - 1) * 100:+.1f}%" if t else ""
+            out.append(f"| {mode} | {n // 1000}k | {key} | {t:,.0f} | {v:,.0f} | {change} |")
     return "\n".join(out) + "\n"
 
 
@@ -626,6 +654,8 @@ def main():
     ap.add_argument("--budgets", default=os.path.join(HERE, "budgets.tsv"))
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--write-budgets", action="store_true")
+    ap.add_argument("--targets", default=os.path.join(HERE, "targets.tsv"),
+                    help="the targets each row is reported against (never failing)")
     ap.add_argument("--out")
     ap.add_argument("--reuse", action="store_true",
                     help="take each measurement's result.json from an earlier run in --out")
@@ -690,7 +720,8 @@ def main():
         results = list(pool.map(one, tasks))
     results.sort(key=lambda r: (modes.index(r["mode"]), r["size"]))
     growth_rows, budget_rows, failures = check(results, a.budgets)
-    text = report(results, growth_rows, budget_rows if a.check else [])
+    text = report(results, growth_rows, budget_rows if a.check else [],
+                  against_targets(results, a.targets))
     print(text)
     if a.md:
         with open(a.md, "w") as f:

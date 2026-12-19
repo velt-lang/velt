@@ -638,7 +638,9 @@ jobs:
   # the host's own build (mode `host`, #5161) at 10k. Between the sizes nothing may grow faster
   # than 2.1x per doubling of the lines, and everything stays within bench/compile/scale/budgets.tsv
   # (instructions per line +3%, peak memory +10%, counts of the code +1%), which is written from
-  # this job's `yardstick` artifact. A failure on main opens (or comments on) the issue "nightly
+  # this job's `yardstick` artifact. The summary also sets every row against its target in
+  # bench/compile/scale/targets.tsv (the budgets before #2196), which fails nothing. A failure on
+  # main opens (or comments on) the issue "nightly
   # build-speed yardstick failed", or "nightly build-speed yardstick failed to run" when nothing was
   # compared. Release in full at 100k and 1M lines are on demand: `bench/compile/scale/yardstick.py
   # --sizes 100000,1000000 --children`. Same fixed image as `bench`, for the same reason.
