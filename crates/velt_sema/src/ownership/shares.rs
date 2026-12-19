@@ -14,6 +14,7 @@
 use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, Expr, ExprKind as E, LocalId, PassMode};
 use crate::visit;
+use crate::visit_ref;
 
 use super::soft::is_moved_place;
 
@@ -24,8 +25,11 @@ pub(crate) fn soften_moves(cx: &mut Ctx) {
         let Some(Def::Fn(mut f)) = cx.defs[d.0 as usize].take() else {
             continue;
         };
-        let disposed = disposed_places(&mut f);
-        let spawned = spawned_promises(cx, &mut f);
+        let Kept {
+            disposed,
+            spawned,
+            parts,
+        } = kept_places(cx, &f);
         // A `using` variable is disposed at the end of its block: moving it out stays an
         // error (`crate::moves`) instead of sharing a value about to be disposed. A part of it
         // (`m.bytes`) is shared as any other place's: the variable stays whole for its cleanup,
@@ -37,7 +41,6 @@ pub(crate) fn soften_moves(cx: &mut Ctx) {
             whole_local(e)
                 .is_some_and(|l| kinds.get(l.0 as usize) == Some(&crate::body::LocalKind::Using))
         };
-        let parts = destructured_inits(&mut f);
         let mut spans = vec![];
         visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| match &e.kind {
             _ if disposed.contains(&e.span) => {}
@@ -52,32 +55,98 @@ pub(crate) fn soften_moves(cx: &mut Ctx) {
     }
 }
 
-/// Spans of the initializers of destructuring declarations (`const { a } = x`, `const [a] = x`),
-/// and of the hidden `#dN` temporaries a pattern with a rest or defaults is taken apart from
-/// (`body/pattern_defaults.rs`): the pattern reads parts of the value, so a `using` variable
-/// there stays whole.
-fn destructured_inits(f: &mut crate::hir::FnDef) -> Vec<velt_common::Span> {
-    struct Inits<'a>(&'a [crate::hir::LocalDef], Vec<velt_common::Span>);
-    impl visit::VisitMut for Inits<'_> {
-        fn stmt(&mut self, s: &mut crate::hir::Stmt) {
+/// The places of a function whose moves stay moves, found in one read-only walk of its body.
+struct Kept {
+    /// The places an explicit `x[Symbol.dispose]()` moves into its `<disposed>` temporary
+    /// (`crate::body::expr::dispose_call`): that move stays a move, so using `x` afterwards is
+    /// an error rather than a share of a disposed value.
+    disposed: Vec<velt_common::Span>,
+    /// The places holding a promise that are arguments of a spawned call (`spawn(f(p))`): they
+    /// move to the task, as a shared promise is awaited on one task (#212).
+    spawned: Vec<velt_common::Span>,
+    /// The initializers of destructuring declarations (`const { a } = x`, `const [a] = x`), and
+    /// of the hidden `#dN` temporaries a pattern with a rest or defaults is taken apart from
+    /// (`body/pattern_defaults.rs`): the pattern reads parts of the value, so a `using` variable
+    /// there stays whole.
+    parts: Vec<velt_common::Span>,
+}
+
+fn kept_places(cx: &Ctx, f: &crate::hir::FnDef) -> Kept {
+    struct Walk<'a> {
+        locals: &'a [crate::hir::LocalDef],
+        disposed: Vec<velt_common::Span>,
+        spawned: Vec<(velt_common::Span, crate::hir::TyId)>,
+        parts: Vec<velt_common::Span>,
+    }
+    impl visit_ref::Visit for Walk<'_> {
+        fn stmt(&mut self, s: &crate::hir::Stmt) {
             match &s.kind {
                 crate::hir::StmtKind::LetPat { pat, init }
                     if !matches!(pat.kind, crate::hir::PatKind::Binding(..)) =>
                 {
-                    self.1.push(init.span);
+                    self.parts.push(init.span);
                 }
                 crate::hir::StmtKind::Let {
                     local,
                     init: Some(init),
-                } if self.0[local.0 as usize].name.starts_with("#d") => self.1.push(init.span),
+                } if self.locals[local.0 as usize].name.starts_with("#d") => {
+                    self.parts.push(init.span)
+                }
+                _ => {}
+            }
+        }
+        fn expr(&mut self, e: &Expr) {
+            match &e.kind {
+                E::Block(b) => {
+                    for s in &b.stmts {
+                        if let crate::hir::StmtKind::Let {
+                            local,
+                            init: Some(init),
+                        } = &s.kind
+                        {
+                            if self.locals[local.0 as usize].name == "<disposed>" {
+                                self.disposed.push(init.span);
+                            }
+                        }
+                    }
+                }
+                E::Call {
+                    callee:
+                        crate::hir::Callee::Intrinsic(
+                            crate::hir::Intrinsic::Spawn | crate::hir::Intrinsic::SpawnHandled,
+                        ),
+                    args,
+                } => {
+                    let mut calls = vec![];
+                    if let Some(p) = args.first() {
+                        crate::body::expr::tasks::spawned_calls(p, &mut calls);
+                    }
+                    for a in calls.into_iter().flatten() {
+                        let (place, _) = crate::body::expr::tasks::arg_place(a);
+                        self.spawned.push((place.span, place.ty));
+                    }
+                }
                 _ => {}
             }
         }
     }
-    let locals = f.body.locals.clone();
-    let mut v = Inits(&locals, vec![]);
-    visit::block(&mut f.body.block, &mut v);
-    v.1
+    let mut w = Walk {
+        locals: &f.body.locals,
+        disposed: vec![],
+        spawned: vec![],
+        parts: vec![],
+    };
+    visit_ref::block(&f.body.block, &mut w);
+    Kept {
+        disposed: w.disposed,
+        spawned: w
+            .spawned
+            .into_iter()
+            .filter(|&(_, t)| crate::body::expr::spawn_promises::direct_promise(cx, t))
+            .map(|(s, _)| s)
+            .collect(),
+        parts: w.parts,
+    }
 }
 
 /// The local a place reads as a whole: the local itself, narrowed (`UnwrapSome`,
@@ -90,61 +159,6 @@ pub(super) fn whole_local(e: &Expr) -> Option<LocalId> {
         }
         _ => None,
     }
-}
-
-/// Spans of the places holding a promise that are arguments of a spawned call
-/// (`spawn(f(p))`): they move to the task, as a shared promise is awaited on one task (#212).
-fn spawned_promises(cx: &mut Ctx, f: &mut crate::hir::FnDef) -> Vec<velt_common::Span> {
-    let mut places = vec![];
-    visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| {
-        let E::Call {
-            callee:
-                crate::hir::Callee::Intrinsic(
-                    crate::hir::Intrinsic::Spawn | crate::hir::Intrinsic::SpawnHandled,
-                ),
-            args,
-        } = &e.kind
-        else {
-            return;
-        };
-        let mut calls = vec![];
-        if let Some(p) = args.first() {
-            crate::body::expr::tasks::spawned_calls(p, &mut calls);
-        }
-        for a in calls.into_iter().flatten() {
-            let (place, _) = crate::body::expr::tasks::arg_place(a);
-            places.push((place.span, place.ty));
-        }
-    });
-    places
-        .into_iter()
-        .filter(|&(_, t)| crate::body::expr::spawn_promises::direct_promise(cx, t))
-        .map(|(s, _)| s)
-        .collect()
-}
-
-/// Spans of the places an explicit `x[Symbol.dispose]()` moves into its `<disposed>` temporary
-/// (`crate::body::expr::dispose_call`): that move stays a move, so using `x` afterwards is an
-/// error rather than a share of a disposed value.
-fn disposed_places(f: &mut crate::hir::FnDef) -> Vec<velt_common::Span> {
-    let locals = f.body.locals.clone();
-    let mut out = vec![];
-    visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| {
-        if let E::Block(b) = &e.kind {
-            for s in &b.stmts {
-                if let crate::hir::StmtKind::Let {
-                    local,
-                    init: Some(init),
-                } = &s.kind
-                {
-                    if locals[local.0 as usize].name == "<disposed>" {
-                        out.push(init.span);
-                    }
-                }
-            }
-        }
-    });
-    out
 }
 
 /// The enclosing variables closure `c` captures by value whose values are shared.

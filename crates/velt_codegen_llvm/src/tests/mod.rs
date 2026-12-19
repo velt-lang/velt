@@ -501,6 +501,7 @@ mod c_export;
 mod eh_units;
 mod field;
 mod field25519;
+mod funclets;
 mod half;
 mod inlining;
 mod placement;

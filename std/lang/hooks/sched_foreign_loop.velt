@@ -100,9 +100,14 @@ export function hosting(e: usize): bool {
   return (DEPTH.get() | PENDING.get()) !== 0 && e === t.main();
 }
 
-/** Is worker 0 lent to a foreign loop (from any thread)? */
-export function lent(): bool {
-  return ACTIVE.load("relaxed") !== 0;
+/**
+ * Is `w` worker 0, lent to a foreign loop (from any thread)? The code the loop runs is the first
+ * thread's: a promise it leaves running (a timer it sets) gets a task pinned there
+ * (sched_foreign.velt `start`); unpinned, a rescue of worker 0 in a slow `runReady()` moved it
+ * and the timer fired on another thread (#5203). What it spawns moves as any task.
+ */
+export function lent(w: usize): bool {
+  return stdUsed("foreignLoop") && ACTIVE.load("acquire") !== 0 && w === t.main();
 }
 
 /**
@@ -110,11 +115,19 @@ export function lent(): bool {
  * there, as in a park: a wake that took its park word down reaches it through the run's wake, and
  * it may take a while (the loop's own work) to call `runReady()`. The stall monitor leaves it
  * alone then (sched_monitor.velt `stalled`): a rescue would take its reactor's events, which the
- * relay or the loop waits for, and move the tasks its wake was for (#4922). False in a program
- * without a foreign loop, whose scheduler then never reaches `AWAY`.
+ * relay or the loop waits for, and move the tasks its wake was for (#4922). Back from the loop,
+ * worker 0 notes its progress before this turns false (release, against its acquire): the
+ * monitor counts from then, not from its last poll before the loop's own work (#5203).
  */
 export function away(w: usize): bool {
-  return stdUsed("foreignLoop") && AWAY.load("relaxed") !== 0 && w === t.main();
+  return stdUsed("foreignLoop") && AWAY.load("acquire") !== 0 && w === t.main();
+}
+
+/** Worker 0 is back from the loop: its stall clock starts now, then it is no longer `away`. */
+function backFromLoop(): void {
+  const g = t.main();
+  m.st(g + t.E_PROGRESS, m.load(g + t.E_TICKS));
+  AWAY.store(0, "release");
 }
 
 /**
@@ -250,7 +263,7 @@ export function enter(ms: i64): void {
   // The loop's code after its last `runReady()` ran outside a task: the module lock it took goes.
   mod.handOver();
   // Back in the step that entered the run (the outer run's `runReady()`, or the park).
-  AWAY.store(0, "relaxed");
+  backFromLoop();
   disarm();
   TURN_AT.set(turnAt);
   DEPTH.set(depth - 1);
@@ -302,7 +315,7 @@ export function mayTurn(): u32 {
 export function turnBegin(): void {
   TURN_AT.set(DEPTH.get());
   BACK.set(false);
-  AWAY.store(0, "relaxed");
+  backFromLoop();
   disarm();
   dbg.hostingTurn();
 }

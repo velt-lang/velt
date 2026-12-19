@@ -34,7 +34,8 @@ pub const PERSONALITY: &str = "velt_eh_personality";
 pub const CATCHES: &str = "velt_eh_catches";
 
 /// `velt_eh_resume()`: continues the unwind that entered the cleanup pad being run (vir.rs
-/// invariant 14). Noreturn; defined by the backend (LLVM `resume`, `_Unwind_Resume` elsewhere).
+/// invariant 14). Noreturn; defined by the backend (LLVM `resume`, Cranelift `_Unwind_Resume`, or
+/// on Windows x64 `RaiseException` of the same object).
 pub const RESUME: &str = "velt_eh_resume";
 
 /// Whether a call of `callee` may unwind with a Velt exception, so that a frame owning values
@@ -97,8 +98,9 @@ pub const SEH_CODE: u32 = 0xE056_4C54;
 pub enum Catching {
     Itanium,
     /// Windows x64: `RaiseException` and a `velt_eh_try` whose frame names
-    /// `__C_specific_handler` with a filter for [`SEH_CODE`]. Only `velt_eh_try` catches: calls
-    /// get no cleanup pads, so the frames a panic unwinds leak what they own.
+    /// `__C_specific_handler` with a filter for [`SEH_CODE`]. Calls get cleanup pads, which LLVM
+    /// emits as `cleanuppad` funclets, and Cranelift as plain calls followed by a check of what
+    /// its frames' language handler left (velt_codegen_cl `eh_pads.rs`).
     Seh,
     /// No unwinding (WebAssembly), or not built yet (Windows on arm64).
     None,

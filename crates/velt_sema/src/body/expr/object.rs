@@ -570,6 +570,7 @@ impl FnCx<'_, '_> {
             self.cx.match_ty(pat, e, &mut slots);
         }
         self.never_fields(&fields, &values, &mut slots);
+        self.member_only_fields(&fields, &values, &mut slots);
         let names = self
             .cx
             .adt(d)

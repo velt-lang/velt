@@ -267,6 +267,18 @@ impl FnLower<'_, '_> {
             };
             has.push((p[1], present));
         }
+        // A class object: its keys as its word lists them, a declared field only while it is
+        // there (class_order.rs).
+        if let Some(wp) = self.class_word_place(bp, st) {
+            let items: Vec<(u32, u32)> = has.iter().map(|(j, _)| (*j, *j)).collect();
+            let refs: Vec<&(u32, u32)> = items.iter().collect();
+            self.class_each_key(wp, st, &refs, &mut |lw, &j| {
+                for p in pairs.iter().filter(|p| p[1] == j) {
+                    lw.place_key(words, cint(p[0].into(), Ty::U64), None);
+                }
+            });
+            return;
+        }
         match self.order_place(bp, st) {
             // Its own word: the keys in its order, at run time, in one loop: `map` holds the
             // result's index of each source field (a nibble each, 15 for none), `mask` a bit for

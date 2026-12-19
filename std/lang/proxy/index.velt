@@ -59,6 +59,7 @@ import {
   proxyOwnKeys,
   proxyReceive,
 } from "velt/lang/proxy/traps";
+import { proxyDeleteRefused } from "velt/lang/hooks/proxy_delete";
 
 export { PropertyDescriptor, ProxyHandler } from "velt/lang/proxy/descriptor";
 export { symbolKeyName } from "velt/lang/proxy/keys";
@@ -319,8 +320,7 @@ export class Proxy {
   /** `delete p[key]` (strict code): `[PROXY_DELETE_PROPERTY]`, and Node's `TypeError` on `false`. */
   [PROXY_DELETE](key: any): boolean {
     if (!this[PROXY_DELETE_PROPERTY](key)) {
-      const k = proxyKeyText(proxyKey(key));
-      panic(`TypeError: 'deleteProperty' on proxy: trap returned falsish for property '${k}'`);
+      panic(`TypeError: ${proxyDeleteRefused(this, key)}`);
     }
     return true;
   }

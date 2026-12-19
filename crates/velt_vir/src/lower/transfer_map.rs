@@ -27,7 +27,7 @@ impl FnLower<'_, '_> {
     /// one whose live code starts none (sema demanded no transfer hook): then each call is its
     /// answer outside a transfer, and a begin is left out (module docs). A demanded hook its
     /// loaded module lacks is an internal error (`std_hook_if_loaded`), not transfers left out.
-    fn has_xfer(&mut self) -> bool {
+    pub(in crate::lower) fn has_xfer(&mut self) -> bool {
         let begin = velt_common::std_hook!(xfer_begin);
         (self.cx.hir.hooks_demanded).contains(hook_index::xfer_begin)
             && self.cx.std_hook_if_loaded(begin).is_some()

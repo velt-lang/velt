@@ -76,3 +76,14 @@ export function checked(n: usize): void {
   }
   sd.release(h, 0);
 }
+
+/**
+ * Watched node `n` left on its task's list when another rejection's report ended the process
+ * (sched_exit.velt `giveBackRest`, with the debug runtime's counters on): `checked` without the
+ * report. The slot's bytes are the hub's copy, the hub's to drop; the watch's role of the hub
+ * goes. The caller gives back the reference to the node.
+ */
+export function unwatched(n: usize): void {
+  m.and32(n + nd.N_FLAGS, ~HUB_WATCHED);
+  sd.release(m.ld(n + sh.N_HUB), 0);
+}

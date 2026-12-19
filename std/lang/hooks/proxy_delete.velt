@@ -1,0 +1,85 @@
+// velt/lang/hooks (internal): `delete o[k]` (strict code) of an `any` in a program that has loaded
+// `Proxy` (velt_sema `proxy.rs` `dynamic_delete`), and Node's `TypeError` messages of a refused
+// one. A program that defines properties (#2554) throws them at the delete site
+// (`anyDeleteCheckedProxy`); elsewhere the proxy's delete (`[PROXY_DELETE]`) and `anyDeleteProxy`
+// raise them as the runtime faults they are (#3917).
+
+import { Proxy } from "velt/lang/proxy";
+import { proxyKey, proxyKeyText } from "velt/lang/proxy/keys";
+import { anyDeleteFault, anyDeleteMember, anyDeleteRefused } from "velt/lang/hooks/any_object";
+import { PROXY_DELETE, PROXY_DELETE_PROPERTY, PROXY_TARGET } from "velt/lang/hooks/keys";
+import { Reflect } from "velt/lang/proxy/reflect";
+import { arrayIndexKey } from "velt/lang/hooks/proxy";
+
+/**
+ * `""` when the key is gone, else the message of Node's `TypeError`: a proxy's refusal
+ * (`proxyDeleteRefused`), or one of the value itself (`anyDeleteRefused`).
+ */
+export function anyDeleteCheckedProxy(o: any, k: any): string {
+  if (o instanceof Proxy) {
+    return o[PROXY_DELETE_PROPERTY](k) ? "" : proxyDeleteRefused(o, k);
+  }
+  if (arrayIndexKey(o, k)) {
+    // An element, which an array method on a proxy may delete (velt/lang/proxy/array).
+    return Reflect.deleteProperty(o, k) ? "" : anyDeleteRefused(o, k);
+  }
+  return anyDeleteMember(o, k) ? "" : anyDeleteRefused(o, k);
+}
+
+/**
+ * The message of the proxy `p`'s refused delete of `k`: its `deleteProperty` trap answered
+ * `false`, or, with no such trap, the target refused, which Node reports as the target's
+ * (`of #<Object>`).
+ */
+export function proxyDeleteRefused(p: Proxy, k: any): string {
+  if (p.handlerOf().deleteProperty != null) {
+    return `'deleteProperty' on proxy: trap returned falsish for property '${proxyKeyText(proxyKey(k))}'`;
+  }
+  const target = p[PROXY_TARGET]();
+  if (target instanceof Proxy) {
+    return proxyDeleteRefused(target, k);
+  }
+  return anyDeleteRefused(target, k);
+}
+
+/**
+ * `delete o.k` / `delete o[k]` of an `any` `o` (strict code): a proxy's `deleteProperty` trap,
+ * which throws Node's `TypeError` when it answers `false`; a refusal of another value is Node's
+ * `TypeError` too, a runtime fault (`anyDeleteFault`).
+ */
+export function anyDeleteProxy(o: any, k: any): boolean {
+  if (o instanceof Proxy) {
+    return o[PROXY_DELETE](k);
+  }
+  if (arrayIndexKey(o, k)) {
+    // An element, which an array method on a proxy may delete (velt/lang/proxy/array).
+    return Reflect.deleteProperty(o, k);
+  }
+  return anyDeleteFault(o, k);
+}
+
+/**
+ * `anyDeleteProxy` in a function whose `catch` takes a `TypeError` (velt_vir
+ * `fault_variants.rs`, #3917): a `deleteProperty` trap answering `false` throws Node's
+ * `TypeError` instead of stopping.
+ */
+export function anyDeleteProxyOrThrow(o: any, k: any): boolean {
+  if (o instanceof Proxy) {
+    deleteOrThrow(o, k);
+    return true;
+  }
+  if (arrayIndexKey(o, k)) {
+    return Reflect.deleteProperty(o, k);
+  }
+  if (!anyDeleteMember(o, k)) {
+    throw new TypeError(anyDeleteRefused(o, k));
+  }
+  return true;
+}
+
+/** `delete p[k]` (strict code) of the proxy `p`: Node's `TypeError` when the trap answers `false`. */
+export function deleteOrThrow(p: Proxy, k: any): void {
+  if (!p[PROXY_DELETE_PROPERTY](k)) {
+    throw new TypeError(proxyDeleteRefused(p, k));
+  }
+}

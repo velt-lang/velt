@@ -48,12 +48,23 @@ fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     out
 }
 
+/// What of a cached std file is compared. On Windows a COFF object's header holds the time it was
+/// written (`TimeDateStamp`, bytes 4..8), so two builds of the same code differ there, and so does
+/// the entry's `.check`, made from the whole file: the stamp is masked and the `.check` left out.
+fn comparable(path: PathBuf, mut bytes: Vec<u8>) -> Option<(PathBuf, Vec<u8>)> {
+    if cfg!(windows) {
+        if path.extension().is_some_and(|e| e == "check") {
+            return None;
+        }
+        if let Some(stamp) = bytes.get_mut(4..8) {
+            stamp.fill(0);
+        }
+    }
+    Some((path, bytes))
+}
+
 #[test]
 fn a_std_object_is_the_same_from_a_program_that_catches_and_one_that_does_not() {
-    if cfg!(windows) {
-        // Calls get no cleanup pads there (SEH): nothing differs.
-        return;
-    }
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     // Build `src` in release with the std cache on, filling cache `cache`; its std objects.
@@ -76,6 +87,7 @@ fn a_std_object_is_the_same_from_a_program_that_catches_and_one_that_does_not() 
         );
         let stdfn = (files(&cache).into_iter())
             .filter(|(p, _)| p.components().any(|c| c.as_os_str() == "stdfn"))
+            .filter_map(|(p, bytes)| comparable(p, bytes))
             .collect::<BTreeMap<_, _>>();
         assert!(!stdfn.is_empty(), "{name}: no std objects stored");
         // It links (a program without pads gets the personality its objects name from an
