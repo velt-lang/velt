@@ -17,9 +17,9 @@ use crate::body::FnCx;
 use crate::ctx::Item;
 use crate::hir::{self, Callee, ExprKind as H, Intrinsic, Lit, StmtKind as S, TyId, TyKind};
 
-/// The most keys a literal's shape has: a lookup scans them, which beats a hash table's up to
-/// about this many (bench/records/shape_scan.velt).
-pub(crate) const SHAPE_MAX: usize = 16;
+/// The most keys a literal's shape has: a lookup scans them, comparing strings, which beats a
+/// hash probe up to 8 keys and loses at 16 (bench/records/shape_scan.velt).
+pub(crate) const SHAPE_MAX: usize = 8;
 
 impl FnCx<'_, '_> {
     /// The literal `props` of the program's code that `stmts` builds as a record of type `ty`

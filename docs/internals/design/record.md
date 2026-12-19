@@ -114,7 +114,7 @@ string literal is `recordShapedNew(shape, slots)`, not a map filled one key at a
 
 A literal keeps its map when a key is computed, a symbol, an array index (Node lists those
 first), `__proto__` or written twice, when it has a spread, an accessor or a method, and when it
-has more than 16 keys (the scan beats a hash probe up to about that many,
+has more than 8 keys (a scan comparing strings beats a hash probe up to 8 keys and loses at 16,
 `bench/records/shape_scan.velt`).
 
 These go through the shape: a read, `in`, a write of a key the shape has, `Object.keys`,
@@ -138,7 +138,7 @@ or 0.
 ## Runtime cost
 
 A read or write is one hash probe, the cost of `Map.get` / `Map.set`. In a shaped record it is a
-scan of at most 16 keys, comparing strings, until the record turns into a map.
+scan of at most 8 keys, comparing strings, until the record turns into a map.
 
 ## Diagnostics
 
