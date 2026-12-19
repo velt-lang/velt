@@ -723,8 +723,8 @@ thread of the library's own pool so the executor's threads never wait. Calls sta
   it a thread; a function that only starts work, which native code already finishes on threads
   or an event loop of its own (a database driver's, a GPU's queue), takes a completion instead.
   Wrapping a blocking function in a thread per call to complete it costs a thread start per
-  call and buys nothing the pool doesn't do (examples/apps/markdown's rows: 53,906 instructions
-  a one-line render on a thread per call, `<POOL_ROW>` on the pool).
+  call and buys nothing the pool does not do (examples/apps/markdown's rows: 53,837 instructions
+  a one-line render on a thread per call, 16,907 on the pool).
 
 ### Completions: `Completion<R>` and velt.h
 
