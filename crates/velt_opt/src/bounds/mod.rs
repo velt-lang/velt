@@ -309,8 +309,8 @@ fn analyse(aggs: &[AggLayout], appends: &[bool], func: &Function) -> Vec<(usize,
     if n * count > MAX_TRACKED_WORK {
         return vec![];
     }
-    let live = live::live_in(func);
-    if n * most_live(&live, &tracked) > MAX_WORK {
+    let live = live::live_in(func, &tracked);
+    if n * live.most() > MAX_WORK {
         return vec![];
     }
     let frozen = frozen_fields(aggs, func);
@@ -363,7 +363,9 @@ fn analyse(aggs: &[AggLayout], appends: &[bool], func: &Function) -> Vec<(usize,
             continue;
         };
         let out = transfer_block(&cx, &tracked, bi, state);
-        for (succ, edge) in edge_states(&cx, &tracked, bi, out) {
+        for (succ, mut edge) in edge_states(&cx, &tracked, bi, out) {
+            // Pruned before the join: the meets then run on what can still be read in `succ`.
+            live::prune(&cx, &mut edge, &live, succ);
             // The latest state along each edge into `succ`, and their join: what holds on every
             // way in now, not what held on every way in so far (a loop's exit taken on its first
             // walk, before the loop's facts were found, would keep them out for good).
@@ -384,7 +386,6 @@ fn analyse(aggs: &[AggLayout], appends: &[bool], func: &Function) -> Vec<(usize,
                     joined = widen(old, &joined, func);
                 }
             }
-            live::prune(&cx, &mut joined, &live[succ]);
             if ins[succ].as_ref() != Some(&joined) {
                 ins[succ] = Some(joined);
                 work.insert((rank[succ], succ));
@@ -415,24 +416,6 @@ fn analyse(aggs: &[AggLayout], appends: &[bool], func: &Function) -> Vec<(usize,
         }
     }
     decisions
-}
-
-/// The most tracked locals live at a block's entry (`live` per block, as bits): what a state
-/// holds values and facts of at most, the rest pruned (`live::prune`). In a large function most
-/// tracked locals are an index check's temporaries, live for a block or two.
-fn most_live(live: &[Vec<u64>], tracked: &[bool]) -> usize {
-    let mut bits = vec![0u64; tracked.len().div_ceil(64)];
-    for (i, _) in tracked.iter().enumerate().filter(|(_, t)| **t) {
-        bits[i / 64] |= 1 << (i % 64);
-    }
-    (live.iter())
-        .map(|b| {
-            (b.iter().zip(&bits))
-                .map(|(x, y)| (x & y).count_ones() as usize)
-                .sum::<usize>()
-        })
-        .max()
-        .unwrap_or(0)
 }
 
 /// Locals this pass reasons about: integers and bools never given away by address (signed ones
