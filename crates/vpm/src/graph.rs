@@ -249,7 +249,8 @@ impl PackageGraph {
             if !(self.packages.iter()).any(|p| p.c_libraries.contains_key(lib)) {
                 let at = manifest_key(&self.packages[0].root, "nativeThreads", lib);
                 return Err(format!(
-                    "{at}: `nativeThreads` sets the pool of `{lib}`, which no package's `native.c` \n                     names"
+                    "{at}: `nativeThreads` sets the pool of `{lib}`, which no package's `native.c` \
+                     names"
                 ));
             }
             out.insert(lib.clone(), n);
@@ -390,6 +391,30 @@ mod tests {
         );
         let stray = sizes(sized(&[("nolib", 2)], Some(3), None)).unwrap_err();
         assert!(stray.contains("`nolib`"), "{stray}");
+    }
+
+    /// A root `nativeThreads` entry for no library is reported at its key in the root's
+    /// package.velt, by line and column, in one line.
+    #[test]
+    fn a_stray_native_threads_entry_names_its_line_and_column() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        let manifest = "{\n  name: \"app\",\n  nativeThreads: { nolib: 2 },\n}\n";
+        std::fs::write(app.join(crate::manifest::MANIFEST_FILE), manifest).unwrap();
+        let mut g = PackageGraph::default();
+        let root = g.add("app", &app, BTreeMap::new());
+        root.native_threads = BTreeMap::from([("nolib".to_string(), 2)]);
+        let a = g.add("a", &tmp.path().join("a"), BTreeMap::new());
+        (a.c_libraries).insert("lib".into(), Default::default());
+        let err = g.native_threads().unwrap_err();
+        assert!(
+            err.ends_with(
+                "package.velt:3:20: `nativeThreads` sets the pool of `nolib`, which no package's \
+                 `native.c` names"
+            ),
+            "{err}"
+        );
     }
 
     #[test]

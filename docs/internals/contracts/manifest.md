@@ -640,7 +640,8 @@ Contract: [native_abi.md](native_abi.md).
   all of which the package ships.
 - `native.c.<library>.threads` and the root's `nativeThreads: { <library>: n }` (c-ffi.md "Async
   calls"): the most threads the library's pool runs, from 1 to 4096; the root's wins, and packages
-  that give one library different sizes without it are an error when the program is built.
+  that give one library different sizes without it are an error when the program is built. A
+  dependency's own `nativeThreads` is ignored: only the root's applies, as with `define`.
 - Index entries gain `"native_abi": 0` and `"native": { "<triple>": "sha256:…" }` (an ABI above
   0 was a Rust crate's library, refused before download). A published
   target is never replaced; a target may be **added** to a published version
