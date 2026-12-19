@@ -521,7 +521,7 @@ fn the_start_up_checks_object_is_compiled_for_the_baseline() {
         defined(&program)
     };
     let funcs = world_of("lang_hooks_cpu_found");
-    for entry in ["cpu_found", "cpu_word_of", "cpu_missing"] {
+    for entry in ["cpu_found", "cpu_word_of", "cpu_refuse"] {
         let symbol = format!("{}{entry}", prebuilt::PREFIX);
         assert!(funcs.contains(&(symbol, true)), "{funcs:?}");
     }

@@ -623,6 +623,16 @@ export const imports: Imports = {
     arm64: "./lang/cpu/detect_arm64.velt",
     wasm: "./lang/cpu/detect_none.velt",
   },
+  /**
+   * The start-up check's error on standard error, written straight to the OS
+   * (std/lang/hooks/cpu_found.velt): `WriteFile` on Windows, the C library's `write` elsewhere,
+   * nothing under a JS host.
+   */
+  "#cpu-err": {
+    win32: "./lang/cpu/err_win32.velt",
+    js: "./lang/cpu/err_none.velt",
+    default: "./lang/cpu/err_posix.velt",
+  },
   "#cpu-arm": {
     darwin: "./lang/cpu/arm_darwin.velt",
     linux: "./lang/cpu/arm_linux.velt",

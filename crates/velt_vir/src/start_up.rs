@@ -22,7 +22,7 @@ use velt_common::std_hooks::prebuilt;
 pub const ENTRY: &str = velt_common::std_item!(lang_hooks_cpu, "cpuStart");
 
 /// The hooks of the check's work, by their table names (`std_hooks` `cpu_found`, …).
-const WORK: [&str; 3] = ["cpu_found", "cpu_word_of", "cpu_missing"];
+const WORK: [&str; 3] = ["cpu_found", "cpu_word_of", "cpu_refuse"];
 
 /// Mark every function the start-up check reaches as `baseline`. Idempotent; a program without
 /// the check (a test's, or one lowered without the hook) is left as it is.
@@ -191,7 +191,7 @@ mod tests {
                 func("velt_main", &[1, 2, 3, 6], None),
                 func("cpu_found", &[4], None),
                 func("cpu_word_of", &[], None),
-                func("cpu_missing", &[], None),
+                func("cpu_refuse", &[], None),
                 func("std/lang/cpu/check::listed", &[], None),
                 func("number_to_fixed", &[], None),
                 func(ENTRY, &[7], None),
@@ -205,7 +205,7 @@ mod tests {
         let entry = |name: &str| format!("{}{name}", prebuilt::PREFIX);
         world.funcs[1].symbol = entry("cpu_found");
         world.funcs[2].symbol = entry("cpu_word_of");
-        world.funcs[3].symbol = entry("cpu_missing");
+        world.funcs[3].symbol = entry("cpu_refuse");
         world.funcs[5].symbol = entry("number_to_fixed");
         mark_prebuilt_baseline(&mut world);
         let marked: Vec<bool> = world.funcs.iter().map(|f| f.baseline).collect();

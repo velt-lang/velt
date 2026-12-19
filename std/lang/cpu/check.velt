@@ -3,28 +3,52 @@
 //
 // Every program runs the check (`cpuStart`), so its code stays small: the normal path only tests
 // the word and whether a variable is set. The names are data, one string literal per
-// architecture walked byte by byte; the message is appended to a builder, never concatenated;
-// and everything that only runs when a variable is set or a feature is missing is out of line
+// architecture walked byte by byte; the message is bytes put into the caller's buffer, which the
+// check writes as it is (no string, so no code of std's string core); and everything that only runs when a variable is set or a feature is missing is out of line
 // (`@noInline`). No arrays (an indexed array in code every program runs makes the array helpers
 // and number printing live in every program), and no string conversion of the variables.
 
 import { Ptr } from "velt/ffi/ptr";
-import { addressLoad, hookCall, noInline, strByteLen, strDataAddress } from "velt/lang/intrinsics";
+import {
+  addressLoad,
+  addressStore,
+  hookCall,
+  noInline,
+  strByteLen,
+  strDataAddress,
+} from "velt/lang/intrinsics";
 
 // Pointers, as std's other declarations of it have (std/process/env_posix.velt): lowering gives a C
 // function the types of the declaration it comes to first, so with other types here the code of
 // their callers (and its key in the build cache) would depend on the rest of the program.
 declare c("c") function getenv$cpu(name: Ptr<u8> | null): Ptr<u8> | null;
+// As std/lang/hooks/out_posix.velt declares them.
+declare c("c") function malloc$cpu(n: usize): Ptr<u8> | null;
+declare c("c") function free$cpu(p: Ptr<u8> | null): void;
 
 /**
- * The names of the feature word's x86 bits, in bit order from bit 0 (`velt_codegen_cl`'s
- * `X86_FEATURES`; velt_common's `cpu_features` checks them).
+ * The address of the bytes of `literal`, a string literal's (static data). The check's tables are
+ * literals given to this, not module constants or variables: a constant's read, as a variable's
+ * string, is a string its function then drops through std's string core, whose prebuilt object a
+ * build links compiled for `--cpu`; a parameter is borrowed, so nothing drops here.
  */
-export const X86_NAMES: string =
-  "SSE3,SSSE3,SSE4.1,SSE4.2,POPCNT,CMPXCHG16B,AVX,AVX2,BMI1,BMI2,FMA,LZCNT,MOVBE,F16C,AVX512F,AVX512BW,AVX512CD,AVX512DQ,AVX512VL,AVX512VBMI,AVX512BITALG,SHA,PCLMULQDQ,AES,ADX";
+export function dataOf(literal: string): usize {
+  return strDataAddress(literal);
+}
 
-/** The names of the feature word's arm64 bits, in bit order from bit 32. */
-export const ARM_NAMES: string = "DOTPROD,SHA2,PMULL,CRC32,SHA3,FP16,I8MM,BF16,AES";
+/**
+ * The names of the feature word's bits, comma-separated and NUL-terminated, at the address this
+ * returns: arm64's in bit order from bit 32, else x86's in bit order from bit 0 (`velt_codegen_cl`'s
+ * `X86_FEATURES`; velt_common's `cpu_features` checks both).
+ */
+export function namesOf(arm: bool): usize {
+  if (arm) {
+    return dataOf("DOTPROD,SHA2,PMULL,CRC32,SHA3,FP16,I8MM,BF16,AES\0");
+  }
+  return dataOf(
+    "SSE3,SSSE3,SSE4.1,SSE4.2,POPCNT,CMPXCHG16B,AVX,AVX2,BMI1,BMI2,FMA,LZCNT,MOVBE,F16C,AVX512F,AVX512BW,AVX512CD,AVX512DQ,AVX512VL,AVX512VBMI,AVX512BITALG,SHA,PCLMULQDQ,AES,ADX\0",
+  );
+}
 
 // The architecture's half of `word`.
 function half(word: u64, arm: bool): u32 {
@@ -37,25 +61,51 @@ function at(p: usize): u8 {
   return unsafe { addressLoad<u8>(p) };
 }
 
-// Appends to the builder `buf` the names of `mask`'s bits, in order, joined by ", ".
-function pushNames(buf: string, mask: u32, arm: bool): void {
-  const list = arm ? ARM_NAMES : X86_NAMES;
-  const base = strDataAddress(list);
-  const len = strByteLen(list);
+// Puts byte `b` at `out + n` where it fits in the `cap` bytes at `out`: the length after it.
+function put(out: usize, n: usize, cap: usize, b: u8): usize {
+  if (n >= cap) {
+    return n;
+  }
+  // SAFETY: the caller's `cap` bytes at `out`, and `n < cap`.
+  unsafe {
+    addressStore<u8>(out + n, b);
+  }
+  return n + 1;
+}
+
+/** Puts the bytes of `text` after the `n` at `out` (as many as fit in `cap`): the length after. */
+export function putText(out: usize, n: usize, cap: usize, text: string): usize {
+  const base = strDataAddress(text);
+  const len = strByteLen(text);
+  let end = n;
+  let i: usize = 0;
+  while (i < len) {
+    end = put(out, end, cap, at(base + i));
+    i++;
+  }
+  return end;
+}
+
+// Puts the names of `mask`'s bits, in order, joined by ", ", after the `n` bytes at `out`.
+function putNames(out: usize, n: usize, cap: usize, mask: u32, arm: bool): usize {
+  const base = namesOf(arm);
+  let end = n;
   let i: usize = 0;
   let b: u32 = 0;
   let first = true;
-  while (i < len) {
+  while (true) {
     const on = ((mask >> b) & 1) != 0;
     if (on && !first) {
-      hookCall("str_append", buf, ", ");
+      end = putText(out, end, cap, ", ");
     }
-    while (i < len && at(base + i) != 44) {
+    while (at(base + i) != 44 && at(base + i) != 0) {
       if (on) {
-        const c = at(base + i);
-        hookCall("str_push_byte", buf, c);
+        end = put(out, end, cap, at(base + i));
       }
       i++;
+    }
+    if (at(base + i) == 0) {
+      return end;
     }
     first = first && !on;
     i++;
@@ -64,49 +114,85 @@ function pushNames(buf: string, mask: u32, arm: bool): void {
 }
 
 /**
- * The error for a CPU with feature word bits `have` running code that needs `required`, naming
- * the highest x86-64 level the CPU has to rebuild for; "" when it has everything.
+ * Puts after the `n` bytes at `out` (as many as fit in `cap`) the error for a CPU with feature
+ * word bits `have` running code that needs `required`, naming the highest x86-64 level the CPU has
+ * to rebuild for; nothing when it has everything. The length after it. Bytes, not a string: the
+ * start-up check writes it before anything knows what the CPU has, so it reaches no code of std's
+ * string core, whose prebuilt object a build links compiled for `--cpu`.
  */
 @noInline
-export function missingMessage(required: u64, have: u64, arm: bool): string {
+export function missingBytes(
+  required: u64,
+  have: u64,
+  arm: bool,
+  out: usize,
+  n: usize,
+  cap: usize,
+): usize {
   const need = half(required, arm);
   const got = half(have, arm);
   const missing = need & ~got;
   if (missing == 0) {
-    return "";
+    return n;
   }
-  let buf: string = hookCall("strbuf_new", 192);
-  hookCall("str_append", buf, "this program was built for ");
+  let end = putText(out, n, cap, "this program was built for ");
   // The x86-64 level the program was built for, exactly, and the highest one this CPU has.
   const level: u32 = arm ? 0 : need == 0x3f ? 2 : need == 0x3fff ? 3 : need == 0x7ffff ? 4 : 0;
   const fits: u32 =
     arm ? 0 : (0x7ffff & ~got) == 0 ? 4 : (0x3fff & ~got) == 0 ? 3 : (0x3f & ~got) == 0 ? 2 : 0;
   if (level != 0) {
-    const digit = (48 + level) as u8;
-    hookCall("str_append", buf, "x86-64-v");
-    hookCall("str_push_byte", buf, digit);
-    hookCall("str_append", buf, " (");
-    pushNames(buf, need, arm);
-    hookCall("str_append", buf, ")");
+    end = putText(out, end, cap, "x86-64-v");
+    end = put(out, end, cap, (48 + level) as u8);
+    end = putText(out, end, cap, " (");
+    end = putNames(out, end, cap, need, arm);
+    end = putText(out, end, cap, ")");
   } else {
-    const what = arm ? "an arm64 CPU with " : "an x86-64 CPU with ";
-    hookCall("str_append", buf, what);
-    pushNames(buf, need, arm);
+    // A literal each, not a choice of two: a choice is a string its function drops (`dataOf`).
+    if (arm) {
+      end = putText(out, end, cap, "an arm64 CPU with ");
+    } else {
+      end = putText(out, end, cap, "an x86-64 CPU with ");
+    }
+    end = putNames(out, end, cap, need, arm);
   }
-  hookCall("str_append", buf, "; this CPU lacks ");
-  pushNames(buf, missing, arm);
-  hookCall("str_append", buf, "; rebuild it with `--cpu ");
+  end = putText(out, end, cap, "; this CPU lacks ");
+  end = putNames(out, end, cap, missing, arm);
+  end = putText(out, end, cap, "; rebuild it with `--cpu ");
   if (fits != 0) {
-    const digit = (48 + fits) as u8;
-    hookCall("str_append", buf, "x86-64-v");
-    hookCall("str_push_byte", buf, digit);
+    end = putText(out, end, cap, "x86-64-v");
+    end = put(out, end, cap, (48 + fits) as u8);
   } else {
-    hookCall("str_append", buf, "baseline");
+    end = putText(out, end, cap, "baseline");
   }
-  hookCall("str_append", buf, "`");
-  let out: string = hookCall("strbuf_finish", buf);
-  return out;
+  return putText(out, end, cap, "`");
 }
+
+/** [`missingBytes`] as a string, "" when the CPU has everything (std's tests). */
+export function missingMessage(required: u64, have: u64, arm: bool): string {
+  const cap: usize = MESSAGE_CAP;
+  // SAFETY: no precondition; freed below.
+  const block = unsafe { malloc$cpu(cap) };
+  let buf: string = hookCall("strbuf_new", 192);
+  if (block !== null) {
+    const out = Ptr.addressOf(block);
+    const n = missingBytes(required, have, arm, out, 0, cap);
+    let i: usize = 0;
+    while (i < n) {
+      const c = at(out + i);
+      hookCall("str_push_byte", buf, c);
+      i++;
+    }
+    // SAFETY: the block malloc gave above, no longer read.
+    unsafe {
+      free$cpu(block);
+    }
+  }
+  let text: string = hookCall("strbuf_finish", buf);
+  return text;
+}
+
+/** Bytes enough for the error, `error: ` and the line end: about 500 with every x86 name twice. */
+export const MESSAGE_CAP: usize = 1024;
 
 /** The address of environment variable `name`'s value (`name` ends in `\0`), or 0 where unset. */
 @noInline
@@ -122,13 +208,12 @@ function upper(b: u8): u8 {
 }
 
 /**
- * Which of the comma-separated `names` the comma-separated list in the C string at `list` names,
- * as bits (bit 0 the first name), case aside and spaces around an item aside.
+ * Which of the comma-separated names in the C string at `base` the comma-separated list in the C
+ * string at `list` names, as bits (bit 0 the first name), case aside and spaces around an item
+ * aside.
  */
 @noInline
-export function listed(list: usize, names: string): u64 {
-  const base = strDataAddress(names);
-  const len = strByteLen(names);
+export function listed(list: usize, base: usize): u64 {
   let found: u64 = 0;
   let i: usize = 0;
   while (true) {
@@ -147,9 +232,9 @@ export function listed(list: usize, names: string): u64 {
     // Against each name.
     let from: usize = 0;
     let n: u64 = 0;
-    while (from < len) {
+    while (true) {
       let to = from;
-      while (to < len && at(base + to) != 44) {
+      while (at(base + to) != 44 && at(base + to) != 0) {
         to++;
       }
       let k: usize = 0;
@@ -160,6 +245,9 @@ export function listed(list: usize, names: string): u64 {
       }
       if (k == last - i && k == to - from) {
         found |= (1 as u64) << n;
+      }
+      if (at(base + to) == 0) {
+        break;
       }
       from = to + 1;
       n++;
@@ -176,7 +264,7 @@ export function listed(list: usize, names: string): u64 {
  * the check's names.
  */
 export function cpuDisabledBits(list: usize, arm: bool): u64 {
-  return arm ? listed(list, ARM_NAMES) << 32 : listed(list, X86_NAMES);
+  return arm ? listed(list, namesOf(true)) << 32 : listed(list, namesOf(false));
 }
 
 /**
@@ -185,7 +273,7 @@ export function cpuDisabledBits(list: usize, arm: bool): u64 {
  * their portable code on a CPU that has the instructions.
  */
 export function simdDisabledBits(list: usize): u64 {
-  const found = listed(list, "sha,clmul,aes");
+  const found = listed(list, dataOf("sha,clmul,aes\0"));
   // Each name's bits on both architectures: SHA and SHA2, PCLMULQDQ and PMULL, AES and AES.
   const sha = (found & 1) * (((1 as u64) << 21) | ((1 as u64) << 33));
   const clmul = ((found >> 1) & 1) * (((1 as u64) << 22) | ((1 as u64) << 34));

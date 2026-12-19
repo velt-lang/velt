@@ -1,29 +1,18 @@
 // velt/lang/cpu (internal): the start-up check of a build for x86-64 or arm64 (`#cpu-start`'s
-// `x64` and `arm64` variants, std/imports.velt; #3222 step 3, rt_abi.md "CPU check"): exits with a
-// message where the CPU lacks what the program was built for (`--cpu`), then stores the feature
+// `x64` and `arm64` variants, std/imports.velt; #3222 step 3, rt_abi.md "CPU check"): exits with an
+// error where the CPU lacks what the program was built for (`--cpu`), then stores the feature
 // word for every run-time check. The work is std/lang/hooks/cpu_found.velt's (detecting the
-// features, the variables that turn them off, the message), called by its hooks, which a build
-// links prebuilt: only the bits the program needs differ between programs, and they stay here,
-// where the driver fills them in.
+// features, the variables that turn them off, the error and the exit), called by its hooks, which a
+// build links prebuilt: only the bits the program needs differ between programs, and they stay
+// here, where the driver fills them in. Nothing here reaches another module's code, which a build
+// may link compiled for `--cpu`.
 
-import { hookCall, noInline } from "velt/lang/intrinsics";
-import { writeStrCold } from "velt/lang/hooks/stdout";
-import { endProcess } from "../hooks/exit";
+import { hookCall } from "velt/lang/intrinsics";
 
 // The feature word bits the program was built for (the driver fills it in).
 declare function velt_simd_cpu_required(): u64;
 // Stores the feature word every run-time check reads (std/lang/cpu/word.velt).
 declare function velt_simd_cpu_word_set(word: u64): void;
-
-// Where the CPU lacks what the program needs: the message on stderr, and exit with 1.
-@noInline
-function refuse(required: u64, have: u64): never {
-  const message: string = hookCall("cpu_missing", required, have);
-  writeStrCold(2, "error: ");
-  writeStrCold(2, message);
-  writeStrCold(2, "\n");
-  endProcess(1);
-}
 
 /**
  * Checks the CPU's features without what `VELT_CPU_DISABLE` names against what the program was
@@ -35,7 +24,7 @@ export function checkCpu(): void {
   const required = velt_simd_cpu_required();
   // The architecture's half of the word: arm64's from bit 32 (the other half is 0 anyway).
   if ((required & ~have) != 0) {
-    refuse(required, have);
+    hookCall("cpu_refuse", required, have);
   }
   const word: u64 = hookCall("cpu_word_of", have);
   velt_simd_cpu_word_set(word);

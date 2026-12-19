@@ -362,8 +362,8 @@ with_fault_variant_hooks! {
     cpu_found => lang_hooks_cpu_found, "cpuFound", sig(() -> u64), prebuilt;
     /// `(have)`: the feature word, without what `VELT_SIMD_DISABLE` names too.
     cpu_word_of => lang_hooks_cpu_found, "cpuWordOf", sig((u64) -> u64), prebuilt;
-    /// `(required, have)`: the error for a CPU that lacks what the program was built for.
-    cpu_missing => lang_hooks_cpu_found, "cpuMissing", sig((u64, u64) -> string), prebuilt;
+    /// `(required, have)`: the error for a CPU that lacks what the program needs, and the exit.
+    cpu_refuse => lang_hooks_cpu_found, "cpuRefuse", sig((u64, u64) -> never), prebuilt;
     // sched.velt: the executor in Velt (#2649), which runs every program's tasks.
     /// The program's thread, marked by `velt_main` first thing (#3085): the executor's worker 0
     /// starts only there (program_thread.velt).

@@ -416,9 +416,13 @@ start-up check of the CPU's features (#3222 step 3; no runtime code is involved)
 nothing). The check (std/lang/cpu/start.velt) calls the hooks of std/lang/hooks/cpu_found.velt for
 its work: `cpu_found` (the feature word, `#cpu-detect` picking the architecture's detection, without
 what `VELT_CPU_DISABLE` names), `cpu_word_of` (without what `VELT_SIMD_DISABLE` names too) and
-`cpu_missing` (the message). They are prebuilt hooks, so a build that finds the module's object
-(the toolchain's `lib/hooks`, or the cache's) links it instead of compiling the module; only the
-comparison with `velt_simd_cpu_required()`, which differs between programs, stays in the program.
+`cpu_refuse` (the error and the exit). They are prebuilt hooks, so a build that finds the module's
+object (the toolchain's `lib/hooks`, or the cache's) links it instead of compiling the module; only
+the comparison with `velt_simd_cpu_required()`, which differs between programs, stays in the
+program. The check reaches no code of another module, whose object a build may link compiled for
+`--cpu`: `cpu_refuse` puts the error's bytes in a buffer of the C library's `malloc`, writes them
+to the OS itself (`#cpu-err`: `write`, or `WriteFile` on Windows) and ends the process with
+`#exit`'s call, never through std's writer or string core.
 The hook and everything it reaches run before
 anything knows what the CPU has, so they are compiled for the architecture's baseline CPU
 whatever `--cpu` says (`vir::Function::baseline`, `velt_vir::start_up`): LLVM gives them, and the
