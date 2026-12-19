@@ -3,6 +3,7 @@
 // the move of a new string into `s`.
 
 import {
+  addressCopy,
   inline,
   noInline,
   strStoreWords,
@@ -82,10 +83,10 @@ export function writeAscii(
 /** `writeAscii` of more than 16 bytes (`grow`: its units above its bytes), in six arguments. */
 @noInline
 function writeLong(s: Mut<string>, data: usize, w1: u64, w2: u64, at: usize, grow: u64): void {
-  // SAFETY: as `writeUnique`'s.
+  // SAFETY: as `writeUnique`'s; `copyBytes` of more than 16 bytes is this `addressCopy`.
   unsafe {
     strStoreWords(s, data as u64, w1 + grow, w2);
-    copyBytes(data + ((w1 & 0xffffffff) as usize), at, (grow & 0xffffffff) as usize);
+    addressCopy(data + ((w1 & 0xffffffff) as usize), at, (grow & 0xffffffff) as usize);
   }
 }
 
