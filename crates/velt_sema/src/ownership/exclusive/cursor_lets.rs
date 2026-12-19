@@ -180,7 +180,7 @@ fn borrowed_consts(cx: &Ctx, f: &mut FnDef) {
 }
 
 /// A class instance or `C | null`.
-fn class_like(cx: &Ctx, t: TyId) -> bool {
+pub(super) fn class_like(cx: &Ctx, t: TyId) -> bool {
     match cx.ty.kind(t) {
         TyKind::Option(inner, _) => cx.class_of(*inner).is_some(),
         _ => cx.class_of(t).is_some(),

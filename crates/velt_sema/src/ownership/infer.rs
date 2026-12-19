@@ -259,6 +259,8 @@ fn infer_body(cx: &mut Ctx, d: DefId, f: &mut FnDef, flipped: &mut bool) -> bool
             .map(|p| p.local)
             .filter(|l| cx.kept_fns.forced.contains(&(d, *l))),
     );
+    // A param only moved into a cursor `let` stays borrowed (`exclusive::cursor_params`).
+    let cursor_roots = super::exclusive::cursor_param_moves(cx, f);
     let mut changed = false;
     let fixed = cx.fn_info(d).fixed_modes;
     let has_this = cx.fn_info(d).this.is_some();
@@ -268,7 +270,12 @@ fn infer_body(cx: &mut Ctx, d: DefId, f: &mut FnDef, flipped: &mut bool) -> bool
     let first = f.captures.len();
     for (i, p) in f.params.iter().enumerate().skip(first) {
         let borrowed = matches!(p.mode, PassMode::Borrow | PassMode::BorrowMut);
-        if fixed || !borrowed || !moved.contains(&p.local) || (ctor && has_this && i == 0) {
+        if fixed
+            || !borrowed
+            || !moved.contains(&p.local)
+            || cursor_roots.contains(&p.local)
+            || (ctor && has_this && i == 0)
+        {
             continue;
         }
         // The HIR params keep their checked modes until `sync_params`: only a change of the
