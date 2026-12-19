@@ -446,6 +446,60 @@ enums! {
     }
 }
 
+/// An enum with tags past a byte (#4702): `Intrinsic` has more than 256 variants.
+#[derive(Debug, PartialEq)]
+enum Wide {
+    Zero,
+    Byte(u32),
+    Past,
+    Last,
+}
+
+enums! {
+    Wide {
+        0 => Zero,
+        200 => Byte(a),
+        300 => Past,
+        65535 => Last,
+    }
+}
+
+/// The bytes `v` takes, past the header every encoding starts with.
+fn encoded_len<T: Codec>(v: &T) -> usize {
+    let mut w = Writer::new();
+    v.enc(&mut w);
+    w.finish().0.len() - Writer::new().finish().0.len()
+}
+
+/// A tag is a varint: one byte below 128, so most values keep their size, and two or three
+/// bytes above, past the 256 a byte held.
+#[test]
+fn enum_tags_past_a_byte_come_back() {
+    for v in [Wide::Zero, Wide::Byte(7), Wide::Past, Wide::Last] {
+        assert_eq!(round_trip(&v), v);
+    }
+    let size = |v: &Wide| encoded_len(v);
+    assert_eq!(size(&Wide::Zero), 1);
+    assert_eq!(size(&Wide::Byte(7)), 3);
+    assert_eq!(size(&Wide::Past), 2);
+    assert_eq!(size(&Wide::Last), 3);
+    // `Intrinsic`'s tags: one byte below 128, two from there on.
+    let size_of = |i: crate::hir::Intrinsic| encoded_len(&i);
+    assert_eq!(size_of(crate::hir::Intrinsic::Print), 1);
+    assert_eq!(size_of(crate::hir::Intrinsic::RecordViewProxy), 2);
+    assert_eq!(
+        round_trip(&crate::hir::Intrinsic::RecordViewProxy),
+        crate::hir::Intrinsic::RecordViewProxy
+    );
+    // A tag past `u16` is damage.
+    let mut w = Writer::new();
+    (u32::from(u16::MAX) + 1).enc(&mut w);
+    let (bytes, files) = w.finish();
+    let mut r = Reader::new(&bytes, &files);
+    let _ = Wide::dec(&mut r);
+    assert!(r.failed());
+}
+
 /// An enum that holds itself decodes damaged input to an end: tag 0 has no fields (or, for an
 /// enum listed `@fielded`, fields that end from zeros), which `enums!` requires.
 #[test]

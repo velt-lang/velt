@@ -649,6 +649,9 @@ macro_rules! tuples {
 
 /// `Codec` for enums: `Name { tag => Unit, tag => Tuple(a, b), tag => Fields { x, y } }`.
 ///
+/// A tag is a `u16`, written as a varint: one byte below 128, two up to 16383, three above
+/// (`Intrinsic` has more than 256 variants, #4702).
+///
 /// A damaged value reads on as zeros, so every enum in it decodes as its tag 0 from then on:
 /// tag 0 is a variant without fields, where that ends (the macro refuses a list that has
 /// another). An enum with no such variant is listed `@fielded Name { .. }`: its tag-0 variant's
@@ -663,7 +666,7 @@ macro_rules! enums {
             fn enc(&self, w: &mut $crate::units::codec::Writer) {
                 match self {
                     $($ty::$v $(( $($t),* ))? $({ $($f),* })? => {
-                        $crate::units::codec::Codec::enc(&($tag as u8), w);
+                        $crate::units::codec::Codec::enc(&($tag as u16), w);
                         $($($crate::units::codec::Codec::enc($t, w);)*)?
                         $($($crate::units::codec::Codec::enc($f, w);)*)?
                     })*
@@ -684,7 +687,7 @@ macro_rules! enums {
                     ),
                     "an encoded enum needs a variant without fields at tag 0 (or `@fielded`)"
                 );
-                let tag: u8 = $crate::units::codec::Codec::dec(r);
+                let tag: u16 = $crate::units::codec::Codec::dec(r);
                 match tag {
                     $($tag => $ty::$v
                         $(( $({ let $t = $crate::units::codec::Codec::dec(r); $t }),* ))?
@@ -702,7 +705,7 @@ macro_rules! enums {
 /// Does an encoded enum end from zeros (`enums!` checks it when the enum's encoding is built):
 /// is there a tag 0 among `variants` (each tag with whether the variant has fields), and has it
 /// no fields, unless the enum is listed `@fielded`?
-pub(crate) const fn tag_zero_ends(variants: &[(u8, usize)], fielded: bool) -> bool {
+pub(crate) const fn tag_zero_ends(variants: &[(u16, usize)], fielded: bool) -> bool {
     let mut i = 0;
     while i < variants.len() {
         if variants[i].0 == 0 {
