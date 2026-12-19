@@ -78,10 +78,8 @@ struct Run {
 /// `VELT_RESCUE` for the runs (unset when `None`).
 const RESCUE: Option<&str> = Some("1");
 
-/// How long one run may take before it counts as hung (killed, its exit code [`HUNG`]): 60 s,
-/// five times as long under `cargo xtask repeat`'s load (`VELT_UNDER_LOAD`, as units_goldens.rs
-/// allows), where runs of 13 to 17 s alone passed 60 s unfinished (8 copies of this file at once
-/// beside a spinning thread per core, a copy taking up to 1089 s on a Windows runner).
+/// How long one run may take before it counts as hung (killed, [`HUNG`]): 60 s, five times as long
+/// under `cargo xtask repeat`'s load (`VELT_UNDER_LOAD`, as in units_goldens.rs; #5226).
 fn deadline() -> Duration {
     let under_load = std::env::var_os("VELT_UNDER_LOAD").is_some();
     Duration::from_secs(if under_load { 300 } else { 60 })
@@ -891,10 +889,8 @@ fn sleeper_rounds(runs: usize, env: &[(&str, &str)]) {
     let dir = test_dir::TestDir::new();
     let exe = build_std(dir.path(), "sleeper_on_spare", SLEEPER_ON_SPARE);
     let mut counted = 0;
-    // On a loaded runner every one of `runs` runs can have its spare answer after the 300 ms (a
-    // Windows runner under load: none of 5 with the hold): more runs, up to four times as many,
-    // until one counts. Under `cargo xtask repeat` (`VELT_UNDER_LOAD`) none of 80 counted on a
-    // Windows runner: there only the runs that count are checked.
+    // A loaded runner may have every spare answer after the 300 ms (none of 5 with the hold on
+    // Windows): up to four times as many runs until one counts; under repeat none may (#5226).
     let most = 4 * runs;
     let mut i = 0;
     while i < runs || (counted == 0 && i < most) {
@@ -911,8 +907,12 @@ fn sleeper_rounds(runs: usize, env: &[(&str, &str)]) {
             );
         }
     }
+    let vacuous = counted == 0 && std::env::var_os("VELT_UNDER_LOAD").is_some();
+    if vacuous {
+        eprintln!("sleeper_rounds: skipped, no run of {i} counted under repeat's load");
+    }
     assert!(
-        counted > 0 || std::env::var_os("VELT_UNDER_LOAD").is_some(),
+        counted > 0 || vacuous,
         "no run of {i} asked worker 0 to relax before the carried sleep was due"
     );
 }
