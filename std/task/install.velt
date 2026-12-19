@@ -2,7 +2,7 @@
 // the value and of the program's module state, and tasks started in that copy.
 
 import { schedIsolateAsk, schedIsolateNext } from "velt/lang/hooks/sched";
-import { noInline } from "velt/lang/intrinsics";
+import { noInline, noteStdUse } from "velt/lang/intrinsics";
 
 /**
  * The installed values, by install. Module state, so each worker's copy of module state holds its
@@ -26,6 +26,8 @@ let count: i64 = 0;
  * the first task starts on a worker.
  */
 export function installOnWorkers<T>(value: T): Installed<T> {
+  // The isolates' maps of function properties are compiled in (fn_props_here.velt).
+  noteStdUse("isolates");
   installed.push(value);
   schedIsolateAsk();
   takeSnapshot();

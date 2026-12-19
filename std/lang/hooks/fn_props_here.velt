@@ -4,6 +4,12 @@
 // worker's own, so the properties a function gets there are the worker's, as its copy of module
 // state is, and are reached without the table's lock. Kept apart, so neither the table of
 // function properties nor the executor loads the other.
+//
+// Only a program that installs values on the workers (velt/task `installOnWorkers`, which notes
+// the use "isolates") reads these thread-locals: in every other program both answer a constant 0,
+// so a lookup of a function's properties compiles to what it was before isolates.
+
+import { inline, stdUsed } from "velt/lang/intrinsics";
 
 /** The field holding this thread's map of identities, or 0: the process's. */
 const IDS_HERE = new ThreadLocal<u64>(0);
@@ -14,8 +20,12 @@ const IDS_HERE = new ThreadLocal<u64>(0);
 const PROPS_MINE = new ThreadLocal<u64>(0);
 
 /** This thread's field of identities (0: the process's); not 0 only in a poll of an isolate. */
+@inline("always")
 export function idsHere(): usize {
-  return IDS_HERE.get() as usize;
+  if (stdUsed("isolates")) {
+    return IDS_HERE.get() as usize;
+  }
+  return 0;
 }
 
 /** From now on this thread's identities are the map held at `field` (0: the process's). */
@@ -24,8 +34,12 @@ export function setIdsHere(field: usize): void {
 }
 
 /** The field of this thread's isolate's entries (0: none). */
+@inline("always")
 export function propsMine(): usize {
-  return PROPS_MINE.get() as usize;
+  if (stdUsed("isolates")) {
+    return PROPS_MINE.get() as usize;
+  }
+  return 0;
 }
 
 /** This thread's isolate's entries are the map held at `field` from now on (0: none). */

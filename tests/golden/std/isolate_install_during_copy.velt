@@ -2,20 +2,24 @@
 // An install while a worker makes its copy of module state (#5224): the copy has begun, so the
 // install is refused with the install's own message, and the snapshot the copy reads stays. A
 // class's own `clone()`, which the copy calls, holds the worker's copy open until `main` has
-// tried to install (the snapshot's copy, the first call, goes through at once).
+// tried to install (the snapshot's copy, the first call, goes through at once). It reaches the
+// atomics through its fields: module state is what the copy is making.
 import { installOnWorkers, workerCount } from "velt/task";
 
-const calls = shared(new Atomic<i64>(0));
-const gate = shared(new Atomic<i64>(0));
-
 class Slow {
+  calls: Shared<Atomic<i64>> = shared(new Atomic<i64>(0));
+  gate: Shared<Atomic<i64>> = shared(new Atomic<i64>(0));
+
   clone(): Slow {
-    if (calls.add(1) === 1) {
+    const copy = new Slow();
+    copy.calls = this.calls;
+    copy.gate = this.gate;
+    if (this.calls.add(1) === 1) {
       // The worker's copy: `main` may install now.
-      gate.store(1);
-      while (gate.load() !== 2) {}
+      this.gate.store(1);
+      while (this.gate.load() !== 2) {}
     }
-    return new Slow();
+    return copy;
   }
 
   [Symbol.dispose]() {}
@@ -24,6 +28,7 @@ class Slow {
 const slow = new Slow();
 
 async function main() {
+  const gate = slow.gate;
   const a = installOnWorkers((k: number): number => k + 1);
   const p = a.spawnOn(workerCount() - 1, async (f: (k: number) => number): Promise<number> => f(1));
   while (gate.load() !== 1) {
@@ -31,7 +36,7 @@ async function main() {
   }
   const b = installOnWorkers((k: number): number => k * 2);
   gate.store(2);
-  console.log(await p, b !== null, slow !== null);
+  console.log(await p, b !== null);
 }
 
 await main();
