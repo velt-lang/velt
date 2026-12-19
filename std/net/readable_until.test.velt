@@ -1,0 +1,76 @@
+// velt/net (tests): `TcpStream.readableWithin` with a signal and no time limit, whose promise is
+// the socket's wait itself (std/net/fd_until.velt `readableUntil`): it holds the signal while it
+// waits (a temporary one too), ends readable when input comes, ends false when the signal is
+// aborted (aborted wins when both are), and throws `EBADF` on a closed stream.
+import { describe, expect, it } from "velt/test";
+import { streamPair, TcpStream } from "velt/net";
+import { AbortController, AbortSignal } from "velt/task";
+
+// Reads what `s` has now (a new socket counts as readable until a read finds nothing).
+function drain(s: TcpStream): void {
+  const buf: u8[] = [0, 0, 0, 0, 0, 0, 0, 0];
+  while ((s.tryRead(buf) ?? 0) > 0) {}
+}
+
+describe("velt/net readableWithin with a signal and no time limit", () => {
+  it("holds a temporary signal while it waits, and ends false once it fires", async () => {
+    const [a, b] = streamPair();
+    try {
+      // Nothing comes: only the signal, which nothing but the wait holds, ends it.
+      drain(a);
+      // The signal is a temporary of this statement: from the next one on, only the wait holds it.
+      const waiting = a.readableWithin(-1, AbortSignal.timeout(30));
+      expect(await waiting).toBe(false);
+    } finally {
+      a.close();
+      b.close();
+    }
+  });
+
+  it("ends readable when input comes while it waits", async () => {
+    const [a, b] = streamPair();
+    const stop = new AbortController();
+    try {
+      drain(a);
+      const waiting = a.readableWithin(-1, stop.signal);
+      const sent = spawn(b.write("x"));
+      expect(await waiting).toBe(true);
+      await sent;
+      expect(await a.readString()).toBe("x");
+      // Input already there: readable without waiting.
+      await b.write("y");
+      expect(await a.readableWithin(-1, stop.signal)).toBe(true);
+    } finally {
+      a.close();
+      b.close();
+    }
+  });
+
+  it("ends false for an aborted signal, input waiting or not", async () => {
+    const [a, b] = streamPair();
+    const stop = new AbortController();
+    stop.abort();
+    try {
+      expect(await a.readableWithin(-1, stop.signal)).toBe(false);
+      await b.write("x");
+      expect(await a.readableWithin(-1, stop.signal)).toBe(false);
+    } finally {
+      a.close();
+      b.close();
+    }
+  });
+
+  it("throws EBADF on a closed stream", async () => {
+    const [a, b] = streamPair();
+    const stop = new AbortController();
+    a.close();
+    let code = "";
+    try {
+      await a.readableWithin(-1, stop.signal);
+    } catch (e) {
+      code = e.code;
+    }
+    b.close();
+    expect(code).toBe("EBADF");
+  });
+});

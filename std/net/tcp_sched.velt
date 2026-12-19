@@ -224,7 +224,12 @@ export async function tcpReadableWithin(s: u64, ms: i64, signal: u64): Promise<I
     return fs.value(0);
   }
   if (ms < 0) {
-    return await readableUntil(s, signal);
+    // A plain socket of a TLS stream (`tlsReadableWithin`): closed is the only failure.
+    try {
+      return fs.value((await readableUntil(s, signal)) ? 1 : 0);
+    } catch (e) {
+      return fs.failed(fs.closed(), 0);
+    }
   }
   // Whichever ends first ends the other (dropped). Not `timed`: the socket's wait keeps the
   // process alive.
@@ -241,6 +246,18 @@ export async function tcpWriteRange(s: u64, data: u8[], start: u64, end: u64): P
     ? await tlsOps.writeRange(s, data, start, end)
     : await fw.writeRange(s, data, start, end);
 }
+
+/** Is `s` a TLS stream (its waits are `tcpReadableWithin`'s, not `tcpReadableUntil`'s)? */
+export function tcpIsTls(s: u64): bool {
+  return stdUsed("reactorTls") && isTls(s);
+}
+
+/**
+ * `tcpReadableWithin` of plain stream `s` with no time limit and abort signal `signal`, as a bool
+ * that throws `EBADF` once closed: the source's wait, which `TcpStream.readableWithin` awaits
+ * itself.
+ */
+export { readableUntil as tcpReadableUntil } from "velt/net/fd_until";
 
 export function tcpTryWriteRange(s: u64, data: u8[], start: u64, end: u64): u64 {
   return stdUsed("reactorTls") && isTls(s)

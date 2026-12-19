@@ -31,6 +31,7 @@ import {
   link,
   NOT_OUT,
   outcome,
+  READY,
   stillLinked,
   W_ALSO,
   W_ARG,
@@ -201,8 +202,9 @@ export function waitPoll(f: usize, cx: usize): u32 {
     return 1;
   }
   const kind = m.ld32(f + W_KIND);
-  if (satisfied(s, kind, m.ld(f + W_ARG)) || expired(f)) {
-    const out = kind >= io.K_WRITTEN ? outcome(s, kind, m.ld(f + W_ARG)) : NOT_OUT;
+  const sat = satisfied(s, kind, m.ld(f + W_ARG));
+  if (sat || expired(f)) {
+    const out = kind >= io.K_WRITTEN ? outcome(s, kind, m.ld(f + W_ARG)) : sat ? READY : NOT_OUT;
     unlinkLocked(f);
     tb.leave(s);
     if (kind === io.K_READ && bd.spent()) {
