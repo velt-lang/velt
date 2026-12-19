@@ -289,11 +289,12 @@ fn thread_bool_copies(func: &mut Function) -> bool {
     changed
 }
 
-/// Most blocks times tracked locals live at once (`most_live`) the analysis takes on.
+/// Most blocks times tracked locals the analysis takes on in any function, and most blocks
+/// times tracked locals live at once (`live::Live::most`) in a larger one it takes on.
 const MAX_WORK: usize = 50_000;
 
-/// Most blocks times tracked locals the analysis takes on: what its transfers and joins cost grows
-/// with.
+/// Most blocks times tracked locals the analysis takes on in a function that counts in whole
+/// doubles and appends (`worth_a_large_walk`): what its transfers and joins cost grows with.
 const MAX_TRACKED_WORK: usize = 200_000;
 
 /// The branches whose comparison is decided, and to what.
@@ -303,16 +304,42 @@ fn analyse(aggs: &[AggLayout], appends: &[bool], func: &Function) -> Vec<(usize,
     let tracked = tracked_locals(func, &whole);
     // Each visit meets states of up to one value per tracked local live there (`live::prune`),
     // and its statements cost in proportion to the tracked locals: past these sizes the analysis
-    // costs more compile time than its decisions are worth. The cheap count first: liveness of a
+    // costs more compile time than its decisions are worth. The cheap tests first: liveness of a
     // function too large anyway is not computed.
     let count = tracked.iter().filter(|t| **t).count();
-    if n * count > MAX_TRACKED_WORK {
-        return vec![];
+    if n * count > MAX_WORK {
+        if n * count > MAX_TRACKED_WORK || !worth_a_large_walk(appends, func, &whole, &tracked) {
+            return vec![];
+        }
+        let live = live::live_in(func, &tracked);
+        if n * live.most() > MAX_WORK {
+            return vec![];
+        }
+        return walk(aggs, appends, func, whole, tracked, &live);
     }
     let live = live::live_in(func, &tracked);
-    if n * live.most() > MAX_WORK {
-        return vec![];
-    }
+    walk(aggs, appends, func, whole, tracked, &live)
+}
+
+/// Whether a function past `MAX_WORK` blocks times tracked locals is worth its analysis: one
+/// that counts in whole doubles (`whole`) and appends, the push and copy loops whose writes the
+/// facts of whole counters decide (permutations' `fannkuch`, after inlining). In a large function
+/// without both, a std routine of a program (a map's resize, a sort's merge), the facts found
+/// cost more compile time than the checks they decide are worth.
+fn worth_a_large_walk(appends: &[bool], func: &Function, whole: &[bool], tracked: &[bool]) -> bool {
+    whole.iter().zip(tracked).any(|(w, t)| *w && *t) && calls_append(appends, func)
+}
+
+/// The analysis of `func` over its CFG to a fixpoint, then the branches it decides.
+fn walk(
+    aggs: &[AggLayout],
+    appends: &[bool],
+    func: &Function,
+    whole: Vec<bool>,
+    tracked: Vec<bool>,
+    live: &live::Live,
+) -> Vec<(usize, bool)> {
+    let n = func.blocks.len();
     let frozen = frozen_fields(aggs, func);
     let array = (aggs.iter().position(|a| a.name == velt_vir::ARRAY_AGG_NAME))
         .map(|a| velt_vir::vir::AggId(a as u32));
@@ -365,7 +392,7 @@ fn analyse(aggs: &[AggLayout], appends: &[bool], func: &Function) -> Vec<(usize,
         let out = transfer_block(&cx, &tracked, bi, state);
         for (succ, mut edge) in edge_states(&cx, &tracked, bi, out) {
             // Pruned before the join: the meets then run on what can still be read in `succ`.
-            live::prune(&cx, &mut edge, &live, succ);
+            live::prune(&cx, &mut edge, live, succ);
             // The latest state along each edge into `succ`, and their join: what holds on every
             // way in now, not what held on every way in so far (a loop's exit taken on its first
             // walk, before the loop's facts were found, would keep them out for good).
