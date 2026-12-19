@@ -758,7 +758,8 @@ mod units_walk;
 #[path = "live_walk.rs"]
 mod walk;
 pub(crate) use units_walk::{
-    forget_walk, prepare_walk, units_live_set, walk_throws, walks, UnitsWalked,
+    forget_walk, prepare_walk, program_walk, std_then_program, units_live_set, walk_base,
+    walk_throws, walks, UnitsWalked,
 };
 use walk::{walk_def, walk_expr};
 

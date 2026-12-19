@@ -44,10 +44,7 @@ export function mapResize<K, V>(m: Map<K, V>, capacity: usize) {
   if (m.dead > 0) {
     mapCompact(m);
   }
-  const slots: u64[] = arrayWithCapacity(capacity);
-  for (let s: usize = 0; s < capacity; s++) {
-    slots.push(0);
-  }
+  const slots: u64[] = arrayZeroed(capacity);
   let bits: u64 = 0;
   let c = capacity;
   while (c > 1) {

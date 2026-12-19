@@ -22,9 +22,9 @@ pub(crate) fn walked(cx: &Ctx, n: usize) -> Vec<usize> {
         }
         _ => None,
     };
-    match listed.filter(|_| cx.units_stage == crate::units::Stage::App) {
-        Some(list) => {
-            let base = (cx.unit_base as usize).min(n);
+    match listed.zip(super::walk_base(cx)) {
+        Some((list, base)) => {
+            let base = (base as usize).min(n);
             let below = list.partition_point(|&i| i < base);
             (list[..below].iter().copied()).chain(base..n).collect()
         }
