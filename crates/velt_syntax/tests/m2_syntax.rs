@@ -70,7 +70,18 @@ fn optional_fields() {
     let f = &class(&m, 0).fields;
     assert!(f[0].optional && f[1].optional && !f[2].optional);
     assert!(f[1].readonly && f[1].default.is_some());
-    assert!(errors("struct S { a?(): i64 {} }")[0].contains("expected `:`"));
+    assert!(!f[0].declared_only && !f[1].declared_only);
+    // A bodyless optional method (also generic) is an optional field of a function type that
+    // the class only declares; one with a body is a method, as in TypeScript.
+    let m = parse_ok("class C { m?<T>(x: T): T; n?(): i64; o?(): i64 { return 1; } }");
+    let c = class(&m, 0);
+    assert_eq!(c.fields.len(), 2);
+    assert!(c.fields.iter().all(|f| f.optional && f.declared_only));
+    assert_eq!(c.methods.len(), 1);
+    let m = parse_ok("class C { declare d?: i64; e?: i64; }");
+    let f = &class(&m, 0).fields;
+    assert!(f[0].declared_only && !f[1].declared_only);
+    assert!(errors("class C { async m?(): i64; }")[0].contains("optional method"));
 }
 
 #[test]

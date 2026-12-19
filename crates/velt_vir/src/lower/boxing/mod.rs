@@ -92,6 +92,10 @@ pub(super) struct Boxing {
     /// answer for a call's copy and the check's entries have a strict walk (glue/transfer_env.rs,
     /// glue/many.rs).
     pub(super) shared_fns: bool,
+    /// A lock's `with` or `write`, or `shared(x)`, walks a value whose type can hold a cycle and
+    /// reach a function: the check's entries have a scoped walk, which that walk falls back to
+    /// past its budget (glue/many.rs, #2438).
+    pub(super) cycle_walks: bool,
     /// The prelude deletes a property of an `any` that is not a proxy (`AnyDelete`): the `any`
     /// tables have the delete slot (any_delete.rs).
     pub(super) any_delete: bool,
@@ -382,6 +386,8 @@ pub(super) struct Facts {
     /// answer for a call's copy and the check's entries have a strict walk (glue/transfer_env.rs,
     /// glue/many.rs).
     shared_fns: bool,
+    /// A value that can hold a cycle and reach a function is walked (`Boxing::cycle_walks`).
+    cycle_walks: bool,
     /// A property of an `any` is deleted.
     any_delete: bool,
     /// An array with an owner is made (`Boxing::array_owners`).
@@ -477,6 +483,7 @@ impl Cx<'_> {
         next.any_members |= self.facts.any_member_call;
         next.any_has |= self.facts.any_has;
         next.shared_fns |= self.facts.shared_fns;
+        next.cycle_walks |= self.facts.cycle_walks;
         next.any_delete |= self.facts.any_delete;
         next.array_owners |= self.facts.array_owners;
         next.any_keys |= self.facts.any_keys;

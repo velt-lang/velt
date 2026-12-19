@@ -142,7 +142,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `obj.method(args)` for a record method without a key parameter.
-    pub(super) fn record_call(
+    pub(in crate::body) fn record_call(
         &mut self,
         obj: hir::Expr,
         method: &str,

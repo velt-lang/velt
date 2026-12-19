@@ -1,0 +1,27 @@
+// the value and the key of a delete through any are each evaluated once, value first
+const rec: Record<string, number> = { a: 1, b: 2 };
+const o: any = rec;
+function obj(): any {
+  console.log("object");
+  return o;
+}
+function key(): string {
+  console.log("key");
+  return "a";
+}
+console.log(delete obj()[key()]);
+console.log(Object.keys(o));
+const arr: any = [1];
+function arrv(): any {
+  console.log("array");
+  return arr;
+}
+function len(): string {
+  console.log("len");
+  return "length";
+}
+try {
+  delete arrv()[len()];
+} catch (e) {
+  console.log((e as Error).message);
+}

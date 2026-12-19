@@ -19,6 +19,10 @@ pub struct Field {
     pub is_static: bool,
     /// `@x name: T`. Additive.
     pub decorators: Vec<Decorator>,
+    /// A class declares the field without defining it: a `declare name?: T` field, or an
+    /// optional method's signature (`m?(x: T): R;`). TypeScript emits no property for it, so a
+    /// value has none until the program assigns one. Additive.
+    pub declared_only: bool,
     pub span: Span,
 }
 

@@ -285,7 +285,7 @@ fn alone(
 /// panic unwinds; a program that doesn't catch links them as well, and its unit of `velt_main`
 /// defines their personality (`velt_codegen_llvm::emit_served_object`).
 fn as_if_catching(alone: &mut vir::Program, target: &str) {
-    let catches = velt_vir::eh::Catching::of_triple(target) == velt_vir::eh::Catching::Itanium;
+    let catches = velt_vir::eh::Catching::of_triple(target).catches();
     if !catches || (alone.externs.iter()).any(|e| velt_vir::eh::is_resume(&e.symbol)) {
         return;
     }

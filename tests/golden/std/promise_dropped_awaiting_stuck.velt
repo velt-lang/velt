@@ -1,0 +1,85 @@
+// check: no leaks
+// A started promise that awaits another started promise of the same task, both dropped
+// unawaited, while the one below waits for good on a promise nobody can settle: both are given
+// up with what they hold, in `main`'s own task as in a spawned one (#5112). Before, `main`'s task
+// never looked: `void one(later())` kept both frames, and so did a chain of three, a pair dropped
+// after the one below had parked, and a pair handed to another task (`spawn(one(later()))`),
+// whose task ended with the pair still allocated. A dropped pair whose promise below is settled
+// later still runs to its end.
+
+function never(): Promise<number> {
+  return new Promise<number>((_res) => {});
+}
+
+async function later(): Promise<number> {
+  await yieldNow();
+  return await never();
+}
+
+async function one(p: Promise<number>): Promise<number> {
+  return await p;
+}
+
+async function settledLater(gate: Promise<number>, tag: string): Promise<number> {
+  await yieldNow();
+  const v = await gate;
+  console.log(`${tag}: settled with ${v}`);
+  return v;
+}
+
+async function turns(n: number): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    await yieldNow();
+  }
+}
+
+async function main(): Promise<void> {
+  // Dropped at once: the one below parks after its owner is gone.
+  for (let i = 0; i < 3; i++) {
+    void one(later());
+  }
+  // A chain of three.
+  void one(one(one(later())));
+  await turns(20);
+  console.log("dropped pairs");
+
+  // Dropped after the one below parked.
+  const keep: Promise<number>[] = [];
+  for (let i = 0; i < 3; i++) {
+    keep.push(one(later()));
+  }
+  await turns(20);
+  keep.length = 0;
+  await turns(20);
+  console.log("kept, then dropped");
+
+  // Handed to another task, which ends: the pair stays on this task.
+  for (let i = 0; i < 2; i++) {
+    void spawn(one(later()));
+  }
+  await turns(20);
+  console.log("handed over");
+
+  // A dropped pair that can still settle runs to its end.
+  let settle: (v: number) => void = (_v) => {};
+  const gate = new Promise<number>((res) => {
+    settle = res;
+  });
+  void one(settledLater(gate, "dropped pair"));
+  await turns(5);
+  settle(42);
+  await turns(5);
+
+  // Next to a `Promise.all` of this task.
+  const stuck = one(later());
+  const fine = async (): Promise<number> => {
+    await yieldNow();
+    return 7;
+  };
+  console.log(await Promise.all([one(fine()), one(fine())]));
+  void stuck;
+  await turns(20);
+  console.log("done");
+}
+
+await main();

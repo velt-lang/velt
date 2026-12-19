@@ -1,0 +1,43 @@
+// `F | K` joins the sets of `F` and `K` alone: `H`, a third alias of the same function type
+// whose function throws what `F`'s does (so, without error-set variables, its type is `F`'s),
+// keeps its own set, in a check with variables and without (#5181).
+class E1 extends Error {}
+
+class E2 extends Error {
+  code: i64 = 7;
+}
+
+type F = (x: i64) => i64;
+type K = (x: i64) => i64;
+type H = (x: i64) => i64;
+type Both = F | K | string;
+
+function main() {
+  const f: F = (x: i64) => {
+    if (x < 0) {
+      throw new E1("neg");
+    }
+    return x * 2;
+  };
+  const k: K = (x: i64) => {
+    if (x < 0) {
+      throw new E2("neg");
+    }
+    return x * 3;
+  };
+  const h: H = (x: i64) => {
+    if (x < 0) {
+      throw new E1("h");
+    }
+    return x + 1;
+  };
+  const arr: Both[] = [f, k, "s"];
+  for (const a of arr) {
+    console.log(typeof a);
+  }
+  try {
+    console.log(h(-1));
+  } catch (e) {
+    console.log(e instanceof E1);
+  }
+}

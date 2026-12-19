@@ -1,12 +1,12 @@
 // check: no leaks
 // check: also with VELT_THREADS=4
-// requires: unix
+// requires: unwinding
 // `catchPanic` (#2008) in a task pinned to worker 1: a panic inside a `Mutex.with` callback that
 // may reach a function's properties, before it reaches any, so the callback holds the module
 // lock for itself alone (#2196 9c). The catch gives that hold back, so the tasks on the other
 // workers, which then update module state and a function's properties, go on. The program's
-// `Mutex` stays locked, as documented; nothing here uses it again. Unix only: on Windows a caught
-// panic leaks what the abandoned frames held (lang/catch_panic_drops_state.velt).
+// `Mutex` stays locked, as documented; nothing here uses it again. Not in Windows' debug builds:
+// there a caught panic leaks what the abandoned frames held (#2979).
 import { catchPanic, PanicError, workerCount } from "velt/task";
 
 function decl(): number {
