@@ -85,6 +85,7 @@ const READERS: &[(&str, &[&str])] = &[
 pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
     crate::body::lazy_std::prepare_walk(cx);
     let list = std::mem::take(&mut cx.crossing_callbacks);
+    super::worker_writes::check_worker_writes(cx, &list);
     if list.is_empty() {
         return;
     }

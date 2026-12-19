@@ -1,0 +1,12 @@
+import type { Package } from "velt/package";
+
+// Where module state lives once a value is installed on the workers (#5224): `process` keeps one
+// copy for the whole process, `perWorker` lets each worker change its own.
+export const pkg: Package = {
+  name: "workers-goldens",
+  version: "0.1.0",
+  workers: {
+    process: ["_mods/counter.velt"],
+    perWorker: ["_mods/cache.velt", "module_state.velt"],
+  },
+};

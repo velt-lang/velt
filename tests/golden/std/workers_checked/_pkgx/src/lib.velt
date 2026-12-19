@@ -1,0 +1,8 @@
+// A dependency with module state: a request counter.
+
+let requests = 0;
+
+export function countRequest(): number {
+  requests += 1;
+  return requests;
+}

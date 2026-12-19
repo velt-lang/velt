@@ -1,0 +1,20 @@
+// E1 (#5224): the function `spawnOn` runs is in a worker's isolate too: a change it makes to the
+// app's module state is made to that worker's copy.
+import { installOnWorkers } from "velt/task";
+
+class Box {
+  n: number = 0;
+}
+
+const box = new Box();
+
+async function main() {
+  const inst = installOnWorkers((k: number): number => k + 1);
+  const r = await inst.spawnOn(0, async (f: (k: number) => number): Promise<number> => {
+    box.n = f(1);
+    return box.n;
+  });
+  console.log(r);
+}
+
+await main();

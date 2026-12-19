@@ -1,0 +1,27 @@
+// The cost of reaching a `workers.process` module's state from the workers (#5224): every
+// worker's handler bumps its counter `n` times (argument), so a run's instructions grow by
+// `n * workers` accesses. run.sh takes two `n` and divides the difference.
+import { installOnWorkers, workerCount } from "velt/task";
+import { bump } from "./counter";
+
+async function main() {
+  const n = parseInt(process.argv[process.argv.length - 1]);
+  const inst = installOnWorkers((k: number): number => {
+    let last = 0;
+    for (let i = 0; i < k; i++) {
+      last = bump();
+    }
+    return last;
+  });
+  const done: Promise<number>[] = [];
+  for (let w = 0; w < workerCount(); w++) {
+    done.push(inst.spawnOn(w, async (f: (k: number) => number): Promise<number> => f(n)));
+  }
+  let top = 0;
+  for (const d of done) {
+    top = Math.max(top, await d);
+  }
+  console.log(top === n * workerCount());
+}
+
+await main();

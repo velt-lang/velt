@@ -1,0 +1,35 @@
+// E1 (#5224): code installed on the workers changes the app's module state, so each worker would
+// change its own copy where Node has one for the process: an assignment, a field written through
+// a function the handler calls, a mutating method of a std collection and a method of the
+// program's that changes its object. One error per variable, with every place that changes it.
+import { installOnWorkers } from "velt/task";
+
+class Store {
+  items: string[] = [];
+
+  add(s: string): void {
+    this.items.push(s);
+  }
+}
+
+let hits = 0;
+const store = new Store();
+const seen = new Map<string, number>();
+const stats = { last: "" };
+
+function note(s: string): void {
+  stats.last = s;
+}
+
+async function main() {
+  const inst = installOnWorkers((k: string): number => {
+    hits += 1;
+    store.add(k);
+    seen.set(k, hits);
+    note(k);
+    return hits;
+  });
+  console.log(await inst.spawnOn(0, async (f: (k: string) => number): Promise<number> => f("a")));
+}
+
+await main();

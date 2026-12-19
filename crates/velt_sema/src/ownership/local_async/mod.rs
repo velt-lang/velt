@@ -69,6 +69,7 @@ mod untyped_calls;
 mod values;
 mod views;
 mod why;
+mod worker_writes;
 
 pub(super) use types::subclass_map;
 pub(crate) use types::subclasses_from;

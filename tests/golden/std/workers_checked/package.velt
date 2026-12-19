@@ -1,0 +1,9 @@
+import type { Package } from "velt/package";
+
+// `workers.checked` (#5224): the dependency's module state is checked as the app's own.
+export const pkg: Package = {
+  name: "workers-checked",
+  version: "0.1.0",
+  dependencies: { pkgx: { path: "_pkgx" } },
+  workers: { checked: ["pkgx"] },
+};

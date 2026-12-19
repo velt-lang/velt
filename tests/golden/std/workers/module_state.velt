@@ -5,7 +5,8 @@
 // the installed value, made from a snapshot taken at the install, with the module code run once.
 // The copies of a worker share what the program shared: the box the value captures is the box
 // module state holds. `main` keeps its own state, and so does each worker, also with one worker.
-// The tasks a worker's task spawns stay in its copy.
+// The tasks a worker's task spawns stay in its copy. package.velt lists this file in
+// `workers.perWorker`: its handler may change its worker's copy.
 import { currentWorker, installOnWorkers, workerCount } from "velt/task";
 
 class Box {

@@ -50,7 +50,7 @@ structs! {
     FnShape { name, length, wraps }
     DynMember { name, kind, def, owner, rest }
     ImplBound { param, iface, args }
-    ModuleState { ty, slots, deferred }
+    ModuleState { ty, slots, deferred, process }
     Decorator { def, args, span }
     CExport { def, name, params, ret, span }
 }
