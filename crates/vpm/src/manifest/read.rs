@@ -415,9 +415,10 @@ impl Reader<'_> {
                 .iter()
                 .find(|n| !manifest.dependencies.contains_key(*n));
             if let Some(n) = unknown {
+                let span = workers::entry_span(value, "checked", n).unwrap_or(value.span);
                 self.error(
                     format!("`workers.checked` names `{n}`, which is not in `dependencies`"),
-                    value.span,
+                    span,
                 );
             }
         }
@@ -718,3 +719,4 @@ pub use imports::read_std_imports;
 pub use workspace::read_workspace;
 
 pub use ts_compat::missing_ts_compat_dirs;
+pub use workers::missing_workers_files;

@@ -292,7 +292,16 @@ impl Manifest {
         }
         let src = String::from_utf8(bytes)
             .map_err(|_| format!("{}: the manifest is not valid UTF-8", shown.display()))?;
-        Manifest::read(FileId(0), &src).map_err(|d| render(shown, &src, &d))
+        let manifest = Manifest::read(FileId(0), &src).map_err(|d| render(shown, &src, &d))?;
+        // `workers` names files of the package: each must be one (#5224).
+        if manifest.workers.is_some() {
+            let root = path.parent().unwrap_or(Path::new(""));
+            let missing = read::missing_workers_files(FileId(0), &src, root);
+            if !missing.is_empty() {
+                return Err(render(shown, &src, &missing));
+            }
+        }
+        Ok(manifest)
     }
 
     /// Read the manifest of the package rooted at `dir`. A directory with only a `velt.toml` gets

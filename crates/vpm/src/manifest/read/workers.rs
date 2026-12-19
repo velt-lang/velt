@@ -2,10 +2,16 @@
 //! lives once a value is installed on the workers. `process` and `perWorker` list module files
 //! relative to the package root, `checked` dependency names.
 //!
-//! The reader checks what the text says (relative file paths inside the package, each module in
-//! one list once); whether the files exist is the loader's to say, against the package on disk.
+//! The reader checks what the text says (relative file paths inside the package and outside its
+//! `node_modules`, each module in one list once, `checked` naming dependencies); whether each
+//! file is one of the package's own is checked against the package on disk
+//! ([`missing_workers_files`], when the manifest is read from its folder and by the editor).
 
-use super::super::{schema, WorkersConfig};
+use std::path::{Component, Path, PathBuf};
+
+use velt_common::{Diagnostic, Diagnostics, FileId, Span};
+
+use super::super::{schema, Dependency, WorkersConfig};
 use super::{Reader, Value, ValueKind};
 
 impl Reader<'_> {
@@ -94,7 +100,14 @@ fn check_module(field: &str, path: &str) -> Result<(), String> {
     let module = [".velt", ".ts", ".tsx", ".js", ".mjs"]
         .iter()
         .any(|ext| file.len() > ext.len() && file.ends_with(ext));
-    if inside && module {
+    if path
+        .split('/')
+        .any(|s| s.eq_ignore_ascii_case("node_modules"))
+    {
+        Err(format!(
+            "`workers.{field}` entry `{path}` is a module of an npm package: `{field}` takes the              package's own modules; name a dependency in `workers.checked` to check its module              state as the package's"
+        ))
+    } else if inside && module {
         Ok(())
     } else {
         Err(format!(
@@ -103,6 +116,85 @@ fn check_module(field: &str, path: &str) -> Result<(), String> {
              `src/store.ts`: no `.` or `..` parts)"
         ))
     }
+}
+
+/// The span of string `entry` of `workers.<field>` in manifest value `value` (the `pkg` object).
+pub(super) fn entry_span(value: &Value, field: &str, entry: &str) -> Option<Span> {
+    let list = field_of(field_of(value, "workers")?, field)?;
+    let ValueKind::Array(elems) = &list.kind else {
+        return None;
+    };
+    elems
+        .iter()
+        .find(|e| matches!(&e.kind, ValueKind::Str(s) if s == entry))
+        .map(|e| e.span)
+}
+
+/// Field `name` of object `value`.
+fn field_of<'v>(value: &'v Value, name: &str) -> Option<&'v Value> {
+    let ValueKind::Object(fields) = &value.kind else {
+        return None;
+    };
+    fields.iter().find(|(k, _)| k.name == name).map(|(_, v)| v)
+}
+
+/// Errors for the `workers.process` and `workers.perWorker` entries of manifest text `src` that
+/// are not files of the package rooted at `root` (none, or a folder), or that are in the folder
+/// of one of its `path` dependencies, each at the string that names it. Entries the reader
+/// rejects are left to its errors, and a manifest it cannot read gives none.
+pub fn missing_workers_files(file: FileId, src: &str, root: &Path) -> Diagnostics {
+    let Ok((manifest, value)) = super::read_with_value(file, src) else {
+        return vec![];
+    };
+    let Some(workers) = &manifest.workers else {
+        return vec![];
+    };
+    let root = normal(root);
+    let deps: Vec<(&String, PathBuf)> = (manifest.dependencies.iter())
+        .filter_map(|(name, d)| match d {
+            Dependency::Detailed(d) => Some((name, normal(&root.join(d.path.as_ref()?)))),
+            Dependency::Version(_) => None,
+        })
+        .collect();
+    let mut out = vec![];
+    for (field, list) in [
+        ("process", &workers.process),
+        ("perWorker", &workers.per_worker),
+    ] {
+        for entry in list {
+            let at = normal(&root.join(entry));
+            let message = match deps.iter().find(|(_, dir)| at.starts_with(dir)) {
+                Some((name, _)) => format!(
+                    "`workers.{field}` lists `{entry}`, a module of dependency `{name}`: `{field}` takes the package's own modules; name the dependency in `workers.checked` to check its module state as the package's"
+                ),
+                None if at.is_file() => continue,
+                None if at.exists() => {
+                    format!("`workers.{field}` lists `{entry}`, which is not a file")
+                }
+                None => format!(
+                    "`workers.{field}` lists `{entry}`, which is not a file of the package (paths are relative to the folder of package.velt)"
+                ),
+            };
+            let span = entry_span(&value, field, entry).unwrap_or(value.span);
+            out.push(Diagnostic::error(message, span));
+        }
+    }
+    out
+}
+
+/// `p` with its `.` and `..` parts resolved on the text.
+fn normal(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// A package name, as `dependencies` keys are written.
