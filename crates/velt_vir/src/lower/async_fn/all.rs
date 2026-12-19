@@ -448,14 +448,17 @@ impl FnLower<'_, '_> {
     /// Does the first poll of element `e`'s child run the program's code of an async function
     /// from its start: a call of a compiled async function not std's, or of a function value or
     /// a method (an async closure's call is not started either: `take_promise`)? A call of a
-    /// function that is not async or of a builtin (`sleep`) returns a promise it made (a leaf,
+    /// function that is not async (but one returning a call's promise unstarted, lazy_return.rs)
+    /// or of a builtin (`sleep`) returns a promise it made (a leaf,
     /// or one started there), as does every other expression.
-    fn first_run_is_a_call(&self, e: &hir::Expr) -> bool {
+    fn first_run_is_a_call(&mut self, e: &hir::Expr) -> bool {
         let hir::ExprKind::Call { callee, args } = &e.kind else {
             return false;
         };
         match callee {
-            hir::Callee::Def(d, _) => self.cx.is_async_fn(*d) && !self.std_fn(*d),
+            hir::Callee::Def(d, _) => {
+                (self.cx.is_async_fn(*d) || self.cx.returns_lazy(*d)) && !self.std_fn(*d)
+            }
             // A widened call's wrapper runs it in its own first poll.
             hir::Callee::Intrinsic(hir::Intrinsic::PromiseWiden) => {
                 args.first().is_some_and(|p| self.first_run_is_a_call(p))

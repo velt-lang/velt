@@ -184,7 +184,7 @@ impl FnLower<'_, '_> {
     }
 
     /// What element `e`'s promise is ([`Elem`]).
-    pub(super) fn elem_kind(&self, e: &hir::Expr) -> Elem {
+    pub(super) fn elem_kind(&mut self, e: &hir::Expr) -> Elem {
         use hir::Intrinsic as I;
         match &e.kind {
             hir::ExprKind::Call { callee, args } => match callee {
@@ -201,9 +201,12 @@ impl FnLower<'_, '_> {
                 hir::Callee::Intrinsic(I::PromiseRace | I::PromiseAny) => Elem::Race,
                 hir::Callee::Intrinsic(_) => Elem::Builtin,
                 _ if self.is_async_call(e) => Elem::Fresh,
-                // A function that isn't async started the promise it returns, or got it.
+                // A function that isn't async started the promise it returns, or got it, unless
+                // it returns a call's promise unstarted (lazy_return.rs).
                 hir::Callee::Def(d, _)
-                    if !self.cx.is_async_fn(*d) && !self.cx.is_async_host(*d) =>
+                    if !self.cx.is_async_fn(*d)
+                        && !self.cx.is_async_host(*d)
+                        && !self.cx.returns_lazy(*d) =>
                 {
                     Elem::Held
                 }
