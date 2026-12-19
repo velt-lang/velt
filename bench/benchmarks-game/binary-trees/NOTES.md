@@ -13,6 +13,7 @@
 | `main.velt` | port of Node #7 | `class TreeNode` with `TreeNode \| null` children, per-node allocation |
 | `main_mt.velt` | port of Node #6 / Go #2 | one `spawn`ed task per depth + `Promise.all`, printed in order |
 | `main_arena.velt` | the shape of Rust #5 | each tree's nodes are Copy structs in an `Arena` pool (`velt/mem`), linked by `u32` index and reset between trees |
+| `main_arena_mt.velt` | the shape of Rust #5, on all cores | `main_arena`'s trees, each depth's iterations split over 16 `spawn`ed tasks with an `Arena` each |
 
 Every published Rust binary-trees uses an arena crate (bumpalo, typed_arena or toolshed), which
 the rules accept as "a library memory pool"; the idiomatic Velt port allocates per node. Hence the
@@ -35,7 +36,9 @@ Timings are in [../RESULTS.md](../RESULTS.md).
   Rust.
 - **Multi-threaded.** `main_mt.velt` has one task per depth (9 equal tasks, like Node #6 and
   Go #2), while Rust #5 also splits each depth's iterations with rayon. Splitting each depth into
-  64 spawned chunks did not make it faster, so task granularity is not the limit.
+  64 spawned chunks did not make it faster, so task granularity is not the limit. The per-node
+  allocation is: `main_arena_mt.velt`, with arenas and 16 tasks per depth, takes the wall time and
+  the CPU of Rust #5.
 - **Code layout.** The recursive drop glue (`drop TreeNode` → `objdrop TreeNode` →
   `drop Option<TreeNode>`) must stay in one codegen unit; split across units it cost 13–15%
   ([../../RESULTS.md](../../RESULTS.md) "Lessons from optimization work").
