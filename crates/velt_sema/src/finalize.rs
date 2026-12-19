@@ -234,6 +234,7 @@ fn iface_def(cx: &mut Ctx, d: DefId) -> InterfaceDef {
                 hidden: hidden.contains(&f.name),
                 cell: false,
                 weak: false,
+                declared_only: false,
             })
             .collect(),
         methods: i
@@ -399,6 +400,7 @@ fn adt_def(cx: &mut Ctx, d: DefId, memo: &mut FxHashMap<DefId, Vec<Option<hir::E
             hidden: hidden.contains(&f.name),
             cell: cx.cell_field(d, i),
             weak: f.weak,
+            declared_only: f.declared_only && a.kind == AdtKind::Class,
         })
         .collect();
     let declared_struct = a.kind == AdtKind::Struct && a.decl.is_some() && !cx.place_struct(d);

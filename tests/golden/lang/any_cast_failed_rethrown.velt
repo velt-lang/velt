@@ -1,0 +1,29 @@
+// A failed conversion out of `any` whose `catch` rethrows (#4712): the `catch` doesn't take the
+// cast's `TypeError`, so the program stops at the cast, as it stops anywhere no `catch` of the
+// same function takes the error. A `catch` takes it only where its body checks and throws the same
+// with the error typed `TypeError` as with what the rest of the `try` throws (#4690): `throw e`
+// would make the function throw a `TypeError`, which its type doesn't say. Node runs the `catch`
+// (TypeScript erases the cast, and the read of `v` gives `undefined`): no Node twin.
+class Box<T> {
+  constructor(public v: T) {}
+}
+
+function logged(o: any): string {
+  try {
+    return `${(o as Box<number>).v}`;
+  } catch (e) {
+    console.log("logged", e instanceof TypeError);
+    throw e;
+  }
+}
+
+function main(): void {
+  console.log(logged(new Box(1)));
+  try {
+    console.log(logged(new Box("s")));
+  } catch (e) {
+    console.log("outer", e instanceof TypeError);
+  }
+}
+
+main();

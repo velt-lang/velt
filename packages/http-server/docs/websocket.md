@@ -24,6 +24,12 @@ extended CONNECT of RFC 8441 (the socket then runs on that one stream).
 On the server side the socket works once the handler has returned the `101`: a `send` before
 that is queued and goes out right after the response, in order, and a `receive` waits for it.
 
+A handler that throws or panics after it accepted a WebSocket (`acceptWebSocket` in a
+`serveHttp` handler, `upgradeWebSocket` in a `serve` one) gets its socket closed with code 1011
+(internal error), after what it had queued, so the client is not left waiting on a connection
+nobody serves; the server keeps serving the others. (A task the handler `spawn`s and that throws
+ends the program, as an uncaught error does in Node, so it closes its sockets too.)
+
 A chat room: every message a client sends goes to everyone else in the room.
 
 ```ts

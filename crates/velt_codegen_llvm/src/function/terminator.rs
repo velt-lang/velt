@@ -252,12 +252,19 @@ impl Emitter<'_> {
         // an `invoke` whose unwind edge aborts (stop_unwind.rs). Either continues at a label of
         // its own.
         let mut continues = None;
-        if let Some(pad) = unwind.filter(|_| self.unwinds) {
+        // On Windows the pad's funclet entry (funclets.rs).
+        if let Some(pad) = unwind.filter(|_| self.unwinds && self.funclet.is_none()) {
             self.block(pad)?;
-            self.pads.insert(pad.0);
+            let unwind_to = match self.funclets.is_some() {
+                true => format!("cp{}", pad.0),
+                false => {
+                    self.pads.insert(pad.0);
+                    format!("lp{}", pad.0)
+                }
+            };
             let label = format!("bb{}.ok", self.block);
             let rest = text.strip_prefix("call ").unwrap_or(&text);
-            text = format!("invoke {rest} to label %{label} unwind label %lp{}", pad.0);
+            text = format!("invoke {rest} to label %{label} unwind label %{unwind_to}");
             continues = Some(label);
         } else if self.invokes(&target) {
             let (invoke, label) = self.invoke_text(&text);
@@ -311,7 +318,9 @@ impl Emitter<'_> {
         {
             return false;
         }
-        if self.unwinds && super::has_unwind_edges(self.function) {
+        if self.funclets.is_some() {
+            self.funclet_resume();
+        } else if self.unwinds && super::has_unwind_edges(self.function) {
             let e = self.inst("load ptr, ptr %velt.exn, align 8");
             let v = self.inst(format_args!(
                 "insertvalue {{ ptr, i32 }} poison, ptr {e}, 0"

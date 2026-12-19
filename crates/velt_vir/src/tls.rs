@@ -96,6 +96,10 @@ impl TlsCall {
 /// that can nest (lower/glue/drop_depth.rs) and `STATE.get()` there are one value.
 pub const DROP_STATE_SLOT: &str = "std/lang/hooks/drop_queue::STATE:U32";
 
+/// The count of objects the many-threads walk under way has entered: std's `VISITS` in
+/// std/lang/hooks/many_walk.velt, named the same way (lower/glue/many.rs, #2438).
+pub const MANY_VISITS_SLOT: &str = "std/lang/hooks/many_walk::VISITS:U64";
+
 /// A constant's id: the 64-bit FNV-1a hash of its qualified name (`module::name`), stable across
 /// versions of a program, unlike its `DefId`.
 pub fn stable_id(qualified_name: &str) -> u64 {

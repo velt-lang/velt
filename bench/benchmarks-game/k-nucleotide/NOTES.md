@@ -55,5 +55,5 @@ single-threaded Rust; most of it is in `frequencies`, where the `Map` code is in
   (`crates/velt_rt/src/stdin.rs`): a buffered line is one memchr and one copy. `charCodeAt` is
   inline code (a bounds check and a byte load).
 - **Multi-threaded.** `main_mt.velt` gives its tasks one `shared(seq)`: a `shared<T>` that holds
-  no `Mutex` is read like a `T`, so the 125 MB sequence is not copied per task. The `main_mt`
-  rows in RESULTS.md (about 1 GB peak RSS) were measured when each task got its own copy.
+  no `Mutex` is read like a `T`, so the 125 MB sequence is not copied per task. It peaks at
+  261 MB, about what `main` takes.

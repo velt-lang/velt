@@ -338,8 +338,8 @@ function leakedBlocks(stderr: string): number | null {
     return null;
   }
   // A caught panic (`catchVeltPanic`, velt/task/unwind) is checked: the frames it unwound dropped
-  // what they owned (cleanup pads, #2667), except where calls have no cleanup pads (Windows),
-  // where it says so (`std caught a panic`).
+  // what they owned (cleanup pads, #2667), except where calls have no cleanup pads (Windows debug
+  // builds, #2979), where it says so (`std caught a panic`).
   if (stderr.includes("rc stats: std caught a panic\n")) {
     return 0;
   }
