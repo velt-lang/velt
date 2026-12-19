@@ -14,6 +14,9 @@ The kit is a sigx checkout with:
 - Node's HTML of each scenario at `experiments/velt/out/node/<scenario>.html`, which every run
   compares with its own.
 
+`compile_rows.sh` measures what the lowering costs `velt check` and a debug build (base against
+head).
+
 `twin.mjs` is the Node twin of the golden `lang/jsx_sigx_precompile_equals_generic`.
 
 Results are on velt-lang/velt#379.
