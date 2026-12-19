@@ -21,7 +21,7 @@ fn velt(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     cmd.output().unwrap()
 }
 
-/// What std's start-up check (std/lang/cpu/start.velt `startWith`) checks the CPU for in the VIR
+/// What std's start-up check (std/lang/cpu/start.velt `checkCpu`) checks the CPU for in the VIR
 /// `velt build <args>` prints for x86_64 Linux: the feature word bits the driver puts in place of
 /// `velt_simd_cpu_required()` (`driver/cpu_check.rs`), 0 for none.
 fn required(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> u64 {
@@ -38,18 +38,20 @@ fn required(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> u64 {
     required_in(&String::from_utf8(o.stdout).unwrap())
 }
 
-/// [`required`] of printed VIR: the block of `startWith` that is only the constant and a `goto`.
+/// [`required`] of printed VIR: in the definition of `checkCpu`, the constant the call's result
+/// was, which a `goto` follows.
 fn required_in(vir: &str) -> u64 {
     let from = vir
-        .find("N9startWith(u64, bool) -> unit")
+        .find("N8checkCpu() -> unit baseline {")
         .expect("std's start-up check");
     let body: Vec<&str> = vir[from..].lines().take_while(|l| *l != "}").collect();
     assert!(!body.iter().any(|l| l.contains("velt_simd_cpu_required")));
-    body.windows(3)
+    body.windows(2)
         .find_map(|w| {
-            let value = w[1].trim().split(" = ").nth(1)?.strip_suffix("_u64")?;
-            let block = w[0].trim_start().starts_with("bb") && w[0].ends_with(':');
-            (block && w[2].trim().starts_with("goto")).then(|| value.parse().ok())?
+            let value = w[0].trim().split(" = ").nth(1)?.strip_suffix("_u64")?;
+            w[1].trim()
+                .starts_with("goto")
+                .then(|| value.parse().ok())?
         })
         .expect("the requirement")
 }

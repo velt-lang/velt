@@ -501,6 +501,35 @@ fn an_object_allocates_as_its_kind_says() {
     }
 }
 
+/// The start-up check's work (std/lang/hooks/cpu_found.velt) runs before anything knows what the
+/// CPU has, so its object is compiled for the baseline CPU like the check in a program
+/// (`velt_vir::start_up`): every function of its world, the entry points and what they reach.
+/// Another module's object is compiled for the build's CPU.
+#[test]
+fn the_start_up_checks_object_is_compiled_for_the_baseline() {
+    let std_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let target = velt_codegen_llvm::host_triple();
+    let defined = |p: &vir::Program| -> Vec<(String, bool)> {
+        (p.funcs.iter())
+            .filter(|f| !f.blocks.is_empty())
+            .map(|f| (f.symbol.clone(), f.baseline))
+            .collect()
+    };
+    let world_of = |module: &str| {
+        let (program, _) = world(module, &std_root, &target, None, ObjectHeap::Checks)
+            .unwrap_or_else(|e| panic!("{module}: {e}"));
+        defined(&program)
+    };
+    let funcs = world_of("lang_hooks_cpu_found");
+    for entry in ["cpu_found", "cpu_word_of", "cpu_missing"] {
+        let symbol = format!("{}{entry}", prebuilt::PREFIX);
+        assert!(funcs.contains(&(symbol, true)), "{funcs:?}");
+    }
+    assert!(funcs.iter().all(|(_, baseline)| *baseline), "{funcs:?}");
+    let funcs = world_of("lang_hooks_number_digits");
+    assert!(funcs.iter().all(|(_, baseline)| !*baseline), "{funcs:?}");
+}
+
 /// The functions whose address the object's code takes, in a body or a static's relocations,
 /// once each, sorted; a function only called is none of them.
 #[test]

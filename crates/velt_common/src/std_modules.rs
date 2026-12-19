@@ -154,6 +154,7 @@ table! {
     lang_hooks_program_thread => "lang/hooks/program_thread",
     lang_hooks_stdout => "lang/hooks/stdout",
     lang_hooks_cpu => "lang/hooks/cpu",
+    lang_hooks_cpu_found => "lang/hooks/cpu_found",
     lang_hooks_frozen => "lang/hooks/frozen",
     lang_hooks_proxy => "lang/hooks/proxy",
     lang_hooks_proxy_delete => "lang/hooks/proxy_delete",

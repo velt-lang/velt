@@ -1,0 +1,38 @@
+// velt/lang/hooks (internal): the start-up check's work (rt_abi.md "CPU check"), compiled once:
+// the CPU's features (`#cpu-detect`), the variables that turn some off and the message for a CPU
+// that lacks what the program was built for. Its hooks take and return numbers and strings only,
+// so a build links the toolchain's prebuilt object of this module (velt_common
+// `std_hooks/prebuilt.rs`) instead of compiling about 2,000 lines of it into every program; the
+// check itself (std/lang/cpu/start.velt), whose required bits each program's driver fills in,
+// stays in the program. Its code, as the check's, is compiled for the architecture's baseline CPU
+// (velt_vir `start_up`), in the object too.
+
+import { ARM, detect } from "#cpu-detect";
+import { cpuDisabledBits, envAddress, missingMessage, simdDisabledBits } from "../cpu/check";
+
+/** This CPU's feature word bits, without what `VELT_CPU_DISABLE` names. */
+export function cpuFound(): u64 {
+  const have = detect();
+  const cpuOff = envAddress("VELT_CPU_DISABLE\0");
+  if (cpuOff != 0) {
+    return have & ~cpuDisabledBits(cpuOff, ARM);
+  }
+  return have;
+}
+
+/** The feature word every run-time check reads: `have` without what `VELT_SIMD_DISABLE` names. */
+export function cpuWordOf(have: u64): u64 {
+  const simdOff = envAddress("VELT_SIMD_DISABLE\0");
+  if (simdOff != 0) {
+    return have & ~simdDisabledBits(simdOff);
+  }
+  return have;
+}
+
+/**
+ * The error for a CPU with feature word bits `have` running code that needs `required`
+ * (std/lang/cpu/check.velt `missingMessage`).
+ */
+export function cpuMissing(required: u64, have: u64): string {
+  return missingMessage(required, have, ARM);
+}
