@@ -6,6 +6,7 @@
 //!   const <forinr#N> = r;     // when `r` is no path, or the body may bind its variable again
 //!   // a body that runs no code of the program and deletes nothing (`for_in_quiet`):
 //!   const <forinw#N> = <forinr#N>.[RECORD_KEY_WALK]();
+//!   if (!<forinw#N>.live) <forinw#N>.keys = <forinr#N>.[RECORD_KEY_NAMES]();
 //!   label: while (<forinr#N>.[RECORD_KEY_STEP](<forinw#N>)) {
 //!     kind k = <forinr#N>.[RECORD_KEY_AT](<forinw#N>);
 //!     { body }
@@ -146,6 +147,24 @@ impl FnCx<'_, '_> {
         let start = hook(velt_common::std_key!(record_key_walk), vec![]);
         let start = self.expr(&start, None, Want::Move);
         self.hidden_local(syn.ident(&walk), start, false, stmts);
+        // A walk over a list of the keys gets the list here, in the loop, rather than in the
+        // walk's start: a program with no such loop then does not check `[RECORD_KEY_NAMES]`
+        // and the sort it calls.
+        let names = hook(velt_common::std_key!(record_key_names), vec![]);
+        let fill = syn.expr(E::Assign {
+            op: None,
+            target: Box::new(syn.member(syn.name(&walk), "keys")),
+            value: Box::new(names),
+        });
+        let listed = syn.stmt(ast::StmtKind::If {
+            cond: syn.expr(E::Unary {
+                op: ast::UnaryOp::Not,
+                expr: Box::new(syn.member(syn.name(&walk), "live")),
+            }),
+            then: syn.block(vec![syn.expr_stmt(fill)]),
+            els: None,
+        });
+        self.stmt(&listed, stmts);
         let key = ast::VarDecl {
             kind,
             pattern: pattern.clone(),
