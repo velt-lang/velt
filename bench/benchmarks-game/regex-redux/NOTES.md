@@ -19,24 +19,22 @@ the official `regexredux-output.txt`.
 Why not the fastest published programs: Rust #7 (0.78 s) binds PCRE2 (`pcre2_sys`, `libc`) and
 Go #5 / #4 bind PCRE through third-party cgo modules; the bench project does not depend on
 PCRE (`rust/Cargo.toml`), and Go builds single files with the standard library. Rust #6 is the
-fastest Rust program that uses the `regex` crate, the engine under Velt's `RegExp`
-(`velt/text`, which calls the runtime's `crates/velt_rt/src/regex`), so the comparison is
-engine-for-engine; Go #3 is the fastest with Go's `regexp`.
+fastest Rust program that uses the `regex` crate, which compares it with
+Velt's own engine (`std/text/regex`, Velt code); Go #3 is the fastest with Go's `regexp`.
 
 Correctness: every implementation matches the official output at 1000 and the Rust output at
 5,000,000 (Velt: both backends, both variants).
 
 ## Where the time goes
 
-Timings are in [../RESULTS.md](../RESULTS.md). `main.velt` takes about 1.1× the CPU of Rust #6
+Timings are in [../RESULTS.md](../RESULTS.md). `main.velt` takes about 0.55× the CPU of Rust #6
 on one thread.
 
-- **Matching.** Matching is one JS-style loop (`crates/velt_rt/src/regex/matches.rs`) that runs
-  `find_at` without capture tracking when the pattern has no groups or the replacement has no
-  `$`, and reuses one `CaptureLocations` otherwise; that is what Rust #6's `find_iter` does.
+- **Matching.** The engine is described in
+  [the design note](../../../docs/internals/design/regex-engine.md).
 - **Input.** `readAll` validates the input as UTF-8 and copies it once into the string.
 - **Multi-threaded.** The run is dominated by the serial substitution chain, so the
   multi-threaded versions gain little. `main_mt.velt` gives each of the 10 tasks
   `sequence.clone()`: for a string that is another reference (strings count atomically), not a
   copy, so its memory is the substitution chain's intermediate strings.
-- Bun (JavaScriptCore's JIT-compiled backtracking regex) is about as fast as Rust here.
+- Bun (JavaScriptCore's JIT-compiled backtracking regex) takes 0.86× the CPU of Rust here.

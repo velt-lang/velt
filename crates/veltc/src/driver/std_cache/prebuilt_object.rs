@@ -108,6 +108,7 @@ pub(super) fn build(
         target: Some(target),
         shapes: false,
         no_cpu_extensions: false,
+        no_cleanup_pads: false,
         counted_seed: None,
         jit: false,
         // The objects allocate as the program does: through std's hooks (mimalloc, or on
@@ -116,6 +117,7 @@ pub(super) fn build(
         heap_hooks: true,
         heap_checks: heap == ObjectHeap::Checks,
         cycle_sites: false,
+        debug_report: false,
     };
     let mut program = velt_vir::lower_checked(&hir, &lower).map_err(|d| {
         let shown: Vec<String> = d.iter().map(|d| d.render(&sess.sm)).collect();

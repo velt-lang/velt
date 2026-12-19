@@ -1,11 +1,11 @@
 // check: no leaks
-// requires: unix
+// requires: unwinding
 // A `Promise.all` join over an array the program holds, whose children all settled before its
 // first poll, completes at that poll and waits for Node's reaction step. Dropped there (a sibling
 // in an outer join panics), it drops the results it still holds (#4229): each child's value, the
 // rejection in its slot 0, or, for promises that can reject but all fulfilled, each value once.
 // Awaited to the end, the results are the awaiter's and are dropped once. (The drops are the
-// cleanup pads', which exist where panics unwind as Itanium exceptions: Linux and macOS.)
+// cleanup pads', which Windows' debug builds don't have yet: #2979.)
 import { catchPanic, PanicError } from "velt/task";
 
 class Failed extends Error {}

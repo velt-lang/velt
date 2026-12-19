@@ -135,8 +135,8 @@ fn an_append_in_a_loop_leaves_the_loop_and_the_run_is_the_same() {
         assert_eq!(calls_in_loop(&p, head), 0, "outer: {outer}");
         let calls = count_calls(p.funcs.last().expect("main"));
         assert_eq!(
-            calls, 4,
-            "the appends are left in the copies (outer: {outer})"
+            calls, 3,
+            "both in the loop's copy, the second in the rest of its iteration (outer: {outer})"
         );
         for (args, before) in RUNS.iter().zip(before) {
             assert_eq!(run_main(&p, *args), before, "{args:?} (outer: {outer})");
@@ -239,8 +239,11 @@ fn an_append_to_a_local_array_is_found_where_its_address_was_moved() {
 }
 
 /// `main(n, m)`: a local header `h` (`p = &h`) and `for i < n { s += (*p).len; if i % m == 0 {
-/// append(p) } }`, with `pad` empty blocks in the body (a loop of more than `MAX_COPY_LOOP`).
-fn header_loop(pad: usize) -> (Program, usize) {
+/// append(p) } }`, with `pad` empty blocks in the body (a loop of more than `MAX_COPY_LOOP`) and,
+/// with `inner` (a type and whether it is kept), a loop `for j < m { t += j }` after them, `t` of
+/// that type; kept, it goes on over the iterations and is added to the result, else it starts at
+/// 0 in each and nothing reads it after that loop.
+fn header_loop(pad: usize, inner: Option<(Ty, bool)>) -> (Program, usize) {
     let mut pb = ProgramBuilder::new();
     let u = Ty::U64;
     let hdr = pb.agg(
@@ -268,7 +271,8 @@ fn header_loop(pad: usize) -> (Program, usize) {
     let (n, m) = (fb.param(0), fb.param(1));
     let h = fb.local(Ty::Agg(hdr));
     let p = fb.local(Ty::Ptr);
-    let [i, s, l, r] = [(); 4].map(|_| fb.local(u));
+    let [i, s, l, r, j] = [(); 5].map(|_| fb.local(u));
+    let t = fb.local(inner.map_or(u, |(ty, _)| ty));
     let c = fb.local(Ty::Bool);
     let [b0, head, body, app, latch, exit] = [(); 6].map(|_| fb.block());
     let zero = |t| Operand::Const(velt_vir::vir::Const::Int(0), t);
@@ -290,6 +294,21 @@ fn header_loop(pad: usize) -> (Program, usize) {
         fb.goto(at, next);
         at = next;
     }
+    if let Some((ty, kept)) = inner {
+        let [ih, ib, after] = [(); 3].map(|_| fb.block());
+        let start = |fb: &mut FuncBuilder, b| fb.assign(b, t, Rvalue::Cast(zero(u), ty));
+        start(&mut fb, if kept { b0 } else { at });
+        fb.assign(at, j, Rvalue::Use(zero(u)));
+        fb.goto(at, ih);
+        fb.assign(ih, c, bin(BinOp::Lt, copy_local(j), copy_local(m)));
+        fb.branch(ih, c, ib, after);
+        let x = fb.local(ty);
+        fb.assign(ib, x, Rvalue::Cast(copy_local(j), ty));
+        fb.assign(ib, t, bin(BinOp::Add, copy_local(t), copy_local(x)));
+        fb.assign(ib, j, bin(BinOp::Add, copy_local(j), int(1, u)));
+        fb.goto(ib, ih);
+        at = after;
+    }
     fb.assign(at, l, Rvalue::Use(copy_place(len(p))));
     fb.assign(at, s, bin(BinOp::Add, copy_local(s), copy_local(l)));
     fb.assign(at, r, bin(BinOp::Rem, copy_local(i), copy_local(m)));
@@ -299,6 +318,11 @@ fn header_loop(pad: usize) -> (Program, usize) {
     fb.goto(after, latch);
     fb.assign(latch, i, bin(BinOp::Add, copy_local(i), int(1, u)));
     fb.goto(latch, head);
+    if inner.is_some_and(|(_, kept)| kept) {
+        let x = fb.local(u);
+        fb.assign(exit, x, Rvalue::Cast(copy_local(t), u));
+        fb.assign(exit, s, bin(BinOp::Add, copy_local(s), copy_local(x)));
+    }
     fb.ret(exit, copy_local(s));
     pb.add(fb.finish());
     (pb.finish(), head.0 as usize)
@@ -308,9 +332,19 @@ fn header_loop(pad: usize) -> (Program, usize) {
 fn a_loop_the_reads_leave_with_its_appends_is_kept_as_a_detour() {
     // The loop writes no memory, tests only counters and reads the length of the header the
     // append is given: `invariant_reads` takes that read out and makes it again after the
-    // append, so a loop of more than `MAX_COPY_LOOP` blocks is not copied; a smaller one is.
-    for (pad, copied) in [(MAX_COPY_LOOP, false), (0, true)] {
-        let (mut p, head) = header_loop(pad);
+    // append, so a loop of more than `MAX_COPY_LOOP` blocks is not copied; a smaller one is, and
+    // one where an inner loop's float sum is live across the append. An integer sum, or a float
+    // nothing reads after the inner loop, keeps the detour.
+    for (pad, inner, copied) in [
+        (MAX_COPY_LOOP, None, false),
+        (0, None, true),
+        (MAX_COPY_LOOP, Some((Ty::F64, true)), true),
+        (MAX_COPY_LOOP, Some((Ty::F64, false)), false),
+        (MAX_COPY_LOOP, Some((Ty::U64, true)), false),
+    ] {
+        let (mut p, head) = header_loop(pad, inner);
+        let runs = [[0, 1, 0], [5, 1, 0], [9, 4, 0]];
+        let before: Vec<_> = runs.iter().map(|&a| run_main(&p, a)).collect();
         let appends = appends(&p.funcs);
         let (aggs, externs) = (p.aggs.clone(), p.externs.clone());
         let kinds =
@@ -319,9 +353,16 @@ fn a_loop_the_reads_leave_with_its_appends_is_kept_as_a_detour() {
         assert_eq!(
             run(&appends, (&aggs, &kinds), &mut p.funcs[main]),
             copied,
-            "pad {pad}"
+            "pad {pad}, inner: {inner:?}"
         );
-        assert_eq!(calls_in_loop(&p, head), usize::from(!copied), "pad {pad}");
+        assert_eq!(
+            calls_in_loop(&p, head),
+            usize::from(!copied),
+            "pad {pad}, inner: {inner:?}"
+        );
+        for (args, before) in runs.iter().zip(before) {
+            assert_eq!(run_main(&p, *args), before, "{args:?}");
+        }
     }
     // A loop the reads leave but whose appended header is not among them (a numbered
     // argument here, not a header the loop reads): copied.
@@ -388,6 +429,37 @@ fn an_append_after_a_pure_prefix_starts_its_iteration_over_in_the_copy() {
         format!("{:?}", f.blocks[head].stmts)
     );
     assert!(matches!(twin.term, Terminator::Branch { .. }));
+    for (args, before) in RUNS.iter().zip(before) {
+        assert_eq!(run_main(&p, *args), before, "{args:?}");
+    }
+}
+
+#[test]
+fn of_two_appends_the_first_starts_over_and_the_second_goes_on() {
+    // The second append follows the first one's call, so its iteration can't start over; that
+    // must not send the first one on too, with all it has computed live across its call.
+    let (mut p, head) = program(false);
+    let main = p.funcs.last().expect("main");
+    let appends = appends(&p.funcs);
+    let sites: Vec<usize> = (0..main.blocks.len())
+        .filter(|&b| calls_append(&appends, &main.blocks[b].term))
+        .collect();
+    let before: Vec<_> = RUNS.iter().map(|&a| run_main(&p, a)).collect();
+    assert!(optimize(&mut p));
+    let f = p.funcs.last().expect("main");
+    let twin = |b: usize| match f.blocks[b].term {
+        Terminator::Goto(t) => &f.blocks[t.0 as usize],
+        _ => panic!("the append jumps to the copy"),
+    };
+    let [first, second] = sites[..] else {
+        panic!("two appends");
+    };
+    assert_eq!(
+        format!("{:?}", twin(first).stmts),
+        format!("{:?}", f.blocks[head].stmts)
+    );
+    assert!(matches!(twin(first).term, Terminator::Branch { .. }));
+    assert!(matches!(twin(second).term, Terminator::Call { .. }));
     for (args, before) in RUNS.iter().zip(before) {
         assert_eq!(run_main(&p, *args), before, "{args:?}");
     }

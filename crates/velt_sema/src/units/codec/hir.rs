@@ -28,7 +28,7 @@ structs! {
         span,
     }
     AccessorDef { name, get, set }
-    FieldDef { name, ty, default, optional, private, presence, hidden, cell, weak }
+    FieldDef { name, ty, default, optional, private, presence, hidden, cell, weak, declared_only }
     FieldInit { field, depth, at, init }
     EnumDef { name, generics, variants, is_copy, is_union, span }
     VariantDef { name, payload, discriminant, str_value }

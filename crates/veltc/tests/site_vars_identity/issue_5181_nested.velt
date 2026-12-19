@@ -1,0 +1,42 @@
+// Two aliases of one function type met as the element types of a union's array members: one
+// set with and without error-set variables (#5181).
+class E1 extends Error {}
+
+class E2 extends Error {
+  code: i64 = 7;
+}
+
+type F = (x: i64) => i64;
+type K = (x: i64) => i64;
+
+function pick(n: i64): F[] | K[] {
+  const f: F = (x: i64) => {
+    if (x < 0) {
+      throw new E1("neg");
+    }
+    return x * 2;
+  };
+  const k: K = (x: i64) => {
+    if (x < 0) {
+      throw new E2("neg");
+    }
+    return x * 3;
+  };
+  if (n > 0) {
+    return [f];
+  }
+  return [k];
+}
+
+function main() {
+  for (const g of pick(1)) {
+    try {
+      console.log(g(-1));
+    } catch (e) {
+      console.log(e instanceof E2);
+    }
+  }
+  for (const g of pick(0)) {
+    console.log(g(4));
+  }
+}

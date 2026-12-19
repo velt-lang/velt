@@ -1,0 +1,5 @@
+lit true Cannot delete property 'a' of #<Object>
+litmissing deleted true
+obj true Cannot delete property 'a' of #<Object>
+objmissing deleted true
+false false true
