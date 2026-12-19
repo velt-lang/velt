@@ -62,14 +62,12 @@ pub(crate) struct ObjectState {
     pub never_made: crate::never_made::NeverMade,
     /// The types of the values given to `Object.isFrozen` (`freezable` module docs).
     pub is_frozen_types: Vec<TyId>,
-    /// The object types made as `Partial<I>` of an interface `I` with methods, with `I`'s value
-    /// type (`crate::utility_partial`).
+    /// `Partial<I>` types of interfaces `I` with methods, to `I`'s value type (`utility_partial`).
     pub partial_types: FxHashMap<TyId, TyId>,
     /// The program calls `Object.create(null)`: records may have no prototype.
     pub null_proto_records: bool,
-    /// The program defines accessors with `Object.defineProperty`, which a record may hold:
-    /// its record operations go through the `Keyed` methods (std/prelude/record.velt), which
-    /// look at a record's accessors first.
+    /// The program defines accessors with `Object.defineProperty`, which a record may hold: its
+    /// record operations look at them first (the `Keyed` methods, std/prelude/record.velt).
     pub record_accessors: bool,
     /// The program reads a `constructor` property (`body::expr::ctor_objects`).
     pub ctor_reads: bool,
