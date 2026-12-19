@@ -52,6 +52,9 @@ impl FnLower<'_, '_> {
             if self.routes_type_error() {
                 return self.any_unbox_try_call(p, ty, out, done);
             }
+            if let Some(to) = self.cast_fail.msg.clone() {
+                return self.any_unbox_try_pass(p, ty, &to, out, done);
+            }
             return self.any_unbox_rest_call(p, ty, out, done);
         }
         self.any_unbox_rest_here(p, from, ty, out, done);
@@ -100,11 +103,6 @@ impl FnLower<'_, '_> {
     /// The call of `Glue::AnyUnboxTry` of `ty` for the `any` at `p`, which it takes: the value is
     /// written to `out`, then on to `done`, or its `TypeError` thrown to this function's `catch`.
     fn any_unbox_try_call(&mut self, p: &Place, ty: TyId, out: &Place, done: BlockId) {
-        let f = self
-            .cx
-            .func_direct(Work::Glue(Glue::AnyUnboxTry, ty), self.mode);
-        let vt = self.cx.ty(ty);
-        let slot = Place::local(self.temp(vt));
         let shared = self.cast_error_slot();
         let msg = match &shared {
             Some((slot, _)) => slot.clone(),
@@ -114,6 +112,42 @@ impl FnLower<'_, '_> {
                 Place::local(self.temp(avt))
             }
         };
+        self.any_unbox_try_glue(p, ty, &msg, out, done);
+        match shared {
+            Some((slot, at)) => self.cast_failed_boxed(slot, at),
+            None => {
+                self.throw_type_error_text(super::any_not_fn::TypeErrorText::Boxed(msg));
+            }
+        }
+    }
+
+    /// In `Glue::AnyUnboxTry`, where its message goes to `to` (`cast_fail.msg`): the call of
+    /// `Glue::AnyUnboxTry` of `ty` for the `any` at `p` (a member's, which it takes), its message
+    /// handed on to this glue's caller with `false` (#5283, #5267). Calling `Glue::AnyUnbox`, a
+    /// member of a union or interface type stopped the program past the `catch`. What the
+    /// conversion owes goes as in any_errors.rs `cast_failed`, but for `p`: the call took it.
+    fn any_unbox_try_pass(&mut self, p: &Place, ty: TyId, to: &Place, out: &Place, done: BlockId) {
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let msg = Place::local(self.temp(avt));
+        self.any_unbox_try_glue(p, ty, &msg, out, done);
+        self.assign(to.clone(), Rvalue::Use(Operand::Copy(msg)));
+        if let Some((q, t)) = self.cast_fail.drop.clone() {
+            if q != *p {
+                self.drop_glue(q, t);
+            }
+        }
+        self.emit_return(Some(Operand::Const(vir::Const::Bool(false), Ty::Bool)));
+    }
+
+    /// The call of `Glue::AnyUnboxTry` of `ty` for the `any` at `p`, its message to `msg`: the
+    /// value written to `out`, then on to `done`; the current block is then the one it failed in.
+    fn any_unbox_try_glue(&mut self, p: &Place, ty: TyId, msg: &Place, out: &Place, done: BlockId) {
+        let f = self
+            .cx
+            .func_direct(Work::Glue(Glue::AnyUnboxTry, ty), self.mode);
+        let vt = self.cx.ty(ty);
+        let slot = Place::local(self.temp(vt));
         let memo = match self.any_memo {
             Some(m) => Operand::Copy(Place::local(m)),
             None => super::cint(0, Ty::Ptr),
@@ -134,12 +168,6 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(Operand::Copy(slot)));
         self.goto(done);
         self.switch_to(failed);
-        match shared {
-            Some((slot, at)) => self.cast_failed_boxed(slot, at),
-            None => {
-                self.throw_type_error_text(super::any_not_fn::TypeErrorText::Boxed(msg));
-            }
-        }
     }
 
     /// `Glue::AnyUnboxTry` of `ty`: `Glue::AnyUnbox`'s body, which gives back `false` and the
