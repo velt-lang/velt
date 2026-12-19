@@ -48,13 +48,7 @@ export function mapResize<K, V>(m: Map<K, V>, capacity: usize) {
   for (let s: usize = 0; s < capacity; s++) {
     slots.push(0);
   }
-  let bits: u64 = 0;
-  let c = capacity;
-  while (c > 1) {
-    c = c >> 1;
-    bits++;
-  }
-  const shift = 64 - bits;
+  const shift = shiftFor(capacity);
   for (let s: usize = 0; s < m.slots.length; s++) {
     const w = m.slots[s];
     if (w != 0) {
@@ -218,6 +212,41 @@ export function mapCopyFrom<K, V>(dst: Map<K, V>, src: Map<K, V>): bool {
   dst._size = src._size;
   dst.edits++;
   return true;
+}
+
+/** The shift of a slot table of `capacity` (a power of two) slots: 64 - log2(capacity). */
+function shiftFor(capacity: usize): u64 {
+  let bits: u64 = 0;
+  let c = capacity;
+  while (c > 1) {
+    c = c >> 1;
+    bits++;
+  }
+  return 64 - bits;
+}
+
+/**
+ * Room in `dst`, which has never held an entry, for `n` entries and one more, as `mapCopyFrom`
+ * makes it: the entry lists and an empty slot table of the size they need, so that setting them
+ * one by one (a spread from a shaped record, which has no table to copy) neither grows nor
+ * rehashes. Nothing when `dst` has entries or a table.
+ */
+export function mapReserveFresh<K, V>(dst: Map<K, V>, n: usize) {
+  if (dst.entryKeys.length != 0 || dst.slots.length != 0) {
+    return;
+  }
+  const room = n < 4 ? 4 : n + 1;
+  arrayReserve(dst.entryKeys, room);
+  arrayReserve(dst.entryValues, room);
+  let capacity = INITIAL_SLOTS;
+  while (room * 4 > capacity * 3) {
+    capacity = capacity * 2;
+  }
+  arrayReserve(dst.slots, capacity);
+  for (let s: usize = 0; s < capacity; s++) {
+    dst.slots.push(0);
+  }
+  dst.shift = shiftFor(capacity);
 }
 
 /**

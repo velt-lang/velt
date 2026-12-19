@@ -48,10 +48,11 @@ import {
   recordShapedKeyNames,
   recordShapedIndex,
   recordShapedSetAt,
+  recordShapedSize,
   recordUnshape,
 } from "velt/lang/hooks/record_shaped";
 import { mapEntries, mapKeyNames, mapKeys, mapValues } from "velt/lang/map/live";
-import { mapCopyFrom, mapDeleteFresh } from "velt/lang/map/table";
+import { mapCopyFrom, mapDeleteFresh, mapReserveFresh } from "velt/lang/map/table";
 import { recordCopyFromView } from "velt/lang/record/view_copy";
 import {
   RECORD_AT,
@@ -319,7 +320,9 @@ export class Record<K, V> {
       recordUnshape(this);
     }
     if (recordShapedIs(other)) {
-      // From a shaped record: its entries, in its shape's order (it has no symbol keys).
+      // From a shaped record: its entries, in its shape's order (it has no symbol keys), into
+      // room made as a copy of a map makes it.
+      mapReserveFresh(this.entries, recordShapedSize(other));
       recordShapedExtend(this, other);
       return;
     }
