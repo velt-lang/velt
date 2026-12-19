@@ -9,7 +9,9 @@
 //!   getters live on its prototype, so the rest has none), filled by the spread `{ ...#d }`,
 //!   which copies an optional field only while it is present;
 //! - a `Record<string, V>`: a copy of the record without the named keys
-//!   (`const rest = { ...#d }; delete rest["children"];`), also a `Record<string, V>`.
+//!   (`const rest = { ...#d };`, then each named key deleted from it by `[RECORD_DELETE_FRESH]`,
+//!   which skips what a walk under way needs: no one else holds the copy yet), also a
+//!   `Record<string, V>`.
 //!
 //! Any other type (a type parameter, an interface with methods, a record with a closed key
 //! type) is an error saying it is not supported yet, and so is a class instance with a
@@ -78,30 +80,19 @@ impl FnCx<'_, '_> {
             };
             self.var_decl(&v, span, out);
             // Deleting the taken keys from the new copy is no write to a record anyone else
-            // holds (`crate::object_copies`), and the deletes hold no code of the program's.
+            // holds (`crate::object_copies`), and the deletes hold no code of the program's. No
+            // one else holds the copy and no walk has started on it yet, so the deletes skip
+            // what a walk under way needs (`[RECORD_DELETE_FRESH]`).
             let writes_at = self.cx.object_copies.record_writes.len();
             for key in taken {
-                let target = mk(
-                    E::Index {
-                        object: Box::new(mk(E::Ident(rest.clone()), span)),
-                        index: Box::new(mk(E::Lit(ast::Lit::Str(key.clone())), span)),
-                        optional: false,
-                        more: Vec::new(),
-                    },
+                let obj = self.expr(&mk(E::Ident(rest.clone()), span), None, Want::Borrow);
+                let key = mk(E::Lit(ast::Lit::Str(key.clone())), span);
+                let method = velt_common::std_key!(record_delete_fresh);
+                let call = self.record_call(obj, method, std::slice::from_ref(&key), span);
+                out.push(hir::Stmt {
+                    kind: S::Expr(call),
                     span,
-                );
-                let delete = mk(
-                    E::Unary {
-                        op: ast::UnaryOp::Delete,
-                        expr: Box::new(target),
-                    },
-                    span,
-                );
-                let stmt = ast::Stmt {
-                    kind: ast::StmtKind::Expr(delete),
-                    span,
-                };
-                self.stmt(&stmt, out);
+                });
             }
             self.cx.object_copies.record_writes.truncate(writes_at);
             return;

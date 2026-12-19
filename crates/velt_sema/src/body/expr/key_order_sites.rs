@@ -34,7 +34,7 @@ pub(crate) struct SourceAt {
 impl FnCx<'_, '_> {
     /// The struct or object type field `h` reads (a spread's read of its source), as
     /// `(type, field index, where its base is)`.
-    pub(super) fn source_field(&self, h: &hir::Expr) -> Option<(DefId, u32, SourceAt)> {
+    pub(super) fn source_field(&mut self, h: &hir::Expr) -> Option<(DefId, u32, SourceAt)> {
         let h = match &h.kind {
             // A borrowed field is shared (`field_read`).
             H::Call {
@@ -49,8 +49,14 @@ impl FnCx<'_, '_> {
         let TyKind::Adt(d, _) = self.cx.ty.kind(base.ty) else {
             return None;
         };
-        let a = self.cx.adt(*d)?;
-        (a.kind != AdtKind::Class).then(|| (*d, *index, self.source_at(base)))
+        let d = *d;
+        // A class's objects list their keys in declaration order unless they carry their own
+        // (`key_order::ordered_classes_in`).
+        let class = self.cx.adt(d)?.kind == AdtKind::Class;
+        if class && !crate::key_order::ordered_classes_in(self.cx).contains(&d) {
+            return None;
+        }
+        Some((d, *index, self.source_at(base)))
     }
 
     /// Where the place `e` is ([`SourceAt`]).
@@ -120,7 +126,7 @@ impl FnCx<'_, '_> {
     /// the index of the source field each reads, and where it is; a key whose value is not such
     /// a read (a class's field, a source that may be `undefined`) in its place, in the order
     /// the spread gives the keys.
-    pub(super) fn plan_sources<T>(&self, fields: &[(String, hir::Expr, T)]) -> Vec<PlanItem> {
+    pub(super) fn plan_sources<T>(&mut self, fields: &[(String, hir::Expr, T)]) -> Vec<PlanItem> {
         let mut out: Vec<PlanItem> = vec![];
         for (n, h, _) in fields {
             let Some((d, j, at)) = self.source_field(h) else {
@@ -179,9 +185,13 @@ impl FnCx<'_, '_> {
                         .collect();
                     for (n, j) in keys {
                         varies |= maybe.contains(&n.as_str());
-                        let optional = (self.cx.adt(*d))
-                            .and_then(|a| a.fields.get(*j as usize))
-                            .is_some_and(|f| f.optional);
+                        // A class's field is a key from the start unless the class only
+                        // declares it.
+                        let optional = (self.cx.adt(*d)).is_some_and(|a| {
+                            let class = a.kind == AdtKind::Class;
+                            (a.fields.get(*j as usize))
+                                .is_some_and(|f| f.optional && (!class || f.declared_only))
+                        });
                         if optional && !added.contains(&n.as_str()) {
                             maybe.push(n);
                         }

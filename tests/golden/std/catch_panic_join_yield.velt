@@ -1,4 +1,4 @@
-// requires: unix
+// requires: unwinding
 // `catchPanic` over an `await Promise.all([...])` whose children yield (#3596): a child that
 // panics after an earlier one finished, in the middle, last, or in a nested join, is caught, and
 // the program goes on. Each child's `await yieldNow()` is asked again on every poll until its

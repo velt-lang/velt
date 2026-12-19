@@ -1,0 +1,5 @@
+reduce_error_two_instances_group.velt:4:41: error: a mapped type over an array or tuple type is not supported yet (#934)
+reduce_error_two_instances_group.velt:13:15: `view` is instantiated here
+  = note: in `view` at this instantiation: `T = f64[]`
+reduce_error_two_instances_group.velt:14:15: `view` is instantiated here
+  = note: in `view` at this instantiation: `T = string[]`
