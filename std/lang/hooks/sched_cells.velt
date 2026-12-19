@@ -279,11 +279,11 @@ export function schedCellNew(cell: usize, name: string): void {
 /**
  * Who owns what this thread's task makes: the task, or for a task in a worker's isolate
  * (sched_isolate.velt, #5224) the isolate, whose tasks all run on that worker and share its module
- * state without the module lock.
+ * state without the module lock. None (0) while this thread makes a worker's copy of module state
+ * from the snapshot (`isolatePin.copying`): one copy at a time, under the copies' lock, so the
+ * snapshot's cells it reaches are no task's.
  */
 function ownerId(): usize {
-  // A worker's copy of module state made from the snapshot, one at a time under the lock of the
-  // copies: the snapshot's cells are no task's (0: claimed by none).
   if (isolatePin.isCopying()) {
     return 0;
   }
