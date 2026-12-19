@@ -100,6 +100,12 @@ fn root() -> std::path::PathBuf {
 /// Runs each of `goldens` (paths below tests/golden, without `.velt`) by units, std's unit kept
 /// on disk between them, and compares its output and exit status with the golden's.
 fn run_by_units(goldens: &[&str]) {
+    run_by_units_in("2", goldens);
+}
+
+/// [`run_by_units`] in the mode `VELT_UNITS` gives: `"2"` with std a unit of its own, `"1"` with
+/// std and the program checked in one context.
+fn run_by_units_in(mode: &str, goldens: &[&str]) {
     let dir = test_dir::TestDir::new();
     let mut failed = String::new();
     for g in goldens {
@@ -110,7 +116,7 @@ fn run_by_units(goldens: &[&str]) {
             .arg(path.with_extension("velt"))
             .current_dir(root())
             .stdin(std::process::Stdio::null())
-            .env("VELT_UNITS", "2")
+            .env("VELT_UNITS", mode)
             .env("VELT_UNITS_DISK", dir.path())
             .env("VELT_UNITS_MAKE", "1")
             .env("VELT_BUILD_CACHE", "off")
@@ -161,6 +167,59 @@ fn std_s_calls_through_any_throw_the_program_s_errors() {
         "lang/format_slot_throws_bound",
         "lang/proxy_getter_brand_receiver",
     ]);
+}
+
+/// A check in one context answers what depends on the std code a program has from lazy std's live
+/// walk, as the app's stage of a check by units does (`lazy_std::program_walk`, #5128): std code
+/// the program never reaches makes no closure of its own stay on its task (a closure that may be
+/// made an `any`, one stored in an `IteratorHelper`), no `with` callback use module state, and no
+/// `any` a `Weak`.
+#[test]
+fn a_check_in_one_context_asks_only_the_std_code_the_program_has() {
+    run_by_units_in(
+        "1",
+        &[
+            "lang/async_closure_generic_subclass",
+            "lang/channel_mutex_result_subclass_as_base",
+            "std/json_stringify_view_subclass",
+            "std/record_getter_http_client",
+            "std/record_getter_http_client_no_watch",
+        ],
+    );
+}
+
+/// A check in one context reports the program's closures that cross and modify what they captured,
+/// though the decision's first pass, over all of std, reported them before with its reports
+/// dropped (`lazy_std::std_then_program` puts back what that reporting took, #5128).
+#[test]
+fn a_check_in_one_context_reports_the_program_s_crossing_closures() {
+    let mut failed = String::new();
+    for g in [
+        "lang/errors/async_closure_crosses",
+        "lang/errors/async_closure_capture_assigned_in_closure",
+    ] {
+        let path = root().join("tests/golden").join(g);
+        let ran = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .arg("check")
+            .arg(path.with_extension("velt"))
+            .current_dir(root())
+            .stdin(std::process::Stdio::null())
+            .env("VELT_UNITS", "1")
+            .env("VELT_BUILD_CACHE", "off")
+            .bounded(g);
+        let err = String::from_utf8_lossy(&ran.stderr).replace('\r', "");
+        let want = std::fs::read_to_string(path.with_extension("err")).unwrap();
+        // Each error the golden expects, by its place and message (the file's path differs).
+        let missing: Vec<&str> = (want.lines())
+            .filter(|l| l.contains(": error: "))
+            .filter_map(|l| l.split_once(".velt").map(|(_, rest)| rest))
+            .filter(|rest| !err.contains(rest))
+            .collect();
+        if ran.status.success() || !missing.is_empty() {
+            failed += &format!("{g}: {}, missing {missing:?}\n{err}\n", ran.status);
+        }
+    }
+    assert!(failed.is_empty(), "{failed}");
 }
 
 /// What std's own code reads of an `any` gives a program no member slots unless it has that
