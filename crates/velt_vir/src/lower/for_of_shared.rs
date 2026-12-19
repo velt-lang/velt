@@ -101,8 +101,9 @@ impl FnLower<'_, '_> {
         let next = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, kv, cint(1, Ty::U64)));
         self.assign(Place::local(k), Rvalue::Use(next));
         // Elements the body leaves where they are (sema `ForOf::elems_stay`) live as long as the
-        // array the loop holds: the binding points at its element without a share.
-        let bare = elems_stay && !consume && !is_view;
+        // array the loop holds: the binding points at its element without a share. Not in a
+        // program with proxies, whose traps a field access in the body may run.
+        let bare = elems_stay && !consume && !is_view && !self.cx.has_proxies();
         let s = match bare {
             true => Operand::Copy(ep),
             false => self.share_value(Operand::Copy(ep), elem),
