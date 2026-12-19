@@ -608,3 +608,85 @@ fn a_crate_completes_calls_with_velt_native() {
     assert!(!o.status.success(), "{}", text(&o));
     assert!(text(&o).contains("md_sum"), "{}", text(&o));
 }
+
+/// examples/apps/markdown, the worked example of a crate library: pulldown-cmark wrapped as the C
+/// library `cmark`, with `velt_native` for its asynchronous call.
+fn markdown_example() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/apps/markdown")
+}
+
+/// Copies `from` to `to`, but cargo's and velt's build output (`target/`).
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let (path, name) = (e.path(), e.file_name());
+        if path.is_dir() {
+            if name != "target" {
+                copy_tree(&path, &to.join(&name));
+            }
+        } else {
+            std::fs::copy(&path, to.join(&name)).unwrap();
+        }
+    }
+}
+
+/// The example's copy of `velt_native` (a package ships what its crate builds from) is the
+/// toolchain's SDK, as it is now.
+#[test]
+fn the_markdown_example_s_velt_native_is_the_sdk_s() {
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/rust/velt_native");
+    let copy = markdown_example().join("native/velt_native");
+    for f in ["Cargo.toml", "src/lib.rs"] {
+        let (a, b) = (
+            std::fs::read_to_string(sdk.join(f)).unwrap(),
+            std::fs::read_to_string(copy.join(f)).unwrap(),
+        );
+        assert!(
+            a.replace("\r\n", "\n") == b.replace("\r\n", "\n"),
+            "examples/apps/markdown/native/velt_native/{f} differs from sdk/rust/velt_native's: copy it again"
+        );
+    }
+}
+
+/// The worked example builds pulldown-cmark from crates.io and prints its `demo.expected.txt`,
+/// in debug and release builds. Not in the pull request gate (it downloads the crate and its
+/// dependencies): the nightly's `c-headers` job runs it.
+#[test]
+#[ignore = "downloads pulldown-cmark from crates.io: the nightly c-headers job runs it"]
+fn the_markdown_example_renders_with_pulldown_cmark() {
+    let Some(_zig) = zig_env::zig("build the markdown example's crate") else {
+        return;
+    };
+    let dir = test_dir::TestDir::new();
+    let home = home(dir.path());
+    let app = dir.path().join("markdown");
+    copy_tree(&markdown_example(), &app);
+    let o = velt(&app, &home, &["check", "demo.velt"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(
+        text(&o).contains("cmark (built from native/cmark; headers checked)"),
+        "{}",
+        text(&o)
+    );
+    let expected = std::fs::read_to_string(app.join("demo.expected.txt"))
+        .unwrap()
+        .replace("\r\n", "\n");
+    for args in [
+        &["run", "demo.velt"][..],
+        &["run", "--release", "demo.velt"],
+    ] {
+        let (o, killed) =
+            timed_output::output_within(&mut velt_command(&app, &home, args), RUN_LIMIT);
+        assert!(
+            !killed,
+            "{args:?} still running after {RUN_LIMIT:?}: {}",
+            text(&o)
+        );
+        assert!(o.status.success(), "{args:?}: {}", text(&o));
+        assert_eq!(
+            String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n"),
+            expected,
+            "{args:?}"
+        );
+    }
+}
