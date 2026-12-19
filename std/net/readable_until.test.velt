@@ -1,5 +1,5 @@
 // velt/net (tests): `TcpStream.readableWithin` with a signal and no time limit, whose promise is
-// the socket's wait itself (std/net/fd_until.velt `readableUntil`): it holds the signal while it
+// the socket's wait itself (std/net/tcp_sched.velt `tcpReadableUntil`): it holds the signal while it
 // waits (a temporary one too), ends readable when input comes, ends false when the signal is
 // aborted (aborted wins when both are), and throws `EBADF` on a closed stream.
 import { describe, expect, it } from "velt/test";

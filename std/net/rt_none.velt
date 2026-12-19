@@ -6,7 +6,8 @@
 // std/net/tcp_sched.velt's.
 
 import { IoError } from "velt/io/error";
-import { IoResult, unwrapIo } from "velt/native/result";
+import { ioError } from "velt/native/error";
+import { IoResult } from "velt/native/result";
 import { IoStatus } from "velt/native/status";
 
 const UNSUPPORTED: i32 = 12;
@@ -101,8 +102,8 @@ export function tcpIsTls(s: u64): bool {
 }
 
 /** No stream exists in this build: throws `EBADF`. */
-export async function tcpReadableUntil(s: u64, signal: u64): Promise<bool> throws IoError {
-  return unwrapIo(noStream<u8>(0)) == 1;
+export async function tcpReadableUntil(h: u64, signal: u64): Promise<bool> throws IoError {
+  throw ioError(16, "handle is closed");
 }
 
 export async function tcpWriteRange(s: u64, data: u8[], start: u64, end: u64): Promise<IoStatus> {
