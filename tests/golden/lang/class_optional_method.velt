@@ -1,0 +1,38 @@
+// A class's optional method without a body (`m?(x: T): R`, also generic) and a `declare`d
+// optional field: TypeScript emits no property for either, so Node's object has none until
+// the program assigns one (`in`, `Object.keys`, `for...in`, printing, spreads).
+class Hooks {
+  name = "h";
+  onEvent?(kind: string): string;
+  map?<T>(x: T): T;
+}
+class Counted {
+  label = "c";
+  declare count?: number;
+}
+const h = new Hooks();
+console.log(h.onEvent === undefined, h.map === undefined, "onEvent" in h, "map" in h);
+console.log(Object.keys(h));
+const seen: string[] = [];
+for (const k in h) seen.push(k);
+console.log(seen, Object.keys({ ...h }));
+h.onEvent = (kind: string): string => `got ${kind}`;
+console.log("onEvent" in h, Object.keys(h), h.onEvent?.("click"));
+if (h.onEvent) console.log(h.onEvent("key"));
+const c = new Counted();
+const into: { label?: string; count?: number } = {};
+Object.assign(into, c);
+console.log(into);
+console.log(c, Object.keys(c), JSON.stringify(c), "count" in c, { ...c });
+const a: any = c;
+const { count = 9 } = c;
+console.log("count" in a, Reflect.has(a, "count"), Reflect.ownKeys(a), Object.entries(a), { ...a }, count);
+const replaced: string[] = [];
+JSON.stringify(c, (k: string, v: any): any => {
+  replaced.push(k);
+  return v;
+});
+console.log(replaced);
+c.count = 3;
+console.log(c, Object.keys(c), JSON.stringify(c), "count" in c, { ...c });
+console.log("count" in a, Reflect.has(a, "count"), Reflect.ownKeys(a), Object.entries(a), { ...a });

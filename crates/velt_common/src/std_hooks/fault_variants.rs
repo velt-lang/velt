@@ -10,8 +10,8 @@
 /// Each function's full name, and its variant's (a hook's).
 pub const FAULT_VARIANTS: [(&str, &str); 8] = [
     (
-        "std/lang/hooks/proxy::anyDeleteProxy",
-        "std/lang/hooks/proxy::anyDeleteProxyOrThrow",
+        "std/lang/hooks/proxy_delete::anyDeleteProxy",
+        "std/lang/hooks/proxy_delete::anyDeleteProxyOrThrow",
     ),
     (
         "std/lang/hooks/proxy::anyDeleteSym",
@@ -45,8 +45,10 @@ pub const FAULT_VARIANTS: [(&str, &str); 8] = [
 
 /// The variant of the function named `name` (its full name), when it has one.
 pub fn fault_variant(name: &str) -> Option<&'static str> {
-    // Every name is in one of two modules: most calls are of neither.
-    if !name.starts_with("std/lang/hooks/proxy::") && !name.starts_with("std/lang/proxy/reflect::")
+    // Every name is in one of three modules: most calls are of none of them.
+    if !name.starts_with("std/lang/hooks/proxy::")
+        && !name.starts_with("std/lang/hooks/proxy_delete::")
+        && !name.starts_with("std/lang/proxy/reflect::")
     {
         return None;
     }

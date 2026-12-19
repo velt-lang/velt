@@ -38,6 +38,15 @@ pub(crate) fn ice(msg: impl std::fmt::Display) -> ! {
     panic!("ICE: {msg}")
 }
 
+/// In a [`refusing`] lowering, stop it with a [`Refusal`] for `msg`; otherwise go on. For what
+/// only a build by units lacks, where a whole-program lowering has its own answer (a program
+/// without `Proxy` makes no views).
+pub(crate) fn refuse(msg: impl std::fmt::Display) {
+    if ON.with(Cell::get) {
+        std::panic::resume_unwind(Box::new(Refusal(msg.to_string())));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -48,6 +57,15 @@ mod tests {
         assert_eq!(r, Err(Refusal("a stub reached".into())));
         // Off again after it.
         assert!(std::panic::catch_unwind(|| ice("x")).is_err());
+        assert!(!ON.with(Cell::get));
+    }
+
+    #[test]
+    fn a_refusal_stops_only_a_refusing_lowering() {
+        let r: Result<(), Refusal> = refusing(|| refuse("no view maker"));
+        assert_eq!(r, Err(Refusal("no view maker".into())));
+        // Outside one it goes on.
+        refuse("x");
         assert!(!ON.with(Cell::get));
     }
 

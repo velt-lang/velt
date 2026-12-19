@@ -1,0 +1,7 @@
+// A field's literal that is no member of its own of the field's union (`true` for `T | false`)
+// is a candidate for `T` (`boolean`), so a later argument of another type is refused, as tsc
+// refuses it (TS2345). Only a member offers no candidate (`lang/union_member_fields_infer`).
+function obj<T>(o: { v: T | false }, t: T): string {
+  return `${o.v} ${t}`;
+}
+console.log(obj({ v: true }, 3));

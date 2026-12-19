@@ -9,11 +9,13 @@
 //   }
 
 import { IoError } from "velt/io";
-import { HeadersInit, Request, Response } from "velt/net/http";
+import { HeadersInit, Request, requestSource, Response } from "velt/net/http";
 import { WebSocket, webSocketAccept, webSocketOver } from "velt/net/websocket";
 import { isUpgradeRequest, upgradeConnection } from "../upgrade";
 import { HttpRequest } from "../request";
+import { Received } from "../received";
 import { HttpResponse } from "../response";
+import { keepSocket } from "./failed";
 
 /** What `upgradeWebSocket` returns: the connection, and the response to return from the handler. */
 export struct WebSocketUpgrade {
@@ -42,7 +44,12 @@ export function upgradeWebSocket(req: Request): WebSocketUpgrade {
   try {
     const accept: HeadersInit = extended ? {} : { "sec-websocket-accept": webSocketAccept(key) };
     const up = upgradeConnection(req, "websocket", accept);
-    return { socket: webSocketOver(up.stream, true, up.head), response: up.response };
+    const socket = webSocketOver(up.stream, true, up.head);
+    const received = requestSource(req);
+    if (received instanceof Received) {
+      keepSocket(received.response(), socket);
+    }
+    return { socket: socket, response: up.response };
   } catch (e) {
     throw new IoError("EINVAL", "not a WebSocket upgrade request");
   }
@@ -66,7 +73,9 @@ export function acceptWebSocket(req: HttpRequest, res: HttpResponse): WebSocket 
   const version = req.header("sec-websocket-version");
   if (req.isMethod("CONNECT") && req.isUpgrade("websocket") && version == "13") {
     // Over HTTP/2 (RFC 8441): an extended CONNECT, answered 200 without a key.
-    return webSocketOver(res.upgrade("websocket"), true);
+    const tunnel = webSocketOver(res.upgrade("websocket"), true);
+    keepSocket(res, tunnel);
+    return tunnel;
   }
   if (!req.isUpgrade("websocket") || (version != null && version != "13")) {
     res.status(426);
@@ -83,7 +92,9 @@ export function acceptWebSocket(req: HttpRequest, res: HttpResponse): WebSocket 
   }
   const stream = res.upgrade("websocket", [["Sec-WebSocket-Accept", webSocketAccept(key)]]);
   // What the client sent past the request (its first frames, if it did not wait for the 101).
-  return webSocketOver(stream, true, req.takeUnread());
+  const ws = webSocketOver(stream, true, req.takeUnread());
+  keepSocket(res, ws);
+  return ws;
 }
 
 // Whether `key` is 16 bytes in base64: 22 characters of its alphabet and `==`.

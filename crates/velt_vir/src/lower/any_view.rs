@@ -550,6 +550,16 @@ impl super::Cx<'_> {
             _ => false,
         });
         let f = found.map(|i| DefId(i as u32));
+        // A program whose casts make views, where sema demanded the table of views, but whose
+        // `Proxy` has no view maker: a build by units whose walk didn't reach it (std's unit has
+        // a stub of `Proxy` there). Without it every cast that should make a view would throw
+        // `TypeError: the value is not a V`, so the build refuses and is built whole-program
+        // (`crate::refusing`).
+        let views = !self.hir.object_views.pairs.is_empty()
+            && (self.hir.hooks_demanded).contains(velt_common::std_hooks::hook_index::view_get);
+        if f.is_none() && views {
+            crate::refusing::refuse("the `Proxy` class without `[PROXY_VIEW]`");
+        }
         self.view_fn = Some(f);
         f
     }
