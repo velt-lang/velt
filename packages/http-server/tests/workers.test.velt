@@ -5,7 +5,7 @@
 import { HttpRequest, HttpResponse, serveHttp } from "../src/lib";
 import { connect, listen, reusePortSpreads, spreadsConnections, TcpStream } from "velt/net";
 import { removeEnv, setEnv } from "velt/process";
-import { currentWorker, workerCount } from "velt/task";
+import { currentWorker, timeout, workerCount } from "velt/task";
 import { describe, expect, it } from "velt/test";
 
 async function readAll(conn: TcpStream): Promise<string> {
@@ -71,7 +71,8 @@ async function served(mode: string): Promise<[string[], bool]> {
     l.close();
     free = true;
   } catch (e) {}
-  await server.shutdown();
+  // Every worker's accept loop ends with its listener's close.
+  await timeout(server.shutdown(), 10000);
   return [bodies, free];
 }
 
