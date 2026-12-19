@@ -215,7 +215,10 @@ impl Facts {
             (&mut self.proxy_targets, &other.proxy_targets),
             (&mut self.array_view_targets, &other.array_view_targets),
             (&mut self.record_view_targets, &other.record_view_targets),
-            (&mut self.record_shaped_targets, &other.record_shaped_targets),
+            (
+                &mut self.record_shaped_targets,
+                &other.record_shaped_targets,
+            ),
             (&mut self.tuple_view_targets, &other.tuple_view_targets),
             (&mut self.tuple_view_sources, &other.tuple_view_sources),
             (&mut self.lock_values, &other.lock_values),

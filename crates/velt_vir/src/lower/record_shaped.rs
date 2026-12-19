@@ -173,7 +173,10 @@ impl FnLower<'_, '_> {
                 let shape = self.expr(&args[0]);
                 let p = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(shape, Ty::Ptr));
                 let pp = self.record_place(p);
-                self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(proj(&pp, Proj::Deref(Ty::U64)))))
+                self.rvalue_temp(
+                    Ty::U64,
+                    Rvalue::Use(Operand::Copy(proj(&pp, Proj::Deref(Ty::U64)))),
+                )
             }
             Intrinsic::RecordShapeKey => {
                 let st = self.sub(ty);
@@ -259,6 +262,20 @@ impl FnLower<'_, '_> {
             }
         }
     }
+}
+
+/// Whether `i` is one of the `recordShape*` / `recordShaped*` intrinsics lowered here.
+pub(super) fn is_shaped_intrinsic(i: Intrinsic) -> bool {
+    matches!(
+        i,
+        Intrinsic::RecordShapeOf
+            | Intrinsic::RecordShapeLen
+            | Intrinsic::RecordShapeKey
+            | Intrinsic::RecordShapedIs
+            | Intrinsic::RecordShapedOf
+            | Intrinsic::RecordShapedPut
+            | Intrinsic::RecordShapedClear
+    )
 }
 
 /// The text of a string literal expression.

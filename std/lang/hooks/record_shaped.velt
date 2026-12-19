@@ -18,7 +18,15 @@
 // a copy, a transfer to another thread: lowering calls it where it syncs a record view) and
 // every symbol or accessor operation.
 
-import { keyEq, recordShapedClear, recordShapedIs, recordShapedOf, recordShapedPut, recordShapeKey, recordShapeLen } from "velt/lang/intrinsics";
+import {
+  keyEq,
+  recordShapedClear,
+  recordShapedIs,
+  recordShapedOf,
+  recordShapedPut,
+  recordShapeKey,
+  recordShapeLen,
+} from "velt/lang/intrinsics";
 import { RECORD_SET } from "velt/lang/hooks/keys";
 
 /** A shaped record's keys (the static `shape`) and values (`slots`, in the shape's order). */

@@ -658,7 +658,11 @@ impl<'h> Cx<'h> {
     }
 
     /// Read-only data with the addresses `relocs` patched in (not memoized: the caller keys it).
-    pub(super) fn static_with_relocs(&mut self, bytes: Vec<u8>, relocs: Vec<(u32, vir::Const)>) -> StaticId {
+    pub(super) fn static_with_relocs(
+        &mut self,
+        bytes: Vec<u8>,
+        relocs: Vec<(u32, vir::Const)>,
+    ) -> StaticId {
         let id = StaticId(self.statics.len() as u32);
         self.statics.push(StaticData {
             bytes,
