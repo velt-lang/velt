@@ -30,6 +30,12 @@ export const REPORTING = new ThreadLocal<u64>(0);
  * #4247). Saved and restored around the call, so a drop inside the glue keeps its own answer.
  */
 export const QUIET = new ThreadLocal<bool>(false);
+/**
+ * The entries of a task's list `report` has yet to reach (0: none): a report among them that ends
+ * the process leaves them, and with the debug runtime's counters on the exit gives them back
+ * (sched_exit.velt `giveBackRest`).
+ */
+export const REST = new ThreadLocal<u64>(0);
 
 /**
  * The lowered hook `schedQuiet`: asked by an unclaimed rejection's
@@ -294,6 +300,7 @@ export function report(task: usize): void {
       const at = nextAt(rev);
       const next = m.ld(at);
       m.st(at, 0);
+      REST.set(next as u64);
       if ((rev & jn.KEPT) !== 0) {
         jn.dropKept(rev & ~jn.KEPT);
       } else if ((m.load32(rev + nd.N_FLAGS) & sw.HUB_WATCHED) !== 0) {
@@ -320,6 +327,7 @@ export function report(task: usize): void {
       rev = next;
     }
   }
+  REST.set(0);
 }
 
 /**
@@ -374,7 +382,7 @@ export function reportShared(n: usize): void {
 
 /** Where entry `n` of a task's list of rejections (`report`) links to the next. */
 @inline("always")
-function nextAt(n: usize): usize {
+export function nextAt(n: usize): usize {
   if ((n & jn.KEPT) !== 0) {
     return (n & ~jn.KEPT) + t.T_JOINER;
   }

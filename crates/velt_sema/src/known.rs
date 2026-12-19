@@ -389,13 +389,12 @@ impl Ctx<'_> {
         crate::expansive_types::is_expansive(self, d)
     }
 
-    /// Does some class extend class `d`?
+    /// Does some class extend class `d`? Looked for among the object type defs (`adt_defs`): a
+    /// class with no subclass went through every def at each question.
     pub(crate) fn has_subclass(&self, d: DefId) -> bool {
         let is_class = |s: DefId| self.adt(s).is_some_and(|a| a.kind == AdtKind::Class);
         is_class(d)
-            && (0..self.info.len() as u32)
-                .map(DefId)
-                .any(|s| s != d && is_class(s) && self.class_extends(s, d))
+            && (self.adt_defs().iter()).any(|&s| s != d && is_class(s) && self.class_extends(s, d))
     }
 
     /// Does a value of type `t` hold a function value (in a field, element or payload)?
