@@ -1,0 +1,22 @@
+{
+  "name": "sigx-fullstack",
+  "private": true,
+  "type": "module",
+  "description": "A sigx app whose server is compiled by Velt: SSR, hydration, server functions and JSON APIs",
+  "scripts": {
+    "build:client": "vite build",
+    "build:node": "vite build --ssr src/server/app.ts --outDir dist/node",
+    "dev": "velt dev",
+    "e2e": "node e2e/run.mjs"
+  },
+  "dependencies": {
+    "@sigx/server": "1.0.2",
+    "@sigx/server-renderer": "1.0.2",
+    "sigx": "1.0.2"
+  },
+  "devDependencies": {
+    "@sigx/vite": "1.0.2",
+    "playwright": "1.63.0",
+    "vite": "8.4.4"
+  }
+}

@@ -557,7 +557,21 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.ctor_entry_inits();
         let unit_super = self.unit_super_at(f);
         let block = &f.body.block;
+        // `return <union holding the promise of the body's only call>;` as the whole body: that
+        // promise is left unstarted for the caller (async_fn/lazy_union.rs).
+        let lazy_return = match (&block.stmts[..], &block.value) {
+            ([s], None) => match &s.kind {
+                hir::StmtKind::Return(Some(v)) => {
+                    self.asyncx.is_none() && !self.in_generator() && self.lazy_union_body(v)
+                }
+                _ => false,
+            },
+            _ => false,
+        };
         for (i, s) in block.stmts.iter().enumerate() {
+            if lazy_return {
+                self.lazy_call = true;
+            }
             self.stmt(s);
             if unit_super == Some(i) {
                 self.unit_super_inits();
@@ -570,6 +584,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
             // A trailing value expression of a function body is its return value.
             self.push_scope(ScopeKind::Temps);
             if returns_value {
+                // A union holding the promise of the body's only call: that promise is left
+                // unstarted for the caller (async_fn/lazy_union.rs).
+                if block.stmts.is_empty() && self.asyncx.is_none() && self.lazy_union_body(v) {
+                    self.lazy_call = true;
+                }
                 let op = self.consume(v);
                 self.emit_return(Some(op));
             } else {

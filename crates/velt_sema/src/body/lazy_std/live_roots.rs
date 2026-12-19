@@ -27,6 +27,8 @@ pub(super) fn seed(cx: &mut Ctx) {
         .collect();
     let exported: FxHashSet<DefId> = cx.c_exports.iter().map(|e| e.def).collect();
     let any_live_type = !cx.lazy.live.adts.is_empty();
+    // A check nothing lowers has neither (`crate::body::lazy_std::lowers`).
+    let lowers = crate::body::lazy_std::lowers(cx);
     for i in from..cx.info.len() {
         let (module, owner, slot) = match &cx.info[i] {
             DefInfo::Fn(f) => (f.module, f.owner, false),
@@ -38,11 +40,13 @@ pub(super) fn seed(cx: &mut Ctx) {
         let d = DefId(i as u32);
         // A method made for a live class is live with it, unless only a call names it.
         let of_live = of_live && owner.is_some_and(|o| super::class_methods::live_with(cx, o, d));
-        if program[module] || of_live || slot || exported.contains(&d) {
+        if program[module] || (lowers && (of_live || slot)) || exported.contains(&d) {
             mark(cx, d);
         }
     }
-    seed_std(cx, from);
+    if lowers {
+        seed_std(cx, from);
+    }
 }
 
 /// The free functions lowering looks up by name, of the definitions from `from` on: the helpers

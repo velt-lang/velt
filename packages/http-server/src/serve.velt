@@ -8,6 +8,7 @@ import { listen, listenTls, TcpListener } from "velt/net";
 import { AbortController, AbortSignal, TaskScope, taskScope } from "velt/task";
 import { drained, joinStop } from "velt/dev";
 import { delay } from "velt/time";
+import { WebSocketKeepAlive } from "velt/net/websocket";
 import { H2Options, h2Options } from "./h2/options";
 import { connection, HEADERS_MS, IDLE_MS, Limits, REQUEST_MS } from "./http1/connection";
 import { HttpRequest } from "./request";
@@ -21,6 +22,10 @@ const DEFAULT_HOST = "127.0.0.1";
 const MAX_HEAD: number = 16384;
 /// A request with more headers than this is refused (431).
 const MAX_HEADERS: number = 100;
+/// How quiet a WebSocket gets before it is pinged, and before it is closed, by default (Bun's
+/// `idleTimeout` is 120 s).
+const PING_MS: number = 30000;
+const WEBSOCKET_IDLE_MS: number = 120000;
 
 /**
  * Binds `host:port` (default host 127.0.0.1; port 0 picks a free port) and serves `handler` in
@@ -78,6 +83,21 @@ async function serveOn<E>(
     o.maxConcurrentStreams = (opts.maxConcurrentStreams ?? 128) as i64;
     h2 = o;
   }
+  const stop = new AbortController();
+  // Under `velt dev` the server also stops when the next version is about to start (velt/dev).
+  const dev = joinStop();
+  const stopped = dev == null ? stop.signal : AbortSignal.any([stop.signal, dev]);
+  // One keep-alive for the server's WebSockets: its task starts with the first one, and it
+  // stops once every connection has ended (the accept loops).
+  const pingMs = opts.webSocketPingInterval ?? PING_MS;
+  const idleMs = opts.webSocketIdleTimeout ?? WEBSOCKET_IDLE_MS;
+  let webSockets: WebSocketKeepAlive | null = null;
+  if (pingMs > 0 || idleMs > 0) {
+    webSockets = new WebSocketKeepAlive({ pingInterval: pingMs, idleTimeout: idleMs });
+  }
+  if (h2 != null) {
+    h2.webSockets = webSockets;
+  }
   const maxHeaders = (opts.maxHeaders ?? MAX_HEADERS) as i64;
   const idle = (opts.idleTimeout ?? IDLE_MS) as i64;
   const limits =
@@ -85,11 +105,8 @@ async function serveOn<E>(
       headMs: (opts.headersTimeout ?? HEADERS_MS) as i64,
       requestMs: (opts.requestTimeout ?? REQUEST_MS) as i64,
       maxHeaders: maxHeaders,
+      webSockets: webSockets,
     } as Limits);
-  const stop = new AbortController();
-  // Under `velt dev` the server also stops when the next version is about to start (velt/dev).
-  const dev = joinStop();
-  const stopped = dev == null ? stop.signal : AbortSignal.any([stop.signal, dev]);
   if (dev != null) {
     const closing = spawn(closeWhen(stopped, listener));
   }
@@ -178,6 +195,8 @@ async function acceptAll<E>(
     },
     { cancelOnError: false },
   );
+  // Every connection has ended: nothing is left for the keep-alive to watch.
+  limits.webSockets?.stop();
   if (reload) {
     // Every connection finished: the program may stop for the next version.
     drained();
@@ -238,6 +257,8 @@ async function acceptSpread<E>(
     },
     { cancelOnError: false },
   );
+  // Every connection has ended: nothing is left for the keep-alive to watch.
+  limits.webSockets?.stop();
   if (reload) {
     // Every connection finished: the program may stop for the next version.
     drained();

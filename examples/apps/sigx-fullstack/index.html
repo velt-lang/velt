@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 0; color: #222; background: #fafafa; }
+      header { display: flex; gap: 1.5rem; align-items: center; padding: 1rem 1.5rem; background: #fff; border-bottom: 1px solid #eee; }
+      nav { display: flex; gap: 1rem; }
+      main { max-width: 720px; margin: 0 auto; padding: 1.5rem; }
+      .books { list-style: none; padding: 0; }
+      .book { display: flex; gap: 1rem; align-items: baseline; padding: 0.4rem 0; }
+      .author { color: #666; flex: 1; }
+      .error, .errors { color: #b00; }
+      form label { display: block; margin: 0.5rem 0; }
+    </style>
+  </head>
+  <body>
+    <div id="app"><!--ssr-outlet--></div>
+    <script type="module" src="/src/entry-client.tsx"></script>
+  </body>
+</html>

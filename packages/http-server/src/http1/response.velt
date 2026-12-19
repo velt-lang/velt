@@ -12,7 +12,7 @@
 
 import { BodyStream } from "velt/net/http";
 import { TcpStream } from "velt/net";
-import { WebSocket } from "velt/net/websocket";
+import { WebSocket, WebSocketKeepAlive } from "velt/net/websocket";
 import { AbortController, AbortSignal } from "velt/task";
 import { EventStream } from "../event_stream";
 import { lengthValue } from "../fields";
@@ -69,6 +69,8 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
   /// The WebSocket the handler accepted on the switched connection (websocket/failed.velt): it
   /// is closed with 1011 if the handler then fails.
   socket: WebSocket | null = null;
+  /// What watches the server's WebSockets (`webSocketIdleTimeout`), if anything does.
+  webSockets: WebSocketKeepAlive | null = null;
   private conn: TcpStream;
   /**
    * What the request's signal (made when first asked for) follows: the client going away
@@ -396,7 +398,7 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
 
   /// What was buffered is written, this response's too.
   private emptied() {
-    this.out.length = 0;
+    this.out.written();
     this.outStart = 0;
   }
 
