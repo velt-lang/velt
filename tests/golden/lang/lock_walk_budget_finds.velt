@@ -1,0 +1,50 @@
+// The walk of a lock's value past its budget (#2438) still finds what the walk looks for: a function
+// value that captured a resource without `clone()`, here at the end of a list longer than the
+// budget, behind a cycle. The scoped walk that takes over from the root stops the program as the
+// plain walk does.
+class Conn {
+  id: i64;
+
+  constructor(id: i64) {
+    this.id = id;
+  }
+
+  [Symbol.dispose]() {
+    console.log("close", this.id);
+  }
+}
+
+class Item {
+  next: Item | null = null;
+  back: Item | null = null;
+  f: (() => Promise<i64>) | null = null;
+}
+
+function mk(id: i64): () => Promise<i64> {
+  const c = new Conn(id);
+  return async (): Promise<i64> => c.id;
+}
+
+async function main() {
+  const m = shared(new Mutex<Item>(new Item()));
+  m.with((head) => {
+    let cur = head;
+    for (let i = 0; i < 5000; i++) {
+      const n = new Item();
+      n.back = cur;
+      cur.next = n;
+      cur = n;
+    }
+    console.log("built");
+  });
+  m.with((head) => {
+    let cur = head;
+    while (cur.next != null) {
+      cur = cur.next!;
+    }
+    cur.f = mk(1);
+  });
+  console.log("unreached");
+}
+
+main();

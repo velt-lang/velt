@@ -34,7 +34,7 @@ pub(super) struct Src {
     /// It keeps "absent" apart from a present `null` (`a?: T | null`, `hir::FieldDef::presence`).
     pub(super) presence: bool,
     /// A class's optional field: an own property even while unset (holding `undefined`), so
-    /// it is always copied (`anon::has_presence`).
+    /// it is always copied (`anon::has_presence`); not one it only declares (`declared_only`).
     pub(super) own: bool,
     /// The source field as a place, for the presence or null test of an optional one.
     pub(super) place: Option<hir::Expr>,
@@ -366,7 +366,7 @@ impl FnCx<'_, '_> {
             let src = Src {
                 optional: f.optional,
                 presence,
-                own: f.optional && kind == crate::hir::AdtKind::Class,
+                own: f.optional && kind == crate::hir::AdtKind::Class && !f.declared_only,
                 place,
                 guard: None,
             };

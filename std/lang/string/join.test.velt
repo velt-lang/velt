@@ -120,6 +120,33 @@ describe("join", () => {
     expect(wide.length).toBe(4);
   });
 
+  it("gives a long text that is not ASCII the units of its pieces and separators", () => {
+    // Pieces of every form: static literals, inline wide strings (up to 22 bytes), heap strings,
+    // slices, and characters of 2, 3 and 4 bytes (a 4-byte one is two units); separators ASCII
+    // and not. The result is a heap buffer whose unit count (the high half of its second word)
+    // the join sums from its pieces (#5208).
+    const heap = "x".repeat(30) + "é中😀";
+    const slice = heap.slice(28);
+    const pieces: string[] = ["ascii", "é", "中文", "😀", "a😀b", "フレームワーク", heap, slice];
+    for (const sep of ["", ",", "—", "😀", "<tr>"]) {
+      for (let k: usize = 1; k <= pieces.length; k++) {
+        const parts: string[] = [];
+        for (let i: usize = 0; i < k; i++) {
+          parts.push(pieces[(i * 5 + k) % pieces.length]);
+        }
+        parts.push("Additional fortune added at request time.");
+        const joined = parts.join(sep);
+        const model = joinedUnits(parts, sep);
+        expect(units(joined)).toEqual(model);
+        expect(strWord1(joined) >> 32).toBe(model.length as u64);
+        // Slices and positions read the count: a slice at every unit matches the model's tail.
+        for (let at: usize = 0; at < model.length; at += 7) {
+          expect(units(joined.slice(at as i64))).toEqual(model.slice(at as i64));
+        }
+      }
+    }
+  });
+
   it("gives no part the empty string and one part that string", () => {
     const none: string[] = [];
     expect(none.join("-")).toBe("");

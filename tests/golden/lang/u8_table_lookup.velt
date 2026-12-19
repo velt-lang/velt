@@ -1,0 +1,47 @@
+// Lookups by a `u8` index into a table built by `push` and then written where a write may
+// append (reverse-complement's complement table, #5200). A release build reads a table of 256 or
+// more entries without a check per lookup; a shorter table still stops at the first index past
+// its end, with the length it has after its appends.
+function table(n: number, from: string): u8[] {
+  const t: u8[] = [];
+  for (let c = 0; c < n; c++) {
+    t.push(c as u8);
+  }
+  for (let i = 0; i < from.length; i++) {
+    const up = from.charCodeAt(i);
+    t[up as usize] = (up + 1) as u8;
+    // At the length, this write appends.
+    t[(up + 32) as usize] = (up + 33) as u8;
+  }
+  return t;
+}
+
+function complement(buf: u8[], map: u8[]): void {
+  for (let i: usize = 0; i < buf.length; i++) {
+    buf[i] = map[buf[i] as usize];
+  }
+}
+
+function checksum(buf: u8[]): number {
+  let s = 0;
+  for (const b of buf) {
+    s = (s * 31 + b) % 1000003;
+  }
+  return s;
+}
+
+function main(): void {
+  // 255 pushed, then 223 + 32 = 255 appends: 256 entries.
+  const full = table(255, "ABß");
+  const buf: u8[] = [];
+  for (let i = 0; i < 300; i++) {
+    buf.push((i * 7) as u8);
+  }
+  complement(buf, full);
+  console.log(full.length, checksum(buf), buf[0], buf[1], buf[255]);
+  // 97 pushed, then "a" and "b" append: 99 entries.
+  const short = table(97, "AB");
+  const bytes: u8[] = [10, 98, 66, 150, 5];
+  complement(bytes, short);
+  console.log("not reached");
+}

@@ -12,6 +12,7 @@
 
 import { BodyStream } from "velt/net/http";
 import { TcpStream } from "velt/net";
+import { WebSocket } from "velt/net/websocket";
 import { AbortController, AbortSignal } from "velt/task";
 import { EventStream } from "../event_stream";
 import { lengthValue } from "../fields";
@@ -65,6 +66,9 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
   noBody: bool = false;
   /// The connection was switched to another protocol (`upgrade`): the server lets it go.
   private switched: bool = false;
+  /// The WebSocket the handler accepted on the switched connection (websocket/failed.velt): it
+  /// is closed with 1011 if the handler then fails.
+  socket: WebSocket | null = null;
   private conn: TcpStream;
   /**
    * What the request's signal (made when first asked for) follows: the client going away

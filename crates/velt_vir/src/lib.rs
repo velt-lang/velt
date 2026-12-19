@@ -282,6 +282,9 @@ pub struct LowerOptions<'a> {
     /// `velt_simd_has_<ext>` is false in this build, so what only such a check reaches is not
     /// lowered (lower/cpu_checks.rs). `false` leaves only the target's architecture to decide.
     pub no_cpu_extensions: bool,
+    /// The code generator gives calls no cleanup pads on this target (Cranelift on Windows x64,
+    /// #2979): calls get no unwind edges, and `velt_eh_pads()` ([`eh::PADS`]) is false.
+    pub no_cleanup_pads: bool,
     /// The counted types of the previous version of this program ([`lower_seeded`], `velt dev`):
     /// the first pass starts from them, so it is often the only one.
     pub counted_seed: Option<&'a CountedSeed>,
@@ -302,10 +305,16 @@ pub struct LowerOptions<'a> {
     /// (`heap_end`), and every exit runs them first (`heap_exit`, which `velt_opt::heap_calls`
     /// calls in place of `endProcess`). Off, the program is the same without them.
     pub heap_checks: bool,
-    /// Record what the cycle analysis needs in every pass (closure environments, generator
-    /// frames), for [`lower_with_cycle_sites`]. Off, nothing is recorded that is not needed
-    /// anyway; the program is the same either way.
+    /// Record where each cycle-capable type's values are made (allocation sites), for
+    /// [`lower_with_cycle_sites`]. The facts the cycle analysis itself reads (closure
+    /// environments, interface tables, generator frames) are recorded in every build; the
+    /// program is the same either way.
     pub cycle_sites: bool,
+    /// This lowering is of the program the user built, not of a build the compiler makes for
+    /// itself (a source generator's host, a prebuilt std object): with `VELT_DEBUG_COUNTED` or
+    /// `VELT_DEBUG_PROXY` set, it prints its counted, weak-capable, cycle-capable and proxiable
+    /// types. Off, nothing is printed, so those lines are always the program's own (#3633).
+    pub debug_report: bool,
 }
 
 /// A cycle-capable entry of a program, for the `perf/cycle-capable` lint

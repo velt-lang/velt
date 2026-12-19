@@ -1,0 +1,64 @@
+// A field a class only declares (`declare x?: T`, a bodyless optional method) becomes the
+// object's last key when the program assigns it, as in Node: printing, `Object.keys`,
+// `for...in`, `JSON.stringify` and spreads list it there, through the class, a base class and
+// an `any`.
+interface HasA {
+  a: number;
+  tag(): string;
+}
+class C implements HasA {
+  declare d?: number;
+  declare e?: string;
+  a = 1;
+  tag(): string {
+    return "c";
+  }
+}
+class S extends C {
+  b = 2;
+  constructor() {
+    super();
+  }
+}
+// A base constructor assigns one before the subclass defines its own fields.
+class B0 {
+  declare z?: number;
+  x = 0;
+  constructor() {
+    this.z = 7;
+  }
+}
+class D0 extends B0 {
+  y = 1;
+}
+// An optional field the class defines is a key from the start: assigning it moves nothing.
+class K {
+  declare q?: number;
+  o?: number;
+  p = 1;
+  hook?(n: number): number;
+}
+const s = new S();
+console.log(s, Object.keys(s));
+// Through a base class and an interface: the dynamic class's keys, the absent ones left out.
+const c0: C = new S();
+const h0: HasA = new S();
+console.log(Object.keys(c0), Object.keys(h0));
+for (const k in c0) console.log("in c0:", k);
+s.e = "e";
+s.d = 4;
+console.log(s, Object.keys(s), JSON.stringify(s), { ...s });
+for (const k in s) console.log(k);
+s.e = "again";
+console.log(Object.keys(s));
+const c: C = s;
+console.log(c, Object.keys(c), JSON.stringify(c));
+const a: any = s;
+console.log(a, Object.keys(a), JSON.stringify(a));
+const d0 = new D0();
+console.log(d0, Object.keys(d0), JSON.stringify(d0), { ...d0 });
+const k = new K();
+k.o = 2;
+k.q = 3;
+k.hook = (n: number) => n + 1;
+console.log(Object.keys(k), k.o, k.q, k.hook(1));

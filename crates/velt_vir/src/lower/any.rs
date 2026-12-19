@@ -653,13 +653,12 @@ impl FnLower<'_, '_> {
             None => self.cx.any_tag(t),
         };
         let msg = format!(
-            "TypeError: {}the value is not an {} (it is {})",
+            "{}the value is not an {} (it is {})",
             self.any_context_words(),
             self.any_target_name(ty),
             FOUND[tag as usize]
         );
-        self.panic_msg(&msg);
-        self.terminate(Terminator::Unreachable);
+        self.cast_failed(&msg);
         let next = self.new_block();
         self.switch_to(next);
     }
