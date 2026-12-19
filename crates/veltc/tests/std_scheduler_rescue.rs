@@ -879,12 +879,18 @@ fn worker_0_woken_but_not_run_yet_still_relaxes() {
 /// `runs` runs of [`SLEEPER_ON_SPARE`] with `env` set: its lines, and in each run where the monitor
 /// asked worker 0 to relax before the carried sleep was due (`asked-carrying`), worker 0 lazy
 /// again after the first round (the second round's rescue turns the locks on again); one such run
-/// at least.
+/// at least, in up to `4 * runs` runs.
 fn sleeper_rounds(runs: usize, env: &[(&str, &str)]) {
     let dir = test_dir::TestDir::new();
     let exe = build_std(dir.path(), "sleeper_on_spare", SLEEPER_ON_SPARE);
     let mut counted = 0;
-    for i in 0..runs {
+    // On a loaded runner every one of `runs` runs can have its spare answer after the 300 ms (a
+    // Windows runner under load: none of 5 with the hold): more runs, up to four times as many,
+    // until one counts.
+    let most = 4 * runs;
+    let mut i = 0;
+    while i < runs || (counted == 0 && i < most) {
+        i += 1;
         let r = run_with(&exe, "1", env);
         let what = format!("run {i}");
         check(&r, &what, "slept 0\nround 0\nwoke 1\nround 1\n", 0);
@@ -899,7 +905,7 @@ fn sleeper_rounds(runs: usize, env: &[(&str, &str)]) {
     }
     assert!(
         counted > 0,
-        "no run of {runs} asked worker 0 to relax before the carried sleep was due"
+        "no run of {i} asked worker 0 to relax before the carried sleep was due"
     );
 }
 
