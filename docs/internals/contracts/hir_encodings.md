@@ -297,6 +297,25 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   check when the body may replace, remove or move what a borrowing binding refers to, such as
   `xs[i] = …`): each `UseMode::Borrow` binding takes a share of the part it binds, owned by the
   iteration, so the old element stays alive while the binding does, as in JS.
+  `elems_stay: true` (only with `consume: false`; set by the exclusive-access check): the
+  elements are class instances and the body removes or overwrites no element of any array that
+  may hold them (`xs[i] = …`, `pop`, `truncate`, `length = …`; `push` is fine) and runs no code
+  of the program (no call but intrinsics that run none, no constructor, no `await` or `yield`).
+  A loop that holds its own reference to the array may then bind each element without a share:
+  that reference keeps the elements alive.
+- Cursor locals (`LocalDef::cursor`, set by the exclusive-access check): a `let` of a class type
+  (or `C | null`) in a function without captures whose every initializer and assigned value is
+  `null`, a param (one the body never assigns nor moves elsewhere), or a borrowed place reached
+  from such a param or from the local itself (`p = p.next`), in a body that writes no field or
+  element of a non-scalar type and runs no code of the program (as for `elems_stay`). Everything
+  it can point to is then kept alive by the params. Its `Let` initializer and assigned values are
+  borrowed places (`UseMode::Borrow`; an owned param moved into it is borrowed instead and
+  dropped by the frame as usual), its other uses that would move it are `Intrinsic::Share` of it,
+  and lowering never drops it: assignments are plain pointer copies. A by-reference `const` of a
+  class instance (`LetPat` binding by `UseMode::Borrow`, `const cur = queue[head]`) is marked
+  too when the rest of its block writes no field or element of a non-scalar type and runs no
+  code of the program, in a function without closures: lowering then takes no share of it even
+  through a counted object or array.
 - `for...of` over an iterable (a type with `[Symbol.iterator]()`, docs/internals/design/
   iteration.md) has no HIR form of its own: sema emits a `Block` with `let <iterator@N> =
   src[Symbol.iterator]()`, a `<open@N>` flag and a `Try { finally }` around a `While` that calls

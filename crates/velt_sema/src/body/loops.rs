@@ -421,6 +421,7 @@ impl FnCx<'_, '_> {
             body: b,
             consume,
             share_elems: false,
+            elems_stay: false,
         };
         Self::push(out, f, p.span);
     }

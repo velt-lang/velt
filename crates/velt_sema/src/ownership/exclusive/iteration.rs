@@ -78,9 +78,9 @@ pub(super) fn modified_while_iterating(
     text: &str,
     at: Span,
 ) -> Option<Diagnostic> {
-    let hit = uses
-        .iter()
-        .find(|u| u.access != Access::Shared && contains(&u.place, iter))?;
+    let hit = uses.iter().find(|u| {
+        u.access != Access::Shared && contains(&u.place, iter) && !through_pushed(u, iter)
+    })?;
     let verb = match hit.access {
         Access::Move => "move",
         _ => "modify",
@@ -98,6 +98,18 @@ pub(super) fn modified_while_iterating(
             "the loop points into `{text}` until it ends; collect the changes and apply them after the loop, or loop over indexes (`for (let i = 0; i < {text}.length; i++)`)"
         )),
     )
+}
+
+/// Is `iter` reached through an object in the array `u` pushes to (`for (const nb of
+/// cur.next) { queue.push(nb) }` with `const cur = queue[head]`)? A push moves the element
+/// pointers, not the objects, and the array the loop holds is in the object.
+fn through_pushed(u: &Use, iter: &Place) -> bool {
+    let n = u.place.proj.len();
+    u.grows
+        && u.place.root == iter.root
+        && iter.proj.len() > n + 1
+        && iter.proj.starts_with(&u.place.proj)
+        && iter.proj[n] == Proj::Index
 }
 
 /// Does the loop body (its `uses`) replace, remove or move what a borrowing binding of

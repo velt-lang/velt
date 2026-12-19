@@ -1,0 +1,100 @@
+// Variables that walk a structure from a param (`p = p.next`, `cur = cur.parent`) read the same
+// objects whether they hold a count or not; one that may outlive what it walks, or walks while
+// links change, keeps counting. Each walk reads every node it reaches.
+class Node {
+  v: number;
+  next: Node | null = null;
+  kids: Node[] = [];
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+function chain(n: number): Node {
+  const head = new Node(0);
+  let tail = head;
+  for (let i = 1; i < n; i++) {
+    const nd = new Node(i);
+    tail.next = nd;
+    tail = nd;
+  }
+  return head;
+}
+
+function sum(head: Node | null): number {
+  let s = 0;
+  let p = head;
+  while (p !== null) {
+    s += p.v;
+    p = p.next;
+  }
+  return s;
+}
+
+async function sumAsync(head: Node | null): Promise<number> {
+  let s = 0;
+  let p = head;
+  while (p !== null) {
+    s += p.v;
+    p = p.next;
+  }
+  return s;
+}
+
+function last(head: Node): Node {
+  let p = head;
+  while (p.next !== null) {
+    p = p.next;
+  }
+  return p;
+}
+
+function deepest(t: Node): number {
+  let cur = t;
+  let depth = 0;
+  while (cur.kids.length > 0) {
+    cur = cur.kids[cur.kids.length - 1];
+    depth++;
+  }
+  return depth * 100 + cur.v;
+}
+
+// Unlinks as it walks: each node it leaves may be freed, the walker keeps its own count.
+function cut(head: Node): number {
+  let s = 0;
+  let p: Node | null = head;
+  while (p !== null) {
+    s += p.v;
+    const q: Node | null = p.next;
+    p.next = null;
+    p = q;
+  }
+  return s;
+}
+
+// Unlinks the node it points to through the param before reading it: the node's only other
+// reference goes, the walker's own count keeps it.
+function unlinkAhead(head: Node): number {
+  let s = 0;
+  let p: Node | null = head.next;
+  while (p !== null) {
+    head.next = p.next;
+    s += p.v;
+    p = head.next;
+  }
+  return s;
+}
+
+async function main() {
+  const c = chain(10);
+  console.log(sum(c), await sumAsync(c), sum(null));
+  const end = last(c);
+  console.log(end.v, sum(c.next));
+  const t = new Node(1);
+  t.kids.push(new Node(2));
+  t.kids[0].kids.push(new Node(3), new Node(4));
+  console.log(deepest(t), deepest(t.kids[0].kids[0]));
+  console.log(cut(chain(5)), sum(c));
+  const u = chain(6);
+  console.log(unlinkAhead(u), sum(u));
+}

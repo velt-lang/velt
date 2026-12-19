@@ -491,8 +491,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     t => (t, false),
                 };
                 let vir = (vt != Ty::Unit).then(|| self.new_local(vt, Some(ld.name.clone())));
-                let droppable = cell || vir.is_some() && !by_ref && self.cx.needs_drop(ty);
+                let cursor = ld.cursor.then(|| self.bare_cursor(t, cell));
+                let bare = cursor == Some(true);
+                let droppable = cell || vir.is_some() && !by_ref && !bare && self.cx.needs_drop(ty);
                 let mut li = LInfo::new(vir, ty, indirect, droppable, LState::Uninit);
+                li.cursor = cursor;
                 li.cell = cell;
                 li.in_cell = cell;
                 li.fixed = !ld.mutable && !cell && !by_ref && !ld.weak;
@@ -690,6 +693,7 @@ impl LInfo {
             gen: None,
             fixed: false,
             weak: None,
+            cursor: None,
         }
     }
 }
