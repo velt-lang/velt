@@ -5,13 +5,7 @@
 import { IoError } from "velt/io";
 import { variant } from "velt/compiler";
 import { listen, listenTls, reusePortSpreads, spreadsConnections, TcpListener } from "velt/net";
-import {
-  AbortController,
-  AbortSignal,
-  TaskScope,
-  taskScope,
-  workerCount,
-} from "velt/task";
+import { AbortController, AbortSignal, TaskScope, taskScope, workerCount } from "velt/task";
 import { drained, joinStop } from "velt/dev";
 import { delay } from "velt/time";
 import { WebSocketKeepAlive } from "velt/net/websocket";
@@ -318,7 +312,20 @@ async function acceptEach<E>(
       for (let n: i64 = 0; n < workers; n++) {
         const l = n == 0 || others.length == 0 ? listener : others[n - 1];
         const loop = spawn(
-          acceptOn(l, n, workers, handler, maxHead, maxBody, idle, limits, stopped, false, h2, secure),
+          acceptOn(
+            l,
+            n,
+            workers,
+            handler,
+            maxHead,
+            maxBody,
+            idle,
+            limits,
+            stopped,
+            false,
+            h2,
+            secure,
+          ),
           { worker: n },
         );
         const task = scope.spawn(loop);
@@ -409,4 +416,3 @@ async function guarded(served: Promise<void>): Promise<void> {
     await served;
   } catch (e) {}
 }
-
