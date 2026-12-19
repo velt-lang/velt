@@ -80,7 +80,12 @@ export async function connection<E>(
         if (headStart >= 0 && headStart + limits.headMs < deadline) {
           deadline = headStart + limits.headMs;
         }
-        if (!(await waits.readable(conn, deadline, stopped))) {
+        // `waits.readable`, written out: a wake polls the socket's wait directly.
+        const armed = waits.armedFor(deadline, stopped);
+        const input =
+          (armed != null && (await conn.readableWithin(-1, armed))) ||
+          (await waits.slow(conn, deadline, stopped));
+        if (!input) {
           if (headStart >= 0 && Date.now() >= headStart + limits.headMs && !stopped.aborted) {
             res.begin(false, true);
             res.status(408);

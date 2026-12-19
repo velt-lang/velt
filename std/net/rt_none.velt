@@ -5,6 +5,8 @@
 // finds none (`EBADF`, as for a closed handle). The names and signatures are
 // std/net/tcp_sched.velt's.
 
+import { IoError } from "velt/io/error";
+import { ioError } from "velt/native/error";
 import { IoResult } from "velt/native/result";
 import { IoStatus } from "velt/native/status";
 
@@ -92,6 +94,16 @@ export async function tcpDrained(s: u64, max: u64): Promise<IoStatus> {
 
 export async function tcpReadableWithin(s: u64, ms: i64, signal: u64): Promise<IoResult<u8>> {
   return noStream<u8>(0);
+}
+
+/** No stream exists in this build: none is TLS. */
+export function tcpIsTls(s: u64): bool {
+  return false;
+}
+
+/** No stream exists in this build: throws `EBADF`. */
+export async function tcpReadableUntil(h: u64, signal: u64): Promise<bool> throws IoError {
+  throw ioError(16, "handle is closed");
 }
 
 export async function tcpWriteRange(s: u64, data: u8[], start: u64, end: u64): Promise<IoStatus> {
