@@ -34,6 +34,7 @@ mod bound_values;
 mod catch_any;
 pub(crate) mod catch_kept;
 pub(super) mod concat_hint;
+mod left_out_slots;
 mod lit_members;
 mod literal_canon;
 mod never_call;
