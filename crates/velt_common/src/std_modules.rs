@@ -81,6 +81,7 @@ table! {
     prelude_process => "prelude/process",
     prelude_promise => "prelude/promise",
     prelude_record => "prelude/record",
+    prelude_record_walk => "prelude/record_walk",
     prelude_async_generator => "prelude/async_generator",
     prelude_atomic => "prelude/atomic",
     prelude_sync => "prelude/sync",

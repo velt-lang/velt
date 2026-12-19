@@ -1,0 +1,29 @@
+plain a,b,c {"a":1,"b":2,"c":3}
+added a,b {"a":1,"b":2,"z":9}
+deleted ahead a,c {"a":1,"c":3}
+deleted and added again a,b,c {"a":1,"c":3,"b":5}
+current deleted and added again a,b {"b":2,"a":7}
+assigned a,b {"a":10,"b":20}
+newest deleted a,b {"a":1,"b":2}
+index keys 1,2,b {"1":4,"2":2,"b":1,"x":1}
+turns unordered b,a {"0":0,"b":1,"a":2}
+nulls a,b,c {"a":null,"b":null,"c":""}
+compacted k0,k18,k19 k0,k18,k19,late
+nested aa,ab,ac,ba,bb,bc,ca,cb,cc
+labels aa,ba
+return b -
+closures a,b,c
+call x!,y! 1
+live added a,b,c, {"a":10,"b":20,"c":30,"z":9,"y":8}
+live grown h6;h7; 42
+live break true true
+live reassigned ab {"x":1,"y":2,"z":3}
+live index keys 2ba {"2":2,"b":1,"a":3,"x":3}
+undefined values ba?c 3
+inline deleted and added again a,b,c {"a":1,"c":3,"b":5}
+reassigned with a key list p,q {"other":1}
+getter deleted and added again a,b,c 0
+view getter abc
+view setter abc
+proxy get abc
+getter record read once ab 1
