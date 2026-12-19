@@ -354,6 +354,41 @@ fn a_program_with_executor_internals_links_no_executor_object() {
     assert!(!linked(&signal), "{}", text(&signal.stderr));
 }
 
+/// A program that installs a value on the workers (velt/task, #5224).
+const INSTALL: &str = r#"import { installOnWorkers } from "velt/task";
+
+async function main() {
+  const inst = installOnWorkers((k: number): number => k + 1);
+  const r = await inst.spawnOn(0, async (f: (k: number) => number): Promise<number> => f(1));
+  console.log(`worker answered ${r}`);
+}
+
+await main();
+"#;
+
+/// A program that installs on the workers loads the isolates' modules, private to the executor's
+/// object (velt_common `prebuilt.rs`), so it compiles the executor with them in place of the
+/// object, whose isolate hooks are those of a program without isolates; and its snapshot of
+/// module state runs on wasm32, where the copy glue's call by address once trapped.
+#[test]
+fn a_program_that_installs_on_the_workers_links_no_executor_object() {
+    if !ready() {
+        return;
+    }
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    velt(dir, "a.velt", TASKS, &[], &[FILL]);
+    assert!(linked(&velt(dir, "a.velt", TASKS, &[], &[])));
+    let install = velt(dir, "i.velt", INSTALL, &[], &[]);
+    assert_eq!(
+        text(&install.stdout),
+        "worker answered 2\n",
+        "{}",
+        text(&install.stderr)
+    );
+    assert!(!linked(&install), "{}", text(&install.stderr));
+}
+
 /// A debug build that links the object checks cells in the executor's table, as one that
 /// compiles the executor does: through the object's hooks, never the runtime's `velt_rt_cell_*`,
 /// which key a cell's owner by the runtime's task (0 for every task of this executor).

@@ -1,7 +1,9 @@
 // velt/lang/hooks (tests): where entries of function properties go (fn_props_open.velt, #5224),
 // run by `velt test std/`. Keys and entries are made-up addresses (multiples of 8): nothing here
-// reads an entry.
+// reads an entry. Each test notes the use "isolates", as `installOnWorkers` does: the isolates'
+// maps are compiled in only where a program notes it (fn_props_here.velt).
 import { describe, expect, it } from "velt/test";
+import { noteStdUse } from "velt/lang/intrinsics";
 import { propsField } from "velt/lang/hooks/fn_props_core";
 import { setIdsHere, setPropsMine } from "velt/lang/hooks/fn_props_here";
 import { mapGet, mapRemove } from "velt/lang/hooks/fn_props_map";
@@ -21,6 +23,7 @@ const ENTRY: usize = 0x7f00_0000_1000;
 
 describe("fn_props_open", () => {
   it("keeps an isolate's entries in its own map, found without the lock", () => {
+    noteStdUse("isolates");
     const mine = alloc(8);
     const ids = alloc(8);
     setPropsMine(mine);
@@ -50,6 +53,7 @@ describe("fn_props_open", () => {
   });
 
   it("finds the process's entries from an isolate, and adds outside one to the process's", () => {
+    noteStdUse("isolates");
     const mine = alloc(8);
     setPropsMine(mine);
     // Outside a poll of the isolate (no identities field here): the process's map.

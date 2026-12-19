@@ -1,7 +1,11 @@
 // velt/task (internal): values installed on the workers (#5224), each worker with its own copy of
 // the value and of the program's module state, and tasks started in that copy.
 
-import { schedIsolateAsk, schedIsolateNext } from "velt/lang/hooks/sched";
+import { schedIsolateAsk } from "velt/lang/hooks/sched";
+// Imported from its own module, not through the executor's hooks: a program that installs loads
+// the isolates' modules, so on WebAssembly it compiles the executor with them in place of the
+// executor's object (velt_common `prebuilt.rs`).
+import { next as isolateNext } from "velt/lang/hooks/sched_isolate_pin";
 import { noInline, noteStdUse, workerInstall } from "velt/lang/intrinsics";
 
 /**
@@ -55,7 +59,7 @@ export class Installed<T> {
    * on that worker, with the same copies.
    */
   spawnOn<R>(worker: i64, run: (value: T) => Promise<R>): Promise<R> {
-    schedIsolateNext();
+    isolateNext();
     return spawn(start(this.id, run), { worker: worker });
   }
 }
