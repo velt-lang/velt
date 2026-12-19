@@ -155,7 +155,8 @@ impl FnCx<'_, '_> {
                 }
                 if !*is_await
                     && (self.for_in_nullable(*kind, pattern, iter, body, label, span, out)
-                        || self.for_in_proxy(*kind, pattern, iter, body, label, span, out))
+                        || self.for_in_proxy(*kind, pattern, iter, body, label, span, out)
+                        || self.for_in_record(*kind, pattern, iter, body, label, span, out))
                 {
                     return;
                 }
