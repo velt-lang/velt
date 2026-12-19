@@ -141,6 +141,13 @@ fn constants_of_pure_std_calls_run_under_velt_dev() {
     let dev = reload_support::Dev::start_with_env(dir, &["-v"], &env);
     dev.wait_stdout(Default::default(), STD_UNDER_LOCK_OUT.trim_end())
         .unwrap_or_else(|e| panic!("{e}\n{}", dev.transcript()));
+    // The hook library's link runs in a process of its own, which outlives `velt dev` and writes
+    // into the test's build cache: the directory is removed only once it is done (-v says so).
+    dev.wait_stderr_any(
+        Default::default(),
+        &["hook library is linked", "hook library: "],
+    )
+    .unwrap_or_else(|e| panic!("{e}\n{}", dev.transcript()));
 }
 
 /// `toFixed(200)`, whose `RangeError` Node throws as the module starts, stays module state in
