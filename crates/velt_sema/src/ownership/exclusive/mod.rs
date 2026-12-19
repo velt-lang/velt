@@ -43,6 +43,7 @@
 mod captures;
 mod changed;
 mod conflict;
+mod elems_stay;
 mod groups;
 mod intrinsic_code;
 mod iteration;
@@ -582,10 +583,14 @@ impl VisitMut for Checker<'_, '_> {
                 body,
                 consume,
                 share_elems,
+                elems_stay,
                 ..
             } => {
                 if let Some((mut p, _)) = self.collector().place_of(iter) {
                     if !*consume {
+                        if let TyKind::Array(elem) = self.cx.ty.kind(iter.ty).clone() {
+                            *elems_stay = elems_stay::elems_stay(self.cx, body, elem);
+                        }
                         let text = place_text(self.cx, self.locals, iter);
                         let col = self.collector();
                         iteration::share_moved_iterated(&col, &p, self.soft, body);

@@ -68,6 +68,7 @@ impl FnLower<'_, '_> {
                 body,
                 consume,
                 share_elems,
+                ..
             } => self.for_of(label, binding, iter, body, *consume, *share_elems),
             S::Try {
                 body,

@@ -125,7 +125,7 @@ enums! {
         3 => Return(a),
         4 => If { cond, then, els },
         5 => While { label, cond, body, step },
-        6 => ForOf { label, binding, iter, body, consume, share_elems },
+        6 => ForOf { label, binding, iter, body, consume, share_elems, elems_stay },
         7 => Try { body, catch, finally },
         8 => Break(a),
         9 => Continue(a),

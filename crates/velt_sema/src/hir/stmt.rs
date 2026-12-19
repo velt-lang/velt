@@ -59,6 +59,12 @@ pub enum StmtKind {
         /// of what it binds, released with the iteration, as JS keeps the old element alive
         /// (hir_encodings.md). Set by the exclusive-access check; `false` everywhere else.
         share_elems: bool,
+        /// The elements are class instances and the body releases none of any array of their
+        /// type, through any reference, nor runs code that might (no call but known intrinsics,
+        /// no `await`): a loop that holds its own reference to the array (velt_vir
+        /// `for_of_shared`) binds each element without a share of its own. Set by the
+        /// exclusive-access check; `false` everywhere else.
+        elems_stay: bool,
     },
     /// `try { body } catch (e) { handler } finally { fin }`: the catch local has the union `body`
     /// can throw (`None` / `Never`: nothing is caught; see hir_encodings.md "Errors").
