@@ -141,3 +141,30 @@ export function order(log: string[]): VNode {
     </div>
   );
 }
+
+class Box {
+  v: any = "old";
+}
+let moduleV: any = "old";
+
+// Slots that only read a field, a module variable or a captured variable, before an attribute that
+// changes them: the reads come first, as with `tsc`'s calls.
+export function reads(): VNode {
+  const b = new Box();
+  moduleV = "old";
+  let el: VNode | null = <i>old</i>;
+  const set = (): string => {
+    b.v = "new";
+    moduleV = "new";
+    el = null;
+    return "a";
+  };
+  return (
+    <div>
+      {b.v}
+      {moduleV}
+      {el}
+      <span title={set()}>x</span>
+    </div>
+  );
+}

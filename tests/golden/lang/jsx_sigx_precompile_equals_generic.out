@@ -25,3 +25,5 @@ order: <div title="a1">t1<b>2</b><!--$c:1--><span title="a2">t2</span><section c
 same
 a1 t1 c1 a2 t2 c2 t3 t4 s1 t5 s2
 same order
+reads: <div>old<!--t-->old<i>old</i><span title="a">x</span></div>
+same

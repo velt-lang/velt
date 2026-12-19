@@ -50,3 +50,4 @@ const logB: string[] = [];
 check("order", off.order(logA), on.order(logB));
 console.log(logA.join(" "));
 console.log(logA.join(" ") == logB.join(" ") ? "same order" : `different order: ${logB.join(" ")}`);
+check("reads", off.reads(), on.reads());

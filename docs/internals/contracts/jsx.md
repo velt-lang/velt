@@ -400,6 +400,10 @@ contract where such a runtime differs from a provider:
   element's only such child is `jsxSoleChild(v)`, which renders it as `jsx()` renders an element's
   `children` prop (`null` and booleans as nothing). Text children are written through `jsxEscape`
   as above.
+- **Evaluation order** is the source order, as for `tsc`'s calls. `jsxTemplate(strings, slots)`
+  evaluates every string before the slots, so a slot that is not a literal and is followed by a
+  string that is not one either (a call, or a read of what the slot reads: `{b.v}<span
+  title={set()}>`) is bound to a temporary first, with the strings before it.
 - `jsxTextSeparator`, `jsxSoleEmpty` and `jsxVoidElements` are read as for a provider; the
   runtime's `Text` export, if any, is not (sigx's is a symbol).
 - `jsxTemplate` must take `(strings, slots)` with `slots` an array and `jsxEscape` one parameter

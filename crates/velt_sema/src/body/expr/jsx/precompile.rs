@@ -47,19 +47,8 @@ pub(super) struct Template {
     pub(super) sep: Option<String>,
     /// With a separator: the adjacent text children not written yet.
     pub(super) run: Vec<TextPart>,
-    /// Automatic runtimes: strings and slots bound in source order (`add_slot`), run before the
-    /// `jsxTemplate` call; `bound` strings are bound already.
-    pub(super) lets: Vec<hir::Stmt>,
-    pub(super) bound: usize,
-}
-
-/// Does `h` read a value without running code (a literal, a variable, a field of one)?
-fn pure(h: &hir::Expr) -> bool {
-    match &h.kind {
-        H::Lit(_) | H::Local(..) | H::Global(_) => true,
-        H::Field { base, .. } => pure(base),
-        _ => false,
-    }
+    /// Automatic runtimes: which slots are literals (`source_order`).
+    pub(super) literal_slots: Vec<bool>,
 }
 
 /// Is `tag` an HTML void element?
@@ -134,11 +123,46 @@ impl FnCx<'_, '_> {
         }
         let str_ = self.cx.ty.str_;
         let strings_ty = self.cx.ty.array(str_);
-        let strings = self.mk(H::ArrayLit(t.strings), strings_ty, el.span);
         let slots_ty = self.cx.ty.array(pc.slot);
+        let lets = match pc.automatic {
+            true => self.source_order(&mut t, el.span),
+            false => vec![],
+        };
+        let strings = self.mk(H::ArrayLit(t.strings), strings_ty, el.span);
         let slots = self.mk(H::ArrayLit(t.slots), slots_ty, el.span);
         let call = self.jsx_call(p, pc.template, "jsxTemplate", vec![strings, slots], el.span);
-        self.with_lets(t.lets, call)
+        self.with_lets(lets, call)
+    }
+
+    /// Temporaries that keep `tsc`'s source order for template `t` of an automatic runtime.
+    /// `jsxTemplate(strings, slots)` evaluates every string before the slots, while `tsc`'s `jsx()`
+    /// calls evaluate in source order; a slot that is not a literal then runs too late whenever a
+    /// later string is not a literal either (a call it would run after, or a read of what the slot
+    /// changes: `{b.v}<span title={set()}>`). Each such slot is bound, with the strings before it, in
+    /// source order; the strings after the last of them stay in place.
+    fn source_order(&mut self, t: &mut Template, span: Span) -> Vec<hir::Stmt> {
+        let mut lets = vec![];
+        let computed = |s: &hir::Expr| !matches!(s.kind, H::Lit(_));
+        // Slot `j` comes before string `j + 1`.
+        let Some(last) = t.strings.iter().rposition(computed) else {
+            return lets;
+        };
+        let mut bound = 0;
+        for j in 0..t.slots.len().min(last) {
+            if t.literal_slots[j] {
+                continue;
+            }
+            for i in bound..=j {
+                if computed(&t.strings[i]) {
+                    let s = std::mem::replace(&mut t.strings[i], self.str_lit("", span));
+                    t.strings[i] = self.temp("part", s, &mut lets);
+                }
+            }
+            bound = j + 1;
+            let h = std::mem::replace(&mut t.slots[j], self.str_lit("", span));
+            t.slots[j] = self.temp("slot", h, &mut lets);
+        }
+        lets
     }
 
     /// Write element `el` into `t`; false if its tag is unknown (reported).
@@ -346,7 +370,7 @@ impl FnCx<'_, '_> {
         let span = h.span;
         self.end_run(p, pc, t, span, true);
         self.end_string(p, pc, t, span);
-        let effects = !pure(&h);
+        t.literal_slots.push(matches!(h.kind, H::Lit(_)));
         let h = match pc.automatic {
             true => {
                 let note = format!(
@@ -354,22 +378,6 @@ impl FnCx<'_, '_> {
                     p.source
                 );
                 self.jsx_coerce(h, pc.slot, &note)
-            }
-            false => h,
-        };
-        let h = match pc.automatic && effects {
-            // `jsxTemplate(strings, slots)` evaluates every string before the slots; `tsc`'s
-            // `jsx()` calls evaluate in source order. So a slot that runs code is bound before the
-            // strings after it, with the strings before it.
-            true => {
-                for i in t.bound..t.strings.len() {
-                    if !matches!(t.strings[i].kind, H::Lit(_)) {
-                        let s = std::mem::replace(&mut t.strings[i], self.str_lit("", span));
-                        t.strings[i] = self.temp("part", s, &mut t.lets);
-                    }
-                }
-                t.bound = t.strings.len();
-                self.temp("slot", h, &mut t.lets)
             }
             false => h,
         };
