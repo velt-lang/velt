@@ -1,0 +1,14 @@
+b2 first caught true
+g1 ok 1 s | b1 caught true | b1g caught true
+g2 ok 2 x | b2 caught true | b2d caught true
+g3 ok 3 t | b3 caught true | b3h caught true
+g4 ok 4 1 | b4 caught true | b4f caught true
+good ok 1 2 m | deep caught true | tag caught true | miss caught true
+class caught true
+g1 ok 1 s | b1 caught true | b1g caught true
+g2 ok 2 x | b2 caught true | b2d caught true
+g3 ok 3 t | b3 caught true | b3h caught true
+g4 ok 4 1 | b4 caught true | b4f caught true
+good ok 1 2 m | deep caught true | tag caught true | miss caught true
+class caught true
+end
