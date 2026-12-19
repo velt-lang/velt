@@ -582,7 +582,6 @@ impl FnCx<'_, '_> {
             ) && !self.f.captures.iter().any(|c| c.inner == l);
             if own && self.cx.is_shared_value(h.ty) {
                 set_place_mode(&mut h, UseMode::Move);
-                *mode = UseMode::Move;
                 return h;
             }
         }
