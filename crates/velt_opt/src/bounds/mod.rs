@@ -44,6 +44,7 @@ use crate::visit::successors;
 
 mod addresses;
 mod domain;
+mod edges;
 mod fields;
 mod live;
 mod order;
@@ -52,8 +53,9 @@ mod terms;
 mod transfer;
 
 use domain::{meet, unsigned, widen, State, WIDEN_AFTER};
+use edges::{decide, edge_states};
 use terms::{frozen_fields, header_locals, pointer_reads};
-use transfer::{decide, edge_states, transfer_block, Cx};
+use transfer::{transfer_block, Cx};
 
 /// Decide the comparisons of `func`'s branches that earlier checks prove; returns whether any
 /// was decided.
