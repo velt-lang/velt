@@ -153,11 +153,24 @@ export function commitBuilder(buf: Mut<string>, n: usize, ascii: bool): void {
   if (n == 0) {
     return;
   }
+  const len = (strWord1(buf) & 0xffffffff) as usize;
+  // A local: a call among the arguments after the builder would make the compiler copy it.
+  const units = ascii ? n : countUnits((strWord0(buf) as usize) + len, n);
+  commitUnits(buf, n, units);
+}
+
+/**
+ * `commitBuilder` for a writer that knows the `units` UTF-16 units of the `n` bytes it wrote
+ * (std/lang/string/join.velt sums its pieces' counts), so nothing counts them again.
+ */
+export function commitUnits(buf: Mut<string>, n: usize, units: usize): void {
+  if (n == 0) {
+    return;
+  }
   let data = strWord0(buf) as usize;
   const w1 = strWord1(buf);
   const cap = strWord2(buf);
   const len = (w1 & 0xffffffff) as usize;
-  const units = ascii ? n : countUnits(data + len, n);
   if (units != n && (w1 >> 32) == (w1 & 0xffffffff)) {
     // The new text too moves behind the header, so the copy takes it.
     data = addHeader(data, cap as usize, len + n, cap as usize);

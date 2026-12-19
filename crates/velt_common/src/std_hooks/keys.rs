@@ -82,6 +82,7 @@ keys! {
     record_at => "RECORD_AT", "recordAt";
     record_decoded => "RECORD_DECODED", "recordDecoded";
     record_delete => "RECORD_DELETE", "recordDelete";
+    record_delete_fresh => "RECORD_DELETE_FRESH", "recordDeleteFresh";
     record_entries => "RECORD_ENTRIES", "recordEntries";
     record_extend => "RECORD_EXTEND", "recordExtend";
     record_extend_from => "RECORD_EXTEND_FROM", "recordExtendFrom";

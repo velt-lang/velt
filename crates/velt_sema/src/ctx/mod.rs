@@ -93,6 +93,13 @@ pub(crate) struct Ctx<'m> {
     /// Where the unit being checked starts (`crate::units`): the passes after the bodies take
     /// their functions from here ([`Ctx::unit_fns`]). 0 in a whole-program check.
     pub unit_base: u32,
+    /// In a check of both units in one context (`VELT_UNITS=1`), where std's definitions end
+    /// once its bodies are checked (`crate::units::check_definitions`): the live walk takes the
+    /// program to start there (`body::lazy_std::walk_base`). 0 before, and in every other check.
+    pub both_std_end: u32,
+    /// An analysis whose answer is the program's, not std's own, is running in a check of both
+    /// units in one context: the live walk applies to it (`body::lazy_std::walk_base`).
+    pub program_walk: bool,
     /// Functions of std's unit whose bodies are checked for the program (`crate::units::glue`).
     pub unit_glue: FxHashSet<DefId>,
     pub wasm32: bool, // the target is wasm32 (`CheckOptions::wasm32`)
@@ -239,8 +246,9 @@ pub(crate) struct Ctx<'m> {
     /// lowering counts them from its first pass (`hir::Program::counted_objects`).
     pub counted_objects: Vec<TyId>,
     pub assigned_objects: FxHashSet<DefId>, // `hir::Program::assigned_objects` (finalize.rs)
-    pub weak_crossed: FxHashSet<DefId>,     // `hir::Program::weak_crossed` (known_weak.rs)
-    pub crossing_seen: FxHashSet<TyId>,     // the types `Ctx::note_crossing` walked
+    pub disposed_explicitly: FxHashSet<DefId>, // `hir::Program::disposed_explicitly` (dispose_call.rs)
+    pub weak_crossed: FxHashSet<DefId>,        // `hir::Program::weak_crossed` (known_weak.rs)
+    pub crossing_seen: FxHashSet<TyId>,        // the types `Ctx::note_crossing` walked
     pub unset_fields: FxHashSet<(DefId, u32)>, // `hir::Program::unset_fields` (ctor_reads)
     /// The method calls on `this` constructors make with fields not yet assigned (ctor_reads.rs).
     pub ctor_this_calls: Vec<crate::ctor_reads::ThisCall>,
@@ -414,6 +422,9 @@ pub(crate) struct Ctx<'m> {
     /// The order each object literal of a struct or object type checked so far writes its keys
     /// in (`hir::Program::key_orders`, #1593).
     pub key_orders: Vec<(DefId, Vec<u32>)>,
+    /// The classes whose objects carry their own key order (`key_order::ordered_classes_in`),
+    /// found once the classes are collected.
+    pub ordered_classes: Option<rustc_hash::FxHashSet<DefId>>,
     /// The literals checked so far that write their keys out of declaration order
     /// (`hir::Program::literal_orders`, #1593).
     pub literal_orders: Vec<(velt_common::Span, Vec<u32>)>,
@@ -501,6 +512,9 @@ pub(crate) struct Ctx<'m> {
     /// The classes extending each class, directly or not (`ownership::locked::regions`), built
     /// on first use once every class is known.
     pub subclasses: Option<FxHashMap<DefId, Vec<DefId>>>,
+    /// The defs that are object types, kept up to date as defs are made (`ctx/classes.rs`): a
+    /// cache, not saved with a unit.
+    pub(crate) adt_defs: std::cell::RefCell<classes::AdtDefs>,
     /// The member names symbols give (`crate::symbols`).
     pub symbol_keys: crate::symbols::KeyNames,
     /// Set while [`Ctx::match_context`] runs (`crate::infer`).

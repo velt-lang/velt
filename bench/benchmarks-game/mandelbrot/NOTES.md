@@ -17,6 +17,7 @@ PBM).
 | `main.velt` | idiomatic single-threaded Velt: one pixel at a time with early exit, bits packed into a `u8[]`, written with `stdout.write` |
 | `main_mt.velt` | `main.velt` with blocks of 16 rows rendered by spawned tasks, collected with `Promise.all` |
 | `main_opt.velt` | the Rust #4 shape on one thread: 8 pixels at a time in a Copy struct `F64x8` |
+| `main_opt_mt.velt` | the Rust #4 shape on all cores: `main_opt.velt`'s kernel, blocks of 16 rows rendered by spawned tasks, collected with `Promise.all` |
 
 The official files are unchanged apart from a first `// Source:` line (`_st.rs` and `main.go`:
 see below). `main.*` is the fastest published program, `main_st.*` the fastest
@@ -50,6 +51,9 @@ Timings are in [../RESULTS.md](../RESULTS.md).
 - **`main_mt.velt`** uses more CPU than `main.velt` (as Rust's multi-threaded program does over
   its single-threaded one): with all cores busy, the efficiency cores run the same rows more
   slowly.
+- **`main_opt_mt.velt`** is the program to compare with the multi-threaded Rust #4: `main_mt.velt`
+  executes 3.5× the instructions of `main_opt.velt` because of its scalar loop, not because of
+  the tasks.
 - **Output.** Every variant writes the bitmap with `stdout.write`, straight from the array. Peak
   RSS is about twice the 32 MB bitmap for `main` and `main_opt` (65 MB, Rust 32 MB): the bitmap
   grows by `push`, so its capacity runs ahead of its length.

@@ -1,0 +1,25 @@
+// velt/encoding/json (internal): the key order word of the objects `JSON.parse<T>` reads, when
+// each object of a type lists its keys in an order of its own (`Type.perObject`, #1593): the
+// readers generated per type (generate/read_object.velt) call this, so that the work is written
+// once here rather than as a line per field of every such type (#5116).
+//
+// The word holds the count of the listed keys in its low 4 bits and then each key's field index,
+// 4 bits each (key `k` in bits `4 + 4k`).
+
+/**
+ * The word `ord` of an object of `n` fields being read, without its count: the fields whose keys
+ * were read are in it (set in `got`, bit `i` for field `i`), the next one goes at bit `sh`. Adds
+ * the fields no key named after them, in declaration order (called when a key was missing: an
+ * absent optional field).
+ */
+export function jsonKeysFilled(ord: u64, got: u64, sh: u64, n: u64): u64 {
+  let out = ord;
+  let at = sh;
+  for (let i: u64 = 0; i < n; i++) {
+    if (((got >> i) & 1) == 0) {
+      out = out | (i << at);
+      at += 4;
+    }
+  }
+  return out;
+}

@@ -190,6 +190,8 @@ impl Ctx<'_> {
             return self.ty.error;
         }
         let t = self.anon_type_with(&out, env.module);
+        // A written type of several call signatures (`crate::call_sigs`) is an overload set.
+        self.overload_sets |= self.is_overload_set(t);
         self.declare_anon_fields(t, &spans);
         let str_ = self.ty.str_;
         for f in &out {
@@ -203,6 +205,7 @@ impl Ctx<'_> {
         let mut nothing: Option<Nothing> = None;
         let mut members = vec![];
         let mut void = false;
+        let mut sites = self.tracks_site_twins().then(Vec::new);
         for p in parts {
             let n = match p.kind {
                 ast::TypeExprKind::Null => Nothing::Null,
@@ -214,12 +217,13 @@ impl Ctx<'_> {
                     Nothing::Undefined
                 }
                 _ => {
-                    members.push(self.resolve_type(p, env));
+                    members.push(self.resolve_member_sites(p, env, &mut sites));
                     continue;
                 }
             };
             nothing = Some(nothing.map_or(n, |m| m.join(n)));
         }
+        self.join_site_twins(&members, sites);
         let u = self.union_with(&members, nothing, t.span);
         match void && !members.is_empty() {
             true => self.ty.void_union(u),
@@ -602,8 +606,7 @@ impl Ctx<'_> {
             self.arity_error(name, arity, args.len(), t);
             return self.ty.error;
         }
-        // `Record<K, V>`: a concrete `K` must be a key here; a type parameter is checked per
-        // instantiation (`crate::record_keys`).
+        // `Record<K, V>`: a concrete `K` must be a key here, a type parameter per instantiation.
         let mut args = args;
         if Some(d) == self.prelude_adt("Record") {
             args[0] = self.number_key_as_string(args[0]);

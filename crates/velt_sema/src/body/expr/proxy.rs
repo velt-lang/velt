@@ -612,11 +612,11 @@ impl FnCx<'_, '_> {
         self.mk(kind, unit, span)
     }
 
-    /// `delete obj.k` / `delete obj[k]` where `obj` is an `any` or `object`: the prelude's
-    /// `anyDeleteMember(obj, key)` (a proxy runs its `deleteProperty` trap). `None` when `obj` is not
-    /// dynamic. In a program that defines properties (`Object.defineProperty`), a delete that
-    /// answers false (a function's property that is not configurable) throws Node's `TypeError`
-    /// here, where the program's `catch` takes it (modules are strict code).
+    /// `delete obj.k` / `delete obj[k]` where `obj` is an `any` or `object`: std's
+    /// `anyDeleteFault(obj, key)` (a proxy runs its `deleteProperty` trap), whose refusal is
+    /// Node's `TypeError` as a runtime fault. `None` when `obj` is not dynamic. In a program that
+    /// defines properties (`Object.defineProperty`, #2554) the refusal is thrown here instead, an
+    /// ordinary throw (modules are strict code).
     pub(super) fn dynamic_delete(
         &mut self,
         object: &ast::Expr,
@@ -656,20 +656,30 @@ impl FnCx<'_, '_> {
                 }
             }
         };
+        // Strict code: a refused delete (an array's `length`, a string's characters, a frozen
+        // object's key, a property `Object.defineProperty` made not configurable, a proxy's trap
+        // answering `false`) throws Node's `TypeError`, whose message std makes from the value it
+        // finds held (`anyDeleteRefused`). In a program that defines properties (#2554) the site
+        // throws it, an ordinary throw: the hook answers the message, or `""` when the key is
+        // gone. Anywhere else it is a runtime fault, as `ToString`'s and a proxy's own are
+        // (velt_common `std_hooks/text_faults.rs`, #3917): a `catch` of this function takes it,
+        // and no function's error type changes. With `Proxy` loaded that is the proxy hook, whose
+        // variant (velt_vir `fault_variants.rs`) throws it where such a `catch` is, and which
+        // passes a trap's own errors on as before.
         let (o, k) = (ty::Any::of(object.clone()), ty::Any::of(k));
+        if self.cx.objects.brands.added.is_empty() {
+            let call = match self.uses_proxy() {
+                true => hooks::any_delete_proxy(o, k),
+                false => hooks::any_delete_fault(o, k),
+            };
+            return Some(call.check(self, span));
+        }
         let call = match self.uses_proxy() {
-            true => hooks::any_delete_proxy(o, k),
-            false => hooks::any_delete_member(o, k),
+            true => hooks::any_delete_checked_proxy(o, k),
+            false => hooks::any_delete_checked(o, k),
         };
         let h = call.check(self, span);
-        if self.cx.objects.brands.added.is_empty() {
-            return Some(h);
-        }
-        let what = match key {
-            super::record::RecordKey::Name(p) => format!("'{}'", p.name),
-            _ => "of this value".to_string(),
-        };
-        Some(self.throw_if_false(h, &format!("Cannot delete property {what}"), span))
+        Some(self.throw_message(h, span))
     }
 
     /// `key in obj` where `obj` is an `any`: `Intrinsic::AnyHas` (a proxy runs its `has`

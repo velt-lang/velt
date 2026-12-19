@@ -1,0 +1,40 @@
+{"d":true,"b":"one"} d,b
+{"e":[1,2],"d":false,"c":null,"b":"two","a":2} e,d,c,b,a
+{"b":"th,r{e}e\"","a":3,"d":true} b,a,d
+{"c":"é日本😀,{","d":false,"b":"ü","e":[]} c,d,b,e
+{"a":5,"b":"five","c":"c","d":true,"e":[5]} a,b,c,d,e
+{"d":false,"b":"six2"} d,b
+[{"d":true,"b":"one"},{"e":[1,2],"d":false,"c":null,"b":"two","a":2},{"b":"th,r{e}e\"","a":3,"d":true},{"c":"é日本😀,{","d":false,"b":"ü","e":[]},{"a":5,"b":"five","c":"c","d":true,"e":[5]},{"d":false,"b":"six2"}]
+{
+  "e": [
+    1,
+    2
+  ],
+  "d": false,
+  "c": null,
+  "b": "two",
+  "a": 2
+}
+in c
+in d
+in b
+in e
+{ b: 'th,r{e}e"', a: 3, d: true }
+{"c":"é日本😀,{","d":false,"b":"ü","e":[]} c,d,b,e
+{"d":true,"b":"one","a":10,"c":"late"}
+true {"tags":{"t1":{"y":"ty","x":1}},"list":[{"x":2,"y":"a"},{"y":"b","x":3}],"inner":{"y":"in","x":4},"name":"outer"}
+{
+  tags: { t1: { y: 'ty', x: 1 } },
+  list: [ { x: 2, y: 'a' }, { y: 'b', x: 3 } ],
+  inner: { y: 'in', x: 4 },
+  name: 'outer'
+}
+{"tree":{"kids":[{"kids":[],"label":"leaf"}],"label":"root"},"w":1}
+toJSON 4
+toJSON 3
+{"t":"stamp 4","q":"qq","s":"stamp 3","p":7}
+toJSON 4
+toJSON 3
+{"t":"stamp 4","q":"qq","s":"stamp 3","p":7} ,t,q,s,p
+{"e":[1,2],"d":false,"c":null,"b":"two","a":2} ,e,0,1,d,c,b,a
+{"d":false,"a":2,"b":"two"}

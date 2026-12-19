@@ -28,13 +28,13 @@ output at N = 1000 and the Rust output at N = 50,000,000 (`-0.169075164` / `-0.1
 
 Timings are in [../RESULTS.md](../RESULTS.md).
 
-- **`main.velt` (1.7× Rust CPU) is the loop shape, not the compiler.** Node #6 (and
+- **`main.velt` (1.27× Rust CPU) is the loop shape, not the compiler.** Node #6 (and
   `main.velt`) handles one pair at a time: distance → `sqrt` → divide → velocity update, one
   scalar `sqrt` + `fdiv` per pair on the critical path. Rust #3 first computes all 10 distance
   vectors, then all 10 magnitudes (independent, so LLVM emits 2-wide `fsqrt.2d` / `fdiv.2d`),
   then the updates. A Rust program with exactly the `main.velt` shape (`Vec<Box<Body>>`, the same
   loops) is slower than `main.velt`. The optimized inner pair loop has no bounds checks left.
-- **`main_opt.velt` (1.85×): arrays built with `push` in a loop stay in memory.** It uses the
+- **`main_opt.velt` (1.45×): arrays built with `push` in a loop stay in memory.** It uses the
   Rust #3 shape with `dPos: Vec3[]` and `mags: f64[]` created by `push`ing 10 elements in a
   loop, so the buffer pointer LLVM sees is a loop phi of `velt_heap_alloc` / `velt_heap_realloc`
   results, which its alias analysis does not see through: after LLVM unrolls the step loop, every

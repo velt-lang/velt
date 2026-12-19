@@ -1,0 +1,35 @@
+// velt/encoding/json (tests): white-box tests, run by `velt test std/`.
+//
+// The key order word's function the generated readers call (key_order.velt): the fields no key
+// named follow those read, in declaration order.
+import { describe, expect, it } from "velt/test";
+import { jsonKeysFilled } from "velt/encoding/json/key_order";
+
+/** The word's field indices in order, as text (`2,0,1`). */
+function indices(word: u64): string {
+  const out: string[] = [];
+  let rest = word >> 4;
+  for (let k: u64 = word & 15; k > 0; k--) {
+    out.push(`${rest & 15}`);
+    rest = rest >> 4;
+  }
+  return out.join(",");
+}
+
+describe("jsonKeysFilled", () => {
+  it("adds the fields no key named in declaration order", () => {
+    // Fields 3 and 1 read, in that order: the next goes at bit 12.
+    expect(indices(jsonKeysFilled(0x130, 0b01010, 12, 5) | 5)).toBe("3,1,0,2,4");
+    expect(indices(jsonKeysFilled(0, 0, 4, 3) | 3)).toBe("0,1,2");
+  });
+
+  it("adds nothing when every key was read", () => {
+    expect(jsonKeysFilled(0x1020, 0b111, 16, 3)).toBe(0x1020 as u64);
+  });
+
+  it("holds fifteen fields", () => {
+    expect(indices(jsonKeysFilled(0xe0, 0b100000000000000, 8, 15) | 15)).toBe(
+      "14,0,1,2,3,4,5,6,7,8,9,10,11,12,13",
+    );
+  });
+});

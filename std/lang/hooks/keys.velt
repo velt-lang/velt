@@ -131,6 +131,11 @@ export const RECORD_AT = Symbol("recordAt");
 export const RECORD_DECODED = Symbol("recordDecoded");
 /** `Record`: what `delete` does for the compiler. */
 export const RECORD_DELETE = Symbol("recordDelete");
+/**
+ * `Record`: `delete` of a key in the copy a rest pattern makes (`const { children, ...rest } = props`),
+ * which no one else holds and no live walk has started on.
+ */
+export const RECORD_DELETE_FRESH = Symbol("recordDeleteFresh");
 /** `Record`: what `entries` does for the compiler. */
 export const RECORD_ENTRIES = Symbol("recordEntries");
 /** `Record`: the map of a record's string-keyed entries, which generated comparisons compare. */

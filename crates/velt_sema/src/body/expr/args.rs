@@ -147,6 +147,8 @@ impl FnCx<'_, '_> {
         // as an `i32`), but the arguments' own types decide the slots. Error types are not
         // inferred from it (the `Promise<T>` an `await` expects may reject with anything).
         let mut context = slots.clone();
+        // A bare `T` result expected as `R | undefined`: an arrow may give `T = R`.
+        let ret_core = self.ret_core(c, exp);
         // A result expected as `R | undefined` (`topic = createTopic()` into a `Map.get`
         // result) infers from `R` when the callee's result has no nothing of its own.
         let exp = exp.map(|e| match self.cx.ty.core(e) {
@@ -180,7 +182,8 @@ impl FnCx<'_, '_> {
         }
         let args_before = self.cx.diags.len();
         self.cx.type_level.tuple_rest_miss = None;
-        let checked = self.args_in_rounds(c, &mut slots, &context, args, (collect, system, c_fn));
+        let flags = (collect, system, ret_core, c_fn);
+        let checked = self.args_in_rounds(c, &mut slots, &context, args, flags);
         self.c_args = CCall::No;
         let reported = self.cx.diags.len() > args_before;
         // An argument's `never` (`Promise.reject(e)`, a `never[]`) decides its slot before the
@@ -439,7 +442,7 @@ impl FnCx<'_, '_> {
         slots: &mut [Option<TyId>],
         context: &[Option<TyId>],
         args: &[ast::Expr],
-        (collect, system, c_fn): (bool, bool, CCall),
+        (collect, system, ret_core, c_fn): (bool, bool, Option<(usize, TyId)>, CCall),
     ) -> Vec<hir::Expr> {
         let order = self.arg_order(c, args, slots);
         // Slots fixed before any argument (explicit type arguments, the receiver's).
@@ -484,6 +487,8 @@ impl FnCx<'_, '_> {
             self.fix_for_context_sensitive(c, &args[i], p.ty, slots, &mut known);
             // `(rq, a: number) => …` for `(rq, ...args: A) => R`: `A = [number]` (`rest_tuple`).
             self.rest_tuple_slot(&args[i], p.ty, &mut known);
+            let owned = p.mode == PassMode::Owned;
+            self.arrow_result_core((&args[i], p.ty, owned), ret_core, slots, &mut known);
             let outer = self.cx.type_level.use_site.replace(args[i].span);
             let open = self.cx.has_tuple_rest_field(p.ty) && tuple_shaped(&args[i]);
             let shut = std::mem::replace(&mut self.cx.type_level.open_rest, open);
@@ -531,7 +536,6 @@ impl FnCx<'_, '_> {
                 None => self.method_value_arg(&args[i], expected),
                 Some(_) => None,
             };
-            let owned = p.mode == PassMode::Owned;
             // A closure created for the parameter throws into its site (`throws::fn_flows`).
             let site = self.param_site(p);
             let outer_target = self.set_target(site);
@@ -579,7 +583,7 @@ impl FnCx<'_, '_> {
             }
             let candidate = self.widened_candidate(c, &args[i], p.ty, h.ty);
             self.fresh_call |= self.gives_widening(c, &args[i], p.ty);
-            self.cx.match_ty(p.ty, candidate, slots);
+            self.match_arg(p.ty, candidate, slots);
             self.any_arg_error_slot(p.ty, h.ty, slots);
             self.infer_from_generic(p.ty, h.ty, slots);
             self.never_element(p.ty, h.ty, slots);

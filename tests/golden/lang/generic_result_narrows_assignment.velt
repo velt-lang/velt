@@ -1,0 +1,55 @@
+// A generic call whose result is its type parameter `T`, assigned where `T | undefined` is held
+// (a `Map.get` result, `let v = m.get(k)`): `T` is what the arrow argument gives, as in TS, so
+// the variable holds a value after the assignment (#4966). It stayed `string | undefined`
+// ("value of type `string | undefined` may be undefined" at `v.length`). An arrow that may
+// itself give `undefined` keeps `T` that union, and the value is tested before its use.
+function make<T>(f: () => T): T {
+  return f();
+}
+
+class Slot {
+  name?: string;
+}
+
+function reuse(m: Map<string, string>, k: string): number {
+  let v = m.get(k);
+  if (v === undefined) {
+    v = make(() => "made");
+  }
+  return v.length;
+}
+
+function reuseBlock(m: Map<string, string>, k: string): string {
+  let v = m.get(k);
+  if (v === undefined) {
+    v = make(() => {
+      const s = k + "!";
+      return s.toUpperCase();
+    });
+  }
+  return v.toLowerCase();
+}
+
+function maybe(m: Map<string, string>, k: string): string {
+  let v = m.get(k);
+  if (v === undefined) {
+    v = make(() => m.get(k + "x"));
+  }
+  return v === undefined ? "none" : v;
+}
+
+function main(): void {
+  const m = new Map<string, string>();
+  m.set("a", "kept");
+  m.set("bx", "other");
+  console.log(reuse(m, "a"), reuse(m, "b"));
+  console.log(reuseBlock(m, "a"), reuseBlock(m, "b"));
+  console.log(maybe(m, "a"), maybe(m, "b"), maybe(m, "c"));
+  const typed: string | undefined = make(() => "typed");
+  console.log(typed);
+  const s = new Slot();
+  s.name = make(() => "field");
+  console.log(s.name.length);
+}
+
+main();

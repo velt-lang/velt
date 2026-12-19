@@ -32,7 +32,9 @@
 //! - A golden whose first lines contain `// requires: symlinks` is skipped where this process
 //!   cannot create symbolic links (Windows without Developer Mode or administrator rights);
 //!   `// requires: unix` is skipped on Windows (POSIX C functions, `velt/fs`'s fd API), and
-//!   `// requires: windows` everywhere else (Windows-only functions).
+//!   `// requires: windows` everywhere else (Windows-only functions). `// requires: unwinding`
+//!   needs the cleanup pads of the frames a caught panic unwinds, which every native target has
+//!   (the WebAssembly goldens skip it, `golden_marks::needs_an_os`).
 //! - A golden whose first lines contain `// check: no leaks` must free every block it allocates
 //!   and every heap string buffer (`VELT_RC_STATS=1` with the debug runtime: of the report's
 //!   `blocks=A/F alloc=S free=T`, A + S equal to F + T; the pairs don't balance alone, since std

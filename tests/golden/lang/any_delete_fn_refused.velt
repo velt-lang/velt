@@ -1,0 +1,10 @@
+// a function's non-configurable property through any: refused, a TypeError whose message
+// names the function (Node gives its source text, Velt `function`)
+const f: any = (): number => 1;
+Object.defineProperty(f, "k", { value: 1 });
+try {
+  delete f.k;
+} catch (e) {
+  console.log(e instanceof TypeError, (e as Error).message.startsWith("Cannot delete property 'k' of "));
+}
+console.log(delete f.other);

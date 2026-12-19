@@ -1,0 +1,58 @@
+// check: no leaks
+// A generic function whose `with` callback stores a value of its type parameter into the locked
+// value (#5110): an instance whose `T` is copied (a number, an object with no resource) stores a
+// copy, and one whose `T` is a resource without `clone()`, made and owned by the generic code
+// itself, is moved into the lock and disposed when the lock clears it. Only a borrowed parameter
+// of such a `T` is an error (lang/errors/mutex_with_generic_resource_from_caller).
+class R {
+  n: i64;
+
+  constructor(n: i64) {
+    this.n = n;
+  }
+
+  [Symbol.dispose]() {
+    console.log("dispose", this.n);
+  }
+}
+
+class Point {
+  x: i64 = 1;
+}
+
+class Box<T> {
+  x: T | null = null;
+}
+
+function put<T>(h: shared<Mutex<Box<T>>>, x: T) {
+  h.with((v) => {
+    v.x = x;
+  });
+}
+
+function putMade<T>(h: shared<Mutex<Box<T>>>, make: () => T) {
+  const x = make();
+  h.with((v) => {
+    v.x = x;
+  });
+  console.log("stored");
+}
+
+function main() {
+  const numbers = shared(new Mutex(new Box<i64>()));
+  put(numbers, 5);
+  console.log("number", numbers.with((v) => v.x));
+  const points = shared(new Mutex(new Box<Point>()));
+  const p = new Point();
+  put(points, p);
+  p.x = 9;
+  console.log("point copied", points.with((v) => v.x!.x));
+  const resources = shared(new Mutex(new Box<R>()));
+  putMade(resources, () => new R(7));
+  resources.with((v) => {
+    v.x = null;
+  });
+  console.log("cleared");
+}
+
+main();

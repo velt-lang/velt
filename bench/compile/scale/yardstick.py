@@ -3,19 +3,45 @@
 the generated application (app.py) cost per stage, and whether that cost grows linearly with
 the program.
 
-    yardstick.py [--velt PATH] [--sizes 10000,100000] [--modes check,debug,release]
+    yardstick.py [--velt PATH] [--sizes 10000,100000]
+                 [--modes check,debug,release,host,check-warm,debug-warm]
                  [--release-sizes 10000] [--children] [--jobs N] [--budgets FILE] [--check]
-                 [--write-budgets] [--out DIR] [--reuse] [--md FILE]
+                 [--write-budgets] [--targets FILE] [--out DIR] [--reuse] [--md FILE]
 
-For each size it generates the application (app.py) and, for each mode, runs velt:
+The modes check, debug and release run velt from a prefix under --out laid out as an installed
+toolchain (`prefix/bin/velt`, its runtime library in `prefix/lib`, the std it is measured with
+in `prefix/std`) with one of the caches a release ships: the host of std's JSON generators
+(`prefix/lib/generate-host`, made once by `velt cache generator-host`), so the stage `generator
+host` is what running the generators costs. The prefix is not a full release layout: it leaves
+out the prebuilt hook objects (`lib/hooks`, `velt cache hooks`) and std's parsed files
+(`lib/std-snapshot`, `velt cache std-snapshot`), which scripts/package.sh also ships. Without
+them std is parsed and its hook modules compiled in every run, as before: compiler work the
+yardstick keeps measuring on purpose, where those caches would hide it as they hide the host's
+build. The mode `host` is the generator host's own build,
+which a build pays where no shipped or cached host exists (an edited std, an uninstalled
+compiler): `velt check` of the smallest size with velt where it is, the host compiled and run by
+`velt __generate-host`; its only stage is `generator host` (#5161).
+
+The modes `check-warm` and `debug-warm` are `velt check` and a debug build as a user's second
+run of an installed release meets them: velt from a second prefix that has the prebuilt hook
+objects and std's parsed files too (made by `velt cache hooks` and `velt cache std-snapshot`, as
+scripts/package.sh does), the build cache on, and every measured run after a first, unmeasured
+run of the same command in the same VELT_HOME. They count what the caches leave of std's cost
+per program (std's sema is not cached); the other modes, what there is to cache. The build
+stamp stays off, so a debug build compiles again instead of finding its own output.
+
+For each size it generates the application (app.py) and, for each mode, runs velt (`host`,
+`check-warm` and `debug-warm` at the first size only: what the caches take off doesn't grow
+with the program):
 - natively three times, for the wall and CPU seconds and the peak resident set of the largest
-  process (velt; the source generators' host and the linker are smaller), each the median;
+  process (velt; the source generators' host and the linker are smaller), each the median (not
+  in the mode `host`);
 - under callgrind, which dumps its counters at the end of every stage (`Session::record_time`,
   the stages `-v` prints), so each dump holds the instructions retired in one stage. `optimize`
   is split into numrep, its VIR verification and the rest by the inclusive counts of their
-  entry functions. Callgrind follows the source generators' host (`velt __generate-host`, the
-  stage `generator host`, which runs inside sema; any other velt child would be `other
-  processes`) but not clang, cc or ld;
+  entry functions. Callgrind follows the source generators' host (the shipped one, or `velt
+  __generate-host` in the mode `host`: the stage `generator host`, which runs inside sema; any
+  other velt child would be `other processes`) but not clang, cc or ld;
 - for debug builds, with `--emit vir` and `VELT_LOWER_PROFILE=1`, for the functions and
   statements lowered (summed over the lowering passes, and in the last pass) and the VIR lines;
   for release builds, with `--emit llvm`, for the LLVM IR lines. Release builds at a size not in
@@ -24,10 +50,11 @@ With `--children`, `clang`, `cc`, `ld` and `ld.lld` are found first on PATH (cla
 $VELT_CLANG) as wrappers that run them under cachegrind, and their instructions are the stages
 `clang` and `linker`.
 
-Every run has a fresh empty VELT_HOME and VELT_BUILD_CACHE=off VELT_BUILD_STAMP=off, no other
-VELT_* variable of the caller's but where the tools are, and runs on 4 cores (`taskset`), so the
-counts and the peak don't depend on the machine's size. `--jobs N` runs N measurements at once,
-on cores 0-3, 4-7, ... (instructions don't depend on load; the wall times then do). Each
+Every run but the warm modes' has a fresh empty VELT_HOME and VELT_BUILD_CACHE=off; every run
+has VELT_BUILD_STAMP=off, no other VELT_* variable of the caller's but where the tools are, and
+runs on 4 cores (`taskset`), so the counts and the peak don't depend on the machine's size.
+`--jobs N` runs N measurements at once, on cores 0-3, 4-7, ... (instructions don't depend on
+load; the wall times then do). Each
 measurement leaves result.json in its directory under --out, and `--reuse` reports and checks
 those instead of measuring again.
 
@@ -43,6 +70,11 @@ which may not get worse; fixing it removes the line (the list only shrinks). Exi
 failure, with the failing rows marked **over** in the table. `--write-budgets` writes the file
 from this run (or, with `--reuse`, from the result.json files of another machine's run, such as
 the nightly job's artifact).
+
+Every report also sets each measured row against its target in the targets file (targets.tsv
+next to this script, `--targets`): the budgets main had before the standard library took over
+the runtime (#2196), where build speed is to get back to. A table lists the target, the measured
+value and the change; nothing fails on a target.
 
 Linux only (callgrind and taskset). Needs python3 and valgrind.
 """
@@ -89,12 +121,68 @@ OPTIMIZE_PARTS = [("numrep", "velt_opt::numrep::run"),
 KEPT_VELT_VARS = {"VELT_STD", "VELT_CLANG", "VELT_LLVM_BIN", "VELT_ZIG"}
 
 
-def env_for(home):
+def std_dir():
+    """The std measured: $VELT_STD, or this tree's."""
+    return os.path.abspath(os.environ.get("VELT_STD") or os.path.join(ROOT, "std"))
+
+
+def env_for(home, std=None, cache=False):
+    """A run's environment (module docs); `cache`: the build cache on (the warm modes)."""
     env = {k: v for k, v in os.environ.items()
            if not k.startswith("VELT_") or k in KEPT_VELT_VARS}
     env.update(VELT_HOME=home, VELT_BUILD_CACHE="off", VELT_BUILD_STAMP="off")
-    env.setdefault("VELT_STD", os.path.join(ROOT, "std"))
+    if cache:
+        del env["VELT_BUILD_CACHE"]
+    env["VELT_STD"] = std or std_dir()
     return env
+
+
+# The modes run as a second run with the caches a release ships (module docs), and the mode each
+# runs velt as.
+WARM_MODES = {"check-warm": "check", "debug-warm": "debug"}
+
+
+# The runtime libraries an installed toolchain keeps in `lib/` (crates/velt_link: the native
+# runtime beside the compiler, then `<prefix>/lib`).
+RUNTIME_LIBS = ("libvelt_support.a",)
+
+
+def install_prefix(velt, out, warm=False):
+    """The prefix the modes but `host` run velt from (module docs): `<out>/prefix/bin/velt`, a
+    copy of `velt`, with the runtime library found beside it in `lib/`, the measured std in
+    `std/` and the shipped generator host in `lib/generate-host/`, where scripts/package.sh puts
+    them in a release; not its `lib/hooks/` and `lib/std-snapshot/` (module docs), but for the
+    warm modes (`warm`: `<out>/prefix-warm`, with them). Returns the copy's path."""
+    prefix = os.path.join(out, "prefix-warm" if warm else "prefix")
+    if os.path.exists(prefix):
+        shutil.rmtree(prefix)
+    for d in ("bin", "lib"):
+        os.makedirs(os.path.join(prefix, d))
+    exe = os.path.join(prefix, "bin", "velt")
+    shutil.copy2(velt, exe)
+    for name in RUNTIME_LIBS:
+        lib = os.path.join(os.path.dirname(velt), name)
+        if os.path.exists(lib):
+            shutil.copy2(lib, os.path.join(prefix, "lib", name))
+        else:
+            print(f"warning: no {name} beside {velt}: debug and release builds will not link "
+                  "(cargo build --release -p velt_support)", file=sys.stderr)
+    std = os.path.join(prefix, "std")
+    shutil.copytree(std_dir(), std)
+    # `velt cache <what>` and the directory of `lib/` a release has it in.
+    caches = [("generator-host", "generate-host")]
+    if warm:
+        caches += [("hooks", "hooks"), ("std-snapshot", "std-snapshot")]
+    for cache, lib in caches:
+        print(f"building the shipped {cache}...", file=sys.stderr, flush=True)
+        env = env_for(tempfile.mkdtemp(prefix="home.", dir=out), std)
+        err = os.path.join(out, f"{os.path.basename(prefix)}-{cache}.err")
+        with open(err, "w") as e:
+            rc = subprocess.run([exe, "cache", cache, "--out", os.path.join(prefix, "lib", lib)],
+                                env=env, stdout=e, stderr=e).returncode
+        if rc != 0:
+            sys.exit(f"velt cache {cache} failed:\n" + open(err, errors="replace").read()[-3000:])
+    return exe
 
 
 def pinned(cmd, cores):
@@ -113,7 +201,7 @@ def run(cmd, cwd, env, err_path, out_path=os.devnull):
 
 
 def velt_cmd(velt, mode, out_file, extra=()):
-    if mode == "check":
+    if mode in ("check", "host"):
         return [velt, "check", "-v", "main.velt", *extra]
     rel = ["--release"] if mode == "release" else []
     return [velt, "build", *rel, "-v", "main.velt", "-o", out_file, *extra]
@@ -131,14 +219,18 @@ def stage_names(err_path):
 
 def callgrind_parts(prefix):
     """The dumps of the main process, in order ([(path, instructions)]), the instructions of the
-    source generators' host processes, and those of any other process callgrind followed."""
-    by_pid, hosts = {}, set()
+    source generators' host processes, those of any other process callgrind followed, and
+    whether a host was compiled for the run (`velt __generate-host`, not a shipped one)."""
+    by_pid, hosts, jit = {}, set(), False
     for path in glob.glob(f"{prefix}.*"):
         rest = path[len(prefix) + 1:].split(".")
         pid, part, total = int(rest[0]), 0, None
         with open(path, errors="replace") as f:
             for line in f:
                 if line.startswith("cmd:") and "__generate-host" in line:
+                    hosts.add(pid)
+                    jit = True
+                elif line.startswith("cmd:") and "/generate-host/" in line:
                     hosts.add(pid)
                 elif line.startswith("part:"):
                     part = int(line.split()[1])
@@ -151,7 +243,7 @@ def callgrind_parts(prefix):
     parts = [(path, n) for _, path, n in sorted(by_pid.pop(main))]
     host = sum(n for p, ps in by_pid.items() if p in hosts for _, _, n in ps)
     other = sum(n for p, ps in by_pid.items() if p not in hosts for _, _, n in ps)
-    return parts, host, other
+    return parts, host, other, jit
 
 
 def inclusive(path, functions):
@@ -207,7 +299,12 @@ def child_wrappers(work, path):
         reals[tool] = real
         kind = "clang" if tool == "clang" else "linker"
         with open(os.path.join(bindir, tool), "w") as f:
+            # A probe of the tool runs natively. velt waits 30 s for clang's version and builds
+            # `--release` with Cranelift when it doesn't answer; under cachegrind on a loaded
+            # machine it may not, and the build measured is then another one.
             f.write("#!/bin/sh\n"
+                    'case "$1" in --version|-dumpversion|-print-*) '
+                    f'exec {real} "$@";; esac\n'
                     "exec valgrind --tool=cachegrind --cache-sim=no --trace-children=yes "
                     f"--trace-children-skip='{bindir}/*' "
                     f'--cachegrind-out-file="$YARDSTICK_CHILDREN/{kind}.%p" -q {real} "$@"\n')
@@ -251,7 +348,7 @@ def count_lines(paths):
     return n
 
 
-def measure(velt, mode, size, src, lines, work, children, cores, ir_only=False):
+def measure(velt, std, mode, size, src, lines, work, children, cores, ir_only=False):
     """One mode at one size; `ir_only` (release at a size not in --release-sizes) counts only
     the LLVM IR lines."""
     os.makedirs(work, exist_ok=True)
@@ -272,14 +369,31 @@ def measure(velt, mode, size, src, lines, work, children, cores, ir_only=False):
             json.dump(res, f, indent=1)
         return res
 
+    # The mode velt runs as, and for the warm modes (module docs) the VELT_HOME every run shares,
+    # after a first, unmeasured run of the same command in it.
+    as_mode = WARM_MODES.get(mode, mode)
+    warm_home = home() if mode in WARM_MODES else None
+
+    def run_env():
+        return env_for(warm_home, std, cache=True) if warm_home else env_for(home(), std)
+
+    def prime(env, out_file):
+        if warm_home:
+            err = os.path.join(work, "first.err")
+            rc, *_ = run(pinned_cmd(velt_cmd(velt, as_mode, os.path.join(work, out_file))), src,
+                         env, err)
+            if rc != 0:
+                fail("the first run", err)
+
     # Natively: time and peak memory, the median of NATIVE_RUNS runs (the peak of a build that
     # runs threads moves by a tenth or more from run to run).
-    if not ir_only:
+    if not ir_only and mode != "host":
         runs = []
+        prime(run_env(), "app")
         for i in range(NATIVE_RUNS):
             err = os.path.join(work, f"native{i}.err")
-            rc, wall, cpu, rss = run(pinned_cmd(velt_cmd(velt, mode, os.path.join(work, "app"))),
-                                     src, env_for(home()), err)
+            cmd = velt_cmd(velt, as_mode, os.path.join(work, "app"))
+            rc, wall, cpu, rss = run(pinned_cmd(cmd), src, run_env(), err)
             if rc != 0:
                 fail("the native run", err)
             runs.append((wall, cpu, rss))
@@ -290,7 +404,7 @@ def measure(velt, mode, size, src, lines, work, children, cores, ir_only=False):
 
     # The counts of the code.
     if mode == "debug":
-        env = env_for(home())
+        env = env_for(home(), std)
         env["VELT_LOWER_PROFILE"] = "1"
         err = os.path.join(work, "vir.err")
         # The text goes to stdout.
@@ -306,7 +420,7 @@ def measure(velt, mode, size, src, lines, work, children, cores, ir_only=False):
         err = os.path.join(work, "llvm.err")
         ll = os.path.join(work, "app.ll")
         rc, *_ = run(pinned_cmd(velt_cmd(velt, mode, os.path.join(work, "app-ll"), ["--emit", "llvm"])),
-                     src, env_for(home()), err, ll)
+                     src, env_for(home(), std), err, ll)
         if rc != 0:
             fail("--emit llvm", err)
         res["ir_lines"] = count_lines([ll])
@@ -315,17 +429,21 @@ def measure(velt, mode, size, src, lines, work, children, cores, ir_only=False):
             return save()
 
     # Instructions per stage.
-    env = env_for(home())
+    env = run_env()
     # The source generators' host runs under valgrind too, far slower than its time limit expects.
     env["VELT_GENERATOR_TIMEOUT"] = "36000"
     if children:
         bindir, outdir, reals = child_wrappers(work, env["PATH"])
-        for old in glob.glob(os.path.join(outdir, "*")):
-            os.remove(old)
         env["PATH"] = bindir + os.pathsep + env["PATH"]
         env["YARDSTICK_CHILDREN"] = outdir
         if "clang" in reals:
             env["VELT_CLANG"] = os.path.join(bindir, "clang")
+    # A warm mode's cache entries may depend on the tools it is given (the wrappers): one more
+    # first run with them.
+    prime(env, "app-cg")
+    if children:
+        for old in glob.glob(os.path.join(outdir, "*")):
+            os.remove(old)
     prefix = os.path.join(work, "cg")
     for old in glob.glob(prefix + ".*"):
         os.remove(old)
@@ -333,10 +451,20 @@ def measure(velt, mode, size, src, lines, work, children, cores, ir_only=False):
           f"--dump-after={DUMP_AFTER}", "--trace-children=yes",
           f"--trace-children-skip={SKIP_CHILDREN}"]
     err = os.path.join(work, "callgrind.err")
-    rc, *_ = run(pinned_cmd(cg + velt_cmd(velt, mode, os.path.join(work, "app-cg"))), src, env, err)
+    rc, *_ = run(pinned_cmd(cg + velt_cmd(velt, as_mode, os.path.join(work, "app-cg"))), src, env,
+                 err)
     if rc != 0:
         fail("the callgrind run", err)
-    parts, host, other = callgrind_parts(prefix)
+    parts, host, other, jit = callgrind_parts(prefix)
+    # The mode `host` compiles the generator host; any other runs the shipped one, and compiling
+    # one there would measure the wrong thing (a shipped host its velt or std doesn't match).
+    if jit != (mode == "host"):
+        sys.exit(f"{mode} at {size} lines: the generator host was "
+                 f"{'not ' if mode == 'host' else ''}compiled for the run")
+    if mode == "host":
+        res["stages"] = {"generator host": host}
+        res["instructions"] = host
+        return save()
     names = stage_names(err)
     if len(parts) != len(names) + 1:
         sys.exit(f"{mode} at {size} lines: {len(parts)} callgrind dumps for {len(names)} stages "
@@ -448,6 +576,20 @@ def check(results, budgets_path):
     return growth_rows, budget_rows, failures
 
 
+def against_targets(results, path):
+    """Each measured metric that has a target in `path` (a budgets file's `budget` lines):
+    (mode, size, metric, target, measured), measured per line as the budgets are."""
+    _, targets, _ = read_budgets(path)
+    rows = []
+    for r in results:
+        for key, v in metrics(r).items():
+            t = targets.get((r["mode"], r["size"], key))
+            if t is not None:
+                rows.append((r["mode"], r["size"], key, t,
+                             v / r["lines"] if key.startswith("instr:") else v))
+    return rows
+
+
 def write_budgets(results, path, growth_rows):
     out = [
         "# Budgets of the build-speed yardstick (bench/compile/scale/yardstick.py, #2707).",
@@ -481,7 +623,7 @@ def write_budgets(results, path, growth_rows):
 
 # --- the report ----------------------------------------------------------------------------
 
-def report(results, growth_rows, budget_rows):
+def report(results, growth_rows, budget_rows, target_rows=()):
     out = []
     stages = []
     for r in results:
@@ -536,6 +678,15 @@ def report(results, growth_rows, budget_rows):
         out.append(f"Budgets: {len(budget_rows) - len(bad)} of {len(budget_rows)} within.")
         for (mode, n, key, per, b, _) in bad:
             out.append(f"- **over** {mode} {n // 1000}k {key}: {per:,.0f}, budget {b:,.0f}")
+    if target_rows:
+        out.append("")
+        out.append("#### Against the targets (targets.tsv: the budgets before #2196)")
+        out.append("")
+        out += ["| mode | lines | metric | target | measured | change |",
+                "|---|---|---|---:|---:|---:|"]
+        for (mode, n, key, t, v) in target_rows:
+            change = f"{(v / t - 1) * 100:+.1f}%" if t else ""
+            out.append(f"| {mode} | {n // 1000}k | {key} | {t:,.0f} | {v:,.0f} | {change} |")
     return "\n".join(out) + "\n"
 
 
@@ -543,7 +694,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--velt")
     ap.add_argument("--sizes", default="10000,100000")
-    ap.add_argument("--modes", default="check,debug,release")
+    ap.add_argument("--modes", default="check,debug,release,host,check-warm,debug-warm")
     ap.add_argument("--release-sizes", default=None,
                     help="sizes measured in full for release builds (default: --sizes); at the "
                          "other sizes release builds count only the LLVM IR lines")
@@ -553,11 +704,19 @@ def main():
     ap.add_argument("--budgets", default=os.path.join(HERE, "budgets.tsv"))
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--write-budgets", action="store_true")
+    ap.add_argument("--targets", default=os.path.join(HERE, "targets.tsv"),
+                    help="the targets each row is reported against (never failing)")
     ap.add_argument("--out")
     ap.add_argument("--reuse", action="store_true",
                     help="take each measurement's result.json from an earlier run in --out")
     ap.add_argument("--md")
     a = ap.parse_args()
+    # Each job is pinned to cores of its own: more jobs than the machine has cores for would fail
+    # in taskset, after the prefixes were built.
+    have = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+    if shutil.which("taskset") and a.jobs * CORES_PER_JOB > (have or 1):
+        sys.exit(f"--jobs {a.jobs} needs {a.jobs * CORES_PER_JOB} cores ({CORES_PER_JOB} each); "
+                 f"this machine has {have}")
     target = os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target"))
     out = os.path.abspath(a.out or os.path.join(target, "bench", "compile", "yardstick"))
     velt = a.velt
@@ -580,7 +739,24 @@ def main():
                                        text=True)
         lines = int(made.split()[-2])
         for mode in modes:
+            # The host's own build does not depend on the program, nor what the caches take
+            # off: the first size only.
+            if (mode == "host" or mode in WARM_MODES) and n != sizes[0]:
+                continue
             tasks.append((mode, n, src, lines, mode == "release" and n not in rel_sizes))
+    # The modes but `host` run velt installed with the shipped generator host, the warm modes
+    # with the prebuilt hooks and std's parsed files too (module docs).
+    def to_measure(warm):
+        return any(t[0] != "host" and (t[0] in WARM_MODES) == warm
+                   and not (a.reuse and os.path.exists(
+                       os.path.join(out, f"app-{t[1]}", t[0], "result.json")))
+                   for t in tasks)
+    installed = {}
+    for warm in (False, True):
+        if to_measure(warm):
+            os.makedirs(out, exist_ok=True)
+            exe = install_prefix(velt, out, warm)
+            installed[warm] = (exe, os.path.join(os.path.dirname(os.path.dirname(exe)), "std"))
     # The longest first, so the runs at once end together.
     tasks.sort(key=lambda t: (t[4], -t[1], -modes.index(t[0])))
     cores = queue.Queue()
@@ -597,7 +773,8 @@ def main():
         try:
             what = " (IR lines only)" if ir_only else ""
             print(f"{mode} at {n} lines ({lines}){what}...", file=sys.stderr, flush=True)
-            return measure(velt, mode, n, src, lines, os.path.join(out, f"app-{n}", mode),
+            v, s = (velt, std_dir()) if mode == "host" else installed[mode in WARM_MODES]
+            return measure(v, s, mode, n, src, lines, os.path.join(out, f"app-{n}", mode),
                            a.children, c, ir_only)
         finally:
             cores.put(c)
@@ -606,7 +783,8 @@ def main():
         results = list(pool.map(one, tasks))
     results.sort(key=lambda r: (modes.index(r["mode"]), r["size"]))
     growth_rows, budget_rows, failures = check(results, a.budgets)
-    text = report(results, growth_rows, budget_rows if a.check else [])
+    text = report(results, growth_rows, budget_rows if a.check else [],
+                  against_targets(results, a.targets))
     print(text)
     if a.md:
         with open(a.md, "w") as f:

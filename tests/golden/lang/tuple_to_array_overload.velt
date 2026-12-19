@@ -1,0 +1,18 @@
+// check: no leaks
+// An overload that takes a new tuple as a mutable array (#4885). The output is Node's.
+const kept: [number, number] = [1, 2];
+function get(): [number, number] {
+  return kept;
+}
+function fresh(): [number, number] {
+  return [1, 2];
+}
+
+function only(x: string): number;
+function only(x: number[]): number;
+function only(x: any): number {
+  return x.length;
+}
+
+console.log(only(fresh()), only([1, 2]), only("abcd"));
+console.log(get().length);

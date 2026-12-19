@@ -40,9 +40,11 @@ import * as io from "./sched_io";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
 import * as lazy from "./sched_monitor_lazy";
+import * as ms from "./sched_monitor_sleep";
 import * as ld from "./sched_lead";
 import * as rx from "./sched_relax";
 import * as q from "./sched_queue";
+import * as rs from "./sched_monitor_rescue";
 import * as rb from "./sched_rescue_back";
 import * as sp from "./sched_spread";
 import * as st from "./sched_stats";
@@ -50,7 +52,7 @@ import * as tq from "./sched_take";
 import * as t from "./sched_task";
 import * as workers from "./sched_workers";
 import * as ta from "./sched_turn_ack";
-import * as tt from "./sched_turn_transit";
+import { nameThread } from "./thread_name";
 
 /** The monitor's tick (nanoseconds). */
 const TICK: usize = 1000000;
@@ -84,6 +86,7 @@ export function start(g: usize): bool {
 @cExport("std_sched_monitor")
 function monitorMain(arg: Ptr<u8> | null): Ptr<u8> | null {
   const g = m.addr(arg);
+  nameThread("velt-monitor");
   // Its waits' count and the sources it makes due, while it delivers a stalled worker's events.
   m.swap(g + t.E_MON_IO, io.openBare());
   let nextTick = sp.now() + TICK;
@@ -94,13 +97,13 @@ function monitorMain(arg: Ptr<u8> | null): Ptr<u8> | null {
   // Worker 0's lazy poll is watched closely (sched_monitor_lazy.velt `lazyDuties`).
   let close = false;
   while (true) {
-    if (allParked(g) && !ld.unled(g)) {
+    if (ms.allParked(g) && !ld.unled(g)) {
       if (m.ld(g + t.E_RESCUE) !== 0 && m.ld(g + t.E_STAY) === 0 && rx.idleDuties(g)) {
         // Spares asked to retire: their answers come within a tick.
         nap(g, TICK);
         continue;
       }
-      sleepWhileParked(g);
+      ms.sleepWhileParked(g);
       nextTick = sp.now() + TICK;
       step = 1;
       continue;
@@ -156,27 +159,6 @@ function monitorMain(arg: Ptr<u8> | null): Ptr<u8> | null {
  */
 function napsLong(g: usize): bool {
   return m.load(g + t.E_STARTED) === 1 && m.load(g + t.E_LAZY) === t.LAZY_WATCH;
-}
-
-/** Is every started worker parked? */
-function allParked(g: usize): bool {
-  const n = m.load(g + t.E_STARTED);
-  for (let i: usize = 0; i < n; i++) {
-    if (m.load32(t.worker(i) + t.E_PARK) !== 1) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/** Sleeps while every worker is parked, until one kicks (`kick`). */
-function sleepWhileParked(g: usize): void {
-  m.store32(g + t.E_MON_ASLEEP, 1);
-  // A worker that woke between the caller's look and the store above kicks after it.
-  while (m.load32(g + t.E_MON_ASLEEP) === 1 && allParked(g)) {
-    r.wordWait(g + t.E_MON_ASLEEP, 1);
-  }
-  m.store32(g + t.E_MON_ASLEEP, 0);
 }
 
 /** Wakes the monitor if it sleeps (a worker woke up: its polls need watching). */
@@ -307,7 +289,7 @@ function stallDuties(g: usize, now: usize): void {
       (m.load32(w + t.E_RETIRED) & t.R_AWAY) === 0 &&
       computing(w)
     ) {
-      rescueOf(g, w, now);
+      rs.rescueOf(g, w, now);
     }
     i++;
   }
@@ -315,10 +297,11 @@ function stallDuties(g: usize, now: usize): void {
 
 /**
  * Awake and no task poll started for `STALL_TICKS` ticks up to tick `now`; not worker 0 out in a
- * foreign loop, which waits there (sched_foreign_loop.velt `away`).
+ * foreign loop, which waits there (sched_foreign_loop.velt `away`), read first: worker 0 notes
+ * its progress before it is back.
  */
 export function stalled(w: usize, now: usize): bool {
-  return m.load32(w + t.E_PARK) !== 1 && now >= m.ld(w + t.E_PROGRESS) + STALL_TICKS && !fl.away(w);
+  return !fl.away(w) && m.load32(w + t.E_PARK) !== 1 && now >= m.ld(w + t.E_PROGRESS) + STALL_TICKS;
 }
 
 /**
@@ -347,68 +330,6 @@ function computing(w: usize): bool {
  * for its poll to count as computing (nanoseconds): three quarters of a tick.
  */
 export const STALL_CPU: usize = 750000;
-
-/**
- * The rescue of stalled worker `w` at tick `now`: its inbox and half of its queue to another
- * worker, which becomes their home (pinned and anchored tasks stay); only when a worker can take
- * them (one asleep, one not stalled, or a spare that starts): moved to another stalled worker,
- * they would only move again.
- */
-function rescueOf(g: usize, w: usize, now: usize): void {
-  // Its sockets' events first: the tasks they wake join its inbox, and move with it below.
-  dbg.TURNS.add(1, "relaxed");
-  io.turnFor(m.ld(w + t.E_IO));
-  let waiting = m.load(w + t.E_INBOX) !== 0;
-  if (!waiting && q.tryLock(w)) {
-    waiting = q.len(w) > 0;
-    m.store32(w + t.E_QLOCK, 0);
-  }
-  if (!waiting) {
-    return;
-  }
-  let helper = helperFor(g, w, now);
-  if (helper === 0) {
-    helper = startSpare(g, now);
-  }
-  if (helper === 0) {
-    return;
-  }
-  st.rescued();
-  // In no queue until they reach one again: counted, so the end of the program waits for them.
-  dbg.RESCUES.add(1, "relaxed");
-  const moving = ta.rescueStarts(g);
-  let k = q.reverse(tt.takeAway(w, t.E_INBOX));
-  if (q.tryLock(w)) {
-    let half = q.reverse(tq.takeHalf(w, true, false));
-    m.store32(w + t.E_QLOCK, 0);
-    // After the inbox's tasks, oldest first.
-    if (k === 0) {
-      k = half;
-    } else {
-      let last = k;
-      while (m.ld(last + t.T_NEXT) !== 0) {
-        last = m.ld(last + t.T_NEXT);
-      }
-      m.st(last + t.T_NEXT, half);
-    }
-  }
-  // Those that may not move go back through the inbox with a wake (the worker may have parked
-  // since), all at once and in order (sched_rescue_back.velt): `back` is newest first.
-  let back: usize = 0;
-  while (k !== 0) {
-    const next = m.ld(k + t.T_NEXT);
-    if (t.movable(k)) {
-      rb.handOver(helper, k, moving);
-    } else {
-      m.st(k + t.T_NEXT, back);
-      back = k;
-    }
-    k = next;
-  }
-  rb.sendBackAll(w, back, moving);
-  dbg.landingPause();
-  ta.rescueEnds(g, moving);
-}
 
 /**
  * The worker that takes the tasks of stalled worker `w` at tick `now`: the sleeping one that did

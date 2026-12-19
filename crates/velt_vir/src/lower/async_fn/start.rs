@@ -45,6 +45,11 @@ impl FnLower<'_, '_> {
             return v;
         }
         let t = self.sub(ty);
+        if self.cx.is_union(t) {
+            // A union holding a promise a function returned unstarted (lazy_union.rs).
+            self.start_union_promises(&v, t);
+            return v;
+        }
         let v = match callee {
             hir::Callee::Intrinsic(i) => match self.kept_combinator(*i, v.clone(), t) {
                 Some(started) => started,

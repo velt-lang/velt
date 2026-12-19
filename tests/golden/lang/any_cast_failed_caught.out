@@ -1,0 +1,13 @@
+caught true TypeError: the value is not a Box<number> (it is a Box)
+caught interface true
+caught number true
+sum 103
+caught true false
+caught false true
+still a Box<string> x
+finally 0
+t0 str s
+finally 1
+t1 box 1
+finally 2
+caught 2 true

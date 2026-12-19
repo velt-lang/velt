@@ -1,0 +1,14 @@
+// a proxy with no deleteProperty trap over a frozen object, through any: the target refuses
+const t = { a: 1 };
+Object.freeze(t);
+const p: any = new Proxy(t, {});
+const q: any = new Proxy(p, {});
+for (const v of [p, q]) {
+  try {
+    delete v.a;
+    console.log("deleted");
+  } catch (e) {
+    console.log(e instanceof TypeError, (e as Error).message);
+  }
+}
+console.log(Reflect.deleteProperty(p, "a"), delete p.zz);

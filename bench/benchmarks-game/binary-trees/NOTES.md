@@ -13,6 +13,7 @@
 | `main.velt` | port of Node #7 | `class TreeNode` with `TreeNode \| null` children, per-node allocation |
 | `main_mt.velt` | port of Node #6 / Go #2 | one `spawn`ed task per depth + `Promise.all`, printed in order |
 | `main_arena.velt` | the shape of Rust #5 | each tree's nodes are Copy structs in an `Arena` pool (`velt/mem`), linked by `u32` index and reset between trees |
+| `main_arena_mt.velt` | the shape of Rust #5, on all cores | `main_arena`'s trees, each depth's iterations split over 16 `spawn`ed tasks with an `Arena` each |
 
 Every published Rust binary-trees uses an arena crate (bumpalo, typed_arena or toolshed), which
 the rules accept as "a library memory pool"; the idiomatic Velt port allocates per node. Hence the
@@ -28,14 +29,16 @@ Timings are in [../RESULTS.md](../RESULTS.md).
 - **Per-node allocation.** `main` allocates and frees 2^(d+1) nodes one by one through the
   runtime's mimalloc (`velt_heap_alloc` / `velt_heap_free` call `mi_malloc` / `mi_free` directly).
   `bottomUpTree` compiles to the same instructions as Rust's `bottom_up_tree` apart from the
-  allocator call, and `main` uses less CPU than Rust's `Box` + mimalloc version
-  (`binary-trees_box`). Against Rust #5, whose bumpalo arena turns each allocation into a pointer
-  bump and frees a whole tree at once, `main` takes 3.4× the CPU.
-- **Arena.** `main_arena` does what Rust #5 does and uses 0.94× the CPU of the single-threaded
+  allocator call, and `main` takes about the same CPU as Rust's `Box` + mimalloc
+  version (`binary-trees_box`). Against Rust #5, whose bumpalo arena turns each allocation into a pointer
+  bump and frees a whole tree at once, `main` takes 2.4× the CPU.
+- **Arena.** `main_arena` does what Rust #5 does and uses 0.96× the CPU of the single-threaded
   Rust.
 - **Multi-threaded.** `main_mt.velt` has one task per depth (9 equal tasks, like Node #6 and
   Go #2), while Rust #5 also splits each depth's iterations with rayon. Splitting each depth into
-  64 spawned chunks did not make it faster, so task granularity is not the limit.
+  64 spawned chunks did not make it faster, so task granularity is not the limit. The per-node
+  allocation is: `main_arena_mt.velt`, with arenas and 16 tasks per depth, takes the wall time and
+  the CPU of Rust #5.
 - **Code layout.** The recursive drop glue (`drop TreeNode` → `objdrop TreeNode` →
   `drop Option<TreeNode>`) must stay in one codegen unit; split across units it cost 13–15%
   ([../../RESULTS.md](../../RESULTS.md) "Lessons from optimization work").
