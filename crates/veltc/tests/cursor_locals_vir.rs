@@ -107,10 +107,14 @@ fn body<'a>(v: &'a str, name: &str) -> Vec<&'a str> {
     out
 }
 
-/// Count increments in `f` (a word before the object raised by one).
+/// Count increments in `f`: inline (the word before the object raised by one) or through a
+/// share glue function (`_Gshare_…`, an option's).
 fn increments(f: &[&str]) -> usize {
     f.iter()
-        .filter(|l| l.contains(" as u64), 1_u64") && l.contains("= add (*"))
+        .filter(|l| {
+            l.contains("call fn#") && l.contains(" _Gshare_")
+                || l.contains(" as u64), 1_u64") && l.contains("= add (*")
+        })
         .count()
 }
 

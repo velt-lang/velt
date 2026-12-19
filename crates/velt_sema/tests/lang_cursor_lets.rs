@@ -76,3 +76,23 @@ fn what_may_release_the_walked_objects_keeps_the_count() {
         assert!(!cursor(&p, f, "cur"), "{f}");
     }
 }
+
+/// A by-reference `const` of an element (`const cur = queue[head]`) needs no share when the
+/// rest of its block can't release it; a field replaced through another reference, or a call,
+/// may.
+#[test]
+fn a_const_bound_to_an_element_is_a_cursor_while_nothing_can_release_it() {
+    let p = ok_src(&format!(
+        "{CLASS}
+         function f() {{}}
+         function bfs(t: T): i64 {{ const queue: T[] = [t]; let head = 0; let s: i64 = 0;
+           while (head < queue.length) {{ const cur = queue[head]; head++;
+             for (const k of cur.kids) {{ s += k.d; queue.push(k); }} }} return s; }}
+         function relinks(t: T, o: T): i64 {{ const cur = t.kids[0]; o.up = null; return cur.d; }}
+         function calls(t: T): i64 {{ const cur = t.kids[0]; f(); return cur.d; }}
+         function main() {{}}"
+    ));
+    assert!(cursor(&p, "bfs", "cur"));
+    assert!(!cursor(&p, "relinks", "cur"));
+    assert!(!cursor(&p, "calls", "cur"));
+}

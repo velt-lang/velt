@@ -313,8 +313,9 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   dropped by the frame as usual), its other uses that would move it are `Intrinsic::Share` of it,
   and lowering never drops it: assignments are plain pointer copies. A by-reference `const` of a
   class instance (`LetPat` binding by `UseMode::Borrow`, `const cur = queue[head]`) is marked
-  too when the function removes no element of any array and runs no code of the program (no
-  closures either): lowering then takes no share of it even through a counted object or array.
+  too when the rest of its block writes no field or element of a non-scalar type and runs no
+  code of the program, in a function without closures: lowering then takes no share of it even
+  through a counted object or array.
 - `for...of` over an iterable (a type with `[Symbol.iterator]()`, docs/internals/design/
   iteration.md) has no HIR form of its own: sema emits a `Block` with `let <iterator@N> =
   src[Symbol.iterator]()`, a `<open@N>` flag and a `Try { finally }` around a `While` that calls

@@ -24,9 +24,9 @@ pub struct LocalDef {
     /// A cursor local (hir_encodings.md "Loops"): a `let` of a class type that only walks a
     /// structure its function's params keep alive (`p = p.next`), holding no count (its
     /// initializer and assigned values are borrowed places, it is never dropped, and its uses
-    /// that would move it share it); or a by-reference `const` of a class instance in a function
-    /// that removes no array element and runs no code of the program, which needs no share even
-    /// through a counted object. Set by the exclusive-access check.
+    /// that would move it share it); or a by-reference `const` of a class instance whose block
+    /// then writes no field or element of a non-plain type and runs no code of the program,
+    /// which needs no share even through a counted object. Set by the exclusive-access check.
     pub cursor: bool,
     pub span: Span,
 }

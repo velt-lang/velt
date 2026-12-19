@@ -100,7 +100,8 @@ pub(super) fn mark(cx: &Ctx, f: &mut FnDef) {
 }
 
 /// By-reference `const`s of a class instance (`const cur = queue[head]`, sema `const_borrow`)
-/// whose rest of the block removes no element of any array and runs no code of the program:
+/// whose rest of the block writes no field or element of a type that is not a plain value and
+/// runs no code of the program (another reference may lead to the same place):
 /// what they point to stays where it is, so lowering needs no share of it even when the place is
 /// reached through a counted object or array, which other references could change.
 fn borrowed_consts(cx: &Ctx, f: &mut FnDef) {
@@ -118,7 +119,7 @@ fn borrowed_consts(cx: &Ctx, f: &mut FnDef) {
                     continue;
                 }
                 let mut keep = true;
-                let mut check = |e: &Expr| keep = keep && keeps(self.0, e, false);
+                let mut check = |e: &Expr| keep = keep && keeps(self.0, e, true);
                 for r in &b.stmts[i + 1..] {
                     visit_ref::stmt(r, &mut Each(&mut check));
                 }
