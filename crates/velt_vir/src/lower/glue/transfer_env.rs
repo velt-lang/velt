@@ -507,10 +507,38 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// The cell pointer at `slot` (holding a `ty`), made this env's own: transferred in place
     /// when nothing else references it, else replaced by a new cell with a copy of the value.
+    ///
+    /// A cell two environments in this transfer share is copied once (std's transfer map), so
+    /// their copies share one variable as the originals do: looked up before the count, which
+    /// the first copy lowered.
     pub(super) fn own_cell(&mut self, slot: Place, ty: TyId) {
         let vt = self.cx.ty(ty);
         let cell = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(slot.clone())));
         let (unique, shared, done) = (self.new_block(), self.new_block(), self.new_block());
+        let (hit, look) = (self.new_block(), self.new_block());
+        let found = self.temp(Ty::Ptr);
+        self.xfer_find(cell.clone(), Place::local(found));
+        let f = Operand::Copy(Place::local(found));
+        let n = self.cast_to(f.clone(), Ty::Ptr, Ty::U64);
+        let is_copy = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Gt, n, cint(NO_TRANSFER, Ty::U64)),
+        );
+        self.branch(is_copy, hit, look);
+        // Copied for another environment already: share that copy, and give up this reference
+        // when the transfer ends, so the cell's address is no other's in the map meanwhile.
+        self.switch_to(hit);
+        self.retain(f.clone());
+        self.assign(slot.clone(), Rvalue::Use(f.clone()));
+        let release = Work::Glue(super::Glue::CellRelease, ty);
+        let release = cfunc(self.cx.func_direct(release, self.mode));
+        let deferred = self.xfer_defer(cell.clone(), release);
+        let now = self.new_block();
+        self.branch(deferred, done, now);
+        self.switch_to(now);
+        self.release_cell_ptr(cell.clone(), ty);
+        self.goto(done);
+        self.switch_to(look);
         let one = self.count_is_one(cell.clone());
         self.branch(one, unique, shared);
         self.switch_to(shared);
@@ -522,6 +550,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let copy = lw.thread_copy(Operand::Copy(value.clone()), ty);
             lw.store(proj(&fp, Proj::Deref(vt)), copy);
             lw.cell_check(CellCheck::Copy, vec![fresh.clone(), cell.clone()]);
+            lw.record_copy(f.clone(), cell.clone(), fresh.clone());
             fresh
         });
         self.assign(slot, Rvalue::Use(new));

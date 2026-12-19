@@ -34,6 +34,7 @@
 //! | JsText    | `(p: ptr, buf: ptr)`               | append `String(*p)` of an array that may hold itself (template/js_list.rs) |
 //! | ViewDrop  | `(p: ptr)`                         | release the array or tuple view whose header is at `p` (array_view.rs, tuple_view.rs) |
 //! | MirrorDrop | `(p: ptr)`                        | Drop of an array that is not a view: a view's mirror (array_view.rs) |
+//! | CellRelease | `(p: ptr)`                       | release one reference to the captured variable's cell (holding a `ty`) at slot `p` (transfer_env.rs `own_cell`) |
 //!
 //! Class objects in a hierarchy with a vtable are dropped/cloned/formatted/transferred through
 //! their vtable (slots -1/-2/-3/-6, glue/vtable.rs), so a `Dog` held as an `Animal` releases
@@ -195,6 +196,7 @@ pub(crate) enum Glue {
     JsText,
     ViewDrop,
     MirrorDrop,
+    CellRelease,
     /// `(src, out)`: the value at `src` (taken) as an `any` at `out`; `ToAnyParam` as a type
     /// parameter's value, which an option or union unpacks into (shape/glue.rs).
     ToAny,
@@ -292,6 +294,7 @@ impl Glue {
             Glue::JsText => "jstext",
             Glue::ViewDrop => "viewdrop",
             Glue::MirrorDrop => "mirrordrop",
+            Glue::CellRelease => "cellrelease",
             Glue::ToAny => "toany",
             Glue::ToAnyParam => "toanyparam",
             Glue::FromAny => "fromany",
@@ -314,7 +317,8 @@ impl Glue {
             | Glue::ManyCheck
             | Glue::ManyCheckStrict
             | Glue::ViewDrop
-            | Glue::MirrorDrop => (vec![Ptr], Unit),
+            | Glue::MirrorDrop
+            | Glue::CellRelease => (vec![Ptr], Unit),
             Glue::Clone | Glue::Share => (vec![Ptr, Ptr], Unit),
             Glue::SharePoll => (vec![Ptr, Ptr], U32),
             Glue::ToAny | Glue::ToAnyParam | Glue::FromAny | Glue::FromAnyView => {
@@ -446,6 +450,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyUnbox => lw.any_unbox_body(args[0], args[1], args[2], ty),
             Glue::JsText => lw.js_text_body(args[0], a(1), ty),
             Glue::ViewDrop => lw.view_drop_body(args[0], ty),
+            Glue::CellRelease => {
+                // As drop glue: `p` is a slot holding the cell (std's deferred releases).
+                let slot = lw.operand_place(a(0), Ty::Ptr);
+                let cell = Operand::Copy(super::operand::proj(&slot, Proj::Deref(Ty::Ptr)));
+                lw.release_cell_ptr(cell, ty);
+                lw.terminate(vir::Terminator::Return(super::unit()));
+            }
             Glue::MirrorDrop => {
                 lw.mirror_drop = true;
                 lw.drop_body(args[0], ty);

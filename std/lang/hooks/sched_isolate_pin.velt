@@ -27,6 +27,23 @@ export function isolated(): usize {
   return e;
 }
 
+/** This thread makes a worker's copy of module state from the snapshot (`copying`). */
+const COPYING = new ThreadLocal<u32>(0);
+
+/**
+ * This thread starts (`on`) or ends making a worker's copy of module state from the snapshot
+ * (sched_isolate.velt `ensure`), under the lock of the copies: the snapshot's cells it reaches
+ * are no task's, and the copy gets cells of its own (sched_cells.velt `ownerId`).
+ */
+export function copying(on: bool): void {
+  COPYING.set(on ? 1 : 0);
+}
+
+/** Is this thread making a worker's copy of module state (`copying`)? */
+export function isCopying(): bool {
+  return COPYING.get() !== 0;
+}
+
 /** The next pinned spawn of this thread is in its worker's isolate (velt/task's `Installed`). */
 export function next(): void {
   NEXT.set(1);

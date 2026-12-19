@@ -29,7 +29,7 @@ import { addressCall3 } from "velt/lang/intrinsics/future";
 import { processIdsField, propsField } from "./fn_props_core";
 import * as fi from "./fn_props_isolate";
 import * as ib from "./sched_isolate_blocks";
-import { isolated } from "./sched_isolate_pin";
+import { copying, isolated } from "./sched_isolate_pin";
 import * as m from "./sched_mem";
 import * as mod from "./sched_module";
 import * as isoF from "./sched_isolate_fields";
@@ -167,6 +167,9 @@ function ensure(e: usize, desc: usize): void {
   ib.COPIES.add(1, "release");
   const n = ib.SNAP_READY.load("relaxed");
   const b = ib.newBlock(desc);
+  // The snapshot's cells are read by one copy at a time, under the lock: no task's, also when
+  // the transfer's end releases what it replaced.
+  copying(true);
   hookCall("xfer_begin");
   // SAFETY: as in `snapshot`; the snapshot is a block of `desc` initialized below `n`.
   unsafe {
@@ -174,6 +177,7 @@ function ensure(e: usize, desc: usize): void {
   }
   fi.copyIdentities(atomicAddress(ib.SNAP_IDS), e + isoF.E_ISO_IDS, e + isoF.E_ISO_PROPS);
   hookCall("xfer_end");
+  copying(false);
   unlock();
   m.st(e + isoF.E_ISO_BLOCK, b);
   m.st(e + isoF.E_ISO_READY, n as usize);

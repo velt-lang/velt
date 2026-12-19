@@ -1,0 +1,41 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// check: also with VELT_THREADS=1
+// The workers' copies of module state (#5224) are made from the snapshot as a transfer makes them:
+// two closures module state holds that share a variable they captured (a cell) share a variable
+// of their own in each worker's copy, not `main`'s, nor another worker's. Each worker counts from
+// the value the variable had at the install, and `main` keeps counting its own.
+import { installOnWorkers, workerCount } from "velt/task";
+
+const bumps: (() => number)[] = [];
+const reads: (() => number)[] = [];
+
+function counter(start: number): void {
+  let n = start;
+  bumps.push((): number => {
+    n += 1;
+    return n;
+  });
+  reads.push((): number => n);
+}
+
+async function main() {
+  counter(10);
+  bumps[0]();
+  const inst = installOnWorkers((k: number): number => k);
+  bumps[0]();
+  const seen: string[] = [];
+  for (let w = 0; w < workerCount(); w++) {
+    seen.push(
+      await inst.spawnOn(w, async (f: (k: number) => number): Promise<string> => {
+        const a = bumps[0]();
+        const b = bumps[0]();
+        return `${a} ${b} ${reads[0]()}`;
+      }),
+    );
+  }
+  console.log("main", bumps[0](), reads[0]());
+  console.log("workers", seen.every((s: string): boolean => s === "12 13 13"));
+}
+
+await main();

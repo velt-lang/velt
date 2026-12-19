@@ -410,7 +410,8 @@ impl FnLower<'_, '_> {
     }
 
     /// `(dst: ptr, src: ptr, n: u64)`: the module state's copy glue (#5224): each slot of block
-    /// `src` below `n` (its initialized ones) cloned into the same slot of block `dst`, zeroed. The
+    /// `src` below `n` (its initialized ones) cloned into the same slot of block `dst`, zeroed, and
+    /// the clone transferred (its captured variables' cells its own). The
     /// caller (sched_isolate.velt) opens one transfer around it, so a value two slots reach is
     /// copied once. A `weak` module `let`'s slot stays empty: its value is not the copy's.
     pub(super) fn build_module_copy(cx: &mut Cx<'_>) -> Function {
@@ -442,7 +443,10 @@ impl FnLower<'_, '_> {
             lw.switch_to(copy);
             let from = lw.slot_in(Operand::Copy(Place::local(src)), i);
             let to = lw.slot_in(Operand::Copy(Place::local(dst)), i);
-            lw.clone_into(from, to, gty);
+            lw.clone_into(from, to.clone(), gty);
+            // A cloned closure still shares its captured variables' cells with the source:
+            // transferring the copy gives it cells of its own, as `thread_copy` does.
+            lw.transfer_in_place(to, gty);
             lw.goto(next);
             lw.switch_to(next);
         }

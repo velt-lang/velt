@@ -282,6 +282,11 @@ export function schedCellNew(cell: usize, name: string): void {
  * state without the module lock.
  */
 function ownerId(): usize {
+  // A worker's copy of module state made from the snapshot, one at a time under the lock of the
+  // copies: the snapshot's cells are no task's (0: claimed by none).
+  if (isolatePin.isCopying()) {
+    return 0;
+  }
   const e = isolatePin.isolated();
   if (e !== 0) {
     return ISOLATE_ID | (m.ld(e + t.E_INDEX) + 1);
