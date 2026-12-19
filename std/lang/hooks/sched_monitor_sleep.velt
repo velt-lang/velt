@@ -1,0 +1,28 @@
+// velt/lang/hooks (internal): the stall monitor's sleep while every worker is parked
+// (sched_monitor.velt `monitorMain`): no poll runs, so none can stall, until a worker wakes and
+// kicks it (sched_monitor.velt `kick`).
+
+import * as r from "#reactor";
+import * as m from "./sched_mem";
+import * as t from "./sched_task";
+
+/** Is every started worker parked? */
+export function allParked(g: usize): bool {
+  const n = m.load(g + t.E_STARTED);
+  for (let i: usize = 0; i < n; i++) {
+    if (m.load32(t.worker(i) + t.E_PARK) !== 1) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Sleeps while every worker is parked, until one kicks (`kick`). */
+export function sleepWhileParked(g: usize): void {
+  m.store32(g + t.E_MON_ASLEEP, 1);
+  // A worker that woke between the caller's look and the store above kicks after it.
+  while (m.load32(g + t.E_MON_ASLEEP) === 1 && allParked(g)) {
+    r.wordWait(g + t.E_MON_ASLEEP, 1);
+  }
+  m.store32(g + t.E_MON_ASLEEP, 0);
+}
