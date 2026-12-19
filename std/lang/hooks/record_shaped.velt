@@ -26,8 +26,9 @@ import {
   recordShapedPut,
   recordShapeKey,
   recordShapeLen,
+  share,
 } from "velt/lang/intrinsics";
-import { RECORD_SET } from "velt/lang/hooks/keys";
+import { RECORD_ENTRIES_OF, RECORD_SET } from "velt/lang/hooks/keys";
 
 /** A shaped record's keys (the static `shape`) and values (`slots`, in the shape's order). */
 export class RecordShaped<V> {
@@ -54,9 +55,12 @@ export function recordUnshape<K, V>(r: Record<K, V>) {
   }
   const s = recordShapedOf<K, V, RecordShaped<V>>(r);
   recordShapedClear(r);
+  // Into the map itself, not through `[RECORD_SET]`, which calls this: a cycle would keep it from
+  // being inlined. A shape has no array-index key, so the entries stay in JavaScript's order.
+  const m = Record[RECORD_ENTRIES_OF](r);
   const n = recordShapeLen(s.shape);
   for (let i: usize = 0; i < n; i++) {
-    r[RECORD_SET](recordShapeKey<K>(s.shape, i), s.slots[i]);
+    m.set(share(recordShapeKey<K>(s.shape, i)), share(s.slots[i]));
   }
 }
 
@@ -86,16 +90,15 @@ export function recordShapedHas<K, V>(r: Record<K, V>, key: K): bool {
   return shapeIndex(recordShapedOf<K, V, RecordShaped<V>>(r).shape, key) >= 0;
 }
 
-/** `r[key] = value` of the shaped record `r`: in place, or into `r` turned into a plain one. */
-export function recordShapedSet<K, V>(r: Record<K, V>, key: K, value: V) {
-  const s = recordShapedOf<K, V, RecordShaped<V>>(r);
-  const i = shapeIndex(s.shape, key);
-  if (i >= 0) {
-    s.slots[i as usize] = value;
-    return;
-  }
-  recordUnshape(r);
-  r[RECORD_SET](key, value);
+/** Where `key` is in the shape of the shaped record `r`, or -1 (`r[key] = value`, which then
+ * writes the slot with `recordShapedSetAt`, or turns `r` into a plain record). */
+export function recordShapedIndex<K, V>(r: Record<K, V>, key: K): i64 {
+  return shapeIndex(recordShapedOf<K, V, RecordShaped<V>>(r).shape, key);
+}
+
+/** Slot `i` of the shaped record `r` set to `value`. */
+export function recordShapedSetAt<K, V>(r: Record<K, V>, i: i64, value: V) {
+  recordShapedOf<K, V, RecordShaped<V>>(r).slots[i as usize] = value;
 }
 
 /** `Object.keys(r)` of the shaped record `r`: the shape's keys. */
@@ -114,6 +117,6 @@ export function recordShapedExtend<K, V>(into: Record<K, V>, other: Record<K, V>
   const s = recordShapedOf<K, V, RecordShaped<V>>(other);
   const n = recordShapeLen(s.shape);
   for (let i: usize = 0; i < n; i++) {
-    into[RECORD_SET](recordShapeKey<K>(s.shape, i), s.slots[i]);
+    into[RECORD_SET](share(recordShapeKey<K>(s.shape, i)), share(s.slots[i]));
   }
 }

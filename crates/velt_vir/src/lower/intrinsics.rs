@@ -4,6 +4,7 @@ use velt_sema::hir::{self, Intrinsic, TyId};
 
 use super::async_fn::BoxHold;
 use super::operand::proj;
+use super::record_shaped::is_shaped_intrinsic;
 use super::rt::Rt;
 use super::template::Fmt;
 use super::{ice, unit, FnLower};
@@ -687,9 +688,7 @@ impl FnLower<'_, '_> {
                 | I::RecordViewProxy,
                 _,
             ) => self.record_view_intrinsic(i, args, ty),
-            (i, _) if super::record_shaped::is_shaped_intrinsic(i) => {
-                self.record_shaped_intrinsic(i, args, ty)
-            }
+            (i, _) if is_shaped_intrinsic(i) => self.record_shaped_intrinsic(i, args, ty),
             (
                 I::WeakMapSet
                 | I::WeakMapGet

@@ -232,11 +232,8 @@ impl FnLower<'_, '_> {
         let r = self.record_place(r);
         match i {
             Intrinsic::RecordShapedIs => self.shaped_is(&r, rty),
-            Intrinsic::RecordShapedOf => {
-                let st = self.sub(ty);
-                let p = self.shaped_ptr(&r, rty);
-                self.share_value(p, st)
-            }
+            // Borrowed, as sema treats an intrinsic's result: a `let` takes its own reference.
+            Intrinsic::RecordShapedOf => self.shaped_ptr(&r, rty),
             Intrinsic::RecordShapedPut => {
                 // The record is new: field 4 is 0. The shape's reference moves into it.
                 let s = self.consume(&args[1]);

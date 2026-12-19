@@ -1,3 +1,4 @@
+// check: no leaks
 // A shaped record literal (#379 records part 1) sent to another task arrives as a plain record
 // with the same entries, as Node's structured clone makes it, and so does a spread of one; the
 // sender's record is unchanged. Twin: record_shaped_transfer.mjs.

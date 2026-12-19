@@ -20,7 +20,7 @@ export declare function recordShapeKey<K>(shape: u64, i: usize): K;
 @intrinsic
 export declare function recordShapedIs<K, V>(r: Record<K, V>): bool;
 
-/** The shaped record `r`'s `RecordShaped` object, as an `S` (a new reference). */
+/** The shaped record `r`'s `RecordShaped` object, as an `S` (borrowed from `r`). */
 @intrinsic
 export declare function recordShapedOf<K, V, S>(r: Record<K, V>): S;
 

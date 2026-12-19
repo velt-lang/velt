@@ -6,9 +6,9 @@
 //!
 //! The values are those the literal's `[RECORD_SET]` calls checked (`record_literal_entries`):
 //! the literal is checked as before, with every diagnostic, and then rewritten. A literal keeps
-//! its map when a key is computed (`[k]`), a symbol, an array index (`"0"`: Node lists those
-//! first), `__proto__` or written twice, when it has a spread, an accessor or a method, or more
-//! than [`SHAPE_MAX`] keys.
+//! its map when a key is computed (`[k]`), a symbol (`[Symbol.iterator]` too), an array index
+//! (`"0"`: Node lists those first), `__proto__` or written twice, when it has a spread, an
+//! accessor or a method, or more than [`SHAPE_MAX`] keys.
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -48,7 +48,9 @@ impl FnCx<'_, '_> {
                 ast::ObjectProp::KeyValue(name, _) | ast::ObjectProp::Shorthand(name) => name,
                 ast::ObjectProp::Spread(_) | ast::ObjectProp::Method(_) => return None,
             };
-            let plain = !crate::symbols::is_computed_key(name)
+            // `[k]` and `[Symbol.iterator]` (a well-known symbol, which isn't "computed") both
+            // start with `[`; so does a quoted key like `"[x]"`, which keeps its map too.
+            let plain = !name.name.starts_with('[')
                 && name.name != "__proto__"
                 && crate::property_order::array_index(&name.name).is_none()
                 && !keys.contains(&name.name);

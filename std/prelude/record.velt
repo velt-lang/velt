@@ -40,7 +40,8 @@ import {
   recordShapedGet,
   recordShapedHas,
   recordShapedKeyNames,
-  recordShapedSet,
+  recordShapedIndex,
+  recordShapedSetAt,
   recordUnshape,
 } from "velt/lang/hooks/record_shaped";
 import { mapEntries, mapKeyNames, mapKeys, mapValues } from "velt/lang/map/live";
@@ -152,8 +153,12 @@ export class Record<K, V> {
       return;
     }
     if (recordShapedIs(this)) {
-      recordShapedSet(this, key, value);
-      return;
+      const at = recordShapedIndex(this, key);
+      if (at >= 0) {
+        recordShapedSetAt(this, at, value);
+        return;
+      }
+      recordUnshape(this);
     }
     const n = this.entries.size;
     this.entries.set(key, value);

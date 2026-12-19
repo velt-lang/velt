@@ -1,3 +1,4 @@
+// check: no leaks
 // A record type that both a shaped literal builds and an `any` is converted to (#379 records
 // part 1): its field 4 holds a shape, a view's source or nothing, and each record keeps to what
 // it is. Twin: record_shaped_view.mjs.

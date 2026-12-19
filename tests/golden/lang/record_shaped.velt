@@ -1,3 +1,4 @@
+// check: no leaks
 // Record literals with keys written as names keep them in a static shape (#379 records part 1):
 // every operation on one gives what Node gives, through the shape or after it turns into a map.
 // Twin: record_shaped.mjs.

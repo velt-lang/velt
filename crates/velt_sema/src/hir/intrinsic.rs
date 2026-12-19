@@ -641,16 +641,13 @@ pub enum Intrinsic {
     /// std only: `recordViewProxy<K, V>(r: borrow Record<K, V>): bool` — whether the view `r`'s
     /// source is a proxy, whose traps take the symbol keys too.
     RecordViewProxy,
-    // Shaped records (#379; std/lang/hooks/record_shaped.velt, velt_vir lower/record_shaped.rs).
-    // `shape: u64` is a static: the key count, then the keys. Additive (#379).
-    /// sema only: `(keys: string literals…) -> u64`, the shape of a literal with those keys.
+    /// sema only (#379, velt_vir lower/record_shaped.rs): `(keys…) -> u64`, a literal's shape.
     RecordShapeOf,
     /// std only: `recordShapeLen(shape): usize`, `recordShapeKey<K>(shape, i): K` (`K` string).
     RecordShapeLen,
     RecordShapeKey,
-    /// std only, on `r: borrow Record<K, V>`: `recordShapedIs` (`false` where no shaped literal
-    /// builds the type), `recordShapedOf<K, V, S>(r): S` (a new reference), `recordShapedPut(r,
-    /// s: owned S)` (on a new record) and `recordShapedClear` (releases it, field 4 zero).
+    /// std only, on `r: borrow Record`: `recordShapedIs` (`false` where no literal builds the
+    /// type), `recordShapedOf(r): S` (borrowed), `recordShapedPut(r, owned S)`, `…Clear`.
     RecordShapedIs,
     RecordShapedOf,
     RecordShapedPut,
