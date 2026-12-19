@@ -49,6 +49,24 @@ impl Cx<'_> {
         self.whole.get(l as usize).copied().unwrap_or(false)
     }
 
+    /// Whether term `t` is a tracked counter's `u64` view: `s as u64` of a signed local, or
+    /// `max(w, 0)` of a whole double (`whole`).
+    pub(super) fn is_view(&self, t: u32) -> bool {
+        let (base, locals) = (self.signed_term(0), self.func.locals.len() as u32);
+        let Some(i) = t.checked_sub(base) else {
+            return false;
+        };
+        let (l, pos) = (i % locals.max(1), i >= locals);
+        if i >= 2 * locals || !self.tracks(l) {
+            return false;
+        }
+        match self.func.locals[l as usize].ty {
+            ty if ty.is_signed() => !pos,
+            Ty::F64 => pos && self.is_whole(l),
+            _ => false,
+        }
+    }
+
     /// Whether the analysis may name local `l`.
     pub(super) fn tracks(&self, l: u32) -> bool {
         self.tracked.get(l as usize).copied().unwrap_or(false)

@@ -95,17 +95,14 @@ impl Signed {
 /// (`j = 0`, `xs.1 = 0`) and back edge (`j = 1`, `xs.1 = 1`), where no fact relates them yet.
 pub(super) fn related(cx: &Cx, a: &State, b: &State, m: &mut State) {
     let exact = |st: &State, t: u32| st.vals.get(&t).filter(|x| x.base.is_none()).copied();
-    let locals = cx.func.locals.len() as u32;
-    // A whole double's view is `max(w, 0)` (`whole`).
-    let views: Vec<u32> = (0..locals)
-        .filter(|s| cx.tracks(*s))
-        .filter_map(|s| match cx.func.locals[s as usize].ty {
-            ty if ty.is_signed() => Some(cx.signed_term(s)),
-            Ty::F64 if cx.is_whole(s) => Some(cx.pos_term(s)),
-            _ => None,
-        })
-        .filter(|t| exact(a, *t).is_some() && exact(b, *t).is_some())
+    // From the values `a` knows exactly (a few, of live terms), not from every local: this runs
+    // at every join.
+    let mut views: Vec<u32> = (a.vals.iter())
+        .filter(|(t, x)| x.base.is_none() && cx.is_view(**t))
+        .map(|(t, _)| *t)
+        .filter(|t| exact(b, *t).is_some())
         .collect();
+    views.sort_unstable();
     if views.is_empty() {
         return;
     }

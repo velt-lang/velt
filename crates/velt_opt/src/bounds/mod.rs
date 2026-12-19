@@ -292,14 +292,21 @@ fn thread_bool_copies(func: &mut Function) -> bool {
 /// Most blocks times tracked locals live at once (`most_live`) the analysis takes on.
 const MAX_WORK: usize = 50_000;
 
+/// Most blocks times tracked locals the analysis takes on: what its transfers and joins cost grows
+/// with.
+const MAX_TRACKED_WORK: usize = 200_000;
+
 /// The branches whose comparison is decided, and to what.
 fn analyse(aggs: &[AggLayout], appends: &[bool], func: &Function) -> Vec<(usize, bool)> {
     let n = func.blocks.len();
     let whole = whole::whole_locals(func);
     let tracked = tracked_locals(func, &whole);
-    // Each visit meets states of up to one value per tracked local live there (`live::prune`):
-    // past this size the analysis costs more compile time than its decisions are worth.
-    if n > MAX_WORK {
+    // Each visit meets states of up to one value per tracked local live there (`live::prune`),
+    // and its statements cost in proportion to the tracked locals: past these sizes the analysis
+    // costs more compile time than its decisions are worth. The cheap count first: liveness of a
+    // function too large anyway is not computed.
+    let count = tracked.iter().filter(|t| **t).count();
+    if n * count > MAX_TRACKED_WORK {
         return vec![];
     }
     let live = live::live_in(func);
