@@ -629,8 +629,10 @@ fn a_task_ending_last_on_another_worker_frees_its_block_first() {
 /// time once the receiver has taken the value (a late wake any waker's holder may send), and that
 /// wake waits until the node's run is over before it takes the flag, then until `rootEnd` has
 /// given the stack back before it pushes. Each wait watches what it waits for, so a loaded machine
-/// can't reorder them (a ten-second cap stops a run that never sees it; #4663). With the waker's
-/// check the node and its task are freed (the block counts balance).
+/// can't reorder them. A run that never sees it (a wait reaches its ten-second cap), or whose wake
+/// finds no receiver waiting or the node queued, says so and is not judged: of [`LATE_WAKE_RUNS`]
+/// runs, the staged ones are (#4663). With the waker's check the node and its task are freed (the
+/// block counts balance).
 #[test]
 fn a_node_woken_from_another_worker_after_its_task_ended_is_freed() {
     late_wake(true);
@@ -657,26 +659,35 @@ fn late_wake(checks: bool) {
     let idle = format!("{late_here}    untilIdle(n);\n  }}\n");
     let after_root = format!("{late_here}    untilRootEnded();\n  }}\n");
     let checked = "    // Pushed too late, as in `wake`.\n    wn.giveBackWoken(task);\n";
+    // A late wake that finds the node queued gives its reference back and pushes nothing.
+    let queued = "    if ((fl & nd.QUEUED) !== 0) {\n      nd.release(n);\n";
+    let queued_said = format!(
+        "    if ((fl & nd.QUEUED) !== 0) {{\n{late_here}      processWrite(2, \"{NOT_STAGED} the node was queued\\n\");\n    }}\n      nd.release(n);\n"
+    );
     let woken = "  if (w !== 0) {\n    wakeOwned(w);\n  }\n}\n";
-    let late = "  if (w !== 0) {\n    const late = wakerClone(w);\n    wakeOwned(w);\n    untilTaken(b);\n    ENV_OWN.or(LATE, \"acqrel\");\n    wakeOwned(late);\n    ENV_OWN.and(~LATE, \"acqrel\");\n  }\n}\n";
+    let late = format!(
+        "  if (w !== 0) {{\n    const late = wakerClone(w);\n    wakeOwned(w);\n    untilTaken(b);\n    ENV_OWN.or(LATE, \"acqrel\");\n    wakeOwned(late);\n    ENV_OWN.and(~LATE, \"acqrel\");\n  }} else {{\n    processWrite(2, \"{NOT_STAGED} no receiver waited\\n\");\n  }}\n}}\n"
+    );
     let root_given = "    tw.finished(k);\n  }\n  wk.release(k);\n";
-    let statics = "import { ENV_OWN } from \"velt/lang/hooks/process_statics\";\n";
+    let env_own = "import { ENV_OWN } from \"velt/lang/hooks/process_statics\";\n";
+    let statics = format!("{env_own}import {{ processWrite }} from \"velt/lang/hooks/process\";\n");
     let std_dir = dir.path().join(format!("std_{checks}"));
     copy_dir(&manifest().join("../../std"), &std_dir);
     let clock = "(performance.now() * 1000000.0) as u64";
     let mut node = read_std(&std_dir, "lang/hooks/sched_node_wake.velt");
-    node.insert_str(0, statics);
+    node.insert_str(0, &statics);
     node.push_str(&LATE_GIVE.replace("now()", clock));
     patch(&mut node, give, &format!("{give}{idle}"));
     patch(&mut node, pushed, &format!("{after_root}{pushed}"));
+    patch(&mut node, queued, &queued_said);
     if !checks {
         patch(&mut node, checked, "");
     }
     std::fs::write(std_dir.join("lang/hooks/sched_node_wake.velt"), node).unwrap();
     let mut chan = read_std(&std_dir, "sync/channel.velt");
-    chan.insert_str(0, statics);
+    chan.insert_str(0, &statics);
     chan.push_str(&UNTIL_TAKEN.replace("now()", clock));
-    patch(&mut chan, woken, late);
+    patch(&mut chan, woken, &late);
     patch(
         &mut chan,
         "import { wakeOwned } from \"./channel_word\";",
@@ -684,7 +695,7 @@ fn late_wake(checks: bool) {
     );
     std::fs::write(std_dir.join("sync/channel.velt"), chan).unwrap();
     let mut root = read_std(&std_dir, "lang/hooks/sched_root.velt");
-    root.insert_str(0, statics);
+    root.insert_str(0, env_own);
     let marked = root_given.replace(
         "  wk.release",
         "  ENV_OWN.or(ROOT_ENDED, \"acqrel\");\n  wk.release",
@@ -696,17 +707,44 @@ fn late_wake(checks: bool) {
         &format!("late_wake_{checks}"),
         LATE_WAKE,
         Some(&std_dir),
-        &[("4", "0")],
+        &[("4", "0"); LATE_WAKE_RUNS],
         &[("VELT_RC_STATS", "1"), ("VELT_RESCUE", "0")],
     );
-    let stats = runs[0]
-        .lines()
-        .find_map(|l| l.strip_prefix("rc stats:"))
-        .and_then(rc_stats::balance);
-    assert!(runs[0].starts_with("Some(0) got 3\n"), "{}", runs[0]);
-    let (a, f) = stats.unwrap_or_else(|| panic!("no block counts: {}", runs[0]));
-    assert_eq!(a == f, checks, "blocks {a}/{f}, the waker checks: {checks}");
+    for run in &runs {
+        assert!(run.starts_with("Some(0) got 3\n"), "{run}");
+    }
+    // A run whose late wake did not come in the order staged says so (a wait reached its cap, or
+    // the wake found no receiver or the node queued: a loaded machine; #4663) and proves nothing.
+    let staged: Vec<&String> = runs.iter().filter(|r| !r.contains(NOT_STAGED)).collect();
+    for run in runs.iter().filter(|r| r.contains(NOT_STAGED)) {
+        let why = run.lines().find(|l| l.contains(NOT_STAGED)).unwrap_or("");
+        eprintln!("late_wake({checks}): a run not judged: {why}");
+    }
+    assert!(
+        !staged.is_empty(),
+        "the late wake came in the staged order in none of {LATE_WAKE_RUNS} runs: {runs:#?}"
+    );
+    for run in staged {
+        let stats = run
+            .lines()
+            .find_map(|l| l.strip_prefix("rc stats:"))
+            .and_then(rc_stats::balance);
+        let (a, f) = stats.unwrap_or_else(|| panic!("no block counts: {run}"));
+        assert_eq!(
+            a == f,
+            checks,
+            "blocks {a}/{f}, the waker checks: {checks}\n{run}"
+        );
+    }
 }
+
+/// How many times [`late_wake`] runs its program: each run whose late wake came in the staged
+/// order counts.
+const LATE_WAKE_RUNS: usize = 6;
+
+/// What a run of [`LATE_WAKE`] prints on standard error when its late wake did not come in the
+/// order [`late_wake`] stages.
+const NOT_STAGED: &str = "late wake not staged:";
 
 /// For sched_node_wake.velt's copy ([`late_wake`]): the late wake is told by its mark (bit 4 of
 /// the process static `ENV_OWN`, which only velt's own two variables use; a `give` is an export,
@@ -718,11 +756,21 @@ function lateWake(): bool {
 }
 function untilIdle(n: usize): void {
   const until = now() + 10000 * 1000000;
-  while ((m.load32(n + nd.N_FLAGS) & nd.QUEUED) !== 0 && now() < until) {}
+  while ((m.load32(n + nd.N_FLAGS) & nd.QUEUED) !== 0) {
+    if (now() >= until) {
+      processWrite(2, \"late wake not staged: the node's run went on\\n\");
+      return;
+    }
+  }
 }
 function untilRootEnded(): void {
   const until = now() + 10000 * 1000000;
-  while ((ENV_OWN.load(\"acquire\") & 8) === 0 && now() < until) {}
+  while ((ENV_OWN.load(\"acquire\") & 8) === 0) {
+    if (now() >= until) {
+      processWrite(2, \"late wake not staged: the root task went on\\n\");
+      return;
+    }
+  }
 }
 ";
 
@@ -740,6 +788,7 @@ function untilTaken(b: usize): void {
       return;
     }
   }
+  processWrite(2, \"late wake not staged: the value stayed\\n\");
 }
 ";
 
