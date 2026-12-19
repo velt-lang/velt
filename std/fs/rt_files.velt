@@ -21,17 +21,17 @@ import {
 import { Done, take } from "velt/fs/whole/done";
 import { list, listTyped, make, removeAt } from "#fs-tree";
 import { kernelFileBytes } from "#fs-pseudo";
-import { HandOff, parkAfterWake } from "velt/sync/hand_off";
 
 // Whole files (`#fs-whole`), the async forms on the blocking pool. The path is checked on the
 // calling thread, so the work on the pool only returns: a 0 in it is Node's
 // `ERR_INVALID_ARG_VALUE` (velt/fs/path_arg.velt), thrown here and nowhere before for these
-// functions. A file of Linux's procfs or cgroup file systems is read on the calling
-// thread instead (`#fs-pseudo`, std/fs/whole/pseudo_linux.velt): its read never waits for a
-// device, and a hop to the pool costs more than the read (#5066). Its result still comes at the
-// task's next poll after a wake, as a pool's does (an I/O event, after the reactions of the
-// promises settled by then: std/lang/hooks/sched_blocking.velt, #2820), not at a yield's turn,
-// which comes only after the tasks queued before it (a busy task's whole turn, every read).
+// functions. A file of Linux's procfs or cgroup file systems is read on the calling thread
+// instead (`#fs-pseudo`, std/fs/whole/pseudo_linux.velt): its read never waits for a device, and
+// a hop to the pool costs more than the read (#5066). Its result still comes at the task's next
+// poll after a wake, as a pool's does (an I/O event, after the reactions of the promises settled
+// by then, #2820), through the pool's `ready`, called by role like `run`: a program that reads no
+// file asynchronously loads none of the executor. It does not wait for a yield's turn, which
+// comes only after the tasks queued before it (a busy task's whole turn, every read).
 
 /** `path` as C bytes (its UTF-8 and a 0); Node's `ERR_INVALID_ARG_VALUE` if it holds a 0. */
 function cOf(path: string): u8[] {
@@ -44,14 +44,6 @@ function bytesOf(path: string): u8[] {
   return cBytes(path);
 }
 
-/** `d` at the task's next poll after a wake, as the blocking pool gives a result it has ready. */
-async function nextPoll<T>(d: Done<T>): Promise<Done<T>> {
-  const h = shared(new HandOff<Done<T>>());
-  h.give(d);
-  await parkAfterWake<Done<T>>(h);
-  return h.claim()!;
-}
-
 export function readTextSync(path: string): string {
   return take(wholeText(cOf(path), path));
 }
@@ -60,7 +52,7 @@ export async function readText(path: string): Promise<string> {
   const c = cOf(path);
   const now = kernelFileBytes(c, path);
   if (now !== null) {
-    return take(await nextPoll<u8[]>(now)).utf8Slice();
+    return take(await hookCall<Done<u8[]>>("sched_blocking_ready", () => now)).utf8Slice();
   }
   return take(await hookCall<Done<string>>("sched_blocking_run", () => wholeText(c, path)));
 }
@@ -73,7 +65,7 @@ export async function readBytes(path: string): Promise<u8[]> {
   const c = cOf(path);
   const now = kernelFileBytes(c, path);
   if (now !== null) {
-    return take(await nextPoll<u8[]>(now));
+    return take(await hookCall<Done<u8[]>>("sched_blocking_ready", () => now));
   }
   return take(await hookCall<Done<u8[]>>("sched_blocking_run", () => wholeBytes(c, path)));
 }

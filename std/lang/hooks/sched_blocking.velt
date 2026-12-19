@@ -123,6 +123,19 @@ export async function run<T>(work: () => T): Promise<T> {
   return h.claim()!;
 }
 
+/**
+ * Runs `work` on the calling thread, for work that never waits (a procfs or cgroup file's read:
+ * std/fs/whole/pseudo_linux.velt, #5066), and resolves with what it returns as `run` resolves
+ * with a result a pool thread gave before the poll that queued it ended: at the task's next poll
+ * after a wake, an I/O event after the reactions of the promises settled by then (#2820).
+ */
+export async function ready<T>(work: () => T): Promise<T> {
+  const h = shared(new HandOff<T>());
+  const left = h.give(work());
+  await parkAfterWake<T>(h);
+  return h.claim()!;
+}
+
 /** Jobs the pool finished since it started (tests read it to see the pool ran them). */
 export function finished(): usize {
   const p = POOL.load("acquire") as usize;

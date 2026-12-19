@@ -491,6 +491,9 @@ with_fault_variant_hooks! {
     sched_blocking_supported => lang_hooks_sched_blocking, "supported", sig(() -> bool);
     /// Runs a job on the pool and resolves with its result.
     sched_blocking_run => lang_hooks_sched_blocking, "run", sig(async <A>(move Fn(() -> A)) -> A);
+    /// Runs a job that never waits on the calling thread and resolves with its result as `run`
+    /// does (at the task's next poll): procfs and cgroup reads (std/fs/whole/pseudo_linux.velt).
+    sched_blocking_ready => lang_hooks_sched_blocking, "ready", sig(async <A>(move Fn(() -> A)) -> A);
     /// Has this program's worker a reactor (an OS the executor's I/O supports)?
     sched_io_supported => lang_hooks_sched_io, "supported", sig(() -> bool);
     /// The `std-scheduler` variant of `#net-dns`'s resolver (std/net/dns/lookup_sched.velt).
