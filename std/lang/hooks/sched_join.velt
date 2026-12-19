@@ -10,6 +10,7 @@ import * as dbg from "./sched_debug";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
 import * as mk from "./sched_make";
+import * as na from "./sched_node_await";
 import * as nc from "./sched_node_catch";
 import * as loc from "./sched_node_loc";
 import * as lf from "./sched_share_leaf";
@@ -239,6 +240,14 @@ function joinPollAs(f: usize, cx: usize, kind: u32): u32 {
       loc.claimTask(k + t.T_SLOT, k + t.T_TRANSFER);
     }
     return 1;
+  }
+  if ((s & t.J_PARKED) !== 0) {
+    // Parked for good but for its handle (sched_task_lost.velt `dead`): only the handle's drop
+    // wakes it, to be cancelled, so nothing will finish it. Its joiner keeps no waker here, and
+    // the park of a task root awaiting it may find that task dead too (#4162).
+    mk.unlockJoin(k, s, kind);
+    na.awaitsAwayIfOwn(m.ld(cx + 8));
+    return 0;
   }
   const old = m.ld(k + t.T_JOINER);
   m.st(k + t.T_JOINER, m.wakerClone(m.ld(cx + 8)));

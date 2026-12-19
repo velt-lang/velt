@@ -1,0 +1,105 @@
+// requires: windows
+// check: only with VELT_THREADS=2
+// A slow `runReady()` (#5203): a task the loop's code spawned computes in its poll while a timer
+// the loop's code set is due, so the timer's task waits in worker 0's queue meanwhile, with three
+// quick tasks the loop's code spawned after the slow one. The stall monitor takes worker 0 for
+// stalled then: it moved the timer's task to the other worker too, where the callback ran; the
+// promise the loop's code leaves running is pinned to the first thread now, so the callback runs
+// there, and the quick tasks still move: they start before the slow poll ends, not after it. Two
+// workers. (Linux and macOS: foreign_loop_unix/slow_turn.velt.)
+import { ForeignLoop, ForeignLoopWake, isFirstThread } from "velt/task";
+import { CString, Ptr } from "velt/ffi";
+
+declare c type _SECURITY_ATTRIBUTES;
+declare c("c") function CreateEventW(
+  security: Ptr<_SECURITY_ATTRIBUTES> | null,
+  manual: i32,
+  initial: i32,
+  name: Ptr<u16> | null,
+): Ptr<void> | null;
+declare c("c") function WaitForSingleObject(h: Ptr<void> | null, ms: u32): u32;
+declare c("c") function GetModuleHandleA(name: CString): Ptr<void> | null;
+declare c("c") function GetProcAddress(module: Ptr<void> | null, name: CString): Ptr<void> | null;
+
+/** `WaitForSingleObject`'s result for a wait that timed out. */
+const WAIT_TIMEOUT: u32 = 258;
+
+/** The timers that fired, and on how many of them the callback ran on the first thread. */
+let fired = 0;
+let onFirst = 0;
+
+/** `ms` on the core. */
+function compute(ms: number): void {
+  const t0 = performance.now();
+  while (performance.now() - t0 < ms) {}
+}
+
+/** When the last slow poll ended, and when the quick tasks of the turn started. */
+let slowEnd = 0;
+let quickStarts: number[] = [];
+/** The quick tasks that started before the slow poll of their turn ended. */
+let early = 0;
+
+/** A task's poll that computes for 200 ms, far past the monitor's ticks. */
+async function slow(): Promise<void> {
+  compute(200);
+  slowEnd = performance.now();
+}
+
+/** A quick task: when it started (read before any module state, which it may wait for). */
+async function quick(): Promise<void> {
+  const at = performance.now();
+  quickStarts.push(at);
+}
+
+function runLoop(ev: Ptr<void>): string {
+  ForeignLoop.runReady();
+  for (let i = 1; i <= 3; i++) {
+    setTimeout(
+      () => {
+        fired++;
+        if (isFirstThread()) {
+          onFirst++;
+        }
+      },
+      1,
+    );
+    // The timer is due before the next turn, which polls the slow task first.
+    compute(5);
+    spawn(slow());
+    for (let j = 0; j < 3; j++) {
+      spawn(quick());
+    }
+    ForeignLoop.runReady();
+    while (fired < i || quickStarts.length < 3) {
+      // timing: only the relay sets the event; 5 s is far past the slow poll and the timer, and a
+      // lost wake waits forever. Once the timer fired, a quick task still running on the other
+      // worker sets no event: looked for every 10 ms.
+      const ms: u32 = fired < i ? 5000 : 10;
+      // SAFETY: the loop's event, open for the program's life.
+      if (unsafe { WaitForSingleObject(ev, ms) } === WAIT_TIMEOUT && fired < i) {
+        return `timer ${i}: no wake`;
+      }
+      ForeignLoop.runReady();
+    }
+    for (const at of quickStarts) {
+      if (at < slowEnd) {
+        early++;
+      }
+    }
+    quickStarts = [];
+  }
+  return `timers fired: ${fired}, on the first thread: ${onFirst}; quick tasks started before the slow poll ended: ${early} of 9`;
+}
+
+async function main() {
+  // SAFETY: no security attributes and no name; the event stays open for the program's life.
+  const ev = unsafe { CreateEventW(null, 0, 0, null) }!;
+  // SAFETY: a NUL-terminated name; kernel32 is loaded in every process.
+  const kernel32 = unsafe { GetModuleHandleA(new CString("kernel32.dll")) };
+  // SAFETY: as above.
+  const setEvent = unsafe { GetProcAddress(kernel32, new CString("SetEvent")) }!;
+  // `SetEvent` takes one pointer-sized handle: a `void fn(void *)` to the caller on x64 and
+  // arm64 (its result is ignored).
+  console.log(await ForeignLoop.run(() => runLoop(ev), ForeignLoopWake.callback(setEvent, ev)));
+}

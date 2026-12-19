@@ -18,6 +18,10 @@
 // - the started promise's node whose dropped result reported (sched_node_report.velt
 //   `REPORTING`): the reference its dropping code held (the unhandled list's, the handle's or the
 //   task's), with its result marked taken, since the glue that reported dropped it;
+// - the rejections the report's task still listed (sched_node_report.velt `report`, which stopped
+//   at the one that reported): each result dropped quietly (a shared promise's is its hub's, whose
+//   role the watch held goes instead) and the list's reference given back (`giveBackRest`), as
+//   their report would have;
 // - on worker 0 (whose frame in `schedBlockOn` holds a reference to the root and never resumes),
 //   the root of `main` homed there, when it is being polled on this thread (the error was
 //   reported in its poll) or idle (taken out of the idle state, so a wake no longer queues it):
@@ -25,8 +29,10 @@
 //   executor's reference and `schedBlockOn`'s go. An error reported on another worker hands the
 //   exit to worker 0, which runs it at the end of its poll or after its park and gives the root
 //   back there (`handToMain`, #3017, #3027). A root queued or polled on another worker is left
-//   alone, and so is anything holding a waker of it (an I/O wait, a promise of the runtime's):
-//   those keep their references, and the block stays counted;
+//   alone, and so is anything holding a waker of it (an I/O wait, the promise `main` awaits):
+//   those keep their references, and the task stays counted with what its frame holds, so the
+//   exit says its counts are no verdict (`KEPT`). A frame suspended where nothing else holds the
+//   task (a sleep) has its task given back; its locals are not dropped, as nothing runs there;
 // - last, by the thread that ends the program, module state (sched_module.velt `dropAtExit`, as
 //   at a normal end: it takes the module lock, so a task in a poll that reaches module state
 //   finishes that poll first, and none starts another), #3878.
@@ -45,7 +51,8 @@
 // a rejection then reports, and ends the program, after the synchronous code of the poll, as
 // Node reports one (#3027).
 
-import { atomicAddress, inline, noInline } from "velt/lang/intrinsics";
+import { atomicAddress, inline, noInline, stateDrop } from "velt/lang/intrinsics";
+import * as jn from "./sched_join";
 import * as r from "#reactor";
 import * as m from "./sched_mem";
 import * as micro from "./sched_micro";
@@ -57,6 +64,7 @@ import * as wn from "./sched_node_woken";
 import { processEnv } from "./process";
 import { flushBounded, STDERR_NOW, writeStrCold } from "./stdout";
 import * as sf from "./sched_sleep_forget";
+import * as sw from "./sched_share_watch";
 import * as t from "./sched_task";
 import * as wk from "./sched_wake";
 
@@ -227,7 +235,7 @@ function takeExitNow(e: usize): void {
     return;
   }
   if (counting()) {
-    root(e);
+    root(e, 0);
     mod.dropAtExit();
   }
   exitNoted(c - 1);
@@ -249,9 +257,12 @@ function giveBack(self: usize): void {
     }
     wk.release(k);
   }
+  giveBackRest(self);
   const g = t.main();
   if (self === g) {
-    root(g);
+    // The reporting node's reference to its task goes with it below when that release is its last.
+    const r = rp.REPORTING.get() as usize;
+    root(g, r !== 0 && m.load(r + nd.N_REFS) === 1 ? m.ld(r + nd.N_TASK) : 0);
   }
   // Last: its reference to its task may be the one that frees the task.
   const n = rp.REPORTING.get() as usize;
@@ -264,8 +275,55 @@ function giveBack(self: usize): void {
   }
 }
 
-/** Worker 0 (`g`, this thread) gives back the root of `main` when it is this thread's to give. */
-function root(g: usize): void {
+/**
+ * The entries of a task's list of rejections that a report among them left (`rp.REST`), then
+ * those the current task of worker `self` listed since (a shared promise's hub, given up here,
+ * drops its node, whose rejection is listed again): their results dropped quietly, as for a
+ * handled rejection, and the list's references given back. An owner that still holds one finds
+ * it delivered and only gives back its own reference.
+ */
+function giveBackRest(self: usize): void {
+  let n = rp.REST.get() as usize;
+  rp.REST.set(0);
+  const k = m.ld(self + t.E_CURRENT);
+  const was = rp.QUIET.get();
+  rp.QUIET.set(true);
+  while (n !== 0) {
+    const at = rp.nextAt(n);
+    const next = m.ld(at);
+    m.st(at, 0);
+    if ((n & jn.KEPT) !== 0) {
+      jn.dropKept(n & ~jn.KEPT);
+    } else if ((m.load32(n + nd.N_FLAGS) & sw.HUB_WATCHED) !== 0) {
+      // A shared promise's: its slot holds the hub's copy of the result, not this node's.
+      sw.unwatched(n);
+      nd.release(n);
+    } else {
+      const fl = m.and32(n + nd.N_FLAGS, ~rp.WATCHED);
+      const rdrop = m.ld(n + nd.N_RESULT_DROP);
+      if ((fl & nd.DELIVERED) === 0 && rdrop !== 0) {
+        m.or32(n + nd.N_FLAGS, nd.DELIVERED);
+        // SAFETY: the slot holds the finished result nobody took, `rdrop` its drop glue.
+        unsafe {
+          stateDrop(rdrop, n + nd.N_HEAD + 16);
+        }
+      }
+      nd.release(n);
+    }
+    n = next;
+    if (n === 0 && k !== 0) {
+      n = m.ld(k + t.T_UNHANDLED);
+      m.st(k + t.T_UNHANDLED, 0);
+    }
+  }
+  rp.QUIET.set(was);
+}
+
+/**
+ * Worker 0 (`g`, this thread) gives back the root of `main` when it is this thread's to give;
+ * `going`: a task whose reference the exit gives back after this (the reporting node's), or 0.
+ */
+function root(g: usize, going: usize): void {
   const k = m.ld(g + t.E_ROOT);
   if (k === 0) {
     return;
@@ -295,6 +353,11 @@ function root(g: usize): void {
     sf.forget(tb, k);
   }
   ended(k);
+  if (m.load(k + t.T_REFS) > (going === k ? 3 : 2)) {
+    // A waker of it held elsewhere (the promise `main` awaits, an I/O wait) keeps the task and
+    // what its frame holds: no verdict.
+    KEPT.store(1, "relaxed");
+  }
   // The executor's reference, then `schedBlockOn`'s.
   wk.release(k);
   wk.release(k);
