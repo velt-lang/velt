@@ -96,3 +96,23 @@ fn a_const_bound_to_an_element_is_a_cursor_while_nothing_can_release_it() {
     assert!(!cursor(&p, "relinks", "cur"));
     assert!(!cursor(&p, "calls", "cur"));
 }
+
+/// Dropping a value whose class has a `[Symbol.dispose]()` runs code of the program, which may
+/// unlink what a cursor points to: a local of such a type assigned, bound or moved keeps every
+/// variable counted, and an owned param of such a type is never borrowed by a cursor (it would
+/// be disposed at the frame's end instead of at its last reference).
+#[test]
+fn a_drop_that_may_dispose_keeps_the_count() {
+    let p = ok_src(&format!(
+        "{CLASS}
+         class D {{ t: T; constructor(t: T) {{ this.t = t; }} [Symbol.dispose](): void {{ this.t.up = null; }} }}
+         function drops(t: T, d: D): i64 {{ let q: D | null = d; let cur: T | null = t;
+           let s: i64 = 0; while (cur !== null) {{ q = null; s += cur.d; cur = cur.up; }} return s; }}
+         function plain(t: T, d: D): i64 {{ let cur: T | null = t;
+           let s: i64 = 0; while (cur !== null) {{ s += cur.d; cur = cur.up; }} return s + d.t.d; }}
+         function main() {{}}"
+    ));
+    assert!(!cursor(&p, "drops", "q"));
+    assert!(!cursor(&p, "drops", "cur"));
+    assert!(cursor(&p, "plain", "cur"));
+}

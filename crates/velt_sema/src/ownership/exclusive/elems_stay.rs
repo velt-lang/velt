@@ -8,11 +8,15 @@
 //! `await` or `yield`), the binding needs no count of its own: a BFS's `for (const nb of
 //! cur.neighbors)` binds each neighbor as a plain pointer.
 
+use rustc_hash::FxHashMap;
+
 use crate::ctx::Ctx;
-use crate::hir::{Block, Callee, Expr, ExprKind as E, Intrinsic as I, TyId, TyKind};
-use crate::visit_ref;
+use crate::hir::{Block, Callee, Expr, ExprKind as E, Intrinsic as I, Stmt, StmtKind as S};
+use crate::hir::{TyId, TyKind, UseMode};
+use crate::visit_ref::{self, Visit};
 
 use super::intrinsic_code::{runs_program_code, Code};
+use super::may_dispose::may_dispose;
 
 /// Does the body of a loop over class instances of type `elem` leave every element of every
 /// array that may hold them in place?
@@ -20,35 +24,79 @@ pub(super) fn elems_stay(cx: &Ctx, body: &Block, elem: TyId) -> bool {
     if cx.class_of(elem).is_none() {
         return false;
     }
-    let mut stay = true;
-    visit_ref::exprs(body, &mut |e| {
-        if stay {
-            stay = keeps(cx, e, false);
-        }
-    });
-    stay
+    let mut k = Keeps::new(cx, false);
+    visit_ref::block(body, &mut k);
+    k.ok
 }
 
-/// Does `e` itself leave the elements in place (its operands are visited on their own)? With
-/// `fields`, also every object a field refers to (`super::cursor_lets`): no field of a type that
-/// is not a plain value is written.
-pub(super) fn keeps(cx: &Ctx, e: &Expr, fields: bool) -> bool {
-    match &e.kind {
-        // A constructor is code of the program.
-        E::Await(_) | E::New { .. } => false,
-        E::Call {
-            callee: Callee::Intrinsic(i),
-            args,
-        } => intrinsic_keeps(cx, *i, args),
-        // A function, method or function value of the program: anything may run.
-        E::Call { .. } => false,
-        // `xs[i] = v` on an array that may hold the element releases the element it overwrites.
-        E::Assign { place, .. } | E::CompoundAssign { place, .. } => match &place.kind {
-            E::Index { base, .. } => !may_hold(cx, base.ty),
-            E::Field { .. } if fields => plain(cx, place.ty),
+/// Visits a stretch of code: `ok` stays true while it leaves the elements of arrays in place
+/// and runs no code of the program. With `fields`, also every object a field refers to
+/// (`super::cursor_lets`): no field of a type that is not a plain value is written. A drop that
+/// may be a value's last reference counts as code when the value may have a
+/// `[Symbol.dispose]()` (`super::may_dispose`): a local assigned, a value bound or moved.
+pub(super) struct Keeps<'a, 'm> {
+    cx: &'a Ctx<'m>,
+    fields: bool,
+    pub ok: bool,
+    disposes: FxHashMap<TyId, bool>,
+}
+
+impl<'a, 'm> Keeps<'a, 'm> {
+    pub(super) fn new(cx: &'a Ctx<'m>, fields: bool) -> Self {
+        Keeps {
+            cx,
+            fields,
+            ok: true,
+            disposes: FxHashMap::default(),
+        }
+    }
+
+    fn disposes(&mut self, t: TyId) -> bool {
+        let cx = self.cx;
+        *self.disposes.entry(t).or_insert_with(|| may_dispose(cx, t))
+    }
+
+    /// Does `e` itself keep things in place (its operands are visited on their own)?
+    fn keeps(&mut self, e: &Expr) -> bool {
+        let cx = self.cx;
+        match &e.kind {
+            // A constructor is code of the program.
+            E::Await(_) | E::New { .. } => false,
+            E::Call {
+                callee: Callee::Intrinsic(i),
+                args,
+            } => intrinsic_keeps(cx, *i, args),
+            // A function, method or function value of the program: anything may run.
+            E::Call { .. } => false,
+            // `xs[i] = v` on an array that may hold the element releases the element it
+            // overwrites; a local assigned drops its old value.
+            E::Assign { place, .. } | E::CompoundAssign { place, .. } => match &place.kind {
+                E::Index { base, .. } => !may_hold(cx, base.ty),
+                E::Field { .. } if self.fields => plain(cx, place.ty),
+                E::Local(..) => !self.disposes(place.ty),
+                _ => true,
+            },
+            E::Local(_, UseMode::Move) => !self.disposes(e.ty),
             _ => true,
-        },
-        _ => true,
+        }
+    }
+}
+
+impl Visit for Keeps<'_, '_> {
+    fn stmt(&mut self, s: &Stmt) {
+        let init = match &s.kind {
+            S::Let { init: Some(e), .. } | S::LetPat { init: e, .. } => e,
+            _ => return,
+        };
+        if self.ok && self.disposes(init.ty) {
+            self.ok = false;
+        }
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        if self.ok && !self.keeps(e) {
+            self.ok = false;
+        }
     }
 }
 

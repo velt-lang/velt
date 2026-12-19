@@ -15,11 +15,12 @@ use crate::ctx::Ctx;
 use crate::hir::{
     Block, Callee, Expr, ExprKind as E, FnDef, Intrinsic, Lit, LocalId, Pat, PatKind,
 };
-use crate::hir::{Stmt, StmtKind as S, TyKind, UseMode};
+use crate::hir::{Stmt, StmtKind as S, TyId, TyKind, UseMode};
 use crate::visit::{self, VisitMut};
 use crate::visit_ref::{self, Visit};
 
-use super::elems_stay::keeps;
+use super::elems_stay::Keeps;
+use super::may_dispose::may_dispose;
 
 /// Mark the cursor `let`s of `f` and rewrite their values and moves (module docs).
 pub(super) fn mark(cx: &Ctx, f: &mut FnDef) {
@@ -27,11 +28,13 @@ pub(super) fn mark(cx: &Ctx, f: &mut FnDef) {
     if !f.captures.is_empty() || f.is_generator || n <= f.params.len() {
         return;
     }
-    let (mut keep, mut closures) = (true, false);
+    let mut closures = false;
     visit_ref::exprs(&f.body.block, &mut |e| {
-        keep = keep && keeps(cx, e, true);
-        closures |= matches!(e.kind, E::Closure(_));
+        closures |= matches!(e.kind, E::Closure(_))
     });
+    let mut k = Keeps::new(cx, true);
+    visit_ref::block(&f.body.block, &mut k);
+    let keep = k.ok;
     if closures {
         return;
     }
@@ -59,6 +62,7 @@ pub(super) fn mark(cx: &Ctx, f: &mut FnDef) {
                 && class_like(cx, l.ty)
         })
         .collect();
+    let tys: Vec<TyId> = f.body.locals.iter().map(|l| l.ty).collect();
     let mut root: Vec<bool> = vec![false; n];
     for p in &f.params {
         let i = p.local.0 as usize;
@@ -68,6 +72,8 @@ pub(super) fn mark(cx: &Ctx, f: &mut FnDef) {
     // cursor points into it. Drop such roots until the rest agree.
     let cursor = loop {
         let mut w = Writes {
+            cx,
+            tys: &tys,
             candidate: &candidate,
             root: &root,
             bad: vec![false; n],
@@ -118,15 +124,14 @@ fn borrowed_consts(cx: &Ctx, f: &mut FnDef) {
                 if !class_like(self.0, pat.ty) {
                     continue;
                 }
-                let mut keep = true;
-                let mut check = |e: &Expr| keep = keep && keeps(self.0, e, true);
+                let mut k = Keeps::new(self.0, true);
                 for r in &b.stmts[i + 1..] {
-                    visit_ref::stmt(r, &mut Each(&mut check));
+                    visit_ref::stmt(r, &mut k);
                 }
                 if let Some(v) = &b.value {
-                    visit_ref::exprs_in(v, &mut check);
+                    visit_ref::expr(v, &mut k);
                 }
-                if keep {
+                if k.ok {
                     self.1.push(l);
                 }
             }
@@ -165,13 +170,6 @@ fn borrowed_consts(cx: &Ctx, f: &mut FnDef) {
             }
         }
     }
-    /// Calls the function on every expression.
-    struct Each<'f>(&'f mut dyn FnMut(&Expr));
-    impl Visit for Each<'_> {
-        fn expr(&mut self, e: &Expr) {
-            (self.0)(e);
-        }
-    }
     let mut c = Consts(cx, vec![]);
     c.scan(&f.body.block);
     visit_ref::block(&f.body.block, &mut c);
@@ -182,7 +180,7 @@ fn borrowed_consts(cx: &Ctx, f: &mut FnDef) {
 }
 
 /// A class instance or `C | null`.
-fn class_like(cx: &Ctx, t: crate::hir::TyId) -> bool {
+fn class_like(cx: &Ctx, t: TyId) -> bool {
     match cx.ty.kind(t) {
         TyKind::Option(inner, _) => cx.class_of(*inner).is_some(),
         _ => cx.class_of(t).is_some(),
@@ -232,7 +230,10 @@ impl Visit for Uses {
 }
 
 /// Checks every value a candidate is given.
-struct Writes<'a> {
+struct Writes<'a, 'm> {
+    cx: &'a Ctx<'m>,
+    /// Per local, its type.
+    tys: &'a [TyId],
     candidate: &'a [bool],
     root: &'a [bool],
     bad: Vec<bool>,
@@ -240,7 +241,7 @@ struct Writes<'a> {
     root_moves: Vec<Vec<u32>>,
 }
 
-impl Writes<'_> {
+impl Writes<'_, '_> {
     fn write(&mut self, x: LocalId, v: &Expr) {
         let i = x.0 as usize;
         if self.candidate[i] && !self.value(x, v) {
@@ -261,17 +262,21 @@ impl Writes<'_> {
                 _ => false,
             },
             E::Local(p, mode) if self.root[p.0 as usize] => {
-                if *mode == UseMode::Move {
-                    self.root_moves[x.0 as usize][p.0 as usize] += 1;
+                if *mode != UseMode::Move {
+                    return true;
                 }
-                true
+                // An owned param moved into the cursor is borrowed instead and dropped with the
+                // frame: later than its last reference would drop it, which no `[Symbol.dispose]`
+                // may notice.
+                self.root_moves[x.0 as usize][p.0 as usize] += 1;
+                !may_dispose(self.cx, self.tys[p.0 as usize])
             }
             _ => false,
         }
     }
 }
 
-impl Visit for Writes<'_> {
+impl Visit for Writes<'_, '_> {
     fn stmt(&mut self, s: &Stmt) {
         if let S::Let {
             local,

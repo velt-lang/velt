@@ -1,3 +1,4 @@
+// check: no leaks
 // Variables that walk a structure from a param (`p = p.next`, `cur = cur.parent`) read the same
 // objects whether they hold a count or not; one that may outlive what it walks, or walks while
 // links change, keeps counting. Each walk reads every node it reaches.

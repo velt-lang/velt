@@ -49,6 +49,7 @@ mod groups;
 mod intrinsic_code;
 mod iteration;
 mod let_borrow;
+mod may_dispose;
 mod method_setter;
 mod overlap;
 mod runs_code;
