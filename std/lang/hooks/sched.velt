@@ -37,7 +37,6 @@ import * as end from "./sched_end";
 import * as ex from "./sched_exit";
 import * as io from "./sched_io";
 import * as isolate from "./sched_isolate";
-import * as isolatePin from "./sched_isolate_pin";
 import * as jn from "./sched_join";
 import * as latch from "./sched_latch";
 import * as m from "./sched_mem";
@@ -418,25 +417,31 @@ export function schedModuleWithEnd(took: u8): void {
 
 /**
  * The module state hooks of a program with isolates (velt/task `installOnWorkers`, #5224):
- * `(desc, copy glue, slot)`, the block (sched_isolate.velt).
+ * `(desc, copy glue, slot)`, the block (sched_isolate.velt). Lowering calls them only in a program
+ * that installs, which notes the use "isolates"; the executor's object on WebAssembly, compiled
+ * for every program, has them as `schedModuleState`, and a program that installs compiles the
+ * executor instead (velt_common `prebuilt.rs`).
  */
 export function schedModuleStateIso(desc: usize, copy: usize, slot: u64): usize {
+  if (!stdUsed("isolates")) {
+    return mod.state(desc, slot);
+  }
   return isolate.stateIso(desc, copy, slot);
 }
 
 /** `schedModuleBlock` in a program with isolates. */
 export function schedModuleBlockIso(desc: usize, copy: usize): usize {
+  if (!stdUsed("isolates")) {
+    return mod.block(desc);
+  }
   return isolate.blockIso(desc, copy);
 }
 
 /** The install of a value on the workers (velt/task): its snapshot of module state is taken next. */
 export function schedIsolateAsk(): void {
-  isolate.ask();
-}
-
-/** The next pinned spawn from this thread runs in its worker's isolate (velt/task). */
-export function schedIsolateNext(): void {
-  isolatePin.next();
+  if (stdUsed("isolates")) {
+    isolate.ask();
+  }
 }
 
 /** `velt_sched_latch_new`: a closed latch. */

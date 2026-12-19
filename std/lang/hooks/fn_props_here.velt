@@ -6,8 +6,9 @@
 // function properties nor the executor loads the other.
 //
 // Only a program that installs values on the workers (velt/task `installOnWorkers`, which notes
-// the use "isolates") reads these thread-locals: in every other program both answer a constant 0,
-// so a lookup of a function's properties compiles to what it was before isolates.
+// the use "isolates") reads and writes these thread-locals: in every other program both answer a
+// constant 0, so a lookup of a function's properties compiles to what it was before isolates, and
+// the executor's object on WebAssembly (compiled for every program) holds neither.
 
 import { inline, stdUsed } from "velt/lang/intrinsics";
 
@@ -30,7 +31,9 @@ export function idsHere(): usize {
 
 /** From now on this thread's identities are the map held at `field` (0: the process's). */
 export function setIdsHere(field: usize): void {
-  IDS_HERE.set(field as u64);
+  if (stdUsed("isolates")) {
+    IDS_HERE.set(field as u64);
+  }
 }
 
 /** The field of this thread's isolate's entries (0: none). */
@@ -44,5 +47,7 @@ export function propsMine(): usize {
 
 /** This thread's isolate's entries are the map held at `field` from now on (0: none). */
 export function setPropsMine(field: usize): void {
-  PROPS_MINE.set(field as u64);
+  if (stdUsed("isolates")) {
+    PROPS_MINE.set(field as u64);
+  }
 }
