@@ -1,8 +1,10 @@
 //! Unit tests for the ASCII copy of a loop (`char_cursor_ascii.rs`), on a loop shaped as lowering
 //! reads a unit (velt_vir `lower/strings.rs`): per form of the string, a test of its words whose
-//! false edge calls `charCodeAtWide`, whose true edge reads inline. Here the inline read answers 1
-//! and the call 0 (the cursor's step 1 after the first read, `super`'s convention), so `f(n)`
-//! sums `n` for ASCII text, 0 for other text before the pass and `n - 1` after it.
+//! false edge calls `charCodeAtWide`, whose true edge reads inline. Here each form's inline read
+//! answers 1 for a string of its form and 0 for one of the other form (so a copy that reads a
+//! string as the wrong form sums wrong), and the call 0 (the cursor's step 1 after the first
+//! read, `super`'s convention), so `f(n)` sums `n` for ASCII text, 0 for other text before the
+//! pass and `n - 1` after it.
 
 use super::*;
 use crate::invariant_reads::natural_loops;
@@ -212,11 +214,30 @@ fn program(shape: Shape, form: Form) -> Program {
             bin(BinOp::BitAnd, copy_local(t), int(64, Ty::U64)),
         );
         f.assign(pin, a1, bin(BinOp::Eq, copy_local(flag), int(0, Ty::U64)));
-        f.branch(pin, a1, fast, call);
+        // The inline form's read: 1 - (w1 & 1), which is 1 for an inline string (w1 is 0).
+        let fast_inline = f.block();
+        let (low, one_less) = (f.local(Ty::U64), f.local(Ty::U64));
+        let w1_low = bin(BinOp::BitAnd, copy_local(x1), int(1, Ty::U64));
+        f.assign(fast_inline, low, w1_low);
+        let not_low = bin(BinOp::Sub, int(1, Ty::U64), copy_local(low));
+        f.assign(fast_inline, one_less, not_low);
+        f.assign(fast_inline, d, Rvalue::Cast(copy_local(one_less), Ty::I64));
+        f.goto(fast_inline, join);
+        f.branch(pin, a1, fast_inline, call);
         heap_test(&mut f, pout);
         f.branch(pout, a2, fast, call);
     }
-    f.assign(fast, d, Rvalue::Use(int(1, Ty::I64)));
+    // The heap form's read: `units & 1`, which is 1 for the heap ASCII string (5 units). A string
+    // read as the other form reads 0.
+    let (units_hi, odd) = (f.local(Ty::U64), f.local(Ty::U64));
+    f.assign(
+        fast,
+        units_hi,
+        bin(BinOp::UShr, copy_local(x1), int(32, Ty::U64)),
+    );
+    let units_odd = bin(BinOp::BitAnd, copy_local(units_hi), int(1, Ty::U64));
+    f.assign(fast, odd, units_odd);
+    f.assign(fast, d, Rvalue::Cast(copy_local(odd), Ty::I64));
     f.goto(fast, join);
     let next = f.call(
         call,
@@ -263,6 +284,35 @@ fn shape_of(q: &Program) -> (usize, usize) {
     (loops, calls)
 }
 
+/// The branches inside `f`'s loops on the string's form (`signed < 0`, `signed` a cast of the
+/// words): the original loop's, as the copies branch on it nowhere.
+fn form_branches_in_loops(q: &Program) -> usize {
+    let f = q.funcs.iter().find(|f| f.symbol == "f").unwrap();
+    let preds = predecessors(f);
+    let doms = Dominators::new(f, &preds);
+    let loops = natural_loops(f, &preds, &doms).expect("reducible");
+    let assigned = |l: Local| {
+        (f.blocks.iter().flat_map(|b| &b.stmts)).find_map(|s| match s {
+            Stmt::Assign(p, rv) if p.local == l && p.proj.is_empty() => Some(rv),
+            _ => None,
+        })
+    };
+    let is_form = |l: Local| match assigned(l) {
+        Some(Rvalue::Binary(BinOp::Lt, Operand::Copy(a), Operand::Const(..))) => {
+            matches!(assigned(a.local), Some(Rvalue::Cast(..)))
+        }
+        _ => false,
+    };
+    let in_loop = |b: usize| loops.iter().any(|lp| lp.body.get(b) == Some(&true));
+    (f.blocks.iter().enumerate())
+        .filter(|&(b, block)| {
+            in_loop(b)
+                && matches!(&block.term, Terminator::Branch { cond: Operand::Copy(c), .. }
+                    if c.proj.is_empty() && is_form(c.local))
+        })
+        .count()
+}
+
 fn sum(q: &Program, n: u64, w1: u64, w2: u64) -> i64 {
     let mut interp = Interp::new(q, TestHost);
     interp.call_symbol("f", &[n, w1, w2]).expect("f runs") as i64
@@ -288,8 +338,16 @@ fn a_loop_over_ascii_text_runs_a_copy_without_the_call() {
             assert_eq!(shape_of(&p), (1, 1), "{shape:?} {form:?} before");
             let (q, changed) = run_pass(shape, form);
             assert!(changed, "{shape:?} {form:?}");
-            // The original loop with its cursor, and the copy, which calls nothing.
-            assert_eq!(shape_of(&q), (2, 1), "{shape:?} {form:?}");
+            // The original loop with its cursor, and a copy per form (one with no form's
+            // branch), which call nothing and branch on the form nowhere.
+            let copies = if shape == Shape::OneTest { 1 } else { 2 };
+            assert_eq!(shape_of(&q), (1 + copies, 1), "{shape:?} {form:?}");
+            let form_branches = if shape == Shape::OneTest { 0 } else { 1 };
+            assert_eq!(
+                form_branches_in_loops(&q),
+                form_branches,
+                "{shape:?} {form:?}"
+            );
             sums_right(&q, shape, &format!("{shape:?} {form:?}"));
         }
     }
@@ -326,8 +384,9 @@ fn a_copy_entering_another_loop_goes_through_its_cursor_start() {
     for form in FORMS {
         let (q, changed) = run_pass(Shape::ThenAnother, form);
         assert!(changed, "{form:?}");
-        // The first loop, its copy, and the second loop with its cursor.
-        assert_eq!(shape_of(&q), (3, 2), "{form:?}");
+        // The first loop, its copies, and the second loop with its cursor.
+        assert_eq!(shape_of(&q), (4, 2), "{form:?}");
+        assert_eq!(form_branches_in_loops(&q), 1, "{form:?}");
         for (w1, w2, ascii) in WORDS {
             let first = if ascii { 6 } else { 5 };
             assert_eq!(
@@ -346,8 +405,9 @@ fn a_loop_in_a_nest_is_copied_with_the_whole_nest() {
     for form in FORMS {
         let (q, changed) = run_pass(Shape::InOuterLoop, form);
         assert!(changed, "{form:?}");
-        // The original nest (two loops) and its copy (two), the copy without the call.
-        assert_eq!(shape_of(&q), (4, 1), "{form:?}");
+        // The original nest (two loops) and its copies (two each), without the call.
+        assert_eq!(shape_of(&q), (6, 1), "{form:?}");
+        assert_eq!(form_branches_in_loops(&q), 1, "{form:?}");
         for (w1, w2, ascii) in WORDS {
             // Each round reads 6 units; the cursor starts over in each round (5 steps).
             let want = if ascii { 12 } else { 10 };
@@ -365,8 +425,10 @@ fn a_nest_whose_string_changes_between_rounds_is_copied_inside_it() {
     for form in FORMS {
         let (q, changed) = run_pass(Shape::ChangesInOuterLoop, form);
         assert!(changed, "{form:?}");
-        // The outer loop, the inner one with its cursor, and the inner one's copy.
-        assert_eq!(shape_of(&q), (3, 1), "{form:?}");
+        // The outer loop, the inner one with its cursor, and the inner one's copies; the outer
+        // loop also holds the test in front of them, which branches on the form.
+        assert_eq!(shape_of(&q), (4, 1), "{form:?}");
+        assert_eq!(form_branches_in_loops(&q), 2, "{form:?}");
         for (w1, w2, ascii) in WORDS {
             // The first round reads the string given; the second, text that is not ASCII (5).
             let want = if ascii { 11 } else { 10 };
