@@ -27,11 +27,20 @@
 //! of the nest, and the original nest is what it was. Versioning only the inner loop left the
 //! test and the copy inside the outer loop, and LLVM allocated the original inner loop's
 //! registers worse there: a scan of non-ASCII text in a nest ran 6 instructions a character more.
+//!
+//! When every call tests the same string's form the same way (a loop reading one string, its
+//! reads lowered alike), there is a copy per form ([`fold_blocks`]): the test in front sends a
+//! string of each form to its own copy, in which the loop's branches on the form go that form's
+//! way. Those are the reads' branches, and any other on a value computed as the form's test is
+//! (such as the form's branch of the length that the loop's condition reads). With one copy, its
+//! reads and length still branched on the form in every iteration, and LLVM vectorized nothing:
+//! bench/strings ran 980M instructions, against v0.6.0's 829M. With a copy per form, it runs 753M.
 
 use std::collections::HashMap;
 
 use velt_vir::vir::{
     BinOp, BlockId, Function, Local, LocalDecl, Operand, Place, Proj, Rvalue, Stmt, Terminator, Ty,
+    UnOp,
 };
 
 use super::Holder;
@@ -59,17 +68,33 @@ enum Guard {
 }
 
 /// What one call contributes: its test, the statements that compute it (in order), the branches
-/// into the call (their blocks and where they go when the test passes).
+/// into the call (their blocks and where they go when the test passes), and for a [`Guard::Split`]
+/// the form's test as an expression of the words.
 struct Site {
     guard: Guard,
     slice: Vec<(usize, usize)>,
     holder: Holder,
     branches: Vec<(usize, BlockId)>,
+    form: Option<Expr>,
 }
 
-/// A loop to copy: its calls' tests.
+/// A loop to copy: its calls' tests, and the blocks of the loop that branch on the string's form
+/// when every call tests the same form ([`fold_blocks`]): then there is a copy per form.
 pub(super) struct Plan {
     sites: Vec<Site>,
+    folds: Option<Vec<usize>>,
+}
+
+/// A value computed from the string's words and constants (a sliced local, written out), so that
+/// two locals computed the same way compare equal.
+#[derive(PartialEq, Debug)]
+enum Expr {
+    /// A constant, a word of the string (as [`word`] reads it from in front of the loop), or a
+    /// local the loop does not assign.
+    Leaf(Operand),
+    Cast(Box<Expr>, Ty),
+    Unary(UnOp, Box<Expr>),
+    Binary(BinOp, Box<Expr>, Box<Expr>),
 }
 
 /// The plan for the loop `lp` (one of `loops`) whose calls are `calls`, each with the holder of
@@ -93,7 +118,53 @@ pub(super) fn plan(
     for &(call, holder) in calls {
         sites.push(site(func, preds, doms, &usage, lp, call, holder)?);
     }
-    Some(Plan { sites })
+    let folds = fold_blocks(func, doms, &usage, lp, &sites);
+    Some(Plan { sites, folds })
+}
+
+/// The blocks of the loop whose branch tests the string's form, when every call reads the same
+/// string and tests its form the same way: the form's own branches, and any other on a value
+/// computed as the form's test is (the length a loop's condition reads per form, say). A copy of
+/// the loop per form then branches on it nowhere, and its reads and length are one form's, which
+/// LLVM can keep out of the loop and vectorize around. `None` when the calls differ.
+fn fold_blocks(
+    func: &Function,
+    doms: &Dominators,
+    usage: &Usage,
+    lp: &Loop,
+    sites: &[Site],
+) -> Option<Vec<usize>> {
+    let first = sites.first()?;
+    let form = first.form.as_ref()?;
+    if !sites
+        .iter()
+        .all(|s| s.holder == first.holder && s.form.as_ref() == Some(form))
+    {
+        return None;
+    }
+    let mut folds = vec![];
+    for (b, block) in func.blocks.iter().enumerate() {
+        if lp.body.get(b) != Some(&true) {
+            continue;
+        }
+        let Terminator::Branch {
+            cond: Operand::Copy(c),
+            ..
+        } = &block.term
+        else {
+            continue;
+        };
+        if !c.proj.is_empty() {
+            continue;
+        }
+        let mut slicer = Slicer::new(func, doms, usage, lp, first.holder);
+        if slicer.local(c.local, (b, usize::MAX)).is_some()
+            && slicer.expr(&Operand::Copy(c.clone())).as_ref() == Some(form)
+        {
+            folds.push(b);
+        }
+    }
+    Some(folds)
 }
 
 /// The test of the call in block `call`, of the string `holder` holds.
@@ -125,16 +196,8 @@ fn site(
             _ => None,
         }
     };
-    let mut slicer = Slicer {
-        func,
-        doms,
-        usage,
-        lp,
-        holder,
-        order: vec![],
-        seen: HashMap::new(),
-        visiting: vec![],
-    };
+    let mut slicer = Slicer::new(func, doms, usage, lp, holder);
+    let mut form = None;
     let (guard, branches) = match *preds[call].as_slice() {
         [p] => {
             let (cond, pass) = into(p)?;
@@ -165,6 +228,7 @@ fn site(
             slicer.local(f.local, (d, usize::MAX))?;
             slicer.local(pc, (p, usize::MAX))?;
             slicer.local(qc, (q, usize::MAX))?;
+            form = slicer.expr(&Operand::Copy(f.clone()));
             let guard = Guard::Split {
                 form: f.local,
                 then_cond,
@@ -179,6 +243,7 @@ fn site(
         slice: slicer.order,
         holder,
         branches,
+        form,
     })
 }
 
@@ -197,7 +262,53 @@ struct Slicer<'f> {
     visiting: Vec<Local>,
 }
 
-impl Slicer<'_> {
+impl<'f> Slicer<'f> {
+    fn new(
+        func: &'f Function,
+        doms: &'f Dominators,
+        usage: &'f Usage,
+        lp: &'f Loop,
+        holder: Holder,
+    ) -> Self {
+        Slicer {
+            func,
+            doms,
+            usage,
+            lp,
+            holder,
+            order: vec![],
+            seen: HashMap::new(),
+            visiting: vec![],
+        }
+    }
+
+    /// The value of `op`, an operand of a statement sliced already, written out.
+    fn expr(&self, op: &Operand) -> Option<Expr> {
+        let l = match op {
+            Operand::Const(..) => return Some(Expr::Leaf(op.clone())),
+            Operand::Copy(p) if !p.proj.is_empty() => {
+                return Some(Expr::Leaf(Operand::Copy(word(self.func, self.holder, p)?)));
+            }
+            Operand::Copy(p) => p.local,
+        };
+        let Some(&(b, s)) = self.seen.get(&l) else {
+            // Not assigned in the loop.
+            return Some(Expr::Leaf(op.clone()));
+        };
+        let Stmt::Assign(_, rv) = &self.func.blocks[b].stmts[s] else {
+            return None;
+        };
+        Some(match rv {
+            Rvalue::Use(a) => self.expr(a)?,
+            Rvalue::Cast(a, ty) => Expr::Cast(Box::new(self.expr(a)?), *ty),
+            Rvalue::Unary(u, a) => Expr::Unary(*u, Box::new(self.expr(a)?)),
+            Rvalue::Binary(o, a, c) => {
+                Expr::Binary(*o, Box::new(self.expr(a)?), Box::new(self.expr(c)?))
+            }
+            _ => return None,
+        })
+    }
+
     /// Slice local `l`, read at statement `at` (`usize::MAX`: the block's terminator).
     fn local(&mut self, l: Local, at: (usize, usize)) -> Option<()> {
         let def = match self.seen.get(&l) {
@@ -342,8 +453,9 @@ fn word(func: &Function, holder: Holder, p: &Place) -> Option<Place> {
 
 /// Copy the loop `lp` of `plan` and put its sites' tests on the way into it: every edge into
 /// `entry` (the block in front of the loop, which goes to its head) goes through them, to the
-/// copy where all pass and to `entry` otherwise. `inner` are the blocks added in front of the
-/// loops inside it, which the copy takes too.
+/// copy where all pass and to `entry` otherwise. With `plan.folds`, a copy per form, each
+/// reached through that form's tests. `inner` are the blocks added in front of the loops inside
+/// it, which the copies take too.
 pub(super) fn apply(
     func: &mut Function,
     lp: &Loop,
@@ -352,10 +464,45 @@ pub(super) fn apply(
     inner: &[BlockId],
 ) {
     let n = func.blocks.len();
+    let fast = match &plan.folds {
+        Some(folds) => [
+            copy(func, lp, plan, inner, n, Some((true, folds))),
+            copy(func, lp, plan, inner, n, Some((false, folds))),
+        ],
+        None => [copy(func, lp, plan, inner, n, None); 2],
+    };
+    let first = BlockId(func.blocks.len() as u32);
+    let mut pass = fast;
+    // The tests, built from the last: each passes on to the one built before it.
+    for site in plan.sites.iter().rev() {
+        let t = test(func, site, pass, entry);
+        pass = [t; 2];
+    }
+    debug_assert!(pass[0].0 >= first.0);
+    for b in 0..first.0 as usize {
+        successors_mut(&mut func.blocks[b].term, &mut |t| {
+            if *t == entry {
+                *t = pass[0];
+            }
+        });
+    }
+}
+
+/// A copy of the loop `lp` (of the first `n` blocks) where every call's test passes, and with
+/// `fold`, where the string's form is the one given: the blocks listed go where their branch
+/// does for it. Returns the copy's head.
+fn copy(
+    func: &mut Function,
+    lp: &Loop,
+    plan: &Plan,
+    inner: &[BlockId],
+    n: usize,
+    fold: Option<(bool, &Vec<usize>)>,
+) -> BlockId {
     // The copy of each block of the loop (the body covers the blocks there were when it was
     // found; of those added since, only the ones in front of its inner loops are in it).
     let mut map = vec![None; n];
-    let mut next = n as u32;
+    let mut next = func.blocks.len() as u32;
     for (b, m) in map.iter_mut().enumerate() {
         if lp.body.get(b) == Some(&true) || inner.contains(&BlockId(b as u32)) {
             *m = Some(BlockId(next));
@@ -368,6 +515,12 @@ pub(super) fn apply(
         };
         let mut block = func.blocks[b].clone();
         let locs = func.locs.get(b).cloned();
+        if let Some((form, folds)) = fold {
+            if let (true, Terminator::Branch { then, els, .. }) = (folds.contains(&b), &block.term)
+            {
+                block.term = Terminator::Goto(if form { *then } else { *els });
+            }
+        }
         // The calls' copies are left with no way in (`simplify_cfg` removes them).
         for site in &plan.sites {
             if let Some(&(_, pass)) = site.branches.iter().find(|&&(p, _)| p == b) {
@@ -385,25 +538,12 @@ pub(super) fn apply(
         }
         debug_assert_eq!(func.blocks.len() as u32 - 1, copy.0);
     }
-    let fast = map[lp.head].expect("ICE: a loop's head is in its body");
-    let first = BlockId(func.blocks.len() as u32);
-    let mut pass = fast;
-    // The tests, built from the last: each passes on to the one built before it.
-    for site in plan.sites.iter().rev() {
-        pass = test(func, site, pass, entry);
-    }
-    debug_assert!(pass.0 >= first.0);
-    for b in 0..first.0 as usize {
-        successors_mut(&mut func.blocks[b].term, &mut |t| {
-            if *t == entry {
-                *t = pass;
-            }
-        });
-    }
+    map[lp.head].expect("ICE: a loop's head is in its body")
 }
 
-/// The blocks of `site`'s test: to `pass` where it passes, to `fail` otherwise. Returns the first.
-fn test(func: &mut Function, site: &Site, pass: BlockId, fail: BlockId) -> BlockId {
+/// The blocks of `site`'s test: where it passes, to `pass[0]` when the form's test is true (or
+/// there is none) and to `pass[1]` when it is false; to `fail` otherwise. Returns the first.
+fn test(func: &mut Function, site: &Site, pass: [BlockId; 2], fail: BlockId) -> BlockId {
     let mut fresh: HashMap<Local, Local> = HashMap::new();
     let mut stmts = vec![];
     for &(b, s) in &site.slice {
@@ -440,7 +580,7 @@ fn test(func: &mut Function, site: &Site, pass: BlockId, fail: BlockId) -> Block
         Guard::One { cond: c } => {
             let term = Terminator::Branch {
                 cond: cond(c),
-                then: pass,
+                then: pass[0],
                 els: fail,
             };
             add_block(func, stmts, term)
@@ -452,8 +592,8 @@ fn test(func: &mut Function, site: &Site, pass: BlockId, fail: BlockId) -> Block
         } => {
             let (f, t, e) = (cond(form), cond(then_cond), cond(else_cond));
             let first = add_block(func, stmts, Terminator::Unreachable);
-            let then = add_block(func, vec![], branch(t, pass, fail));
-            let els = add_block(func, vec![], branch(e, pass, fail));
+            let then = add_block(func, vec![], branch(t, pass[0], fail));
+            let els = add_block(func, vec![], branch(e, pass[1], fail));
             func.blocks[first.0 as usize].term = branch(f, then, els);
             first
         }
