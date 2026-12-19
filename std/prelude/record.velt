@@ -35,13 +35,14 @@ import {
   recordViewSync,
 } from "velt/lang/intrinsics";
 import { mapEntries, mapKeyNames, mapKeys, mapValues } from "velt/lang/map/live";
-import { mapCopyFrom } from "velt/lang/map/table";
+import { mapCopyFrom, mapDeleteFresh } from "velt/lang/map/table";
 import { recordCopyFromView } from "velt/lang/record/view_copy";
 import {
   RECORD_AT,
   RECORD_DECODED,
   RECORD_DEFINE_ACCESSOR,
   RECORD_DELETE,
+  RECORD_DELETE_FRESH,
   RECORD_ENTRIES,
   RECORD_ENTRIES_OF,
   RECORD_EXTEND,
@@ -229,6 +230,15 @@ export class Record<K, V> {
     }
     this.entries.delete(key);
     return true;
+  }
+
+  /**
+   * `delete r[k]` of the copy a rest pattern makes (`const { children, ...rest } = props`), which
+   * no one else holds and no walk has started on: as `[RECORD_DELETE]`, with no bookkeeping for
+   * a walk.
+   */
+  [RECORD_DELETE_FRESH](key: K) {
+    mapDeleteFresh(this.entries, key);
   }
 
   /** Whether the record has the key `key` (the compiler calls it for `k in r`). */

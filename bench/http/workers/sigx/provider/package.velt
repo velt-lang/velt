@@ -1,0 +1,16 @@
+import type { Package } from "velt/package";
+
+// The stand-in while sigx 1.0.2 itself doesn't build on Velt (#5212, #5231): the same pages
+// (copies of ../src made by build.sh) rendered by the sigx provider written in Velt (examples/apps/sigx-ssr), which produces
+// sigx's server-rendered HTML. The aliases point sigx's module names at it.
+export const pkg: Package = {
+  name: "sigx-workers-provider",
+  version: "0.1.0",
+  entry: "_server.velt",
+  dependencies: {
+    sigx: { path: "../../../../../examples/apps/sigx-ssr/sigx-velt/velt" },
+    "http-server": { path: "../../../../../packages/http-server" },
+  },
+  paths: { "@sigx/runtime-core": "shim/_sigx", "@sigx/server-renderer/server": "shim/_sigx" },
+  jsx: { importSource: "sigx" },
+};

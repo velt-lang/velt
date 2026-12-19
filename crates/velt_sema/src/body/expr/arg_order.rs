@@ -145,12 +145,16 @@ impl FnCx<'_, '_> {
         // every argument that may offer one (`g(undefined, 1)` is `T = number`), and fixes those
         // still open (`fix_for_context_sensitive`, #2683).
         // So does an object literal that leaves out every optional field naming a type parameter
-        // another parameter also names (`f({}, 1)` for `f<S>(o: { input?: S }, x: S)`, #3116).
+        // another parameter also names (`f({}, 1)` for `f<S>(o: { input?: S }, x: S)`, #3116),
+        // or gives it only a literal its field's union has as a member (`obj({ v: false }, 3)`
+        // for `obj<T>(o: { v: T | false }, t: T)`, member_fields.rs).
         let nothing: Vec<bool> = (0..args.len())
             .map(|i| {
                 c.params.get(i).is_some_and(|p| {
+                    let mut offered: Vec<u32> = self.left_out_slots(&args[i], p.ty).all().collect();
+                    offered.extend(self.literal_member_slots(&args[i], p.ty));
                     self.bare_nothing_for(&args[i], p.ty)
-                        || self.left_out_slots(&args[i], p.ty).all().any(|s| {
+                        || offered.into_iter().any(|s| {
                             (c.params.iter().enumerate()).any(|(j, q)| {
                                 let mut names = vec![];
                                 crate::types::collect_params(&self.cx.ty, q.ty, &mut names);

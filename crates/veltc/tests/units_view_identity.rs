@@ -1,6 +1,7 @@
-//! An object held for a comparison by identity is the object by units (std a unit of its own,
-//! `VELT_UNITS=2`) as in a whole-program run (#5063). Its own file, apart from
-//! `units_goldens.rs`, whose many goldens are slow to repeat under load.
+//! Objects and views by units (std a unit of its own, `VELT_UNITS=2`) as in a whole-program run:
+//! an object held for a comparison by identity is the object (#5063), a cast that makes a view
+//! makes it, and an error naming a held type names the one a whole-program check names. Its own
+//! file, apart from `units_goldens.rs`, whose many goldens are slow to repeat under load.
 
 mod no_window;
 mod test_dir;
@@ -170,4 +171,51 @@ fn an_object_held_for_a_comparison_by_identity_is_the_object() {
         assert_eq!(run_src(&src, None), want, "whole program:\n{src}");
         assert_eq!(run_src(&src, Some(disk.path())), want, "by units:\n{src}");
     }
+}
+
+/// The errors of each of `goldens` (paths below tests/golden) by units are a whole-program
+/// check's, with their notes and in their order.
+fn errors_by_units(goldens: &[&str]) {
+    let dir = test_dir::TestDir::new();
+    for g in goldens {
+        let file = root().join("tests/golden").join(g);
+        let check = |units: bool| {
+            let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
+            cmd.arg("check")
+                .arg(file.file_name().unwrap())
+                .current_dir(file.parent().unwrap())
+                .env_remove("VELT_UNITS")
+                .env("VELT_BUILD_CACHE", "off");
+            if units {
+                cmd.env("VELT_UNITS", "2")
+                    .env("VELT_UNITS_DISK", dir.path())
+                    .env("VELT_UNITS_MAKE", "1");
+            }
+            let ran = cmd.bounded(g);
+            let err = String::from_utf8_lossy(&ran.stderr).into_owned();
+            let lines = err.lines().filter(|l| !l.starts_with("velt-units"));
+            (ran.status.code(), lines.collect::<Vec<_>>().join("\n"))
+        };
+        let whole = check(false);
+        assert_ne!(whole.0, Some(0), "{g} has errors");
+        assert_eq!(check(true), whole, "{g}");
+    }
+}
+
+/// The type an `Object.defineProperty` error names as held by the program is the first by name
+/// of those that aren't plain data, not the first interned: by units std's types are interned
+/// first, and the error named `Map<string, f64>` where a whole-program check named
+/// `Promise<f64>` (the nightly's units leg).
+#[test]
+fn a_define_property_error_names_the_same_held_type() {
+    errors_by_units(&["lang/errors/define_property_any_builtin.velt"]);
+}
+
+/// A class instance cast to an object type through `unknown` is a view of it (velt_vir
+/// `any_view.rs`). By units, std's unit had only a stub of `Proxy`, so the build lowered the
+/// cast without the view maker and the run stopped with `TypeError: the value is not a V`;
+/// such a build is refused and built whole-program (velt_vir `refusing`).
+#[test]
+fn a_cast_that_makes_a_view_makes_it_by_units() {
+    run_by_units(&["lang/object_view_concat_hint"]);
 }

@@ -2,6 +2,7 @@
 // #926): the objects of classes and of kinds of values, and `x.constructor` of an `any`.
 
 import { anyHasOwn } from "./any_object";
+import { cold } from "velt/lang/intrinsics/decorators";
 
 /**
  * The element type of the rest parameter of a class object's function type (velt_sema
@@ -25,7 +26,9 @@ export function classCall(msg: string): never {
  * A call of a class's object through `any` (`pc(1)`, also of a proxy of one): Node's `TypeError`,
  * the message `msg` (a string) without its `TypeError: ` (velt_vir `any_not_fn.rs`), thrown
  * where a `catch` of the caller takes it. A call that is not supported yet stops with `msg`.
+ * Cold: its callers' code around the call stays their hot code's (#4712).
  */
+@cold
 export function classCallError(msg: any): void {
   const m = msg as string;
   if (m.endsWith("(#926)")) {

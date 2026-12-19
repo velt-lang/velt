@@ -33,6 +33,12 @@ pub const PERSONALITY: &str = "velt_eh_personality";
 /// plain call. Defined by the backend next to `velt_eh_try`, from the same decision.
 pub const CATCHES: &str = "velt_eh_catches";
 
+/// `velt_eh_pads() -> bool`: whether the frames a caught panic unwinds drop what they own in this
+/// build: the target unwinds and its code generator gives calls cleanup pads (not Cranelift on
+/// Windows x64, #2979). Lowering answers it (a constant: the call never reaches a backend), for the
+/// code generator of the program it lowers, so std (`unwoundFramesDrop()`) can tell.
+pub const PADS: &str = "velt_eh_pads";
+
 /// `velt_eh_resume()`: continues the unwind that entered the cleanup pad being run (vir.rs
 /// invariant 14). Noreturn; defined by the backend (LLVM `resume`, `_Unwind_Resume` elsewhere).
 pub const RESUME: &str = "velt_eh_resume";
@@ -97,8 +103,9 @@ pub const SEH_CODE: u32 = 0xE056_4C54;
 pub enum Catching {
     Itanium,
     /// Windows x64: `RaiseException` and a `velt_eh_try` whose frame names
-    /// `__C_specific_handler` with a filter for [`SEH_CODE`]. Only `velt_eh_try` catches: calls
-    /// get no cleanup pads, so the frames a panic unwinds leak what they own.
+    /// `__C_specific_handler` with a filter for [`SEH_CODE`]. Calls get cleanup pads, which LLVM
+    /// emits as `cleanuppad` funclets. Not under Cranelift (`LowerOptions::no_cleanup_pads`,
+    /// #2979): there the frames a panic unwinds leak what they own.
     Seh,
     /// No unwinding (WebAssembly), or not built yet (Windows on arm64).
     None,
