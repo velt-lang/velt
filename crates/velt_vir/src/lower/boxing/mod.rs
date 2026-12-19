@@ -428,6 +428,9 @@ pub(super) struct Facts {
     pub(super) proxy_targets: FxHashSet<TyId>,
     /// `(from, to)` of the `Upcast`s lowered: a proxiable `from` makes `to` proxiable.
     pub(super) proxy_casts: FxHashSet<(TyId, TyId)>,
+    /// `(base, field)` types of the field values read in a program that makes proxies: on a
+    /// proxiable `base` the read converts the `get` trap's answer to `field` (proxy_typed.rs).
+    pub(super) proxy_reads: FxHashSet<(TyId, TyId)>,
     /// Array types an `any` is converted to in the program's own code (array_view.rs).
     pub(super) array_view_targets: FxHashSet<TyId>,
     /// Record types an `any` is converted to with `any` values in the program's own code

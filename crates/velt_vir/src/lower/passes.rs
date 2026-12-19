@@ -4,7 +4,10 @@
 use super::*;
 
 /// Most lowering passes the counted-type fixpoint may take (boxing/): each pass adds types,
-/// and the closure computed after a pass already contains everything its facts imply.
+/// and the closure computed after a pass already contains everything its facts imply (the
+/// proxiable types close over the fields read on them, proxy_close.rs). What the `any` glue of
+/// a newly proxiable class converts is found by the next pass, so a program that proxies a
+/// `Map` and serves HTTP still takes 5 (#5218), the sigx program of #5218 6.
 const MAX_BOXING_PASSES: usize = 8;
 /// Passes `lower_program` may take: the fixpoint's, and one more without the `await` steps.
 const MAX_PASSES: usize = MAX_BOXING_PASSES + 1;
