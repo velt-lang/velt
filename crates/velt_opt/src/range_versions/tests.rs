@@ -10,6 +10,7 @@ use velt_vir::simd::Lanes;
 use velt_vir::vir::{AggId, BlockId, Callee, ExternFn, Linkage, Program, Proj, Rvalue, Ty};
 
 mod guards;
+mod narrow;
 mod shapes;
 mod signed;
 mod skips;

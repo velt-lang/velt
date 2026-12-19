@@ -7,13 +7,23 @@ import { copyBytes, setBytes, writeUtf8 } from "../bytes";
 
 const CR: u8 = 13;
 const LF: u8 = 10;
-/// The response buffer a connection starts with.
-const INITIAL_OUT: i64 = 16384;
+/// The response buffer a connection starts with: it grows for larger responses, and goes back
+/// to this size once a buffer grown past `SHRINK_OUT_ABOVE` was written.
+const INITIAL_OUT: i64 = 2048;
+const SHRINK_OUT_ABOVE: i64 = 16384;
 
 /// The responses not yet written to the connection: `buf[0..length)`.
 export class Out {
   buf: u8[] = Buffer.alloc(INITIAL_OUT as usize);
   length: i64 = 0;
+
+  /// Everything buffered was written: an empty buffer, its first size again if it grew large.
+  written() {
+    this.length = 0;
+    if ((this.buf.length as i64) > SHRINK_OUT_ABOVE) {
+      this.buf = Buffer.alloc(INITIAL_OUT as usize);
+    }
+  }
 
   /// Room for `n` more bytes.
   reserve(n: i64) {

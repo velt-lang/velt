@@ -1,0 +1,63 @@
+// The Velt side of the benchmark: a measurement harness, not product code. One process accepts on
+// PORT (default 3000) with velt/net and answers HTTP/1.1 GETs (keep-alive, no pipelining, no
+// bodies) with src/render.tsx's page (build.sh: rendered by sigx 1.0.2, or by the provider
+// stand-in). Every connection's task is pinned to the process's first thread, so every render
+// runs where `main` runs: no worker threads, no module lock. run.sh starts N of these on one
+// port (SO_REUSEPORT: see README.md).
+import { listen, TcpStream } from "velt/net";
+import { firstThread } from "velt/task";
+import { createRenderer } from "../src/render";
+
+async function connection(
+  conn: TcpStream,
+  render: (path: string) => Promise<string | null>,
+): Promise<void> {
+  try {
+    await answer(conn, render);
+  } catch (e) {
+    // A client that resets its connection (wrk does at the end of a run) ends only this task.
+  }
+  conn.close();
+}
+
+async function answer(
+  conn: TcpStream,
+  render: (path: string) => Promise<string | null>,
+): Promise<void> {
+  let pending = "";
+  while (true) {
+    const end = pending.indexOf("\r\n\r\n");
+    if (end < 0) {
+      const chunk = await conn.readString();
+      if (chunk == "") {
+        break;
+      }
+      pending = pending + chunk;
+      continue;
+    }
+    const line = pending.substring(0, pending.indexOf("\r\n"));
+    pending = pending.substring(end + 4);
+    const first = line.indexOf(" ");
+    const path = line.substring(first + 1, line.indexOf(" ", first + 1));
+    const html = await render(path);
+    if (html == null) {
+      await conn.write("HTTP/1.1 404 Not Found\r\ncontent-length: 9\r\n\r\nnot found");
+      continue;
+    }
+    const length = Buffer.byteLength(html);
+    await conn.write(
+      `HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: ${length}\r\n\r\n${html}`,
+    );
+  }
+}
+
+async function main() {
+  const port = process.env.PORT ?? "3000";
+  const render = createRenderer();
+  const listener = await listen(`127.0.0.1:${port}`);
+  console.log(`velt: listening on ${listener.port}`);
+  while (true) {
+    const conn = await listener.accept();
+    spawn(connection(conn, render), { on: firstThread });
+  }
+}

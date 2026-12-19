@@ -41,7 +41,8 @@
 // - A root waiting in a combinator (`Promise.all`, a race with children), which keeps the
 //   awaiter's waker, or holding a promise that finished: the counts say a reference is left.
 // - A waker dropped without a wake after the task parked (a cleared timer): no poll follows.
-// - Two tasks that each wait for the other's join handle.
+// - Two tasks that each wait for the other's join handle. (A chain does end: a task awaiting the
+//   handle of one parked that way keeps no waker there, `joinPollAs`, and is found in turn.)
 
 import { fnAddress, futDrop, inline, noInline, stateDrop } from "velt/lang/intrinsics";
 import * as dbg from "./sched_debug";
@@ -226,8 +227,20 @@ function dead(k: usize, l: usize): bool {
   const s = mk.lockJoin(k, kind);
   const refs = m.load(k + t.T_REFS);
   if ((s & t.J_HANDLE) !== 0) {
-    // Only the handle keeps it: whoever drops the handle wakes it for another look.
-    mk.unlockJoin(k, refs === l + 2 ? s | t.J_PARKED : s, kind);
+    // Only the handle keeps it: whoever drops the handle wakes it for another look. A task
+    // awaiting the handle can't be woken by it any more either: woken now, to find that out and
+    // keep no waker in the slot, so its own park can find it dead in turn (sched_join.velt
+    // `joinPollAs`, #4162).
+    // Not woken meanwhile: a task notified during its poll is polled again.
+    const parked = refs === l + 2 && m.load32(k + t.T_STATE) === t.RUNNING;
+    const joiner = parked ? m.ld(k + t.T_JOINER) : 0;
+    if (joiner !== 0) {
+      m.st(k + t.T_JOINER, 0);
+    }
+    mk.unlockJoin(k, parked ? s | t.J_PARKED : s, kind);
+    if (joiner !== 0) {
+      m.wakeOwned(joiner);
+    }
     return false;
   }
   mk.unlockJoin(k, s, kind);

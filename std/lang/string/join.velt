@@ -9,7 +9,7 @@
 // - ASCII text of up to 23 bytes into the three words of an inline string (no call, nothing
 //   allocated);
 // - longer text without a lone surrogate copied into a builder allocated at that size, its bytes
-//   then committed at once (the builder counts the code units of text that is not ASCII);
+//   then committed at once with the code units the first pass summed;
 // - text with a lone surrogate, and short text that is not ASCII, appended piece by piece to a
 //   builder, whose appends join a high surrogate that ends one piece with a low one that starts
 //   the next into their character (append.velt), as JavaScript's join has it. Only a
@@ -41,7 +41,7 @@ import {
 } from "velt/lang/intrinsics";
 import { tailWord, wordAt } from "velt/lang/hooks/str_key";
 import { strIsWellFormed } from "velt/lang/string/well_formed";
-import { commitBuilder } from "velt/lang/string/builder";
+import { commitUnits } from "velt/lang/string/builder";
 
 /** The size of a string value, the stride of an array of strings. */
 const STR_SIZE: usize = 24;
@@ -76,6 +76,18 @@ function lenAt(at: usize): usize {
   }
   // SAFETY: as above.
   return (unsafe { addressLoad<u64>(at + 8) } & 0xffffffff) as usize;
+}
+
+/** The UTF-16 code units of the string value at `at`: byte 22 of an inline wide value, the high
+ * half of the second word of a static or heap one. */
+function unitsAt(at: usize): usize {
+  // SAFETY: as above.
+  const w2 = unsafe { addressLoad<u64>(at + 16) };
+  if ((w2 & INLINE) != 0) {
+    return (w2 & INLINE_WIDE) != 0 ? ((w2 >> 48) & 0xff) as usize : ((w2 >> 56) & 0x1f) as usize;
+  }
+  // SAFETY: as above.
+  return (unsafe { addressLoad<u64>(at + 8) } >> 32) as usize;
 }
 
 /** Is the string value at `at` ASCII (as many code units as bytes)? */
@@ -177,12 +189,17 @@ export function joinAt(parts: usize, count: usize, sep: string): string {
   const sepLen = strByteLen(sep);
   const gaps = (count - 1) as u64;
   let total = sepLen == 0 || gaps <= MAX_LEN / (sepLen as u64) ? (sepLen as u64) * gaps : TOO_LONG;
-  let ascii = strLen(sep) == sepLen;
+  const sepUnits = strLen(sep);
+  let ascii = sepUnits == sepLen;
   let wellFormed = ascii || strIsWellFormed(sep);
+  // The result's UTF-16 units, summed here so the commit counts nothing (#5208). Units are at
+  // most bytes, so the sum stays at or below `total`.
+  let units = (sepUnits as u64) * gaps;
   let i: usize = 0;
   while (i < count) {
     const at = parts + i * STR_SIZE;
     total += lenAt(at) as u64;
+    units += unitsAt(at) as u64;
     if (!asciiAt(at)) {
       ascii = false;
       wellFormed = wellFormed && wellFormedAt(at);
@@ -221,8 +238,9 @@ export function joinAt(parts: usize, count: usize, sep: string): string {
     pos += n;
     i += 1;
   }
-  const isAscii: u8 = ascii ? 1 : 0;
-  commitBuilder(out, total as usize, isAscii != 0);
+  const byteLen = total as usize;
+  const unitLen = units as usize;
+  commitUnits(out, byteLen, unitLen);
   // A builder above 23 bytes is the heap string itself: finishing it would only move it.
   return out;
 }

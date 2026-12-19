@@ -83,7 +83,7 @@ describe("the monitor's turn of a worker's reactor", () => {
       }
     }
     expect(got).toBe(sent);
-    // The monitor's turn (sched_monitor.velt `rescueOf`), from a thread with no reactor. Windows'
+    // The monitor's turn (sched_monitor_rescue.velt `rescueOf`), from a thread with no reactor. Windows'
     // poll reports the room to write after the reads, through the completion port: a turn that
     // finds nothing yet is taken again (at most 10 s).
     const own = io.io();
