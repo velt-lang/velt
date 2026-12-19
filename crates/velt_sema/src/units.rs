@@ -254,6 +254,9 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         cx.collected_defs = cx.defs.len();
         crate::decorators::check(cx, from.defs);
         crate::global_this::declare(cx);
+        // What a check that expects views demands, as a whole-program check does before its
+        // bodies (`Proxy`'s module itself is loaded by the walk, `live_units`).
+        crate::object_view_demand::demand_proxy(cx);
         crate::body::check_added(cx, from);
         glue::check(cx, from.defs);
         crate::body::finish_bodies(cx, from.defs);
