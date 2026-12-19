@@ -301,12 +301,19 @@ pub(super) fn prove_terms(st: &State, p: Term, extra: i128, q: Term) -> bool {
                     lo: 0,
                     hi: 0,
                 };
+                let mut forms = vec![raw];
                 let v = val_of_local(st, l);
-                if v == raw {
-                    vec![raw]
-                } else {
-                    vec![v, raw]
+                if v != raw {
+                    forms.push(v);
                 }
+                // The term it equals (`fields::eq_of`), plus a constant: a copy of a length
+                // whose value is a widened interval is still the length.
+                forms.extend((st.eqs.iter()).filter(|e| e.0 == l).map(|e| Val {
+                    base: Some(e.1),
+                    lo: e.2,
+                    hi: e.2,
+                }));
+                forms
             }
         }
     };

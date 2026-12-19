@@ -31,6 +31,13 @@ pub(super) fn local_addresses(func: &Function, appends: &[bool]) -> (Vec<Option<
         if let Terminator::Call { dest: Some(d), .. } = &b.term {
             holds[d.local.0 as usize] = Holds::Other;
         }
+        // A pointer local whose own address is taken may be written, and read, through memory:
+        // what it holds goes where the analysis does not see.
+        for s in &b.stmts {
+            if let Stmt::Assign(_, Rvalue::AddrOf(p)) = s {
+                holds[p.local.0 as usize] = Holds::Other;
+            }
+        }
     }
     let join = |a: Holds, b: Holds| match (a, b) {
         (Holds::Nothing, x) | (x, Holds::Nothing) => x,

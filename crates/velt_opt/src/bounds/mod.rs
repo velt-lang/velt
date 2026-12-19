@@ -529,3 +529,6 @@ mod merged_tests;
 
 #[cfg(test)]
 mod append_tests;
+
+#[cfg(test)]
+mod loop_tests;

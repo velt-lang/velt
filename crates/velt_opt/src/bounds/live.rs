@@ -99,7 +99,12 @@ pub(super) fn prune(cx: &Cx, st: &mut State, live: &[u64]) {
         live[l as usize / 64] & (1 << (l % 64)) == 0
     };
     let mut named: Vec<u32> = vec![];
-    named.extend(st.vals.iter().flat_map(|(l, v)| [Some(*l), v.base]).flatten());
+    named.extend(
+        st.vals
+            .iter()
+            .flat_map(|(l, v)| [Some(*l), v.base])
+            .flatten(),
+    );
     named.extend(st.facts.iter().flat_map(|f| [f.x, Some(f.y)]).flatten());
     named.extend(st.conds.iter().map(|c| c.c));
     named.extend(st.casts.iter().flat_map(|(s, u)| [*s, *u]));
