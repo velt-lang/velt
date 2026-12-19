@@ -1,0 +1,80 @@
+// check: no leaks
+// A lock's value that holds cycles or a long chain, with function values in it (#2438). The walk
+// that checks a lock's value for function values shared between threads went through its objects
+// with no record of where it had been: a tree whose nodes point back at their parents walked
+// without end and overflowed the stack, and so did a list of 150,000 objects, a call per object.
+// Past a budget of objects the walk now starts again from the root as a scoped walk, which enters
+// each object once and keeps what it still has to check in a list instead of on the stack.
+class Node {
+  kids: Node[] = [];
+  parent: Node | null = null;
+  cb: () => number = () => 1;
+}
+
+class Item {
+  next: Item | null = null;
+  f: () => number = () => 2;
+}
+
+function main(): void {
+  const m = shared(new Mutex<Node>(new Node()));
+  m.with((root) => {
+    for (let i = 0; i < 3; i++) {
+      const k = new Node();
+      k.parent = root;
+      for (let j = 0; j < 3; j++) {
+        const g = new Node();
+        g.parent = k;
+        k.kids.push(g);
+      }
+      root.kids.push(k);
+    }
+  });
+  m.with((root) => {
+    console.log(
+      `kids ${root.kids.length} ${root.kids[0].kids.length} ${root.kids[2].kids[2].cb()}`,
+    );
+  });
+  const r = shared(new RwLock<Node>(new Node()));
+  r.write((root) => {
+    const k = new Node();
+    k.parent = root;
+    root.kids.push(k);
+  });
+  r.write((root) => {
+    console.log(`rwlock ${root.kids.length}`);
+    // Break the cycles, so the program frees all it made.
+    for (const k of root.kids) {
+      k.parent = null;
+    }
+  });
+  m.with((root) => {
+    for (const k of root.kids) {
+      k.parent = null;
+      for (const g of k.kids) {
+        g.parent = null;
+      }
+    }
+  });
+  const l = shared(new Mutex<Item>(new Item()));
+  l.with((head) => {
+    let cur = head;
+    for (let i = 0; i < 150000; i++) {
+      const n = new Item();
+      cur.next = n;
+      cur = n;
+    }
+  });
+  l.with((head) => {
+    let n = 0;
+    let cur: Item | null = head;
+    while (cur != null) {
+      n++;
+      cur = cur.next;
+    }
+    console.log(`list ${n} ${head.f()}`);
+  });
+  console.log("end");
+}
+
+main();

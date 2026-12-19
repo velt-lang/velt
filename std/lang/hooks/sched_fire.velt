@@ -205,7 +205,7 @@ function resume(
   }
   if (own) {
     node.run(k, w, false, 1);
-    if (jd.spawned(k) && jd.lone(w)) {
+    if (jd.ranOut(jd.spawned(k), w)) {
       jd.release(w);
     } else {
       node.release(w);
@@ -257,7 +257,7 @@ function runWoken(e: usize, k: usize): void {
     const nx = wn.nextWoken(n);
     node.run(k, n, true, 1);
     // As sched_run.velt `runWoken` (sched_join_dead.velt).
-    if (jd.spawned(k) && jd.lone(n)) {
+    if (jd.ranOut(jd.spawned(k), n)) {
       jd.release(n);
     } else {
       node.release(n);

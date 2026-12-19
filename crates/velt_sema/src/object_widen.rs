@@ -246,6 +246,7 @@ impl Ctx<'_> {
                 default_throws: vec![],
                 private_to: None,
                 weak: false,
+                declared_only: false,
             };
             self.adt_mut(d).fields.push(cell);
         }

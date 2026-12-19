@@ -60,6 +60,7 @@ impl Parser<'_> {
             is_private: false,
             is_static: true,
             decorators: vec![],
+            declared_only: false,
             span,
         })
     }

@@ -497,7 +497,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Is `e` a bare `undefined` (or `null`) that type `t` holds as its nothing?
-    fn nothing_lit_held(&self, e: &ast::Expr, t: TyId) -> bool {
+    pub(super) fn nothing_lit_held(&self, e: &ast::Expr, t: TyId) -> bool {
         let ast::ExprKind::Lit(lit @ (ast::Lit::Undefined | ast::Lit::Null)) =
             &strip_parens(e).kind
         else {
@@ -671,6 +671,27 @@ impl FnCx<'_, '_> {
         // the tuple (`args`, `type_level.open_rest`) and infers the spread from that.
         if self.cx.has_tuple_rest(t) && super::tuple_rest_lit::holds_literal(value) {
             return;
+        }
+        // A literal that is a member of its own of the field's union (`{ v: false }` for `{ v: T |
+        // false }`): the member takes it, so it is a candidate for no type parameter
+        // (member_fields.rs), where on its own it widens (`boolean`) and would fix `T`.
+        // So is a nothing the field's type holds (`{ v: null }` for `{ v: T | null }`).
+        if self.literal_member(t, value).is_some() || self.nothing_lit_held(value, t) {
+            return;
+        }
+        // A nested literal (`{ in: { v: "none" } }`): each of its fields is a candidate or not on
+        // its own, as these are; typed as a whole, its literals would widen.
+        if let ast::ExprKind::Object(props) = &strip_parens(value).kind {
+            let inner = self.cx.ty.core(t).unwrap_or(t);
+            let plain = (props.iter()).all(|p| matches!(p, ast::ObjectProp::KeyValue(..)));
+            if plain && self.adt_of(inner).is_some() {
+                for p in props {
+                    if let ast::ObjectProp::KeyValue(key, v) = p {
+                        self.sibling_candidate(inner, &key.name, v, known, open);
+                    }
+                }
+                return;
+            }
         }
         if open.keep_named(self.cx, t) {
             if let Some(found) = self.remembered_type(value) {

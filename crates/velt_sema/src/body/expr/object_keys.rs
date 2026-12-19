@@ -267,10 +267,22 @@ impl FnCx<'_, '_> {
         }
         // A value of a type parameter (`T extends Record<string, V>`, `T & object`): the keys
         // of each instantiation's value, at run time.
-        let obj = match self.generic_as_any(obj) {
+        let mut obj = match self.generic_as_any(obj) {
             Ok(boxed) => return self.any_keys(boxed, span),
             Err(obj) => obj,
         };
+        // A value of a class that only declares an optional field (`declare x?: T`, a bodyless
+        // `m?(): T`), or that may hold an instance of such a subclass: the dynamic class lists
+        // that key while present, as the keys of an `any` do.
+        if self.declared_only_classes(obj.ty) {
+            if let Some(any) = self.any_ty() {
+                let h = self.share_if_place(obj);
+                match self.box_dynamic(h, any) {
+                    Ok(boxed) => return self.any_keys(boxed, span),
+                    Err(h) => obj = h,
+                }
+            }
+        }
         // A function value: the enumerable properties a program gave it (velt_vir
         // `any_fn_props.rs`), listed through `any` as one held there.
         if matches!(
@@ -407,11 +419,34 @@ impl FnCx<'_, '_> {
         self.mk(H::ArrayLit(lits), str_array, span)
     }
 
+    /// May a value of `t` (a class or an interface classes implement) hold an instance of a class
+    /// with a field it only declares (`FieldInfo::declared_only`)?
+    fn declared_only_classes(&mut self, t: TyId) -> bool {
+        let declares = |cx: &crate::ctx::Ctx, d: DefId| {
+            cx.adt(d)
+                .is_some_and(|a| a.fields.iter().any(|f| f.declared_only))
+        };
+        if let Some((d, _)) = self.cx.class_of(t) {
+            let subs = self.class_subclasses(t).unwrap_or_default();
+            return std::iter::once(d).chain(subs).any(|c| declares(self.cx, c));
+        }
+        let TyKind::Dyn(i, _) = self.cx.ty.kind(t).clone() else {
+            return false;
+        };
+        (0..self.cx.info.len() as u32).map(DefId).any(|d| {
+            self.cx.adt(d).is_some_and(|a| a.kind == AdtKind::Class)
+                && declares(self.cx, d)
+                && self.holds_class(d, i)
+        })
+    }
+
     /// The subclasses of class type `t`, deepest first (`None`: not a class, or no subclasses).
     pub(in crate::body) fn class_subclasses(&self, t: TyId) -> Option<Vec<DefId>> {
         let (d, _) = self.cx.class_of(t)?;
-        let mut subs: Vec<(usize, DefId)> = (0..self.cx.info.len() as u32)
-            .map(DefId)
+        // Among the object type defs only: a scan of every def made this cost grow with the
+        // program's functions at each call. The order is the sort's below.
+        let adts = self.cx.adt_defs();
+        let mut subs: Vec<(usize, DefId)> = (adts.iter().copied())
             .filter(|&s| {
                 s != d
                     && self.cx.adt(s).is_some_and(|a| a.kind == AdtKind::Class)
@@ -653,7 +688,7 @@ impl FnCx<'_, '_> {
             .filter_map(|f| {
                 Some(Key {
                     name: listed_name(literal, &a.fields, &f.name)?,
-                    optional: f.optional && !class,
+                    optional: (f.optional && !class) || f.declared_only,
                     presence: crate::anon::has_presence(&self.cx.ty, a.kind, f),
                 })
             });
