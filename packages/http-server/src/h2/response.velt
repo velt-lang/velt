@@ -9,6 +9,7 @@ import { BodyStream } from "velt/net/http";
 import { INTERNAL_ERROR } from "velt/net/http/h2";
 import { AbortSignal } from "velt/task";
 import { TcpStream } from "velt/net";
+import { WebSocket } from "velt/net/websocket";
 import { EventStream } from "../event_stream";
 import { checkName, checkValue, lengthValue } from "../fields";
 import { BodySink, HttpStream } from "../http_stream";
@@ -39,6 +40,9 @@ export class H2Response extends HttpResponse implements BodySink {
   private noBody: bool = false;
   /// The bytes a streamed body of known length still has to send (-1: not such a body).
   private left: i64 = -1;
+  /// The WebSocket the handler accepted on this stream (websocket/failed.velt): it is closed
+  /// with 1011 if the handler then fails.
+  socket: WebSocket | null = null;
 
   constructor(c: H2Connection, s: H2Stream) {
     super();

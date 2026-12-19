@@ -1,5 +1,5 @@
 // check: no leaks
-// requires: unix
+// requires: unwinding
 // An async body `catchPanic` polls itself (#4535): a panic before its first wait, after one, and
 // in a promise it started and awaits is caught as `PanicError`, `afterFirstRun` called once after
 // the first run, also when that run panicked; the body's other promises are dropped with it; and

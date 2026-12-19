@@ -1,0 +1,36 @@
+// check: no leaks
+// Tasks that await the join handle of a task parked for good (#4162). `later` waits on a promise
+// nobody can settle; `waiter` awaits its join handle, and nothing holds `waiter`'s own. Neither
+// park looked at the other: `later` was kept by its handle, which `waiter`'s root holds, and
+// `waiter` by its waker in `later`'s join slot, so both stayed allocated. A task parked for good
+// but for its handle now wakes the task awaiting it, which keeps no waker in the slot and is
+// found parked for good in turn; its root's drop drops the handle, and `later` goes too.
+function never(): Promise<number> {
+  return new Promise<number>((_res) => {});
+}
+
+async function later(): Promise<number> {
+  await yieldNow();
+  return await never();
+}
+
+async function waiter(): Promise<number> {
+  return await spawn(later());
+}
+
+async function outer(): Promise<number> {
+  return await spawn(waiter());
+}
+
+async function main(): Promise<void> {
+  for (let i = 0; i < 5; i++) {
+    void spawn(waiter());
+  }
+  void spawn(outer());
+  for (let i = 0; i < 200; i++) {
+    await yieldNow();
+  }
+  console.log("done");
+}
+
+await main();

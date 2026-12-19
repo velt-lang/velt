@@ -175,6 +175,13 @@ impl<'a> Parser<'a> {
         if literal && self.at_method_start() {
             self.reject_literal_method_name(&name);
         }
+        // `m?(x: T): R`: an optional method (below, once its signature is read).
+        let optional = star.is_none()
+            && self.at(Tok::Question)
+            && matches!(self.nth(1), Tok::LParen | Tok::Lt);
+        if optional {
+            self.bump();
+        }
         if !self.at_method_start() {
             if let Some(s) = star {
                 self.error("`*` marks a generator method: expected `(`", s);
@@ -195,6 +202,9 @@ impl<'a> Parser<'a> {
         }
         self.decorated_params = true;
         let mut sig = self.parse_sig_rest(lo, name, mods.is_async, star.is_some())?;
+        if optional && !self.at(Tok::LBrace) {
+            return self.optional_method(lo, sig, &mods);
+        }
         sig.is_unsafe = mods.is_unsafe;
         self.unsafe_implicit_method(&sig);
         self.check_accessor(&sig, &mods);
@@ -218,6 +228,34 @@ impl<'a> Parser<'a> {
             is_override: mods.is_override,
             is_abstract: false,
             is_property: false,
+        }))
+    }
+
+    /// An optional method without a body (`m?(x: T): R;`, `m?<T>(x: T): T;`): a field of its
+    /// function type that may be `undefined`, as in an interface; a subclass may define the
+    /// method. With a body (`m?() { … }`) it is a method: the mark only widens its type.
+    fn optional_method(&mut self, lo: u32, sig: FnSig, mods: &Modifiers) -> PResult<Member> {
+        if sig.is_async || mods.is_getter || mods.is_setter || mods.is_unsafe {
+            self.error(
+                "an optional method without a body cannot be `async`, `get`, `set` or `unsafe`",
+                sig.name.span,
+            );
+        }
+        let name = sig.name.clone();
+        let span = self.span_from(lo);
+        self.expect_member_end()?;
+        let ty = Self::method_sig_type(sig, span);
+        Ok(Member::Field(Field {
+            name,
+            ty: super::types::or_undefined(ty),
+            default: None,
+            readonly: false,
+            optional: true,
+            is_private: mods.is_private,
+            is_static: mods.is_static,
+            decorators: vec![],
+            declared_only: true,
+            span,
         }))
     }
 
@@ -369,6 +407,7 @@ impl<'a> Parser<'a> {
             is_private: mods.is_private,
             is_static: mods.is_static,
             decorators: vec![],
+            declared_only: mods.is_declare,
             span,
         })
     }
@@ -390,6 +429,7 @@ impl<'a> Parser<'a> {
             is_private: mods.is_private,
             is_static: mods.is_static,
             decorators: vec![],
+            declared_only: false,
             span,
         })
     }
@@ -504,6 +544,7 @@ impl<'a> Parser<'a> {
                 is_private: false,
                 is_static: false,
                 decorators: vec![],
+                declared_only: false,
                 span,
             });
             return Ok(());

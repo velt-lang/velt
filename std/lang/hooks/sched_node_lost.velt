@@ -434,7 +434,9 @@ export function dropped(task: usize, n: usize): void {
  * awaiter. With no waker of its own, only its owner's poll can run it, as `ownerOnly` leaves one:
  * it is listed and gives the awaiter's waker back, which may have been `w`'s last but its owner's
  * and its task's (the caller looks at `w` next). Its owner's next poll of it, if one ever comes,
- * keeps a waker again. `w` if so, else 0.
+ * keeps a waker again. `w` if so, else 0. In `main`'s root task, whose park is never looked at,
+ * it is not listed, but the waker goes all the same: `w` may be a promise its owner dropped
+ * (`dropped`) or handed to another task (`awayIdle`), as in `void one(later())` (#5112).
  */
 @noInline
 export function chained(task: usize, n: usize): usize {
@@ -445,14 +447,15 @@ export function chained(task: usize, n: usize): usize {
   if (
     (m.load32(n + nd.N_FLAGS) & (nd.STARTED | busy | out)) !== nd.STARTED ||
     m.load(n + nd.N_REFS) !== 2 ||
-    !nd.ownNode(task, w) ||
-    t.has(task, t.ROOT)
+    !nd.ownNode(task, w)
   ) {
     return 0;
   }
   aw.takePlain(n);
-  nd.setFlags(n, lt.LISTED);
-  lt.list(task, n);
+  if (!t.has(task, t.ROOT)) {
+    nd.setFlags(n, lt.LISTED);
+    lt.list(task, n);
+  }
   // Not the last: `w`'s owner holds one.
   m.wakerDrop(w);
   return w;
