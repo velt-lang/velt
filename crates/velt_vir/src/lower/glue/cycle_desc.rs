@@ -54,7 +54,13 @@ impl FnLower<'_, '_> {
             vir::Ty::U64,
             Rvalue::Binary(BinOp::Add, t, cint(8, vir::Ty::U64)),
         );
-        hooks::cycle_table_set(self, Construct::Cycles, ty::USize::arg(at), ty::USize::arg(n)).emit(self);
+        hooks::cycle_table_set(
+            self,
+            Construct::Cycles,
+            ty::USize::arg(at),
+            ty::USize::arg(n),
+        )
+        .emit(self);
     }
 
     /// At the program's normal end: std's `cyclesExit`, where the end can tell that cyclic
