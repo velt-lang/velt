@@ -2,11 +2,10 @@
 // (sigx) gets its host elements compiled into template strings, and they render byte-identical
 // to the same page lowered as `jsx()` calls through the runtime without those exports: text
 // separators, placeholders, only children (`null`, `undefined`, arrays), numbers, attributes
-// the runtime renames or drops, component and fragment slots. Elements with an attribute the
-// runtime needs (`jsxRuntimeAttributes`: `use:`, `model`, `ref`, `client:`), a `key`, a spread or
-// a `children` attribute stay `jsx()` calls: the runtime logs each host element it is called for.
+// the runtime renames or drops, component and fragment slots, evaluation order. Its Node twin is
+// bench/sigx_precompile/twin.mjs; which elements stay `jsx()` calls is `jsx_sigx_precompile_calls`.
 
-import { calls, render } from "./_jsx_sigx_pre/impl";
+import { render } from "./_jsx_sigx_pre/impl";
 import type { VNode } from "./_jsx_sigx_pre/impl";
 import * as off from "./_jsx_sigx_pre_page_off";
 import * as on from "./_jsx_sigx_pre_page_on";
@@ -16,12 +15,6 @@ function check(label: string, a: VNode, b: VNode): void {
   const y = render(b);
   console.log(`${label}: ${x}`);
   console.log(x == y ? "same" : `different:\n${y}`);
-}
-
-function taken(): string {
-  const s = calls.join(" ");
-  calls.length = 0;
-  return s;
 }
 
 check("texts", off.texts("Tom & <Jerry>", 3, true), on.texts("Tom & <Jerry>", 3, true));
@@ -36,14 +29,7 @@ for (const show of [true, false]) {
 check("slots", off.slots(["p", "q"], true, ["s", 1]), on.slots(["p", "q"], true, ["s", 1]));
 check("slots", off.slots(["p", "q"], true, off.texts("v", 1, true)), on.slots(["p", "q"], true, on.texts("v", 1, true)));
 check("slots", off.slots(["p", "q"], false, "str"), on.slots(["p", "q"], false, "str"));
-taken();
-const a = off.runtime();
-console.log(`generic calls: ${taken()}`);
-const b = on.runtime();
-console.log(`precompiled calls: ${taken()}`);
-check("runtime", a, b);
-on.texts("t", 1, true);
-console.log(`precompiled text calls: ${taken()}`);
+check("runtime", off.runtime(), on.runtime());
 // Evaluated in source order, as `tsc`'s `jsx()` calls are: attributes, text, component props.
 const logA: string[] = [];
 const logB: string[] = [];

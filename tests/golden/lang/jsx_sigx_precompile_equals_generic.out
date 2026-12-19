@@ -16,11 +16,8 @@ slots: <main><ul><li>p</li><li>q</li></ul><ul><li>first</li><li>p</li><li>q</li>
 same
 slots: <main><ul><li>p</li><li>q</li></ul><ul><li>first</li><li>p</li><li>q</li><li>last</li></ul><ol><li>p</li><li>q</li></ol><p></p><p>before <!----> after</p><p>no</p><div>str</div><div>text <!--t-->str</div><section class="card"><h2>p</h2><p>inside <!--t-->q</p>text after</section><!--$c:1--><p>lead <b>2</b><!--$c:2--> trail</p><p><b>1</b><!--$c:3--><b>2</b><!--$c:4--></p><hr>frag text<div>p<!--t-->q</div><p></p><p>p<!--t-->q</p></main>
 same
-generic calls: span p input p p p p p p div
-precompiled calls: p input p p p p p
 runtime: <div><p><span>directive</span></p><input><p>ref</p><p>keyed</p><p title="s" data-k="1">spread</p><p>attr</p><p>client</p><p>plain</p></div>
 same
-precompiled text calls: 
 order: <div title="a1">t1<b>2</b><!--$c:1--><span title="a2">t2</span><section class="card"><h2>c2</h2>t3</section><!--$c:2-->t4<p>s1</p><p>t5<!--t-->s2</p></div>
 same
 a1 t1 c1 a2 t2 c2 t3 t4 s1 t5 s2

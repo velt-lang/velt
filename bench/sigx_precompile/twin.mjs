@@ -1,7 +1,6 @@
 // The Node twin of tests/golden/lang/jsx_sigx_precompile_equals_generic.velt: bundles the golden with
 // esbuild's automatic JSX transform (what `tsc` with "jsx": "react-jsx" emits: every element a
-// `jsx()` call, nothing precompiled) and runs it. Its output equals the golden's .out except the
-// lines with `calls:` (Node calls `jsx()` for every element).
+// `jsx()` call, nothing precompiled) and runs it. Its output is the golden's .out, byte for byte.
 //
 // usage: node bench/sigx_precompile/twin.mjs <esbuild main.js>
 //   e.g. a sigx checkout's node_modules/.pnpm/esbuild@0.25.12/node_modules/esbuild/lib/main.js

@@ -410,9 +410,11 @@ contract where such a runtime differs from a provider:
   (an error otherwise). Without all four functions the runtime is a plain automatic runtime.
 
 The golden `lang/jsx_sigx_precompile_equals_generic` renders a page through a sigx-shaped runtime
-with and without these exports (text, numbers, only children, attributes, slots) and checks that
-the elements above stay `jsx()` calls; `lang/errors/jsx_runtime_attributes_not_string` and
-`lang/errors/jsx_automatic_template_shape` check the messages.
+with and without these exports (text, numbers, only children, attributes, slots, evaluation
+order) and prints what Node prints for it (its twin: `bench/sigx_precompile/twin.mjs`);
+`lang/jsx_sigx_precompile_calls` checks that the elements above stay `jsx()` calls, and
+`lang/errors/jsx_runtime_attributes_not_string` and `lang/errors/jsx_automatic_template_shape` the
+messages.
 
 ## Attributes of every component (optional exports)
 TypeScript checks a component element's attributes against `Props & JSX.IntrinsicAttributes`:
