@@ -128,7 +128,9 @@ fn class_elements_the_body_leaves_in_place_stay() {
     for f in ["bfs", "reads", "numbers"] {
         assert_eq!(elems_stay(&p, f), [true], "{f}");
     }
-    for f in ["pops", "sets", "wider", "iface", "calls", "prints", "strings"] {
+    for f in [
+        "pops", "sets", "wider", "iface", "calls", "prints", "strings",
+    ] {
         assert_eq!(elems_stay(&p, f), [false], "{f}");
     }
 }
