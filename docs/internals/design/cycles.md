@@ -153,7 +153,10 @@ it is cycle-capable. Only std can write it (sema: a class declared in std; a pro
 import the intrinsics), and a marked class that the program extends is analysed as any other,
 since a reference of its type may hold a subclass with fields of its own. An entry of a weak map
 keyed by one keeps its ephemeron edge. Marked: `JsonTree` (std/encoding/json/tree.velt), which
-also takes `TreeObject` out.
+also takes `TreeObject` out; a regular expression's syntax tree `Node` and its compiled
+`Program` (std/text/regex), each made over parts made before it and never added to after, whose
+shared reads while a pattern compiles would otherwise go through the collector (a regex
+program's startup ran 8% more instructions).
 
 ## Compilation
 

@@ -955,3 +955,19 @@ fn json_trees_are_acyclic() {
     assert!(!c.contains("JsonTree"), "{c}");
     assert!(!c.contains("TreeObject"), "{c}");
 }
+
+#[test]
+fn regex_trees_and_programs_are_acyclic() {
+    // std marks a pattern's syntax tree `Node` and its `Program` `@acyclic()` (each made over
+    // parts made before it), so compiling and running a pattern traces neither.
+    let c = cycle_capable(
+        "function main() {
+           const r = /(a|b)+c{2,}/g;
+           console.log(\"xabcc abacc\".replace(r, \"-\"));
+         }",
+    );
+    for name in ["Node", "Program"] {
+        let named = |e: &str| e == name || e.ends_with(&format!("::{name}"));
+        assert!(!c.split(", ").any(named), "{name}: {c}");
+    }
+}
