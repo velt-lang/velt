@@ -103,8 +103,8 @@ The quality gate is `cargo xtask check` (crates/xtask), with two ways to run it:
   `origin/main`, plus uncommitted and untracked ones, select the checks: a crate's tests and those
   of the crates depending on it, the end-to-end tests when a change can affect compiled programs
   (or only the goldens you touched), the documentation tests for docs, clippy for Rust changes,
-  `cargo fmt`, clippy and the unit tests of `tests/difftest` (a crate outside the workspace) when
-  it changes, and `npm ci` plus `npm test` (tsc and the unit tests) of the VS Code extension when
+  `cargo fmt`, clippy and the unit tests of `tests/difftest` and `sdk/rust/velt_native` (crates outside the workspace) when
+  one changes, and `npm ci` plus `npm test` (tsc and the unit tests) of the VS Code extension when
   `editors/vscode/` changes (skipped without npm, except in CI). A Rust file where only comments
   changed runs the tests and doctests of its crate (and of the crates compiling its sources),
   clippy, `veltc`'s unit tests and the file-size test (`standards`), nothing else. The WebAssembly
@@ -171,8 +171,8 @@ files changed since the merge base with `origin/main` (plus uncommitted and untr
 `cargo fmt --check` of the changed crates, the gate's `velt fmt --check std examples packages`
 when anything under `std/`, `examples/` or `packages/` changed or the formatter (`velt_fmt`) or a crate it depends on
 did, the file-size rule (below) on the changed Rust files, and clippy with
-`-D warnings` on the changed crates and the crates depending on them (`tests/difftest` too when
-it changed), the timing lint (above) on the changed test files and goldens, and the std hook table's tests
+`-D warnings` on the changed crates and the crates depending on them (`tests/difftest` and `sdk/rust/velt_native` too when
+one changed), the timing lint (above) on the changed test files and goldens, and the std hook table's tests
 (`cargo test -p velt_sema --test std_hooks` when `std/` or the table changed,
 `-p velt_common --test hook_benches` when `bench/stdport/` or the warm-up list did). It runs every check and then lists what failed with how to fix it; warm, it takes
 well under a minute. `cargo xtask install-hooks` installs a git `pre-push` hook that runs it
