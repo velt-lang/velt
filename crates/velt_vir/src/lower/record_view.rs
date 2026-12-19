@@ -139,7 +139,7 @@ impl FnLower<'_, '_> {
         ty: TyId,
         body: impl FnOnce(&mut Self, Operand, Place),
     ) {
-        let word = Operand::Copy(self.field_place(r, ty, VIEW_FIELD));
+        let word = self.view_word(r, ty);
         let is = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(BinOp::Ne, word.clone(), cint(0, Ty::U64)),
@@ -167,6 +167,16 @@ impl FnLower<'_, '_> {
             return unit();
         };
         let rty = self.sub(r.ty);
+        // A shaped record becomes a plain one before a read of the whole record (record_shaped.rs).
+        if i == Intrinsic::RecordViewSync && self.cx.record_shaped(rty) {
+            let op = self.expr(r);
+            let rp = self.record_place(op);
+            self.record_unshape(&rp, rty);
+            if self.cx.record_view(rty) {
+                self.when_view(&rp, rty, |lw, s, mirror| lw.view_resync(s, mirror, rty));
+            }
+            return unit();
+        }
         if !self.cx.record_view(rty) {
             return match i {
                 Intrinsic::RecordViewIs
@@ -187,7 +197,7 @@ impl FnLower<'_, '_> {
         let symbol = key.is_some_and(|k| matches!(self.cx.kind(k), TyKind::Symbol));
         match i {
             Intrinsic::RecordViewIs => {
-                let word = Operand::Copy(self.field_place(&r, rty, VIEW_FIELD));
+                let word = self.view_word(&r, rty);
                 self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, word, cint(0, Ty::U64)))
             }
             Intrinsic::RecordViewProxy => {
@@ -590,6 +600,8 @@ impl FnLower<'_, '_> {
     /// Before glue reads the entries (field 0) of the record of type `ty` at `r` directly: a
     /// view's mirror rebuilt from its source. Nothing in a type that is no view type.
     pub(super) fn record_view_sync_glue(&mut self, r: &Place, ty: TyId) {
+        // A shaped record first becomes a plain one (record_shaped.rs).
+        self.record_unshape(r, ty);
         if !self.cx.record_view(ty) {
             return;
         }
@@ -729,7 +741,7 @@ impl FnLower<'_, '_> {
         let (record, join) = (self.new_block(), self.new_block());
         self.branch(mine, record, join);
         self.switch_to(record);
-        let word = Operand::Copy(self.field_place(&r, t, VIEW_FIELD));
+        let word = self.view_word(&r, t);
         let is = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(BinOp::Ne, word.clone(), cint(0, Ty::U64)),

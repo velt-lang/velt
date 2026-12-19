@@ -1,0 +1,33 @@
+// A shaped record literal (#379 records part 1) sent to another task arrives as a plain record
+// with the same entries, as Node's structured clone makes it, and so does a spread of one; the
+// sender's record is unchanged. Twin: record_shaped_transfer.mjs.
+import { channel } from "velt/sync";
+
+async function main() {
+  const ch = channel<Record<string, any>>();
+  const t = spawn(
+    (async () => {
+      const out: string[] = [];
+      for (let i = 0; i < 2; i++) {
+        const r = await ch.receive();
+        if (r === null) {
+          break;
+        }
+        r.seen = true;
+        r.id = r.id + 10;
+        out.push(`${JSON.stringify(r)} ${Object.keys(r).join(",")}`);
+      }
+      return out.join(" | ");
+    })(),
+  );
+  const lit: Record<string, any> = { id: 1, cls: "row", n: [1, 2] };
+  await ch.send(lit);
+  const spread: Record<string, any> = { ...lit, id: 2 };
+  await ch.send(spread);
+  console.log(await t);
+  console.log(JSON.stringify(lit), JSON.stringify(spread));
+  const nums: Record<string, number> = { id: 1, n: 2 };
+  const copy = structuredClone(nums);
+  copy.id = 3;
+  console.log(JSON.stringify(copy), JSON.stringify(nums), Object.keys(copy).join(","));
+}

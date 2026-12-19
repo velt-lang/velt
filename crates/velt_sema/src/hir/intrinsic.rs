@@ -641,6 +641,29 @@ pub enum Intrinsic {
     /// std only: `recordViewProxy<K, V>(r: borrow Record<K, V>): bool` — whether the view `r`'s
     /// source is a proxy, whose traps take the symbol keys too.
     RecordViewProxy,
+    // Shaped records (#379 records part 1; std/lang/hooks/record_shaped.velt,
+    // lower/record_shaped.rs): a record literal of the program's code keeps its keys in a static
+    // shape and its values in slots; no code where no such literal builds the record type.
+    /// sema only: `(keys: string literals…) -> u64`, the address of the static shape of a record
+    /// literal with those keys, in order: their number, then the strings. Additive (#379).
+    RecordShapeOf,
+    /// std only: `recordShapeLen(shape: u64): usize` — the number of keys of a shape.
+    RecordShapeLen,
+    /// std only: `recordShapeKey<K>(shape: u64, i: usize): K` — key `i` of a shape (a static
+    /// string; `K` is `string`).
+    RecordShapeKey,
+    /// std only: `recordShapedIs<K, V>(r: borrow Record<K, V>): bool` — whether `r` is shaped:
+    /// `false` in a record type no shaped literal builds.
+    RecordShapedIs,
+    /// std only: `recordShapedOf<K, V, S>(r: borrow Record<K, V>): S` — the shaped record `r`'s
+    /// `RecordShaped` (a new reference).
+    RecordShapedOf,
+    /// std only: `recordShapedPut<K, V, S>(r: borrow Record<K, V>, s: owned S)` — `s` becomes
+    /// the shape of the new record `r`, whose type is then a shaped one.
+    RecordShapedPut,
+    /// std only: `recordShapedClear<K, V>(r: borrow Record<K, V>)` — the shaped record `r` made
+    /// a plain one: its `RecordShaped` released, field 4 zero.
+    RecordShapedClear,
 
     // The dynamic `any` / `unknown` (#924; hir_encodings.md "any and unknown"). Its operand is a
     // `TyKind::Dyn` of the prelude's `any` or `unknown`, built by `ToDyn` with `Program::any_impl`.

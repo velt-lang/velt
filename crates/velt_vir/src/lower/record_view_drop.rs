@@ -14,6 +14,8 @@ impl FnLower<'_, '_> {
     /// entry leaves the table of views, its source is released and field 4 is 0. As in Node,
     /// where what a worker gets is a structured clone. (A shared one is copied: clone glue.)
     pub(super) fn record_view_detach(&mut self, r: &Place, ty: TyId) {
+        // A shaped record arrives as a plain one too (record_shaped.rs).
+        self.record_unshape(r, ty);
         self.record_view_unview(r, ty, true);
     }
 

@@ -203,6 +203,7 @@ mod proxy_write;
 mod quiet;
 mod rc;
 mod receiver;
+mod record_shaped;
 mod record_view;
 mod record_view_drop;
 mod record_view_own;

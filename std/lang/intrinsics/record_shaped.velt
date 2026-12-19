@@ -1,0 +1,33 @@
+// velt/lang/intrinsics (internal): shaped records (#379 records part 1; velt_vir
+// lower/record_shaped.rs). A record literal of the program's own code with keys written as names
+// keeps its keys in a static shape and its values in a slot array, in the hook object
+// `RecordShaped` (std/lang/hooks/record_shaped.velt) that the record's field 4 holds, until an
+// operation the shape doesn't take turns it into a plain record. Each of these is no code (or
+// `false`) in a record type no such literal builds (lowering expands them per instantiation).
+
+import { intrinsic } from "./decorators";
+import type { Owned } from "./modes";
+
+/** The number of keys of the shape at `shape` (a static the compiler made for a literal). */
+@intrinsic
+export declare function recordShapeLen(shape: u64): usize;
+
+/** Key `i` of the shape at `shape`, as a `K` (`string`: the shape's records are keyed by it). */
+@intrinsic
+export declare function recordShapeKey<K>(shape: u64, i: usize): K;
+
+/** Whether `r` is shaped (in a record type no literal builds shaped: `false`). */
+@intrinsic
+export declare function recordShapedIs<K, V>(r: Record<K, V>): bool;
+
+/** The shaped record `r`'s `RecordShaped` object, as an `S` (a new reference). */
+@intrinsic
+export declare function recordShapedOf<K, V, S>(r: Record<K, V>): S;
+
+/** `s` (a `RecordShaped`) becomes the shape of `r`, a new record: `r`'s type is a shaped one. */
+@intrinsic
+export declare function recordShapedPut<K, V, S>(r: Record<K, V>, s: Owned<S>);
+
+/** The shaped record `r` is a plain one from now on: its `RecordShaped` is released. */
+@intrinsic
+export declare function recordShapedClear<K, V>(r: Record<K, V>);

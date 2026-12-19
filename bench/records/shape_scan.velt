@@ -1,0 +1,47 @@
+// Row for #379 records part 1: the cost of finding a key in a record literal's shape (a scan
+// of its key list, comparing the strings) against `Map.get`, for 1 to 16 keys. Usage:
+// `shape_scan <scan|map> <keys>`; each run does 4,000,000 reads of keys present, the key
+// strings being literals as in `r.title` / `props["class"]`. Count instructions (cachegrind)
+// and subtract the run with 0 reads (`<mode> <keys> 0`) for the per-read cost.
+const NAMES: string[] = [
+  "id", "class", "title", "onClick", "data-x", "children", "style", "key",
+  "ref", "href", "src", "alt", "type", "value", "name", "role",
+];
+
+function scanFind(keys: string[], k: string): number {
+  for (let i = 0; i < keys.length; i++) {
+    if (keys[i] == k) return i;
+  }
+  return -1;
+}
+
+function main() {
+  const names: string[] = NAMES;
+  const args = process.argv;
+  const mode = args.length > 2 ? args[2] : "scan";
+  const n = args.length > 3 ? parseInt(args[3]) : 8;
+  const reads = args.length > 4 ? parseInt(args[4]) : 4000000;
+  const keys: string[] = [];
+  const m: Map<string, number> = new Map();
+  const slots: number[] = [];
+  for (let i = 0; i < n; i++) {
+    keys.push(names[i]);
+    m.set(names[i], i);
+    slots.push(i);
+  }
+  let total = 0;
+  for (let r = 0; r < reads; r++) {
+    // The literal key read at this site: one of the shape's keys, the last one half the time.
+    const k = (r & 1) == 0 ? names[n - 1] : names[r % n];
+    if (mode == "scan") {
+      const at = scanFind(keys, k);
+      if (at >= 0) total += slots[at];
+    } else {
+      const v = m.get(k);
+      if (v !== undefined) total += v;
+    }
+  }
+  console.log(mode, n, reads, total);
+}
+
+main();

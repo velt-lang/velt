@@ -688,6 +688,16 @@ impl FnLower<'_, '_> {
                 _,
             ) => self.record_view_intrinsic(i, args, ty),
             (
+                I::RecordShapeOf
+                | I::RecordShapeLen
+                | I::RecordShapeKey
+                | I::RecordShapedIs
+                | I::RecordShapedOf
+                | I::RecordShapedPut
+                | I::RecordShapedClear,
+                _,
+            ) => self.record_shaped_intrinsic(i, args, ty),
+            (
                 I::WeakMapSet
                 | I::WeakMapGet
                 | I::WeakMapHas

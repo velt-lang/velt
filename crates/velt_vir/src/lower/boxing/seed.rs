@@ -268,6 +268,7 @@ impl Cx<'_> {
             proxy_traced: _,
             array_views,
             record_views,
+            record_shaped,
             tuple_views,
             frozen_arrays,
             lock_values,
@@ -315,6 +316,7 @@ impl Cx<'_> {
                 types(&mut record_views.iter()),
                 types(&mut frozen_arrays.iter()),
                 types(&mut tuple_views.iter()),
+                types(&mut record_shaped.iter()),
             ],
             defs: vec![
                 defs(&mut roots.iter()),
@@ -374,6 +376,7 @@ impl Cx<'_> {
         b.record_views.extend(t(7));
         b.frozen_arrays.extend(t(8));
         b.tuple_views.extend(t(9));
+        b.record_shaped.extend(t(10));
         let d = |i: usize| {
             (seed.defs.get(i).into_iter().flatten()).filter_map(|n| defs.get(n).copied())
         };

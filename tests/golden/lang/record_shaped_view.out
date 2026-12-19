@@ -1,0 +1,11 @@
+10 2 x,y
+lit {"a":1,"b":"two","c":true} a,b,c true 1
+set {"a":1,"b":"deux","c":true} a,b,c true 1
+1 deux {"a":1,"b":"deux","c":true}
+back {"a":1,"b":"deux","c":true,"d":4} a,b,c,d true 1
+lit after {"a":1,"b":"deux","c":true,"d":4} a,b,c,d true 1
+true
+{"inner":{"x":10,"y":2},"n":1}
+{"a":{"a":6},"b":1}
+mixed {"a":1,"b":"deux","c":true,"d":4,"x":10,"y":2} a,b,c,d,x,y true 1
+deleted {"b":"deux","c":true,"d":4} b,c,d false undefined

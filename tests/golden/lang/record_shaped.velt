@@ -1,0 +1,100 @@
+// Record literals with keys written as names keep them in a static shape (#379 records part 1):
+// every operation on one gives what Node gives, through the shape or after it turns into a map.
+// Twin: record_shaped.mjs.
+
+function show(label: string, r: Record<string, number>) {
+  console.log(label, JSON.stringify(r), Object.keys(r).join(","), Object.values(r).join(","));
+}
+
+function sum(r: Record<string, number>): number {
+  let n = 0;
+  for (const k in r) {
+    n += r[k] ?? 0;
+  }
+  return n;
+}
+
+function made(i: number): Record<string, number> {
+  return { id: i, twice: i * 2 };
+}
+
+function main() {
+  // Reads and `in`, of keys in the shape and not.
+  const r: Record<string, number> = { a: 1, b: 2, c: 3 };
+  console.log(r.a, r["b"], r.c, r.d, r["d"]);
+  console.log("a" in r, "c" in r, "d" in r);
+  // A write of a key in the shape, in place.
+  r.b = 20;
+  show("set", r);
+  // A write of a new key: the record turns into a map, the new key last.
+  r.d = 4;
+  show("add", r);
+  r.a = 10;
+  show("after", r);
+  // A delete, then the key written again: it moves to the end, as in Node.
+  const s: Record<string, number> = { x: 1, y: 2, z: 3 };
+  delete s.y;
+  show("delete", s);
+  s.y = 5;
+  show("readd", s);
+  // A spread of a shaped record, and into one.
+  const t: Record<string, number> = { p: 1, q: 2 };
+  const u: Record<string, number> = { ...t, q: 5, w: 6 };
+  show("spread", u);
+  show("source", t);
+  const v: Record<string, number> = { p: 0 };
+  Object.assign(v, t);
+  show("assign", v);
+  // for...in, Object.entries, console.log, JSON.
+  for (const k in t) {
+    console.log("for-in", k, t[k]);
+  }
+  console.log(Object.entries(t).map(([k, n]) => `${k}=${n}`).join(" "));
+  console.log(t);
+  console.log(JSON.stringify({ outer: t }));
+  // A key added while a for...in walks the record: the walk doesn't visit it.
+  const m: Record<string, number> = { a: 1, b: 2, c: 3 };
+  for (const k in m) {
+    if (k == "a") {
+      m.z = 9;
+    }
+    console.log("walk", k);
+  }
+  show("walked", m);
+  // String-literal keys, and keys an object prototype has.
+  const w: Record<string, string> = { "data-x": "1", "has space": "2", toString: "3" };
+  console.log(w["data-x"], w["has space"], w["toString"], Object.keys(w).join("|"));
+  // Array-index keys are listed first in Node: such a literal keeps its map.
+  const n: Record<string, number> = { b: 1, "2": 2, a: 3, "1": 4 };
+  console.log(Object.keys(n).join(","));
+  // `any` values.
+  const props: Record<string, any> = { id: 7, cls: "row", on: true, none: null };
+  console.log(props.id, props.cls, props.on, props.none, props.missing);
+  console.log(JSON.stringify(props), Object.keys(props).length);
+  props.cls = "col";
+  props.extra = [1, 2];
+  console.log(JSON.stringify(props));
+  // One record type, shaped literals and records built otherwise.
+  const parsed = JSON.parse('{"id":1,"twice":2}') as Record<string, number>;
+  let total = sum(parsed);
+  for (let i = 0; i < 5; i++) {
+    total += sum(made(i));
+  }
+  console.log("total", total);
+  const kept: Record<string, number>[] = [];
+  for (let i = 0; i < 3; i++) {
+    kept.push(made(i));
+  }
+  kept[1].extra = 1;
+  console.log(kept.map((x) => JSON.stringify(x)).join(" "));
+  // A shaped record in a closure, kept and changed after.
+  const counts: Record<string, number> = { hits: 0, misses: 0 };
+  const hit = () => {
+    counts.hits = (counts.hits ?? 0) + 1;
+  };
+  hit();
+  hit();
+  show("counts", counts);
+}
+
+main();

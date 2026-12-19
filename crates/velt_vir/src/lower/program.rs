@@ -130,6 +130,7 @@ impl<'h> Cx<'h> {
             callees: vec![],
             callee_ids: FxHashMap::default(),
             str_objects: FxHashMap::default(),
+            shapes_made: FxHashMap::default(),
             symbol_records: Default::default(),
             boxing,
             facts: Default::default(),
@@ -653,6 +654,19 @@ impl<'h> Cx<'h> {
             ..Default::default()
         });
         self.static_map.insert(key, id);
+        id
+    }
+
+    /// Read-only data with the addresses `relocs` patched in (not memoized: the caller keys it).
+    pub(super) fn static_with_relocs(&mut self, bytes: Vec<u8>, relocs: Vec<(u32, vir::Const)>) -> StaticId {
+        let id = StaticId(self.statics.len() as u32);
+        self.statics.push(StaticData {
+            bytes,
+            align: 8,
+            relocs,
+            mutable: None,
+            ..Default::default()
+        });
         id
     }
 

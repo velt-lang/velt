@@ -184,6 +184,9 @@ pub(super) struct Boxing {
     /// Record views (#379, record_view.rs): the record types whose values may be views of an
     /// object an `any` held. Empty in a program that converts no `any` to such a record type.
     pub(super) record_views: FxHashSet<TyId>,
+    /// Shaped records (#379, record_shaped.rs): the record types a record literal of the
+    /// program's code builds with a shape. Empty in a program without such literals.
+    pub(super) record_shaped: FxHashSet<TyId>,
     /// Tuple views (#3055, tuple_view.rs): the boxed tuple types whose box may hold a
     /// `TupleView` after the elements. Empty in a program that converts no `any` (nor a
     /// tuple of other element types) to a tuple type.
@@ -205,7 +208,7 @@ pub(super) struct Boxing {
 
 impl Boxing {
     /// The sets of types (not of class hierarchies) the counted types are made of (shape/).
-    pub(super) fn ty_sets(&self) -> [&FxHashSet<TyId>; 14] {
+    pub(super) fn ty_sets(&self) -> [&FxHashSet<TyId>; 15] {
         [
             &self.boxes,
             &self.interior,
@@ -216,6 +219,7 @@ impl Boxing {
             &self.proxy_types,
             &self.array_views,
             &self.record_views,
+            &self.record_shaped,
             &self.tuple_views,
             &self.frozen_arrays,
             &self.lock_values,
@@ -428,6 +432,8 @@ pub(super) struct Facts {
     /// Record types an `any` is converted to with `any` values in the program's own code
     /// (record_view.rs).
     pub(super) record_view_targets: FxHashSet<TyId>,
+    /// Record types `recordShapedPut` was lowered for (record_shaped.rs).
+    pub(super) record_shaped_targets: FxHashSet<TyId>,
     /// Tuple types an `any` is converted to in the program's own code (tuple_view.rs).
     pub(super) tuple_view_targets: FxHashSet<TyId>,
     /// Tuple types of the values converted to `any` and then to a view type (tuple_view.rs).
@@ -518,6 +524,7 @@ impl Cx<'_> {
         self.close_tuples(&mut next);
         // Before the proxies: a record view's type is not proxiable (`proxiable_in`).
         self.close_record_views(&mut next);
+        self.close_record_shaped(&mut next);
         self.close_proxies(&mut next);
         self.close_array_views(&mut next);
         self.close_tuple_views(&mut next);
@@ -691,6 +698,7 @@ impl Boxing {
             proxy_traced,
             array_views,
             record_views,
+            record_shaped,
             tuple_views,
             frozen_arrays,
             lock_values,

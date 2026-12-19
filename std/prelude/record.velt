@@ -25,6 +25,7 @@ import {
 } from "velt/lang/hooks/keys";
 import { arrayIndex, objectPrototypeKey } from "velt/lang/hooks/record";
 import {
+  recordShapedIs,
   recordViewDelete,
   recordViewGet,
   recordViewHas,
@@ -34,6 +35,14 @@ import {
   recordViewSet,
   recordViewSync,
 } from "velt/lang/intrinsics";
+import {
+  recordShapedExtend,
+  recordShapedGet,
+  recordShapedHas,
+  recordShapedKeyNames,
+  recordShapedSet,
+  recordUnshape,
+} from "velt/lang/hooks/record_shaped";
 import { mapEntries, mapKeyNames, mapKeys, mapValues } from "velt/lang/map/live";
 import { mapCopyFrom, mapDeleteFresh } from "velt/lang/map/table";
 import { recordCopyFromView } from "velt/lang/record/view_copy";
@@ -94,7 +103,10 @@ export class Record<K, V> {
   // a keyed read or write goes to the source (`recordViewIs`, then `recordViewGet` and the
   // others), and a read of the whole record first rebuilds field 0, a mirror of the source's
   // entries (`recordViewSync`). In a record type no conversion makes a view, `recordViewIs` is
-  // `false` and the others are no code; nothing here reads this field.
+  // `false` and the others are no code; nothing here reads this field. For a shaped record (a
+  // literal's, std/lang/hooks/record_shaped.velt) it holds its `RecordShaped`, tagged (bit 0),
+  // and field 0 is empty: `recordShapedIs`, then the `recordShaped*` hooks; `recordViewSync` and
+  // `recordUnshape` turn it into a plain record.
   private view: u64 = 0;
   // The methods that read fields 2 and 3 are in std/lang/record/symbols.velt, which a
   // program loads only when it mentions symbols or property definitions.
@@ -109,6 +121,9 @@ export class Record<K, V> {
   [RECORD_GET](key: K): V | undefined {
     if (recordViewIs(this)) {
       return recordViewGet(this, key);
+    }
+    if (recordShapedIs(this)) {
+      return recordShapedGet(this, key);
     }
     return this.entries.get(key);
   }
@@ -134,6 +149,10 @@ export class Record<K, V> {
   [RECORD_SET](key: K, value: V) {
     if (recordViewIs(this)) {
       recordViewSet(this, key, value);
+      return;
+    }
+    if (recordShapedIs(this)) {
+      recordShapedSet(this, key, value);
       return;
     }
     const n = this.entries.size;
@@ -228,6 +247,9 @@ export class Record<K, V> {
       recordViewDelete(this, key);
       return true;
     }
+    if (recordShapedIs(this)) {
+      recordUnshape(this);
+    }
     this.entries.delete(key);
     return true;
   }
@@ -245,6 +267,9 @@ export class Record<K, V> {
   [RECORD_HAS](key: K): bool {
     if (recordViewIs(this)) {
       return recordViewHas(this, key, false);
+    }
+    if (recordShapedIs(this)) {
+      return recordShapedHas(this, key);
     }
     return this.entries.has(key);
   }
@@ -264,6 +289,14 @@ export class Record<K, V> {
 
   /** `{ ...other }`: every entry of `other`, later entries replacing earlier ones. */
   [RECORD_EXTEND](other: Record<K, V>) {
+    if (recordShapedIs(this)) {
+      recordUnshape(this);
+    }
+    if (recordShapedIs(other)) {
+      // From a shaped record: its entries, in its shape's order (it has no symbol keys).
+      recordShapedExtend(this, other);
+      return;
+    }
     if (recordViewIs(other)) {
       // From a view, as in Node: its own keys, then each key's descriptor, value and write.
       recordCopyFromView(this, other);
@@ -337,6 +370,9 @@ export class Record<K, V> {
   [RECORD_KEY_NAMES](): string[] {
     if (recordViewIs(this)) {
       return recordViewKeys<K, V, string>(this, false);
+    }
+    if (recordShapedIs(this)) {
+      return recordShapedKeyNames(this);
     }
     if (!this.unordered) {
       return mapKeyNames(this.entries);

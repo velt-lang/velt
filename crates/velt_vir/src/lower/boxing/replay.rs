@@ -95,6 +95,11 @@ impl Facts {
             &one,
         );
         take(
+            &mut self.record_shaped_targets,
+            &mut out.record_shaped_targets,
+            &one,
+        );
+        take(
             &mut self.tuple_view_targets,
             &mut out.tuple_view_targets,
             &one,
@@ -160,6 +165,7 @@ impl Facts {
             &other.proxy_targets,
             &other.array_view_targets,
             &other.record_view_targets,
+            &other.record_shaped_targets,
             &other.tuple_view_targets,
             &other.tuple_view_sources,
             &other.lock_values,
@@ -194,7 +200,7 @@ impl Facts {
     pub(in crate::lower) fn add_mapped(&mut self, other: &Facts, map: &FxHashMap<TyId, TyId>) {
         let m = |t: &TyId| *map.get(t).unwrap_or(t);
         let mut mf = |t: TyId| m(&t);
-        let sets: [(&mut FxHashSet<TyId>, &FxHashSet<TyId>); 17] = [
+        let sets: [(&mut FxHashSet<TyId>, &FxHashSet<TyId>); 18] = [
             (&mut self.shares, &other.shares),
             (&mut self.identity, &other.identity),
             (&mut self.identity_borrows, &other.identity_borrows),
@@ -209,6 +215,7 @@ impl Facts {
             (&mut self.proxy_targets, &other.proxy_targets),
             (&mut self.array_view_targets, &other.array_view_targets),
             (&mut self.record_view_targets, &other.record_view_targets),
+            (&mut self.record_shaped_targets, &other.record_shaped_targets),
             (&mut self.tuple_view_targets, &other.tuple_view_targets),
             (&mut self.tuple_view_sources, &other.tuple_view_sources),
             (&mut self.lock_values, &other.lock_values),

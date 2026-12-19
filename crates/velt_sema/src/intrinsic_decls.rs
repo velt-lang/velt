@@ -216,6 +216,12 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("recordViewProxy", Op(I::RecordViewProxy)),
     ("recordViewSet", Op(I::RecordViewSet)),
     ("recordViewSync", Op(I::RecordViewSync)),
+    ("recordShapeKey", Op(I::RecordShapeKey)),
+    ("recordShapeLen", Op(I::RecordShapeLen)),
+    ("recordShapedClear", Op(I::RecordShapedClear)),
+    ("recordShapedIs", Op(I::RecordShapedIs)),
+    ("recordShapedOf", Op(I::RecordShapedOf)),
+    ("recordShapedPut", Op(I::RecordShapedPut)),
     // weak.velt
     ("weakMapDelete", Op(I::WeakMapDelete)),
     ("weakMapDrop", Op(I::WeakMapDrop)),

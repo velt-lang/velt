@@ -1,0 +1,27 @@
+1 2 3 undefined undefined
+true true false
+set {"a":1,"b":20,"c":3} a,b,c 1,20,3
+add {"a":1,"b":20,"c":3,"d":4} a,b,c,d 1,20,3,4
+after {"a":10,"b":20,"c":3,"d":4} a,b,c,d 10,20,3,4
+delete {"x":1,"z":3} x,z 1,3
+readd {"x":1,"z":3,"y":5} x,z,y 1,3,5
+spread {"p":1,"q":5,"w":6} p,q,w 1,5,6
+source {"p":1,"q":2} p,q 1,2
+assign {"p":1,"q":2} p,q 1,2
+for-in p 1
+for-in q 2
+p=1 q=2
+{ p: 1, q: 2 }
+{"outer":{"p":1,"q":2}}
+walk a
+walk b
+walk c
+walked {"a":1,"b":2,"c":3,"z":9} a,b,c,z 1,2,3,9
+1 2 3 data-x|has space|toString
+1,2,b,a
+7 row true null undefined
+{"id":7,"cls":"row","on":true,"none":null} 4
+{"id":7,"cls":"col","on":true,"none":null,"extra":[1,2]}
+total 33
+{"id":0,"twice":0} {"id":1,"twice":2,"extra":1} {"id":2,"twice":4}
+counts {"hits":2,"misses":0} hits,misses 2,0

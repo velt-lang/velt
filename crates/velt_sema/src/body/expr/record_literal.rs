@@ -195,6 +195,10 @@ impl FnCx<'_, '_> {
         if let (Some(keys), false) = (&keys, complete) {
             self.record_missing_keys(k, keys, &seen, span);
         }
+        // Keys written as names: the literal keeps them in a static shape (record_shaped.rs).
+        if let Some(shaped) = self.shaped_record_literal(k, ty, props, &mut stmts, span) {
+            return shaped;
+        }
         let value = self.mk(H::Local(t, UseMode::Move), ty, span);
         let block = hir::Block {
             stmts,

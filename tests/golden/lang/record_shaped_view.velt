@@ -1,0 +1,42 @@
+// A record type that both a shaped literal builds and an `any` is converted to (#379 records
+// part 1): its field 4 holds a shape, a view's source or nothing, and each record keeps to what
+// it is. Twin: record_shaped_view.mjs.
+
+function describe(label: string, r: Record<string, any>) {
+  console.log(label, JSON.stringify(r), Object.keys(r).join(","), "a" in r, r.a);
+}
+
+function main() {
+  // A view: writes reach the object.
+  const src: any = { x: 1, y: 2 };
+  const view = src as Record<string, any>;
+  view.x = 10;
+  console.log(src.x, view.y, Object.keys(view).join(","));
+  // A shaped literal of the same type.
+  const lit: Record<string, any> = { a: 1, b: "two", c: true };
+  describe("lit", lit);
+  lit.b = "deux";
+  describe("set", lit);
+  // Held as `any` and converted back: the same record, still shaped until it changes.
+  const held: any = lit;
+  console.log(held.a, held.b, JSON.stringify(held));
+  const back = held as Record<string, any>;
+  back.d = 4;
+  describe("back", back);
+  describe("lit after", lit);
+  console.log(back === lit);
+  // A literal holding a view and a view holding a literal.
+  const outer: Record<string, any> = { inner: view, n: 1 };
+  console.log(JSON.stringify(outer));
+  const nest: Record<string, any> = { a: { a: 5 }, b: 1 };
+  const nv = nest.a as Record<string, any>;
+  nv.a = 6;
+  console.log(JSON.stringify(nest));
+  // Spread of each into the other's type.
+  const mixed: Record<string, any> = { ...lit, ...view };
+  describe("mixed", mixed);
+  delete lit.a;
+  describe("deleted", lit);
+}
+
+main();

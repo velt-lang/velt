@@ -283,6 +283,13 @@ pub(super) fn runs_program_code(i: I) -> Code {
         | I::RecordViewIs
         | I::RecordViewHas
         | I::RecordViewKeys | I::RecordViewProxy
+        | I::RecordShapeOf
+        | I::RecordShapeLen
+        | I::RecordShapeKey
+        | I::RecordShapedIs
+        | I::RecordShapedOf
+        | I::RecordShapedPut
+        | I::RecordShapedClear
         | I::AnyTo
         | I::AnyToExact
         | I::AnyTypeof

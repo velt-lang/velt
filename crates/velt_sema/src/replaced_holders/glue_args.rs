@@ -260,6 +260,14 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::RecordViewSet
         | I::RecordViewDelete
         | I::RecordViewKeys | I::RecordViewProxy => false,
+        // Shaped records: keys and slots, no formatting.
+        I::RecordShapeOf
+        | I::RecordShapeLen
+        | I::RecordShapeKey
+        | I::RecordShapedIs
+        | I::RecordShapedOf
+        | I::RecordShapedPut
+        | I::RecordShapedClear => false,
         I::StrWord0 | I::StrWord1 | I::StrWord2 | I::StrDataAddress | I::StrAt => false,
     }
 }

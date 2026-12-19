@@ -462,6 +462,15 @@ impl FnLower<'_, '_> {
                 let t = self.sub(args.first()?.ty);
                 Some(self.cx.holds_dynamic_or_class(t))
             }
+            // `recordShapedIs` outside the shaped types (record_shaped.rs): their records are
+            // never shaped, and the shaped paths are not lowered.
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::RecordShapedIs),
+                args,
+            } => {
+                let t = self.sub(args.first()?.ty);
+                (!self.cx.record_shaped(t)).then_some(false)
+            }
             hir::ExprKind::Unary {
                 op: hir::UnOp::Not,
                 expr,
