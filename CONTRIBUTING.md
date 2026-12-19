@@ -91,8 +91,8 @@ gives the other goldens the same answers. velt_fmt's corpus tests work the same 
 (`VELT_FMT_CORPUS=changed`, `VELT_FMT_CORPUS_FILES`): the changed `.velt` files unless the formatter or
 what it depends on changed. The nightly gate goes through every file.
 
-`every_golden_compiles_with_variables` (`veltc::debug_vars`) lowers goldens with variables described
-and verifies them. Without `VELT_DEBUG_VARS=all` it checks one golden in 16, by a hash of the path,
+The `every_golden_compiles_with_variables_shard_*` tests (`veltc::debug_vars`) lower goldens with variables described
+and verify them, a quarter of them each. Without `VELT_DEBUG_VARS=all` they check one golden in 16, by a hash of the path,
 two by name, and the goldens selected by `VELT_GOLDEN`; the nightly gate sets it, and so do
 `cargo xtask check` and the merge queue when the code describing variables changes.
 
