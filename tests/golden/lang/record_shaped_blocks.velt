@@ -1,0 +1,15 @@
+// check: heap blocks at most 2150
+// check: no leaks
+// Shaped record literals (#379 records part 1) cost no more blocks than maps elsewhere: a plain
+// record of a type that literals build shaped is made and written as before, and a spread of a
+// shaped record makes its copy as a copy of a map does. Twin: record_shaped_blocks.mjs.
+const props: Record<string, any> = { depth: 3, label: "a heap string, not an inline one", on: true };
+let keys = 0;
+for (let i = 0; i < 100; i++) {
+  const plain: Record<string, any> = {};
+  plain.depth = i;
+  const copy: Record<string, any> = { ...props };
+  copy.extra = i;
+  keys += Object.keys(plain).length + Object.keys(copy).length;
+}
+console.log(keys, props.label, Object.keys(props).join(","));
