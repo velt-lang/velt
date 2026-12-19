@@ -18,7 +18,7 @@ enum Shape {
     /// The length compared below `m` first (`len < m`), then the append, then the same
     /// comparison again: the append may have made it `m`.
     UpperBound,
-    /// The header's length field written directly (`hv.1 = 0`).
+    /// The header's length field written directly (`hv.1 = m`, a value it knows nothing of).
     LengthWritten,
     /// `LengthWritten`, with no append (a write at the length panics): the header's address is
     /// never taken, so only a write of the local itself changes its fields.
@@ -146,7 +146,7 @@ fn program(shape: Shape) -> (Program, BlockId, usize) {
     match shape {
         Shape::LengthWritten | Shape::InPlace => fb.push(
             join,
-            Stmt::Assign(field(hv, 1), Rvalue::Use(int(0, Ty::U64))),
+            Stmt::Assign(field(hv, 1), Rvalue::Use(copy_local(m))),
         ),
         Shape::Rebuilt => fb.assign(
             join,

@@ -43,6 +43,8 @@ use velt_vir::vir::{
 use crate::visit::successors;
 
 mod domain;
+mod fields;
+mod signed;
 mod terms;
 mod transfer;
 
@@ -338,6 +340,7 @@ fn analyse(aggs: &[AggLayout], appends: &[bool], func: &Function) -> Vec<(usize,
                 None => edge,
                 Some(old) => {
                     let mut m = meet(old, &edge);
+                    signed::related(&cx, old, &edge, &mut m);
                     if preds[succ] > 1 {
                         arrivals[succ] += 1;
                         if arrivals[succ] > WIDEN_AFTER {

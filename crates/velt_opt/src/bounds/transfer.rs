@@ -57,7 +57,12 @@ impl Cx<'_> {
         (self.func.locals.len() + self.frozen.len() + self.reads.len()) as u32 + s
     }
 
-    /// Forget the term `s as u64` of local `s`, when it is signed and has one.
+    /// The term `max(s, 0) as u64` of signed local `s` (`signed`).
+    pub(super) fn pos_term(&self, s: u32) -> u32 {
+        self.signed_term(s) + self.func.locals.len() as u32
+    }
+
+    /// Forget the terms `s as u64` and `max(s, 0)` of local `s`, when it is signed.
     pub(super) fn forget_signed(&self, st: &mut State, s: u32) {
         if self
             .func
@@ -66,6 +71,7 @@ impl Cx<'_> {
             .is_some_and(|l| l.ty.is_signed())
         {
             kill(st, self.signed_term(s));
+            kill(st, self.pos_term(s));
         }
     }
 
@@ -87,6 +93,21 @@ impl Cx<'_> {
                     || self.headers.get(*l as usize) == Some(&true)
             })
             .map(move |(i, _)| base + i as u32)
+    }
+
+    /// The read terms' numbers.
+    pub(super) fn read_term_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.read_terms(None)
+    }
+
+    /// Forget the terms read through a pointer: a write into a local whose address is taken.
+    pub(super) fn clobber_pointers(&self, st: &mut State) {
+        let base = (self.func.locals.len() + self.frozen.len()) as u32;
+        for (i, (_, proj)) in self.reads.iter().enumerate() {
+            if matches!(proj.first(), Some(Proj::Deref(_))) {
+                kill(st, base + i as u32);
+            }
+        }
     }
 
     /// Forget the read terms a write into memory may change (`None`), or those through or of
@@ -186,15 +207,19 @@ pub(super) fn transfer_stmt(cx: &Cx, tracked: &[bool], st: &mut State, s: &Stmt)
         // not when it is a scalar element's store (`invariant_reads::elements`) or a part of a
         // local that holds no header.
         let through = place.proj.iter().any(|p| matches!(p, Proj::Deref(_)));
-        let spares = if through {
-            crate::invariant_reads::elements::is_element_store(&cx.elem, place)
-        } else {
-            // A part of the local itself: the fields of a header held in it change.
+        if through {
+            if !crate::invariant_reads::elements::is_element_store(&cx.elem, place) {
+                cx.clobber(st, None);
+            }
+            return;
+        }
+        // A part of the local itself: the field written changes (`super::fields::written`); when
+        // the local's address is taken, what is read through pointers too.
+        if !super::fields::written(cx, st, place, rv) {
             cx.clobber(st, Some(v));
-            !cx.headers[v as usize]
-        };
-        if !spares {
-            cx.clobber(st, None);
+        }
+        if cx.headers[v as usize] {
+            cx.clobber_pointers(st);
         }
         return;
     }
@@ -250,11 +275,24 @@ pub(super) fn transfer_stmt(cx: &Cx, tracked: &[bool], st: &mut State, s: &Stmt)
             }
             _ => None,
         };
+        let (iv, view) = super::signed::assigned(cx, st, ty, rv);
         kill(st, v);
-        let sv = cx.signed_term(v);
+        let (sv, pv) = (cx.signed_term(v), cx.pos_term(v));
         match copy_of {
-            Some(s) => copy_term(st, cx.signed_term(s), sv),
-            None => kill(st, sv),
+            Some(s) => {
+                copy_term(st, cx.signed_term(s), sv);
+                copy_term(st, cx.pos_term(s), pv);
+            }
+            None => {
+                kill(st, sv);
+                kill(st, pv);
+                if let Some(x) = view.filter(|x| x.base != Some(sv)) {
+                    st.vals.insert(sv, x);
+                }
+            }
+        }
+        if let Some(iv) = iv {
+            st.signed.ivs.insert(v, iv);
         }
         if let Some(u) = from.filter(|u| {
             u != &v
@@ -312,12 +350,14 @@ pub(super) fn transfer_stmt(cx: &Cx, tracked: &[bool], st: &mut State, s: &Stmt)
                 .map(|k| Cond { c: v, ..k.clone() }),
             _ => None,
         };
+        let signed_cond = super::signed::condition(cx, v, rv);
         kill(st, v);
         if let Some(c) = cond {
             if !mentions(&c.a, v) && !mentions(&c.b, v) {
                 st.conds.push(c);
             }
         }
+        st.signed.conds.extend(signed_cond);
         return;
     }
     // A copy carries the facts of its source.
@@ -530,20 +570,31 @@ pub(super) fn edge_states(cx: &Cx, tracked: &[bool], bi: usize, out: State) -> V
     } = term
     {
         if c.proj.is_empty() {
-            if let Some(cond) = out.conds.iter().find(|k| k.c == c.local.0).cloned() {
-                // A branch the state decides takes one edge only: the other is never run, and
-                // what it does (an element store's append path, which calls `push`) reaches no
-                // join.
-                match decide(&out, &cond) {
-                    Some(true) => return vec![(then.0 as usize, out)],
-                    Some(false) => return vec![(els.0 as usize, out)],
-                    None => {}
-                }
-                let mut t = out.clone();
-                assume(cx, tracked, &mut t, &cond, true);
-                let mut e = out;
-                assume(cx, tracked, &mut e, &cond, false);
-                return vec![(then.0 as usize, t), (els.0 as usize, e)];
+            let cond = out.conds.iter().find(|k| k.c == c.local.0).cloned();
+            let scond = (out.signed.conds.iter())
+                .find(|k| k.c == c.local.0)
+                .cloned();
+            // A branch the state decides takes one edge only: the other is never run, and what
+            // it does (an element store's append path, which calls `push`) reaches no join.
+            let decided = cond.as_ref().and_then(|k| decide(&out, k));
+            if cond.is_some() || scond.is_some() {
+                let edge = |truth: bool, mut st: State| {
+                    if let Some(k) = &cond {
+                        assume(cx, tracked, &mut st, k, truth);
+                    }
+                    if let Some(k) = &scond {
+                        super::signed::assume(cx, &mut st, k, truth);
+                    }
+                    st
+                };
+                return match decided {
+                    Some(true) => vec![(then.0 as usize, edge(true, out))],
+                    Some(false) => vec![(els.0 as usize, edge(false, out))],
+                    None => vec![
+                        (then.0 as usize, edge(true, out.clone())),
+                        (els.0 as usize, edge(false, out)),
+                    ],
+                };
             }
         }
     }
@@ -634,12 +685,12 @@ pub(super) fn decide(st: &State, cond: &Cond) -> Option<bool> {
     if cond.signed {
         return None;
     }
-    let (a, b) = (val_of_term(st, cond.a), val_of_term(st, cond.b));
+    let (a, b) = (cond.a, cond.b);
     let (lt_ab, le_ab, lt_ba, le_ba) = (
-        prove_le(st, a, 1, b),
-        prove_le(st, a, 0, b),
-        prove_le(st, b, 1, a),
-        prove_le(st, b, 0, a),
+        prove_terms(st, a, 1, b),
+        prove_terms(st, a, 0, b),
+        prove_terms(st, b, 1, a),
+        prove_terms(st, b, 0, a),
     );
     match cond.op {
         BinOp::Lt if lt_ab => Some(true),
