@@ -1,0 +1,22 @@
+// velt/lang/cpu (internal): the start-up check's error on macOS, Linux and WASI (`#cpu-err`,
+// std/imports.velt): the C library's `write` to standard error, straight. The check runs before
+// anything knows what the CPU has, so it reaches none of std's writer, whose prebuilt object a
+// build links compiled for `--cpu`.
+
+import { Ptr } from "velt/ffi/ptr";
+
+// As std/lang/hooks/out_posix.velt declares it.
+declare c("c") function write$cpu(fd: i32, buf: Ptr<u8> | null, n: usize): isize;
+
+/** Writes the `n` bytes at `p` to standard error, until all are out or a write fails. */
+export function writeError(p: usize, n: usize, scratch: usize): void {
+  let done: usize = 0;
+  while (done < n) {
+    // SAFETY: the caller's `n` bytes at `p`; `done` of them are written.
+    const got = unsafe { write$cpu(2, Ptr.orNull<u8>(p + done), n - done) };
+    if (got <= 0) {
+      return;
+    }
+    done += got as usize;
+  }
+}

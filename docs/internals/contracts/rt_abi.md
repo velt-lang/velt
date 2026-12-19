@@ -412,13 +412,24 @@ at the record's address (velt_vir `push_symbol`).
 
 std's start-up hook `cpuStart` (std/lang/hooks/cpu.velt, velt_common `std_hooks` `cpu_start`),
 which `velt_main` calls right after `processStart` and before any other Velt code, does the
-start-up check of the CPU's features (#3222 step 3; no runtime code is involved), in every build for x86-64 and arm64, Cranelift's too (`#cpu-start` picks the
-architecture's detection; on wasm it does nothing). The hook and everything it reaches run before
+start-up check of the CPU's features (#3222 step 3; no runtime code is involved), in every build for x86-64 and arm64, Cranelift's too (`#cpu-start`; on wasm it does
+nothing). The check (std/lang/cpu/start.velt) calls the hooks of std/lang/hooks/cpu_found.velt for
+its work: `cpu_found` (the feature word, `#cpu-detect` picking the architecture's detection, without
+what `VELT_CPU_DISABLE` names), `cpu_word_of` (without what `VELT_SIMD_DISABLE` names too) and
+`cpu_refuse` (the error and the exit). They are prebuilt hooks, so a build that finds the module's
+object (the toolchain's `lib/hooks`, or the cache's) links it instead of compiling the module; only
+the comparison with `velt_simd_cpu_required()`, which differs between programs, stays in the
+program. The check reaches no code of another module, whose object a build may link compiled for
+`--cpu`: `cpu_refuse` puts the error's bytes in a buffer of the C library's `malloc`, writes them
+to the OS itself (`#cpu-err`: `write`, or `WriteFile` on Windows) and ends the process with
+`#exit`'s call, never through std's writer or string core.
+The hook and everything it reaches run before
 anything knows what the CPU has, so they are compiled for the architecture's baseline CPU
 whatever `--cpu` says (`vir::Function::baseline`, `velt_vir::start_up`): LLVM gives them, and the
 helpers of their module, clang's `x86-64` (on arm64 the target's default CPU) as `target-cpu`
 with its features only; Cranelift compiles them with a second ISA for that CPU; the std cache
-serves none of them. It computes the CPU's **feature word** (std/lang/cpu, velt_common
+serves none of them. The prebuilt object of cpu_found.velt is compiled the same way: its entries
+are start-up code in its world too. It computes the CPU's **feature word** (std/lang/cpu, velt_common
 `cpu_features`): bit 0
 SSE3, 1 SSSE3, 2 SSE4.1, 3 SSE4.2, 4 POPCNT, 5 CMPXCHG16B, 6 AVX, 7 AVX2, 8 BMI1, 9 BMI2, 10 FMA,
 11 LZCNT, 12 MOVBE, 13 F16C, 14 AVX512F, 15 AVX512BW, 16 AVX512CD, 17 AVX512DQ, 18 AVX512VL,
