@@ -170,6 +170,71 @@ describe("request framing", () => {
     ]);
   });
 
+  describe("names and Host values across the parser's 16-byte steps", () => {
+    // Letters, digits and `-` are passed 16 at a time, other bytes one at a time: a byte at
+    // either side of a step, and the rarer token characters after a step, are judged as the
+    // byte loop judges them.
+    const ok = "200 OK";
+    const bad = "400 Bad Request";
+    const cases: [string, string, string][] = [];
+    for (const at of [0, 1, 15, 16, 17, 31, 32, 40]) {
+      const name = "a".repeat(at);
+      cases.push([`( at ${at} of a name`, `GET / HTTP/1.1\r\n${H}${name}(b: v\r\n\r\n`, bad]);
+      cases.push([
+        `a control at ${at} of a name`,
+        `GET / HTTP/1.1\r\n${H}${name}\u0001b: v\r\n\r\n`,
+        bad,
+      ]);
+      cases.push([
+        `_!#~ at ${at} of a name`,
+        `GET /ok HTTP/1.1\r\n${H}X${name}_!#~z9-Q: v\r\nConnection: close\r\n\r\n`,
+        ok,
+      ]);
+      cases.push([
+        `/ at ${at} of a Host`,
+        `GET /ok HTTP/1.1\r\nHost: ${"h".repeat(at)}/x\r\n\r\n`,
+        bad,
+      ]);
+      cases.push([
+        `@ last of a ${at + 1}-byte Host`,
+        `GET /ok HTTP/1.1\r\nHost: ${"h".repeat(at)}@\r\n\r\n`,
+        bad,
+      ]);
+      // After a byte the table allows that the vector does not pass (`_`, `[`, `%`), the check
+      // goes on: a refused byte right after it, or further on, is still refused.
+      for (const allowed of ["_", "[", "%"]) {
+        cases.push([
+          `/ after ${allowed} at ${at} of a Host`,
+          `GET /ok HTTP/1.1\r\nHost: ${"h".repeat(at)}${allowed}/\r\n\r\n`,
+          bad,
+        ]);
+        cases.push([
+          `@ 20 bytes after ${allowed} at ${at} of a Host`,
+          `GET /ok HTTP/1.1\r\nHost: ${"h".repeat(at)}${allowed}${"h".repeat(20)}@x\r\n\r\n`,
+          bad,
+        ]);
+      }
+      cases.push([
+        `a ${at + 23}-byte Host of every kind of byte`,
+        `GET /ok HTTP/1.1\r\nHost: ${"x".repeat(at)}[A-z.0:9_~%!$&'()*+,;=]\r\nConnection: close\r\n\r\n`,
+        ok,
+      ]);
+    }
+    cases.push(["a name of UTF-8", `GET / HTTP/1.1\r\n${H}Xé: v\r\n\r\n`, bad]);
+    cases.push(["a Host of UTF-8", "GET /ok HTTP/1.1\r\nHost: exämple.com\r\n\r\n", bad]);
+    cases.push([
+      "a Host with spaces after it",
+      "GET /ok HTTP/1.1\r\nHost: example.com  \r\nConnection: close\r\n\r\n",
+      ok,
+    ]);
+    cases.push([
+      "an uppercase CONTENT-LENGTH frames the body",
+      `POST /echo HTTP/1.1\r\n${H}CONTENT-LENGTH: 3\r\nCONNECTION: close\r\n\r\nabc`,
+      "200 OK | echo:abc",
+    ]);
+    probes(cases);
+  });
+
   describe("chunked framing", () => {
     probes([
       [
