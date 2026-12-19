@@ -225,12 +225,13 @@ fn a_cast_that_makes_a_view_makes_it_by_units() {
 /// `Proxy`'s global module where the check expects views, so the view maker (`[PROXY_VIEW]`)
 /// and the traps lowering calls (`[PROXY_GET]`, read by `v.x`) are the program's. It didn't, and
 /// such a build was refused and built again whole-program (or, before that, threw
-/// `TypeError: the value is not a V`).
+/// `TypeError: the value is not a V`). The app's bodies are checked with `Proxy` loaded too, so
+/// `Object.keys` and `JSON.stringify` of a view ask the object it views (`z` too).
 #[test]
 fn a_build_by_units_that_makes_views_stays_by_units() {
-    let src = "class A {\n  x = 1;\n  toString(): string {\n    return \"str\" + this.x;\n  }\n  valueOf(): number {\n    return 40 + this.x;\n  }\n}\ntype V = { x: number };\nfunction opt(flag: boolean): V | undefined {\n  return flag ? (new A() as unknown as V) : undefined;\n}\nconst o = opt(true);\nconsole.log(o + \"\", `${o}`);\nconst v = new A() as unknown as V;\nv.x = 5;\nconsole.log(v.x, String(v));\n";
+    let src = "class A {\n  x = 1;\n  toString(): string {\n    return \"str\" + this.x;\n  }\n  valueOf(): number {\n    return 40 + this.x;\n  }\n}\ntype V = { x: number };\nfunction opt(flag: boolean): V | undefined {\n  return flag ? (new A() as unknown as V) : undefined;\n}\nconst o = opt(true);\nconsole.log(o + \"\", `${o}`);\nconst v = new A() as unknown as V;\nv.x = 5;\nconsole.log(v.x, String(v));\nconst w = { x: 1, z: 2 } as unknown as V;\nconsole.log(Object.keys(w).join(), JSON.stringify(w));\n";
     // Node 22 prints this.
-    let want = "41 str1\n5 str5\n";
+    let want = "41 str1\n5 str5\nx,z {\"x\":1,\"z\":2}\n";
     let disk = test_dir::TestDir::new();
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("main.velt"), src).unwrap();

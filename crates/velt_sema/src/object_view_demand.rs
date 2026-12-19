@@ -93,6 +93,12 @@ pub fn object_views_module(path: &str) -> bool {
     path == PROXY_GLOBAL
 }
 
+/// Is `path` (a std module's) the global module of `Proxy` or the one that declares the class,
+/// which a check that expects views loads ([`demand_proxy`])?
+pub(crate) fn proxy_module(path: &str) -> bool {
+    path == PROXY_GLOBAL || path == velt_common::std_module!(lang_proxy)
+}
+
 /// Does the check expect views, and so demand `Proxy` (module docs, [`demand_proxy`])?
 pub(crate) fn proxy_demanded(cx: &Ctx) -> bool {
     cx.any.is_some() && cx.object_impls.views.expected

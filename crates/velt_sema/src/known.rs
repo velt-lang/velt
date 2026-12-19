@@ -117,13 +117,20 @@ impl Ctx<'_> {
 
     /// Does the program load std's definition `d`? In the app's stage of a check by units, whose
     /// unit of std holds every std module, not one of a module only that loads
-    /// ([`crate::SourceModule::extra`]): a program that names no `Proxy` has none.
+    /// ([`crate::SourceModule::extra`]): a program that names no `Proxy` has none, unless the
+    /// check expects views, where a whole-program check demands `Proxy`'s module
+    /// (`object_view_demand::demand_proxy`) and so has it.
     pub(crate) fn loads_def(&self, d: DefId) -> bool {
         if self.units_stage != crate::units::Stage::App || d.0 >= self.unit_base {
             return true;
         }
         match self.unit_sums.places.get(d.0 as usize) {
-            Some(&(_, m)) if m != crate::units::NO_MODULE => !self.modules[m as usize].extra,
+            Some(&(_, m)) if m != crate::units::NO_MODULE => {
+                let module = &self.modules[m as usize];
+                !module.extra
+                    || (crate::object_view_demand::proxy_module(&module.path)
+                        && crate::object_view_demand::proxy_demanded(self))
+            }
             _ => true,
         }
     }
