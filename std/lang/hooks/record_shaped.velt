@@ -20,7 +20,6 @@
 
 import {
   keyEq,
-  recordShapedClear,
   recordShapedIs,
   recordShapedOf,
   recordShapedPut,
@@ -28,7 +27,7 @@ import {
   recordShapeLen,
   share,
 } from "velt/lang/intrinsics";
-import { RECORD_ENTRIES_OF, RECORD_SET } from "velt/lang/hooks/keys";
+import { RECORD_SET, RECORD_UNSHAPE } from "velt/lang/hooks/keys";
 
 /** A shaped record's keys (the static `shape`) and values (`slots`, in the shape's order). */
 export class RecordShaped<V> {
@@ -53,15 +52,7 @@ export function recordUnshape<K, V>(r: Record<K, V>) {
   if (!recordShapedIs(r)) {
     return;
   }
-  const s = recordShapedOf<K, V, RecordShaped<V>>(r);
-  recordShapedClear(r);
-  // Into the map itself, not through `[RECORD_SET]`, which calls this: a cycle would keep it from
-  // being inlined. A shape has no array-index key, so the entries stay in JavaScript's order.
-  const m = Record[RECORD_ENTRIES_OF](r);
-  const n = recordShapeLen(s.shape);
-  for (let i: usize = 0; i < n; i++) {
-    m.set(share(recordShapeKey<K>(s.shape, i)), share(s.slots[i]));
-  }
+  r[RECORD_UNSHAPE]();
 }
 
 /** Where `key` is in the shape `shape`, or -1. */

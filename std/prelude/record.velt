@@ -25,7 +25,11 @@ import {
 } from "velt/lang/hooks/keys";
 import { arrayIndex, objectPrototypeKey } from "velt/lang/hooks/record";
 import {
+  recordShapeKey,
+  recordShapeLen,
+  recordShapedClear,
   recordShapedIs,
+  recordShapedOf,
   recordViewDelete,
   recordViewGet,
   recordViewHas,
@@ -34,8 +38,10 @@ import {
   recordViewKeys,
   recordViewSet,
   recordViewSync,
+  share,
 } from "velt/lang/intrinsics";
 import {
+  RecordShaped,
   recordShapedExtend,
   recordShapedGet,
   recordShapedHas,
@@ -70,6 +76,7 @@ import {
   RECORD_PUT_SYM,
   RECORD_SET,
   RECORD_SIZE,
+  RECORD_UNSHAPE,
   RECORD_VALUES,
 } from "velt/lang/hooks/keys";
 
@@ -266,6 +273,20 @@ export class Record<K, V> {
    */
   [RECORD_DELETE_FRESH](key: K) {
     mapDeleteFresh(this.entries, key);
+  }
+
+  /**
+   * The shaped record turned into a plain one (`recordUnshape`): its entries set in the shape's
+   * order, into the map itself (through `[RECORD_SET]`, which unshapes, it would be a cycle that
+   * keeps that from being inlined). A shape has no array-index key: the order stays JavaScript's.
+   */
+  [RECORD_UNSHAPE]() {
+    const s = recordShapedOf<K, V, RecordShaped<V>>(this);
+    recordShapedClear(this);
+    const n = recordShapeLen(s.shape);
+    for (let i: usize = 0; i < n; i++) {
+      this.entries.set(share(recordShapeKey<K>(s.shape, i)), share(s.slots[i]));
+    }
   }
 
   /** Whether the record has the key `key` (the compiler calls it for `k in r`). */

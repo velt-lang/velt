@@ -166,6 +166,8 @@ export const RECORD_POSITIONS = Symbol("recordPositions");
 export const RECORD_SET = Symbol("recordSet");
 /** `Record`: what `size` does for the compiler. */
 export const RECORD_SIZE = Symbol("recordSize");
+/** `Record`: a shaped record turned into a plain one (std/lang/hooks/record_shaped.velt). */
+export const RECORD_UNSHAPE = Symbol("recordUnshape");
 /** `Record`: what `values` does for the compiler. */
 export const RECORD_VALUES = Symbol("recordValues");
 /** `Record`: what `accessor` does for the compiler. */

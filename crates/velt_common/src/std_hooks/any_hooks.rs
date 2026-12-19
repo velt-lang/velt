@@ -66,7 +66,7 @@ macro_rules! with_any_hooks {
             /// A record literal of the program's code with a shape (`velt_sema` `record_literal.rs`).
             record_shaped_new => lang_hooks_record_shaped, "recordShapedNew", sig(<A>(u64, move [A]) -> Record(string, A));
             /// A shaped record turned into a plain one, before glue reads its map.
-            record_unshape => lang_hooks_record_shaped, "recordUnshape", sig(<A, B>(&Record(A, B)) -> void), lowered;
+            record_unshape => lang_hooks_record_shaped, "recordUnshape", sig(<A, B>(&mut Record(A, B)) -> void), lowered;
             /// The source of a record view (`velt_vir` `record_view.rs`): the object an `any` held.
             record_view_source => lang_hooks_any_record, "RecordViewSource", class, lowered;
             /// The source of a view of the object an `any` holds.
