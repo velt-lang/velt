@@ -15,6 +15,7 @@ use velt_sema::hir::{self, TyId, TyKind};
 use super::any::{
     SLOT_HASH, SLOT_NUMBER, SLOT_SAME, TAG_BOOLEAN, TAG_NULL, TAG_NUMBER, TAG_OBJECT, TAG_STRING,
 };
+use super::glue::VtableKey;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower};
@@ -51,16 +52,84 @@ impl FnLower<'_, '_> {
                 return self.any_desc_nothing(desc, n, loose);
             }
         }
+        if !loose {
+            if let Some(r) = self.any_strict_typed(a, b) {
+                return r;
+            }
+        }
         let (ta, tb) = (self.sub(a.ty), self.sub(b.ty));
         if !self.primitive_operand(a) && !self.primitive_operand(b) {
             self.cx.note_any_identity();
         }
-        let va = self.expr(a);
+        // `a` held while `b` runs, which may write where `a` was read from.
+        let later = self.later_of(b);
+        let va = self.expr_held_compared(a, later);
         let vb = self.expr(b);
         let (da, xa) = self.any_parts(va, ta);
         let (db, xb) = self.any_parts(vb, tb);
         let cmp = if loose { AnyCmp::Loose } else { AnyCmp::Strict };
         self.any_compare(&da, &xa, &db, &xb, cmp, true)
+    }
+
+    /// `a === b` where one operand is a boolean, number, string or symbol made dynamic for the
+    /// comparison (`v.type === Comment`, `x === "a"`): it is compared where it is, not in a heap
+    /// box. `None` for other operands.
+    fn any_strict_typed(&mut self, a: &hir::Expr, b: &hir::Expr) -> Option<Operand> {
+        let (left, (typed, imp)) = match (self.compared_primitive(a), self.compared_primitive(b)) {
+            (_, Some(t)) => (false, t),
+            (Some(t), None) => (true, t),
+            (None, None) => return None,
+        };
+        let t = self.sub(typed.ty);
+        // In the order written, the left one held while the right one runs.
+        let (x, v) = if left {
+            let later = self.later_of(b);
+            let v = self.expr_held_compared(typed, later);
+            (self.expr(b), v)
+        } else {
+            let later = self.later_of(typed);
+            let x = self.expr_held_compared(a, later);
+            (x, self.expr(typed))
+        };
+        let dynamic = self.sub(if left { b.ty } else { a.ty });
+        let (data, desc) = self.any_parts(x, dynamic);
+        let v = self.place_of(v, t);
+        let table = self.vtable_addr(VtableKey::Impl(imp, t));
+        if matches!(self.cx.kind(t), TyKind::Int(_) | TyKind::Float(_)) {
+            // Numbers of every width compare by value: both tables tell how to read theirs.
+            let at = self.addr(v);
+            return Some(self.any_compare(&data, &desc, &at, &table, AnyCmp::Strict, false));
+        }
+        let out = Place::local(self.temp(Ty::Bool));
+        self.assign(
+            out.clone(),
+            Rvalue::Use(Operand::Const(Const::Bool(false), Ty::Bool)),
+        );
+        let done = self.new_block();
+        let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, table));
+        self.when(same, done);
+        let vt = self.cx.ty(t);
+        let held = proj(&self.operand_place(data, Ty::Ptr), Proj::Deref(vt));
+        let r = self.same_values(&held, &v, t);
+        self.assign(out.clone(), Rvalue::Use(r));
+        self.goto(done);
+        self.switch_to(done);
+        Some(Operand::Copy(out))
+    }
+
+    /// The boolean, number, string or symbol that the operand `e` makes dynamic, with the
+    /// implementation of `any` it is made one by.
+    fn compared_primitive<'e>(&mut self, e: &'e hir::Expr) -> Option<(&'e hir::Expr, u32)> {
+        let hir::ExprKind::ToDyn { expr, impl_index } = &e.kind else {
+            return None;
+        };
+        let t = self.sub(expr.ty);
+        let primitive = matches!(
+            self.cx.kind(t),
+            TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str | TyKind::Symbol
+        );
+        (primitive && !self.cx.boxed(t) && self.cx.is_any_impl(*impl_index))
+            .then_some((&**expr, *impl_index))
     }
 
     /// Is the `any` operand `e` a literal or a primitive made dynamic (`x === undefined`,

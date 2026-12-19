@@ -84,7 +84,7 @@ fn nothings_in_an_any_allocate_nothing() {
         let f = function(&vir, name);
         assert!(!f.contains("call "), "{name} calls something:\n{f}");
     }
-    // The check itself: a comparison with a string still boxes it.
+    // The check itself: a comparison with a string calls the string's `===`.
     let f = function(&vir, "isText");
     assert!(f.contains("call "), "isText calls nothing:\n{f}");
 }
