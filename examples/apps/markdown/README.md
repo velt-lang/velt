@@ -29,4 +29,16 @@ build links the crate's shared library, a release build its static one (a DLL on
 ## Rows
 
 `bench/rows.sh` measures instructions per render (cachegrind, Linux) of `bench/bench.velt`
-against `bench/rust`, which calls the crate from Rust, both release builds.
+against `bench/rust`, which calls the crate from Rust, both release builds. On x86-64 Linux, Velt
+at cfc26054bf (2026-12-19), the long document being docs/internals/design/c-ffi.md at that
+commit:
+
+| document | Rust | `toHtml` | `toHtmlAsync` |
+|---|---:|---:|---:|
+| long (90,190 bytes) | 4,542,000 | 4,904,945 (+8.0%) | 5,962,216 (+31%) |
+| short (68 bytes) | 11,680 | 12,244 (+4.8%) | 53,906 (4.6x) |
+
+`toHtml` adds the call and one copy of the HTML out of the crate's block, checked as UTF-8
+(about 3 instructions a byte); the text going in is not copied. `toHtmlAsync` adds a copy of the
+text into a `CString`, the crate's own copy of it, a thread per call and the completion's copy
+of the HTML: worth it for a document long enough to hold up the caller, not for a line.
