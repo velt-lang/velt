@@ -7,6 +7,8 @@ use std::path::Path;
 
 use no_window::command;
 
+#[path = "std_scheduler_bounds/held.rs"]
+mod held;
 mod no_window;
 mod rc_stats;
 mod test_dir;
@@ -150,19 +152,19 @@ fn a_latch_with_many_waiters_frees_its_waker_buffer_by_size() {
 /// sched_end.velt `busy`): that covers a delivery too, and the waits a worker expires on its way
 /// to park, with its park word up.
 ///
-/// Made deterministic with copies of std that pause: 200 ms before a delivery's wakes and 400 ms
-/// after its count, 100 ms before a worker with timed waits expires them on its way to park and
-/// 400 ms in an expiry between the unlink and the wake, 300 ms in the scan between the count and
-/// the queues (and [`patch_sleep`]'s for a sleep). In each program a task pinned to a third
-/// worker ends during such a pause, which makes worker 0 scan then (a worker going idle wakes
-/// it): a reader and a writer ([`WAKE_SCAN`]; in [`SELF_SCAN`] worker 0's own sleep starts the
-/// scan), a task taking turns with a connection it follows
-/// (`join`, [`FOLLOWS`], the program where Windows lost its output), a timed wait that expires
-/// ([`DEADLINE`]) and a sleep ([`SLEEPER`]). The copies without parts of the fix show which
-/// window each covers: each ends the program early where it must ("Some(0) ", nothing printed),
-/// in [`a_scan_without_the_fix_ends_the_program_early`] (the nightly's, not the gate's).
-/// Runs of each program of [`a_wake_delivered_while_worker_0_scans_keeps_the_program_alive`]: a
-/// broken copy must end early in one of them, a fixed copy must print in all.
+/// The fixed copies of std pause to make a scan in the window likely: 200 ms before a delivery's
+/// wakes and 400 ms after its count, 100 ms before a worker with timed waits expires them on its
+/// way to park and 400 ms in an expiry between the unlink and the wake, 300 ms in the scan between
+/// the count and the queues (and [`patch_sleep`]'s for a sleep). In each program a task pinned to
+/// a third worker ends during such a pause, which makes worker 0 scan then (a worker going idle
+/// wakes it): a reader and a writer ([`WAKE_SCAN`]; in [`SELF_SCAN`] worker 0's own sleep starts
+/// the scan), a task taking turns with a connection it follows (`join`, [`FOLLOWS`], the program
+/// where Windows lost its output), a timed wait that expires ([`DEADLINE`]) and a sleep
+/// ([`SLEEPER`]). The copies without parts of the fix show which window each covers: in
+/// [`a_scan_without_the_fix_ends_the_program_early`] each ends the program early where it must
+/// ("Some(0) ", nothing printed), in every run: worker 1 and the scan wait for each other there
+/// instead of pausing ([`held::patch_held`]), so no run can miss the window.
+/// Runs of each program of both tests.
 const BROKEN_RUNS: usize = 8;
 
 /// The fixed copies, in the gate: each prints in every run.
@@ -171,12 +173,12 @@ fn a_wake_delivered_while_worker_0_scans_keeps_the_program_alive() {
     wake_during_scan(false);
 }
 
-/// The copies without parts of the fix, which must end the program early in at least one of
-/// [`BROKEN_RUNS`] runs: the test's negative control. The pauses make the window likely, not
-/// certain, so a run that never hits it is no failure of the code: it runs in the nightly's
-/// `flake` job (`controls`), not in the gate (#3495).
+/// The copies without parts of the fix, which must end the program early in each of
+/// [`BROKEN_RUNS`] runs: the test's negative control. It builds five copies of std (minutes in a
+/// debug build), so the nightly's `flake` job runs it (`controls`) on Windows and macOS, not the
+/// gate (#3495).
 #[test]
-#[ignore = "timing-dependent negative control: the nightly flake job runs it (#3495)"]
+#[ignore = "negative control, five std copies built: the nightly flake job runs it (#3495)"]
 fn a_scan_without_the_fix_ends_the_program_early() {
     wake_during_scan(true);
 }
@@ -229,9 +231,8 @@ fn wake_during_scan(broken: bool) {
                 "sleeper" => (SLEEPER, "Some(0) slept\n"),
                 _ => (DEADLINE, "Some(0) readable false\n"),
             };
-            // The pauses make the window likely, not certain, on a loaded machine (a worker can
-            // still win the race once in a while): a copy without part of the fix must end early
-            // in at least one of its runs, and the fixed copies must print in every run.
+            // A copy without part of the fix holds each run in its window (`held::patch_held`):
+            // it ends early in every run. The fixed copies must print in every run.
             let runs = std_runs_with(
                 &format!("{program}_{variant}"),
                 src,
@@ -241,8 +242,8 @@ fn wake_during_scan(broken: bool) {
             );
             if ends_early {
                 assert!(
-                    runs.iter().any(|run| run == "Some(0) "),
-                    "{variant}, {program}: did not end early in any of {BROKEN_RUNS} runs: {runs:?}"
+                    runs.iter().all(|run| run == "Some(0) "),
+                    "{variant}, {program}: did not end early in each of {BROKEN_RUNS} runs: {runs:?}"
                 );
             } else {
                 for run in &runs {
@@ -261,9 +262,12 @@ const SECOND_LOOK: &str = " || busy(e, e, false)";
 /// [`a_wake_delivered_while_worker_0_scans_keeps_the_program_alive`]: the pauses, then the parts
 /// of the fix the variant leaves out.
 fn patch_std(std_dir: &Path, variant: &str) {
-    if variant.starts_with("sleep_") {
-        patch_sleep(std_dir, variant == "sleep_unguarded");
-        return;
+    match variant {
+        "sleep_fixed" => return patch_sleep(std_dir),
+        "unguarded" | "queues_first" | "expire_first" | "sleep_unguarded" => {
+            return held::patch_held(std_dir, variant);
+        }
+        _ => {}
     }
     let mut wait = read_std(std_dir, "lang/hooks/sched_io_wait.velt");
     // The wakes and the count of linked waits (sched_io_waiter.velt `wakeSome`, `waiting`).
@@ -298,50 +302,38 @@ fn patch_std(std_dir: &Path, variant: &str) {
         expire,
         &format!("  if (m.ld(b + IO_TIMERS) !== 0) {{\n    pause(100);\n  }}\n{expire}"),
     );
-    let awake =
-        "  if (parkWord !== 0) {\n    m.store32(parkWord, 0);\n    m.incOrdered(wakes);\n  }\n";
-    let waits = "  if (ioWaits(g) || (stdUsed(\"nodeTimers\") && alive.passWaits())) {\n    return true;\n  }\n";
-    let queues = "  const n = m.load(g + t.E_STARTED);\n  for (let i: usize = 0; i < n; i++) {\n    if (workerBusy(t.worker(i), self, asking)) {\n      return true;\n    }\n  }\n";
     let pause = "  pause(300);\n";
-    let in_order = format!("{waits}{queues}");
+    let in_order = format!("{SCAN_WAITS}{SCAN_QUEUES}");
     if variant != "fixed" {
         patch(&mut end, SECOND_LOOK, "");
     }
-    let count_first = (
-        "  pause(200);\n",
-        "  for (let x = w; x !== 0; x = m.ld(x + W_NEXT)) {\n    waiting(-1);\n  }\n  pause(200);\n",
-    );
-    // The scan's pause only where it hides nothing: with the count dropped before the wake, a
-    // pause after reading it would find the task queued by then.
     match variant {
-        "unguarded" => {
-            patch(&mut io, awake, "");
-            patch(&mut waiter, count_first.0, count_first.1);
-            patch(&mut waiter, "  waiting(-n);\n", "");
-        }
         "awake_only" => {
-            patch(&mut waiter, count_first.0, count_first.1);
-            patch(&mut waiter, "  waiting(-n);\n", "");
-            patch(&mut end, &in_order, &format!("{queues}{pause}{waits}"));
-        }
-        "order_only" => {
-            patch(&mut io, awake, "");
-            patch(&mut end, &in_order, &format!("{waits}{pause}{queues}"));
-        }
-        "queues_first" => {
-            patch(&mut io, awake, "");
-            patch(&mut end, &in_order, &format!("{queues}{pause}{waits}"));
-        }
-        "expire_first" => {
-            let counted = "    if (linked) {\n      waiting(-1);\n    }\n";
-            patch(&mut wait, counted, "");
             patch(
-                &mut wait,
-                &format!("{detached}    pause(400);\n"),
-                &format!("{detached}{counted}    pause(400);\n"),
+                &mut waiter,
+                "  pause(200);\n",
+                &format!("{COUNT_FIRST}  pause(200);\n"),
+            );
+            patch(&mut waiter, "  waiting(-n);\n", "");
+            patch(
+                &mut end,
+                &in_order,
+                &format!("{SCAN_QUEUES}{pause}{SCAN_WAITS}"),
             );
         }
-        _ => patch(&mut end, &in_order, &format!("{waits}{pause}{queues}")),
+        "order_only" => {
+            patch(&mut io, AWAKE, "");
+            patch(
+                &mut end,
+                &in_order,
+                &format!("{SCAN_WAITS}{pause}{SCAN_QUEUES}"),
+            );
+        }
+        _ => patch(
+            &mut end,
+            &in_order,
+            &format!("{SCAN_WAITS}{pause}{SCAN_QUEUES}"),
+        ),
     }
     std::fs::write(std_dir.join("lang/hooks/sched_io_wait.velt"), wait).unwrap();
     std::fs::write(std_dir.join("lang/hooks/sched_io_waiter.velt"), waiter).unwrap();
@@ -349,32 +341,21 @@ fn patch_std(std_dir: &Path, variant: &str) {
     std::fs::write(std_dir.join("lang/hooks/sched_end.velt"), end).unwrap();
 }
 
-/// Patches the std copy at `std_dir` for [`SLEEPER`]: pauses of 200 ms after a worker other
-/// than worker 0 returns from its reactor's wait with no event (its timer's), 400 ms in a sleep's expiry between leaving the
-/// timers and waking its task, 300 ms in the scan between worker 1's park word and its timers
-/// once a timer woke a worker;
-/// without the worker counting itself awake (`unguarded`).
-fn patch_sleep(std_dir: &Path, unguarded: bool) {
+/// Patches the std copy at `std_dir` for [`SLEEPER`] with the fix: pauses of 200 ms after a
+/// worker other than worker 0 returns from its reactor's wait with no event (its timer's), 400 ms
+/// in a sleep's expiry between leaving the timers and waking its task, 300 ms in the scan between
+/// worker 1's park word and its timers once a timer woke a worker.
+fn patch_sleep(std_dir: &Path) {
     let mut io = read_std(std_dir, "lang/hooks/sched_io.velt");
     let mut sleep = read_std(std_dir, "lang/hooks/sched_sleep.velt");
     let mut end = read_std(std_dir, "lang/hooks/sched_end.velt");
     io.push_str(&PAUSE.replace("now()", "wt.now()"));
     sleep.push_str(&PAUSE.replace("now()", "clock()"));
     end.push_str(&PAUSE.replace("now()", "wt.now()"));
-    let awake =
-        "  if (parkWord !== 0) {\n    m.store32(parkWord, 0);\n    m.incOrdered(wakes);\n  }\n";
     // The scan's pause only while a timer's wake is in its pause (not in an earlier scan).
     io.push_str("export const TIMED_OUT = new Atomic<bool>(false);\n");
     let after = "  if (n === 0 && b !== (IO.load(\"relaxed\") as usize)) {\n    TIMED_OUT.store(true, \"seqcst\");\n    pause(200);\n  }\n";
-    patch(
-        &mut io,
-        awake,
-        &if unguarded {
-            after.to_string()
-        } else {
-            format!("{awake}{after}")
-        },
-    );
+    patch(&mut io, AWAKE, &format!("{AWAKE}{after}"));
     let unlinked = "    unlinkPending(b, f);\n";
     patch(
         &mut sleep,
@@ -391,6 +372,21 @@ fn patch_sleep(std_dir: &Path, unguarded: bool) {
     std::fs::write(std_dir.join("lang/hooks/sched_sleep.velt"), sleep).unwrap();
     std::fs::write(std_dir.join("lang/hooks/sched_end.velt"), end).unwrap();
 }
+
+/// A parked worker counting itself awake after its reactor's wait (sched_io.velt `wait`): the
+/// fix's first half.
+const AWAKE: &str =
+    "  if (parkWord !== 0) {\n    m.store32(parkWord, 0);\n    m.incOrdered(wakes);\n  }\n";
+
+/// The scan's read of the linked waits (sched_end.velt `busy`).
+const SCAN_WAITS: &str = "  if (ioWaits(g) || (stdUsed(\"nodeTimers\") && alive.passWaits())) {\n    return true;\n  }\n";
+
+/// The scan's read of the workers (sched_end.velt `busy`).
+const SCAN_QUEUES: &str = "  const n = m.load(g + t.E_STARTED);\n  for (let i: usize = 0; i < n; i++) {\n    if (workerBusy(t.worker(i), self, asking)) {\n      return true;\n    }\n  }\n";
+
+/// A delivery's waits counted out before their wakes (sched_io_waiter.velt `wakeSome`), not after.
+const COUNT_FIRST: &str =
+    "  for (let x = w; x !== 0; x = m.ld(x + W_NEXT)) {\n    waiting(-1);\n  }\n";
 
 /// A pause of `ms` milliseconds, spinning, for the std copies of
 /// [`a_wake_delivered_while_worker_0_scans_keeps_the_program_alive`] (sched_io.velt and
