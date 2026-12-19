@@ -1,6 +1,7 @@
 // velt/text (internal): `Node`, the syntax tree of a regular expression: what the parser
 // (parse_pattern.velt) makes of a pattern and the compiler (compiler.velt) turns into a program.
 
+import { acyclic } from "velt/lang/intrinsics/decorators";
 import { CharSet } from "velt/text/regex/char_set";
 
 /** Matches the empty string. */
@@ -41,7 +42,13 @@ export const AT_NOT_WORD_FOLDED: u32 = 7;
 /** A `REPEAT` without an upper bound. */
 export const UNBOUNDED: u32 = 0xffffffff;
 
-/** One node of the tree. */
+/**
+ * One node of the tree. `@acyclic`: a node never comes to contain itself, so the cycle collector
+ * leaves trees out (#3119). The parser makes each node over kids it made before it (`listNode`,
+ * and a repeat's or group's one kid, parse_pattern.velt), and nothing adds a node to a tree
+ * afterwards; its set holds numbers only.
+ */
+@acyclic()
 export class Node {
   kind: u32;
   a: u32;
