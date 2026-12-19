@@ -27,6 +27,7 @@ import * as tb from "./sched_io_table";
 import * as tw from "./sched_turn_work";
 import * as wk from "./sched_wake";
 import { initOutput } from "./stdout";
+import { nameThreadN } from "./thread_name";
 
 /** The most workers `VELT_THREADS` may ask for (more is taken for a typo: the cores instead). */
 const MAX_WORKERS: usize = 4096;
@@ -293,6 +294,7 @@ export function startThread(w: usize): bool {
 @cExport("std_sched_worker")
 function workerMain(arg: Ptr<u8> | null): Ptr<u8> | null {
   const w = m.addr(arg);
+  nameThreadN("velt-worker-", m.ld(w + t.E_INDEX));
   if (m.ld(w + t.E_INDEX) >= m.ld(m.ld(w + t.E_MAIN) + t.E_COUNT)) {
     dbg.handlePause(6);
   }
