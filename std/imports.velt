@@ -514,6 +514,11 @@ export const imports: Imports = {
     default: "./fs/whole/posix.velt",
   },
   /**
+   * The files `readFile` and `readFileBytes` read on the calling thread rather than the blocking
+   * pool: Linux's procfs and cgroup files (std/fs/whole/pseudo_linux.velt), none elsewhere.
+   */
+  "#fs-pseudo": { linux: "./fs/whole/pseudo_linux.velt", default: "./fs/whole/pseudo_none.velt" },
+  /**
    * The path `openRead` and `openWrite` hand the runtime, and their errors: Node's resolved
    * path on Windows (std/fs/whole/win_path.velt), the path as given elsewhere.
    */

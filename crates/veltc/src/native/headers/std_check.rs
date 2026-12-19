@@ -78,7 +78,7 @@ fn std_headers(target: &str) -> Vec<&'static str> {
     // The reactors' (std/lang/hooks/reactor_kqueue.velt, reactor_epoll.velt), and on macOS
     // velt/os' (`sysctlbyname`, std/os/sys_darwin.velt; Mach's `host_processor_info`,
     // `host_statistics` and `vm_deallocate`, machine_darwin.velt) and velt/process' (`_NSGetEnviron`,
-    // std/process/env_darwin.velt).
+    // std/process/env_darwin.velt); on Linux velt/fs' `fstatfs` (std/fs/whole/pseudo_linux.velt).
     if target.contains("-apple-") {
         headers.extend([
             "<crt_externs.h>",
@@ -88,7 +88,12 @@ fn std_headers(target: &str) -> Vec<&'static str> {
             "<sys/sysctl.h>",
         ]);
     } else if target.contains("-linux") {
-        headers.extend(["<sys/auxv.h>", "<sys/epoll.h>", "<sys/eventfd.h>"]);
+        headers.extend([
+            "<sys/auxv.h>",
+            "<sys/epoll.h>",
+            "<sys/eventfd.h>",
+            "<sys/vfs.h>",
+        ]);
     }
     headers
 }
@@ -133,6 +138,7 @@ const CHECKED: &[&str] = &[
     "fs/tree/win32.velt",
     "fs/tree/win_handle.velt",
     "fs/tree/win_remove.velt",
+    "fs/whole/pseudo_linux.velt",
     "fs/whole/read_all.velt",
     "fs/whole/win_calls.velt",
     "lang/bytes/move_c.velt",
