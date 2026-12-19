@@ -641,8 +641,9 @@ enums! {
         253 => IsRestWrapper,
         254 => RestOf,
         255 => RecordViewProxy,
-        256 => NativeThreads,
-        // Free: 175; the next new one is 257 (a tag is a `u16`, #4702).
+        263 => NativeThreads,
+        // Free: 175 and 256-262 (claimed by the record shapes, #379); the next new one is 264 (a
+        // tag is a `u16`, #4702).
     }
 }
 
