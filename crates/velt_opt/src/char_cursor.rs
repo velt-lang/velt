@@ -198,7 +198,7 @@ pub(crate) fn run(aggs: &[AggLayout], cursor: &Cursor, func: &mut Function) -> b
     };
     // Per call: the innermost loop around it whose string stays the same.
     let mut sites: Vec<(usize, usize)> = vec![];
-    let mut held: Vec<Vec<(usize, Holder)>> = vec![vec![]; loops.len()];
+    let mut held: Vec<(usize, Holder)> = vec![];
     for b in calls {
         let Some((p, _)) = wide_call(cursor, &func.blocks[b].term) else {
             continue;
@@ -210,20 +210,41 @@ pub(crate) fn run(aggs: &[AggLayout], cursor: &Cursor, func: &mut Function) -> b
         if let Some(l) = innermost {
             if keeps(aggs, cursor, func, &loops[l].body, holder) {
                 sites.push((b, l));
-                held[l].push((b, holder));
+                held.push((b, holder));
             }
         }
     }
     if sites.is_empty() {
         return false;
     }
-    // The loops whose calls' tests can be made in front of them, for an ASCII copy.
-    let plans: Vec<Option<ascii::Plan>> = (0..loops.len())
-        .map(|l| match held[l].is_empty() {
-            true => None,
-            false => ascii::plan(func, &preds, &doms, &loops, &loops[l], &held[l]),
-        })
-        .collect();
+    // The loops whose calls' tests can be made in front of them, for an ASCII copy: the outermost
+    // loop around calls over which every call's string stays the same, so that the test runs once
+    // in front of the whole nest and the original nest is left as it was. Loops inside a chosen
+    // one are not tried.
+    let mut plans: Vec<Option<ascii::Plan>> = (0..loops.len()).map(|_| None).collect();
+    let mut order: Vec<usize> = (0..loops.len()).collect();
+    order.sort_by_key(|&l| std::cmp::Reverse(loops[l].size));
+    let mut covered = vec![false; loops.len()];
+    for l in order {
+        let lp = &loops[l];
+        let inside: Vec<(usize, Holder)> =
+            held.iter().copied().filter(|&(b, _)| lp.body[b]).collect();
+        if covered[l] || inside.is_empty() {
+            continue;
+        }
+        if !inside
+            .iter()
+            .all(|&(_, h)| keeps(aggs, cursor, func, &lp.body, h))
+        {
+            continue;
+        }
+        if let Some(plan) = ascii::plan(func, &preds, &doms, lp, &inside) {
+            for (m, inner) in loops.iter().enumerate() {
+                covered[m] |= lp.body[inner.head];
+            }
+            plans[l] = Some(plan);
+        }
+    }
     // Per loop, the units and positions set in front of it. Those blocks first: a step block
     // added below continues where its call did, through the block in front of a loop it enters.
     let mut fronts: Vec<Vec<(Local, Local)>> = vec![vec![]; loops.len()];
@@ -242,16 +263,22 @@ pub(crate) fn run(aggs: &[AggLayout], cursor: &Cursor, func: &mut Function) -> b
     }
     let mut entries = vec![None; loops.len()];
     for (l, ks) in fronts.iter().enumerate() {
-        if !ks.is_empty() {
+        if !ks.is_empty() || plans[l].is_some() {
             entries[l] = Some(in_front(func, &loops[l].body, loops[l].head, ks));
         }
     }
     // The copies after every block in front of a loop is in place: a copy's edges into another
-    // loop then go through that loop's block, as its original's do.
-    for (l, entry) in entries.into_iter().enumerate() {
-        if let (Some(entry), Some(plan)) = (entry, &plans[l]) {
-            ascii::apply(func, &loops[l], plan, entry);
-        }
+    // loop then go through that loop's block, as its original's do. A copy of a nest takes the
+    // blocks in front of its inner loops too.
+    for (l, plan) in plans.iter().enumerate() {
+        let (Some(plan), Some(entry)) = (plan, entries[l]) else {
+            continue;
+        };
+        let inner: Vec<BlockId> = (0..loops.len())
+            .filter(|&m| m != l && loops[l].body[loops[m].head])
+            .filter_map(|m| entries[m])
+            .collect();
+        ascii::apply(func, &loops[l], plan, entry, &inner);
     }
     let copy = |l: Local| Operand::Copy(Place::local(l));
     for (b, at, pos, r, signed) in steps {

@@ -28,6 +28,8 @@ enum Shape {
     AssignedLater,
     /// As lowered, and the loop's exit enters another loop reading the string, at its head.
     ThenAnother,
+    /// As lowered, inside an outer loop of two rounds over which the string stays the same.
+    InOuterLoop,
 }
 
 /// The words of the four strings `f` is called with: inline or not, ASCII or not.
@@ -79,7 +81,23 @@ fn program(shape: Shape, form: Form) -> Program {
         f.block(),
         f.block(),
     );
-    f.goto(entry, head);
+    // `InOuterLoop`: the loop runs twice, inside `for (r = 0; r < 2; r++)`, from `i = 0` each time.
+    let outer_latch = if shape == Shape::InOuterLoop {
+        let (ohead, ostart, olatch) = (f.block(), f.block(), f.block());
+        let (r, cr) = (f.local(Ty::I64), f.local(Ty::Bool));
+        f.assign(entry, r, Rvalue::Use(int(0, Ty::I64)));
+        f.goto(entry, ohead);
+        f.assign(ohead, cr, bin(BinOp::Lt, copy_local(r), int(2, Ty::I64)));
+        f.branch(ohead, cr, ostart, exit);
+        f.assign(ostart, i, Rvalue::Use(int(0, Ty::I64)));
+        f.goto(ostart, head);
+        f.assign(olatch, r, bin(BinOp::Add, copy_local(r), int(1, Ty::I64)));
+        f.goto(olatch, ohead);
+        Some(olatch)
+    } else {
+        f.goto(entry, head);
+        None
+    };
     let c = f.local(Ty::Bool);
     f.assign(head, c, bin(BinOp::Lt, copy_local(i), copy_local(n)));
     // `ThenAnother`: a second loop over `0..n`, which reads every unit with a plain call and
@@ -104,7 +122,7 @@ fn program(shape: Shape, form: Form) -> Program {
             f.goto(next2, head2);
             head2
         }
-        _ => exit,
+        _ => outer_latch.unwrap_or(exit),
     };
     f.branch(head, c, body, after);
     // The words, and the form's test: `w2 as i64 < 0`.
@@ -306,6 +324,23 @@ fn a_copy_entering_another_loop_goes_through_its_cursor_start() {
                 first + 5,
                 "{form:?}: w1 {w1:#x} w2 {w2:#x}"
             );
+            assert_eq!(sum(&q, 0, w1, w2), 0, "{form:?}: no iterations");
+        }
+    }
+}
+
+#[test]
+fn a_loop_in_a_nest_is_copied_with_the_whole_nest() {
+    // The test runs once in front of the outer loop, and the original nest is left as it was.
+    for form in FORMS {
+        let (q, changed) = run_pass(Shape::InOuterLoop, form);
+        assert!(changed, "{form:?}");
+        // The original nest (two loops) and its copy (two), the copy without the call.
+        assert_eq!(shape_of(&q), (4, 1), "{form:?}");
+        for (w1, w2, ascii) in WORDS {
+            // Each round reads 6 units; the cursor starts over in each round (5 steps).
+            let want = if ascii { 12 } else { 10 };
+            assert_eq!(sum(&q, 6, w1, w2), want, "{form:?}: w1 {w1:#x} w2 {w2:#x}");
             assert_eq!(sum(&q, 0, w1, w2), 0, "{form:?}: no iterations");
         }
     }

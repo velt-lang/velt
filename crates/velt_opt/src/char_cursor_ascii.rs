@@ -19,8 +19,14 @@
 //! from constants, other such locals and the words, or is not assigned in the loop at all (a
 //! frozen parameter's words, read once on entry). The words are read from the string's local,
 //! or through a parameter's pointer, valid in the whole call; char_cursor has proved the loop
-//! assigns neither. Only innermost loops of at most [`MAX_BLOCKS`] blocks and [`MAX_STMTS`]
-//! statements are copied.
+//! assigns neither. Loops of at most [`MAX_BLOCKS`] blocks and [`MAX_STMTS`] statements are
+//! copied.
+//!
+//! A loop inside another is copied with the whole nest when the string stays the same in the
+//! outer loop too (`char_cursor` picks the outermost such loop): the test then runs once in front
+//! of the nest, and the original nest is what it was. Versioning only the inner loop left the
+//! test and the copy inside the outer loop, and LLVM allocated the original inner loop's
+//! registers worse there: a scan of non-ASCII text in a nest ran 6 instructions a character more.
 
 use std::collections::HashMap;
 
@@ -72,18 +78,14 @@ pub(super) fn plan(
     func: &Function,
     preds: &[Vec<usize>],
     doms: &Dominators,
-    loops: &[Loop],
     lp: &Loop,
     calls: &[(usize, Holder)],
 ) -> Option<Plan> {
-    let innermost = loops
-        .iter()
-        .all(|m| m.head == lp.head || !lp.body.get(m.head).copied().unwrap_or(false));
     let stmts: usize = (0..func.blocks.len())
         .filter(|&b| lp.body.get(b) == Some(&true))
         .map(|b| func.blocks[b].stmts.len())
         .sum();
-    if !innermost || lp.size > MAX_BLOCKS || stmts > MAX_STMTS || lp.head == 0 {
+    if lp.size > MAX_BLOCKS || stmts > MAX_STMTS || lp.head == 0 {
         return None;
     }
     let usage = Usage::of(func);
@@ -340,15 +342,22 @@ fn word(func: &Function, holder: Holder, p: &Place) -> Option<Place> {
 
 /// Copy the loop `lp` of `plan` and put its sites' tests on the way into it: every edge into
 /// `entry` (the block in front of the loop, which goes to its head) goes through them, to the
-/// copy where all pass and to `entry` otherwise.
-pub(super) fn apply(func: &mut Function, lp: &Loop, plan: &Plan, entry: BlockId) {
+/// copy where all pass and to `entry` otherwise. `inner` are the blocks added in front of the
+/// loops inside it, which the copy takes too.
+pub(super) fn apply(
+    func: &mut Function,
+    lp: &Loop,
+    plan: &Plan,
+    entry: BlockId,
+    inner: &[BlockId],
+) {
     let n = func.blocks.len();
     // The copy of each block of the loop (the body covers the blocks there were when it was
-    // found; those added since are outside it).
+    // found; of those added since, only the ones in front of its inner loops are in it).
     let mut map = vec![None; n];
     let mut next = n as u32;
     for (b, m) in map.iter_mut().enumerate() {
-        if lp.body.get(b) == Some(&true) {
+        if lp.body.get(b) == Some(&true) || inner.contains(&BlockId(b as u32)) {
             *m = Some(BlockId(next));
             next += 1;
         }
