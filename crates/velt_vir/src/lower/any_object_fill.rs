@@ -75,6 +75,14 @@ impl FnLower<'_, '_> {
         let (fill, no) = (self.new_block(), self.new_block());
         self.branch(is_obj, fill, no);
         self.switch_to(fill);
+        // The fill is a conversion site of its own (any_errors.rs `CastFail::site`), its drops
+        // owed in a scope of its own: a member's failure drops what the fill owes at that point,
+        // the members converted before it included, then goes to the blocks shared by the fill's
+        // failures, which drop only what is outside it. Shared with the conversion's other
+        // failures, a block made at the first member's failure missed what later members owed
+        // (a converted member leaked when the next one failed).
+        self.push_scope(super::ScopeKind::Block);
+        let site = (self.cast_fail.site).replace((self.scopes.len() - 1, None, None));
         let getters = src.is_some_and(|(_, g)| !g.is_empty());
         let made = match self.any_memo {
             Some(m) if self.cx.boxed(ty) && !getters => {
@@ -85,11 +93,10 @@ impl FnLower<'_, '_> {
         // Until the object is built, a panic the program catches (a member's `TypeError`, the
         // stack check's `RangeError`) drops what this conversion holds on its way out: the value
         // it takes, and the members converted so far (#5093).
+        // A member's failure leaves `cast_fail.drop` alone: each conversion of a member that can
+        // fail names its own value there (any_unbox_slow.rs `any_unbox_rest_here`, any_errors.rs
+        // `any_type_error_owning`), so the `TypeError` never drops the value owed here.
         let mut owed = vec![self.owe_drop(p.clone(), from)];
-        // Owed, the value goes on every way out: a failed member's `TypeError` (any_errors.rs
-        // `cast_failed`) must not drop it again, as it does where a conversion owes nothing
-        // (a `Glue::AnyUnboxTry` returns through these drops).
-        let held = (self.cast_fail.drop).take_if(|(q, t)| q == p && *t == from);
         if self.any_memo.is_some() {
             self.stop_if_stack_out(ty);
         }
@@ -200,7 +207,6 @@ impl FnLower<'_, '_> {
         for key in owed {
             self.take_run(key);
         }
-        self.cast_fail.drop = held.or(self.cast_fail.drop.take());
         self.drop_glue(p.clone(), from);
         let v = match made {
             Some((b, key)) => {
@@ -209,6 +215,9 @@ impl FnLower<'_, '_> {
             }
             None => self.filled_object(ty, ops),
         };
+        // Nothing is owed any more: the scope drops nothing.
+        self.pop_scope();
+        self.cast_fail.site = site;
         self.assign(out.clone(), Rvalue::Use(v));
         self.goto(done);
         self.switch_to(no);
