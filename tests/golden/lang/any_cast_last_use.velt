@@ -1,7 +1,7 @@
 // check: no leaks
 // A dynamic variable converted at its last use (`return r as T`) hands its value over; read
 // again after the conversion, it keeps its own. Built field by field, through a generic
-// `Pick`, from a parameter, in a loop, and read after the conversion.
+// `Pick`, in a loop and a branch, read after the conversion, and from a parameter (shared).
 // Expected output: Node's.
 interface User {
   id: number;
@@ -9,7 +9,7 @@ interface User {
 }
 
 function built(id: number): User {
-  const r = {} as any;
+  const r = { id: 0, name: "" } as any;
   r.id = id;
   r.name = "b" + id;
   return r as User;

@@ -14,7 +14,7 @@ const SRC: &str = "interface User {
   id: number;
 }
 function lastUse(): User {
-  const r = {} as any;
+  const r = { id: 0 } as any;
   r.id = 1;
   return r as User;
 }
