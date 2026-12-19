@@ -105,9 +105,10 @@ impl FnLower<'_, '_> {
             _ => return false,
         };
         // A `catch` of this function that takes the `TypeError` gets it thrown here (any_errors.rs
-        // `cast_failed`, #4712): the glue asks instead of stopping.
+        // `cast_failed`, #4712), and so does the caller of a `Glue::AnyUnboxTry` this is a
+        // member's conversion in: the glue asks instead of stopping.
         let stops = (self.any_context.is_none() || self.any_write)
-            && (self.any_write || !self.routes_type_error());
+            && (self.any_write || !self.cast_error_caught());
         let g = match (self.any_write, stops) {
             (true, _) => Glue::AnyNumericExact,
             (_, true) => Glue::AnyNumericOrError,
