@@ -44,6 +44,8 @@ impl<'m> Ctx<'m> {
             def_spans: DefTable::default(),
             units: false,
             unit_base: 0,
+            both_std_end: 0,
+            program_walk: false,
             unit_glue: FxHashSet::default(),
             unit_sums: Default::default(),
             units_stage: crate::units::Stage::Both,

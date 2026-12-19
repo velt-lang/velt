@@ -1,0 +1,11 @@
+silent client: pinged true, closed with 1001
+the handler's receive returned null
+client of a server without pings: closed
+the handler's receive returned null
+answering client: echo still there?
+answering client: closed
+the handler's receive returned null
+silent client of a server without the idle timeout: answered true, pinged true
+the handler's receive returned null
+silent client of a server with both off: answered true, pinged false
+the handler's receive returned null

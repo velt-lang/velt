@@ -31,6 +31,7 @@ import {
   link,
   NOT_OUT,
   outcome,
+  READY,
   stillLinked,
   W_ALSO,
   W_ARG,
@@ -141,7 +142,7 @@ export function idleEnded(): bool {
 /**
  * `waitFor` that also ends once heap future `also` completes (it owns `also`, polled after the
  * source with the same context and dropped with the wait): a wait for input that an abort signal
- * ends too (std/net/fd_until.velt `readableUntil`), with no race of two promises around it.
+ * ends too (std/net/tcp_sched.velt `tcpReadableUntil`), with no race of two promises around it.
  * `also` with `ALSO_FLAG` set is the address of a word (8-aligned, living as long as the wait)
  * instead, checked after the source in each poll: the wait ends once it is nonzero (an abort
  * signal's flag, the signal's wake reaching the source's waiters some other way:
@@ -201,8 +202,9 @@ export function waitPoll(f: usize, cx: usize): u32 {
     return 1;
   }
   const kind = m.ld32(f + W_KIND);
-  if (satisfied(s, kind, m.ld(f + W_ARG)) || expired(f)) {
-    const out = kind >= io.K_WRITTEN ? outcome(s, kind, m.ld(f + W_ARG)) : NOT_OUT;
+  const sat = satisfied(s, kind, m.ld(f + W_ARG));
+  if (sat || expired(f)) {
+    const out = kind >= io.K_WRITTEN ? outcome(s, kind, m.ld(f + W_ARG)) : sat ? READY : NOT_OUT;
     unlinkLocked(f);
     tb.leave(s);
     if (kind === io.K_READ && bd.spent()) {

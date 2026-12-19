@@ -1,0 +1,30 @@
+// A generic call whose argument's type comes from an overloaded generic call through a closure
+// (sigx's renderer: `createPropsAccessor(withoutOwnerTracking(() => signal(props)))`) infers its
+// type argument, so the local holding its result has a type (#5231: it was left an error type
+// that lowering refused).
+type Primitive = string | number | boolean | null | undefined;
+type Signal<T> = T & { $set: (value: T) => void };
+type PrimitiveSignal<T> = { value: T };
+type PropsAccessor<TProps> = { readonly [K in keyof TProps]: TProps[K] };
+
+function signal<T extends Primitive>(target: T): PrimitiveSignal<T>;
+function signal<T extends object>(target: T): Signal<T>;
+function signal<T>(target: T): any {
+  return target;
+}
+
+function withoutOwnerTracking<T>(fn: () => T): T {
+  return fn();
+}
+
+function createPropsAccessor<TProps extends Record<string, any>>(reactiveProps: TProps): PropsAccessor<TProps> {
+  return reactiveProps;
+}
+
+function mount(propsWithModels: Record<string, any>): string {
+  const reactiveProps = withoutOwnerTracking(() => signal(propsWithModels));
+  const propsAccessor = createPropsAccessor(reactiveProps);
+  return `${propsAccessor.name} ${Object.keys(propsAccessor).join(",")}`;
+}
+
+console.log(mount({ name: "Ada", id: 1 }));

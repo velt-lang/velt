@@ -32,6 +32,7 @@ import * as m from "./sched_mem";
 import * as sl from "./sched_sleep";
 import * as t from "./sched_task";
 import * as wk from "./sched_wake";
+import { nameThread } from "./thread_name";
 import * as th from "./thread_win32";
 import * as os from "./wait_win32";
 
@@ -235,6 +236,7 @@ function takeOne(r: usize, port: usize): bool {
 @cExport("std_sched_foreign_loop_relay")
 function relayMain(arg: Ptr<void> | null): Ptr<void> | null {
   const r = arg === null ? 0 : Ptr.addressOf(arg);
+  nameThread("velt-relay");
   const port = m.ld(r + R_PORT);
   while (true) {
     const armed = m.load32(r + R_ARMED);

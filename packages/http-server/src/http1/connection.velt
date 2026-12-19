@@ -5,6 +5,7 @@
 // the client asks for it (h2/).
 
 import { TcpStream } from "velt/net";
+import { WebSocketKeepAlive } from "velt/net/websocket";
 import { AbortSignal, catchPanic, PanicError } from "velt/task";
 import { closeFailedSocket } from "../websocket/failed";
 import { statusText } from "velt/net/http";
@@ -27,11 +28,12 @@ export const IDLE_MS: number = 5000;
 export const HEADERS_MS: number = 60000;
 export const REQUEST_MS: number = 300000;
 
-/// The time limits of a request.
+/// The time limits of a request, and what watches the server's WebSockets.
 export struct Limits {
   headMs: i64;
   requestMs: i64;
   maxHeaders: i64;
+  webSockets: WebSocketKeepAlive | null;
 }
 
 export async function connection<E>(
@@ -60,6 +62,7 @@ export async function connection<E>(
   const parser = new Parser(maxHead, maxBody, limits.maxHeaders);
   const req = new Http1Request(parser, conn, idle, limits.requestMs);
   const res = new Http1Response(conn, stopped, req.head, req.watch);
+  res.webSockets = limits.webSockets;
   let open = true;
   let rejected = false;
   // When the head being read began to arrive (`Date.now()`), or -1 between requests.
@@ -68,6 +71,10 @@ export async function connection<E>(
   let first = true;
   // One timer for the waits for the next request and for the rest of a head.
   const waits = new ReadDeadline();
+  // What `catchPanic` runs for each request, made once: every request of the connection is read
+  // into `req` and answered through `res`.
+  const run = async () => await handler(req, res);
+  const ran = () => req.watch.handlerWaits(res);
   try {
     while (open) {
       const n = parser.readFrom(conn);
@@ -80,7 +87,12 @@ export async function connection<E>(
         if (headStart >= 0 && headStart + limits.headMs < deadline) {
           deadline = headStart + limits.headMs;
         }
-        if (!(await waits.readable(conn, deadline, stopped))) {
+        // `waits.readable`, written out: a wake polls the socket's wait directly.
+        const armed = waits.armedFor(deadline, stopped);
+        const input =
+          (armed != null && (await conn.readableWithin(-1, armed))) ||
+          (await waits.slow(conn, deadline, stopped));
+        if (!input) {
           if (headStart >= 0 && Date.now() >= headStart + limits.headMs && !stopped.aborted) {
             res.begin(false, true);
             res.status(408);
@@ -125,10 +137,7 @@ export async function connection<E>(
             // A panic in the handler is this request's failure, not the server's (#2008). The
             // handler runs in `catchPanic`'s own poll, and the watch learns when it ran up to its
             // first wait or to its end.
-            await catchPanic(
-              async () => await handler(req, res),
-              () => req.watch.handlerWaits(res),
-            );
+            await catchPanic(run, ran);
           } catch (e) {
             failed = true;
             if (req.bodyTooLarge() || req.timedOut() || req.bodyMalformed()) {

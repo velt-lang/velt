@@ -280,8 +280,8 @@ async function main() {
     );
 }
 
-/// A read loop that waits through `readableWithin(-1, signal)` (std/net/fd_until.velt
-/// `readableUntil`, http-server's wait for the next request on a kept-alive connection).
+/// A read loop that waits through `readableWithin(-1, signal)` (std/net/tcp_sched.velt
+/// `tcpReadableUntil`, http-server's wait for the next request on a kept-alive connection).
 const DRAIN_UNTIL: &str = r#"import { listen, connect, TcpStream } from "velt/net";
 
 const BACKLOG: i64 = 65536;
@@ -316,7 +316,7 @@ async function main() {
 "#;
 
 /// A turn that spent its budget waits even with input waiting, through `readableWithin` with a
-/// signal too: `readableUntil` said "readable" at once, the next `tryRead` found nothing (the
+/// signal too: `tcpReadableUntil` said "readable" at once, the next `tryRead` found nothing (the
 /// budget), and the loop never ended its turn, so the budget never refilled (the task spun for
 /// good; killed by the watchdog). With the check the wait yields and the next turn reads on.
 #[test]
