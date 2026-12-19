@@ -499,6 +499,12 @@ impl FnLower<'_, '_> {
                 return done;
             }
         }
+        if let hir::ExprKind::Local(id, _) = place.kind {
+            if let Some(bare) = self.info[id.0 as usize].cursor {
+                self.cursor_store(id, value, bare, true);
+                return unit();
+            }
+        }
         if let Some(done) = self.weak_local_assign(place, value) {
             return done;
         }

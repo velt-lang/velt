@@ -121,15 +121,16 @@ fn class_elements_the_body_leaves_in_place_stay() {
          function iface(cur: N, others: I[]) { for (const n of cur.nb) { others.pop(); n.d = 1; } }
          function calls(cur: N) { for (const n of cur.nb) { reads(n); } }
          function prints(cur: N) { for (const n of cur.nb) { console.log(n.d); } }
+         function news(cur: N) { for (const n of cur.nb) { n.d = new N().d; } }
          function numbers(cur: N, ns: i64[]) { for (const n of cur.nb) { ns.pop(); ns[0] = n.d; } }
-         function strings(xs: string[]) { for (const s of xs) { xs.push(s); } }
+         function strings(xs: string[], ys: string[]) { for (const s of xs) { ys.push(s); } }
          function main() {}",
     );
     for f in ["bfs", "reads", "numbers"] {
         assert_eq!(elems_stay(&p, f), [true], "{f}");
     }
     for f in [
-        "pops", "sets", "wider", "iface", "calls", "prints", "strings",
+        "pops", "sets", "wider", "iface", "calls", "prints", "news", "strings",
     ] {
         assert_eq!(elems_stay(&p, f), [false], "{f}");
     }

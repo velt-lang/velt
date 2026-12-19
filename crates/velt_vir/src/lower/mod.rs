@@ -117,6 +117,7 @@ mod console;
 mod console_format;
 mod cpu_checks;
 mod ctor_init;
+mod cursor_locals;
 mod cx;
 mod debug_vars;
 mod decorators;

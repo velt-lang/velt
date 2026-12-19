@@ -43,6 +43,7 @@
 mod captures;
 mod changed;
 mod conflict;
+mod cursor_lets;
 mod elems_stay;
 mod groups;
 mod intrinsic_code;
@@ -181,6 +182,7 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
         errors.extend(conflicts);
         let shares = kept;
         cx.diags.extend(errors);
+        cursor_lets::mark(cx, &mut f);
         cx.defs[d.0 as usize] = Some(Def::Fn(f));
         for (c, outer, counted) in shares {
             share_capture(cx, c, outer, counted);

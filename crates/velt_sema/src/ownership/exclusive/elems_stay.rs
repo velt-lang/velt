@@ -23,16 +23,19 @@ pub(super) fn elems_stay(cx: &Ctx, body: &Block, elem: TyId) -> bool {
     let mut stay = true;
     visit_ref::exprs(body, &mut |e| {
         if stay {
-            stay = keeps(cx, e);
+            stay = keeps(cx, e, false);
         }
     });
     stay
 }
 
-/// Does `e` itself leave the elements in place (its operands are visited on their own)?
-fn keeps(cx: &Ctx, e: &Expr) -> bool {
+/// Does `e` itself leave the elements in place (its operands are visited on their own)? With
+/// `fields`, also every object a field refers to (`super::cursor_lets`): no field of a type that
+/// is not a plain value is written.
+pub(super) fn keeps(cx: &Ctx, e: &Expr, fields: bool) -> bool {
     match &e.kind {
-        E::Await(_) => false,
+        // A constructor is code of the program.
+        E::Await(_) | E::New { .. } => false,
         E::Call {
             callee: Callee::Intrinsic(i),
             args,
@@ -42,6 +45,7 @@ fn keeps(cx: &Ctx, e: &Expr) -> bool {
         // `xs[i] = v` on an array that may hold the element releases the element it overwrites.
         E::Assign { place, .. } | E::CompoundAssign { place, .. } => match &place.kind {
             E::Index { base, .. } => !may_hold(cx, base.ty),
+            E::Field { .. } if fields => plain(cx, place.ty),
             _ => true,
         },
         _ => true,
@@ -70,20 +74,25 @@ fn intrinsic_keeps(cx: &Ctx, i: I, args: &[Expr]) -> bool {
 /// `any[]`).
 fn may_hold(cx: &Ctx, t: TyId) -> bool {
     match cx.ty.kind(t) {
-        TyKind::Array(e) => !matches!(
-            cx.ty.kind(*e),
-            TyKind::Int(_)
-                | TyKind::Float(_)
-                | TyKind::Bool
-                | TyKind::Str
-                | TyKind::Unit
-                | TyKind::Never
-                | TyKind::Literal(_)
-                | TyKind::Symbol
-                | TyKind::Simd(_)
-        ),
+        TyKind::Array(e) => !plain(cx, *e),
         _ => false,
     }
+}
+
+/// Is `t` a plain value, which refers to no object?
+fn plain(cx: &Ctx, t: TyId) -> bool {
+    matches!(
+        cx.ty.kind(t),
+        TyKind::Int(_)
+            | TyKind::Float(_)
+            | TyKind::Bool
+            | TyKind::Str
+            | TyKind::Unit
+            | TyKind::Never
+            | TyKind::Literal(_)
+            | TyKind::Symbol
+            | TyKind::Simd(_)
+    )
 }
 
 /// Does `i` write memory by address or move a value out of a slot (std's low-level code), where

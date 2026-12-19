@@ -536,6 +536,7 @@ fn local(name: &str, ty: TyId, span: Span) -> LocalDef {
         mutable: false,
         boxed: false,
         weak: false,
+        cursor: false,
         span,
     }
 }
