@@ -201,3 +201,72 @@ fn an_array_that_is_the_other_header_reads_it_again() {
     let (o, _) = reads_in_loops(Shape::Same);
     assert_eq!(o, 1);
 }
+
+/// Where `a`, the appended header's pointer, comes from or goes, for [`fresh::group`] directly.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Origin {
+    /// `a = velt_heap_alloc(24, 8)`.
+    Allocated,
+    /// `a = p`, the function's pointer param.
+    Param,
+    /// `a = velt_heap_alloc(24, 8)`, and `q = &a` (its address taken).
+    Addressed,
+    /// `a = other()`, a call that is not the allocator.
+    Returned,
+}
+
+/// `f(p)`: `a` made as `origin` says, then `append(a)`; `fresh::group` of `a`.
+fn group_of(origin: Origin) -> Option<Vec<bool>> {
+    let mut pb = ProgramBuilder::new();
+    let u = Ty::U64;
+    pb.agg(
+        velt_vir::ARRAY_AGG_NAME,
+        24,
+        8,
+        &[(Ty::Ptr, 0), (u, 8), (u, 16)],
+    );
+    let alloc = pb.ext("velt_heap_alloc", &[u, u], Ty::Ptr, false);
+    let other = pb.ext("other", &[], Ty::Ptr, false);
+    let sym = format!("{}t", velt_vir::ARRAY_APPEND_PREFIX);
+    let mut fb = FuncBuilder::internal(&sym, &[Ty::Ptr], Ty::Unit);
+    let b = fb.block();
+    fb.ret(b, Operand::Const(Const::Unit, Ty::Unit));
+    let append = pb.add(fb.finish());
+    let mut fb = FuncBuilder::export("f", &[Ty::Ptr], Ty::Unit);
+    let p = fb.param(0);
+    let (a, q) = (fb.local(Ty::Ptr), fb.local(Ty::Ptr));
+    let b0 = fb.block();
+    let b1 = match origin {
+        Origin::Param => {
+            fb.assign(b0, a, Rvalue::Use(copy_local(p)));
+            b0
+        }
+        Origin::Returned => fb.call(b0, Callee::Extern(other), vec![], Some(a)),
+        Origin::Allocated | Origin::Addressed => {
+            let args = vec![int(24, u), int(8, u)];
+            fb.call(b0, Callee::Extern(alloc), args, Some(a))
+        }
+    };
+    if origin == Origin::Addressed {
+        fb.assign(b1, q, Rvalue::AddrOf(Place::local(a)));
+    }
+    let b2 = fb.call(b1, Callee::Func(append), vec![copy_local(a)], None);
+    fb.ret(b2, Operand::Const(Const::Unit, Ty::Unit));
+    pb.add(fb.finish());
+    let p = pb.finish();
+    let appends: Vec<bool> = p.funcs.iter().map(crate::inline::is_append).collect();
+    let kinds = Kinds::of(&p.aggs, &p.externs).with_appends(appends);
+    fresh::group(&kinds, &p.funcs[1], a)
+}
+
+#[test]
+fn an_allocation_s_pointer_is_the_function_s_own() {
+    assert!(group_of(Origin::Allocated).is_some());
+}
+
+#[test]
+fn a_param_an_address_taken_or_another_call_s_result_may_be_anyone_s() {
+    for origin in [Origin::Param, Origin::Addressed, Origin::Returned] {
+        assert_eq!(group_of(origin), None, "{origin:?}");
+    }
+}
