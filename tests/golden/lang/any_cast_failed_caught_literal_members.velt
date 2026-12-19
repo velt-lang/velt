@@ -1,0 +1,73 @@
+// check: no leaks
+// A conversion out of `unknown` to an interface, caught in the same function (#4712), whose
+// string-literal or enum member fails: the member's own `any`, taken out of the object,
+// goes with the failure (before, it leaked). A union member fails beside them. Values come from
+// classes and from object literals. Node never fails these casts (TypeScript erases them), so
+// there is no Node twin.
+enum Color {
+  Red,
+  Green,
+}
+interface K {
+  name: string;
+  kind: "a";
+}
+interface U {
+  name: string;
+  v: number | boolean;
+}
+interface E {
+  name: string;
+  c: Color;
+}
+class KOk {
+  name: string = "k";
+  kind: "a" = "a";
+}
+class KBad {
+  name: string = "k";
+  kind: string = "b";
+}
+class UBad {
+  name: string = "u";
+  v: string = "s";
+}
+class EBad {
+  name: string = "e";
+  c: string = "x";
+}
+function convK(o: unknown, what: string): void {
+  try {
+    const c = o as K;
+    console.log(what, "ok", c.name, c.kind);
+  } catch (e) {
+    console.log(what, "caught", e instanceof TypeError);
+  }
+}
+function convU(o: unknown, what: string): void {
+  try {
+    const c = o as U;
+    console.log(what, "ok", c.name, c.v);
+  } catch (e) {
+    console.log(what, "caught", e instanceof TypeError);
+  }
+}
+function convE(o: unknown, what: string): void {
+  try {
+    const c = o as E;
+    console.log(what, "ok", c.name, c.c);
+  } catch (e) {
+    console.log(what, "caught", e instanceof TypeError);
+  }
+}
+convK(new KOk(), "k ok");
+convK(new KBad(), "k bad");
+const kl: any = { name: "kl", kind: "z" };
+convK(kl, "k literal");
+convU(new UBad(), "u bad");
+const ul: any = { name: "ul", v: "s" };
+convU(ul, "u literal");
+convE(new EBad(), "e bad");
+const el: any = { name: "el", c: "x" };
+convE(el, "e literal");
+console.log("end");
