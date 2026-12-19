@@ -7,6 +7,12 @@ async function main() {
   await send(lit);
   const spread = { ...lit, id: 2 };
   await send(spread);
+  const shared = [3];
+  const moved = { id: 3, cls: "moved", n: shared };
+  await send(moved);
+  shared.push(99);
+  await send({ id: 4, cls: "inline" });
+  console.log(shared.join(","));
   const out = [];
   for (const r of received) {
     r.seen = true;

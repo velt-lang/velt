@@ -1,3 +1,4 @@
-{"id":11,"cls":"row","n":[1,2],"seen":true} id,cls,n,seen | {"id":12,"cls":"row","n":[1,2],"seen":true} id,cls,n,seen
+3,99
+{"id":11,"cls":"row","n":[1,2],"seen":true} id,cls,n,seen | {"id":12,"cls":"row","n":[1,2],"seen":true} id,cls,n,seen | {"id":13,"cls":"moved","n":[3],"seen":true} id,cls,n,seen | {"id":14,"cls":"inline","seen":true} id,cls,seen
 {"id":1,"cls":"row","n":[1,2]} {"id":2,"cls":"row","n":[1,2]}
 {"id":3,"n":2} {"id":1,"n":2} id,n

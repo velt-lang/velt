@@ -1,19 +1,25 @@
 // check: no leaks
 // A shaped record literal (#379 records part 1) sent to another task arrives as a plain record
 // with the same entries, as Node's structured clone makes it, and so does a spread of one; the
-// sender's record is unchanged. Twin: record_shaped_transfer.mjs.
+// sender's record is unchanged; one the sender no longer uses (moved, not copied) arrives as a
+// plain record too. Twin: record_shaped_transfer.mjs.
 import { channel } from "velt/sync";
 
 async function main() {
   const ch = channel<Record<string, any>>();
   const t = spawn(
     (async () => {
-      const out: string[] = [];
-      for (let i = 0; i < 2; i++) {
+      // All received first: the sender changes a value it shares with one before the last.
+      const got: Record<string, any>[] = [];
+      for (let i = 0; i < 4; i++) {
         const r = await ch.receive();
         if (r === null) {
           break;
         }
+        got.push(r);
+      }
+      const out: string[] = [];
+      for (const r of got) {
         r.seen = true;
         r.id = r.id + 10;
         out.push(`${JSON.stringify(r)} ${Object.keys(r).join(",")}`);
@@ -25,6 +31,14 @@ async function main() {
   await ch.send(lit);
   const spread: Record<string, any> = { ...lit, id: 2 };
   await ch.send(spread);
+  // Sent and never used again: moved to the other task rather than copied, but its array is
+  // the sender's too, which the receiver gets a copy of, as before the change below.
+  const shared = [3];
+  const moved: Record<string, any> = { id: 3, cls: "moved", n: shared };
+  await ch.send(moved);
+  shared.push(99);
+  await ch.send({ id: 4, cls: "inline" });
+  console.log(shared.join(","));
   console.log(await t);
   console.log(JSON.stringify(lit), JSON.stringify(spread));
   const nums: Record<string, number> = { id: 1, n: 2 };
