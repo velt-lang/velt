@@ -1,0 +1,39 @@
+// #5218: a request handler that makes reactive views (proxies over an object and a `Map`, as a
+// signal library does), compares `any` values by identity and lists one with JSON.stringify.
+// Proxying a `Map` makes every `Map` proxiable, the server's own tables of TLS sessions too,
+// whose values are locks in `shared` cells; listing one must not read or copy the lock.
+// Prints what Node prints.
+import { serve } from "http-server";
+
+const seen: any[] = [];
+
+function remember(v: any): number {
+  for (let i = 0; i < seen.length; i++) {
+    if (seen[i] === v) return i;
+  }
+  seen.push(v);
+  return seen.length - 1;
+}
+
+function reactive<T extends object>(target: T): T {
+  return new Proxy(target, {
+    get(t: any, key: string | symbol, receiver: any): any {
+      return Reflect.get(t, key, receiver);
+    },
+  });
+}
+
+function counter(start: number): string {
+  const state = reactive({ count: start });
+  const tags = reactive(new Map<string, number>());
+  const a = remember(state);
+  const b = remember(state);
+  return `<button>${state.count} ${a} ${b} ${remember(tags)} ${JSON.stringify(state)}</button>`;
+}
+
+async function main() {
+  const server = await serve({ port: 0 }, async (req: Request) => new Response(counter(1)));
+  const res = await fetch(`http://127.0.0.1:${server.port}/`);
+  console.log(await res.text());
+  server.close();
+}
