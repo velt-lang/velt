@@ -82,6 +82,7 @@ impl<'a> Parser<'a> {
         // By span; the literal's own name, noted first, goes before what surrounds it.
         fn_names.sort_by_key(|(s, _)| (s.lo, s.hi));
         fn_names.dedup_by_key(|(s, _)| *s);
+        items.shrink_to_fit();
         Module {
             items,
             span: Span::new(self.file, 0, self.src.len() as u32),
@@ -592,6 +593,7 @@ impl<'a> Parser<'a> {
         for i in self.check_param_defaults(&checked, generator, false) {
             params[i].ty = super::param_patterns::applied_in_callee(params[i].ty.clone());
         }
+        params.shrink_to_fit();
         Ok(params)
     }
 

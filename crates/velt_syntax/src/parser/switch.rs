@@ -51,6 +51,7 @@ impl<'a> Parser<'a> {
         {
             self.parse_stmt_recovering(&mut body);
         }
+        body.shrink_to_fit();
         Ok(SwitchCase {
             test,
             body,
