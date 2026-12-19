@@ -1,6 +1,8 @@
 // velt/net/http (internal): `H2Options`, the limits an HTTP/2 connection serves with, and their
 // defaults.
 
+import { WebSocketKeepAlive } from "velt/net/websocket";
+
 /// An HTTP/2 connection's limits.
 export type H2Options = {
   /// SETTINGS_MAX_CONCURRENT_STREAMS: requests whose handlers run at once (default 128).
@@ -20,6 +22,8 @@ export type H2Options = {
   /// Milliseconds a request's body may take to arrive, from its head (300000, as HTTP/1.1's
   /// `requestTimeout`): a handler reading it after that gets `IoError` `ETIMEDOUT` (408).
   requestTimeout: i64;
+  /// What watches the server's WebSockets (`webSocketIdleTimeout`), if anything does.
+  webSockets?: WebSocketKeepAlive | null;
 };
 
 /// The defaults, with the HTTP/1.1 server's limits where they apply.

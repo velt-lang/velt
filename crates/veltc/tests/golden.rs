@@ -33,9 +33,8 @@
 //!   cannot create symbolic links (Windows without Developer Mode or administrator rights);
 //!   `// requires: unix` is skipped on Windows (POSIX C functions, `velt/fs`'s fd API), and
 //!   `// requires: windows` everywhere else (Windows-only functions). `// requires: unwinding`
-//!   needs the cleanup pads of the frames a caught panic unwinds, which Cranelift doesn't give
-//!   on Windows yet (#2979): there it skips the debug build, and its release build goes through
-//!   LLVM (`pads_in_mode`, `backend_args`).
+//!   needs the cleanup pads of the frames a caught panic unwinds, which every native target has
+//!   (the WebAssembly goldens skip it, `golden_marks::needs_an_os`).
 //! - A golden whose first lines contain `// check: no leaks` must free every block it allocates
 //!   and every heap string buffer (`VELT_RC_STATS=1` with the debug runtime: of the report's
 //!   `blocks=A/F alloc=S free=T`, A + S equal to F + T; the pairs don't balance alone, since std
@@ -448,7 +447,6 @@ fn check_runs(
         };
         let runs: Vec<(Option<&str>, Option<EnvVar>)> = modes()
             .into_iter()
-            .filter(|&m| pads_in_mode(f, m))
             .flat_map(|m| {
                 std::iter::once((m, with_only(None)))
                     .chain(also.clone().map(|kv| (m, with_only(Some(kv)))))
@@ -485,7 +483,7 @@ fn check_runs(
                     let mut cmd = crate::no_window::command(velt);
                     cmd.arg("run")
                         .args(mode)
-                        .args(backend_args(f, mode, rel))
+                        .args(release_backend(mode, rel))
                         .arg(f);
                     hook_objects(&mut cmd, rel);
                     cmd.envs(vars.iter().map(|(n, v)| (n, v)));
@@ -500,7 +498,7 @@ fn check_runs(
                     build
                         .arg("build")
                         .args(mode)
-                        .args(backend_args(f, mode, rel));
+                        .args(release_backend(mode, rel));
                     hook_objects(&mut build, rel);
                     // As `velt run` builds to run here: a debug build for this CPU. (`velt run`
                     // leaves out the variable descriptions for debuggers, which `velt build`
@@ -725,30 +723,6 @@ fn program_env(env: Option<&EnvVar>, budgeted: bool, debug: bool, counted: bool)
         vars.push(("VELT_RC_STATS".into(), "1".into()));
     }
     vars
-}
-
-/// Whether `file` is marked `// requires: unwinding`: it needs the cleanup pads of unwound frames,
-/// which Cranelift doesn't give on Windows yet (#2979); LLVM gives them everywhere.
-fn needs_pads(file: &Path) -> bool {
-    let src = std::fs::read_to_string(file).unwrap_or_default();
-    (src.lines().take(10))
-        .filter_map(|l| l.trim().strip_prefix("// requires:"))
-        .any(|names| names.split_whitespace().any(|n| n == "unwinding"))
-}
-
-/// Whether `mode` (`None`: debug) runs `file`: on Windows not the debug build of one that
-/// [`needs_pads`] (Cranelift).
-fn pads_in_mode(file: &Path, mode: Option<&str>) -> bool {
-    mode.is_some() || !cfg!(windows) || !needs_pads(file)
-}
-
-/// The backend flags of `file`'s build in `mode`: [`release_backend`]'s, except that on Windows a
-/// release build of one that [`needs_pads`] goes through LLVM.
-fn backend_args(file: &Path, mode: Option<&str>, rel: &str) -> &'static [&'static str] {
-    match mode.is_some() && cfg!(windows) && needs_pads(file) {
-        true => &[],
-        false => release_backend(mode, rel),
-    }
 }
 
 /// The build modes to check:`VELT_GOLDEN_MODES=debug` or `release` (the fast gate checks debug

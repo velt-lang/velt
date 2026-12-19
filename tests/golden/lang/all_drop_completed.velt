@@ -5,7 +5,7 @@
 // in an outer join panics), it drops the results it still holds (#4229): each child's value, the
 // rejection in its slot 0, or, for promises that can reject but all fulfilled, each value once.
 // Awaited to the end, the results are the awaiter's and are dropped once. (The drops are the
-// cleanup pads', which Windows' debug builds don't have yet: #2979.)
+// cleanup pads'.)
 import { catchPanic, PanicError } from "velt/task";
 
 class Failed extends Error {}

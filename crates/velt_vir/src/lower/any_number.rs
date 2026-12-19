@@ -175,6 +175,19 @@ impl FnLower<'_, '_> {
             true => {
                 // Out of line, where it never returns: the optimizer keeps such calls cold
                 // and does not inline them with this glue into a loop.
+                // The `any` is this glue's: dropped first, so a program that catches the
+                // `TypeError` keeps nothing of it (#5093). The message reads only the
+                // descriptor, a table that lives as long as the program.
+                let any = self.cx.any_ty();
+                let Ty::Agg(a) = self.cx.ty(any) else {
+                    super::ice("`any` is not an aggregate")
+                };
+                let held = Place::local(self.temp(Ty::Agg(a)));
+                self.assign(
+                    held.clone(),
+                    Rvalue::Aggregate(a, vec![data.clone(), desc.clone()]),
+                );
+                self.drop_glue(held, any);
                 let f = self.cx.func(super::Work::Glue(Glue::AnyNumberError, ty));
                 self.call(Callee::Func(f), vec![desc.clone()], None, true);
             }

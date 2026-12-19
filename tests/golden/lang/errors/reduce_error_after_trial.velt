@@ -1,0 +1,23 @@
+// A deferred type whose reduction fails (a mapped type over an array type, #934), used in nested
+// functions that capture a local and call each other (a closure group): they are checked in
+// trial rounds that are undone, and the error is still reported (#5158). Before, `velt check`
+// passed and the build stopped with `ICE: type Error cannot be lowered`.
+type Mapped<T> = { readonly [K in keyof T]: T[K] };
+
+function view<T>(value: T): Mapped<T> {
+  return value as Mapped<T>;
+}
+
+function createRenderer(prefix: string) {
+  function mount(items: number[], n: number): string {
+    if (n > 0) return patch(items, n - 1);
+    const v = view(items);
+    return prefix + String((v as any)[0]);
+  }
+  function patch(items: number[], n: number): string {
+    return mount(items, n);
+  }
+  return mount;
+}
+
+console.log(createRenderer("> ")([1, 2], 1));

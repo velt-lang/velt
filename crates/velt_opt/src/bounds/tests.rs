@@ -451,7 +451,7 @@ fn a_function_past_the_work_limit_is_not_analysed() {
     // the check that it decides above stays.
     let (mut p, b2) = check_program(126, false);
     let f = &mut p.funcs[0];
-    let pad = 300;
+    let pad = MAX_WORK.isqrt() + 10;
     let first = f.locals.len() as u32;
     for _ in 0..pad {
         f.locals.push(LocalDecl {

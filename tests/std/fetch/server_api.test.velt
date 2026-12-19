@@ -143,15 +143,18 @@ describe("responseParts", () => {
       "hi",
       "text/plain;charset=UTF-8",
     ]);
-    expect(plain.headers.length).toBe(0);
+    expect(plain.headers).toBe(null);
+    expect(plain.bytes).toBe(null);
     const p = responseParts(new Response("hi", { status: 201, headers: { "x-a": "1" } }));
     expect(p.status).toBe(201);
     expect(p.type == null).toBe(true);
-    expect(p.headers.join(",")).toBe("x-a,1,content-type,text/plain;charset=UTF-8");
+    expect(p.headers!.join(",")).toBe("x-a,1,content-type,text/plain;charset=UTF-8");
   });
 
   it("gives bytes, a stream, or nothing", async () => {
-    expect(responseParts(new Response(new Uint8Array([1, 2]))).kind == BodyKind.Bytes).toBe(true);
+    const bytes = responseParts(new Response(new Uint8Array([1, 2])));
+    expect(bytes.kind == BodyKind.Bytes && bytes.bytes != null).toBe(true);
+    expect(bytes.bytes!).toEqual([1, 2]);
     expect(responseParts(new Response(null)).kind == BodyKind.None).toBe(true);
     const streamed = new Response(ReadableStream.from(parts()));
     const p = responseParts(streamed);

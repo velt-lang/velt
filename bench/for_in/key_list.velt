@@ -1,0 +1,30 @@
+// Row: `for (k in r)` over `Record<string, any>` with bodies that call the program's code, so the
+// loop walks a list of the keys taken at the start (each tested for presence when reached), as
+// it did over `Object.keys(r)`. 200,000 records of six keys, walked twice each. Count
+// instructions (cachegrind), base and head compiler with their std.
+function note(k: string, seen: string[]) {
+  if (k.length > 3) seen.push(k);
+}
+
+function main() {
+  let total = 0;
+  for (let i = 0; i < 200000; i++) {
+    const props: Record<string, any> = {
+      id: i,
+      class: "row",
+      title: "t",
+      onClick: null,
+      "data-x": i,
+      children: [i],
+    };
+    const seen: string[] = [];
+    for (const k in props) note(k, seen);
+    for (const k in props) {
+      if (k == "title") delete props.onClick;
+    }
+    total += seen.length + Object.keys(props).length;
+  }
+  console.log(total);
+}
+
+main();

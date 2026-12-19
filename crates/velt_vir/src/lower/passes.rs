@@ -141,12 +141,11 @@ pub(super) fn lower_program_kept<'h>(
             .target
             .map_or_else(crate::c_abi::host_triple, str::to_string);
         cx.cpu_checks.no_extensions = opts.no_cpu_extensions;
-        cx.unwinding.no_pads = opts.no_cleanup_pads;
         cx.jit = opts.jit;
         cx.no_await_steps = no_await_steps;
         cx.entry_no_steps = entry_no_steps;
         cx.facts_only = facts_only;
-        cx.cycle_facts = opts.cycle_sites || std::env::var_os("VELT_DEBUG_COUNTED").is_some();
+        cx.cycle_facts = opts.cycle_sites || (opts.debug_report && debug_counted());
         cx.glue_slots.keep_all = want_seed || glue::demand_off();
         cx.shapes.wanted = shape::wanted(opts.shapes);
         cx.shapes.on = cx.shapes.wanted;
@@ -205,7 +204,12 @@ pub(super) fn lower_program_kept<'h>(
             if cx.facts.unmet && cx.shared_locks.is_empty() {
                 ice("a shared type was not counted");
             }
-            if std::env::var_os("VELT_DEBUG_COUNTED").is_some() {
+            if opts.debug_report && debug_counted() {
+                // The set the pass closed with is the one reported: the analysis depends only on
+                // the counted types and the pass's facts.
+                if cx.cycle_analysis(false).0 != next.cycles.0 {
+                    ice("the cycle-capable types changed after their pass closed");
+                }
                 eprintln!("velt: counted types: {}", cx.counted_names().join(", "));
                 eprintln!("velt: weak-capable types: {}", cx.weak_names().join(", "));
                 let (cycles, sites, witnesses) = cx.cycle_report();
@@ -217,7 +221,7 @@ pub(super) fn lower_program_kept<'h>(
                     eprintln!("velt: cycle-capable cycle: {line}");
                 }
             }
-            if std::env::var_os("VELT_DEBUG_PROXY").is_some() {
+            if opts.debug_report && std::env::var_os("VELT_DEBUG_PROXY").is_some() {
                 eprintln!("velt: proxiable types: {}", cx.proxiable_names().join(", "));
             }
             let mut diags = cx.nothing_clash_diagnostics();
@@ -270,4 +274,10 @@ pub(super) fn lower_program_kept<'h>(
         counted = next;
     }
     ice("the counted types did not converge")
+}
+
+/// `VELT_DEBUG_COUNTED` is set: the program's own lowering prints its counted, weak-capable and
+/// cycle-capable types (`LowerOptions::debug_report`).
+fn debug_counted() -> bool {
+    std::env::var_os("VELT_DEBUG_COUNTED").is_some()
 }

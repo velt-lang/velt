@@ -1,0 +1,69 @@
+// Markdown to HTML through pulldown-cmark, a Rust crate called as a C library: the safe API over
+// the crate's functions (./cmark.velt).
+import { byteLength, CString, Out, readUtf8 } from "velt/ffi";
+import {
+  CMARK_FOOTNOTES,
+  CMARK_SMART_PUNCTUATION,
+  CMARK_STRIKETHROUGH,
+  CMARK_TABLES,
+  CMARK_TASKLISTS,
+  cmark_free,
+  cmark_to_html,
+  cmark_to_html_async,
+} from "./cmark";
+
+/** The CommonMark extensions to turn on; all off by default, as in pulldown-cmark. */
+export interface MarkdownOptions {
+  tables?: boolean;
+  strikethrough?: boolean;
+  tasklists?: boolean;
+  footnotes?: boolean;
+  smartPunctuation?: boolean;
+}
+
+function bits(o: MarkdownOptions): u32 {
+  let b: u32 = 0;
+  if (o.tables === true) {
+    b |= CMARK_TABLES;
+  }
+  if (o.strikethrough === true) {
+    b |= CMARK_STRIKETHROUGH;
+  }
+  if (o.tasklists === true) {
+    b |= CMARK_TASKLISTS;
+  }
+  if (o.footnotes === true) {
+    b |= CMARK_FOOTNOTES;
+  }
+  if (o.smartPunctuation === true) {
+    b |= CMARK_SMART_PUNCTUATION;
+  }
+  return b;
+}
+
+/** The HTML of `markdown`, rendered on this thread. */
+export function toHtml(markdown: string, options: MarkdownOptions = {}): string {
+  const len = new Out<usize>(0);
+  // SAFETY: the crate reads the string's bytes during the call only, and gives a block of
+  // `len.value` bytes of UTF-8 that is ours until `cmark_free`, which is called once, after the
+  // copy.
+  unsafe {
+    const html = cmark_to_html(markdown, byteLength(markdown), bits(options), len);
+    const text = readUtf8(html, len.value);
+    cmark_free(html, len.value);
+    return text;
+  }
+}
+
+/**
+ * The HTML of `markdown`, rendered on a thread of the crate's, so a long document does not hold
+ * up this one. `markdown` may not contain a NUL character.
+ */
+export async function toHtmlAsync(
+  markdown: string,
+  options: MarkdownOptions = {},
+): Promise<string> {
+  // SAFETY: the crate copies the text before it returns and completes the call once, from the
+  // thread it renders on.
+  return await unsafe { cmark_to_html_async(new CString(markdown), bits(options)) };
+}

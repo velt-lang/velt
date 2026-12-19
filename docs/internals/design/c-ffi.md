@@ -843,8 +843,7 @@ and the leases out; and the block's home thread. A buffer or view is an ordinary
 may move to another thread while the block stays shared, so Velt code touching the elements on
 another thread than the home stops the program, unless the buffer is the block's only holder
 with no lease out (it moved there alone), and then that thread becomes the home. A view a caught
-panic unwound past on Windows stays counted (no cleanup pads there, [unwinding](unwinding.md),
-#2979), so its buffer keeps that home. A view keeps
+panic unwound past is dropped by the frame's cleanup pad ([unwinding](unwinding.md)). A view keeps
 the elements alive after its buffer is disposed. Velt reads and writes the elements through `view` (`view[i]`,
 `view[i] = x`, `fill`, `toArray`, `for...of`); C gets their address only through a lease:
 
@@ -1064,13 +1063,45 @@ Every library is a logical name in `native.c`, with one source per target:
 - **A crate's header**: a crate that lists no `headers` is checked against one written from it.
   cbindgen, used as a library in vpm (`crates/vpm/src/native/crate_header.rs`), writes the
   crate's `extern "C"` functions, `#[no_mangle]` statics and `#[repr(C)]` types as C (`usize` as
-  `size_t`) into `target/velt-native/headers/<library>.h`, when the check needs it and a file of
+  `size_t`; every public type with a `#[repr(..)]` in the crate's own files, even one no signature
+  names, as a completion's result `Completion<MdPoint>` hides its type from cbindgen) into `target/velt-native/headers/<library>.h`, when the check needs it and a file of
   the crate changed since (a key beside it), so the check is the same as for a listed header,
   constants and structs included, and a mismatch names that file. The header is the author's,
   never shipped: those who install the package compare the record (`c-headers.json`), as for any
   header a registry archive doesn't carry. A crate may still list its own `headers` (a
   hand-written one, or cbindgen with its own configuration). Not yet: other targets than the
   host's need the user's cargo set up for them (zig as cargo's linker is to come).
+- **Completing calls from Rust: `velt_native`** (`sdk/rust/velt_native`, a crate outside the
+  compiler's workspace, not published): velt.h in Rust. `Completion<R>` is
+  `#[repr(transparent)]` over the `VeltCompletion *`, so a crate's `extern "C" fn
+  md_render(text: *const c_char, done: Completion<Text>)` is the function `declare c("md") async
+  function md_render(text: CString, done: Completion<string>): void` calls, and the generated
+  header writes it as `typedef VeltCompletion *Completion_Text` (cbindgen reads `velt_native`
+  alone among the dependencies, and the header includes `<velt.h>` for the opaque struct).
+  `complete(self, value)` takes what `R` is: a number, `bool`, raw pointer or `#[repr(C)]`
+  struct (the `unsafe trait Crossing`, which a crate implements for its own structs) as it is,
+  the marker `Void` for `void` (completed with `()`), and a `&[u8]` or `&str` for the markers
+  `Bytes` and `Text`, copied into a
+  block from `velt_alloc`. `fail(self, code, message)`, `is_cancelled` and `from_raw`/`into_raw`
+  complete the set; a `Completion` is `Send`, and one dropped without completing fails the call
+  with `ECANCELED` instead of keeping the program alive. `is_cancelled` is velt.h's
+  `velt_cancelled` (the awaiting task went away); a promise Velt drops without awaiting it is not
+  cancelled, and completing it later is harmless. Every function calls through the table
+  the completion points at, as velt.h's do (`#![no_std]`, nothing linked by name). A package
+  keeps a copy under `native/` (a crate's path dependencies are all there): what it ships and
+  what its build's key covers.
+- **A worked example: `examples/apps/markdown`** wraps pulldown-cmark, a crate from crates.io,
+  as the C library `cmark`. Its crate (`native/cmark`) exports
+  `cmark_to_html(text: *const u8, len: usize, options: u32, out_len: *mut usize) -> *mut u8`,
+  `cmark_free` and `cmark_to_html_async(text: *const c_char, options: u32, done:
+  Completion<Text>)`, and the option bits as `pub const`s, which the generated header writes as
+  `#define`s and the package declares with `declare c const`. The synchronous call takes the
+  Velt string's own bytes (`StrBytes`) and returns a block the crate allocated; the binding
+  copies it out with `readUtf8` and gives it back with `cmark_free` in one `unsafe` block, so no
+  pointer leaves the module. The asynchronous one renders on a thread of the crate's and
+  completes with the HTML as a `string`. `bench/rows.sh` measures both against the crate called
+  from Rust. The pull request gate checks only that its copy of `velt_native` is the SDK's; the
+  nightly builds and runs it (`c_crates.rs`), since cargo downloads the crate.
 - **Linking**: debug builds link the shared library (with an rpath), release builds the static
   archive, and musl programs always the static one. Windows links the DLL in both modes: zig's
   Windows objects are MinGW's, and a DLL brings its own C runtime behind its import library.
@@ -1237,10 +1268,9 @@ must not depend on code elsewhere.
 - **An owned result adopted without a copy**: a `u8[]`'s value differs between programs (a word
   or three), so `nativeComplete` copies the bytes out of native code's block; adopting the block
   needs an intrinsic that makes an array of a buffer.
-- **Rust crates through `declare c`** (#2187 step 7; `crate` libraries and their generated
-  headers are above): the slimmed `velt_native`
-  (`#[repr(C)]` types and safe wrappers of velt.h's `Completion` functions), cross targets with
-  zig as cargo's linker, and an off-the-shelf crate as the worked example. Called like any C
+- **Rust crates through `declare c`** (#2187 step 7; `crate` libraries, their generated
+  headers, `velt_native` and the worked example are above): cross targets with zig as cargo's
+  linker. Called like any C
   library: blocking calls on the library's pool, non-blocking ones through `Completion<R>`, and
   no reactor API in `velt.h` (owner, 2026-12-03: Rust is treated as any FFI, like C; the
   Rust-specific native ABI this replaces is gone, #2563).

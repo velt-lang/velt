@@ -218,6 +218,20 @@ impl FnLower<'_, '_> {
             .map_or(String::new(), |c| format!("{c}: "))
     }
 
+    /// [`any_type_error`](Self::any_type_error) for the `any` at `p` (of type `from`), which the
+    /// conversion still owns: a `catch` that takes the error gets it with the `any` dropped (a
+    /// string literal or enum member of an object being filled leaked it). A site of its own, as
+    /// any_unbox_slow.rs `any_unbox_rest_here` makes: the blocks a site's failures share drop
+    /// one `any`.
+    pub(super) fn any_type_error_owning(&mut self, p: &Place, from: TyId, ty: TyId) {
+        let desc = Operand::Copy(super::operand::proj(p, vir::Proj::Field(1)));
+        let outer = self.cast_fail.drop.replace((p.clone(), from));
+        let site = self.cast_fail.site.replace((self.scopes.len(), None, None));
+        self.any_type_error(desc, ty);
+        self.cast_fail.drop = outer;
+        self.cast_fail.site = site;
+    }
+
     /// Stop with `TypeError: the value is not <ty> (it is <found>)`, after the `AnyTo` text
     /// being lowered when there is one.
     pub(super) fn any_type_error(&mut self, desc: Operand, ty: TyId) {
