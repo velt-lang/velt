@@ -5,11 +5,48 @@
 import { describe, expect, it } from "velt/test";
 import { streamPair, TcpStream } from "velt/net";
 import { AbortController, AbortSignal } from "velt/task";
+import * as io from "velt/lang/hooks/sched_io";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as tb from "velt/lang/hooks/sched_io_table";
 
 // Reads what `s` has now (a new socket counts as readable until a read finds nothing).
 function drain(s: TcpStream): void {
   const buf: u8[] = [0, 0, 0, 0, 0, 0, 0, 0];
   while ((s.tryRead(buf) ?? 0) > 0) {}
+}
+
+// Yields until a wait is linked on `s`'s source (its waiting task polled once and parked).
+async function parked(s: TcpStream): Promise<void> {
+  while (m.ld(tb.lookup(s.handle) + io.S_WAITERS) === 0) {
+    await yieldNow();
+  }
+}
+
+// A wait for input on `a` that, once parked, sees its signal aborted and input delivered before
+// it runs again (`abortFirst`: the abort before the input), all on worker 0, where the waiting
+// task is pinned too: what it returns.
+async function bothInOneTurn(abortFirst: bool): Promise<bool> {
+  const [a, b] = streamPair();
+  const stop = new AbortController();
+  try {
+    drain(a);
+    const waiting = spawn(a.readableWithin(-1, stop.signal), { worker: 0 });
+    await parked(a);
+    if (abortFirst) {
+      stop.abort();
+    }
+    // Readable, as the reactor delivers it.
+    const s = tb.enter(a.handle);
+    io.ready(s, io.READ);
+    tb.leave(s);
+    if (!abortFirst) {
+      stop.abort();
+    }
+    return await waiting;
+  } finally {
+    a.close();
+    b.close();
+  }
 }
 
 describe("velt/net readableWithin with a signal and no time limit", () => {
@@ -72,5 +109,30 @@ describe("velt/net readableWithin with a signal and no time limit", () => {
     }
     b.close();
     expect(code).toBe("EBADF");
+  });
+
+  it("ends false when its signal is aborted as input comes, while it waits", async () => {
+    expect(await spawn(bothInOneTurn(true), { worker: 0 })).toBe(false);
+    expect(await spawn(bothInOneTurn(false), { worker: 0 })).toBe(false);
+  });
+
+  it("throws EBADF when its stream is closed while it waits", async () => {
+    const run = async (): Promise<string> => {
+      const [a, b] = streamPair();
+      const stop = new AbortController();
+      drain(a);
+      const waiting = spawn(a.readableWithin(-1, stop.signal), { worker: 0 });
+      await parked(a);
+      a.close();
+      let code = "";
+      try {
+        await waiting;
+      } catch (e) {
+        code = e.code;
+      }
+      b.close();
+      return code;
+    };
+    expect(await spawn(run(), { worker: 0 })).toBe("EBADF");
   });
 });
