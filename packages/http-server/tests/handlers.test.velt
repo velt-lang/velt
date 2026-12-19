@@ -55,12 +55,13 @@ describe("a handler that throws", () => {
   });
 });
 
-/// A body source that yields one chunk, then fails (#2008 review round 2).
+/// The promise the non-async `serveHttp` handler returns: it answers after a wait.
 async function sendLater(res: HttpResponse, path: string) {
   await yieldNow();
   res.send(`sync ${path}`);
 }
 
+/// A body source that yields one chunk, then fails (#2008 review round 2).
 async function* throwingBody(): AsyncGenerator<u8[]> {
   yield utf8Encode("a");
   await yieldNow();
