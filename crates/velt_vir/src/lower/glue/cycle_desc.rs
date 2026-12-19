@@ -8,7 +8,7 @@
 //! first, then every object's fields, then every block, so no dispose sees a field another
 //! object's drop released. `ObjDrop` does the three for one object; these are its parts.
 
-use super::super::hook_calls::{self as hooks, ty, HookTy};
+use super::super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::super::operand::proj;
 use super::super::{cint, unit, FnLower, Glue, Work};
 use crate::vir::{
@@ -40,7 +40,7 @@ impl FnLower<'_, '_> {
     /// once every function is built (`Cx::cycle_table_fill`). Only in a program with a
     /// cycle-capable class.
     pub(in crate::lower) fn register_cycle_table(&mut self) {
-        if self.cx.boxing.cycles.0.roots.is_empty() {
+        if !self.cx.collects_cycles() || self.cx.boxing.cycles.0.roots.is_empty() {
             return;
         }
         let table = self.cx.cycle_table();
@@ -54,7 +54,7 @@ impl FnLower<'_, '_> {
             vir::Ty::U64,
             Rvalue::Binary(BinOp::Add, t, cint(8, vir::Ty::U64)),
         );
-        hooks::cycle_table_set(self, ty::USize::arg(at), ty::USize::arg(n)).emit(self);
+        hooks::cycle_table_set(self, Construct::Cycles, ty::USize::arg(at), ty::USize::arg(n)).emit(self);
     }
 
     /// At the program's normal end: std's `cyclesExit`, where the end can tell that cyclic
@@ -65,13 +65,13 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return;
         }
-        if self.cx.boxing.cycles.0.roots.is_empty() {
+        if !self.cx.collects_cycles() || self.cx.boxing.cycles.0.roots.is_empty() {
             return;
         }
         let roots: Vec<DefId> = self.cx.boxing.cycles.0.roots.iter().copied().collect();
         let disposes = roots.iter().any(|&d| self.cx.dispose_of(d).is_some());
         if self.cx.heap_checks || disposes {
-            hooks::cycles_exit(self).emit(self);
+            hooks::cycles_exit(self, Construct::Cycles).emit(self);
         }
     }
 

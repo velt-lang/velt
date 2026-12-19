@@ -595,7 +595,7 @@ impl FnLower<'_, '_> {
         self.switch_to(cold);
         let obj = ty::USize::arg(self.as_usize(p));
         let desc = ty::USize::arg(self.as_usize(desc));
-        let gone = hooks::cycle_release(self, obj, desc).emit(self).op();
+        let gone = hooks::cycle_release(self, Construct::Cycles, obj, desc).emit(self).op();
         self.branch(gone, last_bb, join);
         self.switch_to(last_bb);
         last(self);

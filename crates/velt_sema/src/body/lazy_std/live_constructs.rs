@@ -609,8 +609,9 @@ fn held(cx: &mut Ctx, t: TyId, insts: &Insts) -> Option<Vec<TyId>> {
 /// std's table of function properties, for a program that writes through `any`, `NativeCallback`,
 /// velt/ffi's callback slots, `CFunction`, a thunk's wait for output, `ErrorMessage`, std's
 /// `errorMessage` for the `any` glue of a program with `get message()` on an error class,
-/// `AddedProps`, std's table of properties added to objects, for a program that adds one, and
-/// `FormatHidden`, the glue's `%o` branches for a program with `%o`. `TextFloat` is its own too,
+/// `AddedProps`, std's table of properties added to objects, for a program that adds one,
+/// `FormatHidden`, the glue's `%o` branches for a program with `%o`, and `Cycles`, std's cycle
+/// collector, for a program with a class that may hold a cycle. `TextFloat` is its own too,
 /// which `Dynamic` implies: a numeric key read through `any` is a float's text. A program that
 /// converts, formats or prints nothing that may hold a float checks no float hook. `WriteFloat`, `console.log`'s float
 /// writers, is its own as well, so that a program that prints only floats checks none of the text
@@ -637,7 +638,8 @@ pub(super) fn demanded_for(present: ConstructSet) -> ConstructSet {
         | Construct::NativeCallback.bit()
         | Construct::CFunction.bit()
         | Construct::FormatHidden.bit()
-        | Construct::AddedProps.bit();
+        | Construct::AddedProps.bit()
+        | Construct::Cycles.bit();
     let (text, write) = (Construct::TextFloat.bit(), Construct::WriteFloat.bit());
     let own = alone | text | write;
     let integer = match present & !own {

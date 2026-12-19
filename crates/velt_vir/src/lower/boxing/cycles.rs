@@ -92,9 +92,20 @@ impl PartialEq for ClosedCycles {
 impl Eq for ClosedCycles {}
 
 impl Cx<'_> {
+    /// Does the program have the cycle collector: did sema demand it (`Construct::Cycles`: live
+    /// code has a class whose fields may hold counted values)? Without it every class keeps the
+    /// release it had before the collector, and a cycle stays allocated.
+    pub(in crate::lower) fn collects_cycles(&self) -> bool {
+        let index = velt_common::std_hooks::hook_index::cycle_release;
+        self.hir.hooks_demanded.contains(index)
+    }
+
     /// Is `ty` a class whose hierarchy the last pass closed as cycle-capable? Its release then
-    /// goes through the cycle collector's sequence (`release_cycle`).
+    /// goes through the cycle collector's sequence (`release_cycle`), in a program that has it.
     pub(in crate::lower) fn cycle_class(&self, ty: TyId) -> bool {
+        if !self.collects_cycles() {
+            return false;
+        }
         match self.kind(ty) {
             TyKind::Adt(d, _) if self.is_class(ty) => {
                 self.boxing.cycles.0.roots.contains(&self.class_root(d))
