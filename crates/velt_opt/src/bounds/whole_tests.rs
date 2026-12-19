@@ -29,6 +29,14 @@ enum Shape {
     ConstN,
     /// Pushes while `j < 9.0`, then checks while `i <= 9.0`: the last index is the length.
     ConstUpTo,
+    /// The later loop leaves when `i >= n`: for a NaN `n` that never holds, so `!(i >= n)` is
+    /// no `i < n`.
+    NotAtLeast,
+    /// The later loop's counter starts at -3.0: whole, but below 0, where its view is 0.
+    NegStart,
+    /// The later loop also tests `i < 100.0` before the check: the index's value is an interval
+    /// then, and its equality with the view keeps `i + 1 <= n` in reach.
+    BelowBoth,
 }
 
 /// The bound the loops compare with: `n`, or the constant 9.0.
@@ -133,7 +141,9 @@ fn program(shape: Shape) -> (Program, BlockId) {
     fb.goto(push, head);
     // The later loop: `i < n` (or as the shape has it), then `cast i as u64 < xs.1`.
     let i = fb.local(Ty::F64);
-    if shape == Shape::FromN {
+    if shape == Shape::NegStart {
+        fb.assign(exit, i, Rvalue::Use(f(-3.0)));
+    } else if shape == Shape::FromN {
         fb.assign(exit, i, bin(BinOp::Sub, copy_local(n), f(3.0)));
     } else {
         fb.assign(exit, i, Rvalue::Use(f(0.0)));
@@ -143,11 +153,23 @@ fn program(shape: Shape) -> (Program, BlockId) {
     let test = match shape {
         Shape::UpToN => bin(BinOp::Le, copy_local(i), copy_local(n)),
         Shape::ConstUpTo => bin(BinOp::Le, copy_local(i), f(9.0)),
+        Shape::NotAtLeast => bin(BinOp::Ge, copy_local(i), copy_local(n)),
         Shape::Swapped => bin(BinOp::Gt, copy_local(n), copy_local(i)),
         _ => bin(BinOp::Lt, copy_local(i), bound(shape, n)),
     };
     fb.assign(h2, c2, test);
-    fb.branch(h2, c2, b2, done);
+    if shape == Shape::NotAtLeast {
+        fb.branch(h2, c2, done, b2);
+    } else {
+        if shape == Shape::BelowBoth {
+            let (mid, c3) = (fb.block(), fb.local(Ty::Bool));
+            fb.branch(h2, c2, mid, done);
+            fb.assign(mid, c3, bin(BinOp::Lt, copy_local(i), f(100.0)));
+            fb.branch(mid, c3, b2, done);
+        } else {
+            fb.branch(h2, c2, b2, done);
+        }
+    }
     let (u, len, chk) = (fb.local(Ty::U64), fb.local(Ty::U64), fb.local(Ty::Bool));
     fb.assign(b2, u, Rvalue::Cast(copy_local(i), Ty::U64));
     fb.assign(b2, len, Rvalue::Use(copy_place(field(xs, 1))));
@@ -212,6 +234,7 @@ fn decide_and_compare(shape: Shape) -> Option<bool> {
 fn a_later_loop_over_a_double_count_pushed_needs_no_check() {
     assert_eq!(decide_and_compare(Shape::Plain), Some(true));
     assert_eq!(decide_and_compare(Shape::Swapped), Some(true));
+    assert_eq!(decide_and_compare(Shape::BelowBoth), Some(true));
 }
 
 #[test]
@@ -221,7 +244,13 @@ fn a_later_loop_up_to_a_double_count_keeps_the_check() {
 
 #[test]
 fn counters_that_are_not_whole_keep_the_check() {
-    for shape in [Shape::HalfStart, Shape::StepTwo, Shape::FromN, Shape::Down] {
+    for shape in [
+        Shape::HalfStart,
+        Shape::StepTwo,
+        Shape::FromN,
+        Shape::Down,
+        Shape::NegStart,
+    ] {
         assert_eq!(decide_and_compare(shape), None, "{shape:?}");
     }
 }
@@ -230,4 +259,58 @@ fn counters_that_are_not_whole_keep_the_check() {
 fn loops_to_a_constant_double_need_no_check_below_it() {
     assert_eq!(decide_and_compare(Shape::ConstN), Some(true));
     assert_eq!(decide_and_compare(Shape::ConstUpTo), None);
+}
+
+#[test]
+fn a_counter_not_at_least_a_double_keeps_the_check() {
+    // Decided first: a wrong decision would loop for a NaN `n`, the check never failing.
+    let (mut p, check) = program(Shape::NotAtLeast);
+    let orig = p.clone();
+    let aggs = p.aggs.clone();
+    let main = p.funcs.len() - 1;
+    run(&aggs, &mut p.funcs[main]);
+    assert!(
+        !matches!(
+            p.funcs[main].blocks[check.0 as usize].term,
+            Terminator::Branch {
+                cond: Operand::Const(..),
+                ..
+            }
+        ),
+        "the check is kept"
+    );
+    for n in [-1.0, 0.0, 2.5, 9.0, f64::NAN] {
+        assert_eq!(run_main(&p, n), run_main(&orig, n), "n {n}");
+    }
+}
+
+#[test]
+fn whole_locals_start_whole_and_step_by_one() {
+    let mut fb = FuncBuilder::export("f", &[Ty::F64], Ty::Unit);
+    let n = fb.param(0);
+    let b = fb.block();
+    let ls: Vec<_> = (0..10).map(|_| fb.local(Ty::F64)).collect();
+    let [a, up, down, by_two, half, big, copy, of_n, times, twice] = ls[..] else {
+        unreachable!()
+    };
+    fb.assign(b, a, Rvalue::Use(f(0.0)));
+    fb.assign(b, up, bin(BinOp::Add, copy_local(a), f(1.0)));
+    fb.assign(b, down, bin(BinOp::Sub, copy_local(up), f(1.0)));
+    fb.assign(b, by_two, bin(BinOp::Add, copy_local(a), f(2.0)));
+    fb.assign(b, half, Rvalue::Use(f(0.5)));
+    fb.assign(b, big, Rvalue::Use(f(9007199254740992.0)));
+    fb.assign(b, copy, Rvalue::Use(copy_local(down)));
+    fb.assign(b, of_n, Rvalue::Use(copy_local(n)));
+    fb.assign(b, times, bin(BinOp::Mul, copy_local(a), f(1.0)));
+    fb.assign(b, twice, Rvalue::Use(f(0.0)));
+    fb.assign(b, twice, Rvalue::Use(copy_local(n)));
+    fb.ret(b, Operand::Const(Const::Unit, Ty::Unit));
+    let func = fb.finish();
+    let whole = whole::whole_locals(&func);
+    let got: Vec<bool> = ls.iter().map(|l| whole[l.0 as usize]).collect();
+    assert_eq!(
+        got,
+        [true, true, true, false, false, false, true, false, false, false]
+    );
+    assert!(!whole[n.0 as usize], "a parameter holds any double");
 }
