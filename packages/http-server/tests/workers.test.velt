@@ -1,0 +1,120 @@
+// How a server on several workers takes its connections: each worker accepts the ones it
+// serves, on a listener of its own where the OS spreads a port's connections over several
+// (`reusePortSpreads()`, Linux), else on the one listener; `VELT_SERVE_ACCEPT` picks the other
+// ways for A/B rows. Every way answers every connection, and `close()` frees the port at once.
+import { HttpRequest, HttpResponse, serveHttp } from "../src/lib";
+import { connect, listen, reusePortSpreads, spreadsConnections, TcpStream } from "velt/net";
+import { removeEnv, setEnv } from "velt/process";
+import { currentWorker, workerCount } from "velt/task";
+import { describe, expect, it } from "velt/test";
+
+async function readAll(conn: TcpStream): Promise<string> {
+  let out = "";
+  while (true) {
+    const text = await conn.readString();
+    if (text == "") {
+      return out;
+    }
+    out += text;
+  }
+}
+
+// The body of a `GET /` on a connection of its own.
+async function get(port: number): Promise<string> {
+  const c = await connect(`127.0.0.1:${port}`);
+  await c.write("GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+  const all = await readAll(c);
+  c.close();
+  const at = all.indexOf("\r\n\r\n");
+  return at < 0 ? `no answer: ${all}` : all.slice(at + 4);
+}
+
+// `n` connections at once, each with one request: the bodies, in order.
+async function many(port: number, n: number): Promise<string[]> {
+  const pending: Promise<string>[] = [];
+  for (let i = 0; i < n; i++) {
+    pending.push(get(port));
+  }
+  const out: string[] = [];
+  for (const p of pending) {
+    out.push(await p);
+  }
+  return out;
+}
+
+// Answers with the worker that ran the handler.
+async function which(req: HttpRequest, res: HttpResponse) {
+  res.send(`w${currentWorker()}`);
+}
+
+// Serves `which` with `VELT_SERVE_ACCEPT` set to `mode` ("": the default): the bodies of 64
+// connections at once, then whether the port is free right after `close()`.
+async function served(mode: string): Promise<[string[], bool]> {
+  if (mode == "") {
+    removeEnv("VELT_SERVE_ACCEPT");
+  } else {
+    setEnv("VELT_SERVE_ACCEPT", mode);
+  }
+  const server = await serveHttp({ port: 0 }, which);
+  removeEnv("VELT_SERVE_ACCEPT");
+  const port = server.port;
+  let bodies: string[] = [];
+  try {
+    bodies = await many(port, 64);
+  } finally {
+    server.close();
+  }
+  // Every listener of the server is closed: one that ignores sharing binds the port.
+  let free = false;
+  try {
+    const l = await listen(`127.0.0.1:${port}`);
+    l.close();
+    free = true;
+  } catch (e) {}
+  await server.shutdown();
+  return [bodies, free];
+}
+
+// Every body names a worker.
+function allAnswered(bodies: string[]): bool {
+  return bodies.length == 64 && bodies.every((b: string): bool => b.startsWith("w"));
+}
+
+describe("a server on several workers", () => {
+  it("answers every connection and frees the port on close(), by default", async () => {
+    const [bodies, free] = await served("");
+    expect(allAnswered(bodies)).toBe(true);
+    expect(free).toBe(true);
+    if (reusePortSpreads() && spreadsConnections() && workerCount() > 1) {
+      // A listener per worker: the OS gives each its share, so more than one worker answers.
+      const seen = new Set<string>(bodies);
+      expect(seen.size > 1).toBe(true);
+    }
+  });
+
+  it("answers every connection with every worker accepting on one listener", async () => {
+    const [bodies, free] = await served("shared");
+    expect(allAnswered(bodies)).toBe(true);
+    expect(free).toBe(true);
+  });
+
+  it("answers every connection with one task handing them out", async () => {
+    const [bodies, free] = await served("one");
+    expect(allAnswered(bodies)).toBe(true);
+    expect(free).toBe(true);
+  });
+
+  it("refuses a port another server of this program has, with a listener per worker", async () => {
+    const first = await serveHttp({ port: 0 }, which);
+    let code = "";
+    try {
+      const second = await serveHttp({ port: first.port }, which);
+      second.close();
+    } catch (e) {
+      code = e.code;
+    } finally {
+      await first.shutdown();
+    }
+    expect(code).toBe("EADDRINUSE");
+  });
+});
