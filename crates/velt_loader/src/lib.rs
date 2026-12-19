@@ -422,11 +422,11 @@ impl Loader<'_, '_> {
         }
         let index = self.modules.len();
         self.by_file.insert(key, index);
-        let is_dependency = matches!(origin, Origin::Package { .. });
         self.modules.push(SourceModule {
             path: canonical,
             is_std,
-            is_dependency,
+            is_dependency: matches!(origin, Origin::Package { .. }),
+            worker_class: locate::workers::class(self.opts.packages, path, &origin),
             extra: is_std && self.std_extras,
             file,
             ast,

@@ -261,6 +261,7 @@ pub(crate) fn configure(package: &mut GraphPackage, manifest: &Manifest) {
     package.host = manifest.host.clone();
     package.jsx_import_source = manifest.jsx.as_ref().and_then(|j| j.import_source.clone());
     package.define = manifest.define.clone();
+    package.workers = manifest.workers.clone();
     package.c_libraries = manifest.c_libraries.clone().unwrap_or_default();
     package.has_native_code = manifest.has_native_code();
 }

@@ -155,16 +155,8 @@ fn probe_check(
         let file = l.sm.add(format!("{path}.velt"), text.to_string());
         let (ast, diags) = velt_syntax::parse_file(file, text);
         assert!(diags.is_empty(), "parse errors in {path}");
-        l.modules.push(velt_sema::SourceModule {
-            path: path.to_string(),
-            is_std: true,
-            is_dependency: false,
-            extra: false,
-            file,
-            ast,
-            imports: vec![],
-            jsx_runtime: None,
-        });
+        l.modules
+            .push(common::programs::std_module(path, file, ast));
     }
     let n = l.modules.len();
     l.modules[n - 2]

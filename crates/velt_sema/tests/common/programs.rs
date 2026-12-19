@@ -81,16 +81,9 @@ impl Loader {
             file.display(),
             msgs.join("\n")
         );
-        self.modules.push(SourceModule {
-            path: canonical.to_string(),
-            is_std: canonical.starts_with("std/"),
-            is_dependency: false,
-            extra: false,
-            file: FileId(id.0),
-            ast,
-            imports: vec![],
-            jsx_runtime: None,
-        });
+        let mut module = std_module(canonical, FileId(id.0), ast);
+        module.is_std = canonical.starts_with("std/");
+        self.modules.push(module);
         self.files.push(file.to_path_buf());
         self.modules.len() - 1
     }
@@ -438,4 +431,19 @@ pub fn err_src(src: &str) -> String {
     let r = l.render(&d);
     assert!(p.is_none(), "expected errors, program was accepted:\n{r}");
     r
+}
+
+/// A module at `path` (std's, until the caller says otherwise) with no imports resolved yet.
+pub fn std_module(path: &str, file: FileId, ast: ast::Module) -> SourceModule {
+    SourceModule {
+        path: path.to_string(),
+        is_std: true,
+        is_dependency: false,
+        worker_class: Default::default(),
+        extra: false,
+        file,
+        ast,
+        imports: vec![],
+        jsx_runtime: None,
+    }
 }

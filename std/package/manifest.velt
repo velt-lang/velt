@@ -66,6 +66,10 @@ export type Package = {
   lint?: Lint;
   /// How the package's program is built. Only the root package's applies.
   build?: Build;
+  /// Where the module state of the package's own modules lives once a value is installed on the
+  /// workers (`serve`, `installOnWorkers`): `{ process: ["src/store.ts"] }`. Only the root
+  /// package's applies.
+  workers?: Workers;
 };
 
 /// A conditional import's files: one file (`"./src/config.velt"`), or one per build condition, in
@@ -177,6 +181,18 @@ export type Build = {
   /// `"znver4"`. `--cpu` and `VELT_CPU` take precedence; a CPU of another architecture does not
   /// apply to a build for this one.
   cpu?: string;
+};
+
+export type Workers = {
+  /// Modules whose state the whole process shares, as one Node process does: `/`-separated file
+  /// paths relative to the package root. Request handlers take turns on it.
+  process?: string[];
+  /// Modules whose state each worker keeps a copy of, such as a cache: `/`-separated file paths
+  /// relative to the package root. A change one worker makes is not seen by the others.
+  perWorker?: string[];
+  /// Dependencies whose module state is checked as the package's own (code a team owns in a
+  /// monorepo), by name. Other dependencies keep a copy per worker.
+  checked?: string[];
 };
 
 /// A package's native code: the C libraries its `declare c` functions name.

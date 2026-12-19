@@ -41,6 +41,8 @@ pub struct GraphPackage {
     pub jsx_import_source: Option<String>,
     /// The package's `define` (name → literal source); the root package's apply to the build.
     pub define: BTreeMap<String, String>,
+    /// The package's `workers` (#5224); the root package's apply to the build.
+    pub workers: Option<crate::manifest::WorkersConfig>,
     /// npm packages its git dependencies provide (`packages/vpm/src/npm/provided.velt`): package name → its
     /// directory in the checkout. Its imports of them resolve there, before `node_modules`.
     pub npm: BTreeMap<String, PathBuf>,
@@ -149,6 +151,7 @@ impl PackageGraph {
             checkout: false,
             jsx_import_source: None,
             define: BTreeMap::new(),
+            workers: None,
             npm: BTreeMap::new(),
             key,
         });
@@ -210,6 +213,13 @@ impl PackageGraph {
             .first()
             .map(|p| p.define.clone())
             .unwrap_or_default()
+    }
+
+    /// Where the state of the program's own modules lives once a value is installed on the
+    /// workers: the root package's (the first added) `workers`, and its root directory.
+    pub fn workers(&self) -> Option<(&Path, &crate::manifest::WorkersConfig)> {
+        let p = self.packages.first()?;
+        Some((p.root.as_path(), p.workers.as_ref()?))
     }
 
     /// All packages, in insertion order (root package first when built by [`crate::record`]).
