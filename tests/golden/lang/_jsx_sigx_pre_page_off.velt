@@ -1,0 +1,142 @@
+// @jsxImportSource ./_jsx_sigx_pre
+
+// The page of `jsx_sigx_precompile_equals_generic`, lowered through the sigx-shaped runtime
+// without its precompile exports (the same source as `_jsx_sigx_pre_page_on.velt`).
+
+import type { VNode } from "./_jsx_sigx_pre/impl";
+
+function Card(props: { title: string; children?: any }): VNode {
+  return (
+    <section class="card">
+      <h2>{props.title}</h2>
+      {props.children}
+    </section>
+  );
+}
+
+function Badge(props: { n: number }): VNode {
+  return <b>{props.n}</b>;
+}
+
+export function texts(name: string, n: number, flag: bool): VNode {
+  const nothing: string | null = null;
+  const missing: string | undefined = undefined;
+  return (
+    <div>
+      <p>Hello, {name}!</p>
+      <p>{name}{name}</p>
+      <p>{n}</p>
+      <p>{n} items</p>
+      <p>a{null}b{undefined}c{true}d{false}e</p>
+      <p>{nothing}</p>
+      <p>{missing}</p>
+      <p>{flag}</p>
+      <p>x {nothing} y</p>
+      <p>{0}</p>
+      <p>{-0}</p>
+      <p>{1e21}</p>
+      <p>{1.5}</p>
+      <p>{-7}</p>
+      <p>{""}</p>
+      <p>Tom &amp; &lt;Jerry&gt; &copy; "quoted" it's</p>
+    </div>
+  );
+}
+
+export function attrs(title: string, on: bool, n: number): VNode {
+  const none: string | null = null;
+  return (
+    <div>
+      <span title={title} hidden={!on} data-n={n} aria-label="static">a</span>
+      <span className={title}>b</span>
+      <span class="c" style={{ color: "red", margin: 0 }}>c</span>
+      <span style="width: 1px">d</span>
+      <button onClick={() => {}} disabled>e</button>
+      <span title={none}>f</span>
+      <input type="checkbox" checked={on} value={title} />
+      <br />
+      <img src="a.png" alt={title} />
+    </div>
+  );
+}
+
+export function slots(items: string[], show: bool, anyChild: any): VNode {
+  const rows: VNode[] = items.map((s: string) => <li>{s}</li>);
+  return (
+    <main>
+      <ul>{rows}</ul>
+      <ul>
+        <li>first</li>
+        {rows}
+        <li>last</li>
+      </ul>
+      <ol>{items.map((s: string) => <li>{s}</li>)}</ol>
+      <p>{show && <i>shown</i>}</p>
+      <p>before {show && <i>shown</i>} after</p>
+      <p>{show ? <i>yes</i> : "no"}</p>
+      <div>{anyChild}</div>
+      <div>text {anyChild}</div>
+      <Card title={items[0]}>
+        <p>inside {items[1]}</p>
+        text after
+      </Card>
+      <p>
+        lead <Badge n={items.length} /> trail
+      </p>
+      <p>
+        <Badge n={1} />
+        <Badge n={2} />
+      </p>
+      <>
+        <hr />
+        frag text
+      </>
+      <div>
+        <>{items[0]}</>
+        {items[1]}
+      </div>
+      <p>{[]}</p>
+      <p>{[[items[0]], items[1]]}</p>
+    </main>
+  );
+}
+
+export function runtime(): VNode {
+  const spread = { title: "s", "data-k": 1 };
+  const box = { v: 1 };
+  return (
+    <div>
+      <p use:show={true}>
+        <span>directive</span>
+      </p>
+      <input model={() => box.v} />
+      <p ref={(el: any) => {}}>ref</p>
+      <p key="k">keyed</p>
+      <p {...spread}>spread</p>
+      <p children="attr" />
+      <p client:load={true}>client</p>
+      <p>plain</p>
+    </div>
+  );
+}
+
+export function order(log: string[]): VNode {
+  const note = (s: string): string => {
+    log.push(s);
+    return s;
+  };
+  return (
+    <div title={note("a1")}>
+      {note("t1")}
+      <Badge n={note("c1").length} />
+      <span title={note("a2")}>{note("t2")}</span>
+      <Card title={note("c2")}>{note("t3")}</Card>
+      {note("t4")}
+      <p>{[note("s1")]}</p>
+      <p>
+        {note("t5")}
+        {[note("s2")]}
+      </p>
+    </div>
+  );
+}

@@ -186,6 +186,22 @@ pub(super) fn load(cx: &mut Ctx, m: usize, t: usize, source: String, at: Span) -
         "the compiler reads the tags at compile time",
     )?
     .map(|list| list.split_whitespace().map(str::to_string).collect());
+    let precompile = super::provider::precompile_automatic(cx, t, &source, at).ok()?;
+    let (text_separator, sole_empty, runtime_attrs) = match precompile {
+        Some(_) => {
+            let folded = "the compiler folds it into the template strings";
+            let read = "the compiler reads the names at compile time";
+            let names = string_const(cx, t, &source, at, "jsxRuntimeAttributes", "ref use:", read)?;
+            (
+                string_const(cx, t, &source, at, "jsxTextSeparator", "<!--t-->", folded)?,
+                string_const(cx, t, &source, at, "jsxSoleEmpty", "", folded)?,
+                names.map_or(vec![], |n| {
+                    n.split_whitespace().map(str::to_string).collect()
+                }),
+            )
+        }
+        None => (None, None, vec![]),
+    };
     // The contract's fields are not read in this mode.
     let def = match func {
         FactoryFn::Def(d) | FactoryFn::Value(d) => d,
@@ -196,10 +212,11 @@ pub(super) fn load(cx: &mut Ctx, m: usize, t: usize, source: String, at: Span) -
         fragment: def,
         component: def,
         async_component: None,
-        precompile: None,
-        text_separator: None,
-        sole_empty: None,
+        precompile,
+        text_separator,
+        sole_empty,
         void_elements,
+        runtime_attrs,
         component_attrs: None,
         element,
         child: value,

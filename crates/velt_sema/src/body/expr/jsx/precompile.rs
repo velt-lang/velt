@@ -15,7 +15,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
-use super::attrs::Fixed;
+use super::attrs::{attr_name, Fixed};
 use super::children::real_children;
 use super::escape::escape_html;
 use super::intrinsic_tag;
@@ -47,6 +47,19 @@ pub(super) struct Template {
     pub(super) sep: Option<String>,
     /// With a separator: the adjacent text children not written yet.
     pub(super) run: Vec<TextPart>,
+    /// Automatic runtimes: strings and slots bound in source order (`add_slot`), run before the
+    /// `jsxTemplate` call; `bound` strings are bound already.
+    pub(super) lets: Vec<hir::Stmt>,
+    pub(super) bound: usize,
+}
+
+/// Does `h` read a value without running code (a literal, a variable, a field of one)?
+fn pure(h: &hir::Expr) -> bool {
+    match &h.kind {
+        H::Lit(_) | H::Local(..) | H::Global(_) => true,
+        H::Field { base, .. } => pure(base),
+        _ => false,
+    }
 }
 
 /// Is `tag` an HTML void element?
@@ -65,13 +78,26 @@ impl Provider {
     }
 }
 
-/// Can intrinsic element `el` (tag `tag`) be written into a template?
+/// Can intrinsic element `el` (tag `tag`) be written into a template? Not with a spread, a `key`,
+/// or an attribute the runtime needs for itself (`jsxRuntimeAttributes`).
 pub(super) fn precompilable(p: &Provider, el: &ast::JsxElement, tag: &str) -> bool {
     let plain_attrs = !el
         .attrs
         .iter()
-        .any(|a| matches!(a, ast::JsxAttr::Spread { .. }) || is_key(a));
+        .any(|a| matches!(a, ast::JsxAttr::Spread { .. }) || is_key(a) || runtime_attr(p, a));
     plain_attrs && (!p.is_void(tag) || real_children(&el.children).is_empty())
+}
+
+/// Is `a` one of the runtime's `jsxRuntimeAttributes` (a name ending in `:` is a prefix)?
+fn runtime_attr(p: &Provider, a: &ast::JsxAttr) -> bool {
+    let ast::JsxAttr::Named { name, .. } = a else {
+        return false;
+    };
+    let (name, _) = attr_name(name);
+    p.runtime_attrs.iter().any(|r| match r.ends_with(':') {
+        true => name.starts_with(r.as_str()),
+        false => name == *r,
+    })
 }
 
 impl FnCx<'_, '_> {
@@ -109,9 +135,10 @@ impl FnCx<'_, '_> {
         let str_ = self.cx.ty.str_;
         let strings_ty = self.cx.ty.array(str_);
         let strings = self.mk(H::ArrayLit(t.strings), strings_ty, el.span);
-        let slots_ty = self.cx.ty.array(p.element);
+        let slots_ty = self.cx.ty.array(pc.slot);
         let slots = self.mk(H::ArrayLit(t.slots), slots_ty, el.span);
-        self.jsx_call(p, pc.template, "jsxTemplate", vec![strings, slots], el.span)
+        let call = self.jsx_call(p, pc.template, "jsxTemplate", vec![strings, slots], el.span);
+        self.with_lets(t.lets, call)
     }
 
     /// Write element `el` into `t`; false if its tag is unknown (reported).
@@ -126,7 +153,11 @@ impl FnCx<'_, '_> {
     ) -> bool {
         // Precompiled elements have no spreads, so nothing is bound here.
         let mut lets = vec![];
-        let Some(attrs) = self.intrinsic_attrs(p, el, tag, tag_span, &mut lets) else {
+        let attrs = match pc.automatic {
+            true => self.automatic_template_attrs(p, el, tag, tag_span),
+            false => self.intrinsic_attrs(p, el, tag, tag_span, &mut lets),
+        };
+        let Some(attrs) = attrs else {
             self.jsx_loose(p, el);
             return false;
         };
@@ -210,7 +241,7 @@ impl FnCx<'_, '_> {
             ast::JsxChild::Element(inner) => {
                 let tag = inner.name.as_ref().and_then(intrinsic_tag);
                 match tag {
-                    Some(tag) if precompilable(p, inner, &tag) => {
+                    Some(tag) if self.template_ok(p, inner, &tag) => {
                         let tag_span = inner.name.as_ref().map_or(inner.span, |n| n.span());
                         if !self.template_element(p, pc, inner, &tag, tag_span, t) {
                             let e = self.error_expr(inner.span);
@@ -236,7 +267,11 @@ impl FnCx<'_, '_> {
         span: Span,
         t: &mut Template,
     ) {
-        if self.cx.ty.is_bottom(h.ty) || self.compatible(p.element, h.ty) {
+        if pc.automatic && (self.cx.ty.is_bottom(h.ty) || !self.text_child(pc, &h)) {
+            // An automatic runtime normalizes its slots itself (an array, a `null`, a vnode).
+            return self.add_slot(p, pc, t, h);
+        }
+        if !pc.automatic && (self.cx.ty.is_bottom(h.ty) || self.compatible(p.element, h.ty)) {
             let h = self.coerce(h, p.element);
             return self.add_slot(p, pc, t, h);
         }
@@ -272,8 +307,20 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// `Fragment([h], null)`.
+    /// Is child `h` of an automatic runtime written as text: a static type that converts to its
+    /// `jsxEscape` parameter? (`any` and `unknown` may hold a vnode: a slot.)
+    pub(super) fn text_child(&mut self, pc: Precompile, h: &hir::Expr) -> bool {
+        if self.cx.dynamic(h.ty).is_some() {
+            return false;
+        }
+        self.fits(h.ty, pc.text)
+    }
+
+    /// `Fragment([h], null)`; for an automatic runtime, `h` itself (`jsxTemplate` normalizes it).
     pub(super) fn fragment_of(&mut self, p: &Provider, h: hir::Expr, span: Span) -> hir::Expr {
+        if let Some(pc) = p.precompile.filter(|pc| pc.automatic) {
+            return self.coerce(h, pc.slot);
+        }
         let child = self.as_child(p, h);
         let ty = self.cx.ty.array(p.child);
         let children = self.mk(H::ArrayLit(vec![child]), ty, span);
@@ -299,6 +346,33 @@ impl FnCx<'_, '_> {
         let span = h.span;
         self.end_run(p, pc, t, span, true);
         self.end_string(p, pc, t, span);
+        let effects = !pure(&h);
+        let h = match pc.automatic {
+            true => {
+                let note = format!(
+                    "a child of a precompiled element is passed to `jsxTemplate` of the JSX provider '{}'",
+                    p.source
+                );
+                self.jsx_coerce(h, pc.slot, &note)
+            }
+            false => h,
+        };
+        let h = match pc.automatic && effects {
+            // `jsxTemplate(strings, slots)` evaluates every string before the slots; `tsc`'s
+            // `jsx()` calls evaluate in source order. So a slot that runs code is bound before the
+            // strings after it, with the strings before it.
+            true => {
+                for i in t.bound..t.strings.len() {
+                    if !matches!(t.strings[i].kind, H::Lit(_)) {
+                        let s = std::mem::replace(&mut t.strings[i], self.str_lit("", span));
+                        t.strings[i] = self.temp("part", s, &mut t.lets);
+                    }
+                }
+                t.bound = t.strings.len();
+                self.temp("slot", h, &mut t.lets)
+            }
+            false => h,
+        };
         t.slots.push(h);
     }
 

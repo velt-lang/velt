@@ -32,8 +32,15 @@ impl FnCx<'_, '_> {
     ) {
         let span = child_span(c);
         let h = self.child_value(p, c, p.child);
+        if let (true, Some(f)) = (pc.automatic, pc.sole_child) {
+            if !self.cx.ty.is_bottom(h.ty) && !self.text_child(pc, &h) {
+                // The runtime renders it as its `jsx` renders an element's `children` prop.
+                let slot = self.jsx_call(p, f, "jsxSoleChild", vec![h], span);
+                return self.add_slot(p, pc, t, slot);
+            }
+        }
         if self.cx.ty.is_bottom(h.ty)
-            || self.compatible(p.element, h.ty)
+            || (!pc.automatic && self.compatible(p.element, h.ty))
             || self.textness(&h) == Textness::Always
         {
             return self.dynamic_child(p, pc, h, span, t);
@@ -65,7 +72,7 @@ impl FnCx<'_, '_> {
                 let test = self.is_text_test(&v, span);
                 let frag = self.fragment_of(p, v, span);
                 let empty = self.sole_template(p, pc, sole, span);
-                let slot = self.if_expr(test, frag, empty, p.element, span);
+                let slot = self.if_expr(test, frag, empty, pc.slot, span);
                 let slot = self.with_lets(lets, slot);
                 self.add_slot(p, pc, t, slot);
             }
@@ -80,7 +87,7 @@ impl FnCx<'_, '_> {
         }
         let strings_ty = self.cx.ty.array(self.cx.ty.str_);
         let strings = self.mk(H::ArrayLit(vec![s]), strings_ty, span);
-        let slots_ty = self.cx.ty.array(p.element);
+        let slots_ty = self.cx.ty.array(pc.slot);
         let slots = self.mk(H::ArrayLit(vec![]), slots_ty, span);
         self.jsx_call(p, pc.template, "jsxTemplate", vec![strings, slots], span)
     }

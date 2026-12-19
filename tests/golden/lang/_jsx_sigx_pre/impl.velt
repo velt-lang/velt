@@ -1,0 +1,256 @@
+// A sigx-shaped automatic JSX runtime with a small server renderer: `jsx` normalizes children
+// into vnodes (`null`, `true` and `false` among several children are comment placeholders, an
+// array child is a fragment), and `render` writes them as sigx's server renderer does (`<!--t-->`
+// between adjacent text nodes, `<!---->` for a placeholder, a marker after each component). The
+// precompile exports (`jsxTemplate`, `jsxEscape`, `jsxAttr`, `jsxSoleChild`) are re-exported only
+// by `../_jsx_sigx_pre_on/jsx-runtime.velt`; both runtimes render the same markup.
+
+export const Fragment = Symbol.for("sp.Fragment");
+export const Text = Symbol.for("sp.Text");
+export const Comment = Symbol.for("sp.Comment");
+export const Template = Symbol.for("sp.Template");
+
+export type VNode = {
+  type: any;
+  props: Record<string, any>;
+  key: string | number | null;
+  children: VNode[];
+  text: string;
+  strings: string[];
+};
+export type JSXChild = VNode | string | number | boolean | null | undefined | JSXChild[];
+export type JSXText = string | number | boolean | null | undefined;
+
+interface JSXProps {
+  children?: JSXChild;
+  [key: string]: any;
+}
+
+// The host elements `jsx` was called for, in order: what the precompile left as calls.
+export const calls: string[] = [];
+
+function vnode(type: any, props: Record<string, any>, key: string | number | null, children: VNode[]): VNode {
+  return { type, props, key, children, text: "", strings: [] };
+}
+
+function textNode(v: string | number): VNode {
+  const n = vnode(Text, {}, null, []);
+  n.text = typeof v === "string" ? v : String(v);
+  return n;
+}
+
+function isVNode(c: any): bool {
+  return typeof c === "object" && c !== null && !Array.isArray(c) && "type" in c;
+}
+
+export function normalizeChildren(children: any): VNode[] {
+  if (children === null || children === undefined || children === true || children === false) {
+    return [];
+  }
+  if (typeof children === "string" || typeof children === "number") {
+    return [textNode(children)];
+  }
+  if (Array.isArray(children)) {
+    const out: VNode[] = [];
+    for (const c of children as any[]) {
+      out.push(normalizeChild(c));
+    }
+    return out;
+  }
+  if (isVNode(children)) {
+    return [children as VNode];
+  }
+  return [];
+}
+
+export function normalizeChild(c: any): VNode {
+  if (c === null || c === undefined || c === true || c === false) {
+    return vnode(Comment, {}, null, []);
+  }
+  if (typeof c === "string" || typeof c === "number") {
+    return textNode(c);
+  }
+  if (Array.isArray(c)) {
+    return vnode(Fragment, {}, null, normalizeChildren(c));
+  }
+  if (isVNode(c)) {
+    return c as VNode;
+  }
+  return vnode(Comment, {}, null, []);
+}
+
+export function jsx(type: string | Function | typeof Fragment, props: JSXProps | null, key?: string): VNode {
+  const all: Record<string, any> = props ?? {};
+  const k: string | number | null = key ?? null;
+  if (typeof type === "function") {
+    return vnode(type, all, k, []);
+  }
+  if (typeof type === "string") {
+    calls.push(type);
+  }
+  const rest: Record<string, any> = {};
+  for (const name of Object.keys(all)) {
+    if (name !== "children" && name !== "key") {
+      rest[name] = all[name];
+    }
+  }
+  return vnode(type, rest, k, normalizeChildren(all["children"]));
+}
+
+export function jsxs(type: string | typeof Fragment | Function, props?: Record<string, unknown>, key?: string): VNode {
+  return jsx(type, props as any, key);
+}
+
+export function escapeHtml(s: string): string {
+  let out = "";
+  for (const ch of s) {
+    if (ch === "&") out += "&amp;";
+    else if (ch === "<") out += "&lt;";
+    else if (ch === ">") out += "&gt;";
+    else if (ch === '"') out += "&quot;";
+    else if (ch === "'") out += "&#39;";
+    else out += ch;
+  }
+  return out;
+}
+
+function str(value: any): string {
+  return typeof value === "string" ? value : String(value);
+}
+
+export function renderAttr(key: string, value: any): string {
+  if (key === "children" || key === "key" || key === "ref") return "";
+  if (key.startsWith("client:") || key.startsWith("use:")) return "";
+  if (key === "modelModifiers" || key === "model" || key.startsWith("model:")) return "";
+  if (value === null || value === undefined || value === false) return "";
+  if (key === "style") {
+    if (typeof value === "object") {
+      let css = "";
+      for (const name of Object.keys(value)) {
+        const v = value[name];
+        if (v !== null && v !== undefined && v !== "") css += `${name}:${str(v)};`;
+      }
+      return ` style="${escapeHtml(css)}"`;
+    }
+    return ` style="${escapeHtml(str(value))}"`;
+  }
+  if (key === "className") return ` class="${escapeHtml(str(value))}"`;
+  if (key.startsWith("on")) return "";
+  if (value === true) return ` ${key}`;
+  return ` ${key}="${escapeHtml(str(value))}"`;
+}
+
+const voids = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"];
+
+class Walk {
+  out: string = "";
+  lastWasText: bool = false;
+  ids: number = 0;
+
+  text(s: string): void {
+    if (this.lastWasText) this.out += "<!--t-->";
+    this.out += escapeHtml(s);
+    this.lastWasText = true;
+  }
+
+  templateString(s: string): void {
+    if (s.length == 0) return;
+    if (this.lastWasText && !s.startsWith("<")) this.out += "<!--t-->";
+    this.out += s;
+    this.lastWasText = !s.endsWith(">");
+  }
+
+  tag(s: string): void {
+    this.out += s;
+    this.lastWasText = false;
+  }
+
+  node(c: any): void {
+    if (c === null || c === undefined || c === true || c === false) return;
+    if (typeof c === "string" || typeof c === "number") {
+      this.text(str(c));
+      return;
+    }
+    if (Array.isArray(c)) {
+      for (const x of c as any[]) this.node(x);
+      return;
+    }
+    const n = c as VNode;
+    if (n.type === Comment) {
+      this.tag("<!---->");
+    } else if (n.type === Text) {
+      this.text(n.text);
+    } else if (n.type === Fragment) {
+      for (const x of n.children) this.node(x);
+    } else if (n.type === Template) {
+      let i = 0;
+      for (const x of n.children) {
+        this.templateString(n.strings[i]);
+        this.node(x);
+        i++;
+      }
+      this.templateString(n.strings[i]);
+    } else if (typeof n.type === "function") {
+      this.ids++;
+      const id = this.ids;
+      const f = n.type as (props: any) => any;
+      this.node(f(n.props));
+      this.tag(`<!--$c:${id}-->`);
+    } else {
+      const tag = n.type as string;
+      let open = `<${tag}`;
+      for (const name of Object.keys(n.props)) open += renderAttr(name, n.props[name]);
+      this.tag(open + ">");
+      if (voids.includes(tag)) return;
+      for (const x of n.children) this.node(x);
+      this.tag(`</${tag}>`);
+    }
+  }
+}
+
+export function render(c: any): string {
+  const w = new Walk();
+  w.node(c);
+  return w.out;
+}
+
+// The precompile exports, as sigx's `jsx-precompile.ts` defines them.
+export const jsxTextSeparator = "<!--t-->";
+export const jsxSoleEmpty = "";
+export const jsxRuntimeAttributes = "ref model model: modelModifiers use: client:";
+
+export function jsxTemplate(strings: string[], slots: any[]): VNode {
+  const children: VNode[] = [];
+  for (const s of slots) children.push(normalizeChild(s));
+  const n = vnode(Template, {}, null, children);
+  n.strings = strings;
+  return n;
+}
+
+export function jsxEscape(value: JSXText): string {
+  if (value === null || value === undefined || value === true || value === false) return "<!---->";
+  return escapeHtml(str(value));
+}
+
+export function jsxAttr(name: string, value: any): string {
+  return renderAttr(name, value);
+}
+
+export function jsxSoleChild(value: any): VNode {
+  return vnode(Fragment, {}, null, normalizeChildren(value));
+}
+
+declare global {
+  namespace JSX {
+    type Element = VNode;
+    interface IntrinsicAttributes {
+      key?: string | number | null;
+    }
+    interface ElementChildrenAttribute {
+      children: {};
+    }
+    interface IntrinsicElements {
+      [tag: string]: any;
+    }
+  }
+}
