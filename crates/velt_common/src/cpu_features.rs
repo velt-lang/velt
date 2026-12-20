@@ -459,25 +459,23 @@ mod tests {
 
     #[test]
     fn the_start_up_check_names_the_table() {
-        // check.velt's `X86_NAMES` and `ARM_NAMES` name each architecture's bits in word order:
-        // the message and `VELT_CPU_DISABLE` use these names.
+        // check.velt's `namesOf` names each architecture's bits in word order (arm64's literal,
+        // then x86's): the message and `VELT_CPU_DISABLE` use these names.
         let text = std_file("lang/cpu/check.velt");
-        let names = |constant: &str| -> Vec<String> {
-            let at = text
-                .find(&format!("export const {constant}: string ="))
-                .expect(constant);
-            let from = &text[at..][text[at..].find('"').expect("its literal") + 1..];
-            from[..from.find('"').expect("its end")]
-                .split(',')
-                .map(str::to_string)
-                .collect()
-        };
-        for (constant, arch) in [
-            ("X86_NAMES", CpuArch::X86_64),
-            ("ARM_NAMES", CpuArch::Aarch64),
-        ] {
+        let at = text.find("export function namesOf(").expect("namesOf");
+        let body = &text[at..at + text[at..].find("\n}\n").expect("its end")];
+        let lists: Vec<Vec<&str>> = (body.split('"').skip(1).step_by(2))
+            .map(|l| {
+                l.strip_suffix("\\0")
+                    .expect("NUL-terminated")
+                    .split(',')
+                    .collect()
+            })
+            .collect();
+        assert_eq!(lists.len(), 2, "{lists:?}");
+        for (names, arch) in lists.iter().zip([CpuArch::Aarch64, CpuArch::X86_64]) {
             let table: Vec<&str> = by_bit(arch).into_iter().map(|f| f.check_name()).collect();
-            assert_eq!(names(constant), table, "{constant}");
+            assert_eq!(names, &table, "{arch:?}");
         }
     }
 

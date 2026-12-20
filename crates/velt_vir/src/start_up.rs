@@ -9,17 +9,40 @@
 //! cache serves none of these functions compiled for `--cpu`, and again right before code
 //! generation, after `velt_opt` has inlined into them. A function also called after the check
 //! (none in std today) is compiled for the baseline too, which costs it only speed.
+//!
+//! The check's work (std/lang/hooks/cpu_found.velt) is reached through hooks a build may link
+//! prebuilt. The prebuilt object is compiled in a world of its own, a program whose root calls
+//! each hook, and [`mark_prebuilt_baseline`] marks what the entry points of the work reach there:
+//! not what the world's own `cpuStart` reaches, which every other module's world has too.
 
 use crate::vir::{Callee, Const, Operand, Program, Rvalue, Stmt, Terminator};
+use velt_common::std_hooks::prebuilt;
 
 /// The start-up check's entry, by its demangled name (`crate::mangle::demangle`).
 pub const ENTRY: &str = velt_common::std_item!(lang_hooks_cpu, "cpuStart");
 
+/// The hooks of the check's work, by their table names (`std_hooks` `cpu_found`, …).
+const WORK: [&str; 3] = ["cpu_found", "cpu_word_of", "cpu_refuse"];
+
 /// Mark every function the start-up check reaches as `baseline`. Idempotent; a program without
 /// the check (a test's, or one lowered without the hook) is left as it is.
 pub fn mark_baseline(program: &mut Program) {
+    mark_from(program, &|symbol| crate::mangle::demangle(symbol) == ENTRY);
+}
+
+/// In the world of a prebuilt hook module's object, mark every function the entry points of the
+/// start-up check's work reach (`prebuilt::symbol`, after the world's `entry_points`) as
+/// `baseline`: the object of std/lang/hooks/cpu_found.velt. Every other world is left as it is.
+pub fn mark_prebuilt_baseline(program: &mut Program) {
+    mark_from(program, &|symbol| {
+        (symbol.strip_prefix(prebuilt::PREFIX)).is_some_and(|name| WORK.contains(&name))
+    });
+}
+
+/// Mark every function reached from those whose symbol `root` accepts as `baseline`.
+fn mark_from(program: &mut Program, root: &dyn Fn(&str) -> bool) {
     let mut todo: Vec<usize> = (0..program.funcs.len())
-        .filter(|&i| crate::mangle::demangle(&program.funcs[i].symbol) == ENTRY)
+        .filter(|&i| root(&program.funcs[i].symbol))
         .collect();
     let mut seen = vec![false; program.funcs.len()];
     while let Some(i) = todo.pop() {
@@ -135,7 +158,7 @@ mod tests {
             funcs: vec![
                 func("velt_main", &[1, 4], None),
                 func(ENTRY, &[2], Some(3)),
-                func("std/lang/cpu/start::startWith", &[1], None),
+                func("std/lang/cpu/start::checkCpu", &[1], None),
                 func("std/lang/cpu/check::nameOf", &[], None),
                 func("user", &[2], None),
             ],
@@ -155,5 +178,46 @@ mod tests {
         q.funcs.iter_mut().for_each(|f| f.baseline = false);
         mark_baseline(&mut q);
         assert!(q.funcs.iter().all(|f| !f.baseline));
+    }
+
+    /// In the world of a prebuilt object, the entry points of the check's work (by their object
+    /// symbols) and what they reach are start-up code; the world's own `cpuStart`, which every
+    /// world has, and what only it reaches are not, nor another module's entry point.
+    #[test]
+    fn the_checks_work_is_marked_in_its_prebuilt_world() {
+        let mut world = Program {
+            aggs: vec![],
+            funcs: vec![
+                func("velt_main", &[1, 2, 3, 6], None),
+                func("cpu_found", &[4], None),
+                func("cpu_word_of", &[], None),
+                func("cpu_refuse", &[], None),
+                func("std/lang/cpu/check::listed", &[], None),
+                func("number_to_fixed", &[], None),
+                func(ENTRY, &[7], None),
+                func("std/lang/hooks/str_core::strDrop", &[], None),
+            ],
+            externs: vec![],
+            statics: vec![],
+            files: vec![],
+            debug_types: vec![],
+        };
+        let entry = |name: &str| format!("{}{name}", prebuilt::PREFIX);
+        world.funcs[1].symbol = entry("cpu_found");
+        world.funcs[2].symbol = entry("cpu_word_of");
+        world.funcs[3].symbol = entry("cpu_refuse");
+        world.funcs[5].symbol = entry("number_to_fixed");
+        mark_prebuilt_baseline(&mut world);
+        let marked: Vec<bool> = world.funcs.iter().map(|f| f.baseline).collect();
+        assert_eq!(marked, [false, true, true, true, true, false, false, false]);
+        // Another module's world: nothing.
+        let mut other = Program {
+            funcs: vec![func("velt_main", &[1, 2], None), func("x", &[], None)],
+            ..world
+        };
+        other.funcs[1].symbol = entry("number_to_fixed");
+        other.funcs.push(func(ENTRY, &[], None));
+        mark_prebuilt_baseline(&mut other);
+        assert!(other.funcs.iter().all(|f| !f.baseline));
     }
 }

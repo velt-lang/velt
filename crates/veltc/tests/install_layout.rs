@@ -206,9 +206,9 @@ fn an_installed_toolchain_s_hook_objects_are_linked() {
         let (from, err) = run(&off);
         assert_eq!(from, "shipped", "{err}");
         // number_digits for toPrecision, number_shortest, which std's number printing uses,
-        // std's writer of stdout (out_native) and the string core (str_core), whose copy and
-        // drop every program's strings call.
-        assert!(err.contains("prebuilt hooks: 4 objects linked"), "{err}");
+        // std's writer of stdout (out_native), the string core (str_core), whose copy and
+        // drop every program's strings call, and the start-up check's work (cpu_found).
+        assert!(err.contains("prebuilt hooks: 5 objects linked"), "{err}");
     }
     // The cache on (the default, under the home directory): the toolchain's too, every time,
     // linked in place; the cache holds no copy of it.
