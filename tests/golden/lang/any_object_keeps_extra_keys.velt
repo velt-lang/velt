@@ -1,0 +1,52 @@
+// A value converted from `any` to an object type keeps the keys the type doesn't list, as Node's
+// object does (#5360): read back through `any`, listed by `Object.keys`, `for...in`,
+// `JSON.stringify` and `console.log`, found by `in`, copied by a spread, kept when the value goes
+// back to `any`, inside a nested object, and through a generic `T`. Its Node twin is the `.mjs`.
+
+type S = { a?: number };
+type Outer = { inner: S; n: number };
+
+function pass(x: S): any {
+  return x;
+}
+
+function passOuter(x: Outer): any {
+  return x;
+}
+
+function keep<T>(v: any): T {
+  return v as T;
+}
+
+function show(label: string, g: any): void {
+  const seen: string[] = [];
+  for (const k in g) seen.push(k);
+  console.log(label, g.a, g.b, "b" in g, Object.keys(g), seen, JSON.stringify(g));
+}
+
+const lit: any = { a: 1, b: 2 };
+show("literal", pass(lit));
+
+const created: any = Object.create(null);
+created.a = 1;
+created.b = 2;
+show("created", pass(created));
+
+const rec: Record<string, any> = {};
+rec["a"] = 1;
+rec["b"] = 2;
+show("record", pass(rec as any));
+
+const typed: S = lit;
+const back: any = typed;
+show("back", back);
+const spread: any = { ...typed };
+show("spread", spread);
+console.log(typed);
+
+show("generic", keep<S>(lit));
+
+const nested: any = { inner: { a: 1, b: 2 }, n: 3, extra: true };
+const o: any = passOuter(nested);
+show("nested", o.inner);
+console.log(o.extra, Object.keys(o), JSON.stringify(o));

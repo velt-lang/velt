@@ -1,0 +1,37 @@
+// The object built from a record of `any` values for an object type (a program with a `{} as D`
+// fill, here `pick`) keeps the record's keys the type doesn't list, as Node's object does, and
+// stops on none of them (#5360). sigx's server renderer builds a component's `slots` so
+// (`Object.create(null)`, one key per named slot), and a component reading `ctx.slots` sees
+// `{ default?: ... }` unless it declares its named slots; a type that declares them in another
+// order than the keys were set keeps the order they were set in. Its Node twin is the `.mjs`.
+
+function pick<T, K extends keyof T>(o: T, keys: K[]): Pick<T, K> {
+  const r = {} as Pick<T, K>;
+  for (const k of keys) r[k] = o[k];
+  return r;
+}
+console.log(pick({ a: 1, b: "x" }, ["a"]));
+
+type Slots = { default?: () => number[] };
+type Declared = { head?: () => number[]; default?: () => number[] };
+
+function makeSlots(names: string[]): Record<string, any> {
+  const slots: Record<string, any> = Object.create(null);
+  slots.default = () => [1];
+  for (const name of names) slots[name] = () => [2];
+  return slots;
+}
+
+function read(s: Slots): string {
+  const a: any = s;
+  return `${a.head?.()} ${s.default?.()} ${Object.keys(a)}`;
+}
+
+function readDeclared(s: Declared): string {
+  return `${s.head?.()} ${s.default?.()} ${Object.keys(s)}`;
+}
+
+console.log(read(makeSlots([]) as any));
+console.log(read(makeSlots(["head"]) as any));
+console.log(read(makeSlots(["head", "foot"]) as any));
+console.log(readDeclared(makeSlots(["head"]) as any));
