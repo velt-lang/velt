@@ -657,7 +657,14 @@ fn late_wake(checks: bool) {
     let pushed = "  const task = m.ld(n + nd.N_TASK);\n  m.pushStack(task + t.T_WOKEN, n, nd.N_NEXT);\n  if (m.load32(task + t.T_STATE) === t.DONE) {\n    // Pushed too late, as in `wake`.\n";
     let late_here = "  if (t.here() !== m.ld(m.ld(n + nd.N_TASK) + t.T_HOME) && lateWake()) {\n";
     let idle = format!("{late_here}    untilIdle(n);\n  }}\n");
-    let after_root = format!("{late_here}    untilRootEnded();\n  }}\n");
+    let after_root =
+        format!("{late_here}    untilRootEnded();\n    processWrite(2, \"{STAGED}\\n\");\n  }}\n");
+    // A wake from another worker that finds the node finished (worker 1 held up past the
+    // receiver's end) gives its reference back and pushes nothing (`wakeAway`).
+    let finished = "    // Nothing to wake, as `wake` finds.\n    nd.release(n);\n";
+    let finished_said = format!(
+        "    // Nothing to wake, as `wake` finds.\n    if (lateWake()) {{\n      processWrite(2, \"{NOT_STAGED} the node had finished\\n\");\n    }}\n    nd.release(n);\n"
+    );
     let checked = "    // Pushed too late, as in `wake`.\n    wn.giveBackWoken(task);\n";
     // A late wake that finds the node queued gives its reference back and pushes nothing.
     let queued = "    if ((fl & nd.QUEUED) !== 0) {\n      nd.release(n);\n";
@@ -680,6 +687,7 @@ fn late_wake(checks: bool) {
     patch(&mut node, give, &format!("{give}{idle}"));
     patch(&mut node, pushed, &format!("{after_root}{pushed}"));
     patch(&mut node, queued, &queued_said);
+    patch(&mut node, finished, &finished_said);
     if !checks {
         patch(&mut node, checked, "");
     }
@@ -713,11 +721,14 @@ fn late_wake(checks: bool) {
     for run in &runs {
         assert!(run.starts_with("Some(0) got 3\n"), "{run}");
     }
-    // A run whose late wake did not come in the order staged says so (a wait reached its cap, or
-    // the wake found no receiver or the node queued: a loaded machine; #4663) and proves nothing.
-    let staged: Vec<&String> = runs.iter().filter(|r| !r.contains(NOT_STAGED)).collect();
-    for run in runs.iter().filter(|r| r.contains(NOT_STAGED)) {
-        let why = run.lines().find(|l| l.contains(NOT_STAGED)).unwrap_or("");
+    // Only a run whose late wake reached the staged push says so ([`STAGED`]); one that didn't
+    // come in the order staged (a wait reached its cap, or the wake found no receiver, or the node
+    // queued or finished: a loaded machine; #4663) proves nothing, and most say why.
+    let is_staged = |r: &&String| r.contains(STAGED) && !r.contains(NOT_STAGED);
+    let staged: Vec<&String> = runs.iter().filter(is_staged).collect();
+    for run in runs.iter().filter(|r| !is_staged(r)) {
+        let why = run.lines().find(|l| l.contains(NOT_STAGED));
+        let why = why.unwrap_or("its wake did not reach the staged push");
         eprintln!("late_wake({checks}): a run not judged: {why}");
     }
     assert!(
@@ -745,6 +756,10 @@ const LATE_WAKE_RUNS: usize = 6;
 /// What a run of [`LATE_WAKE`] prints on standard error when its late wake did not come in the
 /// order [`late_wake`] stages.
 const NOT_STAGED: &str = "late wake not staged:";
+
+/// What a run of [`LATE_WAKE`] prints on standard error when its late wake reaches the push
+/// [`late_wake`] stages (after `rootEnd`): only such a run is judged.
+const STAGED: &str = "late wake staged, pushing";
 
 /// For sched_node_wake.velt's copy ([`late_wake`]): the late wake is told by its mark (bit 4 of
 /// the process static `ENV_OWN`, which only velt's own two variables use; a `give` is an export,
