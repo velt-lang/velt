@@ -227,6 +227,13 @@ fn one_context_stubs(cx: &mut Ctx) -> Vec<DefId> {
         if !f.source.is_some() || whole || super::walks(cx, d) {
             continue;
         }
+        // A method or accessor of a class the walk doesn't reach stays checked: lowering builds
+        // the glue of every class with values (the `any` tables read each one's accessors), and
+        // the walk models that only for the classes it reaches (an `any` read of an `Error`
+        // reaches `DOMException.code`).
+        if f.owner.is_some_and(|o| !super::walks(cx, o)) {
+            continue;
+        }
         let Some(Def::Fn(checked)) = cx.defs[i].as_ref() else {
             continue;
         };

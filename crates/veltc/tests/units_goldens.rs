@@ -218,11 +218,16 @@ fn a_check_in_one_context_infers_std_s_error_types_alone() {
 /// absent and std functions its walk doesn't reach are stubs, as in the app's stage of a check by
 /// units (`lazy_std::units_stubs`, #5128): lowering never lowers `Record`'s keyed getter with the
 /// error types of a program's `Map.get` override that throws, and the build stays in one context.
+/// Methods of the classes the walk doesn't reach stay checked: an `any` read of an `Error`'s
+/// members reaches `DOMException`'s accessors.
 #[test]
 fn a_check_in_one_context_lowers_no_std_code_the_program_never_reaches() {
     run_units(
         "1",
-        &["lang/map_override_get_throws_stringify"],
+        &[
+            "lang/map_override_get_throws_stringify",
+            "lang/any_error_member_reads",
+        ],
         Fallback::Fails,
     );
 }
