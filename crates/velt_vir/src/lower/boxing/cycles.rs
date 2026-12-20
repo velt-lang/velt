@@ -100,6 +100,17 @@ impl Cx<'_> {
         self.hir.hooks_demanded.contains(index)
     }
 
+    /// Is `ty` a cycle-capable class the collector tracks from its allocation (std's cycles.velt):
+    /// not yet one that is also weakly held, lock-set or freezable (their count words carry
+    /// other marks), nor one the trace glue cannot walk.
+    pub(in crate::lower) fn tracked_class(&mut self, ty: TyId) -> bool {
+        self.cycle_class(ty)
+            && self.traceable(ty)
+            && !self.lock_counted(ty)
+            && !self.freezable(ty)
+            && !self.weak_capable(ty)
+    }
+
     /// Is `ty` a class whose hierarchy the last pass closed as cycle-capable? Its release then
     /// goes through the cycle collector's sequence (`release_cycle`), in a program that has it.
     pub(in crate::lower) fn cycle_class(&self, ty: TyId) -> bool {

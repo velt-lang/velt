@@ -296,6 +296,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.switch_to(unique);
         // Moved out of a `read` callback: no longer the reader's own (locks.rs).
         self.leave_read(p.clone(), ty);
+        // Moved to another task: out of this task's tracked set (std's cycles.velt).
+        if self.cx.tracked_class(ty) {
+            let obj = super::super::hook_calls::ty::USize::arg(self.as_usize(p.clone()));
+            super::super::hook_calls::cycle_untrack(
+                self,
+                super::super::hook_calls::Construct::Cycles,
+                obj,
+            )
+            .emit(self);
+        }
         self.unless_kept_before(p.clone(), done, entered);
         let pp = self.operand_place(p, Ty::Ptr);
         let value = proj(&pp, Proj::Deref(payload));

@@ -1,106 +1,69 @@
-// velt/lang/hooks (internal): the cycle collector's root sets (cycles.velt; docs/internals/design/
-// cycles.md "Possible roots"). A root set belongs to a task (or to a thread outside every task:
-// `#cycles-owner`) and is made by its first possible root, so a task that never records one
-// costs nothing but a null test at its end. It holds the possible roots as pairs (object,
-// descriptor), and the number of roots that starts a collection.
+// velt/lang/hooks (internal): the cycle collector's tracked sets (cycles.velt; docs/internals/
+// design/cycles.md). A tracked set belongs to a task (or to a thread outside every task:
+// `#cycles-owner`) and is made by the first tracked object it allocates, so a task that makes
+// none costs nothing but a null test at its end. It holds every cycle-capable object the task
+// made and has not freed or sent away, as pairs (object, descriptor); each object's word before
+// its count holds its pair's index (`TRACKED_AT`), so leaving the set is a swap with the last
+// pair. It also counts the objects made since its last collection, net of those freed, and the
+// count that starts the next one.
 //
-// A root set is a block of the C library's (weak_mem.velt `alloc`), outside the leak counters,
-// as the collector's graph is.
+// A tracked set is a block of the C library's (weak_mem.velt `alloc`), outside the leak counters.
 
-import { alloc, free, ld, st, vat, vecAt, vecFree, vecLen, vecPop, vecPush } from "./weak_mem";
+import { alloc, free, ld, st, vecFree, vecLen, vecPush } from "./weak_mem";
 import { ownerSet, setOwnerSet } from "#cycles-owner";
 
-/** The roots: a vector of pairs (object, descriptor). */
-export const RS_ENTRIES: usize = 0;
-/** The number of roots that starts a collection. */
-export const RS_THRESHOLD: usize = 8;
-/** A collection of this set is running (a release it causes never starts another). */
-export const RS_BUSY: usize = 16;
-const RS: usize = 24;
+/** The tracked objects: a vector of pairs (object, descriptor). */
+export const TS_ENTRIES: usize = 0;
+/** Objects made since the last collection, net of those freed (never below 0). */
+export const TS_NEW: usize = 8;
+/** The value of `TS_NEW` that starts a collection. */
+export const TS_THRESHOLD: usize = 16;
+/** A collection of this set is running (no other starts, and no object leaves the set). */
+export const TS_BUSY: usize = 24;
+const TS: usize = 32;
 
-/** The first threshold, and the most it grows to (cycles.md "A collection"). */
+/** The word before an object's count: its pair's index in its owner's set. */
+export const TRACKED_AT: usize = 16;
+/** The index of an object in no set (made during a transfer, or sent away). */
+export const UNTRACKED: usize = 0xffff_ffff_ffff_ffff;
+
+/** The first threshold; after a collection, twice the objects it left (at least this). */
 export const FIRST_THRESHOLD: usize = 4096;
-const MOST_THRESHOLD: usize = 1 << 22;
 
-/** A new, empty root set. */
+/** A new, empty tracked set. */
 export function newSet(): usize {
-  const rs = alloc(RS);
-  st(rs + RS_THRESHOLD, FIRST_THRESHOLD);
-  return rs;
+  const ts = alloc(TS);
+  st(ts + TS_ENTRIES, 0);
+  st(ts + TS_NEW, 0);
+  st(ts + TS_THRESHOLD, FIRST_THRESHOLD);
+  st(ts + TS_BUSY, 0);
+  return ts;
 }
 
-/** The running owner's root set, made when it has none. */
+/** The running owner's tracked set, made when it has none. */
 export function ownSet(): usize {
-  let rs = ownerSet();
-  if (rs === 0) {
-    rs = newSet();
-    setOwnerSet(rs);
+  let ts = ownerSet();
+  if (ts === 0) {
+    ts = newSet();
+    setOwnerSet(ts);
   }
-  return rs;
+  return ts;
 }
 
-/** The roots recorded in `rs`. */
-export function rootCount(rs: usize): usize {
-  return vecLen(rs + RS_ENTRIES) / 2;
+/** The objects tracked in `ts`. */
+export function trackedCount(ts: usize): usize {
+  return vecLen(ts + TS_ENTRIES) / 2;
 }
 
-/** Records object `o` (descriptor `d`) in `rs`; whether `rs` reached its threshold. */
-export function record(rs: usize, o: usize, d: usize): bool {
-  vecPush(rs + RS_ENTRIES, o);
-  vecPush(rs + RS_ENTRIES, d);
-  return ld(rs + RS_BUSY) === 0 && rootCount(rs) >= ld(rs + RS_THRESHOLD);
+/** Adds object `o` (descriptor `d`) to `ts`. */
+export function add(ts: usize, o: usize, d: usize): void {
+  st(o - TRACKED_AT, trackedCount(ts));
+  vecPush(ts + TS_ENTRIES, o);
+  vecPush(ts + TS_ENTRIES, d);
 }
 
-/**
- * Removes object `o`'s pair from `rs` when it is the newest one; whether it was. A possible root
- * whose last reference goes soon after it was recorded (a value shared for a moment) is usually
- * the newest.
- */
-export function popIfLast(rs: usize, o: usize): bool {
-  const f = rs + RS_ENTRIES;
-  const n = vecLen(f);
-  if (n === 0 || vecAt(f, n - 2) !== o) {
-    return false;
-  }
-  vecPop(f);
-  vecPop(f);
-  return true;
-}
-
-/** Takes the roots of `rs` (a vector of pairs, or 0), leaving it empty for new ones. */
-export function takeRoots(rs: usize): usize {
-  const v = ld(rs + RS_ENTRIES);
-  st(rs + RS_ENTRIES, 0);
-  return v;
-}
-
-/** The pair `i` of a vector of roots. */
-export function rootAt(v: usize, i: usize): usize {
-  return vat(v, i * 2);
-}
-
-/** The descriptor of pair `i` of a vector of roots. */
-export function descAt(v: usize, i: usize): usize {
-  return vat(v, i * 2 + 1);
-}
-
-/**
- * Adapts `rs`'s threshold after a collection that traversed `traced` objects and freed `freed`
- * (Nim's ORC): doubled while a collection frees less than a quarter of what it looks at, so a
- * long-lived graph is not traversed again and again; back toward the first one when it frees
- * more than half.
- */
-export function adapt(rs: usize, traced: usize, freed: usize): void {
-  const th = ld(rs + RS_THRESHOLD);
-  if (freed * 4 < traced && th < MOST_THRESHOLD) {
-    st(rs + RS_THRESHOLD, th * 2);
-  } else if (freed * 2 > traced && th > FIRST_THRESHOLD) {
-    st(rs + RS_THRESHOLD, th / 2);
-  }
-}
-
-/** Gives back an empty root set's block. */
-export function dropSet(rs: usize): void {
-  vecFree(rs + RS_ENTRIES);
-  free(rs);
+/** Gives back an empty tracked set's block. */
+export function dropSet(ts: usize): void {
+  vecFree(ts + TS_ENTRIES);
+  free(ts);
 }

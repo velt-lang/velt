@@ -449,6 +449,25 @@ impl FnLower<'_, '_> {
     /// A new (uninitialized) object of class `ty`: counted when the class is (boxing/).
     pub(super) fn object_alloc(&mut self, ty: TyId) -> Operand {
         let oa = Ty::Agg(self.cx.obj_agg(ty));
+        if self.cx.tracked_class(ty) {
+            let (size, align) = self.cx.size_align(oa);
+            let header = super::rc::tracked_header(align);
+            let p = self.counted_alloc_with(size, header, header);
+            // Zeroed: a collection may start before its constructor has written every field
+            // (one of them allocated), and trace glue skips a null reference.
+            self.push_stmt(crate::vir::Stmt::MemSet {
+                dst: p.clone(),
+                byte: super::cint(0, Ty::U8),
+                len: super::cint(i128::from(size), Ty::U64),
+            });
+            let desc = self.cx.cycle_desc(ty);
+            let desc = super::glue::static_addr(desc);
+            let obj = super::hook_calls::ty::USize::arg(self.as_usize(p.clone()));
+            let desc = super::hook_calls::ty::USize::arg(self.as_usize(desc));
+            super::hook_calls::cycle_track(self, super::hook_calls::Construct::Cycles, obj, desc)
+                .emit(self);
+            return p;
+        }
         if self.cx.counted(ty) {
             self.counted_alloc_of(oa, ty)
         } else {
@@ -462,6 +481,14 @@ impl FnLower<'_, '_> {
             return self.gen_object_free(ptr);
         }
         let oa = Ty::Agg(self.cx.obj_agg(ty));
+        if self.cx.tracked_class(ty) {
+            let (size, align) = self.cx.size_align(oa);
+            let header = super::rc::tracked_header(align);
+            let obj = super::hook_calls::ty::USize::arg(self.as_usize(ptr.clone()));
+            super::hook_calls::cycle_untrack(self, super::hook_calls::Construct::Cycles, obj)
+                .emit(self);
+            return self.counted_free_with(ptr, size, header, header);
+        }
         if self.cx.counted(ty) {
             self.counted_free(ptr, oa);
         } else {

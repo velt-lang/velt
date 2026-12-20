@@ -27,6 +27,12 @@ fn counted_header(align: u32) -> i128 {
     COUNT.max(i128::from(align))
 }
 
+/// The header of a tracked cycle-capable object (boxing/cycles.rs `tracked_class`): the count,
+/// and before it the object's index in its owner's tracked set (std's cycles.velt).
+pub(super) fn tracked_header(align: u32) -> i128 {
+    (2 * COUNT).max(i128::from(align))
+}
+
 /// The `LOCAL` bit of a lock-set object's count word (std's read_mode.velt), and its count
 /// without it.
 pub(super) const LOCAL: i128 = 1 << 62;
@@ -218,16 +224,8 @@ impl FnLower<'_, '_> {
         weak: bool,
         last: impl FnOnce(&mut Self),
     ) {
-        // A cycle-capable class: the collector's sequence. Not yet one that is also weakly held
-        // (std's `cycleRelease` leaves `RC_WEAK` objects to step E) or lock-set (step D): those
-        // keep their release, and a cycle through them is not collected yet; nor yet one with a
-        // vtable, whose descriptor glue must go through its object's table (a subclass).
-        if !weak && self.cx.cycle_class(ty) && self.cx.traceable(ty) && !self.cx.lock_counted(ty) {
-            let desc = self.cx.cycle_desc(ty);
-            let desc = super::glue::static_addr(desc);
-            let frozen = self.cx.freezable(ty);
-            return self.release_cycle(p, desc, frozen, last);
-        }
+        // A tracked cycle-capable class keeps the plain release: the collector finds its garbage
+        // among the objects it tracks from their allocation (`object_alloc`), not at releases.
         if self.cx.freezable(ty) {
             // Never lock-set (boxing/locks.rs): the count compared without the frozen bit.
             return match weak {
@@ -542,60 +540,6 @@ impl FnLower<'_, '_> {
         self.switch_to(cold);
         let obj = ty::USize::arg(self.as_usize(p));
         let gone = hooks::weak_release(self, Construct::Weak, obj)
-            .emit(self)
-            .op();
-        self.branch(gone, last_bb, join);
-        self.switch_to(last_bb);
-        last(self);
-        self.goto(join);
-        self.switch_to(join);
-    }
-
-    /// The release of a cycle-capable object (#3119; cycles.md "The collector"), `desc` its
-    /// descriptor's address. A count above `BUFFERED + 1` (buffered and still shared) is
-    /// decremented inline: one signed compare, which also sends `RC_WEAK` and `RC_GATED` words to
-    /// the cold path. A count of exactly 1 (unique, not buffered) is the last reference. Anything
-    /// else is std's `cycleRelease`, which buffers the object as a possible root, or keeps a
-    /// buffered object's block for the next collection at its last reference; it answers true
-    /// when the caller drops and frees the object (`last`). `frozen`: a freezable type's, whose
-    /// tests leave out the frozen bit, which a decrement keeps.
-    pub(super) fn release_cycle(
-        &mut self,
-        p: Operand,
-        desc: Operand,
-        frozen: bool,
-        last: impl FnOnce(&mut Self),
-    ) {
-        let c = self.count_place(p.clone());
-        let n = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(c.clone())));
-        let t = match frozen {
-            true => self.rvalue_temp(
-                Ty::U64,
-                Rvalue::Binary(
-                    BinOp::BitAnd,
-                    n.clone(),
-                    cint(!super::frozen_mark::FROZEN, Ty::U64),
-                ),
-            ),
-            false => n.clone(),
-        };
-        let s = self.rvalue_temp(Ty::I64, Rvalue::Cast(t.clone(), Ty::I64));
-        let shared = Rvalue::Binary(BinOp::Gt, s, cint(BUFFERED + 1, Ty::I64));
-        let shared = self.rvalue_temp(Ty::Bool, shared);
-        let (dec_bb, other, join) = (self.new_block(), self.new_block(), self.new_block());
-        self.branch(shared, dec_bb, other);
-        self.switch_to(dec_bb);
-        let m = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Sub, n, cint(1, Ty::U64)));
-        self.assign(c, Rvalue::Use(m));
-        self.goto(join);
-        self.switch_to(other);
-        let one = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, t, cint(1, Ty::U64)));
-        let (last_bb, cold) = (self.new_block(), self.new_block());
-        self.branch(one, last_bb, cold);
-        self.switch_to(cold);
-        let obj = ty::USize::arg(self.as_usize(p));
-        let desc = ty::USize::arg(self.as_usize(desc));
-        let gone = hooks::cycle_release(self, Construct::Cycles, obj, desc)
             .emit(self)
             .op();
         self.branch(gone, last_bb, join);

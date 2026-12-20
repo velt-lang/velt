@@ -65,6 +65,12 @@ macro_rules! with_weak_hooks {
             /// last reference of an unbuffered object (the caller drops and frees it).
             cycle_release => lang_hooks_cycles, "cycleRelease", sig((usize, usize) -> bool), lowered,
                 constructs(Cycles);
+            /// A tracked cycle-capable object made: `(obj, descriptor)`, put in its owner's set.
+            cycle_track => lang_hooks_cycles, "cycleTrack", sig((usize, usize) -> void), lowered,
+                constructs(Cycles);
+            /// A tracked object freed or moved to another task: `(obj)`, out of its owner's set.
+            cycle_untrack => lang_hooks_cycles, "cycleUntrack", sig((usize) -> void), lowered,
+                constructs(Cycles);
             /// The normal end, module state dropped: the root set outside every task collected.
             cycles_exit => lang_hooks_cycles, "cyclesExit", sig(() -> void), lowered,
                 constructs(Cycles);
