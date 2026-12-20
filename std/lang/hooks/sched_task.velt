@@ -384,7 +384,8 @@ export const YROUND_ARMED: usize = 1;
 /**
  * While a round is marked (`E_YROUND`): the polls left until the I/O tick, which `E_TICK` (1, so
  * that each poll's countdown asks whether the round is reached) does not count then
- * (sched_yield_round.velt `lookNow`).
+ * (sched_yield_round.velt `lookNow`). With sched_yield_round.velt `YTICK_PUT_OFF` set, the round's
+ * countdown already ran out once and its look was put off (sched_yield_round.velt `putOff`).
  */
 export const E_YTICK: usize = 1160;
 /**

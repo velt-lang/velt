@@ -254,4 +254,64 @@ describe("a round of yields (#4459)", () => {
       }
     },
   );
+
+  it(
+    "puts the look off once when the countdown runs out before the round is reached (#4630)",
+    () => {
+      const e = m.zeroed(t.E_SIZE);
+      const iob = m.zeroed(IO_BLOCK);
+      const a = m.zeroed(TASK);
+      const b = m.zeroed(TASK);
+      try {
+        m.st(e + t.E_IO, iob);
+        // A round marked with 1 poll left of the I/O interval (an idle round's look left it so),
+        // and another yielder ahead of the round's first task.
+        m.st(e + t.E_HEAD, b);
+        m.st(e + t.E_TICK, 1);
+        m.st(e + t.E_YROUND, t.YROUND_ARMED);
+        yr.yielded(e, a);
+        expect(m.ld(e + t.E_YROUND)).toBe(a);
+        expect(m.ld(e + t.E_YTICK)).toBe(1);
+        // The countdown ran out: the look is put off, the round keeps its mark, and the countdown
+        // goes on from a whole interval.
+        expect(yr.lookNow(e)).toBe(true);
+        expect(yr.putOff(e, 61)).toBe(true);
+        expect(yr.marked(e)).toBe(true);
+        expect(m.ld(e + t.E_YROUND)).toBe(a);
+        expect(m.ld(e + t.E_TICK)).toBe(1);
+        expect(m.ld(e + t.E_YTICK)).toBe(yr.YTICK_PUT_OFF | 61);
+        // The polls count down below the bit.
+        expect(yr.lookNow(e)).toBe(false);
+        expect(m.ld(e + t.E_YTICK)).toBe(yr.YTICK_PUT_OFF | 60);
+        // Once the round is reached its own look comes.
+        m.st(e + t.E_HEAD, a);
+        expect(yr.lookNow(e)).toBe(true);
+        expect(yr.putOff(e, 61)).toBe(false);
+        // Never reached (its task left the queue another way): the second time the countdown
+        // runs out the look comes.
+        m.st(e + t.E_HEAD, b);
+        m.st(e + t.E_YTICK, yr.YTICK_PUT_OFF | 1);
+        expect(yr.lookNow(e)).toBe(true);
+        expect(yr.putOff(e, 61)).toBe(false);
+        // A write due before the countdown ran out: put off with the polls left.
+        m.st(e + t.E_YTICK, 5);
+        m.st(iob + io.IO_DUE, 1);
+        expect(yr.lookNow(e)).toBe(true);
+        expect(yr.putOff(e, 61)).toBe(true);
+        expect(m.ld(e + t.E_YTICK)).toBe(yr.YTICK_PUT_OFF | 4);
+        // An idle round's look reads the countdown below the bit.
+        m.st(iob + io.IO_DUE, 0);
+        m.st(e + t.E_HEAD, a);
+        m.st(e + t.E_YTICK, yr.YTICK_PUT_OFF | 7);
+        if (pk.roundIdle(e)) {
+          expect(m.ld(e + t.E_TICK)).toBe(6);
+        }
+      } finally {
+        m.release(e, t.E_SIZE);
+        m.release(iob, IO_BLOCK);
+        m.release(a, TASK);
+        m.release(b, TASK);
+      }
+    },
+  );
 });

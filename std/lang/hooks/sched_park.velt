@@ -27,6 +27,7 @@ import * as sp from "./sched_spread";
 import * as t from "./sched_task";
 import * as tick from "./sched_tick";
 import * as wk from "./sched_wake";
+import * as yr from "./sched_yield_round";
 
 /**
  * May worker `e` (its park word up, nothing queued) sleep? Worker 0 decides the program's end
@@ -267,7 +268,7 @@ export function timersAny(e: usize): bool {
  */
 @inline("always")
 export function roundIdle(e: usize): bool {
-  const n = m.ld(e + t.E_YTICK) - 1;
+  const n = (m.ld(e + t.E_YTICK) & ~yr.YTICK_PUT_OFF) - 1;
   if (n === 0 || !quietNow(e)) {
     return false;
   }
