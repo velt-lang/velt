@@ -21,7 +21,7 @@
 use velt_vir::vir::{AggLayout, Function, Local, Place, Proj, Rvalue, Stmt, Ty};
 
 use crate::locals::Usage;
-use crate::srclocs::{prepend_stmts, retain_stmts};
+use crate::srclocs::retain_stmts;
 use crate::visit::{derefs, places_mut, stmt_places, term_places, PlaceUse};
 
 /// Remove dead stores and unused locals; returns whether anything changed.
@@ -129,12 +129,10 @@ fn remove_dead_stores(aggs: &[AggLayout], func: &mut Function) -> bool {
         .filter_map(|l| zero_init(aggs, l, func.locals[l.0 as usize].ty))
         .filter(|s| !func.blocks[0].stmts.contains(s))
         .collect();
-    if !inits.is_empty() {
-        // After CFG simplification the entry block can be a loop header: the inits must run
-        // once, before it, or they would clobber a loop-carried value.
-        crate::noalias::fresh_entry(func);
-        prepend_stmts(func, 0, inits);
-    }
+    // After CFG simplification the entry block can be a loop header: the inits must run once,
+    // before it, or they would clobber a loop-carried value (`fresh`). A poll function gets them
+    // after its dispatch, on the arms that reach a read (`entry_inits`).
+    crate::entry_inits::add_entry_inits(func, inits, true);
     changed
 }
 

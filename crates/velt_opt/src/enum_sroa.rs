@@ -21,7 +21,6 @@ use rustc_hash::FxHashMap;
 use velt_vir::vir::{AggId, AggLayout, Function, Local, LocalDecl, Place, Proj, Stmt, Ty};
 
 use crate::locals::Usage;
-use crate::srclocs::prepend_stmts;
 use crate::sroa::zero;
 use crate::visit::{places_mut, stmt_places, term_places};
 
@@ -112,7 +111,7 @@ pub(crate) fn run(aggs: &[AggLayout], func: &mut Function) -> bool {
             proj: p.proj[n..].to_vec(),
         };
     });
-    prepend_stmts(func, 0, inits);
+    crate::entry_inits::add_entry_inits(func, inits, false);
     true
 }
 

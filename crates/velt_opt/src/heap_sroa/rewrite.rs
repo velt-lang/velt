@@ -12,7 +12,7 @@ use velt_vir::vir::{
 use super::flow::Update;
 use super::webs::{moved, Webs};
 use super::Allocator;
-use crate::srclocs::{prepend_stmts, push_stmt, rewrite_stmts};
+use crate::srclocs::{push_stmt, rewrite_stmts};
 use crate::sroa::zero;
 use crate::visit::places_mut;
 
@@ -99,7 +99,7 @@ pub(super) fn apply(
     });
     let mut inits = std::mem::take(&mut zeros.inits);
     inits.extend(entry);
-    prepend_stmts(func, 0, inits);
+    crate::entry_inits::add_entry_inits(func, inits, false);
 }
 
 /// How a statement involves the webs.

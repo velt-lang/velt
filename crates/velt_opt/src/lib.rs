@@ -137,6 +137,7 @@ mod debug_kept;
 mod decided_tests;
 mod divisions;
 mod dropped_zeros;
+mod entry_inits;
 mod enum_sroa;
 mod fits_pair;
 mod frame_slots;

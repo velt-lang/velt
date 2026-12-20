@@ -22,7 +22,7 @@ use velt_vir::vir::{
 };
 
 use crate::locals::Usage;
-use crate::srclocs::{prepend_stmts, rewrite_stmts};
+use crate::srclocs::rewrite_stmts;
 use crate::visit::{stmt_operands, stmt_operands_mut, term_operands, term_operands_mut};
 
 /// Nested aggregates are split at most this many levels deep.
@@ -84,7 +84,7 @@ fn split_once(aggs: &[AggLayout], func: &mut Function) -> bool {
         rewrite_stmts(func, bi, |s, out| split.stmt(s, out));
     }
     places_mut_terms(func, &split);
-    prepend_stmts(func, 0, entry_inits);
+    crate::entry_inits::add_entry_inits(func, entry_inits, false);
     true
 }
 
