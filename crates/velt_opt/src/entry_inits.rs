@@ -51,9 +51,14 @@ pub(crate) fn add_entry_inits(func: &mut Function, inits: Vec<Stmt>, fresh: bool
     if sunk.is_empty() {
         return;
     }
-    let index: rustc_hash::FxHashMap<Local, usize> =
-        sunk.iter().enumerate().map(|(i, (l, _))| (*l, i)).collect();
-    let words = sunk.len().div_ceil(64);
+    // One bit per local: several inits may write one local (fields of an aggregate), and each of
+    // them goes where its local is named.
+    let mut index: rustc_hash::FxHashMap<Local, usize> = rustc_hash::FxHashMap::default();
+    for (l, _) in &sunk {
+        let n = index.len();
+        index.entry(*l).or_insert(n);
+    }
+    let words = index.len().div_ceil(64);
     // Per block: which of the sunk locals it names.
     let names: Vec<Vec<u64>> = func
         .blocks
@@ -76,9 +81,11 @@ pub(crate) fn add_entry_inits(func: &mut Function, inits: Vec<Stmt>, fresh: bool
         let need = reachable_names(func, t, &names, words);
         let stmts: Vec<Stmt> = sunk
             .iter()
-            .enumerate()
-            .filter(|(i, _)| need[i / 64] >> (i % 64) & 1 == 1)
-            .map(|(_, (_, s))| s.clone())
+            .filter(|(l, _)| {
+                let i = index[l];
+                need[i / 64] >> (i % 64) & 1 == 1
+            })
+            .map(|(_, s)| s.clone())
             .collect();
         if stmts.is_empty() {
             continue;

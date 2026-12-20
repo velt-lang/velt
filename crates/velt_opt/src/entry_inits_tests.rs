@@ -125,3 +125,15 @@ fn an_init_that_reads_a_local_stays_in_the_entry_block() {
     assert_eq!(inits, vec![zero_c]);
     assert_eq!(f.blocks[to_start.0 as usize].term, Terminator::Goto(start));
 }
+
+#[test]
+fn every_init_of_a_local_moves_with_it() {
+    // Two inits write fields of one local (an aggregate's zeros): both go to the arms that reach
+    // it, not only the last.
+    let (mut f, [a, b, _], _) = poll();
+    let f0 = Stmt::Assign(field(a, 0), Rvalue::Use(int(0, Ty::I64)));
+    let f1 = Stmt::Assign(field(a, 1), Rvalue::Use(int(0, Ty::I64)));
+    add_entry_inits(&mut f, vec![f0.clone(), zero(b), f1.clone()], true);
+    assert_eq!(arm(&f, 0).1, vec![f0, zero(b), f1]);
+    assert_eq!(arm(&f, 1).1, vec![zero(b)]);
+}
