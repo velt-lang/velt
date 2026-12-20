@@ -12,7 +12,7 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 build() { # side velt std
   mkdir -p "$WORK/$1"
-  cp "$HERE/package.velt" "$HERE/counter.velt" "$HERE/probe.velt" "$WORK/$1/"
+  cp "$HERE/package.velt" "$HERE/_counter.velt" "$HERE/probe.velt" "$WORK/$1/"
   (cd "$WORK/$1" && VELT_STD="$3" "$2" build --release probe.velt -o "$WORK/probe-$1") >/dev/null 2>"$WORK/build-$1" ||
     { cat "$WORK/build-$1"; exit 1; }
 }

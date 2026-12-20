@@ -2,7 +2,7 @@
 // worker's handler bumps its counter `n` times (argument), so a run's instructions grow by
 // `n * workers` accesses. run.sh takes two `n` and divides the difference.
 import { installOnWorkers, workerCount } from "velt/task";
-import { bump } from "./counter";
+import { bump } from "./_counter";
 
 async function main() {
   const n = parseInt(process.argv[process.argv.length - 1]);

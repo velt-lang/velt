@@ -1,8 +1,8 @@
 import type { Package } from "velt/package";
 
-// The process-state probe (#5224): `counter.velt` keeps one copy for the whole process.
+// The process-state probe (#5224): `_counter.velt` keeps one copy for the whole process.
 export const pkg: Package = {
   name: "process-state-probe",
   version: "0.1.0",
-  workers: { process: ["counter.velt"] },
+  workers: { process: ["_counter.velt"] },
 };
