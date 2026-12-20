@@ -814,7 +814,7 @@ jobs:
   # (bench/compile/scale/yard_gate.py). A stage more than 3% over the base fails, more than 0.5%
   # warns in the summary, and the head over the nightly's budgets fails as the nightly would.
   # Labels, read when the job runs (a re-run keeps the event's labels): `ci:yardstick-accepted`,
-  # which only the owner or the coordinator gives, accepts a head over the budgets when no stage
+  # which only the owner or a maintainer gives, accepts a head over the budgets when no stage
   # grew more than 3%; `ci:yardstick-100k` measures the debug build at 100k lines too, where a
   # growth with the program's size shows (#5205: +2.3% at 10k, +8.8% at 100k). Only changes to the
   # front end, the checker, lowering, the optimizer or std run it (crates/xtask/src/yardstick_gate.rs):
