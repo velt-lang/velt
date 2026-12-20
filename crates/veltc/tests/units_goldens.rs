@@ -106,6 +106,20 @@ fn run_by_units(goldens: &[&str]) {
 /// [`run_by_units`] in the mode `VELT_UNITS` gives: `"2"` with std a unit of its own, `"1"` with
 /// std and the program checked in one context.
 fn run_by_units_in(mode: &str, goldens: &[&str]) {
+    run_units(mode, goldens, Fallback::Allowed);
+}
+
+/// Whether a build that falls back to whole-program (`velt-units: built whole-program`) fails
+/// the test: its output is Node's either way.
+#[derive(PartialEq)]
+enum Fallback {
+    Allowed,
+    Fails,
+}
+
+/// [`run_by_units_in`], with a fallback to a whole-program build failing the test as `fallback`
+/// says.
+fn run_units(mode: &str, goldens: &[&str], fallback: Fallback) {
     let dir = test_dir::TestDir::new();
     let mut failed = String::new();
     for g in goldens {
@@ -138,6 +152,9 @@ fn run_by_units_in(mode: &str, goldens: &[&str]) {
         let err = String::from_utf8_lossy(&ran.stderr).into_owned();
         if err.contains("writes to frozen definitions") {
             failed += &format!("{g}: writes std's frozen unit:\n{err}\n");
+        }
+        if fallback == Fallback::Fails && err.contains("velt-units: built whole-program") {
+            failed += &format!("{g}: built whole-program:\n{err}\n");
         }
     }
     assert!(failed.is_empty(), "{failed}");
@@ -195,6 +212,19 @@ fn a_check_in_one_context_asks_only_the_std_code_the_program_has() {
 #[test]
 fn a_check_in_one_context_infers_std_s_error_types_alone() {
     run_by_units_in("1", &["lang/map_override_get_throws"]);
+}
+
+/// In a check of both units in one context, std code of modules the program doesn't load is
+/// absent and std functions its walk doesn't reach are stubs, as in the app's stage of a check by
+/// units (`lazy_std::units_stubs`, #5128): lowering never lowers `Record`'s keyed getter with the
+/// error types of a program's `Map.get` override that throws, and the build stays in one context.
+#[test]
+fn a_check_in_one_context_lowers_no_std_code_the_program_never_reaches() {
+    run_units(
+        "1",
+        &["lang/map_override_get_throws_stringify"],
+        Fallback::Fails,
+    );
 }
 
 /// A check in one context reports the program's closures that cross and modify what they captured,

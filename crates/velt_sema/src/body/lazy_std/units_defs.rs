@@ -8,6 +8,7 @@
 use rustc_hash::FxHashSet;
 
 use crate::ctx::{Ctx, Item};
+use crate::defs::DefInfo;
 use crate::hir::DefId;
 
 /// The definitions below `n` an analysis whose answer depends on the std code a program has
@@ -96,6 +97,9 @@ pub(crate) fn defs_of_modules(cx: &Ctx, kind: u8, keep: &dyn Fn(usize) -> bool) 
 /// unchecked; the functions stubbed. Neither the function nor its record is decoded: a program
 /// that reads none of them pays for none.
 pub(crate) fn units_stubs(cx: &mut Ctx) -> Vec<DefId> {
+    if cx.units && cx.units_stage == crate::units::Stage::Both && cx.both_std_end > 0 {
+        return super::program_walk(cx, one_context_stubs);
+    }
     if cx.units_stage != crate::units::Stage::App || cx.lazy.check_all {
         return vec![];
     }
@@ -128,6 +132,117 @@ pub(crate) fn units_stubs(cx: &mut Ctx) -> Vec<DefId> {
             cx.defs.put_stub(i, stub);
             out.push(d);
         }
+    }
+    out
+}
+
+/// In a check of both units in one context (#5128), whether definition `d` is std's, of a module
+/// the program doesn't load (the last walk's `Lazy::units_loaded_memo`, [`one_context_stubs`]): its
+/// functions are absent there, and a class of it has no values (`finalize::build_defs`), as
+/// [`exists`] says of the app's stage of `VELT_UNITS=2`.
+pub(crate) fn one_context_unloaded(cx: &Ctx, d: DefId) -> bool {
+    if !(cx.units && cx.units_stage == crate::units::Stage::Both && cx.both_std_end > 0) {
+        return false;
+    }
+    if d.0 >= cx.both_std_end {
+        return false;
+    }
+    let m = match &cx.info[d.0 as usize] {
+        DefInfo::Adt(a) => a.module,
+        DefInfo::Fn(f) => f.module,
+        DefInfo::Global(g) => g.module,
+        _ => return false,
+    };
+    module_unloaded(cx, m)
+}
+
+/// Is std module `m` one the last units walk found the program doesn't load?
+fn module_unloaded(cx: &Ctx, m: usize) -> bool {
+    !cx.lazy.units_loaded_memo.get(m).copied().unwrap_or(true)
+}
+
+/// [`units_stubs`] in a check of both units in one context (#5128): every std function is
+/// checked there, also those the program never reaches, whose error types were inferred
+/// without the program's (`throws::infer_all`). As the app's stage of `VELT_UNITS=2` has them,
+/// a std function or constant of a module the program doesn't load is absent
+/// (`finalize::mark_absent`), and a std function with a body that the program's walk doesn't
+/// reach is a stub with the error and return types it has. Lowering takes an absent or
+/// unchecked std hook as not live (velt_vir `std_hook_live`), so it never lowers such a body
+/// with error types the program's code no longer matches (a `Map.get` override that throws
+/// called by `Record`'s keyed getter).
+fn one_context_stubs(cx: &mut Ctx) -> Vec<DefId> {
+    use crate::hir::Def;
+    if cx.lazy.check_all {
+        return vec![];
+    }
+    super::prepare_walk(cx);
+    let loaded = |cx: &Ctx, m: usize| !module_unloaded(cx, m);
+    // The C exports stay in the program's list (lowering names them by their index there); one
+    // the walk doesn't reach is unchecked, and lowering leaves it out, as
+    // [`units_unreached_hooks`] has std's in the app's stage of a check by units. So are the
+    // executor's, the host's and module_blocks.velt's hooks the walk doesn't reach.
+    let exported: FxHashSet<DefId> = cx.c_exports.iter().map(|e| e.def).collect();
+    let lists = [
+        super::SCHED_HOOKS,
+        super::HOST_HOOKS,
+        super::MODULE_HOOKS,
+        super::share_off::SHARE_OFF_HOOKS,
+    ];
+    let hooks: FxHashSet<DefId> = (lists.iter().flat_map(|l| l.iter()))
+        .filter_map(|name| match cx.std_def(name) {
+            Some(Item::Def(d)) => Some(d),
+            _ => None,
+        })
+        .collect();
+    let mut out = vec![];
+    for i in 0..(cx.both_std_end as usize).min(cx.info.len()) {
+        let d = DefId(i as u32);
+        if let DefInfo::Global(g) = &cx.info[i] {
+            if !loaded(cx, g.module) {
+                cx.defs.mark_absent(i);
+            }
+            continue;
+        }
+        let DefInfo::Fn(f) = &cx.info[i] else {
+            continue;
+        };
+        if exported.contains(&d) || hooks.contains(&d) {
+            if !super::walks(cx, d) {
+                if !loaded(cx, f.module) {
+                    cx.defs.mark_absent(i);
+                }
+                out.push(d);
+            }
+            continue;
+        }
+        if !loaded(cx, f.module) {
+            // Which definition a "not definition N" of lowering's is (as `finalize::mark_absent`).
+            if std::env::var_os("VELT_UNITS_ABSENT").is_some() {
+                eprintln!("velt-units: absent {i} {}", f.name);
+            }
+            cx.defs.mark_absent(i);
+            continue;
+        }
+        let whole = (cx.lazy.modules.get(f.module)).is_some_and(|l| l.whole);
+        if !f.source.is_some() || whole || super::walks(cx, d) {
+            continue;
+        }
+        let Some(Def::Fn(checked)) = cx.defs[i].as_ref() else {
+            continue;
+        };
+        let (throws, ret) = (checked.throws, checked.ret);
+        if cx.lazy.check_only {
+            cx.defs.mark_absent(i);
+            out.push(d);
+            continue;
+        }
+        let mut stub = super::fn_stub(cx, d);
+        if let Def::Fn(s) = &mut stub {
+            s.throws = throws;
+            s.ret = ret;
+        }
+        cx.defs.put_stub(i, stub);
+        out.push(d);
     }
     out
 }
