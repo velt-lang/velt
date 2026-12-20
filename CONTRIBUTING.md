@@ -433,7 +433,8 @@ opening it.
   velt_opt or std also runs the build-speed yardstick against its base (`pr-yardstick`:
   `velt check` and a debug build at 10k lines; `ci:yardstick-100k` adds 100k): a stage more
   than 3% slower per line fails, more than 0.5% is a warning in the job's summary for the
-  review, and the nightly's budgets apply as they do there. When a pull
+  review, and the nightly's budgets apply as they do there (one main is over already only
+  warns: the nightly reports it). When a pull
   request is approved, the maintainer who approves it adds the label `ci:approved`, which starts
   those checks (a push starts none; run `scripts/check.sh` locally),
   and adds it to the **merge queue** in the same step (`gh pr merge <n> --auto`): the queue runs the whole gate against the pull

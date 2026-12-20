@@ -812,7 +812,8 @@ jobs:
   # program under callgrind, with the pull request's velt and std and with its base's
   # (the merge commit's first parent), both measured by the head's yardstick
   # (bench/compile/scale/yard_gate.py). A stage more than 3% over the base fails, more than 0.5%
-  # warns in the summary, and the head over the nightly's budgets fails as the nightly would.
+  # warns in the summary, and the head over the nightly's budgets fails as the nightly would,
+  # unless the base is over that budget too (main is: a warning, the nightly reports it).
   # Labels, read when the job runs (a re-run keeps the event's labels): `ci:yardstick-accepted`,
   # which only the owner or a maintainer gives, accepts a head over the budgets when no stage
   # grew more than 3%; `ci:yardstick-100k` measures the debug build at 100k lines too, where a

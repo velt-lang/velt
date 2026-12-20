@@ -39,8 +39,20 @@ fn debug_run(dir: &Path, lower: u64, tiny: u64) {
 }
 
 /// The gate on a base whose `lower` is 100,000 instructions per line and a head with `lower`
-/// and `tiny`, against a budget of `budget` for the head's `lower`.
+/// and `tiny`, against a budget of `budget` for `lower`.
 fn gate(name: &str, lower: u64, tiny: u64, budget: u64, accepted: bool) -> Option<Output> {
+    gate_on(name, 100_000, lower, tiny, budget, accepted)
+}
+
+/// `gate` on a base whose `lower` is `base` instructions per line.
+fn gate_on(
+    name: &str,
+    base: u64,
+    lower: u64,
+    tiny: u64,
+    budget: u64,
+    accepted: bool,
+) -> Option<Output> {
     let Some(python) = python() else {
         assert!(
             std::env::var_os("CI").is_none(),
@@ -51,7 +63,7 @@ fn gate(name: &str, lower: u64, tiny: u64, budget: u64, accepted: bool) -> Optio
     };
     let dir = std::env::temp_dir().join(format!("xtask-yard-gate-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    debug_run(&dir.join("base"), 100_000, 100);
+    debug_run(&dir.join("base"), base, 100);
     debug_run(&dir.join("head"), lower, tiny);
     let budgets = dir.join("budgets.tsv");
     std::fs::write(
@@ -116,8 +128,9 @@ fn a_growth_past_three_percent_fails_and_no_acceptance_covers_it() {
 
 #[test]
 fn the_heads_budgets_fail_unless_accepted() {
-    // No growth against the base, but 5% over the budget (tolerance 3%).
-    let Some(out) = gate("budget", 100_000, 100, 95_000, false) else {
+    // 2% over the base (a warning), which takes it 4% over the budget (tolerance 3%) that the
+    // base was 2% over.
+    let Some(out) = gate("budget", 102_000, 100, 98_000, false) else {
         return;
     };
     let t = text(&out);
@@ -126,12 +139,41 @@ fn the_heads_budgets_fail_unless_accepted() {
         t.contains("::error title=yardstick::debug 10000 instr:lower"),
         "{t}"
     );
-    let Some(out) = gate("budget-accepted", 100_000, 100, 95_000, true) else {
+    let Some(out) = gate("budget-accepted", 102_000, 100, 98_000, true) else {
         return;
     };
     let t = text(&out);
     assert!(out.status.success(), "{t}");
     assert!(t.contains("(accepted: ci:yardstick-accepted)"), "{t}");
+}
+
+#[test]
+fn a_budget_main_is_over_already_only_warns() {
+    // The base 5% over the budget (tolerance 3%), and the head a little over the base: main's
+    // excess, which the nightly reports, does not fail every pull request in the area.
+    let Some(out) = gate_on("main-over", 105_000, 105_100, 100, 100_000, false) else {
+        return;
+    };
+    let t = text(&out);
+    assert!(out.status.success(), "{t}");
+    assert!(!t.contains("::error"), "{t}");
+    assert!(
+        t.contains(
+            "::warning title=yardstick::debug 10000 instr:lower: 105100 over budget 100000 (+3%) \
+             (main is over it too: the nightly's)"
+        ),
+        "{t}"
+    );
+    // A growth past the bar still fails.
+    let Some(out) = gate_on("main-over-large", 105_000, 109_000, 100, 100_000, true) else {
+        return;
+    };
+    let t = text(&out);
+    assert!(!out.status.success(), "{t}");
+    assert!(
+        t.contains("::error title=yardstick::debug 10k instr:lower: +3.81% against the base"),
+        "{t}"
+    );
 }
 
 #[test]
