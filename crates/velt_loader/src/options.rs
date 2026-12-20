@@ -68,7 +68,8 @@ pub struct LoadOptions<'a> {
     /// check that has std's unit on disk. A file the snapshot lacks is parsed whole.
     pub std_skeletons: bool,
     /// Parse std's function bodies whole even where the check could decode them when it reaches
-    /// them (`velt_sema::lazy_bodies`): the language server, whose features read std's bodies.
+    /// them (`velt_sema::lazy_bodies`): the language server, whose features read std's bodies,
+    /// and a check by units, whose std unit keeps them.
     pub full_std_bodies: bool,
 }
 
