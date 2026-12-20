@@ -236,9 +236,12 @@ impl Collector<'_, '_> {
                 self.ev.deep.extend(r.iter().copied());
                 self.ev.modified.extend(r);
             }
-            // Weak evidence in every program, a known closure's changes aside: what reads
-            // `mutable` must not depend on whether the program reads a `shared` (`mutation`).
-            if bits.is_some() || !in_root_memory(a) {
+            // Weak evidence in every program, also for what a known closure changes: what reads
+            // `mutable` must not depend on whether the program reads a `shared` (`mutation`),
+            // which decides whether the closure is known at all, and a param a known closure
+            // writes is not read-only for the body (#5345: `readonly frozen` on `q` for
+            // `const KK = (q) => { q.c = … }; function r2(q) { KK(q); }`).
+            if !in_root_memory(a) {
                 continue;
             }
             if let Some(l) = place_root(a) {
