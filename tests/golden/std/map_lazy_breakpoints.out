@@ -1,0 +1,17 @@
+empty 0 undefined false false 0
+empty walk 0 0 
+empty cleared 0 []
+copy of empty 1 0 x
+clone of empty 1 2 0
+drained 0 undefined 
+refilled 2 back,again 1
+after clear 1 after-clear
+pop during loop a,b,d a,b,d
+compact during loop 0,1,2,3,4,5,36,37,38,39,100 11
+clear during loop p,r r
+held first h1
+held rest h3 true
+nulls 8 n1=1,n2=null,n4=null,n5=5,n7=7,n8=null,n10=null,n11=11
+compact behind loop b0,b1,b2,b3,b4,b5,b6,b7,b8,b9,b10,b11,b12,b13,b14,b15,b16,b17,b18,b19,b20,b21,b22,b23,b24,b25,b26,b27,b28,b29,b30,b31,b32,b33,b34,b35,b36,b37,b38,x 19
+bare 0 {} false
+spread {"a":1,"b":2,"c":3} {"z":26} 0
