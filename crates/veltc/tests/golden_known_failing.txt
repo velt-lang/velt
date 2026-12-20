@@ -10,7 +10,6 @@
 
 tests/golden/lang/promise_race_running_call.velt                   #3079
 tests/golden/lang/rwlock_read_tasks_stop.velt                      #2917 os=macos,windows
-tests/golden/std/abort_signal_identity.velt                        #3011
 tests/golden/std/fetch_abort_custom_reason.velt                    #3005
 tests/golden/std/timer_spawned_busy.velt                           #2916 os=macos,windows
 # Fail only by units in one context (`VELT_UNITS=1`, #2943): std lowers code that locks a `Mutex`
