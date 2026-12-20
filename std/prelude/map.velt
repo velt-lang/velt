@@ -74,9 +74,10 @@ export class Map<K, V> implements ReadonlySetLike<K> {
   // Counts renumberings: compactions, pops of the newest entry, clears (see the header).
   private renumbers: u64 = 0;
   // Sequence-number breakpoints, ascending: from position `seqPos[k]` on, an entry's sequence
-  // number is its position plus `seqOff[k]`. Empty, or starting at position 0.
-  private seqPos: usize[] = [];
-  private seqOff: usize[] = [];
+  // number is its position plus `seqOff[k]`. Null (no breakpoints: most maps never need one)
+  // until a renumbering needs one, else starting at position 0; both null or both non-empty.
+  private seqPos: usize[] | null = null;
+  private seqOff: usize[] | null = null;
 
   /**
    * A map holding `entries` (like JS `new Map(entries)`), in order; a later entry with the same
