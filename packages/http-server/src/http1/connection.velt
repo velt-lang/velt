@@ -149,7 +149,7 @@ export async function connection<E>(
         first = false;
       }
       // One clock read per batch: the Date header and the time limits.
-      const now = res.tick();
+      const now = res.date.tick();
       if (headStart < 0) {
         headStart = now;
       }

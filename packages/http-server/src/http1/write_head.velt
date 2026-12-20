@@ -52,8 +52,7 @@ export function writeHead(
       out.bytes(r.parts.serverDate);
     }
   }
-  const date = r.date;
-  out.bytes(date);
+  out.bytes(r.date.bytes);
   if (!r.hasType && !noContent) {
     out.bytes(r.parts.typeHead);
     if (custom != null) {

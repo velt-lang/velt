@@ -10,7 +10,6 @@
 // bytes are still to be sent, so a fast producer waits for a slow client (backpressure); a
 // client that went away makes it throw and aborts the request's signal (cancellation).
 
-import { utf8Encode } from "velt/encoding";
 import { BodyStream } from "velt/net/http";
 import { TcpStream } from "velt/net";
 import { WebSocket, WebSocketKeepAlive } from "velt/net/websocket";
@@ -22,6 +21,7 @@ import { HttpResponse } from "../response";
 import { SourceHold } from "../source_hold";
 import { lastChunk, oneChunk, pieceLength, writePiece } from "./chunks";
 import { ClientEnd, ClientWatch } from "./client_watch";
+import { DateValue } from "./date_value";
 import { FieldBuf } from "./fields_buf";
 import { Head } from "./head";
 import { HeadParts, TYPE_BYTES, TYPE_HTML, TYPE_JSON, TYPE_SSE, TYPE_TEXT } from "./head_parts";
@@ -38,9 +38,8 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
   out: Out = new Out();
   /** The fixed parts of a head: the server's, shared by its connections (`Limits.parts`). */
   parts: shared<HeadParts>;
-  /// The `Date` header value for `dateSecond` (`tick`).
-  date: u8[] = [];
-  private dateSecond: i64 = -1;
+  /// The `Date` header value: `date.tick()` gives the time now, and a new value once a second.
+  date: DateValue = new DateValue();
   /** The head of the request being answered (its `Expect: 100-continue` state). */
   request: Head;
   statusCode: number = 200;
@@ -335,17 +334,6 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
     if (send) {
       await this.flush();
     }
-  }
-
-  /** The time now, and the `Date` value for the responses of this batch (once a second). */
-  tick(): i64 {
-    const now = Date.now();
-    const second = (now / 1000) as i64;
-    if (second != this.dateSecond) {
-      this.dateSecond = second;
-      this.date = utf8Encode(new Date(now).toUTCString());
-    }
-    return now as i64;
   }
 
   /** Writes what is buffered to the connection; a failure aborts `signal()`. */
