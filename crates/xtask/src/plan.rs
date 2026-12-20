@@ -79,8 +79,8 @@ pub struct Plan {
     pub sweep: Sweep,
     /// The files velt_fmt's corpus tests format, if they run.
     pub fmt_corpus: Sweep,
-    /// `every_golden_compiles_with_variables` (crates/veltc/tests/debug_vars.rs) checks every
-    /// golden, not its sample: the code describing variables changed ([`DEBUG_VARS_CODE`]).
+    /// The `every_golden_compiles_with_variables` shards (crates/veltc/tests/debug_vars.rs) check
+    /// every golden, not their sample: the code describing variables changed ([`DEBUG_VARS_CODE`]).
     pub debug_vars_all: bool,
     /// The WebAssembly goldens (`veltc::wasm_goldens`, every golden built twice more and run
     /// under wasmtime: about half of the test time) run with all of `veltc`'s tests. A change
