@@ -80,6 +80,7 @@ impl<'m> Ctx<'m> {
             anon: FxHashMap::default(),
             readonly_twins: FxHashMap::default(),
             array_twins: FxHashMap::default(),
+            erase_twins: Default::default(),
             readonly_widening: vec![],
             any_unknown_views: false,
             never_call_memo: FxHashMap::default(),
