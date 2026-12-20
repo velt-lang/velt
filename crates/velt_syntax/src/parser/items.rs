@@ -67,7 +67,7 @@ impl<'a> Parser<'a> {
             items.push(self.suppressed_error_import());
         }
         if self.c_async {
-            items.push(self.native_call_import());
+            items.extend(self.native_call_imports());
         }
         if self.c_complete {
             items.extend(self.native_complete_imports());
