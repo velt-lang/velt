@@ -10,8 +10,8 @@ source line of the head against the base:
 - more than `--warn` percent (0.5) over it is a warning: callgrind counts exactly, so a small
   growth is real, and the review decides on it;
 - the head over the nightly's budgets (budgets.tsv, with their tolerance) fails as the nightly
-  would. `--accepted` (the pull request's `ci:yardstick-accepted` label, which the owner or the
-  coordinator gives) turns that into a warning, unless a stage grew past `--fail`: such a
+  would. `--accepted` (the pull request's `ci:yardstick-accepted` label, which the owner or a
+  maintainer gives) turns that into a warning, unless a stage grew past `--fail`: such a
   growth is the owner's to accept.
 
 Stages under 1% of a run's instructions are not compared, as in yardstick.py. Prints a Markdown

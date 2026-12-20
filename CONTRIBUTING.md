@@ -432,7 +432,11 @@ opening it.
   pushing, or close and reopen the pull request). A change to velt_sema's `throws/`, the
   site_vars test or its programs also compares every program with and without error-set
   variables (`pr-site-vars`, 4 shards, about 16 minutes), not the one in 8 the other runs
-  compare. When a pull
+  compare. A change to velt_syntax, velt_sema, velt_vir,
+  velt_opt or std also runs the build-speed yardstick against its base (`pr-yardstick`:
+  `velt check` and a debug build at 10k lines; `ci:yardstick-100k` adds 100k): a stage more
+  than 3% slower per line fails, more than 0.5% is a warning in the job's summary for the
+  review, and the nightly's budgets apply as they do there. When a pull
   request is approved, the maintainer who approves it adds the label `ci:approved`, which starts
   those checks (a push starts none; run `scripts/check.sh` locally),
   and adds it to the **merge queue** in the same step (`gh pr merge <n> --auto`): the queue runs the whole gate against the pull
