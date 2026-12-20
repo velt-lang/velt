@@ -2,12 +2,15 @@
 // A `for...of` over an array reached through objects (`cur.next`, `g.root.next`) reads the
 // array where it is when the body leaves alive everything that holds it, and holds a reference
 // of its own when the body may let it go. Both read the same elements: a BFS, a loop through a
-// narrowed field, one that unlinks what it visits, and one whose body drops the last holder of
-// the array it walks.
+// narrowed field, one that unlinks what it visits, one whose body drops the last holder of the
+// array it walks, and loops whose body replaces the array through another reference to its
+// holder (an alias, an element's link back to it) while the elements are still read.
 class Node {
   v: number;
+  depth: number = -1;
   up: Node | null = null;
   next: Node[] = [];
+  bag: Bag | null = null;
   constructor(v: number) {
     this.v = v;
   }
@@ -15,6 +18,20 @@ class Node {
 
 class Graph {
   root: Node | null = null;
+}
+
+class Bag {
+  items: Node[] = [];
+}
+
+function bag(n: number): Bag {
+  const b = new Bag();
+  for (let i = 1; i <= n; i++) {
+    const x = new Node(i * 10);
+    x.bag = b;
+    b.items.push(x);
+  }
+  return b;
 }
 
 function grid(n: number): Node {
@@ -31,19 +48,18 @@ function grid(n: number): Node {
 }
 
 function bfs(start: Node): number {
-  const seen: Node[] = [start];
-  const depth: number[] = [0];
+  start.depth = 0;
+  const queue: Node[] = [start];
   let head = 0;
   let s = 0;
-  while (head < seen.length) {
-    const cur = seen[head];
-    const d = depth[head];
+  while (head < queue.length) {
+    const cur = queue[head];
     head++;
     for (const nb of cur.next) {
-      if (!seen.includes(nb)) {
-        seen.push(nb);
-        depth.push(d + 1);
-        s += nb.v * (d + 1);
+      if (nb.depth < 0) {
+        nb.depth = cur.depth + 1;
+        queue.push(nb);
+        s += nb.v * nb.depth;
       }
     }
   }
@@ -78,6 +94,27 @@ function dropsHolder(g: Graph): number {
   return s;
 }
 
+function aliasWrite(h: Bag): number {
+  const a = h;
+  let s = 0;
+  for (const x of h.items) {
+    a.items = [];
+    s += x.v;
+  }
+  return s;
+}
+
+function backLinkWrite(h: Bag): number {
+  let s = 0;
+  for (const x of h.items) {
+    if (x.bag !== null) {
+      x.bag.items = [];
+    }
+    s += x.v;
+  }
+  return s;
+}
+
 function main(): void {
   const root = grid(12);
   console.log(bfs(root));
@@ -94,6 +131,10 @@ function main(): void {
   const d = new Graph();
   d.root = grid(6);
   console.log(dropsHolder(d), d.root === null);
+  const b1 = bag(3);
+  console.log(aliasWrite(b1), b1.items.length);
+  const b2 = bag(4);
+  console.log(backLinkWrite(b2), b2.items.length);
 }
 
 main();
