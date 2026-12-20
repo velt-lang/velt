@@ -99,6 +99,44 @@ export function cycleUntrack(obj: usize): void {
   }
 }
 
+/**
+ * A tracked object `obj` (descriptor `desc`) in no set was released and is still shared (sent
+ * from another task, or left by one that ended): it joins the running owner's set, and so does
+ * every object in no set that it reaches, so a cycle among them is found again.
+ */
+@noInline
+export function cycleAdopt(obj: usize, desc: usize): void {
+  if (xferActive()) {
+    return;
+  }
+  const set = ownSet();
+  const c = alloc(C);
+  st(c + C_ENTRIES, 0);
+  st(c + C_N, 0);
+  st(c + C_REFS, set);
+  st(c + C_MODE, ADOPT);
+  st(c + C_STACK, 0);
+  ts.add(set, obj, desc);
+  let stack = vpush(0, obj);
+  stack = vpush(stack, desc);
+  st(c + C_STACK, stack);
+  while (vlen(ld(c + C_STACK)) !== 0) {
+    const d = vecPop(c + C_STACK);
+    const o = vecPop(c + C_STACK);
+    const t = ld(d + D_TRACE);
+    if (t !== 0) {
+      // SAFETY: as in `trace`: the object's trace glue, calling `visit` with this context.
+      unsafe {
+        addressCall3(t, o, fnAddress(visit), c);
+      }
+    }
+  }
+  if (ld(c + C_STACK) !== 0) {
+    free(ld(c + C_STACK));
+  }
+  free(c);
+}
+
 /** Takes object `obj`, pair `i` of `set`, out of it: the last pair moves into its place. */
 function leave(set: usize, obj: usize, i: usize): void {
   const e = ld(set + ts.TS_ENTRIES);
@@ -178,17 +216,30 @@ const C_STACK: usize = 32;
 const C: usize = 40;
 const SUBTRACT: usize = 0;
 const MARK: usize = 1;
+/** `cycleAdopt`'s walk: `C_REFS` holds the set, `C_STACK` pairs (object, descriptor). */
+const ADOPT: usize = 2;
 
 /**
  * `visit(ctx, child, trace)`: trace glue's report of a strong reference. A child of this set has
  * its count of outside references lowered (`SUBTRACT`) or is marked live and queued (`MARK`).
  */
 function visit(ctx: u64, child: u64, t: u64): void {
-  if (child === 0 || descOf(t as usize) === 0) {
+  if (child === 0) {
+    return;
+  }
+  const d = descOf(t as usize);
+  if (d === 0) {
     return;
   }
   const c = ctx as usize;
   const o = child as usize;
+  if (ld(c + C_MODE) === ADOPT) {
+    if (ld(o - ts.TRACKED_AT) === ts.UNTRACKED) {
+      ts.add(ld(c + C_REFS), o, d);
+      st(c + C_STACK, vpush(vpush(ld(c + C_STACK), o), d));
+    }
+    return;
+  }
   const j = ld(o - ts.TRACKED_AT);
   const e = ld(c + C_ENTRIES);
   if (j >= ld(c + C_N) || vat(e, j * 2) !== o) {

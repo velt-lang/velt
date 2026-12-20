@@ -12,6 +12,7 @@
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::{Glue, SLOT_TRANSFER};
+use crate::lower::hook_calls::HookTy;
 use crate::lower::job::Job;
 use crate::lower::operand::proj;
 use crate::lower::rw_calls::LockCall;

@@ -39,9 +39,6 @@ pub(super) const LOCAL: i128 = 1 << 62;
 /// The `STORED` bit (std's read_mode.velt): a reader's object stored outside every read.
 pub(super) const STORED: i128 = 1 << 61;
 const COUNT_MASK: i128 = LOCAL - 1;
-/// The cycle collector's `RC_BUFFERED` bit (rt_abi.md "Count word"): the object is a possible
-/// root in a root set, its count left above 0 since the last collection.
-pub(super) const BUFFERED: i128 = 1 << 59;
 
 impl FnLower<'_, '_> {
     /// `isUnique(x)` (hir `Intrinsic::IsUnique`): whether `x`, a class instance, array or boxed
@@ -224,8 +221,14 @@ impl FnLower<'_, '_> {
         weak: bool,
         last: impl FnOnce(&mut Self),
     ) {
-        // A tracked cycle-capable class keeps the plain release: the collector finds its garbage
-        // among the objects it tracks from their allocation (`object_alloc`), not at releases.
+        // A tracked cycle-capable class: the plain release, the collector finding its garbage
+        // among the objects it tracks from their allocation (`object_alloc`); an object in no
+        // set (sent from another task) joins this task's when it stays shared.
+        if !weak && self.cx.tracked_class(ty) {
+            let desc = self.cx.cycle_desc(ty);
+            let desc = super::glue::static_addr(desc);
+            return self.release_tracked(p, desc, last);
+        }
         if self.cx.freezable(ty) {
             // Never lock-set (boxing/locks.rs): the count compared without the frozen bit.
             return match weak {
@@ -543,6 +546,41 @@ impl FnLower<'_, '_> {
             .emit(self)
             .op();
         self.branch(gone, last_bb, join);
+        self.switch_to(last_bb);
+        last(self);
+        self.goto(join);
+        self.switch_to(join);
+    }
+
+    /// The release of a tracked cycle-capable object (#3119), `desc` its descriptor's address: a
+    /// count of 1 is the last reference (`last`); any other is decremented, and an object in no
+    /// tracked set (`UNTRACKED` in the word before its count: sent from another task) is adopted
+    /// by this task's (std's `cycleAdopt`, cold).
+    fn release_tracked(&mut self, p: Operand, desc: Operand, last: impl FnOnce(&mut Self)) {
+        let c = self.count_place(p.clone());
+        let n = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(c.clone())));
+        let one = Rvalue::Binary(BinOp::Eq, n.clone(), cint(1, Ty::U64));
+        let one = self.rvalue_temp(Ty::Bool, one);
+        let (last_bb, dec_bb, join) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(one, last_bb, dec_bb);
+        self.switch_to(dec_bb);
+        let m = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Sub, n, cint(1, Ty::U64)));
+        self.assign(c, Rvalue::Use(m));
+        let at = Rvalue::Binary(BinOp::PtrAdd, p.clone(), cint(-2 * COUNT, Ty::I64));
+        let Operand::Copy(at) = self.rvalue_temp(Ty::Ptr, at) else {
+            ice("a temp is a place");
+        };
+        let i = Rvalue::Use(Operand::Copy(proj(&at, Proj::Deref(Ty::U64))));
+        let i = self.rvalue_temp(Ty::U64, i);
+        let none = Rvalue::Binary(BinOp::Eq, i, cint(i128::from(u64::MAX), Ty::U64));
+        let none = self.rvalue_temp(Ty::Bool, none);
+        let adopt = self.new_block();
+        self.branch(none, adopt, join);
+        self.switch_to(adopt);
+        let obj = ty::USize::arg(self.as_usize(p));
+        let desc = ty::USize::arg(self.as_usize(desc));
+        hooks::cycle_adopt(self, Construct::Cycles, obj, desc).emit(self);
+        self.goto(join);
         self.switch_to(last_bb);
         last(self);
         self.goto(join);

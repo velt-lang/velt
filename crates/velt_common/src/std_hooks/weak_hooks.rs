@@ -71,6 +71,10 @@ macro_rules! with_weak_hooks {
             /// A tracked object freed or moved to another task: `(obj)`, out of its owner's set.
             cycle_untrack => lang_hooks_cycles, "cycleUntrack", sig((usize) -> void), lowered,
                 constructs(Cycles);
+            /// A tracked object in no set released and still shared: `(obj, descriptor)`, it and
+            /// the objects in no set it reaches join the running owner's set.
+            cycle_adopt => lang_hooks_cycles, "cycleAdopt", sig((usize, usize) -> void), lowered,
+                constructs(Cycles);
             /// The normal end, module state dropped: the root set outside every task collected.
             cycles_exit => lang_hooks_cycles, "cyclesExit", sig(() -> void), lowered,
                 constructs(Cycles);

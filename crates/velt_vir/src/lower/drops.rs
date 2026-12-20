@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use velt_sema::hir::{LocalId, TyId, TyKind};
 
+use super::hook_calls::HookTy;
 use super::rt::Rt;
 use super::{ice, DropEntry, FnLower, Glue, LState, Scope, ScopeKind, Work};
 use crate::vir::{self, Const, Operand, Place, Rvalue, Ty};
