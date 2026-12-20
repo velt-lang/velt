@@ -118,19 +118,28 @@ static APPEND_SYMBOLS: LazyLock<[(String, String); 8]> = LazyLock::new(|| {
     })
 });
 
-/// std's `strConcat` (`Some(false)`: it reads its arguments and writes only its result) or
-/// `strAppend` (`Some(true)`: it writes the string its first argument points to and reads the
-/// other), prebuilt or compiled in; `None` for any other symbol.
-pub(crate) fn concat_or_append(symbol: &str) -> Option<bool> {
-    let [append, concat, ..] = &*APPEND_SYMBOLS;
+/// What one of std's string building hooks writes ([`builds`]).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Builds {
+    /// `strAppend(s, t)`: the string `s` points to; it reads `t`.
+    Append,
+    /// `strConcat(a, b, out)`: the string at `out`; it reads `a` and `b`.
+    Concat,
+    /// A builder's hook: the builders and strings its pointers point to.
+    Builder,
+}
+
+/// Which of std's string building hooks `symbol` is (`strAppend`, `strConcat` or a builder's
+/// hook), prebuilt or compiled in; `None` for any other symbol. They run no code of the program
+/// and write nothing but what [`Builds`] says and buffers of their own.
+pub(crate) fn builds(symbol: &str) -> Option<Builds> {
     let is = |(entry, mangled): &(String, String)| symbol == entry || instance_of(symbol, mangled);
-    if is(concat) {
-        Some(false)
-    } else if is(append) {
-        Some(true)
-    } else {
-        None
-    }
+    let at = APPEND_SYMBOLS.iter().position(is)?;
+    Some(match at {
+        0 => Builds::Append,
+        1 => Builds::Concat,
+        _ => Builds::Builder,
+    })
 }
 
 /// Is `symbol` std's `strAppend`, `strConcat` or a builder hook, prebuilt or compiled in?

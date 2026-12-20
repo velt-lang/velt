@@ -41,6 +41,8 @@
 //! Where lowering's test of the string's words in front of each such call can be made once in
 //! front of the loop, a copy of the loop without the calls runs for ASCII text ([`ascii`]).
 
+use std::sync::LazyLock;
+
 use velt_vir::math::{CHAR_CODE_AT_ENTRY, CHAR_CODE_AT_FROM_ENTRY};
 use velt_vir::vir::{
     AggLayout, BinOp, BlockId, Callee, Const, ExternId, FuncId, Function, Inline, Local, LocalDecl,
@@ -51,13 +53,20 @@ use crate::invariant_reads::natural_loops;
 use crate::locals::place_ty;
 use crate::map_probe::region::{predecessors, Dominators};
 use crate::noalias::add_block;
-use crate::str_hooks::{is_clone_symbol, is_drop_symbol};
+use crate::str_hooks::{is_clone_symbol, is_drop_symbol, Builds};
 use crate::visit::successors_mut;
 
 /// std's `charCodeAt` of text that is not ASCII, by its qualified name.
 const WIDE: &str = velt_common::std_hook!(string_char_code_at);
 /// std's `charCodeAt` stepping from a unit it read before.
 const FROM: &str = velt_common::std_hook!(string_char_code_at_from);
+/// `s.slice(a, b)` of text that is not ASCII, and the cut it makes: they read `s` (and write the
+/// thread's last translation and its breadcrumbs, as `charCodeAtFrom` does) and write their result.
+const SLICE_WIDE: &str = velt_common::std_hook!(string_slice);
+const CUT_WIDE: &str = velt_common::std_item!(lang_string_positions, "cutWide");
+/// `sliceWide`'s prebuilt entry point.
+static SLICE_ENTRY: LazyLock<String> =
+    LazyLock::new(|| format!("{}string_slice", velt_common::std_hooks::prebuilt::PREFIX));
 
 /// `charCodeAtFrom`'s `at` and `p` when there is nothing to step from (positions.velt `NO_UNIT`,
 /// `NO_POS`).
@@ -99,10 +108,15 @@ pub(crate) struct Cursor {
     pairs: Vec<(Target, Target)>,
     /// Per function: `charCodeAtWide` or `charCodeAtFrom`.
     translation: Vec<bool>,
-    /// Per extern: std's `strClone` (prebuilt), or an entry point of the translation's object.
+    /// Per extern: std's `strClone` or `sliceWide` (prebuilt), or an entry point of the
+    /// translation's object.
     reader: Vec<bool>,
-    /// Per function: std's `byteSlice` or `strClone` (or an instance), which only reads the string it is handed
-    /// first and writes its result through its out-pointer.
+    /// Per extern: the readers that write their result through their last argument (`strClone`,
+    /// `sliceWide`).
+    copier: Vec<bool>,
+    /// Per function: std's `byteSlice`, `strClone`, `sliceWide` or `cutWide` (or an instance),
+    /// which only read the string they are handed first and write their result through their
+    /// out-pointer, the last argument.
     reader_fn: Vec<bool>,
     /// Per extern: std's `strDrop` (prebuilt).
     drop: Vec<bool>,
@@ -110,11 +124,11 @@ pub(crate) struct Cursor {
     drop_fn: Vec<bool>,
     /// Per extern: a runtime function that writes nothing compiled code reads.
     quiet: Vec<bool>,
-    /// Per function, and per extern: std's `strConcat` (`Some(false)`) or `strAppend`
-    /// (`Some(true)`), which build strings only (#2223: a template's `escapeHtml` appends pieces
-    /// of its parameter as it scans it).
-    builds_fn: Vec<Option<bool>>,
-    builds: Vec<Option<bool>>,
+    /// Per function, and per extern: std's `strConcat`, `strAppend` or a builder's hook, which
+    /// build strings only (#2223: a template's `escapeHtml` appends pieces of its parameter as it
+    /// scans it).
+    builds_fn: Vec<Option<Builds>>,
+    builds: Vec<Option<Builds>>,
 }
 
 impl Cursor {
@@ -167,27 +181,32 @@ impl Cursor {
         let per_extern = |test: &dyn Fn(&str) -> bool| -> Vec<bool> {
             program.externs.iter().map(|e| test(&e.symbol)).collect()
         };
+        let slices = [SLICE_WIDE, CUT_WIDE].map(velt_vir::mangle::mangle);
+        let copier = |s: &str| is_clone_symbol(s) || s == *SLICE_ENTRY;
         Some(Cursor {
             pairs,
             translation,
             reader_fn: (program.funcs.iter())
                 .map(|f| {
-                    crate::borrowed_copies::byte_slices(&f.symbol) || is_clone_symbol(&f.symbol)
+                    crate::borrowed_copies::byte_slices(&f.symbol)
+                        || is_clone_symbol(&f.symbol)
+                        || slices.contains(&f.symbol)
                 })
                 .collect(),
             reader: per_extern(&|s| {
-                is_clone_symbol(s) || s == CHAR_CODE_AT_ENTRY || s == CHAR_CODE_AT_FROM_ENTRY
+                copier(s) || s == CHAR_CODE_AT_ENTRY || s == CHAR_CODE_AT_FROM_ENTRY
             }),
+            copier: per_extern(&copier),
             drop: per_extern(&is_drop_symbol),
             drop_fn: (program.funcs.iter())
                 .map(|f| is_drop_symbol(&f.symbol))
                 .collect(),
             quiet: per_extern(&|s| velt_vir::math::effects(s).writes_nothing_visible()),
             builds_fn: (program.funcs.iter())
-                .map(|f| crate::str_hooks::concat_or_append(&f.symbol))
+                .map(|f| crate::str_hooks::builds(&f.symbol))
                 .collect(),
             builds: (program.externs.iter())
-                .map(|e| crate::str_hooks::concat_or_append(&e.symbol))
+                .map(|e| crate::str_hooks::builds(&e.symbol))
                 .collect(),
         })
     }
@@ -543,11 +562,17 @@ fn bases_of(func: &Function, root: Local) -> Vec<Local> {
 
 /// Is `op` the address of a local of the function's own (a pointer assigned once, to `&l`)?
 fn local_address(func: &Function, op: &Operand) -> bool {
+    addressed_local(func, op).is_some()
+}
+
+/// The local `op` is the address of, as [`local_address`].
+fn addressed_local(func: &Function, op: &Operand) -> Option<Local> {
     match op {
-        Operand::Copy(q) if q.proj.is_empty() => {
-            matches!(holder_of(func, q.local, 4), Holder::Local(_))
-        }
-        _ => false,
+        Operand::Copy(q) if q.proj.is_empty() => match holder_of(func, q.local, 4) {
+            Holder::Local(l) => Some(l),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -618,26 +643,45 @@ fn keeps(
         {
             return false;
         }
-        // `strConcat` reads its arguments and writes its result (checked above); `strAppend`
-        // writes only the string its first argument points to: a local's own, not the loop's.
-        // Neither runs code of the program, nor writes any other memory.
+        // A string written through `a`: one the loop's string is not, a local of the function's
+        // own that is neither the loop's string nor a local its pointer may address (a base of
+        // its root).
+        let own = |a: &Operand| match addressed_local(func, a) {
+            Some(l) => !points(a) && !held(&Place::local(l)) && !bases.contains(&l),
+            None => false,
+        };
+        // std's string building hooks write only what `Builds` says and buffers of their own,
+        // and run no code of the program: what they write must be the function's own.
         let builds = match callee {
             Callee::Func(f) => cursor.builds_fn.get(f.0 as usize).copied().flatten(),
             Callee::Extern(e) => cursor.builds.get(e.0 as usize).copied().flatten(),
             _ => None,
         };
-        if let Some(appends) = builds {
-            let target = args.first();
-            if appends && target.is_none_or(|a| points(a) || !local_address(func, a)) {
+        if let Some(builds) = builds {
+            let written_own = match builds {
+                Builds::Append => args.first().is_some_and(own),
+                Builds::Concat => args.iter().skip(2).all(own),
+                // Every pointer it is handed (the loop's string among them, which it might
+                // write, is not one of the function's own).
+                Builds::Builder => args.iter().all(|a| match a {
+                    Operand::Copy(q) if place_ty(aggs, func, q) == Some(Ty::Ptr) => own(a),
+                    _ => !points(a),
+                }),
+            };
+            if !written_own {
                 return false;
             }
             continue;
         }
         match callee {
             Callee::Func(f) if cursor.translation.get(f.0 as usize) == Some(&true) => {}
-            // `byteSlice` and `strClone` read their first argument and write only their result.
+            // `byteSlice`, `strClone` and the slices of text that is not ASCII read their first
+            // argument and write only their result, through their last.
             Callee::Func(f) if cursor.reader_fn.get(f.0 as usize) == Some(&true) => {
                 if args.iter().skip(1).any(points) {
+                    return false;
+                }
+                if memory && !args.last().is_some_and(own) {
                     return false;
                 }
             }
@@ -659,6 +703,10 @@ fn keeps(
                     .enumerate()
                     .any(|(i, a)| points(a) && !(reader && i == 0));
                 if passes {
+                    return false;
+                }
+                let copies = cursor.copier.get(e) == Some(&true);
+                if memory && copies && !args.last().is_some_and(own) {
                     return false;
                 }
                 let own_drop = cursor.drop.get(e) == Some(&true)
