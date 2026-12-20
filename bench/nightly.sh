@@ -5,7 +5,8 @@
 # one program is the same every time (VELT_THREADS=1 and VELT_RESCUE=0 keep the async benchmarks
 # on one worker).
 #
-#   bench/nightly.sh [--baseline FILE] [--out FILE] [--threshold PERCENT] [--velt PATH]
+#   bench/nightly.sh [--baseline FILE] [--out FILE] [--threshold PERCENT] [--warn PERCENT]
+#                    [--velt PATH] [--no-node] [--skip-unbuilt] [--counts FILE]
 #
 # Builds velt (release) unless --velt is given, builds the benchmarks below (LLVM, --release),
 # runs each once natively (it must succeed; its time is shown, not compared) and once under
@@ -20,7 +21,14 @@
 # baseline row without the lines is compared in total.
 # Benchmarks with a Node version (bench/node/<name>.js, bench/json/node/<name>.js) also run under
 # `node`, best of 3 interleaved, and a second table marks each one where Velt takes longer than
-# Node (wall time, so it is reported, not failed; the times go to <out>.node.tsv).
+# Node (wall time, so it is reported, not failed; the times go to <out>.node.tsv); `--no-node`
+# leaves that out.
+# The pull request's check (`pr-bench` in ci.yml, #5337) runs this script twice, with the
+# base's velt and std ($VELT_STD, else this tree's std) and with the head's, then compares the
+# two counts files: `--counts FILE` compares FILE with --baseline without building or running
+# anything (bench/nightly_compare.py), and `--warn PERCENT` marks a benchmark grown by more
+# than PERCENT without failing. `--skip-unbuilt` leaves out a benchmark velt can't build (a
+# base's velt and a benchmark the head adds) instead of stopping.
 # Needs: cargo, clang, valgrind, python3.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -29,16 +37,29 @@ PYTHON=$(command -v python3 || command -v python)
 BASELINE=
 OUT_FILE=
 THRESHOLD=3
+WARN=
 VELT=
+NO_NODE=
+SKIP_UNBUILT=
+COUNTS=
 while [ $# -gt 0 ]; do
   case "$1" in
     --baseline) BASELINE=$2; shift 2 ;;
     --out) OUT_FILE=$2; shift 2 ;;
     --threshold) THRESHOLD=$2; shift 2 ;;
+    --warn) WARN=$2; shift 2 ;;
     --velt) VELT=$2; shift 2 ;;
-    *) echo "usage: bench/nightly.sh [--baseline FILE] [--out FILE] [--threshold PERCENT] [--velt PATH]" >&2; exit 2 ;;
+    --no-node) NO_NODE=1; shift ;;
+    --skip-unbuilt) SKIP_UNBUILT=1; shift ;;
+    --counts) COUNTS=$2; shift 2 ;;
+    *) echo "usage: bench/nightly.sh [--baseline FILE] [--out FILE] [--threshold PERCENT] [--warn PERCENT] [--velt PATH] [--no-node] [--skip-unbuilt] [--counts FILE]" >&2; exit 2 ;;
   esac
 done
+if [ -n "$COUNTS" ]; then
+  exec "$PYTHON" "$HERE/nightly_compare.py" "$COUNTS" "$BASELINE" "$THRESHOLD" /dev/null "$WARN"
+fi
+# The std the benchmarks and the check of std are built with.
+STD=${VELT_STD:-$ROOT/std}
 TARGET=${CARGO_TARGET_DIR:-$ROOT/target}
 OUT="$TARGET/bench-nightly"
 mkdir -p "$OUT"
@@ -149,11 +170,15 @@ for src in "${BENCHES[@]}"; do
   name=${rel%.velt}
   exe="$OUT/$(echo "$name" | tr '/' '_')"
   echo "$name" >&2
-  "$VELT" build --release --backend llvm "$src" -o "$exe" >&2
+  if ! VELT_STD="$STD" "$VELT" build --release --backend llvm "$src" -o "$exe" >&2; then
+    [ -n "$SKIP_UNBUILT" ] || exit 1
+    echo "$name: velt can't build it; left out" >&2
+    continue
+  fi
   count "$name" "$exe" >> "$OUT_FILE"
   # The Node version of the same program, when there is one (bench/node/, bench/json/node/).
   js="$(dirname "$src")/node/$(basename "$name").js"
-  if [ -f "$js" ] && command -v node > /dev/null; then
+  if [ -z "$NO_NODE" ] && [ -f "$js" ] && command -v node > /dev/null; then
     against_node "$name" "$exe" "$js" >> "$NODE_FILE"
   fi
 done
@@ -161,7 +186,7 @@ echo "compile/check_all_std" >&2
 # Code lines only: documentation added to std/ would otherwise lower the cost per line and hide a
 # slowdown of the same size. Not blank lines, `//` lines, or the lines of a comment that starts a
 # line (`/** … */`).
-std_lines=$(find "$ROOT/std" -name '*.velt' ! -name '*.test.velt' -exec cat {} + | awk '
+std_lines=$(find "$STD" -name '*.velt' ! -name '*.test.velt' -exec cat {} + | awk '
   block { if (/\*\//) block = 0; next }
   /^[ \t]*(\/\/|$)/ { next }
   /^[ \t]*\/\*/ { if (!/\*\//) block = 1; next }
@@ -169,69 +194,7 @@ std_lines=$(find "$ROOT/std" -name '*.velt' ! -name '*.test.velt' -exec cat {} +
   END { print n + 0 }')
 # `--std` checks every definition, as with laziness off: a program checks only the std
 # definitions it reaches (docs/internals/design/lazy-std.md), and the row measures all of std.
-row=$(VELT_STD="$ROOT/std" count "compile/check_all_std" "$VELT" check --std)
+row=$(VELT_STD="$STD" count "compile/check_all_std" "$VELT" check --std)
 printf '%s\t%s\n' "$row" "$std_lines" >> "$OUT_FILE"
 
-"$PYTHON" - "$OUT_FILE" "$BASELINE" "$THRESHOLD" "$NODE_FILE" <<'EOF'
-import sys
-def load(path):
-    rows = {}
-    for line in open(path):
-        name, instr, ms, *lines = line.rstrip("\n").split("\t")
-        rows[name] = (int(instr), int(ms), int(lines[0]) if lines else None)
-    return rows
-new = load(sys.argv[1])
-base = load(sys.argv[2]) if sys.argv[2] else {}
-limit = float(sys.argv[3])
-print("| benchmark | instructions (M) | baseline (M) | change | native ms |")
-print("|---|---:|---:|---:|---:|")
-worse = []
-for name, (instr, ms, lines) in new.items():
-    if name in base:
-        b, _, b_lines = base[name]
-        change = 100 * (instr - b) / b
-        label = name
-        if lines and b_lines:
-            # Per code line of std/: the lines are in the label, the change is per line.
-            change = 100 * (instr / lines - b / b_lines) / (b / b_lines)
-            label = f"{name} (per code line of std: {b_lines} -> {lines} lines)"
-        mark = ""
-        if change > limit:
-            worse.append(name)
-            mark = " **regression**"
-        print(f"| {label} | {instr / 1e6:.1f} | {b / 1e6:.1f} | {change:+.2f}%{mark} | {ms} |")
-    else:
-        print(f"| {name} | {instr / 1e6:.1f} | - | new | {ms} |")
-print()
-# Against Node: wall time of the benchmarks that have a Node version. A row where Velt takes
-# longer is marked; it doesn't fail the job (a shared runner's times vary by tens of percent).
-# (A benchmark whose Velt or Node run failed has no row and is left out.)
-against = [r for r in (l.rstrip("\n").split("\t") for l in open(sys.argv[4])) if len(r) == 3]
-if against:
-    print("| benchmark (wall ms, best of 3) | Velt | Node | Velt / Node |")
-    print("|---|---:|---:|---:|")
-    slower = []
-    for name, v, n in against:
-        v, n = int(v), int(n)
-        ratio = v / n if n else float("inf")
-        mark = ""
-        if ratio > 1:
-            slower.append(name)
-            mark = " **slower than Node**"
-        print(f"| {name} | {v} | {n} | {ratio:.2f}{mark} |")
-    print()
-    if slower:
-        print(f"Velt takes longer than Node on {len(slower)} benchmark(s): {', '.join(slower)}.")
-    else:
-        print("Velt is faster than Node on every benchmark with a Node version.")
-    print()
-if not base:
-    print("No baseline: these counts become the next run's baseline.")
-elif worse:
-    print(f"{len(worse)} benchmark(s) execute more than {limit:g}% more instructions than the "
-          f"baseline: {', '.join(worse)}.")
-    sys.exit(1)
-else:
-    print(f"Every benchmark is within {limit:g}% of the baseline (more instructions fail; fewer "
-          "are improvements).")
-EOF
+"$PYTHON" "$HERE/nightly_compare.py" "$OUT_FILE" "$BASELINE" "$THRESHOLD" "$NODE_FILE" "$WARN"

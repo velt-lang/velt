@@ -178,6 +178,9 @@ jobs:
       # `true` when the change touches the compiler's front end, lowering, optimizer or std
       # (`pr-yardstick`).
       yardstick: ${{ steps.plan.outputs.yardstick }}
+      # `true` when the change touches what decides a program's code: the checker, lowering, the
+      # optimizer, the release code generator, std or the runtime (`pr-bench`).
+      bench: ${{ steps.plan.outputs.bench }}
       # The parts of the `pr` matrix, and when every golden is selected the shards `pr-golden`
       # runs instead of its `golden` part (crates/xtask/src/pr_golden.rs; `[]`: none).
       pr_parts: ${{ steps.plan.outputs.pr_parts }}
@@ -917,10 +920,86 @@ jobs:
         run: |
           [ -s "$RUNNER_TEMP/gate.md" ] && cat "$RUNNER_TEMP/gate.md" >> "$GITHUB_STEP_SUMMARY" || true
 
+  # The nightly's benchmarks before merge (#5337): bench/nightly.sh's programs built with the
+  # pull request's velt and std and with its base's (the merge commit's first parent), both runs
+  # from the head's script and programs, at once, and their instructions compared
+  # (bench/nightly_compare.py): a benchmark more than 3% over the base fails, the review rule,
+  # and more than 0.5% is marked in the summary for the review. A benchmark the base can't build
+  # (one the head adds) is new. The label `ci:bench-accepted`, which only the owner gives,
+  # accepts a growth past 3% (re-run the job after adding it). Only changes to what decides a
+  # program's code run it (crates/xtask/src/bench_gate.rs): two release builds and about 35
+  # minutes of counting.
+  pr-bench:
+    needs: pr-plan
+    if: needs.pr-plan.outputs.bench == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: ./.github/actions/setup
+        with:
+          tools: false
+      - name: valgrind
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends valgrind
+      - name: labels
+        id: labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          labels=$(gh api "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels" --jq '.[].name')
+          echo "$labels"
+          echo "accepted=$(grep -qx 'ci:bench-accepted' <<<"$labels" && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: the comparison's own tests
+        run: cargo test -p xtask --bin xtask -- nightly_compare_tests bench_gate
+      - name: velt at the head and at the base (release)
+        run: |
+          cargo build --release -q -p veltc -p velt_support
+          git worktree add -q "$RUNNER_TEMP/base" HEAD^1
+          CARGO_TARGET_DIR="$RUNNER_TEMP/base-target" \
+            cargo build --release -q -p veltc -p velt_support --manifest-path "$RUNNER_TEMP/base/Cargo.toml"
+      - name: count the base and the head
+        run: |
+          CARGO_TARGET_DIR="$RUNNER_TEMP/bench-base" VELT_STD="$RUNNER_TEMP/base/std" bench/nightly.sh --no-node \
+            --skip-unbuilt --velt "$RUNNER_TEMP/base-target/release/velt" --out "$RUNNER_TEMP/base.tsv" \
+            > "$RUNNER_TEMP/base.md" 2> "$RUNNER_TEMP/base.log" &
+          base=$!
+          CARGO_TARGET_DIR="$RUNNER_TEMP/bench-head" VELT_STD="$PWD/std" bench/nightly.sh --no-node \
+            --velt "$PWD/target/release/velt" --out "$RUNNER_TEMP/head.tsv" \
+            > "$RUNNER_TEMP/head.md" 2> "$RUNNER_TEMP/head.log" &
+          head=$!
+          status=0
+          wait "$base" || { echo "::error::the base's run failed"; tail -40 "$RUNNER_TEMP/base.log"; status=1; }
+          wait "$head" || { echo "::error::the head's run failed"; tail -40 "$RUNNER_TEMP/head.log"; status=1; }
+          exit $status
+      - name: head against base
+        run: |
+          set -o pipefail
+          if bench/nightly.sh --counts "$RUNNER_TEMP/head.tsv" --baseline "$RUNNER_TEMP/base.tsv" --warn 0.5 \
+            | tee "$RUNNER_TEMP/bench.md"; then
+            exit 0
+          elif [ "${{ steps.labels.outputs.accepted }}" = true ]; then
+            echo "::warning title=benchmarks::a benchmark grew past 3%, accepted by ci:bench-accepted"
+          else
+            echo "::error title=benchmarks::a benchmark grew past 3% against the base (the table is in the summary)"
+            exit 1
+          fi
+      - name: summary
+        if: always()
+        run: |
+          {
+            echo "### benchmarks, head against base (instructions, cachegrind)"
+            [ -s "$RUNNER_TEMP/bench.md" ] && cat "$RUNNER_TEMP/bench.md" || echo "no table: a run failed (the step's log has its end)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   ci:
     # Not for a run started by another label: its result would replace the real run's.
     if: always() && !(github.event.action == 'labeled' && github.event.label.name != 'ci:approved' && github.event.label.name != 'ci:full')
-    needs: [pr, pr-plan, pr-golden, pr-lint-os, pr-windows, queue-plan, queue, queue-golden, c-headers, c-struct-abi, ct-counts, pr-site-vars, pr-yardstick]
+    needs: [pr, pr-plan, pr-golden, pr-lint-os, pr-windows, queue-plan, queue, queue-golden, c-headers, c-struct-abi, ct-counts, pr-site-vars, pr-yardstick, pr-bench]
     runs-on: ubuntu-latest
     steps:
       - name: every gate that ran passed
@@ -929,7 +1008,8 @@ jobs:
             "${{ needs.pr-windows.result }}" "${{ needs.queue-plan.result }}" "${{ needs.queue.result }}" "${{ needs.queue-golden.result }}" \
             "${{ needs.c-headers.result }}" "${{ needs.c-struct-abi.result }}" "${{ needs.ct-counts.result }}" \
             "${{ needs.pr-site-vars.result }}" \
-            "${{ needs.pr-yardstick.result }}"; do
+            "${{ needs.pr-yardstick.result }}" \
+            "${{ needs.pr-bench.result }}"; do
             case "$r" in success|skipped) ;; *) echo "a gate failed: $r"; exit 1 ;; esac
           done
       # Fail closed before approval: a pull request whose checks were skipped (no `ci:approved`

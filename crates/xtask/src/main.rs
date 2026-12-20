@@ -13,6 +13,7 @@
 //!
 //! Run `cargo xtask help` for every option.
 
+mod bench_gate;
 mod c_headers;
 #[cfg(all(test, unix))]
 mod cache_key_tests;
@@ -28,6 +29,8 @@ mod hook_tests;
 mod hooks;
 mod junit;
 mod main_plan;
+#[cfg(test)]
+mod nightly_compare_tests;
 mod old_extension;
 mod os;
 mod os_subset;
@@ -469,6 +472,7 @@ fn github_output_text(plan: &Plan) -> String {
     text.push_str(&format!("c_headers={}\n", flag(plan.c_headers)));
     text.push_str(&format!("ct_counts={}\n", flag(plan.ct_counts)));
     text.push_str(&format!("yardstick={}\n", flag(plan.yardstick)));
+    text.push_str(&format!("bench={}\n", flag(plan.bench)));
     text.push_str(&format!(
         "zig_tests={}\nzig_goldens={}\n",
         flag(zig::tests(plan)),
@@ -733,6 +737,14 @@ name = \"a\"
         assert!(github_output_text(&plan).contains("\nyardstick=false\n"));
         plan.yardstick = true;
         assert!(github_output_text(&plan).contains("\nyardstick=true\n"));
+    }
+
+    #[test]
+    fn ci_learns_whether_the_benchmark_check_runs() {
+        let mut plan = Plan::everything("test");
+        assert!(github_output_text(&plan).contains("\nbench=false\n"));
+        plan.bench = true;
+        assert!(github_output_text(&plan).contains("\nbench=true\n"));
     }
 
     #[test]
