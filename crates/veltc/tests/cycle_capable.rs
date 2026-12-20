@@ -8,34 +8,27 @@ mod test_dir;
 
 /// What lowering prints for `src` under `VELT_DEBUG_COUNTED=1` (stderr).
 fn debug_out(src: &str) -> String {
+    vir_and_stderr(src, &[("VELT_DEBUG_COUNTED", "1")]).1
+}
+
+/// The VIR lowering prints for `src` (`--emit vir`).
+fn vir_out(src: &str) -> String {
+    vir_and_stderr(src, &[]).0
+}
+
+/// `velt build --emit vir` of `src`, with `env`: its standard output and error.
+fn vir_and_stderr(src: &str, env: &[(&str, &str)]) -> (String, String) {
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("main.velt"), src).unwrap();
     let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(["build", "main.velt", "--emit", "vir"])
-        .env("VELT_DEBUG_COUNTED", "1")
+        .envs(env.iter().copied())
         .current_dir(dir.path())
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(out.status.success(), "{stderr}");
-    stderr
-}
-
-/// The VIR lowering prints for `src` (`--emit vir`).
-fn vir_out(src: &str) -> String {
-    let dir = test_dir::TestDir::new();
-    std::fs::write(dir.path().join("main.velt"), src).unwrap();
-    let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .args(["build", "main.velt", "--emit", "vir"])
-        .current_dir(dir.path())
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).into_owned()
+    (String::from_utf8_lossy(&out.stdout).into_owned(), stderr)
 }
 
 /// The `velt: cycle-capable types:` line lowering prints for `src` (`VELT_DEBUG_COUNTED=1`).
@@ -935,4 +928,55 @@ fn recording_the_cycle_facts_adds_no_error_to_a_program_that_compiles() {
     vir_out(src);
     // The report substitutes the same types; it adds no error either.
     debug_out(src);
+}
+
+#[test]
+fn only_a_build_that_asks_for_the_set_computes_it_and_the_program_is_the_same() {
+    // No code generation reads the set yet: a build computes it only for the report (and the
+    // lint), since on every build the analysis cost 2.3% of a debug build's lowering at 10k
+    // lines and 8.8% at 100k (#5278). Asking changes nothing in the program.
+    let src = "class TreeNode {
+                 parent: TreeNode | null = null;
+                 children: TreeNode[] = [];
+                 add(c: TreeNode) { c.parent = this; this.children.push(c); }
+               }
+               function main() {
+                 const root = new TreeNode();
+                 const kid = new TreeNode();
+                 root.add(kid);
+                 const handlers: (() => number)[] = [];
+                 handlers.push((): number => handlers.length + root.children.length);
+                 console.log(handlers[0](), kid.parent === root);
+               }";
+    let profile = ("VELT_LOWER_PROFILE", "1");
+    let (plain, plain_err) = vir_and_stderr(src, &[profile]);
+    let (asked, asked_err) = vir_and_stderr(src, &[profile, ("VELT_DEBUG_COUNTED", "1")]);
+    let passes = |err: &str, what: &str| {
+        (err.lines())
+            .filter(|l| l.starts_with("velt-lower: pass ") && l.ends_with(what))
+            .count()
+    };
+    assert!(
+        passes(&plain_err, "cycle-capable set not computed") > 0,
+        "{plain_err}"
+    );
+    assert_eq!(
+        passes(&plain_err, "cycle-capable set computed"),
+        0,
+        "{plain_err}"
+    );
+    assert!(
+        passes(&asked_err, "cycle-capable set computed") > 0,
+        "{asked_err}"
+    );
+    assert_eq!(passes(&asked_err, "set not computed"), 0, "{asked_err}");
+    let line = (asked_err.lines())
+        .find_map(|l| l.strip_prefix("velt: cycle-capable types:"))
+        .unwrap_or_else(|| panic!("no cycle-capable types reported:\n{asked_err}"));
+    assert!(has(line.trim(), "class TreeNode"), "{line}");
+    assert!(has_closures(line), "{line}");
+    assert_eq!(
+        plain, asked,
+        "the program's VIR depends on whether the set was asked for"
+    );
 }
