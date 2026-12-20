@@ -41,7 +41,7 @@ mod never_call;
 mod never_write;
 mod raw_memory;
 mod readonly_array_cast;
-mod readonly_nested;
+pub(crate) mod readonly_nested;
 mod record_widen;
 mod thread_local;
 pub(crate) use assign_pattern::REPORTED;
