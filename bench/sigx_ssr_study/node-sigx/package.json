@@ -1,0 +1,9 @@
+{
+  "name": "sigx-node-baseline",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "sigx": "1.0.2",
+    "@sigx/server-renderer": "1.0.2"
+  }
+}
