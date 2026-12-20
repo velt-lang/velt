@@ -275,8 +275,12 @@ export function recordShapedAppend<K, V>(r: Record<K, V>, key: K, value: V): boo
   const k = recordShapeKeyStr(key);
   const w2 = strWord2(k);
   const len = strByteLen(k);
-  if (n >= SHAPE_MAX || (w2 != 0 && (w2 >> 63) == 0) || (len > 0 && strByteAt(k, 0) >= 48 &&
-    strByteAt(k, 0) <= 57) || k == "__proto__") {
+  if (
+    n >= SHAPE_MAX ||
+    (w2 != 0 && (w2 >> 63) == 0) ||
+    (len > 0 && strByteAt(k, 0) >= 48 && strByteAt(k, 0) <= 57) ||
+    k == "__proto__"
+  ) {
     return false;
   }
   if ((w & 1) == 0) {
