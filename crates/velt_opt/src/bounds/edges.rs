@@ -8,7 +8,15 @@ use super::transfer::Cx;
 use crate::visit::successors;
 
 /// The states along each successor edge of block `bi`, with what its branch condition tells.
-pub(super) fn edge_states(cx: &Cx, tracked: &[bool], bi: usize, out: State) -> Vec<(usize, State)> {
+/// The state along each edge out of block `bi`, from its exit state `out`: `(successor, edge,
+/// state)`, `edge` the edge's position among the terminator's successors (a branch's two edges
+/// stay apart when both go to one block).
+pub(super) fn edge_states(
+    cx: &Cx,
+    tracked: &[bool],
+    bi: usize,
+    out: State,
+) -> Vec<(usize, usize, State)> {
     let term = &cx.func.blocks[bi].term;
     if let Terminator::Branch {
         cond: Operand::Copy(c),
@@ -35,11 +43,11 @@ pub(super) fn edge_states(cx: &Cx, tracked: &[bool], bi: usize, out: State) -> V
                     st
                 };
                 return match decided {
-                    Some(true) => vec![(then.0 as usize, edge(true, out))],
-                    Some(false) => vec![(els.0 as usize, edge(false, out))],
+                    Some(true) => vec![(then.0 as usize, 0, edge(true, out))],
+                    Some(false) => vec![(els.0 as usize, 1, edge(false, out))],
                     None => vec![
-                        (then.0 as usize, edge(true, out.clone())),
-                        (els.0 as usize, edge(false, out)),
+                        (then.0 as usize, 0, edge(true, out.clone())),
+                        (els.0 as usize, 1, edge(false, out)),
                     ],
                 };
             }
@@ -47,7 +55,8 @@ pub(super) fn edge_states(cx: &Cx, tracked: &[bool], bi: usize, out: State) -> V
     }
     successors(term)
         .into_iter()
-        .map(|s| (s.0 as usize, out.clone()))
+        .enumerate()
+        .map(|(i, s)| (s.0 as usize, i, out.clone()))
         .collect()
 }
 

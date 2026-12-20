@@ -29,6 +29,8 @@ pub(super) struct SCond {
     pub(super) op: BinOp,
     pub(super) a: STerm,
     pub(super) b: STerm,
+    /// A comparison of doubles, one side a whole local (`whole`).
+    pub(super) float: bool,
 }
 
 /// The signed part of a state.
@@ -71,7 +73,11 @@ impl Signed {
         let ivs = (new.ivs.iter())
             .filter_map(|(l, x)| {
                 let o = old.ivs.get(l)?;
-                let (min, max) = limits(func.locals.get(*l as usize)?.ty)?;
+                let ty = func.locals.get(*l as usize)?.ty;
+                let (min, max) = match ty {
+                    Ty::F64 => (-super::whole::LIMIT, super::whole::LIMIT),
+                    _ => limits(ty)?,
+                };
                 let lo = if x.0 < o.0 { min } else { x.0 };
                 let hi = if x.1 > o.1 { max } else { x.1 };
                 Some((*l, (lo, hi)))
@@ -89,12 +95,14 @@ impl Signed {
 /// (`j = 0`, `xs.1 = 0`) and back edge (`j = 1`, `xs.1 = 1`), where no fact relates them yet.
 pub(super) fn related(cx: &Cx, a: &State, b: &State, m: &mut State) {
     let exact = |st: &State, t: u32| st.vals.get(&t).filter(|x| x.base.is_none()).copied();
-    let locals = cx.func.locals.len() as u32;
-    let views: Vec<u32> = (0..locals)
-        .filter(|s| cx.func.locals[*s as usize].ty.is_signed() && cx.tracks(*s))
-        .map(|s| cx.signed_term(s))
-        .filter(|t| exact(a, *t).is_some() && exact(b, *t).is_some())
+    // From the values `a` knows exactly (a few, of live terms), not from every local: this runs
+    // at every join.
+    let mut views: Vec<u32> = (a.vals.iter())
+        .filter(|(t, x)| x.base.is_none() && cx.is_view(**t))
+        .map(|(t, _)| *t)
+        .filter(|t| exact(b, *t).is_some())
         .collect();
+    views.sort_unstable();
     if views.is_empty() {
         return;
     }
@@ -250,12 +258,16 @@ pub(super) fn condition(cx: &Cx, v: u32, rv: &Rvalue) -> Option<SCond> {
         op: *op,
         a,
         b,
+        float: false,
     })
 }
 
 /// What a signed comparison holding (`truth`) or not tells: the intervals narrowed, and the
 /// unsigned facts about the operands' `u64` views (module doc).
 pub(super) fn assume(cx: &Cx, st: &mut State, cond: &SCond, truth: bool) {
+    if cond.float {
+        return super::whole::assume(cx, st, cond, truth);
+    }
     // `p + k <= q`.
     let (p, k, q) = match (cond.op, truth) {
         (BinOp::Lt, true) | (BinOp::Ge, false) => (cond.a, 1, cond.b),
@@ -283,6 +295,22 @@ pub(super) fn assume(cx: &Cx, st: &mut State, cond: &SCond, truth: bool) {
         };
         for y in [cx.signed_term(ql), cx.pos_term(ql)] {
             add_fact(st, Fact { x, k: k + lower, y });
+        }
+        // A constant: also at most whatever `q as u64` is at most (a push loop to a constant
+        // count: at its exit the lengths it pushed to are at least the count).
+        if x.is_none() {
+            let y = cx.signed_term(ql);
+            let above: Vec<Fact> = (st.facts.iter())
+                .filter(|f| f.x == Some(y) && f.y != y && f.k >= 0)
+                .map(|f| Fact {
+                    x: None,
+                    k: k + lower + f.k,
+                    y: f.y,
+                })
+                .collect();
+            for f in above {
+                add_fact(st, f);
+            }
         }
     }
     // `q >= 0`: `max(p, 0) + k <= q as u64`, when `q >= k` too (for `p < 0`, `max(p, 0)` is 0).
