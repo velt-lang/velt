@@ -140,6 +140,8 @@ impl<'h> Cx<'h> {
             exists_memo: Default::default(),
             own_clones: None,
             honoured_clones: FxHashMap::default(),
+            reaches_fn_memo: FxHashMap::default(),
+            reenters_memo: FxHashMap::default(),
             dyn_modes_memo: FxHashMap::default(),
             mutex_memo: FxHashMap::default(),
             anon: Default::default(),
