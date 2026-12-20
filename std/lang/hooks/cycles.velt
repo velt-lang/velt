@@ -2,12 +2,16 @@
 // collector"): synchronous trial deletion over the cycle-capable objects a task made (CPython's
 // scheme), on the task's own thread.
 //
-// Every object of a tracked cycle-capable class joins its owner's tracked set when it is made
-// (`cycleTrack`, cycles_roots.velt) and leaves it when it is freed or sent to another task
-// (`cycleUntrack`); its releases are the plain inline sequence. A collection starts when the
-// objects made since the last one, net of those freed, reach the set's threshold: twice what the
-// last collection left (at least `FIRST_THRESHOLD`), so a long-lived graph is traversed a bounded
-// number of times however long it lives, and a program that frees what it makes never collects.
+// An object of a tracked cycle-capable class is made in no set. It joins its owner's tracked set
+// (cycles_roots.velt) at its first release that leaves it shared (`cycleAdopt`), and leaves it
+// when it is freed or sent to another task (`cycleUntrack`); its releases are the plain inline
+// sequence and a compare. Every cyclic garbage group has such a member: the release of its last
+// reference from outside left it shared. A collection first adds to the set every object in no
+// set that the set reaches (`reach`), so it counts the references among all of a group's members.
+// A collection starts when the objects that joined since the last one, net of those freed, reach
+// the set's threshold: twice what the last collection left (at least `FIRST_THRESHOLD`), so a
+// long-lived graph is traversed a bounded number of times however long it lives, and a program
+// whose objects are never released while shared never collects.
 //
 // A collection (`collect`) counts, for each tracked object, its references from other tracked
 // objects (trace glue), and takes those with more references than that as referenced from
@@ -19,7 +23,7 @@
 //
 // Only objects of this task's set are counted or freed: a child of another set, or none, is a
 // reference from outside the graph (it keeps nothing alive that is not). An object made during a
-// transfer, or sent away, is in no set (`UNTRACKED`): a cycle through it stays allocated.
+// transfer, or sent away, is in no set (`UNTRACKED`) until a release or a collection adds it.
 
 import { addressCall3, addressCallWord, fnAddress, noInline } from "velt/lang/intrinsics";
 import {
@@ -68,8 +72,9 @@ const OUTSIDE: usize = 0x7fff_ffff_ffff_ffff;
 const LIVE: usize = 0xffff_ffff_ffff_ffff;
 
 /**
- * A tracked cycle-capable object `obj` (descriptor `desc`) was made, its fields zeroed: it joins
- * the running owner's set. A collection that is due runs first, so it never traces `obj`.
+ * Adds the new object `obj` (descriptor `desc`) to the running owner's set. Unused while
+ * objects join at their first shared release (`cycleAdopt`); kept for the allocation-time
+ * comparison rows.
  */
 export function cycleTrack(obj: usize, desc: usize): void {
   if (xferActive()) {
@@ -100,9 +105,10 @@ export function cycleUntrack(obj: usize): void {
 }
 
 /**
- * A tracked object `obj` (descriptor `desc`) in no set was released and is still shared (sent
- * from another task, or left by one that ended): it joins the running owner's set, and so does
- * every object in no set that it reaches, so a cycle among them is found again.
+ * A cycle-capable object `obj` (descriptor `desc`) in no set was released and is still shared:
+ * it joins the running owner's set. Every cyclic garbage group has such a member (the release
+ * of its last reference from outside left it shared), so the set holds one of each; a
+ * collection adds what they reach (`reach`). A collection that is due runs first.
  */
 @noInline
 export function cycleAdopt(obj: usize, desc: usize): void {
@@ -110,15 +116,31 @@ export function cycleAdopt(obj: usize, desc: usize): void {
     return;
   }
   const set = ownSet();
+  ts.add(set, obj, desc);
+  const n = ld(set + ts.TS_NEW) + 1;
+  st(set + ts.TS_NEW, n);
+  if (n >= ld(set + ts.TS_THRESHOLD) && ld(set + ts.TS_BUSY) === 0) {
+    // May free `obj`: the caller's reference to it is already released.
+    collect(set);
+  }
+}
+
+/**
+ * Adds to `set` every object in no set that its objects reach, so a collection counts the
+ * references among all of a cycle's members.
+ */
+function reach(set: usize): void {
   const c = alloc(C);
   st(c + C_ENTRIES, 0);
   st(c + C_N, 0);
   st(c + C_REFS, set);
   st(c + C_MODE, ADOPT);
-  st(c + C_STACK, 0);
-  ts.add(set, obj, desc);
-  let stack = vpush(0, obj);
-  stack = vpush(stack, desc);
+  let stack: usize = 0;
+  const e0 = ld(set + ts.TS_ENTRIES);
+  const n0 = vlen(e0) / 2;
+  for (let i: usize = 0; i < n0; i++) {
+    stack = vpush(vpush(stack, vat(e0, i * 2)), vat(e0, i * 2 + 1));
+  }
   st(c + C_STACK, stack);
   while (vlen(ld(c + C_STACK)) !== 0) {
     const d = vecPop(c + C_STACK);
@@ -277,6 +299,7 @@ export function collect(set: usize): usize {
     return 0;
   }
   st(set + ts.TS_BUSY, 1);
+  reach(set);
   const e = ld(set + ts.TS_ENTRIES);
   const n = vlen(e) / 2;
   const c = alloc(C);

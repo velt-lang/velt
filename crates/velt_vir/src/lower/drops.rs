@@ -454,19 +454,14 @@ impl FnLower<'_, '_> {
             let (size, align) = self.cx.size_align(oa);
             let header = super::rc::tracked_header(align);
             let p = self.counted_alloc_with(size, header, super::rc::tracked_align(align));
-            // Zeroed: a collection may start before its constructor has written every field
-            // (one of them allocated), and trace glue skips a null reference.
+            // Zeroed: a collection may reach it (through a field it was stored in) before its
+            // constructor has written every field, and trace glue skips a null reference.
             self.push_stmt(crate::vir::Stmt::MemSet {
                 dst: p.clone(),
                 byte: super::cint(0, Ty::U8),
                 len: super::cint(i128::from(size), Ty::U64),
             });
-            let desc = self.cx.cycle_desc(ty);
-            let desc = super::glue::static_addr(desc);
-            let obj = super::hook_calls::ty::USize::arg(self.as_usize(p.clone()));
-            let desc = super::hook_calls::ty::USize::arg(self.as_usize(desc));
-            super::hook_calls::cycle_track(self, super::hook_calls::Construct::Cycles, obj, desc)
-                .emit(self);
+            self.tracked_new(p.clone());
             return p;
         }
         if self.cx.counted(ty) {
@@ -485,9 +480,15 @@ impl FnLower<'_, '_> {
         if self.cx.tracked_class(ty) {
             let (size, align) = self.cx.size_align(oa);
             let header = super::rc::tracked_header(align);
+            // Out of its owner's set, when it joined one.
+            let tracked = self.is_tracked(ptr.clone());
+            let done = self.new_block();
+            self.when(tracked, done);
             let obj = super::hook_calls::ty::USize::arg(self.as_usize(ptr.clone()));
             super::hook_calls::cycle_untrack(self, super::hook_calls::Construct::Cycles, obj)
                 .emit(self);
+            self.goto(done);
+            self.switch_to(done);
             return self.counted_free_with(ptr, size, header, super::rc::tracked_align(align));
         }
         if self.cx.counted(ty) {

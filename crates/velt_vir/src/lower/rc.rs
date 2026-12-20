@@ -594,6 +594,33 @@ impl FnLower<'_, '_> {
         self.switch_to(join);
     }
 
+    /// The word before the count of the tracked object `p`: its index in its owner's set, or
+    /// all ones in none (std's cycles_roots.velt `TRACKED_AT`, `UNTRACKED`).
+    fn tracked_index(&mut self, p: Operand) -> Place {
+        let at = Rvalue::Binary(BinOp::PtrAdd, p, cint(-2 * COUNT, Ty::I64));
+        let Operand::Copy(at) = self.rvalue_temp(Ty::Ptr, at) else {
+            ice("a temp is a place");
+        };
+        proj(&at, Proj::Deref(Ty::U64))
+    }
+
+    /// A new tracked object `p` is in no set: it joins one at its first release that leaves it
+    /// shared (`release_tracked`).
+    pub(super) fn tracked_new(&mut self, p: Operand) {
+        let i = self.tracked_index(p);
+        self.assign(i, Rvalue::Use(cint(i128::from(u64::MAX), Ty::U64)));
+    }
+
+    /// Whether the tracked object `p` is in a set.
+    pub(super) fn is_tracked(&mut self, p: Operand) -> Operand {
+        let i = self.tracked_index(p);
+        let i = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(i)));
+        self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Ne, i, cint(i128::from(u64::MAX), Ty::U64)),
+        )
+    }
+
     /// A new counted object holding one `layout` value (uninitialized), count 1: the payload
     /// pointer. The count is the word just before the payload; the block starts
     /// [`counted_header`] bytes before it, so a payload aligned beyond 8 (an `@align(n)` struct
