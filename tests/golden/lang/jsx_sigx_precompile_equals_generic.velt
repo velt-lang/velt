@@ -37,3 +37,7 @@ check("order", off.order(logA), on.order(logB));
 console.log(logA.join(" "));
 console.log(logA.join(" ") == logB.join(" ") ? "same order" : `different order: ${logB.join(" ")}`);
 check("reads", off.reads(), on.reads());
+// A child with a `slot` attribute stays a vnode with its props, so the component routes it to
+// the named slot.
+check("named", off.named("head", true), on.named("head", true));
+check("named", off.named("other", false), on.named("other", false));

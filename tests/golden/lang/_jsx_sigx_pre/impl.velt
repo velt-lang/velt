@@ -214,10 +214,22 @@ export function render(c: any): string {
   return w.out;
 }
 
+// The named slot a child goes to, read from its props as sigx's `namedSlotFor` does: a host
+// element with a `slot` attribute (`<p slot="extra">`) goes to that slot, everything else to the
+// default one. The precompile must leave such elements `jsx()` calls, so `slot` is in
+// `jsxRuntimeAttributes`.
+export function slotOf(c: any): string {
+  if (!isVNode(c)) return "";
+  const n = c as VNode;
+  if (typeof n.type !== "string") return "";
+  const s = n.props["slot"];
+  return typeof s === "string" ? s : "";
+}
+
 // The precompile exports, as sigx's `jsx-precompile.ts` defines them.
 export const jsxTextSeparator = "<!--t-->";
 export const jsxSoleEmpty = "";
-export const jsxRuntimeAttributes = "ref model model: modelModifiers use: client:";
+export const jsxRuntimeAttributes = "ref model model: modelModifiers use: client: slot";
 
 export function jsxTemplate(strings: string[], slots: any[]): VNode {
   const children: VNode[] = [];

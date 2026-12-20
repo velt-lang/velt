@@ -24,3 +24,7 @@ a1 t1 c1 a2 t2 c2 t3 t4 s1 t5 s2
 same order
 reads: <div>old<!--t-->old<i>old</i><span title="a">x</span></div>
 same
+named: <div><div><header><b slot="head">h1</b></header><p>body</p></div><!--$c:1--><div><header><i slot="head">e</i></header><p>first</p></div><!--$c:2--><div><header><u slot="head">c</u></header><em slot="head">f</em></div><!--$c:3--></div>
+same
+named: <div><div><header><b slot="head">h1</b></header><p>body</p></div><!--$c:1--><div><header></header><p>first</p><i slot="other">e</i></div><!--$c:2--><div><header></header><em slot="head">f</em><!----></div><!--$c:3--></div>
+same

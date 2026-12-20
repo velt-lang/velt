@@ -4,6 +4,7 @@
 // its precompile exports (the same source as `_jsx_sigx_pre_page_off.velt`, which uses the
 // runtime without them).
 
+import { normalizeChildren, slotOf } from "./_jsx_sigx_pre/impl";
 import type { VNode } from "./_jsx_sigx_pre/impl";
 
 function Card(props: { title: string; children?: any }): VNode {
@@ -165,6 +166,39 @@ export function reads(): VNode {
       {moduleV}
       {el}
       <span title={set()}>x</span>
+    </div>
+  );
+}
+
+// Children with `slot="head"` go into the header, the rest after it, as a sigx component's named
+// slots do: the runtime reads `slot` from a child's props, so the precompile leaves those
+// elements `jsx()` calls, whether the attribute is a string or an expression, and also inside a
+// fragment or a conditional.
+function Named(props: { children?: any }): VNode {
+  const all = normalizeChildren(props.children);
+  return (
+    <div>
+      <header>{all.filter((c: VNode) => slotOf(c) === "head")}</header>
+      {all.filter((c: VNode) => slotOf(c) !== "head")}
+    </div>
+  );
+}
+
+export function named(name: string, show: bool): VNode {
+  return (
+    <div>
+      <Named>
+        <b slot="head">h1</b>
+        <p>body</p>
+      </Named>
+      <Named>
+        <p>first</p>
+        <i slot={name}>e</i>
+      </Named>
+      <Named>
+        <>{<em slot="head">f</em>}</>
+        {show ? <u slot="head">c</u> : null}
+      </Named>
     </div>
   );
 }

@@ -377,7 +377,7 @@ function jsxTemplate(strings: string[], slots: Slot[]): Element; // a vnode hold
 function jsxEscape(value: Text): string;                         // its parameter type is `Text`
 function jsxAttr(name: string, value: any): string;              // ` name="…"`, ` name`, or ""
 function jsxSoleChild(value: any): Element;                      // an element's only child
-export const jsxRuntimeAttributes = "ref model model: modelModifiers use: client:"; // optional
+export const jsxRuntimeAttributes = "ref model model: modelModifiers use: client: slot"; // optional
 ```
 (sigx's `runtime-core/src/jsx-precompile.ts`) gets the template lowering above for its host
 elements, in a server build; `tsc` and a browser build never call these. It writes exactly what
@@ -389,9 +389,13 @@ contract where such a runtime differs from a provider:
   leaves out `on*` handlers), so no attribute is folded at compile time.
 - **Not precompiled** (a `jsx()` call; its children may still be templates): an element with a
   spread, a `key`, a `children` attribute, an attribute named in `jsxRuntimeAttributes` (a name
-  ending in `:` is a prefix: sigx's `use:show`, `model`, `ref`, `client:load` need its `jsx`), or
-  children `tsc` checks against a typed `children` field (sigx's is `any`, so its elements are
-  precompiled). `jsxRuntimeAttributes` must be a string constant (an error otherwise).
+  ending in `:` is a prefix: sigx's `use:show`, `model`, `ref`, `client:load` need its `jsx`, and
+  its renderer reads `slot`), or children `tsc` checks against a typed `children` field (sigx's is
+  `any`, so its elements are precompiled). `jsxRuntimeAttributes` must be a string constant (an
+  error otherwise). A runtime lists every attribute its renderer reads from a child's props, not
+  only the ones its `jsx` consumes: a template keeps no props, so such a read finds nothing (sigx's
+  `namedSlotFor` reads `slot`; without it `<Card><p slot="extra">x</p></Card>` lands in the default
+  slot).
 - **Slots** are components and fragments as `jsx()` calls, and any child whose type is not
   assignable to `jsxEscape`'s parameter (an array, a vnode, a union with one, `any`, `unknown`) as
   it is: `jsxTemplate` normalizes each slot as `jsx()` normalizes one of several children (sigx:
