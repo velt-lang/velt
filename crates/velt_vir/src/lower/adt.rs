@@ -393,6 +393,9 @@ impl FnLower<'_, '_> {
         if let Some(r) = self.unset_soft_to_dyn(e, cty, (ty, impl_index)) {
             return r;
         }
+        if let Some(r) = self.str_lit_to_dyn(e, impl_index, ty) {
+            return r;
+        }
         let v = self.consume(e);
         if self.dead() {
             return unit();

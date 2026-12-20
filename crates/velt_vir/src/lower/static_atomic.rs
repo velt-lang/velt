@@ -174,6 +174,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             lw.drop_glue(Place::local(old), t);
         }
         lw.free_undefined_array();
+        lw.free_str_boxes();
         lw.terminate(crate::vir::Terminator::Return(super::unit()));
         lw.scopes.clear();
         lw.finish("_Gstatics_drop".into(), vec![], Ty::Unit)
@@ -201,6 +202,7 @@ impl super::Cx<'_> {
     /// Does the code use a static atomic holding a reference (`statics_drop`)?
     pub(super) fn statics_used(&mut self) -> bool {
         self.undefined_arrays()
+            || self.str_boxes_used()
             || (self.reference_statics().into_iter())
                 .any(|(d, _)| matches!(self.static_atomics.get(&d), Some(Some(_))))
     }
