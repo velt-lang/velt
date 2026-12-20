@@ -104,7 +104,9 @@ impl FnCx<'_, '_> {
                 Some((_, CCall::Pointer)) => {
                     "a call through a `CFunction` doesn't take a handle".to_string()
                 }
-                Some((_, CCall::No)) | None => "here it is a value of its own, not a pointer".to_string(),
+                Some((_, CCall::No)) | None => {
+                    "here it is a value of its own, not a pointer".to_string()
+                }
             };
             self.cx.error(
                 Diagnostic::error(format!("`{have}` can't be passed for a `{want}`: {why}"), h.span)
@@ -181,7 +183,8 @@ impl FnCx<'_, '_> {
                 _ => HELD_PTR_OR_NULL,
             };
             let Some(Item::Def(f)) = self.cx.std_def(make) else {
-                self.cx.err("ICE: velt/ffi's held pointers are not loaded", a.span);
+                self.cx
+                    .err("ICE: velt/ffi's held pointers are not loaded", a.span);
                 return None;
             };
             let kind = H::Call {

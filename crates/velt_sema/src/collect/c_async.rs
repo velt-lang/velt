@@ -65,7 +65,11 @@ pub(super) fn declare<'m>(
     let function = leak(wrapper(item, sig, &hidden, false));
     super::declare::declare_item(cx, m, function, items);
     // The wrapper a call given a `NativeHandle` for a pointer parameter calls (#4977).
-    if sig.params.iter().any(|p| velt_syntax::held_ptr_param(&p.ty).is_some()) {
+    if sig
+        .params
+        .iter()
+        .any(|p| velt_syntax::held_ptr_param(&p.ty).is_some())
+    {
         let handles = leak(wrapper(item, sig, &hidden, true));
         super::declare::declare_item(cx, m, handles, items);
     }
@@ -517,7 +521,11 @@ fn held_sig(sig: &ast::FnSig) -> ast::FnSig {
     };
     for p in &mut sig.params {
         if let Some((pointee, _)) = velt_syntax::held_ptr_param(&p.ty) {
-            p.ty = named(velt_syntax::HELD_PTR_CLASS, vec![pointee.clone()], p.ty.span);
+            p.ty = named(
+                velt_syntax::HELD_PTR_CLASS,
+                vec![pointee.clone()],
+                p.ty.span,
+            );
         }
     }
     sig
