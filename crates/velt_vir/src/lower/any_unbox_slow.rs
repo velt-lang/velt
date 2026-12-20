@@ -31,9 +31,10 @@ mod union_record_view;
 use velt_sema::hir::{TyId, TyKind};
 
 use super::glue::Glue;
+use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::{FnLower, ScopeKind, Work};
-use crate::vir::{self, BlockId, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty};
+use crate::vir::{self, BinOp, BlockId, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
     /// Where `any_unbox` found that the `any` at `p` (of type `from`) does not hold a `ty` of
@@ -50,6 +51,9 @@ impl FnLower<'_, '_> {
         if self.unbox_outlined(from, ty) {
             if self.routes_type_error() {
                 return self.any_unbox_try_call(p, ty, out, done);
+            }
+            if let Some(to) = self.cast_fail.msg.clone() {
+                return self.any_unbox_try_pass(p, ty, &to, out, done);
             }
             return self.any_unbox_rest_call(p, ty, out, done);
         }
@@ -81,10 +85,15 @@ impl FnLower<'_, '_> {
             .func_direct(Work::Glue(Glue::AnyUnbox, ty), self.mode);
         let vt = self.cx.ty(ty);
         let slot = Place::local(self.temp(vt));
+        let memo = match self.any_memo {
+            Some(m) => Operand::Copy(Place::local(m)),
+            None => super::cint(0, Ty::Ptr),
+        };
         let args = vec![
             Operand::Copy(proj(p, Proj::Field(0))),
             Operand::Copy(proj(p, Proj::Field(1))),
             self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(slot.clone())),
+            memo,
         ];
         self.call(Callee::Func(f), args, None, false);
         self.assign(out.clone(), Rvalue::Use(Operand::Copy(slot)));
@@ -94,11 +103,6 @@ impl FnLower<'_, '_> {
     /// The call of `Glue::AnyUnboxTry` of `ty` for the `any` at `p`, which it takes: the value is
     /// written to `out`, then on to `done`, or its `TypeError` thrown to this function's `catch`.
     fn any_unbox_try_call(&mut self, p: &Place, ty: TyId, out: &Place, done: BlockId) {
-        let f = self
-            .cx
-            .func_direct(Work::Glue(Glue::AnyUnboxTry, ty), self.mode);
-        let vt = self.cx.ty(ty);
-        let slot = Place::local(self.temp(vt));
         let shared = self.cast_error_slot();
         let msg = match &shared {
             Some((slot, _)) => slot.clone(),
@@ -108,10 +112,51 @@ impl FnLower<'_, '_> {
                 Place::local(self.temp(avt))
             }
         };
+        self.any_unbox_try_glue(p, ty, &msg, out, done);
+        match shared {
+            Some((slot, at)) => self.cast_failed_boxed(slot, at),
+            None => {
+                self.throw_type_error_text(super::any_not_fn::TypeErrorText::Boxed(msg));
+            }
+        }
+    }
+
+    /// In `Glue::AnyUnboxTry`, where its message goes to `to` (`cast_fail.msg`): the call of
+    /// `Glue::AnyUnboxTry` of `ty` for the `any` at `p` (a member's, which it takes), its message
+    /// handed on to this glue's caller with `false` (#5283, #5267). Calling `Glue::AnyUnbox`, a
+    /// member of a union or interface type stopped the program past the `catch`. What the
+    /// conversion owes goes as in any_errors.rs `cast_failed`, but for `p`: the call took it.
+    fn any_unbox_try_pass(&mut self, p: &Place, ty: TyId, to: &Place, out: &Place, done: BlockId) {
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let msg = Place::local(self.temp(avt));
+        self.any_unbox_try_glue(p, ty, &msg, out, done);
+        self.assign(to.clone(), Rvalue::Use(Operand::Copy(msg)));
+        if let Some((q, t)) = self.cast_fail.drop.clone() {
+            if q != *p {
+                self.drop_glue(q, t);
+            }
+        }
+        self.emit_return(Some(Operand::Const(vir::Const::Bool(false), Ty::Bool)));
+    }
+
+    /// The call of `Glue::AnyUnboxTry` of `ty` for the `any` at `p`, its message to `msg`: the
+    /// value written to `out`, then on to `done`; the current block is then the one it failed in.
+    fn any_unbox_try_glue(&mut self, p: &Place, ty: TyId, msg: &Place, out: &Place, done: BlockId) {
+        let f = self
+            .cx
+            .func_direct(Work::Glue(Glue::AnyUnboxTry, ty), self.mode);
+        let vt = self.cx.ty(ty);
+        let slot = Place::local(self.temp(vt));
+        let memo = match self.any_memo {
+            Some(m) => Operand::Copy(Place::local(m)),
+            None => super::cint(0, Ty::Ptr),
+        };
         let args = vec![
             Operand::Copy(proj(p, Proj::Field(0))),
             Operand::Copy(proj(p, Proj::Field(1))),
             self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(slot.clone())),
+            memo,
             self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(msg.clone())),
         ];
         let ok = Place::local(self.temp(Ty::Bool));
@@ -123,32 +168,46 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(Operand::Copy(slot)));
         self.goto(done);
         self.switch_to(failed);
-        match shared {
-            Some((slot, at)) => self.cast_failed_boxed(slot, at),
-            None => {
-                self.throw_type_error_text(super::any_not_fn::TypeErrorText::Boxed(msg));
-            }
-        }
     }
 
     /// `Glue::AnyUnboxTry` of `ty`: `Glue::AnyUnbox`'s body, which gives back `false` and the
-    /// message at `msg` where that stops with the `TypeError` (any_errors.rs `cast_failed`).
+    /// message at `msg` where that stops with the `TypeError` (any_errors.rs `cast_failed`; its
+    /// return runs the scope's cleanup, which gives an outermost conversion's memo back).
     pub(super) fn any_unbox_try_body(&mut self, args: &[vir::Local], ty: TyId) {
         let any = self.cx.any_ty();
-        self.cast_fail.msg = Some(self.deref_param(args[3], any));
-        self.any_unbox_body(args[0], args[1], args[2], ty);
+        self.cast_fail.msg = Some(self.deref_param(args[4], any));
+        self.any_unbox_body(args[0], args[1], (args[2], args[3]), ty);
     }
 
     /// `Glue::AnyUnbox` of `ty`: the slow path (module docs) for the `any` of data `data` and
     /// descriptor `desc`, which it takes, writing the `ty` to `out` or stopping with the
-    /// `TypeError`.
+    /// `TypeError`. `memo`: the address of the word holding the memo of the conversion that
+    /// called it, or null in the outermost one, which keeps the word and gives the memo back.
     pub(super) fn any_unbox_body(
         &mut self,
         data: vir::Local,
         desc: vir::Local,
-        out: vir::Local,
+        (out, memo): (vir::Local, vir::Local),
         ty: TyId,
     ) {
+        // The memo's word (any_memo.velt): no table yet.
+        let word = Place::local(self.temp(Ty::U64));
+        self.assign(word.clone(), Rvalue::Use(super::cint(0, Ty::U64)));
+        let outer = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(
+                BinOp::Eq,
+                Operand::Copy(Place::local(memo)),
+                super::cint(0, Ty::Ptr),
+            ),
+        );
+        let (own, given) = (self.new_block(), self.new_block());
+        self.branch(outer.clone(), own, given);
+        self.switch_to(own);
+        self.assign(Place::local(memo), Rvalue::AddrOf(word.clone()));
+        self.goto(given);
+        self.switch_to(given);
+        self.any_memo = Some(memo);
         let any = self.cx.any_ty();
         let av = self.cx.ty(any);
         let p = Place::local(self.temp(av));
@@ -163,11 +222,17 @@ impl FnLower<'_, '_> {
         let dest = self.deref_param(out, ty);
         let done = self.new_block();
         self.push_scope(ScopeKind::Temps);
+        // A panic the program catches (a `TypeError` of a member, the `RangeError` of a deep
+        // value) gives the outermost conversion's memo back on its way out.
+        let (m, first) = (memo, outer.clone());
+        let free: super::cleanup::Awaited = std::rc::Rc::new(move |lw| lw.memo_free_if(m, &first));
+        self.own_run(memo, free.clone(), free);
         self.any_unbox_rest_here(&p, any, ty, &dest, done);
         if !self.dead() {
             self.terminate(Terminator::Unreachable);
         }
         self.switch_to(done);
+        self.take_run(memo);
         // Every way through ends here, so a temporary left to this scope was written on one of
         // them only: its drop would read an unwritten place on the others.
         debug_assert!(
@@ -175,11 +240,53 @@ impl FnLower<'_, '_> {
             "ICE: a conversion from `any` left a temporary to the scope of its glue"
         );
         self.pop_scope();
+        self.memo_free_if(memo, &outer);
         let r = match self.cast_fail.msg {
             Some(_) => Operand::Const(vir::Const::Bool(true), Ty::Bool),
             None => super::unit(),
         };
         self.terminate(Terminator::Return(r));
+    }
+
+    /// Where `outer` (the outermost conversion): give back the table of the memo whose word is
+    /// at `memo`.
+    fn memo_free_if(&mut self, memo: vir::Local, outer: &Operand) {
+        let end = self.new_block();
+        self.when(outer.clone(), end);
+        let at = self.as_usize(Operand::Copy(Place::local(memo)));
+        hooks::any_memo_free(self, Construct::Dynamic, ty::USize::arg(at)).emit(self);
+        self.goto(end);
+        self.switch_to(end);
+    }
+
+    /// Stop the program where the conversion to `ty` nears the end of the stack. A conversion
+    /// that builds an object from another's members converts each member the same way, a call
+    /// per level, so a value nested deep enough (a list of a million objects held as `any`)
+    /// overflowed the stack (#2422). A cycle no longer nests without end (the memo,
+    /// any_object_fill.rs `fill_memo_or_box`); this stops what is only deep. Node keeps the
+    /// object, so it has no limit. A type that holds nothing converted from members (a number, a
+    /// string) has no check. Called where the object is built (any_object_fill.rs), once per
+    /// level.
+    pub(super) fn stop_if_stack_out(&mut self, ty: TyId) {
+        if matches!(
+            self.cx.kind(ty),
+            TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str
+        ) {
+            return;
+        }
+        let out = hooks::any_stack_out(self, Construct::Dynamic)
+            .emit(self)
+            .op();
+        let (deep, ok) = (self.new_block(), self.new_block());
+        self.branch(out, deep, ok);
+        self.switch_to(deep);
+        let want = self.any_target_name(ty);
+        self.panic_msg(&format!(
+            "RangeError: the value is nested too deep to convert to {} {want}",
+            super::any_errors::article_of(&want)
+        ));
+        self.terminate(Terminator::Unreachable);
+        self.switch_to(ok);
     }
 
     /// The slow path written out here (module docs).
@@ -223,6 +330,7 @@ impl FnLower<'_, '_> {
             if self.cx.boxing.proxies_anywhere {
                 self.union_object_view(p, desc.clone(), ty, n, out, done);
             }
+            self.drop_refused(p, from);
             self.any_type_error(desc, ty);
             return;
         }
@@ -267,7 +375,22 @@ impl FnLower<'_, '_> {
         }
         // A number of another numeric type (any_number.rs).
         if !self.any_number_convert(p, ty, desc.clone(), out, done) {
+            self.drop_refused(p, from);
             self.any_type_error(desc, ty);
+        }
+    }
+
+    /// In a conversion's glue, where nothing converts the `any` at `p` (of type `from`, which the
+    /// glue took): dropped before the `TypeError`, so a program that catches it keeps nothing of
+    /// it (#5086's review: a class target). The message reads only the descriptor, a table that
+    /// lives as long as the program. Written out at a site, the value stays its caller's, whose
+    /// scope may drop it on the panic's way out. Gone, it is not the value a failure drops
+    /// (`cast_fail.drop`, any_errors.rs `cast_failed`) any more: `any_unbox_rest_here` sets that
+    /// back after the conversion.
+    fn drop_refused(&mut self, p: &Place, from: TyId) {
+        if self.any_memo.is_some() {
+            self.drop_glue(p.clone(), from);
+            (self.cast_fail.drop).take_if(|(q, t)| q == p && *t == from);
         }
     }
 }
