@@ -1,0 +1,46 @@
+// velt/lang/cpu (internal): the start-up check's error on Windows (`#cpu-err`, std/imports.velt):
+// `WriteFile` to standard error's handle, straight. The check runs before anything knows what the
+// CPU has, so it reaches none of std's writer, whose prebuilt object a build links compiled for
+// `--cpu`. The message is ASCII, which a console shows as it is.
+
+import { Ptr } from "velt/ffi/ptr";
+import { addressLoad } from "velt/lang/intrinsics";
+
+// As std/lang/hooks/out_win32.velt declares them.
+declare c("c") function GetStdHandle$cpu(which: u32): Ptr<void> | null;
+declare c("c") function WriteFile$cpu(
+  file: Ptr<void> | null,
+  buf: Ptr<u8> | null,
+  n: u32,
+  written: Ptr<u32> | null,
+  overlapped: Ptr<void> | null,
+): i32;
+
+/**
+ * Writes the `n` bytes at `p` to standard error, with 4 bytes at `scratch` for the count each
+ * write gives back, until all are out or a write fails.
+ */
+export function writeError(p: usize, n: usize, scratch: usize): void {
+  // STD_ERROR_HANDLE (-12), as unsigned.
+  // SAFETY: no precondition.
+  const h = unsafe { GetStdHandle$cpu(0xfffffff4) };
+  if (h === null) {
+    return;
+  }
+  let done: usize = 0;
+  while (done < n) {
+    // SAFETY: the caller's `n` bytes at `p`, `done` of them written.
+    const from = unsafe { Ptr.orNull<u8>(p + done) };
+    // SAFETY: the caller's 4 bytes at `scratch`.
+    const count = unsafe { Ptr.orNull<u32>(scratch) };
+    // SAFETY: the caller's `n` bytes at `p` (the message, far below 4 GiB), `done` of them
+    // written; `scratch` holds the count.
+    const ok = unsafe { WriteFile$cpu(h, from, (n - done) as u32, count, null) };
+    // SAFETY: the count `WriteFile` just stored at `scratch`.
+    const got = unsafe { addressLoad<u32>(scratch) } as usize;
+    if (ok == 0 || got == 0) {
+      return;
+    }
+    done += got;
+  }
+}

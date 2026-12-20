@@ -153,9 +153,12 @@ fn its_code_waits_for_the_module_in_a_later_round() {
 /// The build stamp records what loading a module on demand looked at, though the type checker,
 /// which demands it, runs on a thread of its own: a file added after the build that makes an
 /// import of such a module ambiguous makes the next build fail instead of reusing the executable.
-/// The start-up check of the CPU (std/lang/hooks/cpu) loads on demand, and its target's module
-/// imports `./start`, looked up as `start.ts` too; nothing else lists std/lang/cpu (a module of
-/// this file's std with a generator would not do: its host's stamp notices the file).
+/// The start-up check's work (std/lang/hooks/cpu_found) loads on demand, and on x86-64 its
+/// detection (std/lang/cpu/detect_x64) imports `./detect_x86`, looked up as `detect_x86.ts` too;
+/// nothing else lists that file (a module of this file's std with a generator would not do: its
+/// host's stamp notices the file). arm64's detection imports no file by a path, so the test runs
+/// on x86-64 hosts.
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn what_loading_a_module_on_demand_looked_at_is_in_the_stamp() {
     let dir = test_dir::TestDir::new();
@@ -166,8 +169,8 @@ fn what_loading_a_module_on_demand_looked_at_is_in_the_stamp() {
     );
     let main = "console.log(\"hi\");\n";
     assert_eq!(run(&dir, main), "hi\n");
-    let beside = std.join("lang/cpu/start.ts");
-    std::fs::write(&beside, "export const start = 1;\n").unwrap();
+    let beside = std.join("lang/cpu/detect_x86.ts");
+    std::fs::write(&beside, "export const detectX86 = 1;\n").unwrap();
     let (ok, out, err) = velt_run(&dir, main);
     assert!(!ok, "the last build was reused: {out}");
     assert!(err.contains("is ambiguous"), "{err}");
