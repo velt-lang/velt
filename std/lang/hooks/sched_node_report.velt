@@ -184,6 +184,16 @@ export function watch(n: usize, task: usize): void {
     }
     return;
   }
+  listWatched(n, task);
+}
+
+/**
+ * `watch` of rejected node `n`: on task `task`'s list, after what the list holds that was claimed
+ * since (`claimedOff`). Out of line: `watch` is inlined where nodes finish, and a rejection is
+ * their rare path.
+ */
+@noInline
+function listWatched(n: usize, task: usize): void {
   claimedOff(task);
   m.or32(n + nd.N_FLAGS, WATCHED);
   m.inc(n + nd.N_REFS);
@@ -207,7 +217,6 @@ export function watch(n: usize, task: usize): void {
  * its nodes at the front, so this stays O(1) per watch; a node further in waits for the
  * checkpoint as before.
  */
-@inline("always")
 export function claimedOff(task: usize): void {
   const claimed = nd.DELIVERED | WATCHED;
   const decided = claimed | tr.HANDED_OVER | sw.HUB_WATCHED;
