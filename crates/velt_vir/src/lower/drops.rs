@@ -453,7 +453,7 @@ impl FnLower<'_, '_> {
         if self.cx.tracked_class(ty) {
             let (size, align) = self.cx.size_align(oa);
             let header = super::rc::tracked_header(align);
-            let p = self.counted_alloc_with(size, header, header);
+            let p = self.counted_alloc_with(size, header, super::rc::tracked_align(align));
             // Zeroed: a collection may start before its constructor has written every field
             // (one of them allocated), and trace glue skips a null reference.
             self.push_stmt(crate::vir::Stmt::MemSet {
@@ -488,7 +488,7 @@ impl FnLower<'_, '_> {
             let obj = super::hook_calls::ty::USize::arg(self.as_usize(ptr.clone()));
             super::hook_calls::cycle_untrack(self, super::hook_calls::Construct::Cycles, obj)
                 .emit(self);
-            return self.counted_free_with(ptr, size, header, header);
+            return self.counted_free_with(ptr, size, header, super::rc::tracked_align(align));
         }
         if self.cx.counted(ty) {
             self.counted_free(ptr, oa);

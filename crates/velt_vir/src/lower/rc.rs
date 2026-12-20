@@ -33,6 +33,13 @@ pub(super) fn tracked_header(align: u32) -> i128 {
     (2 * COUNT).max(i128::from(align))
 }
 
+/// The block alignment of a tracked object whose payload is aligned to `align`: the payload's
+/// (the header is a multiple of it), so a word-aligned one takes the allocator's plain path
+/// rather than its aligned one.
+pub(super) fn tracked_align(align: u32) -> i128 {
+    COUNT.max(i128::from(align))
+}
+
 /// The `LOCAL` bit of a lock-set object's count word (std's read_mode.velt), and its count
 /// without it.
 pub(super) const LOCAL: i128 = 1 << 62;
