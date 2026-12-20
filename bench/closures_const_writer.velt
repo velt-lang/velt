@@ -1,0 +1,43 @@
+// A module-level `const` closure that writes the object it is given, called from functions that
+// read the object's fields around the call (#5345): the callers' params are written, so their
+// reads after the call load the fields again instead of reusing what they read before.
+
+class Part {
+  n: number = 0;
+}
+
+class Box {
+  part: Part = new Part();
+  count: number = 0;
+  items: number[] = [];
+}
+
+const bump = (b: Box, k: number): void => {
+  b.count = b.count + k;
+  if ((k & 1023) === 0) {
+    b.part = new Part();
+  }
+  b.part.n = b.part.n + 1;
+};
+
+function step(b: Box, k: number): number {
+  const before = b.count + b.part.n;
+  bump(b, k);
+  return b.count + b.part.n - before;
+}
+
+function run(b: Box, rounds: number): number {
+  let total = 0;
+  for (let i = 0; i < rounds; i++) {
+    total += step(b, i & 7);
+  }
+  return total;
+}
+
+function main(): void {
+  const b = new Box();
+  b.items.push(1);
+  console.log(run(b, 20000000), b.count, b.part.n, b.items.length);
+}
+
+main();
