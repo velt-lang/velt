@@ -13,7 +13,7 @@
 // OWNED (the handle object is alive). Whichever of the handle and the last call goes last frees
 // the block. A call that ends on another thread (the pool thread of an async call) releases there.
 
-import { slotPut, slotSize, slotTake } from "velt/lang/intrinsics";
+import { fnAddress, hookCall, slotPut, slotSize, slotTake } from "velt/lang/intrinsics";
 import * as m from "velt/lang/hooks/sched_mem";
 import { HandleClosed } from "./handle_closed";
 import { Ptr } from "./ptr";
@@ -143,6 +143,43 @@ export function handleLeave(b: usize): void {
       return;
     }
   }
+}
+
+/**
+ * Enters the handle of block `b` once more for a call already in flight (std/ffi/held_ptr.velt
+ * `kept`): never refused, since the call's count keeps the object unreleased.
+ */
+export function handleEnterAgain(b: usize): void {
+  m.addOrdered(b + B_STATE, 1);
+}
+
+/**
+ * As `handleLeave`, from a thread that may be a C library's (the pool thread an async call ran
+ * on, held_ptr.velt): a leave there that would release the object goes to the executor instead
+ * (`sched_post`), still counted, so the release runs on worker 0, where module state is
+ * reachable, as any other release does; nothing frees the block meanwhile.
+ */
+export function handleLeaveAway(b: usize): void {
+  if (!hookCall("sched_foreign")) {
+    handleLeave(b);
+    return;
+  }
+  while (true) {
+    const s = m.load(b + B_STATE) as u64;
+    if (((s - 1) & CALLS) === 0 && (s & CLOSED) !== 0) {
+      hookCall("sched_post", fnAddress(leavePosted), b);
+      return;
+    }
+    if (m.cas(b + B_STATE, s as usize, (s - 1) as usize) === (s as usize)) {
+      return;
+    }
+  }
+}
+
+/** The posted task of `handleLeaveAway`: the leave, on worker 0. */
+function leavePosted(b: usize, cx: usize): u32 {
+  handleLeave(b);
+  return 1;
 }
 
 /** Closes the handle of block `b`; `gone`: its object goes too. Releases when no call is in flight. */

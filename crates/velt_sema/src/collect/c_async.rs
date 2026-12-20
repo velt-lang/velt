@@ -103,6 +103,17 @@ fn wrapper(item: &ast::Item, sig: &ast::FnSig, import: &ast::Ident, handles: boo
     if let Some(done) = completion(sig) {
         return completed(item, (sig, out), import, done, handles);
     }
+    let result = match &sig.ret {
+        Some(t) => t.clone(),
+        None => named("void", vec![], at),
+    };
+    // In the wrapper that takes handles, the calls through which the result passes name it
+    // (`done<R>`, `__nativeCall<R>`): under its `await` nothing else says what it is, and a
+    // union result infers no narrower type.
+    let result_arg = || match handles {
+        true => vec![result.clone()],
+        false => vec![],
+    };
     let library = sig.c.as_ref().map_or(String::new(), |c| c.library.clone());
     let lib_span = sig.c.as_ref().map_or(at, |c| c.span);
     // So a lease's buffer stays lent until C is done (`held_args`).
@@ -137,7 +148,7 @@ fn wrapper(item: &ast::Item, sig: &ast::FnSig, import: &ast::Ident, handles: boo
         c_call = synth(
             ast::ExprKind::Call {
                 callee: Box::new(method),
-                type_args: vec![],
+                type_args: result_arg(),
                 args: vec![c_call],
                 optional: false,
             },
@@ -161,7 +172,7 @@ fn wrapper(item: &ast::Item, sig: &ast::FnSig, import: &ast::Ident, handles: boo
                 ast::ExprKind::Ident(ident(ast::NATIVE_CALL_FN, at)),
                 at,
             )),
-            type_args: vec![],
+            type_args: result_arg(),
             args: vec![
                 synth(ast::ExprKind::Lit(ast::Lit::Str(library.clone())), lib_span),
                 // The pool's size as the manifests set it, which lowering folds to a constant.
@@ -183,13 +194,50 @@ fn wrapper(item: &ast::Item, sig: &ast::FnSig, import: &ast::Ident, handles: boo
         },
         at,
     );
-    let result = match &sig.ret {
-        Some(t) => t.clone(),
-        None => named("void", vec![], at),
-    };
     let ret_span = sig.ret.as_ref().map_or(at, |t| t.span);
+    // The wrapper that takes handles keeps a second hold of each (`HeldPtr.kept`), left after
+    // its `await`, on its own thread: `return <kept>.done(await __nativeCall(...))`. That leave is
+    // the last, so a handle disposed meanwhile is released there, before the caller goes on, not
+    // on the pool's thread (where its release could not reach module state).
+    let returned = match handles {
+        false => pool_call,
+        true => {
+            let mut r = synth(ast::ExprKind::Await(Box::new(pool_call)), at);
+            for p in sig
+                .params
+                .iter()
+                .filter(|p| velt_syntax::held_ptr_param(&p.ty).is_some())
+            {
+                let kept = ident(&format!("{} (kept)", p.name.name), p.name.span);
+                let of = synth(ast::ExprKind::Ident(p.name.clone()), p.name.span);
+                let method = |object, name: &str| {
+                    synth(
+                        ast::ExprKind::Member {
+                            object: Box::new(object),
+                            prop: ident(name, p.name.span),
+                            optional: false,
+                        },
+                        p.name.span,
+                    )
+                };
+                let kept_call = call_expr(method(of, "kept"), vec![]);
+                holds.push(const_stmt(&kept, kept_call));
+                let held = synth(ast::ExprKind::Ident(kept), p.name.span);
+                r = synth(
+                    ast::ExprKind::Call {
+                        callee: Box::new(method(held, "done")),
+                        type_args: vec![result.clone()],
+                        args: vec![r],
+                        optional: false,
+                    },
+                    p.name.span,
+                );
+            }
+            r
+        }
+    };
     holds.push(ast::Stmt {
-        kind: ast::StmtKind::Return(Some(pool_call)),
+        kind: ast::StmtKind::Return(Some(returned)),
         span,
     });
     let body = ast::Block { stmts: holds, span };
@@ -198,7 +246,7 @@ fn wrapper(item: &ast::Item, sig: &ast::FnSig, import: &ast::Ident, handles: boo
             sig: ast::FnSig {
                 ret: Some(named("Promise", vec![result], ret_span)),
                 throws: None,
-                is_async: false,
+                is_async: handles,
                 is_unsafe: true,
                 decorators: vec![],
                 c: None,
@@ -459,6 +507,20 @@ fn call(callee: ast::Ident, args: Vec<ast::Expr>) -> ast::Expr {
     synth(
         ast::ExprKind::Call {
             callee: Box::new(synth(ast::ExprKind::Ident(callee), span)),
+            type_args: vec![],
+            args,
+            optional: false,
+        },
+        span,
+    )
+}
+
+/// `callee(args)`, at `callee`'s span.
+fn call_expr(callee: ast::Expr, args: Vec<ast::Expr>) -> ast::Expr {
+    let span = callee.span;
+    synth(
+        ast::ExprKind::Call {
+            callee: Box::new(callee),
             type_args: vec![],
             args,
             optional: false,

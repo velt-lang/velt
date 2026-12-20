@@ -645,10 +645,14 @@ release, and counts the calls in flight:
 - **An async C function** takes one too (#4977), for a parameter written `Ptr<T>` or `Ptr<T> |
   null` (not through an alias: a type error saying so). Its call runs on the library's pool after
   the statement, so the call enters the handle in the caller's statement (a closed one throws
-  `HandleClosed` there, before anything is queued) and the pool's closure leaves it right after C
-  returns, before the result wakes the caller, or when the closure is dropped unrun (a queued
-  call whose task was cancelled). A `dispose()` meanwhile, or the task going away, releases the
-  object after C is done with it. This is how a binding gives an async call's result an owner:
+  `HandleClosed` there, before anything is queued). The pool's closure leaves it right after C
+  returns (or when it is dropped unrun: a queued call whose task was cancelled), and the waiting
+  call holds it a second time until its `await` is over, so a `dispose()` meanwhile releases the
+  object on the caller's thread, before it goes on: the release may reach module state, as it
+  may for a synchronous call. When the caller went away first (a task cancelled mid-call, as
+  `catchPanic` cancels a panicking body's other promises), the closure's leave is the last; on a
+  pool thread it is posted to the executor (`sched_post`), which runs the release once, after C
+  returned. This is how a binding gives an async call's result an owner:
   C writes the result into an object the binding allocated and holds in a handle, whose release
   frees what C wrote, so a result nobody awaits any more is freed too.
 - Entering a closed handle throws **`HandleClosed`**, a catchable error that the call may throw
@@ -661,7 +665,10 @@ release, and counts the calls in flight:
   (`collect/c_async.rs`, a name no source can spell) whose pointer parameters are velt/ffi's
   `HeldPtr<T>` (std/ffi/held_ptr.velt); a call given a handle calls it, each pointer argument
   held (`heldHandle`, `heldPtr`), and its closure passes `held.ptr` and returns
-  `held.done(<the call>)`. A call given no handle calls the first wrapper, unchanged.
+  `held.done(<the call>)`; the wrapper is `async` and returns `<kept>.done(await <the pool's
+  call>)`, `<kept>` being `held.kept()`, the waiting call's own hold
+  (native_handle.velt `handleEnterAgain`, `handleLeaveAway`). A call given no handle calls the
+  first wrapper, unchanged.
 
 ### Async calls: `declare c async`
 

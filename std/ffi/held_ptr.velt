@@ -7,12 +7,16 @@
 // `body/expr/native_handle_args.rs`). The handle is entered in the caller's statement, so a closed
 // one throws `HandleClosed` before anything is queued. The pool's closure owns the hold: it passes
 // `held.ptr` (or `held.ptrOrNull`) and returns `held.done(<what C returned>)`, which leaves the
-// handle on the pool's thread right after C returns, before the result wakes the task. A closure
-// dropped first (a queued call whose task went away, a cancelled task) leaves it when the hold is
-// dropped. Either way the handle's release runs once, after the last call in flight.
+// handle on the pool's thread right after C returns. The waiting call keeps a second hold
+// (`kept`), left after its `await` on its own thread: that leave is the last, so the release runs
+// there, before the caller goes on, and may reach module state. When the caller went away first
+// (a cancelled task), the closure's leave is the last; on a pool thread it is posted to the
+// executor, which runs the release (native_handle.velt `handleLeaveAway`). A closure dropped
+// unrun (a queued call whose task went away) leaves when the hold is dropped. Either way the
+// handle's release runs once, after the last call in flight, on a thread of the program.
 
 import { HandleClosed } from "./handle_closed";
-import { handleEnter, handleLeave, NativeHandle } from "./native_handle";
+import { handleEnter, handleEnterAgain, handleLeaveAway, NativeHandle } from "./native_handle";
 import { Ptr } from "./ptr";
 
 /** A pointer an async C call takes, and the handle block it entered (0: none). */
@@ -46,9 +50,23 @@ export class HeldPtr<T> {
     return result;
   }
 
+  /**
+   * A second hold of the same pointer, which the caller keeps while the closure owns this one
+   * (velt_sema `collect/c_async.rs`): the handle stays entered until both left, so the caller's
+   * leave after its `await` is the last one, and the release runs on the caller's thread before
+   * it goes on. The closure's leave is the last only when the caller went away first.
+   */
+  kept(): HeldPtr<T> {
+    if (this.#block !== 0) {
+      handleEnterAgain(this.#block);
+    }
+    return new HeldPtr<T>(this.#block, this.#address);
+  }
+
   #leave(): void {
     if (this.#block !== 0) {
-      handleLeave(this.#block);
+      // On a pool thread, a release goes to the executor (`handleLeaveAway`).
+      handleLeaveAway(this.#block);
       this.#block = 0;
     }
   }

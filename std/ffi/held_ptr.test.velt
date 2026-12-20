@@ -4,6 +4,7 @@
 import { describe, expect, it } from "velt/test";
 import { setEnv } from "velt/process";
 import * as m from "velt/lang/hooks/sched_mem";
+import { hookCall } from "velt/lang/intrinsics";
 import * as pool from "./native_pool";
 import { HandleClosed } from "./handle_closed";
 import { heldHandle, heldPtr, heldPtrOrNull, HeldPtr } from "./held_ptr";
@@ -21,6 +22,13 @@ function counting(count: usize): (p: Ptr<u8>) => void {
   return (p) => {
     m.inc(count);
   };
+}
+
+/** The executor's next turn: what it queued meanwhile (a posted task) ran. */
+function turn(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    setImmediate(() => resolve());
+  });
 }
 
 /** `h` entered for a call, as sema writes a handle argument of an async C call. */
@@ -78,6 +86,29 @@ describe("HeldPtr", () => {
     expect(m.load(count + 8)).toBe(0 as usize);
     m.release(count, 16);
     m.release(mem, 16);
+  });
+
+  it("releases on the executor when a pool thread's leave is the last", async () => {
+    setEnv("VELT_NATIVE_THREADS_HELD_PTR_AWAY", "1");
+    const p = pool.poolOf("held-ptr-away");
+    // Where the release ran: 1 on a thread of the program, 2 on a C library's.
+    const where = m.zeroed(8);
+    const h = new NativeHandle<u8>(fake(), (q) => {
+      m.st(where, hookCall("sched_foreign") ? 2 : 1);
+    });
+    const held = entered(h);
+    h.dispose();
+    // The caller went away: only the closure's hold is left, left on the pool's thread.
+    const n = pool.submit(p, () => {
+      const r = held.done(0);
+    });
+    // The posted release runs in a turn of the executor's.
+    while (m.load(where) === 0) {
+      await turn();
+    }
+    pool.leave(p, n);
+    expect(m.load(where)).toBe(1 as usize);
+    m.release(where, 8);
   });
 
   it("refuses a closed handle before anything is queued", () => {

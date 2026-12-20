@@ -1,0 +1,55 @@
+// requires: unix
+// timing: the body's 20 ms wait lets the pool's thread take the call before the sibling panics,
+// so the call is usually running when its task is cancelled; queued, it is dropped unrun and the
+// release runs at the `dispose()`. The output is the same either way.
+// A handle passed to an async C call whose waiting task is cancelled (#4977): a sibling's panic
+// under `catchPanic` cancels the body's other promises. A call that started runs to its end, and
+// its closure's leave, the last one, is on the pool's thread: it goes to the executor, which runs
+// the release once, after C returned, where module state is reachable (the program's end waits
+// for it).
+import { NativeHandle, Ptr, StrBytes } from "velt/ffi";
+import { setEnv } from "velt/process";
+import { catchPanic, PanicError } from "velt/task";
+
+declare c("c") function pipe(fds: i32[]): i32;
+declare c("c") function write(fd: i32, s: StrBytes, n: usize): isize;
+declare c("c") function malloc(n: usize): Ptr<u8>;
+declare c("c") function free(p: Ptr<u8>): void;
+declare c("c") async function read$held(fd: i32, buf: Ptr<u8>, n: usize): isize;
+
+let released = 0;
+
+/** Reads a byte of `fd` into the handle's block; cancelled before it is done. */
+async function reader(fd: i32, h: NativeHandle<u8>): Promise<void> {
+  // SAFETY: the handle holds the block until the call left it.
+  await unsafe { read$held(fd, h, 1) };
+  console.log("the reader went on (not cancelled)");
+}
+
+async function main() {
+  setEnv("VELT_NATIVE_THREADS_C", "1");
+  const held: i32[] = [0, 0];
+  // SAFETY: the array has room for the two descriptors.
+  unsafe { pipe(held) };
+  // SAFETY: a fresh block, whose only owner is the handle.
+  const p = unsafe { malloc(8) };
+  const h = new NativeHandle<u8>(p, (q) => {
+    // SAFETY: the block from `malloc`, freed once: the handle runs its release once.
+    unsafe { free(q) };
+    released++;
+    console.log(`released: ${released}`);
+  });
+  try {
+    await catchPanic(async () => {
+      const r = reader(held[0], h);
+      await sleep(20);
+      panic("a sibling panics");
+      await r;
+    });
+  } catch (e) {
+    console.log(`caught: ${e instanceof PanicError}`);
+  }
+  h.dispose();
+  // SAFETY: the byte the held read waits for: C returns, and the release follows.
+  unsafe { write(held[1], "h", 1) };
+}
