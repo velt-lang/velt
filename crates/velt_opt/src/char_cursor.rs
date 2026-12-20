@@ -644,10 +644,10 @@ fn keeps(
             return false;
         }
         // A string written through `a`: one the loop's string is not, a local of the function's
-        // own that is neither the loop's string nor a local its pointer may address (a base of
-        // its root).
+        // own that is neither the loop's string nor a local its pointer may address (`held`:
+        // a base of its root).
         let own = |a: &Operand| match addressed_local(func, a) {
-            Some(l) => !points(a) && !held(&Place::local(l)) && !bases.contains(&l),
+            Some(l) => !points(a) && !held(&Place::local(l)),
             None => false,
         };
         // std's string building hooks write only what `Builds` says and buffers of their own,
