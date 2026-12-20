@@ -193,7 +193,12 @@ fn program(extra: Extra, form: Form) -> Program {
         false,
     );
     let strbuf_new = pb.ext("velt_hook_strbuf_new", &[Ty::U64, Ty::Ptr], Ty::Unit, false);
-    let push_text = pb.ext("velt_hook_str_push_text", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
+    let push_text = pb.ext(
+        "velt_hook_str_push_text",
+        &[Ty::Ptr, Ty::Ptr],
+        Ty::Unit,
+        false,
+    );
     let read_callee = match form {
         Form::Func => {
             let w = pb.add(wide());
@@ -244,7 +249,11 @@ fn program(extra: Extra, form: Form) -> Program {
         _ => {
             let p = f.local(Ty::Ptr);
             f.assign(entry, p, Rvalue::AddrOf(Place::local(s)));
-            let twice = [Extra::AppendFromBase, Extra::AppendToBase, Extra::SliceIntoBase];
+            let twice = [
+                Extra::AppendFromBase,
+                Extra::AppendToBase,
+                Extra::SliceIntoBase,
+            ];
             if twice.contains(&extra) {
                 f.assign(entry, p, Rvalue::AddrOf(Place::local(s)));
             }
