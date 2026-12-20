@@ -102,6 +102,9 @@ function run(name, rng, s) {
 }
 
 const rng = new Rng();
-run("latin", rng, text(rng, 50000, latin));
-run("cjk", rng, text(rng, 50000, cjk));
-run("emoji", rng, text(rng, 50000, emoji));
+const latinText = text(rng, 50000, latin);
+run("latin", rng, latinText);
+const cjkText = text(rng, 50000, cjk);
+run("cjk", rng, cjkText);
+const emojiText = text(rng, 50000, emoji);
+run("emoji", rng, emojiText);

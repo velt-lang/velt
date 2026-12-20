@@ -82,8 +82,8 @@ function escapeHtml(s: string): string {
 /** The text cut into nodes of 16 to 80 characters (code units), each escaped 20 times. */
 function run(name: string, rng: Rng, s: string) {
   const nodes: string[] = [];
-  let at = 0;
-  while (at < s.length) {
+  let at: i64 = 0;
+  while (at < (s.length as i64)) {
     const len = 16 + rng.next(65);
     nodes.push(s.slice(at, at + len));
     at += len;
@@ -103,7 +103,10 @@ function run(name: string, rng: Rng, s: string) {
 
 function main() {
   const rng = new Rng();
-  run("latin", rng, text(rng, 50000, latin));
-  run("cjk", rng, text(rng, 50000, cjk));
-  run("emoji", rng, text(rng, 50000, emoji));
+  const latinText = text(rng, 50000, latin);
+  run("latin", rng, latinText);
+  const cjkText = text(rng, 50000, cjk);
+  run("cjk", rng, cjkText);
+  const emojiText = text(rng, 50000, emoji);
+  run("emoji", rng, emojiText);
 }
