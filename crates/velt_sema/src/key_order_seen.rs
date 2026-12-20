@@ -52,7 +52,12 @@ impl Observed {
 pub(crate) fn observed(cx: &mut Ctx, instances: &[(DefId, Vec<TyId>)]) -> Observed {
     // Asked again in each round of the generated functions' demand: the same until the program
     // has more definitions.
-    let key = (cx.defs.len(), cx.info.len(), cx.key_orders.len(), instances.len());
+    let key = (
+        cx.defs.len(),
+        cx.info.len(),
+        cx.key_orders.len(),
+        instances.len(),
+    );
     if let Some((k, o)) = &cx.key_order_seen {
         if *k == key {
             return o.clone();
@@ -87,9 +92,7 @@ fn visit(tys: &crate::types::Types, e: &Expr, b: &mut Body, direct: &mut Vec<Def
         }
         E::Closure(c) => b.closures.push(*c),
         E::ToDyn { expr, .. } => b.looks.push(expr.ty),
-        E::Upcast(inner) if matches!(tys.kind(inner.ty), TyKind::Dyn(..)) => {
-            b.looks.push(inner.ty)
-        }
+        E::Upcast(inner) if matches!(tys.kind(inner.ty), TyKind::Dyn(..)) => b.looks.push(inner.ty),
         E::Call {
             callee: Callee::Intrinsic(i),
             args,
@@ -139,7 +142,10 @@ fn compute(cx: &mut Ctx, instances: &[(DefId, Vec<TyId>)]) -> Observed {
         }
     }
     for (d, args) in instances {
-        if cx.generator_of(*d).is_some_and(|g| WRITERS.contains(&g.spec.as_str())) {
+        if cx
+            .generator_of(*d)
+            .is_some_and(|g| WRITERS.contains(&g.spec.as_str()))
+        {
             roots.extend(args.iter().copied());
         }
     }
