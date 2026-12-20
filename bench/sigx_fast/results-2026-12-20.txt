@@ -1,0 +1,84 @@
+load:  19:52:06 up 59 days,  5:49, 127 users,  load average: 32.45, 30.62, 29.87
+node r1 base small-page ms/render 0.202 bytes 866
+velt r1 base small-page ms/render 0.353 bytes 866
+writers: typed=true any=true
+velt r1 fast small-page ms/render 0.244 bytes 866
+node r2 base small-page ms/render 0.144 bytes 866
+velt r2 base small-page ms/render 0.224 bytes 866
+writers: typed=true any=true
+velt r2 fast small-page ms/render 0.228 bytes 866
+node r3 base small-page ms/render 0.188 bytes 866
+velt r3 base small-page ms/render 0.306 bytes 866
+writers: typed=true any=true
+velt r3 fast small-page ms/render 0.227 bytes 866
+node r1 base large-table-1k ms/render 24.353 bytes 191822
+velt r1 base large-table-1k ms/render 50.268 bytes 191822
+writers: typed=true any=true
+velt r1 fast large-table-1k ms/render 1.562 bytes 191822
+node r2 base large-table-1k ms/render 20.192 bytes 191822
+velt r2 base large-table-1k ms/render 32.904 bytes 191822
+writers: typed=true any=true
+velt r2 fast large-table-1k ms/render 1.072 bytes 191822
+node r3 base large-table-1k ms/render 20.361 bytes 191822
+velt r3 base large-table-1k ms/render 51.091 bytes 191822
+writers: typed=true any=true
+velt r3 fast large-table-1k ms/render 2.666 bytes 191822
+node r1 base large-table ms/render 399.665 bytes 1950560
+velt r1 base large-table ms/render 443.866 bytes 1950560
+writers: typed=true any=true
+velt r1 fast large-table ms/render 27.307 bytes 1950560
+node r2 base large-table ms/render 308.122 bytes 1950560
+velt r2 base large-table ms/render 470.738 bytes 1950560
+writers: typed=true any=true
+velt r2 fast large-table ms/render 16.677 bytes 1950560
+node r3 base large-table ms/render 241.606 bytes 1950560
+velt r3 base large-table ms/render 333.624 bytes 1950560
+writers: typed=true any=true
+velt r3 fast large-table ms/render 25.428 bytes 1950560
+node r1 base deep-tree ms/render 3185.372 bytes 12554896
+velt r1 base deep-tree ms/render 6746.165 bytes 12554896
+writers: typed=true any=true
+velt r1 fast deep-tree ms/render 82.734 bytes 12554896
+node r2 base deep-tree ms/render 1986.586 bytes 12554896
+velt r2 base deep-tree ms/render 7011.991 bytes 12554896
+writers: typed=true any=true
+velt r2 fast deep-tree ms/render 82.555 bytes 12554896
+node r3 base deep-tree ms/render 2531.999 bytes 12554896
+velt r3 base deep-tree ms/render 7760.816 bytes 12554896
+writers: typed=true any=true
+velt r3 fast deep-tree ms/render 96.159 bytes 12554896
+== instructions
+cg small-page base renders=1 21707674
+cg small-page base renders=2 22112432
+cg small-page fast renders=1 21629210
+cg small-page fast renders=2 21954725
+cg large-table-1k base renders=1 77253426
+cg large-table-1k base renders=2 132918932
+cg large-table-1k fast renders=1 25255111
+cg large-table-1k fast renders=2 29091947
+cg large-table base renders=1 581961464
+cg large-table base renders=2 1148058251
+cg large-table fast renders=1 60888449
+cg large-table fast renders=2 99646315
+cg deep-tree base renders=1 10608857457
+cg deep-tree base renders=2 21177296442
+cg deep-tree fast renders=1 307546116
+cg deep-tree fast renders=2 588293300
+MEASURE-END
+already hooked
+typed
+hook3
+build exit=0 secs=1064
+small-page base exit=0 same-as-node base small-page ms/render 6.809 bytes 866
+small-page fast exit=0 same-as-node fast small-page ms/render 1.436 bytes 866
+small-page mixed exit=0 same-as-node mixed small-page ms/render 1.260 bytes 866
+large-table-1k base exit=0 same-as-node base large-table-1k ms/render 50.463 bytes 191822
+large-table-1k fast exit=0 same-as-node fast large-table-1k ms/render 3.454 bytes 191822
+large-table-1k mixed exit=0 same-as-node mixed large-table-1k ms/render 52.667 bytes 191822
+large-table base exit=0 same-as-node base large-table ms/render 789.534 bytes 1950560
+large-table fast exit=0 same-as-node fast large-table ms/render 126.626 bytes 1950560
+large-table mixed exit=0 same-as-node mixed large-table ms/render 515.169 bytes 1950560
+deep-tree base exit=0 same-as-node base deep-tree ms/render 9530.124 bytes 12554896
+deep-tree fast exit=0 same-as-node fast deep-tree ms/render 172.202 bytes 12554896
+deep-tree mixed exit=0 same-as-node mixed deep-tree ms/render 6703.674 bytes 12554896
+PROTO-END
