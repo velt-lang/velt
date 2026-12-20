@@ -1,0 +1,10 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "c-async-threads",
+  version: "0.1.0",
+  // The platform's C library, unchecked so the goldens need no zig for the headers, with a pool of
+  // four threads, which the root's `nativeThreads` (this package's own) makes one.
+  native: { c: { c: { unchecked: true, threads: 4 } } },
+  nativeThreads: { c: 1 },
+};
