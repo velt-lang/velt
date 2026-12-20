@@ -1,22 +1,25 @@
 // requires: unix
-// timing: the sibling's 20 ms wait lets the pool's thread take the call before it panics, so the
-// call is usually running when its task is cancelled; queued, it is dropped unrun and the release
-// runs at the `dispose()`. The output is the same either way.
+// timing: each round waits for its release by polling the count (bounded), not by a sleep's length.
+// Even rounds panic after five turns, so the call is usually still queued when its task is cancelled and is
+// dropped unrun (the release runs at the `dispose()`); odd rounds panic after 20 ms, so the pool's
+// thread has usually taken the call. The output is the same either way.
 // A handle passed to an async C call whose waiting task is cancelled (#4977): a sibling's panic in
 // a `Promise.all` under `catchPanic` drops the join, and the other child's task with it. A call
 // that started runs to its end, and its closure's leave, the last one, is on the pool's thread: it
-// goes to the executor, which runs the release once, after C returned, where module state is
-// reachable (the program's end waits for it).
+// goes to the executor at once, which runs the release once, after C returned, where module state
+// is reachable. Eight rounds, each with a fresh pipe and handle, release eight times.
 import { NativeHandle, Ptr, StrBytes } from "velt/ffi";
 import { setEnv } from "velt/process";
 import { catchPanic, PanicError } from "velt/task";
 
 declare c("c") function pipe(fds: i32[]): i32;
+declare c("c") function close(fd: i32): i32;
 declare c("c") function write(fd: i32, s: StrBytes, n: usize): isize;
 declare c("c") function malloc(n: usize): Ptr<u8>;
 declare c("c") function free(p: Ptr<u8>): void;
 declare c("c") async function read$held(fd: i32, buf: Ptr<u8>, n: usize): isize;
 
+const ROUNDS = 8;
 let released = 0;
 
 /** Reads a byte of `fd` into the handle's block; cancelled before it is done. */
@@ -27,34 +30,64 @@ async function reader(fd: i32, h: NativeHandle<u8>): Promise<number> {
   return 1;
 }
 
-/** Panics while the reader waits. */
-async function sibling(): Promise<number> {
-  await sleep(20);
+/** Panics while the reader waits: after five turns, or after 20 ms when `late`. */
+async function sibling(late: boolean): Promise<number> {
+  if (late) {
+    await sleep(20);
+  } else {
+    for (let i = 0; i < 5; i++) {
+      await yieldNow();
+    }
+  }
   panic("a sibling panics");
 }
 
-async function main() {
-  setEnv("VELT_NATIVE_THREADS_C", "1");
-  const held: i32[] = [0, 0];
+/** One round: a fresh pipe and handle, a cancelled call, then the byte the call waits for. */
+async function round(r: number): Promise<boolean> {
+  const fds: i32[] = [0, 0];
   // SAFETY: the array has room for the two descriptors.
-  unsafe { pipe(held) };
+  unsafe { pipe(fds) };
   // SAFETY: a fresh block, whose only owner is the handle.
   const p = unsafe { malloc(8) };
   const h = new NativeHandle<u8>(p, (q) => {
     // SAFETY: the block from `malloc`, freed once: the handle runs its release once.
     unsafe { free(q) };
     released++;
-    console.log(`released: ${released}`);
   });
+  let caught = false;
   try {
     await catchPanic(async () => {
-      const rs = await Promise.all([reader(held[0], h), sibling()]);
+      const rs = await Promise.all([reader(fds[0], h), sibling(r % 2 === 1)]);
       return rs[0] + rs[1];
     });
   } catch (e) {
-    console.log(`caught: ${e instanceof PanicError}`);
+    caught = e instanceof PanicError;
   }
   h.dispose();
-  // SAFETY: the byte the held read waits for: C returns, and the release follows.
-  unsafe { write(held[1], "h", 1) };
+  // SAFETY: the byte a started read waits for: C returns, and the release follows.
+  unsafe { write(fds[1], "h", 1) };
+  // The release runs on the executor after C returned: wait for it, at most about 3 s.
+  let polls = 0;
+  while (released < r + 1 && polls < 3000) {
+    await sleep(1);
+    polls++;
+  }
+  // SAFETY: the pipe's descriptors, closed once, after the read returned or was dropped.
+  unsafe {
+    close(fds[0]);
+    close(fds[1]);
+  };
+  return caught;
+}
+
+async function main() {
+  setEnv("VELT_NATIVE_THREADS_C", "1");
+  let caught = 0;
+  for (let r = 0; r < ROUNDS; r++) {
+    if (await round(r)) {
+      caught++;
+    }
+  }
+  console.log(`caught: ${caught}`);
+  console.log(`released: ${released}`);
 }
