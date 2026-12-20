@@ -145,12 +145,15 @@ interface.
 The analysis is `crates/velt_vir/src/lower/boxing/cycles.rs` (the graph and the set),
 `cycles_keys.rs` (closure keys), `cycles_scc.rs` (Tarjan's strongly connected components, linear
 in the graph) and `cycles_sites.rs` (where each type's values are made). Every build records the
-facts it reads (closure environments by key, interface tables, generator states) and computes the
-set when each pass of the counted-types fixed point closes (`Boxing::cycles`), so that the next
-pass's code can depend on it as it depends on the counted types. No code generation reads it yet,
-and until the collector's lowering does, the set takes no part in the fixed point's comparison
-(`ClosedCycles`): a program compiles to the same code, in the same passes, as without it. Where
-each type's values are made is recorded only for the report and the lint (`Cx::cycle_facts`).
+facts it reads (closure environments by key, interface tables, generator states), and a build
+that asks for the set computes it when each pass of the counted-types fixed point closes
+(`Boxing::cycles`), so that the next pass's code can depend on it as it depends on the counted
+types. No code generation reads it yet, so only the report and the lint ask (`Cx::cycle_facts`):
+on every build the analysis cost 2.3% of a debug build's lowering at 10k lines and 8.8% at 100k
+(the build-speed yardstick, #5278). The collector's lowering will ask on every build and pay
+that, and its measurements include it. Until then the set takes no part in the fixed point's
+comparison (`ClosedCycles`): a program compiles to the same code, in the same passes, as without
+it. Where each type's values are made is recorded only for the report and the lint.
 With `VELT_DEBUG_COUNTED` set, `velt` prints, next to the counted and weak-capable types, the set
 of the program it builds (never of a build the compiler makes for itself, a source generator's
 host or a prebuilt std object: `LowerOptions::debug_report`, #3633):

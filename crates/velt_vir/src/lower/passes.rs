@@ -199,6 +199,14 @@ pub(super) fn lower_program_kept<'h>(
         if profile && next != counted {
             eprintln!("velt-lower: pass {pass} grew: {}", counted.changes(&next));
         }
+        if profile {
+            // Only a build that asks for the set pays for its analysis (`ClosedCycles`).
+            let cycles = match next.cycles.0 {
+                Some(_) => "computed",
+                None => "not computed",
+            };
+            eprintln!("velt-lower: pass {pass}: cycle-capable set {cycles}");
+        }
         if next == counted {
             // A lock shared by value is never counted: it is reported below.
             if cx.facts.unmet && cx.shared_locks.is_empty() {
@@ -207,7 +215,7 @@ pub(super) fn lower_program_kept<'h>(
             if opts.debug_report && debug_counted() {
                 // The set the pass closed with is the one reported: the analysis depends only on
                 // the counted types and the pass's facts.
-                if cx.cycle_analysis(false).0 != next.cycles.0 {
+                if next.cycles.0.as_ref() != Some(&cx.cycle_analysis(false).0) {
                     ice("the cycle-capable types changed after their pass closed");
                 }
                 eprintln!("velt: counted types: {}", cx.counted_names().join(", "));
