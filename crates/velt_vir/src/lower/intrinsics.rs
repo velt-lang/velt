@@ -423,11 +423,7 @@ impl FnLower<'_, '_> {
             // An ordering's `compareTo` call (`float_param_ordering` takes floats first).
             (I::ParamOrdering, [a]) => self.expr(a),
             // The value itself: its copies are made with the isolates' copies of module state.
-            (I::WorkerInstall, [a]) => {
-                let v = self.consume(a);
-                let t = self.sub(a.ty);
-                self.own_value(v, t)
-            }
+            (I::WorkerInstall, [a]) => self.own_consumed(a),
             (I::Clone, [a]) => {
                 let v = self.expr(a);
                 let t = self.sub(a.ty);
