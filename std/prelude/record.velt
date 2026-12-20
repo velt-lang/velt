@@ -363,9 +363,15 @@ export class Record<K, V> {
     this.entries[MAP_MARK_NULL_PROTO]();
   }
 
-  /** Was this record made by `Object.create(null)`? */
+  /**
+   * Was this record made by `Object.create(null)`? A shaped record keeps its mark in its empty
+   * map, the one it fills when it turns into a plain record, so it stays shaped: `k in r` of a
+   * key it lacks asks this.
+   */
   [RECORD_IS_NULL_PROTO](): bool {
-    recordViewSync(this);
+    if (!recordShapedIs(this)) {
+      recordViewSync(this);
+    }
     return this.entries[MAP_IS_NULL_PROTO]();
   }
 
