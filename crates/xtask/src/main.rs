@@ -45,6 +45,9 @@ mod requeue_tests;
 mod sweep;
 mod timing_lint;
 #[cfg(test)]
+mod yard_gate_tests;
+mod yardstick_gate;
+#[cfg(test)]
 mod yardstick_tests;
 mod zig;
 
@@ -463,6 +466,7 @@ fn github_output_text(plan: &Plan) -> String {
     }
     text.push_str(&format!("c_headers={}\n", flag(plan.c_headers)));
     text.push_str(&format!("ct_counts={}\n", flag(plan.ct_counts)));
+    text.push_str(&format!("yardstick={}\n", flag(plan.yardstick)));
     text.push_str(&format!(
         "zig_tests={}\nzig_goldens={}\n",
         flag(zig::tests(plan)),
@@ -719,6 +723,14 @@ name = \"a\"
         assert!(github_output_text(&plan).contains("\nct_counts=true\n"));
         plan.ct_counts = false;
         assert!(github_output_text(&plan).contains("\nct_counts=false\n"));
+    }
+
+    #[test]
+    fn ci_learns_whether_the_yardstick_check_runs() {
+        let mut plan = Plan::everything("test");
+        assert!(github_output_text(&plan).contains("\nyardstick=false\n"));
+        plan.yardstick = true;
+        assert!(github_output_text(&plan).contains("\nyardstick=true\n"));
     }
 
     #[test]

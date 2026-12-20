@@ -4,6 +4,8 @@ use super::*;
 mod identity_rules;
 #[path = "plan_sweep_tests.rs"]
 mod sweep_rules;
+#[path = "plan_yardstick_tests.rs"]
+mod yardstick_rules;
 
 fn graph() -> Graph {
     let krate = |dir: &str, deps: &[&str]| {
