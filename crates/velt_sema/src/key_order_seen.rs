@@ -21,7 +21,6 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
-use crate::defs::DefInfo;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
 use crate::types::collect_params;
 
@@ -32,6 +31,7 @@ const WRITERS: [&str; 2] = [
 ];
 
 /// The types the program may observe the key order of ([`observed`]).
+#[derive(Clone)]
 pub(crate) enum Observed {
     /// Every type: an observation the analysis can't attribute.
     All,
@@ -50,43 +50,87 @@ impl Observed {
 /// The types whose key order the checked program may observe (module docs); `instances` are the
 /// generated functions' instances it reaches.
 pub(crate) fn observed(cx: &mut Ctx, instances: &[(DefId, Vec<TyId>)]) -> Observed {
-    let uses = crate::inst_sites::collect_from(cx, false, 0, false);
-    let mut roots: Vec<TyId> = vec![];
-    // Per body: the indices of its type parameters whose values it observes.
-    let mut params: FxHashMap<DefId, FxHashSet<u32>> = FxHashMap::default();
-    let mut look = |d: DefId, t: TyId, roots: &mut Vec<TyId>, cx: &Ctx| {
-        let mut ps = vec![];
-        collect_params(&cx.ty, t, &mut ps);
-        if !ps.is_empty() {
-            params.entry(d).or_default().extend(ps);
-        }
-        roots.push(t);
-    };
-    for (d, u) in &uses {
-        for &(from, _, _) in &u.converts {
-            look(*d, from, &mut roots, cx);
+    // Asked again in each round of the generated functions' demand: the same until the program
+    // has more definitions.
+    let key = (cx.defs.len(), cx.info.len(), cx.key_orders.len(), instances.len());
+    if let Some((k, o)) = &cx.key_order_seen {
+        if *k == key {
+            return o.clone();
         }
     }
-    // The intrinsics that list, print or reflect a value, in bodies and module initializers.
-    let mut seen_by: Vec<(DefId, TyId)> = vec![];
+    let o = compute(cx, instances);
+    cx.key_order_seen = Some((key, o.clone()));
+    o
+}
+
+/// What one body does that matters here: the generic functions it calls or names (with their
+/// type arguments), the closures it makes, and the types of the values it observes.
+#[derive(Default)]
+struct Body {
+    calls: Vec<(DefId, Vec<TyId>)>,
+    closures: Vec<DefId>,
+    looks: Vec<TyId>,
+}
+
+/// One expression of a body into `b` (and, for `Object.keys` of a struct, the struct into
+/// `direct`).
+fn visit(tys: &crate::types::Types, e: &Expr, b: &mut Body, direct: &mut Vec<DefId>) {
+    match &e.kind {
+        E::Call {
+            callee: Callee::Def(d, targs),
+            ..
+        }
+        | E::FnRef(d, targs)
+            if !targs.is_empty() =>
+        {
+            b.calls.push((*d, targs.clone()))
+        }
+        E::Closure(c) => b.closures.push(*c),
+        E::ToDyn { expr, .. } => b.looks.push(expr.ty),
+        E::Upcast(inner) if matches!(tys.kind(inner.ty), TyKind::Dyn(..)) => {
+            b.looks.push(inner.ty)
+        }
+        E::Call {
+            callee: Callee::Intrinsic(i),
+            args,
+        } => looked_at(i, args, b, direct),
+        _ => {}
+    }
+}
+
+fn compute(cx: &mut Ctx, instances: &[(DefId, Vec<TyId>)]) -> Observed {
+    // One walk of every body the program has: functions, module and field initializers.
+    crate::body::lazy_std::prepare_walk(cx);
+    let mut bodies: FxHashMap<DefId, Body> = FxHashMap::default();
     let mut direct: Vec<DefId> = vec![];
     for i in 0..cx.defs.len() {
         let d = DefId(i as u32);
         if !crate::body::lazy_std::walks(cx, d) {
             continue;
         }
-        let mut at = |e: &Expr| looked_at(e, d, &mut seen_by, &mut direct);
         if let Some(Def::Fn(f)) = &cx.defs[i] {
-            crate::visit_ref::exprs(&f.body.block, &mut at);
-        }
-        if let Some(DefInfo::Global(g)) = cx.info.get(i) {
-            if let Some(init) = g.init.as_ref() {
-                crate::visit_ref::exprs_in(init, &mut at);
-            }
+            let b = bodies.entry(d).or_default();
+            crate::visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
+                visit(&cx.ty, e, b, &mut direct)
+            });
         }
     }
-    for (d, t) in seen_by {
-        look(d, t, &mut roots, cx);
+    let walks = |d: DefId| crate::body::lazy_std::walks(cx, d);
+    crate::inst_sites::for_each_init_of(&cx.ty, &cx.info, true, &walks, &mut |tys, d, e| {
+        visit(tys, e, bodies.entry(d).or_default(), &mut direct)
+    });
+    let mut roots: Vec<TyId> = vec![];
+    // Per body: the indices of its type parameters whose values it observes.
+    let mut params: FxHashMap<DefId, FxHashSet<u32>> = FxHashMap::default();
+    for (d, b) in &bodies {
+        for &t in &b.looks {
+            let mut ps = vec![];
+            collect_params(&cx.ty, t, &mut ps);
+            if !ps.is_empty() {
+                params.entry(*d).or_default().extend(ps);
+            }
+            roots.push(t);
+        }
     }
     // A spread's sources: the result's word is built from theirs.
     for (_, order) in &cx.key_orders {
@@ -108,9 +152,9 @@ pub(crate) fn observed(cx: &mut Ctx, instances: &[(DefId, Vec<TyId>)]) -> Observ
     let mut made_in: FxHashSet<DefId> = FxHashSet::default();
     loop {
         let mut changed = false;
-        for (f, u) in &uses {
+        for (f, u) in &bodies {
             let mut add: Vec<u32> = vec![];
-            for (g, targs, _) in &u.calls {
+            for (g, targs) in &u.calls {
                 for &i in params.get(g).into_iter().flatten() {
                     if let Some(&t) = targs.get(i as usize) {
                         let mut ps = vec![];
@@ -140,8 +184,8 @@ pub(crate) fn observed(cx: &mut Ctx, instances: &[(DefId, Vec<TyId>)]) -> Observ
             return Observed::All;
         }
     }
-    for (_, u) in &uses {
-        for (g, targs, _) in &u.calls {
+    for u in bodies.values() {
+        for (g, targs) in &u.calls {
             for &i in params.get(g).into_iter().flatten() {
                 match targs.get(i as usize) {
                     Some(&t) => roots.push(t),
@@ -157,16 +201,9 @@ pub(crate) fn observed(cx: &mut Ctx, instances: &[(DefId, Vec<TyId>)]) -> Observ
     Observed::Some(out)
 }
 
-/// The intrinsic call `e` lists, prints or reflects its arguments: their types, as `d`'s (and,
-/// for `Object.keys` of a struct, whose argument is the names, the struct in `defs`).
-fn looked_at(e: &Expr, d: DefId, out: &mut Vec<(DefId, TyId)>, defs: &mut Vec<DefId>) {
-    let E::Call {
-        callee: Callee::Intrinsic(i),
-        args,
-    } = &e.kind
-    else {
-        return;
-    };
+/// An intrinsic call of `i` that lists, prints or reflects its `args`: their types into `b` (and,
+/// for `Object.keys` of a struct, whose argument is the names, the struct into `defs`).
+fn looked_at(i: &Intrinsic, args: &[Expr], b: &mut Body, defs: &mut Vec<DefId>) {
     let looks = matches!(
         i,
         Intrinsic::Print
@@ -187,7 +224,7 @@ fn looked_at(e: &Expr, d: DefId, out: &mut Vec<(DefId, TyId)>, defs: &mut Vec<De
             | Intrinsic::KeyOrderWord
     );
     if looks {
-        out.extend(args.iter().map(|a| (d, a.ty)));
+        b.looks.extend(args.iter().map(|a| a.ty));
     }
     if let Intrinsic::KeysInOrder(k) = i {
         defs.push(*k);
