@@ -165,8 +165,12 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// `[length]` (inspect_layout_container's `lastLength` and `hiddenNumbers`) and the short-value
 /// check's nesting count (inspect_layout_text's `shallow`): 77,792 on Windows with all of the
 /// above, 74,291 on Linux. About 530 more since the start-up CPU check's work is a prebuilt hook
-/// module, as for [`READ_BUDGET`]: 78,861 on Windows (79,711 with `putText` inlined).
-const PRINTS_ANY_BUDGET: usize = 79_500;
+/// module, as for [`READ_BUDGET`]: 78,861 on Windows (79,711 with `putText` inlined). About
+/// 1,290 more since a builder's literal push copies short pieces in place (append_write's
+/// `writeAscii`, inlined into str_core's `strPushText` and builder_push's `pushInline` and
+/// `pushText`, about 313 lines each, and into inspect_quote's `quotedText`, 291; `writeLong`
+/// 62): 80,123 on Windows.
+const PRINTS_ANY_BUDGET: usize = 80_800;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {
