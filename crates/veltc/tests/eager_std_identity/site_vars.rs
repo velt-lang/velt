@@ -86,12 +86,6 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/errors/http_server/http_handler_code_on_write.velt",
         Kind::Rounds,
     ),
-    // The same handler's generic `reactive<T>` proxy (a `get` trap) in a server that fetches
-    // (#2602): with variables the check takes one more round; the same VIR either way.
-    (
-        "golden/std/http_server/handler_reactive_map_any_identity.velt",
-        Kind::Rounds,
-    ),
     (
         "golden/lang/fewer_param_hiding_generic_cast.velt",
         Kind::Vir("_V4read_T3f64"),

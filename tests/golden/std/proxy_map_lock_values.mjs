@@ -1,5 +1,19 @@
-// Node twin of handler_reactive_map_any_identity.velt (node:http in place of `serve`).
-import http from "node:http";
+// Node twin of proxy_map_lock_values.velt: a lock in a `shared` cell is a plain cell here.
+class Count {
+  n = 0;
+}
+
+const locks = new Map();
+
+function bump(key) {
+  let cell = locks.get(key);
+  if (cell === undefined) {
+    cell = new Count();
+    locks.set(key, cell);
+  }
+  cell.n += 1;
+  return cell.n;
+}
 
 const seen = [];
 
@@ -27,9 +41,5 @@ function counter(start) {
   return `<button>${state.count} ${a} ${b} ${remember(tags)} ${JSON.stringify(state)}</button>`;
 }
 
-const server = http.createServer((req, res) => res.end(counter(1)));
-server.listen(0, async () => {
-  const res = await fetch(`http://127.0.0.1:${server.address().port}/`);
-  console.log(await res.text());
-  server.close();
-});
+console.log(counter(1));
+console.log(bump("a"), bump("a"), bump("b"));
