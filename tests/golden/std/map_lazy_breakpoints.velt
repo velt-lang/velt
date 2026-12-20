@@ -1,0 +1,140 @@
+// A Map makes its insertion-order breakpoints only when a renumbering needs one
+// (std/lang/map/order.velt): every operation on a map that never held an entry, a map emptied
+// and used again, and renumberings during a live loop that make the first breakpoints, keep
+// them or drop them (pop of the newest entry, compactions ahead of and behind the loop, a
+// clear), as Node.
+
+function keysOf(m: Map<string, number>): string {
+  const out: string[] = [];
+  m.forEach((_v, k) => {
+    out.push(k);
+  });
+  return out.join(",");
+}
+
+// Never held an entry.
+const empty = new Map<string, number>();
+const none = new Map<string, number>([]);
+console.log("empty", empty.size, empty.get("a"), empty.has("a"), empty.delete("a"), none.size);
+console.log("empty walk", [...empty.keys()].length, [...empty.entries()].length, keysOf(empty));
+for (const [k, v] of empty) {
+  console.log("never", k, v);
+}
+empty.clear();
+console.log("empty cleared", empty.size, JSON.stringify([...empty]));
+const copied = new Map<string, number>(empty);
+copied.set("x", 1);
+console.log("copy of empty", copied.size, empty.size, keysOf(copied));
+const cloned = structuredClone(empty);
+cloned.set("y", 2);
+console.log("clone of empty", cloned.size, cloned.get("y"), empty.size);
+
+// Filled, emptied, filled again.
+const m = new Map<string, number>();
+for (let i = 0; i < 20; i++) {
+  m.set(`k${i}`, i);
+}
+for (let i = 0; i < 20; i++) {
+  m.delete(`k${i}`);
+}
+console.log("drained", m.size, m.get("k3"), keysOf(m));
+m.set("back", 1);
+m.set("again", 2);
+console.log("refilled", m.size, keysOf(m), m.get("back"));
+m.clear();
+m.set("after-clear", 3);
+console.log("after clear", m.size, keysOf(m));
+
+// The newest entry popped during a live loop: the loop goes on in insertion order.
+const pop = new Map<string, number>([["a", 1], ["b", 2], ["c", 3]]);
+const popSeen: string[] = [];
+for (const [k] of pop) {
+  popSeen.push(k);
+  if (k == "a") {
+    pop.delete("c");
+    pop.set("d", 4);
+  }
+}
+console.log("pop during loop", popSeen.join(","), keysOf(pop));
+
+// A compaction during a live loop (many deletes), then entries added behind it.
+const big = new Map<string, number>();
+for (let i = 0; i < 40; i++) {
+  big.set(`e${i}`, i);
+}
+const bigSeen: number[] = [];
+for (const [, v] of big) {
+  bigSeen.push(v);
+  if (v == 5) {
+    for (let i = 6; i < 36; i++) {
+      big.delete(`e${i}`);
+    }
+    big.set("late", 100);
+  }
+}
+console.log("compact during loop", bigSeen.join(","), big.size);
+
+// A clear during a live loop, then new entries: the loop visits them.
+const cl = new Map<string, number>([["p", 1], ["q", 2]]);
+const clSeen: string[] = [];
+for (const [k] of cl) {
+  clSeen.push(k);
+  if (k == "p") {
+    cl.clear();
+    cl.set("r", 3);
+  }
+}
+console.log("clear during loop", clSeen.join(","), keysOf(cl));
+
+// An iterator held across a drain and a refill.
+const held = new Map<string, number>([["h1", 1], ["h2", 2]]);
+const it = held.keys();
+console.log("held first", it.next().value);
+held.delete("h1");
+held.delete("h2");
+held.set("h3", 3);
+console.log("held rest", it.next().value, it.next().done);
+
+// Null values with tombstones: a deleted entry is not a live null.
+const nulls = new Map<string, number | null>();
+for (let i = 0; i < 12; i++) {
+  nulls.set(`n${i}`, i % 2 == 0 ? null : i);
+}
+for (let i = 0; i < 12; i += 3) {
+  nulls.delete(`n${i}`);
+}
+const nullSeen: string[] = [];
+for (const [k, v] of nulls) {
+  nullSeen.push(`${k}=${v}`);
+}
+console.log("nulls", nulls.size, nullSeen.join(","));
+
+// Entries behind a running loop compacted away, then the newest popped and one appended: the
+// loop goes on from where it was.
+const behind = new Map<string, number>();
+for (let i = 0; i < 40; i++) {
+  behind.set(`b${i}`, i);
+}
+const behindSeen: string[] = [];
+for (const [k, v] of behind) {
+  behindSeen.push(k);
+  if (v == 30) {
+    for (let i = 0; i < 21; i++) {
+      behind.delete(`b${i}`);
+    }
+    behind.delete("b39");
+    behind.set("x", 99);
+  }
+}
+console.log("compact behind loop", behindSeen.join(","), behind.size);
+
+// Records: a null-prototype one left empty, one filled and spread, an empty one spread.
+const bare: Record<string, number> = Object.create(null);
+console.log("bare", Object.keys(bare).length, JSON.stringify(bare), "a" in bare);
+const filled: Record<string, number> = Object.create(null);
+filled.a = 1;
+filled.b = 2;
+const spread = { ...filled, c: 3 };
+const spreadEmpty = { ...bare };
+spreadEmpty.z = 26;
+console.log("spread", JSON.stringify(spread), JSON.stringify(spreadEmpty), Object.keys(bare).length);
