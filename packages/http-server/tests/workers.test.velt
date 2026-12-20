@@ -1,7 +1,7 @@
 // How a server on several workers takes its connections: each worker accepts the ones it
 // serves, on a listener of its own where the OS spreads a port's connections over several
-// (`reusePortSpreads()`, Linux), else on the one listener; `VELT_SERVE_ACCEPT` picks the other
-// ways for A/B rows. Every way answers every connection, and `close()` frees the port at once.
+// (`reusePortSpreads()`, Linux), else one task hands them to the workers in turn;
+// `VELT_SERVE_ACCEPT` picks the other ways for A/B rows. Every way answers every connection, and `close()` frees the port at once.
 import { HttpRequest, HttpResponse, serveHttp } from "../src/lib";
 import { connect, listen, reusePortSpreads, spreadsConnections, TcpStream } from "velt/net";
 import { removeEnv, setEnv } from "velt/process";
@@ -90,6 +90,10 @@ describe("a server on several workers", () => {
       // A listener per worker: the OS gives each its share, so more than one worker answers.
       const seen = new Set<string>(bodies);
       expect(seen.size > 1).toBe(true);
+    } else if (workerCount() > 1) {
+      // One task hands the connections out in turn: every worker answers some.
+      const seen = new Set<string>(bodies);
+      expect(seen.size).toBe(workerCount() as number);
     }
   });
 

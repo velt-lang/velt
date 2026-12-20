@@ -97,7 +97,9 @@ async function servePlain<E>(
 /**
  * How a server on several workers takes its connections, `VELT_SERVE_ACCEPT` (for A/B rows):
  * - by default, each worker accepts on a listener of its own where the OS spreads a port's
- *   connections over its listeners (`reusePortSpreads()`: Linux), else on the one listener;
+ *   connections over its listeners (`reusePortSpreads()`: Linux); else as `one`: workers that
+ *   all accept on one listener take its connections in no set order (on Windows one worker may
+ *   take every connection while the others wait);
  * - `shared`: each worker accepts on the one listener;
  * - `one`: one task accepts, and hands each connection to the workers in turn (`acceptOn`).
  */
@@ -167,11 +169,12 @@ async function serveOn<E>(
   const reload = dev != null;
   // Spread over the workers when there are several, in a program with module state too (its
   // handlers that touch it take the module lock for each poll): each accepts the connections it
-  // serves (`acceptEach`), or one task hands them out (`acceptOn`, `VELT_SERVE_ACCEPT=one`).
-  // With one, every connection is a promise of one task (`acceptAll`).
+  // serves on a listener of its own (`acceptEach`, or on the one with `VELT_SERVE_ACCEPT=shared`),
+  // or else one task hands them out in turn (`acceptOn`). With one, every connection is a promise
+  // of one task (`acceptAll`).
   let done: Promise<void>;
   const workers = listener.workers() as i64;
-  if (workers > 1 && acceptMode() != "one") {
+  if (workers > 1 && (others.length > 0 || acceptMode() == "shared")) {
     done = spawn(
       acceptEach(
         listener,
@@ -289,7 +292,7 @@ async function acceptAll<E>(
  * is born there (no task handed to another worker, no socket moved after it). With `others` (one
  * per worker but the first), worker n > 0 accepts on `others[n - 1]`, the OS giving each listener
  * its own share of the port's connections (`listen`'s `reusePort`); else they all accept on
- * `listener`. A listener only one task accepts on moves to that task's worker's reactor with its
+ * `listener` (`VELT_SERVE_ACCEPT=shared`). A listener only one task accepts on moves to that task's worker's reactor with its
  * first accept (std/lang/hooks/sched_io_table.velt `follow`).
  * Settles once every worker's loop and connections finished.
  */
@@ -344,7 +347,8 @@ async function acceptEach<E>(
 /**
  * `acceptAll` with each connection a task of its own pinned to worker `worker` (`acceptEach`'s
  * loop of that worker, on a task pinned to it), or, with `worker` -1, to the `workers` workers in
- * turn (`VELT_SERVE_ACCEPT=one`, #2744), so a connection stays on the worker it was given, as in
+ * turn (no listener per worker, or `VELT_SERVE_ACCEPT=one`; #2744), so a connection stays on the
+ * worker it was given, as in
  * thread-per-core servers. (A promise of this task, as `acceptAll`'s, would have every wake of a
  * connection poll this task's node of it first: about 250 instructions a request more on four
  * workers. Spawned unpinned, connections would all start on this worker and wait for the runtime

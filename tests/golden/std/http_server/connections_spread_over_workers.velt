@@ -1,5 +1,6 @@
-// A server's connections are spread over the workers (#2744): each is a task of its own on the
-// worker that took it, so connections opened one after another are served on every worker, and
+// A server's connections are spread over the workers (#2744): each is a task of its own, on the
+// worker that accepted it where each worker has a listener (Linux), else on the workers in turn,
+// so connections opened one after another are served on every worker, and
 // both requests of a connection on its own. (They ran as promises of the accept loop's one task,
 // on one worker.) Where each worker accepts on a listener of its own (Linux), the OS picks the
 // listener by a hash of the connection's addresses, not in turn: 32 connections per worker leave
