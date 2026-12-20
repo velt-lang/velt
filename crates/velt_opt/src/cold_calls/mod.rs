@@ -65,8 +65,12 @@ enum Key {
 
 /// Merge `func`'s calls of each never-returning callee into one; returns whether any changed.
 pub(crate) fn run(no_return: &NoReturn, func: &mut Function) -> bool {
-    // Calls unwinding to different pads (vir.rs invariant 14) stay apart.
-    let mut sites: FxHashMap<(Key, Option<BlockId>), Vec<usize>> = FxHashMap::default();
+    // Calls unwinding to different pads (vir.rs invariant 14) stay apart, and so do the calls in
+    // cleanup pads (which have no unwind edge) from those outside them: on Windows x64 a pad's
+    // blocks are a funclet's own, which code outside it cannot jump into
+    // (velt_codegen_llvm function/funclets.rs).
+    let pads = crate::inline::pad_blocks(func);
+    let mut sites: FxHashMap<(Key, Option<BlockId>, bool), Vec<usize>> = FxHashMap::default();
     let mut order = Vec::new();
     for (bi, block) in func.blocks.iter().enumerate() {
         let Terminator::Call {
@@ -79,9 +83,10 @@ pub(crate) fn run(no_return: &NoReturn, func: &mut Function) -> bool {
         else {
             continue;
         };
+        let in_pad = pads.as_ref().is_some_and(|p| p[bi]);
         let key = match callee {
-            Callee::Func(f) => (Key::Func(f.0), *unwind),
-            Callee::Extern(e) => (Key::Extern(e.0), *unwind),
+            Callee::Func(f) => (Key::Func(f.0), *unwind, in_pad),
+            Callee::Extern(e) => (Key::Extern(e.0), *unwind, in_pad),
             Callee::Ptr { .. } => continue,
         };
         let after = &func.blocks[next.0 as usize];

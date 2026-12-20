@@ -1,0 +1,14 @@
+// An interface extending `in`'s operand type is made by a literal cast to it: an object made as
+// it may be held as the parent, so `"label" in s` can't be told while compiling
+// (in_never_made_iface.velt has it only as casts of parents).
+interface Shape {
+  name: string;
+  area(): number;
+}
+interface Labelled extends Shape {
+  label: string;
+}
+function has(s: Shape): boolean {
+  return "label" in s;
+}
+console.log(has({ name: "x", label: "y", area: () => 1 } as Labelled));

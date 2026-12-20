@@ -218,6 +218,20 @@ impl FnLower<'_, '_> {
             .map_or(String::new(), |c| format!("{c}: "))
     }
 
+    /// [`any_type_error`](Self::any_type_error) for the `any` at `p` (of type `from`), which the
+    /// conversion still owns: a `catch` that takes the error gets it with the `any` dropped (a
+    /// string literal or enum member of an object being filled leaked it). A site of its own, as
+    /// any_unbox_slow.rs `any_unbox_rest_here` makes: the blocks a site's failures share drop
+    /// one `any`.
+    pub(super) fn any_type_error_owning(&mut self, p: &Place, from: TyId, ty: TyId) {
+        let desc = Operand::Copy(super::operand::proj(p, vir::Proj::Field(1)));
+        let outer = self.cast_fail.drop.replace((p.clone(), from));
+        let site = self.cast_fail.site.replace((self.scopes.len(), None, None));
+        self.any_type_error(desc, ty);
+        self.cast_fail.drop = outer;
+        self.cast_fail.site = site;
+    }
+
     /// Stop with `TypeError: the value is not <ty> (it is <found>)`, after the `AnyTo` text
     /// being lowered when there is one.
     pub(super) fn any_type_error(&mut self, desc: Operand, ty: TyId) {
@@ -276,6 +290,12 @@ impl FnLower<'_, '_> {
             }
             self.cast_failed(&msg);
         }
+    }
+
+    /// Does a conversion's `TypeError` here go somewhere other than the program's end: a `catch`
+    /// of this function, or (in `Glue::AnyUnboxTry`) the caller, which throws it to its own?
+    pub(super) fn cast_error_caught(&mut self) -> bool {
+        self.cast_fail.msg.is_some() || self.routes_type_error()
     }
 
     /// A conversion out of `any` that fails with `TypeError: <msg>`: thrown to a `catch` of this

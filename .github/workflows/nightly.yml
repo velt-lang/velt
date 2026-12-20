@@ -357,6 +357,12 @@ jobs:
           VELT_ZIG_TESTS: "1"
           VELT_ABI_WASM: "1"
         run: cargo test --workspace --test c_headers --test c_constants --test c_sources --test c_crates --test c_export --test c_struct_pointers --test c_struct_headers --test c_struct_by_value --test c_struct_varargs --test c_struct_export -- --nocapture
+      # The worked example of a crate library (examples/apps/markdown) downloads pulldown-cmark
+      # from crates.io, so the pull request gate leaves it out.
+      - name: the markdown example's crate from crates.io
+        env:
+          VELT_ZIG_TESTS: "1"
+        run: cargo test --workspace --test c_crates the_markdown_example -- --ignored --nocapture
       # The pin itself: the release still downloads and matches its SHA-256.
       - name: the pinned zig downloads
         working-directory: packages/vpm

@@ -337,12 +337,8 @@ function leakedBlocks(stderr: string): number | null {
   if (at < 0 || !stderr.includes("rc stats:")) {
     return null;
   }
-  // A caught panic (`catchVeltPanic`, velt/task/unwind) is checked: the frames it unwound dropped
-  // what they owned (cleanup pads, #2667), except where calls have no cleanup pads (Windows debug
-  // builds, #2979), where it says so (`std caught a panic`).
-  if (stderr.includes("rc stats: std caught a panic\n")) {
-    return 0;
-  }
+  // A caught panic (`catchVeltPanic`, velt/task/unwind) is checked too: the frames it unwound
+  // dropped what they owned (cleanup pads, #2667).
   // The test ended the process itself, or an uncaught error ended it with tasks live: the frames
   // and tasks live then keep what they hold, as Node runs no cleanup there, and a line says so
   // (std/prelude/process.velt `processExit`, std/lang/hooks/sched_exit.velt `KEPT`).

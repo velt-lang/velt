@@ -447,7 +447,7 @@ fn github_output_text(plan: &Plan) -> String {
          golden_shards={golden_shards}\nwasm_shards={wasm_shards}\n",
         flag(plan.full),
         "true",
-        flag(plan.needs_build() || plan.difftest || plan.vscode),
+        flag(plan.needs_build() || !plan.own_crates.is_empty() || plan.vscode),
         flag(plan.goldens != plan::Goldens::None),
     );
     let sweep = plan.sweep_env();

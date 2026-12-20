@@ -83,7 +83,7 @@ export function abortedAt(s: usize): usize {
 /**
  * A wait for signal `s` (a live handle; the wait takes a reference of its own): a heap future,
  * for `promiseAt<void>` or a waiter that polls it beside its own source
- * (std/net/fd_until.velt).
+ * (std/net/tcp_sched.velt).
  */
 export function waitFuture(s: usize, timed: bool): usize {
   m.inc(s + S_REFS);

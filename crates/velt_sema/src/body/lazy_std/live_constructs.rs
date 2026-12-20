@@ -114,6 +114,11 @@ fn float_bit(cx: &mut Ctx, t: TyId, present: ConstructSet) -> ConstructSet {
 pub(crate) struct Assumed {
     /// The keys of the freezable types the rounds before found (`crate::freezable`).
     pub(crate) frozen: Vec<String>,
+    /// The keys of the interfaces the rounds before found made, the rounds that marked them, and
+    /// whether those gave up (`crate::never_made`).
+    pub(crate) made_ifaces: Vec<String>,
+    pub(crate) made_rounds: usize,
+    pub(crate) made_off: bool,
     pub(in super::super) constructs: ConstructSet,
     /// Live from the start: classes of values reported when thrown and not caught, and bodies
     /// that the code those passes make reaches, by `DefId` and name. Each is a collected
@@ -362,6 +367,10 @@ pub(super) fn hook_class(cx: &Ctx, index: usize) -> Option<DefId> {
 
 /// Demands hook `index`'s module and marks the hook live: whether it wasn't.
 fn mark_hook(cx: &mut Ctx, index: usize) -> bool {
+    // A check nothing lowers demands no hook (`crate::body::lazy_std::lowers`).
+    if !crate::body::lazy_std::lowers(cx) {
+        return false;
+    }
     let h = &velt_common::std_hooks::HOOKS[index];
     cx.demand_std(&h.module());
     match cx.std_def(&h.qualified()) {
@@ -782,7 +791,7 @@ fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Assumed {
-        frozen, constructs, defs, record_conversion, tasks, hooks, module_state, promises,
-        host_text, views, no_views,
+        frozen, made_ifaces, made_rounds, made_off, constructs, defs, record_conversion, tasks,
+        hooks, module_state, promises, host_text, views, no_views,
     }
 }
