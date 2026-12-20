@@ -21,7 +21,7 @@ async function main() {
   for (const d of done) {
     top = Math.max(top, await d);
   }
-  console.log(top === n * workerCount());
+  console.log(top === n * (workerCount() as number));
 }
 
 await main();
