@@ -39,6 +39,8 @@ import {
 } from "velt/lang/intrinsics";
 import {
   RecordShaped,
+  recordShapedCopy,
+  recordShapedDelete,
   recordShapedExtend,
   recordShapedFill,
   recordShapedGet,
@@ -259,7 +261,8 @@ export class Record<K, V> {
       return true;
     }
     if (recordShapedIs(this)) {
-      recordUnshape(this);
+      recordShapedDelete(this, key);
+      return true;
     }
     this.entries.delete(key);
     return true;
@@ -271,6 +274,10 @@ export class Record<K, V> {
    * a walk.
    */
   [RECORD_DELETE_FRESH](key: K) {
+    if (recordShapedIs(this)) {
+      recordShapedDelete(this, key);
+      return;
+    }
     mapDeleteFresh(this.entries, key);
   }
 
@@ -315,10 +322,19 @@ export class Record<K, V> {
       recordUnshape(this);
     }
     if (recordShapedIs(other)) {
-      // From a shaped record: its entries, in its shape's order, into room made as a copy of a
-      // map makes it.
-      mapReserveFresh(this.entries, recordShapedSize(other));
-      recordShapedExtend(this, other);
+      if (
+        this.entries.size == 0 &&
+        this.symbols == null &&
+        this.accessors == null &&
+        !recordViewIs(this)
+      ) {
+        // Into a new record (`{ ...other }`, a rest pattern's copy): the same shape and keys.
+        recordShapedCopy(this, other);
+      } else {
+        // Its entries, in its shape's order, into room made as a copy of a map makes it.
+        mapReserveFresh(this.entries, recordShapedSize(other));
+        recordShapedExtend(this, other);
+      }
     } else if (recordViewIs(other)) {
       // From a view, as in Node: its own keys, then each key's descriptor, value and write.
       recordCopyFromView(this, other);

@@ -119,12 +119,17 @@ initializes a variable that the same function gives another key, deletes from, w
 computed key or passes to `Object.assign` (`crates/velt_sema/src/body/record_writes.rs`, by name,
 closures included): such a record would turn into a map at once, which costs more than the map.
 
-These go through the shape: a read, `in`, a write of a key the shape has, `Object.keys`,
-`for...in` and a spread of the record. Anything else first turns the record into a plain one,
-once, in place (`recordUnshape`): the entries are set in the shape's order, which is the
-literal's, and field 4 is cleared. That covers:
+The `RecordShaped` also says which keys of the shape the record has (`present`, a bit per key;
+a literal has them all). These go through the shape: a read, `in`, a write of a key the record
+has, a delete (it clears the key's bit; the slot keeps its value until the record is released
+or turns into a plain one), `Object.keys`, `for...in` and a spread of the record. A spread into
+a new record (`{ ...r }`, and the copy a rest pattern makes before deleting the keys it takes)
+gives the new record the same shape and bits and a copy of the slot array: no map and no
+hashing (`bench/records/spread_rest.velt`, the props chain of a JSX runtime's component). Anything
+else first turns the record into a plain one, once, in place (`recordUnshape`): the entries it
+has are set in the shape's order, which is the literal's, and field 4 is cleared. That covers:
 
-- a write of a key outside the shape, and any delete (Node moves a key written again to the end);
+- a write of a key outside the shape or of one deleted before (Node puts it last);
 - `Object.values` and `Object.entries`, JSON, `console.log`;
 - a copy, and a transfer to another thread;
 - symbol and accessor operations.
