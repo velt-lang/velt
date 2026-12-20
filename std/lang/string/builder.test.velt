@@ -120,6 +120,40 @@ describe("pushes", () => {
     }
   });
 
+  it(
+    "pushes literal text of each length from 1 to 40 after 0 to 3 bytes, inline and in a buffer",
+    () => {
+      const text = "abcdefghijklmnopqrstuvwxyz0123456789ABCD";
+      for (let k = 0; k <= 3; k++) {
+        const head = "!?#".slice(0, k);
+        for (let n = 1; n <= 40; n++) {
+          const piece = text.slice(40 - n);
+          let b = newBuilder(0);
+          pushKnown(b, head);
+          pushKnown(b, piece);
+          if (k + n <= 23) {
+            // Inline: the text in place and every byte after it 0, up to the tag.
+            const w = wordsOf(head + piece);
+            expect((strWord2(b) & INLINE) != 0).toBe(true);
+            expect(
+              `${k} ${n} ${strWord0(b)} ${strWord1(b)} ${strWord2(b) & 0x00ffffffffffffff}`,
+            ).toBe(`${k} ${n} ${w[0]} ${w[1]} ${w[2]}`);
+          }
+          expect(finishBuilder(b)).toBe(head + piece);
+          let c = newBuilder(96);
+          const at = strWord0(c);
+          pushKnown(c, head);
+          pushKnown(c, piece);
+          pushKnown(c, piece);
+          expect(strWord0(c)).toBe(at);
+          const m = (k + 2 * n) as u64;
+          expect(strWord1(c)).toBe((m << 32) | m);
+          expect(finishBuilder(c)).toBe(head + piece + piece);
+        }
+      }
+    },
+  );
+
   it("records the units of literal text and counts uncounted text", () => {
     let b = newBuilder(64);
     pushKnown(b, "abc");
