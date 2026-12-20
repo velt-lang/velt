@@ -30,8 +30,13 @@ function noStreamStatus(): IoStatus {
 }
 
 /** No supervisor hands a socket over here: fails with `ENOTSUP`. */
-export async function tcpListen(addr: string): Promise<IoResult<u64>> {
+export async function tcpListen(addr: string, reusePort: bool = false): Promise<IoResult<u64>> {
   return noNetwork<u64>(0);
+}
+
+/** No listener exists in this build, so none shares a port. */
+export function reusePortSpreads(): bool {
+  return false;
 }
 
 /** No listener exists in this build. */

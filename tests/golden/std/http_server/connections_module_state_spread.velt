@@ -1,6 +1,7 @@
 // A program with module state spreads a server's connections over the workers too (#2726 (c)),
-// as connections_spread_over_workers.velt does without it: each connection is a task of its own,
-// pinned to the workers in turn. Its handlers touch module state, so each of their polls holds
+// as connections_spread_over_workers.velt does without it: each connection is a task of its own
+// on the worker that took it (32 per worker, so that every worker takes some where the OS picks
+// the listener, as there). Its handlers touch module state, so each of their polls holds
 // the process-wide module lock: the connections wait for each other on it, but every request
 // still counts once in the module-level `let`, with handlers on several workers at once.
 import { HttpRequest, HttpResponse, serveHttp } from "http-server";
@@ -50,10 +51,10 @@ async function main() {
     res.send(`${currentWorker()}`);
   });
   const n = workerCount();
-  // Twice as many connections as workers, all at once: handlers on different workers write
+  // 32 connections per worker, all at once: handlers on different workers write
   // `served` at the same time, and the module lock keeps each write whole.
   const clients: Promise<string>[] = [];
-  for (let i: i64 = 0; i < 2 * n; i++) {
+  for (let i: i64 = 0; i < 32 * n; i++) {
     clients.push(spawn(client(server.port)));
   }
   const seen = new Set<string>();
@@ -61,6 +62,6 @@ async function main() {
     seen.add(w);
   }
   console.log(`every worker served a connection: ${seen.size == (n as number)}`);
-  console.log(`every request counted: ${served == 4 * n}`);
+  console.log(`every request counted: ${served == 64 * n}`);
   await server.shutdown();
 }
