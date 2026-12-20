@@ -434,12 +434,11 @@ impl FnLower<'_, '_> {
         let data = if self.cx.is_class(cty) || self.cx.boxed(cty) {
             v
         } else {
-            let vt = self.cx.ty(cty);
-            let b = self.dyn_box_alloc(cty);
-            let bp = self.operand_place(b.clone(), Ty::Ptr);
-            self.store(proj(&bp, Proj::Deref(vt)), v);
+            let b = self.dyn_box_new(v, cty);
             if self.cx.is_any_impl(impl_index) && self.fn_props(cty) {
                 // A declared function held as `any` is one function (any_fn_props.rs).
+                let vt = self.cx.ty(cty);
+                let bp = self.operand_place(b.clone(), Ty::Ptr);
                 self.fn_identity_into(&proj(&bp, Proj::Deref(vt)));
             }
             b
