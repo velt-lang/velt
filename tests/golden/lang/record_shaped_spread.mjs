@@ -32,6 +32,10 @@ function drop(r, k) {
   delete r[k];
 }
 
+function addBuilt(r, a, b) {
+  r[[a, b].join("")] = 2;
+}
+
 function split(p, log) {
   const { children, key, ...rest } = p;
   if (log) {
@@ -165,9 +169,10 @@ function main() {
   g1.x = "x1";
   g1.y = "y1";
   peek("appended", g1);
-  const heapKey = ["he", "ap"].join("");
-  g1[heapKey] = 2;
+  addBuilt(g1, "heap_key_built_at_run_", "time");
+  const sameSize = ["HEAP_KEY_BUILT_AT_RUN_", "TIME"].join("");
   peek("heap key", g1);
+  console.log(sameSize.length);
   const g2 = props(18);
   drop(g2, "b");
   g2.extra = 3;
@@ -180,6 +185,9 @@ function main() {
   const g4 = props(19);
   g4["9lives"] = 9;
   peek("digit key", g4);
+  const g7 = props(22);
+  g7["7"] = 7;
+  peek("index key", g7);
   const g5 = props(20);
   g5.f = 1;
   g5.g = 2;
