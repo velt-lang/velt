@@ -62,6 +62,7 @@ async function main() {
   dropped = 0;
   const kept = await loopKept();
   console.log("converted and kept", kept, dropped);
+  // timing: any later turn is the task's checkpoint, which drops the last rejection; no order
   await new Promise<void>((r) => setTimeout(r, 1));
   console.log("after a turn", dropped);
 }

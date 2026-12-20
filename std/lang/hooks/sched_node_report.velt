@@ -229,7 +229,8 @@ export function claimedOff(task: usize): void {
     // Listed by its owner's drop (`dropResult`), never watched: the checkpoint drops it whatever
     // else it says.
     const kept = (fl & (WATCHED | sw.HUB_WATCHED)) === 0;
-    const quiet = !own &&
+    const quiet =
+      !own &&
       !hub &&
       (kept || (fl & (decided | nd.DETACHED | HANDLED)) === dropped) &&
       al.handledElsewhere(h);
