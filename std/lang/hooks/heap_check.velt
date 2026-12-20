@@ -240,6 +240,10 @@ function countChecked(s: usize, at: usize): void {
   }
 }
 
+/** Nothing given back: the checking build keeps its blocks as the debug runtime's allocator does. */
+@inline("always")
+export function blockTrim(): void {}
+
 /**
  * The program's end with exit `code` (`heapEnd`; `heapExit` with a `table` of 0): once, with the
  * counters on, what the static atomics hold goes first when the code is 0 (the release in the

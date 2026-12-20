@@ -34,6 +34,8 @@ describe("a connection's read buffer", () => {
     const client = await connect(`127.0.0.1:${l.port}`);
     const server = await l.accept();
     const p = new Parser(16384, 1 << 30, 100);
+    // The first read takes the buffer (none came yet).
+    expect(p.readFrom(server)).toBe(0);
     const first = p.buf.length as i64;
     const total: i64 = 1 << 20;
     const sent = client.write("u".repeat(total as number));
@@ -61,6 +63,8 @@ describe("a connection's read buffer", () => {
     const client = await connect(`127.0.0.1:${l.port}`);
     const server = await l.accept();
     const p = new Parser(16384, 1 << 30, 100);
+    // The first read takes the buffer (none came yet).
+    expect(p.readFrom(server)).toBe(0);
     const first = p.buf.length as i64;
     // The first read's room is the whole buffer but its 16 bytes of slack; after a read that
     // filled its room, the buffer doubles first (while it is under 64 KB).

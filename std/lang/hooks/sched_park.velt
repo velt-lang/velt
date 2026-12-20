@@ -26,6 +26,7 @@ import * as sn from "./sched_spin";
 import * as sp from "./sched_spread";
 import * as t from "./sched_task";
 import * as tick from "./sched_tick";
+import * as tr from "./sched_trim";
 import * as wk from "./sched_wake";
 
 /**
@@ -190,6 +191,12 @@ export function park(e: usize): void {
   }
   const timed = spins && sn.off(e);
   const at = timed ? (sl.clock() as usize) : 0;
+  if (timeout < 0 || timeout >= tr.TRIM_SLEEP_MS) {
+    const cut = tr.trim();
+    if (cut >= 0 && (timeout < 0 || cut < timeout)) {
+      timeout = cut;
+    }
+  }
   if (stdUsed("foreignLoop") && fl.hosting(e)) {
     if (hostWait(e, b, timeout)) {
       // Back in the foreign loop, the park word up: `resumed` ends this park at `runReady()`.
