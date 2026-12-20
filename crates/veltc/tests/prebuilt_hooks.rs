@@ -189,10 +189,12 @@ fn a_prebuilt_hook_calls_its_object_and_loads_its_module_without_one() {
         // the f64s `value` returns; std's writer's (`out_native`); the string core's (`str_core`),
         // whose copy and drop every program's strings call; and, its first line's first argument a
         // string known only as it runs (a format string, #4542), the formatter's string quoting
-        // (`inspect_quote`) and number parsing (`number_parse`).
+        // (`inspect_quote`) and number parsing (`number_parse`); and the start-up check's work
+        // (`cpu_found`), which every native program calls.
         let err = text(&served.stderr);
         assert!(err.contains("number_shortest: object found"), "{err}");
-        assert!(err.contains("prebuilt hooks: 6 objects linked"), "{err}");
+        assert!(err.contains("cpu_found: object found"), "{err}");
+        assert!(err.contains("prebuilt hooks: 7 objects linked"), "{err}");
         if mode == ["run"] {
             let check = velt(dir, "a.velt", FIRST, &["check"], &[]);
             assert_eq!(found(&check), "object");
@@ -424,6 +426,8 @@ fn cache_warm_stores_every_prebuilt_module() {
 /// clock and reaches that module's object, and what it prints. An object may need what the
 /// program's own code doesn't reach (a process static it imports).
 const ALONE: &[(&str, &str, &str)] = &[
+    // The start-up check's work, which every native program reaches.
+    ("lang_hooks_cpu_found", "console.log(text);", "été\n"),
     (
         "lang_hooks_inspect_layout_text",
         "const a = [1, 2, 3, 4, 5, 6, 7, 8];\n  console.log(a.map((x) => x * 100));",
