@@ -19,7 +19,10 @@
 //!   that an earlier check proves (a node's whole range checked once, then words read at
 //!   constant offsets in it) are decided, with no-wrap reasoning LLVM cannot do on Velt's
 //!   wrapping integers; a frozen param's field (an array's length) is one value however often
-//!   it is read, and the decided checks then go wherever the function is inlined.
+//!   it is read, and the decided checks then go wherever the function is inlined. Once more
+//!   before `append_versions`, in the functions that append: a write whose index an earlier
+//!   check proves below the length (a swap of two elements just read) keeps no append path,
+//!   since an append only grows a length.
 //! - `inline`: bottom-up inlining of small / called-once direct callees.
 //! - `const_fields`: constant fields of aggregate locals (closure code pointers) propagated
 //!   into their reads, also through read-only pointers, plus cloning of callees that receive
@@ -381,6 +384,17 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             t.time("dead_funcs", || dead_funcs::run(program));
             // The loops around appends, once inlining has put them there, copied (module doc).
             let appends = append_versions::appends(&program.funcs);
+            // First the element writes whose index is proven below the length, in the functions
+            // that append: they keep no append path, so no loop is copied for them.
+            let aggs = &program.aggs;
+            each_function(served.bodies(&mut program.funcs), t, |t, func| {
+                if bounds::calls_append(&appends, func)
+                    && t.time("bounds", || bounds::run_with(aggs, &appends, func))
+                {
+                    t.time("simplify_cfg", || simplify_cfg::run(func));
+                }
+                false
+            });
             let kinds = invariant_reads::Kinds::of(&program.aggs, &program.externs)
                 .with_appends(appends.clone());
             let aggs = &program.aggs;

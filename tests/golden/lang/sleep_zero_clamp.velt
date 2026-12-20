@@ -1,0 +1,28 @@
+// `sleep(0)` waits 1 ms, as Node's `setTimeout(f, 0)` is `setTimeout(f, 1)` (#5066): a sleep of 0
+// made after a sleep of 1 is due with it, so the two resume in the order they were made, and a
+// `sleep(0)` resumes no sooner than a millisecond later. Before, a `sleep(0)` was due at once, so
+// it came first, and a task looping on it took a turn before each result of the blocking pool.
+async function main() {
+  const order: string[] = [];
+  const one = sleep(1).then(() => {
+    order.push("one");
+  });
+  const zero = sleep(0).then(() => {
+    order.push("zero");
+  });
+  await Promise.all([one, zero]);
+  console.log(order.join(", "));
+
+  const minus = sleep(-5).then(() => {
+    order.push("minus");
+  });
+  const one2 = sleep(1).then(() => {
+    order.push("one again");
+  });
+  await Promise.all([minus, one2]);
+  console.log(order.join(", "));
+
+  const t0 = performance.now();
+  await sleep(0);
+  console.log(performance.now() - t0 >= 1);
+}

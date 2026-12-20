@@ -117,6 +117,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             user_body: false,
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
             record_fill: 0,
+            any_memo: None,
             pads: Default::default(),
             never_clean: Default::default(),
             never_clean_added: Vec::new(),
