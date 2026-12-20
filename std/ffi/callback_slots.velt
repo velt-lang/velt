@@ -10,6 +10,7 @@
 //  16 the closure (a function value: code, environment), moved in with a channel send's transfer
 //  32 u64 the C function C calls (the trampoline)       40 u64 the drain's entry (velt_vir c_callback.rs)
 //  48 u64 the ring of queued calls (0: none)            56 u32 flags   60 u32 calls of C's threads in flight
+// Where each callback was made is kept beside its slot (callback_sites.velt), for its stops.
 // The compiler's trampoline calls `callbackEnter`, then the closure and `callbackLeave`, or fills
 // a queued call's words and calls `callbackPublish` (velt_vir lower/c_callback.rs).
 
@@ -26,6 +27,7 @@ import {
 } from "velt/lang/intrinsics";
 import { ld, lastingZeroed, ld32, st, st32 } from "velt/lang/hooks/mem_raw";
 import * as ring from "./callback_ring";
+import { madeAt, recordSite } from "./callback_sites";
 
 /** The slot's flags: live, run on C's thread (`thread: "any"`), may be queued (a `void` `F`). */
 const LIVE: u32 = 1;
@@ -123,7 +125,7 @@ function add32(a: usize, v: u32): u32 {
 /**
  * A new slot for a closure (`callbackRegister`'s caller moves it in at `closureAt`), with C's
  * function `tramp`, the drain's entry `words`, and a ring of `capacity` calls of `words` arguments
- * each when `queueable` (0: none). Its key.
+ * each when `queueable` (0: none); `site`, where it was made, for the stops of its misuse. Its key.
  */
 export function register(
   tramp: usize,
@@ -133,6 +135,7 @@ export function register(
   capacity: usize,
   words: usize,
   bytes: usize,
+  site: string,
 ): usize {
   lockTable();
   let index: usize = 0;
@@ -149,6 +152,7 @@ export function register(
     USED.store(index + 1, "relaxed");
   }
   const s = slotAt(index, true);
+  recordSite(index, ld32(s) as u64, site);
   unlockTable();
   st(s + 8, 0);
   st(s + 32, tramp);
@@ -196,18 +200,33 @@ function live(key: usize): usize {
   }
   const s = slotAt(index - 1, false);
   if ((load32(s + 56) & LIVE) === 0 || (load32(s) as usize) !== key >> 32) {
-    panic("C called a NativeCallback after it was disposed: C must stop calling it first");
+    disposed(key);
   }
   return s;
 }
 
-/** Takes slot `s`'s lock for this thread; a thread already running the closure stops. */
-function take(s: usize): void {
+/** `" (the NativeCallback made at …)"` of the callback of `key`, or `""` (callback_sites.velt). */
+function site(key: usize): string {
+  return madeAt((key & 0xffffffff) - 1, (key >> 32) as u64);
+}
+
+/** Stops the program: C called the callback of `key` after it was disposed. */
+function disposed(key: usize): void {
+  panic(
+    `C called a NativeCallback after it was disposed: C must stop calling it first${site(key)}`,
+  );
+}
+
+/**
+ * Takes slot `s`'s lock for this thread (the callback of `key`); a thread already running the
+ * closure stops.
+ */
+function take(s: usize, key: usize): void {
   const me = token() as usize;
   // SAFETY: the owner word of a slot, which is never freed.
   if (unsafe { addressAtomicLoad<usize>(s + 8, "relaxed") } === me) {
     panic(
-      "a NativeCallback was called again while it ran on the same thread (its closure called C, which called it): the second call would share the first one's captures",
+      `a NativeCallback was called again while it ran on the same thread (its closure called C, which called it): the second call would share the first one's captures${site(key)}`,
     );
   }
   // SAFETY: the lock word of a slot, which is never freed.
@@ -242,7 +261,7 @@ export function callbackEnter(key: usize, strings: usize): usize {
       hookCall("sched_export_enter");
     } else if ((flags & QUEUEABLE) === 0) {
       panic(
-        "a C thread called a NativeCallback whose function returns a value: only a `void` one is queued to the program, and one made with `{ thread: \"any\" }` runs on C's thread",
+        `a C thread called a NativeCallback whose function returns a value: only a \`void\` one is queued to the program, and one made with \`{ thread: "any" }\` runs on C's thread${site(key)}`,
       );
     } else if (strings !== 0) {
       return SIZE_FIRST;
@@ -250,11 +269,11 @@ export function callbackEnter(key: usize, strings: usize): usize {
       return queue(s, key, 0);
     }
   }
-  take(s);
+  take(s, key);
   // Disposed meanwhile, on another thread.
   if ((load32(s + 56) & LIVE) === 0 || (load32(s) as usize) !== key >> 32) {
     give(s);
-    panic("C called a NativeCallback after it was disposed: C must stop calling it first");
+    disposed(key);
   }
   return s;
 }
@@ -312,7 +331,7 @@ function drain(key: usize, cx: usize): u32 {
   while (true) {
     const index = key & 0xffffffff;
     const s = slotAt(index - 1, false);
-    take(s);
+    take(s, key);
     if ((load32(s + 56) & LIVE) === 0 || (load32(s) as usize) !== key >> 32) {
       give(s);
       return 1;
@@ -343,7 +362,7 @@ function drain(key: usize, cx: usize): u32 {
  */
 export function release(key: usize): void {
   const s = live(key);
-  take(s);
+  take(s, key);
   and32(s + 56, ~LIVE);
   // SAFETY: a word of a slot, which is never freed; a newer generation makes the key stale.
   unsafe {

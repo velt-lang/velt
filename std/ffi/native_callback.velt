@@ -73,7 +73,8 @@ export class NativeCallback<F> {
 /**
  * `new NativeCallback<F>(closure, options)` as the compiler makes it: `tramp` and `drain` are the
  * C function and the drain entry built for `F` and the closure's type `C`; `queueable`: `F`
- * returns `void`; `words`: the arguments a queued call keeps.
+ * returns `void`; `words`: the arguments a queued call keeps; `site`: where it is made (the
+ * `"path:line:col"` the stops of its misuse name, #4633).
  */
 export function nativeCallbackOf<F, C>(
   tramp: usize,
@@ -84,11 +85,12 @@ export function nativeCallbackOf<F, C>(
   capacity: usize,
   words: usize,
   bytes: usize,
+  site: string,
 ): NativeCallback<F> {
   if (slotSize<C>() !== 16) {
     panic("ICE: a NativeCallback's closure is not a function value");
   }
-  const key = slots.register(tramp, drain, any, queueable, capacity, words, bytes);
+  const key = slots.register(tramp, drain, any, queueable, capacity, words, bytes, site);
   // SAFETY: the slot's 16 bytes for its closure, holding none yet.
   unsafe {
     slotPut<C>(slots.closureAt(key), closure);
