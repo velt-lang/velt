@@ -128,11 +128,17 @@ fn a_literal_whose_variable_gets_other_keys_keeps_its_map() {
         ),
         1
     );
-    // Fewer than 3 keys: a map (a callee growing it would pay for the shape and the map).
+    // One or two keys: shaped too (a callee that adds a key appends it to the record's own
+    // shape, std/lang/hooks/record_shaped.velt); an empty literal keeps its map.
     assert_eq!(
         shaped_literals("const r: R = { a: 1, b: 2 }; console.log(r.a);"),
-        0
+        1
     );
+    assert_eq!(
+        shaped_literals("const r: R = { a: 1 }; console.log(r.a);"),
+        1
+    );
+    assert_eq!(shaped_literals("const r: R = {}; console.log(r.a);"), 0);
     for grow in [
         "r.d = 3;",
         "r[\"d\"] = 3;",

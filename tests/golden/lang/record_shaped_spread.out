@@ -36,11 +36,13 @@ copies of own shapes c,children c=true children=x,16 false undefined
 and their copy children,key children=x,16 key=k16 false undefined
 and the source b,c,children,key b=row c=true children=x,16 key=k16 true row
 appended a,b,c,children,key,x,y a=17 b=row c=false children=x,17 key=k17 x=x1 y=y1 true row
-heap key a,b,c,children,key,x,y,heap a=17 b=row c=false children=x,17 key=k17 x=x1 y=y1 heap=2 true row
+heap key a,b,c,children,key,x,y,heap_key_built_at_run_time a=17 b=row c=false children=x,17 key=k17 x=x1 y=y1 heap_key_built_at_run_time=2 true row
+26
 re-added after append a,c,children,key,extra,b a=18 c=true children=x,18 key=k18 extra=3 b=again true again
 spread of appended a,c,children,key,extra,b,more a=18 c=true children=x,18 key=k18 extra=3 b=again more=4 true again
 source of spread a,c,children,key,extra,b a=18 c=true children=x,18 key=k18 extra=3 b=again true again
 digit key a,b,c,children,key,9lives a=19 b=row c=false children=x,19 key=k19 9lives=9 true row
+index key 7,a,b,c,children,key 7=7 a=22 b=row c=true children=x,22 key=k22 true row
 eight keys a,b,c,children,key,f,g,h a=20 b=row c=true children=x,20 key=k20 f=1 g=2 h=3 true row
 nine keys a,b,c,children,key,f,g,h,i a=20 b=row c=true children=x,20 key=k20 f=1 g=2 h=3 i=4 true row
 walk while appending a,b,c,children,key a,b,c,children,key,added
