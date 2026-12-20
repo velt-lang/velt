@@ -880,7 +880,8 @@ jobs:
         run: |
           for r in "${{ needs.pr.result }}" "${{ needs.pr-plan.result }}" "${{ needs.pr-golden.result }}" "${{ needs.pr-lint-os.result }}" \
             "${{ needs.pr-windows.result }}" "${{ needs.queue-plan.result }}" "${{ needs.queue.result }}" "${{ needs.queue-golden.result }}" \
-            "${{ needs.c-headers.result }}" "${{ needs.c-struct-abi.result }}" "${{ needs.ct-counts.result }}" \n            "${{ needs.pr-yardstick.result }}"; do
+            "${{ needs.c-headers.result }}" "${{ needs.c-struct-abi.result }}" "${{ needs.ct-counts.result }}" \
+            "${{ needs.pr-yardstick.result }}"; do
             case "$r" in success|skipped) ;; *) echo "a gate failed: $r"; exit 1 ;; esac
           done
       # Fail closed before approval: a pull request whose checks were skipped (no `ci:approved`
