@@ -173,6 +173,9 @@ impl FnCx<'_, '_> {
         }
         let keys = self.record_keys(k);
         let ty = self.cx.ty.intern(TyKind::Adt(d, vec![k, v]));
+        if let Some(taken) = self.record_spread_taken(ty, k, props, span) {
+            return taken;
+        }
         let new = self.mk(
             H::New {
                 def: d,
@@ -202,6 +205,33 @@ impl FnCx<'_, '_> {
             span,
         };
         self.mk(H::Block(block), ty, span)
+    }
+
+    /// `{ ...r }`, a literal whose only property spreads a `Record<string, V>` of its own type
+    /// `ty`: std's `recordFromSpread(r)`, which gets `r` owned (moved where this is its last use,
+    /// shared elsewhere) and gives it back as it is where no other reference reaches it, instead
+    /// of copying every entry into a new record (#379); a record with properties
+    /// `Object.defineProperty` defined, a view and the like are copied there, tested per record as
+    /// the program runs. `None` for any other literal.
+    fn record_spread_taken(
+        &mut self,
+        ty: TyId,
+        k: TyId,
+        props: &[ast::ObjectProp],
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let [ast::ObjectProp::Spread(e)] = props else {
+            return None;
+        };
+        if computed_entry(e).is_some() || k != self.cx.ty.str_ || self.trial_type(e) != Some(ty) {
+            return None;
+        }
+        // Where std lacks the hook (a check without a loader), the literal copies as before.
+        let hook =
+            &velt_common::std_hooks::HOOKS[velt_common::std_hooks::hook_index::record_from_spread];
+        self.cx.hook_fn(hook, span)?;
+        let call = hooks::record_from_spread(vec![], ty::Record::of(e.clone()));
+        Some(call.check_exp(self, Some(ty), span))
     }
 
     /// The calls that fill the record in the temporary `t` (of type `ty`) from `props`, onto
