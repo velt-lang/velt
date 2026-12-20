@@ -430,6 +430,61 @@ fn a_workspace_package_resolves_its_own_names() {
     }
 }
 
+/// An npm package's `imports` entry with a `velt` condition gives a Velt build that target, and
+/// Node the one it matches, wherever `velt` is written in the entry (sigx's `#escape-html`: Velt's
+/// own escaper in a Velt build, the portable one under Node). Both for a package in
+/// `node_modules` and for a workspace package of the program's own tree.
+#[test]
+fn an_npm_imports_velt_condition_picks_the_velt_target() {
+    let orders = [
+        r#"{ "velt": "./src/escape.velt.ts", "default": "./src/escape.ts" }"#,
+        r#"{ "node": "./src/escape.ts", "velt": "./src/escape.velt.ts", "default": "./src/escape.ts" }"#,
+    ];
+    for (dir, import) in [
+        ("app/node_modules/foo", "foo"),
+        ("app/packages/foo", "../packages/foo/src/index"),
+    ] {
+        for entry in orders {
+            let t = Tree::new();
+            t.write("app/pnpm-workspace.yaml", "packages:\n  - packages/*\n");
+            t.write(
+                &format!("{dir}/package.json"),
+                &format!(
+                    r##"{{ "name": "foo", "exports": {{ ".": {{ "velt": "./src/index.ts", "default": "./dist/index.js" }} }}, "imports": {{ "#escape": {entry} }} }}"##
+                ),
+            );
+            t.write(
+                &format!("{dir}/src/index.ts"),
+                "import { esc } from \"#escape\";\nexport function f(): string { return esc(\"a\"); }\n",
+            );
+            t.write(
+                &format!("{dir}/src/escape.ts"),
+                "export function esc(s: string): string { return s; }\n",
+            );
+            t.write(
+                &format!("{dir}/src/escape.velt.ts"),
+                "export function esc(s: string): string { return s + \"!\"; }\n",
+            );
+            let root = t.write(
+                "app/src/main.velt",
+                &format!("import {{ f }} from \"{import}\";\nfunction main() {{ f(); }}\n"),
+            );
+            let g = graph(&t, map(&[]));
+            let (l, d, _) = load(&root, opts(&g, "x86_64-unknown-linux-gnu"));
+            assert!(d.is_empty(), "{dir} {entry}: {:?}", messages(&d));
+            let files: Vec<&str> = paths(&l);
+            assert!(
+                files.iter().any(|p| p.ends_with("foo/src/escape.velt")),
+                "{dir} {entry}: {files:?}"
+            );
+            assert!(
+                !files.iter().any(|p| p.ends_with("foo/src/escape")),
+                "{dir} {entry}: {files:?}"
+            );
+        }
+    }
+}
+
 /// A file under a nameless folder `package.json` inside a workspace npm package belongs to that
 /// package: its `#name`s are the npm package's business (Node: the folder file is its scope,
 /// with no `imports`, so an error), never the Velt root's map.
