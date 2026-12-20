@@ -64,6 +64,28 @@ pub(super) fn build(
     cpu: Option<&str>,
     heap: ObjectHeap,
 ) -> Result<Built, String> {
+    let (program, mut built) = world(module_entry, std_root, target, cpu, heap)?;
+    let cg = velt_codegen_cl::CodegenOptions {
+        target: target.to_string(),
+        optimize: true,
+        cpu: cpu.map(str::to_string),
+    };
+    let mut steps = vec![];
+    let (objects, _) =
+        velt_codegen_llvm::emit_objects_cached(&program, &cg, Some(1), &mut steps, None)?;
+    built.object = objects.into_iter().next().ok_or("no object")?;
+    Ok(built)
+}
+
+/// [`build`]'s world up to code generation: its program, optimized and checked, and what
+/// [`Built`] says of it but the object (left empty).
+fn world(
+    module_entry: &str,
+    std_root: &Path,
+    target: &str,
+    cpu: Option<&str>,
+    heap: ObjectHeap,
+) -> Result<(vir::Program, Built), String> {
     let wasm = velt_codegen_llvm::is_wasm(target);
     let host = js_host(target);
     let hooks: Vec<usize> = prebuilt::of_object(module_entry, wasm, host)
@@ -135,6 +157,9 @@ pub(super) fn build(
     // end of a panic: their copies would be state of their own.
     let calls = declare_calls_out(&mut program)?;
     velt_opt::optimize(&mut program, velt_opt::OptLevel::Speed);
+    // The start-up check's work is compiled for the baseline CPU, here as in a program
+    // (`velt_vir::start_up`).
+    velt_vir::start_up::mark_prebuilt_baseline(&mut program);
     // The entry stays declared (`dead_funcs` drops a declaration nothing calls).
     if !program.funcs.iter().any(|f| f.symbol == "velt_main") {
         let main = vir::Function::new("velt_main".into(), vec![], Ty::I32, Linkage::Import);
@@ -149,23 +174,15 @@ pub(super) fn build(
     let tls = thread_locals(&program);
     let statics = process_statics(&program);
     velt_vir::verify(&program).map_err(|errs| errs.join("; "))?;
-    let cg = velt_codegen_cl::CodegenOptions {
-        target: target.to_string(),
-        optimize: true,
-        cpu: cpu.map(str::to_string),
-    };
-    let mut steps = vec![];
-    let (objects, _) =
-        velt_codegen_llvm::emit_objects_cached(&program, &cg, Some(1), &mut steps, None)?;
-    let object = objects.into_iter().next().ok_or("no object")?;
-    Ok(Built {
-        object,
+    let built = Built {
+        object: vec![],
         entries,
         files,
         tls,
         statics,
         held,
-    })
+    };
+    Ok((program, built))
 }
 
 /// What of the object `program` a running program holds, so that a reload that moved the
