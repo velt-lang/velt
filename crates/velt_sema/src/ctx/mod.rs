@@ -100,6 +100,10 @@ pub(crate) struct Ctx<'m> {
     /// An analysis whose answer is the program's, not std's own, is running in a check of both
     /// units in one context: the live walk applies to it (`body::lazy_std::walk_base`).
     pub program_walk: bool,
+    /// This round's analysis of the bodies reached the object copies' check
+    /// (`analysis::analyze_after_phase`), so the program's writes are known: a round it left early
+    /// (its throws sets grew) decides nothing about views (`Ctx::views_changed`).
+    pub copies_checked: bool,
     /// Functions of std's unit whose bodies are checked for the program (`crate::units::glue`).
     pub unit_glue: FxHashSet<DefId>,
     pub wasm32: bool, // the target is wasm32 (`CheckOptions::wasm32`)
