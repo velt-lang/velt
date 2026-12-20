@@ -125,8 +125,9 @@ export class AbortSignal {
   // An `AbortSignal.timeout`'s delay (its reason's `ms`), else -1.
   #delay: i64 = -1;
   // The reason once it was read, so that every read of this signal gives the same object, as in
-  // Node (#3011): one read out of the cell is a copy.
-  #made: Reason | null = null;
+  // Node (#3011): one read out of the cell is a copy. In a box of its own, made at the first read:
+  // a signal never asked its reason drops a null, not a string-or-error union.
+  #made: Kept | null = null;
 
   /**
    * Made by `AbortController`, `taskScope` and the static constructors (`SignalCell` is
@@ -170,10 +171,10 @@ export class AbortSignal {
   private reasonNow(): Reason {
     const made = this.#made;
     if (made !== null) {
-      return made;
+      return made.reason;
     }
     const r = this.makeReason();
-    this.#made = r;
+    this.#made = new Kept(r);
     return r;
   }
 
@@ -205,7 +206,7 @@ export class AbortSignal {
       if (s.handle() == h) {
         const r = s.reasonNow();
         this.#cell.with((c) => c.keep(r));
-        this.#made = r;
+        this.#made = new Kept(r);
         return;
       }
     }
