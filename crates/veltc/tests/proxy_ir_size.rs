@@ -429,3 +429,30 @@ fn a_list_read_makes_no_typed_array_tables() {
         .filter(|l| l.starts_with("define ") && l.contains("_Gany") && l.contains("TypedArray"));
     assert_eq!(tables.count(), 0, "`any` tables of `TypedArray`");
 }
+
+/// A module constant table of numbers (velt_vir `lower/tables.rs`) passed to a parameter that
+/// only reads it is the read-only data stored once, also where `u64[]` is a counted array that may
+/// be a view (`held as u64[]` with a `Proxy` in the program). It was evaluated into a new array at
+/// each such call (#5320): std's P-256 base table, 18,944 words read by `u64x2.load` four times a
+/// window, made one function 910,442 lines of release IR and clang took 21 minutes over it.
+#[test]
+fn a_table_given_to_a_reading_param_is_its_stored_data() {
+    let src = "const TABLE: u64[] = [1234567890123, 2, 3, 4, 5, 6, 7, 8];
+               function first(xs: u64[], at: usize): u64 {
+  return xs[at];
+}
+               function main() {
+  const tags = new Proxy(new Map<string, number>(), {});
+                 const held: any = [1, 2];
+  const words = held as u64[];
+                 console.log(first(TABLE, 0), words.length, tags.size);
+}
+";
+    let ir = release_ir(src);
+    let written = ir.lines().filter(|l| l.contains("store i64 1234567890123"));
+    assert_eq!(
+        written.count(),
+        0,
+        "the table evaluated into an array at the call"
+    );
+}
