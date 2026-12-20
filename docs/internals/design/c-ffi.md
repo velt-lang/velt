@@ -641,15 +641,27 @@ release, and counts the calls in flight:
   close a handle that is still shared: its drop hook, `[Symbol.dispose]()`, runs when the last
   reference goes, and a call of it on one of several references (or on `this`) closes nothing.
 - An object of a class extending `NativeHandle<T>` passes for `Ptr<T>` as the handle it is; a
-  call through a `CFunction` doesn't take a handle (a type error saying so), nor does an async C
-  function yet (#4977: its call runs on the library's threads after the statement).
+  call through a `CFunction` doesn't take a handle (a type error saying so).
+- **An async C function** takes one too (#4977), for a parameter written `Ptr<T>` or `Ptr<T> |
+  null` (not through an alias: a type error saying so). Its call runs on the library's pool after
+  the statement, so the call enters the handle in the caller's statement (a closed one throws
+  `HandleClosed` there, before anything is queued) and the pool's closure leaves it right after C
+  returns, before the result wakes the caller, or when the closure is dropped unrun (a queued
+  call whose task was cancelled). A `dispose()` meanwhile, or the task going away, releases the
+  object after C is done with it. This is how a binding gives an async call's result an owner:
+  C writes the result into an object the binding allocated and holds in a handle, whose release
+  frees what C wrote, so a result nobody awaits any more is freed too.
 - Entering a closed handle throws **`HandleClosed`**, a catchable error that the call may throw
   (a call given several handles leaves those it entered first), never a use of the freed object.
 - **How it compiles**: sema lets the argument stay a `NativeHandle<T>` where it would otherwise
   be a type error (`body/expr/native_handle_args.rs`), and lowering enters and leaves its block
   (`lower/c_handles.rs`, std/ffi/native_handle.velt: a state word with the count and the
   closed, released and owned flags, the pointer and the release). A program that passes no
-  handle compiles as before.
+  handle compiles as before. An async C function with a pointer parameter has a second wrapper
+  (`collect/c_async.rs`, a name no source can spell) whose pointer parameters are velt/ffi's
+  `HeldPtr<T>` (std/ffi/held_ptr.velt); a call given a handle calls it, each pointer argument
+  held (`heldHandle`, `heldPtr`), and its closure passes `held.ptr` and returns
+  `held.done(<the call>)`. A call given no handle calls the first wrapper, unchanged.
 
 ### Async calls: `declare c async`
 
@@ -1268,7 +1280,6 @@ must not depend on code elsewhere.
 - **A position in an array of C structs**, as `subarray` gives one in an array of numbers: a
   C function is given an `S[]` from its first element only.
 - **A ring that keeps only the latest call.**
-- **More of `declare c async`**: `NativeHandle` arguments moved into the call.
 - **An owned result adopted without a copy**: a `u8[]`'s value differs between programs (a word
   or three), so `nativeComplete` copies the bytes out of native code's block; adopting the block
   needs an intrinsic that makes an array of a buffer.

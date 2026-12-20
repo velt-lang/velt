@@ -62,26 +62,47 @@ pub(super) fn declare<'m>(
         }
         bind_hidden(cx, m, &hidden, it);
     }
-    let function = leak(wrapper(item, sig, &hidden));
+    let function = leak(wrapper(item, sig, &hidden, false));
     super::declare::declare_item(cx, m, function, items);
+    // The wrapper a call given a `NativeHandle` for a pointer parameter calls (#4977).
+    if sig.params.iter().any(|p| velt_syntax::held_ptr_param(&p.ty).is_some()) {
+        let handles = leak(wrapper(item, sig, &hidden, true));
+        super::declare::declare_item(cx, m, handles, items);
+    }
+}
+
+/// The name the wrapper of async C function `name` that takes handles is bound under in its
+/// module (#4977): one no source can spell. Its pointer parameters are velt/ffi's `HeldPtr<T>`
+/// (std/ffi/held_ptr.velt), which a call converts its pointer arguments to
+/// (`body/expr/native_handle_args.rs`).
+pub(crate) fn handles_name(name: &str) -> String {
+    format!("{name} (C handles)")
 }
 
 /// The item `unsafe function f(params): Promise<R> { return __nativeCall("lib",
 /// __nativeThreads("lib"), () => <import>(params)); }`, everything at the declaration's spans.
-fn wrapper(item: &ast::Item, sig: &ast::FnSig, import: &ast::Ident) -> ast::Item {
+/// With `handles`, the wrapper that takes handles ([`handles_name`]): each pointer parameter `p`
+/// is a `HeldPtr<T>`, the call passes `p.ptr` (or `p.ptrOrNull`) and returns `p.done(<the
+/// call>)`, so the handle is left as soon as C returns, and when the closure is dropped unrun.
+fn wrapper(item: &ast::Item, sig: &ast::FnSig, import: &ast::Ident, handles: bool) -> ast::Item {
     let span = sig.span;
     let at = sig.name.span;
     let ident = |name: &str, span: Span| ast::Ident {
         name: name.to_string(),
         span,
     };
+    // The function's own signature; the closure's call is made from the declaration's.
+    let out = &match handles {
+        true => held_sig(sig),
+        false => sig.clone(),
+    };
     if let Some(done) = completion(sig) {
-        return completed(item, sig, import, done);
+        return completed(item, (sig, out), import, done, handles);
     }
     let library = sig.c.as_ref().map_or(String::new(), |c| c.library.clone());
     let lib_span = sig.c.as_ref().map_or(at, |c| c.span);
     // So a lease's buffer stays lent until C is done (`held_args`).
-    let (mut holds, args, released) = held_args(&sig.params);
+    let (mut holds, args, released) = held_args(&sig.params, handles);
     let mut c_call = match sig.params.iter().any(borrowed) {
         // The import's check reports the parameter (`c_sig::async_params`); the closure makes no
         // call, so nothing else is said about it.
@@ -177,12 +198,13 @@ fn wrapper(item: &ast::Item, sig: &ast::FnSig, import: &ast::Ident) -> ast::Item
                 is_unsafe: true,
                 decorators: vec![],
                 c: None,
-                ..sig.clone()
+                ..out.clone()
             },
             body,
             overloads: vec![],
         }),
-        exported: item.exported,
+        // The wrapper that takes handles is called only through `handles_name`.
+        exported: item.exported && !handles,
         span: item.span,
     }
 }
@@ -193,6 +215,7 @@ fn wrapper(item: &ast::Item, sig: &ast::FnSig, import: &ast::Ident) -> ast::Item
 /// passes `<held>.lease`. With each hold and the method that gives it back.
 fn held_args(
     params: &[ast::Param],
+    handles: bool,
 ) -> (
     Vec<ast::Stmt>,
     Vec<ast::Expr>,
@@ -207,6 +230,20 @@ fn held_args(
     let args = (params.iter())
         .map(|p| {
             let arg = synth(ast::ExprKind::Ident(p.name.clone()), p.name.span);
+            // A `HeldPtr<T>` of the wrapper that takes handles: already held by the caller.
+            let held = velt_syntax::held_ptr_param(&p.ty).filter(|_| handles);
+            if let Some((_, nullable)) = held {
+                released.push((p.name.clone(), "done"));
+                let field = if nullable { "ptrOrNull" } else { "ptr" };
+                return synth(
+                    ast::ExprKind::Member {
+                        object: Box::new(arg),
+                        prop: ident(field, p.name.span),
+                        optional: false,
+                    },
+                    p.name.span,
+                );
+            }
             let Some(hold) = velt_syntax::call_hold(&p.ty) else {
                 return arg;
             };
@@ -280,17 +317,18 @@ pub(crate) fn owned_kind(t: &ast::TypeExpr) -> u8 {
 /// goes on, so the buffer stays lent while C may write it.
 fn completed(
     item: &ast::Item,
-    sig: &ast::FnSig,
+    (sig, out): (&ast::FnSig, &ast::FnSig),
     import: &ast::Ident,
     done: &ast::Param,
+    handles: bool,
 ) -> ast::Item {
     let span = sig.span;
     let at = sig.name.span;
     let result = completion_result(&done.ty)
         .cloned()
         .unwrap_or_else(|| named("void", vec![], at));
-    let params: Vec<ast::Param> = sig.params[..sig.params.len() - 1].to_vec();
-    let (mut holds, args, _) = held_args(&sig.params);
+    let params: Vec<ast::Param> = out.params[..out.params.len() - 1].to_vec();
+    let (mut holds, args, _) = held_args(&sig.params, handles);
     let c_call = synth(
         ast::ExprKind::Call {
             callee: Box::new(synth(ast::ExprKind::Ident(import.clone()), at)),
@@ -362,12 +400,13 @@ fn completed(
                 is_unsafe: true,
                 decorators: vec![],
                 c: None,
-                ..sig.clone()
+                ..out.clone()
             },
             body,
             overloads: vec![],
         }),
-        exported: item.exported,
+        // The wrapper that takes handles is called only through `handles_name`.
+        exported: item.exported && !handles,
         span: item.span,
     }
 }
@@ -467,8 +506,25 @@ fn synth(kind: ast::ExprKind, span: Span) -> ast::Expr {
     }
 }
 
+/// `sig` as the wrapper that takes handles declares it ([`handles_name`]): each parameter
+/// written `Ptr<T>` or `Ptr<T> | null` is a `__HeldPtr<T>` (velt_syntax `HELD_PTR_CLASS`,
+/// imported by the parser).
+fn held_sig(sig: &ast::FnSig) -> ast::FnSig {
+    let mut sig = sig.clone();
+    sig.name = ast::Ident {
+        name: handles_name(&sig.name.name),
+        span: sig.name.span,
+    };
+    for p in &mut sig.params {
+        if let Some((pointee, _)) = velt_syntax::held_ptr_param(&p.ty) {
+            p.ty = named(velt_syntax::HELD_PTR_CLASS, vec![pointee.clone()], p.ty.span);
+        }
+    }
+    sig
+}
+
 /// Declarations borrow their syntax for the whole check and the modules' syntax can't grow, so
-/// the two items are kept for good: a few hundred bytes per async C function in a program.
+/// the items are kept for good: a few hundred bytes per async C function in a program.
 fn leak(item: ast::Item) -> &'static ast::Item {
     Box::leak(Box::new(item))
 }

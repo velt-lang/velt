@@ -1,0 +1,103 @@
+// velt/ffi (tests): `HeldPtr` (held_ptr.velt, #4977) without C: a handle entered for an async C
+// call is left once, by `done` when C returned or by the hold's drop when the call's closure goes
+// first (a queued call dropped unrun), and its release runs after that, never under the call.
+import { describe, expect, it } from "velt/test";
+import { setEnv } from "velt/process";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as pool from "./native_pool";
+import { HandleClosed } from "./handle_closed";
+import { heldHandle, heldPtr, heldPtrOrNull, HeldPtr } from "./held_ptr";
+import { NativeHandle } from "./native_handle";
+import { Ptr } from "./ptr";
+
+/** A pointer nobody reads. */
+function fake(): Ptr<u8> {
+  // SAFETY: never read through: the releases only count.
+  return unsafe { Ptr.orNull<u8>(0x1000) }!;
+}
+
+/** A release that counts its runs at `count`. */
+function counting(count: usize): (p: Ptr<u8>) => void {
+  return (p) => {
+    m.inc(count);
+  };
+}
+
+/** `h` entered for a call, as sema writes a handle argument of an async C call. */
+function entered(h: NativeHandle<u8>): HeldPtr<u8> throws HandleClosed {
+  return heldHandle<u8>(h);
+}
+
+describe("HeldPtr", () => {
+  it("leaves the handle when C returned: a dispose meanwhile releases then, once", () => {
+    const count = m.zeroed(8);
+    const h = new NativeHandle<u8>(fake(), counting(count));
+    const held = entered(h);
+    expect(Ptr.addressOf(held.ptr)).toBe(0x1000 as usize);
+    h.dispose();
+    expect(m.load(count)).toBe(0 as usize);
+    expect(held.done(7)).toBe(7);
+    expect(m.load(count)).toBe(1 as usize);
+    // Its drop after `done` leaves nothing again.
+    {
+      using gone = held;
+    }
+    expect(m.load(count)).toBe(1 as usize);
+    m.release(count, 8);
+  });
+
+  it("leaves the handle when a queued call is dropped unrun", () => {
+    setEnv("VELT_NATIVE_THREADS_HELD_PTR_DROP", "1");
+    const p = pool.poolOf("held-ptr-drop");
+    // The pool's one thread waits on the gate, so the call behind it is still queued when its
+    // caller leaves.
+    const mem = m.zeroed(16);
+    const first = pool.submit(p, () => {
+      while (m.load(mem) === 0) {
+        m.yieldCore();
+      }
+      m.inc(mem + 8);
+    });
+    const count = m.zeroed(16);
+    const h = new NativeHandle<u8>(fake(), counting(count));
+    const held = entered(h);
+    const second = pool.submit(p, () => {
+      m.inc(count + 8);
+      const r = held.done(0);
+    });
+    h.dispose();
+    expect(m.load(count)).toBe(0 as usize);
+    pool.leave(p, second);
+    expect(m.load(count)).toBe(1 as usize);
+    m.storeRelease(mem, 1);
+    while (m.load(mem + 8) === 0) {
+      m.yieldCore();
+    }
+    pool.leave(p, first);
+    // Never run.
+    expect(m.load(count + 8)).toBe(0 as usize);
+    m.release(count, 16);
+    m.release(mem, 16);
+  });
+
+  it("refuses a closed handle before anything is queued", () => {
+    const count = m.zeroed(8);
+    const h = new NativeHandle<u8>(fake(), counting(count));
+    h.dispose();
+    let threw = false;
+    try {
+      entered(h);
+    } catch (e) {
+      threw = e instanceof HandleClosed;
+    }
+    expect(threw).toBe(true);
+    expect(m.load(count)).toBe(1 as usize);
+    m.release(count, 8);
+  });
+
+  it("holds a plain pointer, or null, with no handle to leave", () => {
+    const held = heldPtr<u8>(fake());
+    expect(Ptr.addressOf(held.done(held.ptr))).toBe(0x1000 as usize);
+    expect(heldPtrOrNull<u8>(null).ptrOrNull === null).toBe(true);
+  });
+});

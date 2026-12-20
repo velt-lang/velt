@@ -160,6 +160,17 @@ impl<'a> Parser<'a> {
         self.hidden_import(hold.name, hold.local, hold.module)
     }
 
+    /// `import { type HeldPtr as __HeldPtr } from "velt/ffi/held_ptr"`, the type of the pointer
+    /// parameters of an async C function's wrapper that takes handles (#4977, velt_sema
+    /// `collect/c_async.rs`). As [`Self::native_call_import`].
+    pub(super) fn held_ptr_import(&self) -> Item {
+        let mut held = self.hidden_import("HeldPtr", crate::HELD_PTR_CLASS, crate::HELD_PTR_MODULE);
+        if let ItemKind::Import(i) = &mut held.kind {
+            i.names[0].type_only = true;
+        }
+        held
+    }
+
     /// `import { name as alias } from "from"`, with an empty span at the start of the file.
     fn hidden_import(&self, name: &str, alias: &str, from: &str) -> Item {
         let span = Span::new(self.file, 0, 0);

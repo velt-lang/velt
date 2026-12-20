@@ -1,0 +1,82 @@
+// velt/ffi (internal): `HeldPtr<T>`, a pointer argument moved into an async C call, entered in
+// its `NativeHandle` when it is one (#4977, docs/internals/design/c-ffi.md "Native objects").
+//
+// An async C function with pointer parameters has a second wrapper whose pointer parameters are
+// `HeldPtr<T>` (velt_sema `collect/c_async.rs`); a call that passes a handle for any of them calls
+// it, each pointer argument written `heldHandle(h)`, `heldPtr(p)` or `heldPtrOrNull(p)` (velt_sema
+// `body/expr/native_handle_args.rs`). The handle is entered in the caller's statement, so a closed
+// one throws `HandleClosed` before anything is queued. The pool's closure owns the hold: it passes
+// `held.ptr` (or `held.ptrOrNull`) and returns `held.done(<what C returned>)`, which leaves the
+// handle on the pool's thread right after C returns, before the result wakes the task. A closure
+// dropped first (a queued call whose task went away, a cancelled task) leaves it when the hold is
+// dropped. Either way the handle's release runs once, after the last call in flight.
+
+import { HandleClosed } from "./handle_closed";
+import { handleEnter, handleLeave, NativeHandle } from "./native_handle";
+import { Ptr } from "./ptr";
+
+/** A pointer an async C call takes, and the handle block it entered (0: none). */
+export class HeldPtr<T> {
+  #block: usize;
+  #address: usize;
+
+  constructor(block: usize, address: usize) {
+    this.#block = block;
+    this.#address = address;
+  }
+
+  /** The pointer, for a C function taking `Ptr<T>` (never 0 there). */
+  get ptr(): Ptr<T> {
+    // SAFETY: the address of a `Ptr<T>` argument or of an entered handle's pointer, never 0.
+    return unsafe { Ptr.at<T>(this.#address) };
+  }
+
+  /** The pointer, for a C function taking `Ptr<T> | null`. */
+  get ptrOrNull(): Ptr<T> | null {
+    // SAFETY: the address of a pointer argument (0: `null`) or of an entered handle's pointer.
+    return unsafe { Ptr.orNull<T>(this.#address) };
+  }
+
+  /**
+   * Leaves the handle, as C returned `result`, and returns it: the pool's closure calls this
+   * before it gives the result to the waiting task, which may dispose of the handle at once.
+   */
+  done<R>(result: R): R {
+    this.#leave();
+    return result;
+  }
+
+  #leave(): void {
+    if (this.#block !== 0) {
+      handleLeave(this.#block);
+      this.#block = 0;
+    }
+  }
+
+  [Symbol.dispose](): void {
+    this.#leave();
+  }
+}
+
+/**
+ * Handle `h` entered for an async C call (sema's form of a handle argument for a `Ptr<T>`
+ * parameter): throws `HandleClosed` when it was closed.
+ */
+export function heldHandle<T>(h: NativeHandle<T>): HeldPtr<T> throws HandleClosed {
+  const b = h.block;
+  const a = handleEnter(b);
+  if (a === 0) {
+    throw new HandleClosed();
+  }
+  return new HeldPtr<T>(b, a);
+}
+
+/** Pointer `p` as an async C call's hold (another argument of a call given a handle). */
+export function heldPtr<T>(p: Ptr<T>): HeldPtr<T> {
+  return new HeldPtr<T>(0, Ptr.addressOf<T>(p));
+}
+
+/** Pointer `p`, or `null`, as an async C call's hold. */
+export function heldPtrOrNull<T>(p: Ptr<T> | null): HeldPtr<T> {
+  return new HeldPtr<T>(0, Ptr.addressOf<T>(p));
+}
