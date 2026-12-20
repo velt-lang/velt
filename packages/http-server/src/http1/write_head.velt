@@ -25,7 +25,6 @@ export function writeHead(
   }
   r.done = true;
   const out = r.out;
-  const p = r.parts;
   // A client that holds its body back until `100 Continue`: a streamed head goes out before
   // the handler may read the body, so the 100 goes first, as Node sends it, and the connection
   // stays open. A head written at once stays buffered until the handler returns, so a read
@@ -33,8 +32,7 @@ export function writeHead(
   const req = r.request;
   if ((length < 0 || streamed) && req.expectsContinue && !req.continueSent) {
     req.continueSent = true;
-    const continue_ = p.continue_;
-    out.bytes(continue_);
+    out.bytes(r.parts.continue_);
   }
   const code = r.statusCode as i64;
   // No body (RFC 9110 §6.4.1): for HEAD the head says what GET's body would be, for 1xx, 204
@@ -42,32 +40,26 @@ export function writeHead(
   const noContent = (code >= 100 && code < 200) || code == 204 || code == 304;
   r.noBody = r.headOnly || noContent;
   if (code == 200 && !r.hasServer) {
-    const ok = p.ok;
-    out.bytes(ok);
+    out.bytes(r.parts.ok);
   } else {
-    const start = p.statusStart;
-    out.bytes(start);
+    out.bytes(r.parts.statusStart);
     out.number(code);
     out.byte(SP);
     out.text(statusText(r.statusCode));
     if (r.hasServer) {
-      const dateOnly = p.dateOnly;
-      out.bytes(dateOnly);
+      out.bytes(r.parts.dateOnly);
     } else {
-      const serverDate = p.serverDate;
-      out.bytes(serverDate);
+      out.bytes(r.parts.serverDate);
     }
   }
-  const date = p.date;
+  const date = r.date;
   out.bytes(date);
   if (!r.hasType && !noContent) {
-    const typeHead = p.typeHead;
-    out.bytes(typeHead);
+    out.bytes(r.parts.typeHead);
     if (custom != null) {
       out.text(custom);
     } else {
-      const t = p.types[type];
-      out.bytes(t);
+      out.bytes(r.parts.types[type]);
     }
   }
   if (noContent) {
@@ -75,8 +67,7 @@ export function writeHead(
     r.streaming = length < 0 || streamed;
     r.chunked = false;
   } else if (length >= 0) {
-    const lengthHead = p.lengthHead;
-    out.bytes(lengthHead);
+    out.bytes(r.parts.lengthHead);
     out.number(r.headOnly && r.headLength >= 0 ? r.headLength : length);
     r.streaming = streamed;
     r.chunked = false;
@@ -84,8 +75,7 @@ export function writeHead(
     r.streaming = true;
     r.chunked = r.http11;
     if (r.chunked) {
-      const chunkedHead = p.chunkedHead;
-      out.bytes(chunkedHead);
+      out.bytes(r.parts.chunkedHead);
     } else {
       r.keepAlive = false;
     }
@@ -97,12 +87,10 @@ export function writeHead(
     r.keepAlive = false;
   }
   if (!r.keepAlive) {
-    const closeHead = p.closeHead;
-    out.bytes(closeHead);
+    out.bytes(r.parts.closeHead);
   } else if (!r.http11) {
     // HTTP/1.0 closes unless told otherwise.
-    const keepAliveHead = p.keepAliveHead;
-    out.bytes(keepAliveHead);
+    out.bytes(r.parts.keepAliveHead);
   }
   const extra = r.extra;
   out.crlf();

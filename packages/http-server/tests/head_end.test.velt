@@ -3,6 +3,7 @@
 // on from where it stopped), heads whose end falls at each place in a 16-byte block, pipelined
 // heads, bare LF line ends (not an end), and the bytes left in the buffer past what was read
 // (stale CR and LF there must not end a head).
+import { byteClasses } from "../src/http1/head_parser";
 import { Parser } from "../src/http1/parser";
 import { Head } from "../src/http1/head";
 import { describe, expect, it } from "velt/test";
@@ -31,7 +32,7 @@ function bytesOf(s: string): u8[] {
 
 /// A parser whose buffer holds `data`, none of it read yet, and stale CR LF pairs after it.
 function loaded(data: u8[]): Parser {
-  const p = new Parser(1 << 20, 1 << 20, 100);
+  const p = new Parser(1 << 20, 1 << 20, 100, shared(byteClasses()));
   // A connection's buffer (its first read takes one: INITIAL + SLACK bytes).
   p.buf = Buffer.allocUnsafe(2048 + 16);
   for (let i = 0; i < (p.buf.length as i64); i++) {
