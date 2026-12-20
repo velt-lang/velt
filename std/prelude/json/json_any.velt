@@ -5,6 +5,9 @@
 // one std's JSON cannot write through `any` (a `Set`, a `Map`, a `RegExp`) or a `toJSON()`, the
 // text Node writes (`{}` for those), from the value's runtime type (velt/lang/intrinsics
 // reflection) instead of a panic. A `toJSON()` is called once, as `JSON.stringify` calls it.
+// What `JSON.stringify` throws there (a `toJSON()`'s error, a bigint's `TypeError`) is thrown to
+// the caller, as Node's `util.format` throws it; the first of those and a cycle, in the order the
+// walk meets them, decides.
 //
 // What `JSON.stringify` of an `any` writes comes from std's writer of a dynamic value
 // (velt/encoding/json/any), called here directly: `JSON.stringify(value)` would instantiate the
@@ -14,46 +17,52 @@
 
 import {
   anyReflectCount,
-  anyReflectHook,
   anyReflectInfo,
   anyReflectName,
   anyReflectValue,
   identity,
+  stdUsed,
 } from "velt/lang/intrinsics";
 import { StringBuilder } from "velt/text/string_builder";
 import { appendJsonString } from "velt/encoding/json/append";
-import { writeJsonAny } from "velt/encoding/json/any";
-import { jsonFaulted, jsonThrow } from "velt/lang/hooks/json_fault";
+import { jsonHookResult, writeJsonAny } from "velt/encoding/json/any";
+import { JSON_BIGINT, jsonFault, jsonFaulted, jsonThrow } from "velt/lang/hooks/json_fault";
 
-/** `%j` of `value`. */
+/**
+ * `%j` of `value`; what `JSON.stringify` of it throws (a `toJSON()`'s error, a bigint's
+ * `TypeError`) reaches the caller.
+ */
 function jsonAny(value: any): string {
   const t = typeof value;
   if (t === "undefined" || t === "symbol" || t === "function") {
     return "undefined";
   }
   const path: u64[] = [];
-  const found = scan(value, path);
-  if (found == CIRCULAR) {
-    return "[Circular]";
-  }
-  if (found == PLAIN) {
-    return stringify(value);
+  // What `JSON.stringify` throws is thrown here, the hook the line's writer calls: velt_common's
+  // `std_hooks/text_faults.rs` lists it, so the error reaches the program's `catch`.
+  if (scan(value, path) == PLAIN) {
+    const plain = stringify(value);
+    if (jsonFaulted()) {
+      jsonThrow();
+    }
+    return plain;
   }
   const state = new Written();
   const text = write(value, "", false, path, state);
+  if (jsonFaulted()) {
+    jsonThrow();
+  }
   return state.circular ? "[Circular]" : (text ?? "undefined");
 }
 
 /**
  * `JSON.stringify(v)` of a `v` with a JSON form, as the writer generated for `any` writes it:
- * std's writer of a dynamic value, and what it met that JSON cannot write thrown.
+ * std's writer of a dynamic value. What it met that JSON cannot write (a bigint) is kept, for
+ * `jsonAny` to throw.
  */
 function stringify(v: any): string {
   const w = new StringBuilder();
   writeJsonAny(w, v, "");
-  if (jsonFaulted()) {
-    jsonThrow();
-  }
   return w.take();
 }
 
@@ -64,7 +73,10 @@ const OWN: i64 = 1;
 /** or a value that holds itself. */
 const CIRCULAR: i64 = 2;
 
-/** What `write` met: a value that holds itself (through what a `toJSON()` returned). */
+/**
+ * What `write` met: a value that holds itself (through what a `toJSON()` returned); what it met
+ * that `JSON.stringify` throws for is kept in velt/lang/hooks/json_fault.
+ */
 class Written {
   circular: bool = false;
 }
@@ -165,6 +177,15 @@ function scan(v: any, path: u64[]): i64 {
  * `SerializeJSONProperty`); an object met again inside itself (`path`) sets `state.circular`.
  */
 function write(v: any, key: string, hooked: bool, path: u64[], state: Written): string | null {
+  if (stopped(state)) {
+    return "";
+  }
+  // Only a program that can hold a bigint as `any` has one (velt/encoding/json/any asks the same).
+  if (stdUsed("anyBigint") && typeof v === "bigint") {
+    // Node's `TypeError: Do not know how to serialize a BigInt`, thrown at the end.
+    jsonFault(JSON_BIGINT);
+    return "";
+  }
   const info = fields(v);
   const kind = info[0];
   if (kind == "undefined" || kind == "symbol" || kind == "function") {
@@ -177,7 +198,9 @@ function write(v: any, key: string, hooked: bool, path: u64[], state: Written): 
     return stringify(v);
   }
   if (!hooked && hasToJson(info)) {
-    return write(anyReflectHook(v, key), key, true, path, state);
+    // As `JSON.stringify` calls it: what the `toJSON()` throws is kept, and the walk stops.
+    const r = jsonHookResult(v, key);
+    return jsonFaulted() ? "" : write(r, key, true, path, state);
   }
   const id = identity(v);
   if (id != 0 && path.includes(id)) {
@@ -198,7 +221,7 @@ function entries(v: any, kind: string, path: u64[], state: Written): string {
   const n = anyReflectCount(v);
   if (kind == "array" || kind == "tuple") {
     let out = "[";
-    for (let i: i64 = 0; i < n && !state.circular; i++) {
+    for (let i: i64 = 0; i < n && !stopped(state); i++) {
       out += i > 0 ? "," : "";
       out += write(anyReflectValue(v, i), `${i}`, false, path, state) ?? "null";
     }
@@ -206,7 +229,7 @@ function entries(v: any, kind: string, path: u64[], state: Written): string {
   }
   let out = "{";
   let first = true;
-  for (let i: i64 = 0; i < n && !state.circular; i++) {
+  for (let i: i64 = 0; i < n && !stopped(state); i++) {
     const name = anyReflectName(v, i);
     const text = write(anyReflectValue(v, i), name, false, path, state);
     if (text != null) {
@@ -223,4 +246,9 @@ function quoted(name: string): string {
   const w = new StringBuilder();
   appendJsonString(w, name);
   return w.take();
+}
+
+/** Has the walk met a cycle, or something `JSON.stringify` throws for? It goes no further. */
+function stopped(state: Written): bool {
+  return state.circular || jsonFaulted();
 }
