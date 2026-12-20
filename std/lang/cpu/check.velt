@@ -73,7 +73,11 @@ function put(out: usize, n: usize, cap: usize, b: u8): usize {
   return n + 1;
 }
 
-/** Puts the bytes of `text` after the `n` at `out` (as many as fit in `cap`): the length after. */
+/**
+ * Puts the bytes of `text` after the `n` at `out` (as many as fit in `cap`): the length after. Out
+ * of line: the error calls it a dozen times, on a path that runs once, before the program exits.
+ */
+@noInline
 export function putText(out: usize, n: usize, cap: usize, text: string): usize {
   const base = strDataAddress(text);
   const len = strByteLen(text);
