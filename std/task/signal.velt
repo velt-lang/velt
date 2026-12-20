@@ -6,6 +6,7 @@ import { AbortError, DEFAULT_REASON } from "velt/task/errors";
 import {
   signalAbort,
   signalAborted,
+  signalAbortedBy,
   signalAny,
   signalFree,
   signalNew,
@@ -127,6 +128,8 @@ export class AbortSignal {
   // The reason once it was read, so that every read of this signal gives the same object, as in
   // Node (#3011): one read out of the cell is a copy.
   #made: Reason | null = null;
+  // An `AbortSignal.any`'s sources: its reason is the object of the one that aborted it.
+  #sources: AbortSignal[] | null = null;
 
   /**
    * Made by `AbortController`, `taskScope` and the static constructors (`SignalCell` is
@@ -186,7 +189,9 @@ export class AbortSignal {
     // Not kept in the cell: made from what the signal holds (so a signal never given a reason
     // stores nothing there, and costs what it did before).
     if (this.#any) {
-      return this.anyReason();
+      // The source that aborted it, as Node keeps it: the same object as that source's reason.
+      const by = this.abortedBy();
+      return by !== null ? by.reasonNow() : this.anyReason();
     }
     // An `AbortSignal.timeout`'s: only its timer aborts it.
     if (this.#delay >= 0) {
@@ -211,14 +216,28 @@ export class AbortSignal {
     }
   }
 
-  // The reason of the source that aborted this `AbortSignal.any` first, as Node keeps it, read
-  // from the message it was aborted with, the only record of which source that was: a
-  // timeout's (signal_timeout.velt `TIMEOUT_MARK`, with its delay) is a `TimeoutError`, the
-  // default a marked one (`ABORT_ERROR`: `abort()`, a scope) an `AbortError`, any other the string
-  // `abort(reason)` gave (`ESCAPE`d when it starts with a mark byte; reasons are strings, so that
-  // is exact: other values are #3014). Carrying the delay beside the message instead would take a
-  // field in every signal. Nothing else about the sources is stored: an array field costs
-  // allocations on every `any`, an h2 stream's wait among them (only timed sources are kept).
+  // The source among this `AbortSignal.any`'s that aborted it (the first to abort), if it holds
+  // it.
+  private abortedBy(): AbortSignal | null {
+    const h = signalAbortedBy(this.handle());
+    const sources = this.#sources;
+    if (h == 0 || sources === null) {
+      return null;
+    }
+    for (const s of sources) {
+      if (s.handle() == h) {
+        return s;
+      }
+    }
+    return null;
+  }
+
+  // The reason of the source that aborted this `AbortSignal.any` first, where the signal doesn't
+  // hold that source ([`abortedBy`]), read from the message it was aborted with: a timeout's
+  // (signal_timeout.velt `TIMEOUT_MARK`, with its delay) is a `TimeoutError`, the default a marked
+  // one (`ABORT_ERROR`: `abort()`, a scope) an `AbortError`, any other the string `abort(reason)`
+  // gave (`ESCAPE`d when it starts with a mark byte; reasons are strings, so that is exact: other
+  // values are #3014).
   private anyReason(): Reason {
     const first = signalReason(this.handle());
     if (first.startsWith(ESCAPE)) {
@@ -321,6 +340,7 @@ export class AbortSignal {
     const any = new AbortSignal(signalCell(signalAny(handles)));
     any.#any = true;
     any.#timed = timed;
+    any.#sources = signals;
     if (first != 0) {
       any.keepFirst(signals, first);
     }

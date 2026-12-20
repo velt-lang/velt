@@ -41,6 +41,14 @@ export function signalReason(s: u64): string {
 }
 
 /**
+ * The source whose abort aborted signal `s` (`signalAny`'s), or 0: while it is not aborted, or
+ * aborted by an abort of its own.
+ */
+export function signalAbortedBy(s: u64): u64 {
+  return c.abortedBy(s as usize) as u64;
+}
+
+/**
  * Completes once signal `s` is aborted (never, if it never is). `timed`: a timer may abort it, so
  * the wait keeps the process alive, as a wait for a timer does.
  */
