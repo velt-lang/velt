@@ -168,6 +168,10 @@ export function handleLeaveAway(b: usize): void {
     const s = m.load(b + B_STATE) as u64;
     if (((s - 1) & CALLS) === 0 && (s & CLOSED) !== 0) {
       hookCall("sched_post", fnAddress(leavePosted), b);
+      // A pool thread runs its jobs inside its entry's export call, which holds what it posts
+      // until the call returns, when the thread ends: out of it and back hands it on now.
+      hookCall("sched_export_exit");
+      hookCall("sched_export_enter");
       return;
     }
     if (m.cas(b + B_STATE, s as usize, (s - 1) as usize) === (s as usize)) {
