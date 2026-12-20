@@ -55,6 +55,11 @@ impl FnLower<'_, '_> {
         if !self.primitive_operand(a) && !self.primitive_operand(b) {
             self.cx.note_any_identity();
         }
+        // A boolean, string, symbol or `null` converted to `any` only for the compare: no box
+        // (any_eq_unboxed.rs).
+        if let Some(r) = (!loose).then(|| self.any_strict_eq_unboxed(a, b)).flatten() {
+            return r;
+        }
         let va = self.expr(a);
         let vb = self.expr(b);
         let (da, xa) = self.any_parts(va, ta);
