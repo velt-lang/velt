@@ -192,6 +192,15 @@ impl Writer {
         push_uint(&mut self.out, v);
     }
 
+    /// An encoded enum's tag (`enums!`): a `u16` varint, one byte below 128.
+    #[inline(always)]
+    pub(crate) fn tag(&mut self, t: u16) {
+        match u8::try_from(t) {
+            Ok(b) if b < 0x80 => self.out.push(b),
+            _ => push_uint(&mut self.out, u64::from(t)),
+        }
+    }
+
     fn file(&mut self, f: FileId) {
         if let Some(t) = &self.key_files {
             let i = t
@@ -542,6 +551,21 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// An encoded enum's tag (`enums!`): one byte below 128, as most are, without the general
+    /// varint's range checks; a tag past `u16` is damage.
+    #[inline(always)]
+    pub(crate) fn tag(&mut self) -> u16 {
+        let b = self.byte();
+        if b < 0x80 {
+            return u16::from(b);
+        }
+        let v = self.uint_long(b);
+        u16::try_from(v).unwrap_or_else(|_| {
+            self.fail_damaged();
+            0
+        })
+    }
+
     #[inline(always)]
     fn u32(&mut self) -> u32 {
         let v = self.uint();
@@ -649,6 +673,9 @@ macro_rules! tuples {
 
 /// `Codec` for enums: `Name { tag => Unit, tag => Tuple(a, b), tag => Fields { x, y } }`.
 ///
+/// A tag is a `u16`, written as a varint: one byte below 128, two up to 16383, three above
+/// (`Intrinsic` has more than 256 variants, #4702).
+///
 /// A damaged value reads on as zeros, so every enum in it decodes as its tag 0 from then on:
 /// tag 0 is a variant without fields, where that ends (the macro refuses a list that has
 /// another). An enum with no such variant is listed `@fielded Name { .. }`: its tag-0 variant's
@@ -663,7 +690,7 @@ macro_rules! enums {
             fn enc(&self, w: &mut $crate::units::codec::Writer) {
                 match self {
                     $($ty::$v $(( $($t),* ))? $({ $($f),* })? => {
-                        $crate::units::codec::Codec::enc(&($tag as u8), w);
+                        w.tag($tag);
                         $($($crate::units::codec::Codec::enc($t, w);)*)?
                         $($($crate::units::codec::Codec::enc($f, w);)*)?
                     })*
@@ -684,7 +711,7 @@ macro_rules! enums {
                     ),
                     "an encoded enum needs a variant without fields at tag 0 (or `@fielded`)"
                 );
-                let tag: u8 = $crate::units::codec::Codec::dec(r);
+                let tag = r.tag();
                 match tag {
                     $($tag => $ty::$v
                         $(( $({ let $t = $crate::units::codec::Codec::dec(r); $t }),* ))?
@@ -702,7 +729,7 @@ macro_rules! enums {
 /// Does an encoded enum end from zeros (`enums!` checks it when the enum's encoding is built):
 /// is there a tag 0 among `variants` (each tag with whether the variant has fields), and has it
 /// no fields, unless the enum is listed `@fielded`?
-pub(crate) const fn tag_zero_ends(variants: &[(u8, usize)], fielded: bool) -> bool {
+pub(crate) const fn tag_zero_ends(variants: &[(u16, usize)], fielded: bool) -> bool {
     let mut i = 0;
     while i < variants.len() {
         if variants[i].0 == 0 {
