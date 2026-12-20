@@ -93,9 +93,11 @@ impl FnLower<'_, '_> {
         // Until the object is built, a panic the program catches (a member's `TypeError`, the
         // stack check's `RangeError`) drops what this conversion holds on its way out: the value
         // it takes, and the members converted so far (#5093).
-        // A member's failure leaves `cast_fail.drop` alone: each conversion of a member that can
-        // fail names its own value there (any_unbox_slow.rs `any_unbox_rest_here`, any_errors.rs
-        // `any_type_error_owning`), so the `TypeError` never drops the value owed here.
+        // Owed, the value goes on every way out: a member's failure must not drop it again as
+        // `cast_fail.drop`. A member converted in place names its own value there
+        // (any_unbox_slow.rs `any_unbox_rest_here`, any_errors.rs `any_type_error_owning`), but
+        // one through `Glue::AnyUnboxTry` (`any_unbox_try_pass`) leaves the caller's in it.
+        let held = (self.cast_fail.drop).take_if(|(q, t)| q == p && *t == from);
         let mut owed = vec![self.owe_drop(p.clone(), from)];
         if self.any_memo.is_some() {
             self.stop_if_stack_out(ty);
@@ -207,6 +209,7 @@ impl FnLower<'_, '_> {
         for key in owed {
             self.take_run(key);
         }
+        self.cast_fail.drop = held.or(self.cast_fail.drop.take());
         self.drop_glue(p.clone(), from);
         let v = match made {
             Some((b, key)) => {
