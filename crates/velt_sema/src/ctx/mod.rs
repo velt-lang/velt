@@ -97,6 +97,9 @@ pub(crate) struct Ctx<'m> {
     /// once its bodies are checked (`crate::units::check_definitions`): the live walk takes the
     /// program to start there (`body::lazy_std::walk_base`). 0 before, and in every other check.
     pub both_std_end: u32,
+    /// With [`Ctx::both_std_end`]: how many of `throw_checks` std's bodies recorded, which come
+    /// first (`throws::checks::check_all` leaves them to std's answer, #5321).
+    pub both_std_checks: usize,
     /// An analysis whose answer is the program's, not std's own, is running in a check of both
     /// units in one context: the live walk applies to it (`body::lazy_std::walk_base`).
     pub program_walk: bool,

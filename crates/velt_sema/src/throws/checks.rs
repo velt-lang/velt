@@ -86,6 +86,13 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
         super::conventions::check_group(cx, g);
     }
     let mut checks = std::mem::take(&mut cx.throw_checks);
+    // In a check of both units in one context, the error types std's own bodies committed to
+    // (recorded first, before the program's) are std's: the app's stage of `VELT_UNITS=2` never
+    // checks them again with the program's error types, which a program's override that throws
+    // adds to std's dispatch groups (#5321).
+    if cx.units && cx.units_stage == crate::units::Stage::Both && cx.both_std_end > 0 {
+        checks.drain(..cx.both_std_checks.min(checks.len()));
+    }
     checks.append(&mut cx.object_impls.throw_checks);
     for c in checks {
         observed(cx, &c, &mut late);

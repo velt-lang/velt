@@ -232,6 +232,20 @@ fn a_check_in_one_context_lowers_no_std_code_the_program_never_reaches() {
     );
 }
 
+/// A check in one context doesn't report std's own reads of values holding a lock in std code the
+/// program never reaches (#5321): a program that prints `Map` iterators makes them values read
+/// through `any`, also the TLS layer's iterators over its tables of locks. Nor does a program's
+/// `Map.set` override that throws make it generate std/db's JSON readers, or check the error
+/// types std's own bodies committed to with the override's.
+#[test]
+fn a_check_in_one_context_leaves_std_s_own_code_to_std() {
+    run_units(
+        "1",
+        &["std/map_set_live_iterators", "lang/map_override_set_throws"],
+        Fallback::Fails,
+    );
+}
+
 /// A check in one context reports the program's closures that cross and modify what they captured,
 /// though the decision's first pass, over all of std, reported them before with its reports
 /// dropped (`lazy_std::std_then_program` puts back what that reporting took, #5128).

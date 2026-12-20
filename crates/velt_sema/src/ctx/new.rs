@@ -45,6 +45,7 @@ impl<'m> Ctx<'m> {
             units: false,
             unit_base: 0,
             both_std_end: 0,
+            both_std_checks: 0,
             program_walk: false,
             copies_checked: false,
             unit_glue: FxHashSet::default(),

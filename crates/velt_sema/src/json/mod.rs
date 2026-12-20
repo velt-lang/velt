@@ -153,6 +153,12 @@ pub(crate) fn check_json_types(cx: &mut Ctx) {
         .map(|(f, _)| *f)
         .filter(|f| is_std_fn(cx, *f))
         .collect();
+    // In a check of both units in one context, std's functions the program never reaches: every
+    // std body is in this pass there, and what the program makes of a type (a printed `Map`
+    // iterator) reaches std code that only holds such values (the TLS layer's tables of locks).
+    // Their reads are std's own: the app's stage of `VELT_UNITS=2` never checks them again, and
+    // a whole-program check doesn't load them (#5321).
+    let unreached = unreached_std_fns(cx, &std_fns);
     let mut rounds = Rounds::new(uses.len(), reads);
     let mut work = dispatch.work + uses.iter().map(|(_, u)| u.types.len() as u64).sum::<u64>();
     // What a finished unit's functions need (its summary), then the unit's own.
@@ -225,7 +231,7 @@ pub(crate) fn check_json_types(cx: &mut Ctx) {
                     cx.object_copies.observe(t, span, how);
                 }
             } else if parse == Need::NoLock {
-                if checked.insert((t, span, parse)) && cx.holds_lock(t) {
+                if !unreached.contains(f) && checked.insert((t, span, parse)) && cx.holds_lock(t) {
                     let tn = cx.display(t);
                     cx.error(
                         Diagnostic::error(
@@ -239,7 +245,8 @@ pub(crate) fn check_json_types(cx: &mut Ctx) {
                 // Each use is checked, and one at a span is reported: `${x}` of a `T` is both a
                 // conversion to `any` and to text, and an array holding a pointer may be the one
                 // and not the other.
-                if checked.insert((t, span, parse))
+                if !unreached.contains(f)
+                    && checked.insert((t, span, parse))
                     && !ptr_reported.contains(&(t, span))
                     && no_ptr(cx, t, span, how)
                 {
@@ -561,6 +568,20 @@ fn no_ptr(cx: &mut Ctx, t: TyId, span: Span, how: PtrUse) -> bool {
         "a pointer has no dynamic form and no text: `Ptr.addressOf(p)` gives its address",
     ));
     true
+}
+
+/// Of `std_fns`, those the program's live walk doesn't reach, in a check of both units in one
+/// context (`lazy_std::program_walk`); none in any other check.
+fn unreached_std_fns(cx: &mut Ctx, std_fns: &FxHashSet<DefId>) -> FxHashSet<DefId> {
+    if !(cx.units && cx.units_stage == crate::units::Stage::Both && cx.both_std_end > 0) {
+        return FxHashSet::default();
+    }
+    crate::body::lazy_std::program_walk(cx, |cx| {
+        crate::body::lazy_std::prepare_walk(cx);
+        (std_fns.iter().copied())
+            .filter(|f| !crate::body::lazy_std::walks(cx, *f))
+            .collect()
+    })
 }
 
 /// Is `f` a function (or closure) of the standard library, or the initializers of a type or a
