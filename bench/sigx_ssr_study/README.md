@@ -23,6 +23,7 @@ bash setup.sh      # Node 22 and npm sigx into $WORK
 bash builds.sh     # the Velt runners (builds.sh -g: with debug info, for profile.sh)
 bash check.sh      # byte comparison of all runners
 bash cg.sh         # cachegrind instructions per warm render (n2 - n1 renders)
-bash time.sh       # wall time per render, warm, 3 interleaved rounds
+bash time.sh > t.log  # wall time per render, warm, 3 interleaved rounds
+bash summary.sh t.log  # median of the rounds' medians, best min
 bash profile.sh velt-tmpl-sb large-table 3
 ```
