@@ -46,7 +46,7 @@ fn misuse_stops_the_program_with_a_message() {
 }
 
 /// A stale pair C calls after another callback took the disposed one's slot names no site,
-/// never the new callback's (callback_sites.velt checks the generation).
+/// never the new callback's (callback_sites.velt checks the slot's generation).
 #[test]
 fn a_stale_callback_s_stop_names_no_other_callback_s_site() {
     let main = "import { callAfterReuse } from \"h\";\n\nfunction main() {\n  console.log(callAfterReuse());\n}\n";

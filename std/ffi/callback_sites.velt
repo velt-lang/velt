@@ -1,14 +1,15 @@
-// velt/ffi (internal): where each `NativeCallback` was made (#4633), kept beside its slot
-// (callback_slots.velt), for the stops of its misuse to name: a binding that disposes a callback
-// C still calls is found by where it made it, not by std's location of the stop.
+// velt/ffi (internal): where each `NativeCallback` was made (#4633), and the stops of its misuse
+// that name it: a binding that disposes a callback C still calls is found by where it made it,
+// not by std's location of the stop.
 //
-// Entries are 32 bytes per slot, in chunks that are never freed nor moved, found through a
-// directory made once (as the slots are; static atomics only, since C's threads read them):
-//    0 u64  the generation the slot was registered with; BUSY set while the words change
-//    8 u64[3] the site's string value: `"path:line:col"`, a constant (static or inline, so its
-//             words are a copy that owns nothing)
-// A stop reads the generation, the words, and the generation again, and names the site only when
-// both match its key's: a slot registered again since has another callback's site.
+// The site's string value (`"path:line:col"`, a constant the compiler passes: static or inline,
+// so its three words are a copy that owns nothing) is kept in the callback's slot at `SITE`, and
+// the generation it was registered with at `SITE_GEN` (callback_slots.velt's layout), written
+// before its key is handed out: the generation first, then the words. A stop reads that
+// generation, the words, and the generation again, and names the site only when both match its
+// key's: a slot registered again since (whose new words a stop may read) has another one, so a
+// stale key names no other callback's site. The stops are cold and never inlined, so the calls
+// that don't stop pay nothing for them.
 
 import {
   addressAtomicLoad,
@@ -18,44 +19,13 @@ import {
   strWord1,
   strWord2,
 } from "velt/lang/intrinsics";
-import { lastingZeroed } from "velt/lang/hooks/mem_raw";
+import { cold, noInline } from "velt/lang/intrinsics/decorators";
 
-/** An entry's size, and the chunks' shape (callback_slots.velt's `PER_CHUNK` and `CHUNKS`). */
-const ENTRY: usize = 32;
-const PER_CHUNK: usize = 256;
-const CHUNKS: usize = 4096;
-/** Set in the generation word while the site's words are written. */
-const BUSY: u64 = 1 << 63;
+/** Where a slot keeps its site's three words, and their generation (callback_slots.velt). */
+const SITE: usize = 64;
+const SITE_GEN: usize = 88;
 
-const DIR = new Atomic<usize>(0);
-
-/** Entry `index`'s address, made with its chunk when `make` (under callback_slots' lock). */
-function entryAt(index: usize, make: bool): usize {
-  let dir = DIR.load("acquire");
-  if (dir === 0) {
-    if (!make) {
-      return 0;
-    }
-    dir = lastingZeroed(CHUNKS * 8);
-    DIR.store(dir, "release");
-  }
-  const at = dir + (index / PER_CHUNK) * 8;
-  // SAFETY: a word of the directory, which is never freed.
-  let chunk = unsafe { addressAtomicLoad<usize>(at, "acquire") };
-  if (chunk === 0) {
-    if (!make) {
-      return 0;
-    }
-    chunk = lastingZeroed(PER_CHUNK * ENTRY);
-    // SAFETY: as above.
-    unsafe {
-      addressAtomicStore<usize>(at, chunk, "release");
-    }
-  }
-  return chunk + (index % PER_CHUNK) * ENTRY;
-}
-
-/** Stores word `v` at `a`, a word of an entry, which is never freed. */
+/** Stores word `v` at `a`, a word of a slot, which is never freed. */
 function put(a: usize, v: u64): void {
   // SAFETY: as the doc says.
   unsafe {
@@ -63,45 +33,73 @@ function put(a: usize, v: u64): void {
   }
 }
 
-/** The word at `a`, a word of an entry, which is never freed. */
+/** The word at `a`, a word of a slot, which is never freed. */
 function get(a: usize): u64 {
   // SAFETY: as `put`.
   return unsafe { addressAtomicLoad<u64>(a, "acquire") };
 }
 
-/**
- * Records `site` as where the callback in slot `index`, of generation `gen`, was made. Called
- * under callback_slots' table lock. A site in the heap form (never a constant) is not kept: its
- * words would share a buffer the entry doesn't own.
- */
-export function recordSite(index: usize, gen: u64, site: string): void {
-  const e = entryAt(index, true);
-  const w2 = strWord2(site);
-  const owns = w2 !== 0 && (w2 >> 63) === 0;
-  put(e, gen | BUSY);
-  put(e + 8, owns ? 0 : strWord0(site));
-  put(e + 16, owns ? 0 : strWord1(site));
-  put(e + 24, owns ? 0 : w2);
-  put(e, gen);
+/** The generation of slot `s`. */
+function generation(s: usize): u64 {
+  // SAFETY: as `put`.
+  return unsafe { addressAtomicLoad<u32>(s, "acquire") } as u64;
 }
 
 /**
- * `" (the NativeCallback made at <site>)"` for the callback of slot `index` and generation `gen`,
- * or `""` when the slot has been registered again since (or its site wasn't kept).
+ * Records `site` in slot `s`, being registered with generation `gen` (before its key is handed
+ * out): the generation first, so a stop of a stale key that reads a new word reads it too.
  */
-export function madeAt(index: usize, gen: u64): string {
-  const e = entryAt(index, false);
-  if (e === 0 || get(e) !== gen) {
+export function recordSite(s: usize, gen: u64, site: string): void {
+  put(s + SITE_GEN, gen);
+  put(s + SITE, strWord0(site));
+  put(s + SITE + 8, strWord1(site));
+  put(s + SITE + 16, strWord2(site));
+}
+
+/**
+ * `" (the NativeCallback made at <site>)"` for the callback of slot `s` and generation `gen`, or
+ * `""` when the slot has been registered again since.
+ */
+function madeAt(s: usize, gen: u64): string {
+  if (get(s + SITE_GEN) !== gen) {
     return "";
   }
-  const w0 = get(e + 8);
-  const w1 = get(e + 16);
-  const w2 = get(e + 24);
-  if (get(e) !== gen || (w0 === 0 && w1 === 0 && w2 === 0)) {
+  const w0 = get(s + SITE);
+  const w1 = get(s + SITE + 8);
+  const w2 = get(s + SITE + 16);
+  if (get(s + SITE_GEN) !== gen) {
     return "";
   }
   // SAFETY: the words of a static or inline string (`recordSite`), which own nothing: a static
   // string's bytes are the program's constant, alive for good.
   const site = unsafe { strFromWords(w0, w1, w2) };
   return ` (the NativeCallback made at ${site})`;
+}
+
+/** Stops the program: C called the callback of `key` (in slot `s`) after it was disposed. */
+@cold
+@noInline
+export function stopDisposed(s: usize, key: usize): void {
+  panic(
+    `C called a NativeCallback after it was disposed: C must stop calling it first${madeAt(s, (key >> 32) as u64)}`,
+  );
+}
+
+/** Stops the program: the callback of slot `s`, running on this thread, was called again. */
+@cold
+@noInline
+export function stopReentered(s: usize): void {
+  // Its generation holds while it runs: a release waits for the slot's lock.
+  panic(
+    `a NativeCallback was called again while it ran on the same thread (its closure called C, which called it): the second call would share the first one's captures${madeAt(s, generation(s))}`,
+  );
+}
+
+/** Stops the program: a C thread called the callback of `key`, whose function returns a value. */
+@cold
+@noInline
+export function stopReturnsValue(s: usize, key: usize): void {
+  panic(
+    `a C thread called a NativeCallback whose function returns a value: only a \`void\` one is queued to the program, and one made with \`{ thread: "any" }\` runs on C's thread${madeAt(s, (key >> 32) as u64)}`,
+  );
 }
