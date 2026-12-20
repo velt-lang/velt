@@ -39,6 +39,7 @@ import {
 } from "velt/lang/intrinsics";
 import {
   RecordShaped,
+  recordShapedAppend,
   recordShapedCopy,
   recordShapedDelete,
   recordShapedExtend,
@@ -164,6 +165,9 @@ export class Record<K, V> {
       const at = recordShapedIndex(this, key);
       if (at >= 0) {
         recordShapedSetAt(this, at, value);
+        return;
+      }
+      if (recordShapedAppend(this, key, value)) {
         return;
       }
       recordUnshape(this);

@@ -159,6 +159,43 @@ function main() {
   peek("and their copy", cp2);
   peek("and the source", own);
 
+  // Keys added to a shaped record: by name they go last in its shape, up to 8 keys; a key built
+  // at run time, one that may be an array index, and a ninth key turn it into a map.
+  const g1 = props(17);
+  g1.x = "x1";
+  g1.y = "y1";
+  peek("appended", g1);
+  const heapKey = ["he", "ap"].join("");
+  g1[heapKey] = 2;
+  peek("heap key", g1);
+  const g2 = props(18);
+  drop(g2, "b");
+  g2.extra = 3;
+  g2.b = "again";
+  peek("re-added after append", g2);
+  const g3 = { ...g2 };
+  g3.more = 4;
+  peek("spread of appended", g3);
+  peek("source of spread", g2);
+  const g4 = props(19);
+  g4["9lives"] = 9;
+  peek("digit key", g4);
+  const g5 = props(20);
+  g5.f = 1;
+  g5.g = 2;
+  g5.h = 3;
+  peek("eight keys", g5);
+  g5.i = 4;
+  peek("nine keys", g5);
+  const g6 = props(21);
+  const walked6 = [];
+  for (const k in g6) {
+    walked6.push(k);
+    g6.added = 1;
+  }
+  console.log("walk while appending", walked6.join(","), Object.keys(g6).join(","));
+  show("appended shown", g2);
+
   const f = props(10);
   for (const k of Object.keys(f)) {
     if (k != "b") {

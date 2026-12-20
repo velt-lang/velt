@@ -44,6 +44,9 @@ import {
   share,
   strByteAt,
   strByteLen,
+  strWord0,
+  strWord1,
+  strWord2,
 } from "velt/lang/intrinsics";
 import { RECORD_SET, RECORD_UNSHAPE } from "velt/lang/hooks/keys";
 
@@ -251,6 +254,65 @@ export function recordShapedDelete<K, V>(r: Record<K, V>, key: K) {
     slots[j] = slots[j + 1];
   }
   slots.pop();
+}
+
+/** The most keys a shape has (velt_sema `SHAPE_MAX`): past it, a scan loses to a hash probe. */
+const SHAPE_MAX: usize = 8;
+
+/**
+ * `r[key] = value` of the shaped record `r` without `key`: the key added last to its shape (which
+ * becomes the record's own, or is edited in place when it is already and has room) and `value`
+ * to its slots, as Node adds it last; `true`. `false` when the shape can't take the key, which
+ * then turns the record into a plain one: the shape is full, the key is held in a heap buffer (a
+ * shape holds its keys' words without counting them: a static or inline string only), it may be
+ * an array index (Node lists those first: any key starting with a digit), or it is `__proto__`.
+ */
+export function recordShapedAppend<K, V>(r: Record<K, V>, key: K, value: V): bool {
+  const s = recordShapedOf<K, V, RecordShaped<V>>(r);
+  const w = s.shape;
+  const at = shapeAt(w);
+  const n = recordShapeLen(at);
+  const k = recordShapeKeyStr(key);
+  const w2 = strWord2(k);
+  const len = strByteLen(k);
+  if (n >= SHAPE_MAX || (w2 != 0 && (w2 >> 63) == 0) || (len > 0 && strByteAt(k, 0) >= 48 &&
+    strByteAt(k, 0) <= 57) || k == "__proto__") {
+    return false;
+  }
+  if ((w & 1) == 0) {
+    s.shape = ownShape(at, n, n + 1);
+  } else {
+    // SAFETY: `w` is this record's own shape, which only it holds.
+    const cap = unsafe { addressLoad<u64>((at as usize) - 8) } as usize;
+    if (cap <= n) {
+      s.shape = ownShape(at, n, n + 1);
+      // SAFETY: replaced above.
+      unsafe {
+        freeOwnShape(w);
+      }
+    }
+  }
+  // SAFETY: the record's own shape, with room for key `n` past its `n` keys: the keys move up a
+  // tag's width (from the last down, so none is overwritten before it moves), then the new tag
+  // and key are written and the count raised.
+  unsafe {
+    const p = shapeAt(s.shape) as usize;
+    for (let j = n; j > 0; j--) {
+      const src = p + 8 + n * 8 + (j - 1) * 24;
+      const dst = p + 8 + (n + 1) * 8 + (j - 1) * 24;
+      addressStore<u64>(dst + 16, addressLoad<u64>(src + 16));
+      addressStore<u64>(dst + 8, addressLoad<u64>(src + 8));
+      addressStore<u64>(dst, addressLoad<u64>(src));
+    }
+    addressStore<u64>(p + 8 + n * 8, shapeTag(k));
+    const dst = p + 8 + (n + 1) * 8 + n * 24;
+    addressStore<u64>(dst, strWord0(k));
+    addressStore<u64>(dst + 8, strWord1(k));
+    addressStore<u64>(dst + 16, w2);
+    addressStore<u64>(p, (n + 1) as u64);
+  }
+  s.slots.push(value);
+  return true;
 }
 
 /** The entries of the shaped record whose `RecordShaped` is `s`, set into its map `m` in order. */
