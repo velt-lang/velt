@@ -16,17 +16,19 @@
 // and which `[Symbol.dispose]()` frees with the record. A spread of a shaped record into a new one
 // (`{ ...r }`, the copy a rest pattern makes) gives the new one the same shape (a copy of it when
 // it is the record's own) and a copy of the slots: no map, no hashing. The keys keep their order,
-// and a key deleted and written again is a key outside the shape, which goes last as in Node. A
-// read is as for a literal, with one more instruction that clears bit 0: a shaped record holds no
-// other state, which would cost every literal's reads (bench/records/shape_by_name.velt).
+// and a key written that the record lacks (a new one, or one deleted before) goes last in its own
+// shape, as Node adds it (`recordShapedAppend`: up to `SHAPE_MAX` keys, of a static or inline
+// string that can't be an array index). A read is as for a literal, with one more instruction
+// that clears bit 0: a shaped record holds no other state, which would cost every literal's reads
+// (bench/records/shape_by_name.velt).
 //
-// A read, `in`, a write of a key the record has, a delete, `Object.keys`, `for...in` and a spread
-// of the record go through the shape. Anything else turns the record into a plain one first,
-// once, in place (`recordUnshape`): its entries are set in the shape's order, which is the
-// literal's (Node's too: a shape has no integer-like key), and field 4 is cleared. That is a
-// write of a key outside the shape, a read of the whole map (`Object.values`, JSON,
-// `console.log`, a copy, a transfer to another thread: lowering calls it where it syncs a record
-// view) and every symbol or accessor operation.
+// A read, `in`, a write, a delete, `Object.keys`, `for...in` and a spread of the record go
+// through the shape. Anything else turns the record into a plain one first, once, in place
+// (`recordUnshape`): its entries are set in the shape's order, which is the literal's (Node's
+// too: a shape has no integer-like key), and field 4 is cleared. That is a write of a key the
+// shape can't take, a read of the whole map (`Object.values`, JSON, `console.log`, a copy, a
+// transfer to another thread: lowering calls it where it syncs a record view) and every symbol
+// or accessor operation.
 
 import {
   addressLoad,
