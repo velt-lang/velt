@@ -4,16 +4,30 @@
 // server whose connections gave their buffers back (packages/http-server), a burst's objects.
 
 import { noInline } from "velt/lang/intrinsics";
-import { blockTrim } from "#heap-c";
+import { BLOCK_TRIMS, blockTrim } from "#heap-c";
 import * as sl from "./sched_sleep";
 
 /** A sleep at least this long (or one without a timer) gives the memory back first. */
-export const TRIM_SLEEP_MS: i64 = 1000;
+const TRIM_SLEEP_MS: i64 = 1000;
 /** At most once in this long per worker: a worker woken often by input sleeps without a timer. */
 const TRIM_EVERY_NS: u64 = 1000000000;
 
 /** When this thread last gave its memory back (`sl.clock()`), 0 before the first time. */
 const TRIMMED = new ThreadLocal<u64>(0);
+
+/**
+ * The worker is about to sleep with nothing to run for `timeout` ms (-1: until woken): the sleep
+ * to take, after a `trim` when it is long. Not when a foreign loop (`hosted`) does the waiting: a
+ * cut sleep would be a timer of the host's, which a JS host counts as work still to come (a
+ * Worker's `waitUntil`). Not where the allocator has nothing to give back (WebAssembly).
+ */
+export function beforeSleep(timeout: i64, hosted: bool): i64 {
+  if (!BLOCK_TRIMS || hosted || (timeout >= 0 && timeout < TRIM_SLEEP_MS)) {
+    return timeout;
+  }
+  const cut = trim();
+  return cut >= 0 && (timeout < 0 || cut < timeout) ? cut : timeout;
+}
 
 /**
  * The worker is about to sleep with nothing to run, until woken or for at least `TRIM_SLEEP_MS`:

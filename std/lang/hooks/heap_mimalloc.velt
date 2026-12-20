@@ -108,6 +108,9 @@ export function blockStart(): void {
   }
 }
 
+/** `blockTrim` gives memory back: a worker going to sleep calls it (sched_trim.velt). */
+export const BLOCK_TRIMS: bool = true;
+
 /**
  * The calling thread's emptied pages go back to the system (the scheduler calls it as a worker
  * goes to sleep for a while, sched_park.velt `trim`). mimalloc gives a page back only from

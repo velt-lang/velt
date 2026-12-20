@@ -191,13 +191,9 @@ export function park(e: usize): void {
   }
   const timed = spins && sn.off(e);
   const at = timed ? (sl.clock() as usize) : 0;
-  if (timeout < 0 || timeout >= tr.TRIM_SLEEP_MS) {
-    const cut = tr.trim();
-    if (cut >= 0 && (timeout < 0 || cut < timeout)) {
-      timeout = cut;
-    }
-  }
-  if (stdUsed("foreignLoop") && fl.hosting(e)) {
+  const hosted = stdUsed("foreignLoop") && fl.hosting(e);
+  timeout = tr.beforeSleep(timeout, hosted);
+  if (hosted) {
     if (hostWait(e, b, timeout)) {
       // Back in the foreign loop, the park word up: `resumed` ends this park at `runReady()`.
       return;

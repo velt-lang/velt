@@ -15,4 +15,15 @@ describe("a worker's trim", () => {
     const again = tr.trim();
     expect(again >= 1 && again <= cut).toBe(true);
   });
+
+  it("leaves a foreign loop's sleep and a short one alone", () => {
+    tr.trim();
+    // A foreign loop's wait is the host's: a cut would be a timer the host counts as work.
+    expect(tr.beforeSleep(-1, true)).toBe(-1);
+    expect(tr.beforeSleep(5000, true)).toBe(5000);
+    expect(tr.beforeSleep(10, false)).toBe(10);
+    // Within a second of the last trim, a long sleep of the worker's own wait is cut.
+    const cut = tr.beforeSleep(-1, false);
+    expect(cut >= 1 && cut <= 1001).toBe(true);
+  });
 });

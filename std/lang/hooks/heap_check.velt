@@ -240,6 +240,9 @@ function countChecked(s: usize, at: usize): void {
   }
 }
 
+/** `blockTrim` gives memory back: a worker going to sleep calls it (sched_trim.velt). */
+export const BLOCK_TRIMS: bool = true;
+
 /**
  * The calling thread's emptied pages go back to the system, as heap_mimalloc.velt gives them:
  * the blocks are mimalloc's in every mode, and the quarantine's are still live to mimalloc, so
