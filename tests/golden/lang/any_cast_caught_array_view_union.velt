@@ -1,0 +1,71 @@
+// check: no leaks
+// A conversion out of `any` to an array of a union with an object member, caught in the same
+// function: the elements are converted at the conversion (#5294), each as std's view code
+// converts it (`cur as T` at a union `T`), which built an object member only as a view in a
+// program with proxies and otherwise failed: `[leaf, "s"] as (Leaf | string)[]` threw where Node
+// (and the conversion of one element in the program's own code) keeps them (#5312). Valid
+// TypeScript: the output is Node's.
+interface Leaf {
+  v: number;
+}
+function leaf(v: any): any {
+  return { v: v };
+}
+function show(x: Leaf | string): string {
+  return typeof x === "string" ? x : `${x.v}`;
+}
+function count(o: any): string {
+  try {
+    const r = o as (Leaf | string)[];
+    return `ok ${r.length}`;
+  } catch (e) {
+    return `caught ${(e as Error).message}`;
+  }
+}
+function read(o: any): string {
+  try {
+    const r = o as (Leaf | string)[];
+    let s = "";
+    for (const x of r) {
+      s += show(x);
+    }
+    return `ok [${s}]`;
+  } catch (e) {
+    return `caught ${(e as Error).message}`;
+  }
+}
+function opt(o: any): string {
+  try {
+    const r = o as (Leaf | undefined)[];
+    let s = "";
+    for (const x of r) {
+      s += x === undefined ? "-" : `${x.v}`;
+    }
+    return `ok [${s}]`;
+  } catch (e) {
+    return `caught ${(e as Error).message}`;
+  }
+}
+function lazy(o: any): string {
+  const r = o as (Leaf | string)[];
+  let s = "";
+  for (const x of r) {
+    s += show(x);
+  }
+  return s;
+}
+function one<T>(o: any): T {
+  return o as T;
+}
+for (let i = 0; i < 2; i++) {
+  console.log(count([leaf(1), "s"] as any[]));
+  console.log(read([leaf(1), "s", leaf(2)] as any[]));
+  console.log(read(["a", "b"] as any[]));
+  console.log(read([leaf(3)] as any[]));
+  console.log(read([] as any[]));
+  console.log(opt([leaf(4), undefined, leaf(5)] as any[]));
+  console.log(lazy([leaf(6), "t"] as any[]));
+  console.log(show(one<Leaf | string>(leaf(7))), show(one<Leaf | string>("u")));
+  console.log(show(leaf(8) as Leaf | string));
+}
+console.log("end");
