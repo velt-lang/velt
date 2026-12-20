@@ -60,7 +60,10 @@ impl FnLower<'_, '_> {
         if let Some(r) = (!loose).then(|| self.any_strict_eq_unboxed(a, b)).flatten() {
             return r;
         }
-        let va = self.expr(a);
+        // `a` is read before `b` runs (`flag === flip()` where `flip` assigns `flag`): held
+        // against what `b` may change, as `two_places` holds a typed comparison's operand.
+        let later = self.later_of(b);
+        let va = self.expr_held_compared(a, later);
         let vb = self.expr(b);
         let (da, xa) = self.any_parts(va, ta);
         let (db, xb) = self.any_parts(vb, tb);
