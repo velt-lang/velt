@@ -604,6 +604,7 @@ impl VisitMut for Checker<'_, '_> {
                 consume,
                 share_elems,
                 elems_stay,
+                array_stays,
                 ..
             } => {
                 if let Some((mut p, _)) = self.collector().place_of(iter) {
@@ -611,6 +612,7 @@ impl VisitMut for Checker<'_, '_> {
                         if let TyKind::Array(elem) = self.cx.ty.kind(iter.ty).clone() {
                             *elems_stay = elems_stay::elems_stay(self.cx, body, elem);
                         }
+                        *array_stays = elems_stay::array_stays(self.cx, body, iter);
                         let text = place_text(self.cx, self.locals, iter);
                         let col = self.collector();
                         iteration::share_moved_iterated(&col, &p, self.soft, body);

@@ -19,6 +19,7 @@ fn consume_loop(binding: Pat, iter: Expr, body: Vec<Stmt>) -> Stmt {
         consume: true,
         share_elems: false,
         elems_stay: false,
+        array_stays: false,
     })
 }
 

@@ -152,3 +152,49 @@ fn a_push_beside_a_loop_inside_an_element_object_is_allowed() {
     );
     assert!(r.contains("while a `for...of` loop iterates"), "{r}");
 }
+
+/// `ForOf::array_stays` of the loops in `f`'s body, outer loops first.
+fn array_stays(p: &velt_sema::hir::Program, f: &str) -> Vec<bool> {
+    use velt_sema::hir::{Block, StmtKind as S};
+    fn walk(b: &Block, out: &mut Vec<bool>) {
+        for s in &b.stmts {
+            if let S::ForOf {
+                body, array_stays, ..
+            } = &s.kind
+            {
+                out.push(*array_stays);
+                walk(body, out);
+            }
+        }
+    }
+    let mut out = vec![];
+    walk(&common::hir_walk::func(p, f).body.block, &mut out);
+    out
+}
+
+/// A loop over an array reached through fields reads it in place when the body leaves alive
+/// everything that holds it: no field referring to an object written, no element of such an
+/// array released, no code of the program run, and the variable the place starts from not
+/// moved.
+#[test]
+fn arrays_reached_through_fields_the_body_leaves_alone_stay() {
+    let p = ok_src(
+        "class N { d: i64 = -1; nb: N[] = []; up: N | null = null; }
+         class G { root: N | null = null; }
+         function bfs(cur: N, queue: N[]) { for (const n of cur.nb) { if (n.d < 0) { n.d = cur.d + 1; queue.push(n); } } }
+         function deep(g: G) { if (g.root === null) { return; } for (const n of g.root.nb) { n.d = 0; } }
+         function unlinks(cur: N) { for (const n of cur.nb) { n.up = null; } }
+         function pops(cur: N, others: N[]) { for (const n of cur.nb) { others.pop(); n.d = 1; } }
+         function calls(cur: N) { for (const n of cur.nb) { bfs(n, []); } }
+         function moves(keep: N[]) { const cur = new N(); for (const n of cur.nb) { const c = cur; n.d = c.d; break; } }
+         function element(xs: N[]) { for (const n of xs[0].nb) { n.d = 0; } }
+         function local(xs: N[]) { for (const n of xs) { n.d = 0; } }
+         function main() {}",
+    );
+    for f in ["bfs", "deep"] {
+        assert_eq!(array_stays(&p, f), [true], "{f}");
+    }
+    for f in ["unlinks", "pops", "calls", "moves", "element", "local"] {
+        assert_eq!(array_stays(&p, f), [false], "{f}");
+    }
+}

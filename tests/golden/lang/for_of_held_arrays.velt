@@ -1,0 +1,99 @@
+// check: no leaks
+// A `for...of` over an array reached through objects (`cur.next`, `g.root.next`) reads the
+// array where it is when the body leaves alive everything that holds it, and holds a reference
+// of its own when the body may let it go. Both read the same elements: a BFS, a loop through a
+// narrowed field, one that unlinks what it visits, and one whose body drops the last holder of
+// the array it walks.
+class Node {
+  v: number;
+  up: Node | null = null;
+  next: Node[] = [];
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+class Graph {
+  root: Node | null = null;
+}
+
+function grid(n: number): Node {
+  const nodes: Node[] = [];
+  for (let i = 0; i < n; i++) {
+    nodes.push(new Node(i));
+  }
+  for (let i = 0; i < n; i++) {
+    if (i + 1 < n) nodes[i].next.push(nodes[i + 1]);
+    if (i + 3 < n) nodes[i].next.push(nodes[i + 3]);
+  }
+  const root = nodes[0];
+  return root;
+}
+
+function bfs(start: Node): number {
+  const seen: Node[] = [start];
+  const depth: number[] = [0];
+  let head = 0;
+  let s = 0;
+  while (head < seen.length) {
+    const cur = seen[head];
+    const d = depth[head];
+    head++;
+    for (const nb of cur.next) {
+      if (!seen.includes(nb)) {
+        seen.push(nb);
+        depth.push(d + 1);
+        s += nb.v * (d + 1);
+      }
+    }
+  }
+  return s;
+}
+
+function fromGraph(g: Graph): number {
+  let s = 0;
+  if (g.root !== null) {
+    for (const nb of g.root.next) {
+      s += nb.v;
+    }
+  }
+  return s;
+}
+
+function unlinks(cur: Node): number {
+  let s = 0;
+  for (const nb of cur.next) {
+    s += nb.v;
+    nb.up = null;
+  }
+  return s;
+}
+
+function dropsHolder(g: Graph): number {
+  let s = 0;
+  for (const nb of g.root!.next) {
+    s += nb.v;
+    g.root = null;
+  }
+  return s;
+}
+
+function main(): void {
+  const root = grid(12);
+  console.log(bfs(root));
+  const g = new Graph();
+  g.root = root;
+  console.log(fromGraph(g));
+  const u = new Node(0);
+  for (let i = 1; i <= 3; i++) {
+    const c = new Node(i);
+    c.up = u;
+    u.next.push(c);
+  }
+  console.log(unlinks(u), u.next[0].up === null);
+  const d = new Graph();
+  d.root = grid(6);
+  console.log(dropsHolder(d), d.root === null);
+}
+
+main();

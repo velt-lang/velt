@@ -7,6 +7,11 @@
 //! array that may hold them, and runs no code that might (a call of the program, a hook, an
 //! `await` or `yield`), the binding needs no count of its own: a BFS's `for (const nb of
 //! cur.neighbors)` binds each neighbor as a plain pointer.
+//!
+//! The same loop holds its own reference to the array only because the body might release
+//! what holds it. When the body also writes no field that refers to an object and leaves the
+//! variable the place starts from alone (`ForOf::array_stays`), `cur` and its `neighbors` live
+//! through the loop, which reads the array where it is.
 
 use rustc_hash::FxHashMap;
 
@@ -27,6 +32,64 @@ pub(super) fn elems_stay(cx: &Ctx, body: &Block, elem: TyId) -> bool {
     let mut k = Keeps::new(cx, false);
     visit_ref::block(body, &mut k);
     k.ok
+}
+
+/// Does the body of a loop over `iter`, an array reached through the fields of objects
+/// (`cur.neighbors`, `this.items`, a narrowed `g.root.kids`), leave alive everything that holds
+/// that array: no field that refers to an object written, no element of an array that may hold
+/// one released, no code of the program run (`Keeps` with fields), and the local the place
+/// starts from not moved (a move hands its count to what may drop it in the body; assigning it
+/// is already an error while the loop iterates through it)?
+pub(super) fn array_stays(cx: &Ctx, body: &Block, iter: &Expr) -> bool {
+    let Some(root) = through_objects(iter) else {
+        return false;
+    };
+    let mut k = Keeps::new(cx, true);
+    visit_ref::block(body, &mut k);
+    let mut a = Moves {
+        local: root,
+        hit: false,
+    };
+    visit_ref::block(body, &mut a);
+    k.ok && !a.hit
+}
+
+/// The local an array place reached through at least one field starts from. An element on the
+/// way (`xs[i].kids`) is not: the loop would read the place again with the index changed.
+fn through_objects(e: &Expr) -> Option<crate::hir::LocalId> {
+    let mut e = e;
+    let mut steps = 0;
+    loop {
+        match &e.kind {
+            E::Call {
+                callee: Callee::Intrinsic(I::Share),
+                args,
+            } if args.len() == 1 => e = &args[0],
+            E::Field { base, .. } => {
+                steps += 1;
+                e = base;
+            }
+            E::UnwrapSome(base, _) | E::UnwrapVariant { expr: base, .. } | E::Downcast(base) => {
+                e = base
+            }
+            E::Local(l, _) => return (steps > 0).then_some(*l),
+            _ => return None,
+        }
+    }
+}
+
+/// Finds a move of `local`.
+struct Moves {
+    local: crate::hir::LocalId,
+    hit: bool,
+}
+
+impl Visit for Moves {
+    fn expr(&mut self, e: &Expr) {
+        if matches!(e.kind, E::Local(l, UseMode::Move) if l == self.local) {
+            self.hit = true;
+        }
+    }
 }
 
 /// Visits a stretch of code: `ok` stays true while it leaves the elements of arrays in place

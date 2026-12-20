@@ -124,6 +124,24 @@ impl FnLower<'_, '_> {
         v
     }
 
+    /// Is `e` an array reached through fields from a variable that stays a frame slot no closure
+    /// can assign (`cur` of `cur.neighbors`)? The loops of sema `ForOf::array_stays`: the field
+    /// keeps the array (or its box) for the whole loop.
+    pub(super) fn root_stays(&mut self, e: &hir::Expr) -> bool {
+        use hir::ExprKind as K;
+        match &e.kind {
+            K::Local(l, _) => {
+                let info = &self.info[l.0 as usize];
+                !info.indirect && !info.in_cell
+            }
+            K::Field { base, .. }
+            | K::UnwrapSome(base, _)
+            | K::UnwrapVariant { expr: base, .. }
+            | K::Downcast(base) => self.root_stays(base),
+            _ => false,
+        }
+    }
+
     /// Does the place `e` stay where it is whatever a call does: a path from a variable no closure
     /// can assign, with no field on the way written anywhere? Then nothing can replace or free it
     /// (`k(ctx, o.name)`): what the path starts from lives on, as this frame owns it, its caller keeps
