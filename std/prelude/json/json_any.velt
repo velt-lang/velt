@@ -5,6 +5,12 @@
 // one std's JSON cannot write through `any` (a `Set`, a `Map`, a `RegExp`) or a `toJSON()`, the
 // text Node writes (`{}` for those), from the value's runtime type (velt/lang/intrinsics
 // reflection) instead of a panic. A `toJSON()` is called once, as `JSON.stringify` calls it.
+//
+// What `JSON.stringify` of an `any` writes comes from std's writer of a dynamic value
+// (velt/encoding/json/any), called here directly: `JSON.stringify(value)` would instantiate the
+// writer generated per type (velt/encoding/json/generate/write), and this module is loaded by
+// every program whose `console.log` formats a line as it runs (console_format_value.velt), `%j`
+// or not: the generator would run, and sema run again over what it writes, in each of them.
 
 import {
   anyReflectCount,
@@ -14,7 +20,10 @@ import {
   anyReflectValue,
   identity,
 } from "velt/lang/intrinsics";
-import { JSON } from "./json";
+import { StringBuilder } from "velt/text/string_builder";
+import { appendJsonString } from "velt/encoding/json/append";
+import { writeJsonAny } from "velt/encoding/json/any";
+import { jsonFaulted, jsonThrow } from "velt/lang/hooks/json_fault";
 
 /** `%j` of `value`. */
 function jsonAny(value: any): string {
@@ -28,11 +37,24 @@ function jsonAny(value: any): string {
     return "[Circular]";
   }
   if (found == PLAIN) {
-    return JSON.stringify(value);
+    return stringify(value);
   }
   const state = new Written();
   const text = write(value, "", false, path, state);
   return state.circular ? "[Circular]" : (text ?? "undefined");
+}
+
+/**
+ * `JSON.stringify(v)` of a `v` with a JSON form, as the writer generated for `any` writes it:
+ * std's writer of a dynamic value, and what it met that JSON cannot write thrown.
+ */
+function stringify(v: any): string {
+  const w = new StringBuilder();
+  writeJsonAny(w, v, "");
+  if (jsonFaulted()) {
+    jsonThrow();
+  }
+  return w.take();
 }
 
 /** What `scan` found: data std's JSON writes through `any`, */
@@ -152,7 +174,7 @@ function write(v: any, key: string, hooked: bool, path: u64[], state: Written): 
     return "{}";
   }
   if (!container(kind)) {
-    return JSON.stringify(v);
+    return stringify(v);
   }
   if (!hooked && hasToJson(info)) {
     return write(anyReflectHook(v, key), key, true, path, state);
@@ -189,9 +211,16 @@ function entries(v: any, kind: string, path: u64[], state: Written): string {
     const text = write(anyReflectValue(v, i), name, false, path, state);
     if (text != null) {
       out += first ? "" : ",";
-      out += JSON.stringify(name) + ":" + text;
+      out += quoted(name) + ":" + text;
       first = false;
     }
   }
   return out + "}";
+}
+
+/** `name` as a JSON string. */
+function quoted(name: string): string {
+  const w = new StringBuilder();
+  appendJsonString(w, name);
+  return w.take();
 }
