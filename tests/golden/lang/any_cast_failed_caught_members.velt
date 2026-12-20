@@ -1,0 +1,54 @@
+// check: no leaks
+// A conversion out of `unknown` to an interface, caught in the same function (#4712), that fails
+// at a member after converting the ones before it: the members it converted go with the value.
+// The program also converts objects that fit, so the members are converted one by one, each
+// failure through the same few blocks: before, those blocks dropped only what was owed at the
+// first failure, and a member converted before a later one failed leaked. Node never fails these
+// casts (TypeScript erases them), so there is no Node twin.
+class Helper {
+  isServer: boolean = true;
+}
+
+interface Ctx {
+  ssr: Helper;
+  name: string;
+}
+
+class Good {
+  ssr: Helper = new Helper();
+  name: string = "g";
+}
+
+class Lacks {
+  ssr: Helper = new Helper();
+}
+
+class OtherHelper {
+  isServer: boolean = false;
+}
+
+class Other {
+  ssr: OtherHelper = new OtherHelper();
+  name: string = "o";
+}
+
+function conv(o: unknown, what: string): void {
+  try {
+    const c = o as Ctx;
+    console.log(what, "ok", c.name, c.ssr.isServer);
+  } catch (e) {
+    console.log(what, "caught", e instanceof TypeError);
+  }
+}
+
+function main(): void {
+  conv(new Good(), "good");
+  conv(new Lacks(), "lacks");
+  conv(new Lacks(), "lacks again");
+  conv(new Good(), "good again");
+  conv(new Other(), "other");
+  const lit: any = { ssr: new Helper(), name: 3 };
+  conv(lit, "literal");
+}
+
+main();

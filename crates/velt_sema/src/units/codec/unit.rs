@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x22";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x23";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -112,7 +112,7 @@ unit_fields! {
     skip: [
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
         modules, root, gen, units, wasm32, import_targets, unit_imports, loads,
-        loads_added, unit_base, unit_glue, units_stage,
+        loads_added, unit_base, both_std_end, program_walk, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
         never_call_memo,
         missing_hooks,
@@ -136,7 +136,8 @@ unit_fields! {
         marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, primitive_statics, classes_below, groups,
         shared_memo, pure_fns, subclasses, native_libraries, value_of_classes,
-        decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs,
+        decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs, erase_twins,
+        adt_defs, ordered_classes,
     ],
     empty: [
         // State within one pass or one body's check, empty when a unit is finished.
@@ -272,6 +273,7 @@ mod special {
                 converts,
                 spread_into,
                 reduced,
+                kept,
                 inline,
                 alias_canon,
                 alias_shapes,
@@ -283,6 +285,9 @@ mod special {
             converts.enc(w);
             spread_into.enc(w);
             reduced.enc(w);
+            // Where each kept error was placed is this check's: not saved.
+            kept.of.enc(w);
+            kept.errors.enc(w);
             inline.enc(w);
             alias_canon.enc(w);
             alias_shapes.enc(w);
@@ -298,6 +303,8 @@ mod special {
             self.converts = Codec::dec(r);
             self.spread_into = Codec::dec(r);
             self.reduced = Codec::dec(r);
+            let of = Codec::dec(r);
+            self.kept = crate::type_level::kept::Kept::loaded(of, Codec::dec(r));
             self.inline = Codec::dec(r);
             self.alias_canon = Codec::dec(r);
             self.alias_shapes = Codec::dec(r);

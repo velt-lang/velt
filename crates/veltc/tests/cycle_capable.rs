@@ -865,3 +865,74 @@ fn a_streams_controller_keeps_closures_out_of_the_set() {
     assert!(!has_closures(line), "{out}");
     assert!(!line.contains("CloseWait[]"), "{out}");
 }
+
+/// `VELT_DEBUG_COUNTED=1`'s report for `src`, built with the build cache at `cache` (`"off"`:
+/// none), and its `velt: counted types:` lines (one per lowering that printed a report).
+fn report_with_cache(src: &str, cache: &std::path::Path) -> (String, usize) {
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "main.velt", "--emit", "vir"])
+        .env("VELT_DEBUG_COUNTED", "1")
+        .env("VELT_BUILD_CACHE", cache)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "{stderr}");
+    let reports = stderr
+        .lines()
+        .filter(|l| l.starts_with("velt: counted types:"))
+        .count();
+    let line = (stderr.lines())
+        .filter(|l| l.starts_with("velt: cycle-capable types:"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    (line, reports)
+}
+
+#[test]
+fn the_report_is_the_programs_own_whatever_the_build_cache_holds() {
+    // #3633: a build that compiles a source generator's host (here `JSON.stringify`'s
+    // `writeJson` generator, on a cold build cache) lowered the host in the same process, and
+    // its report came out first, so the program's set seemed to change with the cache's state.
+    // The program's report is the only one, on a cold cache, a warm one and none.
+    let src = "class Point { x = 1; y = 2; }
+               function main() { console.log(JSON.stringify(new Point())); }";
+    let cache = test_dir::TestDir::new();
+    let (cold, cold_reports) = report_with_cache(src, cache.path());
+    let (warm, warm_reports) = report_with_cache(src, cache.path());
+    let (off, off_reports) = report_with_cache(src, std::path::Path::new("off"));
+    assert_eq!(cold_reports, 1, "{cold}");
+    assert_eq!(warm_reports, 1, "{warm}");
+    assert_eq!(off_reports, 1, "{off}");
+    assert_eq!(cold, off);
+    assert_eq!(warm, off);
+}
+
+#[test]
+fn recording_the_cycle_facts_adds_no_error_to_a_program_that_compiles() {
+    // Recording a closure's environment for the cycle analysis substitutes its type, and in a
+    // generic std function (here `includes` and `push` of `(() => void)[]`, through the map's
+    // `get`) that type can name a form its type arguments don't reduce (#943). That is an error
+    // only where code needs the type: the set on every build made this program, which compiled
+    // before, fail with it (bench/proxy/proxy_signal.velt).
+    let src = "const deps: Map<string, (() => void)[]> = new Map();
+               function track(key: string, e: () => void): void {
+                 const list = deps.get(key);
+                 if (list == null) {
+                   deps.set(key, [e]);
+                 } else if (!list.includes(e)) {
+                   list.push(e);
+                 }
+               }
+               let n = 0;
+               const f = () => { n++; };
+               track(\"a\", f);
+               track(\"a\", f);
+               for (const e of deps.get(\"a\")!) e();
+               console.log(n);";
+    vir_out(src);
+    // The report substitutes the same types; it adds no error either.
+    debug_out(src);
+}

@@ -1,5 +1,5 @@
 // check: no leaks
-// requires: unix
+// requires: unwinding
 // `catchPanic` catches a panic however the body hands its promise back (#3223), as Node's
 // `try { await f() } catch` does: a typed promise returned as `Promise<any>` (also a typed body
 // passed where `() => Promise<any>` is wanted), and a spawned task's handle returned without

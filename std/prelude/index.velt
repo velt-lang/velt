@@ -36,6 +36,7 @@ import "./promise";
 import "./promise_catch";
 import "./promise_convert";
 import "./record";
+import "./record_walk";
 import "./rw_lock";
 import "./set_iterator";
 import "./set_like";

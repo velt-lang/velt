@@ -5,6 +5,7 @@
 // task, and its join handle. The worker loop around it is sched_loop.velt.
 
 import { inline, noInline, statePoll, stdUsed } from "velt/lang/intrinsics";
+import * as cy from "./sched_cycles";
 import * as jd from "./sched_join_dead";
 import * as bd from "./sched_budget";
 import * as fi from "./sched_fire";
@@ -269,7 +270,7 @@ function runWoken(e: usize, k: usize, fl: u32, rootTurn: usize): void {
     while (n !== 0) {
       const next = wn.nextWoken(n);
       node.run(k, n, true, 1);
-      if (spawned && jd.lone(n)) {
+      if (jd.ranOut(spawned, n)) {
         // A child of a join that only the join's record may have been waiting for
         // (sched_join_dead.velt).
         jd.release(n);
@@ -326,6 +327,9 @@ function runEnd(e: usize, k: usize, mode: u32): void {
     tf.yields(k);
     yr.yielded(e, k);
   } else if (t.has(k, t.ROOT_DONE) && m.ld(k + t.T_LOCALS) === 0) {
+    // What its microtasks and promises recorded in the cycle collector's root set after its root
+    // was done (`dn.rootDone` collected the rest).
+    cy.taskEnded(e, k);
     dn.finish(e, k);
     return;
   } else if (m.load(k + t.T_WOKEN) !== 0) {
@@ -453,7 +457,7 @@ export function drain(e: usize, k: usize): void {
       pollRootAgain(e, k);
     } else if (node.ownNode(k, w)) {
       node.run(k, w, false, 1);
-      if (spawned && jd.lone(w)) {
+      if (jd.ranOut(spawned, w)) {
         jd.release(w);
       } else {
         node.release(w);

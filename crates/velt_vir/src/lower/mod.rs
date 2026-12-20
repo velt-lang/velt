@@ -31,6 +31,7 @@ mod any_checks;
 mod any_delete;
 mod any_enum;
 mod any_eq;
+mod any_eq_unboxed;
 mod any_errors;
 mod any_exact;
 mod any_fn_props;
@@ -109,6 +110,7 @@ mod cell_fields;
 mod cells;
 mod cfg;
 mod class_ids;
+mod class_order;
 mod class_test;
 mod cleanup;
 mod closure;
@@ -296,11 +298,11 @@ struct FnLower<'c, 'h> {
     targs: Vec<TyId>,
     /// Building a glue function: its comparisons are counted where it is called (fresh_fns.rs).
     glue: bool,
-    /// Writing the operand of a `ConcatToString`: an object takes its class's `String(x)` entry
-    /// with the hint `"default"` (template.rs `push_formatted`, hooks.rs).
+    /// A `ConcatToString` operand: an object takes its `String(x)` entry, hint `"default"`.
     concat_hint: bool,
-    /// Generating the many-threads check's strict walk (glue/many.rs).
+    /// Generating the many-threads check's strict walk, or its scoped one (glue/many.rs).
     many_strict: bool,
+    many_scoped: bool,
     locals: Vec<LocalDecl>,
     blocks: Vec<(Vec<vir::Stmt>, Option<Terminator>)>,
     /// The locals that hold an `f16`/`bf16` value (its bits), recorded in debug builds of the
@@ -371,6 +373,7 @@ struct FnLower<'c, 'h> {
     /// While an `AnyTo` with a text is lowered: the words its `TypeError` starts with
     /// (any_errors.rs).
     any_context: Option<String>,
+    cast_fail: any_errors::CastFail, // Where a failed conversion goes: any_errors.rs `cast_failed`.
     /// Converting a value a write through `any` stores in an integer type (any_number.rs).
     any_write: bool,
     /// The view bit tests and loops lowered, for versioning (view_unswitch/mod.rs).
@@ -528,10 +531,11 @@ struct FnLower<'c, 'h> {
     user_body: bool,
     /// How an uncaught error is reported (frozen_mark.rs `UncaughtVia`).
     uncaught_glue: frozen_mark::UncaughtVia,
-    /// How many objects are being built from a record's or object's members around this
-    /// conversion (`any_record_fill`, `any_object_fill`): a member is filled the same way up to
-    /// `any_record::FILL_DEPTH` deep, so a type that contains itself ends.
+    /// Objects built from members around this conversion (`any_record_fill`, `any_object_fill`):
+    /// a member is filled so up to `any_record::FILL_DEPTH` deep, so a type holding itself ends.
     record_fill: u32,
+    /// In `Glue::AnyUnbox`, the address of its memo's word (any_memo.velt), shared with callees.
+    any_memo: Option<vir::Local>,
     /// The cleanup pads of this function (cleanup.rs).
     pads: cleanup::Pads,
     /// The operands of the expressions being lowered that are known not to diverge, by the

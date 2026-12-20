@@ -1,0 +1,29 @@
+<h1>Velt and Rust</h1>
+<p>A <em>crate</em> renders this, with <strong>pulldown-cmark</strong>:</p>
+<ul>
+<li>[x] string in, HTML out</li>
+<li>[ ] a copy of the text going in</li>
+</ul>
+<p>| call | thread |
+|------|--------|
+| <code>toHtml</code> | this one |
+| <code>toHtmlAsync</code> | the crate's |</p>
+<p>"Quotes" -- and ~~strike~~.</p>
+
+<h1>Velt and Rust</h1>
+<p>A <em>crate</em> renders this, with <strong>pulldown-cmark</strong>:</p>
+<ul>
+<li><input disabled="" type="checkbox" checked=""/>
+string in, HTML out</li>
+<li><input disabled="" type="checkbox"/>
+a copy of the text going in</li>
+</ul>
+<table><thead><tr><th>call</th><th>thread</th></tr></thead><tbody>
+<tr><td><code>toHtml</code></td><td>this one</td></tr>
+<tr><td><code>toHtmlAsync</code></td><td>the crate’s</td></tr>
+</tbody></table>
+<p>“Quotes” – and <del>strike</del>.</p>
+
+<p>Grüße, <em>naïve</em> café 🎉 &amp;</p>
+
+["",""]

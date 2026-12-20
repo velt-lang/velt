@@ -79,10 +79,10 @@ pub(super) struct Cx<'h> {
     /// This pass only finds the counted types (`lower_program`): functions leave out the work
     /// that finds none, the versions of their view loops (view_unswitch/mod.rs).
     pub(super) facts_only: bool,
-    /// Record the facts only the cycle analysis reads (closure environments by key, interface
-    /// tables, generator states, where values are made: boxing/cycles*.rs). Set under
-    /// `VELT_DEBUG_COUNTED`, the analysis's only user until the collector
-    /// (docs/internals/design/cycles.md "The collector") is built, so other compiles do none of it.
+    /// Record where the values of each type are made (boxing/cycles_sites.rs), for the cycle
+    /// report of `VELT_DEBUG_COUNTED` and the `perf/cycle-capable` lint. The other facts the
+    /// cycle analysis reads (closure environments by key, interface tables, generator states)
+    /// are recorded in every pass (`Boxing::cycles`).
     pub(super) cycle_facts: bool,
     /// The functions of this facts-only pass whose view loops are left to version once the
     /// counted types are complete, and those of the functions being built (deferred_versions.rs).

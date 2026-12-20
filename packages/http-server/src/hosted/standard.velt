@@ -129,7 +129,7 @@ async function respond(req: HostRef, res: Response): Promise<bool> {
   let b = responseParts(res);
   let lines: string[] = [];
   let typed = false;
-  const h = b.headers;
+  const h = b.headers ?? [];
   for (let i: usize = 0; i + 1 < h.length; i += 2) {
     const name = h[i];
     // The platform frames the body.
@@ -164,7 +164,7 @@ async function respond(req: HostRef, res: Response): Promise<bool> {
       console.error("request handler failed: the response could not be written:", e);
     }
   } else if (b.kind == BodyKind.Bytes) {
-    worker.respond(req, status, headers, b.bytes);
+    worker.respond(req, status, headers, b.bytes ?? []);
   } else if (b.kind == BodyKind.Text) {
     worker.respond(req, status, headers, utf8Encode(b.text));
   } else {

@@ -66,13 +66,21 @@ fn checked(src: &str) -> ((ConstructSet, usize), Vec<String>) {
 
 /// `read` of the thread that checked `src`, which has sema's stack.
 fn after_check<T: Send>(src: &str, read: impl Fn() -> T + Send + Sync) -> T {
+    after_check_with(src, CheckOptions::default(), read)
+}
+
+/// [`after_check`] of a check with `opts`.
+fn after_check_with<T: Send>(
+    src: &str,
+    opts: CheckOptions,
+    read: impl Fn() -> T + Send + Sync,
+) -> T {
     let l = programs::load_src(src);
     let (modules, root) = (&l.modules, l.root);
     std::thread::scope(|s| {
         let spawned = std::thread::Builder::new()
             .stack_size(SEMA_STACK_BYTES)
             .spawn_scoped(s, || {
-                let opts = CheckOptions::default();
                 let budget = SEMA_STACK_BUDGET;
                 let (out, _) = crate::check_timed(modules, root, opts, &[], None, None, budget);
                 let diags = out.1;
@@ -496,4 +504,43 @@ fn a_property_added_through_object_demands_the_added_table() {
          Object.defineProperty(o, \"y\", { value: 2 }); console.log(\"done\"); }",
     );
     assert_eq!(present & Construct::AddedProps.bit(), 0, "{present:#x}");
+}
+
+/// `velt check` (`CheckOptions::check_only`, `lazy_std::lowers`): nothing lowers the program, so
+/// what only lowering calls stays out of the live set: the hooks of standard output that
+/// `console.log` lowers to and that every exit flushes, which a build has live. What the
+/// program's code calls is live either way.
+#[test]
+fn a_check_nothing_lowers_leaves_lowerings_hooks_unchecked() {
+    let src =
+        "function greet(): string { return \"hi\"; }\nfunction main() { console.log(greet()); }";
+    let names = |opts: CheckOptions| after_check_with(src, opts, || NAMES.with_borrow(Vec::clone));
+    let build = names(CheckOptions::default());
+    let check = names(CheckOptions {
+        check_only: true,
+        ..CheckOptions::default()
+    });
+    for hook in [
+        "std/lang/hooks/stdout::writeStr",
+        "std/lang/hooks/stdout::flushForExit",
+    ] {
+        assert!(
+            build.iter().any(|n| n == hook),
+            "{hook} not live in a build: {build:?}"
+        );
+        assert!(
+            !check.iter().any(|n| n == hook),
+            "{hook} live in a check: {check:?}"
+        );
+    }
+    assert!(
+        check.iter().any(|n| n == "greet"),
+        "the program's own code: {check:?}"
+    );
+    assert!(
+        check.len() < build.len(),
+        "{} live in a check, {} in a build",
+        check.len(),
+        build.len()
+    );
 }

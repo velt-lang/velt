@@ -39,6 +39,11 @@ impl FnLower<'_, '_> {
         if frozen {
             arms.iter().for_each(|a| self.freeze_bindings(&a.pat));
         }
+        // `await f()` of a sync-or-async result: the call's promise is awaited right away
+        // (async_fn/lazy_union.rs).
+        if self.awaits_union_call(scrutinee, arms) {
+            self.lazy_call = true;
+        }
         let v = match !frozen
             && (self.through_counted(scrutinee, sty) || self.in_shared_cell(scrutinee))
         {

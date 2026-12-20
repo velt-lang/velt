@@ -91,11 +91,14 @@ test(/^prefixes_never_panic_/) \
 priority = 100
 
 # The nightly's slowest tests (`[profile.nightly]`): 45 minutes each, and the debugger's run over
-# every golden starts with the slowest instead of last.
+# every golden (its shards) starts with the slowest instead of last. With 8 wasm32-wasip1 shards and
+# the debugger's run in one test, both reached the 45 minutes (2026-12-18): now 16 and 4 shards,
+# each well under it, which the tests' budgets keep so (`SHARD_BUDGET` in wasm_goldens.rs,
+# `DEBUG_VARS_SHARD_BUDGET` in debug_vars.rs).
 [[profile.nightly.overrides]]
-filter = "(binary(wasm_goldens) & test(/^goldens_under_wasmtime_shard_/)) | (binary(debug_vars) & test(=every_golden_compiles_with_variables))"
+filter = "(binary(wasm_goldens) & test(/^goldens_under_wasmtime_shard_/)) | (binary(debug_vars) & test(/^every_golden_compiles_with_variables_shard_/))"
 slow-timeout = { period = "60s", terminate-after = 45 }
 
 [[profile.nightly.overrides]]
-filter = "binary(debug_vars) & test(=every_golden_compiles_with_variables)"
+filter = "binary(debug_vars) & test(/^every_golden_compiles_with_variables_shard_/)"
 priority = 100

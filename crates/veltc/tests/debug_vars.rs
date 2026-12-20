@@ -327,25 +327,23 @@ fn the_sample_is_a_fixed_fraction_by_name() {
     assert!((800..1200).contains(&sampled), "{sampled} of 16,000");
 }
 
-/// Golden programs that compile also compile with variables described, and their VIR verifies
-/// (the golden suite builds with `velt run`, which describes none). A program's std code describes
-/// most kinds of type, so most programs ask nearly the same question: this checks [`in_sample`]'s
-/// sample and the goldens a change touches (`VELT_GOLDEN`, as for the goldens themselves), which
-/// together reach every branch of `lower/debug_vars.rs` that any golden reaches.
-/// `VELT_DEBUG_VARS=all` checks all of them: the nightly gate sets it, and `cargo xtask check`
-/// and the merge queue do when the code describing variables changes.
-#[test]
-fn every_golden_compiles_with_variables() {
-    let all = std::env::var("VELT_DEBUG_VARS").is_ok_and(|v| v == "all");
-    let touched = std::env::var("VELT_GOLDEN").unwrap_or_default();
-    let touched: Vec<&str> = touched
-        .split(',')
-        .map(str::trim)
-        .filter(|f| !f.is_empty())
-        .collect();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden");
+/// How many test functions share the goldens of [`every_golden_compiles_with_variables`]: with
+/// `VELT_DEBUG_VARS=all` one function checked them all and took 2384 s, then reached the
+/// nightly's 2700 s limit (.config/nextest.toml), beside the WebAssembly goldens (2026-12-18).
+/// The test runner spreads the shards over its threads and the nightly's test jobs.
+const DEBUG_VARS_SHARDS: usize = 4;
+
+/// The goldens one shard may check with `VELT_DEBUG_VARS=all` (about 1316 each of 4 on
+/// 2026-12-19). One function checked all 5263 in 2384 s in the nightly's test job, about 0.45 s
+/// each; with two shards side by side in each of the nightly's two test jobs, a shard at this
+/// budget takes about 1600 x 2 x 0.45 = 1440 s, under the 2700 s limit with room for the goldens
+/// to get slower to compile.
+const DEBUG_VARS_SHARD_BUDGET: usize = 1600;
+
+/// Every golden program, sorted.
+fn golden_programs(root: &Path) -> Vec<PathBuf> {
     let mut programs = vec![];
-    for category in std::fs::read_dir(&root).unwrap().flatten() {
+    for category in std::fs::read_dir(root).unwrap().flatten() {
         let Ok(entries) = std::fs::read_dir(category.path()) else {
             continue;
         };
@@ -358,7 +356,83 @@ fn every_golden_compiles_with_variables() {
         }
     }
     programs.sort();
+    programs
+}
+
+/// The goldens of shard `shard`: every [`DEBUG_VARS_SHARDS`]-th one of the sorted list.
+fn debug_vars_shard(programs: &[PathBuf], shard: usize) -> Vec<PathBuf> {
+    (programs.iter().enumerate())
+        .filter(|(i, _)| i % DEBUG_VARS_SHARDS == shard)
+        .map(|(_, p)| p.clone())
+        .collect()
+}
+
+macro_rules! debug_vars_shards {
+    ($($name:ident = $shard:literal),* $(,)?) => {
+        $(
+            #[test]
+            fn $name() {
+                every_golden_compiles_with_variables($shard);
+            }
+        )*
+        /// Every shard has a test function.
+        const DEBUG_VARS_SHARD_TESTS: &[usize] = &[$($shard),*];
+    };
+}
+
+debug_vars_shards! {
+    every_golden_compiles_with_variables_shard_0 = 0,
+    every_golden_compiles_with_variables_shard_1 = 1,
+    every_golden_compiles_with_variables_shard_2 = 2,
+    every_golden_compiles_with_variables_shard_3 = 3,
+}
+
+/// The shards together check every golden exactly once, and none more than
+/// [`DEBUG_VARS_SHARD_BUDGET`] with `VELT_DEBUG_VARS=all`: the goldens grow, and a shard past it
+/// fails here, in the gate, before the nightly's shards time out.
+#[test]
+fn the_debug_vars_shards_cover_every_golden_within_budget() {
+    assert_eq!(
+        DEBUG_VARS_SHARD_TESTS,
+        (0..DEBUG_VARS_SHARDS).collect::<Vec<_>>()
+    );
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden");
+    let programs = golden_programs(&root);
+    let shards: Vec<Vec<PathBuf>> = (0..DEBUG_VARS_SHARDS)
+        .map(|s| debug_vars_shard(&programs, s))
+        .collect();
+    let mut sharded = shards.concat();
+    sharded.sort();
+    assert_eq!(sharded, programs, "the shards miss a golden or repeat one");
+    let sizes: Vec<usize> = shards.iter().map(Vec::len).collect();
+    let largest = sizes.iter().copied().max().unwrap_or(0);
+    assert!(
+        largest <= DEBUG_VARS_SHARD_BUDGET,
+        "a shard of every_golden_compiles_with_variables checks {largest} goldens, over \
+         DEBUG_VARS_SHARD_BUDGET ({DEBUG_VARS_SHARD_BUDGET}): raise DEBUG_VARS_SHARDS and add its \
+         tests to `debug_vars_shards!` (shards: {sizes:?})"
+    );
+}
+
+/// Golden programs that compile also compile with variables described, and their VIR verifies
+/// (the golden suite builds with `velt run`, which describes none), shard `shard` of them. A
+/// program's std code describes most kinds of type, so most programs ask nearly the same
+/// question: this checks [`in_sample`]'s sample and the goldens a change touches (`VELT_GOLDEN`,
+/// as for the goldens themselves), which together reach every branch of `lower/debug_vars.rs`
+/// that any golden reaches. `VELT_DEBUG_VARS=all` checks all of them: the nightly gate sets it,
+/// and `cargo xtask check` and the merge queue do when the code describing variables changes.
+fn every_golden_compiles_with_variables(shard: usize) {
+    let all = std::env::var("VELT_DEBUG_VARS").is_ok_and(|v| v == "all");
+    let touched = std::env::var("VELT_GOLDEN").unwrap_or_default();
+    let touched: Vec<&str> = touched
+        .split(',')
+        .map(str::trim)
+        .filter(|f| !f.is_empty())
+        .collect();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden");
+    let programs = golden_programs(&root);
     assert!(programs.len() > 100, "found {} goldens", programs.len());
+    let mut programs = debug_vars_shard(&programs, shard);
     programs.retain(|path| {
         let rel = path.strip_prefix(&root).unwrap_or(path);
         let rel = rel.to_string_lossy().replace('\\', "/");

@@ -37,6 +37,7 @@ impl FnCx<'_, '_> {
         self.stmts_into(&b.stmts, &mut stmts);
         let facts = self.scope_end_facts();
         self.pop_scope();
+        stmts.shrink_to_fit();
         let block = hir::Block {
             stmts,
             value: None,
@@ -219,6 +220,7 @@ impl FnCx<'_, '_> {
         self.stmt(s, &mut stmts);
         let facts = self.scope_end_facts();
         self.pop_scope();
+        stmts.shrink_to_fit();
         let block = hir::Block {
             stmts,
             value: None,

@@ -1,0 +1,20 @@
+// An interface used only through casts of its parent is made when an interface extending it is:
+// a `Tagged` is a `Labelled` too, so `"label" in s` can't be told while compiling.
+interface Shape {
+  name: string;
+  area(): number;
+}
+interface Labelled extends Shape {
+  label: string;
+}
+interface Tagged extends Labelled {
+  tag: string;
+}
+function has(s: Shape): boolean {
+  return "label" in s;
+}
+function labelOf(s: Shape): string {
+  return (s as Labelled).label;
+}
+const t = { name: "x", label: "y", tag: "z", area: () => 1 } as Tagged;
+console.log(has(t), labelOf(t));

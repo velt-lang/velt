@@ -102,6 +102,22 @@ function awaitedIdle(n: usize, cw: usize): void {
 }
 
 /**
+ * The poll with waker `cw` keeps no waker on what it awaits, which nothing can finish any more
+ * (a join handle of a task parked for good, sched_join.velt `joinPollAs`): where `cw` is the
+ * root's waker of the task this thread is polling, its park may find it with no promise listed.
+ */
+@noInline
+export function awaitsAwayIfOwn(cw: usize): void {
+  if (m.ld(cw) !== t.main() + t.E_VT) {
+    return;
+  }
+  const e = t.here();
+  if (e !== 0 && m.ld(e + t.E_CURRENT) === cw) {
+    awaitsAway(cw);
+  }
+}
+
+/**
  * Task `k`, on its thread, gave its root's waker back in `awaitedIdle`: nothing but that promise
  * could wake it, so its park may find it with no promise listed (sched_task.velt `AWAITS_AWAY`).
  * Its list starts empty as a first listed promise starts it (sched_task_lost.velt `listRare`).
