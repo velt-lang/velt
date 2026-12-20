@@ -1,0 +1,63 @@
+// velt/lang/hooks (internal): the start-up check's work (rt_abi.md "CPU check"), compiled once:
+// the CPU's features (`#cpu-detect`), the variables that turn some off and, for a CPU that lacks
+// what the program was built for, the error and the exit. Its hooks take and return numbers only,
+// so a build links the toolchain's prebuilt object of this module (velt_common
+// `std_hooks/prebuilt.rs`) instead of compiling about 2,000 lines of it into every program; the
+// check itself (std/lang/cpu/start.velt), whose required bits each program's driver fills in,
+// stays in the program. Its code, as the check's, is compiled for the architecture's baseline CPU
+// (velt_vir `start_up`), in the object too, and reaches no code of another prebuilt object, which
+// a build links compiled for `--cpu`: the error is bytes it writes to the OS itself
+// (`#cpu-err`), and it ends the process with `#exit`'s call.
+
+import { Ptr } from "velt/ffi/ptr";
+import { ARM, detect } from "#cpu-detect";
+import { writeError } from "#cpu-err";
+import { exitProcess } from "#exit";
+import {
+  cpuDisabledBits,
+  envAddress,
+  MESSAGE_CAP,
+  missingBytes,
+  putText,
+  simdDisabledBits,
+} from "../cpu/check";
+
+// As std/lang/hooks/out_posix.velt declares it.
+declare c("c") function malloc$cpu(n: usize): Ptr<u8> | null;
+
+/** This CPU's feature word bits, without what `VELT_CPU_DISABLE` names. */
+export function cpuFound(): u64 {
+  const have = detect();
+  const cpuOff = envAddress("VELT_CPU_DISABLE\0");
+  if (cpuOff != 0) {
+    return have & ~cpuDisabledBits(cpuOff, ARM);
+  }
+  return have;
+}
+
+/** The feature word every run-time check reads: `have` without what `VELT_SIMD_DISABLE` names. */
+export function cpuWordOf(have: u64): u64 {
+  const simdOff = envAddress("VELT_SIMD_DISABLE\0");
+  if (simdOff != 0) {
+    return have & ~simdDisabledBits(simdOff);
+  }
+  return have;
+}
+
+/**
+ * For a CPU with feature word bits `have` running code that needs `required`: writes the error
+ * (std/lang/cpu/check.velt `missingBytes`) on standard error and ends the process with 1.
+ */
+export function cpuRefuse(required: u64, have: u64): never {
+  // The message, then 4 bytes for a count `#cpu-err` may need. Never freed: the process ends.
+  // SAFETY: no precondition.
+  const block = unsafe { malloc$cpu(MESSAGE_CAP + 8) };
+  if (block !== null) {
+    const out = Ptr.addressOf(block);
+    let n = putText(out, 0, MESSAGE_CAP, "error: ");
+    n = missingBytes(required, have, ARM, out, n, MESSAGE_CAP);
+    n = putText(out, n, MESSAGE_CAP, "\n");
+    writeError(out, n, out + MESSAGE_CAP);
+  }
+  exitProcess(1);
+}
