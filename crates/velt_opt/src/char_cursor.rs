@@ -110,6 +110,11 @@ pub(crate) struct Cursor {
     drop_fn: Vec<bool>,
     /// Per extern: a runtime function that writes nothing compiled code reads.
     quiet: Vec<bool>,
+    /// Per function, and per extern: std's `strConcat` (`Some(false)`) or `strAppend`
+    /// (`Some(true)`), which build strings only (#2223: a template's `escapeHtml` appends pieces
+    /// of its parameter as it scans it).
+    builds_fn: Vec<Option<bool>>,
+    builds: Vec<Option<bool>>,
 }
 
 impl Cursor {
@@ -178,6 +183,12 @@ impl Cursor {
                 .map(|f| is_drop_symbol(&f.symbol))
                 .collect(),
             quiet: per_extern(&|s| velt_vir::math::effects(s).writes_nothing_visible()),
+            builds_fn: (program.funcs.iter())
+                .map(|f| crate::str_hooks::concat_or_append(&f.symbol))
+                .collect(),
+            builds: (program.externs.iter())
+                .map(|e| crate::str_hooks::concat_or_append(&e.symbol))
+                .collect(),
         })
     }
 }
@@ -606,6 +617,21 @@ fn keeps(
             .is_some_and(|d| held(d) || through(d) || (memory && string_store(d)))
         {
             return false;
+        }
+        // `strConcat` reads its arguments and writes its result (checked above); `strAppend`
+        // writes only the string its first argument points to: a local's own, not the loop's.
+        // Neither runs code of the program, nor writes any other memory.
+        let builds = match callee {
+            Callee::Func(f) => cursor.builds_fn.get(f.0 as usize).copied().flatten(),
+            Callee::Extern(e) => cursor.builds.get(e.0 as usize).copied().flatten(),
+            _ => None,
+        };
+        if let Some(appends) = builds {
+            let target = args.first();
+            if appends && target.is_none_or(|a| points(a) || !local_address(func, a)) {
+                return false;
+            }
+            continue;
         }
         match callee {
             Callee::Func(f) if cursor.translation.get(f.0 as usize) == Some(&true) => {}

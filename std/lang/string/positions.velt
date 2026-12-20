@@ -44,7 +44,7 @@ import {
 import { nextUnit, unitAt } from "velt/lang/string/code_units";
 import { countUnits } from "velt/lang/string/unit_count";
 import { unitString } from "velt/lang/string/unit_string";
-import { FIELD, OFFSET_SHIFT, SLICE } from "velt/lang/string/value_bits";
+import { FIELD, INLINE, OFFSET_SHIFT, SLICE } from "velt/lang/string/value_bits";
 
 /** How far before the last translated unit a translation steps back from it. */
 const BACK_STEPS: usize = 8;
@@ -167,7 +167,7 @@ export function unitToByte(s: string, unit: usize): u64 {
 @noInline
 function unitToByteWide(s: string, n: usize, units: usize, u: usize): u64 {
   if (units <= STRIDE) {
-    return u <= units / 2 ? scanForward(s, 0, 0, u) : scanBackward(s, n, units, u);
+    return unitToByteShort(s, n, units, u);
   }
   const found = find(s);
   let pos: u64 = 0;
@@ -188,6 +188,39 @@ function unitToByteWide(s: string, n: usize, units: usize, u: usize): u64 {
     markSliceRemembered(s);
     pos = u <= units / 2 ? scanForward(s, 0, 0, u) : scanBackward(s, n, units, u);
   }
+  remember(s, u, pos);
+  return pos;
+}
+
+/**
+ * `unitToByteWide` of a string of at most `STRIDE` units: one step from this thread's last
+ * translation of it when `u` is that unit or the next, as a loop that can't keep a cursor of its
+ * own reads (#2223: a template's `escapeHtml` over a parameter it slices and appends from, which
+ * velt_opt's `char_cursor` leaves alone); a scan from the nearer end otherwise. The step is
+ * remembered, so the next one starts from it.
+ */
+function unitToByteShort(s: string, n: usize, units: usize, u: usize): u64 {
+  if ((strWord2(s) & INLINE) != 0) {
+    // Its words are its text, no key: a scan of at most 22 bytes.
+    return u <= units / 2 ? scanForward(s, 0, 0, u) : scanBackward(s, n, units, u);
+  }
+  const k0 = strWord0(s);
+  const k1 = key1(s);
+  if (KEY_A0.get() == k0 && KEY_A1.get() == k1 && EPOCH_A.get() == epochOf(s)) {
+    const was = UNIT_A.get() as usize;
+    const at = POS_A.get();
+    if (u == was) {
+      return at;
+    }
+    if (u == was + 1) {
+      const pos = nextUnit(s, at);
+      UNIT_A.set(u as u64);
+      POS_A.set(pos);
+      return pos;
+    }
+  }
+  const pos = u <= units / 2 ? scanForward(s, 0, 0, u) : scanBackward(s, n, units, u);
+  markSliceRemembered(s);
   remember(s, u, pos);
   return pos;
 }

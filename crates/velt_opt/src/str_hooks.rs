@@ -118,6 +118,21 @@ static APPEND_SYMBOLS: LazyLock<[(String, String); 8]> = LazyLock::new(|| {
     })
 });
 
+/// std's `strConcat` (`Some(false)`: it reads its arguments and writes only its result) or
+/// `strAppend` (`Some(true)`: it writes the string its first argument points to and reads the
+/// other), prebuilt or compiled in; `None` for any other symbol.
+pub(crate) fn concat_or_append(symbol: &str) -> Option<bool> {
+    let [append, concat, ..] = &*APPEND_SYMBOLS;
+    let is = |(entry, mangled): &(String, String)| symbol == entry || instance_of(symbol, mangled);
+    if is(concat) {
+        Some(false)
+    } else if is(append) {
+        Some(true)
+    } else {
+        None
+    }
+}
+
 /// Is `symbol` std's `strAppend`, `strConcat` or a builder hook, prebuilt or compiled in?
 pub(crate) fn is_append_symbol(symbol: &str) -> bool {
     (APPEND_SYMBOLS.iter()).any(|(entry, mangled)| symbol == entry || instance_of(symbol, mangled))
