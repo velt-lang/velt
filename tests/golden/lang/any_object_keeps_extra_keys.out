@@ -1,0 +1,9 @@
+literal 1 2 true [ 'a', 'b' ] [ 'a', 'b' ] {"a":1,"b":2}
+created 1 2 true [ 'a', 'b' ] [ 'a', 'b' ] {"a":1,"b":2}
+record 1 2 true [ 'a', 'b' ] [ 'a', 'b' ] {"a":1,"b":2}
+back 1 2 true [ 'a', 'b' ] [ 'a', 'b' ] {"a":1,"b":2}
+spread 1 2 true [ 'a', 'b' ] [ 'a', 'b' ] {"a":1,"b":2}
+{ a: 1, b: 2 }
+generic 1 2 true [ 'a', 'b' ] [ 'a', 'b' ] {"a":1,"b":2}
+nested 1 2 true [ 'a', 'b' ] [ 'a', 'b' ] {"a":1,"b":2}
+true [ 'inner', 'n', 'extra' ] {"inner":{"a":1,"b":2},"n":3,"extra":true}
