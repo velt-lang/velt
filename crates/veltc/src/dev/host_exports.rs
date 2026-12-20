@@ -23,6 +23,7 @@ pub const HOST_FUNCTIONS: &[&str] = &[
     "mi_zalloc",
     "mi_zalloc_aligned",
     "mi_option_set_default",
+    "mi_collect",
     "_V3stdP4langP5hooksP6stdoutN8writeStr",
     "_V3stdP4langP5hooksP6stdoutN9writeByte",
     "_V3stdP4langP5hooksP6stdoutN12flushForExit",

@@ -1,0 +1,2 @@
+first: GET /a [host=x, s=]
+second: HTTP/1.1 200 OK | Server: Velt | Content-Length: 33 | Connection: close | content-type: text/plain;charset=UTF-8 |  | GET /a [connection=close, host=x]
