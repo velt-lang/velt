@@ -16,6 +16,8 @@
 // Velt-only: std's escape (same five characters, same entities as sigx's escapeHtml).
 import { escapeHtml } from 'velt/text';
 import { jsx } from '../../packages/runtime-core/src/jsx-runtime.ts';
+import { jsxSoleChild } from '../../packages/runtime-core/src/jsx-precompile.ts';
+import { namedSlotFor } from '../../packages/runtime-core/src/utils/slots.ts';
 import { renderFallback, type FastWriter } from '../../packages/server-renderer/src/server/render-core.ts';
 import { Card, Row, Table, Level } from '../../benchmarks/src/scenarios/build-jsx.tsx';
 import { scoreColor, type TableRow } from '../../benchmarks/src/scenarios/data.ts';
@@ -73,23 +75,26 @@ function levelW(depth: number, branching: number, mixed: boolean, w: FastWriter)
 }
 
 /**
- * `Card`: its title, then its default slot (the children, rendered by sigx's walk: they are
- * vnodes the parent made). A child naming a slot, or a function child, is a shape this writer
+ * `Card`: its title, then its default slot. The slot is what sigx's `createComponentState` makes
+ * of the children: those that fill no named slot (`namedSlotFor`, Card renders no named slot),
+ * without null and booleans; Card's `{slots.default?.()}` renders them as one normalized
+ * fragment (nested arrays as fragments, null/false items of those as `<!---->`), through sigx's
+ * walk: they are vnodes the parent made. A function child (a render prop) is a shape this writer
  * does not handle: it declines before writing anything.
  */
 function cardW(title: string, children: any, w: FastWriter): boolean {
     const items: any[] = children == null || typeof children === 'boolean'
         ? []
         : Array.isArray(children) ? children : [children];
+    const slot: any[] = [];
     for (const c of items) {
         if (typeof c === 'function') return false;
-        if (c != null && typeof c === 'object' && c.props != null && c.props.slot != null) return false;
+        if (namedSlotFor(c)) continue;
+        if (c != null && c !== false && c !== true) slot.push(c);
     }
     w.buf.push('<section class="card"><h2>' + escapeHtml(title) + '</h2><div class="card-body">');
     w.state.lastWasText = false;
-    for (const c of items) {
-        if (c != null && c !== false && c !== true) renderFallback(c, w);
-    }
+    if (slot.length > 0) renderFallback(jsxSoleChild(slot), w);
     w.buf.push('</div></section>');
     w.state.lastWasText = false;
     return true;
@@ -113,6 +118,14 @@ export function installFast(mixed: boolean): void {
     };
     Card.__ssr = (p: Record<string, any>, w: any): boolean =>
         cardW(p.title as string, p.children, w as FastWriter);
+}
+
+/** Detach every writer: the components render through sigx's walk again. */
+export function uninstallFast(): void {
+    Table.__ssr = undefined;
+    Row.__ssr = undefined;
+    Level.__ssr = undefined;
+    Card.__ssr = undefined;
 }
 
 /** Whether the writers are attached, read through the typed factory and through `any`. */
