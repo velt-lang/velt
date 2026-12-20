@@ -74,7 +74,8 @@ export class NativeCallback<F> {
  * `new NativeCallback<F>(closure, options)` as the compiler makes it: `tramp` and `drain` are the
  * C function and the drain entry built for `F` and the closure's type `C`; `queueable`: `F`
  * returns `void`; `words`: the arguments a queued call keeps; `site`: where it is made (the
- * `"path:line:col"` the stops of its misuse name, #4633).
+ * `"path:line:col"` the stops of its misuse name, #4633): a constant (static or inline string),
+ * since the slot keeps its words without owning them (callback_sites.velt).
  */
 export function nativeCallbackOf<F, C>(
   tramp: usize,

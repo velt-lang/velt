@@ -579,8 +579,8 @@ export function each(n: i32, each: (i: i32) => void): void {
   first (std/ffi/callback_sites.velt). A stop reads that generation, the words and the generation
   again, and names the site only when both match its key: a stale pair called after another
   callback took the slot names none, never the new callback's. The stops are cold functions
-  never inlined, so a call's way in runs the same code as without them, and making a callback
-  pays four stores.
+  never inlined, so a call's way in runs the same code as without them. Making a callback pays
+  three stores for a static site (an inline one's third word, flagged in the generation, a fourth).
 - **Output before C**: a program that makes one publishes the calling thread's output before
   each of a package's C calls, as for `CFunction<F>` above (`hir::Program::c_callbacks`), so a
   closure on C's thread that ends the process keeps what was printed before (golden

@@ -10,7 +10,8 @@
 //  16 the closure (a function value: code, environment), moved in with a channel send's transfer
 //  32 u64 the C function C calls (the trampoline)       40 u64 the drain's entry (velt_vir c_callback.rs)
 //  48 u64 the ring of queued calls (0: none)            56 u32 flags   60 u32 calls of C's threads in flight
-//  64 u64[3] where it was made, 88 u64 the generation it was made with (callback_sites.velt)
+//  64 u64[3] where it was made (the word at 80 only for an inline string), 88 u64 the generation
+//     it was made with (callback_sites.velt)
 //  96 unused: 128 bytes make a slot's address one shift of its index, which every call computes
 // The compiler's trampoline calls `callbackEnter`, then the closure and `callbackLeave`, or fills
 // a queued call's words and calls `callbackPublish` (velt_vir lower/c_callback.rs).
@@ -154,7 +155,9 @@ export function register(
   }
   const s = slotAt(index, true);
   unlockTable();
-  recordSite(s, ld32(s) as u64, site);
+  // The slot is this thread's until its key is handed out: its generation holds.
+  const gen = ld32(s);
+  recordSite(s, gen as u64, site);
   st(s + 8, 0);
   st(s + 32, tramp);
   st(s + 40, drain);
@@ -171,7 +174,7 @@ export function register(
   unsafe {
     addressAtomicStore<u32>(s + 56, flags, "release");
   }
-  return ((ld32(s) as usize) << 32) | (index + 1);
+  return ((gen as usize) << 32) | (index + 1);
 }
 
 /** Where the closure of the callback of `key` is kept. */

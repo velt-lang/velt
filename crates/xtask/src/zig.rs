@@ -41,8 +41,8 @@ pub const DEPENDENTS: &[&str] = &["examples/apps/counter-window/", "examples/app
 /// (`packages`), the example apps' (`example_apps`) and the benchmarks (`bench_programs`), and
 /// the tests whose C helpers call into Velt (`c_callbacks`, `c_completion`, `c_export_async`,
 /// `c_export_start`, `foreign_loop`), which aren't the `c-headers` job's (crates/xtask/src/
-/// c_headers.rs `TESTS`). Without zig those skip (tests/zig_env); the plan's test job sets
-/// `VELT_ZIG_TESTS` with zig, so one that lost it fails instead.
+/// c_headers.rs `TESTS`). Without zig those skip (tests/zig_env), so in CI a test run whose plan
+/// selects one and has no `VELT_ZIG` fails instead ([`provide`]).
 pub const BINARIES: &[&str] = &[
     "packages",
     "example_apps",

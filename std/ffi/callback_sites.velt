@@ -2,14 +2,16 @@
 // that name it: a binding that disposes a callback C still calls is found by where it made it,
 // not by std's location of the stop.
 //
-// The site's string value (`"path:line:col"`, a constant the compiler passes: static or inline,
-// so its three words are a copy that owns nothing) is kept in the callback's slot at `SITE`, and
-// the generation it was registered with at `SITE_GEN` (callback_slots.velt's layout), written
-// before its key is handed out: the generation first, then the words. A stop reads that
-// generation, the words, and the generation again, and names the site only when both match its
-// key's: a slot registered again since (whose new words a stop may read) has another one, so a
-// stale key names no other callback's site. The stops are cold and never inlined, so the calls
-// that don't stop pay nothing for them.
+// The site is a constant the compiler passes (`"path:line:col"`, `nativeCallbackOf`): a static or
+// inline string, whose words are a copy that owns nothing. The callback's slot keeps them
+// (callback_slots.velt's layout): its first two words at `SITE`, and at `SITE_GEN` the generation
+// the slot was registered with, plus `INLINE` when the string is inline, whose third word is then
+// at `SITE + 16` (a static string's is 0: rt_abi.md "Strings"). Making a callback stores these
+// before its key is handed out, the generation first; a static site, the usual one, costs three
+// stores. A stop reads that generation, the words, and the generation again, and names the site
+// only when both match its key's: a slot registered again since (whose new words a stop may read)
+// has another one, so a stale key names no other callback's site. The stops are cold and never
+// inlined, so the calls that don't stop pay nothing for them.
 
 import {
   addressAtomicLoad,
@@ -21,9 +23,11 @@ import {
 } from "velt/lang/intrinsics";
 import { cold, noInline } from "velt/lang/intrinsics/decorators";
 
-/** Where a slot keeps its site's three words, and their generation (callback_slots.velt). */
+/** Where a slot keeps its site's words, and their generation (callback_slots.velt). */
 const SITE: usize = 64;
 const SITE_GEN: usize = 88;
+/** Set in the word at `SITE_GEN` when the site is an inline string. */
+const INLINE: u64 = 1 << 63;
 
 /** Stores word `v` at `a`, a word of a slot, which is never freed. */
 function put(a: usize, v: u64): void {
@@ -47,27 +51,32 @@ function generation(s: usize): u64 {
 
 /**
  * Records `site` in slot `s`, being registered with generation `gen` (before its key is handed
- * out): the generation first, so a stop of a stale key that reads a new word reads it too.
+ * out): the generation first, so a stop of a stale key that reads a new word reads it too. The
+ * site is a constant, so the test of its form leaves one branch.
  */
 export function recordSite(s: usize, gen: u64, site: string): void {
-  put(s + SITE_GEN, gen);
+  const w2 = strWord2(site);
+  put(s + SITE_GEN, w2 === 0 ? gen : gen | INLINE);
   put(s + SITE, strWord0(site));
   put(s + SITE + 8, strWord1(site));
-  put(s + SITE + 16, strWord2(site));
+  if (w2 !== 0) {
+    put(s + SITE + 16, w2);
+  }
 }
 
 /**
  * `" (the NativeCallback made at <site>)"` for the callback of slot `s` and generation `gen`, or
  * `""` when the slot has been registered again since.
  */
-function madeAt(s: usize, gen: u64): string {
-  if (get(s + SITE_GEN) !== gen) {
+export function madeAt(s: usize, gen: u64): string {
+  const g = get(s + SITE_GEN);
+  if ((g & ~INLINE) !== gen) {
     return "";
   }
   const w0 = get(s + SITE);
   const w1 = get(s + SITE + 8);
-  const w2 = get(s + SITE + 16);
-  if (get(s + SITE_GEN) !== gen) {
+  const w2 = (g & INLINE) !== 0 ? get(s + SITE + 16) : 0;
+  if (get(s + SITE_GEN) !== g) {
     return "";
   }
   // SAFETY: the words of a static or inline string (`recordSite`), which own nothing: a static
