@@ -14,7 +14,7 @@ use velt_sema::hir::{Def, DefId, FloatTy, IntTy, Nothing, PassMode, Program, TyI
 
 /// A program that loads every module defining a hook: the prelude loads `velt/lang/hooks`, and
 /// the others come with what they implement (`Proxy`, `Set`, `Uint8Array`, `RegExp`, `JSON`; the globals
-/// velt/lang/this_fn with its declared values, velt/lang/record/reflect and spread, velt/lang/hooks/any_record, tuple_elements and
+/// velt/lang/this_fn with its declared values, velt/lang/record/reflect and the spread modules, velt/lang/hooks/any_record, tuple_elements and
 /// velt/lang/hooks/number_float, which the driver's loader adds for what a module uses, and this
 /// test's loader does not). velt/lang/hooks/number_text comes with the prelude; imported here,
 /// its float hooks, which are checked on demand, are checked too. velt/lang/hooks/sched (the
@@ -26,6 +26,7 @@ use velt_sema::hir::{Def, DefId, FloatTy, IntTy, Nothing, PassMode, Program, TyI
 /// modules checked up front fail the exclusive-access check (#4399).
 const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_fn/declared\";\n\
     import \"velt/lang/record/reflect\";\nimport \"velt/lang/record/spread\";\n\
+    import \"velt/lang/record/spread_takes\";\nimport \"velt/lang/record/spread_defined\";\n\
     import \"velt/lang/hooks/any_record\";\nimport \"velt/lang/hooks/number_text\";\n\
     import \"velt/lang/hooks/number_float\";\nimport \"velt/host\";\n\
     import \"velt/lang/hooks/tuple_elements\";\n\

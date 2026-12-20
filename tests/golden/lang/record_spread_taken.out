@@ -3,9 +3,8 @@
 1 1 2
 1 10
 false true 1
-7 7
+true 1
+{"a":1} {"a":1,"b":2}
 {"v":999,"w":1998}
 [ false, false, false ]
 1 9
-0 false a {"a":1}
-false a {"a":1}

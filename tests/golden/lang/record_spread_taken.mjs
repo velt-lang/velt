@@ -1,5 +1,4 @@
 // Node twin of record_spread_taken.velt.
-const SYM = Symbol("tag");
 
 function split(props) {
   const { children, key, ...rest } = props;
@@ -28,26 +27,15 @@ function weakly(props) {
   return [seen.has(c), kept.has(c), d !== undefined && d.z === 5];
 }
 
-function withAccessor() {
-  let reads = 0;
-  const acc = { a: 1 };
-  Object.defineProperty(acc, "g", {
-    get() {
-      reads++;
-      return 7;
-    },
-    enumerable: false,
-    configurable: true,
-  });
-  const c = { ...acc };
-  return `${reads} ${"g" in c} ${Object.keys(c)} ${JSON.stringify(c)}`;
+function bareSpread() {
+  const bare = Object.create(null);
+  bare.n = 1;
+  return { ...bare };
 }
 
-function withHidden() {
-  const hid = { a: 1 };
-  Object.defineProperty(hid, "h", { value: 5, enumerable: false, writable: true, configurable: true });
-  const c = { ...hid };
-  return `${"h" in c} ${Object.keys(c)} ${JSON.stringify(c)}`;
+function viewSpread(src) {
+  const v = src;
+  return { ...v };
 }
 
 class Holder {
@@ -76,11 +64,13 @@ function main() {
   bare.n = 1;
   const proto = { ...bare };
   console.log("toString" in bare, "toString" in proto, proto.n);
+  const p = bareSpread();
+  console.log("toString" in p, p.n);
 
-  const tagged = { s: 1 };
-  tagged[SYM] = 7;
-  const tagCopy = { ...tagged };
-  console.log(tagCopy[SYM], tagged[SYM]);
+  const o = { a: 1 };
+  const v = viewSpread(o);
+  v.b = 2;
+  console.log(JSON.stringify(o), JSON.stringify(v));
 
   let last = {};
   for (let i = 0; i < 1000; i++) {
@@ -96,9 +86,6 @@ function main() {
   const out = { ...captured };
   out.c = 9;
   console.log(read(), out.c);
-
-  console.log(withAccessor());
-  console.log(withHidden());
 }
 
 main();

@@ -15,6 +15,8 @@ macro_rules! with_object_hooks {
             spread_any => lang_hooks_any_object, "spreadAny", sig((&mut Record(string, any), &any) -> void);
             /// `{ ...r }` of a `Record<string, V>` of the literal's own type, its only property (`velt_sema` `record_literal.rs`): `r` itself where nothing else reaches it.
             record_from_spread => lang_record_spread, "recordFromSpread", sig(<A>(move Record(string, A)) -> Record(string, A));
+            /// The same in a program that loads the properties `Object.defineProperty` defines on records (std/lang/record/symbols.velt): a record with one is copied.
+            record_from_spread_defined => lang_record_spread_defined, "recordFromSpreadDefined", sig(<A>(move Record(string, A)) -> Record(string, A));
             /// `const { a, ...rest } = o` of an `any` (`velt_sema` `literal_patterns.rs`).
             rest_any => lang_hooks_any_object, "restAny", sig((&any, &any) -> any);
             /// `Object.hasOwn(o, k)` of an `any` (`velt_sema` `object_own.rs`).

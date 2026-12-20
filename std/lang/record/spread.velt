@@ -1,33 +1,22 @@
 // velt/lang/record (internal): `{ ...r }`, an object literal that is one spread of a
 // `Record<string, V>` of its own type (velt_sema `record_literal.rs`).
 
-import { RECORD_EXTEND, RECORD_IS_NULL_PROTO, RECORD_SPREAD_TAKES } from "velt/lang/hooks/keys";
+import { RECORD_EXTEND, RECORD_IS_NULL_PROTO } from "velt/lang/hooks/keys";
 import { isUnique, recordViewIs } from "velt/lang/intrinsics";
 import type { Owned } from "velt/lang/intrinsics/modes";
-
-extend<K, V> Record<K, V> {
-  /**
-   * Whether `{ ...this }` may be this record itself as far as its properties go: it has no
-   * property `Object.defineProperty` defined (field 3). Such properties are not enumerable, so a
-   * spread leaves them out, and this record would keep them. Tested per record: a program may
-   * define properties on some records and spread others.
-   */
-  [RECORD_SPREAD_TAKES](): bool {
-    return this.accessors == null;
-  }
-}
 
 /**
  * The record `{ ...r }` makes. JavaScript makes a new object with `r`'s entries; when no other
  * reference reaches `r` (a value given up here, such as the rest of
  * `const { a, ...rest } = p` spread right after), nothing could tell that new object from `r`
  * itself, so `r` is returned as it is. A record another reference reaches (a weak one too), a
- * frozen one (`isUnique` compares the whole count word, flags and all), a view of an `any`, a
- * record made by `Object.create(null)` (a spread has `Object.prototype`) and one with properties
- * `Object.defineProperty` defined (a spread leaves them out) are copied, as before.
+ * frozen one (`isUnique` compares the whole count word, flags and all), a view of an `any` and a
+ * record made by `Object.create(null)` (a spread has `Object.prototype`) are copied, as before.
+ * In a program that can define properties on records, the compiler calls
+ * `recordFromSpreadDefined` (spread_defined.velt) instead, which copies a record with one.
  */
 export function recordFromSpread<V>(r: Owned<Record<string, V>>): Record<string, V> {
-  if (isUnique(r) && !recordViewIs(r) && !r[RECORD_IS_NULL_PROTO]() && r[RECORD_SPREAD_TAKES]()) {
+  if (isUnique(r) && !recordViewIs(r) && !r[RECORD_IS_NULL_PROTO]()) {
     return r;
   }
   const out = new Record<string, V>();

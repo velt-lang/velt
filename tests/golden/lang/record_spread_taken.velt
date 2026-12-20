@@ -3,7 +3,7 @@
 // `{ ...r }` of a `Record<string, V>`, the literal's only property, gives `r` itself where no other
 // reference reaches it (std's `recordFromSpread`, #379) and copies it everywhere else, as Node
 // always does: what each case prints shows the two records are separate wherever both live on.
-const SYM = Symbol("tag");
+// This program defines no properties on records (record_spread_taken_defined.velt does).
 
 function split(props: Record<string, any>): Record<string, any> {
   const { children, key, ...rest } = props;
@@ -34,29 +34,19 @@ function weakly(props: Record<string, number>): [boolean, boolean, boolean] {
   return [seen.has(c), kept.has(c), d !== undefined && d.z === 5];
 }
 
-// A record with an accessor `Object.defineProperty` defined (not enumerable) is copied though
-// nothing else holds it: the spread leaves the accessor out and never calls its getter.
-function withAccessor(): string {
-  let reads = 0;
-  const acc: Record<string, number> = { a: 1 };
-  Object.defineProperty(acc, "g", {
-    get(): number {
-      reads++;
-      return 7;
-    },
-    enumerable: false,
-    configurable: true,
-  });
-  const c: Record<string, number> = { ...acc };
-  return `${reads} ${"g" in c} ${Object.keys(c)} ${JSON.stringify(c)}`;
+// A record made by `Object.create(null)`, spread at its last use: the spread has
+// `Object.prototype`, so it is a copy though nothing else holds the source.
+function bareSpread(): Record<string, number> {
+  const bare = Object.create(null) as Record<string, number>;
+  bare.n = 1;
+  return { ...bare };
 }
 
-// A data property defined not enumerable is left out of the spread, which is a record of its own.
-function withHidden(): string {
-  const hid: Record<string, number> = { a: 1 };
-  Object.defineProperty(hid, "h", { value: 5, enumerable: false, writable: true, configurable: true });
-  const c: Record<string, number> = { ...hid };
-  return `${"h" in c} ${Object.keys(c)} ${JSON.stringify(c)}`;
+// A record viewed through an `any`, spread at its last use: the spread is a record of its own,
+// and writing it leaves the `any`'s object as it was.
+function viewSpread(src: any): Record<string, any> {
+  const v = src as Record<string, any>;
+  return { ...v };
 }
 
 class Holder {
@@ -85,17 +75,18 @@ function main() {
   fromField.a = 10;
   console.log(h.r.a, fromField.a);
 
-  // A record made by `Object.create(null)`: the spread has `Object.prototype`.
+  // A record made by `Object.create(null)`, read again after the spread.
   const bare = Object.create(null) as Record<string, number>;
   bare.n = 1;
   const proto: Record<string, number> = { ...bare };
   console.log("toString" in bare, "toString" in proto, proto.n);
+  const p = bareSpread();
+  console.log("toString" in p, p.n);
 
-  // Symbol keys come along in both cases.
-  const tagged: Record<string, number> = { s: 1 };
-  (tagged as any)[SYM] = 7;
-  const tagCopy: Record<string, number> = { ...tagged };
-  console.log((tagCopy as any)[SYM], (tagged as any)[SYM]);
+  const o: any = { a: 1 };
+  const v = viewSpread(o);
+  v.b = 2;
+  console.log(JSON.stringify(o), JSON.stringify(v));
 
   // In a loop: each round's record is taken, the last one is kept.
   let last: Record<string, number> = {};
@@ -113,9 +104,6 @@ function main() {
   const out: Record<string, number> = { ...captured };
   out.c = 9;
   console.log(read(), out.c);
-
-  console.log(withAccessor());
-  console.log(withHidden());
 }
 
 main();
