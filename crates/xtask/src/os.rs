@@ -224,15 +224,16 @@ pub const GOLDEN_SHARDS: &[(&str, usize)] = &[
 /// on each OS, in the merge queue when a change touches WebAssembly code (on Windows and macOS
 /// only for its host side, [`WASM_HOST_PATHS`]) and in the nightly, from
 /// the build of the goldens' job (.github/workflows/queue-goldens.yml). They take about as long
-/// as all the other tests together: on a 4-vCPU Windows runner about 45 minutes in one job. The
-/// test splits them into 8 functions of about 330 s there, which the shards share (two each on
-/// every OS). macOS had two shards until their test runs reached 25 minutes and the slower job its
+/// as all the other tests together. The test splits them into 16 functions, which the shards
+/// share. macOS had two shards until their test runs reached 25 minutes and the slower job its
 /// 40-minute limit (2026-11-22); so had Linux, until its slower job took 37 of the 40 minutes on
-/// main and a change that made each golden's build about 5% slower went over (2026-11-29). Every
-/// runner in [`QUEUE_OSES`] needs an entry, as for [`GOLDEN_SHARDS`].
+/// main and a change that made each golden's build about 5% slower went over (2026-11-29).
+/// Windows has eight: with four, its jobs' test runs took 42 to 53 minutes of the 60 (the
+/// nightly of 2026-12-19), and its runners are not the scarce ones. Every runner in
+/// [`QUEUE_OSES`] needs an entry, as for [`GOLDEN_SHARDS`].
 pub const WASM_SHARDS: &[(&str, usize)] = &[
     ("ubuntu-latest", 4),
-    ("windows-latest", 4),
+    ("windows-latest", 8),
     ("macos-latest", 4),
 ];
 
@@ -316,7 +317,7 @@ mod tests {
     fn the_webassembly_goldens_get_shards_of_their_own() {
         let all = wasm_shards_json(QUEUE_OSES);
         assert!(
-            all.contains(r#""windows-latest":["1/4","2/4","3/4","4/4"]"#),
+            all.contains(r#""windows-latest":["1/8","2/8","3/8","4/8","5/8","6/8","7/8","8/8"]"#),
             "{all}"
         );
         assert!(
