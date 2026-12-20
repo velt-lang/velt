@@ -206,6 +206,7 @@ fn skeleton(m: &SourceModule, imports: bool) -> SourceModule {
         },
         imports: m.imports.clone(),
         jsx_runtime: m.jsx_runtime.clone(),
+        lazy_bodies: m.lazy_bodies.clone(),
     }
 }
 

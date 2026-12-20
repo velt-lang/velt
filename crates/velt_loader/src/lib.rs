@@ -59,6 +59,7 @@ mod jsx;
 mod locate;
 mod more;
 mod old_extension;
+mod options;
 mod paths;
 mod pick;
 mod resolve;
@@ -85,73 +86,13 @@ pub use locate::{module_path, PackageImports, PackageResolver};
 pub use more::{
     demand_std_on, executor_module, json_replace_module, load_more, tls_module, LoadState,
 };
+pub use options::{lazy_std_bodies, LoadOptions};
 use paths::{file_key, is_std_path, shown_in_package, shown_path};
 pub use resolve::resolve_module;
 pub use spec::{resolve_spec, ModuleRef};
 pub use std_ast::StdAstCache;
 pub use std_root::{in_std, prelude_files, std_root};
 pub use std_snapshot::write_shipped as write_shipped_std_snapshot;
-
-/// Inputs of [`load_program`] besides the root path.
-#[derive(Default)]
-pub struct LoadOptions<'a> {
-    /// Further files loaded as if the root imported them (`velt check` in a package loads every
-    /// module under `src/` and `tests/`), so modules they share with the root and with each
-    /// other are loaded once. Their canonical paths are relative to the root's directory, like
-    /// the root's own relative imports. A module loaded for an extra root whose module path is
-    /// taken or reserved gets a fallback path no import can name ([`Loader::fallback_name`]):
-    /// those paths differ from the ones `velt build` and `velt test` give the module, so a clash
-    /// here is not one there. An unreadable extra root is a diagnostic located in that file.
-    pub extra_roots: &'a [PathBuf],
-    /// The build cache std's parsed modules are kept in across builds ([`std_ast`]; `None`:
-    /// every std file is parsed).
-    pub std_ast_cache: Option<StdAstCache<'a>>,
-    /// Standard library root (`None` → `std/` imports fail and no prelude is loaded).
-    pub std_root: Option<PathBuf>,
-    /// Package dependency lookup (`None` → every package import is "not a dependency").
-    pub packages: Option<&'a dyn PackageResolver>,
-    /// Source of the root module instead of reading the root file (the `velt test` harness).
-    pub root_source: Option<String>,
-    /// Unsaved file contents by path (the language server's open documents); consulted before
-    /// the disk for every module, prelude included.
-    pub overlay: Option<&'a HashMap<PathBuf, String>>,
-    /// A root inside [`LoadOptions::std_root`] loads as its std module (`velt/fs`), not `main`:
-    /// the language server checks a std file opened in the editor as std code.
-    pub std_root_as_std: bool,
-    /// The root is `velt test`'s generated harness: its imports of velt/test's internal files
-    /// (the runner's hooks, velt_common `std_hooks.rs`) are the compiler's, not the user's.
-    pub test_harness: bool,
-    /// The build's target triple (`None`: this machine's), whose conditions `#name` imports use.
-    pub target: Option<String>,
-    /// `--host`'s host package's condition (`vpm::host`), added to the target's for `#name`s.
-    pub host_condition: Option<String>,
-    pub debug_runtime: bool, // A debug runtime is linked: std's `debug-runtime` condition holds.
-    /// Check that the variants of each `#name` import the program resolves export the same API
-    /// ([`variants`]): `velt check`, `velt test` and the language server ask for it.
-    pub check_variants: bool,
-    /// With [`Self::check_variants`]: leave out std's own `#name` imports (a check by units, which
-    /// loads every std file: `velt check --std` compares std's variants, which a program can't
-    /// change).
-    pub skip_std_variants: bool,
-    /// Leave the std modules sema demands during the check (`velt_common::std_hooks::
-    /// ON_DEMAND_MODULES`) to [`load_more`]. Without it (a caller that gives the check no load
-    /// callback, and `VELT_EAGER_STD=1`) they are loaded up front, after everything else.
-    pub demand_std: bool,
-    /// Without [`Self::demand_std`]: leave the executor's modules ([`executor_module`]) to
-    /// [`load_more`] still (`VELT_EAGER_STD`): a program loads some only when it calls them (#2649).
-    pub demand_executor: bool,
-    /// std modules (canonical paths) loaded up front, after everything else: what an earlier check
-    /// of the program demanded that could not be served in place ([`Self::refuse_out_of_rule`]),
-    /// which the driver loads for the check it starts again.
-    pub preload: &'a [String],
-    /// A module [`load_more`] would serve against the (a1) rule ([`std_index`]) is refused
-    /// (`StdBatch::refused`) instead of reported as an internal error: the driver checks the
-    /// program again with it in [`Self::preload`].
-    pub refuse_out_of_rule: bool,
-    /// Load std files as the skeletons std's snapshot keeps of them ([`std_skeleton`]): a check
-    /// that has std's unit on disk. A file the snapshot lacks is parsed whole.
-    pub std_skeletons: bool,
-}
 
 /// Result of loading a program: the modules and the index of the root (`main`).
 pub struct Loaded {
@@ -420,6 +361,12 @@ impl Loader<'_, '_> {
         if is_std {
             import_meta::no_suppressed_error(&mut ast);
         }
+        // A std function body nothing before the type check reads is kept encoded until the
+        // check reaches it (#5249).
+        let lazy_bodies = match is_std && !self.opts.full_std_bodies && lazy_std_bodies() {
+            true => velt_sema::lazy_bodies::keep_lazy(&mut ast, file),
+            false => Default::default(),
+        };
         let index = self.modules.len();
         self.by_file.insert(key, index);
         let is_dependency = matches!(origin, Origin::Package { .. });
@@ -432,6 +379,7 @@ impl Loader<'_, '_> {
             ast,
             imports: vec![],
             jsx_runtime: None,
+            lazy_bodies,
         });
         self.origins.push((path.to_path_buf(), origin));
         index
