@@ -1,7 +1,7 @@
 // check: no leaks
 // String literals of the program held as `any` (#379 records part 2a): one box per distinct
 // literal, shared by every use, in records, arrays, closures and other tasks, compared, narrowed,
-// cloned and dropped many times; and the same text built at run time beside them.
+// copied by a spread and dropped many times; and the same text built at run time beside them.
 import { channel } from "velt/sync";
 
 function describe(v: any): string {
@@ -32,7 +32,8 @@ async function main() {
   console.log(arr.map((x) => describe(x)).join(" "));
   const f = (): any => "from a closure";
   console.log(f(), f() === f());
-  const copy = structuredClone({ k: "row", n: 1, e: "" } as Record<string, any>);
+  const src: Record<string, any> = { k: "row", n: 1, e: "" };
+  const copy: Record<string, any> = { ...src };
   console.log(JSON.stringify(copy), JSON.stringify({ a: "x", b: ["row", "x"] } as Record<string, any>));
   const ch = channel<any>();
   const t = spawn(

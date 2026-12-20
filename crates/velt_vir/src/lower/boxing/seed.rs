@@ -121,6 +121,7 @@ const FLAGS: [&str; FLAG_COUNT] = [
     "whether an array's drop tests for an owner of its buffer",
     "the environments of rest wrappers",
     "the scoped many-threads walk of values that can hold cycles",
+    "whether the exit frees the static string boxes",
 ];
 
 impl CountedSeed {
@@ -234,6 +235,7 @@ impl Cx<'_> {
             any_has,
             shared_fns,
             cycle_walks,
+            str_boxes,
             any_delete,
             array_owners,
             any_keys,
@@ -308,6 +310,7 @@ impl Cx<'_> {
             *array_owners,
             *rest_wrappers,
             *cycle_walks,
+            *str_boxes,
         ];
         CountedSeed {
             types: vec![
@@ -411,6 +414,7 @@ impl Cx<'_> {
             &mut b.array_owners,
             &mut b.rest_wrappers,
             &mut b.cycle_walks,
+            &mut b.str_boxes,
         ];
         for (flag, &seeded) in flags.into_iter().zip(&seed.flags) {
             *flag |= seeded;

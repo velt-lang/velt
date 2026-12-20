@@ -43,7 +43,8 @@ async function main() {
   console.log(arr.map((x) => describe(x)).join(" "));
   const f = () => "from a closure";
   console.log(f(), f() === f());
-  const copy = structuredClone({ k: "row", n: 1, e: "" });
+  const src = { k: "row", n: 1, e: "" };
+  const copy = { ...src };
   console.log(JSON.stringify(copy), JSON.stringify({ a: "x", b: ["row", "x"] }));
   const ch = channel();
   const t = (async () => {

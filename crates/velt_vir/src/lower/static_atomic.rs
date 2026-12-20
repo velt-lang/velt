@@ -124,7 +124,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
             return;
         }
         // The `undefined` box of an unset array field is freed there too (#4320).
-        if self.cx.reference_statics().is_empty() && !self.cx.undefined_arrays() {
+        // So are the static string boxes (str_box.rs), made by functions lowered after this.
+        if self.cx.reference_statics().is_empty()
+            && !self.cx.undefined_arrays()
+            && !self.cx.boxing.str_boxes
+        {
             return;
         }
         // The runtime reads nothing of the table: `heapEnd` with std's checking allocator

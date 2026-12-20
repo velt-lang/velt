@@ -30,6 +30,7 @@ const IMMORTAL: i128 = 1 << 40;
 impl Cx<'_> {
     /// The writable word holding the box of the string literal `s` (0 until its first use).
     fn str_box_word(&mut self, s: &str) -> StaticId {
+        self.facts.str_boxes = true;
         if let Some(&id) = self.str_box_words.get(s) {
             return id;
         }
