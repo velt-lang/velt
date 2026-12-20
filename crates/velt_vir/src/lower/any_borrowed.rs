@@ -66,6 +66,30 @@ impl Cx<'_> {
             && self.in_place_parts(ty).is_empty()
     }
 
+    /// The immortal box of `null` as an `any` (an `Option<bool>` that holds nothing, under the
+    /// `null` table), as [`undefined_box`](Self::undefined_box) is `undefined`'s: every `null`
+    /// made into an `any` points at it instead of a heap box of its own (#379). Its bytes past
+    /// the payload differ from `undefined`'s, so the two never have one content (std code served
+    /// from the std cache names a static by its content).
+    pub(super) fn null_box(&mut self) -> StaticId {
+        let key = (b"null box".to_vec(), 0);
+        if let Some(&id) = self.static_map.get(&key) {
+            return id;
+        }
+        let id = StaticId(self.statics.len() as u32);
+        let mut bytes = vec![0; 16];
+        bytes[2..6].copy_from_slice(b"null");
+        self.statics.push(crate::vir::StaticData {
+            bytes,
+            align: 8,
+            relocs: vec![(8, Const::Static(id))],
+            mutable: None,
+            ..Default::default()
+        });
+        self.static_map.insert(key, id);
+        id
+    }
+
     /// The immortal box a box of type `ty` may be: `undefined`'s (`Cx::undefined_box`) for
     /// `boolean | undefined`, `null`'s (`Cx::null_box`) for `boolean | null`. Neither has a count.
     pub(super) fn immortal_box(&mut self, ty: TyId) -> Option<StaticId> {
