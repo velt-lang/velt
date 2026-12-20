@@ -398,6 +398,27 @@ function pause(ms: u64): void {
 }
 ";
 
+/// The import of the process static the std copies mark their stages in.
+const ENV_OWN_IMPORT: &str = "import { ENV_OWN } from \"velt/lang/hooks/process_statics\";\n";
+
+/// The import of std's writer, for a std copy that says a run was not staged.
+const WRITE_IMPORT: &str = "import { processWrite } from \"velt/lang/hooks/process\";\n";
+
+/// For sched_run_done.velt's copy ([`a_task_ending_last_on_another_worker_frees_its_block_first`]):
+/// waits until the program's end has frozen the block counts (bit 16 of the process static
+/// `ENV_OWN`, set by heap_check.velt's copy); ten seconds at most, then says so.
+const UNTIL_FINISHED: &str = "
+function untilFinished(): void {
+  const until = now() + 10000 * 1000000;
+  while ((ENV_OWN.load(\"acquire\") & 16) === 0) {
+    if (now() >= until) {
+      processWrite(2, \"last task not staged: the counts were not frozen\\n\");
+      return;
+    }
+  }
+}
+";
+
 /// [`WAKE_SCAN`] where worker 0 starts the scan itself: `main` waits for the writer, which ends
 /// right after it wrote, then sleeps 100 ms on worker 0 and parks again with the reader's
 /// delivery in its pauses. A worker going idle no longer wakes worker 0 while a wait is linked
@@ -572,8 +593,11 @@ async function main() {
 /// before it counts itself no longer live (sched_run_done.velt `finish`): once that count says no task
 /// is live, worker 0 may end the program, and a block freed after that counts as leaked
 /// (`VELT_RC_STATS`; #2825's `close_now` golden, 8 blocks allocated and 7 freed). A copy of std
-/// pauses 300 ms after the count on another worker; a second copy gives the reference back after
-/// that pause and must show the leak.
+/// pauses 300 ms after the count on another worker; a second copy gives the reference back only
+/// once the program's end has frozen the block counts (heap_check.velt `blockEnd` marks that), and
+/// must show the leak. A pause there instead let a loaded machine end the program after the
+/// reference was back, with no leak to see. Three runs each; a run of the second copy whose counts
+/// were not frozen within ten seconds says so and is not judged.
 #[test]
 fn a_task_ending_last_on_another_worker_frees_its_block_first() {
     if !has_threads() {
@@ -582,39 +606,59 @@ fn a_task_ending_last_on_another_worker_frees_its_block_first() {
     let dir = test_dir::TestDir::new();
     let counted = "    wk.releaseHere(k);\n    if (mk.liveDown(g, e) === 1 && e !== g) {\n      // The last live task: worker 0 may wait for that in `schedFinish`.\n      wk.unpark(g);\n    }\n";
     let pause = "    if (e !== g) {\n      pause(300);\n    }\n";
+    let until_finished = "    if (e !== g) {\n      untilFinished();\n    }\n";
+    let clock = "(performance.now() * 1000000.0) as u64";
     for released_first in [true, false] {
         let std_dir = dir.path().join(format!("std_{released_first}"));
         copy_dir(&manifest().join("../../std"), &std_dir);
         let mut run = read_std(&std_dir, "lang/hooks/sched_run_done.velt");
-        run.push_str(&PAUSE.replace("now()", "(performance.now() * 1000000.0) as u64"));
+        run.push_str(&PAUSE.replace("now()", clock));
         let to = if released_first {
             format!("{counted}{pause}")
         } else {
+            // Given back only once the counts are frozen: whenever the OS runs it, the end counts
+            // the block as not freed.
+            run.insert_str(0, &format!("{ENV_OWN_IMPORT}{WRITE_IMPORT}"));
+            run.push_str(&UNTIL_FINISHED.replace("now()", clock));
             format!(
-                "{}{pause}    wk.releaseHere(k);\n",
+                "{}{until_finished}    wk.releaseHere(k);\n",
                 counted.replacen("    wk.releaseHere(k);\n", "", 1)
             )
         };
         patch(&mut run, counted, &to);
         std::fs::write(std_dir.join("lang/hooks/sched_run_done.velt"), run).unwrap();
+        let mut end = read_std(&std_dir, "lang/hooks/heap_check.velt");
+        end.insert_str(0, ENV_OWN_IMPORT);
+        patch(
+            &mut end,
+            "    q.freeze(s);\n",
+            "    q.freeze(s);\n    ENV_OWN.or(16, \"acqrel\");\n",
+        );
+        std::fs::write(std_dir.join("lang/hooks/heap_check.velt"), end).unwrap();
         let runs = std_runs_with(
             &format!("last_task_{released_first}"),
             LAST_TASK,
             Some(&std_dir),
-            &[("4", "0")],
+            &[("4", "0"); 3],
             &[("VELT_RC_STATS", "1"), ("VELT_RESCUE", "0")],
         );
-        let stats = runs[0]
-            .lines()
-            .find_map(|l| l.strip_prefix("rc stats:"))
-            .and_then(rc_stats::balance);
-        assert!(runs[0].starts_with("Some(0) done\n"), "{}", runs[0]);
-        let (a, f) = stats.unwrap_or_else(|| panic!("no block counts: {}", runs[0]));
-        assert_eq!(
-            a == f,
-            released_first,
-            "blocks {a}/{f}, the reference given back first: {released_first}"
-        );
+        let staged: Vec<&String> = (runs.iter())
+            .filter(|r| !r.contains("last task not staged:"))
+            .collect();
+        assert!(!staged.is_empty(), "no run staged: {runs:#?}");
+        for run in staged {
+            let stats = run
+                .lines()
+                .find_map(|l| l.strip_prefix("rc stats:"))
+                .and_then(rc_stats::balance);
+            assert!(run.starts_with("Some(0) done\n"), "{run}");
+            let (a, f) = stats.unwrap_or_else(|| panic!("no block counts: {run}"));
+            assert_eq!(
+                a == f,
+                released_first,
+                "blocks {a}/{f}, the reference given back first: {released_first}\n{run}"
+            );
+        }
     }
 }
 
