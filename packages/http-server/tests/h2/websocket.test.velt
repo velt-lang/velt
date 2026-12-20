@@ -2,6 +2,7 @@
 // frames carried in the stream's DATA frames, and its close as the stream's end.
 import { HttpRequest, HttpResponse, serve, serveHttp } from "../../src/lib";
 import { acceptWebSocket, isWebSocketRequest, upgradeWebSocket } from "../../src/websocket";
+import { channel } from "velt/sync";
 import { timeout } from "velt/task";
 import { describe, expect, it } from "velt/test";
 import { Client, Frame } from "./_h2";
@@ -14,6 +15,23 @@ function wsFrame(opcode: i64, payload: string): u8[] {
   out[1] = (0x80 | n) as u8;
   out.write(payload, 6);
   return out;
+}
+
+/// The code of the WebSocket close frame the server sends on stream 1 (its DATA frames carry the
+/// WebSocket's frames, short and unmasked; -1 if the stream ends without one).
+async function closeCode(c: Client): Promise<i64> {
+  let code: i64 = -1;
+  await timeout(
+    c.until((f: Frame) => {
+      if (f.type == 0 && f.id == 1 && f.payload.length >= 4 && (f.payload[0] & 0x0fu8) == 8u8) {
+        code = ((f.payload[2] as i64) << 8) | (f.payload[3] as i64);
+        return true;
+      }
+      return f.id == 1 && (f.flags & 1) == 1;
+    }),
+    3000,
+  );
+  return code;
 }
 
 const CONNECT = [
@@ -147,6 +165,80 @@ describe("WebSockets over HTTP/2", () => {
       }
     },
   );
+
+  // A handler that fails after it accepted the WebSocket: the server closes it with 1011
+  // (#2156), a close frame on the stream, instead of leaving the client waiting.
+  it("closes the WebSocket of a handler that throws with 1011", async () => {
+    const server = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+      const ws = acceptWebSocket(req, res);
+      if (ws == null) {
+        return;
+      }
+      const m = await ws.receive();
+      throw new Error(`handler failed on ${m?.text ?? "nothing"}`);
+    });
+    const c = await Client.open(server.port);
+    try {
+      c.headers(1, CONNECT, false);
+      await c.flush();
+      expect(await timeout(c.until((f) => f.type == 1), 3000)).toBe("HEADERS 1 :status=200");
+      c.frame(0, 0, 1, wsFrame(1, "hi"));
+      await c.flush();
+      expect(await closeCode(c)).toBe(1011);
+    } finally {
+      c.close();
+      server.close();
+    }
+  });
+
+  it("closes with 1011 the WebSocket of a serve handler that throws after upgrading", async () => {
+    const server = await serve({ port: 0 }, (req: Request): Response => {
+      if (!isWebSocketRequest(req)) {
+        return new Response("plain");
+      }
+      upgradeWebSocket(req);
+      throw new Error("handler failed after the upgrade");
+    });
+    const c = await Client.open(server.port);
+    try {
+      c.headers(1, CONNECT, false);
+      await c.flush();
+      expect(await timeout(c.until((f) => f.type == 1), 3000)).toBe("HEADERS 1 :status=200");
+      expect(await closeCode(c)).toBe(1011);
+    } finally {
+      c.close();
+      server.close();
+    }
+  });
+
+  // A client that answers no ping (this raw one) is closed with 1001 once it has been silent
+  // for `webSocketIdleTimeout` (#5196); the stream that carries the socket is cut, and the
+  // handler's `receive` sees the end.
+  it("closes a silent WebSocket over HTTP/2 with 1001", async () => {
+    const ended = channel<string>(1);
+    const server = await serveHttp(
+      { port: 0, webSocketPingInterval: 50, webSocketIdleTimeout: 300 },
+      async (req: HttpRequest, res: HttpResponse) => {
+        const ws = acceptWebSocket(req, res);
+        if (ws == null) {
+          return;
+        }
+        const m = await ws.receive();
+        await ended.send(m == null ? "receive returned null" : `got ${m.text}`);
+      },
+    );
+    const c = await Client.open(server.port);
+    try {
+      c.headers(1, CONNECT, false);
+      await c.flush();
+      expect(await timeout(c.until((f) => f.type == 1), 3000)).toBe("HEADERS 1 :status=200");
+      expect(await closeCode(c)).toBe(1001);
+      expect(await timeout(ended.receive(), 3000)).toBe("receive returned null");
+    } finally {
+      c.close();
+      server.close();
+    }
+  });
 
   it("answers a plain request for a WebSocket over HTTP/2 with 426", async () => {
     const server = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {

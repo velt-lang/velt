@@ -32,7 +32,9 @@
 //! - A golden whose first lines contain `// requires: symlinks` is skipped where this process
 //!   cannot create symbolic links (Windows without Developer Mode or administrator rights);
 //!   `// requires: unix` is skipped on Windows (POSIX C functions, `velt/fs`'s fd API), and
-//!   `// requires: windows` everywhere else (Windows-only functions).
+//!   `// requires: windows` everywhere else (Windows-only functions). `// requires: unwinding`
+//!   needs the cleanup pads of the frames a caught panic unwinds, which every native target has
+//!   (the WebAssembly goldens skip it, `golden_marks::needs_an_os`).
 //! - A golden whose first lines contain `// check: no leaks` must free every block it allocates
 //!   and every heap string buffer (`VELT_RC_STATS=1` with the debug runtime: of the report's
 //!   `blocks=A/F alloc=S free=T`, A + S equal to F + T; the pairs don't balance alone, since std
@@ -340,7 +342,7 @@ fn is_pending(file: &Path, root: &Path) -> bool {
 /// Whether the debug run of the golden at `rel` goes through `velt build`, which describes variables
 /// for debuggers as it does for its users, instead of `velt run`, which doesn't. Half of them, by a
 /// hash of the path (the same on every OS): the same compile then also checks that path through to the running program,
-/// where `every_golden_compiles_with_variables` samples the programs and stops at VIR.
+/// where the `every_golden_compiles_with_variables` shards sample the programs and stop at VIR.
 fn with_variables(rel: &str) -> bool {
     (path_hash(rel) >> 8).is_multiple_of(2)
 }

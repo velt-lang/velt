@@ -58,16 +58,16 @@ pub(crate) struct ObjectState {
     pub frozen_keys: FxHashSet<String>,
     /// The keys of the freezable types this round found, for the next (`freezable::grown`).
     pub frozen_found: FxHashSet<String>,
+    /// The interfaces the program never makes a value of (`crate::never_made`).
+    pub never_made: crate::never_made::NeverMade,
     /// The types of the values given to `Object.isFrozen` (`freezable` module docs).
     pub is_frozen_types: Vec<TyId>,
-    /// The object types made as `Partial<I>` of an interface `I` with methods, with `I`'s value
-    /// type (`crate::utility_partial`).
+    /// `Partial<I>` types of interfaces `I` with methods, to `I`'s value type (`utility_partial`).
     pub partial_types: FxHashMap<TyId, TyId>,
     /// The program calls `Object.create(null)`: records may have no prototype.
     pub null_proto_records: bool,
-    /// The program defines accessors with `Object.defineProperty`, which a record may hold:
-    /// its record operations go through the `Keyed` methods (std/prelude/record.velt), which
-    /// look at a record's accessors first.
+    /// The program defines accessors with `Object.defineProperty`, which a record may hold: its
+    /// record operations look at them first (the `Keyed` methods, std/prelude/record.velt).
     pub record_accessors: bool,
     /// The program reads a `constructor` property (`body::expr::ctor_objects`).
     pub ctor_reads: bool,
@@ -687,6 +687,7 @@ impl Ctx<'_> {
                     default_throws: vec![],
                     private_to: None,
                     weak: false,
+                    declared_only: false,
                 }
             })
             .collect();
@@ -772,10 +773,11 @@ pub(crate) fn shape_field(f: &FieldInfo) -> ShapeField {
 /// object type or struct, so that an absent key and one holding `undefined` stay apart, as in
 /// JavaScript (`"a" in o`, printing, spread; issue #930). That includes `a?: any` (and
 /// `unknown`), whose absent value is the dynamic `undefined` with the flag clear (#1319). A
-/// class's optional field is an own property holding `undefined` until set.
+/// class's optional field is an own property holding `undefined` until set; one it only declares
+/// (`FieldInfo::declared_only`) has the flag: absent until assigned, `undefined` or not.
 pub(crate) fn has_presence(ty: &crate::types::Types, kind: AdtKind, f: &FieldInfo) -> bool {
     f.optional
-        && kind != AdtKind::Class
+        && (kind != AdtKind::Class || f.declared_only)
         && (ty.nothing_of(f.ty).is_some() || matches!(ty.kind(f.ty), crate::hir::TyKind::Dyn(..)))
 }
 
@@ -783,13 +785,13 @@ pub(crate) fn has_presence(ty: &crate::types::Types, kind: AdtKind, f: &FieldInf
 /// `undefined` in it stands for "absent", so it cannot hold a present `undefined`
 /// (`crate::absent_fields`).
 pub(crate) fn absent_is_null(ty: &crate::types::Types, kind: AdtKind, f: &FieldInfo) -> bool {
-    f.optional && kind != AdtKind::Class && !has_presence(ty, kind, f)
+    f.optional && (kind != AdtKind::Class || f.declared_only) && !has_presence(ty, kind, f)
 }
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     ObjectState {
-        frozen, frozen_defs, freezable, frozen_keys, frozen_found, is_frozen_types, partial_types, null_proto_records, record_accessors, ctor_reads, record_fills,
+        frozen, frozen_defs, freezable, frozen_keys, frozen_found, never_made, is_frozen_types, partial_types, null_proto_records, record_accessors, ctor_reads, record_fills,
         brands, hidden, layouts, class_values, expansive_cut,
     }
     ShapeField {

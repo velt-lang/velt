@@ -16,8 +16,12 @@ allocator) and a xitca-web 0.8.3 baseline (`xitca/`).
   Node and axum with `oha -z 10s -c 256` after a 2 s warm-up per route, HTTP/1.1 keep-alive,
   client and server on the same machine (loopback), and prints one Markdown row per server and
   route.
-- `scaling.sh` measures the routes by worker count (1, 4, 8) for Velt, axum and xitca-web, with
-  instructions per request from cachegrind. Its latest results are in
-  [../RESULTS.md](../RESULTS.md).
+- `scaling.sh` measures the routes by worker count (1, 4, 8) for Velt, axum and xitca-web:
+  req/s, p99 and the server's user and system CPU per request, then instructions per request from
+  cachegrind (`IR_WORKERS`, `WALL=0` for instructions only; `VELT` and `SERVER_SRC` measure an
+  older release with its own compiler and server). Its latest results, main against 0.6.0, are
+  in [../RESULTS.md](../RESULTS.md).
+- `profile.sh` shows where Velt's instructions go per route (cachegrind on a `-g` build,
+  cg_annotate's function summary).
 
 Deviations from the TechEmpower rules: no database (fortunes are in memory), no `Server` header.

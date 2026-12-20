@@ -95,9 +95,8 @@ pub(crate) struct FnTypeSeeds {
     /// before its declaration (#4505), by span: they sort as an `any[]`'s comparators that may
     /// throw do (`body/expr/in_place_chain.rs`).
     pub(crate) any_sorts: FxHashSet<Span>,
-    /// By units, std's functions with a `catch` whose `try` throws more than std's unit found,
-    /// as the previous check inferred it for the program: this one checks them again
-    /// (`crate::units::glue`).
+    /// By units, std's functions with a `catch` whose `try` throws more than std's unit found, as
+    /// the previous check inferred it for the program: checked again (`crate::units::glue`).
     pub(crate) std_catches: FxHashSet<DefId>,
     /// Where the checks before the program was flagged reported errors (`Ctx::any_call_report`).
     pub(crate) base_reported: FxHashSet<Span>,
@@ -158,6 +157,8 @@ pub(crate) struct FnSites {
     /// Every site resolved, with its type (in its own generic context).
     pub(super) sites: Vec<(Span, TyId)>,
     seen: FxHashSet<(Span, TyId)>,
+    /// The sites resolved while a written union's member is (`Ctx::join_site_twins`).
+    pub(super) resolving: Option<Vec<Span>>,
     /// `sites` by file, as indices into it.
     pub(super) by_file: FxHashMap<velt_common::FileId, Vec<usize>>,
     /// `seeds` with what this check found added.
@@ -207,8 +208,7 @@ pub(crate) struct FnSites {
     pub(super) grew: bool,
     /// A site's set grew (not only a hint for the next check).
     pub(super) sites_grew: bool,
-    /// What a call through a function type may throw beyond its type ([`Ctx::indirect_error`]),
-    /// for the current `found`.
+    /// What a call through a function type may throw beyond its type, for the current `found`.
     pub(super) indirect: FxHashMap<TyId, Option<TyId>>,
     /// The same for a call through a value read from a known site.
     pub(super) indirect_sites: FxHashMap<Span, Option<TyId>>,
@@ -220,9 +220,8 @@ pub(crate) struct FnSites {
     /// The argument (by its span) of the `push` being checked and the site of its array's
     /// element type (`promise_sites`).
     pub push: Option<(Span, Span)>,
-    /// Where each parameter's type is written, by the span of the function type written
-    /// without `throws` it belongs to (`fn_flows`: the site of an argument of a call through a
-    /// value of that type).
+    /// Where each parameter's type is written, by the span of the function type written without
+    /// `throws` it belongs to (`fn_flows`: the site of an argument of a call through its value).
     pub(super) param_types: FxHashMap<Span, Vec<Span>>,
     /// The arguments (by their spans) of the call through a function value being checked, each
     /// with where its parameter's type is written.
@@ -582,6 +581,7 @@ impl Ctx<'_> {
         if self.scopes.get(module).is_some_and(|s| s.is_std) {
             self.fn_sites.found.proxy_sites.insert(span);
         }
+        self.fn_sites.note_resolved(span);
         if self.fn_sites.seen.insert((span, t)) {
             let i = self.fn_sites.sites.len();
             self.fn_sites.sites.push((span, t));

@@ -24,8 +24,9 @@ pub(super) struct RetAbi {
 /// A `struct` value of at most 16 bytes that is Copy, returned as the `V128` of its bytes
 /// (#641): the callee writes the result into a 16-byte slot (`slot`, whose first field is the
 /// `V128`) viewed as the struct (`value`) and returns the slot's `V128`; the caller does the
-/// reverse. Backends keep both slots in registers, so a `Vec2` comes back in one vector
-/// register instead of through memory.
+/// reverse. A `Vec2` so comes back in one vector register instead of through memory. LLVM keeps
+/// both slots in registers; Cranelift writes and reads them. Once the callee is inlined, velt_opt
+/// `struct_slots` makes the slots the struct again.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct RegRet {
     pub value: crate::vir::AggId,

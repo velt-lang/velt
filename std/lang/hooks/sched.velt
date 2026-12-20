@@ -327,15 +327,20 @@ export function schedUnrefDue(): usize {
 
 /**
  * `sleep`: a heap future that completes `ms` milliseconds from now, in timer order; on a C
- * library's thread, one that waits for a worker's first poll (sched_foreign.velt `sleep`).
+ * library's thread, one that waits for a worker's first poll (sched_foreign.velt `sleep`). Less
+ * than 1 ms is 1 ms, as Node's `setTimeout(f, 0)` is `setTimeout(f, 1)` (and `setTimeout` here,
+ * std/prelude/timers.velt): a `sleep(0)` was due at once, so a worker that ran out of tasks while
+ * a blocking-pool result was microseconds away ran the sleeper's next turn first (a task looping
+ * on `sleep(0)` took a turn before each such result came in, #5066). A yield that resumes
+ * after what is ready is `yieldNow()`.
  */
 export function schedSleep(ms: i64): usize {
   if (stdUsed("foreignCalls") && !t.onWorker() && fg.foreign()) {
-    return fg.sleep(ms);
+    return fg.sleep(ms < 1 ? 1 : ms);
   }
   const e = exec();
   sp.anchor();
-  return sl.sleep(e, ms);
+  return sl.sleep(e, ms < 1 ? 1 : ms);
 }
 
 /**

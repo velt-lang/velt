@@ -1,0 +1,25 @@
+// velt/lang/hooks (internal): a task `run` (sched_run.velt) took before old work its worker
+// holds, sent back unpolled behind that work.
+
+import { noInline } from "velt/lang/intrinsics";
+import * as q from "./sched_queue";
+import * as t from "./sched_task";
+import * as tf from "./sched_turn_fresh";
+import * as to from "./sched_turn_order";
+
+/**
+ * Task `k`, a later turn's, was taken before old work worker `e` holds, which its pops now take
+ * first (sched_turn_work.velt `DEFER`, sched_node_handed.velt `afterMoves`): it goes back
+ * unpolled, behind that work but at the front of the input queue (`to.sentBack`), ahead of the
+ * later turns' tasks queued after it, which run after it as in Node (#4429); queued by no turn
+ * (`S_FRESH`), or by one if a turn's wake came since the pop (sched_turn_fresh.velt
+ * `queuedAfter`). Its reference a wake handed went back already (`wa.polled`), so `CARRY` stays
+ * off.
+ */
+@noInline
+export function deferred(e: usize, k: usize, mode: u32): void {
+  tf.queuedAfter(k, t.RUNNING);
+  q.lock(e, mode);
+  to.sentBack(e, k);
+  q.unlock(e, mode);
+}

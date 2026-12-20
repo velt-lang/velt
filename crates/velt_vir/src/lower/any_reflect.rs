@@ -326,7 +326,8 @@ impl FnLower<'_, '_> {
     }
 
     fn reflect_entries(&mut self, ty: TyId) -> Entries {
-        if self.is_proxy(ty) || self.fn_props(ty) {
+        // A lock's value is read only under its lock (`reflect_boxable`).
+        if self.is_proxy(ty) || self.fn_props(ty) || self.cx.is_lock(ty) {
             return Entries::Unlisted;
         }
         if let Some((k, v)) = self.prelude_record(ty) {
@@ -652,11 +653,12 @@ impl FnLower<'_, '_> {
 
     /// Whether field `f` of `d` may be absent, as `Object.keys` lists it (any_keys.rs): an
     /// optional or out-of-line field of an object or struct type. A class's optional field is an
-    /// own property holding `undefined` (ES2022 class fields), so it is always there.
+    /// own property holding `undefined` (ES2022 class fields), so it is always there, unless the
+    /// class only declares it (`FieldDef::declared_only`).
     fn may_be_absent(&self, d: DefId, f: u32) -> bool {
         let a = self.cx.adt_def(d);
         let field = &a.fields[f as usize];
-        a.kind != hir::AdtKind::Class && (field.optional || field.cell)
+        (a.kind != hir::AdtKind::Class && (field.optional || field.cell)) || field.declared_only
     }
 
     /// Whether `entries` list a field that may be absent (`OP_OPTIONAL`).

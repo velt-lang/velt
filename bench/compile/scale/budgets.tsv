@@ -12,56 +12,56 @@ tolerance	instr	0.03
 tolerance	peak_mb	0.10
 tolerance	code	0.01
 superlinear	debug	instr:lower	2.12
-budget	check	10000	instr:parse	23125
-budget	check	10000	instr:sema	140692
-budget	check	10000	instr:generator host	280997
-budget	check	10000	instr:all	449217
-budget	check	10000	peak_mb	191
-budget	check	100000	instr:parse	12265
-budget	check	100000	instr:sema	131796
-budget	check	100000	instr:exit	3741
-budget	check	100000	instr:generator host	31342
-budget	check	100000	instr:all	179144
-budget	check	100000	peak_mb	846
-budget	debug	10000	instr:parse	23100
-budget	debug	10000	instr:sema	140698
-budget	debug	10000	instr:lower	75130
-budget	debug	10000	instr:verify	13802
-budget	debug	10000	instr:optimize: numrep	66302
-budget	debug	10000	instr:optimize: VIR verify	12511
-budget	debug	10000	instr:optimize: rest	11942
-budget	debug	10000	instr:codegen	508736
-budget	debug	10000	instr:generator host	280916
-budget	debug	10000	instr:all	1142480
-budget	debug	10000	peak_mb	228
-budget	debug	10000	functions	9882
-budget	debug	10000	statements	163366
-budget	debug	10000	functions_final	5163
-budget	debug	10000	statements_final	90945
-budget	debug	10000	ir_lines	289086
-budget	debug	100000	instr:parse	12262
-budget	debug	100000	instr:sema	131762
-budget	debug	100000	instr:lower	88181
-budget	debug	100000	instr:verify	12638
-budget	debug	100000	instr:optimize: numrep	64377
-budget	debug	100000	instr:optimize: VIR verify	11558
-budget	debug	100000	instr:optimize: rest	11392
-budget	debug	100000	instr:codegen	464986
-budget	debug	100000	instr:generator host	31346
-budget	debug	100000	instr:all	834974
-budget	debug	100000	peak_mb	943
-budget	debug	100000	functions	94412
-budget	debug	100000	statements	1475161
-budget	debug	100000	functions_final	49403
-budget	debug	100000	statements_final	829200
-budget	debug	100000	ir_lines	2659481
-budget	release	10000	instr:sema	140702
-budget	release	10000	instr:optimize: numrep	215294
-budget	release	10000	instr:optimize: rest	791901
-budget	release	10000	instr:codegen	280620
-budget	release	10000	instr:generator host	281006
-budget	release	10000	instr:clang	10845691
-budget	release	10000	instr:all	12703618
-budget	release	10000	peak_mb	398
-budget	release	10000	ir_lines	911594
-budget	release	100000	ir_lines	8214397
+budget	check	10000	instr:parse	38354
+budget	check	10000	instr:sema	277435
+budget	check	10000	instr:exit	10189
+budget	check	10000	instr:generator host	6730
+budget	check	10000	instr:all	332708
+budget	check	10000	peak_mb	306
+budget	check	100000	instr:parse	14053
+budget	check	100000	instr:sema	178041
+budget	check	100000	instr:exit	4677
+budget	check	100000	instr:generator host	6627
+budget	check	100000	instr:all	203397
+budget	check	100000	peak_mb	1179
+budget	debug	10000	instr:parse	37413
+budget	debug	10000	instr:sema	281839
+budget	debug	10000	instr:lower	110149
+budget	debug	10000	instr:verify	12736
+budget	debug	10000	instr:optimize: numrep	53836
+budget	debug	10000	instr:optimize: VIR verify	11454
+budget	debug	10000	instr:optimize: rest	12949
+budget	debug	10000	instr:codegen	370304
+budget	debug	10000	instr:all	910436
+budget	debug	10000	peak_mb	317
+budget	debug	10000	functions	9046
+budget	debug	10000	statements	217322
+budget	debug	10000	functions_final	4464
+budget	debug	10000	statements_final	116830
+budget	debug	10000	ir_lines	348159
+budget	debug	100000	instr:parse	13968
+budget	debug	100000	instr:sema	181747
+budget	debug	100000	instr:lower	69925
+budget	debug	100000	instr:verify	8008
+budget	debug	100000	instr:optimize: numrep	45668
+budget	debug	100000	instr:optimize: VIR verify	7179
+budget	debug	100000	instr:optimize: rest	9499
+budget	debug	100000	instr:codegen	236352
+budget	debug	100000	instr:generator host	6627
+budget	debug	100000	instr:all	584946
+budget	debug	100000	peak_mb	1180
+budget	debug	100000	functions	64346
+budget	debug	100000	statements	1354132
+budget	debug	100000	functions_final	31324
+budget	debug	100000	statements_final	746065
+budget	debug	100000	ir_lines	2182539
+budget	release	10000	instr:sema	281839
+budget	release	10000	instr:optimize: rest	805917
+budget	release	10000	instr:codegen	323495
+budget	release	10000	instr:clang	12755645
+budget	release	10000	instr:all	14504084
+budget	release	10000	peak_mb	410
+budget	release	10000	ir_lines	1110238
+budget	release	100000	ir_lines	5629817
+budget	host	10000	instr:generator host	386040
+budget	host	10000	instr:all	386040

@@ -16,6 +16,7 @@ import { processEnv } from "./process";
 import * as io from "./sched_io";
 import * as m from "./sched_mem";
 import * as t from "./sched_task";
+import { nameThread } from "./thread_name";
 
 /** The monitor's rescues of a stalled worker that moved tasks, spares started, reactor turns. */
 export const RESCUES = new Atomic<usize>(0);
@@ -58,6 +59,7 @@ export function start(g: usize): void {
 @cExport("std_sched_debug")
 function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
   const a = m.addr(arg);
+  nameThread("velt-sched-dbg");
   const g = m.ld(a);
   const ms = m.ld(a + 8);
   const word = m.lastingZeroed(8);
@@ -72,9 +74,9 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
 /**
  * Windows of a race held open for tests: with the block counters on (`VELT_RC_STATS=1`) and
  * `VELT_SCHED_HANDLE_PAUSE` set to `drop`, `count`, `wake`, `adopt`, `end`, `spare`, `moving`,
- * `listing`, `give`, `landing`, `flipped`, `ordered`, `opening`, `hosting`, `deciding` or `relay`,
- * `handlePause(window)` holds the calling thread for 50 ms there (`adopt` for 200 ms, computing;
- * `hosting` wakes instead):
+ * `listing`, `give`, `landing`, `flipped`, `ordered`, `opening`, `hosting`, `deciding`, `relay`,
+ * `origdrop` or `exiting`, `handlePause(window)` holds the calling thread for 50 ms there (`adopt`
+ * and `exiting` for 200 ms, computing; `hosting` wakes instead):
  * - `drop` (1): sched_join.velt `dropRunning`, after the slot's unlock (a join handle's drop
  *   races its task's last park, #3438);
  * - `count` (2): sched_task_lost.velt `counts`, between its loads of the slot's word and the count;
@@ -96,7 +98,7 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
  * - `give` (9): sched_blocking.velt `run`, a blocking pool's job done and its result not given
  *   yet, from when its waiter has parked (at most a second): its waiter's turns run on meanwhile,
  *   and the result comes in while the waiter is idle (#4147);
- * - `landing` (10): sched_monitor.velt `rescueOf` and sched_monitor_lazy.velt `lazyRescue`, a
+ * - `landing` (10): sched_monitor_rescue.velt `rescueOf` and sched_monitor_lazy.velt `lazyRescue`, a
  *   stalled worker's tasks queued again and the move not over (`E_MOVING`): a decision that waits
  *   meanwhile waits for it (#4429); and `give`'s window too.
  * - `flipped` (11): `landing`'s windows, and sched_node_handed.velt `list` after its flip, held
@@ -119,7 +121,14 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
  *   exit its report hands on (#4854).
  * - `relay` (17): foreign_loop_win32.velt `takeOne`, the Windows relay's deadline read and its
  *   wait on worker 0's port not begun, held 300 ms (no block made): worker 0 may arm it again
- *   meanwhile with an earlier deadline, which only its kick then brings to it (#4922).
+ *   meanwhile with an earlier deadline, which only its kick then brings to it (#4922);
+ * - `origdrop` (18): sched_share.velt `holderDrop`, the original of a shared promise dropped on
+ *   the task it was handed to, its proxy handed back and `ORIG_GONE` not set yet, while the
+ *   promise's task gives the proxy up (sched_share_drop.velt `origStillOut`, #4153);
+ * - `exiting` (19): sched_root.velt `finishTail` and `finishFailed`, worker 0 at the program's end
+ *   with no task left, held computing, as the end's own work and the process's exit run on a
+ *   loaded machine: the monitor took it for stalled and turned its reactor at every tick until
+ *   the exit (#5206). It prints the monitor's turns during the hold (`exiting hold: turns=N`).
  *
  * Without the counters it is never on; each window then costs one relaxed load.
  * crates/veltc/tests/std_scheduler_handle_drop.rs, std_scheduler_rescue.rs,
@@ -192,6 +201,9 @@ export const DECIDING: u64 = 16;
 
 /** The window `relay`. */
 export const RELAY: u64 = 17;
+
+/** The window `exiting`. */
+export const EXITING: u64 = 19;
 
 /**
  * The window `checkpoint` (sched_node_report.velt `report`): until the flags at `at` have `bit`,
@@ -277,6 +289,9 @@ function flippedHeld(g: usize): void {
   }
 }
 
+/** The window `origdrop` (sched_share.velt `holderDrop`). */
+export const ORIG_DROP: u64 = 18;
+
 /** Turns the handle pause on when the environment asks for it (counted runs only). */
 export function handlePauseSetup(): void {
   const v = processEnv("VELT_SCHED_HANDLE_PAUSE");
@@ -314,6 +329,10 @@ export function handlePauseSetup(): void {
     HANDLE_PAUSE.store(DECIDING, "relaxed");
   } else if (v === "relay") {
     HANDLE_PAUSE.store(RELAY, "relaxed");
+  } else if (v === "origdrop") {
+    HANDLE_PAUSE.store(ORIG_DROP, "relaxed");
+  } else if (v === "exiting") {
+    HANDLE_PAUSE.store(EXITING, "relaxed");
   }
 }
 
@@ -378,8 +397,15 @@ export function holdJob(): void {
 @noInline
 function handlePaused(): void {
   const t0 = sl();
-  if (HANDLE_PAUSE.load("relaxed") === 4) {
+  const w = HANDLE_PAUSE.load("relaxed");
+  if (w === 4 || w === EXITING) {
+    const turns = TURNS.load();
     while (sl() - t0 < 200000000) {}
+    if (w === EXITING) {
+      // The monitor's turns of a stalled worker's reactor during the hold alone: on a loaded
+      // machine a run has others before it (std_scheduler_rescue.rs reads this line).
+      writeLine(`exiting hold: turns=${TURNS.load() - turns}\n`);
+    }
     return;
   }
   while (sl() - t0 < 50000000) {
@@ -403,7 +429,11 @@ function line(g: usize, at: usize): void {
     const state = cur === 0 ? 9 : m.load32(cur + t.T_STATE);
     s = `${s} | w${i} park=${m.load32(w + t.E_PARK)} cur=${cur === 0 ? 0 : 1}/${state} inbox=${m.load(w + t.E_INBOX) === 0 ? 0 : 1} offer=${m.load(w + t.E_OFFER) === 0 ? 0 : 1} io=${m.load(w + t.E_IHEAD) === 0 ? 0 : 1} rest=${m.load(w + t.E_HEAD) === 0 ? 0 : 1} next=${m.load(w + t.E_NEXT) === 0 ? 0 : 1} queued=${m.load(w + t.E_QUEUED)} qlock=${m.load32(w + t.E_QLOCK)} rlock=${m.load32(b + io.IO_RLOCK)} unparks=${m.load(w + t.E_UNPARKS)} polls=${m.load(w + t.E_POLLS)} progress=${m.load(w + t.E_PROGRESS)} retired=${m.load32(w + t.E_RETIRED)} live=${m.load(b + io.IO_LIVE)} waits=${m.load(b + io.IO_WAITING)} due=${(m.load(b + io.IO_DUE) | m.load(b + io.IO_RDUE)) === 0 ? 0 : 1}`;
   }
-  s = `${s}\n`;
+  writeLine(`${s}\n`);
+}
+
+/** Writes `s` to stderr as one write. */
+function writeLine(s: string): void {
   const len = strByteLen(s);
   const buf = m.alloc(len + 4);
   let k: usize = 0;

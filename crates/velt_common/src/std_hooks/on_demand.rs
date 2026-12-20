@@ -63,6 +63,11 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/number_write",
     "std/lang/hooks/number_float",
     "std/lang/hooks/any_record",
+    // A conversion from `any` that builds an object from members (#2422): the memo of what it
+    // built, and the stack check behind its depth, demanded by the glue of an `any`
+    // (`Construct::Dynamic`).
+    "std/lang/hooks/any_memo",
+    "std/lang/hooks/stack",
     // `then`, `catch` and `finally` of a promise held as `any` (#924 step 2), demanded by sema.
     "std/lang/hooks/any_promise",
     "std/lang/hooks/unwind",
@@ -122,6 +127,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The transfer map (#3584), demanded by a construct that can start a transfer
     // (`Construct::Transfer`).
     "std/lang/hooks/transfer",
+    // The many-threads walk past its budget (#2438), demanded with the transfer map.
+    "std/lang/hooks/many_walk",
     // The table of live views (#2196), demanded by a construct that may make a view
     // (`Construct::View`).
     "std/lang/hooks/views",

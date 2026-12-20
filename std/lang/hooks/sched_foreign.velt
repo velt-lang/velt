@@ -32,6 +32,7 @@ import {
   noInline,
   statePoll,
 } from "velt/lang/intrinsics";
+import * as fl from "./sched_foreign_loop";
 import * as fr from "./sched_fut_root";
 import * as id from "./sched_id";
 import * as jn from "./sched_join";
@@ -222,6 +223,10 @@ export function start(f: usize, rdrop: usize, rejecting: bool): void {
   }
   // Its root has nothing to do: the task lives while the promise runs.
   const k = made(g, fnAddress(doneJob), 0);
+  if (fl.lent(g)) {
+    // The foreign loop's code on the first thread (a timer it set, #5203): it stays there.
+    m.st32(k + t.T_FLAGS, m.ld32(k + t.T_FLAGS) | t.PINNED);
+  }
   node.bind(k, n, rdrop, rejecting);
   // Run here as a poll of `k` would (no task is current): what it wakes or queues waits on `k`,
   // which runs once pushed.

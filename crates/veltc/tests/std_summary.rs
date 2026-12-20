@@ -70,7 +70,8 @@ fn the_whole_std_mode_checks_what_the_program_does_not_reach() {
 fn a_c_export_is_named_not_numbered() {
     let dir = test_dir::TestDir::new();
     let src = "async function main() { await new Promise<void>((r) => setTimeout(r, 1)); console.log(\"hi\"); }";
-    check(dir.path(), src, false, Some("std/lang/hooks/sched"));
+    // The whole std: the scheduler hooks that take one are lowering's, which a check leaves out.
+    check(dir.path(), src, true, Some("std/lang/hooks/sched"));
     // `exportedAddress(f)`: an index into the program's C exports, shown as the export's name.
     const EXPORTED: &str = "callee: Intrinsic(ExportedAddress), args: [Expr { kind: Lit(Int(";
     let mut named = 0;

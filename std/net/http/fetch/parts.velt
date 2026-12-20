@@ -23,13 +23,14 @@ export enum BodyKind {
 /** A response as a server writes it (`responseParts`). */
 export interface ResponseParts {
   status: i64;
-  /** `[name, value, …]`, lowercase names. */
-  headers: string[];
+  /** `[name, value, …]`, lowercase names; null when the response has none. */
+  headers: string[] | null;
   /** The `content-type` the body implies, written unless `headers` names one. */
   type: string | null;
   kind: BodyKind;
   text: string;
-  bytes: u8[];
+  /** The body when it is bytes (`BodyKind.Bytes`); null when it is not. */
+  bytes: u8[] | null;
   stream: BodyStream | null;
 }
 
