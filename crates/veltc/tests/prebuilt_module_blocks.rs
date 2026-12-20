@@ -197,8 +197,9 @@ fn the_object_s_blocks_are_freed_at_a_counted_normal_exit() {
 }
 
 /// A program without module state calls none of the hooks: it links no object of the blocks'
-/// module, with the object in the cache (it links std's writer's, which every program calls,
-/// and `str_core`'s, whose `strDrop` it calls for the strings it drops).
+/// module, with the object in the cache (it links std's writer's and the start-up check's
+/// work's, which every program calls, and `str_core`'s, whose `strDrop` it calls for the strings
+/// it drops).
 #[test]
 fn a_program_without_module_state_links_no_object() {
     let tmp = test_dir::TestDir::new();
@@ -209,5 +210,5 @@ fn a_program_without_module_state_links_no_object() {
     assert_eq!(text(&hello.stdout), "hello\n");
     let err = text(&hello.stderr);
     assert!(!err.contains("module_blocks: object found"), "{err}");
-    assert!(err.contains("prebuilt hooks: 2 objects linked"), "{err}");
+    assert!(err.contains("prebuilt hooks: 3 objects linked"), "{err}");
 }
