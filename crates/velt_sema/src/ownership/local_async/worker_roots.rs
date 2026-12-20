@@ -133,6 +133,7 @@ fn returned(cx: &mut Ctx, g: DefId, lits: &Rc<Literals>, rets: &mut Returns) -> 
     if !r.roots.is_empty() {
         let mut memo = Memo {
             lits: lits.clone(),
+            held: true,
             ..Memo::default()
         };
         let taint = reached_locals(cx, &r.copy, &r.roots, &mut memo);

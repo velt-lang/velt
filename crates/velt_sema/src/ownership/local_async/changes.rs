@@ -121,6 +121,7 @@ pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
             fed: fed.clone(),
             fed_sites: fed_sites.clone(),
             lits: lits.clone(),
+            held: true,
             ..Memo::default()
         };
         let span = f.span;
@@ -208,6 +209,10 @@ pub(super) struct Memo {
     /// as locals (`super::worker_roots`). A call given one is judged by what its callee does to
     /// that parameter, as mutation inference gave no mode at the call.
     pub modeless: FxHashSet<LocalId>,
+    /// A container a reached value is stored in (`out.push(x)`, `box.f = x`) is reached too: the
+    /// checks that report an error do so, conservatively; the answers that change code
+    /// generation (`super::record`) don't.
+    pub held: bool,
 }
 
 /// One change in a body: (root, where, the place written, the call, where a field fed by key got it).
@@ -387,6 +392,10 @@ fn call_changes(
                 (Some(s), true) if s.contains("Delete") => format!("delete {base}[…]"),
                 (Some(s), true) if s.contains("Set") => format!("{base}[…] = …"),
                 (_, true) => format!("{base}.{name}(…)"),
+                // A library's static method with its class: `Reflect.set(…)`.
+                (_, false) if in_library(cx, d) => {
+                    format!("{}(…)", qualified_name(cx, d).unwrap_or(name))
+                }
                 (_, false) => format!("{name}(…)"),
             };
             if in_library(cx, d) {
@@ -404,7 +413,7 @@ fn call_changes(
                 let through =
                     modeless && (i >= 64 || cx.fn_info(d).modified_params & (1 << i) != 0);
                 let changes =
-                    mutable || through || param == Some(PassMode::BorrowMut) || writer(cx, d);
+                    mutable || through || param == Some(PassMode::BorrowMut) || writer(cx, d, i);
                 if !changes || reader(cx, d) {
                     return None;
                 }
@@ -720,6 +729,14 @@ fn top_mode(e: &Expr) -> Option<UseMode> {
         E::UnwrapSome(_, m) => Some(*m),
         _ => None,
     }
+}
+
+/// Function `d`'s name with its class for a static method (`Reflect.set`).
+fn qualified_name(cx: &Ctx, d: DefId) -> Option<String> {
+    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+        return None;
+    };
+    Some(f.name.rsplit("::").next().unwrap_or(&f.name).to_string())
 }
 
 /// The name of function `d` (`handle` of `C.handle`), and whether it is a method.

@@ -40,7 +40,7 @@ const FRESH: &[&str] = &[
 pub(super) fn reached_locals(cx: &mut Ctx, f: &FnDef, roots: &Roots, memo: &mut Memo) -> Roots {
     let mut taint = roots.clone();
     let mut binds = vec![];
-    walk::block(&f.body.block, &mut Binds(&mut binds));
+    walk::block(&f.body.block, &mut Binds(&mut binds, cx));
     // The bindings each local is read by: a binding is looked at again only when a local it
     // reads is newly reached, so each is evaluated at most once per local it reads (linear in
     // the body, also for a long chain of assignments in a loop).
@@ -58,7 +58,13 @@ pub(super) fn reached_locals(cx: &mut Ctx, f: &FnDef, roots: &Roots, memo: &mut 
     while let Some(l) = work.pop() {
         let Some(is) = readers.get(&l) else { continue };
         for &i in is {
-            let (locals, from, parts) = &binds[i];
+            let (locals, from, bind) = &binds[i];
+            // Only a container of the body's own: what is stored into a parameter's value
+            // (`this.app = a` in a constructor) is the caller's to see, by the parameter's mode.
+            let param = |x: &LocalId| f.params.iter().any(|p| p.local == *x);
+            if matches!(bind, Bind::Held) && (!memo.held || locals.iter().any(param)) {
+                continue;
+            }
             // Nothing to learn when every local is reached already.
             if locals.iter().all(|x| taint.get(x).is_some_and(|v| v.1)) {
                 continue;
@@ -66,8 +72,13 @@ pub(super) fn reached_locals(cx: &mut Ctx, f: &FnDef, roots: &Roots, memo: &mut 
             let Some((r, direct)) = reaches(cx, from, &taint, memo) else {
                 continue;
             };
-            // A loop variable or a destructured part is what the new value holds.
-            let direct = direct || *parts;
+            // A loop variable or a destructured part is what the new value holds; a container a
+            // reached value is stored in is a new value that may hold it.
+            let direct = match bind {
+                Bind::Whole => direct,
+                Bind::Parts => true,
+                Bind::Held => false,
+            };
             for &x in locals {
                 let t = f.body.locals[x.0 as usize].ty;
                 let known = taint.get(&x).map(|v| v.1);
@@ -93,30 +104,76 @@ impl Visit for Reads<'_> {
     }
 }
 
-/// Locals bound from an expression: `let`, a pattern, a `for…of` binding (from what it walks),
-/// a `match` arm, an assignment to the whole local.
-/// `parts`: the locals are bound to parts of the value (a loop over it, a destructuring
-/// pattern), not to the value itself.
-struct Binds<'a>(&'a mut Vec<(Vec<LocalId>, Expr, bool)>);
+/// How a local is bound from an expression.
+#[derive(Clone, Copy)]
+enum Bind {
+    /// To the value itself.
+    Whole,
+    /// To parts of the value (a loop over it, a destructuring pattern).
+    Parts,
+    /// The local holds the value in a part: it was stored there (`out.push(x)`, `m.set(k, x)`,
+    /// `box.f = x`, `a[i] = x`), as an array spread's desugaring pushes each element. The local
+    /// is a new value that may hold what the value reaches.
+    Held,
+}
 
-impl Visit for Binds<'_> {
+/// Locals bound from an expression: `let`, a pattern, a `for…of` binding (from what it walks),
+/// a `match` arm, an assignment to the whole local, and a container a value is stored in.
+struct Binds<'a, 'c>(&'a mut Vec<(Vec<LocalId>, Expr, Bind)>, &'a Ctx<'c>);
+
+/// Does a call of `callee` store its other arguments in its first: a library's method, an array's
+/// `push`?
+fn stores(cx: &Ctx, callee: &Callee) -> bool {
+    match callee {
+        Callee::Def(d, _) => in_library(cx, *d),
+        Callee::Intrinsic(i) => *i == Intrinsic::ArrayPush,
+        _ => false,
+    }
+}
+
+/// The local a place is a part of (`out` of `out`, `box.f`, `a[i]`).
+fn base_local(e: &Expr) -> Option<LocalId> {
+    match &e.kind {
+        E::Local(l, _) => Some(*l),
+        E::Field { base, .. } | E::Index { base, .. } | E::UnwrapSome(base, _) => base_local(base),
+        _ => None,
+    }
+}
+
+impl Visit for Binds<'_, '_> {
     fn stmt(&mut self, s: &Stmt) {
         match &s.kind {
             S::Let {
                 local,
                 init: Some(init),
-            } => self.0.push((vec![*local], init.clone(), false)),
-            S::LetPat { pat, init } => self.0.push((bindings(pat), init.clone(), true)),
-            S::ForOf { binding, iter, .. } => self.0.push((bindings(binding), iter.clone(), true)),
+            } => self.0.push((vec![*local], init.clone(), Bind::Whole)),
+            S::LetPat { pat, init } => self.0.push((bindings(pat), init.clone(), Bind::Parts)),
+            S::ForOf { binding, iter, .. } => {
+                self.0.push((bindings(binding), iter.clone(), Bind::Parts))
+            }
             _ => {}
         }
     }
 
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
-            E::Assign { place, value } => {
-                if let E::Local(l, _) = place.kind {
-                    self.0.push((vec![l], (**value).clone(), false));
+            E::Assign { place, value } => match place.kind {
+                E::Local(l, _) => self.0.push((vec![l], (**value).clone(), Bind::Whole)),
+                _ => {
+                    if let Some(l) = base_local(place) {
+                        self.0.push((vec![l], (**value).clone(), Bind::Held));
+                    }
+                }
+            },
+            // A library's method given values may store them in its receiver (`out.push(x)`,
+            // `m.set(k, x)`), as an array spread's pushes do; a function of the program's is
+            // judged by what it does, and a call through a function value (`f(a)`) is given no
+            // container.
+            E::Call { callee, args } if args.len() > 1 && stores(self.1, callee) => {
+                if let Some(l) = base_local(&args[0]) {
+                    for a in &args[1..] {
+                        self.0.push((vec![l], a.clone(), Bind::Held));
+                    }
                 }
             }
             E::Match { scrutinee, arms } => {
@@ -124,8 +181,8 @@ impl Visit for Binds<'_> {
                     // `x?.f()` binds the value itself; other patterns bind its parts.
                     let whole = matches!(&a.pat.kind, PatKind::Binding(..))
                         || matches!(&a.pat.kind, PatKind::Some(q) if matches!(q.kind, PatKind::Binding(..)));
-                    self.0
-                        .push((bindings(&a.pat), (**scrutinee).clone(), !whole));
+                    let bind = if whole { Bind::Whole } else { Bind::Parts };
+                    self.0.push((bindings(&a.pat), (**scrutinee).clone(), bind));
                 }
             }
             _ => {}

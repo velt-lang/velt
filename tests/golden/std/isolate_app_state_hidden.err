@@ -1,14 +1,20 @@
-isolate_app_state_hidden.velt:53:5: error: request handlers change `log`, but each worker would have its own copy of it
-isolate_app_state_hidden.velt:53:5: `log.…(…)` changes `log` here, in code that runs on every worker
-isolate_app_state_hidden.velt:54:5: error: request handlers change `cache`, but each worker would have its own copy of it
-isolate_app_state_hidden.velt:54:5: `delete cache[…]` changes `cache` here, in code that runs on every worker
-isolate_app_state_hidden.velt:55:5: error: request handlers change `sink`, but each worker would have its own copy of it
-isolate_app_state_hidden.velt:55:5: `sink.…(…)` changes `sink.xs` here, in code that runs on every worker
-isolate_app_state_hidden.velt:57:5: error: request handlers change `store`, but each worker would have its own copy of it
-isolate_app_state_hidden.velt:57:5: `getStore().items.…(…)` changes `getStore().items` here, in code that runs on every worker
-isolate_app_state_hidden.velt:58:5: error: request handlers change `other`, but each worker would have its own copy of it
-isolate_app_state_hidden.velt:58:5: `items().…(…)` changes `items()` here, in code that runs on every worker
-isolate_app_state_hidden.velt:59:5: error: request handlers change `kept`, but each worker would have its own copy of it
-isolate_app_state_hidden.velt:59:5: `boxed()[…].items.…(…)` changes `boxed()[…].items` here, in code that runs on every worker
-isolate_app_state_hidden.velt:29:3: error: request handlers change `trail`, but each worker would have its own copy of it
-isolate_app_state_hidden.velt:29:3: `trail.…(…)` changes `trail` here, in code that runs on every worker
+isolate_app_state_hidden.velt:62:5: error: request handlers change `log`, but each worker would have its own copy of it
+isolate_app_state_hidden.velt:62:5: `log.…(…)` changes `log` here, in code that runs on every worker
+isolate_app_state_hidden.velt:63:5: error: request handlers change `cache`, but each worker would have its own copy of it
+isolate_app_state_hidden.velt:63:5: `delete cache[…]` changes `cache` here, in code that runs on every worker
+isolate_app_state_hidden.velt:64:5: error: request handlers change `sink`, but each worker would have its own copy of it
+isolate_app_state_hidden.velt:64:5: `sink.…(…)` changes `sink.xs` here, in code that runs on every worker
+isolate_app_state_hidden.velt:66:5: error: request handlers change `store`, but each worker would have its own copy of it
+isolate_app_state_hidden.velt:66:5: `getStore().items.…(…)` changes `getStore().items` here, in code that runs on every worker
+isolate_app_state_hidden.velt:67:5: error: request handlers change `other`, but each worker would have its own copy of it
+isolate_app_state_hidden.velt:67:5: `items().…(…)` changes `items()` here, in code that runs on every worker
+isolate_app_state_hidden.velt:68:5: error: request handlers change `kept`, but each worker would have its own copy of it
+isolate_app_state_hidden.velt:68:5: `boxed()[…].items.…(…)` changes `boxed()[…].items` here, in code that runs on every worker
+isolate_app_state_hidden.velt:70:5: error: request handlers change `spreadItems`, but each worker would have its own copy of it
+isolate_app_state_hidden.velt:70:5: `copy[…].count` is written here, in code that runs on every worker
+isolate_app_state_hidden.velt:71:5: error: request handlers change `fromItems`, but each worker would have its own copy of it
+isolate_app_state_hidden.velt:71:5: `…[…].count` is written here, in code that runs on every worker
+isolate_app_state_hidden.velt:72:5: error: request handlers change `stats`, but each worker would have its own copy of it
+isolate_app_state_hidden.velt:72:5: `Reflect.set(…)` changes `stats`, or a value it holds, here, in code that runs on every worker
+isolate_app_state_hidden.velt:30:3: error: request handlers change `trail`, but each worker would have its own copy of it
+isolate_app_state_hidden.velt:30:3: `trail.…(…)` changes `trail` here, in code that runs on every worker

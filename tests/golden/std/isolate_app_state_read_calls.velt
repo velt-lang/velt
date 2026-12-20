@@ -3,7 +3,8 @@
 // E1 (#5224) judges a call given a module-level variable by what the callee does to it: calls
 // that only read the app's module state compile, also through a function that returns a
 // variable, an interface's method that reads, and a function value the state holds that reads;
-// a new value a function makes from it (`log.slice()`) is the handler's own to change.
+// a new value a function makes from it (`log.slice()`, `[...log]`, `Array.from(log)`) is the
+// handler's own to change.
 import { installOnWorkers, workerCount } from "velt/task";
 
 class Store {
@@ -53,6 +54,11 @@ async function main() {
     const mine = names();
     mine.push(k);
     n += mine.length;
+    const spread = [...log];
+    spread.push(k);
+    const copied = Array.from(log);
+    copied.push(k);
+    n += spread.length + copied.length;
     return `${n} ${JSON.stringify(store)} ${log.join(",")}`;
   });
   let last = "";

@@ -66,6 +66,7 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &[Crossing]) {
         // One per body, as `check_crossing_changes` keeps one per callback.
         let mut memo = Memo {
             lits: lits.clone(),
+            held: true,
             ..Memo::default()
         };
         let sites = slot_changes(cx, &f, &mut rets, &mut memo);
@@ -237,7 +238,13 @@ fn slot_changes(
         let Some(&(d, _)) = r.slots.iter().find(|s| s.1 == local) else {
             continue;
         };
+        // A place not written as such (a variable given as an `any`, `Reflect.set(stats, …)`)
+        // is named by the variable it is reached from.
+        let name = &r.copy.body.locals[local.0 as usize].name;
         let text = match via {
+            Some(via) if place == "…" => {
+                format!("`{via}` changes `{name}`, or a value it holds, here")
+            }
             Some(via) => format!("`{via}` changes `{place}` here"),
             None => format!("`{place}` is written here"),
         };

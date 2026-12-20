@@ -2,7 +2,8 @@
 // a mutating method of a std collection on the variable itself (`log.push`, `delete`), a method
 // called through an interface, a function value the module state holds, and what a function
 // returns (`getStore()`, also through another function that returns its value, or a new array
-// that holds it). Each would be one worker's change where Node has one copy for the process.
+// that holds it), an element of a copy (`[...xs]`, `Array.from(xs)`) and `Reflect`'s writers.
+// Each would be one worker's change where Node has one copy for the process.
 import { installOnWorkers } from "velt/task";
 
 class Store {
@@ -32,6 +33,14 @@ const store = new Store();
 const other = new Store();
 const kept = new Store();
 
+class Item {
+  count: number = 0;
+}
+
+const spreadItems: Item[] = [new Item()];
+const fromItems: Item[] = [new Item()];
+const stats: Record<string, number> = { x: 0 };
+
 function getStore(): Store {
   return store;
 }
@@ -57,6 +66,10 @@ async function main() {
     getStore().items.push(k);
     items().push(k);
     boxed()[0].items.push(k);
+    const copy = [...spreadItems];
+    copy[0].count++;
+    Array.from(fromItems)[0].count++;
+    Reflect.set(stats, k, 1);
     return 0;
   });
   console.log(await inst.spawnOn(0, async (f: (k: string) => number): Promise<number> => f("a")));
