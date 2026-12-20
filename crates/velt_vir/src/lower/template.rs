@@ -166,37 +166,34 @@ impl FnLower<'_, '_> {
     /// length is known only once it is evaluated), and is every formatted part a number or a
     /// boolean (a copy, so it can be formatted after the parts after it ran)?
     fn sized_once(&mut self, parts: &[Part]) -> bool {
-        let mut strings = false;
-        for p in parts {
-            match p {
-                Part::Text(_) => {}
-                Part::Str(e) => {
-                    // A part that never finishes (`fail()`) has no string to measure.
-                    let t = self.sub(e.ty);
-                    if matches!(self.cx.kind(t), TyKind::Never) {
-                        return false;
-                    }
-                    strings = true;
-                }
-                Part::Format(e, _) => {
-                    let t = self.sub(e.ty);
-                    if !matches!(
-                        self.cx.kind(t),
-                        TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool
-                    ) {
-                        return false;
-                    }
-                }
-            }
-        }
-        strings
+        self.evaluable_first(parts) && parts.iter().any(|p| matches!(p, Part::Str(_)))
     }
 
-    /// [`build_parts`](Self::build_parts) with one allocation: every part is evaluated first, in
-    /// order (each held against what the parts after it may do), then the builder gets the
-    /// static text's length plus the strings' byte lengths plus the widest a number can be, and
-    /// the parts are appended. A long string part (a list of rows) no longer regrows the builder.
-    fn build_sized(&mut self, parts: &[Part], ty: TyId) -> Operand {
+    /// Can every part be evaluated before any is written ([`eval_parts`](Self::eval_parts)):
+    /// does every string part finish (`fail()` has no string), and is every formatted part a
+    /// number or a boolean (a copy, so it can be formatted after the parts after it ran)?
+    pub(super) fn evaluable_first(&mut self, parts: &[Part]) -> bool {
+        parts.iter().all(|p| match p {
+            Part::Text(_) => true,
+            Part::Str(e) => {
+                let t = self.sub(e.ty);
+                !matches!(self.cx.kind(t), TyKind::Never)
+            }
+            Part::Format(e, _) => {
+                let t = self.sub(e.ty);
+                matches!(
+                    self.cx.kind(t),
+                    TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool
+                )
+            }
+        })
+    }
+
+    /// Evaluate every part of `parts` ([`evaluable_first`](Self::evaluable_first)) in order,
+    /// each held against what the parts after it may do: their values, for
+    /// [`push_part`](Self::push_part) (`None` for static text). A part that throws leaves
+    /// nothing written anywhere.
+    pub(super) fn eval_parts(&mut self, parts: &[Part]) -> Vec<Option<Operand>> {
         let mut later = vec![Later::default(); parts.len()];
         let mut acc = Later::default();
         for (i, p) in parts.iter().enumerate().rev() {
@@ -236,6 +233,15 @@ impl FnLower<'_, '_> {
                 Part::Str(e) => Some(self.expr_held(e, later[i])),
             });
         }
+        values
+    }
+
+    /// [`build_parts`](Self::build_parts) with one allocation: every part is evaluated first
+    /// ([`eval_parts`](Self::eval_parts)), then the builder gets the static text's length plus
+    /// the strings' byte lengths plus the widest a number can be, and the parts are appended. A
+    /// long string part (a list of rows) no longer regrows the builder.
+    fn build_sized(&mut self, parts: &[Part], ty: TyId) -> Operand {
+        let values = self.eval_parts(parts);
         let mut fixed = 0u64;
         let mut cap: Option<Operand> = None;
         let mut lens = Vec::with_capacity(parts.len());
@@ -290,7 +296,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Append an evaluated part to the builder at `bp`.
-    fn push_part(&mut self, bp: &Operand, p: &Part, v: Option<Operand>) {
+    pub(super) fn push_part(&mut self, bp: &Operand, p: &Part, v: Option<Operand>) {
         match (p, v) {
             (Part::Text(s), _) => self.push_text(bp, s),
             (Part::Format(e, _), Some(v)) => {

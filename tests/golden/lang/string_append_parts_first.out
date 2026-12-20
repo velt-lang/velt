@@ -1,0 +1,23 @@
+start<a&lt;b>3true7|c
+local throws at 0: start<a&lt;b>3true7|c
+local throws at 1: start<a&lt;b>3true7|c
+local throws at 2: start<a&lt;b>3true7|c
+start<a&lt;b>3true7|cp0-p1-p2
+number throws: start<a&lt;b>3true7|cp0-p1-p2
+start<a&lt;b>3true7|cp0-p1-p26:false
+432 0,true;1,false;2,false;3,false;4,false;5
+field throws at 0: [] / []
+field throws at 1: [] / []
+field throws at 2: [] / []
+p0.p1.p2|
+p0p14.5|
+ab&lt;ab2
+oldf[filled]!
+mgm[grown]|&lt;3
+mgm[grown]|&lt;3r[replaced]
+module throws at 0: mgm[grown]|&lt;3r[replaced]
+module throws at 1: mgm[grown]|&lt;3r[replaced][grown]
+module throws at 2: mgm[grown]|&lt;3r[replaced][grown][grown]
+mgm[grown]|&lt;3r[replaced][grown][grown]p0gp1p2
+olds|&lt;1 / [new inner]
+hshtrue

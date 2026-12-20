@@ -5,16 +5,19 @@
 //! buffer, which grows geometrically) instead of copying the whole string every time, which made
 //! a loop of appends quadratic.
 //!
-//! The text appended (everything after the leading read of `s`) is evaluated first, into a
-//! string of its own when it has several parts, and `s` is only touched once it is complete: a
-//! part that throws leaves `s` unchanged, as in JS. When that text may change `s` itself (it
-//! reads `s`, or calls code that could reach it), `s` keeps its old value alive while the text
-//! is evaluated (one count increment), as JS reads `s` before the right-hand side runs.
+//! The text appended (everything after the leading read of `s`) is evaluated first and `s` is
+//! only touched once all of it is: a part that throws leaves `s` unchanged, as in JS. Each part's
+//! value is held against the parts after it and then pushed onto `s` itself (no string in
+//! between) when every formatted part is a number or a boolean; otherwise the text is built into
+//! a string of its own first. When that text may change `s` itself (it reads `s`, or calls code
+//! that could reach it), `s` keeps its old value alive while the text is evaluated (one count
+//! increment), as JS reads `s` before the right-hand side runs.
 
 use std::collections::VecDeque;
 
 use velt_sema::hir::{self, Callee, Intrinsic, LocalId, TyId, TyKind};
 
+use super::assign_target::Pinned;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::sequence::Later;
 use super::template::{flatten, Part};
@@ -170,6 +173,22 @@ impl FnLower<'_, '_> {
             self.push_parts(&bp, rest);
             return unit();
         }
+        let element = matches!(place.kind, hir::ExprKind::Index { .. });
+        if !element && !matches!(rest, [Part::Text(_) | Part::Str(_)]) && self.evaluable_first(rest)
+        {
+            // Every part evaluated first, then pushed onto the target: a part that throws
+            // leaves the target as it was, and no string is built in between.
+            let values = self.eval_parts(rest);
+            if self.dead() {
+                return unit();
+            }
+            let p = self.place_expr(place);
+            let bp = self.addr(p);
+            for (part, v) in rest.iter().zip(values) {
+                self.push_part(&bp, part, v);
+            }
+            return unit();
+        }
         let text = match rest {
             [Part::Text(s)] => self.str_lit(s),
             [Part::Str(e)] => self.expr(e),
@@ -195,6 +214,9 @@ impl FnLower<'_, '_> {
         let first = self.place_expr(place);
         let old = self.share_value(Operand::Copy(first), ty);
         let old = self.own_value(old, ty);
+        if self.evaluable_first(rest) {
+            return self.keep_old_and_push(place, rest, old, pin, ty);
+        }
         let text = self.build_parts(rest, ty);
         if self.dead() {
             return unit();
@@ -232,6 +254,104 @@ impl FnLower<'_, '_> {
         };
         self.append_to(p, text);
         unit()
+    }
+
+    /// [`append_keeping_old`](Self::append_keeping_old) without a string in between: every part
+    /// is evaluated first (`old` holds the target's old value meanwhile), each string value
+    /// held also against putting the old value back (a part that read the target, `f() + s`,
+    /// keeps what it read), then the old value goes back and the parts are pushed onto it.
+    fn keep_old_and_push(
+        &mut self,
+        place: &hir::Expr,
+        rest: &[Part],
+        old: Operand,
+        pin: Option<Pinned>,
+        ty: TyId,
+    ) -> Operand {
+        let values = self.eval_parts(rest);
+        if self.dead() {
+            return unit();
+        }
+        // What putting the old value back writes: the target variable, or the memory of the
+        // object the target field lies in.
+        let restore = match &place.kind {
+            hir::ExprKind::Local(id, _) => Later {
+                locals: true,
+                only: Some(*id),
+                memory: false,
+            },
+            _ => Later {
+                locals: false,
+                only: None,
+                memory: true,
+            },
+        };
+        let values: Vec<_> = rest
+            .iter()
+            .zip(values)
+            .map(|(p, v)| match (p, v) {
+                (Part::Str(e), Some(v)) if self.may_be_target_slot(e, place) => {
+                    Some(self.hold(v, e.ty, restore))
+                }
+                (_, v) => v,
+            })
+            .collect();
+        let old = self.take_owned(old);
+        if let hir::ExprKind::Local(id, _) = &place.kind {
+            let p = self.place_expr(place);
+            self.drop_old(*id, &old);
+            self.store(p.clone(), old);
+            self.mark_init(*id);
+            let bp = self.addr(p);
+            for (part, v) in rest.iter().zip(values) {
+                self.push_part(&bp, part, v);
+            }
+            return unit();
+        }
+        // Formed again: the text may have replaced objects along the path. When it replaced
+        // the object the target lies in, the old value is dropped and the text goes nowhere.
+        let p = self.place_expr(place);
+        let o = old.clone();
+        let write = |this: &mut Self, p: Place| {
+            let prev = this.copy_to_temp(Operand::Copy(p.clone()), STR);
+            this.store(p.clone(), old);
+            this.drop_glue(Place::local(prev), ty);
+            let bp = this.addr(p);
+            for (part, v) in rest.iter().zip(values) {
+                this.push_part(&bp, part, v);
+            }
+        };
+        let skip = |this: &mut Self| {
+            let scratch = Place::local(this.copy_to_temp(o, STR));
+            this.drop_glue(scratch, ty);
+        };
+        self.write_pinned(pin, p, write, skip);
+        unit()
+    }
+
+    /// May the value of the string part `e`, read where it is, be the slot of `target`, which
+    /// putting the old value back overwrites? A variable target holds only its own reads (the
+    /// hold sees which local it is). For a field or a module-level `let`: a field of another
+    /// name, a variable that is not a reference to a slot elsewhere and a literal are not;
+    /// anything else may be (holding a call's result, a temporary of its own, costs nothing).
+    fn may_be_target_slot(&self, e: &hir::Expr, target: &hir::Expr) -> bool {
+        use hir::ExprKind as K;
+        match (&e.kind, &target.kind) {
+            (_, K::Local(..)) => true,
+            (
+                K::Call {
+                    callee: Callee::Intrinsic(Intrinsic::Share),
+                    args,
+                },
+                _,
+            ) if args.len() == 1 => self.may_be_target_slot(&args[0], target),
+            (K::Lit(_), _) => false,
+            (K::Local(id, _), _) => self.info[id.0 as usize].indirect,
+            (K::Field { index, .. }, K::Field { index: t, .. }) => index == t,
+            (K::Field { .. }, K::Global(_)) | (K::Global(_), K::Field { .. }) => false,
+            (K::Global(d), K::Global(t)) => d == t,
+            _ => true,
+        }
     }
 
     /// std's `strAppend(&p, text)` (std/lang/hooks/str_core.velt).

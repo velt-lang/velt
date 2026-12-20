@@ -1,0 +1,140 @@
+// check: no leaks
+// `s += a + f(b) + c` with parts that may throw evaluates every part first and then appends them
+// to the target one by one, with no string built in between (#5348): a part that throws leaves
+// the target as it was, a part that reads or replaces the target sees what JavaScript sees, and
+// numbers, booleans, templates and empty strings append their text. Targets: a local, a field,
+// a nested field, a module-level `let`, and fields of objects a part replaces.
+
+class Out {
+  text: string = "";
+}
+
+class Holder {
+  inner: Out = new Out();
+  label: string = "h";
+}
+
+let mod = "";
+let holder = new Holder();
+let shared = new Out();
+
+function esc(s: string): string {
+  if (s == "!") {
+    throw new Error("bad text");
+  }
+  return s.replace("<", "&lt;");
+}
+
+/** Part `at` of a text that throws at part `bad`. */
+function part(at: number, bad: number): string {
+  if (at == bad) {
+    throw new Error(`part ${at}`);
+  }
+  return `p${at}`;
+}
+
+function num(n: number): number {
+  if (n < 0) {
+    throw new Error("negative");
+  }
+  return n * 1.5;
+}
+
+function grow(): string {
+  mod += "[grown]";
+  return "g";
+}
+
+function replaceMod(): string {
+  mod = "[replaced]";
+  return "r";
+}
+
+function swapInner(): string {
+  holder.inner = new Out();
+  holder.inner.text = "[new inner]";
+  return "s";
+}
+
+function fillShared(): string {
+  shared.text = "[filled]";
+  return "f";
+}
+
+function local(): void {
+  let s = "start";
+  s += "<" + esc("a<b") + ">" + num(2) + true + "" + `${7}|${esc("c")}`;
+  console.log(s);
+  for (let bad = 0; bad < 4; bad++) {
+    try {
+      s += part(0, bad) + "-" + part(1, bad) + "-" + part(2, bad);
+    } catch (e) {
+      console.log(`local throws at ${bad}: ${s}`);
+    }
+  }
+  console.log(s);
+  try {
+    s += "x" + num(-1) + "y";
+  } catch (e) {
+    console.log(`number throws: ${s}`);
+  }
+  s += num(4) + ":" + false;
+  console.log(s);
+  let t = "";
+  for (let i = 0; i < 50; i++) {
+    t += esc(`${i}`) + "," + (i % 7 == 0) + ";";
+  }
+  console.log(t.length, t.slice(0, 40));
+}
+
+function fields(): void {
+  const o = new Out();
+  const h = new Holder();
+  for (let bad = 0; bad < 4; bad++) {
+    try {
+      o.text += part(0, bad) + "." + part(1, bad) + "." + part(2, bad) + "|";
+      h.inner.text += part(0, bad) + part(1, bad) + num(bad) + "|";
+    } catch (e) {
+      console.log(`field throws at ${bad}: [${o.text}] / [${h.inner.text}]`);
+    }
+  }
+  console.log(o.text);
+  console.log(h.inner.text);
+  // The parts read the target field.
+  o.text = "ab";
+  o.text += esc("<") + o.text + o.text.length;
+  console.log(o.text);
+  shared.text = "old";
+  shared.text += fillShared() + shared.text + "!";
+  console.log(shared.text);
+}
+
+function moduleLet(): void {
+  mod = "m";
+  mod += grow() + mod + "|" + esc("<") + 3;
+  console.log(mod);
+  mod += replaceMod() + mod + "";
+  console.log(mod);
+  for (let bad = 0; bad < 4; bad++) {
+    try {
+      mod += part(0, bad) + grow() + part(1, bad) + part(2, bad);
+    } catch (e) {
+      console.log(`module throws at ${bad}: ${mod}`);
+    }
+  }
+  console.log(mod);
+}
+
+function replacedHolder(): void {
+  holder.inner.text = "old";
+  const before = holder.inner;
+  holder.inner.text += swapInner() + "|" + esc("<") + 1;
+  console.log(before.text, "/", holder.inner.text);
+  holder.label += swapInner() + holder.label + true;
+  console.log(holder.label);
+}
+
+local();
+fields();
+moduleLet();
+replacedHolder();

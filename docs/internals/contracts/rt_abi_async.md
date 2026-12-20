@@ -873,11 +873,14 @@ buffer).
 
 Appending to a variable or field (`s += x`, `s = s + x`, `` s = `${s}${x}` ``, where the old
 value of `s` is dead after the assignment) uses the same in-place path on `s` itself: the text
-after the leading `s` is pushed straight onto `s` when no part of it can throw, else built into
-a builder of its own and appended with std's `strAppend` (rt_abi.md), so a throwing part
-leaves `s` unchanged. When the text may change `s` (it reads `s`, or calls code that could reach
-it), lowering shares the old value before evaluating it and puts it back afterwards, which
-leaves the count at 1 again unless the text kept a copy. Every push ends in one append
+after the leading `s` is pushed straight onto `s` when no part of it can throw. Otherwise every
+part is evaluated first (each held against the parts after it) and then pushed onto `s` when
+every formatted part is a number or a boolean (#5348), else the text is built into a builder of
+its own and appended with std's `strAppend` (rt_abi.md); either way a throwing part leaves `s`
+unchanged. When the text may change `s` (it reads `s`, or calls code that could reach it),
+lowering shares the old value before evaluating it and puts it back afterwards, which leaves the
+count at 1 again unless the text kept a copy; a part that read `s` itself is held against
+putting the old value back. Every push ends in one append
 routine (std's `append`, std/lang/string/append.velt, for `s += t` and every builder), which
 keeps the string's UTF-16 unit count, lone-surrogate count and form up to date per append in O(1) (the appended
 text's counts come from its value when it is a string, as in std's `strAppend`).
