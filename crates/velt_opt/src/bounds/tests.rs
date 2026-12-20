@@ -444,14 +444,73 @@ fn an_address_taken_local_proves_nothing() {
     assert_eq!(run_check(&p, 8, 0), run_check(&orig, 8, 0));
 }
 
-#[test]
-fn a_function_past_the_work_limit_is_not_analysed() {
-    // The same check, in a function padded with unreachable blocks and comparisons of fresh
-    // locals until blocks times tracked locals passes `MAX_WORK`: the analysis is skipped, so
-    // the check that it decides above stays.
+/// What a padded function (`padded`) holds besides its padding: in an unreachable block, a whole
+/// double compared with a constant (`whole`), and a call of an append (`append`, function 1 of
+/// the program, an append in `APPENDS`).
+#[derive(Clone, Copy)]
+struct Counts {
+    whole: bool,
+    append: bool,
+}
+
+/// Per function of a padded program: whether it is an append.
+const APPENDS: [bool; 2] = [false, true];
+
+/// `check_program`'s check, in a function padded with `pad` unreachable blocks and `pad` fresh
+/// locals compared with 7: assigned in the first block and compared in the check's block, so that
+/// all are live in the blocks between (`live_across`), or each compared where it is assigned (an
+/// index check's temporaries). Returns the padded program, the original and the check's block.
+fn padded(pad: usize, live_across: bool, counts: Counts) -> (Program, Program, BlockId) {
     let (mut p, b2) = check_program(126, false);
+    let orig = p.clone();
+    if counts.append {
+        let mut fb = FuncBuilder::internal("append", &[], Ty::Unit);
+        let b = fb.block();
+        fb.ret(b, Operand::Const(Const::Unit, Ty::Unit));
+        p.funcs.push(fb.finish());
+    }
     let f = &mut p.funcs[0];
-    let pad = MAX_WORK.isqrt() + 10;
+    if counts.whole || counts.append {
+        let at = f.blocks.len() as u32;
+        let mut stmts = vec![];
+        if counts.whole {
+            let (w, c) = (
+                Local(f.locals.len() as u32),
+                Local(f.locals.len() as u32 + 1),
+            );
+            for ty in [Ty::F64, Ty::Bool] {
+                f.locals.push(LocalDecl {
+                    ty,
+                    name: None,
+                    debug: None,
+                });
+            }
+            stmts.push(Stmt::Assign(
+                Place::local(w),
+                Rvalue::Use(float(0.0, Ty::F64)),
+            ));
+            stmts.push(Stmt::Assign(
+                Place::local(c),
+                bin(BinOp::Lt, copy_local(w), float(9.0, Ty::F64)),
+            ));
+        }
+        let term = if counts.append {
+            Terminator::Call {
+                callee: velt_vir::vir::Callee::Func(velt_vir::vir::FuncId(1)),
+                args: vec![],
+                dest: None,
+                next: BlockId(at + 1),
+                unwind: None,
+            }
+        } else {
+            Terminator::Goto(BlockId(at + 1))
+        };
+        f.blocks.push(velt_vir::vir::BasicBlock { stmts, term });
+        f.blocks.push(velt_vir::vir::BasicBlock {
+            stmts: vec![],
+            term: Terminator::Return(int(0, Ty::U64)),
+        });
+    }
     let first = f.locals.len() as u32;
     for _ in 0..pad {
         f.locals.push(LocalDecl {
@@ -467,13 +526,12 @@ fn a_function_past_the_work_limit_is_not_analysed() {
     }
     for i in 0..pad as u32 {
         let (x, t) = (Local(first + 2 * i), Local(first + 2 * i + 1));
-        f.blocks[0].stmts.insert(
-            0,
-            Stmt::Assign(
-                Place::local(t),
-                bin(BinOp::Lt, copy_local(x), int(7, Ty::U64)),
-            ),
+        let compare = Stmt::Assign(
+            Place::local(t),
+            bin(BinOp::Lt, copy_local(x), int(7, Ty::U64)),
         );
+        let at = if live_across { b2.0 as usize } else { 0 };
+        f.blocks[at].stmts.insert(0, compare);
         f.blocks[0].stmts.insert(
             0,
             Stmt::Assign(Place::local(x), Rvalue::Use(int(1, Ty::U64))),
@@ -484,8 +542,72 @@ fn a_function_past_the_work_limit_is_not_analysed() {
         });
     }
     f.locs.clear();
-    let blocks = f.blocks.len();
-    assert!(blocks * pad > MAX_WORK, "the padding passes the limit");
-    run(&[], &mut p.funcs[0]);
+    (p, orig, b2)
+}
+
+const COUNTS: Counts = Counts {
+    whole: true,
+    append: true,
+};
+
+#[test]
+fn a_function_past_the_work_limit_is_not_analysed() {
+    // Blocks times tracked locals live at once past `MAX_WORK`: the check stays, also in a
+    // function that counts in whole doubles and appends.
+    let pad = MAX_WORK.isqrt() + 10;
+    let (mut p, _, b2) = padded(pad, true, COUNTS);
+    assert!(p.funcs[0].blocks.len() * pad > MAX_WORK, "past the limit");
+    run_with(&[], &APPENDS, &mut p.funcs[0]);
     assert_eq!(decided(&p.funcs[0], b2), None);
+}
+
+#[test]
+fn a_function_past_the_tracked_limit_is_not_analysed() {
+    // Few live at once, but blocks times tracked locals past `MAX_TRACKED_WORK`: the check stays.
+    let pad = MAX_TRACKED_WORK.isqrt() + 10;
+    let (mut p, _, b2) = padded(pad, false, COUNTS);
+    assert!(p.funcs[0].blocks.len() * pad > MAX_TRACKED_WORK);
+    run_with(&[], &APPENDS, &mut p.funcs[0]);
+    assert_eq!(decided(&p.funcs[0], b2), None);
+}
+
+#[test]
+fn locals_live_for_a_block_or_two_leave_a_large_function_analysed() {
+    // As many tracked locals as past `MAX_WORK` live at once, each live only where it is
+    // assigned (an index check's temporaries), in a function that counts in whole doubles and
+    // appends: the check is decided.
+    let pad = MAX_WORK.isqrt() + 10;
+    let (mut p, orig, b2) = padded(pad, false, COUNTS);
+    assert!(p.funcs[0].blocks.len() * pad > MAX_WORK);
+    run_with(&[], &APPENDS, &mut p.funcs[0]);
+    assert_valid(&p);
+    assert!(decided(&p.funcs[0], b2).is_some());
+    for (len, b) in [(200, 60), (200, 73), (300, 172), (128, 0)] {
+        assert_eq!(run_check(&p, len, b), run_check(&orig, len, b));
+    }
+}
+
+#[test]
+fn a_large_function_without_whole_counters_and_appends_is_not_analysed() {
+    // Past `MAX_WORK` blocks times tracked locals, with few live at once: only a function with a
+    // whole double counter and an append's call is analysed (`worth_a_large_walk`).
+    let pad = MAX_WORK.isqrt() + 10;
+    for (whole, append, appends) in [
+        (false, false, &APPENDS[..]),
+        (true, false, &APPENDS[..]),
+        (false, true, &APPENDS[..]),
+        // The call's callee not an append.
+        (true, true, &[false, false][..]),
+        // Appends not known (`run`, before inlining).
+        (true, true, &[][..]),
+    ] {
+        let (mut p, _, b2) = padded(pad, false, Counts { whole, append });
+        assert!(p.funcs[0].blocks.len() * pad > MAX_WORK);
+        run_with(&[], appends, &mut p.funcs[0]);
+        assert_eq!(
+            decided(&p.funcs[0], b2),
+            None,
+            "whole {whole}, append {append}"
+        );
+    }
 }

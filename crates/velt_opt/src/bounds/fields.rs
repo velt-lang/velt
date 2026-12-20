@@ -82,6 +82,12 @@ pub(super) fn eq_of(cx: &Cx, st: &State, rv: &Rvalue) -> Option<(u32, i128)> {
         {
             Some((cx.signed_term(p.local.0), 0))
         }
+        // A whole double as `u64` is its view (`whole`).
+        Rvalue::Cast(Operand::Copy(p), Ty::U64)
+            if p.proj.is_empty() && cx.tracks(p.local.0) && cx.is_whole(p.local.0) =>
+        {
+            Some((cx.pos_term(p.local.0), 0))
+        }
         Rvalue::Binary(BinOp::Add, a, b) => {
             let ((t, c), k) = match (of(a), of(b)) {
                 (Some(x), None) => (x, constant(b)?),
