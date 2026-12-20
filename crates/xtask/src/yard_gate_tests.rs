@@ -162,3 +162,97 @@ fn ci_runs_the_gate_where_the_plan_says_and_waits_for_it() {
         assert!(ci.contains(want), "ci.yml lacks `{want}`");
     }
 }
+
+/// The `ci` job's step "every gate that ran passed" of ci.yml, as bash runs it, with each
+/// `${{ needs.<job>.result }}` given by `result`; and the jobs it names.
+fn gates_step(result: impl Fn(&str) -> &'static str) -> (String, Vec<String>) {
+    let ci = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci.yml"),
+    )
+    .unwrap()
+    .replace("\r\n", "\n");
+    let start = ci
+        .find("      - name: every gate that ran passed\n        run: |\n")
+        .expect("ci.yml: the ci job's step `every gate that ran passed`");
+    let body: Vec<&str> = ci[start..]
+        .lines()
+        .skip(2)
+        .take_while(|l| l.starts_with("          "))
+        .map(|l| &l[10..])
+        .collect();
+    let mut script = body.join("\n");
+    let mut jobs = vec![];
+    while let Some(at) = script.find("${{ needs.") {
+        let end = at + script[at..].find("}}").unwrap() + 2;
+        let expr = &script[at..end];
+        let job = expr
+            .trim_start_matches("${{ needs.")
+            .trim_end_matches(".result }}")
+            .to_string();
+        script = format!("{}{}{}", &script[..at], result(&job), &script[end..]);
+        jobs.push(job);
+    }
+    (script, jobs)
+}
+
+/// The loop parses as bash, passes when every gate passed or was skipped, fails on a failed
+/// one (a stray `\n` in it once made bash read a gate named `n`), and names every job the `ci`
+/// job waits for.
+#[test]
+fn the_ci_jobs_loop_over_the_gates_runs_in_bash() {
+    let Some(bash) = ["bash"].into_iter().find(|b| {
+        Command::new(b)
+            .args(["-c", "true"])
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }) else {
+        assert!(std::env::var_os("CI").is_none(), "no bash on this runner");
+        eprintln!("skipping: no bash");
+        return;
+    };
+    let run = |script: &str| Command::new(bash).args(["-c", script]).output().unwrap();
+    let (passed, jobs) = gates_step(|j| {
+        if j == "pr-golden" {
+            "skipped"
+        } else {
+            "success"
+        }
+    });
+    let out = run(&passed);
+    assert!(out.status.success(), "{passed}\n{}", text(&out));
+    let (failed, _) = gates_step(|j| {
+        if j == "pr-yardstick" {
+            "failure"
+        } else {
+            "success"
+        }
+    });
+    let out = run(&failed);
+    assert!(!out.status.success(), "{failed}");
+    assert!(
+        text(&out).contains("a gate failed: failure"),
+        "{}",
+        text(&out)
+    );
+    let ci = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci.yml"),
+    )
+    .unwrap();
+    let needs = ci
+        .split("\n  ci:\n")
+        .nth(1)
+        .and_then(|job| job.lines().find(|l| l.trim_start().starts_with("needs: [")))
+        .expect("ci.yml: the ci job's needs");
+    for job in needs
+        .trim()
+        .trim_start_matches("needs: [")
+        .trim_end_matches(']')
+        .split(',')
+    {
+        let job = job.trim();
+        assert!(
+            jobs.iter().any(|j| j == job),
+            "the gates loop lacks `{job}`"
+        );
+    }
+}
