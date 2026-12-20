@@ -1,0 +1,18 @@
+// velt/lang/hooks (tests): a worker's trim before a long sleep (sched_trim.velt), run by
+// `velt test std/`. Within a second of the last one, a trim doesn't run but cuts the sleep to end
+// when the next may: memory freed meanwhile (connections that just closed) would otherwise stay
+// resident for as long as an idle worker sleeps.
+import { describe, expect, it } from "velt/test";
+import * as tr from "velt/lang/hooks/sched_trim";
+
+describe("a worker's trim", () => {
+  it("cuts a sleep that comes within a second of the last trim", () => {
+    // The first call of the thread starts its clock, or trims, or cuts: the next one cuts.
+    tr.trim();
+    const cut = tr.trim();
+    expect(cut >= 1 && cut <= 1001).toBe(true);
+    // Never past the second after the last trim.
+    const again = tr.trim();
+    expect(again >= 1 && again <= cut).toBe(true);
+  });
+});
