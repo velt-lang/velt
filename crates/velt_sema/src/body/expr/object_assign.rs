@@ -213,9 +213,9 @@ impl FnCx<'_, '_> {
                 self.named_temp(&sname, s, &mut lets);
                 SourceCopy::Keys(keys)
             };
-            bound.push((src, sname, copy));
+            bound.push((src, sname, sty, copy));
         }
-        for (src, sname, copy) in bound {
+        for (src, sname, sty, copy) in bound {
             let keys = match copy {
                 SourceCopy::MaybeRecord => {
                     // A record target is the temporary `tname` (never written in place).
@@ -232,6 +232,10 @@ impl FnCx<'_, '_> {
                 }
                 SourceCopy::Keys(keys) => keys,
             };
+            // Each key's copy, then all of them in the order the source lists its keys
+            // (object_assign_order.rs). A present `undefined` a key's target can't hold fails
+            // before any of the source's keys is copied.
+            let mut copies = vec![];
             for (key, optional) in keys {
                 if let Some(fields) = &fields {
                     if !fields.contains(&key) {
@@ -363,8 +367,9 @@ impl FnCx<'_, '_> {
                         span,
                     },
                 };
-                self.stmt(&stmt, &mut lets);
+                copies.push((key, stmt));
             }
+            self.copy_in_order(&sname, sty, copies, span, &mut lets);
         }
         // The place itself, read after the writes, as the consumer wants it.
         let t_read = match &in_place {

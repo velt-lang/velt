@@ -226,6 +226,7 @@ mod numbers;
 mod object;
 mod object_arg_infer;
 mod object_assign;
+mod object_assign_order;
 pub(crate) mod object_builtins;
 mod object_copy;
 mod object_define;

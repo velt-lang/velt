@@ -1,0 +1,94 @@
+// `Object.assign` and spreads copy a source's keys in the order the source lists them (#5355):
+// a parsed object's in the order of its text, a literal's in the order it writes them. Targets:
+// a `Record`, an object whose optional keys become present, a class instance through setters.
+// Several sources with overlapping keys, keys that look like array indices. Expected output from
+// node 22 (the twin, .mjs).
+
+interface E {
+  a: number;
+  b: number;
+  c: number;
+}
+
+interface O {
+  a?: number;
+  b?: number;
+  c?: number;
+}
+
+interface N {
+  x: number;
+  "2": number;
+  "1": number;
+}
+
+class Logged {
+  log: string[] = [];
+  private _a = 0;
+  private _b = 0;
+  get a(): number {
+    return this._a;
+  }
+  set a(v: number) {
+    this.log.push(`a=${v}`);
+    this._a = v;
+  }
+  get b(): number {
+    return this._b;
+  }
+  set b(v: number) {
+    this.log.push(`b=${v}`);
+    this._b = v;
+  }
+}
+
+interface AB {
+  a: number;
+  b: number;
+}
+
+function keys(r: Record<string, number>): string {
+  return Object.keys(r).join(",");
+}
+
+function main() {
+  const parsed = JSON.parse<E>('{"c":3,"a":1,"b":2}');
+  console.log("parsed", Object.keys(parsed).join(","));
+
+  const r1 = Object.assign({} as Record<string, number>, parsed);
+  console.log("assign record", keys(r1));
+
+  const r2: Record<string, number> = { z: 0 };
+  Object.assign(r2, parsed);
+  console.log("assign into existing", keys(r2));
+
+  const second = JSON.parse<E>('{"b":20,"c":30,"a":10}');
+  const r3 = Object.assign({} as Record<string, number>, parsed, second);
+  console.log("two sources", keys(r3), r3["a"], r3["b"], r3["c"]);
+
+  const lit: E = { b: 2, c: 3, a: 1 };
+  const r4 = Object.assign({} as Record<string, number>, lit);
+  console.log("literal", keys(r4));
+
+  const r5 = { ...parsed };
+  console.log("spread", Object.keys(r5).join(","));
+
+  const r6 = { first: 0, ...parsed, last: 9 };
+  console.log("spread between", Object.keys(r6).join(","));
+
+  const o: O = {};
+  Object.assign(o, parsed);
+  console.log("optional target", Object.keys(o).join(","));
+
+  const n = JSON.parse<N>('{"x":0,"2":2,"1":1}');
+  const r7 = Object.assign({} as Record<string, number>, n);
+  console.log("index keys", keys(r7));
+
+  const ab = JSON.parse<AB>('{"b":2,"a":1}');
+  const l = new Logged();
+  Object.assign(l, ab);
+  console.log("setters", l.log.join(" "));
+
+  const r8 = Object.assign({} as Record<string, number>, { b: 1 }, parsed, { a: 5 });
+  console.log("overlap", keys(r8), r8["a"]);
+}

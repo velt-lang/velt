@@ -1,0 +1,11 @@
+parsed c,a,b
+assign record c,a,b
+assign into existing z,c,a,b
+two sources c,a,b 10 20 30
+literal b,c,a
+spread c,a,b
+spread between first,c,a,b,last
+optional target c,a,b
+index keys 1,2,x
+setters b=2 a=1
+overlap b,c,a 5

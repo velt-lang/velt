@@ -250,7 +250,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `Object.keys(obj)` of a checked value.
-    fn object_keys(&mut self, obj: hir::Expr, span: Span) -> hir::Expr {
+    pub(super) fn object_keys(&mut self, obj: hir::Expr, span: Span) -> hir::Expr {
         if self.record_args(obj.ty).is_some() {
             return self.record_call(obj, velt_common::std_key!(record_key_names), &[], span);
         }
