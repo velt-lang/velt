@@ -4,11 +4,8 @@
 use super::*;
 
 /// Most lowering passes the counted-type fixpoint may take (boxing/): each pass adds types,
-/// and the closure computed after a pass already contains everything its facts imply. A
-/// program that proxies a `Map` and calls through `any` makes std's classes proxiable one
-/// layer per pass (rule 1 of the proxy design): through a server's HTTP stack that takes 12
-/// passes (#5218, #5264).
-const MAX_BOXING_PASSES: usize = 16;
+/// and the closure computed after a pass already contains everything its facts imply.
+const MAX_BOXING_PASSES: usize = 8;
 /// Passes `lower_program` may take: the fixpoint's, and one more without the `await` steps.
 const MAX_PASSES: usize = MAX_BOXING_PASSES + 1;
 
