@@ -54,7 +54,23 @@ function holder(o: any): string {
     return `caught ${e instanceof TypeError}`;
   }
 }
+// The array's live view, every element read by a conversion nobody catches, so its mirror is
+// full; then an element of the original replaced by one that is not a `Leaf`: a caught
+// conversion of the array is that view, and checks the elements its mirror holds too (#5312).
+function stale(): string {
+  const arr: any[] = [leaf(1, "w"), leaf(2, "w"), leaf(3, "w")];
+  const first = (arr as any) as Leaf[];
+  let t0 = 0;
+  for (const l of first) {
+    t0 += l.v;
+  }
+  arr[1] = "bad";
+  const before = list(arr);
+  arr[1] = leaf(5, "w");
+  return `${t0} ${before} ${list(arr)}`;
+}
 for (let i = 0; i < 2; i++) {
+  console.log(stale());
   console.log(list([leaf(1, "w"), leaf(2, "w")] as any[]));
   console.log(list([leaf(1, "w"), leaf("x", "w")] as any[]));
   console.log(list([leaf("x", "w"), leaf(1, "w")] as any[]));
