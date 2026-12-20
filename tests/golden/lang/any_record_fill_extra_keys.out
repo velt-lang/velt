@@ -1,0 +1,5 @@
+{ a: 1 }
+undefined 1 default
+2 1 default,head
+2 1 default,head,foot
+2 1 default,head
