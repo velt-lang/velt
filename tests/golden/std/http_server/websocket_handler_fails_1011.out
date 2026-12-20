@@ -1,0 +1,8 @@
+serveHttp ok text:echo ok close:1000
+serveHttp throw text:echo throw close:1011
+serveHttp panic text:echo panic close:1011
+serveHttp ok text:echo ok close:1000
+serve /ok text:echo ok close:1000
+serve /throw close:1011
+serve /panic close:1011
+serve /ok text:echo ok close:1000

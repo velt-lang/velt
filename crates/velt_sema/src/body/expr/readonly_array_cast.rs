@@ -65,6 +65,16 @@ impl FnCx<'_, '_> {
                 Err(h) => ReadonlyCast::Refused(h),
             };
         }
+        // A tuple with a spread of a type parameter (`[X, ...A]` in a generic body): a view of
+        // each instantiation's tuple through an `any`, as `t as unknown as readonly U[]` makes
+        // one, when every element it may hold fits `U` (`tuple_rest_reads.rs`).
+        if self.tuple_rest_fits(h.ty, u) {
+            let wide = self.cx.ty.array(u);
+            return match self.through_any(h, wide) {
+                Ok(c) => self.readonly_from(c, core, exp),
+                Err(h) => ReadonlyCast::Other(h),
+            };
+        }
         let TyKind::Array(t) = *self.cx.ty.kind(h.ty) else {
             return ReadonlyCast::Other(h);
         };

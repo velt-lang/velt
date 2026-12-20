@@ -36,12 +36,23 @@ impl FnLower<'_, '_> {
             true => self.presence_place(place, &p),
             false => None,
         };
+        // A class's declared field: its rank goes (class_order.rs).
+        let class = match (is_field_absent(value), &place.kind) {
+            (true, hir::ExprKind::Field { base, index, .. }) => {
+                let bt = self.sub(base.ty);
+                self.cx.is_class(bt).then_some((bt, *index, p.clone()))
+            }
+            _ => None,
+        };
         self.store_assigned(place, p, v, ty, shared, drops);
         if let Some(fp) = flag {
             self.assign(
                 fp,
                 Rvalue::Use(Operand::Const(Const::Bool(false), Ty::Bool)),
             );
+        }
+        if let Some((bt, index, fp)) = class {
+            self.class_order_deleted(&fp, bt, index);
         }
     }
 

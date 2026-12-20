@@ -452,6 +452,7 @@ fn interface_field(f: &ast::ObjectTypeField) -> ast::Field {
         is_private: false,
         is_static: false,
         decorators: vec![],
+        declared_only: false,
         span: f.span,
     }
 }

@@ -8,8 +8,9 @@
 // writes the result once, at its final size:
 // - ASCII text of up to 23 bytes into the three words of an inline string (no call, nothing
 //   allocated);
-// - longer text without a lone surrogate copied into a builder allocated at that size, its bytes
-//   then committed at once (the builder counts the code units of text that is not ASCII);
+// - longer text without a lone surrogate copied into a heap buffer allocated at that size (with
+//   the header of text that is not ASCII), which becomes the result with the code units the
+//   first pass summed;
 // - text with a lone surrogate, and short text that is not ASCII, appended piece by piece to a
 //   builder, whose appends join a high surrogate that ends one piece with a low one that starts
 //   the next into their character (append.velt), as JavaScript's join has it. Only a
@@ -36,12 +37,13 @@ import {
   strBorrowedWords,
   strByteLen,
   strDataAddress,
+  strFromWords,
   strLen,
-  strWord0,
 } from "velt/lang/intrinsics";
 import { tailWord, wordAt } from "velt/lang/hooks/str_key";
 import { strIsWellFormed } from "velt/lang/string/well_formed";
-import { commitBuilder } from "velt/lang/string/builder";
+import { allocBuffer, loneField } from "velt/lang/string/buffer_alloc";
+import { FIELD, OFFSET_SHIFT, SLICE } from "velt/lang/string/value_bits";
 
 /** The size of a string value, the stride of an array of strings. */
 const STR_SIZE: usize = 24;
@@ -76,6 +78,18 @@ function lenAt(at: usize): usize {
   }
   // SAFETY: as above.
   return (unsafe { addressLoad<u64>(at + 8) } & 0xffffffff) as usize;
+}
+
+/** The UTF-16 code units of the string value at `at`: byte 22 of an inline wide value, the high
+ * half of the second word of a static or heap one. */
+function unitsAt(at: usize): usize {
+  // SAFETY: as above.
+  const w2 = unsafe { addressLoad<u64>(at + 16) };
+  if ((w2 & INLINE) != 0) {
+    return (w2 & INLINE_WIDE) != 0 ? ((w2 >> 48) & 0xff) as usize : ((w2 >> 56) & 0x1f) as usize;
+  }
+  // SAFETY: as above.
+  return (unsafe { addressLoad<u64>(at + 8) } >> 32) as usize;
 }
 
 /** Is the string value at `at` ASCII (as many code units as bytes)? */
@@ -120,15 +134,26 @@ function viewAt(at: usize): string {
 
 /**
  * Does the string value at `at`, which is not ASCII, hold no lone surrogate? An inline value's
- * flag (bit 61 of its third word) is clear when it holds none. The bytes of another hold none
- * where none is `ED`, the lead byte of U+D000..U+DFFF (in canonical WTF-8 a lone surrogate is
- * `ED A0..BF xx`): a word at a time; where one is, std's check decides.
+ * flag (bit 61 of its third word) is clear when it holds none. A heap value's buffer, which has a
+ * header since its text is not ASCII, holds none when the header counts none (a builder's or a
+ * join's result, say; the count is of its whole buffer, so of a slice's piece of it too, as
+ * text_parts.velt `loneOf` reads it). The bytes of another hold none where none is `ED`, the lead
+ * byte of U+D000..U+DFFF (in canonical WTF-8 a lone surrogate is `ED A0..BF xx`): a word at a
+ * time; where one is, std's check decides.
  */
 function wellFormedAt(at: usize): bool {
   // SAFETY: as above.
   const w2 = unsafe { addressLoad<u64>(at + 16) };
   if ((w2 & INLINE) != 0 && (w2 & INLINE_LONE) == 0) {
     return true;
+  }
+  if ((w2 & INLINE) == 0 && w2 != 0) {
+    // SAFETY: as above.
+    const w0 = unsafe { addressLoad<u64>(at) };
+    const buffer = w2 < SLICE ? w0 : w0 - ((w2 >> OFFSET_SHIFT) & FIELD);
+    if (loneField(buffer as usize) == 0) {
+      return true;
+    }
   }
   if ((w2 & INLINE) == 0 && noEdIn(dataAt(at), lenAt(at))) {
     return true;
@@ -177,12 +202,17 @@ export function joinAt(parts: usize, count: usize, sep: string): string {
   const sepLen = strByteLen(sep);
   const gaps = (count - 1) as u64;
   let total = sepLen == 0 || gaps <= MAX_LEN / (sepLen as u64) ? (sepLen as u64) * gaps : TOO_LONG;
-  let ascii = strLen(sep) == sepLen;
+  const sepUnits = strLen(sep);
+  let ascii = sepUnits == sepLen;
   let wellFormed = ascii || strIsWellFormed(sep);
+  // The result's UTF-16 units, summed here so the commit counts nothing (#5208). Units are at
+  // most bytes, so the sum stays at or below `total`.
+  let units = (sepUnits as u64) * gaps;
   let i: usize = 0;
   while (i < count) {
     const at = parts + i * STR_SIZE;
     total += lenAt(at) as u64;
+    units += unitsAt(at) as u64;
     if (!asciiAt(at)) {
       ascii = false;
       wellFormed = wellFormed && wellFormedAt(at);
@@ -200,13 +230,11 @@ export function joinAt(parts: usize, count: usize, sep: string): string {
   if (total <= INLINE_MAX) {
     return shortAscii(parts, count, sep);
   }
-  // Pass 2, longer text: copied into the builder's buffer.
-  let out = "";
-  out = hookCall("strbuf_new", total);
-  // A builder made with a capacity above 23 is a heap buffer allocated up front with nothing in
-  // it (rt_abi_async.md, `strbuf_new`): its data starts at word 0 (rt_abi.md "Strings")
-  // and has room for `total` bytes, written before the commit.
-  const dst = strWord0(out) as usize;
+  // Pass 2, longer text: copied into a heap buffer of exactly `total` bytes, which becomes the
+  // result. Text that is not ASCII has the header such a buffer carries (rt_abi.md "Strings"),
+  // allocated with it: its lone-surrogate count 0, since none is in the text. Through a builder,
+  // a buffer without one was allocated, filled, and then copied into one with a header.
+  const dst = allocBuffer(total as usize, !ascii);
   const sepAt = strDataAddress(sep);
   let pos: usize = 0;
   i = 0;
@@ -221,10 +249,9 @@ export function joinAt(parts: usize, count: usize, sep: string): string {
     pos += n;
     i += 1;
   }
-  const isAscii: u8 = ascii ? 1 : 0;
-  commitBuilder(out, total as usize, isAscii != 0);
-  // A builder above 23 bytes is the heap string itself: finishing it would only move it.
-  return out;
+  // SAFETY: the new buffer's only reference, handed to the string: `total` bytes of text, all
+  // written above, of `units` UTF-16 units, at its capacity.
+  return unsafe { strFromWords(dst as u64, (units << 32) | total, total) };
 }
 
 /**

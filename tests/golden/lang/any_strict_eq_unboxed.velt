@@ -1,0 +1,75 @@
+// `x === v` of an `any` and a boolean, a string literal, a symbol or `null` compares without a
+// box for `v` (any_eq_unboxed.rs): every holder type, both sides, `!==`, and the order operands
+// are read in.
+const Comment = Symbol("Comment");
+const Text = Symbol.for("Text");
+
+let flag = false;
+
+function flip(): any {
+  flag = !flag;
+  return flag;
+}
+
+let sym: symbol = Comment;
+
+function nextSym(): any {
+  sym = Text;
+  return Comment;
+}
+
+function show(label: string, xs: any[]): void {
+  const t: boolean[] = [];
+  const f: boolean[] = [];
+  const c: boolean[] = [];
+  const n: boolean[] = [];
+  const s: boolean[] = [];
+  for (const x of xs) {
+    t.push(x === true);
+    f.push(false === x);
+    c.push(x === Comment);
+    n.push(x === null);
+    s.push(x !== "abc");
+  }
+  console.log(label, t.join(","), f.join(","), c.join(","), n.join(","), s.join(","));
+}
+
+function main() {
+  const local = Symbol("local");
+  const maybe: (boolean | undefined)[] = [true, undefined];
+  const xs: any[] = [
+    true,
+    false,
+    maybe[0],
+    maybe[1],
+    1,
+    0,
+    "true",
+    "abc",
+    "ab" + "c",
+    null,
+    undefined,
+    Comment,
+    Text,
+    local,
+    {},
+  ];
+  show("all", xs);
+  console.log(
+    xs.map((x: any): boolean => x === undefined).join(","),
+    xs.map((x: any): boolean => undefined !== x).join(","),
+  );
+  const t: any = Text;
+  console.log(t === Text, Text === t, t === Comment, t === local, local === t);
+  const u: any = Symbol.for("Text");
+  console.log(u === Text, u !== Text);
+  // Order: the left operand is read before the right one runs.
+  flag = false;
+  console.log(flag === flip(), flag);
+  console.log(flip() === flag, flag);
+  sym = Comment;
+  console.log(sym === nextSym(), sym === Text);
+  const b = true;
+  const yes: any = true;
+  console.log(b === yes, yes === b, yes !== b);
+}

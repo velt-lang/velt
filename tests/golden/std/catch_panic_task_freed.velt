@@ -1,5 +1,5 @@
 // check: no leaks
-// requires: unix
+// requires: unwinding
 // A spawned task whose root panics under `catchPanic` is freed with its last reference, as any
 // task (#2818): the executor kept each one for good, a block for every panic of a handler that
 // spawns its work. Also one nobody joins, and one that panics while a promise it started still

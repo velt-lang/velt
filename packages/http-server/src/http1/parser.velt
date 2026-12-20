@@ -17,10 +17,16 @@ const CR: u8 = 13;
 const LF: u8 = 10;
 /// Room past the data, so a 16-byte load at any byte of it stays inside the buffer.
 const SLACK: i64 = 16;
-/// The buffer a connection starts with; it grows for a request that does not fit.
-const INITIAL: i64 = 16384;
+/// The buffer a connection starts with (most heads fit): it grows for a request that does not
+/// fit, and for input that fills it (`filled`), and goes back to this size when the connection
+/// is idle again after growing past `SHRINK_ABOVE`. A connection held open costs little memory.
+const INITIAL: i64 = 2048;
 /// Read at least this much at a time.
-const MIN_READ: i64 = 4096;
+const MIN_READ: i64 = 1024;
+/// A read that filled its room asks for twice the buffer next time, up to this much.
+const MAX_READ: i64 = 65536;
+/// A buffer above this is replaced by an `INITIAL` one when all of it was taken.
+const SHRINK_ABOVE: i64 = 16384;
 
 /// A connection's read buffer and the requests in it.
 export class Parser {
@@ -30,6 +36,9 @@ export class Parser {
   end: i64 = 0;
   /// The head's end was searched for up to here.
   private scanned: i64 = 0;
+  /// The last read filled all the room it had: more may be coming (an upload), so the next
+  /// read gets a larger buffer.
+  private filled: bool = false;
   /// The request being answered points into `buf` (its `Head`): until `release()`, reads must
   /// not move or overwrite what was read before them.
   private held: bool = false;
@@ -52,14 +61,29 @@ export class Parser {
       this.pos = 0;
       this.end = 0;
       this.scanned = 0;
+      if ((this.buf.length as i64) > SHRINK_ABOVE + SLACK && !this.filled) {
+        this.buf = Buffer.alloc((INITIAL + SLACK) as usize);
+      }
     }
-    if (this.end + MIN_READ + SLACK > (this.buf.length as i64)) {
-      this.room(MIN_READ);
+    let want = MIN_READ;
+    if (this.filled) {
+      // As much as the whole buffer held: `room` doubles it (up to `MAX_READ` of room).
+      const more = this.buf.length as i64;
+      want = more < MAX_READ ? more : MAX_READ;
+    }
+    if (this.end + want + SLACK > (this.buf.length as i64)) {
+      this.room(want);
     }
     const limit = (this.buf.length as i64) - SLACK;
     const n = conn.tryRead(this.buf, this.end as number, limit as number);
+    this.filled = false;
     if (n != null && n > 0) {
       this.end += n as i64;
+      this.filled = this.end == limit;
+    } else if (this.end == 0 && !this.held && (this.buf.length as i64) > SHRINK_ABOVE + SLACK) {
+      // Nothing came and nothing is left: the connection waits idle, and after an upload that
+      // grew the buffer, it waits with a small one.
+      this.buf = Buffer.alloc((INITIAL + SLACK) as usize);
     }
     return n;
   }

@@ -136,6 +136,11 @@ pub(crate) enum Glue {
     ManyCheck,
     /// `ManyCheck`'s strict walk, for a function in `shared(...)` (many.rs).
     ManyCheckStrict,
+    /// `ManyCheck`'s scoped walk, past the plain walk's budget (many.rs, #2438).
+    ManyCheckScoped,
+    /// The scoped walk's check of a boxed value's contents, given the box: an entry the walk's
+    /// work list calls (many.rs).
+    ManyBoxScoped,
     Trace,
     TraceIn,
     /// The trace glue of exactly a class with a vtable, in its table (trace_dyn.rs).
@@ -190,9 +195,14 @@ pub(crate) enum Glue {
     /// `(data, desc, out)`: as `AnyNumericOrError`, for a write through `any`: a number the
     /// integer type can't hold stops too (any_number.rs).
     AnyNumericExact,
-    /// `(data, desc, out)`: the slow path of an `any` converted to the type, taking the `any`
-    /// and writing the value or stopping with the `TypeError` (any_unbox_slow.rs).
+    /// `(data, desc, out, memo)`: the slow path of an `any` converted to the type, taking the
+    /// `any` and writing the value or stopping with the `TypeError` (any_unbox_slow.rs); `memo`
+    /// is the word of the calling conversion's memo (any_memo.velt), or null in the outermost.
     AnyUnbox,
+    /// `(data, desc, out, memo, msg) -> ok`: as `AnyUnbox`, giving back `false` and the
+    /// `TypeError`'s message at `msg` instead of stopping, for a `catch` of the caller to take
+    /// (#4712).
+    AnyUnboxTry,
     JsText,
     ViewDrop,
     MirrorDrop,
@@ -255,6 +265,8 @@ impl Glue {
             Glue::DynTransfer => "dyntransfer",
             Glue::ManyCheck => "manycheck",
             Glue::ManyCheckStrict => "manycheckstrict",
+            Glue::ManyCheckScoped => "manycheckscoped",
+            Glue::ManyBoxScoped => "manyboxscoped",
             Glue::Trace => "trace",
             Glue::TraceIn => "tracein",
             Glue::ObjTrace => "objtrace",
@@ -291,6 +303,7 @@ impl Glue {
             Glue::Uncaught => "uncaught",
             Glue::AnyNumericExact => "anynumericexact",
             Glue::AnyUnbox => "anyunbox",
+            Glue::AnyUnboxTry => "anyunboxtry",
             Glue::JsText => "jstext",
             Glue::ViewDrop => "viewdrop",
             Glue::MirrorDrop => "mirrordrop",
@@ -316,6 +329,7 @@ impl Glue {
             | Glue::TransferRoot
             | Glue::ManyCheck
             | Glue::ManyCheckStrict
+            | Glue::ManyCheckScoped
             | Glue::ViewDrop
             | Glue::MirrorDrop
             | Glue::CellRelease => (vec![Ptr], Unit),
@@ -328,6 +342,7 @@ impl Glue {
             | Glue::DynClone
             | Glue::DynShare
             | Glue::ObjTransfer
+            | Glue::ManyBoxScoped
             | Glue::DynTransfer => (vec![Ptr], Ptr),
             Glue::Format | Glue::ObjFormat | Glue::DynFormat => (vec![Ptr, Ptr, U32], Unit),
             Glue::Eq | Glue::Same | Glue::SameValue | Glue::KeySame | Glue::BitsEq => {
@@ -357,9 +372,11 @@ impl Glue {
             Glue::FnLength => (vec![Ptr], F64),
             Glue::FnName => (vec![Ptr, Ptr], Unit),
             Glue::FnKind => (vec![Ptr], U8),
-            Glue::AnyNumericOrError | Glue::AnyNumericExact | Glue::AnyUnbox => {
-                (vec![Ptr, Ptr, Ptr], Unit)
-            }
+            Glue::AnyNumericOrError | Glue::AnyNumericExact => (vec![Ptr, Ptr, Ptr], Unit),
+            // The `any`'s data and descriptor, the target, and the memo's word (any_memo.velt).
+            Glue::AnyUnbox => (vec![Ptr, Ptr, Ptr, Ptr], Unit),
+            // As `AnyUnbox`, then where the message goes: `false` when the conversion failed.
+            Glue::AnyUnboxTry => (vec![Ptr, Ptr, Ptr, Ptr, Ptr], Bool),
             Glue::AnyNumberError | Glue::Uncaught => (vec![Ptr], Unit),
             Glue::JsText => (vec![Ptr, Ptr], Unit),
             Glue::ObjToString => (vec![Ptr, Ptr, Bool], Bool),
@@ -407,6 +424,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.many_strict = true;
                 lw.many_check_body(args[0], ty);
             }
+            Glue::ManyCheckScoped => {
+                lw.many_scoped = true;
+                lw.many_check_body(args[0], ty);
+            }
+            Glue::ManyBoxScoped => lw.many_box_scoped_body(args[0], ty),
             Glue::Trace => lw.trace_body(args[0], args[1], args[2], ty),
             Glue::TraceIn => lw.trace_in_body(args[0], args[1], args[2], ty),
             Glue::ObjTrace => lw.obj_trace_body(args[0], args[1], args[2], ty),
@@ -447,7 +469,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             Glue::AnyNumberError => lw.any_type_error(a(0), ty),
             Glue::Uncaught => lw.uncaught_body(args[0], ty),
-            Glue::AnyUnbox => lw.any_unbox_body(args[0], args[1], args[2], ty),
+            Glue::AnyUnbox => lw.any_unbox_body(args[0], args[1], (args[2], args[3]), ty),
+            Glue::AnyUnboxTry => lw.any_unbox_try_body(&args, ty),
             Glue::JsText => lw.js_text_body(args[0], a(1), ty),
             Glue::ViewDrop => lw.view_drop_body(args[0], ty),
             Glue::CellRelease => {
@@ -468,6 +491,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut f = lw.finish(sym, params, ret);
         // Out of line, so the drop glue that calls it inlines as it did without it.
         if matches!(g, Glue::AnyArrayLoop) {
+            f.inline = vir::Inline::Never;
+        }
+        // Its failures return to the caller rather than stop: inlined, its slow path would sit
+        // in the caller's hot code, as `AnyUnbox`'s doesn't (#4712).
+        if matches!(g, Glue::AnyUnboxTry) {
             f.inline = vir::Inline::Never;
         }
         f

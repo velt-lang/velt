@@ -1,0 +1,55 @@
+// A tuple with a spread of a type parameter (`[X, ...A]` in a generic body) where a read-only
+// array is expected: a view of each instantiation's tuple, as `t as unknown as readonly
+// unknown[]` makes one, when every element it may hold fits the array's element type. Also as
+// a function's result (a getter of such a tuple) and in an overload signature whose
+// implementation takes a getter of `readonly unknown[]` (sigx's useData, #379). Node twin:
+// tuple_rest_readonly_array.mjs.
+function count<A extends unknown[]>(t: [string, ...A]): string {
+  const u: readonly unknown[] = t;
+  t[0] = t[0] + "!";
+  return `${u.length} ${String(u[0])} ${String(u[u.length - 1])}`;
+}
+console.log(count(["a", 1, true]), count(["b"]));
+
+function fromReadonly<A extends readonly unknown[]>(t: readonly [string, ...A], last: string): number {
+  const u: readonly any[] = t;
+  return u.length + last.length;
+}
+console.log(fromReadonly(["a", 2], "xy"));
+
+function bounded<A extends number[]>(t: [string, ...A]): string {
+  const u: readonly (string | number)[] = t;
+  return u.map((x) => typeof x).join(",");
+}
+console.log(bounded(["a", 1, 2]));
+
+function viaGetter<A extends unknown[]>(get: () => [string, ...A] | false): number {
+  const h: () => readonly unknown[] | false = get;
+  const r = h();
+  return r ? r.length : -1;
+}
+console.log(viaGetter<[number]>(() => ["a", 1]), viaGetter<[number]>(() => false));
+
+type Falsy = null | undefined | false | "";
+type KeyJson = string | number | boolean | null | readonly KeyJson[];
+type KeyTuple = readonly KeyJson[];
+interface Ref<A extends KeyTuple = KeyTuple, R = unknown> {
+  (...args: A): R | Promise<R>;
+  __key: string;
+}
+function useData<A extends KeyTuple, R>(key: () => readonly [Ref<A, R>, ...A] | Falsy): string;
+function useData(key: string): string;
+function useData(keyArg: string | (() => readonly unknown[] | Falsy)): string {
+  if (typeof keyArg === "string") {
+    return "static " + keyArg;
+  }
+  const k = keyArg();
+  if (!k) {
+    return "idle";
+  }
+  return "tuple " + k.length;
+}
+const add: Ref<[number], number> = Object.assign((n: number) => n + 1, { __key: "s/add" });
+console.log(useData("a"));
+console.log(useData<[number], number>(() => [add, 2]));
+console.log(useData<[number], number>(() => false));

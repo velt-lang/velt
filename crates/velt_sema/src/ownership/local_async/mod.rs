@@ -57,6 +57,7 @@ mod graph;
 mod instances;
 mod keyed;
 mod labels;
+mod leftovers;
 mod reach;
 mod record;
 mod reports;
@@ -105,6 +106,11 @@ pub(crate) struct Crossing {
 /// Decide which async closures are local, mark them (`FnDef::shares_captures`), and report the
 /// non-local ones that modify a captured variable.
 pub(crate) fn infer_local_async(cx: &mut Ctx) {
+    leftovers::std_then_program(cx, infer_local_async_walked);
+}
+
+/// [`infer_local_async`] over the std code the program has.
+fn infer_local_async_walked(cx: &mut Ctx) {
     crate::body::lazy_std::prepare_walk(cx);
     cx.crossing_callbacks.clear();
     cx.in_shared.clear();

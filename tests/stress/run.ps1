@@ -34,12 +34,30 @@ if (-not $env:VELT_STD) { $env:VELT_STD = Join-Path $root "std" }
 New-Item -ItemType Directory -Force -Path (Join-Path $out "bin"), (Join-Path $out "fail") | Out-Null
 
 $programs = @()
+$netPrograms = @()
 foreach ($f in Get-ChildItem -Path $here -Filter "*.velt") {
   $name = $f.BaseName
   if ($name -eq "common" -or $name -eq "package") { continue }
   if ($only.Count -gt 0 -and -not ($only -contains $name)) { continue }
   if ((Get-Content $f.FullName -TotalCount 3) -match "^// requires: unix") { continue }
   $programs += $name
+  if (Select-String -Path $f.FullName -Pattern 'from "velt/(net|http)' -Quiet) { $netPrograms += $name }
+}
+
+# Each closed client connection keeps its local port in TIME_WAIT for a while (a minute or two on
+# Windows), and a run of tcp or http opens about a thousand. Back to back, the runs used up
+# Windows' dynamic port range (16,384 ports) and `connect` failed with os error 10048 (address
+# in use) after about 17 runs: the OS's pool, not the run time, was the limit. Before a program
+# that connects, wait (bounded) until fewer than $twLimit ports are in TIME_WAIT.
+$twLimit = if ($env:STRESS_TIME_WAIT_LIMIT) { [int]$env:STRESS_TIME_WAIT_LIMIT } else { 10000 }
+function Wait-PortPool {
+  $until = (Get-Date).AddSeconds(300)
+  while ($true) {
+    # netstat, not Get-NetTCPConnection: that takes tens of seconds with 15,000 sockets.
+    $n = @(netstat -an -p tcp | Select-String -SimpleMatch "TIME_WAIT").Count
+    if ($n -lt $twLimit -or (Get-Date) -ge $until) { return }
+    Start-Sleep -Seconds 2
+  }
 }
 if ($programs.Count -eq 0) { Write-Host "stress: no program selected"; exit 2 }
 Write-Host "stress: $($programs -join ' '); modes: $($modes -join ' '); $minutes min; threads: $($threadsList -join ' ')"
@@ -89,6 +107,7 @@ while ((Get-Date) -lt $end) {
             VELT_RESCUE = $rescue; VELT_RC_STATS = "1"
           }
           if ($mode -eq "debug") { $envs["VELT_DEBUG_ALLOC"] = "1" }
+          if ($netPrograms -contains $name) { Wait-PortPool }
           foreach ($k in $envs.Keys) { Set-Item -Path "env:$k" -Value $envs[$k] }
           $exe = Join-Path $out "bin/$name-$mode.exe"
           $p = Start-Process -FilePath $exe -NoNewWindow -PassThru `

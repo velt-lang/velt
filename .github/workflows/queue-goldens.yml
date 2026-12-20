@@ -328,10 +328,10 @@ jobs:
       matrix:
         shard: ${{ fromJSON(inputs.wasm_shards) }}
     runs-on: ${{ inputs.os }}
-    # About 12 minutes on Windows (two of the test's 8 parts of about 330 s, side by side), plus
-    # setup; macOS runs two parts per shard on 3 vCPUs too (with four, its test runs took 25
-    # minutes and the slower job reached this limit, 2026-11-22). Linux's shard 2 of 4 took 32
-    # minutes on a quiet day and passed 40 on busy runners (2026-12-14).
+    # Each job runs its share of the test's 16 parts side by side, plus setup. With 8 parts in 4
+    # jobs, Windows's test runs took 42 to 53 minutes and macOS's up to 49 (the nightly of
+    # 2026-12-19); Windows now has 8 jobs (`WASM_SHARDS`). Linux's shard 2 of 4 took 32 minutes on
+    # a quiet day and passed 40 on busy runners (2026-12-14).
     timeout-minutes: 60
     permissions:
       contents: read

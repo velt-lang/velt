@@ -131,6 +131,11 @@ export const RECORD_AT = Symbol("recordAt");
 export const RECORD_DECODED = Symbol("recordDecoded");
 /** `Record`: what `delete` does for the compiler. */
 export const RECORD_DELETE = Symbol("recordDelete");
+/**
+ * `Record`: `delete` of a key in the copy a rest pattern makes (`const { children, ...rest } = props`),
+ * which no one else holds and no live walk has started on.
+ */
+export const RECORD_DELETE_FRESH = Symbol("recordDeleteFresh");
 /** `Record`: what `entries` does for the compiler. */
 export const RECORD_ENTRIES = Symbol("recordEntries");
 /** `Record`: the map of a record's string-keyed entries, which generated comparisons compare. */
@@ -151,6 +156,12 @@ export const RECORD_IN_ANY = Symbol("recordInAny");
 export const RECORD_IS_NULL_PROTO = Symbol("recordIsNullProto");
 /** `Record`: what `keyNames` does for the compiler. */
 export const RECORD_KEY_NAMES = Symbol("recordKeyNames");
+/** `Record`: the start of `for (k in r)`, a walk of its keys (std/prelude/record_walk.velt). */
+export const RECORD_KEY_WALK = Symbol("recordKeyWalk");
+/** `Record`: the next step of a `for (k in r)` walk. */
+export const RECORD_KEY_STEP = Symbol("recordKeyStep");
+/** `Record`: the key a `for (k in r)` walk is at. */
+export const RECORD_KEY_AT = Symbol("recordKeyAt");
 /** `Record`: what `markNullProto` does for the compiler. */
 export const RECORD_MARK_NULL_PROTO = Symbol("recordMarkNullProto");
 /** `Record`: what `perm` does for the compiler. */
