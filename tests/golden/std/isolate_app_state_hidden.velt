@@ -1,0 +1,65 @@
+// E1 (#5224) where the handler changes the app's module state without writing a field of it:
+// a mutating method of a std collection on the variable itself (`log.push`, `delete`), a method
+// called through an interface, a function value the module state holds, and what a function
+// returns (`getStore()`, also through another function that returns its value, or a new array
+// that holds it). Each would be one worker's change where Node has one copy for the process.
+import { installOnWorkers } from "velt/task";
+
+class Store {
+  items: string[] = [];
+}
+
+interface Sink {
+  put(s: string): void;
+}
+
+class ListSink implements Sink {
+  xs: string[] = [];
+
+  put(s: string): void {
+    this.xs.push(s);
+  }
+}
+
+const log: string[] = [];
+const cache: Record<string, number> = { a: 1, b: 2 };
+const sink: Sink = new ListSink();
+const trail: string[] = [];
+const fns = [(s: string): void => {
+  trail.push(s);
+}];
+const store = new Store();
+const other = new Store();
+const kept = new Store();
+
+function getStore(): Store {
+  return store;
+}
+
+function items(): string[] {
+  return getOther().items;
+}
+
+function getOther(): Store {
+  return other;
+}
+
+function boxed(): Store[] {
+  return [kept];
+}
+
+async function main() {
+  const inst = installOnWorkers((k: string): number => {
+    log.push(k);
+    delete cache[k];
+    sink.put(k);
+    fns[0](k);
+    getStore().items.push(k);
+    items().push(k);
+    boxed()[0].items.push(k);
+    return 0;
+  });
+  console.log(await inst.spawnOn(0, async (f: (k: string) => number): Promise<number> => f("a")));
+}
+
+await main();

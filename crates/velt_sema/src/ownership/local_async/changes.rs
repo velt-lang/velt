@@ -80,6 +80,10 @@ const READERS: &[(&str, &[&str])] = &[
     ("TextDecoder", &["decode"]),
 ];
 
+/// The words of the compiler's symbols (std/lang/hooks/keys.velt) whose methods change their
+/// receiver: `[recordDelete]`, `[recordSetKeyed]`, `[recordExtend]`, `[proxyDefineProperty]`, ….
+const SYMBOL_WRITERS: &[&str] = &["Delete", "Set", "Extend", "Define", "Put", "MarkNullProto"];
+
 /// Report the changes the recorded crossing callbacks make to what they captured (module
 /// docs). Runs after `infer_modes`.
 pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
@@ -200,6 +204,10 @@ pub(super) struct Memo {
     pub fed_sites: std::rc::Rc<FxHashMap<super::fed::Field, super::keyed::Site>>,
     /// The site of the field fed by key that the last [`super::reach::reaches`] went through.
     pub via_site: Option<super::keyed::Site>,
+    /// Roots of the outermost body whose reads carry no use mode: module-level variables read
+    /// as locals (`super::worker_roots`). A call given one is judged by what its callee does to
+    /// that parameter, as mutation inference gave no mode at the call.
+    pub modeless: FxHashSet<LocalId>,
 }
 
 /// One change in a body: (root, where, the place written, the call, where a field fed by key got it).
@@ -364,14 +372,22 @@ fn call_changes(
         return None;
     }
     let a = &args[i];
-    let mutable = top_mode(a) == Some(UseMode::BorrowMut);
+    // A module-level variable's read (E1) has no mode: the callee's own facts decide, and a
+    // call through a slot follows every method it may run.
+    let modeless = depth == 0 && matches!(a.kind, E::Local(l, _) if memo.modeless.contains(&l));
+    let mode = if modeless { None } else { top_mode(a) };
+    let mutable = mode == Some(UseMode::BorrowMut);
     match callee {
         Callee::Def(d, _) => {
             let d = *d;
             let (name, method) = callee_name(cx, d).unwrap_or_default();
-            let via = match method && i == 0 {
-                true => format!("{base}.{name}(…)"),
-                false => format!("{name}(…)"),
+            // A method named by a symbol of the compiler's is called for an operator: the
+            // record's `delete r[k]`, `r[k] = v`.
+            let via = match (name.split_once("Symbol(").map(|(_, s)| s), method && i == 0) {
+                (Some(s), true) if s.contains("Delete") => format!("delete {base}[…]"),
+                (Some(s), true) if s.contains("Set") => format!("{base}[…] = …"),
+                (_, true) => format!("{base}.{name}(…)"),
+                (_, false) => format!("{name}(…)"),
             };
             if in_library(cx, d) {
                 // A new value (`slice()`'s array, `new Map(…)`) changed by the library is the
@@ -385,7 +401,10 @@ fn call_changes(
                     Some(Def::Fn(f)) => f.params.get(f.captures.len() + i).map(|p| p.mode),
                     _ => None,
                 };
-                let changes = mutable || param == Some(PassMode::BorrowMut) || writer(cx, d);
+                let through =
+                    modeless && (i >= 64 || cx.fn_info(d).modified_params & (1 << i) != 0);
+                let changes =
+                    mutable || through || param == Some(PassMode::BorrowMut) || writer(cx, d);
                 if !changes || reader(cx, d) {
                     return None;
                 }
@@ -454,7 +473,7 @@ fn call_changes(
         // computed from the value is no place, so it has no mode, and the array still changes.
         // The other intrinsics that change an array are std's own, whose bodies are not followed.
         Callee::Intrinsic(Intrinsic::ArrayPush | Intrinsic::ArrayPop)
-            if i == 0 && direct && top_mode(a).is_none() =>
+            if i == 0 && direct && mode.is_none() =>
         {
             Some((base.to_string(), format!("{base}.…(…)")))
         }
@@ -469,7 +488,7 @@ fn call_changes(
         // `app`); the library's are not looked into, and a call whose methods are not all known
         // here changes it.
         Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. }
-            if mutable || !direct || top_mode(a).is_none() =>
+            if mutable || !direct || mode.is_none() =>
         {
             let via = format!("{base}.…(…)");
             let lits = memo.lits.clone();
@@ -567,7 +586,11 @@ fn reader(cx: &Ctx, d: DefId) -> bool {
         return false;
     };
     // A method named by a symbol of the compiler's (`[mapAdvance]`, how a `for…of` loop steps
-    // through a collection) only reads it.
+    // through a collection) only reads it, but for the record's and proxy's writers
+    // (`[recordDelete]` of `delete r[k]`, `[recordSet]`, `[proxySet]`, …).
+    if let Some((_, symbol)) = f.name.split_once("Symbol(") {
+        return !SYMBOL_WRITERS.iter().any(|w| symbol.contains(w));
+    }
     if f.name.contains('\u{FFFF}') {
         return true;
     }

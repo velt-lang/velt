@@ -7,6 +7,6 @@ export const pkg: Package = {
   version: "0.1.0",
   workers: {
     process: ["_mods/counter.velt"],
-    perWorker: ["_mods/cache.velt", "module_state.velt"],
+    perWorker: ["_mods/cache.velt", "module_state.velt", "tasks_share_cells.velt"],
   },
 };

@@ -1,18 +1,21 @@
 //! E1 (#5224): code that runs on the workers changes the app's module state. Each worker gets
 //! its own copy of the program's module state when a value is installed on the workers
-//! (velt/task `installOnWorkers`, which `serve` calls for its handler), so a change a request
-//! handler makes to a module-level variable is made to its worker's copy: Node, with one copy
-//! for the whole process, would see it on every request. Such a change is an error unless the
-//! variable's module says where its state lives (`package.velt` `workers`: `process` keeps one
-//! copy, `perWorker` accepts a copy per worker) or it holds a value made for threads.
+//! (velt/task `installOnWorkers`; `serve`'s handlers are not installed yet), so a change a
+//! request handler makes to a module-level variable is made to its worker's copy: Node, with one
+//! copy for the whole process, would see it on every request. Such a change is an error unless
+//! the variable's module says where its state lives (`package.velt` `workers`: `process` keeps
+//! one copy, `perWorker` accepts a copy per worker) or it holds a value made for threads.
 //!
 //! The code checked is every function the installed values may run: direct calls, closures and
 //! functions they make as values, methods a call through a slot may pick, constructors, and the
 //! program's function values a call through a function value may run (`targets`). In it, a
 //! change is what [`super::changes`] finds for a captured value, with the app's module-level
 //! variables as roots (a field or element written, a mutating call, a call of a function that
-//! changes the argument), and an assignment to the variable itself. The app's variables are
-//! those of the program's modules and of the dependencies `workers.checked` names
+//! changes the argument, `delete`), also through what a function returns (`getStore().items`,
+//! `super::worker_roots`), and an assignment to the variable itself. A root's read has no use
+//! mode, so a call given one is judged by what the callee does to that parameter, and a call
+//! through a slot (an interface's method) follows every method it may run. The app's variables
+//! are those of the program's modules and of the dependencies `workers.checked` names
 //! (`WorkerClass::App`).
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -20,16 +23,13 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
-use crate::hir::{
-    Callee, Def, DefId, Expr, ExprKind as E, FnDef, LocalDef, LocalId, TyId, TyKind, UseMode,
-};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, TyId, TyKind};
 use crate::ownership::local_closures::walk::{self, Visit};
-use crate::visit::VisitMut;
-use crate::WorkerClass;
 
-use super::changes::{changes, in_library, Memo, Root, Roots};
+use super::changes::{changes, in_library, Memo};
 use super::reach::constructor;
 use super::targets::{self, Literals, Read};
+use super::worker_roots::{app_fn, app_slot, rooted, Returns};
 use super::Crossing;
 
 /// Functions deeper than this in the call graph from an installed value are not followed.
@@ -53,11 +53,11 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &[Crossing]) {
     let fns = isolate_code(cx, &lits, roots.into_iter());
     let mut found: FxHashMap<DefId, Vec<Site>> = FxHashMap::default();
     let mut order: Vec<DefId> = vec![];
+    let mut rets = Returns::default();
     for d in fns {
         // Only the app's code names the app's variables; a library's may change one it is
         // given, which the walk of its caller finds by the modes of the library's parameters.
-        let app = cx.try_fn(d).map(|i| i.module);
-        if !app.is_some_and(|m| cx.modules[m].worker_class == WorkerClass::App) {
+        if !app_fn(cx, d) {
             continue;
         }
         let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() else {
@@ -68,7 +68,7 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &[Crossing]) {
             lits: lits.clone(),
             ..Memo::default()
         };
-        let sites = slot_changes(cx, &f, &mut memo);
+        let sites = slot_changes(cx, &f, &mut rets, &mut memo);
         cx.defs[d.0 as usize] = Some(Def::Fn(f));
         for (slot, site) in sites {
             let list = found.entry(slot).or_default();
@@ -200,65 +200,41 @@ impl Visit for SpawnOn<'_, '_> {
     }
 }
 
-/// Is `d` a module-level variable of the app's (module docs)?
-fn app_slot(cx: &Ctx, d: DefId) -> bool {
-    cx.global(d).is_some_and(|g| {
-        g.stored
-            && g.name != velt_syntax::ast::IMPORT_META
-            && (cx.modules.get(g.module)).is_some_and(|m| m.worker_class == WorkerClass::App)
-    })
-}
-
 /// The changes body `f` makes to the app's module-level variables: an assignment to one, and
-/// what [`changes`] finds with each standing for a root.
-fn slot_changes(cx: &mut Ctx, f: &FnDef, memo: &mut Memo) -> Vec<(DefId, Site)> {
-    let mut slots = Slots {
-        cx,
-        used: vec![],
-        assigned: vec![],
-    };
-    walk::block(&f.body.block, &mut slots);
-    let Slots { used, assigned, .. } = slots;
+/// what [`changes`] finds with each standing for a root (`worker_roots`).
+fn slot_changes(
+    cx: &mut Ctx,
+    f: &FnDef,
+    rets: &mut Returns,
+    memo: &mut Memo,
+) -> Vec<(DefId, Site)> {
+    let mut assigned = Assigned { cx, out: vec![] };
+    walk::block(&f.body.block, &mut assigned);
     let mut out: Vec<(DefId, Site)> = vec![];
-    for (d, span) in assigned {
+    for (d, span) in assigned.out {
         let name = slot_name(cx, d);
         let text = format!("`{name}` is assigned here");
         out.push((d, Site { span, text }));
     }
-    if used.is_empty() {
+    let lits = memo.lits.clone();
+    let r = rooted(cx, f, &lits, rets);
+    if r.roots.is_empty() {
         return out;
     }
-    // A copy of the body where each variable reads as a local of its own, a root.
-    let mut copy = f.clone();
-    let mut locals: FxHashMap<DefId, LocalId> = FxHashMap::default();
-    let mut roots: Roots = FxHashMap::default();
-    for &d in &used {
-        let Some(g) = cx.global(d) else { continue };
-        let local = LocalId(copy.body.locals.len() as u32);
-        copy.body.locals.push(LocalDef {
-            name: g.name.clone(),
-            ty: g.ty,
-            mutable: true,
-            boxed: false,
-            weak: false,
-            span: g.src.span,
-        });
-        locals.insert(d, local);
-        roots.insert(local, (Root { local, ty: g.ty }, true));
-    }
-    crate::visit::block(&mut copy.body.block, &mut AsLocals(&locals));
+    // The roots' reads carry no use mode (a module-level variable's read has none).
+    memo.modeless = r.roots.keys().copied().collect();
     let mut found = vec![];
     changes(
         cx,
-        &copy,
-        &roots,
+        &r.copy,
+        &r.roots,
         &FxHashMap::default(),
         0,
         memo,
         &mut found,
     );
     for (local, span, place, via, _) in found {
-        let Some((&d, _)) = locals.iter().find(|(_, &l)| l == local) else {
+        let Some(&(d, _)) = r.slots.iter().find(|s| s.1 == local) else {
             continue;
         };
         let text = match via {
@@ -270,37 +246,19 @@ fn slot_changes(cx: &mut Ctx, f: &FnDef, memo: &mut Memo) -> Vec<(DefId, Site)> 
     out
 }
 
-/// The app's variables a body uses, and those it assigns.
-struct Slots<'a, 'm> {
+/// The app's variables a body assigns.
+struct Assigned<'a, 'm> {
     cx: &'a Ctx<'m>,
-    used: Vec<DefId>,
-    assigned: Vec<(DefId, Span)>,
+    out: Vec<(DefId, Span)>,
 }
 
-impl Visit for Slots<'_, '_> {
+impl Visit for Assigned<'_, '_> {
     fn expr(&mut self, e: &Expr) {
-        match &e.kind {
-            E::Global(d) if app_slot(self.cx, *d) && !self.used.contains(d) => self.used.push(*d),
-            E::Assign { place, .. } | E::CompoundAssign { place, .. } => {
-                if let E::Global(d) = place.kind {
-                    if app_slot(self.cx, d) {
-                        self.assigned.push((d, e.span));
-                    }
+        if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &e.kind {
+            if let E::Global(d) = place.kind {
+                if app_slot(self.cx, d) {
+                    self.out.push((d, e.span));
                 }
-            }
-            _ => {}
-        }
-    }
-}
-
-/// Makes each variable of the map a read of its local.
-struct AsLocals<'a>(&'a FxHashMap<DefId, LocalId>);
-
-impl VisitMut for AsLocals<'_> {
-    fn expr(&mut self, e: &mut Expr) {
-        if let E::Global(d) = e.kind {
-            if let Some(&l) = self.0.get(&d) {
-                e.kind = E::Local(l, UseMode::Borrow);
             }
         }
     }

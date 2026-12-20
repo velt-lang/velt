@@ -1,0 +1,242 @@
+//! The roots of E1 (`super::worker_writes`, #5224) in one body: a copy of it where each of the
+//! app's module-level variables it reads is a local of its own, and where a call whose value may
+//! be one (`getStore()` of `function getStore() { return store; }`, a part of one too) is followed
+//! by a read of that local, so that what the caller changes through the call's value is a change
+//! of the variable (`getStore().items.push(k)`). The functions a call may run are its callee, the
+//! methods a call through a slot may pick, and the program's function values a call through a
+//! function value may run (`targets`); what each returns is found once per check, a recursive
+//! call returning nothing more.
+
+use std::rc::Rc;
+
+use rustc_hash::FxHashMap;
+
+use crate::ctx::Ctx;
+use crate::hir::{
+    Block, Callee, Def, DefId, Expr, ExprKind as E, FnDef, LocalDef, LocalId, Stmt, StmtKind as S,
+    TyKind, UseMode,
+};
+use crate::ownership::local_closures::walk::{self, Visit};
+use crate::visit::VisitMut;
+use crate::WorkerClass;
+
+use super::changes::{Memo, Root, Roots};
+use super::reach::{reached_locals, reaches};
+use super::targets::{self, Literals, Read};
+
+/// One of the app's variables a value may be: the variable, and whether the value may be the
+/// variable's value itself (`false`: a new value that may hold a part of it, `[store.items]`).
+pub(super) type Slot = (DefId, bool);
+
+/// The app's variables each function's value may be, by function.
+pub(super) type Returns = FxHashMap<DefId, Vec<Slot>>;
+
+/// A body's copy with its roots: the variable each new local stands for, and the roots.
+pub(super) struct Rooted {
+    pub copy: FnDef,
+    pub slots: Vec<(DefId, LocalId)>,
+    pub roots: Roots,
+}
+
+/// Is `d` a module-level variable of the app's (`WorkerClass::App`)?
+pub(super) fn app_slot(cx: &Ctx, d: DefId) -> bool {
+    cx.global(d).is_some_and(|g| {
+        g.stored
+            && g.name != velt_syntax::ast::IMPORT_META
+            && (cx.modules.get(g.module)).is_some_and(|m| m.worker_class == WorkerClass::App)
+    })
+}
+
+/// Is `d` a function of the app's code (its module of class `App`: the program's, or of a
+/// dependency `workers.checked` names)?
+pub(super) fn app_fn(cx: &Ctx, d: DefId) -> bool {
+    let app = cx.try_fn(d).map(|i| i.module);
+    app.is_some_and(|m| cx.modules[m].worker_class == WorkerClass::App)
+}
+
+/// The functions a call of `callee` with `args` may run (module docs).
+pub(super) fn call_targets(
+    cx: &mut Ctx,
+    lits: &Literals,
+    callee: &Callee,
+    args: &[Expr],
+) -> Vec<DefId> {
+    match callee {
+        Callee::Def(d, _) => vec![*d],
+        Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. } => {
+            let t = targets::method_targets(cx, lits, callee, args).unwrap_or_default();
+            t.into_iter().map(|(g, _)| g).collect()
+        }
+        Callee::Indirect(fv) => {
+            let (want, read) = match cx.ty.kind(fv.ty) {
+                TyKind::FnPtr { params, .. } => (params.clone(), Read::Typed),
+                _ => (args.iter().map(|a| a.ty).collect(), Read::Untyped),
+            };
+            let t = targets::value_targets(cx, lits, &want, read, 0).unwrap_or_default();
+            t.into_iter().map(|(g, _)| g).collect()
+        }
+        _ => vec![],
+    }
+}
+
+/// Body `f`'s copy with its roots (module docs).
+pub(super) fn rooted(cx: &mut Ctx, f: &FnDef, lits: &Rc<Literals>, rets: &mut Returns) -> Rooted {
+    let mut copy = f.clone();
+    let mut v = AsRoots {
+        cx,
+        lits,
+        rets,
+        base: copy.body.locals.len() as u32,
+        slots: vec![],
+        wrapped: false,
+    };
+    crate::visit::block(&mut copy.body.block, &mut v);
+    let AsRoots { cx, slots, .. } = v;
+    let mut out = Rooted {
+        copy,
+        slots: vec![],
+        roots: FxHashMap::default(),
+    };
+    for (d, direct) in slots {
+        let Some(g) = cx.global(d) else { continue };
+        let local = LocalId(out.copy.body.locals.len() as u32);
+        out.copy.body.locals.push(LocalDef {
+            name: g.name.clone(),
+            ty: g.ty,
+            mutable: true,
+            boxed: false,
+            weak: false,
+            span: g.src.span,
+        });
+        out.slots.push((d, local));
+        out.roots.insert(local, (Root { local, ty: g.ty }, direct));
+    }
+    out
+}
+
+/// The app's variables function `g`'s value may be or hold a part of (module docs).
+fn returned(cx: &mut Ctx, g: DefId, lits: &Rc<Literals>, rets: &mut Returns) -> Vec<Slot> {
+    if let Some(r) = rets.get(&g) {
+        return r.clone();
+    }
+    rets.insert(g, vec![]);
+    if !app_fn(cx, g) {
+        return vec![];
+    }
+    // A body being looked at further up (a recursive call) returns nothing more.
+    let Some(Def::Fn(f)) = cx.defs[g.0 as usize].take() else {
+        return vec![];
+    };
+    let r = rooted(cx, &f, lits, rets);
+    cx.defs[g.0 as usize] = Some(Def::Fn(f));
+    let mut out = vec![];
+    if !r.roots.is_empty() {
+        let mut memo = Memo {
+            lits: lits.clone(),
+            ..Memo::default()
+        };
+        let taint = reached_locals(cx, &r.copy, &r.roots, &mut memo);
+        let mut values = Values(vec![]);
+        walk::block(&r.copy.body.block, &mut values);
+        values.0.extend(r.copy.body.block.value.as_deref().cloned());
+        for x in &values.0 {
+            let Some((root, direct)) = reaches(cx, x, &taint, &mut memo) else {
+                continue;
+            };
+            let Some(&(d, _)) = r.slots.iter().find(|s| s.1 == root.local) else {
+                continue;
+            };
+            match out.iter_mut().find(|s: &&mut Slot| s.0 == d) {
+                Some(s) => s.1 |= direct,
+                None => out.push((d, direct)),
+            }
+        }
+        // The variable itself first: a caller's change through it is the one reported.
+        out.sort_by_key(|s| !s.1);
+    }
+    rets.insert(g, out.clone());
+    out
+}
+
+/// The values a body returns.
+struct Values(Vec<Expr>);
+
+impl Visit for Values {
+    fn stmt(&mut self, s: &Stmt) {
+        if let S::Return(Some(x)) = &s.kind {
+            self.0.push(x.clone());
+        }
+    }
+}
+
+/// Makes each of the app's variables a read of its local, and follows each call whose value may
+/// be one by a read of that local (module docs).
+struct AsRoots<'a, 'm> {
+    cx: &'a mut Ctx<'m>,
+    lits: &'a Rc<Literals>,
+    rets: &'a mut Returns,
+    /// The first new local's index: `slots[i]` reads as local `base + i`.
+    base: u32,
+    slots: Vec<Slot>,
+    /// The call just put in a block: the next expression visited, not wrapped again.
+    wrapped: bool,
+}
+
+impl AsRoots<'_, '_> {
+    fn local(&mut self, d: Slot) -> LocalId {
+        let i = match self.slots.iter().position(|&s| s == d) {
+            Some(i) => i,
+            None => {
+                self.slots.push(d);
+                self.slots.len() - 1
+            }
+        };
+        LocalId(self.base + i as u32)
+    }
+}
+
+impl VisitMut for AsRoots<'_, '_> {
+    fn expr(&mut self, e: &mut Expr) {
+        if std::mem::take(&mut self.wrapped) {
+            return;
+        }
+        match &e.kind {
+            E::Global(d) if app_slot(self.cx, *d) => {
+                e.kind = E::Local(self.local((*d, true)), UseMode::Borrow);
+            }
+            E::Call { callee, args } => {
+                let fns = call_targets(self.cx, self.lits, callee, args);
+                let slot = fns
+                    .into_iter()
+                    .find_map(|g| returned(self.cx, g, self.lits, self.rets).first().copied());
+                let Some(slot) = slot else { return };
+                let Some(ty) = self.cx.global(slot.0).map(|g| g.ty) else {
+                    return;
+                };
+                let local = self.local(slot);
+                let span = e.span;
+                let call = std::mem::replace(&mut e.kind, E::Local(local, UseMode::Borrow));
+                let call = Expr {
+                    kind: call,
+                    ty: e.ty,
+                    span,
+                };
+                let value = Expr {
+                    kind: E::Local(local, UseMode::Borrow),
+                    ty,
+                    span,
+                };
+                e.kind = E::Block(Block {
+                    stmts: vec![Stmt {
+                        kind: S::Expr(call),
+                        span,
+                    }],
+                    value: Some(Box::new(value)),
+                    span,
+                });
+                self.wrapped = true;
+            }
+            _ => {}
+        }
+    }
+}

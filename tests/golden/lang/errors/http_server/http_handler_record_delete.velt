@@ -1,0 +1,20 @@
+// `delete` of a key of a record reached from a captured object changes it (#854): the record's
+// `[recordDelete]`, a method named by a symbol of the compiler's, is a writer, not a step of a
+// loop that only reads.
+import { serve } from "http-server";
+
+class App {
+  cache: Record<string, number> = { a: 1 };
+}
+
+async function main() {
+  const app = new App();
+  const s = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const c = app.cache;
+    delete c[req.url];
+    return new Response("ok");
+  });
+  await s.shutdown();
+}
+
+await main();

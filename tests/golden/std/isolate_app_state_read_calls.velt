@@ -1,0 +1,66 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// E1 (#5224) judges a call given a module-level variable by what the callee does to it: calls
+// that only read the app's module state compile, also through a function that returns a
+// variable, an interface's method that reads, and a function value the state holds that reads;
+// a new value a function makes from it (`log.slice()`) is the handler's own to change.
+import { installOnWorkers, workerCount } from "velt/task";
+
+class Store {
+  items: string[] = ["x"];
+}
+
+interface Counter {
+  count(): number;
+}
+
+class Fixed implements Counter {
+  n: number = 2;
+
+  count(): number {
+    return this.n;
+  }
+}
+
+const log: string[] = ["a", "b"];
+const seen = new Map<string, number>([["a", 1]]);
+const cache: Record<string, number> = { a: 1 };
+const tags = new Set<string>(["t"]);
+const counter: Counter = new Fixed();
+const store = new Store();
+const words = /^[a-z]+$/;
+const encoder = new TextEncoder();
+const lengths = [(s: string): number => s.length + log.length];
+
+function getStore(): Store {
+  return store;
+}
+
+function names(): string[] {
+  return log.slice();
+}
+
+async function main() {
+  const inst = installOnWorkers((k: string): string => {
+    let n = log.length + (log.includes(k) ? 1 : 0) + log.indexOf(k);
+    for (const s of log) {
+      n += s.length;
+    }
+    n += (seen.get(k) ?? 0) + (seen.has(k) ? 1 : 0) + seen.size;
+    n += (cache[k] ?? 0) + (k in cache ? 1 : 0) + Object.keys(cache).length;
+    n += (tags.has(k) ? 1 : 0) + counter.count() + getStore().items.length;
+    n += (words.test(k) ? 1 : 0) + encoder.encode(k).length + lengths[0](k);
+    const mine = names();
+    mine.push(k);
+    n += mine.length;
+    return `${n} ${JSON.stringify(store)} ${log.join(",")}`;
+  });
+  let last = "";
+  for (let w = 0; w < workerCount(); w++) {
+    last = await inst.spawnOn(w, async (f: (k: string) => string): Promise<string> => f("a"));
+  }
+  console.log(last);
+  console.log("unchanged:", log.length, seen.size, Object.keys(cache).length, store.items.length);
+}
+
+await main();
