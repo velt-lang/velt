@@ -118,6 +118,10 @@ export function blockFree(p: u64, size: u64, align: u64): void {
 @inline("always")
 export function blockStart(): void {}
 
+/** Nothing to give back: only mimalloc keeps emptied pages (heap_mimalloc.velt). */
+@inline("always")
+export function blockTrim(): void {}
+
 /** Nothing to report: only the checking variant has an end. */
 @inline("always")
 export function blockEnd(code: i32, table: usize): void {}
