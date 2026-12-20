@@ -1,0 +1,6 @@
+json no bad-a true false
+json null false true
+{"a":1} good
+{"a":1} 2
+plain no bad-b false
+plain null true
