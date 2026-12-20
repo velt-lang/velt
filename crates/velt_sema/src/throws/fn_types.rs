@@ -17,6 +17,7 @@
 mod call_sites;
 mod codec;
 mod portable;
+mod rename;
 mod rounds;
 mod site_match;
 #[cfg(test)]
@@ -97,6 +98,9 @@ pub(crate) struct FnTypeSeeds {
     pub(crate) tdz_stops: FxHashSet<Span>,
     /// Where the sets' members were stored from, for diagnostics (`throws::store_origins`).
     pub(super) origins: super::store_origins::StoreOrigins,
+    /// By units, where the program's definitions started in the check these sets name them
+    /// from (`fn_types::rename`).
+    program_from: Option<u32>,
 }
 
 /// Where a check stands on `FnTypeSeeds::any_calls_throw` before inference ends, when its
