@@ -10,7 +10,9 @@ source line of the head against the base:
 - more than `--warn` percent (0.5) over it is a warning: callgrind counts exactly, so a small
   growth is real, and the review decides on it;
 - the head over the nightly's budgets (budgets.tsv, with their tolerance) fails as the nightly
-  would. `--accepted` (the pull request's `ci:yardstick-accepted` label, which the owner or a
+  would, unless the base is over that budget too: then main is, the nightly's issue says so,
+  and the pull request only warns (a growth against the base is judged by the bars above).
+  `--accepted` (the pull request's `ci:yardstick-accepted` label, which the owner or a
   maintainer gives) turns that into a warning, unless a stage grew past `--fail`: such a
   growth is the owner's to accept.
 
@@ -63,10 +65,22 @@ def compare(base, head, warn, fail):
     return rows
 
 
-def budget_failures(head, budgets):
-    """The head's rows over the nightly's budgets (yardstick.py `check`), as its messages."""
-    _, _, failures = yardstick.check(list(head.values()), budgets)
-    return [f for f in failures if "over budget" in f]
+def over_budget(runs, budgets):
+    """{(mode, size, metric): message} of the rows of `runs` over the nightly's budgets
+    (yardstick.py `check`)."""
+    _, rows, _ = yardstick.check(list(runs.values()), budgets)
+    tol, _, _ = yardstick.read_budgets(budgets)
+    return {(m, s, k): f"{m} {s} {k}: {per:.0f} over budget {b:.0f} "
+                       f"(+{tol[yardstick.kind(k)]:.0%})"
+            for m, s, k, per, b, over in rows if over}
+
+
+def budget_failures(base, head, budgets):
+    """The head's rows over the nightly's budgets: those the base is under (this change's), and
+    those it is over too (main's)."""
+    on_head, on_base = over_budget(head, budgets), over_budget(base, budgets)
+    return ([msg for key, msg in on_head.items() if key not in on_base],
+            [msg for key, msg in on_head.items() if key in on_base])
 
 
 def table(rows):
@@ -98,11 +112,12 @@ def main():
     rows = compare(base, head, a.warn, a.fail)
     over_bar = [r for r in rows if r[6] == "fail"]
     grew = [r for r in rows if r[6] == "warn"]
-    budgets = budget_failures(head, a.budgets)
+    budgets, mains = budget_failures(base, head, a.budgets)
     errors = [f"{m} {s // 1000}k {k}: {p:+.2f}% against the base (the bar is +{a.fail:g}%)"
               for m, s, k, _, _, p, _ in over_bar]
     warnings = [f"{m} {s // 1000}k {k}: {p:+.2f}% against the base"
                 for m, s, k, _, _, p, _ in grew]
+    warnings += [f"{f} (main is over it too: the nightly's)" for f in mains]
     if a.accepted and not over_bar:
         warnings += [f"{f} (accepted: ci:yardstick-accepted)" for f in budgets]
     else:
