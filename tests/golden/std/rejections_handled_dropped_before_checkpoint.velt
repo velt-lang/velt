@@ -1,0 +1,69 @@
+// A loop that awaits only settled promises reaches no checkpoint of its task (its microtasks never
+// drain), yet the rejections it handled, plain or through a converted promise its owner dropped
+// (before the await, or after it), are dropped as it goes, not kept until it ends (#1682): by the
+// loop's end every error is gone but, for the converted promise dropped first, the last, which
+// goes at the next turn. Velt-only (an error's `[Symbol.dispose]()` runs as it is dropped; Node
+// never calls it), so no Node twin.
+let dropped = 0;
+
+class Tracked extends Error {
+  [Symbol.dispose](): void {
+    dropped++;
+  }
+}
+
+async function bad(n: number): Promise<number> {
+  throw new Tracked("x" + n);
+}
+
+function widened(p: Promise<unknown, Error>): Promise<unknown, Error> {
+  return p;
+}
+
+/** Plain, or converted in a block that ends before the await (`convert`). */
+async function loop(convert: boolean): Promise<number> {
+  let caught = 0;
+  for (let i = 0; i < 100; i++) {
+    const b = bad(i);
+    if (convert) {
+      const c: Promise<unknown, Error> = b;
+    }
+    try {
+      await b;
+    } catch (e) {
+      caught++;
+    }
+  }
+  return caught;
+}
+
+/** Converted through a call, kept past the await: it is watched before its owner drops it. */
+async function loopKept(): Promise<number> {
+  let caught = 0;
+  for (let i = 0; i < 100; i++) {
+    const b = bad(i);
+    const c = widened(b);
+    try {
+      await b;
+    } catch (e) {
+      caught++;
+    }
+  }
+  return caught;
+}
+
+async function main() {
+  dropped = 0;
+  const plain = await loop(false);
+  console.log("plain", plain, dropped);
+  dropped = 0;
+  const converted = await loop(true);
+  console.log("converted", converted, dropped);
+  dropped = 0;
+  const kept = await loopKept();
+  console.log("converted and kept", kept, dropped);
+  await new Promise<void>((r) => setTimeout(r, 1));
+  console.log("after a turn", dropped);
+}
+
+main();
