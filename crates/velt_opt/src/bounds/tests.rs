@@ -611,3 +611,56 @@ fn a_large_function_without_whole_counters_and_appends_is_not_analysed() {
         );
     }
 }
+
+/// `both(p)`: for `n = p & 255` (a value known in `[0, 255]`, a string's length out of its
+/// header), a branch on `3 < n` whose two edges go to one block, then `3 < n` again there: 1 for
+/// `3 < n <= 100`, 2 for `n > 100`, else 0. The block is reached once with each truth of the
+/// first test, so the second is not decided: the length a `slice(3)` clamps, after a `||` its
+/// lowering joined into one target, was taken to be at most 3.
+fn both_edges_program() -> (Program, BlockId) {
+    let mut pb = ProgramBuilder::new();
+    let mut fb = FuncBuilder::export("both", &[Ty::U64], Ty::U64);
+    let p = fb.param(0);
+    let (n, s, c, d, e) = (
+        fb.local(Ty::U64),
+        fb.local(Ty::U64),
+        fb.local(Ty::Bool),
+        fb.local(Ty::Bool),
+        fb.local(Ty::Bool),
+    );
+    let (b0, b1, b2, small, r1, r2) = (
+        fb.block(),
+        fb.block(),
+        fb.block(),
+        fb.block(),
+        fb.block(),
+        fb.block(),
+    );
+    fb.assign(b0, n, bin(BinOp::BitAnd, copy_local(p), int(255, Ty::U64)));
+    fb.assign(b0, s, bin(BinOp::Sub, copy_local(n), int(1, Ty::U64)));
+    fb.assign(b0, c, bin(BinOp::Lt, int(3, Ty::U64), copy_local(n)));
+    fb.branch(b0, c, b1, b1);
+    fb.assign(b1, d, bin(BinOp::Lt, int(3, Ty::U64), copy_local(n)));
+    fb.branch(b1, d, b2, small);
+    fb.assign(b2, e, bin(BinOp::Lt, copy_local(s), int(100, Ty::U64)));
+    fb.branch(b2, e, r1, r2);
+    fb.ret(small, int(0, Ty::U64));
+    fb.ret(r1, int(1, Ty::U64));
+    fb.ret(r2, int(2, Ty::U64));
+    pb.add(fb.finish());
+    (pb.finish(), b1)
+}
+
+#[test]
+fn a_branch_with_both_edges_into_one_block_joins_them() {
+    let (mut p, b1) = both_edges_program();
+    let orig = p.clone();
+    run(&[], &mut p.funcs[0]);
+    assert_valid(&p);
+    assert_eq!(decided(&p.funcs[0], b1), None);
+    for n in [0, 3, 4, 10, 101, 255, 256 + 7, u64::MAX] {
+        let got = Interp::new(&p, RecordingHost::default()).call_symbol("both", &[n]);
+        let want = Interp::new(&orig, RecordingHost::default()).call_symbol("both", &[n]);
+        assert_eq!(got.expect("runs"), want.expect("runs"), "p {n}");
+    }
+}

@@ -372,10 +372,12 @@ fn walk(
     };
     let mut ins: Vec<Option<State>> = vec![None; n];
     let mut arrivals = vec![0u32; n];
-    // Per block, the state along each edge into it last walked (`(predecessor, state)`); the
-    // entry is reached from outside too.
-    let mut arrived: Vec<Vec<(usize, State)>> = vec![vec![]; n];
-    arrived[0].push((usize::MAX, State::default()));
+    // Per block, the state along each edge into it last walked (`((predecessor, edge), state)`,
+    // `edge` the edge's position among the predecessor's successors: a branch whose two targets
+    // are one block reaches it twice, once with each truth of its condition, and the block's
+    // state is their join); the entry is reached from outside too.
+    let mut arrived: Vec<Vec<((usize, usize), State)>> = vec![vec![]; n];
+    arrived[0].push(((usize::MAX, 0), State::default()));
     // Per block, the edges into it: a block with one has its state from that edge alone, with no
     // join to keep the edge's state for.
     let mut edges_in = vec![0u32; n];
@@ -404,7 +406,7 @@ fn walk(
             continue;
         };
         let out = transfer_block(&cx, &tracked, bi, state);
-        for (succ, mut edge) in edge_states(&cx, &tracked, bi, out) {
+        for (succ, slot, mut edge) in edge_states(&cx, &tracked, bi, out) {
             // Pruned before the join: the meets then run on what can still be read in `succ`.
             live::prune(&cx, &mut edge, live, succ);
             // The latest state along each edge into `succ`, and their join: what holds on every
@@ -413,9 +415,9 @@ fn walk(
             let mut joined = if edges_in[succ] == 1 {
                 edge
             } else {
-                match arrived[succ].iter_mut().find(|(p, _)| *p == bi) {
+                match arrived[succ].iter_mut().find(|(p, _)| *p == (bi, slot)) {
                     Some(e) => e.1 = edge,
-                    None => arrived[succ].push((bi, edge)),
+                    None => arrived[succ].push(((bi, slot), edge)),
                 }
                 (arrived[succ].iter().skip(1)).fold(arrived[succ][0].1.clone(), |m, (_, e)| {
                     let mut x = meet(&m, e);
