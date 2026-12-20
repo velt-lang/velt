@@ -15,9 +15,9 @@
 //! built, and a missing tool fails the test instead of skipping it.
 //!
 //! The wasm32-wasip1 goldens are split into [`SHARDS`] test functions (every `SHARDS`-th file of
-//! the sorted list), spread by the test runner over its threads with everything else; the even
-//! ones link the executor's prebuilt object, which they fill first, the odd ones compile it in
-//! (`executor_object`).
+//! the sorted list), spread by the test runner over its threads with everything else; in each,
+//! every other file links the executor's prebuilt object, which the shard fills first, and the
+//! others compile it in (`executor_object`), so the shards take about as long as each other.
 
 mod browser_lists;
 mod executor_object;
@@ -146,7 +146,8 @@ fn check(
     ))
 }
 
-/// Run every (file, mode) pair on `threads` threads, with the variables `env` set. Each pair builds in a directory of its own,
+/// Run every (file, mode) pair on `threads` threads, the `i`-th file with the variables `env(i)`
+/// set. Each pair builds in a directory of its own,
 /// removed afterwards: a build never overwrites a module that has just run (on Windows a file
 /// that was just in use can stay locked for a moment), whether it is the other mode of the same
 /// program or a program with the same name from another directory.
@@ -156,11 +157,10 @@ fn run_all(
     modes: &[Option<&str>],
     work: &Path,
     threads: usize,
-    env: &[(&str, &str)],
+    env: fn(usize) -> &'static [(&'static str, &'static str)],
 ) -> Vec<String> {
-    let jobs: Vec<(&PathBuf, Option<&str>)> = files
-        .iter()
-        .flat_map(|f| modes.iter().map(move |m| (f, *m)))
+    let jobs: Vec<(&PathBuf, Option<&str>, usize)> = (files.iter().enumerate())
+        .flat_map(|(k, f)| modes.iter().map(move |m| (f, *m, k)))
         .collect();
     let next = Mutex::new(jobs.into_iter().enumerate());
     let failures = Mutex::new(vec![]);
@@ -168,13 +168,13 @@ fn run_all(
         for _ in 0..threads {
             let (next, failures) = (&next, &failures);
             s.spawn(move || loop {
-                let Some((i, (file, mode))) = next.lock().unwrap().next() else {
+                let Some((i, (file, mode, k))) = next.lock().unwrap().next() else {
                     break;
                 };
                 let dir = work.join(format!("j{i}"));
                 let _ = std::fs::remove_dir_all(&dir);
                 std::fs::create_dir_all(&dir).expect("work dir");
-                let result = check(file, target, mode, &dir, env);
+                let result = check(file, target, mode, &dir, env(k));
                 let _ = std::fs::remove_dir_all(&dir);
                 if let Err(e) = result {
                     failures.lock().unwrap().push(e);
@@ -185,8 +185,17 @@ fn run_all(
     failures.into_inner().unwrap()
 }
 
-/// How many test functions share the wasm32-wasip1 goldens.
-const SHARDS: usize = 8;
+/// How many test functions share the wasm32-wasip1 goldens: each runs [`SHARD_BUDGET`] files or
+/// fewer ([`wasmtime_shards_cover_every_golden_once`]). With 8 shards of about 505 files each
+/// (2026-12-18), the shards that compiled the executor into every program took 2270 to 2700 s in
+/// the nightly's Linux test job, beside the other long tests, and one reached that profile's
+/// 2700 s limit (.config/nextest.toml); the shards that linked its object took about 1070 s.
+const SHARDS: usize = 16;
+
+/// The files one shard may run (each twice, debug and `--release`): at the 12-18 nightly's rate,
+/// about 3.2 s a file with half of them compiling the executor in, about 1000 s, well under the
+/// nightly's 2700 s limit with room for the goldens to get slower to build.
+const SHARD_BUDGET: usize = 320;
 
 /// The files of shard `shard`: every `SHARDS`-th one of the sorted list, so each shard gets a
 /// mix of directories and about the same number of files.
@@ -199,6 +208,20 @@ fn shard_of(files: &[PathBuf], shard: usize) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Every wasm32-wasip1 golden of this host, sorted: the language goldens and the std ones known
+/// to run there.
+fn wasi_files(root: &Path) -> Vec<PathBuf> {
+    let mut files = programs(root, WASI_DIRS, UNSUPPORTED, None);
+    let host_skip: &[&str] = if cfg!(windows) {
+        WASI_STD_NOT_ON_WINDOWS_HOSTS
+    } else {
+        &[]
+    };
+    files.extend(programs(root, &["std"], host_skip, Some(WASI_STD)));
+    files.sort();
+    files
+}
+
 /// Runs one shard of the wasm32-wasip1 goldens, debug and `--release`.
 fn wasi_shard(shard: usize) {
     if let Some(missing) = missing_tools("wasm32-wasip1", "wasmtime") {
@@ -207,15 +230,7 @@ fn wasi_shard(shard: usize) {
     }
     let root = root();
     executor_object::ready(&root, "wasm32-wasip1");
-    let mut files = programs(&root, WASI_DIRS, UNSUPPORTED, None);
-    let host_skip: &[&str] = if cfg!(windows) {
-        WASI_STD_NOT_ON_WINDOWS_HOSTS
-    } else {
-        &[]
-    };
-    files.extend(programs(&root, &["std"], host_skip, Some(WASI_STD)));
-    files.sort();
-    let files = shard_of(&files, shard);
+    let files = shard_of(&wasi_files(&root), shard);
     // This process's own: shards run at once, and a crashed run's path is never reused.
     let work = work_dir::work_dir(&root, "golden-work-wasi")
         .join(format!("shard{shard}-{}", std::process::id()));
@@ -225,7 +240,7 @@ fn wasi_shard(shard: usize) {
         &[None, Some("--release")],
         &work,
         2,
-        executor_object::env(shard),
+        executor_object::env,
     );
     let _ = std::fs::remove_dir_all(&work);
     println!(
@@ -258,15 +273,26 @@ wasi_shards! {
     goldens_under_wasmtime_shard_5 = 5,
     goldens_under_wasmtime_shard_6 = 6,
     goldens_under_wasmtime_shard_7 = 7,
+    goldens_under_wasmtime_shard_8 = 8,
+    goldens_under_wasmtime_shard_9 = 9,
+    goldens_under_wasmtime_shard_10 = 10,
+    goldens_under_wasmtime_shard_11 = 11,
+    goldens_under_wasmtime_shard_12 = 12,
+    goldens_under_wasmtime_shard_13 = 13,
+    goldens_under_wasmtime_shard_14 = 14,
+    goldens_under_wasmtime_shard_15 = 15,
 }
 
-/// The shards together run every wasm32-wasip1 golden exactly once.
+/// The shards together run every wasm32-wasip1 golden exactly once, and none runs more than
+/// [`SHARD_BUDGET`] files: the goldens grow, and a shard past it fails here, in the gate, before
+/// the nightly's shards time out.
 #[test]
 fn wasmtime_shards_cover_every_golden_once() {
     assert_eq!(SHARD_TESTS, (0..SHARDS).collect::<Vec<_>>());
     let root = root();
-    let files = programs(&root, WASI_DIRS, UNSUPPORTED, None);
-    let mut sharded: Vec<PathBuf> = (0..SHARDS).flat_map(|s| shard_of(&files, s)).collect();
+    let files = wasi_files(&root);
+    let shards: Vec<Vec<PathBuf>> = (0..SHARDS).map(|s| shard_of(&files, s)).collect();
+    let mut sharded: Vec<PathBuf> = shards.concat();
     assert_eq!(sharded.len(), files.len(), "a golden is in two shards");
     sharded.sort();
     assert_eq!(sharded, files, "the shards miss a golden");
@@ -277,6 +303,13 @@ fn wasmtime_shards_cover_every_golden_once() {
             files.len()
         );
     }
+    let sizes: Vec<usize> = shards.iter().map(Vec::len).collect();
+    let largest = sizes.iter().copied().max().unwrap_or(0);
+    assert!(
+        largest <= SHARD_BUDGET,
+        "a wasm32-wasip1 shard runs {largest} goldens, over SHARD_BUDGET ({SHARD_BUDGET}): raise \
+         SHARDS and add its tests to `wasi_shards!` (shards: {sizes:?})"
+    );
 }
 
 #[test]
@@ -291,25 +324,16 @@ fn goldens_in_the_browser_glue() {
     let mut files = programs(&root, &["m1", "m2", "m3"], &skip, None);
     files.extend(programs(&root, &["lang"], &skip, Some(BROWSER_LANG)));
     let work = work_dir::work_dir(&root, "golden-work-web");
-    // Half the files link the executor's object (filled above), half compile the executor in, as
-    // the wasm32-wasip1 shards do (`executor_object::env`).
-    let mut failures = vec![];
-    for half in 0..2 {
-        let some: Vec<PathBuf> = (files.iter().enumerate())
-            .filter(|(i, _)| i % 2 == half)
-            .map(|(_, f)| f.clone())
-            .collect();
-        let dir = work.join(format!("half{half}"));
-        let env = executor_object::env(half);
-        failures.extend(run_all(
-            &some,
-            "wasm32-unknown-unknown",
-            &[None],
-            &dir,
-            4,
-            env,
-        ));
-    }
+    // Every other file links the executor's object (filled above), the others compile the
+    // executor in, as in the wasm32-wasip1 shards (`executor_object::env`).
+    let failures = run_all(
+        &files,
+        "wasm32-unknown-unknown",
+        &[None],
+        &work,
+        4,
+        executor_object::env,
+    );
     let _ = std::fs::remove_dir_all(&work);
     println!(
         "browser goldens: {} files, {} failures",

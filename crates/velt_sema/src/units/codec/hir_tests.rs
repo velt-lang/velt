@@ -250,14 +250,15 @@ fn hir_enums_end_on_damaged_input() {
     );
 }
 
-/// A tag stays with its intrinsic for good: `IsUnique` (#3318) took the next free one, 220 (216
+/// A tag stays with its intrinsic for good (a varint since #4702: a tag from 128 to 255 is
+/// `[tag, 1]`): `IsUnique` (#3318) took the next free one, 220 (216
 /// and 217 are reserved by #3463), and reads back as itself.
 #[test]
 fn is_unique_is_intrinsic_tag_220() {
     use crate::hir::Intrinsic;
     let mut w = Writer::new();
     Intrinsic::IsUnique.enc(&mut w);
-    assert_eq!(w.out, [220]);
+    assert_eq!(w.out, [220, 1]);
     round_trip("intrinsics", &[Intrinsic::IsUnique, Intrinsic::SymbolAt]);
 }
 
@@ -267,7 +268,7 @@ fn promise_lazy_is_intrinsic_tag_226() {
     use crate::hir::Intrinsic;
     let mut w = Writer::new();
     Intrinsic::PromiseLazy.enc(&mut w);
-    assert_eq!(w.out, [226]);
+    assert_eq!(w.out, [226, 1]);
     round_trip(
         "intrinsics",
         &[Intrinsic::ConcatToString, Intrinsic::PromiseLazy],
@@ -287,7 +288,7 @@ fn concat_to_string_is_intrinsic_tag_247() {
     ] {
         let mut w = Writer::new();
         i.enc(&mut w);
-        assert_eq!(w.out, [tag], "{i:?}");
+        assert_eq!(w.out, [tag, 1], "{i:?}");
     }
     round_trip(
         "intrinsics",
@@ -308,7 +309,7 @@ fn rest_wrapper_tags() {
     for (i, tag) in [(Intrinsic::IsRestWrapper, 253), (Intrinsic::RestOf, 254)] {
         let mut w = Writer::new();
         i.enc(&mut w);
-        assert_eq!(w.out, [tag], "{i:?}");
+        assert_eq!(w.out, [tag, 1], "{i:?}");
     }
     round_trip(
         "intrinsics",

@@ -292,6 +292,12 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// Does a conversion's `TypeError` here go somewhere other than the program's end: a `catch`
+    /// of this function, or (in `Glue::AnyUnboxTry`) the caller, which throws it to its own?
+    pub(super) fn cast_error_caught(&mut self) -> bool {
+        self.cast_fail.msg.is_some() || self.routes_type_error()
+    }
+
     /// A conversion out of `any` that fails with `TypeError: <msg>`: thrown to a `catch` of this
     /// function that takes it (any_not_fn.rs `throw_type_error`; sema counts the conversion as a
     /// fault of its `try`, #4712), else the program stops with it as before. Ends the block.
