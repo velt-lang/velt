@@ -26,6 +26,14 @@ build() { # side checkout file dir: the program built against that checkout's st
     -o "$WORK/$1-${3%.velt}") >"$WORK/build" 2>&1 || { cat "$WORK/build"; exit 1; }
 }
 
+listening() { # port: waits until the server listens on it, without connecting (a connection
+  # would start the other workers' listeners: http-server's acceptEach)
+  for _ in $(seq 200); do
+    ss -Hltn "sport = :$1" | grep -q . && return
+    sleep 0.05
+  done
+}
+
 status() { # pid: the counts of /proc/<pid>/status this measures
   grep -E 'VmRSS|RssAnon|Threads' "/proc/$1/status" | tr -s ' \t' ' ' | tr '\n' ' '
 }
@@ -65,7 +73,7 @@ for r in $(seq "$ROUNDS"); do
     p=$(port)
     VELT_THREADS=12 setsid "$WORK/$side-server" "$p" >/dev/null 2>&1 &
     pid=$!
-    for _ in $(seq 100); do curl -s -o /dev/null "http://127.0.0.1:$p/plaintext" && break; sleep 0.1; done
+    listening "$p"
     sleep 2
     idle=$(awk '/Threads/ {print $2}' "/proc/$pid/status")
     cold=$(rps 250ms "$p")
@@ -81,7 +89,7 @@ for r in $(seq "$ROUNDS"); do
   p=$(port)
   VELT_THREADS=12 setsid "$WORK/head-server" "$p" >/dev/null 2>&1 &
   pid=$!
-  for _ in $(seq 100); do curl -s -o /dev/null "http://127.0.0.1:$p/plaintext" && break; sleep 0.1; done
+  listening "$p"
   sleep 1
   t0=$(date +%s%N)
   "$OHA" --no-tui -z 1s -c 64 "http://127.0.0.1:$p/plaintext" >/dev/null 2>&1 &
