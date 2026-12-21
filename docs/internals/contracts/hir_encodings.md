@@ -2136,6 +2136,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   or a view sent to another task is a plain record (field 4 zero).
   Identity: std's table of object views (rt_abi.md "Views"), keyed by the source object's
   address with bit 0 set; the view's drop removes its entry and releases the source.
+  An error that a source's trap or getter throws during a view operation is uncaught (#5424;
+  Node's `catch` takes it): the intrinsics are in std's `Record` methods, which throw nothing,
+  and lowering calls their hooks as glue. Routing it needs per-instance throws for those methods
+  in view types, so that other record types' reads stay non-throwing and no `throws` clause
+  gains an error.
 - Tuple views (#3055, velt_vir `lower/tuple_view.rs`, std/lang/hooks/tuple_view.velt;
   additive): the tuple types that `AnyTo` targets in the program's own code, and the tuple types
   among their elements, are boxed *tuple view types*. Sema writes an existing tuple used where a
