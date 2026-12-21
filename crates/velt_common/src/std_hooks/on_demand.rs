@@ -63,6 +63,10 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/number_write",
     "std/lang/hooks/number_float",
     "std/lang/hooks/any_record",
+    // `{ ...r }` of a record that may give `r` itself (#379), demanded by sema for such a
+    // literal. Its variant for a program that can define properties on records
+    // (lang/record/spread_defined) is demanded only where those are loaded, and is not here.
+    "std/lang/record/spread",
     // A conversion from `any` that builds an object from members (#2422): the memo of what it
     // built, and the stack check behind its depth, demanded by the glue of an `any`
     // (`Construct::Dynamic`).
