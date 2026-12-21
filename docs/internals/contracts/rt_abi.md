@@ -1240,6 +1240,32 @@ value whose type declares a field named as a key the program adds non-enumerable
 (velt_vir `any_cast_lacks.rs`, #4957) counts one of them as possibly there, as an optional
 member, and leaves the cast to the run-time conversion, which reads it through `AnyGet`.
 
+## Extra keys
+
+The keys an object has that its type lacks (#5360; velt_sema `extra_keys.rs`, velt_vir
+`lower/extra_keys.rs`). Node's object keeps every key it was given; an object a conversion from
+`any` builds (`v as T`, a typed parameter given an `any`, the `{} as D` record's) keeps the
+source's other keys too. The types whose objects do are `hir::Program::extra_keys`: the targets
+of the program's conversions of an `any` to an object type (a generic one's as each instantiation
+makes it) and their object fields' types, to the depth a fill goes; never a class, a function
+with properties or a type std declares. Each object of such a type has one more field after its
+presence flags and its order word: a nullable reference to std's counted class `ExtraKeys`
+(std/lang/hooks/extra_keys.velt: the names and values, each an `any`, in the order they were set,
+and, where the object's keys were not set as its type lists them followed by these, every key in
+the order it was set), null while it has none. A literal, a copy that is no fill and a struct
+built in code have it null; drop, clone, transfer and trace glue treat it as a field. The object
+and record fills call `extraFill(src, own)` (`own`: the type's field names in the order its
+objects list them, each followed by a NUL), which lists the source's keys and answers null when
+it has no other key and the order is the type's. The `AnyGet`, `AnyHas`, `AnyCall` and
+`AnyDelete` slots of such a type look a key its members don't have up with `extraIndex(e, key)`
+(-1 when absent), then `extraAt(e, i)` (a share of the value) or `extraDelete(e, i)`, before
+the properties `Object.defineProperty` added ("Added properties") and `Object.prototype`; its
+`AnySet` slot writes such a key with `extraPut(e, key, value)`, or, for an object with none yet,
+stores `extraNew(key, value)` in the field, where a type that keeps none stops with the fixed
+shape's `TypeError` (#924). Static field reads and writes never read the field. Loaded where the
+program's own code converts an `any` to an object type or a type parameter
+(`Construct::ExtraKeys`).
+
 ## Output
 Standard output and standard error are std's (std/lang/hooks/stdout.velt, #2196): lowering calls
 its hooks `writeStr(stream, s)`, `writeBool(stream, v)` and `writeByte(stream, b)` (`stream`: 1 =

@@ -81,11 +81,11 @@ macro_rules! with_any_hooks {
             /// `(e, index)`: a share of that key's value.
             extra_at => lang_hooks_extra_keys, "extraAt", sig((&ExtraKeys, i64) -> any), lowered, constructs(ExtraKeys);
             /// `(e, key, value)`: that key written through `any`, or added last.
-            extra_put => lang_hooks_extra_keys, "extraPut", sig((&ExtraKeys, move string, move any) -> void), lowered, constructs(ExtraKeys);
+            extra_put => lang_hooks_extra_keys, "extraPut", sig((&mut ExtraKeys, move string, move any) -> void), lowered, constructs(ExtraKeys);
             /// `(key, value)`: the keys of an object that had none its type lacks.
             extra_new => lang_hooks_extra_keys, "extraNew", sig((move string, move any) -> ExtraKeys), lowered, constructs(ExtraKeys);
             /// `(e, index)`: that key deleted through `any`.
-            extra_delete => lang_hooks_extra_keys, "extraDelete", sig((&ExtraKeys, i64) -> void), lowered, constructs(ExtraKeys);
+            extra_delete => lang_hooks_extra_keys, "extraDelete", sig((&mut ExtraKeys, i64) -> void), lowered, constructs(ExtraKeys);
             /// `(e)`: its keys, in the order they were set.
             extra_names => lang_hooks_extra_keys, "extraNames", sig((&ExtraKeys) -> [string]), lowered, constructs(ExtraKeys);
             /// The source of a record view (`velt_vir` `record_view.rs`): the object an `any` held.

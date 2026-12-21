@@ -8,6 +8,8 @@
 // code converts an `any` to an object type (velt_common `Construct::ExtraKeys`), so that other
 // programs don't load these hooks.
 
+import { anyReflectCount, anyReflectName } from "velt/lang/intrinsics";
+
 /**
  * The keys an object has that its type lacks, and their values, in the order they were set; and,
  * where the object's keys were not set as its type lists them followed by these, every key in the
@@ -36,6 +38,9 @@ export class ExtraKeys {
  * in where it is not that one; `null` when it has neither, which is the common case.
  */
 export function extraFill(src: any, own: string): ExtraKeys | null {
+  if (onlyOwn(src, own)) {
+    return null;
+  }
   let out: ExtraKeys | null = null;
   const keys = Object.keys(src);
   // Where the last field key found is in `own`, and whether one came after an extra key or
@@ -64,12 +69,32 @@ export function extraFill(src: any, own: string): ExtraKeys | null {
   return out;
 }
 
+/**
+ * Does `src` list only keys among `own`, in its order: the common case, told from its entries
+ * without listing its keys (`anyReflectCount`, `anyReflectName`)? `false` where it can't tell.
+ */
+function onlyOwn(src: any, own: string): bool {
+  const n = anyReflectCount(src);
+  if (n < 0) {
+    return false;
+  }
+  let last: i64 = -1;
+  for (let i: i64 = 0; i < n; i++) {
+    const at = listedAt(own, anyReflectName(src, i));
+    if (at <= last) {
+      return false;
+    }
+    last = at;
+  }
+  return true;
+}
+
 /** Where `key` is among the names in `own` (each followed by a NUL), by offset, or -1. */
 function listedAt(own: string, key: string): i64 {
   let at: i64 = 0;
-  while (at < own.length) {
+  while (at < (own.length as i64)) {
     const end = own.indexOf("\0", at);
-    if (end - at === key.length && own.startsWith(key, at)) {
+    if (end - at === (key.length as i64) && own.startsWith(key, at)) {
       return at;
     }
     at = end + 1;
