@@ -1,6 +1,6 @@
-//! Interface values (`any` above all) holding a string, a number or a boolean (#2057), or a value
-//! type that owns parts and is never changed in place (`ShareKind::Value`: above all an object
-//! literal no field of which is assigned, #4045).
+//! Interface values (`any` above all) holding a string, a number, a boolean (#2057) or a symbol
+//! (the address of its record, #5380), or a value type that owns parts and is never changed in
+//! place (`ShareKind::Value`: above all an object literal no field of which is assigned, #4045).
 //!
 //! **Shared boxes.** Such a value's data pointer is a heap box holding it. The value never
 //! changes in place, so the box is counted (the count in front of the value, as a counted
@@ -39,7 +39,9 @@ impl Cx<'_> {
             return false;
         }
         match self.kind(ty) {
-            TyKind::Str | TyKind::Float(_) | TyKind::Int(_) | TyKind::Bool => !self.boxed(ty),
+            TyKind::Str | TyKind::Float(_) | TyKind::Int(_) | TyKind::Bool | TyKind::Symbol => {
+                !self.boxed(ty)
+            }
             _ => self.share_kind(ty) == ShareKind::Value,
         }
     }
