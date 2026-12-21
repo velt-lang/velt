@@ -4,10 +4,8 @@ use velt_sema::hir::{self, Intrinsic, TyId};
 
 use super::async_fn::BoxHold;
 use super::operand::proj;
-use super::record_shaped::is_shaped_intrinsic;
-use super::rt::Rt;
 use super::template::Fmt;
-use super::{ice, unit, FnLower};
+use super::{ice, record_shaped::is_shaped_intrinsic, unit, FnLower};
 use crate::vir::{Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
 const STR: Ty = Ty::Agg(STR_AGG);
@@ -757,23 +755,6 @@ impl FnLower<'_, '_> {
         let va = self.expr_held_compared(a, later);
         let vb = self.expr(b);
         (self.place_of(va, ta), self.place_of(vb, tb))
-    }
-
-    fn math(&mut self, i: Intrinsic, a: &hir::Expr) -> Operand {
-        let r = match i {
-            Intrinsic::Sqrt => Rt::Sqrt,
-            Intrinsic::Floor => Rt::Floor,
-            Intrinsic::Ceil => Rt::Ceil,
-            Intrinsic::Round => Rt::Round,
-            Intrinsic::Trunc => Rt::Trunc,
-            _ => Rt::FAbs,
-        };
-        let v = self.expr(a);
-        let from = self.vty(a.ty);
-        let v = self.cast_to(v, from, Ty::F64);
-        let d = self.temp(Ty::F64);
-        self.call_rt(r, vec![v], Some(Place::local(d)));
-        self.cast_to(Operand::Copy(Place::local(d)), Ty::F64, from)
     }
 
     /// The dynamic `undefined` as a value of the `any` type `t`: a `boolean | undefined`
