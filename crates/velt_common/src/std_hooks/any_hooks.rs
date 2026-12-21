@@ -1,7 +1,8 @@
 //! The rows of the hook table for operations on `any` values holding objects: their text
 //! (any_text.velt), a record view (any_record.velt), operators (any_ops.velt) and classes as
 //! values (class_object.velt), and what the program's code called by `JSON.stringify` threw
-//! (json_fault.velt); `Object.*` and spreads are object_hooks.rs's. Kept apart from
+//! (json_fault.velt), and a program's own symbol as a key of an `any` (any_sym.velt); `Object.*`
+//! and spreads are object_hooks.rs's. Kept apart from
 //! the rest of the table ([`super`]), which [`with_any_hooks`] gives on, with these rows after it,
 //! to `with_object_hooks!`.
 
@@ -156,6 +157,18 @@ macro_rules! with_any_hooks {
             json_checked => lang_hooks_json_fault, "jsonChecked", sig((move string) -> string throws any);
             /// `JSON.stringify` throws what was kept (text_faults.rs).
             json_throw => lang_hooks_json_fault, "jsonThrow", sig(() -> never throws any);
+            // any_sym.velt: a symbol constant key of an `any` in a program without `Proxy` (#5353): a
+            // record's own table of symbol keys, else the member the symbol names.
+            /// `o[KEY]` (`dynamic_member.rs`, `dynamic_write.rs`).
+            any_get_sym_plain => lang_hooks_any_sym, "anyGetSymPlain", sig((&any, &string, symbol) -> any);
+            /// `o[KEY] = v` (`dynamic_write.rs`).
+            any_set_sym_plain => lang_hooks_any_sym, "anySetSymPlain", sig((&any, &string, symbol, move any) -> void);
+            /// `KEY in o` (`velt_sema` `proxy.rs`).
+            any_has_sym_plain => lang_hooks_any_sym, "anyHasSymPlain", sig((&any, &string, symbol) -> bool);
+            /// `delete o[KEY]`, strict code, in a program that defines no properties (`proxy.rs`).
+            any_delete_sym_fault => lang_hooks_any_sym, "anyDeleteSymFault", sig((&any, move string, symbol) -> bool throws TypeError);
+            /// `delete o[KEY]`, strict code, in a program that defines properties (`proxy.rs`).
+            any_delete_sym_checked => lang_hooks_any_sym, "anyDeleteSymChecked", sig((&any, move string, symbol) -> string);
         }
     };
 }
