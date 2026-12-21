@@ -277,6 +277,23 @@ describe("the cycle collector", () => {
     expect(live() - before).toBe(0);
   });
 
+  it("starts no collection for objects that join and are freed before the threshold", () => {
+    setUp();
+    cycleCollect();
+    const set = ownSet();
+    const th = ld(set + TS_THRESHOLD);
+    const runs = cycleCollections();
+    // Ten thresholds' worth of joins, each object freed right after: the set never grows.
+    for (let i: usize = 0; i < th * 10; i++) {
+      const o = newObj(0, 0, 0);
+      retain(o);
+      release(o);
+      release(o);
+    }
+    expect(cycleCollections() - runs).toBe(0);
+    expect(ld(set + TS_NEW) < th).toBe(true);
+  });
+
   it("sets the threshold to twice what a collection left, at least the first one", () => {
     setUp();
     cycleCollect();

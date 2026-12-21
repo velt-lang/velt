@@ -24,13 +24,18 @@ export const TS_FIRST: usize = 0;
 const TS_LAST: usize = 8;
 /** The next free slot (the end of the used slots). */
 export const TS_END: usize = 16;
-/** Objects that joined since the last collection. */
+/**
+ * Objects that joined since the set was last compacted (`cycleAdopt` compacts it when this
+ * reaches `TS_THRESHOLD`, and collects when the set grew by that much since its last collection).
+ */
 export const TS_NEW: usize = 24;
-/** The value of `TS_NEW` that starts a collection. */
+/** The growth that starts a collection. */
 export const TS_THRESHOLD: usize = 32;
 /** A collection of this set is running (no other starts). */
 export const TS_BUSY: usize = 40;
-const TS: usize = 48;
+/** The objects the last collection left. */
+export const TS_LEFT: usize = 48;
+const TS: usize = 56;
 
 /** A slot's words: its object (0: emptied), descriptor, count during a collection, and set. */
 export const S_OBJ: usize = 0;
@@ -62,6 +67,7 @@ export function newSet(): usize {
   st(ts + TS_NEW, 0);
   st(ts + TS_THRESHOLD, FIRST_THRESHOLD);
   st(ts + TS_BUSY, 0);
+  st(ts + TS_LEFT, 0);
   return ts;
 }
 

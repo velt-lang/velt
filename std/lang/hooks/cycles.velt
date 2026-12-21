@@ -10,10 +10,11 @@
 // subtracts, a collection adds to the set every object in no set that the set reaches (`visit`),
 // so it counts the references among all of a group's members.
 //
-// A collection starts when the objects that joined the set since the last one reach its
-// threshold: twice what the last collection left (at least `FIRST_THRESHOLD`), so a long-lived
-// graph is traversed a bounded number of times however long it lives, and a program whose
-// objects are never released while shared never collects.
+// A collection starts when the set has grown by its threshold since the last one: twice what the
+// last collection left (at least `FIRST_THRESHOLD`), so a long-lived graph is traversed a bounded
+// number of times however long it lives, and a program whose objects are never released while
+// shared never collects. Objects that join and are freed before then don't count: each time the
+// joins reach the threshold, the set is compacted and its growth counted first.
 //
 // A collection (`collect`) compacts the set, counts, for each tracked object, its references from
 // other tracked objects (trace glue), and takes those with more references than that as
@@ -95,8 +96,24 @@ export function cycleAdopt(obj: usize, desc: usize): void {
   const n = ld(set + ts.TS_NEW) + 1;
   st(set + ts.TS_NEW, n);
   if (n >= ld(set + ts.TS_THRESHOLD) && ld(set + ts.TS_BUSY) === 0) {
-    // May free `obj`: the caller's reference to it is already released.
+    due(set);
+  }
+}
+
+/**
+ * The joins to `set` reached its threshold: it is compacted, and collected when it grew by the
+ * threshold since its last collection; otherwise the joins count from its growth.
+ */
+@noInline
+function due(set: usize): void {
+  const live = ts.compact(set);
+  const left = ld(set + ts.TS_LEFT);
+  const grown = live > left ? live - left : 0;
+  if (grown >= ld(set + ts.TS_THRESHOLD)) {
+    // May free the object that just joined: the caller's reference to it is already released.
     collect(set);
+  } else {
+    st(set + ts.TS_NEW, grown);
   }
 }
 
@@ -309,6 +326,7 @@ export function collect(set: usize): usize {
   FREED.add(freed as u64);
   const left = n - freed;
   st(set + ts.TS_THRESHOLD, left * 2 > ts.FIRST_THRESHOLD ? left * 2 : ts.FIRST_THRESHOLD);
+  st(set + ts.TS_LEFT, left);
   st(set + ts.TS_NEW, 0);
   st(set + ts.TS_BUSY, 0);
   return freed;
