@@ -217,6 +217,8 @@ table! {
     lang_math_fma_check => "lang/math/fma_check",
     lang_record => "lang/record",
     lang_record_reflect => "lang/record/reflect",
+    lang_record_spread => "lang/record/spread",
+    lang_record_spread_defined => "lang/record/spread_defined",
     lang_sort => "lang/sort",
     lang_sort_stable => "lang/sort/stable",
     lang_string_case => "lang/string/case",
