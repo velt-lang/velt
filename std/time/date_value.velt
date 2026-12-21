@@ -13,7 +13,7 @@ const MAX_TIME: f64 = 8640000000000000.0;
  */
 export function timeClip(t: f64): f64 {
   if (!(t >= -MAX_TIME && t <= MAX_TIME)) {
-    return 0.0 / 0.0;
+    return NaN;
   }
   return Math.trunc(t) + 0.0;
 }
@@ -32,13 +32,13 @@ const MAX_MONTH: f64 = 10000000;
 export function fromFields(utc: bool, fields: f64[]): f64 {
   for (const f of fields) {
     if (!(f - f == 0.0)) {
-      return 0.0 / 0.0;
+      return NaN;
     }
   }
   const year = Math.trunc(fields[0]);
   const month = Math.trunc(fields[1]);
   if (!(Math.abs(year) <= MAX_YEAR && Math.abs(month) <= MAX_MONTH)) {
-    return 0.0 / 0.0;
+    return NaN;
   }
   // Within those bounds the first day of the month is a small integer.
   const first = epochMsOf(year as i64, (month as i64) + 1, 1, 0, 0, 0, 0) / 86400000;
@@ -52,7 +52,7 @@ export function fromFields(utc: bool, fields: f64[]): f64 {
   // Past the range by more than any offset a local time could have: NaN, before the conversion
   // to whole milliseconds could wrap.
   if (!(Math.abs(t) <= MAX_TIME + 86400000.0)) {
-    return 0.0 / 0.0;
+    return NaN;
   }
   return timeClip(utc ? t : localToUtc(t as i64) as f64);
 }

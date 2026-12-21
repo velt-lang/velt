@@ -239,6 +239,7 @@ fn copy_module(m: &SourceModule) -> SourceModule {
         ast: m.ast.clone(),
         imports: m.imports.clone(),
         jsx_runtime: m.jsx_runtime.clone(),
+        lazy_bodies: m.lazy_bodies.clone(),
     }
 }
 
@@ -260,6 +261,7 @@ fn standalone(path: &Path, overlay: &HashMap<PathBuf, String>, msg: String) -> A
         ast,
         imports: vec![],
         jsx_runtime: None,
+        lazy_bodies: Default::default(),
     };
     Analysis {
         sm,

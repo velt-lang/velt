@@ -1,0 +1,16 @@
+// velt/lang/record (internal): whether `{ ...r }` may give `r` itself as far as the properties
+// `Object.defineProperty` defined go. Loaded with velt/lang/record/symbols, which defines them
+// (std/prelude/global/record_symbols.velt), so a module the compiler loads during the check
+// (spread_defined.velt) has no `extend` of its own.
+
+import { RECORD_SPREAD_TAKES } from "velt/lang/hooks/keys";
+
+extend<K, V> Record<K, V> {
+  /**
+   * Whether this record has no property `Object.defineProperty` defined (field 3). Such
+   * properties are not enumerable, so a spread leaves them out, and this record would keep them.
+   */
+  [RECORD_SPREAD_TAKES](): bool {
+    return this.accessors == null;
+  }
+}

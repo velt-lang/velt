@@ -67,7 +67,7 @@ class Kept {
 // Owns one underlying signal (not exported: only this module makes signals). Lives in a `shared`
 // cell, so it is released exactly once, when the last signal or controller using it goes away.
 // It also keeps the signal's reason once there is one, so that every task reads the same value
-// (a value read out of the cell is a copy: one object across reads is #3011).
+// (a value read out of the cell is a copy: each `AbortSignal` keeps the one it read, `#made`).
 class SignalObj {
   private handle: u64;
   private held: Kept | null = null;
@@ -124,6 +124,10 @@ export class AbortSignal {
   #timed: bool = false;
   // An `AbortSignal.timeout`'s delay (its reason's `ms`), else -1.
   #delay: i64 = -1;
+  // The reason once it was read, so that every read of this signal gives the same object, as in
+  // Node (#3011): one read out of the cell is a copy. In a box of its own, made at the first read:
+  // a signal never asked its reason drops a null, not a string-or-error union.
+  #made: Kept | null = null;
 
   /**
    * Made by `AbortController`, `taskScope` and the static constructors (`SignalCell` is
@@ -153,8 +157,8 @@ export class AbortSignal {
    * Why the signal was aborted (`undefined` while it is not), as in Node: the string passed to
    * `abort(reason)` (a string only, for now: #3014), else a `DOMException` named `AbortError` ("This
    * operation was aborted", or the scope's message for a `TaskScope`), or `TimeoutError` for an
-   * `AbortSignal.timeout`. An `AbortSignal.any` has its first aborted source's reason. Each
-   * read gives an equal copy (Node gives one object, `===`: #3011).
+   * `AbortSignal.timeout`. An `AbortSignal.any` has its first aborted source's reason. Every
+   * read of one signal gives the same object, as in Node (`===`).
    */
   get reason(): any {
     if (!this.aborted) {
@@ -163,14 +167,25 @@ export class AbortSignal {
     return this.reasonNow();
   }
 
-  // The reason of this signal, aborted already (`reason`).
+  // The reason of this signal, aborted already (`reason`): the one read before, if any.
   private reasonNow(): Reason {
+    const made = this.#made;
+    if (made !== null) {
+      return made.reason;
+    }
+    const r = this.makeReason();
+    this.#made = new Kept(r);
+    return r;
+  }
+
+  // The reason of this signal, aborted already, as its cell or its handle tells it.
+  private makeReason(): Reason {
     const kept = this.#cell.with((s) => s.kept());
     if (kept !== null) {
       return kept.reason;
     }
-    // Not kept: made from what the signal holds, the same value on every read (so nothing is
-    // stored, and a signal never given a reason costs what it did before).
+    // Not kept in the cell: made from what the signal holds (so a signal never given a reason
+    // stores nothing there, and costs what it did before).
     if (this.#any) {
       return this.anyReason();
     }
@@ -184,12 +199,14 @@ export class AbortSignal {
 
   // Keeps the reason of the source among `signals` with handle `h` (aborted already) as this
   // `AbortSignal.any`'s: only then, so a wait on sources none of which is aborted allocates
-  // nothing for it.
+  // nothing for it. This signal reads the source's object itself (Node's `===`); other tasks
+  // read the kept copy.
   private keepFirst(signals: AbortSignal[], h: u64) {
     for (const s of signals) {
       if (s.handle() == h) {
         const r = s.reasonNow();
         this.#cell.with((c) => c.keep(r));
+        this.#made = new Kept(r);
         return;
       }
     }
@@ -219,7 +236,7 @@ export class AbortSignal {
   }
 
   /**
-   * Throws the signal's reason if it is aborted, as Node does (a copy of it: #3011).
+   * Throws the signal's reason if it is aborted, as Node does (the object `reason` gives).
    * A reason that is not an `AbortError` is thrown as an `AbortError` whose `cause` it is (#3005).
    */
   throwIfAborted() throws AbortError {

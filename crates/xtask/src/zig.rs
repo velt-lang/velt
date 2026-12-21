@@ -37,9 +37,22 @@ pub fn bundled_on(os: &str) -> Vec<&'static str> {
 /// bench/sqlite) are compiled by `bench_programs` and are no test file of their own.
 pub const DEPENDENTS: &[&str] = &["examples/apps/counter-window/", "examples/apps/todo-api/"];
 
-/// The `veltc` test binaries that build them: each package's `velt test` (`packages`), the
-/// example apps' (`example_apps`) and the benchmarks (`bench_programs`).
-pub const BINARIES: &[&str] = &["packages", "example_apps", "bench_programs"];
+/// The `veltc` test binaries that build C sources with zig: each package's `velt test`
+/// (`packages`), the example apps' (`example_apps`) and the benchmarks (`bench_programs`), and
+/// the tests whose C helpers call into Velt (`c_callbacks`, `c_completion`, `c_export_async`,
+/// `c_export_start`, `foreign_loop`), which aren't the `c-headers` job's (crates/xtask/src/
+/// c_headers.rs `TESTS`). Without zig those skip (tests/zig_env), so in CI a test run whose plan
+/// selects one and has no `VELT_ZIG` fails instead ([`provide`]).
+pub const BINARIES: &[&str] = &[
+    "packages",
+    "example_apps",
+    "bench_programs",
+    "c_callbacks",
+    "c_completion",
+    "c_export_async",
+    "c_export_start",
+    "foreign_loop",
+];
 
 /// Whether the plan's tests (the `test` part) build C `sources`.
 pub fn tests(plan: &Plan) -> bool {
@@ -67,12 +80,25 @@ pub fn goldens(plan: &Plan) -> bool {
 /// Sets `VELT_ZIG` for what this run starts, when the `tests` or `goldens` it runs build C
 /// `sources` and it names none: the pinned zig in `$VELT_HOME` (`~/.velt`), where `velt` keeps it
 /// too, downloaded on first use. Where that fails the run goes on, and the tests that need it say so.
-pub fn provide(root: &Path, plan: &Plan, run_tests: bool, run_goldens: bool) {
-    let needed = (run_tests && tests(plan)) || (run_goldens && goldens(plan));
-    if !needed || std::env::var_os("VELT_ZIG").is_some_and(|z| !z.is_empty()) {
-        return;
+/// In CI, a test run that needs it and names none fails instead: those tests would skip, and pass
+/// with nothing run (tests/zig_env), so the job lacks `.github/actions/zig`.
+pub fn provide(root: &Path, plan: &Plan, run_tests: bool, run_goldens: bool) -> Result<(), String> {
+    let has = std::env::var_os("VELT_ZIG").is_some_and(|z| !z.is_empty());
+    let ci = std::env::var_os("CI").is_some_and(|v| !v.is_empty());
+    if missing_in_ci(ci, run_tests && tests(plan), has) {
+        return Err(
+            "this CI job's tests build C sources with zig (crates/xtask/src/zig.rs \
+             BINARIES), but VELT_ZIG isn't set: give the job .github/actions/zig"
+                .into(),
+        );
     }
-    let Some(home) = velt_home() else { return };
+    let needed = (run_tests && tests(plan)) || (run_goldens && goldens(plan));
+    if !needed || has {
+        return Ok(());
+    }
+    let Some(home) = velt_home() else {
+        return Ok(());
+    };
     let script = Command::new("bash")
         .arg("scripts/fetch-zig.sh")
         .arg(home)
@@ -87,6 +113,12 @@ pub fn provide(root: &Path, plan: &Plan, run_tests: bool, run_goldens: bool) {
             "note: scripts/fetch-zig.sh failed, so tests that build C sources need VELT_ZIG."
         ),
     }
+    Ok(())
+}
+
+/// Whether a run in CI (`ci`) whose tests need zig (`needed`) has none (`!has`).
+fn missing_in_ci(ci: bool, needed: bool, has: bool) -> bool {
+    ci && needed && !has
 }
 
 /// `$VELT_HOME`, else `~/.velt`.
@@ -134,6 +166,45 @@ mod tests {
             .join("../..")
             .canonicalize()
             .expect("repository root")
+    }
+
+    /// A veltc test file that skips without zig (`mod zig_env;`) runs with it somewhere on a pull
+    /// request: in the `c-headers` job (`c_headers::TESTS`) or in a test job given zig
+    /// ([`BINARIES`]). Else it passes there with nothing run.
+    #[test]
+    fn every_test_that_needs_zig_gets_it() {
+        let dir = root().join("crates/veltc/tests");
+        let mut missing = vec![];
+        for e in std::fs::read_dir(&dir)
+            .expect("crates/veltc/tests")
+            .flatten()
+        {
+            let path = e.path();
+            if path.extension().is_none_or(|x| x != "rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let name = path.file_stem().unwrap_or_default().to_string_lossy();
+            if text.contains("\nmod zig_env;")
+                && !crate::c_headers::TESTS.contains(&name.as_ref())
+                && !BINARIES.contains(&name.as_ref())
+            {
+                missing.push(name.into_owned());
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "these skip without zig and no pull request job gives it: add them to zig::BINARIES: {missing:?}"
+        );
+    }
+
+    #[test]
+    fn a_ci_test_run_without_the_zig_it_needs_fails() {
+        assert!(missing_in_ci(true, true, false));
+        assert!(!missing_in_ci(true, true, true));
+        assert!(!missing_in_ci(true, false, false));
+        // A developer's run fetches it instead, or skips.
+        assert!(!missing_in_ci(false, true, false));
     }
 
     /// Every file under `dir` (relative to `root`, `/`-separated), skipping build output and

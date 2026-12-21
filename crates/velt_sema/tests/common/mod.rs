@@ -451,6 +451,7 @@ pub fn run_with(items: Vec<Item>, opts: CheckOptions) -> (Option<hir::Program>, 
         },
         imports: vec![],
         jsx_runtime: None,
+        lazy_bodies: Default::default(),
     };
     check_with(&[m], 0, opts)
 }

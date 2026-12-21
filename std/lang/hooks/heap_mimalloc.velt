@@ -22,9 +22,14 @@ declare c("c") function mi_zalloc(size: usize): Ptr<u8> | null;
 declare c("c") function mi_zalloc_aligned(size: usize, alignment: usize): Ptr<u8> | null;
 // `long value`: 64 bits, or 32 on Windows, whose callee reads the register's low half.
 declare c("c") function mi_option_set_default(option: i32, value: i64): void;
+declare c("c") function mi_collect(force: bool): void;
 
 /** mimalloc's `mi_option_arena_eager_commit`. */
 const ARENA_EAGER_COMMIT: i32 = 4;
+/** mimalloc's `mi_option_arena_reserve`, in KiB. */
+const ARENA_RESERVE: i32 = 23;
+/** The first arena's size in KiB: 64 MiB. mimalloc doubles it every 8 arenas. */
+const ARENA_RESERVE_KIB: i64 = 64 * 1024;
 
 /** The alignment of every `mi_malloc` block. */
 const MIN_ALIGN: u64 = 8;
@@ -96,14 +101,33 @@ export function blockFree(p: u64, size: u64, align: u64): void {
 
 /**
  * Before the first block (`heapStart`): arenas commit memory as it is used. Committed eagerly on
- * Linux, each worker's first blocks made 2 MiB resident. Only a default:
- * `MIMALLOC_ARENA_EAGER_COMMIT` still overrides it.
+ * Linux, each worker's first blocks made 2 MiB resident. The first arena reserves 64 MiB, not
+ * 1 GiB: the arena's own bookkeeping, resident from the first block, grows with its size (about
+ * 150 KiB of an idle server's memory at 1 GiB). Only defaults: `MIMALLOC_ARENA_EAGER_COMMIT` and
+ * `MIMALLOC_ARENA_RESERVE` still override them.
  */
 @inline("always")
 export function blockStart(): void {
-  // SAFETY: sets an option's default before the arenas read it; no other effect.
+  // SAFETY: sets options' defaults before the arenas read them; no other effect.
   unsafe {
     mi_option_set_default(ARENA_EAGER_COMMIT, 0);
+    mi_option_set_default(ARENA_RESERVE, ARENA_RESERVE_KIB);
+  }
+}
+
+/** `blockTrim` gives memory back: a worker going to sleep calls it (sched_trim.velt). */
+export const BLOCK_TRIMS: bool = true;
+
+/**
+ * The calling thread's emptied pages go back to the system (the scheduler calls it as a worker
+ * goes to sleep for a while, sched_park.velt `trim`). mimalloc gives a page back only from
+ * within its own calls on that thread, so a worker asleep would keep the memory its tasks freed
+ * last (an idle server's connection buffers) resident until it allocates again.
+ */
+export function blockTrim(): void {
+  // SAFETY: collects the calling thread's heap; no live block is touched.
+  unsafe {
+    mi_collect(true);
   }
 }
 

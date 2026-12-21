@@ -43,7 +43,7 @@ mod lint;
 pub mod read;
 pub mod schema;
 pub use allow_native::{AllowNative, AllowedFrom};
-pub use c_library::{CLibraryConfig, CPlatformConfig, C_SOURCES_DIR};
+pub use c_library::{CLibraryConfig, CPlatformConfig, C_SOURCES_DIR, MAX_POOL_THREADS};
 
 pub use lint::{LintConfig, LintLevel};
 pub(crate) mod write;
@@ -111,6 +111,10 @@ pub struct Manifest {
     /// package's).
     #[serde(skip)]
     pub allow_native: Vec<AllowNative>,
+    /// `nativeThreads`: the most threads each C library's pool runs, by library name (the root
+    /// package's apply; over the packages' own `threads`).
+    #[serde(skip)]
+    pub native_threads: BTreeMap<String, u32>,
     /// `jsx`: how the package's modules compile JSX.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jsx: Option<JsxConfig>,

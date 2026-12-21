@@ -158,6 +158,7 @@ table! {
     lang_hooks_program_thread => "lang/hooks/program_thread",
     lang_hooks_stdout => "lang/hooks/stdout",
     lang_hooks_cpu => "lang/hooks/cpu",
+    lang_hooks_cpu_found => "lang/hooks/cpu_found",
     lang_hooks_frozen => "lang/hooks/frozen",
     lang_hooks_proxy => "lang/hooks/proxy",
     lang_hooks_proxy_delete => "lang/hooks/proxy_delete",
@@ -216,6 +217,8 @@ table! {
     lang_math_fma_check => "lang/math/fma_check",
     lang_record => "lang/record",
     lang_record_reflect => "lang/record/reflect",
+    lang_record_spread => "lang/record/spread",
+    lang_record_spread_defined => "lang/record/spread_defined",
     lang_sort => "lang/sort",
     lang_sort_stable => "lang/sort/stable",
     lang_string_case => "lang/string/case",
@@ -417,6 +420,13 @@ pub const ANY_CALL_MODULES: [&str; 7] = [
     "std/lang/proxy/array_visit",
     "std/lang/proxy/array_order",
 ];
+
+/// The standard library modules whose own `catch` takes a conversion's `TypeError`, as a user
+/// module's does (#4712; sema `note_cast_fault`, lowering's `type_error_routed`): the array
+/// view's and the typed record view's checks at a caught conversion convert their elements
+/// inside a `try` (#5294).
+pub const CAST_CATCH_MODULES: [&str; 2] =
+    ["std/lang/hooks/array_view", "std/lang/hooks/any_record"];
 
 /// The import specifier of table entry `name`: `std_specifier!(jsx)` is `"velt/jsx"`.
 #[macro_export]

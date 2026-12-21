@@ -87,4 +87,14 @@ describe("a C library's pool", () => {
       expect(pool.limit("pool-bad")).toBe(cores);
     }
   });
+
+  it("takes the manifests' size under VELT_NATIVE_THREADS_<LIB>, over the cores", () => {
+    expect(pool.limit("pool-configured", 3)).toBe(3 as usize);
+    expect(pool.limit("pool-configured", 0)).toBe(pool.limit("pool-unset"));
+    setEnv("VELT_NATIVE_THREADS_POOL_OVER", "2");
+    expect(pool.limit("pool-over", 5)).toBe(2 as usize);
+    // A variable that isn't a size leaves the manifests' one.
+    setEnv("VELT_NATIVE_THREADS_POOL_BAD_OVER", "x");
+    expect(pool.limit("pool-bad-over", 5)).toBe(5 as usize);
+  });
 });

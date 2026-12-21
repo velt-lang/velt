@@ -58,6 +58,10 @@ export type Package = {
   /// that prefix. Installing or building with any other package that has native code, or with a
   /// listed one from another source, is an error. Only the root package's applies.
   allowNative?: AllowNative[];
+  /// The most threads each C library's pool runs its async calls on (`declare c async`), by
+  /// library name (`{ llama: 2 }`), from 1 to 4096: over the packages' own `threads`, under
+  /// `VELT_NATIVE_THREADS_<LIB>` at run time. Only the root package's applies.
+  nativeThreads?: Record<string, number>;
   /// Folders whose modules stay valid TypeScript too, such as `["src/components", "src/models"]`:
   /// `/`-separated paths relative to the package root. `velt check --ts-compat` and the editor
   /// lint them.
@@ -226,6 +230,10 @@ export type CLibrary = {
   /// The library has no headers (a binary-only SDK): its declarations go unchecked, which
   /// `velt check` and `allowNative`'s error say.
   unchecked?: boolean;
+  /// The most threads the library's pool runs its async calls on (`declare c async`), from 1 to
+  /// 4096; unset, as many as the cores. The root's `nativeThreads` and
+  /// `VELT_NATIVE_THREADS_<LIB>` at run time override it.
+  threads?: number;
   /// The library's C files, in the package under `native/` (`"native/sqlite3.c"`): `velt native
   /// build` compiles them for each target with the pinned zig, and those who install the package
   /// get the result prebuilt. A library has one of `sources`, `crate` and `system`.

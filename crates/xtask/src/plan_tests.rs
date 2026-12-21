@@ -689,6 +689,9 @@ fn zig_is_selected_for_the_tests_that_build_c_sources() {
         "bench/chat/velt/server.velt",
         // Every package's tests run, sqlite's among them.
         "packages/redis/src/client.velt",
+        // The tests whose C helpers call into Velt.
+        "crates/veltc/tests/c_callbacks.rs",
+        "crates/veltc/tests/c_export_async.rs",
         // Everything.
         "std/fs/index.velt",
         "Cargo.lock",

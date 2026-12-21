@@ -374,6 +374,7 @@ type Props = {
             ast,
             imports: vec![],
             jsx_runtime: None,
+            lazy_bodies: Default::default(),
         };
         let analysis = Analysis {
             sm,

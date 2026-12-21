@@ -241,6 +241,7 @@ fn with_moved(
                 },
                 imports: s.imports.clone(),
                 jsx_runtime: s.jsx_runtime.clone(),
+                lazy_bodies: s.lazy_bodies.clone(),
             })
             .collect(),
     )
@@ -272,6 +273,7 @@ mod tests {
             ast,
             imports: vec![],
             jsx_runtime: None,
+            lazy_bodies: Default::default(),
         };
         let originally: Vec<String> = (m.ast.items.iter())
             .filter_map(var_name)

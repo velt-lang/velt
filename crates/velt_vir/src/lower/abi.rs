@@ -111,6 +111,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cancelling: false,
             proxy_routes: false,
             any_call_routes: false,
+            cast_routes: false,
             slot_catch: false,
             finally_left: vec![],
             held_targets: vec![],
@@ -493,8 +494,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     t => (t, false),
                 };
                 let vir = (vt != Ty::Unit).then(|| self.new_local(vt, Some(ld.name.clone())));
-                let droppable = cell || vir.is_some() && !by_ref && self.cx.needs_drop(ty);
+                let cursor = ld.cursor.then(|| self.bare_cursor(t, cell));
+                let bare = cursor == Some(true);
+                let droppable = cell || vir.is_some() && !by_ref && !bare && self.cx.needs_drop(ty);
                 let mut li = LInfo::new(vir, ty, indirect, droppable, LState::Uninit);
+                li.cursor = cursor;
                 li.cell = cell;
                 li.in_cell = cell;
                 li.fixed = !ld.mutable && !cell && !by_ref && !ld.weak;
@@ -539,6 +543,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.proxy_routes = self.user_body || in_module(&velt_common::std_modules::PROXY_MODULES);
         self.any_call_routes =
             self.user_body || in_module(&velt_common::std_modules::ANY_CALL_MODULES);
+        self.cast_routes = in_module(&velt_common::std_modules::CAST_CATCH_MODULES);
         // Outermost scope: owned params, dropped on every return.
         self.push_scope(ScopeKind::Block);
         for p in &f.params[f.captures.len()..] {
@@ -692,6 +697,7 @@ impl LInfo {
             gen: None,
             fixed: false,
             weak: None,
+            cursor: None,
         }
     }
 }

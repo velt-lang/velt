@@ -1,0 +1,43 @@
+// requires: windows
+// check: no leaks
+// A C library's pool runs as many threads as the root's `nativeThreads` says (#2187 step 6b),
+// over the package's own `threads: 4` (package.velt): one. So a call queued behind one that
+// blocks can't finish before it, though it doesn't block itself: the read waits for its byte,
+// which comes a second later, and only then does the write run. With a second thread the write
+// would finish first. one_thread_unix.velt is this program on the C library of macOS and Linux.
+import { CString, Ptr, StrBytes } from "velt/ffi";
+
+declare c("c") function _pipe(fds: i32[], size: u32, mode: i32): i32;
+declare c("c") function _write(fd: i32, s: StrBytes, n: u32): i32;
+declare c("c") function malloc(n: usize): Ptr<u8>;
+declare c("c") function free(p: Ptr<u8>): void;
+declare c("c") async function _read$held(fd: i32, buf: Ptr<u8>, n: u32): i32;
+declare c("c") async function _write$queued(fd: i32, s: CString, n: u32): i32;
+
+async function main() {
+  const held: i32[] = [0, 0];
+  const out: i32[] = [0, 0];
+  // SAFETY: each array has room for the two descriptors.
+  unsafe {
+    _pipe(held, 64, 0x8000);
+    _pipe(out, 64, 0x8000);
+  }
+  // SAFETY: a block for the read, freed once it returned.
+  const buf = unsafe { malloc(8) };
+  // SAFETY: `buf` has room for the byte.
+  const reading = unsafe { _read$held(held[0], buf, 1) };
+  // SAFETY: the call owns its NUL-terminated copy until C returns.
+  const writing = unsafe { _write$queued(out[1], new CString("q"), 1) };
+  setTimeout(() => {
+    // SAFETY: a byte for the held read.
+    unsafe { _write(held[1], "h", 1) };
+  }, 1000);
+  const first = await Promise.race([
+    reading.then(() => "the read"),
+    writing.then(() => "the write"),
+  ]);
+  console.log(`first: ${first}`);
+  console.log(`read ${await reading}, wrote ${await writing}`);
+  // SAFETY: `buf` came from `malloc`; the read is done with it.
+  unsafe { free(buf) };
+}

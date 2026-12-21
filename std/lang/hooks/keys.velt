@@ -172,6 +172,11 @@ export const RECORD_POSITIONS = Symbol("recordPositions");
 export const RECORD_SET = Symbol("recordSet");
 /** `Record`: what `size` does for the compiler. */
 export const RECORD_SIZE = Symbol("recordSize");
+/**
+ * `Record`: whether `{ ...r }` may give `r` itself (std's `recordFromSpreadDefined`): no property
+ * `Object.defineProperty` defined, which a spread leaves out.
+ */
+export const RECORD_SPREAD_TAKES = Symbol("recordSpreadTakes");
 /** `Record`: what `values` does for the compiler. */
 export const RECORD_VALUES = Symbol("recordValues");
 /** `Record`: what `accessor` does for the compiler. */

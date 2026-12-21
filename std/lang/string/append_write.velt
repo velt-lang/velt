@@ -2,7 +2,15 @@
 // into the unique heap buffer of `s` with room, the words first and then the piece's bytes, and
 // the move of a new string into `s`.
 
-import { inline, strStoreWords, strWord0, strWord1, strWord2 } from "velt/lang/intrinsics";
+import {
+  addressCopy,
+  inline,
+  noInline,
+  strStoreWords,
+  strWord0,
+  strWord1,
+  strWord2,
+} from "velt/lang/intrinsics";
 import type { Mut } from "velt/lang/intrinsics/modes";
 import {
   addLone,
@@ -33,6 +41,52 @@ export function writeUnique(
   unsafe {
     strStoreWords(s, data as u64, w1 + (((units as u64) << 32) | (n as u64)), w2);
     copyBytes(data + len, at, n);
+  }
+}
+
+/**
+ * `writeUnique` of `n` bytes of ASCII for a caller that calls nothing else on its way here (a
+ * builder's push): up to 16 bytes copied here, in two tests of the size, and longer pieces in
+ * `writeLong`, which the caller jumps to, so that it holds no values across `memcpy`'s call and
+ * saves no registers. `s`'s text is its `w1 & 0xffffffff` bytes.
+ */
+@inline("always")
+export function writeAscii(
+  s: Mut<string>,
+  data: usize,
+  w1: u64,
+  w2: u64,
+  at: usize,
+  n: usize,
+): void {
+  const grow = ((n as u64) << 32) | (n as u64);
+  const end = data + ((w1 & 0xffffffff) as usize);
+  if (n < 8) {
+    // SAFETY: as `writeUnique`'s, `n` bytes and units longer.
+    unsafe {
+      strStoreWords(s, data as u64, w1 + grow, w2);
+      copyBytes(end, at, n);
+    }
+    return;
+  }
+  if (n <= 16) {
+    // SAFETY: as above.
+    unsafe {
+      strStoreWords(s, data as u64, w1 + grow, w2);
+      copyBytes(end, at, n);
+    }
+    return;
+  }
+  writeLong(s, data, w1, w2, at, grow);
+}
+
+/** `writeAscii` of more than 16 bytes (`grow`: its units above its bytes), in six arguments. */
+@noInline
+function writeLong(s: Mut<string>, data: usize, w1: u64, w2: u64, at: usize, grow: u64): void {
+  // SAFETY: as `writeUnique`'s; `copyBytes` of more than 16 bytes is this `addressCopy`.
+  unsafe {
+    strStoreWords(s, data as u64, w1 + grow, w2);
+    addressCopy(data + ((w1 & 0xffffffff) as usize), at, (grow & 0xffffffff) as usize);
   }
 }
 
