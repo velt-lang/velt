@@ -85,3 +85,70 @@ fn bindings_share_elements_the_body_replaces() {
         assert_eq!(share_elems(&p, f), [false], "{f}");
     }
 }
+
+/// `ForOf::elems_stay` of the loops in `f`'s body, outer loops first.
+fn elems_stay(p: &velt_sema::hir::Program, f: &str) -> Vec<bool> {
+    use velt_sema::hir::{Block, StmtKind as S};
+    fn walk(b: &Block, out: &mut Vec<bool>) {
+        for s in &b.stmts {
+            if let S::ForOf {
+                body, elems_stay, ..
+            } = &s.kind
+            {
+                out.push(*elems_stay);
+                walk(body, out);
+            }
+        }
+    }
+    let mut out = vec![];
+    walk(&common::hir_walk::func(p, f).body.block, &mut out);
+    out
+}
+
+/// A loop over class instances whose body removes or overwrites no element of any array that
+/// may hold them, and runs no code of the program, binds each element without a share of its own
+/// (a BFS's neighbor loop); anything that might release an element keeps the share.
+#[test]
+fn class_elements_the_body_leaves_in_place_stay() {
+    let p = ok_src(
+        "class N { d: i64 = -1; nb: N[] = []; }
+         interface I { d: i64; }
+         function bfs(cur: N, queue: N[]) { for (const n of cur.nb) { if (n.d < 0) { n.d = cur.d + 1; queue.push(n); } } }
+         function reads(cur: N) { for (const n of cur.nb) { n.d = cur.nb.length + n.nb.length; } }
+         function pops(cur: N, others: N[]) { for (const n of cur.nb) { others.pop(); n.d = 1; } }
+         function sets(cur: N, others: N[]) { for (const n of cur.nb) { others[0] = new N(); n.d = 1; } }
+         function wider(cur: N, others: (N | null)[]) { for (const n of cur.nb) { others[0] = null; n.d = 1; } }
+         function iface(cur: N, others: I[]) { for (const n of cur.nb) { others.pop(); n.d = 1; } }
+         function calls(cur: N) { for (const n of cur.nb) { reads(n); } }
+         function prints(cur: N) { for (const n of cur.nb) { console.log(n.d); } }
+         function news(cur: N) { for (const n of cur.nb) { n.d = new N().d; } }
+         function numbers(cur: N, ns: i64[]) { for (const n of cur.nb) { ns.pop(); ns[0] = n.d; } }
+         function strings(xs: string[], ys: string[]) { for (const s of xs) { ys.push(s); } }
+         function main() {}",
+    );
+    for f in ["bfs", "reads", "numbers"] {
+        assert_eq!(elems_stay(&p, f), [true], "{f}");
+    }
+    for f in [
+        "pops", "sets", "wider", "iface", "calls", "prints", "news", "strings",
+    ] {
+        assert_eq!(elems_stay(&p, f), [false], "{f}");
+    }
+}
+
+/// A `push` to an array of class instances moves the element pointers, not the objects: a loop
+/// over an array inside one of those objects may push to it (a BFS over `queue[i].next`). An
+/// element stored inline (a tuple) moves with the push: still an error.
+#[test]
+fn a_push_beside_a_loop_inside_an_element_object_is_allowed() {
+    ok_src(
+        "class N { d: i64 = 0; next: N[] = []; }
+         function main() { const queue: N[] = [new N()];
+           for (const nb of queue[0].next) { queue.push(nb); } console.log(queue.length); }",
+    );
+    let r = err_src(
+        "function main() { const rows: [i64[], i64][] = [[[1], 2]];
+           for (const x of rows[0][0]) { rows.push([[x], x]); } }",
+    );
+    assert!(r.contains("while a `for...of` loop iterates"), "{r}");
+}
