@@ -35,15 +35,17 @@ use crate::vir::{
 const PARAMS: usize = 2;
 
 /// Spill `f`'s suspension-crossing locals into a new state aggregate. Returns the aggregate
-/// and the state field of every spilled (original) local.
+/// and the state field of every spilled (original) local. `starts`: the locals holding the
+/// state of an awaited call, which the write of its tag starts anew (flow.rs `ends_value`).
 pub(super) fn spill(
     cx: &mut Cx,
     f: &mut Function,
     result: Ty,
     name: &str,
     inputs: &[Local],
+    starts: &[Local],
 ) -> (AggId, FxHashMap<Local, u32>) {
-    let (spilled, interf) = analyse(f, inputs);
+    let (spilled, interf) = analyse(f, inputs, starts);
     let (agg, fields) = layout(cx, f, &spilled, &interf, result, name);
     rewrite(f, agg, &fields);
     (agg, fields)
@@ -51,14 +53,18 @@ pub(super) fn spill(
 
 /// Steps 1 and 2 and the interference of step 3: the locals to spill, and which of them may
 /// not share bytes.
-fn analyse(f: &Function, inputs: &[Local]) -> (Bits, Interference) {
+fn analyse(f: &Function, inputs: &[Local], starts: &[Local]) -> (Bits, Interference) {
     let susp = suspension(f, inputs);
-    let mut needed = suspended_locals(f, &susp);
+    let mut started = Bits::new(f.locals.len());
+    for l in starts {
+        started.set(l.0 as usize);
+    }
+    let mut needed = suspended_locals(f, &susp, &started);
     let fresh = fresh_each_poll(f);
     needed.minus(&fresh);
     let pts = pts::points_to(f);
     let spilled = close_over_pointers(needed, &pts);
-    let mut interf = overlap::interference(f, &pts, &spilled, &susp);
+    let mut interf = overlap::interference(f, &pts, &spilled, &susp, &started);
     // One a spilled pointer may still reach keeps its field, which the dispatch block writes at
     // every resume, while any other spilled local may hold its value: it shares bytes with none.
     for l in fresh.iter().filter(|&l| spilled.get(l)) {
@@ -114,7 +120,7 @@ fn suspension(f: &Function, inputs: &[Local]) -> Susp {
 /// Locals whose value must survive some suspension (step 1 of the module docs). Liveness is
 /// asked only at the resume/cancel and start blocks, and maybe-written only for the locals
 /// live there.
-fn suspended_locals(f: &Function, s: &Susp) -> Bits {
+fn suspended_locals(f: &Function, s: &Susp, starts: &Bits) -> Bits {
     let n = f.locals.len();
     let query: Vec<usize> = s
         .extra
@@ -122,7 +128,7 @@ fn suspended_locals(f: &Function, s: &Susp) -> Bits {
         .map(|e| e.1)
         .chain(s.starts.iter().copied())
         .collect();
-    let live = flow::live_in_at(f, &query);
+    let live = flow::live_in_at(f, &query, starts);
     let mut cands = Bits::new(n);
     for &b in &query {
         live[b].iter().for_each(|&l| cands.set(l));
