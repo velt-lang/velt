@@ -154,3 +154,45 @@ fn a_literal_whose_variable_gets_other_keys_keeps_its_map() {
         assert_eq!(n, 0, "{grow}");
     }
 }
+
+/// A program that writes a `Meta` through `any` after giving a copy of it as a
+/// `Record<string, string | boolean | undefined>` straight to `f`, whose parameter `obj` is used
+/// by `body`: the copy is accepted only when `f` only reads it.
+fn copy_given_to(body: &str) -> String {
+    format!(
+        "interface Meta {{ name?: string; [key: string]: string | undefined; }}
+         function f(obj: Record<string, string | boolean | undefined>): string {{ {body} }}
+         function main() {{
+             const ctx: any = {{ metas: [] }};
+             const m: Meta = {{ name: \"a\", content: \"b\" }};
+             ctx.metas.push(m);
+             console.log(f(m), m.name);
+             ctx.metas[0].name = \"c\";
+         }}"
+    )
+}
+
+#[test]
+fn a_record_copy_given_to_a_callee_that_only_reads_it_is_accepted() {
+    // Each of these reads goes through std's `Record`, whose map is made at its first write: the
+    // reads test it for `null` and read it with `!`, which read the record.
+    for body in [
+        "return Object.entries(obj).map(([k, v]) => k + \"=\" + String(v)).join(\" \");",
+        "return Object.keys(obj).join(\",\");",
+        "return Object.values(obj).join(\",\");",
+        "return String(obj[\"name\"] ?? \"none\");",
+    ] {
+        ok_src(&copy_given_to(body));
+    }
+}
+
+#[test]
+fn a_record_copy_given_to_a_callee_that_writes_it_is_refused() {
+    for body in [
+        "obj[\"name\"] = \"b\"; return \"\";",
+        "obj[\"name\"] = true; return \"\";",
+    ] {
+        let e = err_src(&copy_given_to(body));
+        assert!(e.contains("by copying its entries"), "{body}: {e}");
+    }
+}

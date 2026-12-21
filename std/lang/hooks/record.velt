@@ -98,6 +98,21 @@ export function arrayIndex(s: string): i64 {
 }
 
 /**
+ * `xs` in the order of the positions `at` (a `Record`'s readers put its keys, values or entries in
+ * JavaScript's order with it, std/prelude/record_order.velt), or `xs` itself when `at` is empty.
+ */
+export function inOrder<T>(xs: T[], at: usize[]): T[] {
+  if (at.length == 0) {
+    return xs;
+  }
+  const out: T[] = [];
+  for (const i of at) {
+    out.push(xs[i]);
+  }
+  return out;
+}
+
+/**
  * A record of the entries of `m`, in its order (a JSON object's members in document order: the
  * decoders velt/encoding/json generates make records with it, std/encoding/json/generated.velt).
  */

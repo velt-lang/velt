@@ -23,7 +23,7 @@ import {
   MAP_MARK_NULL_PROTO,
   MAP_NEWEST_KEY_DIGIT,
 } from "velt/lang/hooks/keys";
-import { arrayIndex, objectPrototypeKey } from "velt/lang/hooks/record";
+import { arrayIndex, inOrder, objectPrototypeKey } from "velt/lang/hooks/record";
 import {
   recordShapedClear,
   recordShapedIs,
@@ -52,7 +52,7 @@ import {
   recordShapedSize,
   recordUnshape,
 } from "velt/lang/hooks/record_shaped";
-import { mapEntries, mapKeyNames, mapKeys, mapValues } from "velt/lang/map/live";
+import { mapEntries, mapKeyNames, mapValues } from "velt/lang/map/live";
 import { mapCopyFrom, mapDeleteFresh, mapReserveFresh } from "velt/lang/map/table";
 import { recordCopyFromView } from "velt/lang/record/view_copy";
 import {
@@ -337,7 +337,8 @@ export class Record<K, V> {
       // From a view, as in Node: its own keys, then each key's descriptor, value and write.
       recordCopyFromView(this, other);
     } else {
-      const copied = !recordViewIs(this) && (other.entries == null || mapCopyFrom(this.map(), other.entries!));
+      const copied =
+        !recordViewIs(this) && (other.entries == null || mapCopyFrom(this.map(), other.entries!));
       if (copied) {
         // Into a record that never held a key: the same entries, order and array-index keys.
         this.unordered = this.unordered || other.unordered;
@@ -419,19 +420,8 @@ export class Record<K, V> {
     if (this.entries == null) {
       return [];
     }
-    if (!this.unordered) {
-      return mapKeyNames(this.entries!);
-    }
-    const at = this[RECORD_PERM]();
-    if (at.length == 0) {
-      return mapKeyNames(this.entries!);
-    }
-    const keys = mapKeys(this.entries!);
-    const out: string[] = [];
-    for (const i of at) {
-      out.push(`${keys[i]}`);
-    }
-    return out;
+    const names = mapKeyNames(this.entries!);
+    return this.unordered ? inOrder(names, this[RECORD_PERM]()) : names;
   }
 
   /** `Object.values(r)` (the compiler calls it). */
@@ -441,18 +431,7 @@ export class Record<K, V> {
       return [];
     }
     const values = mapValues(this.entries!);
-    if (!this.unordered) {
-      return values;
-    }
-    const at = this[RECORD_PERM]();
-    if (at.length == 0) {
-      return values;
-    }
-    const out: V[] = [];
-    for (const i of at) {
-      out.push(values[i]);
-    }
-    return out;
+    return this.unordered ? inOrder(values, this[RECORD_PERM]()) : values;
   }
 
   /** `Object.entries(r)` (the compiler calls it). */
@@ -462,17 +441,6 @@ export class Record<K, V> {
       return [];
     }
     const entries = mapEntries(this.entries!);
-    if (!this.unordered) {
-      return entries;
-    }
-    const at = this[RECORD_PERM]();
-    if (at.length == 0) {
-      return entries;
-    }
-    const out: [K, V][] = [];
-    for (const i of at) {
-      out.push(entries[i]);
-    }
-    return out;
+    return this.unordered ? inOrder(entries, this[RECORD_PERM]()) : entries;
   }
 }

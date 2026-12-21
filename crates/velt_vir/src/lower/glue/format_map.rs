@@ -118,7 +118,12 @@ impl FnLower<'_, '_> {
         };
         let def = self.class_method(d, velt_common::std_key!(record_map));
         let f = self.cx.func_for_direct(def, targs, self.mode);
-        self.call(vir::Callee::Func(f), vec![Operand::Copy(obj.clone())], None, false);
+        self.call(
+            vir::Callee::Func(f),
+            vec![Operand::Copy(obj.clone())],
+            None,
+            false,
+        );
         let opt = self.cx.adt_field_tys(ty)[0];
         let TyKind::Option(map_ty, _) = self.cx.kind(opt) else {
             crate::lower::ice("Record field 0 is not a `Map | null`")
