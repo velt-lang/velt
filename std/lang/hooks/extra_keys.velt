@@ -1,0 +1,130 @@
+// velt/lang/hooks (internal): the keys an object has that its type lacks (#5360). Node's object
+// keeps every key it was given; a Velt object type has the fields it declares. An object of a type
+// that a conversion from `any` builds (`v as T`, a typed parameter given an `any`) keeps the source
+// object's other keys here, in the order they were set: lowering gives each object of such a type
+// one hidden field holding an `ExtraKeys`, `null` while it has none (velt_vir `extra_keys.rs`).
+// Reading, writing, deleting and finding a key through `any` that the type has no member for
+// looks here before what every object has from `Object.prototype`. Loaded when the program's own
+// code converts an `any` to an object type (velt_common `Construct::ExtraKeys`), so that other
+// programs don't load these hooks.
+
+/**
+ * The keys an object has that its type lacks, and their values, in the order they were set; and,
+ * where the object's keys were not set as its type lists them followed by these, every key in the
+ * order they were set (`Object.keys` lists them so, as Node does).
+ */
+export class ExtraKeys {
+  names: string[] = [];
+  values: any[] = [];
+  order: string[] | null = null;
+
+  /** The index of key `key`, or -1. */
+  find(key: string): i64 {
+    for (let i = 0; i < this.names.length; i++) {
+      if (this.names[i] === key) {
+        return i as i64;
+      }
+    }
+    return -1;
+  }
+}
+
+/**
+ * The keys of the object or record `src` holds that are not among `own` (the type's field names
+ * in the order its objects list them, each followed by a NUL), with their values, as the
+ * conversion building an object of that type from `src` keeps them, and the order `src` has them
+ * in where it is not that one; `null` when it has neither, which is the common case.
+ */
+export function extraFill(src: any, own: string): ExtraKeys | null {
+  let out: ExtraKeys | null = null;
+  const keys = Object.keys(src);
+  // Where the last field key found is in `own`, and whether one came after an extra key or
+  // before a field listed earlier.
+  let last = -1;
+  let mixed = false;
+  for (const k of keys) {
+    const at = listedAt(own, k);
+    if (at >= 0) {
+      mixed = mixed || at < last || (out !== null && out.names.length > 0);
+      last = at;
+      continue;
+    }
+    if (out === null) {
+      out = new ExtraKeys();
+    }
+    out.names.push(k);
+    out.values.push(src[k]);
+  }
+  if (mixed) {
+    if (out === null) {
+      out = new ExtraKeys();
+    }
+    out.order = keys;
+  }
+  return out;
+}
+
+/** Where `key` is among the names in `own` (each followed by a NUL), by offset, or -1. */
+function listedAt(own: string, key: string): i64 {
+  let at: i64 = 0;
+  while (at < own.length) {
+    const end = own.indexOf("\0", at);
+    if (end - at === key.length && own.startsWith(key, at)) {
+      return at;
+    }
+    at = end + 1;
+  }
+  return -1;
+}
+
+/** The index of key `key` among `e`'s, or -1. */
+export function extraIndex(e: ExtraKeys, key: string): i64 {
+  return e.find(key);
+}
+
+/** A share of the value of key `i` (`extraIndex`) of `e`. */
+export function extraAt(e: ExtraKeys, i: i64): any {
+  return e.values[i as usize];
+}
+
+/** `x.k = value` through `any` of key `key` of an object that has `e`: written, or added last. */
+export function extraPut(e: ExtraKeys, key: string, value: any) {
+  const i = e.find(key);
+  if (i >= 0) {
+    e.values[i as usize] = value;
+    return;
+  }
+  e.names.push(key);
+  e.values.push(value);
+  const order = e.order;
+  if (order !== null) {
+    order.push(key);
+  }
+}
+
+/** The keys of an object that had none its type lacks, the first being `key`. */
+export function extraNew(key: string, value: any): ExtraKeys {
+  const e = new ExtraKeys();
+  e.names.push(key);
+  e.values.push(value);
+  return e;
+}
+
+/** `delete x.k` through `any` of key `i` (`extraIndex`) of `e`. */
+export function extraDelete(e: ExtraKeys, i: i64) {
+  const key = e.names[i as usize];
+  e.names.splice(i, 1);
+  e.values.splice(i, 1);
+  const order = e.order;
+  if (order !== null) {
+    const at = order.indexOf(key);
+    if (at >= 0) {
+      order.splice(at, 1);
+    }
+  }
+}
+
+/** The keys of `e`, in the order they were set (`Object.keys`, `for...in`). */
+export function extraNames(e: ExtraKeys): string[] {
+  return e.names.slice();
+}
