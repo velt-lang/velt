@@ -170,8 +170,9 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
             ty,
             slots,
             deferred,
+            process,
         } = m;
-        (h.ty(*ty), h.names(slots.iter().copied()), deferred)
+        (h.ty(*ty), h.names(slots.iter().copied()), deferred, process)
     });
     // As a set: two stubs may share a name.
     let mut reached = h.sorted_names(unchecked.iter().copied());

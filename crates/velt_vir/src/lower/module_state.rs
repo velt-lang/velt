@@ -27,6 +27,9 @@ use crate::vir::{
 pub(super) enum Access {
     /// `(slot: u64) -> ptr`: the block, to reach slot `slot` (checked to be initialized).
     State,
+    /// `State` for a slot of a `workers.process` module (#5224): in a program with isolates the
+    /// block `main` uses, under the module lock, also from a worker's isolate.
+    Process,
     /// `() -> ptr`: the block, allocated and initialized on the first access, unchecked.
     Block,
     /// `(state: ptr, n: u64)`: slots up to `n` may be read from now on.
@@ -236,7 +239,11 @@ impl FnLower<'_, '_> {
         // The descriptor now, so that the initializers it names are built with the rest of the
         // program, before the access functions decide.
         self.cx.module_desc();
-        let f = self.cx.func(Work::ModuleAccess(Access::State));
+        let access = match self.cx.process_slot(slot) {
+            true => Access::Process,
+            false => Access::State,
+        };
+        let f = self.cx.func(Work::ModuleAccess(access));
         let p = self.temp(Ty::Ptr);
         let args = vec![cint(slot as i128, Ty::U64)];
         self.call(vir::Callee::Func(f), args, Some(Place::local(p)), false);
@@ -244,9 +251,11 @@ impl FnLower<'_, '_> {
     }
 
     /// [`Self::module_block`]'s function: the executor in Velt's hook or the runtime's entry.
-    fn state_through(&mut self, slot: Operand) -> Operand {
+    /// `process`: for a slot of a `workers.process` module, the block `main` uses also in a
+    /// worker's isolate.
+    fn state_through(&mut self, slot: Operand, process: bool) -> Operand {
         let desc = self.cx.module_desc();
-        if self.cx.module_sched() && self.cx.isolates {
+        if self.cx.module_sched() && self.cx.isolates && !process {
             // A worker's own copy in its isolate (sched_isolate.velt), else the shared block.
             let (d, c) = (self.desc_arg(desc), self.copy_arg());
             let b = hooks::sched_module_state_iso(
@@ -413,9 +422,12 @@ impl FnLower<'_, '_> {
     /// `src` below `n` (its initialized ones) cloned into the same slot of block `dst`, zeroed, and
     /// the clone transferred (its captured variables' cells its own). The
     /// caller (sched_isolate.velt) opens one transfer around it, so a value two slots reach is
-    /// copied once. A `weak` module `let`'s slot stays empty: its value is not the copy's. Its three
-    /// parameters are pointer-sized, as std's `addressCall3` passes its arguments (`n` too: on
-    /// wasm32 a call by address of another type traps).
+    /// copied once. A `weak` module `let`'s slot stays empty: its value is not the copy's; so
+    /// does a `workers.process` module's slot, which every isolate reaches in `main`'s block.
+    /// With `src` 0 it drops the slots below `n` that a copy holds, in place of the block's drop
+    /// (sched_isolate_blocks.velt `dropBlock`). Its three parameters are pointer-sized, as std's
+    /// `addressCall3` passes its arguments (`n` too: on wasm32 a call by address of another type
+    /// traps).
     pub(super) fn build_module_copy(cx: &mut Cx<'_>) -> Function {
         let slots = (cx.hir.module_state.as_ref())
             .map(|m| m.slots.clone())
@@ -431,15 +443,16 @@ impl FnLower<'_, '_> {
         let n = Rvalue::Cast(Operand::Copy(Place::local(n_word)), Ty::U64);
         let n = lw.rvalue_temp(Ty::U64, n);
         lw.push_scope(ScopeKind::Block);
-        for (i, d) in slots.into_iter().enumerate() {
+        let copied: Vec<(u32, hir::DefId)> = (slots.into_iter().enumerate())
+            .map(|(i, d)| (i as u32, d))
+            .filter(|&(i, d)| lw.cx.weak_global(d).is_none() && !lw.cx.process_slot(i))
+            .collect();
+        lw.drop_copied(dst.clone(), src.clone(), n.clone(), &copied);
+        for (i, d) in copied {
             let hir::Def::Global(g) = lw.cx.hir.def(d) else {
                 super::ice("module state slot is not a global")
             };
-            if lw.cx.weak_global(d).is_some() {
-                continue;
-            }
             let gty = lw.cx.canon(g.ty);
-            let i = i as u32;
             let below = Rvalue::Binary(vir::BinOp::Lt, cint(i as i128, Ty::U64), n.clone());
             let below = lw.rvalue_temp(Ty::Bool, below);
             let (copy, next) = (lw.new_block(), lw.new_block());
@@ -677,11 +690,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut lw = FnLower::bare(cx, vec![]);
         lw.push_scope(ScopeKind::Block);
         let (name, params, ret) = match a {
-            Access::State => {
+            Access::State | Access::Process => {
                 let slot = lw.new_local(Ty::U64, Some("slot".into()));
-                let b = lw.state_through(Operand::Copy(Place::local(slot)));
+                let process = a == Access::Process;
+                let b = lw.state_through(Operand::Copy(Place::local(slot)), process);
                 lw.terminate(Terminator::Return(b));
-                ("_Gmodule_state", vec![Ty::U64], Ty::Ptr)
+                let name = match process {
+                    true => "_Gmodule_state_process",
+                    false => "_Gmodule_state",
+                };
+                (name, vec![Ty::U64], Ty::Ptr)
             }
             Access::Block => {
                 let b = lw.block_through();
@@ -721,5 +739,49 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.cx
                 .extern_sym("velt_module_ready", vec![Ty::Ptr, Ty::U64], Ty::Unit, false);
         self.call(vir::Callee::Extern(ready), vec![state, n], None, false);
+    }
+}
+
+impl FnLower<'_, '_> {
+    /// The copy glue's drop of a copy (`src` 0, [`FnLower::build_module_copy`]): the `copied`
+    /// slots of block `dst` below `n`, dropped, then a return; else on to the copy.
+    fn drop_copied(
+        &mut self,
+        dst: Operand,
+        src: Operand,
+        n: Operand,
+        copied: &[(u32, hir::DefId)],
+    ) {
+        let zero = Rvalue::Binary(vir::BinOp::Eq, src, Operand::Const(Const::Int(0), Ty::Ptr));
+        let zero = self.rvalue_temp(Ty::Bool, zero);
+        let (drop, copy) = (self.new_block(), self.new_block());
+        self.branch(zero, drop, copy);
+        self.switch_to(drop);
+        let ty = self.cx.module_state_ty();
+        let ty = ty.unwrap_or_else(|| super::ice("module state copy without module state"));
+        let tys = match self.cx.kind(ty) {
+            hir::TyKind::Tuple(ts) => ts,
+            _ => super::ice("module state is not a tuple"),
+        };
+        for &(i, _) in copied {
+            let below = Rvalue::Binary(vir::BinOp::Lt, cint(i as i128, Ty::U64), n.clone());
+            let below = self.rvalue_temp(Ty::Bool, below);
+            let (one, next) = (self.new_block(), self.new_block());
+            self.branch(below, one, next);
+            self.switch_to(one);
+            let p = self.slot_in(dst.clone(), i);
+            self.drop_glue(p, tys[i as usize]);
+            self.goto(next);
+            self.switch_to(next);
+        }
+        self.terminate(Terminator::Return(super::unit()));
+        self.switch_to(copy);
+    }
+}
+
+impl Cx<'_> {
+    /// Is slot `slot` one of a `workers.process` module's (`hir::ModuleState::process`)?
+    pub(super) fn process_slot(&self, slot: u32) -> bool {
+        (self.hir.module_state.as_ref()).is_some_and(|m| m.process.binary_search(&slot).is_ok())
     }
 }

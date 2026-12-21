@@ -1,0 +1,11 @@
+// E1 (#5224) for a dependency `workers.checked` names: its module state is checked as the app's,
+// so a handler that changes it through the dependency's function is an error.
+import { installOnWorkers } from "velt/task";
+import { countRequest } from "pkgx";
+
+async function main() {
+  const inst = installOnWorkers((k: number): number => k + countRequest());
+  console.log(await inst.spawnOn(0, async (f: (k: number) => number): Promise<number> => f(1)));
+}
+
+await main();

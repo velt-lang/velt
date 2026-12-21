@@ -4,7 +4,7 @@
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
-use crate::hir::{Expr, ExprKind as E, TyId, TyKind};
+use crate::hir::{Callee, Expr, ExprKind as E, StmtKind as S, TyId, TyKind};
 
 use super::labels::share_fix;
 use super::Crossing;
@@ -90,6 +90,21 @@ pub(super) fn text(cx: &Ctx, names: &[String], e: &Expr) -> String {
         E::UnwrapSome(base, _) | E::Downcast(base) | E::UnwrapVariant { expr: base, .. } => {
             text(cx, names, base)
         }
+        // A call whose value is a module-level variable (E1, `worker_roots`): `getStore()`.
+        E::Block(b) if b.value.is_some() => match b.stmts.first().map(|s| &s.kind) {
+            Some(S::Expr(Expr {
+                kind:
+                    E::Call {
+                        callee: Callee::Def(d, _),
+                        ..
+                    },
+                ..
+            })) => match super::changes::callee_name(cx, *d) {
+                Some((name, _)) => format!("{name}()"),
+                None => "…".to_string(),
+            },
+            _ => "…".to_string(),
+        },
         _ => "…".to_string(),
     }
 }

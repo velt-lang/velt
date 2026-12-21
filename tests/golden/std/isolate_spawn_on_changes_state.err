@@ -1,0 +1,2 @@
+isolate_spawn_on_changes_state.velt:14:5: error: request handlers change `box`, but each worker would have its own copy of it
+isolate_spawn_on_changes_state.velt:14:5: `box.n` is written here, in code that runs on every worker
