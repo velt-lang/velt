@@ -45,6 +45,8 @@ mod requeue_tests;
 mod sweep;
 mod timing_lint;
 #[cfg(test)]
+mod yard_bisect_tests;
+#[cfg(test)]
 mod yardstick_tests;
 mod zig;
 

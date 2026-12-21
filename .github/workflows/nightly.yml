@@ -712,7 +712,8 @@ jobs:
               ? [
                   `A stage of \`velt check\` or \`velt build\` grew faster than the program (more than 2.1x per doubling of the lines) or past its budget in bench/compile/scale/budgets.tsv, at ${context.sha.slice(0, 9)}: ${run}`,
                   report,
-                  'Count the stage at the commits since the last green run (`bench/compile/scale/yardstick.py --sizes 10000,100000 --modes <mode>` on Linux) and fix the commit that grew it. A budget that an intended change raises is rewritten with `--write-budgets` in that change, with the reason in its description.',
+                  `Find the commits that grew a row with \`bench/compile/scale/yard_bisect.py <the last green run's commit> ${context.sha.slice(0, 9)} --mode <mode> --size <size> --metric <row, e.g. instr:lower>\` on Linux (it measures the halves of the range that grew, with this yardstick) and fix them.`,
+                  'A budget that an intended change raises is rewritten with `--write-budgets` in that change, with the reason in its description.',
                 ]
               : [
                   `bench/compile/scale/yardstick.py failed before it compared anything, so this run says nothing about build speed: ${run}`,

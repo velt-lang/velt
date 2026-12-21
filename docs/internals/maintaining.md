@@ -187,7 +187,10 @@ not a reason for another round.
   `bench/compile/scale/budgets.tsv` (instructions per line +3%, peak memory +10%, counts of the
   code +1%), fails on `main` and opens, or comments on, the issue "nightly build-speed yardstick
   failed"; the budgets are written from the job's `yardstick` artifact with `yardstick.py
-  --reuse --write-budgets`); fix failures first ("A red nightly" below). A dispatch on a branch
+  --reuse --write-budgets`; `bench/compile/scale/yard_bisect.py <green> <red> --mode <mode>
+  --size <size> --metric <row>` names the commits between two runs that grew a row, measuring
+  the halves of the range that grew with one copy of the yardstick); fix failures first ("A red
+  nightly" below). A dispatch on a branch
   files no issue for either guard.
   An intended slowdown is accepted with `gh workflow run nightly -f only=bench -f
   bench_baseline=accept`. Run one part alone with `gh workflow run nightly -f only=stress` (or
