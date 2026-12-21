@@ -369,10 +369,12 @@ fn copy_tree(from: &Path, to: &Path) {
 /// The writer's buffer has a lock word of its own (stdout_lock.velt), not a `Mutex`, so no
 /// program that reaches nothing demands `mutex`. And std's copy and drop of a string
 /// (std/lang/hooks/str_core.velt), which lowering calls for every copy and drop of a heap string,
-/// so sema declares them in every program (`lazy_std` `string_core`). A build that links the
-/// writer's or the string core's prebuilt object does not load its module.
-const EVERY_PROGRAM: [&str; 3] = [
+/// so sema declares them in every program (`lazy_std` `string_core`). The check calls its work
+/// (std/lang/hooks/cpu_found.velt) by role. A build that links the writer's, the string core's or
+/// the check's work's prebuilt object does not load its module.
+const EVERY_PROGRAM: [&str; 4] = [
     velt_common::std_module!(lang_hooks_cpu),
+    velt_common::std_module!(lang_hooks_cpu_found),
     velt_common::std_module!(lang_hooks_out_native),
     velt_common::std_module!(lang_hooks_str_core),
 ];

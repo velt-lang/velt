@@ -13,7 +13,7 @@ use velt_common::Span;
 use crate::ctx::Ctx;
 use crate::hir::{
     Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalDef, LocalId, PassMode, Stmt,
-    UseMode,
+    TyKind, UseMode,
 };
 use crate::visit::{self, VisitMut};
 
@@ -90,6 +90,9 @@ pub(super) struct Use {
     /// A write through another reference to the place (a share temporary: `h.vs.length = 0`):
     /// it changes the value the place holds, never which value that is.
     pub inside: bool,
+    /// The array of class instances a `push` adds to: it may move the elements (pointers) to a
+    /// larger buffer, and releases none of them, nor changes the objects they point to.
+    pub grows: bool,
 }
 
 /// Borrowing pattern bindings (`for...of` elements, `match` / destructuring bindings) point
@@ -176,6 +179,7 @@ impl Collector<'_, '_> {
                     capture: None,
                     identity: super::conflict::by_reference(self.cx, e.ty),
                     inside: false,
+                    grows: false,
                 });
             }
             return self.index_operands(e, nested);
@@ -230,6 +234,7 @@ impl Collector<'_, '_> {
             out,
             skip: FxHashSet::default(),
             shares: FxHashMap::default(),
+            grows: FxHashSet::default(),
         };
         visit::expr(e, &mut v);
     }
@@ -241,6 +246,7 @@ impl Collector<'_, '_> {
             out,
             skip: FxHashSet::default(),
             shares: FxHashMap::default(),
+            grows: FxHashSet::default(),
         };
         visit::block(b, &mut v);
     }
@@ -252,6 +258,7 @@ impl Collector<'_, '_> {
             out,
             skip: FxHashSet::default(),
             shares: FxHashMap::default(),
+            grows: FxHashSet::default(),
         };
         for s in stmts {
             visit::stmt(s, &mut v);
@@ -295,6 +302,7 @@ impl Collector<'_, '_> {
                 capture: Some((def, cap.outer)),
                 identity: false,
                 inside: false,
+                grows: false,
             });
         }
     }
@@ -310,6 +318,8 @@ struct Nested<'c, 'a, 'm> {
     /// through a counted field is lowered: `h.b.length = 0`): a write through one is a write of
     /// the place.
     shares: FxHashMap<LocalId, (Place, String)>,
+    /// The arrays `push` calls add to (`Use::grows`).
+    grows: FxHashSet<*const Expr>,
 }
 
 impl Nested<'_, '_, '_> {
@@ -351,6 +361,7 @@ impl Nested<'_, '_, '_> {
             capture: None,
             identity: false,
             inside,
+            grows: self.grows.contains(&(e as *const Expr)),
         });
     }
 }
@@ -388,6 +399,17 @@ impl VisitMut for Nested<'_, '_, '_> {
                 }
             }
             E::Closure(def) => self.col.captures(*def, e.span, true, self.out),
+            E::Call {
+                callee: Callee::Intrinsic(Intrinsic::ArrayPush),
+                args,
+            } => {
+                let cx = self.col.cx;
+                if let Some(a) = args.first().filter(
+                    |a| matches!(cx.ty.kind(a.ty), TyKind::Array(t) if cx.class_of(*t).is_some()),
+                ) {
+                    self.grows.insert(a as *const Expr);
+                }
+            }
             E::Call { callee, .. } if self.col.held_call(callee).is_some() => {
                 if let Some(c) = self.col.held_call(callee) {
                     self.col.captures(c, e.span, true, self.out);

@@ -154,6 +154,13 @@ fn finish_sema(
         crate::native::note_checked(&mut sess.native, opts.packages.as_ref(), &sess.c_checked);
         crate::native::c_stamp_inputs(&sess.c_checked, &mut sess.generator_inputs);
         sess.c_libs = crate::native::c_links(hir, &sess.sm, opts.packages.as_ref(), &opts.target());
+        let sizes = (opts.packages.as_ref()).map(vpm::PackageGraph::native_threads);
+        sess.native_threads = match sizes.transpose() {
+            Ok(sizes) => (sizes.unwrap_or_default().into_iter())
+                .map(|(lib, n)| (lib, n as usize))
+                .collect(),
+            Err(why) => return Err(BuildError::Failed(why)),
+        };
         std_summary::write(hir, &opts.input.display().to_string());
     }
     super::all_std::settled(sess)?;

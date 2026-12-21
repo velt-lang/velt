@@ -6,8 +6,8 @@ import { MAX_ENTRIES } from "velt/lang/map/layout";
 
 /** The sequence number the next appended entry gets. */
 export function mapNextSeq<K, V>(m: Map<K, V>): usize {
-  const n = m.seqOff.length;
-  return m.entryKeys.length + (n == 0 ? 0 : m.seqOff[n - 1]);
+  const seqOff = m.seqOff;
+  return m.entryKeys.length + (seqOff === null ? 0 : seqOff[seqOff.length - 1]);
 }
 
 /**
@@ -15,22 +15,46 @@ export function mapNextSeq<K, V>(m: Map<K, V>): usize {
  * numbers from `next` on (none is reused).
  */
 export function mapSeqTail<K, V>(m: Map<K, V>, len: usize, next: usize) {
-  let n = m.seqPos.length;
-  while (n > 0 && m.seqPos[n - 1] >= len) {
+  const off = next - len;
+  const seqPos = m.seqPos;
+  const seqOff = m.seqOff;
+  if (seqPos === null || seqOff === null) {
+    if (off == 0) {
+      return;
+    }
+    const pos: usize[] = [];
+    const offs: usize[] = [];
+    if (len > 0) {
+      pos.push(0);
+      offs.push(0);
+    }
+    pos.push(len);
+    offs.push(off);
+    m.seqPos = pos;
+    m.seqOff = offs;
+    return;
+  }
+  let n = seqPos.length;
+  while (n > 0 && seqPos[n - 1] >= len) {
     n--;
   }
-  arrayTruncate(m.seqPos, n);
-  arrayTruncate(m.seqOff, n);
-  const off = next - len;
-  if (off == (n == 0 ? 0 : m.seqOff[n - 1])) {
+  if (n == 0 && off == 0) {
+    // No breakpoint is left or needed: back to none.
+    m.seqPos = null;
+    m.seqOff = null;
+    return;
+  }
+  arrayTruncate(seqPos, n);
+  arrayTruncate(seqOff, n);
+  if (off == (n == 0 ? 0 : seqOff[n - 1])) {
     return;
   }
   if (n == 0 && len > 0) {
-    m.seqPos.push(0);
-    m.seqOff.push(0);
+    seqPos.push(0);
+    seqOff.push(0);
   }
-  m.seqPos.push(len);
-  m.seqOff.push(off);
+  seqPos.push(len);
+  seqOff.push(off);
 }
 
 /**
@@ -38,15 +62,16 @@ export function mapSeqTail<K, V>(m: Map<K, V>, len: usize, next: usize) {
  * there are none.
  */
 export function mapSegmentOf<K, V>(m: Map<K, V>, e: usize): i64 {
-  const n = m.seqPos.length;
-  if (n == 0) {
+  const seqPos = m.seqPos;
+  if (seqPos === null) {
     return -1;
   }
+  const n = seqPos.length;
   let lo: usize = 0;
   let hi = n;
   while (hi - lo > 1) {
     const mid = (lo + hi) / 2;
-    if (m.seqPos[mid] <= e) {
+    if (seqPos[mid] <= e) {
       lo = mid;
     } else {
       hi = mid;
@@ -57,22 +82,28 @@ export function mapSegmentOf<K, V>(m: Map<K, V>, e: usize): i64 {
 
 /** Segment `k`'s offset (`segmentOf`'s result). */
 export function mapSegmentOff<K, V>(m: Map<K, V>, k: i64): usize {
-  return k < 0 ? 0 : m.seqOff[k as usize];
+  return k < 0 ? 0 : m.seqOff![k as usize];
 }
 
 /** Where segment `k` ends: the next breakpoint, or past every position. */
 export function mapSegmentEnd<K, V>(m: Map<K, V>, k: i64): usize {
+  if (k < 0) {
+    return MAX_ENTRIES;
+  }
+  const seqPos = m.seqPos!;
   const n = (k + 1) as usize;
-  return k >= 0 && n < m.seqPos.length ? m.seqPos[n] : MAX_ENTRIES;
+  return n < seqPos.length ? seqPos[n] : MAX_ENTRIES;
 }
 
 /** The first position whose entry's sequence number is at least `seq` (past the end if none). */
 export function mapPositionOfSeq<K, V>(m: Map<K, V>, seq: usize): usize {
-  const n = m.seqPos.length;
-  if (n == 0) {
+  const seqPos = m.seqPos;
+  const seqOff = m.seqOff;
+  if (seqPos === null || seqOff === null) {
     return seq;
   }
-  if (m.seqOff[0] > seq) {
+  const n = seqPos.length;
+  if (seqOff[0] > seq) {
     return 0;
   }
   // The last segment starting at a sequence number <= `seq`.
@@ -80,12 +111,12 @@ export function mapPositionOfSeq<K, V>(m: Map<K, V>, seq: usize): usize {
   let hi = n;
   while (hi - lo > 1) {
     const mid = (lo + hi) / 2;
-    if (m.seqPos[mid] + m.seqOff[mid] <= seq) {
+    if (seqPos[mid] + seqOff[mid] <= seq) {
       lo = mid;
     } else {
       hi = mid;
     }
   }
-  const p = seq - m.seqOff[lo];
-  return lo + 1 < n && p > m.seqPos[lo + 1] ? m.seqPos[lo + 1] : p;
+  const p = seq - seqOff[lo];
+  return lo + 1 < n && p > seqPos[lo + 1] ? seqPos[lo + 1] : p;
 }

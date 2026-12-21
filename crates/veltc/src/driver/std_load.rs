@@ -41,6 +41,9 @@ pub(super) fn load_options<'a>(
         preload: &scope.preload,
         refuse_out_of_rule: true,
         std_skeletons: scope.std_stubs && !generator_build,
+        // A check by units keeps std's declarations, bodies included, in std's unit, which a
+        // later check by units checks again (its glue): they must be whole there.
+        full_std_bodies: scope.units,
     }
 }
 

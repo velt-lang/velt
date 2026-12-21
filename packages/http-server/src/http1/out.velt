@@ -7,21 +7,37 @@ import { copyBytes, setBytes, writeUtf8 } from "../bytes";
 
 const CR: u8 = 13;
 const LF: u8 = 10;
-/// The response buffer a connection starts with: it grows for larger responses, and goes back
-/// to this size once a buffer grown past `SHRINK_OUT_ABOVE` was written.
+/// The response buffer a connection gets for its first response: it grows for larger
+/// responses, and goes back to this size once a buffer grown past `SHRINK_OUT_ABOVE` was
+/// written.
 const INITIAL_OUT: i64 = 2048;
 const SHRINK_OUT_ABOVE: i64 = 16384;
 
-/// The responses not yet written to the connection: `buf[0..length)`.
+/// The responses not yet written to the connection: `buf[0..length)`. A connection waiting for
+/// its next request holds no buffer (`idle`): the next response gets one. Its bytes are not
+/// cleared: only `buf[0..length)`, written here, is ever read.
 export class Out {
-  buf: u8[] = Buffer.alloc(INITIAL_OUT as usize);
+  buf: u8[] = [];
   length: i64 = 0;
 
   /// Everything buffered was written: an empty buffer, its first size again if it grew large.
   written() {
     this.length = 0;
     if ((this.buf.length as i64) > SHRINK_OUT_ABOVE) {
-      this.buf = Buffer.alloc(INITIAL_OUT as usize);
+      this.buf = Buffer.allocUnsafe(INITIAL_OUT as usize);
+    }
+  }
+
+  /// The buffer could go back to the allocator now (`idle`): nothing is left in it to write.
+  canIdle(): bool {
+    return this.length == 0 && this.buf.length > 0;
+  }
+
+  /// The connection has waited a while for its next request with nothing left to write: the
+  /// buffer goes back to the allocator (a write still in flight keeps its own reference).
+  idle() {
+    if (this.canIdle()) {
+      this.buf = [];
     }
   }
 
@@ -31,11 +47,16 @@ export class Out {
       return;
     }
     let size = (this.buf.length as i64) * 2;
+    if (size < INITIAL_OUT) {
+      size = INITIAL_OUT;
+    }
     while (size < this.length + n) {
       size *= 2;
     }
-    const grown: u8[] = Buffer.alloc(size as usize);
-    setBytes(grown, this.buf.slice(0, this.length), 0);
+    const grown: u8[] = Buffer.allocUnsafe(size as usize);
+    if (this.length > 0) {
+      setBytes(grown, this.buf.slice(0, this.length), 0);
+    }
     this.buf = grown;
   }
 

@@ -273,11 +273,22 @@ fn a_clang_whose_target_check_hung_is_left_alone_too() {
         Probe::Held => None,
         other => panic!("{other:?}"),
     };
-    let starts = || std::fs::read_to_string(&log).unwrap().lines().count();
+    // The clang's starts, as it logs them: `--version`, which answers after its line is written,
+    // and the check's, which the test's limit may end before its line is (a loaded machine takes
+    // more than `SHORT` to start a script). A check that ran shows as its error; one held, as `None`.
+    let lines = || std::fs::read_to_string(&log).unwrap_or_default();
+    let versions = || lines().lines().filter(|l| *l == "--version").count();
+    let checks_at_most = |n: usize| {
+        let all = lines();
+        let checks = all.lines().filter(|l| *l != "--version").count();
+        assert!(checks <= n, "{all}");
+    };
     assert!(build(WROTE - 1).unwrap().is_err());
-    assert_eq!(starts(), 2, "its version and the check");
+    assert_eq!(versions(), 1, "its version, then the check");
+    checks_at_most(1);
     assert!(build(WROTE).unwrap().is_err(), "asked again");
-    assert_eq!(starts(), 4);
+    assert_eq!(versions(), 2);
+    checks_at_most(2);
     {
         let told = told.borrow();
         assert_eq!(told.len(), 2, "{told:?}");
@@ -287,10 +298,12 @@ fn a_clang_whose_target_check_hung_is_left_alone_too() {
     }
     assert!(build(WROTE + 1).is_none(), "left alone");
     assert!(build(WROTE + HUNG_HOLD - 1).is_none(), "for the hour");
-    assert_eq!(starts(), 4, "not started");
+    assert_eq!(versions(), 2, "not started");
+    checks_at_most(2);
     assert_eq!(told.borrow().len(), 2, "no wait, nothing to say");
     assert!(build(WROTE + HUNG_HOLD).unwrap().is_err(), "then asked");
-    assert_eq!(starts(), 6);
+    assert_eq!(versions(), 3);
+    checks_at_most(3);
 }
 
 /// `velt doctor` asks a clang left alone for its target check, and when the check answers, that

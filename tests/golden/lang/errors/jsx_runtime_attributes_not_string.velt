@@ -1,0 +1,8 @@
+// @jsxImportSource ./_jsx_bad_runtime_attrs
+
+// An automatic runtime's `jsxRuntimeAttributes` is read at compile time (the elements with one of
+// those attributes are not precompiled), so it must be a string constant.
+
+function main() {
+  const a = <p>one {2}</p>;
+}

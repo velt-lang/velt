@@ -295,6 +295,9 @@ impl FnLower<'_, '_> {
         }
         let child = self.temp(Ty::Agg(info.state));
         self.init_state(&info, &Place::local(child), vals);
+        if let Some(a) = self.asyncx.as_mut() {
+            a.awaited.push(child);
+        }
         let drop_fn = self.cx.func(Work::AsyncDrop(def, targs.clone()));
         let (k, resume) = self.suspension();
         self.goto(resume);
