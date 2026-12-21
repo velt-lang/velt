@@ -1,7 +1,13 @@
 // velt/net (internal): `listen` and `listenTls`, which bind a `TcpListener`.
 
 import { unwrapIo } from "velt/native/result";
-import { connectionsSpread, tcpListen, tcpListenTls, tcpListenerPort } from "#net-tcp";
+import {
+  connectionsSpread,
+  reusePortSpreads as portSpreads,
+  tcpListen,
+  tcpListenTls,
+  tcpListenerPort,
+} from "#net-tcp";
 import { TcpListener } from "velt/net/tcp_listener";
 
 /**
@@ -16,9 +22,29 @@ export function spreadsConnections(): bool {
   return connectionsSpread();
 }
 
+/**
+ * Whether listeners bound to one port with `reusePort` share its connections, the OS giving each
+ * new connection to one of them (Linux, by a hash of the connection's addresses). Not on macOS
+ * or Windows, nor under `velt dev`, whose supervisor keeps one listener per address: a server
+ * there accepts on one listener from every worker instead.
+ */
+export function reusePortSpreads(): bool {
+  return portSpreads();
+}
+
+export type ListenOptions = {
+  /**
+   * Let other listeners bind the same port (`SO_REUSEPORT`), each accepting its own share of the
+   * connections where `reusePortSpreads()` (one listener per worker). Only sockets that set it,
+   * of the same user, may share the port: a port another program listens on still fails with
+   * `EADDRINUSE`. Ignored where the OS has no such option (Windows) and under `velt dev`.
+   */
+  reusePort?: bool;
+};
+
 /** Listens on "host:port" (port 0 picks a free port; read it back from `.port`). */
-export async function listen(addr: string): Promise<TcpListener> {
-  const handle = unwrapIo(await tcpListen(addr));
+export async function listen(addr: string, opts?: ListenOptions): Promise<TcpListener> {
+  const handle = unwrapIo(await tcpListen(addr, opts?.reusePort ?? false));
   return { port: tcpListenerPort(handle), handle: handle };
 }
 
