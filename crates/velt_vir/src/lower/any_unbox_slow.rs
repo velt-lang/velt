@@ -329,6 +329,9 @@ impl FnLower<'_, '_> {
             self.union_number(p, ty, n, out, done);
             if self.cx.boxing.proxies_anywhere {
                 self.union_object_view(p, desc.clone(), ty, n, out, done);
+            } else {
+                // An object of another type as an object member, built from its members.
+                self.union_object_fill(p, from, ty, n, out, done);
             }
             self.drop_refused(p, from);
             self.any_type_error(desc, ty);
