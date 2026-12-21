@@ -44,5 +44,12 @@ x.sum(1, 2, 3);
 console.log(c.t);
 const s: any = "abc";
 console.log(s.charAt(1.5));
+// `-0` (from `Math.round(-0.2)` too) is `0` to an integer parameter: no integer keeps its sign.
+x.set(Math.round(-0.2));
+console.log(c.a === 0);
+x.sum(-0, -0);
+console.log(c.t);
+const k: any = (v: u32) => v + 1;
+console.log(k(-0));
 x.set(1.5);
 console.log(c.a);
