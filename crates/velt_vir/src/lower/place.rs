@@ -500,6 +500,9 @@ impl FnLower<'_, '_> {
                 return done;
             }
         }
+        if let Some(done) = self.cursor_assign(place, value) {
+            return done;
+        }
         if let Some(done) = self.weak_local_assign(place, value) {
             return done;
         }
