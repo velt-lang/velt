@@ -6,7 +6,9 @@
 // property definitions, `Proxy` or `Reflect` (std/prelude/global/record_symbols.velt).
 
 import { objectPrototypeKey } from "velt/lang/hooks/record";
+import { recordShapedGet, recordShapedHas } from "velt/lang/hooks/record_shaped";
 import {
+  recordShapedIs,
   recordViewDelete,
   recordViewGet,
   recordViewHas,
@@ -244,6 +246,9 @@ extend<K, V> Record<K, V> {
     if (recordViewIs(this)) {
       return recordViewGet(this, key as K);
     }
+    if (recordShapedIs(this)) {
+      return recordShapedGet(this, key as K);
+    }
     return this.entries.get(key as K);
   }
 
@@ -305,6 +310,9 @@ extend<K, V> Record<K, V> {
     }
     if (recordViewIs(this)) {
       return recordViewHas(this, key as K, false);
+    }
+    if (recordShapedIs(this)) {
+      return recordShapedHas(this, key as K);
     }
     return this.entries.has(key as K);
   }

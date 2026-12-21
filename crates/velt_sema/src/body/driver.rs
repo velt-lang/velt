@@ -615,6 +615,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     }
     let assigned = super::assigned::assigned_by_closures(&body.stmts, defaults);
     frame.closure_assigned = super::closure_assigned::owned(assigned);
+    frame.record_writes = super::record_writes::record_writes(&body.stmts);
     let decided = cx.literal_types.get(&def).cloned().unwrap_or_default();
     let mut fcx = FnCx::new(cx, f.module, env, frame);
     fcx.literal.decided = decided;

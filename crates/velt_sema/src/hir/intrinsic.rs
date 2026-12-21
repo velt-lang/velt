@@ -641,6 +641,17 @@ pub enum Intrinsic {
     /// std only: `recordViewProxy<K, V>(r: borrow Record<K, V>): bool` — whether the view `r`'s
     /// source is a proxy, whose traps take the symbol keys too.
     RecordViewProxy,
+    /// sema only (#379, velt_vir lower/record_shaped.rs): `(keys…) -> u64`, a literal's shape.
+    RecordShapeOf,
+    /// std only, each as std/lang/intrinsics/record_shaped.velt declares and documents it.
+    RecordShapeLen,
+    RecordShapeKey,
+    RecordShapeTag,
+    RecordShapeKeyStr,
+    RecordShapedIs,
+    RecordShapedOf,
+    RecordShapedPut,
+    RecordShapedClear,
 
     // The dynamic `any` / `unknown` (#924; hir_encodings.md "any and unknown"). Its operand is a
     // `TyKind::Dyn` of the prelude's `any` or `unknown`, built by `ToDyn` with `Program::any_impl`.
