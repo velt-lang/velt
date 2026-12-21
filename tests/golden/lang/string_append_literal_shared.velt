@@ -1,0 +1,107 @@
+// check: no leaks
+// Literal text appended to a string (`s += "…"`, `s += "<" + x + ">"`) is written in place only
+// when the string holds the only reference to its buffer (#5378): a copy of the string, a slice
+// of it, an element or a field holding it keeps its own text while both are appended to. Short
+// (inline) strings, a buffer holding text that is not ASCII, and literals of 1, 2, 32 and 33
+// bytes take their paths.
+
+class Box {
+  text: string = "";
+}
+
+let mod = "";
+
+function word(n: number): string {
+  return "w" + n;
+}
+
+function grow(n: number): string {
+  let s = "";
+  for (let i = 0; i < n; i++) {
+    s += "0123456789";
+  }
+  return s;
+}
+
+function shared(): void {
+  let s = grow(3);
+  s += "<";
+  const t = s;
+  s += "a" + word(1) + "ab";
+  let u = t;
+  u += "XY" + word(2) + "XY";
+  console.log(s);
+  console.log(t);
+  console.log(u);
+  // Both copies appended in turn, each a literal at a time.
+  let a = grow(2);
+  a += "..";
+  let b = a;
+  for (let i = 0; i < 3; i++) {
+    a += "aa";
+    b += "bb";
+    a += "<" + word(i) + ">";
+    b += "[" + word(i) + "]";
+  }
+  console.log(a);
+  console.log(b);
+}
+
+function slices(): void {
+  let s = grow(2);
+  s += "--";
+  const head = s.slice(0, 5);
+  const tail = s.slice(15);
+  s += "ab";
+  s += "cd" + word(3) + "ef";
+  console.log(head, tail, s);
+}
+
+function holders(): void {
+  let s = grow(2);
+  s += "!!";
+  const xs = [s];
+  const box = new Box();
+  box.text = s;
+  s += "s1" + word(4) + "s2";
+  box.text += "b1" + word(5) + "b2";
+  mod = box.text;
+  mod += "m1";
+  box.text += "b3";
+  console.log(s);
+  console.log(xs[0]);
+  console.log(box.text);
+  console.log(mod);
+}
+
+function shapes(): void {
+  // Inline (short) strings.
+  let s = "a";
+  s += "bc";
+  s += "de" + word(6);
+  console.log(s);
+  // A buffer holding text that is not ASCII, then ASCII literals.
+  let w = grow(2);
+  w += "é😀";
+  w += "ok";
+  w += "<" + word(7) + ">";
+  console.log(w, w.length);
+  // Literals of 1, 2, 32 and 33 bytes.
+  let l = grow(1);
+  l += "x";
+  l += "yz";
+  l += "abcdefghijklmnopqrstuvwxyz012345";
+  l += "abcdefghijklmnopqrstuvwxyz0123456";
+  l += "-" + word(8) + "abcdefghijklmnopqrstuvwxyz012345";
+  console.log(l, l.length);
+  // The empty string, which owns no buffer.
+  let e = "";
+  e += "ab";
+  e += "cd";
+  console.log(e);
+}
+
+shared();
+slices();
+holders();
+shapes();
