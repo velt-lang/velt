@@ -46,7 +46,7 @@ export async function serveHttp<E>(
   }
   // HTTP/2 first when the client offers it (ALPN), unless the options chose the protocols.
   const alpn = tls.alpn ?? ((opts.http2 ?? true) ? ["h2", "http/1.1"] : ["http/1.1"]);
-  return await serveOn(opts, handler, await listenTls(addr, { ...tls, alpn: alpn }), true, []);
+  return await serveOn(opts, handler, await listenTls(addr, { ...tls, alpn: alpn }), true, "");
 }
 
 /**
@@ -60,14 +60,17 @@ export async function serveHttpPlain<E>(
   return await servePlain(opts, handler, addressOf(opts));
 }
 
-/** A plain server on `addr`: with a listener per worker where `ownListeners()`. */
+/**
+ * A plain server on `addr`: with a listener per worker where `ownListeners()`, the others bound
+ * once the first connection came (`acceptEach`).
+ */
 async function servePlain<E>(
   opts: HttpServeOptions,
   handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
   addr: string,
 ): Promise<HttpServer> {
   if (!ownListeners()) {
-    return await serveOn(opts, handler, await listen(addr), false, []);
+    return await serveOn(opts, handler, await listen(addr), false, "");
   }
   // A port another socket has (this program's own servers included) fails as without
   // `reusePort`, which would let this server join the other's share of it: the port is bound
@@ -79,21 +82,9 @@ async function servePlain<E>(
   const first = await listenOwn(at);
   if (first == null) {
     // Taken meanwhile by a socket that shares it: one listener, as without `reusePort`.
-    return await serveOn(opts, handler, await listen(at), false, []);
+    return await serveOn(opts, handler, await listen(at), false, "");
   }
-  const others: TcpListener[] = [];
-  for (let n: i64 = 1; n < workerCount(); n++) {
-    const l = await listenOwn(at);
-    if (l == null) {
-      // Out of descriptors, say: every worker accepts on the first.
-      for (const o of others) {
-        o.close();
-      }
-      return await serveOn(opts, handler, first, false, []);
-    }
-    others.push(l);
-  }
-  return await serveOn(opts, handler, first, false, others);
+  return await serveOn(opts, handler, first, false, at);
 }
 
 /**
@@ -119,14 +110,15 @@ function addressOf(opts: HttpServeOptions): string {
   return `${opts.host ?? DEFAULT_HOST}:${opts.port}`;
 }
 
-// `serveHttp` on `listener`, bound for it (`secure`: with TLS), and on `others`, the listeners of
-// the other workers that share its port (`ownListeners`), or none.
+// `serveHttp` on `listener`, bound for it (`secure`: with TLS), and with `later` (not "") on the
+// listeners of the other workers, bound at `later` (its port shared: `ownListeners`) once the
+// first connection came.
 async function serveOn<E>(
   opts: HttpServeOptions,
   handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
   listener: TcpListener,
   secure: bool,
-  others: TcpListener[],
+  later: string,
 ): Promise<HttpServer> {
   const maxHead = (opts.maxHeadSize ?? MAX_HEAD) as i64;
   const maxBody = (opts.maxBodySize ?? MAX_BODY) as i64;
@@ -178,11 +170,14 @@ async function serveOn<E>(
   // of one task (`acceptAll`).
   let done: Promise<void>;
   const workers = listener.workers() as i64;
-  if (workers > 1 && (others.length > 0 || acceptMode() == "shared")) {
+  // The other workers' listeners (`later`), which `close()` closes with the first.
+  const own = shared(new Mutex(new OwnListeners()));
+  if (workers > 1 && (later != "" || acceptMode() == "shared")) {
     done = spawn(
       acceptEach(
         listener,
-        others,
+        later,
+        own,
         handler,
         maxHead,
         maxBody,
@@ -210,6 +205,8 @@ async function serveOn<E>(
         reload,
         h2,
         secure,
+        null,
+        shared(0),
       ),
     );
   } else {
@@ -220,9 +217,13 @@ async function serveOn<E>(
   // All closed at once, so the port is free when `close()` returns (#1020).
   const close = (): void => {
     listener.close();
-    for (const l of others) {
-      l.close();
-    }
+    own.with((o) => {
+      o.closed = true;
+      for (const l of o.listeners) {
+        l.close();
+      }
+      o.listeners = [];
+    });
   };
   return new HttpServer(listener.port, close, stop, done);
 }
@@ -293,16 +294,21 @@ async function acceptAll<E>(
 /**
  * `acceptAll` on each of `workers` workers, on a task pinned to it: a connection is accepted by
  * the worker that serves it, so its socket is registered with that worker's reactor and its task
- * is born there (no task handed to another worker, no socket moved after it). With `others` (one
- * per worker but the first), worker n > 0 accepts on `others[n - 1]`, the OS giving each listener
- * its own share of the port's connections (`listen`'s `reusePort`); else they all accept on
- * `listener` (`VELT_SERVE_ACCEPT=shared`). A listener only one task accepts on moves to that task's worker's reactor with its
- * first accept (std/lang/hooks/sched_io_table.velt `follow`).
- * Settles once every worker's loop and connections finished.
+ * is born there (no task handed to another worker, no socket moved after it). With `later` (not
+ * ""), worker 0 accepts on `listener` alone until its first connection; then every other worker
+ * binds a listener of its own at `later` (`acceptOwn`), the OS giving each listener its own share
+ * of the port's connections (`listen`'s `reusePort`). An idle server so keeps the other workers'
+ * threads unstarted (they start with the first task pinned to them, std/lang/hooks/
+ * sched_workers.velt `startUpTo`), and no listener that nobody accepts on takes a share of the
+ * connections. Without `later`, they all accept on `listener` (`VELT_SERVE_ACCEPT=shared`). A
+ * listener only one task accepts on moves to that task's worker's reactor with its first accept
+ * (std/lang/hooks/sched_io_table.velt `follow`). Settles once every worker's loop and connections
+ * finished.
  */
 async function acceptEach<E>(
   listener: TcpListener,
-  others: TcpListener[],
+  later: string,
+  own: shared<Mutex<OwnListeners>>,
   handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
   maxHead: i64,
   maxBody: i64,
@@ -316,11 +322,15 @@ async function acceptEach<E>(
 ): Promise<void> {
   await taskScope(
     async (scope: TaskScope<never>): Promise<void> => {
-      for (let n: i64 = 0; n < workers; n++) {
-        const l = n == 0 || others.length == 0 ? listener : others[n - 1];
+      // Aborted at worker 0's first connection (with `later`): the others start then. Until
+      // each has its listener (`bound`), worker 0 hands what it accepts to the workers in turn,
+      // so a burst at the start doesn't stay on it.
+      const traffic = later == "" ? null : new AbortController();
+      const bound = shared(0);
+      for (let n: i64 = 0; n < (traffic == null ? workers : 1); n++) {
         const loop = spawn(
           acceptOn(
-            l,
+            listener,
             n,
             workers,
             handler,
@@ -330,6 +340,34 @@ async function acceptEach<E>(
             limits,
             stopped,
             false,
+            h2,
+            secure,
+            traffic,
+            bound,
+          ),
+          { worker: n },
+        );
+        const task = scope.spawn(loop);
+      }
+      if (traffic == null) {
+        return;
+      }
+      await AbortSignal.any([traffic.signal, stopped]).whenAborted();
+      for (let n: i64 = 1; n < workers && !stopped.aborted; n++) {
+        const loop = spawn(
+          acceptOwn(
+            listener,
+            later,
+            own,
+            bound,
+            n,
+            workers,
+            handler,
+            maxHead,
+            maxBody,
+            idle,
+            limits,
+            stopped,
             h2,
             secure,
           ),
@@ -346,6 +384,68 @@ async function acceptEach<E>(
     // Every connection finished: the program may stop for the next version.
     drained();
   }
+}
+
+/**
+ * Worker `worker`'s loop of `acceptEach` with `later`: on a listener of its own bound at `later`,
+ * which `close()` closes (`own`); on `listener`, with the first worker, where no listener can be
+ * bound (out of descriptors, or the port taken meanwhile by a socket that doesn't share it).
+ */
+async function acceptOwn<E>(
+  listener: TcpListener,
+  later: string,
+  own: shared<Mutex<OwnListeners>>,
+  bound: shared<i64>,
+  worker: i64,
+  workers: i64,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  maxHead: i64,
+  maxBody: i64,
+  idle: i64,
+  limits: Limits,
+  stopped: AbortSignal,
+  h2: H2Options | null,
+  secure: bool,
+): Promise<void> {
+  const l = await listenOwn(later);
+  if (l != null) {
+    const mine = l;
+    const kept = own.with((o) => {
+      if (o.closed) {
+        return false;
+      }
+      o.listeners.push(mine);
+      return true;
+    });
+    if (!kept) {
+      // `close()` came first.
+      mine.close();
+      return;
+    }
+  }
+  bound.add(1);
+  await acceptOn(
+    l ?? listener,
+    worker,
+    workers,
+    handler,
+    maxHead,
+    maxBody,
+    idle,
+    limits,
+    stopped,
+    false,
+    h2,
+    secure,
+    null,
+    bound,
+  );
+}
+
+/** The listeners `acceptOwn` bound, which `close()` closes; none bound once it did (`closed`). */
+class OwnListeners {
+  listeners: TcpListener[] = [];
+  closed: bool = false;
 }
 
 /**
@@ -371,6 +471,8 @@ async function acceptOn<E>(
   reload: bool,
   h2: H2Options | null,
   secure: bool,
+  traffic: AbortController | null,
+  bound: shared<i64>,
 ): Promise<void> {
   await taskScope(
     async (scope: TaskScope<never>): Promise<void> => {
@@ -380,10 +482,22 @@ async function acceptOn<E>(
         try {
           const conn = await listener.accept();
           backoff = 0;
+          // In turn with `worker` -1, and on worker 0 of `acceptEach` with `later` until the other
+          // workers have their listeners.
+          let to = worker >= 0 ? worker : next;
+          if (traffic != null) {
+            if (!traffic.signal.aborted) {
+              // The first connection: the other workers start accepting (`acceptEach`).
+              traffic.abort();
+            }
+            if (bound.get() < workers - 1) {
+              to = next;
+            }
+          }
           // A task from the call; the scope waits for its handle: nothing else awaits it.
           const served = spawn(
             connection(conn, handler, maxHead, maxBody, idle, limits, stopped, h2, secure),
-            { worker: worker >= 0 ? worker : next },
+            { worker: to },
           );
           next = next + 1 == workers ? 0 : next + 1;
           const task = scope.spawn(served);
