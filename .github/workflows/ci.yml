@@ -183,6 +183,8 @@ jobs:
       pr_identity_shards: ${{ steps.plan.outputs.pr_identity_shards }}
       vir_identity_pr: ${{ steps.plan.outputs.vir_identity_pr }}
       zig_goldens: ${{ steps.plan.outputs.zig_goldens }}
+      # `true` when the change touches the error-set code (`pr-site-vars`).
+      site_vars: ${{ steps.site_vars.outputs.run }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -195,6 +197,21 @@ jobs:
             cargo xtask affected --full --github
           else
             cargo xtask affected --base HEAD^1 --github
+          fi
+      # What `pr-site-vars` checks: sema's error sets (velt_sema::throws), the test and its own
+      # programs. Only these paths, here.
+      - id: site_vars
+        env:
+          SITE_VARS_PATHS: >-
+            crates/velt_sema/src/throws
+            crates/veltc/tests/eager_std_identity/site_vars.rs
+            crates/veltc/tests/site_vars_identity
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- $SITE_VARS_PATHS; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "the change touches the error-set code: pr-site-vars compares every program"
+            echo "run=true" >> "$GITHUB_OUTPUT"
           fi
 
   # Every golden, when the change selects them all (#4672: in the `golden` job of `pr`, the
@@ -805,17 +822,47 @@ jobs:
           VELT_CT_TESTS: "1"
         run: cargo test --workspace --test ct_counts -- --nocapture --test-threads 1
 
+  # Error-set variables change nothing but the cost (`site_vars` in
+  # crates/veltc/tests/eager_std_identity.rs): pull requests and the queue compare one program
+  # in 8, and the nightly every program. A change to sema's error sets broke programs outside
+  # the sample on 12-15 to 12-17, seen only by the nightly (#5337; fixed by #5107 and #5186). So
+  # a change to that code (pr-plan's step `site_vars`) compares every program before merge, in
+  # four shards beside the other jobs: one half took 32 minutes in the nightly of 12-20.
+  pr-site-vars:
+    needs: pr-plan
+    if: needs.pr-plan.outputs.site_vars == 'true'
+    name: site vars (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/4", "2/4", "3/4", "4/4"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          tools: false
+      - name: every program with and without error-set variables, shard ${{ matrix.shard }}
+        env:
+          VELT_VIR_IDENTITY: all
+          VELT_GOLDEN_SHARD: ${{ matrix.shard }}
+        run: >-
+          cargo test --workspace --test eager_std_identity --
+          --ignored --exact site_vars::programs_with_promises_are_the_same_with_and_without_error_set_variables
+
   ci:
     # Not for a run started by another label: its result would replace the real run's.
     if: always() && !(github.event.action == 'labeled' && github.event.label.name != 'ci:approved' && github.event.label.name != 'ci:full')
-    needs: [pr, pr-plan, pr-golden, pr-lint-os, pr-windows, queue-plan, queue, queue-golden, c-headers, c-struct-abi, ct-counts]
+    needs: [pr, pr-plan, pr-golden, pr-lint-os, pr-windows, queue-plan, queue, queue-golden, c-headers, c-struct-abi, ct-counts, pr-site-vars]
     runs-on: ubuntu-latest
     steps:
       - name: every gate that ran passed
         run: |
           for r in "${{ needs.pr.result }}" "${{ needs.pr-plan.result }}" "${{ needs.pr-golden.result }}" "${{ needs.pr-lint-os.result }}" \
             "${{ needs.pr-windows.result }}" "${{ needs.queue-plan.result }}" "${{ needs.queue.result }}" "${{ needs.queue-golden.result }}" \
-            "${{ needs.c-headers.result }}" "${{ needs.c-struct-abi.result }}" "${{ needs.ct-counts.result }}"; do
+            "${{ needs.c-headers.result }}" "${{ needs.c-struct-abi.result }}" "${{ needs.ct-counts.result }}" \
+            "${{ needs.pr-site-vars.result }}"; do
             case "$r" in success|skipped) ;; *) echo "a gate failed: $r"; exit 1 ;; esac
           done
       # Fail closed before approval: a pull request whose checks were skipped (no `ci:approved`
