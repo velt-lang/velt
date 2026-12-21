@@ -425,6 +425,7 @@ impl KeptCheck {
                 ast,
                 imports: old.imports.clone(),
                 jsx_runtime: old.jsx_runtime.clone(),
+                lazy_bodies: old.lazy_bodies.clone(),
             };
             std::mem::forget(std::mem::replace(&mut modules.modules[i], new));
             modules.fresh.push(i);

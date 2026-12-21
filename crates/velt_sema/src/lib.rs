@@ -29,6 +29,7 @@ extern crate self as velt_sema;
 pub mod console_format;
 pub mod hir;
 pub mod js_protos;
+pub mod lazy_bodies;
 
 mod absent_fields;
 mod added_define_fns;
