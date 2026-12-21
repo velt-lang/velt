@@ -141,6 +141,7 @@ pub(super) fn lower_program_kept<'h>(
             .target
             .map_or_else(crate::c_abi::host_triple, str::to_string);
         cx.cpu_checks.no_extensions = opts.no_cpu_extensions;
+        cx.native_threads = opts.native_threads.to_vec();
         cx.jit = opts.jit;
         cx.no_await_steps = no_await_steps;
         cx.entry_no_steps = entry_no_steps;
