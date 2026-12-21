@@ -52,6 +52,7 @@ impl FnLower<'_, '_> {
     ) -> Operand {
         let bty = self.sub(base.ty);
         let write = std::mem::take(&mut self.owner_write);
+        self.cx.note_proxy_read(bty, index);
         if self.cx.proxiable(bty) {
             return match self.is_unit_field(bty, index) {
                 true => self.proxy_unit_field_read(base, bty, index),
