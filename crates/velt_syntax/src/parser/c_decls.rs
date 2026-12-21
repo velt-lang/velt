@@ -226,6 +226,7 @@ impl<'a> Parser<'a> {
                 {
                     self.c_async_holds |= 1 << k;
                 }
+                self.c_async_ptrs |= crate::held_ptr_param(&p.ty).is_some();
             }
         }
         sig.c = Some(c);
