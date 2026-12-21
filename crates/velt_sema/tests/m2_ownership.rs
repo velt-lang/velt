@@ -89,6 +89,43 @@ fn array_elements_and_for_of_bindings_are_shared() {
 }
 
 #[test]
+fn a_push_keeps_a_const_of_a_class_element_borrowed() {
+    // `queue.push(..)` adds an element and may move the others to a larger buffer, but releases
+    // none: the `const` holds the element's object and stays a borrow (a BFS's `cur`).
+    let bfs = "class N { d: i64 = 0; next: N[] = []; }
+         function main() {
+           const queue: N[] = [new N()];
+           let head = 0;
+           while (head < queue.length) {
+             const cur = queue[head];
+             head++;
+             for (const nb of cur.next) { queue.push(nb); }
+             console.log(cur.d);
+           }
+         }";
+    let p = ok_src(bfs);
+    let element_shares = calls(func(&p, "main"))
+        .into_iter()
+        .filter(|(c, a)| {
+            matches!(c, Callee::Intrinsic(velt_sema::hir::Intrinsic::Share))
+                && matches!(&a[0].kind, E::Index { .. })
+        })
+        .count();
+    assert_eq!(element_shares, 0, "`queue[head]` is shared");
+    // An array element is stored inline: a push may move it, so the `const` takes a share.
+    let p = ok_src(
+        "function main() { const xs: i64[][] = [[1]]; const s = xs[0]; xs.push([2]); console.log(s); }",
+    );
+    assert_eq!(shares(func(&p, "main")), 1);
+    // A `pop` may release the element: shared.
+    let p = ok_src(
+        "class N { d: i64 = 0; }
+         function main() { const xs: N[] = [new N()]; const s = xs[0]; xs.pop(); console.log(s.d); }",
+    );
+    assert_eq!(shares(func(&p, "main")), 1);
+}
+
+#[test]
 fn class_fields_are_shared() {
     let p = ok_src(
         "class U { items: i64[] = []; }
