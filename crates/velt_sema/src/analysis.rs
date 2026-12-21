@@ -118,6 +118,9 @@ pub(crate) fn demanded(cx: &mut ctx::Ctx) -> Vec<(hir::DefId, Vec<hir::TyId>)> {
 
 /// [`analyze_after_bodies`] after the generated phase.
 pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
+    // Set once the object copies' check below has run (`Ctx::copies_checked`); a context copied
+    // from std's unit may carry its stage's.
+    cx.copies_checked = false;
     timings::pass("global_this::check_sites", || global_this::check_sites(cx));
     timings::pass("module_scripts::declare", || module_scripts::declare(cx));
     timings::pass("make_dynamic_impls", || {
@@ -182,6 +185,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     cx.objects.layouts.sealed = true;
     layout_merge::check_looks(cx);
     timings::pass("object_copies::check", || object_copies::check(cx));
+    cx.copies_checked = true;
     timings::pass("fn_hiding::check", || crate::fn_hiding::check(cx));
     timings::pass("replaced_holders::check", || replaced_holders::check(cx));
     cx.module_slots = module_state::order(cx);

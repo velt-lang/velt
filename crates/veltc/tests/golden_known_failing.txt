@@ -29,8 +29,6 @@ tests/golden/std/species_copy_fallback.velt                        #2943 units=1
 # what the program's code then adds reaches them differently than in a whole-program check.
 # `Proxy` counts as loaded (all of std is), so the program's casts are asked as views:
 tests/golden/lang/object_view_refused_getter.velt                  #5128 units=1
-# the error names the class `_`, not `Box`:
-tests/golden/lang/errors/define_property_any_subclass.velt         #5128 units=1
 # the closure is refused, but its note names the field `#self` of std's `ArrayMethod`
 # (std/lang/record/reflect.velt) as what may hold it, not the program's `data` of a `Msg`:
 tests/golden/lang/errors/closure_from_std_generator.velt           #5128 units=1
