@@ -16,3 +16,4 @@ written {"k":"v"} k k [object Object]
   { k: 'v' } 1 {"k":"v"} undefined
 emptied {}   [object Object]
   {} 0 {} undefined
+false true true true false

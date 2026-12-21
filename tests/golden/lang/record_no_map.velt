@@ -2,7 +2,7 @@
 // A record makes its map at its first write (#379): a shaped literal, an empty record and a
 // spread copy of a shaped one have none. Every path that reads a record's entries directly sees
 // Node's answer on each: formatting, string conversion, JSON, reflection through `any`,
-// `structuredClone` and `for...in`
+// `structuredClone`, `for...in` and deep equality
 // (a null-prototype record: record_no_map_null_proto). Twin: record_no_map.mjs.
 
 function show(label: string, r: Record<string, any>) {
@@ -45,3 +45,11 @@ written.k = "v";
 show("written", written);
 delete written.k;
 show("emptied", written);
+
+// Deep equality reads the entries of records that have no map.
+const eqA: Record<string, number> = { x: 1, y: 2 };
+const eqB: Record<string, number> = { x: 1, y: 3 };
+const eqC: Record<string, number> = { ...eqA };
+const eqD: Record<string, number> = {};
+const eqE: Record<string, number> = {};
+console.log(deepEqual(eqA, eqB), deepEqual(eqA, eqC), deepEqual(eqC, eqA), deepEqual(eqD, eqE), deepEqual(eqA, eqD));
