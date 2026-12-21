@@ -494,9 +494,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::FromAny | Glue::FromAnyView => lw.glue_from_any_body(args[0], args[1], (ty, g)),
         }
         let sym = format!("_G{}_{}", g.name(), lw.cx.type_symbol(ty));
+        // A tracked class's object drop that reaches its own class through its fields' types is
+        // out of line too: the drop glue of the array of its children then inlines into the
+        // loops that release them (bench/showcase/tsx/render.velt). One that doesn't (a `Proxy`)
+        // stays inlinable, so an object that never escapes needs no allocation at all
+        // (bench/proxy/proxy_forward_receiver.velt).
+        let out_of_line = matches!(g, Glue::AnyArrayLoop)
+            || (matches!(g, Glue::ObjDrop | Glue::ObjDropDisposed)
+                && lw.cx.tracked_class(ty)
+                && lw.cx.reaches_itself_typed(ty));
         let mut f = lw.finish(sym, params, ret);
         // Out of line, so the drop glue that calls it inlines as it did without it.
-        if matches!(g, Glue::AnyArrayLoop) {
+        if out_of_line {
             f.inline = vir::Inline::Never;
         }
         // Its failures return to the caller rather than stop: inlined, its slow path would sit

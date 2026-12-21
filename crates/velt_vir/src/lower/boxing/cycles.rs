@@ -111,6 +111,32 @@ impl Cx<'_> {
             && !self.weak_capable(ty)
     }
 
+    /// Does the class `ty` reach a class of its own hierarchy through the static types of its
+    /// fields (an `Element` with `Element[]` children)? Not through `any`, interface values or
+    /// closures, whose contents the types don't show (a `Proxy`'s target).
+    pub(in crate::lower) fn reaches_itself_typed(&mut self, ty: TyId) -> bool {
+        let TyKind::Adt(d, _) = self.kind(ty) else {
+            return false;
+        };
+        let root = self.class_root(d);
+        let mut seen = FxHashSet::default();
+        let mut stack = self.part_types(ty);
+        while let Some(t) = stack.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            match self.kind(t) {
+                TyKind::Adt(d2, _) if self.is_class(t) && self.class_root(d2) == root => {
+                    return true;
+                }
+                TyKind::Array(e) | TyKind::Shared(e) => stack.push(e),
+                TyKind::Map(k, v) => stack.extend([k, v]),
+                _ => stack.extend(self.part_types(t)),
+            }
+        }
+        false
+    }
+
     /// Is `ty` a class whose hierarchy the last pass closed as cycle-capable? Its release then
     /// goes through the cycle collector's sequence (`release_cycle`), in a program that has it.
     pub(in crate::lower) fn cycle_class(&self, ty: TyId) -> bool {
