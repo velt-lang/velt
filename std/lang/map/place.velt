@@ -1,0 +1,60 @@
+// velt/lang/map (internal): a live walk's place in a prelude `Map` (std/prelude/map.velt) as a
+// value: the fields of a `MapCursor` in a struct of numbers, which a walk holds in a local and
+// replaces at each step, so the walk allocates nothing. `Map.[MAP_ADVANCE]` moves a cursor by
+// the same step; the compiler's `for...in` over a record walks its map by it.
+
+import { holdsNull, inline, nullAs, share } from "velt/lang/intrinsics";
+import { mapLiveNull } from "velt/lang/map/live";
+import { mapPositionOfSeq, mapSegmentEnd, mapSegmentOf, mapSegmentOff } from "velt/lang/map/order";
+
+/** A place in a map's entries (see `MapCursor` for the fields), and whether the step found one. */
+export struct MapPlace {
+  pos: usize;
+  at: usize;
+  next: usize;
+  renumbers: u64;
+  off: usize;
+  segEnd: usize;
+  found: bool;
+}
+
+/** The place before the first entry of `m`. */
+export function mapPlace<K, V>(m: Map<K, V>): MapPlace {
+  return { pos: 0, at: 0, next: 0, renumbers: m.renumbers, off: 0, segEnd: 0, found: false };
+}
+
+/** The key of the entry at `c` (after a `mapStep` that found one). */
+export function mapKeyAtPlace<K, V>(m: Map<K, V>, c: MapPlace): K {
+  return share(m.entryKeys[c.at]);
+}
+
+/** The place where a step from `c` is (in insertion order, including entries added since the walk
+ * started), with `found` false at the end. */
+@inline("always")
+export function mapStep<K, V>(m: Map<K, V>, c: MapPlace): MapPlace {
+  let renumbers = c.renumbers;
+  let pos = c.pos;
+  let segEnd = c.segEnd;
+  if (renumbers != m.renumbers) {
+    renumbers = m.renumbers;
+    pos = mapPositionOfSeq(m, c.next);
+    segEnd = 0;
+  }
+  let e = pos;
+  while (e < m.entryValues.length && m.entryValues[e] == null) {
+    if (holdsNull(nullAs<V>()) && mapLiveNull(m, e)) {
+      break;
+    }
+    e++;
+  }
+  if (e >= m.entryValues.length) {
+    return { pos: e, at: c.at, next: c.next, renumbers, off: c.off, segEnd, found: false };
+  }
+  let off = c.off;
+  if (e >= segEnd) {
+    const k = mapSegmentOf(m, e);
+    off = mapSegmentOff(m, k);
+    segEnd = mapSegmentEnd(m, k);
+  }
+  return { pos: e + 1, at: e, next: e + off + 1, renumbers, off, segEnd, found: true };
+}

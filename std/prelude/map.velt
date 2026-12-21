@@ -42,6 +42,7 @@ import {
   mapValues,
 } from "velt/lang/map/live";
 import { MapCursor } from "velt/lang/map/cursor";
+import { mapStep } from "velt/lang/map/place";
 import { entryWalk, keyWalk, valueWalk } from "velt/lang/map/walk";
 import { ReadonlySetLike } from "./set_like";
 import { COMPACT_MIN_DEAD, FIB, INITIAL_SLOTS, NULL_PROTO, POS_MASK } from "velt/lang/map/layout";
@@ -360,31 +361,22 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * started); false at the end.
    */
   [MAP_ADVANCE](c: MapCursor): bool {
-    if (c.renumbers != this.renumbers) {
-      c.renumbers = this.renumbers;
-      c.pos = mapPositionOfSeq(this, c.next);
-      c.segEnd = 0;
-    }
-    let e = c.pos;
-    while (e < this.entryValues.length && this.entryValues[e] == null) {
-      if (holdsNull(nullAs<V>()) && mapLiveNull(this, e)) {
-        break;
-      }
-      e++;
-    }
-    if (e >= this.entryValues.length) {
-      c.pos = e;
-      return false;
-    }
-    if (e >= c.segEnd) {
-      const k = mapSegmentOf(this, e);
-      c.off = mapSegmentOff(this, k);
-      c.segEnd = mapSegmentEnd(this, k);
-    }
-    c.at = e;
-    c.next = e + c.off + 1;
-    c.pos = e + 1;
-    return true;
+    const p = mapStep(this, {
+      pos: c.pos,
+      at: c.at,
+      next: c.next,
+      renumbers: c.renumbers,
+      off: c.off,
+      segEnd: c.segEnd,
+      found: false,
+    });
+    c.pos = p.pos;
+    c.at = p.at;
+    c.next = p.next;
+    c.renumbers = p.renumbers;
+    c.off = p.off;
+    c.segEnd = p.segEnd;
+    return p.found;
   }
 
   /** The key of the entry `c` is at (after `[MAP_ADVANCE]` returned true). */

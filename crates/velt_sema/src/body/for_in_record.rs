@@ -5,10 +5,12 @@
 //! {
 //!   const <forinr#N> = r;     // when `r` is no variable, or the body (or a call) may assign it
 //!   // a body that runs no code of the program and deletes nothing (`for_in_quiet`):
-//!   const <forinw#N> = <forinr#N>.[RECORD_KEY_WALK]();
-//!   if (!<forinw#N>.live) <forinw#N>.keys = <forinr#N>.[RECORD_KEY_NAMES]();
-//!   label: while (<forinr#N>.[RECORD_KEY_STEP](<forinw#N>)) {
-//!     kind k = <forinr#N>.[RECORD_KEY_AT](<forinw#N>);
+//!   let <forinw#N> = <forinr#N>.[RECORD_KEY_WALK]();   // a struct of numbers
+//!   const <forink#N> = <forinw#N>.listed ? <forinr#N>.[RECORD_KEY_NAMES]() : null;
+//!   label: while (true) {
+//!     <forinw#N> = <forinr#N>.[RECORD_KEY_STEP](<forinw#N>, <forink#N>);
+//!     if (<forinw#N>.done) break;
+//!     kind k = <forinr#N>.[RECORD_KEY_AT](<forinw#N>, <forink#N>);
 //!     { body }
 //!   }
 //!   // any other body, when the record is held: the parser's loop over the held record
@@ -164,49 +166,57 @@ impl FnCx<'_, '_> {
         stmts: &mut Vec<hir::Stmt>,
     ) -> ast::Stmt {
         let walk = format!("<forinw#{n}>");
+        let keys = format!("<forink#{n}>");
         let hook = |name: &str, args: Vec<ast::Expr>| syn.method(rec.clone(), name, args);
+        // The walk's place: a struct of numbers, replaced at each step, so the loop allocates
+        // nothing for it.
         let start = hook(velt_common::std_key!(record_key_walk), vec![]);
         let start = self.expr(&start, None, Want::Move);
-        self.hidden_local(syn.ident(&walk), start, false, stmts);
+        self.hidden_local(syn.ident(&walk), start, true, stmts);
         // A walk over a list of the keys gets the list here, in the loop, rather than in the
         // walk's start: a program with no such loop then does not check `[RECORD_KEY_NAMES]`
-        // and the sort it calls.
+        // and the sort it calls. Any other walk has none.
         let names = hook(velt_common::std_key!(record_key_names), vec![]);
-        let fill = syn.expr(E::Assign {
-            op: None,
-            target: Box::new(syn.member(syn.name(&walk), "keys")),
-            value: Box::new(names),
+        let list = syn.expr(E::Cond {
+            cond: Box::new(syn.member(syn.name(&walk), "listed")),
+            then: Box::new(names),
+            els: Box::new(syn.expr(E::Lit(ast::Lit::Null))),
         });
-        let listed = syn.stmt(ast::StmtKind::If {
-            cond: syn.expr(E::Unary {
-                op: ast::UnaryOp::Not,
-                expr: Box::new(syn.member(syn.name(&walk), "live")),
-            }),
-            then: syn.block(vec![syn.expr_stmt(fill)]),
+        let list = self.expr(&list, None, Want::Move);
+        self.hidden_local(syn.ident(&keys), list, false, stmts);
+        let step = syn.expr(E::Assign {
+            op: None,
+            target: Box::new(syn.name(&walk)),
+            value: Box::new(hook(
+                velt_common::std_key!(record_key_step),
+                vec![syn.name(&walk), syn.name(&keys)],
+            )),
+        });
+        let end = syn.stmt(ast::StmtKind::If {
+            cond: syn.member(syn.name(&walk), "done"),
+            then: syn.block(vec![syn.stmt(ast::StmtKind::Break(None))]),
             els: None,
         });
-        self.stmt(&listed, stmts);
         let key = ast::VarDecl {
             kind,
             pattern: pattern.clone(),
             ty: None,
             init: Some(hook(
                 velt_common::std_key!(record_key_at),
-                vec![syn.name(&walk)],
+                vec![syn.name(&walk), syn.name(&keys)],
             )),
             span: pattern.span,
             c_const: false,
             c_global: None,
         };
         let inner = vec![
+            syn.expr_stmt(step),
+            end,
             syn.stmt(ast::StmtKind::Var(key)),
             syn.stmt(ast::StmtKind::Block(body.clone())),
         ];
         syn.stmt(ast::StmtKind::While {
-            cond: hook(
-                velt_common::std_key!(record_key_step),
-                vec![syn.name(&walk)],
-            ),
+            cond: syn.expr(E::Lit(ast::Lit::Bool(true))),
             body: syn.block(inner),
         })
     }
