@@ -9,6 +9,7 @@
 
 import { u8x16 } from "velt/simd";
 import { setBytes } from "velt/lang/bytes/copy";
+import { inline } from "velt/lang/intrinsics";
 
 /**
  * Zero bytes kept after the input. A step of the command loop starts at most 8 bytes past the
@@ -61,7 +62,15 @@ export class Bits {
     return v;
   }
 
-  /** The next symbol of the prefix code whose lookup table starts at `table[at]` (prefix.velt). */
+  /**
+   * The next symbol of the prefix code whose lookup table starts at `table[at]` (prefix.velt).
+   * Always inlined: the command loop's distance codes call it through fields of the decoder's
+   * state (`s.br.symbol(s.tables, …)`), and a call of it left out of line takes a reference to
+   * both for each code: it is not a quiet function, as `fill` hands its buffer field to a vector
+   * load. `fill` stays a call: it runs at most once per 15 bits, and inlining it too costs the
+   * loop more registers than it saves.
+   */
+  @inline("always")
   symbol(table: u32[], at: usize): usize {
     if (this.count < 15) {
       this.fill();
