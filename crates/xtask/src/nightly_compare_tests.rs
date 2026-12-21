@@ -2,7 +2,7 @@
 //! check (`pr-bench`) fails on: a benchmark more than the limit over the baseline fails, more
 //! than `--warn` is marked grown and passes, the check of std is compared per code line, and a
 //! benchmark the baseline lacks is new. Checked on hand-written counts files, so nothing is
-//! built or run.
+//! built or run; and bench/nightly.sh's `--skip-unbuilt` with a stand-in velt and valgrind.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -150,4 +150,99 @@ fn ci_runs_the_benchmark_check_where_the_plan_says_and_waits_for_it() {
     ] {
         assert!(ci.contains(want), "ci.yml lacks `{want}`");
     }
+}
+
+/// bench/nightly.sh with a stand-in velt (its build of `crash.velt` exits 3) and valgrind (it
+/// runs the program and reports 1234 instructions), on `ok.velt` and `crash.velt`: the counts
+/// file it writes and how it exited. Unix only: the script and the stand-ins are shell scripts
+/// (Windows runners' `bash` is WSL's launcher).
+#[cfg(unix)]
+fn run_nightly(name: &str, skip_unbuilt: bool) -> Option<(Output, String)> {
+    use std::os::unix::fs::PermissionsExt;
+    python()?;
+    let dir = std::env::temp_dir().join(format!("xtask-nightly-run-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let bin = dir.join("bin");
+    let std_dir = dir.join("std");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&std_dir).unwrap();
+    std::fs::write(std_dir.join("a.velt"), "export const a = 1;\n").unwrap();
+    let script = |file: &str, text: &str| {
+        let path = bin.join(file);
+        std::fs::write(&path, text).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    // `velt build --release --backend llvm <src> -o <exe>` and `velt check --std`.
+    let velt = script(
+        "velt",
+        "#!/bin/sh\n\
+         [ \"$1\" = build ] || exit 0\n\
+         case \"$5\" in *crash.velt) code=3 ;; *) code=0 ;; esac\n\
+         printf '#!/bin/sh\nexit %s\n' \"$code\" > \"$7\"\n\
+         chmod +x \"$7\"\n",
+    );
+    script(
+        "valgrind",
+        "#!/bin/sh\n\
+         while [ \"${1#--}\" != \"$1\" ]; do shift; done\n\
+         \"$@\"; code=$?\n\
+         echo '==1== I   refs:      1,234' >&2\n\
+         exit $code\n",
+    );
+    let benches = ["ok", "crash"].map(|b| {
+        let path = dir.join(format!("{b}.velt"));
+        std::fs::write(&path, "console.log(1);\n").unwrap();
+        path.display().to_string()
+    });
+    let out_file = dir.join("counts.tsv");
+    let mut cmd = Command::new("bash");
+    cmd.arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/nightly.sh"))
+        .args(["--no-node", "--velt"])
+        .arg(&velt)
+        .arg("--out")
+        .arg(&out_file)
+        .env(
+            "PATH",
+            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+        )
+        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .env("VELT_STD", &std_dir)
+        .env("NIGHTLY_BENCHES", benches.join(" "));
+    if skip_unbuilt {
+        cmd.arg("--skip-unbuilt");
+    }
+    let out = cmd.output().unwrap();
+    let counts = std::fs::read_to_string(&out_file).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&dir);
+    Some((out, counts))
+}
+
+/// The base's run (`--skip-unbuilt`) leaves out a benchmark whose program fails, as one it can't
+/// build, and counts the rest: a pull request that adds a benchmark for a crash it fixes passes.
+#[cfg(unix)]
+#[test]
+fn the_base_run_leaves_out_a_benchmark_whose_program_fails() {
+    let Some((out, counts)) = run_nightly("skip", true) else {
+        return;
+    };
+    let t = text(&out);
+    assert!(out.status.success(), "{t}");
+    assert!(counts.contains("/ok\t1234\t"), "{counts}\n{t}");
+    assert!(
+        counts.contains("compile/check_all_std\t1234\t"),
+        "{counts}\n{t}"
+    );
+    assert!(!counts.contains("crash"), "{counts}\n{t}");
+    assert!(t.contains("crash: its program fails; left out"), "{t}");
+}
+
+/// The head's run (no `--skip-unbuilt`) fails on it.
+#[cfg(unix)]
+#[test]
+fn the_head_run_fails_on_a_benchmark_whose_program_fails() {
+    let Some((out, _)) = run_nightly("strict", false) else {
+        return;
+    };
+    assert!(!out.status.success(), "{}", text(&out));
 }

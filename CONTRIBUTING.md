@@ -438,8 +438,9 @@ opening it.
   than 3% slower per line fails, more than 0.5% is a warning in the job's summary for the
   review, and the nightly's budgets apply as they do there (one main is over already only
   warns: the nightly reports it). A change to velt_sema, velt_vir, velt_opt,
-  velt_codegen_llvm, velt_support or std also counts the nightly's benchmarks against its base
-  (`pr-bench`, bench/nightly.sh): a benchmark more than 3% over the base fails unless the owner
+  velt_codegen_llvm, velt_support, std, the hook table or the release build's driver also counts
+  the nightly's benchmarks against its base (`pr-bench`, bench/nightly.sh; one the base can't
+  build or run is new): a benchmark more than 3% over the base fails unless the owner
   gives `ci:bench-accepted`, more than 0.5% is marked in the summary. When a pull
   request is approved, the maintainer who approves it adds the label `ci:approved`, which starts
   those checks (a push starts none; run `scripts/check.sh` locally),

@@ -27,8 +27,11 @@
 # base's velt and std ($VELT_STD, else this tree's std) and with the head's, then compares the
 # two counts files: `--counts FILE` compares FILE with --baseline without building or running
 # anything (bench/nightly_compare.py), and `--warn PERCENT` marks a benchmark grown by more
-# than PERCENT without failing. `--skip-unbuilt` leaves out a benchmark velt can't build (a
-# base's velt and a benchmark the head adds) instead of stopping.
+# than PERCENT without failing. `--skip-unbuilt` leaves out a benchmark velt can't build or
+# whose program fails (the base's run: a benchmark the head adds, perhaps for a crash the head
+# fixes) instead of stopping; the head's run goes without it and fails on either.
+# NIGHTLY_BENCHES="<file.velt> …" counts only those benchmarks (an A/B of a few; the script's
+# test).
 # Needs: cargo, clang, valgrind, python3.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -105,6 +108,9 @@ for name in await_chain await_deep hot_loop fanout_all fanout_all_throwing all_s
   all_converted_first race_converted_ok; do
   BENCHES+=("$ROOT/bench/async/$name.velt")
 done
+if [ -n "${NIGHTLY_BENCHES:-}" ]; then
+  read -r -a BENCHES <<< "$NIGHTLY_BENCHES"
+fi
 
 # count <name> <command...>: one line "<name>\t<instructions>\t<native ms>" on stdout.
 count() {
@@ -156,11 +162,15 @@ EOF
 
 # The compressed inputs of bench/stdport's decompression rows, made by its Rust side's encoders
 # as bench/stdport/run.sh makes them (only gen_inputs is built, in a directory of its own).
-echo "building bench/stdport's gen_inputs..." >&2
-cargo build --release -q --manifest-path "$ROOT/bench/stdport/rust/Cargo.toml" \
-  --target-dir "$OUT/stdport-rust" --bin gen_inputs
-export STDPORT_INPUTS="$OUT/stdport-inputs"
-"$OUT/stdport-rust/release/gen_inputs" "$STDPORT_INPUTS"
+case " ${BENCHES[*]} " in
+  *"/bench/stdport/"*)
+    echo "building bench/stdport's gen_inputs..." >&2
+    cargo build --release -q --manifest-path "$ROOT/bench/stdport/rust/Cargo.toml" \
+      --target-dir "$OUT/stdport-rust" --bin gen_inputs
+    export STDPORT_INPUTS="$OUT/stdport-inputs"
+    "$OUT/stdport-rust/release/gen_inputs" "$STDPORT_INPUTS"
+    ;;
+esac
 
 NODE_FILE="${OUT_FILE%.tsv}.node.tsv"
 : > "$OUT_FILE"
@@ -175,7 +185,12 @@ for src in "${BENCHES[@]}"; do
     echo "$name: velt can't build it; left out" >&2
     continue
   fi
-  count "$name" "$exe" >> "$OUT_FILE"
+  if ! line=$(count "$name" "$exe"); then
+    [ -n "$SKIP_UNBUILT" ] || exit 1
+    echo "$name: its program fails; left out" >&2
+    continue
+  fi
+  echo "$line" >> "$OUT_FILE"
   # The Node version of the same program, when there is one (bench/node/, bench/json/node/).
   js="$(dirname "$src")/node/$(basename "$name").js"
   if [ -z "$NO_NODE" ] && [ -f "$js" ] && command -v node > /dev/null; then

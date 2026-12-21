@@ -12,6 +12,12 @@ const PATHS: &[&str] = &[
     "crates/velt_vir/src/",
     "crates/velt_opt/src/",
     "crates/velt_codegen_llvm/src/",
+    // Which std function a construct calls (the hook table), and veltc's driver of the release
+    // build: the optimizer's level and the choice of code generator.
+    "crates/velt_common/src/std_hooks.rs",
+    "crates/velt_common/src/std_hooks/",
+    "crates/veltc/src/driver/optimize.rs",
+    "crates/veltc/src/backend.rs",
     // std is compiled into every program, and its runtime support with it.
     "std/",
     "crates/velt_support/src/",
@@ -38,6 +44,12 @@ mod tests {
         assert!(depends_on("crates/velt_opt/src/lib.rs"));
         assert!(depends_on("crates/velt_codegen_llvm/src/lib.rs"));
         assert!(depends_on("crates/velt_support/src/lib.rs"));
+        assert!(depends_on("crates/velt_common/src/std_hooks.rs"));
+        assert!(depends_on(
+            "crates/velt_common/src/std_hooks/promise_hooks.rs"
+        ));
+        assert!(depends_on("crates/veltc/src/driver/optimize.rs"));
+        assert!(depends_on("crates/veltc/src/backend.rs"));
         assert!(depends_on("std/lang/hooks/sched.velt"));
         assert!(depends_on("bench/nightly.sh"));
         assert!(depends_on("crates/xtask/src/bench_gate.rs"));
