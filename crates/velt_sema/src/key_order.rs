@@ -256,6 +256,11 @@ pub(crate) fn note_parsed(cx: &mut crate::ctx::Ctx, instances: &[(DefId, Vec<cra
             todo.extend(args.iter().copied());
         }
     }
+    if todo.is_empty() {
+        return;
+    }
+    // Only a type whose order some code may list carries it (key_order_seen.rs).
+    let observed = crate::key_order_seen::observed(cx, instances);
     let mut seen: FxHashSet<crate::hir::TyId> = FxHashSet::default();
     let mut marked: FxHashSet<DefId> = FxHashSet::default();
     while let Some(t) = todo.pop() {
@@ -275,6 +280,7 @@ pub(crate) fn note_parsed(cx: &mut crate::ctx::Ctx, instances: &[(DefId, Vec<cra
                     }
                     if (2..=MAX_PER_OBJECT_KEYS).contains(&n)
                         && may_carry_order_in(cx, d)
+                        && observed.contains(d)
                         && marked.insert(d)
                     {
                         cx.key_orders.push((d, PARSED.to_vec()));
@@ -477,7 +483,7 @@ pub fn plan_parts(mut plan: &[u32]) -> impl Iterator<Item = PlanPart<'_>> {
 }
 
 /// The source types of `plan`.
-fn plan_sources(plan: &[u32]) -> impl Iterator<Item = DefId> + '_ {
+pub(crate) fn plan_sources(plan: &[u32]) -> impl Iterator<Item = DefId> + '_ {
     plan_parts(plan).filter_map(|p| match p {
         PlanPart::Source { def, .. } => Some(def),
         PlanPart::Key(_) => None,
