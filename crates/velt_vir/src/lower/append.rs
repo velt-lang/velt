@@ -258,8 +258,9 @@ impl FnLower<'_, '_> {
 
     /// [`append_keeping_old`](Self::append_keeping_old) without a string in between: every part
     /// is evaluated first (`old` holds the target's old value meanwhile), each string value
-    /// held also against putting the old value back (a part that read the target, `f() + s`,
-    /// keeps what it read), then the old value goes back and the parts are pushed onto it.
+    /// that may be the target's slot held also against what follows (a part that read the
+    /// target, `f() + s`, keeps what it read when the old value goes back and the parts before
+    /// it are pushed onto that slot), then the old value goes back and the parts are pushed.
     fn keep_old_and_push(
         &mut self,
         place: &hir::Expr,
@@ -272,8 +273,8 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return unit();
         }
-        // What putting the old value back writes: the target variable, or the memory of the
-        // object the target field lies in.
+        // What putting the old value back and pushing the parts write: the target variable, or
+        // the memory of the object the target field lies in.
         let restore = match &place.kind {
             hir::ExprKind::Local(id, _) => Later {
                 locals: true,
@@ -330,10 +331,11 @@ impl FnLower<'_, '_> {
     }
 
     /// May the value of the string part `e`, read where it is, be the slot of `target`, which
-    /// putting the old value back overwrites? A variable target holds only its own reads (the
-    /// hold sees which local it is). For a field or a module-level `let`: a field of another
-    /// name, a variable that is not a reference to a slot elsewhere and a literal are not;
-    /// anything else may be (holding a call's result, a temporary of its own, costs nothing).
+    /// putting the old value back and the pushes change? A variable target holds only its own
+    /// reads (the hold sees which local it is). For a field or a module-level `let`: a field of
+    /// another name, a variable that is not a reference to a slot elsewhere and a literal are
+    /// not; anything else may be (holding a call's result, a temporary of its own, costs
+    /// nothing).
     fn may_be_target_slot(&self, e: &hir::Expr, target: &hir::Expr) -> bool {
         use hir::ExprKind as K;
         match (&e.kind, &target.kind) {

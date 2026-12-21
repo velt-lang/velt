@@ -879,8 +879,8 @@ every formatted part is a number or a boolean (#5348), else the text is built in
 its own and appended with std's `strAppend` (rt_abi.md); either way a throwing part leaves `s`
 unchanged. When the text may change `s` (it reads `s`, or calls code that could reach it),
 lowering shares the old value before evaluating it and puts it back afterwards, which leaves the
-count at 1 again unless the text kept a copy; a part that read `s` itself is held against
-putting the old value back. Every push ends in one append
+count at 1 again unless the text kept a copy; a part that read `s` itself is held against both
+putting the old value back and the parts pushed before it. Every push ends in one append
 routine (std's `append`, std/lang/string/append.velt, for `s += t` and every builder), which
 keeps the string's UTF-16 unit count, lone-surrogate count and form up to date per append in O(1) (the appended
 text's counts come from its value when it is a string, as in std's `strAppend`).
