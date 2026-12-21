@@ -10,14 +10,24 @@ export declare c("cmark") function cmark_to_html(
 ): Ptr<u8>;
 export declare c("cmark") function cmark_free(html: Ptr<u8>, len: usize): void;
 
-/** A block of HTML the crate gives the caller, freed with `cmark_free`. */
+/**
+ * A cell `cmark_render` writes its HTML into (`data` null until then), made by `cmark_html_new`
+ * and freed, HTML and all, by `cmark_html_free`.
+ */
 export declare c struct CmarkHtml {
-  data: Ptr<u8>;
+  data: Ptr<u8> | null;
   len: usize;
 }
 
+export declare c("cmark") function cmark_html_new(): Ptr<CmarkHtml>;
+export declare c("cmark") function cmark_html_free(cell: Ptr<CmarkHtml>): void;
+
 /** Runs on a thread of the `cmark` pool: the crate's function blocks while it renders. */
-export declare c("cmark") async function cmark_render(text: CString, options: u32): CmarkHtml;
+export declare c("cmark") async function cmark_render(
+  text: CString,
+  options: u32,
+  out: Ptr<CmarkHtml>,
+): void;
 
 export declare c const CMARK_TABLES: u32;
 export declare c const CMARK_STRIKETHROUGH: u32;

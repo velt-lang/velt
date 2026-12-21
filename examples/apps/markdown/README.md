@@ -5,7 +5,7 @@ from crates.io, called through Velt's C FFI (`velt/ffi`, docs/internals/design/c
 a source language like C, and its `extern "C"` functions are declared with `declare c`.
 
 - `native/cmark` is the crate: its `Cargo.toml` and `Cargo.lock` (cargo builds it `--locked`),
-  and `src/lib.rs`, which exports three functions, the struct of a result and the option bits.
+  and `src/lib.rs`, which exports its functions, the struct of a result and the option bits.
   `package.velt` names it as the C library `cmark`
   (`native: { c: { cmark: { crate: "native/cmark" } } }`).
 - `src/cmark.velt` declares them. Lists no header: velt writes one from the crate (cbindgen) and
@@ -16,8 +16,11 @@ a source language like C, and its `extern "C"` functions are declared with `decl
   it. `toHtmlAsync` calls `cmark_render`, declared `async`: the crate's function blocks while it
   renders, so each call runs on a thread of the `cmark` library's pool (at most
   `VELT_NATIVE_THREADS_CMARK` threads, or `nativeThreads: { cmark: n }` in a program's
-  `package.velt`), which reads the `CString` in place and returns a `CmarkHtml` block the
-  binding copies and frees.
+  `package.velt`), which reads the `CString` in place and writes the HTML into a `CmarkHtml`
+  cell. The binding holds the cell in a `NativeHandle` (released with `cmark_html_free`) and
+  copies the HTML out of it, so a call whose awaiting task is cancelled still frees its cell and
+  HTML once the crate returns. `cmark_live()` counts what the crate gave away and nobody freed
+  yet, for tests.
 
 ```sh
 velt run demo.velt

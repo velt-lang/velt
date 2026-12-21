@@ -674,4 +674,32 @@ fn the_markdown_example_renders_with_pulldown_cmark() {
             "{args:?}"
         );
     }
+    // A `toHtmlAsync` cancelled while its call renders leaves nothing of the crate's behind: the
+    // handle frees the cell and its HTML after C returned. `catchPanic` catches on Unix only.
+    #[cfg(unix)]
+    {
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/c_crates/markdown_cancelled.velt"),
+            app.join("cancelled.velt"),
+        )
+        .unwrap();
+        for args in [
+            &["run", "cancelled.velt"][..],
+            &["run", "--release", "cancelled.velt"],
+        ] {
+            let (o, killed) =
+                timed_output::output_within(&mut velt_command(&app, &home, args), RUN_LIMIT);
+            assert!(
+                !killed,
+                "{args:?} still running after {RUN_LIMIT:?}: {}",
+                text(&o)
+            );
+            assert!(o.status.success(), "{args:?}: {}", text(&o));
+            assert_eq!(
+                String::from_utf8_lossy(&o.stdout),
+                "caught: 8\n<p><em>done</em></p>\nlive: 0\n",
+                "{args:?}"
+            );
+        }
+    }
 }

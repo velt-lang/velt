@@ -1,0 +1,78 @@
+// toHtmlAsync's call cancelled while it renders (tests/c_crates.rs copies this into the markdown
+// example): a sibling's panic in a `Promise.all` under `catchPanic` drops the join, and the
+// waiting task with it. A call that started runs to its end and writes its HTML into the cell the
+// handle holds; the handle's release frees the cell and the HTML once C returned. Even rounds
+// panic after five turns, so the call is usually still queued or just started; odd rounds after
+// 10 ms, so the pool's thread is usually rendering. Either way nothing the crate gave away stays:
+// the crate's live count goes back to 0. Waits by polling the count (bounded), not a sleep's
+// length.
+import { setEnv } from "velt/process";
+import { catchPanic, PanicError } from "velt/task";
+import { toHtmlAsync } from "./src/markdown";
+
+declare c("cmark") function cmark_live(): usize;
+
+const ROUNDS = 8;
+
+/** A document long enough to keep the pool's thread rendering for a while. */
+function longDocument(): string {
+  const parts: string[] = [];
+  for (let i = 0; i < 20000; i++) {
+    parts.push(`## Part ${i}\n\nSome *text* with **marks**, a [link](https://example.com/${i}) and \`code\`.\n\n`);
+  }
+  return parts.join("");
+}
+
+/** Panics while the render runs: after five turns, or after 10 ms when `late`. */
+async function sibling(late: boolean): Promise<string> {
+  if (late) {
+    await sleep(10);
+  } else {
+    for (let i = 0; i < 5; i++) {
+      await yieldNow();
+    }
+  }
+  panic("a sibling panics");
+}
+
+/** Whether the round's panic was caught. */
+async function round(doc: string, r: number): Promise<boolean> {
+  try {
+    await catchPanic(async () => {
+      const rs = await Promise.all([toHtmlAsync(doc), sibling(r % 2 === 1)]);
+      return rs[0].length + rs[1].length;
+    });
+  } catch (e) {
+    return e instanceof PanicError;
+  }
+  return false;
+}
+
+/** The crate's live count, polled until it is 0 or about 5 s passed. */
+async function settled(): Promise<usize> {
+  let polls = 0;
+  // SAFETY: reads a counter.
+  while (unsafe { cmark_live() } > 0 && polls < 5000) {
+    await sleep(1);
+    polls++;
+  }
+  // SAFETY: reads a counter.
+  return unsafe { cmark_live() };
+}
+
+async function main() {
+  setEnv("VELT_NATIVE_THREADS_CMARK", "1");
+  const doc = longDocument();
+  let caught = 0;
+  for (let r = 0; r < ROUNDS; r++) {
+    if (await round(doc, r)) {
+      caught++;
+    }
+    await settled();
+  }
+  // A call that isn't cancelled renders and frees as before.
+  const html = await toHtmlAsync("*done*");
+  console.log(`caught: ${caught}`);
+  console.log(html.trim());
+  console.log(`live: ${await settled()}`);
+}

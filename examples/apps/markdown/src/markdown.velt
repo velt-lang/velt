@@ -1,6 +1,6 @@
 // Markdown to HTML through pulldown-cmark, a Rust crate called as a C library: the safe API over
 // the crate's functions (./cmark.velt).
-import { byteLength, CString, Out, readUtf8 } from "velt/ffi";
+import { byteLength, CString, NativeHandle, Out, Ptr, readUtf8 } from "velt/ffi";
 import {
   CMARK_FOOTNOTES,
   CMARK_SMART_PUNCTUATION,
@@ -8,7 +8,10 @@ import {
   CMARK_TABLES,
   CMARK_TASKLISTS,
   cmark_free,
+  cmark_html_free,
+  cmark_html_new,
   cmark_render,
+  CmarkHtml,
   cmark_to_html,
 } from "./cmark";
 
@@ -64,12 +67,22 @@ export async function toHtmlAsync(
   options: MarkdownOptions = {},
 ): Promise<string> {
   // SAFETY: the crate reads the text during the call only (the call owns the CString until it
-  // returns), and gives a block of `html.len` bytes of UTF-8 that is ours until `cmark_free`,
-  // which is called once, after the copy.
+  // returns) and writes the HTML into the cell, which owns it from then on. The handle holds the
+  // cell until the call left it, so the cell and its HTML are freed once, after C is done with
+  // them, even when nothing awaits the call any more.
   unsafe {
-    const html = await cmark_render(new CString(markdown), bits(options));
-    const text = readUtf8(html.data, html.len);
-    cmark_free(html.data, html.len);
+    const cell = new NativeHandle<CmarkHtml>(cmark_html_new(), (p) => {
+      // SAFETY: the crate's cell, freed once: the handle runs its release once.
+      unsafe { cmark_html_free(p) };
+    });
+    await cmark_render(new CString(markdown), bits(options), cell);
+    // SAFETY: the cell the call wrote, a block of `len` bytes of UTF-8 at `data`, read before
+    // the handle frees it.
+    const text = cell.use((p) => {
+      const html = Ptr.read<CmarkHtml>(p, 0);
+      return readUtf8(html.data!, html.len);
+    });
+    cell.dispose();
     return text;
   }
 }
