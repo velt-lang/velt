@@ -322,6 +322,9 @@ pub struct Session {
     pub c_checked: crate::native::CChecked,
     /// The `declare c const` values read from headers here, for `c-headers.json`; set by the check.
     pub c_constants: crate::native::CConstants,
+    /// The pools' sizes the manifests set, by C library (`vpm::PackageGraph::native_threads`),
+    /// which lowering folds into the program's async C calls; set by the check.
+    pub native_threads: Vec<(String, usize)>,
 }
 
 impl Session {
@@ -531,6 +534,7 @@ fn lower_checked(
     // lowering.
     let sm = std::mem::take(&mut sess.sm);
     let seed_in = sess.counted_seed.take();
+    let native_threads = sess.native_threads.clone();
     let lower_opts = velt_vir::LowerOptions {
         source_map: Some(&sm),
         std_root: std_root.as_deref(),
@@ -554,6 +558,7 @@ fn lower_checked(
         // A native build that links a debug runtime loads std's checking allocator, whose
         // report and check end the program (WebAssembly's hooks are wasi-libc's).
         heap_checks: debug_runtime() && !velt_codegen_llvm::is_wasm(&target),
+        native_threads: &native_threads,
         cycle_sites: false,
         // A generator host's build prints nothing: its types are not the program's (#3633).
         debug_report: !sess.generator_build,

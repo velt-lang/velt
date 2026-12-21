@@ -671,9 +671,14 @@ thread of the library's own pool so the executor's threads never wait. Calls sta
   is gone when the promise settles: the call returns its error). A `CString` is moved in, or
   copied where the caller uses it again; the call drops it on the pool's thread when C is done.
 - **One pool per library** (std/ffi/native_pool.velt), apart from the executor's blocking pool,
-  so a library's long calls never hold up file I/O: at most `VELT_NATIVE_THREADS_<LIB>` threads
-  (the library's name in capitals, other characters `_`; unset, 0 or not a number: the cores
-  this process may use). Threads start on demand and end after 10 s idle; calls past the limit
+  so a library's long calls never hold up file I/O. Its most threads, the first that is set:
+  `VELT_NATIVE_THREADS_<LIB>` at run time (the library's name in capitals, other characters
+  `_`; 0 or not a number counts as unset), the root's `nativeThreads: { lib: n }`, the
+  package's `native.c.lib.threads`, else the cores this process may use. The manifests' numbers
+  (1 to 4096) are a constant of the build: sema passes `nativeThreads("lib")` (an intrinsic) to
+  `nativeCall`, and lowering folds it from the package graph (`vpm::PackageGraph::
+  native_threads`); packages that give one library different sizes need the root's to decide,
+  since the pool is one per library name. Threads start on demand and end after 10 s idle; calls past the limit
   wait in order, and no thread starts past it.
 - **Like a request of Node's thread pool**: a queued or running call keeps the process alive,
   and a started call runs to its end when nothing awaits it any more (a `Promise.race` loser, a
@@ -1263,8 +1268,7 @@ must not depend on code elsewhere.
 - **A position in an array of C structs**, as `subarray` gives one in an array of numbers: a
   C function is given an `S[]` from its first element only.
 - **A ring that keeps only the latest call.**
-- **More of `declare c async`**: a pool's size in the package's manifest (`threads`) and the
-  root's (`nativeThreads: { lib: n }`); and `NativeHandle` arguments moved into the call.
+- **More of `declare c async`**: `NativeHandle` arguments moved into the call.
 - **An owned result adopted without a copy**: a `u8[]`'s value differs between programs (a word
   or three), so `nativeComplete` copies the bytes out of native code's block; adopting the block
   needs an intrinsic that makes an array of a buffer.

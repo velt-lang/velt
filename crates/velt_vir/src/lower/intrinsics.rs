@@ -522,6 +522,7 @@ impl FnLower<'_, '_> {
             (I::AnyIsList, [a]) => self.any_is_list(a),
             (I::AnyProxyTarget, [a]) => self.any_proxy_target(a),
             (I::AnyZeroSign, [a]) => self.any_zero_sign(a),
+            (I::NativeThreads, [library]) => self.native_threads(library, ty),
             (I::NoteStdUse, [name]) => {
                 if let hir::ExprKind::Lit(hir::Lit::Str(n)) = &name.kind {
                     self.cx.note_std_use(n);

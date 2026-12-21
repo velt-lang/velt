@@ -32,7 +32,14 @@ pub struct CLibraryConfig {
     /// `platforms`: what a `sources` library adds on the targets with a build condition, by
     /// condition in the order written ([`CLibraryConfig::for_target`]).
     pub platforms: Vec<(String, CPlatformConfig)>,
+    /// `threads`: the most threads the library's pool runs its async calls on (`declare c async`),
+    /// from 1 to [`MAX_POOL_THREADS`]; unset, the cores. The root's `nativeThreads` and
+    /// `VELT_NATIVE_THREADS_<LIB>` override it.
+    pub threads: Option<u32>,
 }
+
+/// The most threads a library's pool may be given (std/ffi/native_pool.velt's `MAX_THREADS`).
+pub const MAX_POOL_THREADS: u32 = 4096;
 
 /// `platforms.<condition>` of a C library built from `sources`: what a target with that condition
 /// compiles and links besides the library's own lists (GLFW's `cocoa_init.m` and `_GLFW_COCOA` on
