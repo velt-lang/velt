@@ -13,8 +13,14 @@ main.velt:33:7: error: `NativeHandle<u8>` can't be passed for a `Ptr<u8>`: a cal
 main.velt:34:13: error: `Block` can't be passed for a `Ptr<i32>`: the handle's pointer is a `Ptr<u8>`
   = note: a `NativeHandle<T>` passes only as the argument of a C function's `Ptr<T>` parameter, entered for the call; `handle.use(p => …)` lends its pointer to other code
 
-main.velt:43:31: error: `NativeHandle<u8>` can't be passed for a `Ptr<u8>`: an async C function doesn't take a handle yet: its call runs on the library's threads after this statement (#4977)
+main.velt:47:31: error: an async C function takes a `NativeHandle<T>` only for a parameter written `Ptr<T>` or `Ptr<T> | null`
+  = note: this parameter's type is written another way (through an alias): write it `Ptr<T>` in the declaration, so the call holds the handle until C is done
+
+main.velt:49:28: error: `NativeHandle<u8>` can't be passed for a `Ptr<i32>`: the handle's pointer is a `Ptr<u8>`
   = note: a `NativeHandle<T>` passes only as the argument of a C function's `Ptr<T>` parameter, entered for the call; `handle.use(p => …)` lends its pointer to other code
 
-main.velt:58:10: error: `NativeHandle<u8>` can't be passed for a `Ptr<u8>`: here it is a value of its own, not a pointer
+main.velt:51:40: error: an async C function takes a `NativeHandle<T>` only for a parameter written `Ptr<T>` or `Ptr<T> | null`
+  = note: this parameter's type is written another way (through an alias): write it `Ptr<T>` in the declaration, so the call holds the handle until C is done
+
+main.velt:66:10: error: `NativeHandle<u8>` can't be passed for a `Ptr<u8>`: here it is a value of its own, not a pointer
   = note: a `NativeHandle<T>` passes only as the argument of a C function's `Ptr<T>` parameter, entered for the call; `handle.use(p => …)` lends its pointer to other code

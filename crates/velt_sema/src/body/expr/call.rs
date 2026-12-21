@@ -440,11 +440,16 @@ impl FnCx<'_, '_> {
                 self.check_structured_clone(a.ty, a.span);
             }
         }
-        self.note_async_args(d, &ck.args);
+        // An async C function given a `NativeHandle`: its wrapper that takes handles (#4977).
+        let (d, args) = match self.c_async_handles(d, &ck.args) {
+            Some((v, held)) => (v, held),
+            None => (d, ck.args),
+        };
+        self.note_async_args(d, &args);
         self.call_throws(d, &ck.type_args, ck.ret, span);
         let kind = H::Call {
             callee: Callee::Def(d, ck.type_args),
-            args: ck.args,
+            args,
         };
         let call = self.mk(kind, ck.ret, span);
         self.guarded_call(call, ck.guard)
