@@ -5,8 +5,8 @@ commands are the Rust program `veltc` beside it, which `velt` becomes; how the t
 [install-record.md](install-record.md).
 
 ```
-velt build [<file.velt>] [-o <out>] [--release] [-g] [--backend cranelift|llvm] [--target <triple> | --host <package>] [--cpu <name>] [--emit vir|llvm|obj|exe] [--report numbers] [--locked] [--no-generators] [--json] [-v] [--timings]
-velt run   [<file.velt>] [--release] [-g] [--target <triple>] [--cpu <name>] [--backend cranelift|llvm] [--report numbers] [--locked] [--no-generators] [-v] [--timings] [-- <program args>...]
+velt build [<file.velt>] [-o <out>] [--release] [-g] [--backend cranelift|llvm] [--target <triple> | --host <package>] [--static] [--cpu <name>] [--emit vir|llvm|obj|exe] [--report numbers] [--locked] [--no-generators] [--json] [-v] [--timings]
+velt run   [<file.velt>] [--release] [-g] [--target <triple>] [--static] [--cpu <name>] [--backend cranelift|llvm] [--report numbers] [--locked] [--no-generators] [-v] [--timings] [-- <program args>...]
 velt check [<file.velt>] [--target <triple>] [--perf [--deps]] [--fix[=safe|review]] [--json] [--locked] [--no-generators] [-v]
 velt check --ts-compat [<file|dir>...] [--fix[=safe|review]] [--json] [--locked] [-v]
 velt check --std [--json] [-v]
@@ -230,6 +230,11 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   the glue (`velt:…`, declared only by std) nor exactly one package declaring it provides is an
   error. `velt run --host` is an error ("`velt run` cannot run a `--host` build: …").
   `-p <member> --host <p>` takes `<p>` as the option's value.
+- **`--static`** (`velt build`, `velt run`): a static Linux executable: the target becomes
+  `<arch>-unknown-linux-musl`, of `--target <arch>-unknown-linux-gnu|musl`, else of this machine on
+  Linux ([linking.md](../linking.md)). Needs that target's pack (`velt target add`). Errors:
+  another OS without `--target` ("add `--target <arch>-unknown-linux-musl`"), a target that isn't
+  Linux, with `--host`. `velt dev` doesn't take it.
 - `playground`: serves a page where programs are edited, compiled
   on the server to `wasm32-unknown-unknown` (`POST /api/compile[?release=1]`, body = source →
   `200 application/wasm` or `422` diagnostics text with paths as `main.velt`; another method on

@@ -16,6 +16,7 @@ describe("a file among the arguments", () => {
     expect(firstFile("test", ["--filter", "parses", "src/a.velt"])).toBe("src/a.velt");
     expect(firstFile("test", ["--filter=parses", "src/a.velt"])).toBe("src/a.velt");
     expect(firstFile("build", ["--release", "a.velt", "b.velt"])).toBe("a.velt");
+    expect(firstFile("build", ["--release", "--static", "a.velt"])).toBe("a.velt");
   });
 
   it("is none after --", () => {
