@@ -21,9 +21,8 @@ import {
   MAP_IS_NULL_PROTO,
   MAP_LIVE_POSITIONS,
   MAP_MARK_NULL_PROTO,
-  MAP_NEWEST_KEY_DIGIT,
 } from "velt/lang/hooks/keys";
-import { arrayIndex, inOrder, objectPrototypeKey } from "velt/lang/hooks/record";
+import { arrayIndex, inOrder, objectPrototypeKey, setAdded } from "velt/lang/hooks/record";
 import {
   recordShapedClear,
   recordShapedIs,
@@ -448,15 +447,4 @@ export class Record<K, V> {
     const entries = mapEntries(this.entries);
     return this.unordered ? inOrder(entries, this[RECORD_PERM]()) : entries;
   }
-}
-
-/**
- * `m.set(key, value)`: whether it added the key, and that key starts with a digit (it may be an
- * array index). A key set hands the record's map here once: where maps can be proxied (so are
- * counted), each read of the narrowed field leaves a drop behind it.
- */
-function setAdded<K, V>(m: Map<K, V>, key: K, value: V): boolean {
-  const n = m.size;
-  m.set(key, value);
-  return m.size != n && m[MAP_NEWEST_KEY_DIGIT]();
 }
