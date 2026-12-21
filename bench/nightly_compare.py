@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""nightly_compare.py COUNTS BASELINE LIMIT NODE_FILE [WARN]: bench/nightly.sh's table of the
+"""nightly_compare.py COUNTS BASELINE LIMIT NODE_FILE [WARN [REGRESSED]]: bench/nightly.sh's table of the
 instructions in COUNTS against BASELINE (both its counts files; BASELINE empty: none). A
 benchmark more than LIMIT percent over the baseline is a regression and exits 1; more than WARN
 percent (when given) is marked as grown, which doesn't fail. compile/check_all_std is compared
 per code line of std when both rows have the lines. NODE_FILE (wall times against Node; may be
-empty or /dev/null) adds a second table, which never fails."""
+empty or /dev/null) adds a second table, which never fails. REGRESSED, when given, gets the names
+of the benchmarks over LIMIT, one a line (pr-bench counts them again)."""
 import sys
 
 
@@ -76,6 +77,9 @@ def main():
     elif worse:
         print(f"{len(worse)} benchmark(s) execute more than {limit:g}% more instructions than "
               f"the baseline: {', '.join(worse)}.")
+        if len(sys.argv) > 6 and sys.argv[6]:
+            with open(sys.argv[6], "w") as f:
+                f.write("".join(f"{n}\n" for n in worse))
         sys.exit(1)
     else:
         print(f"Every benchmark is within {limit:g}% of the baseline (more instructions fail; "

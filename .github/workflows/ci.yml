@@ -976,13 +976,29 @@ jobs:
           wait "$base" || { echo "::error::the base's run failed"; tail -40 "$RUNNER_TEMP/base.log"; status=1; }
           wait "$head" || { echo "::error::the head's run failed"; tail -40 "$RUNNER_TEMP/head.log"; status=1; }
           exit $status
+      # A benchmark over the limit is counted again, 3 times on both sides, and the fewest
+      # instructions are compared (bench/nightly_recount.sh): some programs' counts vary from run
+      # to run.
       - name: head against base
         run: |
           set -o pipefail
-          if bench/nightly.sh --counts "$RUNNER_TEMP/head.tsv" --baseline "$RUNNER_TEMP/base.tsv" --warn 0.5 \
-            | tee "$RUNNER_TEMP/bench.md"; then
+          compare() {
+            bench/nightly.sh --counts "$RUNNER_TEMP/head.tsv" --baseline "$RUNNER_TEMP/base.tsv" --warn 0.5 \
+              --regressed "$RUNNER_TEMP/regressed.txt" | tee "$RUNNER_TEMP/bench.md"
+          }
+          if compare; then
             exit 0
-          elif [ "${{ steps.labels.outputs.accepted }}" = true ]; then
+          fi
+          if [ -s "$RUNNER_TEMP/regressed.txt" ]; then
+            echo "counting again: $(paste -sd' ' "$RUNNER_TEMP/regressed.txt")"
+            bench/nightly_recount.sh "$RUNNER_TEMP/regressed.txt" "$RUNNER_TEMP/base.tsv" "$RUNNER_TEMP/head.tsv" \
+              "$RUNNER_TEMP/base-target/release/velt" "$RUNNER_TEMP/base/std" \
+              "$PWD/target/release/velt" "$PWD/std" "$RUNNER_TEMP/again"
+            if compare; then
+              exit 0
+            fi
+          fi
+          if [ "${{ steps.labels.outputs.accepted }}" = true ]; then
             echo "::warning title=benchmarks::a benchmark grew past 3%, accepted by ci:bench-accepted"
           else
             echo "::error title=benchmarks::a benchmark grew past 3% against the base (the table is in the summary)"

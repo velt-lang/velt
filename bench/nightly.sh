@@ -30,8 +30,11 @@
 # than PERCENT without failing. `--skip-unbuilt` leaves out a benchmark velt can't build or
 # whose program fails (the base's run: a benchmark the head adds, perhaps for a crash the head
 # fixes) instead of stopping; the head's run goes without it and fails on either.
-# NIGHTLY_BENCHES="<file.velt> …" counts only those benchmarks (an A/B of a few; the script's
-# test).
+# `--regressed FILE` (with --counts) writes the names of the benchmarks over the limit to FILE.
+# NIGHTLY_BENCHES="<file.velt> …" counts only those benchmarks (an A/B of a few; pr-bench's
+# second count; the script's test), and NIGHTLY_RUNS=N counts each N times and keeps the fewest
+# instructions: some programs' counts vary from run to run (weakmap_handlers by up to 7%), and
+# pr-bench counts a benchmark it finds over the limit again 3 times on both sides before failing.
 # Needs: cargo, clang, valgrind, python3.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -45,6 +48,7 @@ VELT=
 NO_NODE=
 SKIP_UNBUILT=
 COUNTS=
+REGRESSED=
 while [ $# -gt 0 ]; do
   case "$1" in
     --baseline) BASELINE=$2; shift 2 ;;
@@ -55,11 +59,12 @@ while [ $# -gt 0 ]; do
     --no-node) NO_NODE=1; shift ;;
     --skip-unbuilt) SKIP_UNBUILT=1; shift ;;
     --counts) COUNTS=$2; shift 2 ;;
-    *) echo "usage: bench/nightly.sh [--baseline FILE] [--out FILE] [--threshold PERCENT] [--warn PERCENT] [--velt PATH] [--no-node] [--skip-unbuilt] [--counts FILE]" >&2; exit 2 ;;
+    --regressed) REGRESSED=$2; shift 2 ;;
+    *) echo "usage: bench/nightly.sh [--baseline FILE] [--out FILE] [--threshold PERCENT] [--warn PERCENT] [--velt PATH] [--no-node] [--skip-unbuilt] [--counts FILE [--regressed FILE]]" >&2; exit 2 ;;
   esac
 done
 if [ -n "$COUNTS" ]; then
-  exec "$PYTHON" "$HERE/nightly_compare.py" "$COUNTS" "$BASELINE" "$THRESHOLD" /dev/null "$WARN"
+  exec "$PYTHON" "$HERE/nightly_compare.py" "$COUNTS" "$BASELINE" "$THRESHOLD" /dev/null "$WARN" "$REGRESSED"
 fi
 # The std the benchmarks and the check of std are built with.
 STD=${VELT_STD:-$ROOT/std}
@@ -108,8 +113,9 @@ for name in await_chain await_deep hot_loop fanout_all fanout_all_throwing all_s
   all_converted_first race_converted_ok; do
   BENCHES+=("$ROOT/bench/async/$name.velt")
 done
-if [ -n "${NIGHTLY_BENCHES:-}" ]; then
-  read -r -a BENCHES <<< "$NIGHTLY_BENCHES"
+# Set and empty: none (only the check of std, which every run counts).
+if [ -n "${NIGHTLY_BENCHES+set}" ]; then
+  read -r -a BENCHES <<< "$NIGHTLY_BENCHES" || BENCHES=()
 fi
 
 # count <name> <command...>: one line "<name>\t<instructions>\t<native ms>" on stdout.
@@ -128,11 +134,15 @@ t = time.perf_counter()
 subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, env=env)
 ms = (time.perf_counter() - t) * 1000
 grind = ["valgrind", "--tool=cachegrind", "--cache-sim=no", "--cachegrind-out-file=/dev/null"]
-r = subprocess.run(grind + cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=env, text=True)
-m = re.search(r"I\s+refs:\s+([\d,]+)", r.stderr)
-if r.returncode != 0 or not m:
-    sys.exit(f"{name}: cachegrind failed (exit {r.returncode}):\n{r.stderr[-2000:]}")
-print(f"{name}\t{m.group(1).replace(',', '')}\t{ms:.0f}", flush=True)
+# NIGHTLY_RUNS: the fewest instructions of that many runs (a count that varies from run to run).
+counts = []
+for _ in range(int(os.environ.get("NIGHTLY_RUNS") or 1)):
+    r = subprocess.run(grind + cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=env, text=True)
+    m = re.search(r"I\s+refs:\s+([\d,]+)", r.stderr)
+    if r.returncode != 0 or not m:
+        sys.exit(f"{name}: cachegrind failed (exit {r.returncode}):\n{r.stderr[-2000:]}")
+    counts.append(int(m.group(1).replace(",", "")))
+print(f"{name}\t{min(counts)}\t{ms:.0f}", flush=True)
 EOF
 }
 

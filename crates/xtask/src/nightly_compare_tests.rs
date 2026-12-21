@@ -145,6 +145,8 @@ fn ci_runs_the_benchmark_check_where_the_plan_says_and_waits_for_it() {
         "bench: ${{ steps.plan.outputs.bench }}",
         "if: needs.pr-plan.outputs.bench == 'true'",
         "bench/nightly.sh --counts \"$RUNNER_TEMP/head.tsv\" --baseline \"$RUNNER_TEMP/base.tsv\"",
+        "--regressed \"$RUNNER_TEMP/regressed.txt\"",
+        "bench/nightly_recount.sh \"$RUNNER_TEMP/regressed.txt\"",
         "pr-yardstick, pr-bench]",
         "\"${{ needs.pr-bench.result }}\"",
     ] {
@@ -264,4 +266,142 @@ fn the_head_run_fails_on_a_benchmark_whose_program_fails() {
     );
     // It stops there: the benchmarks after it and the check of std are not counted.
     assert!(!counts.contains("compile/check_all_std"), "{counts}\n{t}");
+}
+
+/// bench/nightly_recount.sh after a first count where `hot_loop` grew from 1000 to 1100
+/// instructions, with a stand-in velt and a valgrind that reports 1000 instructions for the base's
+/// programs and `head_count` for the head's: the base's and the head's counts files afterwards,
+/// and the script's output.
+#[cfg(unix)]
+fn recount(name: &str, head_count: u64) -> Option<(Output, String, String)> {
+    use std::os::unix::fs::PermissionsExt;
+    python()?;
+    let dir = std::env::temp_dir().join(format!(
+        "xtask-nightly-recount-{}-{name}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let bin = dir.join("bin");
+    let std_dir = dir.join("std");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&std_dir).unwrap();
+    std::fs::write(std_dir.join("a.velt"), "export const a = 1;\n").unwrap();
+    let script = |file: &str, text: &str| {
+        let path = bin.join(file);
+        std::fs::write(&path, text).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    let velt = script(
+        "velt",
+        "#!/bin/sh\n\
+         [ \"$1\" = build ] || exit 0\n\
+         printf '#!/bin/sh\\nexit 0\\n' > \"$7\"\n\
+         chmod +x \"$7\"\n",
+    );
+    script(
+        "valgrind",
+        "#!/bin/sh\n\
+         while [ \"${1#--}\" != \"$1\" ]; do shift; done\n\
+         case \"$1\" in */head/*) n=$HEAD_COUNT ;; *) n=1000 ;; esac\n\
+         \"$@\"; code=$?\n\
+         echo \"==1== I   refs:      $n\" >&2\n\
+         exit $code\n",
+    );
+    let regressed = dir.join("regressed.txt");
+    std::fs::write(&regressed, "hot_loop\n").unwrap();
+    let base = dir.join("base.tsv");
+    let head = dir.join("head.tsv");
+    std::fs::write(&base, "hot_loop\t1000\t5\nfib\t500\t3\n").unwrap();
+    std::fs::write(&head, "hot_loop\t1100\t5\nfib\t502\t3\n").unwrap();
+    let out = Command::new("bash")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/nightly_recount.sh"))
+        .arg(&regressed)
+        .arg(&base)
+        .arg(&head)
+        .arg(&velt)
+        .arg(&std_dir)
+        .arg(&velt)
+        .arg(&std_dir)
+        .arg(dir.join("again"))
+        .env(
+            "PATH",
+            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+        )
+        .env("HEAD_COUNT", head_count.to_string())
+        .output()
+        .unwrap();
+    let base = std::fs::read_to_string(&base).unwrap();
+    let head = std::fs::read_to_string(&head).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    Some((out, base, head))
+}
+
+/// A growth that a second count doesn't show was the program's own variance: the head's row keeps
+/// the fewest instructions, and the comparison passes. Rows not over the limit stay as they were.
+#[cfg(unix)]
+#[test]
+fn a_growth_the_second_count_does_not_show_passes() {
+    let Some((out, base, head)) = recount("variance", 1000) else {
+        return;
+    };
+    let t = text(&out);
+    assert!(out.status.success(), "{t}");
+    assert_eq!(base, "hot_loop\t1000\t5\nfib\t500\t3\n", "{t}");
+    assert!(head.starts_with("hot_loop\t1000\t"), "{head}\n{t}");
+    assert!(head.ends_with("fib\t502\t3\n"), "{head}\n{t}");
+    let Some(cmp) = compare("variance-cmp", &base, &head, "0.5") else {
+        return;
+    };
+    assert!(cmp.status.success(), "{}", text(&cmp));
+}
+
+/// A growth the head's code makes shows in the second count too, and still fails.
+#[cfg(unix)]
+#[test]
+fn a_growth_the_second_count_shows_still_fails() {
+    let Some((out, base, head)) = recount("growth", 1100) else {
+        return;
+    };
+    let t = text(&out);
+    assert!(out.status.success(), "{t}");
+    assert!(head.starts_with("hot_loop\t1100\t"), "{head}\n{t}");
+    let Some(cmp) = compare("growth-cmp", &base, &head, "0.5") else {
+        return;
+    };
+    assert!(!cmp.status.success(), "{}", text(&cmp));
+}
+
+/// `--regressed FILE` gets the names of the benchmarks over the limit, for the second count.
+#[test]
+fn the_comparison_names_the_benchmarks_over_the_limit() {
+    let Some(python) = python() else {
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("xtask-nightly-regressed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("base.tsv"), BASE).unwrap();
+    std::fs::write(
+        dir.join("new.tsv"),
+        "hot_loop\t104000000\t10\nasync/root_yields\t200000000\t20\n\
+         compile/check_all_std\t1000000000\t900\t100000\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("node.tsv"), "").unwrap();
+    let out = Command::new(python)
+        .arg("-I")
+        .arg(script())
+        .arg(dir.join("new.tsv"))
+        .arg(dir.join("base.tsv"))
+        .arg("3")
+        .arg(dir.join("node.tsv"))
+        .arg("0.5")
+        .arg(dir.join("regressed.txt"))
+        .output()
+        .unwrap();
+    let regressed = std::fs::read_to_string(dir.join("regressed.txt")).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!out.status.success(), "{}", text(&out));
+    assert_eq!(regressed, "hot_loop\n", "{}", text(&out));
 }
