@@ -211,6 +211,20 @@ export function vecPush(field: usize, x: usize): void {
   st(v + V_LEN, n + 1);
 }
 
+/** Appends `a` and `b` to the vector held at `field`: the index `a` went to. */
+export function vecPushPair(field: usize, a: usize, b: usize): usize {
+  let v = ld(field);
+  // One growth makes room for two: a vector holds at least 4 and grows by doubling.
+  if (v === 0 || ld(v + V_LEN) + 2 > ld(v + V_CAP)) {
+    v = vecGrow(field);
+  }
+  const n = ld(v + V_LEN);
+  st(v + V_ITEMS + n * W, a);
+  st(v + V_ITEMS + n * W + W, b);
+  st(v + V_LEN, n + 2);
+  return n;
+}
+
 /** The vector held at `field` with room for one more item. */
 @noInline
 function vecGrow(field: usize): usize {

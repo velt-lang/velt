@@ -6,8 +6,9 @@
 // (cycles_roots.velt) at its first release that leaves it shared (`cycleAdopt`), and leaves it
 // when it is freed or sent to another task (`cycleUntrack`); its releases are the plain inline
 // sequence and a compare. Every cyclic garbage group has such a member: the release of its last
-// reference from outside left it shared. A collection first adds to the set every object in no
-// set that the set reaches (`reach`), so it counts the references among all of a group's members.
+// reference from outside left it shared. While it subtracts, a collection adds to the set every
+// object in no set that the set reaches (`visit`), so it counts the references among all of a
+// group's members.
 // A collection starts when the objects that joined since the last one, net of those freed, reach
 // the set's threshold: twice what the last collection left (at least `FIRST_THRESHOLD`), so a
 // long-lived graph is traversed a bounded number of times however long it lives, and a program
@@ -32,7 +33,6 @@ import {
   RC_GATED,
   RC_IMMORTAL,
   RC_WEAK,
-  W,
   alloc,
   free,
   ld,
@@ -44,6 +44,7 @@ import {
   vlen,
   vpush,
   vset,
+  vtruncate,
 } from "./weak_mem";
 import { D_DISPOSE, D_DROP, D_FREE, D_TRACE, descOf } from "./cycles_table";
 import * as ts from "./cycles_roots";
@@ -108,7 +109,7 @@ export function cycleUntrack(obj: usize): void {
  * A cycle-capable object `obj` (descriptor `desc`) in no set was released and is still shared:
  * it joins the running owner's set. Every cyclic garbage group has such a member (the release
  * of its last reference from outside left it shared), so the set holds one of each; a
- * collection adds what they reach (`reach`). A collection that is due runs first.
+ * collection adds what they reach (`visit`). A collection that is due runs after it joins.
  */
 @noInline
 export function cycleAdopt(obj: usize, desc: usize): void {
@@ -125,40 +126,6 @@ export function cycleAdopt(obj: usize, desc: usize): void {
   }
 }
 
-/**
- * Adds to `set` every object in no set that its objects reach, so a collection counts the
- * references among all of a cycle's members.
- */
-function reach(set: usize): void {
-  const c = alloc(C);
-  st(c + C_ENTRIES, 0);
-  st(c + C_N, 0);
-  st(c + C_REFS, set);
-  st(c + C_MODE, ADOPT);
-  let stack: usize = 0;
-  const e0 = ld(set + ts.TS_ENTRIES);
-  const n0 = vlen(e0) / 2;
-  for (let i: usize = 0; i < n0; i++) {
-    stack = vpush(vpush(stack, vat(e0, i * 2)), vat(e0, i * 2 + 1));
-  }
-  st(c + C_STACK, stack);
-  while (vlen(ld(c + C_STACK)) !== 0) {
-    const d = vecPop(c + C_STACK);
-    const o = vecPop(c + C_STACK);
-    const t = ld(d + D_TRACE);
-    if (t !== 0) {
-      // SAFETY: as in `trace`: the object's trace glue, calling `visit` with this context.
-      unsafe {
-        addressCall3(t, o, fnAddress(visit), c);
-      }
-    }
-  }
-  if (ld(c + C_STACK) !== 0) {
-    free(ld(c + C_STACK));
-  }
-  free(c);
-}
-
 /** Takes object `obj`, pair `i` of `set`, out of it: the last pair moves into its place. */
 function leave(set: usize, obj: usize, i: usize): void {
   const e = ld(set + ts.TS_ENTRIES);
@@ -169,8 +136,7 @@ function leave(set: usize, obj: usize, i: usize): void {
     vset(e, i * 2 + 1, vat(e, last * 2 + 1));
     st(o - ts.TRACKED_AT, i);
   }
-  vecPop(set + ts.TS_ENTRIES);
-  vecPop(set + ts.TS_ENTRIES);
+  vtruncate(e, last * 2);
   st(obj - ts.TRACKED_AT, ts.UNTRACKED);
 }
 
@@ -229,21 +195,30 @@ function ownSet(): usize {
 }
 
 // A collection's state, passed to trace glue as its context: the set's pairs, their number, the
-// counts (one word per pair), the mode, and the stack of live objects to trace.
+// counts (a vector, one word per pair), the mode, the stack of live objects to trace, and the set.
 const C_ENTRIES: usize = 0;
 const C_N: usize = 8;
 const C_REFS: usize = 16;
 const C_MODE: usize = 24;
 const C_STACK: usize = 32;
-const C: usize = 40;
+const C_SET: usize = 40;
+const C: usize = 48;
 const SUBTRACT: usize = 0;
 const MARK: usize = 1;
-/** `cycleAdopt`'s walk: `C_REFS` holds the set, `C_STACK` pairs (object, descriptor). */
-const ADOPT: usize = 2;
+
+/** Object `o`'s count, or `OUTSIDE` for a word with other marks or an immortal one. */
+function countOf(o: usize): usize {
+  const w = ld64(o - 8);
+  const marks = (w & (RC_WEAK | RC_GATED | RC_FROZEN)) !== 0;
+  const k = (w & RC_COUNT) as usize;
+  return marks || k >= (RC_IMMORTAL as usize) ? OUTSIDE : k;
+}
 
 /**
  * `visit(ctx, child, trace)`: trace glue's report of a strong reference. A child of this set has
- * its count of outside references lowered (`SUBTRACT`) or is marked live and queued (`MARK`).
+ * its count of outside references lowered (`SUBTRACT`) or is marked live and queued (`MARK`). A
+ * child in no set joins it while subtracting, its count less this reference, and is traced in
+ * turn: a cycle only one of whose members joined at a release is counted whole.
  */
 function visit(ctx: u64, child: u64, t: u64): void {
   if (child === 0) {
@@ -255,26 +230,30 @@ function visit(ctx: u64, child: u64, t: u64): void {
   }
   const c = ctx as usize;
   const o = child as usize;
-  if (ld(c + C_MODE) === ADOPT) {
-    if (ld(o - ts.TRACKED_AT) === ts.UNTRACKED) {
-      ts.add(ld(c + C_REFS), o, d);
-      st(c + C_STACK, vpush(vpush(ld(c + C_STACK), o), d));
+  const j = ld(o - ts.TRACKED_AT);
+  if (j === ts.UNTRACKED) {
+    if (ld(c + C_MODE) === SUBTRACT) {
+      const set = ld(c + C_SET);
+      ts.add(set, o, d);
+      st(c + C_ENTRIES, ld(set + ts.TS_ENTRIES));
+      st(c + C_N, ld(c + C_N) + 1);
+      const k = countOf(o);
+      st(c + C_REFS, vpush(ld(c + C_REFS), k === OUTSIDE || k === 0 ? k : k - 1));
     }
     return;
   }
-  const j = ld(o - ts.TRACKED_AT);
   const e = ld(c + C_ENTRIES);
   if (j >= ld(c + C_N) || vat(e, j * 2) !== o) {
     return;
   }
   const refs = ld(c + C_REFS);
-  const r = ld(refs + j * W);
+  const r = vat(refs, j);
   if (ld(c + C_MODE) === SUBTRACT) {
     if (r !== OUTSIDE && r !== 0) {
-      st(refs + j * W, r - 1);
+      vset(refs, j, r - 1);
     }
   } else if (r !== LIVE) {
-    st(refs + j * W, LIVE);
+    vset(refs, j, LIVE);
     st(c + C_STACK, vpush(ld(c + C_STACK), j));
   }
 }
@@ -299,34 +278,35 @@ export function collect(set: usize): usize {
     return 0;
   }
   st(set + ts.TS_BUSY, 1);
-  reach(set);
-  const e = ld(set + ts.TS_ENTRIES);
-  const n = vlen(e) / 2;
+  const n0 = ts.trackedCount(set);
+  const e0 = ld(set + ts.TS_ENTRIES);
   const c = alloc(C);
-  const refs = n === 0 ? 0 : alloc(n * W);
-  st(c + C_ENTRIES, e);
-  st(c + C_N, n);
-  st(c + C_REFS, refs);
-  st(c + C_STACK, 0);
-  // 1. Each object's count; a word with other marks, or an immortal one, is from outside.
-  for (let i: usize = 0; i < n; i++) {
-    const w = ld64(vat(e, i * 2) - 8);
-    const marks = (w & (RC_WEAK | RC_GATED | RC_FROZEN)) !== 0;
-    const k = (w & RC_COUNT) as usize;
-    st(refs + i * W, marks || k >= (RC_IMMORTAL as usize) ? OUTSIDE : k);
+  // 1. Each object's count.
+  let counts: usize = 0;
+  for (let i: usize = 0; i < n0; i++) {
+    counts = vpush(counts, countOf(vat(e0, i * 2)));
   }
-  // 2. Less the references from other objects of the set.
+  st(c + C_ENTRIES, e0);
+  st(c + C_N, n0);
+  st(c + C_REFS, counts);
+  st(c + C_STACK, 0);
+  st(c + C_SET, set);
+  // 2. Less the references from other objects of the set; an object in no set that it reaches
+  // joins it (`visit`) and is traced in its turn.
   st(c + C_MODE, SUBTRACT);
-  for (let i: usize = 0; i < n; i++) {
+  for (let i: usize = 0; i < ld(c + C_N); i++) {
     trace(c, i);
   }
+  const e = ld(c + C_ENTRIES);
+  const n = ld(c + C_N);
+  const refs = ld(c + C_REFS);
   // 3. Those still referenced are live, and so is everything they reach.
   st(c + C_MODE, MARK);
   let stack: usize = 0;
   for (let i: usize = 0; i < n; i++) {
-    const r = ld(refs + i * W);
+    const r = vat(refs, i);
     if (r !== 0 && r !== LIVE) {
-      st(refs + i * W, LIVE);
+      vset(refs, i, LIVE);
       stack = vpush(stack, i);
     }
   }
@@ -338,7 +318,7 @@ export function collect(set: usize): usize {
   // while they are found.
   let dead: usize = 0;
   for (let i: usize = 0; i < n; i++) {
-    if (ld(refs + i * W) !== LIVE) {
+    if (vat(refs, i) !== LIVE) {
       const o = vat(e, i * 2);
       dead = vpush(dead, o);
       dead = vpush(dead, vat(e, i * 2 + 1));

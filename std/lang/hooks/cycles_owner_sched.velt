@@ -19,6 +19,7 @@ export function ownerTask(): usize {
 }
 
 /** The root set of the running task, or of this thread outside every task (0: none yet). */
+@inline("always")
 export function ownerSet(): usize {
   const k = ownerTask();
   return k === 0 ? (OUTSIDE.get() as usize) : m.ld(k + t.T_CYCLES);

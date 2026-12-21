@@ -9,7 +9,7 @@
 //
 // A tracked set is a block of the C library's (weak_mem.velt `alloc`), outside the leak counters.
 
-import { alloc, free, ld, st, vecFree, vecLen, vecPush } from "./weak_mem";
+import { alloc, free, ld, st, vecFree, vecLen, vecPushPair } from "./weak_mem";
 import { ownerSet, setOwnerSet } from "#cycles-owner";
 
 /** The tracked objects: a vector of pairs (object, descriptor). */
@@ -57,9 +57,7 @@ export function trackedCount(ts: usize): usize {
 
 /** Adds object `o` (descriptor `d`) to `ts`. */
 export function add(ts: usize, o: usize, d: usize): void {
-  st(o - TRACKED_AT, trackedCount(ts));
-  vecPush(ts + TS_ENTRIES, o);
-  vecPush(ts + TS_ENTRIES, d);
+  st(o - TRACKED_AT, vecPushPair(ts + TS_ENTRIES, o, d) / 2);
 }
 
 /** Gives back an empty tracked set's block. */
