@@ -1,0 +1,9 @@
+// `x.length as number` of an `any` holding `null`: Node's `TypeError`, after an array's length
+// read without a box at the same site (any_length.rs in velt_vir).
+function len(x: any): number {
+  return x.length as number;
+}
+const xs: any = [1, 2];
+console.log(len(xs));
+const nothing: any = null;
+console.log(len(nothing));
