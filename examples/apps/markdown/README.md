@@ -34,18 +34,22 @@ build links the crate's shared library, a release build its static one (a DLL on
 ## Rows
 
 `bench/rows.sh` measures instructions per render (cachegrind, Linux) of `bench/bench.velt`
-against `bench/rust`, which calls the crate from Rust, both release builds. On x86-64 Linux, Velt
-at 452a0c1928 (2026-12-19), the long document being docs/internals/design/c-ffi.md at the commit
-that added these rows:
+against `bench/rust`, which calls the crate from Rust, both release builds. On x86-64 Linux (4
+cores), Velt at 401f810fdb (2026-12-21), the long document being docs/internals/design/c-ffi.md at
+that commit:
 
 | document | Rust | `toHtml` | `toHtmlAsync` |
 |---|---:|---:|---:|
-| long (91,052 bytes) | 4,577,185 | 4,943,155 (+8.0%) | 5,871,331 (+28%) |
-| short (68 bytes) | 11,680 | 12,241 (+4.8%) | 16,907 (+45%) |
+| long (94,242 bytes) | 4,699,884 | 5,073,812 (+8.0%) | 5,902,916 (+26%) |
+| short (68 bytes) | 12,097 | 13,661 (+13%) | 18,081 (+49%) |
+
+`toHtmlAsync`'s cell and handle cost 76 instructions a short render over returning the result by
+value (18,005 at 7a9776919f on the same machine), and 87 a long one.
 
 `toHtml` adds the call and one copy of the HTML out of the crate's block, checked as UTF-8
 (about 3 instructions a byte); the text going in is not copied. `toHtmlAsync` adds a copy of the
 text into a `CString`, the call's trip to a thread of the `cmark` pool and back, and the same
 copy of the HTML: worth it for a document long enough to hold up the caller, not for a line.
 When it started a thread per call and completed through `velt_native` instead, the short row
-was 53,837 and the long one 6,002,289.
+was 53,837 and the long one 6,002,289 (on another machine, at 452a0c1928, where the pool's were
+16,907 and 5,871,331).
