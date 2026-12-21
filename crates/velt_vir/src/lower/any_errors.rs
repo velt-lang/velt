@@ -298,6 +298,25 @@ impl FnLower<'_, '_> {
         self.cast_fail.msg.is_some() || self.routes_type_error()
     }
 
+    /// [`cast_failed`](Self::cast_failed) where [`cast_error_caught`](Self::cast_error_caught),
+    /// with a message made at run time, held as a string in the `any` at `msg` (owned, moved
+    /// here): given back by `Glue::AnyUnboxTry`, or thrown to the `catch`. Ends the block.
+    pub(super) fn cast_failed_with(&mut self, msg: Place) {
+        if let Some((p, t)) = self.cast_fail.drop.clone() {
+            self.drop_glue(p, t);
+        }
+        if let Some(out) = self.cast_fail.msg.clone() {
+            self.assign(out, Rvalue::Use(Operand::Copy(msg)));
+            self.emit_return(Some(Operand::Const(vir::Const::Bool(false), Ty::Bool)));
+            return;
+        }
+        if !self.throw_type_error_text(super::any_not_fn::TypeErrorText::Boxed(msg)) {
+            // No `catch` takes it after all (no TypeError class loaded): the program stops.
+            self.panic_msg("TypeError: an element of the array is not of its element type");
+            self.terminate(Terminator::Unreachable);
+        }
+    }
+
     /// A conversion out of `any` that fails with `TypeError: <msg>`: thrown to a `catch` of this
     /// function that takes it (any_not_fn.rs `throw_type_error`; sema counts the conversion as a
     /// fault of its `try`, #4712), else the program stops with it as before. Ends the block.

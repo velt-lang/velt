@@ -173,6 +173,9 @@ impl FnCx<'_, '_> {
         }
         let keys = self.record_keys(k);
         let ty = self.cx.ty.intern(TyKind::Adt(d, vec![k, v]));
+        if let Some(taken) = self.record_spread_taken(ty, k, props, span) {
+            return taken;
+        }
         let new = self.mk(
             H::New {
                 def: d,
@@ -202,6 +205,43 @@ impl FnCx<'_, '_> {
             span,
         };
         self.mk(H::Block(block), ty, span)
+    }
+
+    /// `{ ...r }`, a literal whose only property spreads a `Record<string, V>` of its own type
+    /// `ty`: std's `recordFromSpread(r)`, which gets `r` owned (moved where this is its last use,
+    /// shared elsewhere) and gives it back as it is where no other reference reaches it, instead
+    /// of copying every entry into a new record (#379); a view and the like are copied there,
+    /// and, as `recordFromSpreadDefined` tests per record in a program that can define them, a
+    /// record with properties `Object.defineProperty` defined. `None` for any other literal.
+    fn record_spread_taken(
+        &mut self,
+        ty: TyId,
+        k: TyId,
+        props: &[ast::ObjectProp],
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let [ast::ObjectProp::Spread(e)] = props else {
+            return None;
+        };
+        if computed_entry(e).is_some() || k != self.cx.ty.str_ || self.trial_type(e) != Some(ty) {
+            return None;
+        }
+        // A program that loads the properties `Object.defineProperty` defines on records
+        // (std/lang/record/symbols.velt, with spread_takes.velt's test of them) may have records
+        // with such properties, which a spread leaves out: there std tests each record.
+        let defined = self.has_record_method(velt_common::std_key!(record_spread_takes));
+        let index = match defined {
+            true => velt_common::std_hooks::hook_index::record_from_spread_defined,
+            false => velt_common::std_hooks::hook_index::record_from_spread,
+        };
+        // Where std lacks the hook (a check without a loader), the literal copies as before.
+        self.cx
+            .hook_fn(&velt_common::std_hooks::HOOKS[index], span)?;
+        let r = ty::Record::of(e.clone());
+        Some(match defined {
+            true => hooks::record_from_spread_defined(vec![], r).check_exp(self, Some(ty), span),
+            false => hooks::record_from_spread(vec![], r).check_exp(self, Some(ty), span),
+        })
     }
 
     /// The calls that fill the record in the temporary `t` (of type `ty`) from `props`, onto

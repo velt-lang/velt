@@ -55,6 +55,8 @@ pub(super) fn load_options<'a>(
         preload,
         refuse_out_of_rule: true,
         std_skeletons: false,
+        // Hovers, references and the rest read std's function bodies.
+        full_std_bodies: true,
         std_root: loader::std_root(),
         packages: graph.map(|g| g as &dyn loader::PackageResolver),
         root_source: None,

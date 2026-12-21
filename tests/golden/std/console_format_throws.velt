@@ -1,0 +1,63 @@
+// `%j` of a value `JSON.stringify` throws for, in a format string known only as the program runs
+// and in a literal one: the error reaches a `catch` of the function that prints the line, as
+// Node's `util.format` throws it (a `toJSON()`'s own error, a bigint's `TypeError`), and a cycle
+// met before it is still `[Circular]`. Like `JSON.stringify`'s own errors, the error goes to the
+// innermost `catch` of that function (velt_common `std_hooks/text_faults.rs`). The Node twin is
+// console_format_throws.mjs.
+import { BigInt } from "velt/math";
+
+class Bad {
+  toJSON(): string {
+    throw new Error("bad toJSON");
+  }
+}
+
+function fmt(s: string): string {
+  return s;
+}
+
+function main() {
+  const f = fmt("%j");
+  const bad: any = new Bad();
+  try {
+    console.log(f, bad);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  const big: any = { n: BigInt.fromNumber(1) };
+  try {
+    console.log(f, big);
+  } catch (e) {
+    console.log("caught", e instanceof TypeError, (e as Error).message);
+  }
+  const nested: any = [{ b: new Bad() }];
+  try {
+    console.log(f, nested);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  const loop: any = { a: 1, self: null as any, b: new Bad() };
+  loop.self = loop;
+  try {
+    console.log(f, loop);
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  try {
+    console.log("%j", bad);
+  } catch (e) {
+    console.log("caught literal", (e as Error).message);
+  }
+  try {
+    console.log("%j", big);
+  } catch (e) {
+    console.log("caught literal", (e as Error).message);
+  }
+  try {
+    console.log("%j", new Bad());
+  } catch (e) {
+    console.log("caught typed", (e as Error).message);
+  }
+  const ok: any = { ok: true };
+  console.log(fmt("%s %j"), "after", ok);
+}
