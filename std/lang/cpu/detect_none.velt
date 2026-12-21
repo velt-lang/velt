@@ -1,0 +1,11 @@
+// velt/lang/cpu (internal): the CPU's features on WebAssembly (`#cpu-detect`'s `wasm` variant,
+// std/imports.velt): none, as no CPU feature is asked for there. Nothing calls it: the start-up
+// check does nothing on WebAssembly (std/lang/cpu/start_none.velt).
+
+/** Whether the feature word's bits are arm64's (from bit 32): not here. */
+export const ARM: bool = false;
+
+/** No feature word bits. */
+export function detect(): u64 {
+  return 0;
+}
