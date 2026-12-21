@@ -9,9 +9,11 @@
 //! entry's statements before the one that reaches the install, through a chain of functions each
 //! called once, from a statement of its caller, and taken as a value nowhere; the top-level
 //! statements of imported modules, which run before the entry; and the functions only that code
-//! calls. Everything else may run after it: the rest of those bodies, every function taken as a
-//! value (a timer, a callback, a handler `main` registered before the install), and what they
-//! call. When that line is not known (installs in two functions, a function on it called twice or
+//! calls, but for async ones it starts without awaiting them in the call's statement
+//! (`const p = setup();` then the install, then `await p`): such a call returns at the callee's
+//! first `await`, and the rest of it runs later. Everything else may run after it: the rest of
+//! those bodies, those async functions, every function taken as a value (a timer, a callback, a
+//! handler `main` registered before the install), and what they call. When that line is not known (installs in two functions, a function on it called twice or
 //! taken as a value), all of the program's code may run after the install. A change found there
 //! (the same changes E1 finds) to a variable the installed code reads is reported, unless E1
 //! reports the variable already.
@@ -23,7 +25,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::{Ctx, Item};
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, Stmt, StmtKind as S};
 use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::changes::{in_library, Memo};
@@ -35,6 +37,9 @@ use super::Crossing;
 
 /// Functions above this many in a chain from the entry to the install are not followed.
 const MAX_CHAIN: usize = 16;
+/// Functions run before the install whose calls are looked at for async ones nothing awaits
+/// (`started`); the calls of more are not.
+const MAX_STARTED: usize = 10_000;
 
 /// Report E2 for the variables `isolate`'s code reads (module docs). `e1`: the variables E1
 /// reported, not reported again; `at`: an install of the values.
@@ -65,6 +70,9 @@ pub(super) fn check_late_writes(
     // What may run after the install: what the bodies with a cut call after it, and every
     // function taken as a value.
     let mut roots: Vec<DefId> = vec![];
+    // The functions called before a cut and run to their end there: their async calls that
+    // nothing awaits go on after the install (`started`).
+    let mut before: Vec<(DefId, bool)> = vec![];
     for (&d, &cut) in &cuts {
         let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() else {
             continue;
@@ -74,8 +82,15 @@ pub(super) fn check_late_writes(
         cx.defs[d.0 as usize] = Some(Def::Fn(f));
         for (span, callee, args) in calls.calls {
             // The call on the line to the install runs its callee up to its own cut.
-            if span.lo >= cut && !links.contains(&span) {
-                roots.extend(call_targets(cx, lits, &callee, &args));
+            if links.contains(&span) {
+                continue;
+            }
+            let targets = call_targets(cx, lits, &callee, &args);
+            if span.lo >= cut {
+                roots.extend(targets);
+            } else {
+                let awaited = calls.awaited.contains(&span);
+                before.extend(targets.into_iter().map(|g| (g, awaited)));
             }
         }
         for (span, class) in calls.news {
@@ -86,6 +101,7 @@ pub(super) fn check_late_writes(
         // A callback run before its call returns, made after the cut, runs after the install.
         roots.extend(calls.closures.iter().filter(|c| c.0.lo >= cut).map(|c| c.1));
     }
+    roots.extend(started(cx, lits, before));
     roots.extend(taken_as_values(cx));
     // No known line to the install: any of the program's code may run after it.
     if cuts.is_empty() {
@@ -196,6 +212,12 @@ fn cuts(cx: &mut Ctx, spans: &[Span]) -> (FxHashMap<DefId, u32>, Vec<Span>) {
         if values.contains(&d) || callers.len() != 1 || chain.len() >= MAX_CHAIN {
             return none();
         }
+        // A call in a loop runs its callee's part before the install again after it.
+        if let Some(Def::Fn(f)) = &cx.defs[callers[0].0 .0 as usize] {
+            if in_loop(f, callers[0].1) {
+                return none();
+            }
+        }
         (d, at) = (callers[0].0, Some(callers[0].1));
     }
     if chain.last().map(|c| c.0) != Some(entry) {
@@ -213,14 +235,96 @@ fn cuts(cx: &mut Ctx, spans: &[Span]) -> (FxHashMap<DefId, u32>, Vec<Span>) {
     (out, links)
 }
 
-/// Where the statement of `f`'s body that holds `span` starts: the body's start when none does.
+/// Is `span` in a loop of `f`'s body (a `while`, `for` or `for…of`, at any depth)?
+fn in_loop(f: &FnDef, span: Span) -> bool {
+    struct Loops(Vec<Span>);
+    impl Visit for Loops {
+        fn stmt(&mut self, s: &Stmt) {
+            if let S::While { .. } | S::ForOf { .. } = s.kind {
+                self.0.push(s.span);
+            }
+        }
+    }
+    let mut loops = Loops(vec![]);
+    walk::block(&f.body.block, &mut loops);
+    let holds = |s: &Span| s.file == span.file && s.lo <= span.lo && span.hi <= s.hi;
+    loops.0.iter().any(holds)
+}
+
+/// Where the part of `f`'s body from `span` on starts: the innermost statement that holds `span`
+/// (what a branch does before it runs before; `if (…) { fill(cache); serve(…) }`), or the
+/// outermost loop that does, whose next turn runs all of it again; the body's tail, or its
+/// start, when no statement holds it.
 fn statement_start(f: &FnDef, span: Span) -> u32 {
-    let b = &f.body.block;
+    struct Holding {
+        span: Span,
+        /// The statements that hold it, outermost first, each with whether it is a loop.
+        stmts: Vec<(Span, bool)>,
+    }
+    impl Visit for Holding {
+        fn stmt(&mut self, s: &Stmt) {
+            let (a, b) = (s.span, self.span);
+            if a.file == b.file && a.lo <= b.lo && b.hi <= a.hi {
+                let looped = matches!(s.kind, S::While { .. } | S::ForOf { .. });
+                self.stmts.push((a, looped));
+            }
+        }
+    }
+    let mut v = Holding {
+        span,
+        stmts: vec![],
+    };
+    walk::block(&f.body.block, &mut v);
+    if let Some(l) = v.stmts.iter().find(|s| s.1) {
+        return l.0.lo;
+    }
+    if let Some(s) = v.stmts.last() {
+        return s.0.lo;
+    }
     let holds = |s: Span| s.file == span.file && s.lo <= span.lo && span.hi <= s.hi;
-    (b.stmts.iter().map(|s| s.span))
-        .chain(b.value.iter().map(|v| v.span))
+    (f.body.block.value.iter().map(|v| v.span))
         .find(|&s| holds(s))
         .map_or(0, |s| s.lo)
+}
+
+/// The async functions that code before the install starts and nothing there awaits: such a call
+/// returns at the callee's first `await`, and the rest of the callee runs later, after the
+/// install too (`const p = setup(); installOnWorkers(…); await p;`). `calls`: the program's
+/// functions called before a cut, each with whether an `await` of its statement holds the call
+/// (`await setup()`, `x = await load()`, `await Promise.all([a(), b()])`), which ends it there.
+/// Those and the synchronous ones run to their end before the install, so their own calls are
+/// looked at the same way.
+fn started(cx: &mut Ctx, lits: &Rc<Literals>, calls: Vec<(DefId, bool)>) -> Vec<DefId> {
+    let mut out = vec![];
+    let mut seen: FxHashSet<DefId> = FxHashSet::default();
+    let mut work = calls;
+    while let Some((d, awaited)) = work.pop() {
+        if in_library(cx, d) {
+            continue;
+        }
+        let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() else {
+            continue;
+        };
+        let is_async = f.is_async;
+        let mut calls = SpanCalls::default();
+        if !is_async || awaited {
+            walk::block(&f.body.block, &mut calls);
+        }
+        cx.defs[d.0 as usize] = Some(Def::Fn(f));
+        if is_async && !awaited {
+            out.push(d);
+            continue;
+        }
+        if !seen.insert(d) || seen.len() > MAX_STARTED {
+            continue;
+        }
+        for (span, callee, args) in calls.calls {
+            let awaited = calls.awaited.contains(&span);
+            let targets = call_targets(cx, lits, &callee, &args);
+            work.extend(targets.into_iter().map(|g| (g, awaited)));
+        }
+    }
+    out
 }
 
 /// The program's functions taken as values anywhere (a closure made, a function named), which
@@ -362,12 +466,13 @@ impl Visit for Lines<'_, '_> {
     }
 }
 
-/// A body's calls and `new`s, each with where it is.
+/// A body's calls and `new`s, each with where it is, and the calls an `await` holds.
 #[derive(Default)]
 struct SpanCalls {
     calls: Vec<(Span, Callee, Vec<Expr>)>,
     news: Vec<(Span, DefId)>,
     closures: Vec<(Span, DefId)>,
+    awaited: FxHashSet<Span>,
 }
 
 impl Visit for SpanCalls {
@@ -376,7 +481,19 @@ impl Visit for SpanCalls {
             E::Call { callee, args } => self.calls.push((e.span, callee.clone(), args.clone())),
             E::New { def, .. } => self.news.push((e.span, *def)),
             E::Closure(k) | E::FnRef(k, _) => self.closures.push((e.span, *k)),
+            E::Await(x) => walk::expr(x, &mut Awaited(&mut self.awaited)),
             _ => {}
+        }
+    }
+}
+
+/// The calls inside an `await`'s operand (`SpanCalls::awaited`).
+struct Awaited<'a>(&'a mut FxHashSet<Span>);
+
+impl Visit for Awaited<'_> {
+    fn expr(&mut self, e: &Expr) {
+        if let E::Call { .. } = e.kind {
+            self.0.insert(e.span);
         }
     }
 }

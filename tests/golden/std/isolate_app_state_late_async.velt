@@ -1,0 +1,32 @@
+// E2 (#5224): an async function started before the install and awaited only after it changes
+// module state after its first `await`, so after the install: the workers' copies never see the
+// change, where Node, with one copy, does (`b y k`). Also when a synchronous function starts it.
+import { installOnWorkers } from "velt/task";
+
+let config = "a";
+let extra = "x";
+
+async function setup(): Promise<void> {
+  await Promise.resolve();
+  config = "b";
+}
+
+async function more(): Promise<void> {
+  await Promise.resolve();
+  extra = "y";
+}
+
+function kick(): Promise<void> {
+  return more();
+}
+
+async function main() {
+  const p = setup();
+  const q = kick();
+  const inst = installOnWorkers((k: string): string => `${config} ${extra} ${k}`);
+  await p;
+  await q;
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+}
+
+await main();

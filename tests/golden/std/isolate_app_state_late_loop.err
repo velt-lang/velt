@@ -1,0 +1,2 @@
+isolate_app_state_late_loop.velt:9:3: error: `config` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_loop.velt:9:3: `config` is assigned here, after the install

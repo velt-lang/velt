@@ -1,9 +1,9 @@
 // check: no leaks
 // check: also with VELT_THREADS=4
 // E2 (#5224) leaves alone what runs before the install on the straight line from the program's
-// start (top-level statements, `main`'s statements before it, the functions only they call, and
-// the callbacks a collection's method runs before it returns), and changes after it to variables
-// the installed code doesn't read.
+// start (top-level statements, `main`'s statements before it, the functions only they call, the
+// async ones awaited there, and the callbacks a collection's method runs before it returns), and
+// changes after it to variables the installed code doesn't read.
 import { installOnWorkers, workerCount } from "velt/task";
 
 const words: string[] = [];
@@ -15,6 +15,16 @@ function fill(): void {
   words.push("two");
 }
 
+async function load(): Promise<string> {
+  await Promise.resolve();
+  return "z";
+}
+
+async function prime(word: string): Promise<void> {
+  await Promise.resolve();
+  words.push(word);
+}
+
 words.push("zero");
 
 async function main() {
@@ -23,6 +33,9 @@ async function main() {
     words.push(w);
   });
   mode = "y";
+  mode = `${mode}${await load()}`;
+  await prime("four");
+  await Promise.all([prime("five")]);
   const inst = installOnWorkers((k: string): string => `${mode} ${words.join(",")} ${k}`);
   seen.push("main");
   let last = "";
