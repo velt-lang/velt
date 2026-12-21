@@ -274,6 +274,11 @@ impl FnLower<'_, '_> {
             self.any_set_refuse(v, ST_UNSUPPORTED);
             self.switch_to(next);
         }
+        // A key the object has that its type lacks, or a new one, when its type keeps them
+        // (extra_keys.rs); where it keeps none, the fixed shape's `TypeError` (#924).
+        if self.cx.extras_slot(ty).is_some() {
+            return self.extras_set((data, key, v), ty);
+        }
         self.any_set_refuse(v, ST_MISSING);
     }
 

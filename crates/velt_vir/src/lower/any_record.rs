@@ -202,6 +202,10 @@ impl FnLower<'_, '_> {
         let word = self.record_fill_order(&data, (rec, ty), &names, &present);
         ops.extend(flags);
         ops.extend(word);
+        // The record's keys `ty` lacks, and the order it set them in, when `ty` keeps them
+        // (extra_keys.rs).
+        let listed = self.listed_names(ty, &names);
+        ops.extend(self.fill_extras((&data, &desc), ty, &listed));
         self.drop_glue(p.clone(), from);
         let v = self.filled_object(ty, ops);
         self.assign(out.clone(), Rvalue::Use(v));
@@ -234,6 +238,12 @@ impl FnLower<'_, '_> {
         let Some(r) = key_names.and_then(|m| self.ready(rec, &m)) else {
             return self.order_operand(ty, None);
         };
+        // An object that keeps the keys its type lacks keeps the order they were set in too
+        // (extra_keys.rs): no key and no order is refused.
+        let extras = self.cx.extras_slot(ty).is_some();
+        if extras && self.cx.order_slot(ty).is_none() {
+            return None;
+        }
         let dl = self.temp(Ty::Ptr);
         self.assign(Place::local(dl), Rvalue::Use(data.clone()));
         let this = self.any_this(dl, rec);
@@ -250,7 +260,7 @@ impl FnLower<'_, '_> {
         );
         let bad = self.new_block();
         let word = match self.cx.order_slot(ty) {
-            Some(_) => Some(self.record_keys_word(&arr, len, names, bad)),
+            Some(_) => Some(self.record_keys_word(&arr, len, names, (bad, extras))),
             None => {
                 // The type's listing order, when it is not the declaration's (key_order.rs).
                 let listed = self.plain_adt(ty).and_then(|(d, _)| self.cx.key_order(d));
@@ -336,7 +346,7 @@ impl FnLower<'_, '_> {
         arr: &Place,
         len: Operand,
         names: &[String],
-        bad: crate::vir::BlockId,
+        (bad, extras): (crate::vir::BlockId, bool),
     ) -> Operand {
         let str_ = self.cx.str_ty();
         // `out` gathers nibbles from bit 4 on, `at` is the next one's shift, `seen` the fields
@@ -363,8 +373,8 @@ impl FnLower<'_, '_> {
                 lw.goto(next);
                 lw.switch_to(miss);
             }
-            // A key the type lacks.
-            lw.goto(bad);
+            // A key the type lacks: kept with the extra keys when the type keeps them.
+            lw.goto(if extras { next } else { bad });
             lw.switch_to(next);
         });
         for i in 0..names.len() {
