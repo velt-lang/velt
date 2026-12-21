@@ -4,8 +4,9 @@
 // in bytes (velt/lang/bytes/text, and Node's other encodings: velt/lang/bytes/encodings);
 // allocation and long copies by the C library's memset and memmove (velt/lang/bytes/raw).
 //
-// A byte array is a plain `u8[]` (Velt has no separate `Uint8Array` type), so every array
-// method works on it too; the methods here replace the generic ones of the same name for `u8[]`.
+// A byte array is a plain `u8[]` (Node's `Buffer`; `Uint8Array` is a class of its own), so every
+// array method works on it too; the methods here replace the generic ones of the same name for
+// `u8[]` (`toString` decodes, as a `Buffer`'s does).
 // `Buffer.alloc(n)` makes a zeroed array in one allocation and one memset. Positions follow JS:
 // negative ones count from the end.
 
@@ -15,6 +16,7 @@ import { received, textEquals } from "velt/lang/bytes/text";
 import { copyOutOfRange, copyPosition } from "velt/lang/bytes/copy_args";
 import { byteLengthIn, textBytes, utf8Bytes } from "velt/lang/bytes/encodings";
 import { fillBytes, setBytes, writeUtf8 } from "velt/lang/bytes/copy";
+import { encodedText, isUtf8Name } from "velt/lang/bytes/encoded_text";
 import {
   bytesCopy,
   bytesCopyWithin,
@@ -330,6 +332,38 @@ extend Array<u8> {
     const to = clamped(end, n);
     // By role: the decoder (velt/lang/bytes/range_text) loads only where live code calls this.
     return hookCall("bytes_range_text", this, from, to > from ? to : from);
+  }
+
+  /**
+   * The bytes in [start, end) as text in `encoding`, as Node's `buf.toString(encoding, start,
+   * end)`: UTF-8 by default (an invalid sequence as U+FFFD), or `hex`, `base64`, `base64url`,
+   * `latin1` / `binary`, `ascii`, `utf16le` / `ucs2` (any case; another name, the empty one too,
+   * throws a `TypeError`). `start` and `end` are read as Node reads them: a fraction is cut off,
+   * a negative or `NaN` `start` is 0, an `end` past the length is the length, and an `end` at or
+   * before `start` (a `NaN` one too) gives `""` before the name is looked at. A byte array is Node's `Buffer` here: its text
+   * is the bytes decoded, not the list of their values (`Uint8Array` writes those).
+   */
+  toString(encoding?: string, start?: number, end?: number): string {
+    const n = this.length;
+    let from: usize = 0;
+    if (start !== undefined && start > 0) {
+      if (start >= (n as number)) {
+        return "";
+      }
+      from = Math.trunc(start) as usize;
+    }
+    let to = n;
+    if (end !== undefined && !(end > (n as number))) {
+      to = end > 0 ? Math.trunc(end) as usize : 0;
+    }
+    if (to <= from) {
+      return "";
+    }
+    if (encoding === undefined || encoding == "utf8" || isUtf8Name(encoding)) {
+      // By role, as `utf8Slice`.
+      return hookCall("bytes_range_text", this, from, to);
+    }
+    return encodedText(this, encoding, from, to);
   }
 
   /**
