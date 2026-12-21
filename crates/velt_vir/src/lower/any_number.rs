@@ -244,6 +244,17 @@ impl FnLower<'_, '_> {
             (Some(h), _) => self.narrow_half(f.clone(), Ty::F64, h),
             (_, Ty::F64) => f.clone(),
             (_, Ty::F32) => self.rvalue_temp(vt, Rvalue::Cast(f.clone(), vt)),
+            (None, _) if exact => {
+                // The checks below stop for any number this changes (`NaN`, which gives 0, and
+                // the ones past the ends, which saturate, too).
+                match vt {
+                    Ty::I64 | Ty::U64 => self.rvalue_temp(vt, Rvalue::Cast(f.clone(), vt)),
+                    _ => {
+                        let i = self.rvalue_temp(Ty::I64, Rvalue::Cast(f.clone(), Ty::I64));
+                        self.rvalue_temp(vt, Rvalue::Cast(i, vt))
+                    }
+                }
+            }
             (None, _) => {
                 // JavaScript's ToIntN (module docs). A number between the ends of an `i64`
                 // truncates to one, exactly, and that wraps to the type as `300 as u8` does.
@@ -260,9 +271,6 @@ impl FnLower<'_, '_> {
                     Ty::I64 => i,
                     _ => self.rvalue_temp(vt, Rvalue::Cast(i, vt)),
                 };
-                if exact {
-                    self.any_write_keeps_float(&f, &c, ty, neg_zero);
-                }
                 self.assign(dest.clone(), Rvalue::Use(c));
                 self.goto(yes);
                 // Past them, `NaN` and the infinities: the remainder of 2^64 (exact; `NaN` for
@@ -319,12 +327,24 @@ impl FnLower<'_, '_> {
         if neg_zero {
             return self.any_write_fits(ok, ty);
         }
+        // Only a 0 can be `-0`, so only it is divided by.
+        let fits = Place::local(self.temp(Ty::Bool));
+        self.assign(fits.clone(), Rvalue::Use(ok.clone()));
+        let is_zero = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Eq, kept.clone(), cint(0, vt)),
+        );
+        let (zero, done) = (self.new_block(), self.new_block());
+        self.branch(is_zero, zero, done);
+        self.switch_to(zero);
         let one = Operand::Const(Const::Float(1.0), Ty::F64);
         let inv = self.rvalue_temp(Ty::F64, Rvalue::Binary(BinOp::Div, one, f.clone()));
         let down = Operand::Const(Const::Float(f64::NEG_INFINITY), Ty::F64);
         let signed = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, inv, down));
-        let ok = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, ok, signed));
-        self.any_write_fits(ok, ty);
+        self.assign(fits.clone(), Rvalue::Binary(BinOp::BitAnd, ok, signed));
+        self.goto(done);
+        self.switch_to(done);
+        self.any_write_fits(Operand::Copy(fits), ty);
     }
 
     /// Stops unless `kept`, the integer `i` of the type `st` as the integer type `ty`, is `i`.

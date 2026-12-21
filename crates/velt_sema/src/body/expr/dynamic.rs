@@ -573,8 +573,19 @@ impl FnCx<'_, '_> {
         self.note_object_fill(exp);
         self.note_fn_views(exp, span);
         self.cx.note_dyn_object_target(exp);
-        let h = self.share_if_place(h);
-        self.intrinsic(Intrinsic::AnyTo, vec![h], exp, span)
+        let mut args = vec![self.share_if_place(h)];
+        if self.f.keep_ints && self.integer_or_null(exp) {
+            // Kept or stopping, not cut (`AnyTo` with the literal `true`).
+            let b = self.cx.ty.bool_;
+            args.push(self.mk(hir::ExprKind::Lit(hir::Lit::Bool(true)), b, span));
+        }
+        self.intrinsic(Intrinsic::AnyTo, args, exp, span)
+    }
+
+    /// Is `t` an integer type, or one or-null?
+    fn integer_or_null(&self, t: TyId) -> bool {
+        let int = |t: TyId| matches!(self.cx.ty.kind(t), TyKind::Int(_));
+        int(t) || self.cx.ty.opt_payload(t).is_some_and(int)
     }
 
     /// A variable keeps its value: a conversion out of it takes a share of it, reading the

@@ -30,6 +30,7 @@ export {
   anyIsPromise,
   anyMethodCalled,
   anyPromise,
+  anyToKept,
   anyToPrimitive,
   holdsDynamic,
   noteStdUse,

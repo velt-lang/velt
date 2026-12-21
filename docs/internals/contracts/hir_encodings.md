@@ -1791,7 +1791,15 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   (`ExprKind::Lit(Lit::Str(text))`), says where the value comes from: a mismatch stops with
   `TypeError: <text>: the value is not a <T> (it is <found>)` (additive; sema writes it for
   the arguments of an overload signature's adapted callback, `crate::overload_adapter`).
-  Lowering reads the text while compiling; it is never evaluated. To a `Record<string, V>`, an
+  Lowering reads the text while compiling; it is never evaluated. The second operand may
+  instead be the literal `true` (`ExprKind::Lit(Lit::Bool(true))`, additive, #5420): a number
+  converted to an integer type (or one or-null) is then kept when it is such an integer and
+  otherwise stops with `TypeError: the number written through `any` doesn't fit the type <t>`,
+  as an argument passed through `any` to an integer parameter converts, instead of ToIntN (`-0`
+  is 0, where a write, `AnySet`, stops). Sema writes it for the integer arguments of `new` of a
+  class held as `any` (`Frame::keep_ints`, `body/expr/ctor_any.rs`), and std for the
+  values its array hooks store (`anyToKept`: `push`, `unshift`, `splice` through `any`).
+  To a `Record<string, V>`, an
   object of another type (an object literal, a class instance, an array, a record of other
   values) gives a new record of its own enumerable entries, each converted to `V` (#1219;
   velt_vir `lower/any_to_record.rs`, the hooks `anyToRecordAny` / `anyToRecord`): a copy, as
