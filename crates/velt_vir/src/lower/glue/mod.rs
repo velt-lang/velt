@@ -494,15 +494,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::FromAny | Glue::FromAnyView => lw.glue_from_any_body(args[0], args[1], (ty, g)),
         }
         let sym = format!("_G{}_{}", g.name(), lw.cx.type_symbol(ty));
-        // A cycle-capable class's object drop, out of line too: its release (rc.rs
-        // `release_cycle`) has a cold call of its own, and with the object drop inlined into it
-        // the drop glue of a class that holds itself calls itself, so it stayed out of the loops
-        // that release it (a BFS over a graph's nodes, bench/typical/graph.velt: +142%).
-        let out_of_line = matches!(g, Glue::AnyArrayLoop)
-            || (matches!(g, Glue::ObjDrop | Glue::ObjDropDisposed) && lw.cx.cycle_class(ty));
         let mut f = lw.finish(sym, params, ret);
         // Out of line, so the drop glue that calls it inlines as it did without it.
-        if out_of_line {
+        if matches!(g, Glue::AnyArrayLoop) {
             f.inline = vir::Inline::Never;
         }
         // Its failures return to the caller rather than stop: inlined, its slow path would sit
