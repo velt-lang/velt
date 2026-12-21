@@ -37,8 +37,8 @@ fn a_call_one_block_answers_is_not() {
 fn a_class_method_of_the_name_is_no_extension_method() {
     ok_src(
         "class Pair<A, B> { constructor(public a: A, public b: B) {} m(): string { return \"own\"; } }
-         extend<T> Pair<T, number> { n(): string { return \"first\"; } }
-         extend<T> Pair<number, T> { n(): string { return \"second\"; } }
+         extend<T> Pair<T, number> { m(): string { return \"first\"; } }
+         extend<T> Pair<number, T> { m(): string { return \"second\"; } }
          function main() { const p = new Pair<number, number>(1, 2); console.log(p.m()); }",
     );
 }
