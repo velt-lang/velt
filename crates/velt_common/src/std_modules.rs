@@ -419,6 +419,13 @@ pub const ANY_CALL_MODULES: [&str; 7] = [
     "std/lang/proxy/array_order",
 ];
 
+/// The standard library modules whose own `catch` takes a conversion's `TypeError`, as a user
+/// module's does (#4712; sema `note_cast_fault`, lowering's `type_error_routed`): the array
+/// view's and the typed record view's checks at a caught conversion convert their elements
+/// inside a `try` (#5294).
+pub const CAST_CATCH_MODULES: [&str; 2] =
+    ["std/lang/hooks/array_view", "std/lang/hooks/any_record"];
+
 /// The import specifier of table entry `name`: `std_specifier!(jsx)` is `"velt/jsx"`.
 #[macro_export]
 macro_rules! std_specifier {

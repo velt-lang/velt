@@ -1,0 +1,34 @@
+// A conversion out of `any` to a record type with typed values, caught in the same function
+// (#4712), of an object with a value that is not of the value type: the record is a view
+// (record_view.rs) whose values converted where a read reached them, so the failure came from
+// std's view code, past the `catch` (#5294). Where a `catch` takes the conversion's `TypeError`,
+// the values are converted at the conversion now. (No leak check: a read through a typed record
+// view leaks, #5303.) Node never fails these casts (TypeScript erases them), so there is no Node
+// twin.
+interface Leaf {
+  v: number;
+  w: string;
+}
+function leaf(v: any, w: any): any {
+  return { v: v, w: w };
+}
+function rec(o: any): string {
+  try {
+    const r = o as Record<string, Leaf>;
+    let t = 0;
+    for (const k of Object.keys(r)) {
+      t += r[k].v;
+    }
+    return `ok ${t}`;
+  } catch (e) {
+    return `caught ${(e as Error).message}`;
+  }
+}
+const rok: any = { a: leaf(1, "w"), b: leaf(2, "w") };
+const rbad: any = { a: leaf(1, "w"), b: leaf("x", "w") };
+const rlast: any = { a: leaf(1, "w"), b: 7 };
+const rfirst: any = { a: { w: "w" }, b: leaf(2, "w") };
+for (let i = 0; i < 2; i++) {
+  console.log(rec(rok), "|", rec(rbad), "|", rec(rlast), "|", rec(rfirst));
+}
+console.log("end");
