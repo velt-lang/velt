@@ -73,7 +73,9 @@ export async function toHtmlAsync(
   unsafe {
     const cell = new NativeHandle<CmarkHtml>(cmark_html_new(), (p) => {
       // SAFETY: the crate's cell, freed once: the handle runs its release once.
-      unsafe { cmark_html_free(p) };
+      unsafe {
+        cmark_html_free(p);
+      }
     });
     await cmark_render(new CString(markdown), bits(options), cell);
     // SAFETY: the cell the call wrote, a block of `len` bytes of UTF-8 at `data`, read before

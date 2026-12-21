@@ -18,7 +18,9 @@ const ROUNDS = 8;
 function longDocument(): string {
   const parts: string[] = [];
   for (let i = 0; i < 20000; i++) {
-    parts.push(`## Part ${i}\n\nSome *text* with **marks**, a [link](https://example.com/${i}) and \`code\`.\n\n`);
+    parts.push(
+      `## Part ${i}\n\nSome *text* with **marks**, a [link](https://example.com/${i}) and \`code\`.\n\n`,
+    );
   }
   return parts.join("");
 }
