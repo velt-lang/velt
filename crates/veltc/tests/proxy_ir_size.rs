@@ -100,7 +100,13 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// for an object, asks a proxy whether it is a function: about 525 lines at each. One `typeof` in
 /// a function of its own saves 134 of them, and testing for the primitives instead costs more.
 /// 90,729 on Windows and 87,126 on Linux before, 91,788 and 88,185 with it.
-const READ_BUDGET: usize = 93_500;
+/// About 530 more since the start-up CPU check's work is a prebuilt hook module
+/// (std/lang/hooks/cpu_found.velt, compiled in by `--emit llvm` like the others): its error is
+/// written as bytes, not through std's string core, which a build links compiled for `--cpu`
+/// (std/lang/cpu/check.velt `missingBytes` 671 lines, `putNames` 382, `putText` 197, out of line;
+/// inlined, `putText` made `missingBytes` 1,183 lines), and `cpu_found`'s `cpuRefuse` (217):
+/// 94,005 on Windows with `putText` inlined, 93,155 out of line.
+const READ_BUDGET: usize = 94_700;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {
@@ -158,8 +164,13 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// layout's `compact` rule (inspect_layout_parse's `container`), the grouping of an array's
 /// `[length]` (inspect_layout_container's `lastLength` and `hiddenNumbers`) and the short-value
 /// check's nesting count (inspect_layout_text's `shallow`): 77,792 on Windows with all of the
-/// above, 74,291 on Linux.
-const PRINTS_ANY_BUDGET: usize = 78_400;
+/// above, 74,291 on Linux. About 530 more since the start-up CPU check's work is a prebuilt hook
+/// module, as for [`READ_BUDGET`]: 78,861 on Windows (79,711 with `putText` inlined). About
+/// 1,290 more since a builder's literal push copies short pieces in place (append_write's
+/// `writeAscii`, inlined into str_core's `strPushText` and builder_push's `pushInline` and
+/// `pushText`, about 313 lines each, and into inspect_quote's `quotedText`, 291; `writeLong`
+/// 62): 80,123 on Windows.
+const PRINTS_ANY_BUDGET: usize = 80_800;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {

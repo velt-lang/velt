@@ -356,8 +356,11 @@ with_fault_variant_hooks! {
     /// `process.exit(code)` and lowering's other exits: `(code)`. Out of line, so that a build with
     /// std's checking allocator calls `heapExit` in its place (velt_opt `heap_calls`).
     process_exit => lang_hooks_exit, "endProcess", sig((i32) -> never), lowered;
-    /// cpu.velt, after the statics (`entry.rs`, #3222): the CPU word, the `--cpu` check.
+    /// cpu.velt, after the statics (`entry.rs`, #3222): the `--cpu` check; cpu_found.velt its work.
     cpu_start => lang_hooks_cpu, "cpuStart", sig(() -> void), lowered;
+    cpu_found => lang_hooks_cpu_found, "cpuFound", sig(() -> u64), prebuilt;
+    cpu_word_of => lang_hooks_cpu_found, "cpuWordOf", sig((u64) -> u64), prebuilt;
+    cpu_refuse => lang_hooks_cpu_found, "cpuRefuse", sig((u64, u64) -> never), prebuilt;
     // sched.velt: the executor in Velt (#2649), which runs every program's tasks.
     /// The program's thread, marked by `velt_main` first thing (#3085): the executor's worker 0
     /// starts only there (program_thread.velt).
