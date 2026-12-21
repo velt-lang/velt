@@ -1,0 +1,40 @@
+// Closures that share a captured variable one of them modifies, called in a spawned task (#1159):
+// the task would run them on its own copy of what they captured, each closure on a copy of its
+// own, so the counter they share would split. The closure that modifies the capture is refused
+// where it reaches `spawn`, for a variable, an object's field and an array alike.
+async function main() {
+  let n = 0;
+  const inc = () => {
+    n += 1;
+    return n;
+  };
+  const get = () => n;
+  const t = spawn((async () => {
+    inc();
+    return get() + "/" + inc();
+  })());
+  console.log(await t);
+
+  const box = { n: 0 };
+  const bump = () => {
+    box.n += 1;
+  };
+  const read = () => box.n;
+  const u = spawn((async () => {
+    bump();
+    return read();
+  })());
+  console.log(await u);
+
+  const items: number[] = [];
+  const push = (v: number) => {
+    items.push(v);
+  };
+  const count = () => items.length;
+  const w = spawn((async () => {
+    push(1);
+    return count();
+  })());
+  console.log(await w);
+}
+main();

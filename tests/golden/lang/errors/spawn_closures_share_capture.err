@@ -1,0 +1,6 @@
+spawn_closures_share_capture.velt:8:5: error: this async closure modifies captured `n`, so it must stay on the task that created it
+spawn_closures_share_capture.velt:12:13: but it reaches `spawn` here
+spawn_closures_share_capture.velt:20:5: error: this async closure modifies captured `box`, so it must stay on the task that created it
+spawn_closures_share_capture.velt:23:13: but it reaches `spawn` here
+spawn_closures_share_capture.velt:31:5: error: this async closure modifies captured `items`, so it must stay on the task that created it
+spawn_closures_share_capture.velt:34:13: but it reaches `spawn` here
