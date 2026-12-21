@@ -34,6 +34,41 @@ export function arrayViewNew<T>(target: any): ArrayView<T> {
 }
 
 /**
+ * At a conversion to `T[]` whose `TypeError` a `catch` takes (velt_vir array_view.rs
+ * `array_view_checked`, #5294): the mirror brought up to date with the original as
+ * [`arrayViewSync`] does, every element converted where the mirror doesn't hold it (a live view's
+ * mirror may hold an element the original has since replaced); `undefined`, or the message of the
+ * first that is not a `T` (those before it stay converted). An element written to the original
+ * later is converted where it is read.
+ */
+export function arrayViewCheck<T>(v: ArrayView<T>): any {
+  const t = v.target;
+  const seen = v.seen;
+  const n = t.length as number;
+  if ((seen.length as number) > n) {
+    seen.truncate(n as i64);
+  }
+  for (let j = 0; j < n; j++) {
+    const cur: any = t[j];
+    const i = j as usize;
+    if (i < seen.length && mirrorKeeps(seen[i], cur)) {
+      continue;
+    }
+    try {
+      if (i < seen.length) {
+        seen[i] = cur as T;
+      } else {
+        seen.push(cur as T);
+      }
+    } catch (e) {
+      const m: any = (e as Error).message;
+      return m;
+    }
+  }
+  return undefined;
+}
+
+/**
  * The mirror brought up to date with the original: an element that is still the original's
  * (`===` through `any`) is kept, so a borrow of it stays valid; any other is the original's
  * element converted again (a `TypeError` when it is not a `T`). The mirror has the original's

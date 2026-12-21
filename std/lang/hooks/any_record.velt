@@ -142,6 +142,25 @@ export function recordViewSyncAll<V>(s: RecordViewSource): Map<string, V> {
   return m;
 }
 
+/**
+ * At a conversion to a typed view (`Record<string, V>`) whose `TypeError` a `catch` takes
+ * (velt_vir record_view.rs `record_view_make`, #5294): each of the source's values converted to
+ * `V` once, as a read converts it; `undefined`, or the message of the first that is not a `V`.
+ * A value written to the source later is converted where it is read.
+ */
+export function recordViewCheck<V>(s: RecordViewSource): any {
+  const m: Map<string, V> = new Map();
+  for (const [k, v] of Object.entries(s.target)) {
+    try {
+      m.set(k, v as V);
+    } catch (e) {
+      const msg: any = (e as Error).message;
+      return msg;
+    }
+  }
+  return undefined;
+}
+
 /** `Object.keys` of the source `s`: none of its values is read. */
 export function recordViewKeys(s: RecordViewSource): string[] {
   return Object.keys(s.target);

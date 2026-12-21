@@ -87,6 +87,9 @@ macro_rules! with_any_hooks {
             record_view_delete_one => lang_hooks_any_record, "recordViewDeleteOne", sig((&mut RecordViewSource, move string) -> void), lowered;
             /// A view's mirror rebuilt from its source before a read of the whole record.
             record_view_sync_all => lang_hooks_any_record, "recordViewSyncAll", sig(<A>(&RecordViewSource) -> Map(string, A)), lowered;
+            /// At a conversion to a typed view whose `TypeError` a `catch` takes: each source value
+            /// converted once; `undefined`, or the first failure's message (#5294).
+            record_view_check => lang_hooks_any_record, "recordViewCheck", sig(<A>(&RecordViewSource) -> any), lowered;
             /// `Object.keys` of a view's source.
             record_view_keys => lang_hooks_any_record, "recordViewKeys", sig((&RecordViewSource) -> [string]), lowered;
             /// The same, and a proxy source's `ownKeys` trap's string and symbol keys.
