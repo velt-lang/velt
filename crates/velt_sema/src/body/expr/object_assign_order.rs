@@ -41,10 +41,12 @@ impl FnCx<'_, '_> {
             }
             return;
         };
-        let (symbols, rest): (Vec<_>, Vec<_>) =
-            copies.into_iter().partition(|(k, _)| symbol_key(k).is_some());
-        let (mut index, strings): (Vec<_>, Vec<_>) =
-            rest.into_iter().partition(|(k, _)| array_index(k).is_some());
+        let (symbols, rest): (Vec<_>, Vec<_>) = copies
+            .into_iter()
+            .partition(|(k, _)| symbol_key(k).is_some());
+        let (mut index, strings): (Vec<_>, Vec<_>) = rest
+            .into_iter()
+            .partition(|(k, _)| array_index(k).is_some());
         index.sort_by_key(|(k, _)| array_index(k));
         for (_, s) in index {
             self.stmt(&s, out);
@@ -64,7 +66,8 @@ impl FnCx<'_, '_> {
     /// nibble after the count (velt_vir `key_order_word.rs`): `let rest = order >> 4; let n =
     /// order & 15; while (n > 0) { const at = rest & 15; rest = rest >> 4; n = n - 1; if (at ==
     /// 0) copy ... else if ... }`. A field the copies don't name (one the target leaves out, an
-    /// array index) is skipped.
+    /// array index) is skipped. A word of the declaration order copies them one after another,
+    /// with no loop.
     fn copy_by_word(
         &mut self,
         syn: &Synth,
@@ -105,6 +108,11 @@ impl FnCx<'_, '_> {
         };
         let shr = |e: ast::Expr| syn.binary(ast::BinaryOp::Shr, e, int(4));
         let low = |e: ast::Expr| syn.binary(ast::BinaryOp::BitAnd, e, int(15));
+        // The copies one after another while the word is the declaration order's, as a literal
+        // that writes the keys in that order leaves it.
+        let straight: Vec<ast::Stmt> = copies.iter().map(|(_, c)| c.clone()).collect();
+        let declared =
+            (0..fields.len()).fold(fields.len() as u128, |w, i| w | (i as u128) << (4 + 4 * i));
         let mut chain: Option<Box<ast::Stmt>> = None;
         for (key, copy) in copies.into_iter().rev() {
             let Some(i) = fields.iter().position(|f| *f == key) else {
@@ -123,14 +131,23 @@ impl FnCx<'_, '_> {
             set(&n, syn.binary(ast::BinaryOp::Sub, syn.name(&n), int(1))),
         ];
         body.extend(chain.map(|c| *c));
-        let stmts = [
+        let looped = syn.block(vec![
             var(ast::VarKind::Let, &rest, shr(syn.name(&order))),
             var(ast::VarKind::Let, &n, low(syn.name(&order))),
             syn.stmt(ast::StmtKind::While {
                 cond: syn.binary(ast::BinaryOp::Gt, syn.name(&n), int(0)),
                 body: syn.block(body),
             }),
-        ];
+        ]);
+        let declared = syn.expr(ast::ExprKind::Lit(ast::Lit::Int {
+            value: declared,
+            suffix: None,
+        }));
+        let stmts = [syn.stmt(ast::StmtKind::If {
+            cond: syn.binary(ast::BinaryOp::Eq, syn.name(&order), declared),
+            then: syn.block(straight),
+            els: Some(Box::new(syn.stmt(ast::StmtKind::Block(looped)))),
+        })];
         for s in stmts {
             self.stmt(&s, out);
         }
