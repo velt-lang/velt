@@ -522,6 +522,9 @@ struct FnLower<'c, 'h> {
     /// through `any` on its caller's behalf (`ANY_CALL_MODULES`): its calls through `any` throw
     /// what the callee throws, as velt_sema counts them (any_threw.rs).
     any_call_routes: bool,
+    /// The body of a function of a standard library module whose `catch` takes a conversion's
+    /// `TypeError` (`CAST_CATCH_MODULES`), routed as in a user body (any_not_fn.rs).
+    cast_routes: bool,
     /// Lowering the call of a slot that catches the callee's error (any_threw.rs
     /// `call_catching`): a `Proxy` method's error goes to its scope (`finish_ready_call`).
     slot_catch: bool,
