@@ -61,6 +61,8 @@ fn found_on(path: &OsStr) -> Option<Found> {
 pub(crate) struct Fast {
     /// The arguments, before the link's own.
     pub(crate) args: Vec<OsString>,
+    /// Whether the linker is lld (takes [`crate::startup_order`]'s list).
+    pub(crate) lld: bool,
     /// The directory made for this link ([`Found::VersionedLld`]), removed when the link is done.
     dir: Option<PathBuf>,
 }
@@ -85,10 +87,12 @@ fn fast_for(found: Found, temp: &Path) -> Option<Fast> {
     match found {
         Found::Mold => Some(Fast {
             args: flag("mold"),
+            lld: false,
             dir: None,
         }),
         Found::Lld => Some(Fast {
             args: flag("lld"),
+            lld: true,
             dir: None,
         }),
         Found::VersionedLld(program) => {
@@ -97,6 +101,7 @@ fn fast_for(found: Found, temp: &Path) -> Option<Fast> {
             prefix.push(&dir);
             Some(Fast {
                 args: vec![prefix, "-fuse-ld=lld".into()],
+                lld: true,
                 dir: Some(dir),
             })
         }

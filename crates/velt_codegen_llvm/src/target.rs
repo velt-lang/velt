@@ -234,6 +234,13 @@ impl Target {
         self.os == Os::Linux && self.has_neon()
     }
 
+    /// Whether an optimized object gets a section per function (clang's `-ffunction-sections`):
+    /// on Linux, where the release link puts the functions a program runs to start and idle first
+    /// (velt_link `startup_order`), which it can do only with a section of each function's own.
+    pub fn function_sections(&self) -> bool {
+        self.os == Os::Linux
+    }
+
     /// Whether every CPU code for this target runs on has Arm's dot-product instructions
     /// (`sdot`/`udot`, FEAT_DotProd): Apple arm64 (macOS), whose every CPU, M1 and later, has
     /// them. Other arm64 CPUs may lack them (ARMv8.2 made them optional).

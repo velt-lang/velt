@@ -45,6 +45,9 @@ pub(crate) fn compile_cached(
     if target.outline_atomics() {
         args.push("-moutline-atomics".into());
     }
+    if optimize && target.function_sections() {
+        args.push("-ffunction-sections".into());
+    }
     args.extend(["-", "-o", "-"].map(String::from));
     let key = cache.map(|_| object_key(&clang, clang_version().as_deref(), &args, &ir));
     if let (Some(cache), Some(key)) = (cache, &key) {
