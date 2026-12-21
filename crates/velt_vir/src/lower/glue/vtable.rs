@@ -220,9 +220,10 @@ impl Cx<'_> {
         let mut bytes = vec![0; 8 * n as usize];
         let at = (8 * (SLOT_CLASS_ID + HIDDEN)) as usize;
         bytes[at..at + 8].copy_from_slice(&id.to_le_bytes());
-        if let Some(tag) = tag {
+        if let (Some(tag), VtableKey::Impl(_, ty)) = (tag, key) {
             let at = (8 * (super::super::any::SLOT_TAG + HIDDEN)) as usize;
-            bytes[at..at + 8].copy_from_slice(&tag.to_le_bytes());
+            let word = tag | self.any_tag_extra(ty);
+            bytes[at..at + 8].copy_from_slice(&word.to_le_bytes());
         }
         if let Some(WeakSlot::Opaque) = weak {
             let at = (8 * (slot_weak + HIDDEN)) as usize;

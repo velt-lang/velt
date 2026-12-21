@@ -1738,8 +1738,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
 - The table of `any_impl` for a concrete type is its type descriptor (velt_vir `lower/any.rs`).
   Besides the hidden slots of every interface table it holds, at slot 0, the `typeof` tag (an
   integer: 0 `undefined`, 1 `null`, 2 boolean, 3 number, 4 string, 5 symbol, 6 function, 7
-  object), and at slots 1 to 4 the glue `AnyTruthy (data) -> bool`, `AnySame (a, b) -> bool`,
-  `AnyNumber (data) -> f64` (booleans, numbers and strings; every type's table when
+  object; its bits from 3 up are flags, the `typeof` tag is the word `& 7`: bit 3 (8) marks the
+  table of an array type `T[]`, so `x.length as number` reads the header without a box,
+  `lower/any_length.rs`), and at slots 1 to 4 the glue `AnyTruthy (data) -> bool`,
+  `AnySame (a, b) -> bool`, `AnyNumber (data) -> f64` (booleans, numbers and strings; every
+  type's table when
   `Boxing::any_number` is set, that is when the program has an `AnyToNumber`: `null` 0,
   `undefined` and objects `NaN`, a symbol Node's `TypeError`) and `AnyHash (data) -> u64` (agrees
   with SameValueZero: numbers of every width hash their value as a float). Tables are memoized
