@@ -177,6 +177,8 @@ pub(super) struct Graph {
     impls: FxHashMap<TyId, Vec<TyId>>,
     /// The interface types whose values were converted to each interface type.
     upcast_from: FxHashMap<TyId, Vec<TyId>>,
+    /// The built strict subclasses of each class (`Cx::built_subclasses`).
+    subclasses: FxHashMap<DefId, Vec<TyId>>,
 }
 
 impl Graph {
@@ -254,12 +256,14 @@ impl Cx<'_> {
     pub(super) fn cycle_graph(&mut self) -> (Graph, Vec<Vec<usize>>, Vec<Vec<usize>>) {
         let impls = self.iface_impl_types();
         let upcast_from = self.iface_upcasts();
+        let subclasses = self.built_subclasses();
         let mut g = Graph {
-            ephemerons: self.ephemeron_edges(&impls, &upcast_from),
+            ephemerons: self.ephemeron_edges(&impls, &upcast_from, &subclasses),
             frames: self.gen_frame_types(),
             envs: self.env_captures(),
             impls,
             upcast_from,
+            subclasses,
             ..Graph::default()
         };
         // Every counted block: objects of counted types, and the blocks counted whatever their
@@ -378,6 +382,7 @@ impl Cx<'_> {
         &mut self,
         impls: &FxHashMap<TyId, Vec<TyId>>,
         upcast_from: &FxHashMap<TyId, Vec<TyId>>,
+        subclasses: &FxHashMap<DefId, Vec<TyId>>,
     ) -> FxHashMap<TyId, Vec<TyId>> {
         let mut out: FxHashMap<TyId, Vec<TyId>> = FxHashMap::default();
         for t in self.table_types() {
@@ -393,7 +398,7 @@ impl Cx<'_> {
             }
             if let [k, v] = args[..] {
                 // The entry lives as long as the key object, whatever its dynamic type.
-                for kt in self.key_types(k, impls, upcast_from) {
+                for kt in self.key_types(k, impls, upcast_from, subclasses) {
                     push_new(out.entry(kt).or_default(), v);
                 }
             }
@@ -409,17 +414,12 @@ impl Cx<'_> {
         k: TyId,
         impls: &FxHashMap<TyId, Vec<TyId>>,
         upcast_from: &FxHashMap<TyId, Vec<TyId>>,
+        subclasses: &FxHashMap<DefId, Vec<TyId>>,
     ) -> Vec<TyId> {
         let mut out = vec![k];
         match self.kind(k) {
             TyKind::Adt(d, _) if self.is_class(k) && self.has_header(d) => {
-                for c in sorted(&self.facts.vtable_types) {
-                    if matches!(self.kind(c), TyKind::Adt(cd, _)
-                        if self.is_class(c) && self.strict_subclass(cd, d))
-                    {
-                        out.push(c);
-                    }
-                }
+                out.extend(subclasses.get(&d).map_or(&[][..], |v| &v[..]));
             }
             TyKind::Dyn(..) if self.is_dynamic(k) => {
                 out.extend(sorted(&self.facts.dyn_types));
@@ -529,6 +529,30 @@ impl Cx<'_> {
         self.intern(TyKind::Dyn(iface, args))
     }
 
+    /// For each class, the class types built with a table (`vtable_types`) that strictly extend it,
+    /// by type id: once per analysis, where asking each class node would sort and walk every
+    /// built class again (quadratic in the classes of a large program).
+    fn built_subclasses(&self) -> FxHashMap<DefId, Vec<TyId>> {
+        let mut out: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
+        for c in sorted(&self.facts.vtable_types) {
+            let TyKind::Adt(mut cd, _) = self.kind(c) else {
+                continue;
+            };
+            if !self.is_class(c) {
+                continue;
+            }
+            // Every class up `c`'s base chain, as `strict_subclass` walks it.
+            while let Some(b) = self.adt_def(cd).base {
+                let TyKind::Adt(bd, _) = self.kind(b) else {
+                    break;
+                };
+                out.entry(bd).or_default().push(c);
+                cd = bd;
+            }
+        }
+        out
+    }
+
     /// For each interface type, the interface types whose values were converted to it
     /// (`Upcast`).
     fn iface_upcasts(&self) -> FxHashMap<TyId, Vec<TyId>> {
@@ -614,7 +638,7 @@ impl Cx<'_> {
                     TyKind::Dyn(..) => out.push(Node::Iface(t)),
                     _ => {}
                 }
-                out.extend(self.owned_tys(t).into_iter().map(Node::Ty));
+                out.extend(self.owned_tys(g, t).into_iter().map(Node::Ty));
                 if let Some(vs) = g.ephemerons.get(&t) {
                     out.extend(vs.iter().copied().map(Node::Ty));
                 }
@@ -628,7 +652,7 @@ impl Cx<'_> {
     }
 
     /// The types a value of `t` owns directly, by its static type.
-    fn owned_tys(&mut self, t: TyId) -> Vec<TyId> {
+    fn owned_tys(&mut self, g: &Graph, t: TyId) -> Vec<TyId> {
         match self.kind(t) {
             // A `shared<T>` is a copy with an atomic count of its own.
             TyKind::Shared(_) => vec![],
@@ -666,13 +690,7 @@ impl Cx<'_> {
                     // subclass's fields hold. Only strict subclasses: "is a" is not "owns", and
                     // an edge to the class itself or to a base would close a cycle no object
                     // graph has.
-                    for c in sorted(&self.facts.vtable_types) {
-                        if matches!(self.kind(c), TyKind::Adt(cd, _)
-                            if self.is_class(c) && self.strict_subclass(cd, d))
-                        {
-                            tys.push(c);
-                        }
-                    }
+                    tys.extend(g.subclasses.get(&d).map_or(&[][..], |v| &v[..]));
                 }
                 tys
             }
