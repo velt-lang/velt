@@ -572,6 +572,15 @@ export function each(n: i32, each: (i: i32) => void): void {
   them instead of its prebuilt object; and the trampoline's hooks (`callbackEnter`, `Leave`,
   `Publish`) are checked only in a program that makes a `NativeCallback`
   (`Construct::NativeCallback`).
+- **Each stop names where the callback was made** (#4633): `... (the NativeCallback made at
+  path:line:col)`. Sema passes the `new` expression's location (`Intrinsic::SourceLocation`) to
+  `nativeCallbackOf`, and the slot keeps its three words (a constant string owns nothing) and
+  the generation it was registered with, written before the key is handed out, the generation
+  first (std/ffi/callback_sites.velt). A stop reads that generation, the words and the generation
+  again, and names the site only when both match its key: a stale pair called after another
+  callback took the slot names none, never the new callback's. The stops are cold functions
+  never inlined, so a call's way in runs the same code as without them. Making a callback pays
+  three stores for a static site (an inline one's third word, flagged in the generation, a fourth).
 - **Output before C**: a program that makes one publishes the calling thread's output before
   each of a package's C calls, as for `CFunction<F>` above (`hir::Program::c_callbacks`), so a
   closure on C's thread that ends the process keeps what was printed before (golden
