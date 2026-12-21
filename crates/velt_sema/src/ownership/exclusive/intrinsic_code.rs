@@ -100,6 +100,7 @@ pub(super) fn runs_program_code(i: I) -> Code {
         // drops (`DropDisposed` drops without the dispose hook); tests and reads of an `any`
         // that call no hook (`typeof`, strict equality, a checked conversion).
         I::ThrowLoc
+        | I::NativeThreads
         | I::StrConcat
         | I::StrLen
         | I::StrByteLen

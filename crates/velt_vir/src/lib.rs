@@ -285,6 +285,10 @@ pub struct LowerOptions<'a> {
     /// The counted types of the previous version of this program ([`lower_seeded`], `velt dev`):
     /// the first pass starts from them, so it is often the only one.
     pub counted_seed: Option<&'a CountedSeed>,
+    /// The most threads each C library's pool runs as the manifests set it (the root's
+    /// `nativeThreads`, else the package's `native.c.<lib>.threads`), by library name: what
+    /// `Intrinsic::NativeThreads` folds to (0 for a library not listed). Empty: none set.
+    pub native_threads: &'a [(String, usize)],
     /// The program runs in this process under the JIT (`velt dev`), not linked: a C variable is
     /// named by its own symbol, whose address the host resolves, also on Windows, where a linked
     /// program reaches it through the import library's `__imp_<name>` pointer (lower/c_global.rs).
