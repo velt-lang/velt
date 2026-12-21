@@ -9,3 +9,4 @@ optional target c,a,b
 index keys 1,2,x
 setters b=2 a=1
 overlap b,c,a 5
+literal order q,p

@@ -42,6 +42,11 @@ class Logged {
   }
 }
 
+interface F {
+  p: number;
+  q: number;
+}
+
 interface AB {
   a: number;
   b: number;
@@ -91,4 +96,8 @@ function main() {
 
   const r8 = Object.assign({} as Record<string, number>, { b: 1 }, parsed, { a: 5 });
   console.log("overlap", keys(r8), r8["a"]);
+
+  const f: F = { q: 1, p: 2 };
+  const r9 = Object.assign({} as Record<string, number>, f);
+  console.log("literal order", keys(r9));
 }

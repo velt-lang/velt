@@ -341,13 +341,20 @@ impl<'c, 'h> FnLower<'c, 'h> {
 }
 
 impl FnLower<'_, '_> {
-    /// `KeyOrderWord`: the key order word of `x` (module docs); its type's declaration order
-    /// when its objects carry none.
+    /// `KeyOrderWord`: the key order word of `x` (module docs); when its objects carry none, its
+    /// type's order: the one its literals agree on (key_order.rs), else its declaration's.
     pub(super) fn key_order_word(&mut self, x: &velt_sema::hir::Expr) -> Operand {
         let t = self.sub(x.ty);
         if self.cx.order_slot(t).is_none() || self.cx.is_class(t) {
             let n = self.cx.adt_field_tys(t).len().min(15) as u32;
-            return cint(order_word(&(0..n).collect::<Vec<_>>()) as i128, Ty::U64);
+            let listed = match self.cx.kind(t) {
+                TyKind::Adt(d, _) if !self.cx.is_class(t) => self.cx.key_order(d),
+                _ => None,
+            };
+            let mut fields: Vec<u32> = listed.unwrap_or_default();
+            fields.retain(|&i| i < n);
+            fields.extend((0..n).filter(|i| !fields.contains(i)).collect::<Vec<_>>());
+            return cint(order_word(&fields) as i128, Ty::U64);
         }
         let xp = self.place_expr(x);
         if self.dead() {

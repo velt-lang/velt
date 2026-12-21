@@ -64,4 +64,8 @@ function keys(r) {
 
   const r8 = Object.assign({}, { b: 1 }, parsed, { a: 5 });
   console.log("overlap", keys(r8), r8["a"]);
+
+  const f = { q: 1, p: 2 };
+  const r9 = Object.assign({}, f);
+  console.log("literal order", keys(r9));
 }
