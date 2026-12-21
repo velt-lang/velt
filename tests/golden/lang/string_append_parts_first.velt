@@ -85,6 +85,11 @@ function local(): void {
     t += esc(`${i}`) + "," + (i % 7 == 0) + ";";
   }
   console.log(t.length, t.slice(0, 40));
+  // The parts read the target variable.
+  let u = "u";
+  u += esc("<") + u + u.length;
+  u += num(1) + u;
+  console.log(u);
 }
 
 function fields(): void {
