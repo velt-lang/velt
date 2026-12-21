@@ -172,6 +172,12 @@ case " ${BENCHES[*]} " in
     ;;
 esac
 
+# The programs' temporary directory is this run's own: pr-bench runs the base and the head at once,
+# and a benchmark writing a fixed name under tmpdir() (stdport/fs_tree) had one run remove the
+# other's files.
+export TMPDIR="$OUT/tmp"
+mkdir -p "$TMPDIR"
+
 NODE_FILE="${OUT_FILE%.tsv}.node.tsv"
 : > "$OUT_FILE"
 : > "$NODE_FILE"

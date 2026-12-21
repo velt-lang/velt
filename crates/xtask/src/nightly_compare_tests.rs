@@ -179,7 +179,7 @@ fn run_nightly(name: &str, skip_unbuilt: bool) -> Option<(Output, String)> {
         "#!/bin/sh\n\
          [ \"$1\" = build ] || exit 0\n\
          case \"$5\" in *crash.velt) code=3 ;; *) code=0 ;; esac\n\
-         printf '#!/bin/sh\nexit %s\n' \"$code\" > \"$7\"\n\
+         printf '#!/bin/sh\necho \"$TMPDIR\" >> %s\nexit %s\n' \"$TMPDIRS_SEEN\" \"$code\" > \"$7\"\n\
          chmod +x \"$7\"\n",
     );
     script(
@@ -208,13 +208,25 @@ fn run_nightly(name: &str, skip_unbuilt: bool) -> Option<(Output, String)> {
         )
         .env("CARGO_TARGET_DIR", dir.join("target"))
         .env("VELT_STD", &std_dir)
-        .env("NIGHTLY_BENCHES", benches.join(" "));
+        .env("NIGHTLY_BENCHES", benches.join(" "))
+        // Where each benchmark program writes the TMPDIR it was given.
+        .env("TMPDIRS_SEEN", dir.join("tmpdirs"))
+        .env("TMPDIR", "/shared-tmp");
     if skip_unbuilt {
         cmd.arg("--skip-unbuilt");
     }
     let out = cmd.output().unwrap();
     let counts = std::fs::read_to_string(&out_file).unwrap_or_default();
+    let seen = std::fs::read_to_string(dir.join("tmpdirs")).unwrap_or_default();
+    let own = dir.join("target/bench-nightly/tmp").display().to_string();
     let _ = std::fs::remove_dir_all(&dir);
+    // Each program gets a temporary directory of the run's own: the pull request's check runs
+    // the base and the head at once, and a benchmark using a fixed name under tmpdir()
+    // (stdport/fs_tree) had one run delete the other's files.
+    assert!(!seen.is_empty(), "no program ran\n{}", text(&out));
+    for line in seen.lines() {
+        assert_eq!(line, own, "{}", text(&out));
+    }
     Some((out, counts))
 }
 
