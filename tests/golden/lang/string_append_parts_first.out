@@ -22,3 +22,11 @@ module throws at 2: mgm[grown]|&lt;3r[replaced][grown][grown]
 mgm[grown]|&lt;3r[replaced][grown][grown]p0gp1p2
 olds|&lt;1 / [new inner]
 hshtrue
+ag|a[grown]1.5,b
+ag|a[grown]1.5,bpb3true,[pushed]
+bpb3true,bpb3trues|[pushed]&lt;
+bpb3true1|bpb3trues|[pushed]&lt;1,bpb3trues|[pushed]&lt; 1
+element throws at 0: x,y
+element throws at 1: x,y
+element throws at 2: x,y
+x,yp0.p1xp23

@@ -134,7 +134,54 @@ function replacedHolder() {
   console.log(holder.label);
 }
 
+let xs = [];
+let at = 0;
+
+function growFirst() {
+  xs[0] += "[grown]";
+  return "g";
+}
+
+function pushOne() {
+  xs.push("[pushed]");
+  return "p";
+}
+
+function shiftOne() {
+  xs.shift();
+  return "s";
+}
+
+function next() {
+  at++;
+  return at;
+}
+
+/** Element targets: the text grows, extends or shifts the array, or throws. */
+function elements() {
+  xs = ["a", "b"];
+  xs[0] += growFirst() + "|" + xs[0] + 1.5;
+  console.log(xs.join(","));
+  xs[1] += pushOne() + xs[1] + xs.length + true;
+  console.log(xs.join(","));
+  xs[1] += shiftOne() + "|" + xs[1] + esc("<");
+  console.log(xs.join(","));
+  at = 0;
+  xs[at] += next() + "|" + xs[at] + at;
+  console.log(xs.join(","), at);
+  const parts = ["x", "y"];
+  for (let bad = 0; bad < 4; bad++) {
+    try {
+      parts[1] += part(0, bad) + "." + part(1, bad) + parts[0] + part(2, bad) + bad;
+    } catch (e) {
+      console.log(`element throws at ${bad}: ${parts.join(",")}`);
+    }
+  }
+  console.log(parts.join(","));
+}
+
 local();
 fields();
 moduleLet();
 replacedHolder();
+elements();
