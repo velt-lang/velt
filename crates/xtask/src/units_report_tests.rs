@@ -29,10 +29,8 @@ fn failures(name: &str, logs: &[(&str, &str)]) -> Option<Vec<(Option<String>, St
         eprintln!("skipping: no Python 3");
         return None;
     };
-    let dir = std::env::temp_dir().join(format!(
-        "xtask-units-report-{}-{name}",
-        std::process::id()
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("xtask-units-report-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     for (file, text) in logs {
@@ -153,15 +151,21 @@ fn each_failed_golden_is_named_once_with_its_failures() {
         "tests/golden/lang/b.velt passes: take it off golden_known_failing.txt (#56)"
     );
     // A known failure's report names a golden that did not fail the run.
-    assert!(!rows.iter().any(|r| r.0.as_deref() == Some("tests/golden/lang/known.velt")));
+    assert!(!rows
+        .iter()
+        .any(|r| r.0.as_deref() == Some("tests/golden/lang/known.velt")));
 }
 
 #[test]
 fn a_failed_log_naming_no_golden_is_reported_whole() {
-    let log = "error[E0425]: cannot find value `x` in this scope\nerror: could not compile `veltc`\n";
+    let log =
+        "error[E0425]: cannot find value `x` in this scope\nerror: could not compile `veltc`\n";
     let Some(rows) = failures(
         "unnamed",
-        &[("units-one-context.log", log), ("units-1of8.log", SHARD_LOG)],
+        &[
+            ("units-one-context.log", log),
+            ("units-1of8.log", SHARD_LOG),
+        ],
     ) else {
         return;
     };
