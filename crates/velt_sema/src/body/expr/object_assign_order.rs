@@ -20,22 +20,30 @@ use crate::hir::{self, AdtKind, TyId, TyKind};
 use crate::property_order::{array_index, symbol_key};
 
 impl FnCx<'_, '_> {
-    /// The copies of the keys of the source bound to `sname` (of type `sty`), each `(key,
-    /// statement)` in declaration order, added to `out`: in the order the source lists its keys
-    /// when its type's objects may list them in another order (module docs); one after another
+    /// The copies of the keys of the source bound to `sname` (of type `sty`) into a target of
+    /// type `tty` (`record`: a `Record`), each `(key, statement)` in declaration order, added to
+    /// `out`: in the order the source lists its keys when its type's objects may list them in
+    /// another order and the target shows the order (`order_shows`); one after another
     /// otherwise.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn copy_in_order(
         &mut self,
         sname: &str,
         sty: TyId,
+        tty: TyId,
+        record: bool,
         copies: Vec<(String, ast::Stmt)>,
         span: Span,
         out: &mut Vec<hir::Stmt>,
     ) {
         let plain = |k: &str| symbol_key(k).is_none() && array_index(k).is_none();
-        let fields = self.own_order_fields(sty);
-        let Some(fields) = fields.filter(|_| copies.iter().filter(|(k, _)| plain(k)).count() > 1)
-        else {
+        let keys: Vec<String> = (copies.iter())
+            .filter(|(k, _)| plain(k))
+            .map(|(k, _)| k.clone())
+            .collect();
+        let fields = (self.own_order_fields(sty))
+            .filter(|_| keys.len() > 1 && (record || self.order_shows(tty, &keys)));
+        let Some(fields) = fields else {
             for (_, s) in copies {
                 self.stmt(&s, out);
             }
@@ -66,8 +74,7 @@ impl FnCx<'_, '_> {
     /// nibble after the count (velt_vir `key_order_word.rs`): `let rest = order >> 4; let n =
     /// order & 15; while (n > 0) { const at = rest & 15; rest = rest >> 4; n = n - 1; if (at ==
     /// 0) copy ... else if ... }`. A field the copies don't name (one the target leaves out, an
-    /// array index) is skipped. A word of the declaration order copies them one after another,
-    /// with no loop.
+    /// array index) is skipped.
     fn copy_by_word(
         &mut self,
         syn: &Synth,
@@ -108,11 +115,6 @@ impl FnCx<'_, '_> {
         };
         let shr = |e: ast::Expr| syn.binary(ast::BinaryOp::Shr, e, int(4));
         let low = |e: ast::Expr| syn.binary(ast::BinaryOp::BitAnd, e, int(15));
-        // The copies one after another while the word is the declaration order's, as a literal
-        // that writes the keys in that order leaves it.
-        let straight: Vec<ast::Stmt> = copies.iter().map(|(_, c)| c.clone()).collect();
-        let declared =
-            (0..fields.len()).fold(fields.len() as u128, |w, i| w | (i as u128) << (4 + 4 * i));
         let mut chain: Option<Box<ast::Stmt>> = None;
         for (key, copy) in copies.into_iter().rev() {
             let Some(i) = fields.iter().position(|f| *f == key) else {
@@ -131,23 +133,14 @@ impl FnCx<'_, '_> {
             set(&n, syn.binary(ast::BinaryOp::Sub, syn.name(&n), int(1))),
         ];
         body.extend(chain.map(|c| *c));
-        let looped = syn.block(vec![
+        let stmts = [
             var(ast::VarKind::Let, &rest, shr(syn.name(&order))),
             var(ast::VarKind::Let, &n, low(syn.name(&order))),
             syn.stmt(ast::StmtKind::While {
                 cond: syn.binary(ast::BinaryOp::Gt, syn.name(&n), int(0)),
                 body: syn.block(body),
             }),
-        ]);
-        let declared = syn.expr(ast::ExprKind::Lit(ast::Lit::Int {
-            value: declared,
-            suffix: None,
-        }));
-        let stmts = [syn.stmt(ast::StmtKind::If {
-            cond: syn.binary(ast::BinaryOp::Eq, syn.name(&order), declared),
-            then: syn.block(straight),
-            els: Some(Box::new(syn.stmt(ast::StmtKind::Block(looped)))),
-        })];
+        ];
         for s in stmts {
             self.stmt(&s, out);
         }
@@ -186,6 +179,26 @@ impl FnCx<'_, '_> {
             is_await: false,
         });
         self.stmt(&lp, out);
+    }
+
+    /// Does the order the `keys` are copied into an object or class target of type `t` show? A
+    /// required field written keeps its place among its object's keys, so only through a setter
+    /// (which runs when its key is copied) or two optional fields that may become present (each
+    /// goes last as it does).
+    fn order_shows(&mut self, t: TyId, keys: &[String]) -> bool {
+        if keys.iter().any(|k| self.has_setter(t, k)) {
+            return true;
+        }
+        let TyKind::Adt(d, _) = self.cx.ty.kind(t) else {
+            return false;
+        };
+        let Some(a) = self.cx.adt(*d) else {
+            return false;
+        };
+        let optional = (a.fields.iter())
+            .filter(|f| f.optional && keys.contains(&f.name))
+            .count();
+        optional > 1
     }
 
     /// The field names of `t`, in declaration order, when its objects may list their keys in

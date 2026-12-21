@@ -369,7 +369,7 @@ impl FnCx<'_, '_> {
                 };
                 copies.push((key, stmt));
             }
-            self.copy_in_order(&sname, sty, copies, span, &mut lets);
+            self.copy_in_order(&sname, sty, tty, record, copies, span, &mut lets);
         }
         // The place itself, read after the writes, as the consumer wants it.
         let t_read = match &in_place {
