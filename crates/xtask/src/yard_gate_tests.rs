@@ -242,6 +242,13 @@ fn gates_step(result: impl Fn(&str) -> &'static str) -> (String, Vec<String>) {
 /// job waits for.
 #[test]
 fn the_ci_jobs_loop_over_the_gates_runs_in_bash() {
+    // On Windows the `bash` on PATH is WSL's launcher (System32\bash.exe), which GitHub's
+    // runners have no Linux for: it fails. The ci.yml steps this runs run on Linux runners,
+    // and so does this test.
+    if cfg!(windows) {
+        eprintln!("skipping on Windows: the ci.yml step runs on Linux");
+        return;
+    }
     let Some(bash) = ["bash"].into_iter().find(|b| {
         Command::new(b)
             .args(["-c", "true"])
