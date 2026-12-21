@@ -1,0 +1,213 @@
+// The shapes next to closure_writes_reread.velt's known callees, in one program: a closure in a
+// module `let`, a field, an array or a param, an async closure and a method writing `this`, with
+// the known ones alongside, each writing what its caller's caller reads again in a loop (#5375).
+
+class Part {
+  n: number = 0;
+}
+
+class Box {
+  part: Part = new Part();
+  count: number = 0;
+  bumpSelf(k: number): void {
+    this.count = this.count + k;
+    if (k === 0) {
+      this.part = new Part();
+    }
+    this.part.n = this.part.n + 1;
+  }
+}
+
+function bumpFn(b: Box, k: number): void {
+  b.count = b.count + k;
+  if (k === 0) {
+    b.part = new Part();
+  }
+  b.part.n = b.part.n + 1;
+}
+
+const viaConst = (b: Box, k: number): void => {
+  bumpFn(b, k);
+};
+
+const writesItself = (b: Box, k: number): void => {
+  b.count = b.count + k;
+  if (k === 0) {
+    b.part = new Part();
+  }
+  b.part.n = b.part.n + 1;
+};
+
+let viaLet = (b: Box, k: number): void => {
+  bumpFn(b, k);
+};
+
+class Holder {
+  f: (b: Box, k: number) => void = (b: Box, k: number): void => {
+    bumpFn(b, k);
+  };
+}
+
+const holder = new Holder();
+
+const writers: ((b: Box, k: number) => void)[] = [viaConst];
+
+const viaAsync = async (b: Box, k: number): Promise<void> => {
+  bumpFn(b, k);
+};
+
+function stepConst(b: Box, k: number): number {
+  const before = b.count + b.part.n;
+  viaConst(b, k);
+  return b.count + b.part.n - before;
+}
+
+function stepItself(b: Box, k: number): number {
+  const before = b.count + b.part.n;
+  writesItself(b, k);
+  return b.count + b.part.n - before;
+}
+
+function stepLiteral(b: Box, k: number): number {
+  const before = b.count + b.part.n;
+  ((x: Box, j: number): void => {
+    x.count = x.count + j;
+    x.part.n = x.part.n + 1;
+  })(b, k);
+  return b.count + b.part.n - before;
+}
+
+function stepLet(b: Box, k: number): number {
+  const before = b.count + b.part.n;
+  viaLet(b, k);
+  return b.count + b.part.n - before;
+}
+
+function stepField(b: Box, k: number): number {
+  const before = b.count + b.part.n;
+  holder.f(b, k);
+  return b.count + b.part.n - before;
+}
+
+function stepArray(b: Box, k: number): number {
+  const before = b.count + b.part.n;
+  writers[0](b, k);
+  return b.count + b.part.n - before;
+}
+
+function stepParam(b: Box, k: number, f: (b: Box, k: number) => void): number {
+  const before = b.count + b.part.n;
+  f(b, k);
+  return b.count + b.part.n - before;
+}
+
+function stepMethod(b: Box, k: number): number {
+  const before = b.count + b.part.n;
+  b.bumpSelf(k);
+  return b.count + b.part.n - before;
+}
+
+async function stepAsync(b: Box, k: number): Promise<number> {
+  const before = b.count + b.part.n;
+  await viaAsync(b, k);
+  return b.count + b.part.n - before;
+}
+
+function runConst(b: Box, rounds: number): number {
+  let total = 0;
+  for (let i = 0; i < rounds; i++) {
+    total += stepConst(b, i & 7);
+  }
+  return total;
+}
+
+function runItself(b: Box, rounds: number): number {
+  let total = 0;
+  for (let i = 0; i < rounds; i++) {
+    total += stepItself(b, i & 7);
+  }
+  return total;
+}
+
+function runLiteral(b: Box, rounds: number): number {
+  let total = 0;
+  for (let i = 0; i < rounds; i++) {
+    total += stepLiteral(b, i & 7);
+  }
+  return total;
+}
+
+function runLet(b: Box, rounds: number): number {
+  let total = 0;
+  for (let i = 0; i < rounds; i++) {
+    total += stepLet(b, i & 7);
+  }
+  return total;
+}
+
+function runField(b: Box, rounds: number): number {
+  let total = 0;
+  for (let i = 0; i < rounds; i++) {
+    total += stepField(b, i & 7);
+  }
+  return total;
+}
+
+function runArray(b: Box, rounds: number): number {
+  let total = 0;
+  for (let i = 0; i < rounds; i++) {
+    total += stepArray(b, i & 7);
+  }
+  return total;
+}
+
+function runParam(b: Box, rounds: number): number {
+  let total = 0;
+  for (let i = 0; i < rounds; i++) {
+    total += stepParam(b, i & 7, viaConst);
+  }
+  return total;
+}
+
+function runMethod(b: Box, rounds: number): number {
+  let total = 0;
+  for (let i = 0; i < rounds; i++) {
+    total += stepMethod(b, i & 7);
+  }
+  return total;
+}
+
+async function runAsync(b: Box, rounds: number): Promise<number> {
+  let total = 0;
+  for (let i = 0; i < rounds; i++) {
+    total += await stepAsync(b, i & 7);
+  }
+  return total;
+}
+
+function show(name: string, total: number, b: Box): void {
+  console.log(name, total, b.count, b.part.n);
+}
+
+async function main(): Promise<void> {
+  const a = new Box();
+  show("const", runConst(a, 2000), a);
+  const c = new Box();
+  show("itself", runItself(c, 2000), c);
+  const d = new Box();
+  show("literal", runLiteral(d, 2000), d);
+  const e = new Box();
+  show("let", runLet(e, 2000), e);
+  const h = new Box();
+  show("field", runField(h, 2000), h);
+  const m = new Box();
+  show("array", runArray(m, 2000), m);
+  const p = new Box();
+  show("param", runParam(p, 2000), p);
+  const f = new Box();
+  show("method", runMethod(f, 2000), f);
+  const g = new Box();
+  show("async", await runAsync(g, 2000), g);
+}
+
+main();

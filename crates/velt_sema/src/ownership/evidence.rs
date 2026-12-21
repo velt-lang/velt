@@ -210,16 +210,28 @@ impl Collector<'_, '_> {
     }
 
     /// Arguments of a call through a function value `callee` (see the module docs): one whose
-    /// closure this body knows (a local only ever holding it, or a module-level `const`) changes
-    /// what that closure changes, as a direct call would (#1836: `poke(this)` changes `this`);
-    /// any other may change anything it is given (weakly).
+    /// closure or function this body knows (a local only ever holding it, a module-level `const`,
+    /// the literal itself, a named function) changes what that callee changes, as a direct call
+    /// would (#1836: `poke(this)` changes `this`); any other may change anything it is given
+    /// (weakly).
+    ///
+    /// A param the known callee writes is weak evidence for the argument's root, and so is one a
+    /// direct call's callee writes without a mode (`written_params`): the write checks
+    /// (`exclusive::Stores::callees`) count such a call as running only known code, so nothing
+    /// else keeps a caller's param from being read-only (#5375: `run(b)` calling `step(b)`
+    /// calling `const bump = (b) => { b.count = … }` got `readonly frozen` on `run`'s `b`, and
+    /// `velt_opt` read `b.count` once around the loop). Not a mode change: a closure's params
+    /// take aliasing arguments (`part(a, a)`, a call inside a loop over a part of the argument).
     fn indirect_args(&mut self, callee: &Expr, args: &[Expr]) {
         let known = match &callee.kind {
             E::Local(l, _) => self.closures.get(l).copied(),
-            E::Global(g) if self.cx.frozen_reads => global_closure(self.cx, *g),
+            // Resolved in every program, as the write checks resolve it.
+            E::Global(g) => global_closure(self.cx, *g),
+            E::Closure(c) | E::FnRef(c, _) => Some(*c),
             _ => None,
         };
         let bits = known.map(|c| closure_changes(self.cx, c));
+        let writes = known.map_or(0, |c| written_params(self.cx, c));
         // A function value in a param is the caller's to check (the callback rule, so std's
         // `forEach` keeps reading what it walks); any other this body can't resolve to one
         // closure may change whatever it is given (#1836).
@@ -236,12 +248,10 @@ impl Collector<'_, '_> {
                 self.ev.deep.extend(r.iter().copied());
                 self.ev.modified.extend(r);
             }
-            // Weak evidence in every program, also for what a known closure changes: what reads
-            // `mutable` must not depend on whether the program reads a `shared` (`mutation`),
-            // which decides whether the closure is known at all, and a param a known closure
-            // writes is not read-only for the body (#5345: `readonly frozen` on `q` for
-            // `const KK = (q) => { q.c = … }; function r2(q) { KK(q); }`).
-            if !in_root_memory(a) {
+            // Weak evidence in every program, for a known callee what it writes: what reads
+            // `mutable` must not depend on whether the program reads a `shared` (`mutation`).
+            let written = i < 64 && writes & (1 << i) != 0;
+            if (bits.is_some() && !written) || !in_root_memory(a) {
                 continue;
             }
             if let Some(l) = place_root(a) {
@@ -432,7 +442,18 @@ impl VisitMut for Collector<'_, '_> {
                         self.ev.modified.extend(r);
                     }
                 }
+                // A param the callee writes without a mode (a closure's, or one written weakly)
+                // is written through the argument too (`indirect_args`, #5375).
+                let written = match std {
+                    true => 0,
+                    false => written_params(self.cx, *d),
+                };
                 for (i, a) in args.iter().enumerate().take(64) {
+                    if written & (1 << i) != 0 && !self.cx.is_copy(a.ty) && in_root_memory(a) {
+                        if let Some(l) = place_root(a) {
+                            self.ev.weak.insert(l);
+                        }
+                    }
                     if bits & (1 << i) != 0 && !self.cx.is_copy(a.ty) {
                         // Also what a call's result holds (`bump(s.m.get(k)!)` changes `s`).
                         let r = super::derived::roots(self.cx, a).locals;
@@ -533,6 +554,22 @@ fn closure_changes(cx: &Ctx, c: crate::hir::DefId) -> u64 {
         let params = f.params.iter().skip(f.captures.len()).take(64);
         for (k, p) in params.enumerate() {
             if f.body.locals[p.local.0 as usize].mutable {
+                bits |= 1 << k;
+            }
+        }
+    }
+    bits
+}
+
+/// Which params of closure or function `c` are written while borrowed (bit `k`: param `k`,
+/// `this` first): `LocalDef::mutable` on a `Borrow` param (a closure's own writes, weak
+/// evidence). A `BorrowMut` one changes the argument's mode instead.
+fn written_params(cx: &Ctx, c: crate::hir::DefId) -> u64 {
+    let mut bits = 0;
+    if let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] {
+        let params = f.params.iter().skip(f.captures.len()).take(64);
+        for (k, p) in params.enumerate() {
+            if p.mode == PassMode::Borrow && f.body.locals[p.local.0 as usize].mutable {
                 bits |= 1 << k;
             }
         }
