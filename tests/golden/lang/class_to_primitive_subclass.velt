@@ -1,0 +1,26 @@
+// A value whose static class has no `[Symbol.toPrimitive]` while a subclass declares one: the
+// class of the value held decides, for a template literal, `String(x)` and `+` (#5385).
+class Base {
+  toString(): string {
+    return "base";
+  }
+}
+class Derived extends Base {
+  [Symbol.toPrimitive](hint: string): string {
+    return `D<${hint}>`;
+  }
+}
+class Plain {}
+class PrimSub extends Plain {
+  [Symbol.toPrimitive](hint: string): number {
+    return 42;
+  }
+}
+function show(b: Base, n: Base | null, p: Plain): string {
+  return `${b} ${String(b)} ` + b + ` ${n} ` + n + ` ${p} ` + p;
+}
+console.log(show(new Derived(), new Derived(), new PrimSub()));
+console.log(show(new Base(), null, new Plain()));
+type U = Derived | string;
+const u: U = new Derived();
+console.log(`${u}`, "" + u);

@@ -267,6 +267,9 @@ pub(crate) struct Ctx<'m> {
     /// The classes that declare a `valueOf()` of their own, found when there were this many
     /// definitions (body/expr/concat_sub_value_of.rs).
     pub value_of_classes: (usize, Vec<DefId>),
+    /// The classes of the program that declare a `[Symbol.toPrimitive]`, found when there were
+    /// this many definitions (body/expr/to_primitive_text.rs).
+    pub to_primitive_classes: (usize, Vec<DefId>),
     /// The functions that may run code of the program not known where they are called, and the
     /// classes whose conversion to text, a number or JSON may run a hook (`toString`, `valueOf`,
     /// `[Symbol.toPrimitive]`, `toJSON`, inspect) of theirs, a base's or a subclass's: found by
