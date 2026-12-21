@@ -347,6 +347,54 @@ export function startFailed(): bool {
   return NO_MORE.load("relaxed") !== 0;
 }
 
+/**
+ * Before a task is pinned to worker `worker` (sched.velt `schedPinned`): a panic when there is no
+ * such worker, else starts the workers up to it that have not started (they start on demand,
+ * `startNext`). One that cannot start ends the program as a pin out of range does: its tasks
+ * would never run.
+ */
+export function startUpTo(g: usize, worker: i64): void {
+  const n = m.ld(g + t.E_COUNT);
+  if (worker < 0 || (worker as usize) >= n) {
+    outOfRange(worker, n);
+  }
+  const i = worker as usize;
+  if (i < m.load(g + t.E_STARTED) && !startFailed()) {
+    return;
+  }
+  startUpToSlow(g, i);
+}
+
+/** The runtime's message for a spawn pinned to worker `worker` of `n`. */
+function outOfRange(worker: i64, n: usize): never {
+  panic(
+    `spawn: worker ${worker} is out of range (the runtime has ${n} worker${n === 1 ? "" : "s"})`,
+  );
+}
+
+@noInline
+function startUpToSlow(g: usize, i: usize): void {
+  while (i >= m.load(g + t.E_STARTED) && !startFailed()) {
+    startNext(g, i + 1, m.load(g + t.E_TICKS), true);
+  }
+  // A worker whose thread did not start is away for good (`startNext`); so is every one after it.
+  const w = t.worker(i);
+  if (i < m.load(g + t.E_STARTED) && (m.load32(w + t.E_RETIRED) & t.R_AWAY) !== t.R_AWAY) {
+    return;
+  }
+  if (ex.exitDue()) {
+    // The program ends: no task runs any more.
+    return;
+  }
+  let n: usize = 0;
+  while (
+    n < m.load(g + t.E_STARTED) && (m.load32(t.worker(n) + t.E_RETIRED) & t.R_AWAY) !== t.R_AWAY
+  ) {
+    n++;
+  }
+  outOfRange(i as i64, n);
+}
+
 /** Starts the thread of worker block `w`: whether it started. */
 export function startThread(w: usize): bool {
   // SAFETY: `workerMain` is `@export`ed as `void* f(void*)`, what `pthread_create` calls.
