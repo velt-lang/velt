@@ -263,6 +263,18 @@ jobs:
       - name: build velt and its support archive
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         run: cargo build -p veltc -p velt_support
+      # The tcp and http programs open and close loopback connections for 20 minutes, and each
+      # closed client port waits in TIME_WAIT for minutes. Windows lends clients 16,384 ports
+      # (49152-65535) by default, and on 12-18 a run used them up: every tcp and http seed after
+      # the first few minutes failed to connect with os error 10048 ("only one usage of each
+      # socket address"). The runner's range is widened to 55,000 ports (10000-64999; Linux lends
+      # 28,232 by default, and its TIME_WAIT is 60 s, against Windows' 120-240 s).
+      - name: the client port range
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          netsh int ipv4 set dynamicport tcp start=10000 num=55000
+          netsh int ipv4 show dynamicport tcp
       - name: tests/stress/run.sh
         if: runner.os != 'Windows'
         shell: bash
