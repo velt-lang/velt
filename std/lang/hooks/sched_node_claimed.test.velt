@@ -1,0 +1,49 @@
+// velt/lang/hooks (tests): a task forgets the rejections it handled before its checkpoint
+// (sched_node_report.velt `claimedOff`, #1682), run by `velt test std/`: a loop that awaits only
+// settled promises reaches no checkpoint, so its list must not grow with every rejection it
+// handled. (A converted promise's: tests/golden/std/rejections_handled_dropped_before_checkpoint.)
+import { describe, expect, it } from "velt/test";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as nd from "velt/lang/hooks/sched_node";
+import * as t from "velt/lang/hooks/sched_task";
+
+/** The rounds of the loop: far more than the entries a list may keep. */
+const ROUNDS = 200;
+
+async function bad(n: number): Promise<number> {
+  throw new Error("x" + n);
+}
+
+/** The entries on the current task's list of rejections it has yet to report. */
+function listed(): usize {
+  const task = m.ld(t.exec() + t.E_CURRENT);
+  let n = m.ld(task + t.T_UNHANDLED);
+  let count: usize = 0;
+  while (n !== 0 && count < 100000) {
+    count++;
+    n = m.ld(n + nd.N_UNHANDLED_NEXT);
+  }
+  return count;
+}
+
+/** Awaits `ROUNDS` rejections and catches each: the rejections caught, and the entries left. */
+async function loop(): Promise<number[]> {
+  let caught = 0;
+  for (let i = 0; i < ROUNDS; i++) {
+    const b = bad(i);
+    try {
+      await b;
+    } catch (e) {
+      caught++;
+    }
+  }
+  return [caught, listed() as number];
+}
+
+describe("velt/lang/hooks the rejections a task handled before its checkpoint", () => {
+  it("are not kept for each awaited rejection", async () => {
+    const r = await loop();
+    expect(r[0]).toBe(ROUNDS);
+    expect(r[1] < 4).toBe(true);
+  });
+});
