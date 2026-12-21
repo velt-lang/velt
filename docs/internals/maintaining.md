@@ -188,7 +188,14 @@ not a reason for another round.
   code +1%), fails on `main` and opens, or comments on, the issue "nightly build-speed yardstick
   failed"; the budgets are written from the job's `yardstick` artifact with `yardstick.py
   --reuse --write-budgets`); fix failures first ("A red nightly" below). A dispatch on a branch
-  files no issue for either guard.
+  files no issue for either guard. Pull requests that change velt_syntax, velt_sema, velt_vir,
+  velt_opt or std run a part of it before merge (`pr-yardstick` in ci.yml,
+  `bench/compile/scale/yard_gate.py`, #5337): check and debug at 10k lines, head against base;
+  a stage more than 3% over the base fails, more than 0.5% warns, the budgets fail as in the
+  nightly, but only warn where the base is over them too (main's excess, the nightly's issue);
+  the label `ci:yardstick-accepted`, which only the owner or a maintainer gives,
+  accepts a head over the budgets when no stage grew more than 3% (re-run the job after adding
+  it); a growth past 3% is the owner's call. `ci:yardstick-100k` adds the debug build at 100k.
   An intended slowdown is accepted with `gh workflow run nightly -f only=bench -f
   bench_baseline=accept`. Run one part alone with `gh workflow run nightly -f only=stress` (or
   `gate`, `oracle`, `workerd`, `bench`, `yardstick`, `wasm`, `flake`, `cache`, `headers`, `units`).

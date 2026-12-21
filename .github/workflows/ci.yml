@@ -175,6 +175,9 @@ jobs:
       c_headers: ${{ steps.plan.outputs.c_headers }}
       # `true` when the change touches std/crypto or its constant-time check (`ct-counts`).
       ct_counts: ${{ steps.plan.outputs.ct_counts }}
+      # `true` when the change touches the compiler's front end, lowering, optimizer or std
+      # (`pr-yardstick`).
+      yardstick: ${{ steps.plan.outputs.yardstick }}
       # The parts of the `pr` matrix, and when every golden is selected the shards `pr-golden`
       # runs instead of its `golden` part (crates/xtask/src/pr_golden.rs; `[]`: none).
       pr_parts: ${{ steps.plan.outputs.pr_parts }}
@@ -805,17 +808,81 @@ jobs:
           VELT_CT_TESTS: "1"
         run: cargo test --workspace --test ct_counts -- --nocapture --test-threads 1
 
+  # The build-speed yardstick before merge (#5337): `velt check` and a debug build of the 10k-line
+  # program under callgrind, with the pull request's velt and std and with its base's
+  # (the merge commit's first parent), both measured by the head's yardstick
+  # (bench/compile/scale/yard_gate.py). A stage more than 3% over the base fails, more than 0.5%
+  # warns in the summary, and the head over the nightly's budgets fails as the nightly would,
+  # unless the base is over that budget too (main is: a warning, the nightly reports it).
+  # Labels, read when the job runs (a re-run keeps the event's labels): `ci:yardstick-accepted`,
+  # which only the owner or a maintainer gives, accepts a head over the budgets when no stage
+  # grew more than 3%; `ci:yardstick-100k` measures the debug build at 100k lines too, where a
+  # growth with the program's size shows (#5205: +2.3% at 10k, +8.8% at 100k). Only changes to the
+  # front end, the checker, lowering, the optimizer or std run it (crates/xtask/src/yardstick_gate.rs):
+  # about 9 minutes, two release builds and four measurements.
+  pr-yardstick:
+    needs: pr-plan
+    if: needs.pr-plan.outputs.yardstick == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: ./.github/actions/setup
+        with:
+          tools: false
+      - name: valgrind
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends valgrind
+      - name: labels
+        id: labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          labels=$(gh api "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels" --jq '.[].name')
+          echo "$labels"
+          echo "accepted=$(grep -qx 'ci:yardstick-accepted' <<<"$labels" && echo --accepted)" >> "$GITHUB_OUTPUT"
+          echo "sizes=$(grep -qx 'ci:yardstick-100k' <<<"$labels" && echo 10000,100000 || echo 10000)" >> "$GITHUB_OUTPUT"
+      - name: the yardstick's own tests
+        run: cargo test -p xtask --bin xtask -- yard_gate_tests yardstick_tests
+      - name: velt at the head and at the base (release)
+        run: |
+          cargo build --release -q -p veltc -p velt_support
+          git worktree add -q "$RUNNER_TEMP/base" HEAD^1
+          CARGO_TARGET_DIR="$RUNNER_TEMP/base-target" \
+            cargo build --release -q -p veltc -p velt_support --manifest-path "$RUNNER_TEMP/base/Cargo.toml"
+      - name: measure the base and the head
+        run: |
+          set -o pipefail
+          sizes=${{ steps.labels.outputs.sizes }}
+          VELT_STD="$RUNNER_TEMP/base/std" python3 bench/compile/scale/yardstick.py --modes check,debug \
+            --sizes "$sizes" --velt "$RUNNER_TEMP/base-target/release/velt" --out "$RUNNER_TEMP/ys-base"
+          VELT_STD="$PWD/std" python3 bench/compile/scale/yardstick.py --modes check,debug \
+            --sizes "$sizes" --velt target/release/velt --out "$RUNNER_TEMP/ys-head"
+      - name: head against base
+        run: |
+          python3 bench/compile/scale/yard_gate.py --base "$RUNNER_TEMP/ys-base" --head "$RUNNER_TEMP/ys-head" \
+            --md "$RUNNER_TEMP/gate.md" --github ${{ steps.labels.outputs.accepted }}
+      - name: summary
+        if: always()
+        run: |
+          [ -s "$RUNNER_TEMP/gate.md" ] && cat "$RUNNER_TEMP/gate.md" >> "$GITHUB_STEP_SUMMARY" || true
+
   ci:
     # Not for a run started by another label: its result would replace the real run's.
     if: always() && !(github.event.action == 'labeled' && github.event.label.name != 'ci:approved' && github.event.label.name != 'ci:full')
-    needs: [pr, pr-plan, pr-golden, pr-lint-os, pr-windows, queue-plan, queue, queue-golden, c-headers, c-struct-abi, ct-counts]
+    needs: [pr, pr-plan, pr-golden, pr-lint-os, pr-windows, queue-plan, queue, queue-golden, c-headers, c-struct-abi, ct-counts, pr-yardstick]
     runs-on: ubuntu-latest
     steps:
       - name: every gate that ran passed
         run: |
           for r in "${{ needs.pr.result }}" "${{ needs.pr-plan.result }}" "${{ needs.pr-golden.result }}" "${{ needs.pr-lint-os.result }}" \
             "${{ needs.pr-windows.result }}" "${{ needs.queue-plan.result }}" "${{ needs.queue.result }}" "${{ needs.queue-golden.result }}" \
-            "${{ needs.c-headers.result }}" "${{ needs.c-struct-abi.result }}" "${{ needs.ct-counts.result }}"; do
+            "${{ needs.c-headers.result }}" "${{ needs.c-struct-abi.result }}" "${{ needs.ct-counts.result }}" \
+            "${{ needs.pr-yardstick.result }}"; do
             case "$r" in success|skipped) ;; *) echo "a gate failed: $r"; exit 1 ;; esac
           done
       # Fail closed before approval: a pull request whose checks were skipped (no `ci:approved`
