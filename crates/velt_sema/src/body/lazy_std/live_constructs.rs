@@ -749,9 +749,7 @@ pub(super) fn note_program_code(
     if may_view(cx, &w.conversions[conversions..], &w.into_any[into_any..]) {
         cx.lazy.live.present |= Construct::View.bit();
     }
-    if (w.conversions[conversions..].iter()).any(|&t| crate::extra_keys::may_keep(cx, t)) {
-        cx.lazy.live.present |= Construct::ExtraKeys.bit();
-    }
+    cx.lazy.live.present |= crate::extra_keys::constructs(cx, &w.conversions[conversions..]);
     super::super::tuple_conversions::note_tuple_conversions(
         cx,
         &w.conversions[conversions..],
