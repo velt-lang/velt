@@ -139,7 +139,11 @@ export class Record<K, V> {
   /** `r`'s string-keyed entries (the hook `recordEntriesOf`; static: in no `any` table). */
   static [RECORD_ENTRIES_OF]<RK, RV>(r: Record<RK, RV>): Map<RK, RV> {
     recordViewSync(r);
-    return r.map();
+    const m = r.entries;
+    if (m == null) {
+      return new Map();
+    }
+    return m;
   }
 
   /** `r[k]` / `r.name` of an open record: the value, or `undefined` (the compiler calls it). */
@@ -150,7 +154,7 @@ export class Record<K, V> {
     if (recordShapedIs(this)) {
       return recordShapedGet(this, key);
     }
-    return this.map().get(key);
+    return this.entries == null ? undefined : this.entries!.get(key);
   }
 
   /** The symbol key `key` set to `value` (a spread's copy; the table made by the first). */
@@ -167,7 +171,7 @@ export class Record<K, V> {
 
   /** A literal-key record holds every key (sema checks literals; JSON checks documents). */
   [RECORD_AT](key: K): V {
-    return this.map()[MAP_AT](key);
+    return this.entries![MAP_AT](key);
   }
 
   /** `r[k] = v` / `r.name = v` (the compiler calls it). */
@@ -209,7 +213,10 @@ export class Record<K, V> {
 
   /** After JSON decoding (in document order): `unordered` when a key is an array index. */
   [RECORD_DECODED]() {
-    for (const k of this.map().keys()) {
+    if (this.entries == null) {
+      return;
+    }
+    for (const k of this.entries!.keys()) {
       if (arrayIndex(`${k}`) >= 0) {
         this.unordered = true;
         return;
@@ -230,7 +237,7 @@ export class Record<K, V> {
     if (at.length == 0) {
       return at;
     }
-    const live = this.map()[MAP_LIVE_POSITIONS]();
+    const live = this.entries![MAP_LIVE_POSITIONS]();
     const out: usize[] = [];
     for (const i of at) {
       out.push(live[i]);
@@ -248,7 +255,9 @@ export class Record<K, V> {
       recordShapedDelete(this, key);
       return true;
     }
-    this.map().delete(key);
+    if (this.entries != null) {
+      this.entries!.delete(key);
+    }
     return true;
   }
 
@@ -262,7 +271,9 @@ export class Record<K, V> {
       recordShapedDelete(this, key);
       return;
     }
-    mapDeleteFresh(this.map(), key);
+    if (this.entries != null) {
+      mapDeleteFresh(this.entries!, key);
+    }
   }
 
   /**
@@ -284,7 +295,7 @@ export class Record<K, V> {
     if (recordShapedIs(this)) {
       return recordShapedHas(this, key);
     }
-    return this.map().has(key);
+    return this.entries != null && this.entries!.has(key);
   }
 
   /**
@@ -326,7 +337,7 @@ export class Record<K, V> {
       // From a view, as in Node: its own keys, then each key's descriptor, value and write.
       recordCopyFromView(this, other);
     } else {
-      const copied = !recordViewIs(this) && mapCopyFrom(this.map(), other.map());
+      const copied = !recordViewIs(this) && (other.entries == null || mapCopyFrom(this.map(), other.entries!));
       if (copied) {
         // Into a record that never held a key: the same entries, order and array-index keys.
         this.unordered = this.unordered || other.unordered;
@@ -377,7 +388,7 @@ export class Record<K, V> {
   /** The number of keys. */
   [RECORD_SIZE](): usize {
     recordViewSync(this);
-    return this.map().size;
+    return this.entries == null ? 0 : this.entries!.size;
   }
 
   /** `Object.create(null)`: this record has no prototype (marked in its map). */
@@ -405,14 +416,17 @@ export class Record<K, V> {
     if (recordShapedIs(this)) {
       return recordShapedKeyNames(this);
     }
+    if (this.entries == null) {
+      return [];
+    }
     if (!this.unordered) {
-      return mapKeyNames(this.map());
+      return mapKeyNames(this.entries!);
     }
     const at = this[RECORD_PERM]();
     if (at.length == 0) {
-      return mapKeyNames(this.map());
+      return mapKeyNames(this.entries!);
     }
-    const keys = mapKeys(this.map());
+    const keys = mapKeys(this.entries!);
     const out: string[] = [];
     for (const i of at) {
       out.push(`${keys[i]}`);
@@ -423,7 +437,10 @@ export class Record<K, V> {
   /** `Object.values(r)` (the compiler calls it). */
   [RECORD_VALUES](): V[] {
     recordViewSync(this);
-    const values = mapValues(this.map());
+    if (this.entries == null) {
+      return [];
+    }
+    const values = mapValues(this.entries!);
     if (!this.unordered) {
       return values;
     }
@@ -441,7 +458,10 @@ export class Record<K, V> {
   /** `Object.entries(r)` (the compiler calls it). */
   [RECORD_ENTRIES](): [K, V][] {
     recordViewSync(this);
-    const entries = mapEntries(this.map());
+    if (this.entries == null) {
+      return [];
+    }
+    const entries = mapEntries(this.entries!);
     if (!this.unordered) {
       return entries;
     }
