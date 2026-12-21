@@ -93,6 +93,10 @@ fn runs_of(
     outs
 }
 
+/// The most runs of the off-home program before one must have served some off home: at the
+/// busiest rate seen, 33 runs of 80 with none, all 30 have none about once in 10^11.
+const OFF_HOME_RUNS: usize = 30;
+
 /// A connection's task homed on worker 1, not pinned, answers 200 requests, with idle workers
 /// between them. The worker in the outer reactor delivers worker 1's events while worker 1 sleeps
 /// on its word and runs the task itself: some requests are served off its home (none without the
@@ -106,23 +110,32 @@ fn runs_of(
 /// another worker, which served the rest off home (13 runs of 1200 with 4 workers on 2 busy
 /// cores, each with `rescues=1`; none of 1200 without the rescue, #4867). The runs with it keep
 /// the monitor: it wakes a worker to wait in the outer reactor when every worker sleeps on its word.
+///
+/// A run whose connection's worker waited in the outer reactor every time serves all on its home:
+/// on a busy macOS machine 18 to 33 runs of 80 did (#5395), so five runs could all be such runs
+/// (a train failed with five). The runs go on past five until one serves some off home, up to
+/// [`OFF_HOME_RUNS`]: an outer reactor that never runs the task elsewhere fails all of them.
 #[test]
 fn a_sleeping_workers_connection_runs_on_the_worker_that_waits_for_all() {
     let dir = test_dir::TestDir::new();
-    let src = SRC_OFF_HOME;
+    runs(dir.path(), "off_home", SRC_OFF_HOME, "1", &[], 0);
+    let exe = dir.path().join("off_home");
     for threads in ["2", "4"] {
-        let outs = runs(dir.path(), "off_home", src, threads, &[], 5);
-        for out in &outs {
+        let mut outs = Vec::new();
+        while outs.len() < OFF_HOME_RUNS
+            && (outs.len() < 5 || !outs.iter().any(|o| o == "served 200, off home some\n"))
+        {
+            let out = runs_of(&exe, "off_home", threads, &[], 1).remove(0);
             assert!(
                 out.starts_with("served 200, off home "),
                 "{threads} workers: {out}"
             );
+            outs.push(out);
         }
-        // A run whose connection's worker waited in the outer reactor every time serves all on its
-        // home (seen under load with other tests running): some run of five does not.
         assert!(
             outs.iter().any(|o| o == "served 200, off home some\n"),
-            "{threads} workers: {outs:?}"
+            "{threads} workers, {} runs: {outs:?}",
+            outs.len()
         );
     }
     // Without it: `VELT_SCHED_LEAD=0`, and not asked for (empty, as unset: it is opt-in, #4540).
@@ -131,7 +144,7 @@ fn a_sleeping_workers_connection_runs_on_the_worker_that_waits_for_all() {
         for out in runs(
             dir.path(),
             "off_home",
-            src,
+            SRC_OFF_HOME,
             "4",
             &[("VELT_SCHED_LEAD", lead), ("VELT_RESCUE", "0")],
             2,
