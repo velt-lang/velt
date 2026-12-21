@@ -29,6 +29,7 @@ extern crate self as velt_sema;
 pub mod console_format;
 pub mod hir;
 pub mod js_protos;
+pub mod lazy_bodies;
 
 mod absent_fields;
 mod added_define_fns;
@@ -171,6 +172,7 @@ mod recursive_aliases;
 mod recursive_unions;
 mod replaced_holders;
 mod resolve;
+mod resolve_typed_arrays;
 mod rest_tuples;
 mod rounds;
 mod script_locals;

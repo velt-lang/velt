@@ -18,7 +18,7 @@ structs! {
     Param { local, ty, mode }
     Capture { outer, inner, mode, share }
     Body { locals, block }
-    LocalDef { name, ty, mutable, boxed, weak, span }
+    LocalDef { name, ty, mutable, boxed, weak, cursor, span }
     ExternFnDef { name, symbol, params, ret, is_async, host, c, is_decorator, span }
     CImport { library, errno, params, ret, variadic }
     HostImport { module, params, ret }
@@ -125,7 +125,7 @@ enums! {
         3 => Return(a),
         4 => If { cond, then, els },
         5 => While { label, cond, body, step },
-        6 => ForOf { label, binding, iter, body, consume, share_elems },
+        6 => ForOf { label, binding, iter, body, consume, share_elems, elems_stay },
         7 => Try { body, catch, finally },
         8 => Break(a),
         9 => Continue(a),
@@ -641,7 +641,9 @@ enums! {
         253 => IsRestWrapper,
         254 => RestOf,
         255 => RecordViewProxy,
-        // Free: 175; the next new one is 256 (a tag is a `u16`, #4702).
+        263 => NativeThreads,
+        // Free: 175 and 256-262 (claimed by the record shapes, #379); the next new one is 264 (a
+        // tag is a `u16`, #4702).
     }
 }
 

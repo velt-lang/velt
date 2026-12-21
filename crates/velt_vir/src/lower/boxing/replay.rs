@@ -84,6 +84,7 @@ impl Facts {
         take(&mut self.object_types, &mut out.object_types, &one);
         take(&mut self.proxy_targets, &mut out.proxy_targets, &one);
         take(&mut self.proxy_casts, &mut out.proxy_casts, &two);
+        take(&mut self.proxy_reads, &mut out.proxy_reads, &two);
         take(
             &mut self.array_view_targets,
             &mut out.array_view_targets,
@@ -166,7 +167,12 @@ impl Facts {
         ] {
             v.extend(s.iter().copied());
         }
-        for s in [&other.projections, &other.upcasts, &other.proxy_casts] {
+        for s in [
+            &other.projections,
+            &other.upcasts,
+            &other.proxy_casts,
+            &other.proxy_reads,
+        ] {
             v.extend(s.iter().flat_map(|p| [p.0, p.1]));
         }
         for (key, _, targs) in &other.closure_envs {
@@ -216,10 +222,11 @@ impl Facts {
         for (to, from) in sets {
             to.extend(from.iter().map(m));
         }
-        let pairs: [PairSets; 3] = [
+        let pairs: [PairSets; 4] = [
             (&mut self.projections, &other.projections),
             (&mut self.upcasts, &other.upcasts),
             (&mut self.proxy_casts, &other.proxy_casts),
+            (&mut self.proxy_reads, &other.proxy_reads),
         ];
         for (to, from) in pairs {
             to.extend(from.iter().map(|p| (m(&p.0), m(&p.1))));

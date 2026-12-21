@@ -11,7 +11,8 @@ export const pkg: Package = {
   dependencies: { json: "1.2", "my-util": { path: "../util" }, http: { version: "0.3" } },
   paths: { "@app/*": "src/*" },
   jsx: { importSource: "sigx" },
-  native: { targets: ["x86_64-unknown-linux-gnu"], c: { x: { sources: ["native/x.c"], unchecked: true } } },
+  native: { targets: ["x86_64-unknown-linux-gnu"], c: { x: { sources: ["native/x.c"], unchecked: true, threads: 2 } } },
+  nativeThreads: { x: 3 },
   build: { cpu: "x86-64-v3" },
 };
 "#;
@@ -486,4 +487,34 @@ fn a_manifest_with_the_old_name_is_found_and_told_to_rename() {
     std::fs::write(tmp.path().join(MANIFEST_FILE), renamed).unwrap();
     let read = Manifest::from_dir(tmp.path());
     assert!(read.is_ok(), "{read:?}");
+}
+
+/// A C library's `threads` and the root's `nativeThreads`: whole numbers from 1 to 4096.
+#[test]
+fn pool_sizes_are_whole_numbers_from_one() {
+    let m = Manifest::parse(FULL).unwrap();
+    let x = &m.c_libraries.as_ref().unwrap()["x"];
+    assert_eq!(x.threads, Some(2));
+    assert_eq!(m.native_threads, BTreeMap::from([("x".to_string(), 3)]));
+    let json = m.to_json().to_string();
+    assert!(json.contains("\"nativeThreads\":{\"x\":3}"), "{json}");
+    assert!(json.contains("\"threads\":2"), "{json}");
+    for bad in ["0", "4097", "1.5", "\"2\""] {
+        let lib = format!(
+            "export const pkg: Package = {{ name: \"a\", version: \"1.0.0\", native: {{ c: {{ x: {{ system: {{ default: \"x\" }}, threads: {bad} }} }} }} }};"
+        );
+        let err = Manifest::parse(&lib).unwrap_err().to_string();
+        assert!(
+            err.contains("`threads` must be a whole number from 1 to 4096"),
+            "{bad}: {err}"
+        );
+        let root = format!(
+            "export const pkg: Package = {{ name: \"a\", version: \"1.0.0\", nativeThreads: {{ x: {bad} }} }};"
+        );
+        let err = Manifest::parse(&root).unwrap_err().to_string();
+        assert!(
+            err.contains("`nativeThreads.x` must be a whole number"),
+            "{bad}: {err}"
+        );
+    }
 }

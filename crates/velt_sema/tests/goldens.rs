@@ -651,6 +651,7 @@ fn goldens_with_real_parser() {
             ast,
             imports: vec![],
             jsx_runtime: None,
+            lazy_bodies: Default::default(),
         };
         let (p, d) = velt_sema::check(&[m], 0);
         let err_file = f.with_extension("err");

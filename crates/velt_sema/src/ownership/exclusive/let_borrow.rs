@@ -174,8 +174,22 @@ fn check_let(
             || group(u.place.root).is_some_and(|g| group(place.root) == Some(g));
         same && replaces_on_the_way(paths, &as_root, &place)
     };
+    // A `push` to the array the place is an element of (`const cur = queue[head]` with
+    // `queue.push(nb)` below) leaves the element as it is: it adds one, and may move them all
+    // to a larger buffer, but the local holds the element's object, a class instance, which
+    // no push releases.
+    let element_object = col.cx.class_of(init.ty).is_some();
+    let pushed_beside = |u: &Use| {
+        u.grows
+            && element_object
+            && u.place.root == place.root
+            && place.proj.len() == u.place.proj.len() + 1
+            && place.proj.starts_with(&u.place.proj)
+            && place.proj.last() == Some(&Proj::Index)
+    };
     let changes = |u: &Use| match u.access {
         Access::Shared => read_replaced(u),
+        _ if pushed_beside(u) => false,
         _ => contains(&u.place, &place) || beside(u),
     };
     let by_value = !uses.iter().any(changes);
@@ -256,6 +270,7 @@ fn call_arg_stores(
                     capture: None,
                     identity: false,
                     inside: false,
+                    grows: false,
                 });
             }
             self.1.insert(x.span, paths);
@@ -603,6 +618,7 @@ impl ValueCalls<'_, '_, '_> {
                 capture: None,
                 identity: false,
                 inside: false,
+                grows: false,
             });
         }
     }

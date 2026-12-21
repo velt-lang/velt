@@ -130,6 +130,10 @@ fn a_panic_in_a_c_function_pointer_does_not_unwind_into_c() {
 mod c_str;
 
 #[cfg(unix)]
+#[path = "c_callbacks/misuse.rs"]
+mod misuse;
+
+#[cfg(unix)]
 mod native {
     use super::*;
 
@@ -296,7 +300,7 @@ void h_maybe_thread(maybe_note_fn f, void *ctx) {
 int32_t h_maybe_name(maybe_name_fn f) { return f(0) * 1000 + f("beta"); }
 "#;
 
-    const LIB: &str = r#"import { CFunction, CStr, CallbackContext, NativeCallback } from "velt/ffi";
+    pub(super) const LIB: &str = r#"import { CFunction, CStr, CallbackContext, NativeCallback } from "velt/ffi";
 import { channel } from "velt/sync";
 
 type Each = (i: i32, ctx: CallbackContext) => void;
@@ -561,6 +565,22 @@ export function callAfterDispose(): i32 {
     h_keep(cb.fn, cb.context);
   }
   cb[Symbol.dispose]();
+  // SAFETY: as above.
+  return unsafe { h_fire(1) };
+}
+
+/**
+ * As `callAfterDispose`, after another callback took the disposed one's slot: C calls the stale
+ * pair.
+ */
+export function callAfterReuse(): i32 {
+  const cb = new NativeCallback<Map>((x) => x + 1);
+  // SAFETY: wrong on purpose: C keeps the pair, and calls it after `cb` is disposed.
+  unsafe {
+    h_keep(cb.fn, cb.context);
+  }
+  cb[Symbol.dispose]();
+  using next = new NativeCallback<Map>((x) => x + 2);
   // SAFETY: as above.
   return unsafe { h_fire(1) };
 }
@@ -904,29 +924,6 @@ function main() {
 "#;
         for out in check(main, 0) {
             assert!(out.starts_with("18 row 7\n"), "{out}");
-        }
-    }
-
-    #[test]
-    fn misuse_stops_the_program_with_a_message() {
-        for (call, message) in [
-            (
-                "callAfterDispose()",
-                "C called a NativeCallback after it was disposed",
-            ),
-            (
-                "reenter()",
-                "was called again while it ran on the same thread",
-            ),
-            (
-                "mapOnCThread(1, (x) => x)",
-                "a C thread called a NativeCallback whose function returns a value",
-            ),
-        ] {
-            let main = format!("import {{ callAfterDispose, mapOnCThread, reenter }} from \"h\";\n\nfunction main() {{\n  console.log({call});\n}}\n");
-            for out in check(&main, 101) {
-                assert!(out.contains(message), "{call}:\n{out}");
-            }
         }
     }
 

@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x21";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x22";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -112,7 +112,7 @@ unit_fields! {
     skip: [
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
         modules, root, gen, units, wasm32, import_targets, unit_imports, loads,
-        loads_added, unit_base, both_std_end, program_walk, unit_glue, units_stage,
+        loads_added, unit_base, both_std_end, program_walk, copies_checked, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
         never_call_memo,
         missing_hooks,
@@ -137,7 +137,7 @@ unit_fields! {
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, primitive_statics, classes_below, groups,
         shared_memo, pure_fns, subclasses, native_libraries, value_of_classes,
         decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs, erase_twins,
-        adt_defs, ordered_classes,
+        prelude_classes, adt_defs, ordered_classes,
     ],
     empty: [
         // State within one pass or one body's check, empty when a unit is finished.

@@ -786,4 +786,11 @@ pub enum Intrinsic {
     /// integer literals in range (sema checks them), so they are part of the operation: lowering
     /// calls the `velt_simd_<T>_shuffle_<i0>_<i1>…` extern (`velt_vir::simd`).
     SimdShuffle(super::SimdTy, [u8; 16]),
+    /// `(library: string) -> usize` (`nativeThreads`, velt/ffi's async C calls, #2187 step 6b):
+    /// the most threads the pool of C library `library` runs as the manifests set it (the
+    /// root's `nativeThreads`, else the package's `native.c.<lib>.threads`), 0 where neither
+    /// does. Lowering folds it to a constant from `LowerOptions::native_threads`; `library` is the
+    /// string literal sema writes in an async C function's wrapper (`collect/c_async.rs`), and
+    /// any other argument gives 0. Additive.
+    NativeThreads,
 }

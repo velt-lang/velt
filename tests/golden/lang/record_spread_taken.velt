@@ -1,0 +1,109 @@
+// check: no leaks
+// check: heap blocks at most 15000
+// `{ ...r }` of a `Record<string, V>`, the literal's only property, gives `r` itself where no other
+// reference reaches it (std's `recordFromSpread`, #379) and copies it everywhere else, as Node
+// always does: what each case prints shows the two records are separate wherever both live on.
+// This program defines no properties on records (record_spread_taken_defined.velt does).
+
+function split(props: Record<string, any>): Record<string, any> {
+  const { children, key, ...rest } = props;
+  // `rest` is not used again: the spread takes it.
+  return { ...rest };
+}
+
+function keepBoth(props: Record<string, any>): [Record<string, any>, Record<string, any>] {
+  const { key, ...rest } = props;
+  const copy: Record<string, any> = { ...rest };
+  copy.added = true;
+  rest.other = 1;
+  return [rest, copy];
+}
+
+// A record a weak reference reaches is not taken: the spread is another object, as in Node.
+const seen = new WeakMap<object, number>();
+const kept = new WeakSet<object>();
+
+function weakly(props: Record<string, number>): [boolean, boolean, boolean] {
+  const { a, ...rest } = props;
+  seen.set(rest, 1);
+  kept.add(rest);
+  const w = new WeakRef(rest);
+  const c: Record<string, number> = { ...rest };
+  c.z = 5;
+  const d = w.deref();
+  return [seen.has(c), kept.has(c), d !== undefined && d.z === 5];
+}
+
+// A record made by `Object.create(null)`, spread at its last use: the spread has
+// `Object.prototype`, so it is a copy though nothing else holds the source.
+function bareSpread(): Record<string, number> {
+  const bare = Object.create(null) as Record<string, number>;
+  bare.n = 1;
+  return { ...bare };
+}
+
+// A record viewed through an `any`, spread at its last use: the spread is a record of its own,
+// and writing it leaves the `any`'s object as it was.
+function viewSpread(src: any): Record<string, any> {
+  const v = src as Record<string, any>;
+  return { ...v };
+}
+
+class Holder {
+  r: Record<string, number> = { a: 1, b: 2 };
+}
+
+function main() {
+  // Taken: the rest of a destructuring spread right after.
+  const made = split({ a: 1, children: [1, 2], key: "k", b: "two", 3: "three", 1: "one" });
+  console.log(Object.keys(made), JSON.stringify(made));
+
+  // Copied: the source is used again after the spread.
+  const [rest, copy] = keepBoth({ key: "k", x: 1 });
+  console.log(JSON.stringify(rest), JSON.stringify(copy));
+
+  // Copied: another variable holds the record.
+  const base: Record<string, number> = { p: 1 };
+  const alias = base;
+  const spread: Record<string, number> = { ...base };
+  spread.p = 2;
+  console.log(base.p, alias.p, spread.p);
+
+  // Copied: a field of an object.
+  const h = new Holder();
+  const fromField: Record<string, number> = { ...h.r };
+  fromField.a = 10;
+  console.log(h.r.a, fromField.a);
+
+  // A record made by `Object.create(null)`, read again after the spread.
+  const bare = Object.create(null) as Record<string, number>;
+  bare.n = 1;
+  const proto: Record<string, number> = { ...bare };
+  console.log("toString" in bare, "toString" in proto, proto.n);
+  const p = bareSpread();
+  console.log("toString" in p, p.n);
+
+  const o: any = { a: 1 };
+  const v = viewSpread(o);
+  v.b = 2;
+  console.log(JSON.stringify(o), JSON.stringify(v));
+
+  // In a loop: each round's record is taken, the last one is kept.
+  let last: Record<string, number> = {};
+  for (let i = 0; i < 1000; i++) {
+    const { drop, ...kept } = { drop: i, v: i, w: i * 2 } as Record<string, number>;
+    last = { ...kept };
+  }
+  console.log(JSON.stringify(last));
+
+  console.log(weakly({ a: 1, b: 2 }));
+
+  // A closure keeps a record; a spread of it from outside copies.
+  const captured: Record<string, number> = { c: 1 };
+  const read = () => captured.c;
+  const out: Record<string, number> = { ...captured };
+  out.c = 9;
+  console.log(read(), out.c);
+}
+
+main();
