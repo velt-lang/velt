@@ -14,7 +14,9 @@
 //! two arguments are `Intrinsic::NativeCallbackTrampoline` and `NativeCallbackDrain` of the closure
 //! (held in a temporary, read as a borrow, never evaluated by them): the C functions lowering
 //! builds for `F` and the closure's type `C` (velt_vir `lower/c_callback.rs`). The closure moves
-//! into the call, which transfers it as a channel send does.
+//! into the call, which transfers it as a channel send does. Its last argument is where the
+//! callback is made (`Intrinsic::SourceLocation` of the `new`), which the stops of its misuse
+//! name (#4633).
 
 use velt_common::{std_hook, Diagnostic, Span};
 use velt_syntax::ast;
@@ -258,6 +260,13 @@ impl FnCx<'_, '_> {
         let tramp = entry(self, Intrinsic::NativeCallbackTrampoline);
         let drain = entry(self, Intrinsic::NativeCallbackDrain);
         let queueable = matches!(self.cx.ty.kind(ret), TyKind::Unit);
+        // Where the callback is made, which the stops of its misuse name (#4633).
+        let site = H::Call {
+            callee: Callee::Intrinsic(Intrinsic::SourceLocation),
+            args: vec![],
+        };
+        let str_ty = self.cx.ty.str_;
+        let site = self.mk(site, str_ty, span);
         let call_args = vec![
             tramp,
             drain,
@@ -267,6 +276,7 @@ impl FnCx<'_, '_> {
             capacity,
             self.mk(H::Lit(Lit::Int(taken.len() as u128)), usize_ty, at),
             bytes,
+            site,
         ];
         let ty = self.cx.ty.intern(TyKind::Adt(d, vec![f]));
         let call = self.mk(

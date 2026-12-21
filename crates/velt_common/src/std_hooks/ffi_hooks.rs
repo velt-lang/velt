@@ -18,7 +18,7 @@ macro_rules! with_ffi_hooks {
             ffi_c_function_type => ffi_c_function, "CFunction", type_kind;
             // ffi/native_callback.velt, ffi/callback_slots.velt: `NativeCallback<F>` (#2187 step 5).
             /// `new NativeCallback<F>(closure)` as sema makes it (velt_sema `body/expr/native_callback.rs`).
-            ffi_native_callback_of => ffi_native_callback, "nativeCallbackOf", sig(<A, B>(usize, usize, move B, bool, bool, usize, usize, usize) -> NativeCallback(A));
+            ffi_native_callback_of => ffi_native_callback, "nativeCallbackOf", sig(<A, B>(usize, usize, move B, bool, bool, usize, usize, usize, &string) -> NativeCallback(A));
             /// A trampoline's first step (velt_vir `lower/c_callback.rs`): the slot, a queued entry + 1, or 0.
             ffi_callback_enter => ffi_callback_slots, "callbackEnter", sig((usize, usize) -> usize), lowered, constructs(NativeCallback);
             /// A queued call whose `CStr` arguments were sized: its entry + 1, or 0.
