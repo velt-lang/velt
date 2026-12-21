@@ -26,6 +26,10 @@ declare c("c") function mi_collect(force: bool): void;
 
 /** mimalloc's `mi_option_arena_eager_commit`. */
 const ARENA_EAGER_COMMIT: i32 = 4;
+/** mimalloc's `mi_option_arena_reserve`, in KiB. */
+const ARENA_RESERVE: i32 = 23;
+/** The first arena's size in KiB: 64 MiB. mimalloc doubles it every 8 arenas. */
+const ARENA_RESERVE_KIB: i64 = 64 * 1024;
 
 /** The alignment of every `mi_malloc` block. */
 const MIN_ALIGN: u64 = 8;
@@ -97,14 +101,17 @@ export function blockFree(p: u64, size: u64, align: u64): void {
 
 /**
  * Before the first block (`heapStart`): arenas commit memory as it is used. Committed eagerly on
- * Linux, each worker's first blocks made 2 MiB resident. Only a default:
- * `MIMALLOC_ARENA_EAGER_COMMIT` still overrides it.
+ * Linux, each worker's first blocks made 2 MiB resident. The first arena reserves 64 MiB, not
+ * 1 GiB: the arena's own bookkeeping, resident from the first block, grows with its size (about
+ * 150 KiB of an idle server's memory at 1 GiB). Only defaults: `MIMALLOC_ARENA_EAGER_COMMIT` and
+ * `MIMALLOC_ARENA_RESERVE` still override them.
  */
 @inline("always")
 export function blockStart(): void {
-  // SAFETY: sets an option's default before the arenas read it; no other effect.
+  // SAFETY: sets options' defaults before the arenas read them; no other effect.
   unsafe {
     mi_option_set_default(ARENA_EAGER_COMMIT, 0);
+    mi_option_set_default(ARENA_RESERVE, ARENA_RESERVE_KIB);
   }
 }
 
