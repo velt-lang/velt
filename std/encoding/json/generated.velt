@@ -6,9 +6,11 @@
 // `parseJsonTop` (std/prelude/json/json.velt).
 
 import { StringBuilder } from "velt/text/string_builder";
-import { jsonKeysFilled } from "velt/encoding/json/key_order";
+import { jsonKeyNoted, jsonKeyWord } from "velt/encoding/json/key_order";
 import { modifies } from "velt/lang/intrinsics/decorators";
 import {
+  appendJsonBool,
+  appendJsonKey,
   appendJsonNumber,
   appendJsonString,
   appendJsonUint,
@@ -29,8 +31,6 @@ import {
   readerFinish,
   readerMessage,
   readerReadBool,
-  readerReadI64,
-  readerReadU64,
   readerReset,
   readerSkipLookahead,
   readerSkipUnknown,
@@ -44,8 +44,18 @@ import {
   jsonFaulted,
   jsonThrew,
 } from "velt/lang/hooks/json_fault";
-import { jsonValueFromReader } from "velt/encoding/json/value_ops";
-import { JsonFail, jsonFailed } from "velt/encoding/json/fail";
+import { JsonFail, jsonFailed, jsonMissing } from "velt/encoding/json/fail";
+import {
+  readJsonAbsent,
+  readJsonBool,
+  readJsonF64,
+  readJsonI64,
+  readJsonInt,
+  readJsonNull,
+  readJsonString,
+  readJsonU64,
+  readJsonValue,
+} from "velt/encoding/json/read_scalar";
 import { JSON_FROM_READER } from "velt/lang/hooks/keys";
 import { recordFromMap } from "velt/lang/hooks/record";
 

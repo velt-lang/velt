@@ -4,22 +4,52 @@
 // once here rather than as a line per field of every such type (#5116).
 //
 // The word holds the count of the listed keys in its low 4 bits and then each key's field index,
-// 4 bits each (key `k` in bits `4 + 4k`).
+// 4 bits each (key `k` in bits `4 + 4k`), for up to 15 fields.
+//
+// Most texts name an object's keys in declaration order. While an object being read does, its
+// reader only counts them (`next`, the index the next key would have); the first key that breaks
+// the order makes `next` -1, and from there on the word is built (`jsonKeyNoted`).
+
+/** The word of an object whose keys are the first `n` fields, in declaration order. */
+function declared(n: i64): u64 {
+  return (0xedcba98765432100 & (0xffffffffffffffff >> ((60 - 4 * n) as u64))) | (n as u64);
+}
+
+/** Does `word` list field `at`? */
+function lists(word: u64, at: u64): bool {
+  // The indices listed, each 0 where it is `at`, then the lowest zero of them found in one step
+  // (the borrow of the subtraction only reaches the bits above it).
+  const listed = ((1 as u64) << (4 * (word & 15))) - 1;
+  const x = (word >> 4) ^ (at * 0x111111111111111);
+  return ((x - 0x111111111111111) & ~x & 0x888888888888888 & listed) != 0;
+}
+
+/** `word` with field `at` listed last, or as it is when it lists the field already. */
+function listing(word: u64, at: u64): u64 {
+  return lists(word, at) ? word : (word | (at << (4 + 4 * (word & 15)))) + 1;
+}
 
 /**
- * The word `ord` of an object of `n` fields being read, without its count: the fields whose keys
- * were read are in it (set in `got`, bit `i` for field `i`), the next one goes at bit `sh`. Adds
- * the fields no key named after them, in declaration order (called when a key was missing: an
- * absent optional field).
+ * The word after the key of field `at`, which is not the next one in declaration order: `word`
+ * is the word before it, or `next`, when it is not negative, the number of keys read so far, all
+ * in declaration order. A repeated key keeps its first place, as in JavaScript.
  */
-export function jsonKeysFilled(ord: u64, got: u64, sh: u64, n: u64): u64 {
-  let out = ord;
-  let at = sh;
-  for (let i: u64 = 0; i < n; i++) {
-    if (((got >> i) & 1) == 0) {
-      out = out | (i << at);
-      at += 4;
-    }
+export function jsonKeyNoted(word: u64, next: i64, at: i64): u64 {
+  return listing(next >= 0 ? declared(next) : word, at as u64);
+}
+
+/**
+ * The word of an object of `n` fields once its text is read (`word` and `next` as for
+ * `jsonKeyNoted`): the fields no key named (absent optional ones) follow in declaration order.
+ */
+export function jsonKeyWord(word: u64, next: i64, n: i64): u64 {
+  // In declaration order as far as they go: the fields left out follow in it too.
+  if (next >= 0) {
+    return declared(n);
+  }
+  let out = word;
+  for (let i: i64 = 0; i < n && (out & 15) != (n as u64); i++) {
+    out = listing(out, i as u64);
   }
   return out;
 }

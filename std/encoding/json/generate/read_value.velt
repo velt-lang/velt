@@ -15,7 +15,7 @@ export function isJsonValue(t: Type): bool {
 
 /**
  * The range an integer type checks, as `[min, max]` source text ("" for no bound); empty for
- * a type that is not one read as an `i64` (`u64` is read by `readU64`).
+ * a type that is not one read as an `i64` (`u64` is read by `readJsonU64`).
  */
 export function intRange(repr: string): string[] {
   if (repr == "i8") {
@@ -46,54 +46,69 @@ export function intRange(repr: string): string[] {
 }
 
 /**
- * Writes the code that reads a value of type `id` into a new local `name`, throwing a
- * `JsonFail` for the value itself (the code around it adds the value's path segment).
+ * The expression that reads a value of type `id`, throwing the decoder's failure for it: a call
+ * of a reader of scalars (velt/encoding/json/read_scalar), or of the decoder generated for the
+ * type. Empty for the types whose code is statements (options, values of a fixed set).
  */
-export function readInto(out: Output, model: Model, id: i64, name: string): void {
+export function readExpr(out: Output, model: Model, id: i64): string {
   const t = model.type(id);
   const k = t.kind;
   if (k == "number") {
     const repr = t.repr;
-    const what = out.literal(repr);
-    if (repr == "f64" || repr == "f32") {
-      out.line(`if (!r.readF64()) { throw jsonFailed("number"); }`);
-      out.line(`const ${name} = r.lastF64()${repr == "f32" ? " as f32" : ""};`);
-    } else if (repr == "u64") {
-      // `readU64` checks `[0, 2^64)` and leaves the bits in `lastI64`.
-      out.line(`if (!readerReadU64(r)) { throw jsonFailed("u64"); }`);
-      out.line(`const ${name} = r.lastI64() as u64;`);
-    } else {
-      const [min, max] = intRange(repr);
-      const tests: string[] = [`!readerReadI64(r)`];
-      if (min.length > 0) {
-        tests.push(`r.lastI64() < ${min}`);
-      }
-      if (max.length > 0) {
-        tests.push(`r.lastI64() > ${max}`);
-      }
-      out.line(`if (${tests.join(" || ")}) { throw jsonFailed(${what}); }`);
-      out.line(`const ${name} = r.lastI64()${repr == "i64" ? "" : ` as ${repr}`};`);
+    if (repr == "f64") {
+      return "readJsonF64(r)";
     }
-  } else if (k == "boolean") {
-    out.line(`if (!readerReadBool(r)) { throw jsonFailed("boolean"); }`);
-    out.line(`const ${name} = r.lastI64() != 0;`);
-  } else if (k == "string") {
-    out.line(`if (!r.readString()) { throw jsonFailed("string"); }`);
-    out.line(`const ${name} = r.value();`);
-  } else if (k == "option") {
+    if (repr == "f32") {
+      return "readJsonF64(r) as f32";
+    }
+    if (repr == "i64") {
+      return "readJsonI64(r)";
+    }
+    if (repr == "u64") {
+      return "readJsonU64(r)";
+    }
+    const [min, max] = intRange(repr);
+    const from = min.length > 0 ? min : "-0x7fffffffffffffff - 1";
+    const to = max.length > 0 ? max : "0x7fffffffffffffff";
+    return `readJsonInt(r, ${from}, ${to}, ${out.literal(repr)}) as ${repr}`;
+  }
+  if (k == "string") {
+    return "readJsonString(r)";
+  }
+  if (k == "boolean") {
+    return "readJsonBool(r)";
+  }
+  if (isJsonValue(t)) {
+    // A tape over the reader's text, or a rows driver's value parsed from its row text.
+    return "readJsonValue(r)";
+  }
+  if (k == "option" || isChoice(model, t)) {
+    return "";
+  }
+  return `${out.instance("readJson", [id])}(r)`;
+}
+
+/** Is `t` read as one of a fixed set of values (`readChoice`)? */
+function isChoice(model: Model, t: Type): bool {
+  const k = t.kind;
+  return k == "literal" || k == "enum" || (k == "union" && choices(model, t).length > 0);
+}
+
+/**
+ * Writes the code that reads a value of type `id` into a new local `name`, throwing a
+ * `JsonFail` for the value itself (the code around it adds the value's path segment).
+ */
+export function readInto(out: Output, model: Model, id: i64, name: string): void {
+  const read = readExpr(out, model, id);
+  if (read.length > 0) {
+    out.line(`const ${name} = ${read};`);
+    return;
+  }
+  const t = model.type(id);
+  if (t.kind == "option") {
     readOption(out, model, t, name);
-  } else if (k == "literal" || k == "enum" || (k == "union" && choices(model, t).length > 0)) {
-    readChoice(out, model, t, name);
-  } else if (isJsonValue(t)) {
-    // A tape over the reader's text, or a rows driver's value parsed from its row text; null when
-    // the reader failed.
-    const v = out.fresh("v");
-    out.line(`const ${v} = jsonValueFromReader(r);`);
-    out.line(`if (${v} == null) { throw jsonFailed("value"); }`);
-    out.line(`const ${name} = ${v};`);
   } else {
-    const reader = out.instance("readJson", [id]);
-    out.line(`const ${name} = ${reader}(r);`);
+    readChoice(out, model, t, name);
   }
 }
 
@@ -107,10 +122,19 @@ export function readOption(out: Output, model: Model, t: Type, name: string): vo
 }
 
 /**
- * A value of type `id` or JSON `null` into a new local `name` of type `spelled`: `null` is
- * `undefined` when `absent` (unless the reader says no: then the value is read as an `id`),
- * else `null`.
+ * The expression that reads a value of type `id` or JSON `null`: `null` is `undefined` when
+ * `absent` (unless the reader says no: then the value is read as an `id`), else `null`. Empty
+ * when `id` has no `readExpr`.
  */
+export function nullableExpr(out: Output, model: Model, id: i64, absent: bool): string {
+  const read = readExpr(out, model, id);
+  if (read.length == 0) {
+    return "";
+  }
+  return absent ? `readJsonAbsent(r) ? undefined : ${read}` : `readJsonNull(r) ? null : ${read}`;
+}
+
+/** `nullableExpr` into a new local `name` of type `spelled`, for any `id`. */
 export function readNullable(
   out: Output,
   model: Model,
@@ -119,15 +143,13 @@ export function readNullable(
   spelled: string,
   name: string,
 ): void {
-  out.line(`let ${name}: ${spelled};`);
-  if (absent) {
-    out.line(`if (r.peek() == 1 && r.nullAbsent()) {`);
-  } else {
-    out.line(`if (r.peek() == 1) {`);
+  const read = nullableExpr(out, model, id, absent);
+  if (read.length > 0) {
+    out.line(`const ${name}: ${spelled} = ${read};`);
+    return;
   }
-  out.line(`if (!r.readNull()) { throw jsonFailed("null"); }`);
-  out.line(`${name} = ${absent ? "undefined" : "null"};`);
-  out.line(`} else {`);
+  out.line(`let ${name}: ${spelled} = ${absent ? "undefined" : "null"};`);
+  out.line(`if (!${absent ? "readJsonAbsent" : "readJsonNull"}(r)) {`);
   const x = out.fresh("x");
   readInto(out, model, id, x);
   out.line(`${name} = ${x};`);

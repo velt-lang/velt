@@ -87,9 +87,8 @@ function writeInOrder(out: Output, model: Model, t: Type, v: string, raw: bool):
       } else {
         out.line(`if (${test}) {`);
       }
-      out.line(`if (sep) { w.append(","); }`);
+      out.line(`appendJsonKey(w, sep, ${k});`);
       out.line(`sep = true;`);
-      out.line(`w.append(${k});`);
       if (wid < 0) {
         out.line(`${any}(w, ${x}, ${name});`);
       } else {
@@ -100,9 +99,8 @@ function writeInOrder(out: Output, model: Model, t: Type, v: string, raw: bool):
     }
     if (maybe) {
       const k = out.literal(key);
-      out.line(`if (sep) { w.append(","); }`);
+      out.line(`appendJsonKey(w, sep, ${k});`);
       out.line(`sep = true;`);
-      out.line(`w.append(${k});`);
     } else {
       const lit = out.literal(pending + (wrote ? "," : "") + key);
       out.line(`w.append(${lit});`);
@@ -177,10 +175,13 @@ function writeOwnOrder(out: Output, model: Model, t: Type, v: string, raw: bool)
     }
     out.line(`switch (at) {`);
     for (const f of looped) {
-      out.line(`case ${fieldIndex(t, f)}: {`);
+      // A member always written declares no local, so its case needs no block.
+      out.line(`case ${fieldIndex(t, f)}:${bare ? "" : " {"}`);
       writeMember(out, model, f, v, raw, numbers, bare);
       out.line(`break;`);
-      out.line(`}`);
+      if (!bare) {
+        out.line(`}`);
+      }
     }
     out.line(`}`);
     if (numbers) {
@@ -230,8 +231,7 @@ function writeMember(
   if (bare) {
     out.line(`w.append(${k});`);
   } else {
-    const after = out.literal("," + key);
-    out.line(`if (sep) { w.append(${after}); } else { w.append(${k}); }`);
+    out.line(`appendJsonKey(w, sep, ${k});`);
     out.line(`sep = true;`);
   }
   const id = test.length == 0 ? f.type : wid;

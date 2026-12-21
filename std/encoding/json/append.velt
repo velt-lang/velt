@@ -31,3 +31,20 @@ export function appendJsonUint(out: StringBuilder, n: u64): void {
 export function appendJsonValue(out: StringBuilder, v: JsonValue): void {
   v[JSON_WRITE](out.buf);
 }
+
+/** Appends `true` or `false`. */
+export function appendJsonBool(out: StringBuilder, b: bool): void {
+  if (b) {
+    out.append("true");
+  } else {
+    out.append("false");
+  }
+}
+
+/** Appends `key` (a quoted key and its `:`), after a `,` when `sep` says a member came before. */
+export function appendJsonKey(out: StringBuilder, sep: bool, key: string): void {
+  if (sep) {
+    out.append(",");
+  }
+  out.append(key);
+}

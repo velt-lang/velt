@@ -1,0 +1,82 @@
+// velt/encoding/json (internal): the scalars a generated `readJson` reads, each a value or the
+// failure the decoder reports for it: one call where the generated code had a test and a read.
+
+import { Reader } from "velt/encoding/json/reader";
+import { readerReadBool, readerReadI64, readerReadU64 } from "velt/encoding/json/reader_ops";
+import { JsonFail, jsonFailed } from "velt/encoding/json/fail";
+import { JsonValue } from "velt/prelude/json/json_value";
+import { jsonValueFromReader } from "velt/encoding/json/value_ops";
+
+/** A JSON number as `f64`, or the failure "number". */
+export function readJsonF64(r: Reader): f64 throws JsonFail {
+  if (!r.readF64()) {
+    throw jsonFailed("number");
+  }
+  return r.lastF64();
+}
+
+/** A JSON string, or the failure "string". */
+export function readJsonString(r: Reader): string throws JsonFail {
+  if (!r.readString()) {
+    throw jsonFailed("string");
+  }
+  return r.value();
+}
+
+/** `true` or `false`, or the failure "boolean". */
+export function readJsonBool(r: Reader): bool throws JsonFail {
+  if (!readerReadBool(r)) {
+    throw jsonFailed("boolean");
+  }
+  return r.lastI64() != 0;
+}
+
+/** An integer in `i64`'s range, or the failure "i64". */
+export function readJsonI64(r: Reader): i64 throws JsonFail {
+  if (!readerReadI64(r)) {
+    throw jsonFailed("i64");
+  }
+  return r.lastI64();
+}
+
+/** An integer in `u64`'s range, or the failure "u64". */
+export function readJsonU64(r: Reader): u64 throws JsonFail {
+  // `readerReadU64` checks `[0, 2^64)` and leaves the bits in `lastI64`.
+  if (!readerReadU64(r)) {
+    throw jsonFailed("u64");
+  }
+  return r.lastI64() as u64;
+}
+
+/** An integer from `min` to `max`, or the failure `what` (the type's name). */
+export function readJsonInt(r: Reader, min: i64, max: i64, what: string): i64 throws JsonFail {
+  if (!readerReadI64(r) || r.lastI64() < min || r.lastI64() > max) {
+    throw jsonFailed(what);
+  }
+  return r.lastI64();
+}
+
+/** Any JSON value, or the failure "value". */
+export function readJsonValue(r: Reader): JsonValue throws JsonFail {
+  const v = jsonValueFromReader(r);
+  if (v == null) {
+    throw jsonFailed("value");
+  }
+  return v;
+}
+
+/** Is the next value `null` (then read)? A malformed one is the failure "null". */
+export function readJsonNull(r: Reader): bool throws JsonFail {
+  if (r.peek() != 1) {
+    return false;
+  }
+  if (!r.readNull()) {
+    throw jsonFailed("null");
+  }
+  return true;
+}
+
+/** `readJsonNull` where the `null` stands for an absent field, when the reader takes one so. */
+export function readJsonAbsent(r: Reader): bool throws JsonFail {
+  return r.nullAbsent() && readJsonNull(r);
+}
