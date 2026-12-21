@@ -106,6 +106,7 @@ pub(super) fn rooted(cx: &mut Ctx, f: &FnDef, lits: &Rc<Literals>, rets: &mut Re
             mutable: true,
             boxed: false,
             weak: false,
+            cursor: false,
             span: g.src.span,
         });
         out.slots.push((d, local));
