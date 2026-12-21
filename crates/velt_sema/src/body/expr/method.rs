@@ -215,6 +215,33 @@ impl FnCx<'_, '_> {
         None
     }
 
+    /// The `extend` blocks declaring a method `name` (`ExtensionLookup::names`, brought up to
+    /// date with the blocks collected so far).
+    fn extensions_naming(&mut self, name: &str) -> Option<&Vec<usize>> {
+        let n = self.cx.extensions.len();
+        if self.cx.ext_lookup.names.0 != n {
+            let mut names: rustc_hash::FxHashMap<String, Vec<usize>> = Default::default();
+            for (i, x) in self.cx.extensions.iter().enumerate() {
+                for k in x.methods.keys() {
+                    names.entry(k.clone()).or_default().push(i);
+                }
+            }
+            self.cx.ext_lookup.names = (n, names);
+        }
+        self.cx.ext_lookup.names.1.get(name)
+    }
+
+    /// Does the method `def` come from an `extend` block that declares it as `name`?
+    fn is_extension_method(&mut self, def: DefId, name: &str) -> bool {
+        if self.extensions_naming(name).is_none() {
+            return false;
+        }
+        let (exts, names) = (&self.cx.extensions, &self.cx.ext_lookup.names.1);
+        names[name]
+            .iter()
+            .any(|&i| exts[i].methods.get(name).is_some_and(|m| m.def == def))
+    }
+
     /// An error if `r` (a resolved method `name`) comes from an `extend` block and several
     /// equally specific blocks give the type it was found on a method `name`.
     pub(crate) fn check_extension_ambiguity(&mut self, r: &Resolved, name: &str, span: Span) {
@@ -223,12 +250,9 @@ impl FnCx<'_, '_> {
         };
         // The type the method was found on (a base class's, for an inherited `extend` method).
         let recv = *recv_ty;
-        let from_extension = self
-            .cx
-            .extensions
-            .iter()
-            .any(|x| x.methods.get(name).is_some_and(|m| m.def == *def));
-        if !from_extension {
+        // Through the name index: asking every block for `name` was a hash per block at every
+        // method call of a program.
+        if !self.is_extension_method(*def, name) {
             return;
         }
         let candidates = self.applicable_extensions(recv, name);
@@ -264,17 +288,7 @@ impl FnCx<'_, '_> {
     /// `extend` blocks with a method `name` that apply to `recv`, with their type arguments.
     fn applicable_extensions(&mut self, recv: TyId, name: &str) -> Vec<(usize, Vec<TyId>)> {
         let mut out = vec![];
-        let n = self.cx.extensions.len();
-        if self.cx.ext_lookup.names.0 != n {
-            let mut names: rustc_hash::FxHashMap<String, Vec<usize>> = Default::default();
-            for (i, x) in self.cx.extensions.iter().enumerate() {
-                for k in x.methods.keys() {
-                    names.entry(k.clone()).or_default().push(i);
-                }
-            }
-            self.cx.ext_lookup.names = (n, names);
-        }
-        let Some(found) = self.cx.ext_lookup.names.1.get(name) else {
+        let Some(found) = self.extensions_naming(name) else {
             return out;
         };
         for i in found.clone() {
