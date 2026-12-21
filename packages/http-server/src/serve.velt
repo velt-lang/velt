@@ -296,7 +296,7 @@ async function acceptAll<E>(
  * the worker that serves it, so its socket is registered with that worker's reactor and its task
  * is born there (no task handed to another worker, no socket moved after it). With `later` (not
  * ""), worker 0 accepts on `listener` alone until its first connection; then every other worker
- * binds a listener of its own at `later` (`acceptOwn`), the OS giving each listener its own share
+ * gets a listener of its own at `later` (`ownListener`), the OS giving each listener its own share
  * of the port's connections (`listen`'s `reusePort`). An idle server so keeps the other workers'
  * threads unstarted (they start with the first task pinned to them, std/lang/hooks/
  * sched_workers.velt `startUpTo`), and no listener that nobody accepts on takes a share of the
@@ -353,13 +353,18 @@ async function acceptEach<E>(
         return;
       }
       await AbortSignal.any([traffic.signal, stopped]).whenAborted();
+      // Every other worker's listener first, then every loop at once: the workers' threads
+      // start together (each with the first task pinned to it), and their listeners take their
+      // shares of the port from then on.
+      const mine: (TcpListener | null)[] = [];
       for (let n: i64 = 1; n < workers && !stopped.aborted; n++) {
+        mine.push(await ownListener(later, own));
+      }
+      for (let n: i64 = 1; n <= mine.length && !stopped.aborted; n++) {
+        const l = mine[n - 1];
         const loop = spawn(
-          acceptOwn(
-            listener,
-            later,
-            own,
-            bound,
+          acceptOn(
+            l ?? listener,
             n,
             workers,
             handler,
@@ -368,13 +373,17 @@ async function acceptEach<E>(
             idle,
             limits,
             stopped,
+            false,
             h2,
             secure,
+            null,
+            bound,
           ),
           { worker: n },
         );
         const task = scope.spawn(loop);
       }
+      bound.add(workers - 1);
     },
     { cancelOnError: false },
   );
@@ -387,62 +396,35 @@ async function acceptEach<E>(
 }
 
 /**
- * Worker `worker`'s loop of `acceptEach` with `later`: on a listener of its own bound at `later`,
- * which `close()` closes (`own`); on `listener`, with the first worker, where no listener can be
- * bound (out of descriptors, or the port taken meanwhile by a socket that doesn't share it).
+ * A listener of another worker of `acceptEach` with `later`, bound at `later` and kept in `own`
+ * for `close()`; null where none can be bound (out of descriptors, the port taken meanwhile by
+ * a socket that doesn't share it, or `close()` came first): that worker then accepts on the
+ * first worker's listener.
  */
-async function acceptOwn<E>(
-  listener: TcpListener,
+async function ownListener(
   later: string,
   own: shared<Mutex<OwnListeners>>,
-  bound: shared<i64>,
-  worker: i64,
-  workers: i64,
-  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
-  maxHead: i64,
-  maxBody: i64,
-  idle: i64,
-  limits: Limits,
-  stopped: AbortSignal,
-  h2: H2Options | null,
-  secure: bool,
-): Promise<void> {
+): Promise<TcpListener | null> {
   const l = await listenOwn(later);
-  if (l != null) {
-    const mine = l;
-    const kept = own.with((o) => {
-      if (o.closed) {
-        return false;
-      }
-      o.listeners.push(mine);
-      return true;
-    });
-    if (!kept) {
-      // `close()` came first.
-      mine.close();
-      return;
-    }
+  if (l == null) {
+    return null;
   }
-  bound.add(1);
-  await acceptOn(
-    l ?? listener,
-    worker,
-    workers,
-    handler,
-    maxHead,
-    maxBody,
-    idle,
-    limits,
-    stopped,
-    false,
-    h2,
-    secure,
-    null,
-    bound,
-  );
+  const got = l;
+  const kept = own.with((o) => {
+    if (o.closed) {
+      return false;
+    }
+    o.listeners.push(got);
+    return true;
+  });
+  if (!kept) {
+    got.close();
+    return null;
+  }
+  return got;
 }
 
-/** The listeners `acceptOwn` bound, which `close()` closes; none bound once it did (`closed`). */
+/** The listeners `ownListener` bound, which `close()` closes; none bound once it did (`closed`). */
 class OwnListeners {
   listeners: TcpListener[] = [];
   closed: bool = false;
