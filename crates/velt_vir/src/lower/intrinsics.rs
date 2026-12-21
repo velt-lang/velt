@@ -4,10 +4,9 @@ use velt_sema::hir::{self, Intrinsic, TyId};
 
 use super::async_fn::BoxHold;
 use super::operand::proj;
-use super::record_shaped::is_shaped_intrinsic;
 use super::rt::Rt;
 use super::template::Fmt;
-use super::{ice, unit, FnLower};
+use super::{ice, record_shaped::is_shaped_intrinsic, unit, FnLower};
 use crate::vir::{Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
 const STR: Ty = Ty::Agg(STR_AGG);

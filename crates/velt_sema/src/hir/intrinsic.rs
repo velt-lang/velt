@@ -611,35 +611,28 @@ pub enum Intrinsic {
     /// std only: `weakRefDrop(r: u32)` — a `WeakRef` slot's drop.
     WeakRefDrop,
     // Record views (#379; std/prelude/record.velt, lower/record_view.rs): a record converted from
-    // an `any` with `any` values views its object; no code where no conversion makes a view.
-    /// std only: `recordViewSync<K, V>(r: borrow Record<K, V>)` — a view's mirror rebuilt from
-    /// its source, in the source's order.
+    // an `any` with `any` values views its object; no code where no conversion makes a view. All
+    // std only, generic over `<K, V>`, their first parameter `r: borrow Record<K, V>`, and a
+    // `key: borrow K` read or written through `any` on the view `r`'s source.
+    /// `recordViewSync(r)` — a view's mirror rebuilt from its source, in the source's order.
     RecordViewSync,
-    /// std only: `recordViewIs<K, V>(r: borrow Record<K, V>): bool` — whether `r` is a view:
-    /// `false` in a record type no conversion makes a view.
+    /// `recordViewIs(r): bool` — whether `r` is a view: `false` in a type no conversion views.
     RecordViewIs,
-    /// std only: `recordViewGet<K, V>(r: borrow Record<K, V>, key: borrow K): V | undefined` —
-    /// the view `r`'s source's own entry `key` through `any`, or `undefined`.
+    /// `recordViewGet(r, key): V | undefined` — the source's own entry `key`, or `undefined`.
     RecordViewGet,
-    /// std only: `recordViewHas<K, V>(r: borrow Record<K, V>, key: borrow K, enumerable: bool):
-    /// bool` — whether the view `r`'s source has the own key `key` (`enumerable`: an enumerable
-    /// one, one descriptor read).
+    /// `recordViewHas(r, key, enumerable: bool): bool` — whether the source has the own key `key`
+    /// (`enumerable`: an enumerable one, one descriptor read).
     RecordViewHas,
-    /// std only: `recordViewIn<K, V>(r: borrow Record<K, V>, key: borrow K): bool` — `key in` the
-    /// view `r`'s source through `any`: its own keys and what it inherits (a class's methods).
+    /// `recordViewIn(r, key): bool` — `key in` the source: its own keys and what it inherits.
     RecordViewIn,
-    /// std only: `recordViewSet<K, V>(r: borrow Record<K, V>, key: borrow K, value: owned V)`:
-    /// `value` written to the view `r`'s source through `any` (a `TypeError` if it can't hold it).
+    /// `recordViewSet(r, key, value: owned V)`: `value` written (a `TypeError` if it can't be).
     RecordViewSet,
-    /// std only: `recordViewDelete<K, V>(r: borrow Record<K, V>, key: borrow K)` — `key` deleted
-    /// from the view `r`'s source through `any`.
+    /// `recordViewDelete(r, key)` — `key` deleted from the source.
     RecordViewDelete,
-    /// std only: `recordViewKeys<K, V, E>(r: borrow Record<K, V>, own: bool): E[]` —
-    /// `Object.keys` of the view `r`'s source, `E = string` (`own`: `E = string | symbol`, its
-    /// own string and symbol keys, no descriptor read).
+    /// `recordViewKeys<K, V, E>(r, own: bool): E[]` — `Object.keys` of the source, `E = string`
+    /// (`own`: `E = string | symbol`, its own string and symbol keys, no descriptor read).
     RecordViewKeys,
-    /// std only: `recordViewProxy<K, V>(r: borrow Record<K, V>): bool` — whether the view `r`'s
-    /// source is a proxy, whose traps take the symbol keys too.
+    /// `recordViewProxy(r): bool` — whether the source is a proxy, whose traps take symbol keys.
     RecordViewProxy,
     /// sema only (#379, velt_vir lower/record_shaped.rs): `(keys…) -> u64`, a literal's shape.
     RecordShapeOf,
