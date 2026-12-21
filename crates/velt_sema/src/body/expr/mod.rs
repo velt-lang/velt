@@ -17,6 +17,7 @@ mod args;
 mod array_callback_arg;
 mod array_ctor;
 mod array_elems;
+mod array_rest;
 mod arrow_defaults;
 mod arrow_result_core;
 mod asserted_rmw;

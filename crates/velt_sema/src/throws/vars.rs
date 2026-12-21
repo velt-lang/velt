@@ -167,6 +167,10 @@ impl Ctx<'_> {
                 if self.union_def(t).is_some() {
                     parts.extend(self.union_members(t).unwrap_or_default());
                 }
+                if let Some((fixed, rest)) = self.ty.array_rest_of(t) {
+                    parts.extend(fixed);
+                    parts.push(*rest);
+                }
                 // The fields of an anonymous object type are part of the type.
                 if let Some((d, _)) = self.anon_of(t) {
                     parts.extend(self.anon_field_tys(d));
@@ -187,6 +191,8 @@ impl Ctx<'_> {
             self.ty.never
         } else if !self.mentions_err_var(t) {
             t
+        } else if let Some(r) = self.map_array_rest(t, &mut |cx, x| cx.plain_type(x)) {
+            r
         } else if let Some(orig) = self.union_members(t) {
             let ms: Vec<TyId> = orig.iter().map(|m| self.plain_type(*m)).collect();
             self.solved_union(&orig, &ms)
@@ -229,6 +235,9 @@ impl Ctx<'_> {
         }
         if !self.mentions_err_var(t) {
             return t;
+        }
+        if let Some(r) = self.map_array_rest(t, &mut |cx, x| cx.plain_seeded(x)) {
+            return r;
         }
         if let Some(orig) = self.union_members(t) {
             let ms: Vec<TyId> = orig.iter().map(|m| self.plain_seeded(*m)).collect();
@@ -661,7 +670,9 @@ impl Ctx<'_> {
         if !self.mentions_err_var(t) {
             return t;
         }
-        let s = if let Some(orig) = self.union_members(t) {
+        let s = if let Some(r) = self.map_array_rest(t, &mut |cx, x| cx.solved_type(x)) {
+            r
+        } else if let Some(orig) = self.union_members(t) {
             let ms: Vec<TyId> = orig.iter().map(|m| self.solved_type(*m)).collect();
             self.solved_union(&orig, &ms)
         } else {

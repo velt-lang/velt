@@ -1,0 +1,11 @@
+1 0 true true a
+1 string 1
+1
+1
+a 1 2
+0 string
+1 object
+7 string,object
+[ 'a', { x: 7 } ]
+a! a
+["a",{"x":7}]

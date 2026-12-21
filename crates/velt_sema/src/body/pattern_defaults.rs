@@ -109,10 +109,16 @@ impl FnCx<'_, '_> {
                     self.decl_with_defaults(kind, value.0, value.1, out);
                 }
                 if let Some(r) = rest {
+                    let ty = self.temp_ty(&tmp);
                     let slice = call(
                         member(&tmp, ident("slice", r.span)),
                         vec![int(elems.len(), r.span)],
                     );
+                    if ty.is_some_and(|t| self.cx.ty.array_rest_of(t).is_some()) {
+                        let ty = ty.expect("ICE: an array rest");
+                        let tail = self.array_rest_tail(ty, elems.len(), &slice);
+                        return self.declare_tail(kind, r, tail, out);
+                    }
                     let p = pat(P::Ident(r.clone()), r.span);
                     self.decl_with_defaults(kind, &p, slice, out);
                 }
@@ -386,11 +392,23 @@ impl FnCx<'_, '_> {
             .ty
             .intern(hir::TyKind::Tuple(elem_tys[from..].to_vec()));
         let value = self.expr(&mk(E::Array(others), r.span), Some(ty), super::Want::Move);
+        self.declare_tail(kind, r, Some(value), out);
+    }
+
+    /// `kind r = value;` (`None`: it was reported).
+    fn declare_tail(
+        &mut self,
+        kind: VarKind,
+        r: &ast::Ident,
+        value: Option<hir::Expr>,
+        out: &mut Vec<hir::Stmt>,
+    ) {
+        let value = value.unwrap_or_else(|| self.error_expr(r.span));
         let local_kind = match kind {
             VarKind::Let => super::LocalKind::Let,
             _ => super::LocalKind::Const,
         };
-        let local = self.declare_local(r, ty, local_kind);
+        let local = self.declare_local(r, value.ty, local_kind);
         let init = Some(value);
         out.push(hir::Stmt {
             kind: hir::StmtKind::Let { local, init },

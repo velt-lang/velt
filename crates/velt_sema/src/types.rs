@@ -1,6 +1,7 @@
 //! Type interning helpers, classification, substitution of generic parameters and
 //! pattern matching of generic signatures against concrete types (type-argument inference).
 
+use crate::array_rest::ArrayRest;
 use crate::hir::{FloatTy, IntTy, Nothing, TyId, TyKind, TyTable};
 
 #[derive(Clone)]
@@ -28,6 +29,11 @@ pub(crate) struct Types {
     pub(crate) readonly_arrays: rustc_hash::FxHashMap<TyId, TyId>,
     /// Each read-only array's element type.
     pub(crate) readonly_elems: rustc_hash::FxHashMap<TyId, TyId>,
+    /// The types by position of each tuple with an array rest (`readonly [X, ...T[]]`), another
+    /// twin of `U[]` that `readonly_elems` has too (`crate::array_rest`).
+    pub(crate) array_rests: rustc_hash::FxHashMap<TyId, ArrayRest>,
+    /// The tuple with an array rest of each element type and types by position.
+    pub(crate) array_rest_ids: rustc_hash::FxHashMap<(TyId, ArrayRest), TyId>,
     /// The `T | void` of each `T | undefined` written with `void` (#4986): a twin of the same
     /// kind, which takes a `void` value as `undefined`, as TypeScript's `T | void` does, and is
     /// `T | undefined` everywhere else and for lowering.
@@ -70,6 +76,8 @@ impl Types {
             inferred_fns: Default::default(),
             readonly_arrays: Default::default(),
             readonly_elems: Default::default(),
+            array_rests: Default::default(),
+            array_rest_ids: Default::default(),
             void_unions: Default::default(),
             void_plains: Default::default(),
         }
@@ -242,6 +250,9 @@ impl Types {
             return t;
         }
         let t = self.void_plain(t);
+        if let Some(r) = self.map_array_rest(t, &mut |s, x| s.without_voids(x, depth + 1)) {
+            return r;
+        }
         if let Some(&e) = self.readonly_elem(t) {
             let e = self.without_voids(e, depth + 1);
             return self.readonly_array(e);
@@ -440,6 +451,9 @@ impl Types {
     /// unconstrained: `Promise<T>` as a contextual type says nothing about what it rejects with.
     pub fn without_error_types(&mut self, t: TyId) -> TyId {
         let error = self.error;
+        if let Some(r) = self.map_array_rest(t, &mut |s, x| s.without_error_types(x)) {
+            return r;
+        }
         if let Some(&e) = self.readonly_elem(t) {
             let e = self.without_error_types(e);
             return self.readonly_array(e);
@@ -482,6 +496,9 @@ impl Types {
             return r;
         }
         // A read-only array stays one (its kind is `T[]`'s), and a `T | void` one.
+        if let Some(r) = self.map_array_rest(t, &mut |s, x| s.map(x, f)) {
+            return r;
+        }
         if let Some(&e) = self.readonly_elem(t) {
             let e = self.map(e, f);
             return self.readonly_array(e);
