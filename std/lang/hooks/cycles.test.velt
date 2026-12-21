@@ -1,11 +1,23 @@
-// velt/lang/hooks (tests): the cycle collector (cycles.velt) on hand-built objects of two
-// cycle-capable types (cycles_test_objects.velt): cycles freed, live ones kept, what hangs off
-// garbage, possible roots whose last reference goes before a collection, the threshold, disposes,
-// a ring of a million objects, and blocks the collector must leave alone. Run by `velt test std/`.
+// velt/lang/hooks (tests): the cycle collector (cycles.velt) on hand-built objects of two tracked
+// cycle-capable types (cycles_test_objects.velt): objects joining a set at a release that leaves
+// them shared and leaving it when freed, cycles freed, live ones kept, what hangs off garbage, a
+// cycle only one of whose members joined, the threshold, disposes, a ring of a million objects,
+// blocks the collector must leave alone, and sets of other owners. Run by `velt test std/`.
 import { describe, expect, it } from "velt/test";
-import { cycleCollect, cycleCollections, cycleFreed, cycleRelease } from "velt/lang/hooks/cycles";
+import { cycleCollect, cycleCollections, cycleFreed, cycleUntrack } from "velt/lang/hooks/cycles";
 import { RC_FROZEN, RC_IMMORTAL, ld, ld64, st64 } from "velt/lang/hooks/weak_mem";
-import { RS_THRESHOLD, dropSet, newSet, ownSet, rootCount } from "velt/lang/hooks/cycles_roots";
+import {
+  FIRST_THRESHOLD,
+  SLOT,
+  S_OBJ,
+  S_SET,
+  TS_NEW,
+  TS_THRESHOLD,
+  dropSet,
+  newSet,
+  ownSet,
+  trackedCount,
+} from "velt/lang/hooks/cycles_roots";
 import { ownerSet, setOwnerSet } from "velt/lang/hooks/cycles_owner_sched";
 import {
   clearsInDispose,
@@ -14,13 +26,14 @@ import {
   disposing,
   field,
   freeObj,
-  isBuffered,
+  isTracked,
   live,
   newObj,
   release,
   retain,
   setField,
   setUp,
+  trackedAt,
 } from "velt/lang/hooks/cycles_test_objects";
 
 /** Two objects referring to each other, the caller holding one reference to each. */
@@ -31,14 +44,14 @@ function pair(): usize[] {
   return [a, b];
 }
 
-/** The test's own end for blocks the collector keeps by design (frozen): each block freed. */
+/** The test's own end for blocks the collector keeps by design (marked): each block freed. */
 function freeKept(objs: usize[]): void {
   for (const o of objs) {
     freeObj(o as u64);
   }
 }
 
-/** A cycle made and dropped in a task of its own: its root set holds it until the task ends. */
+/** A cycle made and dropped in a task of its own: its set holds it until the task ends. */
 async function cycleInATask(): Promise<i64> {
   const [a, b] = pair();
   release(a);
@@ -46,7 +59,7 @@ async function cycleInATask(): Promise<i64> {
   return live();
 }
 
-/** A cycle's two possible roots, recorded after the task's root returned: a promise it drives. */
+/** A cycle that joins the task's set after the task's root returned: a promise it drives. */
 async function cycleAfterRoot(): Promise<void> {
   await yieldNow();
   const [a, b] = pair();
@@ -61,15 +74,111 @@ async function rootReturnsFirst(): Promise<i64> {
 }
 
 describe("the cycle collector", () => {
+  it("adds an object to its owner's set at a release that leaves it shared", () => {
+    setUp();
+    const set = ownSet();
+    const n = trackedCount(set);
+    const o = newObj(0, 0, 0);
+    expect(isTracked(o)).toBe(false);
+    retain(o);
+    release(o);
+    expect(isTracked(o)).toBe(true);
+    expect(trackedCount(set) - n).toBe(1);
+    // A second shared release finds it in the set already.
+    retain(o);
+    release(o);
+    expect(trackedCount(set) - n).toBe(1);
+    release(o);
+    expect(trackedCount(set) - n).toBe(0);
+  });
+
+  it("never adds an object whose only reference goes", () => {
+    setUp();
+    const set = ownSet();
+    const n = trackedCount(set);
+    const before = live();
+    const o = newObj(newObj(0, 0, 0), 0, 0);
+    release(o);
+    expect(live() - before).toBe(0);
+    expect(trackedCount(set) - n).toBe(0);
+  });
+
+  it("empties a freed object's slot, and a collection moves the objects after it down", () => {
+    setUp();
+    cycleCollect();
+    const set = ownSet();
+    const n = trackedCount(set);
+    const objs: usize[] = [];
+    for (let i = 0; i < 3; i++) {
+      const o = newObj(0, 0, 0);
+      retain(o);
+      release(o);
+      objs.push(o);
+    }
+    const at = trackedAt(objs[0]);
+    expect(ld(at + S_OBJ)).toBe(objs[0]);
+    expect(ld(at + S_SET)).toBe(set);
+    expect(trackedAt(objs[1])).toBe(at + SLOT);
+    // The free empties the slot; the objects after it keep theirs until the next collection.
+    release(objs[0]);
+    expect(ld(at + S_OBJ)).toBe(0);
+    expect(trackedCount(set) - n).toBe(2);
+    expect(trackedAt(objs[2])).toBe(at + 2 * SLOT);
+    cycleCollect();
+    expect(trackedAt(objs[1])).toBe(at);
+    expect(trackedAt(objs[2])).toBe(at + SLOT);
+    expect(ld(at + SLOT + S_OBJ)).toBe(objs[2]);
+    release(objs[1]);
+    release(objs[2]);
+    expect(trackedCount(set) - n).toBe(0);
+  });
+
+  it("keeps the objects of a set across its chunks as a collection compacts it", () => {
+    setUp();
+    cycleCollect();
+    const set = ownSet();
+    const n = trackedCount(set);
+    const before = live();
+    // 1,000 objects joined (eight chunks), every other one freed: the rest stay, in order.
+    const objs: usize[] = [];
+    for (let i = 0; i < 1000; i++) {
+      const o = newObj(0, 0, 0);
+      retain(o);
+      release(o);
+      objs.push(o);
+    }
+    const kept: usize[] = [];
+    for (let i = 0; i < 1000; i++) {
+      if (i % 2 === 0) {
+        release(objs[i]);
+      } else {
+        kept.push(objs[i]);
+      }
+    }
+    cycleCollect();
+    expect(live() - before).toBe(500);
+    for (let i = 0; i < kept.length; i++) {
+      expect(ld(trackedAt(kept[i]) + S_OBJ)).toBe(kept[i]);
+      expect(ld(trackedAt(kept[i]) + S_SET)).toBe(set);
+    }
+    expect(trackedCount(set) - n).toBe(500);
+    for (const o of kept) {
+      release(o);
+    }
+    cycleCollect();
+    expect(live() - before).toBe(0);
+    expect(trackedCount(set) - n).toBe(0);
+  });
+
   it("frees a cycle once nothing outside refers to it", () => {
     setUp();
     const before = live();
     const [a, b] = pair();
     release(a);
     release(b);
-    // Each release left a count of 1: both are possible roots, still allocated.
+    // Each release left a count of 1: both joined the set, still allocated.
     expect(live() - before).toBe(2);
-    expect(isBuffered(a)).toBe(true);
+    expect(isTracked(a)).toBe(true);
     const freed = cycleFreed();
     cycleCollect();
     expect(live() - before).toBe(0);
@@ -86,16 +195,16 @@ describe("the cycle collector", () => {
     cycleCollect();
     expect(live() - before).toBe(3);
     expect(count(a)).toBe(2);
-    // A collection clears the mark: the next release records it again.
-    expect(isBuffered(a)).toBe(false);
+    // Still in the set after a collection that kept it.
+    expect(isTracked(a)).toBe(true);
     release(outside);
-    expect(isBuffered(a)).toBe(true);
     cycleCollect();
     expect(live() - before).toBe(0);
   });
 
   it("frees what hangs off cyclic garbage, and keeps what the program still holds", () => {
     setUp();
+    const set = ownSet();
     const before = live();
     const kept = newObj(0, 0, 0);
     const tail = newObj(newObj(0, 0, 0), retain(kept), 0);
@@ -106,52 +215,55 @@ describe("the cycle collector", () => {
     cycleCollect();
     expect(live() - before).toBe(1);
     expect(count(kept)).toBe(1);
-    // The garbage's release of `kept` left it shared no more but buffered, the root set's newest
-    // entry: its last release takes the entry back and frees it at once.
-    expect(isBuffered(kept)).toBe(true);
+    // The garbage's release of `kept` left it shared no more, and in the set (it was released
+    // while shared); its last release takes it out and frees it.
+    expect(isTracked(kept)).toBe(true);
+    const n = trackedCount(set);
     release(kept);
     expect(live() - before).toBe(0);
+    expect(n - trackedCount(set)).toBe(1);
   });
 
-  it("frees the block of a possible root whose last reference went before the collection", () => {
+  it("frees a cycle only one of whose members joined, adding the others as it counts", () => {
     setUp();
+    const set = ownSet();
+    const n = trackedCount(set);
     const before = live();
-    const child = newObj(0, 0, 0);
-    const a = newObj(child, 0, 0);
-    retain(a);
-    release(a);
-    expect(isBuffered(a)).toBe(true);
-    // A newer possible root: `a`'s entry is not the newest.
-    const other = newObj(0, 0, 0);
-    retain(other);
-    release(other);
-    // Its last reference: its fields go now, its block at the collection.
-    release(a);
-    expect(live() - before).toBe(2);
-    expect(count(a)).toBe(0);
-    release(other);
+    // A ring of three built by moving references: only the head is ever released while shared.
+    const head = newObj(0, 0, 0);
+    const c = newObj(retain(head), 0, 0);
+    const b = newObj(c, 0, 0);
+    setField(head, 0, b);
+    release(head);
+    expect(trackedCount(set) - n).toBe(1);
+    expect(isTracked(b)).toBe(false);
+    const freed = cycleFreed();
     cycleCollect();
+    expect(cycleFreed() - freed).toBe(3);
     expect(live() - before).toBe(0);
+    expect(trackedCount(set) - n).toBe(0);
   });
 
-  it("frees a possible root at once when its last reference goes while it is the newest", () => {
+  it("keeps an object in no set that it reaches from a live one, in the set", () => {
     setUp();
-    const rs = ownSet();
-    const roots = rootCount(rs);
+    const set = ownSet();
     const before = live();
-    const runs = cycleCollections();
     const child = newObj(0, 0, 0);
-    const a = newObj(child, 0, 0);
-    retain(a);
-    release(a);
-    expect(rootCount(rs) - roots).toBe(1);
-    release(a);
+    const parent = newObj(child, 0, 0);
+    retain(parent);
+    release(parent);
+    expect(isTracked(child)).toBe(false);
+    cycleCollect();
+    expect(live() - before).toBe(2);
+    // Counted while subtracting, so it joined: its free takes it out again.
+    expect(isTracked(child)).toBe(true);
+    const n = trackedCount(set);
+    release(parent);
     expect(live() - before).toBe(0);
-    expect(rootCount(rs) - roots).toBe(0);
-    expect(cycleCollections() - runs).toBe(0);
+    expect(n - trackedCount(set)).toBe(2);
   });
 
-  it("runs a collection by itself once a task has recorded enough possible roots", () => {
+  it("runs a collection by itself once enough objects joined the set", () => {
     setUp();
     const before = live();
     const runs = cycleCollections();
@@ -163,6 +275,32 @@ describe("the cycle collector", () => {
     expect(cycleCollections() - runs > 0).toBe(true);
     cycleCollect();
     expect(live() - before).toBe(0);
+  });
+
+  it("sets the threshold to twice what a collection left, at least the first one", () => {
+    setUp();
+    cycleCollect();
+    const set = ownSet();
+    expect(ld(set + TS_NEW)).toBe(0);
+    const th = ld(set + TS_THRESHOLD);
+    const kept: usize[] = [];
+    for (let i: usize = 0; i < th; i++) {
+      const o = newObj(0, 0, 0);
+      retain(o);
+      release(o);
+      kept.push(o);
+    }
+    const left = trackedCount(set);
+    // The last join reached the threshold: the collection left every object.
+    expect(ld(set + TS_NEW)).toBe(0);
+    expect(ld(set + TS_THRESHOLD)).toBe(left * 2);
+    for (const o of kept) {
+      release(o);
+    }
+    cycleCollect();
+    expect(ld(set + TS_THRESHOLD)).toBe(
+      trackedCount(set) * 2 > FIRST_THRESHOLD ? trackedCount(set) * 2 : FIRST_THRESHOLD,
+    );
   });
 
   it("runs the dispose of each object of cyclic garbage once, all before any is freed", () => {
@@ -196,7 +334,7 @@ describe("the cycle collector", () => {
     expect(live() - before).toBe(0);
   });
 
-  it("leaves an immortal block alone: never written, decremented or freed", () => {
+  it("takes an immortal count as referenced from outside: never counted down or freed", () => {
     setUp();
     const before = live();
     const imm = newObj(0, 0, 0);
@@ -205,54 +343,29 @@ describe("the cycle collector", () => {
     setField(a, 1, imm);
     release(a);
     release(b);
+    const freed = cycleFreed();
     cycleCollect();
+    expect(cycleFreed() - freed).toBe(2);
     expect(live() - before).toBe(1);
-    expect(ld64(imm - 8)).toBe(RC_IMMORTAL);
+    // The collection itself never writes it; the garbage's field drop releases its reference
+    // with the plain sequence, as lowering's does.
+    expect(ld64(imm - 8)).toBe(RC_IMMORTAL - 1);
     freeObj(imm as u64);
   });
 
-  it("never enters a frozen block, so a cycle through one stays", () => {
+  it("takes a block with a mark in its count word as referenced from outside", () => {
     setUp();
     const before = live();
     const [a, b] = pair();
     release(a);
     release(b);
     st64(b - 8, ld64(b - 8) | RC_FROZEN);
-    // Frozen after it was recorded: as a root too, its word is never written.
     const word = ld64(b - 8);
     cycleCollect();
     expect(live() - before).toBe(2);
     expect(field(a, 0)).toBe(b);
     expect(ld64(b - 8)).toBe(word);
     freeKept([a, b]);
-  });
-
-  it("never enters a frozen block it reaches from a root", () => {
-    setUp();
-    const before = live();
-    const [a, b] = pair();
-    // b frozen before its release: never recorded, so only the frozen test keeps it out.
-    st64(b - 8, ld64(b - 8) | RC_FROZEN);
-    expect(cycleRelease(b, 0)).toBe(false);
-    release(a);
-    const word = ld64(b - 8);
-    cycleCollect();
-    expect(live() - before).toBe(2);
-    expect(ld64(b - 8)).toBe(word);
-    freeKept([a, b]);
-  });
-
-  it("decrements a frozen object without recording it", () => {
-    setUp();
-    const o = newObj(0, 0, 0);
-    retain(o);
-    st64(o - 8, ld64(o - 8) | RC_FROZEN);
-    // Lowering's frozen path compares the count without the bit, so a frozen object's release
-    // above 1 reaches the cold path; the test objects' `release` doesn't mask it, so call it.
-    expect(cycleRelease(o, 0)).toBe(false);
-    expect(isBuffered(o)).toBe(false);
-    expect(count(o)).toBe(1);
-    freeKept([o]);
   });
 
   it("frees a cycle whose dispose clears a field pointing into that cycle", () => {
@@ -269,31 +382,25 @@ describe("the cycle collector", () => {
     expect(live() - before).toBe(0);
   });
 
-  it("starts no collection while a possible root's last release drops its fields", () => {
+  it("collects when a release inside a drop reaches the threshold", () => {
     setUp();
     cycleCollect();
     const before = live();
-    // x: buffered, count 1, holding y (count 2, not buffered).
+    // x: count 1, in no set, holding y (count 2, in no set).
     const y = newObj(0, 0, 0);
     retain(y);
     const x = newObj(y, 0, 0);
-    retain(x);
-    release(x);
-    const rs = ownSet();
-    const th = ld(rs + RS_THRESHOLD);
-    // The set one below its threshold, x's entry far from the newest. Each filler stays
-    // referenced until the collection: one whose last release came while it was the newest
-    // entry would take its entry back, and the set would never grow.
+    const set = ownSet();
     const fill: usize[] = [];
-    while (rootCount(rs) + 1 < th) {
+    while (ld(set + TS_NEW) + 1 < ld(set + TS_THRESHOLD)) {
       const o = newObj(0, 0, 0);
       retain(o);
       release(o);
       fill.push(o);
     }
     const runs = cycleCollections();
-    // x's last release drops y's reference, which records the threshold's root: the collection
-    // runs once x's fields are gone, and x's block goes with it.
+    // x's last release drops its reference to y, which joins the set and starts the collection
+    // while x's block is still to be freed.
     release(x);
     expect(cycleCollections() - runs).toBe(1);
     release(y);
@@ -301,35 +408,37 @@ describe("the cycle collector", () => {
       release(o);
     }
     cycleCollect();
-    cycleCollect();
     expect(live() - before).toBe(0);
   });
 
-  it("keeps an object another root set holds", () => {
+  it("keeps a cycle across two owners' sets until one gives its objects up", () => {
     setUp();
     const before = live();
     const [a, b] = pair();
-    // a buffered in another set (as main's code before its first await records into the
-    // thread's set, outside every task).
+    // a joins another set (as main's code before its first await joins the thread's set,
+    // outside every task).
     const other = newSet();
     const mine = ownerSet();
     setOwnerSet(other);
     release(a);
     setOwnerSet(mine);
     release(b);
-    // This set's collection reaches a, which the other set still holds: a and b stay.
+    // Each set's collection takes the other's member as referenced from outside.
     cycleCollect();
-    expect(live() - before).toBe(2);
-    expect(isBuffered(a)).toBe(true);
-    // The other set's collection finds the cycle, and frees it.
     setOwnerSet(other);
     cycleCollect();
     setOwnerSet(mine);
+    expect(live() - before).toBe(2);
+    // The other set gives a up (as at its task's end): this set's collection adds and frees it.
+    setOwnerSet(other);
+    cycleUntrack(a);
+    setOwnerSet(mine);
     dropSet(other);
+    cycleCollect();
     expect(live() - before).toBe(0);
   });
 
-  it("collects a task's root set when the task ends", async () => {
+  it("collects a task's set when the task ends", async () => {
     setUp();
     const before = live();
     // Still allocated when the task returns; freed when its root is done, whose collection
@@ -339,7 +448,7 @@ describe("the cycle collector", () => {
     expect(live() - before).toBe(0);
   });
 
-  it("collects what a task records after its root is done, when the task finishes", async () => {
+  it("collects what a task's set holds after its root is done, when the task finishes", async () => {
     setUp();
     // The task's second set, made after its root's collection: collected when the task finishes,
     // which comes after the join, so the file's leak check (`VELT_RC_STATS=1`) sees it freed.

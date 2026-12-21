@@ -1,30 +1,53 @@
 // velt/lang/hooks (internal): the cycle collector's tracked sets (cycles.velt; docs/internals/
-// design/cycles.md). A tracked set belongs to a task (or to a thread outside every task:
-// `#cycles-owner`) and is made by the first tracked object it allocates, so a task that makes
-// none costs nothing but a null test at its end. It holds every cycle-capable object the task
-// made and has not freed or sent away, as pairs (object, descriptor); each object's word before
-// its count holds its pair's index (`TRACKED_AT`), so leaving the set is a swap with the last
-// pair. It also counts the objects made since its last collection, net of those freed, and the
-// count that starts the next one.
+// design/cycles.md "Tracked sets"). A tracked set belongs to a task (or to a thread outside every
+// task: `#cycles-owner`) and is made by the first object that joins it, so a task whose objects
+// never join one costs nothing but a null test at its end.
 //
-// A tracked set is a block of the C library's (weak_mem.velt `alloc`), outside the leak counters.
+// A set is a list of chunks of slots; a slot holds an object, its descriptor, its count of
+// references during a collection, and the set. Slots never move except when a collection
+// compacts the set, so the word before an object's count holds its slot's address
+// (`TRACKED_AT`): the object's free empties its slot with one store (lowering inlines it, rc.rs
+// `untrack`), without finding its owner, and a collection finds a child's slot, and whether it is
+// this set's, from the child itself. An emptied slot stays until the next collection compacts the
+// set, which also writes each moved object's new slot address.
+//
+// A set also counts the objects that joined it since its last collection, and the count that
+// starts the next one. Its blocks are the C library's (weak_mem.velt `alloc`), outside the leak
+// counters.
 
-import { alloc, free, ld, st, vecFree, vecLen, vecPushPair } from "./weak_mem";
+import { alloc, free, ld, st } from "./weak_mem";
 import { ownerSet, setOwnerSet } from "#cycles-owner";
 
-/** The tracked objects: a vector of pairs (object, descriptor). */
-export const TS_ENTRIES: usize = 0;
-/** Objects made since the last collection, net of those freed (never below 0). */
-export const TS_NEW: usize = 8;
+/** The first chunk (0: none yet). */
+export const TS_FIRST: usize = 0;
+/** The last chunk, which holds the next free slot. */
+const TS_LAST: usize = 8;
+/** The next free slot (the end of the used slots). */
+export const TS_END: usize = 16;
+/** Objects that joined since the last collection. */
+export const TS_NEW: usize = 24;
 /** The value of `TS_NEW` that starts a collection. */
-export const TS_THRESHOLD: usize = 16;
-/** A collection of this set is running (no other starts, and no object leaves the set). */
-export const TS_BUSY: usize = 24;
-const TS: usize = 32;
+export const TS_THRESHOLD: usize = 32;
+/** A collection of this set is running (no other starts). */
+export const TS_BUSY: usize = 40;
+const TS: usize = 48;
 
-/** The word before an object's count: its pair's index in its owner's set. */
+/** A slot's words: its object (0: emptied), descriptor, count during a collection, and set. */
+export const S_OBJ: usize = 0;
+export const S_DESC: usize = 8;
+export const S_REFS: usize = 16;
+export const S_SET: usize = 24;
+export const SLOT: usize = 32;
+
+/** A chunk: the next chunk (0: none), then 127 slots. */
+export const CH_NEXT: usize = 0;
+export const CH_SLOTS: usize = 8;
+/** A chunk's bytes: `CH_SLOTS` + 127 slots, so a chunk and its allocator header fit 4 KiB. */
+export const CHUNK: usize = 4072;
+
+/** The word before an object's count: its slot's address. */
 export const TRACKED_AT: usize = 16;
-/** The index of an object in no set (made during a transfer, or sent away). */
+/** The slot word of an object in no set (made and never released while shared, or sent away). */
 export const UNTRACKED: usize = 0xffff_ffff_ffff_ffff;
 
 /** The first threshold; after a collection, twice the objects it left (at least this). */
@@ -33,7 +56,9 @@ export const FIRST_THRESHOLD: usize = 4096;
 /** A new, empty tracked set. */
 export function newSet(): usize {
   const ts = alloc(TS);
-  st(ts + TS_ENTRIES, 0);
+  st(ts + TS_FIRST, 0);
+  st(ts + TS_LAST, 0);
+  st(ts + TS_END, 0);
   st(ts + TS_NEW, 0);
   st(ts + TS_THRESHOLD, FIRST_THRESHOLD);
   st(ts + TS_BUSY, 0);
@@ -50,18 +75,152 @@ export function ownSet(): usize {
   return ts;
 }
 
-/** The objects tracked in `ts`. */
-export function trackedCount(ts: usize): usize {
-  return vecLen(ts + TS_ENTRIES) / 2;
+/** A new chunk after `last` (0: the set's first), empty. */
+function newChunk(ts: usize, last: usize): usize {
+  const ch = alloc(CHUNK);
+  st(ch + CH_NEXT, 0);
+  if (last === 0) {
+    st(ts + TS_FIRST, ch);
+  } else {
+    st(last + CH_NEXT, ch);
+  }
+  st(ts + TS_LAST, ch);
+  return ch + CH_SLOTS;
 }
 
-/** Adds object `o` (descriptor `d`) to `ts`. */
+/** Whether `s` is past the last slot of chunk `ch`. */
+function atChunkEnd(ch: usize, s: usize): bool {
+  return s === ch + CHUNK;
+}
+
+/** Adds object `o` (descriptor `d`) to `ts`: a new slot at its end. */
 export function add(ts: usize, o: usize, d: usize): void {
-  st(o - TRACKED_AT, vecPushPair(ts + TS_ENTRIES, o, d) / 2);
+  let s = ld(ts + TS_END);
+  const last = ld(ts + TS_LAST);
+  if (s === 0 || atChunkEnd(last, s)) {
+    const next = last === 0 ? 0 : ld(last + CH_NEXT);
+    if (next !== 0) {
+      // A chunk a compaction emptied: used again.
+      st(ts + TS_LAST, next);
+      s = next + CH_SLOTS;
+    } else {
+      s = newChunk(ts, last);
+    }
+  }
+  st(s + S_OBJ, o);
+  st(s + S_DESC, d);
+  st(s + S_SET, ts);
+  st(ts + TS_END, s + SLOT);
+  st(o - TRACKED_AT, s);
 }
 
-/** Gives back an empty tracked set's block. */
+/** Object `o`, in a set, leaves it: its slot emptied (the collector's `cycleUntrack`). */
+export function leave(o: usize): void {
+  st(ld(o - TRACKED_AT) + S_OBJ, 0);
+  st(o - TRACKED_AT, UNTRACKED);
+}
+
+/**
+ * Moves the objects of `ts` to the front of its slots, each one's slot address written, and
+ * gives back the chunks past them but one: the objects it holds.
+ */
+export function compact(ts: usize): usize {
+  const first = ld(ts + TS_FIRST);
+  if (first === 0) {
+    return 0;
+  }
+  const end = ld(ts + TS_END);
+  let rch = first;
+  let r = first + CH_SLOTS;
+  let wch = first;
+  let w = first + CH_SLOTS;
+  let n: usize = 0;
+  while (r !== end) {
+    const o = ld(r + S_OBJ);
+    if (o !== 0) {
+      if (w !== r) {
+        st(w + S_OBJ, o);
+        st(w + S_DESC, ld(r + S_DESC));
+        st(w + S_SET, ts);
+        st(o - TRACKED_AT, w);
+      }
+      n++;
+      w += SLOT;
+      if (atChunkEnd(wch, w) && ld(wch + CH_NEXT) !== 0) {
+        wch = ld(wch + CH_NEXT);
+        w = wch + CH_SLOTS;
+      }
+    }
+    r += SLOT;
+    if (atChunkEnd(rch, r) && r !== end) {
+      rch = ld(rch + CH_NEXT);
+      r = rch + CH_SLOTS;
+    }
+  }
+  st(ts + TS_LAST, wch);
+  st(ts + TS_END, w);
+  // One spare chunk after the last used one stays for the next joins; the rest goes back.
+  const spare = ld(wch + CH_NEXT);
+  if (spare !== 0) {
+    let ch = ld(spare + CH_NEXT);
+    st(spare + CH_NEXT, 0);
+    while (ch !== 0) {
+      const next = ld(ch + CH_NEXT);
+      free(ch);
+      ch = next;
+    }
+  }
+  return n;
+}
+
+/** The objects in `ts` (its slots not emptied). */
+export function trackedCount(ts: usize): usize {
+  let n: usize = 0;
+  let ch = ld(ts + TS_FIRST);
+  const end = ld(ts + TS_END);
+  while (ch !== 0) {
+    let s = ch + CH_SLOTS;
+    while (s !== end && !atChunkEnd(ch, s)) {
+      if (ld(s + S_OBJ) !== 0) {
+        n++;
+      }
+      s += SLOT;
+    }
+    if (s === end) {
+      return n;
+    }
+    ch = ld(ch + CH_NEXT);
+  }
+  return n;
+}
+
+/** Gives back a tracked set's blocks: none of its objects refers to it any more. */
 export function dropSet(ts: usize): void {
-  vecFree(ts + TS_ENTRIES);
+  let ch = ld(ts + TS_FIRST);
+  while (ch !== 0) {
+    const next = ld(ch + CH_NEXT);
+    free(ch);
+    ch = next;
+  }
   free(ts);
+}
+
+/** Marks every object of `ts` as in no set (its owner ends; the set is dropped after). */
+export function untrackAll(ts: usize): void {
+  let ch = ld(ts + TS_FIRST);
+  const end = ld(ts + TS_END);
+  while (ch !== 0) {
+    let s = ch + CH_SLOTS;
+    while (s !== end && !atChunkEnd(ch, s)) {
+      const o = ld(s + S_OBJ);
+      if (o !== 0) {
+        st(o - TRACKED_AT, UNTRACKED);
+      }
+      s += SLOT;
+    }
+    if (s === end) {
+      return;
+    }
+    ch = ld(ch + CH_NEXT);
+  }
 }

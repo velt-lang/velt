@@ -96,7 +96,7 @@ impl Cx<'_> {
     /// code has a class whose fields may hold counted values)? Without it every class keeps the
     /// release it had before the collector, and a cycle stays allocated.
     pub(in crate::lower) fn collects_cycles(&self) -> bool {
-        let index = velt_common::std_hooks::hook_index::cycle_release;
+        let index = velt_common::std_hooks::hook_index::cycle_adopt;
         self.hir.hooks_demanded.contains(index)
     }
 

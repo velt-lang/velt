@@ -12,7 +12,6 @@
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::{Glue, SLOT_TRANSFER};
-use crate::lower::hook_calls::HookTy;
 use crate::lower::job::Job;
 use crate::lower::operand::proj;
 use crate::lower::rw_calls::LockCall;
@@ -299,13 +298,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.leave_read(p.clone(), ty);
         // Moved to another task: out of this task's tracked set (std's cycles.velt).
         if self.cx.tracked_class(ty) {
-            let obj = super::super::hook_calls::ty::USize::arg(self.as_usize(p.clone()));
-            super::super::hook_calls::cycle_untrack(
-                self,
-                super::super::hook_calls::Construct::Cycles,
-                obj,
-            )
-            .emit(self);
+            self.untrack(p.clone(), true);
         }
         self.unless_kept_before(p.clone(), done, entered);
         let pp = self.operand_place(p, Ty::Ptr);

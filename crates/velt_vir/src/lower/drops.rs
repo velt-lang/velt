@@ -6,7 +6,6 @@ use std::rc::Rc;
 
 use velt_sema::hir::{LocalId, TyId, TyKind};
 
-use super::hook_calls::HookTy;
 use super::rt::Rt;
 use super::{ice, DropEntry, FnLower, Glue, LState, Scope, ScopeKind, Work};
 use crate::vir::{self, Const, Operand, Place, Rvalue, Ty};
@@ -480,15 +479,8 @@ impl FnLower<'_, '_> {
         if self.cx.tracked_class(ty) {
             let (size, align) = self.cx.size_align(oa);
             let header = super::rc::tracked_header(align);
-            // Out of its owner's set, when it joined one.
-            let tracked = self.is_tracked(ptr.clone());
-            let done = self.new_block();
-            self.when(tracked, done);
-            let obj = super::hook_calls::ty::USize::arg(self.as_usize(ptr.clone()));
-            super::hook_calls::cycle_untrack(self, super::hook_calls::Construct::Cycles, obj)
-                .emit(self);
-            self.goto(done);
-            self.switch_to(done);
+            // Out of its owner's set, when it joined one: its slot emptied.
+            self.untrack(ptr.clone(), false);
             return self.counted_free_with(ptr, size, header, super::rc::tracked_align(align));
         }
         if self.cx.counted(ty) {

@@ -1,16 +1,18 @@
-// velt/lang/hooks (internal): for tests only, hand-built counted objects of two cycle-capable types
-// for the cycle collector's tests (cycles*.test.velt). An object is a count word, a kind word (1:
-// its type has a dispose) and three strong reference fields (0: none); `release` is the release
-// sequence lowering emits for a cycle-capable type (rt_abi.md "Count word"), and `traceObj`,
-// `disposeObj`, `dropFields` and `freeObj` the glue its descriptor holds. Glue written in Velt
-// takes 64-bit words where the compiler's takes pointers, which is the same call on a 64-bit
-// target only: these tests run natively.
+// velt/lang/hooks (internal): for tests only, hand-built objects of two tracked cycle-capable
+// types for the cycle collector's tests (cycles*.test.velt). An object is its tracked-set index
+// (`TRACKED_AT`), a count word, a kind word (1: its type has a dispose) and three strong
+// reference fields (0: none); `release` is the release lowering emits for a tracked class
+// (velt_vir rc.rs `release_tracked`, rt_abi.md "Cycle collector"), and `traceObj`, `disposeObj`,
+// `dropFields` and `freeObj` the glue its descriptor holds. Glue written in Velt takes 64-bit
+// words where the compiler's takes pointers, which is the same call on a 64-bit target only:
+// these tests run natively.
 
 import { addressCall3, fnAddress, rawAlloc, rawFree } from "velt/lang/intrinsics";
-import { cycleRelease, cycleTableSet } from "./cycles";
-import { RC_BUFFERED, RC_COUNT, alloc, ld, ld64, st, st64 } from "./weak_mem";
+import { cycleAdopt, cycleTableSet, cycleUntrack } from "./cycles";
+import { TRACKED_AT, UNTRACKED } from "./cycles_roots";
+import { RC_COUNT, alloc, ld, ld64, st, st64 } from "./weak_mem";
 
-const SIZE: usize = 40;
+const SIZE: usize = 48;
 
 /** Test objects made and not yet freed, and disposes run, on every thread. */
 const LIVE = new Atomic<i64>(0);
@@ -61,7 +63,7 @@ function descriptor(trace: usize, dispose: usize): usize {
   return d;
 }
 
-/** A new object (count 1) holding `a`, `b` and `c` (references it takes over; 0: none). */
+/** A new object (count 1, in no set) holding `a`, `b` and `c` (references it takes; 0: none). */
 export function newObj(a: usize, b: usize, c: usize): usize {
   return make(0, a, b, c);
 }
@@ -73,13 +75,14 @@ export function disposing(a: usize, b: usize, c: usize): usize {
 
 function make(kind: usize, a: usize, b: usize, c: usize): usize {
   const block = rawAlloc(SIZE);
-  st64(block, 1);
-  st(block + 8, kind);
-  st(block + 16, a);
-  st(block + 24, b);
-  st(block + 32, c);
+  st(block, UNTRACKED);
+  st64(block + 8, 1);
+  st(block + 16, kind);
+  st(block + 24, a);
+  st(block + 32, b);
+  st(block + 40, c);
   LIVE.add(1);
-  return block + 8;
+  return block + 16;
 }
 
 function isDisposing(o: usize): bool {
@@ -118,21 +121,30 @@ export function count(o: usize): u64 {
   return ld64(o - 8) & RC_COUNT;
 }
 
-export function isBuffered(o: usize): bool {
-  return (ld64(o - 8) & RC_BUFFERED) !== 0;
+/** Whether `o` is in a tracked set. */
+export function isTracked(o: usize): bool {
+  return ld(o - TRACKED_AT) !== UNTRACKED;
 }
 
-/** The release sequence of a cycle-capable type. */
+/** The index of `o`'s pair in its set. */
+export function trackedAt(o: usize): usize {
+  return ld(o - TRACKED_AT);
+}
+
+/** The release of a tracked class: the last reference drops and frees, any other one adopts. */
 export function release(o: usize): void {
   const c = ld64(o - 8);
-  if ((c as i64) > ((RC_BUFFERED + 1) as i64)) {
-    st64(o - 8, c - 1);
-  } else if (c === 1 || cycleRelease(o, descOf(o))) {
+  if (c === 1) {
     if (isDisposing(o)) {
       disposeObj(o as u64);
     }
     dropFields(o as u64);
     freeObj(o as u64);
+    return;
+  }
+  st64(o - 8, c - 1);
+  if (ld(o - TRACKED_AT) === UNTRACKED) {
+    cycleAdopt(o, descOf(o));
   }
 }
 
@@ -177,11 +189,12 @@ export function dropFields(o: u64): void {
   }
 }
 
-/** The free glue. */
+/** The free glue: out of its set (as lowering's object free), and the block given back. */
 export function freeObj(o: u64): void {
+  cycleUntrack(o as usize);
   // SAFETY: a block `make` made, freed once.
   unsafe {
-    rawFree(o as usize - 8, SIZE);
+    rawFree(o as usize - 16, SIZE);
   }
   LIVE.sub(1);
 }

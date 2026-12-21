@@ -561,8 +561,8 @@ impl FnLower<'_, '_> {
 
     /// The release of a tracked cycle-capable object (#3119), `desc` its descriptor's address: a
     /// count of 1 is the last reference (`last`); any other is decremented, and an object in no
-    /// tracked set (`UNTRACKED` in the word before its count: sent from another task) is adopted
-    /// by this task's (std's `cycleAdopt`, cold).
+    /// tracked set (`UNTRACKED` in the word before its count: never released while shared, or
+    /// sent from another task) joins the running task's (std's `cycleAdopt`, cold).
     fn release_tracked(&mut self, p: Operand, desc: Operand, last: impl FnOnce(&mut Self)) {
         let c = self.count_place(p.clone());
         let n = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(c.clone())));
@@ -594,8 +594,8 @@ impl FnLower<'_, '_> {
         self.switch_to(join);
     }
 
-    /// The word before the count of the tracked object `p`: its index in its owner's set, or
-    /// all ones in none (std's cycles_roots.velt `TRACKED_AT`, `UNTRACKED`).
+    /// The word before the count of the tracked object `p`: the address of its slot in its
+    /// owner's set, or all ones in none (std's cycles_roots.velt `TRACKED_AT`, `UNTRACKED`).
     fn tracked_index(&mut self, p: Operand) -> Place {
         let at = Rvalue::Binary(BinOp::PtrAdd, p, cint(-2 * COUNT, Ty::I64));
         let Operand::Copy(at) = self.rvalue_temp(Ty::Ptr, at) else {
@@ -611,14 +611,29 @@ impl FnLower<'_, '_> {
         self.assign(i, Rvalue::Use(cint(i128::from(u64::MAX), Ty::U64)));
     }
 
-    /// Whether the tracked object `p` is in a set.
-    pub(super) fn is_tracked(&mut self, p: Operand) -> Operand {
-        let i = self.tracked_index(p);
-        let i = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(i)));
-        self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(BinOp::Ne, i, cint(i128::from(u64::MAX), Ty::U64)),
-        )
+    /// The tracked object `p` leaves its set, if it is in one: its slot's object word is
+    /// emptied (std's cycles_roots.velt `leave`), with no call and no lookup of its owner. `mark`:
+    /// the object stays allocated (sent to another task), so its slot word is set to `UNTRACKED`
+    /// too; an object about to be freed needs no mark.
+    pub(super) fn untrack(&mut self, p: Operand, mark: bool) {
+        let at = self.tracked_index(p);
+        let slot = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(at.clone())));
+        let none = cint(i128::from(u64::MAX), Ty::U64);
+        let tracked = Rvalue::Binary(BinOp::Ne, slot.clone(), none.clone());
+        let tracked = self.rvalue_temp(Ty::Bool, tracked);
+        let done = self.new_block();
+        self.when(tracked, done);
+        let slot = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(slot, Ty::Ptr));
+        let Operand::Copy(slot) = slot else {
+            ice("a temp is a place");
+        };
+        // The slot's first word, its object (`S_OBJ`).
+        self.assign(proj(&slot, Proj::Deref(Ty::U64)), Rvalue::Use(cint(0, Ty::U64)));
+        if mark {
+            self.assign(at, Rvalue::Use(none));
+        }
+        self.goto(done);
+        self.switch_to(done);
     }
 
     /// A new counted object holding one `layout` value (uninitialized), count 1: the payload

@@ -4,27 +4,29 @@
 //
 // An object of a tracked cycle-capable class is made in no set. It joins its owner's tracked set
 // (cycles_roots.velt) at its first release that leaves it shared (`cycleAdopt`), and leaves it
-// when it is freed or sent to another task (`cycleUntrack`); its releases are the plain inline
-// sequence and a compare. Every cyclic garbage group has such a member: the release of its last
-// reference from outside left it shared. While it subtracts, a collection adds to the set every
-// object in no set that the set reaches (`visit`), so it counts the references among all of a
-// group's members.
-// A collection starts when the objects that joined since the last one, net of those freed, reach
-// the set's threshold: twice what the last collection left (at least `FIRST_THRESHOLD`), so a
-// long-lived graph is traversed a bounded number of times however long it lives, and a program
-// whose objects are never released while shared never collects.
+// when it is freed or sent to another task (lowering empties its slot inline; `cycleUntrack` in
+// std); its releases are the plain inline sequence and a compare. Every cyclic garbage group has
+// such a member: the release of its last reference from outside left it shared. While it
+// subtracts, a collection adds to the set every object in no set that the set reaches (`visit`),
+// so it counts the references among all of a group's members.
 //
-// A collection (`collect`) counts, for each tracked object, its references from other tracked
-// objects (trace glue), and takes those with more references than that as referenced from
-// outside: they are live, and so is everything they reach. The rest, cyclic garbage, is freed in
-// three passes so that no dispose sees a member of its cycle half freed: each is pinned (count +
-// 1, so the releases among them stay decrements) and leaves the set, each one's
-// `[Symbol.dispose]()` runs, then each one's fields are dropped, then each block is freed. A
-// dispose that stores a member somewhere outside the garbage (resurrection) stops the program.
+// A collection starts when the objects that joined the set since the last one reach its
+// threshold: twice what the last collection left (at least `FIRST_THRESHOLD`), so a long-lived
+// graph is traversed a bounded number of times however long it lives, and a program whose
+// objects are never released while shared never collects.
 //
-// Only objects of this task's set are counted or freed: a child of another set, or none, is a
-// reference from outside the graph (it keeps nothing alive that is not). An object made during a
-// transfer, or sent away, is in no set (`UNTRACKED`) until a release or a collection adds it.
+// A collection (`collect`) compacts the set, counts, for each tracked object, its references from
+// other tracked objects (trace glue), and takes those with more references than that as
+// referenced from outside: they are live, and so is everything they reach. The rest, cyclic
+// garbage, is freed in three passes so that no dispose sees a member of its cycle half freed:
+// each is pinned (count + 1, so the releases among them stay decrements) and leaves the set, each
+// one's `[Symbol.dispose]()` runs, then each one's fields are dropped, then each block is freed.
+// A dispose that stores a member somewhere outside the garbage (resurrection) stops the program.
+//
+// Only objects of this task's set are counted or freed: a child of another set (its slot's set
+// word) is a reference from outside the graph (it keeps nothing alive that is not). An object
+// made during a transfer, or sent away, is in no set (`UNTRACKED`) until a release or a
+// collection adds it.
 
 import { addressCall3, addressCallWord, fnAddress, noInline } from "velt/lang/intrinsics";
 import {
@@ -43,8 +45,6 @@ import {
   vecPop,
   vlen,
   vpush,
-  vset,
-  vtruncate,
 } from "./weak_mem";
 import { D_DISPOSE, D_DROP, D_FREE, D_TRACE, descOf } from "./cycles_table";
 import * as ts from "./cycles_roots";
@@ -72,36 +72,10 @@ const OUTSIDE: usize = 0x7fff_ffff_ffff_ffff;
 /** The mark of an object found live. */
 const LIVE: usize = 0xffff_ffff_ffff_ffff;
 
-/**
- * Adds the new object `obj` (descriptor `desc`) to the running owner's set. Unused while
- * objects join at their first shared release (`cycleAdopt`); kept for the allocation-time
- * comparison rows.
- */
-export function cycleTrack(obj: usize, desc: usize): void {
-  if (xferActive()) {
-    st(obj - ts.TRACKED_AT, ts.UNTRACKED);
-    return;
-  }
-  const set = ownSet();
-  const n = ld(set + ts.TS_NEW) + 1;
-  st(set + ts.TS_NEW, n);
-  if (n >= ld(set + ts.TS_THRESHOLD) && ld(set + ts.TS_BUSY) === 0) {
-    collect(set);
-  }
-  ts.add(set, obj, desc);
-}
-
-/** A tracked object `obj` is freed or sent to another task: it leaves its owner's set. */
+/** A tracked object `obj` is freed or sent to another task: its slot is emptied. */
 export function cycleUntrack(obj: usize): void {
-  const i = ld(obj - ts.TRACKED_AT);
-  if (i === ts.UNTRACKED) {
-    return;
-  }
-  const set = ownerSet();
-  leave(set, obj, i);
-  const n = ld(set + ts.TS_NEW);
-  if (n > 0) {
-    st(set + ts.TS_NEW, n - 1);
+  if (ld(obj - ts.TRACKED_AT) !== ts.UNTRACKED) {
+    ts.leave(obj);
   }
 }
 
@@ -124,20 +98,6 @@ export function cycleAdopt(obj: usize, desc: usize): void {
     // May free `obj`: the caller's reference to it is already released.
     collect(set);
   }
-}
-
-/** Takes object `obj`, pair `i` of `set`, out of it: the last pair moves into its place. */
-function leave(set: usize, obj: usize, i: usize): void {
-  const e = ld(set + ts.TS_ENTRIES);
-  const last = vlen(e) / 2 - 1;
-  if (i !== last) {
-    const o = vat(e, last * 2);
-    vset(e, i * 2, o);
-    vset(e, i * 2 + 1, vat(e, last * 2 + 1));
-    st(o - ts.TRACKED_AT, i);
-  }
-  vtruncate(e, last * 2);
-  st(obj - ts.TRACKED_AT, ts.UNTRACKED);
 }
 
 /** Collects the running task's set (and this thread's outside every task), if any. */
@@ -163,7 +123,7 @@ export function cyclesExit(): void {
 
 /**
  * Task `k` ends (`k` the running task): its set is collected until a collection frees nothing,
- * and given back; what it still tracks stays allocated, untracked.
+ * and given back; what it still tracks stays allocated, in no set.
  */
 export function cyclesTaskEnd(k: usize): void {
   const set = taskSet(k);
@@ -171,11 +131,7 @@ export function cyclesTaskEnd(k: usize): void {
     return;
   }
   while (collect(set) !== 0) {}
-  const e = ld(set + ts.TS_ENTRIES);
-  const n = vlen(e) / 2;
-  for (let i: usize = 0; i < n; i++) {
-    st(vat(e, i * 2) - ts.TRACKED_AT, ts.UNTRACKED);
-  }
+  ts.untrackAll(set);
   ts.dropSet(takeTaskSet(k));
 }
 
@@ -194,15 +150,12 @@ function ownSet(): usize {
   return ts.ownSet();
 }
 
-// A collection's state, passed to trace glue as its context: the set's pairs, their number, the
-// counts (a vector, one word per pair), the mode, the stack of live objects to trace, and the set.
-const C_ENTRIES: usize = 0;
-const C_N: usize = 8;
-const C_REFS: usize = 16;
-const C_MODE: usize = 24;
-const C_STACK: usize = 32;
-const C_SET: usize = 40;
-const C: usize = 48;
+// A collection's state, passed to trace glue as its context: the set, the mode, and the stack of
+// live slots to trace.
+const C_SET: usize = 0;
+const C_MODE: usize = 8;
+const C_STACK: usize = 16;
+const C: usize = 24;
 const SUBTRACT: usize = 0;
 const MARK: usize = 1;
 
@@ -230,43 +183,38 @@ function visit(ctx: u64, child: u64, t: u64): void {
   }
   const c = ctx as usize;
   const o = child as usize;
-  const j = ld(o - ts.TRACKED_AT);
-  if (j === ts.UNTRACKED) {
+  const set = ld(c + C_SET);
+  const s = ld(o - ts.TRACKED_AT);
+  if (s === ts.UNTRACKED) {
     if (ld(c + C_MODE) === SUBTRACT) {
-      const set = ld(c + C_SET);
       ts.add(set, o, d);
-      st(c + C_ENTRIES, ld(set + ts.TS_ENTRIES));
-      st(c + C_N, ld(c + C_N) + 1);
       const k = countOf(o);
-      st(c + C_REFS, vpush(ld(c + C_REFS), k === OUTSIDE || k === 0 ? k : k - 1));
+      st(ld(o - ts.TRACKED_AT) + ts.S_REFS, k === OUTSIDE || k === 0 ? k : k - 1);
     }
     return;
   }
-  const e = ld(c + C_ENTRIES);
-  if (j >= ld(c + C_N) || vat(e, j * 2) !== o) {
+  if (ld(s + ts.S_SET) !== set) {
     return;
   }
-  const refs = ld(c + C_REFS);
-  const r = vat(refs, j);
+  const r = ld(s + ts.S_REFS);
   if (ld(c + C_MODE) === SUBTRACT) {
     if (r !== OUTSIDE && r !== 0) {
-      vset(refs, j, r - 1);
+      st(s + ts.S_REFS, r - 1);
     }
   } else if (r !== LIVE) {
-    vset(refs, j, LIVE);
-    st(c + C_STACK, vpush(ld(c + C_STACK), j));
+    st(s + ts.S_REFS, LIVE);
+    st(c + C_STACK, vpush(ld(c + C_STACK), s));
   }
 }
 
-/** Runs object `i`'s trace glue with collection state `c`. */
-function trace(c: usize, i: usize): void {
-  const e = ld(c + C_ENTRIES);
-  const t = ld(vat(e, i * 2 + 1) + D_TRACE);
+/** Runs the trace glue of slot `s`'s object with collection state `c`. */
+function trace(c: usize, s: usize): void {
+  const t = ld(ld(s + ts.S_DESC) + D_TRACE);
   if (t !== 0) {
     // SAFETY: `t` is the trace glue of the live object (its descriptor's first word), which
     // calls `visit` with the context it is given.
     unsafe {
-      addressCall3(t, vat(e, i * 2), fnAddress(visit), c);
+      addressCall3(t, ld(s + ts.S_OBJ), fnAddress(visit), c);
     }
   }
 }
@@ -278,36 +226,52 @@ export function collect(set: usize): usize {
     return 0;
   }
   st(set + ts.TS_BUSY, 1);
-  const n0 = ts.trackedCount(set);
-  const e0 = ld(set + ts.TS_ENTRIES);
+  // 1. The set compacted, and each object's count.
+  ts.compact(set);
+  let ch = ld(set + ts.TS_FIRST);
+  let s = ch === 0 ? 0 : ch + ts.CH_SLOTS;
+  while (s !== ld(set + ts.TS_END)) {
+    st(s + ts.S_REFS, countOf(ld(s + ts.S_OBJ)));
+    s += ts.SLOT;
+    if (s === ch + ts.CHUNK && s !== ld(set + ts.TS_END)) {
+      ch = ld(ch + ts.CH_NEXT);
+      s = ch + ts.CH_SLOTS;
+    }
+  }
   const c = alloc(C);
-  // 1. Each object's count.
-  let counts: usize = 0;
-  for (let i: usize = 0; i < n0; i++) {
-    counts = vpush(counts, countOf(vat(e0, i * 2)));
-  }
-  st(c + C_ENTRIES, e0);
-  st(c + C_N, n0);
-  st(c + C_REFS, counts);
-  st(c + C_STACK, 0);
   st(c + C_SET, set);
+  st(c + C_STACK, 0);
   // 2. Less the references from other objects of the set; an object in no set that it reaches
-  // joins it (`visit`) and is traced in its turn.
+  // joins it (`visit`, at the set's end) and is traced in its turn.
   st(c + C_MODE, SUBTRACT);
-  for (let i: usize = 0; i < ld(c + C_N); i++) {
-    trace(c, i);
+  let n: usize = 0;
+  ch = ld(set + ts.TS_FIRST);
+  s = ch === 0 ? 0 : ch + ts.CH_SLOTS;
+  while (s !== ld(set + ts.TS_END)) {
+    trace(c, s);
+    n++;
+    s += ts.SLOT;
+    if (s === ch + ts.CHUNK && s !== ld(set + ts.TS_END)) {
+      ch = ld(ch + ts.CH_NEXT);
+      s = ch + ts.CH_SLOTS;
+    }
   }
-  const e = ld(c + C_ENTRIES);
-  const n = ld(c + C_N);
-  const refs = ld(c + C_REFS);
   // 3. Those still referenced are live, and so is everything they reach.
   st(c + C_MODE, MARK);
+  const end = ld(set + ts.TS_END);
   let stack: usize = 0;
-  for (let i: usize = 0; i < n; i++) {
-    const r = vat(refs, i);
+  ch = ld(set + ts.TS_FIRST);
+  s = ch === 0 ? 0 : ch + ts.CH_SLOTS;
+  while (s !== end) {
+    const r = ld(s + ts.S_REFS);
     if (r !== 0 && r !== LIVE) {
-      vset(refs, i, LIVE);
-      stack = vpush(stack, i);
+      st(s + ts.S_REFS, LIVE);
+      stack = vpush(stack, s);
+    }
+    s += ts.SLOT;
+    if (s === ch + ts.CHUNK && s !== end) {
+      ch = ld(ch + ts.CH_NEXT);
+      s = ch + ts.CH_SLOTS;
     }
   }
   st(c + C_STACK, stack);
@@ -317,43 +281,47 @@ export function collect(set: usize): usize {
   // 4. The rest is cyclic garbage: (object, descriptor, count) triples, the set left as it was
   // while they are found.
   let dead: usize = 0;
-  for (let i: usize = 0; i < n; i++) {
-    if (vat(refs, i) !== LIVE) {
-      const o = vat(e, i * 2);
+  ch = ld(set + ts.TS_FIRST);
+  s = ch === 0 ? 0 : ch + ts.CH_SLOTS;
+  while (s !== end) {
+    if (ld(s + ts.S_REFS) !== LIVE) {
+      const o = ld(s + ts.S_OBJ);
       dead = vpush(dead, o);
-      dead = vpush(dead, vat(e, i * 2 + 1));
+      dead = vpush(dead, ld(s + ts.S_DESC));
       dead = vpush(dead, (ld64(o - 8) & RC_COUNT) as usize);
+    }
+    s += ts.SLOT;
+    if (s === ch + ts.CHUNK && s !== end) {
+      ch = ld(ch + ts.CH_NEXT);
+      s = ch + ts.CH_SLOTS;
     }
   }
   if (ld(c + C_STACK) !== 0) {
     free(ld(c + C_STACK));
   }
-  if (refs !== 0) {
-    free(refs);
-  }
   free(c);
   const freed = vlen(dead) / 3;
   if (freed !== 0) {
-    freeGarbage(set, dead);
+    freeGarbage(dead);
     free(dead);
   }
   COLLECTIONS.add(1);
   FREED.add(freed as u64);
-  const left = ts.trackedCount(set);
+  const left = n - freed;
   st(set + ts.TS_THRESHOLD, left * 2 > ts.FIRST_THRESHOLD ? left * 2 : ts.FIRST_THRESHOLD);
   st(set + ts.TS_NEW, 0);
   st(set + ts.TS_BUSY, 0);
   return freed;
 }
 
-/** Frees the garbage `dead` (triples: object, descriptor, count) of `set` in three passes. */
-function freeGarbage(set: usize, dead: usize): void {
+/** Frees the garbage `dead` (triples: object, descriptor, count) in three passes. */
+function freeGarbage(dead: usize): void {
   const n = vlen(dead) / 3;
   // Pinned, and out of the set: a release among them stays a decrement, and none is traced again.
   for (let j: usize = 0; j < n; j++) {
     const o = vat(dead, j * 3);
     st64(o - 8, ld64(o - 8) + 1);
-    leave(set, o, ld(o - ts.TRACKED_AT));
+    ts.leave(o);
   }
   for (let j: usize = 0; j < n; j++) {
     const dispose = ld(vat(dead, j * 3 + 1) + D_DISPOSE);
@@ -386,9 +354,4 @@ function freeGarbage(set: usize, dead: usize): void {
       addressCallWord(ld(vat(dead, j * 3 + 1) + D_FREE), vat(dead, j * 3) as u64);
     }
   }
-}
-
-/** Unused since objects are tracked from their allocation: a release never comes here. */
-export function cycleRelease(obj: usize, desc: usize): bool {
-  panic("ICE: a tracked object's release reached the cycle collector");
 }

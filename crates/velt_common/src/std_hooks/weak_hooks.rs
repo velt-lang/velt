@@ -61,16 +61,6 @@ macro_rules! with_weak_hooks {
                 constructs(Weak), prebuilt;
             // cycles.velt: the cycle collector (#3119; design/cycles.md "The collector", rt_abi.md
             // "Cycle collector").
-            /// A cycle-capable object's cold release: `(obj, descriptor)`, true when that was the
-            /// last reference of an unbuffered object (the caller drops and frees it).
-            cycle_release => lang_hooks_cycles, "cycleRelease", sig((usize, usize) -> bool), lowered,
-                constructs(Cycles);
-            /// A tracked cycle-capable object made: `(obj, descriptor)`, put in its owner's set.
-            cycle_track => lang_hooks_cycles, "cycleTrack", sig((usize, usize) -> void), lowered,
-                constructs(Cycles);
-            /// A tracked object freed or moved to another task: `(obj)`, out of its owner's set.
-            cycle_untrack => lang_hooks_cycles, "cycleUntrack", sig((usize) -> void), lowered,
-                constructs(Cycles);
             /// A tracked object in no set released and still shared: `(obj, descriptor)`, it and
             /// the objects in no set it reaches join the running owner's set.
             cycle_adopt => lang_hooks_cycles, "cycleAdopt", sig((usize, usize) -> void), lowered,
