@@ -307,6 +307,33 @@ impl FnLower<'_, '_> {
         out
     }
 
+    /// The arguments of the method `def` (or of a function value: `None`) called through `any`,
+    /// converted to `params` (the last one a rest parameter when `rest`: it gets the arguments
+    /// past the fixed ones, packed). A number passed to an integer parameter of the program's own
+    /// method, or of a function value, converts as a write through `any` does: kept, or a
+    /// `TypeError` (`x.set(1.5)` on a `set(v: i32)`, #2533); std's methods truncate it, as JS's
+    /// own `charAt(1.5)` does.
+    pub(super) fn any_method_params(
+        &mut self,
+        def: Option<DefId>,
+        rest: bool,
+        (argv, argc): (vir::Local, vir::Local),
+        params: &[TyId],
+    ) -> Vec<(Place, TyId)> {
+        let std = velt_common::std_modules::CANONICAL_PREFIX;
+        self.any_exact_args = def.is_none_or(|d| !self.cx.fn_def(d).name.starts_with(std));
+        let args = match (rest, params.split_last()) {
+            (true, Some((&last, fixed))) => {
+                let mut args = self.any_fixed_params(argv, argc, fixed);
+                args.push(self.any_rest_arg(argv, argc, fixed.len() as u64, last));
+                args
+            }
+            _ => self.any_params(argv, argc, params),
+        };
+        self.any_exact_args = false;
+        args
+    }
+
     /// [`Self::any_params`] without dropping the arguments past `params`.
     pub(super) fn any_fixed_params(
         &mut self,
@@ -335,7 +362,9 @@ impl FnLower<'_, '_> {
             let ap = self.any_arg_place(argv, cint(k as i128, Ty::U64));
             let avt = self.cx.ty(any);
             let ap = Place::local(self.copy_to_temp(Operand::Copy(ap), avt));
+            self.any_write = self.any_exact_args && self.integer_number(p);
             let v = self.any_unbox(&ap, any, p);
+            self.any_write = false;
             if !unit {
                 self.store(slot.clone(), v);
             }

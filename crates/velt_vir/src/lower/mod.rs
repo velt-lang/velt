@@ -380,6 +380,9 @@ struct FnLower<'c, 'h> {
     cast_fail: any_errors::CastFail, // Where a failed conversion goes: any_errors.rs `cast_failed`.
     /// Converting a value a write through `any` stores in an integer type (any_number.rs).
     any_write: bool,
+    /// Converting the arguments of a program's own method called through `any`: an integer
+    /// parameter takes them as a write does (any_ready.rs `any_method_params`).
+    any_exact_args: bool,
     /// The view bit tests and loops lowered, for versioning (view_unswitch/mod.rs).
     view_loops: view_unswitch::ViewLoops,
     /// Where a string local's bytes are, with the number of scopes open where that was worked

@@ -1,0 +1,48 @@
+// A number passed through `any` to an integer parameter of the program's own method converts as
+// a write through `any` does (#2533): a value the type holds is kept, one it can't hold (1.5 for
+// an `i32`) stops with the `TypeError`, where it was cut to 1 before. std's own methods (`charAt`)
+// still cut it, as JavaScript's do. The rest-parameter and function-value forms are
+// any_call_int_rest.velt and any_call_int_fn.velt.
+class C {
+  a: i32 = 1;
+  b: u8 = 0;
+  f: f32 = 0;
+  t: i32 = 0;
+  set(v: i32) {
+    this.a = v;
+  }
+  setB(v: u8) {
+    this.b = v;
+  }
+  setF(v: f32) {
+    this.f = v;
+  }
+  setN(v: i32 | null) {
+    this.a = v ?? -1;
+  }
+  sum(first: i32, ...xs: i32[]) {
+    this.t = first;
+    for (const v of xs) {
+      this.t += v;
+    }
+  }
+}
+
+const c = new C();
+const x: any = c;
+x.set(7);
+console.log(c.a);
+x.set(2.0);
+x.setB(255);
+x.setF(0.1);
+console.log(c.a, c.b, c.f);
+x.setN(null);
+console.log(c.a);
+x.setN(9);
+console.log(c.a);
+x.sum(1, 2, 3);
+console.log(c.t);
+const s: any = "abc";
+console.log(s.charAt(1.5));
+x.set(1.5);
+console.log(c.a);

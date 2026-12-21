@@ -1,0 +1,19 @@
+// A number passed through `any` to an integer rest parameter of the program's own method: an
+// element the type can't hold stops with the `TypeError` (#2533), as a fixed parameter's does
+// (any_call_int_arg.velt).
+class C {
+  t: i32 = 0;
+  sum(first: i32, ...xs: i32[]) {
+    this.t = first;
+    for (const v of xs) {
+      this.t += v;
+    }
+  }
+}
+
+const c = new C();
+const x: any = c;
+x.sum(1, 2, 3);
+console.log(c.t);
+x.sum(1, 2.5);
+console.log(c.t);
