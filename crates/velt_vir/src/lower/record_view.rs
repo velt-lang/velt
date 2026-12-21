@@ -560,7 +560,7 @@ impl FnLower<'_, '_> {
         let key = ty::Str::arg(self.addr(kp.clone()));
         let s = ty::RecordViewSource::arg(src.clone());
         // The mirror (field 0) made first when the view has none yet.
-        let (mirror, _) = self.record_map(r, rty);
+        let mirror = self.record_map_made(r, rty);
         let mirror = ty::Map::arg(Operand::Copy(mirror));
         let out = Place::local(self.temp(Ty::I32));
         let status = ty::I32::arg(status);

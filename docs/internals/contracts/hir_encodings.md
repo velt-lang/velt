@@ -2144,12 +2144,13 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   whole record) tests field 4 itself. In any other record type `RecordViewIs`, `RecordViewProxy`
   and `RecordViewHas` are `false`, `RecordViewGet` and `RecordViewKeys` a zero value (behind that
   `false`) and the others no code at all. Field 0 is `Map<K, V> | null`: a record makes its
-  map at its first use (a shaped record, an empty one and a spread copy of a shaped one have
+  map at its first write (a shaped record, an empty one and a spread copy of a shaped one have
   none). The glue that reads field 0 directly (formatting, `AnyReflect`, string conversion's
-  null-prototype test, a view's write through `recordViewTrySetOne`) syncs a view first and then
-  calls the record's `[RECORD_MAP]()`, which makes the map when there is none; a deep copy or
-  a view sent to another task is a plain record (field 4 zero), its field 0 copied as the
-  `Map | null` it is.
+  null-prototype test) syncs a view first and reads a null field 0 as no entries. It never makes
+  the map: the record may be a `readonly` or `frozen` parameter.
+  Only a write makes it, with `[RECORD_MAP]()` (a view's write through `recordViewTrySetOne`
+  included); a deep copy or a view sent to another task is a plain record (field 4 zero), its
+  field 0 copied as the `Map | null` it is.
   Identity: std's table of object views (rt_abi.md "Views"), keyed by the source object's
   address with bit 0 set; the view's drop removes its entry and releases the source.
   An error that a source's trap or getter throws during a view operation is uncaught (#5424;

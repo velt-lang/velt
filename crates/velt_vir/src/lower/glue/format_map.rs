@@ -108,11 +108,26 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// The map of the prelude `Record` at `obj` (of type `ty`) and the map's type. Field 0 is
-    /// `Map<K, V> | null`: a shaped record, an empty one and a spread copy of a shaped one have no
-    /// map (std/prelude/record.velt), so the record's `[RECORD_MAP]()` makes it first. A view's
-    /// mirror and a shaped record's entries are the caller's to sync first.
-    pub(in crate::lower) fn record_map(&mut self, obj: &Place, ty: TyId) -> (Place, TyId) {
+    /// The map of the prelude `Record` at `obj` (of type `ty`), to read: whether it has one (a
+    /// Bool operand), the map's place then, and the map's type. Field 0 is `Map<K, V> | null`: a
+    /// shaped record, an empty one and a spread copy of a shaped one have no map
+    /// (std/prelude/record.velt). A read never makes it: the record may be a borrow the callee
+    /// promises not to write (`ParamAttrs::readonly`, `frozen`), whose field a release build
+    /// does not read again after the call. A view's mirror and a shaped record's entries are the
+    /// caller's to sync first.
+    pub(in crate::lower) fn record_map(&mut self, obj: &Place, ty: TyId) -> (Operand, Place, TyId) {
+        let opt = self.cx.adt_field_tys(ty)[0];
+        let TyKind::Option(map_ty, _) = self.cx.kind(opt) else {
+            crate::lower::ice("Record field 0 is not a `Map | null`")
+        };
+        let field = self.field_place(obj, ty, 0);
+        let some = self.option_is_some(&field, opt);
+        (some, self.some_payload(&field, opt), map_ty)
+    }
+
+    /// The map of the prelude `Record` at `obj` (of type `ty`), to write: the record's
+    /// `[RECORD_MAP]()` makes it first when there is none.
+    pub(in crate::lower) fn record_map_made(&mut self, obj: &Place, ty: TyId) -> Place {
         let TyKind::Adt(d, targs) = self.cx.kind(ty) else {
             crate::lower::ice("Record map of a non-ADT type")
         };
@@ -124,12 +139,23 @@ impl FnLower<'_, '_> {
             None,
             false,
         );
-        let opt = self.cx.adt_field_tys(ty)[0];
-        let TyKind::Option(map_ty, _) = self.cx.kind(opt) else {
-            crate::lower::ice("Record field 0 is not a `Map | null`")
-        };
-        let field = self.field_place(obj, ty, 0);
-        (self.some_payload(&field, opt), map_ty)
+        self.record_map(obj, ty).1
+    }
+
+    /// Is the prelude `Record` at `obj` (of type `ty`) one `Object.create(null)` made (its map
+    /// is marked; one with no map is not)? A Bool operand.
+    pub(in crate::lower) fn record_null_proto(&mut self, obj: &Place, ty: TyId) -> Operand {
+        let (some, map, map_ty) = self.record_map(obj, ty);
+        let marked = Place::local(self.temp(Ty::Bool));
+        self.assign(marked.clone(), Rvalue::Use(some.clone()));
+        let (yes, done) = (self.new_block(), self.new_block());
+        self.branch(some, yes, done);
+        self.switch_to(yes);
+        let np = self.null_proto_mark(&map, map_ty);
+        self.assign(marked.clone(), Rvalue::Use(np));
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(marked)
     }
 
     /// `(T, bool)` if `ty` is std's `Set<T>` class (a `Map<T, bool>` in field 0).
@@ -199,9 +225,9 @@ impl FnLower<'_, '_> {
         let (map, map_ty, kt, vt, entries) = if let Some((kt, vt)) = self.prelude_map(ty) {
             (obj.clone(), ty, kt, vt, Entries::Map)
         } else if let Some((kt, vt)) = self.prelude_record(ty) {
-            // A record view's mirror up to date first (record_view.rs), then the map made.
+            // A record view's mirror up to date first (record_view.rs).
             self.record_view_sync_glue(obj, ty);
-            let (map, map_ty) = self.record_map(obj, ty);
+            let (_, map, map_ty) = self.record_map(obj, ty);
             (map, map_ty, kt, vt, Entries::Record)
         } else if let Some((t, vt)) = self.std_set(ty) {
             let map_ty = self.cx.adt_field_tys(ty)[0];
@@ -219,7 +245,7 @@ impl FnLower<'_, '_> {
             // A record made by `Object.create(null)` (its map is marked): Node's
             // `[Object: null prototype] { ... }`, and `[Object: null prototype]` past the depth
             // limit.
-            let np = self.null_proto_mark(&parts.0, map_ty);
+            let np = self.record_null_proto(obj, ty);
             let (np_bb, plain_bb, done) = (self.new_block(), self.new_block(), self.new_block());
             self.branch(np, np_bb, plain_bb);
             self.switch_to(np_bb);
@@ -334,7 +360,7 @@ impl FnLower<'_, '_> {
     /// Is the prelude `Map` at `map` (of type `map_ty`) marked as a prototype-less record's
     /// entries (the top bit of its `edits`, std/prelude/map.velt `[RECORD_MARK_NULL_PROTO]`)? A Bool
     /// operand.
-    pub(in crate::lower) fn null_proto_mark(&mut self, map: &Place, map_ty: TyId) -> Operand {
+    fn null_proto_mark(&mut self, map: &Place, map_ty: TyId) -> Operand {
         let TyKind::Adt(d, _) = self.cx.kind(map_ty) else {
             crate::lower::ice("the prelude `Map` is a class");
         };
@@ -369,8 +395,12 @@ impl FnLower<'_, '_> {
         let (map, map_ty, kt, vt, entries) = parts;
         let mtys = self.cx.adt_field_tys(map_ty);
         let size_ty = mtys[SIZE as usize];
-        let size = Operand::Copy(self.field_place(&map, map_ty, SIZE));
         let size_t = self.cx.ty(size_ty);
+        let size = match entries {
+            // A record with no map yet has no string keys.
+            Entries::Record => self.record_map_size(obj, ty, size_t),
+            _ => Operand::Copy(self.field_place(&map, map_ty, SIZE)),
+        };
         let mut empty = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(BinOp::Eq, size.clone(), cint(0, size_t)),
@@ -406,13 +436,31 @@ impl FnLower<'_, '_> {
                 }
                 lw.push_text(buf, "{ ");
                 let types = (map_ty, kt, vt);
-                let order = (entries == Entries::Record).then(|| lw.record_order(obj, ty));
-                let ord = order.as_ref();
-                let shown =
-                    lw.format_map_entries(buf, &map, types, (entries, ord, None), size, &child);
-                if let Some(o) = order {
-                    lw.drop_record_order(o);
-                }
+                let shown = if entries == Entries::Record {
+                    // Its map is read only when it has string keys: it may have none.
+                    let shown = lw.temp(Ty::U64);
+                    lw.assign(Place::local(shown), Rvalue::Use(cint(0, Ty::U64)));
+                    let (keyed, after) = (lw.new_block(), lw.new_block());
+                    let any = lw.rvalue_temp(
+                        Ty::Bool,
+                        Rvalue::Binary(BinOp::Ne, size.clone(), cint(0, size_t)),
+                    );
+                    lw.branch(any, keyed, after);
+                    lw.switch_to(keyed);
+                    let order = lw.record_order(obj, ty);
+                    let how = (entries, Some(&order), None);
+                    let n = lw.format_map_entries(buf, &map, types, how, size, &child);
+                    lw.assign(
+                        Place::local(shown),
+                        Rvalue::Use(Operand::Copy(Place::local(n))),
+                    );
+                    lw.drop_record_order(order);
+                    lw.goto(after);
+                    lw.switch_to(after);
+                    shown
+                } else {
+                    lw.format_map_entries(buf, &map, types, (entries, None, None), size, &child)
+                };
                 if let Some((sym_map, sym_ty, n)) = symbols {
                     let (some, after) = (lw.new_block(), lw.new_block());
                     let any = lw.rvalue_temp(
@@ -574,6 +622,22 @@ impl FnLower<'_, '_> {
             self.format_more_entries(buf, size, tys[SIZE as usize]);
         }
         shown
+    }
+
+    /// The number of string keys of the prelude `Record` at `obj` (of type `ty`), in the type
+    /// `size_t` of its map's size: 0 for one with no map.
+    fn record_map_size(&mut self, obj: &Place, ty: TyId, size_t: Ty) -> Operand {
+        let (some, map, map_ty) = self.record_map(obj, ty);
+        let n = Place::local(self.temp(size_t));
+        self.assign(n.clone(), Rvalue::Use(cint(0, size_t)));
+        let (yes, done) = (self.new_block(), self.new_block());
+        self.branch(some, yes, done);
+        self.switch_to(yes);
+        let size = self.field_place(&map, map_ty, SIZE);
+        self.assign(n.clone(), Rvalue::Use(Operand::Copy(size)));
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(n)
     }
 
     /// The symbol table of the prelude `Record` at `obj` (field 2, a `Map<symbol, V> | null`):

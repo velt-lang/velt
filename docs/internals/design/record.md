@@ -101,12 +101,13 @@ cannot. Those methods are keyed by internal symbols, so programs cannot call the
 an array index marks the record unordered; the readers then sort the entries they read without
 changing the record, and a record without such keys pays one byte test per new key.
 
-The map (field 0, `Map<K, V> | null`) is made at the record's first use of it: a shaped
+The map (field 0, `Map<K, V> | null`) is made at the first write to the record: a shaped
 record, an empty record and a spread copy of a shaped one have none. An empty map is three heap
 blocks in a program that shares arrays of its key and value types (the map and its two entry
 arrays, boxed), about 650 instructions to make and drop, which every JSX element's props paid
-twice. The glue that reads field 0 directly calls `[RECORD_MAP]()` first
-(`crates/velt_vir/src/lower/glue/format_map.rs` `record_map`).
+twice. The glue that reads field 0 directly takes a null one as no entries
+(`crates/velt_vir/src/lower/glue/format_map.rs` `record_map`); it never makes the map, which would
+write a record it was lent to read.
 
 **Shaped records** (#379; `crates/velt_sema/src/body/expr/record_shaped.rs`,
 `std/lang/hooks/record_shaped.velt`, `crates/velt_vir/src/lower/record_shaped.rs`). A literal of

@@ -122,7 +122,8 @@ export class Record<K, V> {
 
   /**
    * Field 0 made when the record has none: a write calls this first, then uses the field in
-   * place, narrowed by a null test, and the glue that reads the field directly calls it too.
+   * place, narrowed by a null test. A read never calls it: the record may be a borrow its callee
+   * promises not to write.
    * Never `this.entries!` or a method returning the map: either shares the map, and one share
    * counts every map of the program and boxes the arrays in it.
    */
