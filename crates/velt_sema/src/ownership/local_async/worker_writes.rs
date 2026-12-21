@@ -36,9 +36,9 @@ use super::Crossing;
 const MAX_FNS: usize = 100_000;
 
 /// One change found: where, and what it says.
-struct Site {
-    span: Span,
-    text: String,
+pub(super) struct Site {
+    pub(super) span: Span,
+    pub(super) text: String,
 }
 
 /// Report E1 for the values installed on the workers among `list` (module docs).
@@ -54,7 +54,7 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &[Crossing]) {
     let mut found: FxHashMap<DefId, Vec<Site>> = FxHashMap::default();
     let mut order: Vec<DefId> = vec![];
     let mut rets = Returns::default();
-    for d in fns {
+    for &d in &fns {
         // Only the app's code names the app's variables; a library's may change one it is
         // given, which the walk of its caller finds by the modes of the library's parameters.
         if !app_fn(cx, d) {
@@ -81,13 +81,19 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &[Crossing]) {
             }
         }
     }
-    for slot in order {
+    for &slot in &order {
         report(cx, slot, &found[&slot], first);
     }
+    let e1: FxHashSet<DefId> = order.into_iter().collect();
+    super::worker_late::check_late_writes(cx, &fns, &lits, &mut rets, &e1, &installed);
 }
 
 /// The functions the installed values may run, the values themselves first.
-fn isolate_code(cx: &mut Ctx, lits: &Literals, roots: impl Iterator<Item = DefId>) -> Vec<DefId> {
+pub(super) fn isolate_code(
+    cx: &mut Ctx,
+    lits: &Literals,
+    roots: impl Iterator<Item = DefId>,
+) -> Vec<DefId> {
     let mut seen: FxHashSet<DefId> = FxHashSet::default();
     let mut out = vec![];
     let mut todo: Vec<DefId> = roots.collect();
@@ -203,7 +209,7 @@ impl Visit for SpawnOn<'_, '_> {
 
 /// The changes body `f` makes to the app's module-level variables: an assignment to one, and
 /// what [`changes`] finds with each standing for a root (`worker_roots`).
-fn slot_changes(
+pub(super) fn slot_changes(
     cx: &mut Ctx,
     f: &FnDef,
     rets: &mut Returns,
@@ -277,7 +283,7 @@ fn package_of(path: &str) -> String {
     path.split('/').take(n).collect::<Vec<_>>().join("/")
 }
 
-fn slot_name(cx: &Ctx, d: DefId) -> String {
+pub(super) fn slot_name(cx: &Ctx, d: DefId) -> String {
     let name = cx.global(d).map(|g| g.name.as_str()).unwrap_or("?");
     name.rsplit("::").next().unwrap_or(name).to_string()
 }
@@ -302,12 +308,18 @@ fn report(cx: &mut Ctx, slot: DefId, sites: &[Site], at: &Crossing) {
     d = d
         .with_label(at.at, "the handler is installed on the workers here")
         .with_note("Node keeps one copy for the whole process: a change made on one worker would not be seen on the others");
+    let d = help_notes(cx, slot, &name, d);
+    cx.error(d);
+}
+
+/// E1's and E2's ways out for variable `slot`, named `name`, added to `d`.
+pub(super) fn help_notes(cx: &Ctx, slot: DefId, name: &str, d: Diagnostic) -> Diagnostic {
     // A dependency `workers.checked` names: `process` and `perWorker` take the package's own
     // modules.
     let package = (cx.global(slot).and_then(|g| cx.modules.get(g.module)))
         .filter(|m| m.is_dependency)
         .map(|m| package_of(&m.path));
-    d = match package {
+    match package {
         Some(p) => d
             .with_note(format!("help: hold it in a value made for threads: `shared(new Mutex(...))` around what `{name}` holds"))
             .with_note(format!("help: or, if each worker may keep its own, leave `{p}` out of `workers.checked` in package.velt")),
@@ -315,6 +327,5 @@ fn report(cx: &mut Ctx, slot: DefId, sites: &[Site], at: &Crossing) {
             .with_note(format!("help: keep one copy for the process, as Node does: list the file of `{name}` in `workers.process` in package.velt (requests take turns on it)"))
             .with_note(format!("help: or hold it in a value made for threads: `shared(new Mutex(...))` around what `{name}` holds"))
             .with_note("help: or, if each worker may keep its own (a cache), list the file in `workers.perWorker` in package.velt"),
-    };
-    cx.error(d);
+    }
 }

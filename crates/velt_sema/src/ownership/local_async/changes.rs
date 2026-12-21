@@ -213,6 +213,9 @@ pub(super) struct Memo {
     /// checks that report an error do so, conservatively; the answers that change code
     /// generation (`super::record`) don't.
     pub held: bool,
+    /// The outermost body's changes before this offset are not looked at: E2's part of a body
+    /// that runs before the install (`super::worker_late`).
+    pub from: u32,
 }
 
 /// One change in a body: (root, where, the place written, the call, where a field fed by key got it).
@@ -247,6 +250,13 @@ pub(super) fn changes(
     // Closures passed to a call with a reached argument: their parameters are reached.
     let mut passed: FxHashMap<DefId, Root> = params.clone();
     for ev in events {
+        let at = match &ev {
+            Event::Write(_, s) | Event::Call(_, _, s) | Event::New(_, _, s) => s.lo,
+            Event::Closure(_) => u32::MAX,
+        };
+        if depth == 0 && at < memo.from {
+            continue;
+        }
         match ev {
             Event::Write(place, span) => {
                 let base = match &place.kind {

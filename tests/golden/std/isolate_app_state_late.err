@@ -1,0 +1,10 @@
+isolate_app_state_late.velt:22:3: error: `names` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late.velt:22:3: `names.…(…)` changes `names` here, after the install
+isolate_app_state_late.velt:39:5: error: `sorted` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late.velt:39:5: `sorted.…(…)` changes `sorted` here, after the install
+isolate_app_state_late.velt:30:5: error: `tally` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late.velt:30:5: `tally.count` is written here, after the install
+isolate_app_state_late.velt:35:3: error: `config` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late.velt:35:3: `config` is assigned here, after the install
+isolate_app_state_late.velt:36:3: error: `log` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late.velt:36:3: `log.…(…)` changes `log` here, after the install

@@ -70,6 +70,7 @@ mod untyped_calls;
 mod values;
 mod views;
 mod why;
+mod worker_late;
 mod worker_roots;
 mod worker_writes;
 
