@@ -92,10 +92,14 @@ enum Fit {
 impl Ctx<'_> {
     /// Once every body is checked: must the program be checked again, expecting views (a pair was
     /// accepted that the bodies weren't checked for), or with none (no pair was, or one an
-    /// interface's getter reads was not)?
+    /// interface's getter reads was not)? Not asked of a round whose analysis stopped before the
+    /// object copies' check ([`Ctx::copies_checked`]): the program's writes, which decide the
+    /// views of generic casts (`Ctx::generic_cast_views`), aren't known there, and the round that
+    /// follows it (its throws sets grew) decides. A check by units stopped so in the round that
+    /// first expected views and refused them for good.
     pub(crate) fn views_changed(&mut self, assumed: &mut crate::body::lazy_std::Assumed) -> bool {
         let views = &self.object_impls.views;
-        if views.refused || !views.expected && !views.asked() {
+        if !self.copies_checked || views.refused || !views.expected && !views.asked() {
             return false;
         }
         let (accepted, all) = self.accepted_views();
