@@ -308,16 +308,23 @@ mod tests {
             );
         }
         let err = musl(None, "macos", "aarch64").unwrap_err();
-        assert!(
-            err.contains("--target aarch64-unknown-linux-musl"),
-            "{err}"
-        );
-        for t in ["x86_64-pc-windows-msvc", "aarch64-apple-darwin", "wasm32-wasip1"] {
+        assert!(err.contains("--target aarch64-unknown-linux-musl"), "{err}");
+        for t in [
+            "x86_64-pc-windows-msvc",
+            "aarch64-apple-darwin",
+            "wasm32-wasip1",
+        ] {
             let err = musl(Some(t), "linux", "x86_64").unwrap_err();
             assert!(err.contains("is for Linux targets"), "{err}");
         }
         // Parsed in any order with --target; on this machine without it.
-        let b = build(&["build", "--static", "a.velt", "--target", "x86_64-unknown-linux-gnu"]);
+        let b = build(&[
+            "build",
+            "--static",
+            "a.velt",
+            "--target",
+            "x86_64-unknown-linux-gnu",
+        ]);
         assert_eq!(b.target.as_deref(), Some("x86_64-unknown-linux-musl"));
         let here = p(&["run", "--static", "a.velt"]);
         if cfg!(target_os = "linux") {
