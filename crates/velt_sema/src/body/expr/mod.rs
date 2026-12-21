@@ -92,6 +92,7 @@ mod dom_values;
 pub(crate) mod downcast;
 mod dynamic;
 mod dynamic_arith;
+mod dynamic_compare;
 mod dynamic_concat;
 mod dynamic_discriminants;
 mod dynamic_enum;
