@@ -191,10 +191,23 @@ impl Cx<'_> {
     /// glue/many.rs)? A `shared<T>` was checked when it was made; a promise's result is not
     /// reachable from it.
     pub(super) fn reaches_fn(&mut self, t: TyId) -> bool {
-        self.reaches_fn_in(t, &mut FxHashSet::default())
+        if let Some(&r) = self.reaches_fn_memo.get(&t) {
+            return r;
+        }
+        #[cfg(test)]
+        super::lower_profile::walk_answered("reaches_fn", t);
+        let r = self.reaches_fn_in(t, &mut FxHashSet::default());
+        self.reaches_fn_memo.insert(t, r);
+        r
     }
 
+    /// [`Cx::reaches_fn`] of `t` with the types in `seen` already looked through. Only an answer
+    /// with nothing seen yet is the whole one, which `reaches_fn` keeps; a kept answer holds
+    /// here too.
     fn reaches_fn_in(&mut self, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+        if let Some(&r) = self.reaches_fn_memo.get(&t) {
+            return r;
+        }
         if !seen.insert(t) {
             return false;
         }
@@ -215,6 +228,17 @@ impl Cx<'_> {
     /// object of `t`: a part that reaches a function value (a closure may capture the object), a
     /// subclass's fields, or a part that holds a `t` again (glue/many.rs counts such objects)?
     pub(super) fn walk_reenters(&mut self, t: TyId) -> bool {
+        if let Some(&r) = self.reenters_memo.get(&t) {
+            return r;
+        }
+        #[cfg(test)]
+        super::lower_profile::walk_answered("walk_reenters", t);
+        let r = self.walk_reenters_now(t);
+        self.reenters_memo.insert(t, r);
+        r
+    }
+
+    fn walk_reenters_now(&mut self, t: TyId) -> bool {
         if let TyKind::Adt(d, _) = self.kind(t) {
             if self.is_class(t) && self.has_subclasses(d) {
                 return true;

@@ -33,7 +33,7 @@ impl FnLower<'_, '_> {
         let imp = self.cx.hir.any_impl.unwrap_or(0);
         let str_ty = self.cx.str_ty();
         let want = self.vtable_addr(VtableKey::Impl(imp, str_ty));
-        let is_str = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));
+        let is_str = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want));
         let (test, ok, bad) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(is_str, test, bad);
         self.switch_to(test);
@@ -43,7 +43,7 @@ impl FnLower<'_, '_> {
         let eq = self.str_eq(data, sa);
         self.branch(eq, ok, bad);
         self.switch_to(bad);
-        self.any_type_error(desc, ty);
+        self.any_type_error_owning(p, from, ty);
         self.switch_to(ok);
         self.drop_glue(p.clone(), from);
         super::unit()

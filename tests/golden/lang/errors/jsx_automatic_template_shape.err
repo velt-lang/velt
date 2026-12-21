@@ -1,0 +1,2 @@
+jsx_automatic_template_shape.velt:7:13: error: the precompile exports of the JSX provider '_jsx_bad_template_shape' have the wrong shape
+they are called as `jsxTemplate(strings: string[], slots: T[])` and `jsxEscape(text)`

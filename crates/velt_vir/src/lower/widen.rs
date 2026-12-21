@@ -48,8 +48,14 @@ impl FnLower<'_, '_> {
         // `AppErr` and an `any`).
         if self.cx.is_dynamic(to) && !self.cx.is_dynamic(from) {
             if let Some(i) = self.cx.hir.any_impl {
-                // Owned by the caller: not a temporary of the statement.
-                let w = self.value_to_dyn(v, from, to, i);
+                // Owned by the caller: not a temporary of the statement. An error sema would
+                // unpack on its way into `any` (the `LoadError | null` of a promise one
+                // `reject(null)` also rejects) is its payload or its `null`, as an `any` assigned
+                // from it is: boxed as the option, `instanceof` and `catch` saw no class.
+                let w = match self.any_unpacks(from) {
+                    true => self.any_unpack(v, from, to),
+                    false => self.value_to_dyn(v, from, to, i),
+                };
                 if let Operand::Copy(p) = &w {
                     self.take_temp(p);
                 }

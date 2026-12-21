@@ -10,7 +10,6 @@
 
 tests/golden/lang/promise_race_running_call.velt                   #3079
 tests/golden/lang/rwlock_read_tasks_stop.velt                      #2917 os=macos,windows
-tests/golden/std/abort_signal_identity.velt                        #3011
 tests/golden/std/fetch_abort_custom_reason.velt                    #3005
 tests/golden/std/timer_spawned_busy.velt                           #2916 os=macos,windows
 # Fail only by units in one context (`VELT_UNITS=1`, #2943): std lowers code that locks a `Mutex`
@@ -30,8 +29,6 @@ tests/golden/std/species_copy_fallback.velt                        #2943 units=1
 # what the program's code then adds reaches them differently than in a whole-program check.
 # `Proxy` counts as loaded (all of std is), so the program's casts are asked as views:
 tests/golden/lang/object_view_refused_getter.velt                  #5128 units=1
-# the error names the class `_`, not `Box`:
-tests/golden/lang/errors/define_property_any_subclass.velt         #5128 units=1
 # the closure is refused, but its note names the field `#self` of std's `ArrayMethod`
 # (std/lang/record/reflect.velt) as what may hold it, not the program's `data` of a `Msg`:
 tests/golden/lang/errors/closure_from_std_generator.velt           #5128 units=1

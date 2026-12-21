@@ -77,7 +77,7 @@ const PATHS: &[&str] = &[
     "std/lang/hooks/unwind_itanium.velt",
     "std/net/calls_posix.velt",
     "std/net/fd_io.velt",
-    "std/net/fd_until.velt",
+    "std/net/tcp_sched.velt",
     "std/process/child/",
     "std/process/stdin_buffer.velt",
     "std/process/stdin_posix.velt",

@@ -671,9 +671,14 @@ thread of the library's own pool so the executor's threads never wait. Calls sta
   is gone when the promise settles: the call returns its error). A `CString` is moved in, or
   copied where the caller uses it again; the call drops it on the pool's thread when C is done.
 - **One pool per library** (std/ffi/native_pool.velt), apart from the executor's blocking pool,
-  so a library's long calls never hold up file I/O: at most `VELT_NATIVE_THREADS_<LIB>` threads
-  (the library's name in capitals, other characters `_`; unset, 0 or not a number: the cores
-  this process may use). Threads start on demand and end after 10 s idle; calls past the limit
+  so a library's long calls never hold up file I/O. Its most threads, the first that is set:
+  `VELT_NATIVE_THREADS_<LIB>` at run time (the library's name in capitals, other characters
+  `_`; 0 or not a number counts as unset), the root's `nativeThreads: { lib: n }`, the
+  package's `native.c.lib.threads`, else the cores this process may use. The manifests' numbers
+  (1 to 4096) are a constant of the build: sema passes `nativeThreads("lib")` (an intrinsic) to
+  `nativeCall`, and lowering folds it from the package graph (`vpm::PackageGraph::
+  native_threads`); packages that give one library different sizes need the root's to decide,
+  since the pool is one per library name. Threads start on demand and end after 10 s idle; calls past the limit
   wait in order, and no thread starts past it.
 - **Like a request of Node's thread pool**: a queued or running call keeps the process alive,
   and a started call runs to its end when nothing awaits it any more (a `Promise.race` loser, a
@@ -1090,6 +1095,18 @@ Every library is a logical name in `native.c`, with one source per target:
   the completion points at, as velt.h's do (`#![no_std]`, nothing linked by name). A package
   keeps a copy under `native/` (a crate's path dependencies are all there): what it ships and
   what its build's key covers.
+- **A worked example: `examples/apps/markdown`** wraps pulldown-cmark, a crate from crates.io,
+  as the C library `cmark`. Its crate (`native/cmark`) exports
+  `cmark_to_html(text: *const u8, len: usize, options: u32, out_len: *mut usize) -> *mut u8`,
+  `cmark_free` and `cmark_to_html_async(text: *const c_char, options: u32, done:
+  Completion<Text>)`, and the option bits as `pub const`s, which the generated header writes as
+  `#define`s and the package declares with `declare c const`. The synchronous call takes the
+  Velt string's own bytes (`StrBytes`) and returns a block the crate allocated; the binding
+  copies it out with `readUtf8` and gives it back with `cmark_free` in one `unsafe` block, so no
+  pointer leaves the module. The asynchronous one renders on a thread of the crate's and
+  completes with the HTML as a `string`. `bench/rows.sh` measures both against the crate called
+  from Rust. The pull request gate checks only that its copy of `velt_native` is the SDK's; the
+  nightly builds and runs it (`c_crates.rs`), since cargo downloads the crate.
 - **Linking**: debug builds link the shared library (with an rpath), release builds the static
   archive, and musl programs always the static one. Windows links the DLL in both modes: zig's
   Windows objects are MinGW's, and a DLL brings its own C runtime behind its import library.
@@ -1251,13 +1268,13 @@ must not depend on code elsewhere.
 - **A position in an array of C structs**, as `subarray` gives one in an array of numbers: a
   C function is given an `S[]` from its first element only.
 - **A ring that keeps only the latest call.**
-- **More of `declare c async`**: a pool's size in the package's manifest (`threads`) and the
-  root's (`nativeThreads: { lib: n }`); and `NativeHandle` arguments moved into the call.
+- **More of `declare c async`**: `NativeHandle` arguments moved into the call.
 - **An owned result adopted without a copy**: a `u8[]`'s value differs between programs (a word
   or three), so `nativeComplete` copies the bytes out of native code's block; adopting the block
   needs an intrinsic that makes an array of a buffer.
 - **Rust crates through `declare c`** (#2187 step 7; `crate` libraries, their generated
-  headers and `velt_native` are above): cross targets with zig as cargo's linker, and an off-the-shelf crate as the worked example. Called like any C
+  headers, `velt_native` and the worked example are above): cross targets with zig as cargo's
+  linker. Called like any C
   library: blocking calls on the library's pool, non-blocking ones through `Completion<R>`, and
   no reactor API in `velt.h` (owner, 2026-12-03: Rust is treated as any FFI, like C; the
   Rust-specific native ABI this replaces is gone, #2563).

@@ -41,6 +41,8 @@ pub(super) struct Cx<'h> {
     pub(super) target: String,
     /// CPU checks known while lowering (cpu_checks.rs).
     pub(super) cpu_checks: cpu_checks::CpuChecks,
+    /// The pools' sizes the manifests set, by C library (`LowerOptions::native_threads`).
+    pub(super) native_threads: Vec<(String, usize)>,
     /// Calls of C and host functions the target lacks: (the declaration, the calling function, the
     /// user code being lowered then, `user_site`).
     pub(super) unavailable: Vec<(DefId, Option<DefId>, velt_common::Span)>,
@@ -217,6 +219,10 @@ pub(super) struct Cx<'h> {
     pub(super) own_clones: Option<FxHashMap<DefId, DefId>>,
     /// Memoized `own_clone` answers per class type (only resource owners' are honoured).
     pub(super) honoured_clones: FxHashMap<TyId, Option<DefId>>,
+    /// Memoized `reaches_fn` and `walk_reenters` answers per type (transfer.rs): each walk glue
+    /// of a type asks them again.
+    pub(super) reaches_fn_memo: FxHashMap<TyId, bool>,
+    pub(super) reenters_memo: FxHashMap<TyId, bool>,
     /// Memoized `dyn_modes` per (interface, slot).
     pub(super) dyn_modes_memo: FxHashMap<(DefId, u32), Option<Vec<hir::PassMode>>>,
     /// `holds_mutex` by type, depth and `atomic` (param_attrs.rs): a wide type repeats parts.

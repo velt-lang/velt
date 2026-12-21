@@ -420,3 +420,17 @@ fn the_program_s_conversions_write_nothing_of_std() {
 fn std_s_bodies_checked_again_make_their_closures_once() {
     run_by_units(&["std/streams_order_async_pull"]);
 }
+
+/// A generic cast whose value lacks an optional member of the target, in a program that writes
+/// through it, is a view of the value by units too (#5001): the app's round that first expected
+/// views stopped before the object copies' check (its throws sets grew), so no write was known
+/// there, the views were refused for good, and the cast was an error or a copy.
+#[test]
+fn a_generic_cast_s_view_is_decided_by_a_round_that_saw_the_writes() {
+    run_by_units(&[
+        "lang/generic_cast_fill_written",
+        "lang/generic_cast_fill_written_class",
+        "lang/generic_cast_fill_source_written",
+        "lang/generic_cast_view_slots",
+    ]);
+}

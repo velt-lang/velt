@@ -111,12 +111,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cancelling: false,
             proxy_routes: false,
             any_call_routes: false,
+            cast_routes: false,
             slot_catch: false,
             finally_left: vec![],
             held_targets: vec![],
             user_body: false,
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
             record_fill: 0,
+            any_memo: None,
             pads: Default::default(),
             never_clean: Default::default(),
             never_clean_added: Vec::new(),
@@ -537,6 +539,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.proxy_routes = self.user_body || in_module(&velt_common::std_modules::PROXY_MODULES);
         self.any_call_routes =
             self.user_body || in_module(&velt_common::std_modules::ANY_CALL_MODULES);
+        self.cast_routes = in_module(&velt_common::std_modules::CAST_CATCH_MODULES);
         // Outermost scope: owned params, dropped on every return.
         self.push_scope(ScopeKind::Block);
         for p in &f.params[f.captures.len()..] {

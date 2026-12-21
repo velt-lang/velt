@@ -63,6 +63,11 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/number_write",
     "std/lang/hooks/number_float",
     "std/lang/hooks/any_record",
+    // A conversion from `any` that builds an object from members (#2422): the memo of what it
+    // built, and the stack check behind its depth, demanded by the glue of an `any`
+    // (`Construct::Dynamic`).
+    "std/lang/hooks/any_memo",
+    "std/lang/hooks/stack",
     // `then`, `catch` and `finally` of a promise held as `any` (#924 step 2), demanded by sema.
     "std/lang/hooks/any_promise",
     "std/lang/hooks/unwind",
@@ -153,6 +158,9 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The CPU's features (#3222 step 3): every program with an entry demands it (`velt_main`
     // calls `cpuStart` first thing; velt_sema `lazy_std` `cpu_hook`).
     "std/lang/hooks/cpu",
+    // The check's work (std/lang/cpu/start.velt calls it by role), prebuilt where the build links
+    // its object.
+    "std/lang/hooks/cpu_found",
     // A string's copy and drop (#2196 track K S4): every program demands them (lowering calls
     // them for every heap string; velt_sema `lazy_std` `string_core`), prebuilt where the build
     // links their object.

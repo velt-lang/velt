@@ -36,6 +36,23 @@ fn prefixes_never_panic(shard: usize) {
     velt_syntax::with_parser_stack(|| sweep(shard));
 }
 
+/// The swept sources: every golden (its path relative to the workspace root) and the kitchen sink.
+fn sources() -> Vec<(String, String)> {
+    let root = workspace_root();
+    let mut sources: Vec<(String, String)> = golden_files()
+        .iter()
+        .map(|f| {
+            let rel = f.strip_prefix(&root).unwrap_or(f).to_string_lossy();
+            (rel.replace('\\', "/"), std::fs::read_to_string(f).unwrap())
+        })
+        .collect();
+    sources.push(("kitchen sink".into(), KITCHEN_SINK.to_string()));
+    sources
+}
+
+/// Cuts per round of the shards: chunk `k` of the sweep goes to shard `k % PREFIX_SHARDS`.
+const CHUNK: usize = 64;
+
 fn sweep(shard: usize) {
     let mode = std::env::var("VELT_ROBUSTNESS").unwrap_or_default();
     let (full, only_touched) = match mode.as_str() {
@@ -46,18 +63,8 @@ fn sweep(shard: usize) {
     };
     let touched = std::env::var("VELT_ROBUSTNESS_FILES").unwrap_or_default();
     let touched: Vec<&str> = touched.split(',').map(str::trim).collect();
-    let root = workspace_root();
-    let mut sources: Vec<(String, String)> = golden_files()
-        .iter()
-        .map(|f| {
-            let rel = f.strip_prefix(&root).unwrap_or(f).to_string_lossy();
-            (rel.replace('\\', "/"), std::fs::read_to_string(f).unwrap())
-        })
-        .collect();
-    sources.push(("kitchen sink".into(), KITCHEN_SINK.to_string()));
-    const CHUNK: usize = 64;
     let mut k = 0;
-    for (path, src) in &sources {
+    for (path, src) in &sources() {
         let every_char = full || path == "kitchen sink" || touched.contains(&path.as_str());
         if only_touched && !every_char {
             continue;
@@ -189,7 +196,47 @@ fn sampled_cuts(path: &str, src: &str) -> Vec<(usize, usize, usize)> {
     in_item.chain(to_end).collect()
 }
 
-const PREFIX_SHARDS: usize = 4;
+/// The full sweep's work grows with the sum of the squared sizes of the goldens (each of a file's
+/// cuts parses the whole file): 1.5e10 bytes² on 2026-11-06, when a shard of four took about 205 s
+/// on the nightly's runner, and 2.9e10 on 2026-12-19, when four shards timed out at 1200 s in a
+/// job shared with other long tests. [`the_full_sweep_fits_its_shards`] keeps each shard under
+/// [`SHARD_BUDGET`].
+const PREFIX_SHARDS: usize = 8;
+
+/// The bytes one shard of the full sweep may parse: about 270 s on the nightly's runner alone at
+/// 2026-11's rate (3.8e9 bytes in 205 s), a margin for a job that runs other long tests beside it
+/// under the 1200 s limit.
+const SHARD_BUDGET: u64 = 5_000_000_000;
+
+/// The bytes each shard of the full sweep (`VELT_ROBUSTNESS=full`) parses, as [`sweep`] deals
+/// out the cuts: every character of every source, each cut parsing the whole file.
+fn full_sweep_work() -> [u64; PREFIX_SHARDS] {
+    let mut work = [0u64; PREFIX_SHARDS];
+    let mut k = 0;
+    for (_, src) in &sources() {
+        let cuts = src.chars().count();
+        for chunk in 0..cuts.div_ceil(CHUNK) {
+            k += 1;
+            let n = CHUNK.min(cuts - chunk * CHUNK);
+            work[k % PREFIX_SHARDS] += (n * src.len()) as u64;
+        }
+    }
+    work
+}
+
+/// The goldens grow, and with them the full sweep, quadratically in their sizes: a shard past
+/// [`SHARD_BUDGET`] fails here, in the gate, before the nightly's shards time out.
+#[test]
+fn the_full_sweep_fits_its_shards() {
+    let work = full_sweep_work();
+    let largest = work.iter().copied().max().unwrap_or(0);
+    assert!(
+        largest <= SHARD_BUDGET,
+        "a shard of the full robustness sweep parses {largest} bytes, over SHARD_BUDGET \
+         ({SHARD_BUDGET}): raise PREFIX_SHARDS and add its tests to `prefix_shards!` (shards: \
+         {work:?})"
+    );
+}
 
 macro_rules! prefix_shards {
     ($($name:ident = $shard:literal),*) => {
@@ -206,7 +253,11 @@ prefix_shards!(
     prefixes_never_panic_0 = 0,
     prefixes_never_panic_1 = 1,
     prefixes_never_panic_2 = 2,
-    prefixes_never_panic_3 = 3
+    prefixes_never_panic_3 = 3,
+    prefixes_never_panic_4 = 4,
+    prefixes_never_panic_5 = 5,
+    prefixes_never_panic_6 = 6,
+    prefixes_never_panic_7 = 7
 );
 
 #[test]

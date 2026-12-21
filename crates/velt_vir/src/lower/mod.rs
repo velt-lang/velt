@@ -31,6 +31,7 @@ mod any_checks;
 mod any_delete;
 mod any_enum;
 mod any_eq;
+mod any_eq_unboxed;
 mod any_errors;
 mod any_exact;
 mod any_fn_props;
@@ -139,6 +140,7 @@ mod keep_pretest;
 mod lent_variant;
 mod lower_profile;
 mod moved_args;
+mod native_threads;
 mod never_operand;
 mod never_receiver;
 mod ptr_memory;
@@ -193,6 +195,7 @@ mod place;
 mod program;
 mod proxy_apply;
 mod proxy_call;
+mod proxy_close;
 mod proxy_member_call;
 mod proxy_method;
 mod proxy_routed;
@@ -289,6 +292,8 @@ use glue::VtableKey;
 pub(crate) use glue::{inspect_key, inspect_quote};
 #[cfg(test)]
 pub(crate) use lower_profile::PASSES;
+#[cfg(test)]
+pub(crate) use lower_profile::WALK_ANSWERS;
 
 /// Per-function lowering state.
 struct FnLower<'c, 'h> {
@@ -517,6 +522,9 @@ struct FnLower<'c, 'h> {
     /// through `any` on its caller's behalf (`ANY_CALL_MODULES`): its calls through `any` throw
     /// what the callee throws, as velt_sema counts them (any_threw.rs).
     any_call_routes: bool,
+    /// The body of a function of a standard library module whose `catch` takes a conversion's
+    /// `TypeError` (`CAST_CATCH_MODULES`), routed as in a user body (any_not_fn.rs).
+    cast_routes: bool,
     /// Lowering the call of a slot that catches the callee's error (any_threw.rs
     /// `call_catching`): a `Proxy` method's error goes to its scope (`finish_ready_call`).
     slot_catch: bool,
@@ -530,10 +538,11 @@ struct FnLower<'c, 'h> {
     user_body: bool,
     /// How an uncaught error is reported (frozen_mark.rs `UncaughtVia`).
     uncaught_glue: frozen_mark::UncaughtVia,
-    /// How many objects are being built from a record's or object's members around this
-    /// conversion (`any_record_fill`, `any_object_fill`): a member is filled the same way up to
-    /// `any_record::FILL_DEPTH` deep, so a type that contains itself ends.
+    /// Objects built from members around this conversion (`any_record_fill`, `any_object_fill`):
+    /// a member is filled so up to `any_record::FILL_DEPTH` deep, so a type holding itself ends.
     record_fill: u32,
+    /// In `Glue::AnyUnbox`, the address of its memo's word (any_memo.velt), shared with callees.
+    any_memo: Option<vir::Local>,
     /// The cleanup pads of this function (cleanup.rs).
     pads: cleanup::Pads,
     /// The operands of the expressions being lowered that are known not to diverge, by the

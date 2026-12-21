@@ -81,6 +81,7 @@ table! {
     prelude_process => "prelude/process",
     prelude_promise => "prelude/promise",
     prelude_record => "prelude/record",
+    prelude_record_walk => "prelude/record_walk",
     prelude_async_generator => "prelude/async_generator",
     prelude_atomic => "prelude/atomic",
     prelude_sync => "prelude/sync",
@@ -95,6 +96,7 @@ table! {
     lang_hooks_adapt => "lang/hooks/adapt",
     lang_hooks_any_array_methods => "lang/hooks/any_array_methods",
     lang_hooks_any_generators => "lang/hooks/any_generators",
+    lang_hooks_any_memo => "lang/hooks/any_memo",
     lang_hooks_any_methods => "lang/hooks/any_methods",
     lang_hooks_any_object => "lang/hooks/any_object",
     lang_hooks_any_ops => "lang/hooks/any_ops",
@@ -109,6 +111,7 @@ table! {
     lang_hooks_class_object => "lang/hooks/class_object",
     lang_hooks_deep_eq => "lang/hooks/deep_eq",
     lang_hooks_drop_queue => "lang/hooks/drop_queue",
+    lang_hooks_stack => "lang/hooks/stack",
     lang_hooks_many_walk => "lang/hooks/many_walk",
     lang_hooks_error => "lang/hooks/error",
     lang_hooks_fn_props => "lang/hooks/fn_props",
@@ -155,6 +158,7 @@ table! {
     lang_hooks_program_thread => "lang/hooks/program_thread",
     lang_hooks_stdout => "lang/hooks/stdout",
     lang_hooks_cpu => "lang/hooks/cpu",
+    lang_hooks_cpu_found => "lang/hooks/cpu_found",
     lang_hooks_frozen => "lang/hooks/frozen",
     lang_hooks_proxy => "lang/hooks/proxy",
     lang_hooks_proxy_delete => "lang/hooks/proxy_delete",
@@ -414,6 +418,13 @@ pub const ANY_CALL_MODULES: [&str; 7] = [
     "std/lang/proxy/array_visit",
     "std/lang/proxy/array_order",
 ];
+
+/// The standard library modules whose own `catch` takes a conversion's `TypeError`, as a user
+/// module's does (#4712; sema `note_cast_fault`, lowering's `type_error_routed`): the array
+/// view's and the typed record view's checks at a caught conversion convert their elements
+/// inside a `try` (#5294).
+pub const CAST_CATCH_MODULES: [&str; 2] =
+    ["std/lang/hooks/array_view", "std/lang/hooks/any_record"];
 
 /// The import specifier of table entry `name`: `std_specifier!(jsx)` is `"velt/jsx"`.
 #[macro_export]

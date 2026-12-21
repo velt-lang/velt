@@ -1,0 +1,93 @@
+// A release build of a function whose cleanup pad panics (dropping a `JsonError` half built
+// when its constructor unwinds) and whose own code panics too (#5310): velt_opt's `cold_calls`
+// made the two calls of `panicRaise` one, which on Windows x64 put a funclet's block in the
+// function's normal flow, and LLVM's code generation stopped with "block … of a cleanup pad is
+// reached without an unwind". The program is json_write_deep.velt cut down as far as it still
+// inlines that way; its path takes its release build through LLVM on every run
+// (golden_sample.rs `a_cleanup_pad_s_panic_golden_builds_through_llvm`).
+import { catchPanic, PanicError } from "velt/task";
+
+class Link {
+  v: number = 0;
+  next: Link | null = null;
+}
+
+class Grow {
+  toJSON(): any {
+    return { a: new Grow() };
+  }
+}
+
+
+// (An object written to through `any`: a program without one copies an `any`'s object literals
+// part by part, each level's read the rest of the chain, #4045.)
+function anyChain(n: number): any {
+  const o: any = { next: null as any };
+  let last: any = o;
+  for (let i = 0; i < n; i++) {
+    const m: any = { next: null as any };
+    last.next = m;
+    last = m;
+  }
+  return o;
+}
+
+function linkChain(n: number): Link {
+  let l = new Link();
+  for (let i = 0; i < n; i++) {
+    const m = new Link();
+    m.v = i;
+    m.next = l;
+    l = m;
+  }
+  return l;
+}
+
+function nestedArrays(n: i64): JsonValue {
+  return JSON.parseValue("[".repeat(n) + "1" + "]".repeat(n), { maxDepth: n + 1 });
+}
+
+async function write(what: string): Promise<string> {
+  await yieldNow();
+  return text(what);
+}
+
+function text(what: string): string {
+  try {
+    switch (what) {
+      case "list of keys":
+        // Parsed JSON is written without calls per level; its text is then laid out with them.
+        return JSON.stringify(nestedArrays(150000), ["a"]);
+      default:
+        return JSON.stringify([1], null, 1);
+    }
+  } catch (e) {
+    return `caught ${(e as Error).name}: ${(e as Error).message}`;
+  }
+}
+
+async function panics(what: string): Promise<void> {
+  try {
+    const s = await catchPanic(() => write(what));
+    console.log(what, s.startsWith("caught") ? s : `written ${s.length}`);
+  } catch (e) {
+    if (e instanceof PanicError) {
+      console.log(what, "PanicError:", e.message.split(" (")[0].split(" at ")[0]);
+    }
+  }
+}
+
+
+async function main() {
+  for (const what of [
+    "any",
+    "typed",
+    "toJSON",
+    "toJSON in any",
+    "cycle",
+    "list of keys",
+    "shallow",
+  ]) {
+    await panics(what);
+  }
+}

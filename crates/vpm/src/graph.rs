@@ -41,6 +41,8 @@ pub struct GraphPackage {
     pub jsx_import_source: Option<String>,
     /// The package's `define` (name → literal source); the root package's apply to the build.
     pub define: BTreeMap<String, String>,
+    /// The package's `nativeThreads` (library → pool size); the root package's apply to the build.
+    pub native_threads: BTreeMap<String, u32>,
     /// npm packages its git dependencies provide (`packages/vpm/src/npm/provided.velt`): package name → its
     /// directory in the checkout. Its imports of them resolve there, before `node_modules`.
     pub npm: BTreeMap<String, PathBuf>,
@@ -149,6 +151,7 @@ impl PackageGraph {
             checkout: false,
             jsx_import_source: None,
             define: BTreeMap::new(),
+            native_threads: BTreeMap::new(),
             npm: BTreeMap::new(),
             key,
         });
@@ -212,6 +215,49 @@ impl PackageGraph {
             .unwrap_or_default()
     }
 
+    /// The most threads each C library's pool runs as the build's manifests set it, by library
+    /// name (what `nativeThreads(lib)` folds to, docs/internals/design/c-ffi.md "Async calls"): the
+    /// root package's `nativeThreads`, else a package's `native.c.<lib>.threads`. Pools are
+    /// keyed by library name, so packages that give one library different sizes need the
+    /// root's to decide; a root entry that names no package's C library is a mistake too.
+    pub fn native_threads(&self) -> Result<BTreeMap<String, u32>, String> {
+        let root = self.packages.first().map(|p| &p.native_threads);
+        let mut sizes: BTreeMap<String, (u32, &str)> = BTreeMap::new();
+        for p in &self.packages {
+            for (lib, config) in &p.c_libraries {
+                let Some(n) = config.threads else { continue };
+                match sizes.get(lib.as_str()) {
+                    Some(&(m, other)) if m != n && !root.is_some_and(|r| r.contains_key(lib)) => {
+                        let at = manifest_key(&p.root, "native", "threads");
+                        return Err(format!(
+                            "{at}: packages `{other}` and `{}` give C library `{lib}` pools of {m} and \
+                             {n} threads: its pool is one, so set `nativeThreads: {{ {lib}: <n> }}` \
+                             in the root package",
+                            p.name
+                        ));
+                    }
+                    Some(_) => {}
+                    None => {
+                        sizes.insert(lib.clone(), (n, &p.name));
+                    }
+                }
+            }
+        }
+        let mut out: BTreeMap<String, u32> =
+            (sizes.into_iter()).map(|(l, (n, _))| (l, n)).collect();
+        for (lib, &n) in root.into_iter().flatten() {
+            if !(self.packages.iter()).any(|p| p.c_libraries.contains_key(lib)) {
+                let at = manifest_key(&self.packages[0].root, "nativeThreads", lib);
+                return Err(format!(
+                    "{at}: `nativeThreads` sets the pool of `{lib}`, which no package's `native.c` \
+                     names"
+                ));
+            }
+            out.insert(lib.clone(), n);
+        }
+        Ok(out)
+    }
+
     /// All packages, in insertion order (root package first when built by [`crate::record`]).
     pub fn packages(&self) -> &[GraphPackage] {
         &self.packages
@@ -266,9 +312,110 @@ pub fn not_a_dependency(name: &str) -> String {
     format!("package `{name}` is not a dependency (add it with `velt add {name}`)")
 }
 
+/// Where `key` is in package `root`'s package.velt, the first time after `after`: `<path>:<line>:<col>`
+/// for an error (the graph keeps no positions of the manifests it was read from); the path alone
+/// when the text doesn't have it.
+fn manifest_key(root: &Path, after: &str, key: &str) -> String {
+    let file = root.join(crate::manifest::MANIFEST_FILE);
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let at = (text.find(after)).and_then(|a| {
+        text[a + after.len()..]
+            .find(key)
+            .map(|k| a + after.len() + k)
+    });
+    match at {
+        Some(at) => {
+            let before = &text[..at];
+            let line = before.matches('\n').count() + 1;
+            let col = before[before.rfind('\n').map_or(0, |n| n + 1)..]
+                .chars()
+                .count()
+                + 1;
+            format!("{}:{line}:{col}", file.display())
+        }
+        None => file.display().to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A graph of `app` (its `nativeThreads`) and `a` and `b`, each with a C library `lib` of
+    /// `threads` (or none).
+    fn sized(root: &[(&str, u32)], a: Option<u32>, b: Option<u32>) -> PackageGraph {
+        let tmp = std::env::temp_dir();
+        let mut g = PackageGraph::default();
+        let app = g.add("app", &tmp.join("sized-app"), BTreeMap::new());
+        app.native_threads = (root.iter()).map(|(l, n)| (l.to_string(), *n)).collect();
+        for (name, threads) in [("a", a), ("b", b)] {
+            let p = g.add(name, &tmp.join(format!("sized-{name}")), BTreeMap::new());
+            let lib = crate::manifest::CLibraryConfig {
+                threads,
+                ..Default::default()
+            };
+            p.c_libraries.insert("lib".into(), lib);
+        }
+        g
+    }
+
+    /// The root's `nativeThreads` over the packages' `threads`; two packages giving one library
+    /// different sizes need the root to decide; a root entry for no library is an error.
+    #[test]
+    fn native_threads_take_the_root_s_over_the_packages_own() {
+        let sizes = |g: PackageGraph| {
+            g.native_threads()
+                .map(|m| m.into_iter().collect::<Vec<_>>())
+        };
+        assert_eq!(sizes(sized(&[], None, None)), Ok(vec![]));
+        assert_eq!(
+            sizes(sized(&[], Some(3), None)),
+            Ok(vec![("lib".into(), 3)])
+        );
+        assert_eq!(
+            sizes(sized(&[], Some(3), Some(3))),
+            Ok(vec![("lib".into(), 3)])
+        );
+        let both = sizes(sized(&[], Some(3), Some(5))).unwrap_err();
+        assert!(
+            both.contains("`a` and `b`") && both.contains("nativeThreads"),
+            "{both}"
+        );
+        assert_eq!(
+            sizes(sized(&[("lib", 2)], Some(3), Some(5))),
+            Ok(vec![("lib".into(), 2)])
+        );
+        assert_eq!(
+            sizes(sized(&[("lib", 2)], None, None)),
+            Ok(vec![("lib".into(), 2)])
+        );
+        let stray = sizes(sized(&[("nolib", 2)], Some(3), None)).unwrap_err();
+        assert!(stray.contains("`nolib`"), "{stray}");
+    }
+
+    /// A root `nativeThreads` entry for no library is reported at its key in the root's
+    /// package.velt, by line and column, in one line.
+    #[test]
+    fn a_stray_native_threads_entry_names_its_line_and_column() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        let manifest = "{\n  name: \"app\",\n  nativeThreads: { nolib: 2 },\n}\n";
+        std::fs::write(app.join(crate::manifest::MANIFEST_FILE), manifest).unwrap();
+        let mut g = PackageGraph::default();
+        let root = g.add("app", &app, BTreeMap::new());
+        root.native_threads = BTreeMap::from([("nolib".to_string(), 2)]);
+        let a = g.add("a", &tmp.path().join("a"), BTreeMap::new());
+        (a.c_libraries).insert("lib".into(), Default::default());
+        let err = g.native_threads().unwrap_err();
+        assert!(
+            err.ends_with(
+                "package.velt:3:20: `nativeThreads` sets the pool of `nolib`, which no package's \
+                 `native.c` names"
+            ),
+            "{err}"
+        );
+    }
 
     #[test]
     fn finds_dependencies_of_innermost_package() {

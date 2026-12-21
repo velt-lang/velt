@@ -1,0 +1,45 @@
+// check: no leaks
+// `a === b` and `a == b` of `any`s read `a` before `b` runs, as JavaScript does: a call on the
+// right that assigns the variable on the left doesn't change what is compared, and the old value
+// stays alive for the compare (an object, a string on the heap).
+let flag: any = true;
+const flip = (): boolean => {
+  flag = false;
+  return true;
+};
+
+let s: any = "a";
+const ch = (): string => {
+  s = "b";
+  return "a";
+};
+
+let o: any = { k: 1 };
+const swap = (): any => {
+  const old = o;
+  o = { k: 2 };
+  return old;
+};
+
+let t: any = "x".repeat(40);
+const drop = (): any => {
+  const old = t;
+  t = 0;
+  return old;
+};
+
+let u: any = "y".repeat(40);
+const clear = (): string => {
+  u = null;
+  return "y".repeat(40);
+};
+
+function main() {
+  console.log(flag === flip(), flag);
+  console.log(s === ch(), s == ch(), s);
+  console.log(o === swap(), o.k);
+  console.log(t === drop(), t);
+  console.log(u === clear(), u);
+  u = "y".repeat(40);
+  console.log(u == clear(), u !== null);
+}

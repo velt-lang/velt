@@ -5,11 +5,13 @@
 //!   symbol, its header check, its listing), bound under a name no source can spell
 //!   ([`import_name`]), so only the function below calls it.
 //! - **The function**, `f` itself: `unsafe function f(a: A, b: B): Promise<R> { return
-//!   __nativeCall("lib", () => <import>(a, b)); }`, where `__nativeCall` is std's `nativeCall`
-//!   (std/ffi/native_call.velt), which the parser imports into a module declaring an async C
-//!   function (velt_syntax `native_call_import`). The closure owns the arguments (moved in, as
-//!   any closure handed to another thread), runs the call on the library's pool and drops them
-//!   when C is done; dropped unrun when the waiting task goes away first.
+//!   __nativeCall("lib", __nativeThreads("lib"), () => <import>(a, b)); }`, where `__nativeCall`
+//!   is std's `nativeCall` (std/ffi/native_call.velt) and `__nativeThreads` the pool's size the
+//!   manifests set (`Intrinsic::NativeThreads`, folded by lowering), which the parser imports
+//!   into a module declaring an async C function (velt_syntax `native_call_imports`). The
+//!   closure owns the arguments (moved in, as any closure handed to another thread), runs the
+//!   call on the library's pool and drops them when C is done; dropped unrun when the waiting
+//!   task goes away first.
 //!
 //! What crosses is checked on the import ([`super::c_sig`]): only what may be moved into a call
 //! that outlives the caller's statement (no `StrBytes`, borrowed array, `Out` or `Ref`, no `...`).
@@ -64,8 +66,8 @@ pub(super) fn declare<'m>(
     super::declare::declare_item(cx, m, function, items);
 }
 
-/// The item `unsafe function f(params): Promise<R> { return __nativeCall("lib", () =>
-/// <import>(params)); }`, everything at the declaration's spans.
+/// The item `unsafe function f(params): Promise<R> { return __nativeCall("lib",
+/// __nativeThreads("lib"), () => <import>(params)); }`, everything at the declaration's spans.
 fn wrapper(item: &ast::Item, sig: &ast::FnSig, import: &ast::Ident) -> ast::Item {
     let span = sig.span;
     let at = sig.name.span;
@@ -136,7 +138,20 @@ fn wrapper(item: &ast::Item, sig: &ast::FnSig, import: &ast::Ident) -> ast::Item
             )),
             type_args: vec![],
             args: vec![
-                synth(ast::ExprKind::Lit(ast::Lit::Str(library)), lib_span),
+                synth(ast::ExprKind::Lit(ast::Lit::Str(library.clone())), lib_span),
+                // The pool's size as the manifests set it, which lowering folds to a constant.
+                synth(
+                    ast::ExprKind::Call {
+                        callee: Box::new(synth(
+                            ast::ExprKind::Ident(ident(velt_syntax::NATIVE_THREADS_FN, at)),
+                            at,
+                        )),
+                        type_args: vec![],
+                        args: vec![synth(ast::ExprKind::Lit(ast::Lit::Str(library)), lib_span)],
+                        optional: false,
+                    },
+                    lib_span,
+                ),
                 closure,
             ],
             optional: false,
