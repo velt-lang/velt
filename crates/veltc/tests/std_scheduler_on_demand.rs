@@ -69,3 +69,42 @@ fn workers_start_when_work_needs_them() {
         "on_demand"
     );
 }
+
+const PINS_UNDER_A_LIMIT: &str = r#"import { workerCount, currentWorker } from "velt/task";
+
+async function main() {
+  const n = workerCount();
+  let ran = 0;
+  let here = 0;
+  for (let w = 0; w < n; w++) {
+    const at = await spawn((async () => currentWorker())(), { worker: w });
+    ran++;
+    if (at == w) here++;
+  }
+  console.log(`ran ${ran} of ${n}, ${here} where pinned, workers now ${workerCount()}`);
+}
+"#;
+
+/// A worker whose thread cannot start (a process limit; `VELT_DEBUG_WORKER_STARTS` makes the
+/// third start fail): the workers that run are the count from then on, and a task pinned to a
+/// configured worker past them runs on one that does, as an HTTP server's accept loops pinned
+/// over `workerCount()` need.
+#[test]
+fn pins_past_a_worker_that_cannot_start_run_on_the_others() {
+    if !has_threads() {
+        return;
+    }
+    let dir = test_dir::TestDir::new();
+    let (code, out) = sched_workers_support::build_and_run_with(
+        dir.path(),
+        "pins_limit",
+        PINS_UNDER_A_LIMIT,
+        "8",
+        &[("VELT_DEBUG_WORKER_STARTS", "2")],
+    );
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "ran 8 of 8, 3 where pinned, workers now 3\n"),
+        "pins_limit"
+    );
+}

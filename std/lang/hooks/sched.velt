@@ -182,13 +182,13 @@ export function schedPinned(worker: i64): void {
     return;
   }
   const e = exec();
-  workers.startUpTo(m.ld(e + t.E_MAIN), worker);
+  const at = workers.startUpTo(m.ld(e + t.E_MAIN), worker);
   if (fg.foreign()) {
     // Its spawn is made for worker 0's block, whose own next spawn this pin isn't.
-    fg.pinNext(worker as usize);
+    fg.pinNext(at);
     return;
   }
-  m.st(e + t.E_PIN, (worker as usize) + 1);
+  m.st(e + t.E_PIN, at + 1);
 }
 
 /**

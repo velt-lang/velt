@@ -175,6 +175,18 @@ function workerCount(): usize {
   return th.cores();
 }
 
+/** The number `v` writes in decimal digits (up to `MAX_WORKERS`); 0 for anything else. */
+function digitsOf(v: string): usize {
+  let n: usize = 0;
+  for (const c of v) {
+    if (c < "0" || c > "9" || n > MAX_WORKERS) {
+      return 0;
+    }
+    n = n * 10 + ((strByteAt(c, 0) - 48) as usize);
+  }
+  return n;
+}
+
 /**
  * Does the monitor rescue stalled workers, with `n` workers configured? `VELT_RESCUE` decides
  * when it is set (`0` off, anything else on); unset, the rescue is on with more than one worker
@@ -273,6 +285,11 @@ function startWorkers(e: usize): void {
   // sees when nothing else does (a stalled worker 0). The lead's idle worker waits for every
   // worker's I/O (sched_lead.velt): with it, all start now.
   const demand = n > 1 && monitor && !lead;
+  CONFIGURED.store(n, "relaxed");
+  const limit = processEnv("VELT_DEBUG_WORKER_STARTS");
+  if (limit !== undefined) {
+    START_LIMIT.store(digitsOf(limit.trim()), "relaxed");
+  }
   if (demand) {
     m.st(e + t.E_COUNT, n);
   } else {
@@ -297,6 +314,13 @@ function startWorkers(e: usize): void {
 const STARTING = new Atomic<u32>(0);
 /** A worker's thread failed to start: no other starts on demand from then on. */
 const NO_MORE = new Atomic<u32>(0);
+/** The workers configured (`workerCount()` before a start failed and `E_COUNT` shrank). */
+const CONFIGURED = new Atomic<usize>(0);
+/**
+ * `VELT_DEBUG_WORKER_STARTS`: how many worker threads after worker 0 may start; the next start
+ * fails as one the OS refuses (a process limit) would. For tests; 0, unset: no limit.
+ */
+const START_LIMIT = new Atomic<usize>(0);
 
 /**
  * Starts the thread of the next worker (index `E_STARTED` of worker 0's block `g`) when that is
@@ -304,9 +328,11 @@ const NO_MORE = new Atomic<u32>(0);
  * the monitor's tick `ticks`: its block, or 0 when all up to `limit` run, an exit is due, another
  * thread starts one now (unless `wait`: then this one waits for it and looks again) or no thread
  * starts. The workers configured start on demand, the first time one is needed: to take what a
- * busy or stalled worker offers (sched_spread.velt `helperOrNew`), or a task pinned to it
- * (sched.velt `schedPinned`). An idle program runs worker 0 and the monitor only, and keeps the
- * other workers' stacks and memory out of its resident set (#5224).
+ * busy or stalled worker offers (sched_spread.velt `helperOrNew`), to step Node's timers
+ * (sched_order_wait.velt), or a task pinned to it (sched.velt `schedPinned`). An idle program
+ * runs worker 0 and the monitor only, and keeps the other workers' stacks and memory out of its
+ * resident set (#5224). A start that fails ends the starts, and `E_COUNT` shrinks to the
+ * configured workers that run, as when a thread could not start with the executor.
  */
 export function startNext(g: usize, limit: usize, ticks: usize, wait: bool): usize {
   if (NO_MORE.load("relaxed") !== 0) {
@@ -327,16 +353,22 @@ export function startNext(g: usize, limit: usize, ticks: usize, wait: bool): usi
   // Not stalled before its first poll, and its spread's window starts now.
   m.st(w + t.E_PROGRESS, ticks);
   m.st(w + t.E_W_START, sp.now());
+  // Away until its thread started: counted below, no helper's choice falls on it before.
+  m.store32(w + t.E_RETIRED, t.R_AWAY);
   m.swap(g + t.E_STARTED, i + 1);
   // Counted started, then the exit looked at, against the exit's store, then its read of the count
   // (sched_exit.velt `handToMain`): either the worker gets `EXIT_DUE` or it never starts.
-  const ok = !ex.exitDue() && startThread(w);
-  if (!ok) {
-    // No thread: asleep for good and away (no helper's choice falls on it), as far as the
-    // others can tell.
-    m.store32(w + t.E_RETIRED, t.R_AWAY);
+  const max = START_LIMIT.load("relaxed");
+  const ok = !ex.exitDue() && (max === 0 || i <= max) && startThread(w);
+  if (ok) {
+    m.cas32(w + t.E_RETIRED, t.R_AWAY, 0);
+  } else {
+    // No thread: asleep and away for good, as far as the others can tell.
     m.store32(w + t.E_PARK, 1);
     NO_MORE.store(1, "relaxed");
+    if (i < m.ld(g + t.E_COUNT)) {
+      m.st(g + t.E_COUNT, i);
+    }
   }
   STARTING.store(0, "release");
   return ok ? w : 0;
@@ -348,21 +380,22 @@ export function startFailed(): bool {
 }
 
 /**
- * Before a task is pinned to worker `worker` (sched.velt `schedPinned`): a panic when there is no
- * such worker, else starts the workers up to it that have not started (they start on demand,
- * `startNext`). One that cannot start ends the program as a pin out of range does: its tasks
- * would never run.
+ * Before a task is pinned to worker `worker` (sched.velt `schedPinned`): the worker it runs on. A
+ * panic when there is no such worker; else the workers up to it that have not started start
+ * (on demand, `startNext`). Where one could not start (`E_COUNT` shrank), a pin to a configured
+ * worker past those that run goes to worker `worker % E_COUNT`, as `currentWorker()` names a
+ * worker: code that pinned over `workerCount()` before (an HTTP server's accept loops) runs.
  */
-export function startUpTo(g: usize, worker: i64): void {
-  const n = m.ld(g + t.E_COUNT);
+export function startUpTo(g: usize, worker: i64): usize {
+  const n = CONFIGURED.load("relaxed");
   if (worker < 0 || (worker as usize) >= n) {
-    outOfRange(worker, n);
+    outOfRange(worker, m.ld(g + t.E_COUNT));
   }
   const i = worker as usize;
   if (i < m.load(g + t.E_STARTED) && !startFailed()) {
-    return;
+    return i;
   }
-  startUpToSlow(g, i);
+  return startUpToSlow(g, i);
 }
 
 /** The runtime's message for a spawn pinned to worker `worker` of `n`. */
@@ -373,26 +406,12 @@ function outOfRange(worker: i64, n: usize): never {
 }
 
 @noInline
-function startUpToSlow(g: usize, i: usize): void {
+function startUpToSlow(g: usize, i: usize): usize {
   while (i >= m.load(g + t.E_STARTED) && !startFailed()) {
     startNext(g, i + 1, m.load(g + t.E_TICKS), true);
   }
-  // A worker whose thread did not start is away for good (`startNext`); so is every one after it.
-  const w = t.worker(i);
-  if (i < m.load(g + t.E_STARTED) && (m.load32(w + t.E_RETIRED) & t.R_AWAY) !== t.R_AWAY) {
-    return;
-  }
-  if (ex.exitDue()) {
-    // The program ends: no task runs any more.
-    return;
-  }
-  let n: usize = 0;
-  while (
-    n < m.load(g + t.E_STARTED) && (m.load32(t.worker(n) + t.E_RETIRED) & t.R_AWAY) !== t.R_AWAY
-  ) {
-    n++;
-  }
-  outOfRange(i as i64, n);
+  // Every worker below `E_COUNT` runs (or is starting, under `startNext`'s lock).
+  return i % m.ld(g + t.E_COUNT);
 }
 
 /** Starts the thread of worker block `w`: whether it started. */
