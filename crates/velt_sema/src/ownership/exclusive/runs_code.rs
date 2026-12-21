@@ -8,11 +8,10 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::stores::{primitive, runs_methods, Stores};
+use super::stores::{primitive, Runs};
 use crate::ctx::Ctx;
 use crate::defs::FnKind;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, PassMode, TyId, TyKind};
-use crate::visit_ref::{self, Visit};
+use crate::hir::{Def, DefId, PassMode, TyId, TyKind};
 
 /// May converting a value of type `t` (to text, to a number, to JSON, for `console.log`) run a
 /// method of the program on it: a class, one of its base classes or one of its subclasses with
@@ -330,65 +329,21 @@ fn classes_with(cx: &Ctx, counts: impl Fn(DefId) -> bool) -> FxHashSet<DefId> {
     out
 }
 
-/// Every function that may run code not known where it is called.
-pub(super) fn runs_code(cx: &Ctx, stores: &Stores) -> FxHashSet<DefId> {
-    struct Scan<'a, 'm> {
-        cx: &'a Ctx<'m>,
-        stores: &'a Stores,
-        runs: bool,
-        callees: Vec<DefId>,
-    }
-    impl Visit for Scan<'_, '_> {
-        fn expr(&mut self, e: &Expr) {
-            if self.runs {
-                return;
-            }
-            match &e.kind {
-                E::Await(_) => self.runs = true,
-                // A closure or function made a value here may be called by what it is given to.
-                E::Closure(d) | E::FnRef(d, _) => self.callees.push(*d),
-                E::New { def, .. } => {
-                    self.callees.extend(self.cx.adt(*def).and_then(|a| a.ctor));
-                }
-                E::Call {
-                    callee: Callee::Intrinsic(i),
-                    args,
-                } => self.runs = args.iter().any(|a| runs_methods(self.cx, *i, a)),
-                E::Call { callee, args } => match self.stores.callees(self.cx, callee, args) {
-                    Some(cs) => self.callees.extend(cs),
-                    None => self.runs = true,
-                },
-                _ => {}
-            }
-        }
-    }
+/// Every function that may run code not known where it is called, from what each walked body
+/// says ([`super::stores::Runs`], found by `param_stores`' walk of the same bodies).
+pub(super) fn runs_code(cx: &Ctx, found: Vec<(DefId, Runs)>) -> FxHashSet<DefId> {
     let mut runs: FxHashSet<DefId> = FxHashSet::default();
     let mut callers: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-    for i in 0..cx.defs.len() {
-        let d = DefId(i as u32);
-        // In a check by units, std's code the program has (`lazy_std::walks`, made ready by
-        // `param_stores`); a function of std's past it may run anything, as one not known
-        // (`Stores::runs_code_fn`).
-        if !crate::body::lazy_std::walks(cx, d) {
-            continue;
-        }
-        let Some(Def::Fn(f)) = &cx.defs[i] else {
-            continue;
-        };
-        let mut s = Scan {
-            cx,
-            stores,
-            runs: false,
-            callees: vec![],
-        };
-        visit_ref::block(&f.body.block, &mut s);
-        let unknown = |c: &DefId| !crate::body::lazy_std::walks(cx, *c);
-        match s.runs || s.callees.iter().any(unknown) {
+    // In a check by units, a function of std's past `lazy_std::walks` may run anything, as one
+    // not known (`Stores::runs_code_fn`).
+    let unknown = |c: &DefId| !crate::body::lazy_std::walks(cx, *c);
+    for (d, r) in found {
+        match r.runs || r.callees.iter().any(unknown) {
             true => {
                 runs.insert(d);
             }
             false => {
-                for c in s.callees {
+                for c in r.callees {
                     callers.entry(c).or_default().push(d);
                 }
             }
