@@ -10,12 +10,9 @@ import {
   enterCatch,
   leaveCatch,
   takePanic,
-  unwoundFramesDrop,
 } from "velt/lang/hooks/unwind";
-import { processEnv } from "velt/lang/hooks/process";
 import { dropRecover, dropState } from "velt/lang/hooks/drop_queue";
 import { xferEnd, xferResume, xferSuspend } from "velt/lang/hooks/transfer";
-import { writeStrCold } from "velt/lang/hooks/stdout";
 
 /**
  * Whether `catchVeltPanic` catches here: false where generated code doesn't catch (WebAssembly,
@@ -108,10 +105,5 @@ function caught(drops: u32) {
     for (let i: u32 = 0; i < depth; i++) {
       xferEnd();
     }
-  }
-  // Where the unwound frames had no cleanup pads (Windows) what they owned leaks and the counts
-  // don't balance: say so where the leak check reads them (std/test/plan.velt `leakedBlocks`).
-  if (!unwoundFramesDrop() && processEnv("VELT_RC_STATS") == "1") {
-    writeStrCold(2, "rc stats: std caught a panic\n");
   }
 }

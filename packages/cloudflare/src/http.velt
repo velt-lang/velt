@@ -63,7 +63,7 @@ export async function requestWire(input: Request | string): Promise<RequestWire>
 /** `res` as it crosses: its status, headers (its implied `content-type` too) and whole body. */
 export async function responseWire(res: Response): Promise<ResponseWire> {
   const p = responseParts(res);
-  const headers = p.headers.slice();
+  const headers = p.headers?.slice() ?? [];
   const t = p.type;
   if (t != null && !headers.some((h, i) => i % 2 == 0 && h == "content-type")) {
     headers.push("content-type");
@@ -73,7 +73,7 @@ export async function responseWire(res: Response): Promise<ResponseWire> {
   if (p.kind == BodyKind.Text) {
     body = utf8Encode(p.text);
   } else if (p.kind == BodyKind.Bytes) {
-    body = p.bytes;
+    body = p.bytes ?? [];
   } else if (p.kind == BodyKind.Stream && p.stream != null) {
     for await (const piece of p.stream) {
       for (const b of piece) {

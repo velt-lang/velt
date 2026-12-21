@@ -497,7 +497,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Is `e` a bare `undefined` (or `null`) that type `t` holds as its nothing?
-    fn nothing_lit_held(&self, e: &ast::Expr, t: TyId) -> bool {
+    pub(super) fn nothing_lit_held(&self, e: &ast::Expr, t: TyId) -> bool {
         let ast::ExprKind::Lit(lit @ (ast::Lit::Undefined | ast::Lit::Null)) =
             &strip_parens(e).kind
         else {
@@ -521,7 +521,7 @@ impl FnCx<'_, '_> {
 
     /// The slots the context-sensitive arrows in `arg`, checked against `pty`, need fixed:
     /// directly, inside an array or object literal, or returned by another arrow.
-    fn open_slots(
+    pub(super) fn open_slots(
         &mut self,
         arg: &ast::Expr,
         pty: TyId,
@@ -604,12 +604,50 @@ impl FnCx<'_, '_> {
                 }
             }
             ast::ExprKind::Object(props) => {
+                // A type parameter the object type has as a type argument but no field of it
+                // names (`Pair<A, B = A[]>` with no `B` field): the literal offers it nothing.
+                if let Some((d, targs)) = self.adt_of(core) {
+                    let field_tys: Vec<TyId> = match self.cx.adt(d) {
+                        Some(a) => a.fields.iter().map(|f| f.ty).collect(),
+                        None => vec![],
+                    };
+                    let mut in_fields = vec![];
+                    for f in field_tys {
+                        let f = self.cx.subst(f, &targs);
+                        crate::types::collect_params(&self.cx.ty, f, &mut in_fields);
+                    }
+                    let mut named = vec![];
+                    for &t in &targs {
+                        crate::types::collect_params(&self.cx.ty, t, &mut named);
+                    }
+                    open.fix
+                        .extend(named.into_iter().filter(|s| !in_fields.contains(s)));
+                }
+                // An interface's method that an arrow member declares fewer parameters for
+                // (`handler: async () => …` for `handler(args: HandlerArgs<S>): R`): a slot only
+                // the left-out parameters name has no other source (#5216).
+                self.left_out_method_slots(core, props, open);
                 // From the last: a later field replaces an earlier one of that name
                 // (`{ ...base, v: 1 }`), so it is the candidate.
                 for prop in props.iter().rev() {
                     match prop {
                         ast::ObjectProp::KeyValue(key, value) if context_sensitive(value) => {
                             if let Some((_, t)) = self.field_of(core, &key.name) {
+                                self.open_slots(value, t, known, open);
+                            }
+                        }
+                        // An annotated arrow that declares fewer parameters than its field's
+                        // function type (`{ app: (url: string) => … }` for `app: (url: string,
+                        // platform: P) => string`): its annotations are candidates, and a slot
+                        // only the positions it leaves out name gets no other (#5215: sigx's
+                        // `createFetchHandler<TPlatform = unknown>`), as in `open_slots`.
+                        ast::ObjectProp::KeyValue(key, value)
+                            if self.leaves_out(core, key, value) =>
+                        {
+                            if let Some((_, t)) = self.field_of(core, &key.name) {
+                                if let Some(found) = self.remembered_type(value) {
+                                    self.cx.match_ty(t, found, known);
+                                }
                                 self.open_slots(value, t, known, open);
                             }
                         }
@@ -672,6 +710,27 @@ impl FnCx<'_, '_> {
         if self.cx.has_tuple_rest(t) && super::tuple_rest_lit::holds_literal(value) {
             return;
         }
+        // A literal that is a member of its own of the field's union (`{ v: false }` for `{ v: T |
+        // false }`): the member takes it, so it is a candidate for no type parameter
+        // (member_fields.rs), where on its own it widens (`boolean`) and would fix `T`.
+        // So is a nothing the field's type holds (`{ v: null }` for `{ v: T | null }`).
+        if self.literal_member(t, value).is_some() || self.nothing_lit_held(value, t) {
+            return;
+        }
+        // A nested literal (`{ in: { v: "none" } }`): each of its fields is a candidate or not on
+        // its own, as these are; typed as a whole, its literals would widen.
+        if let ast::ExprKind::Object(props) = &strip_parens(value).kind {
+            let inner = self.cx.ty.core(t).unwrap_or(t);
+            let plain = (props.iter()).all(|p| matches!(p, ast::ObjectProp::KeyValue(..)));
+            if plain && self.adt_of(inner).is_some() {
+                for p in props {
+                    if let ast::ObjectProp::KeyValue(key, v) = p {
+                        self.sibling_candidate(inner, &key.name, v, known, open);
+                    }
+                }
+                return;
+            }
+        }
         if open.keep_named(self.cx, t) {
             if let Some(found) = self.remembered_type(value) {
                 self.cx.match_ty(t, found, known);
@@ -682,11 +741,11 @@ impl FnCx<'_, '_> {
 
 /// The slots [`FnCx::fix_for_context_sensitive`] looks at.
 #[derive(Default)]
-struct OpenSlots {
+pub(super) struct OpenSlots {
     /// In the parameter types of a context-sensitive arrow.
-    fix: Vec<u32>,
+    pub(super) fix: Vec<u32>,
     /// Also in a sibling of that arrow in an object literal, which infers them.
-    keep: Vec<u32>,
+    pub(super) keep: Vec<u32>,
 }
 
 impl OpenSlots {

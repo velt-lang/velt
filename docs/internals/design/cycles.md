@@ -144,10 +144,16 @@ interface.
 
 The analysis is `crates/velt_vir/src/lower/boxing/cycles.rs` (the graph and the set),
 `cycles_keys.rs` (closure keys), `cycles_scc.rs` (Tarjan's strongly connected components, linear
-in the graph) and `cycles_sites.rs` (where each type's values are made). It changes no code
-generation, and both the facts it reads and the analysis itself are computed only when
-`VELT_DEBUG_COUNTED` is set (`Cx::cycle_facts`), so other compiles do none of it. With it,
-`velt` prints, next to the counted and weak-capable types:
+in the graph) and `cycles_sites.rs` (where each type's values are made). Every build records the
+facts it reads (closure environments by key, interface tables, generator states) and computes the
+set when each pass of the counted-types fixed point closes (`Boxing::cycles`), so that the next
+pass's code can depend on it as it depends on the counted types. No code generation reads it yet,
+and until the collector's lowering does, the set takes no part in the fixed point's comparison
+(`ClosedCycles`): a program compiles to the same code, in the same passes, as without it. Where
+each type's values are made is recorded only for the report and the lint (`Cx::cycle_facts`).
+With `VELT_DEBUG_COUNTED` set, `velt` prints, next to the counted and weak-capable types, the set
+of the program it builds (never of a build the compiler makes for itself, a source generator's
+host or a prebuilt std object: `LowerOptions::debug_report`, #3633):
 
 ```text
 velt: cycle-capable types: …
@@ -252,6 +258,16 @@ restricted to cycle-capable types. The weak core's ephemeron trial ([weak-refs.m
 is this algorithm over one small subgraph; the collector generalizes it to a root set and shares
 its graph code.
 
+**Built so far:** the collector itself, in std (`std/lang/hooks/cycles.velt`, `cycles_graph.velt`,
+`cycles_roots.velt`, `cycles_table.velt`, `#cycles-owner`), with its tests on hand-built objects
+(`cycles.test.velt`), and the task's root set word (`T_CYCLES`) and its collection at the task's end
+in the executor (`sched_cycles.velt`): the executor's object is prebuilt for every program, so it
+reads no fact of the collector and never links it. It zeroes the word at a spawn, tests it when a
+task's root is done and when it finishes (not at every poll), and calls the collector through the word after it (`T_CYCLES_END`),
+which the collector sets with the set. Its graph is a vector-based one per thread, with no size
+limit, walked iteratively. Lowering does not reach it yet: no type's release calls `cycleRelease`,
+and no descriptor table exists, so no program has a collector until that step.
+
 **Possible roots.** Only a release that leaves a count above zero can leave a cycle behind: that
 object is a **possible root**. A release of a cycle-capable block records it, once per
 collection:
@@ -263,9 +279,11 @@ else if c == 1             { drop the fields; free }             // unique
 else                       { if cycleRelease(obj, desc) { drop the fields; free } }  // std hook
 ```
 
-`BUFFERED` is bit 60 of the count word (the count proper keeps bits 0..59; bits 61 and 62 are the
-lock set's, which cycle-capable types make exclusive as weak-capable ones do; bit 63 is
-`RC_WEAK`). The sequence has the weak-capable release's shape and cost: one signed compare on the
+`BUFFERED` is bit 59 of the count word (`RC_BUFFERED`; the count proper keeps bits 0..58; bit 60
+is `RC_FROZEN`; bits 61 and 62 are the lock set's, which cycle-capable types make exclusive as
+weak-capable ones do, and bit 62 is `RC_GATED` otherwise; bit 63 is `RC_WEAK`: rt_abi.md "Count
+word"). A count at or above `RC_IMMORTAL` is a block that is never freed: the cold call returns
+without writing it, and the collector leaves it out. The sequence has the weak-capable release's shape and cost: one signed compare on the
 shared path, one more compare before a free. The cold call handles a first release to a nonzero
 count (decrement, set `BUFFERED`, append the object and its descriptor to the root set), the last
 release of a buffered object (drop its fields at once, so dispose runs at the last reference, and
@@ -322,23 +340,30 @@ as Node runs no finalizers at exit.
 2. Build the graph from the remaining roots through the trace glue and the weak core's ephemeron
    edges, counting the references among its objects.
 3. An object whose count exceeds its internal references is referenced from outside: it is
-   live, with everything it reaches (a weak map value is reachable when its key is).
+   live, with everything it reaches (a weak map value is reachable when its key is). So is an
+   object another root set holds (buffered, and none of this collection's roots: a thread's set
+   outside every task, against a task's), and a frozen root is no root at all: other tasks may
+   read its word, so a collection never writes it.
 4. Clear `BUFFERED` on every root. The objects left are cyclic garbage.
 5. Free them in three passes, so a cycle is never seen half freed:
    1. **Pin** each (count + 1), and clear the weak references to them (their `WeakRef`s and
       `weak` fields read `null`, their weak map entries are deleted).
    2. **Dispose**: run each one's `[Symbol.dispose]()`, in the order the graph found them
       (deterministic, unspecified). A dispose sees the other members alive. If a dispose stores
-      a member outside the garbage (resurrection), the program panics, naming the class, the way
-      Swift traps an object retained during `deinit`.
+      a member outside the garbage (resurrection: a count above the pin; a dispose that drops a
+      reference into the garbage, `this.parent = null`, leaves one below it), the program
+      panics, naming the class, the way Swift traps an object retained during `deinit`.
    3. **Drop the fields** of each without dispose: references to other members only decrement
       (they are pinned); references out of the cycle are ordinary releases. Then free every
       block.
 
 Releases caused by a collection's own disposes and drops go to the root set for the next
-collection; a collection never starts inside another. Deep garbage drops through the drop-depth
-queue (`crates/velt_rt/src/drop_depth.rs`), and a panic out of a dispose leaves the remaining
-garbage pinned and in the root set for the next collection.
+collection; a collection never starts inside another, nor while the last release of a possible
+root drops its fields (it would take that object as a live root and trace fields half released;
+one that is due runs after). So every field trace glue reads holds a live pointer or 0 at every
+release point. Deep garbage drops through the drop-depth queue (`crates/velt_rt/src/drop_depth.rs`),
+and a panic out of a dispose leaves the remaining garbage pinned and in the root set for the next
+collection.
 
 **In std.** The collector is written in std next to the weak core it generalizes
 (`std/lang/hooks/weak*.velt`), not in `velt_rt`. Lowering reaches it through std hooks, as it

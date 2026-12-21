@@ -1,0 +1,32 @@
+// delete through any, refused in strict code: Node's TypeError, caught, with Node's message
+class P {
+  x: number = 1;
+}
+function tryDel(label: string, o: any, k: any): void {
+  try {
+    const r = delete o[k];
+    console.log(label, "deleted", r);
+  } catch (e) {
+    console.log(label, e instanceof TypeError, (e as Error).message);
+  }
+}
+const xs: any = [1, 2];
+tryDel("arr", xs, "length");
+console.log(xs.length);
+tryDel("arrfar", xs, 7);
+const s: any = "abc";
+tryDel("str", s, "length");
+tryDel("strchar", s, 1);
+tryDel("strfar", s, 5);
+const o: any = { x: 1 };
+Object.defineProperty(o, "k", { value: 1 });
+tryDel("obj", o, "k");
+const p: any = new P();
+Object.defineProperty(p, "k", { value: 1 });
+tryDel("inst", p, "k");
+tryDel("num", 5 as any, "x");
+try {
+  delete xs.length;
+} catch (e) {
+  console.log("member", (e as Error).message);
+}

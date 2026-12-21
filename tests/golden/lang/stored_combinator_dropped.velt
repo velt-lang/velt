@@ -1,13 +1,12 @@
 // check: no leaks
-// requires: unix
+// requires: unwinding
 // A `Promise.all`, `allSettled`, `race` or `any` held in a variable, not awaited where it is made,
 // is a promise of its own. Under `catchPanic` its awaiter polls it directly (an adoption), and its
 // children all settled before that poll, so it waits for Node's reaction step. When a sibling in
 // an outer join panics there, the awaiter's frame drops it: nothing can run it any more, and it is
 // given up with what it holds (#4239). Fulfilled and rejected, held across a call. One held in a
 // field is awaited without an adoption, so its step runs it, and it frees itself when it is done.
-// (The drops are the cleanup pads', which exist where panics unwind as Itanium exceptions: Linux
-// and macOS.)
+// (The drops are the cleanup pads'.)
 import { catchPanic, PanicError } from "velt/task";
 
 class Held {

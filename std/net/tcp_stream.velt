@@ -17,6 +17,8 @@ import {
   tcpRead,
   tcpReadString,
   tcpReadable,
+  tcpIsTls,
+  tcpReadableUntil,
   tcpReadableWithin,
   tcpShutdown,
   tcpTryReadInto,
@@ -121,6 +123,11 @@ export struct TcpStream implements TryStream {
    */
   async readableWithin(ms: number, signal: AbortSignal | null = null): Promise<bool> {
     const h = signal == null ? 0u64 : signal.handle();
+    if (h != 0 && ms < 0 && !tcpIsTls(this.handle)) {
+      // With a signal and no time limit (http-server's wait for the next request on a plain
+      // connection): the source's wait itself, one frame less on each wake.
+      return await tcpReadableUntil(this.handle, h);
+    }
     return unwrapIo(await tcpReadableWithin(this.handle, ms as i64, h)) == 1;
   }
 

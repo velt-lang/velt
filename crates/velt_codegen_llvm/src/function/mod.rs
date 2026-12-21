@@ -11,6 +11,7 @@ mod tls;
 mod wasm;
 pub(crate) use tls::tls_globals;
 mod cast;
+mod funclets;
 mod lanes;
 mod loop_exits;
 mod ops;
@@ -136,15 +137,61 @@ struct Emitter<'a> {
     pad: Option<stop_unwind::Pad>,
     /// The `invoke`s emitted so far (stop_unwind.rs).
     invokes_made: u32,
-    /// The target unwinds (Itanium): calls with an unwind edge become `invoke`s (vir.rs
-    /// invariant 14; design "Cleanup in unwound frames").
+    /// The target unwinds: calls with an unwind edge become `invoke`s (vir.rs invariant 14;
+    /// design "Cleanup in unwound frames").
     unwinds: bool,
-    /// The pad blocks invoked so far (each gets a landing block `%lpN`), ascending.
+    /// The pad blocks invoked so far (each gets a landing block `%lpN`, Itanium), ascending.
     pads: std::collections::BTreeSet<u32>,
+    /// On Windows x64, in a function with unwind edges: its pads' funclets (funclets.rs).
+    funclets: Option<funclets::Funclets>,
+    /// The funclet the block being emitted runs in (an index of `funclets`).
+    funclet: Option<usize>,
     /// The float locals that live in a lane of a vector slot (`lanes`).
     slots: lanes::Slots,
     /// The integer this function returns is frozen (`loop_exits::Frozen::ret`).
     freeze_return: bool,
+}
+
+/// The code of block `bi` after its label: its statements (the lane `runs` that start in it as
+/// vector code) and its terminator, the locals `frozen` at its start first.
+fn emit_block(
+    emitter: &mut Emitter,
+    bi: usize,
+    runs: &[lanes::Run],
+    frozen: &[u32],
+) -> CodegenResult<()> {
+    let function = emitter.function;
+    let block = &function.blocks[bi];
+    emitter.freeze_locals(frozen)?;
+    let mut runs = runs.iter().peekable();
+    let mut si = 0;
+    while si < block.stmts.len() {
+        // The runs that start here (several for a strided group), in order.
+        let mut covered = 0;
+        while let Some(run) = runs.next_if(|r| r.start == si) {
+            covered = covered.max(run.len);
+            emitter.set_location(function.loc(bi, si + covered - 1));
+            emitter
+                .lane_run(run)
+                .map_err(|e| format!("bb{bi} stmts {si}..{} ({run:?}): {e}", si + covered))?;
+        }
+        if covered > 0 {
+            si += covered;
+            continue;
+        }
+        let s = &block.stmts[si];
+        emitter.set_location(function.loc(bi, si));
+        emitter
+            .stmt(s)
+            .map_err(|e| format!("bb{bi} stmt {si} ({s:?}): {e}"))?;
+        si += 1;
+    }
+    emitter.set_location(function.term_loc(bi));
+    emitter.block = bi;
+    emitter
+        .terminator(&block.term)
+        .map_err(|e| format!("bb{bi} terminator ({:?}): {e}", block.term))?;
+    Ok(())
 }
 
 /// Translate `function` into a complete `define ... { ... }` text, appended to `out`.
@@ -183,6 +230,7 @@ pub(crate) fn emit_function(
         .as_ref()
         .map_or(String::new(), |(_, f)| DebugInfo::define_suffix(f));
     let array = crate::tbaa::array_agg(program);
+    let catching = velt_vir::eh::Catching::of_triple(&target.triple);
     let mut emitter = Emitter {
         program,
         static_names,
@@ -215,10 +263,10 @@ pub(crate) fn emit_function(
         invokes_made: 0,
         // A function C calls stops every unwind with its own pad (stop_unwind.rs), so it gets
         // no cleanup pads: they would only run before its `abort`.
-        unwinds: velt_vir::eh::Catching::of_triple(&target.triple)
-            == velt_vir::eh::Catching::Itanium
-            && !function.stops_unwind,
+        unwinds: catching.catches() && !function.stops_unwind,
         pads: Default::default(),
+        funclets: None,
+        funclet: None,
         slots: Default::default(),
         freeze_return: false,
     };
@@ -227,44 +275,34 @@ pub(crate) fn emit_function(
         false => lanes::none(function),
     };
     emitter.slots = lanes.slots;
+    if emitter.unwinds && catching == velt_vir::eh::Catching::Seh && has_unwind_edges(function) {
+        emitter.funclets = Some(funclets::Funclets::of(program, function)?);
+    }
     emitter.set_location(function.first_loc());
     emitter.entry_block(&lanes.poison)?;
     let frozen = loop_exits::frozen(function);
     emitter.freeze_return = frozen.ret;
-    for (bi, block) in function.blocks.iter().enumerate() {
-        emitter.label(&format!("bb{bi}"));
-        emitter.freeze_locals(&frozen.at[bi])?;
-        let mut runs = lanes.runs[bi].iter().peekable();
-        let mut si = 0;
-        while si < block.stmts.len() {
-            // The runs that start here (several for a strided group), in order.
-            let mut covered = 0;
-            while let Some(run) = runs.next_if(|r| r.start == si) {
-                covered = covered.max(run.len);
-                emitter.set_location(function.loc(bi, si + covered - 1));
-                emitter
-                    .lane_run(run)
-                    .map_err(|e| format!("bb{bi} stmts {si}..{} ({run:?}): {e}", si + covered))?;
-            }
-            if covered > 0 {
-                si += covered;
-                continue;
-            }
-            let s = &block.stmts[si];
-            emitter.set_location(function.loc(bi, si));
-            emitter
-                .stmt(s)
-                .map_err(|e| format!("bb{bi} stmt {si} ({s:?}): {e}"))?;
-            si += 1;
+    for bi in 0..function.blocks.len() {
+        // With funclets, a pad's blocks follow as the funclets' own (funclets.rs).
+        if (emitter.funclets.as_ref()).is_some_and(|f| !f.is_normal(bi)) {
+            continue;
         }
-        emitter.set_location(function.term_loc(bi));
-        emitter.block = bi;
-        emitter
-            .terminator(&block.term)
-            .map_err(|e| format!("bb{bi} terminator ({:?}): {e}", block.term))?;
+        emitter.label(&format!("bb{bi}"));
+        emit_block(&mut emitter, bi, &lanes.runs[bi], &frozen.at[bi])?;
+    }
+    for f in 0..emitter.funclets.as_ref().map_or(0, |f| f.count()) {
+        for (bi, label) in emitter.enter_funclet(f) {
+            emitter.label(&label);
+            emit_block(&mut emitter, bi, &lanes.runs[bi], &frozen.at[bi])?;
+        }
     }
     // At most one of them: a function C calls has only the abort pad, any other only cleanups.
-    let personality = format!("{}{}", emitter.finish_pad(), emitter.landing_blocks());
+    let personality = format!(
+        "{}{}{}",
+        emitter.finish_pad(),
+        emitter.landing_blocks(),
+        emitter.finish_funclets()
+    );
     let ext_features;
     let features = match (emitter.uses_simd, emitter.simd) {
         _ if baseline.is_some() => baseline.unwrap_or_default(),
@@ -417,7 +455,7 @@ impl Emitter<'_> {
             let t = self.memory_type(ty);
             self.line(format_args!("store {t} {v}, ptr %l{i}, align {align}"));
         }
-        if self.unwinds && has_unwind_edges(function) {
+        if self.unwinds && self.funclets.is_none() && has_unwind_edges(function) {
             // Where a landing block keeps the exception for `velt_eh_resume`.
             self.line("%velt.exn = alloca ptr, align 8");
         }
@@ -486,7 +524,9 @@ impl Emitter<'_> {
     /// `format_args!`, not a `format!`ed string).
     fn line(&mut self, text: impl std::fmt::Display) {
         self.body.push_str("  ");
+        let start = self.body.len();
         let _ = write!(self.body, "{text}");
+        self.name_funclet(start);
         self.end_line();
     }
 
@@ -497,7 +537,9 @@ impl Emitter<'_> {
         self.body.push_str("  ");
         self.body.push_str(&name);
         self.body.push_str(" = ");
+        let start = self.body.len();
         let _ = write!(self.body, "{text}");
+        self.name_funclet(start);
         self.end_line();
         name
     }
@@ -510,6 +552,10 @@ impl Emitter<'_> {
 
     fn block(&self, id: vir::BlockId) -> CodegenResult<String> {
         if (id.0 as usize) < self.function.blocks.len() {
+            // In a funclet, a jump to another one, or to the pads' end, leaves it (funclets.rs).
+            if let Some(hop) = (self.funclets.as_ref()).and_then(|f| f.target(self.funclet, id.0)) {
+                return Ok(hop);
+            }
             Ok(numbered("%bb", u64::from(id.0)))
         } else {
             bail!("unknown block bb{}", id.0)

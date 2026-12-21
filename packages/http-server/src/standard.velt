@@ -14,6 +14,7 @@ import { serveHttp, serveHttpPlain } from "./serve";
 import { HttpServeOptions } from "./serve_options";
 import { HttpServer } from "./server";
 import { ServeInfo } from "./serve_info";
+import { closeFailedSocket } from "./websocket/failed";
 
 /**
  * Binds `host:port` (default host 127.0.0.1; port 0 picks a free port) and serves `handler` in
@@ -68,6 +69,8 @@ async function serveOne<E, F>(
     res = await handler(serverRequest(received), new ServeInfo(received));
   } catch (e) {
     console.error("request handler failed:", e);
+    // A WebSocket it accepted (`upgradeWebSocket`) before it threw is closed (1011).
+    await closeFailedSocket(out);
   }
   received.release();
   await answer(res, out);
@@ -115,22 +118,24 @@ async function respond(res: Response, out: HttpResponse) {
   // A streamed body's Content-Length, when the handler knows it (a file's): the body goes out
   // with it instead of chunks, as in Deno and Bun. -1: none.
   let length: i64 = -1;
-  for (let i: usize = 0; i + 1 < h.length; i += 2) {
-    const name = h[i];
-    // The server frames the body: its own Content-Length or chunks.
-    if (name == "content-length") {
-      length = streamLength(h[i + 1]);
-      if (b.kind != BodyKind.Stream && length >= 0) {
-        // A HEAD response's: the length a GET would get (`HttpResponse.header`).
-        out.header(name, h[i + 1]);
+  if (h != null) {
+    for (let i: usize = 0; i + 1 < h.length; i += 2) {
+      const name = h[i];
+      // The server frames the body: its own Content-Length or chunks.
+      if (name == "content-length") {
+        length = streamLength(h[i + 1]);
+        if (b.kind != BodyKind.Stream && length >= 0) {
+          // A HEAD response's: the length a GET would get (`HttpResponse.header`).
+          out.header(name, h[i + 1]);
+        }
+        continue;
       }
-      continue;
+      if (name == "transfer-encoding") {
+        continue;
+      }
+      typed = typed || name == "content-type";
+      out.header(name, h[i + 1]);
     }
-    if (name == "transfer-encoding") {
-      continue;
-    }
-    typed = typed || name == "content-type";
-    out.header(name, h[i + 1]);
   }
   const type = b.type;
   if (!typed && type != null) {
@@ -144,7 +149,7 @@ async function respond(res: Response, out: HttpResponse) {
       length >= 0 ? length as number : undefined,
     );
   } else if (b.kind == BodyKind.Bytes) {
-    out.sendBytes(b.bytes);
+    out.sendBytes(b.bytes ?? []);
   } else {
     out.send(b.text);
   }

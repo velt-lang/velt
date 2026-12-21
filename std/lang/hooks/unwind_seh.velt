@@ -43,9 +43,12 @@ export function abortProcess(): never {
   endProcess(134);
 }
 
-/** Whether the frames a caught panic unwinds drop what they own: not on Windows, whose calls have no cleanup pads yet. */
+/**
+ * Whether the frames a caught panic unwinds drop what they own: their cleanup pads (LLVM's
+ * funclets, Cranelift's checked calls).
+ */
 export function unwoundFramesDrop(): bool {
-  return false;
+  return true;
 }
 
 /** The header in front of the message, as with the Itanium unwinder (`velt_vir::eh::HEADER_SIZE`). */

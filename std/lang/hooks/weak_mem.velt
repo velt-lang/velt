@@ -33,10 +33,21 @@ export const RC_WEAK: u64 = 0x8000_0000_0000_0000;
  */
 export const RC_GATED: u64 = 0x4000_0000_0000_0000;
 
-/** Count word: the count proper. */
-export const RC_COUNT: u64 = 0x0fff_ffff_ffff_ffff;
+/** Count word: the count proper (bits 0..58). */
+export const RC_COUNT: u64 = 0x07ff_ffff_ffff_ffff;
+/**
+ * Count word: the object is a possible root of the cycle collector's root set (bit 59;
+ * cycles.velt, rt_abi.md "Count word"), which the count leaves out and the core keeps.
+ */
+export const RC_BUFFERED: u64 = 0x0800_0000_0000_0000;
 /** A frozen object's mark (`Object.freeze`, #2623): bit 60, which the count leaves out. */
 export const RC_FROZEN: u64 = 0x1000_0000_0000_0000;
+/**
+ * The count of a block that is never freed (static data, the `undefined` box: velt_vir
+ * `undefined_array.rs`): a count at or above it is never written by the cold release paths and
+ * never buffered, decremented or freed by the collector (rt_abi.md "Count word").
+ */
+export const RC_IMMORTAL: u64 = 0x100_0000_0000;
 
 /** The address-sized field at `a`. */
 @inline("always")

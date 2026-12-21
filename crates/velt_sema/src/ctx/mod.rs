@@ -93,6 +93,13 @@ pub(crate) struct Ctx<'m> {
     /// Where the unit being checked starts (`crate::units`): the passes after the bodies take
     /// their functions from here ([`Ctx::unit_fns`]). 0 in a whole-program check.
     pub unit_base: u32,
+    /// In a check of both units in one context (`VELT_UNITS=1`), where std's definitions end
+    /// once its bodies are checked (`crate::units::check_definitions`): the live walk takes the
+    /// program to start there (`body::lazy_std::walk_base`). 0 before, and in every other check.
+    pub both_std_end: u32,
+    /// An analysis whose answer is the program's, not std's own, is running in a check of both
+    /// units in one context: the live walk applies to it (`body::lazy_std::walk_base`).
+    pub program_walk: bool,
     /// Functions of std's unit whose bodies are checked for the program (`crate::units::glue`).
     pub unit_glue: FxHashSet<DefId>,
     pub wasm32: bool, // the target is wasm32 (`CheckOptions::wasm32`)
@@ -163,6 +170,10 @@ pub(crate) struct Ctx<'m> {
     /// lowering. Apart from [`Self::readonly_twins`], which other conversions take as one type
     /// in both directions: only `readonly_nested` converts between these, in one direction.
     pub array_twins: FxHashMap<DefId, DefId>,
+    /// The object types `erased_alike` replaces (`body/expr/readonly_nested.rs`), made from
+    /// [`Self::array_twins`], [`Self::readonly_twins`] and `field_only_of` with their lengths
+    /// then: the three only gain new keys, so it is made again when a length changes.
+    pub(crate) erase_twins: crate::body::expr::readonly_nested::EraseTwins,
     /// The `(from, to, out)` pairs `readonly_widens` is comparing: one met again inside itself
     /// (a recursive type, `L<T> { next: L<T> | null }`) holds, as structural relations take it.
     pub readonly_widening: Vec<(TyId, TyId, bool)>,
@@ -415,6 +426,9 @@ pub(crate) struct Ctx<'m> {
     /// The order each object literal of a struct or object type checked so far writes its keys
     /// in (`hir::Program::key_orders`, #1593).
     pub key_orders: Vec<(DefId, Vec<u32>)>,
+    /// The classes whose objects carry their own key order (`key_order::ordered_classes_in`),
+    /// found once the classes are collected.
+    pub ordered_classes: Option<rustc_hash::FxHashSet<DefId>>,
     /// The literals checked so far that write their keys out of declaration order
     /// (`hir::Program::literal_orders`, #1593).
     pub literal_orders: Vec<(velt_common::Span, Vec<u32>)>,
@@ -502,6 +516,9 @@ pub(crate) struct Ctx<'m> {
     /// The classes extending each class, directly or not (`ownership::locked::regions`), built
     /// on first use once every class is known.
     pub subclasses: Option<FxHashMap<DefId, Vec<DefId>>>,
+    /// The defs that are object types, kept up to date as defs are made (`ctx/classes.rs`): a
+    /// cache, not saved with a unit.
+    pub(crate) adt_defs: std::cell::RefCell<classes::AdtDefs>,
     /// The member names symbols give (`crate::symbols`).
     pub symbol_keys: crate::symbols::KeyNames,
     /// Set while [`Ctx::match_context`] runs (`crate::infer`).

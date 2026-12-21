@@ -1,11 +1,10 @@
 // check: no leaks
-// requires: unix
+// requires: unwinding
 // `await Promise.all(ps)` of an array the program holds keeps the join in the awaiting
 // function's frame (#4098), so a frame cancelled there drops it: a sibling in an inline join
 // panics while the frame waits at the held array's join, after one of its children finished,
 // and in the step after the join settled. Each value is dropped once and nothing leaks. (The
-// drops are the cleanup pads', which exist where panics unwind as Itanium exceptions: Linux
-// and macOS.)
+// drops are the cleanup pads'.)
 import { catchPanic, PanicError } from "velt/task";
 class Failed extends Error {}
 class Held {

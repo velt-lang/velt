@@ -70,8 +70,8 @@ describe("catchPanic", () => {
   });
 
   it("frees the exception of each panicked promise with the promise", async () => {
-    // Where unwound frames drop nothing (no cleanup pads: Windows, #2979), a panicked function
-    // still holds the promises it started, and they hold their exceptions.
+    // Where unwound frames drop nothing (no cleanup pads), a panicked function would still hold
+    // the promises it started, and they their exceptions.
     if (!canCatchPanics() || !unwoundFramesDrop()) {
       return;
     }

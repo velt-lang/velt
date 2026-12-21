@@ -91,6 +91,7 @@ impl<'h> Cx<'h> {
                 concat!(velt_common::std_module!(prelude_map), "::"),
                 concat!(velt_common::std_module!(prelude_map_utf8), "::"),
                 concat!(velt_common::std_module!(prelude_record), "::"),
+                concat!(velt_common::std_module!(prelude_record_walk), "::"),
                 velt_common::std_dir!(lang_map),
             ]
             .iter()
@@ -556,7 +557,7 @@ impl<'h> Cx<'h> {
                     }
                     // Then the object's key order, when its type's is each object's own
                     // (`order_slot`).
-                    if self.per_object(d) {
+                    if self.per_object(d) && a.kind != AdtKind::Class {
                         tys.push(self.intern(TyKind::Int(hir::IntTy::U64)));
                     }
                     tys
@@ -605,11 +606,15 @@ impl<'h> Cx<'h> {
     }
 
     /// The VIR field index of the key order word of a struct / object value of `t`, when its
-    /// type's key order is each object's own (`key_order.rs`): after the presence flags.
+    /// type's key order is each object's own (`key_order.rs`): after the presence flags; a class
+    /// object's, after its header (class_order.rs).
     pub(super) fn order_slot(&mut self, t: TyId) -> Option<u32> {
         let TyKind::Adt(d, _) = self.kind(t) else {
             return None;
         };
+        if self.is_class(t) {
+            return self.class_word_index(t);
+        }
         if !self.per_object(d) {
             return None;
         }

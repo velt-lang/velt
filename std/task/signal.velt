@@ -49,12 +49,17 @@ function escaped(reason: string): string {
 /** The message of a plain `abort()`: Node's `AbortError` (std only). */
 export const PLAIN_ABORT: string = "\u0000This operation was aborted";
 
+// A signal's reason: the string `abort(reason)` gave, else an `AbortError` (a `TimeoutError` is
+// one). Not `any`: the cell it is kept in is shared between threads, which a value that may hold
+// a weak collection must not be, and in a program that converts one to `any`, any `any` may.
+type Reason = string | AbortError;
+
 // A signal's reason once there is one: allocated only then, so a signal never given or asked
 // its reason costs what it did before.
 class Kept {
-  reason: any;
+  reason: Reason;
 
-  constructor(reason: any) {
+  constructor(reason: Reason) {
     this.reason = reason;
   }
 }
@@ -81,7 +86,7 @@ class SignalObj {
   }
 
   /** Keeps `reason` unless one is kept already: then the one kept, else null. */
-  keep(reason: any): Kept | null {
+  keep(reason: Reason): Kept | null {
     if (this.held !== null) {
       return this.held;
     }
@@ -155,6 +160,11 @@ export class AbortSignal {
     if (!this.aborted) {
       return undefined;
     }
+    return this.reasonNow();
+  }
+
+  // The reason of this signal, aborted already (`reason`).
+  private reasonNow(): Reason {
     const kept = this.#cell.with((s) => s.kept());
     if (kept !== null) {
       return kept.reason;
@@ -178,7 +188,7 @@ export class AbortSignal {
   private keepFirst(signals: AbortSignal[], h: u64) {
     for (const s of signals) {
       if (s.handle() == h) {
-        const r = s.reason;
+        const r = s.reasonNow();
         this.#cell.with((c) => c.keep(r));
         return;
       }
@@ -193,7 +203,7 @@ export class AbortSignal {
   // is exact: other values are #3014). Carrying the delay beside the message instead would take a
   // field in every signal. Nothing else about the sources is stored: an array field costs
   // allocations on every `any`, an h2 stream's wait among them (only timed sources are kept).
-  private anyReason(): any {
+  private anyReason(): Reason {
     const first = signalReason(this.handle());
     if (first.startsWith(ESCAPE)) {
       return first.slice(1);

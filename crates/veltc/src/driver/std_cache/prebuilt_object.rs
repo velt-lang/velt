@@ -116,6 +116,7 @@ pub(super) fn build(
         heap_hooks: true,
         heap_checks: heap == ObjectHeap::Checks,
         cycle_sites: false,
+        debug_report: false,
     };
     let mut program = velt_vir::lower_checked(&hir, &lower).map_err(|d| {
         let shown: Vec<String> = d.iter().map(|d| d.render(&sess.sm)).collect();

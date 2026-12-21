@@ -491,6 +491,9 @@ with_fault_variant_hooks! {
     sched_blocking_supported => lang_hooks_sched_blocking, "supported", sig(() -> bool);
     /// Runs a job on the pool and resolves with its result.
     sched_blocking_run => lang_hooks_sched_blocking, "run", sig(async <A>(move Fn(() -> A)) -> A);
+    /// Runs a job that never waits on the calling thread and resolves with its result as `run`
+    /// does (at the task's next poll): procfs and cgroup reads (std/fs/whole/pseudo_linux.velt).
+    sched_blocking_ready => lang_hooks_sched_blocking, "ready", sig(async <A>(move Fn(() -> A)) -> A);
     /// Has this program's worker a reactor (an OS the executor's I/O supports)?
     sched_io_supported => lang_hooks_sched_io, "supported", sig(() -> bool);
     /// The `std-scheduler` variant of `#net-dns`'s resolver (std/net/dns/lookup_sched.velt).
@@ -630,7 +633,10 @@ with_fault_variant_hooks! {
     /// std/lang/hooks/proxy_equal.velt), from std/lang/equal/generated.velt's `equalDynamic`.
     deep_eq_proxy => lang_hooks_proxy_equal, "deepEqProxy", sig((&any, &any, bool) -> bool);
     /// `delete o.k` / `delete o[k]` of an `any`: a proxy's `deleteProperty` trap (`proxy.rs`).
-    any_delete_proxy => lang_hooks_proxy, "anyDeleteProxy", sig((&any, move any) -> bool);
+    any_delete_proxy => lang_hooks_proxy_delete, "anyDeleteProxy", sig((&any, move any) -> bool);
+    /// `delete o.k` / `delete o[k]` of an `any` that may be a proxy, strict code: `""`, or the
+    /// message of Node's `TypeError` the site throws (`proxy.rs`).
+    any_delete_checked_proxy => lang_hooks_proxy_delete, "anyDeleteCheckedProxy", sig((&any, move any) -> string);
     /// `delete o[KEY]` of an `any` with a symbol constant `KEY` (`velt_sema` `proxy.rs`).
     any_delete_sym => lang_hooks_proxy, "anyDeleteSym", sig((&any, move string, symbol) -> bool);
     /// `Object.entries(o)` of an `any` that may be a proxy.

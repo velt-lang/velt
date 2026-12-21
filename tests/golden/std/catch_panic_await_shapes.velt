@@ -1,4 +1,4 @@
-// requires: unix
+// requires: unwinding
 // In a program that catches panics (it uses `catchPanic`), every shape of `await yieldNow()` a
 // join's children take resumes once its turn comes (#3596): a join that never panics, run
 // first; children that yield inside `try`/`catch`/`finally`; an `async function*` that yields

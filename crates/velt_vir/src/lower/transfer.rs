@@ -211,6 +211,63 @@ impl Cx<'_> {
         parts.into_iter().any(|p| self.reaches_fn_in(p, seen))
     }
 
+    /// Can the many-threads walk of an object of `t` (a class or a boxed type) lead back to an
+    /// object of `t`: a part that reaches a function value (a closure may capture the object), a
+    /// subclass's fields, or a part that holds a `t` again (glue/many.rs counts such objects)?
+    pub(super) fn walk_reenters(&mut self, t: TyId) -> bool {
+        if let TyKind::Adt(d, _) = self.kind(t) {
+            if self.is_class(t) && self.has_subclasses(d) {
+                return true;
+            }
+        }
+        let parts = match self.is_class(t) {
+            true => self.adt_field_tys(t),
+            false => self.part_types(t),
+        };
+        let mut seen = FxHashSet::default();
+        (parts.into_iter()).any(|p| self.reaches_fn(p) || self.holds_type(p, t, &mut seen))
+    }
+
+    /// The field the many-threads walk of a `t` object follows in a loop (glue/many.rs
+    /// `many_check_chain`): a class with no subclass, whose last field of its own type (`T` or
+    /// `T | null`, held as a pointer) is the chain's next node. `None`: walked by calls.
+    pub(super) fn walk_tail(&mut self, t: TyId) -> Option<u32> {
+        let TyKind::Adt(d, _) = self.kind(t) else {
+            return None;
+        };
+        if !self.is_class(t) || self.has_header(d) || self.is_generator_obj(t) {
+            return None;
+        }
+        let tys = self.adt_field_tys(t);
+        let own = |cx: &mut Self, f: TyId| {
+            (f == t || matches!(cx.kind(f), TyKind::Option(e, _) if e == t))
+                && cx.ty(f) == crate::vir::Ty::Ptr
+        };
+        (0..tys.len())
+            .rev()
+            .find(|&i| own(self, tys[i]) && self.weak_field(t, i as u32).is_none())
+            .map(|i| i as u32)
+    }
+
+    /// Does a value of `p` hold a value of type `t` (through arrays, options, maps, structs and
+    /// classes' fields)?
+    fn holds_type(&mut self, p: TyId, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+        if p == t {
+            return true;
+        }
+        if !seen.insert(p) {
+            return false;
+        }
+        let parts = match self.kind(p) {
+            TyKind::Shared(_) | TyKind::Promise(..) => return false,
+            TyKind::Array(e) => vec![e],
+            TyKind::Map(k, v) => vec![k, v],
+            TyKind::Adt(..) if self.is_class(p) => self.adt_field_tys(p),
+            _ => self.part_types(p),
+        };
+        parts.into_iter().any(|q| self.holds_type(q, t, seen))
+    }
+
     /// What a reference of class type `t` may hold, as the parts the walks' questions follow: its
     /// own fields, and each class of the program that extends it, as a type, so that what is asked
     /// of a class itself is asked of each subclass too (its own `clone()`, a resource without one)
@@ -422,6 +479,30 @@ impl Cx<'_> {
         m
     }
 
+    /// Does a base class of the class `t` declare a `clone()` (which `t` doesn't honour)?
+    pub(super) fn inherits_clone(&mut self, t: TyId) -> bool {
+        let TyKind::Adt(mut d, _) = self.kind(t) else {
+            return false;
+        };
+        if self.own_clones.is_none() {
+            self.own_clones = Some(self.find_own_clones());
+        }
+        while let Some(b) = self.adt_def(d).base {
+            let TyKind::Adt(bd, _) = self.raw_kind(b).clone() else {
+                return false;
+            };
+            if self
+                .own_clones
+                .as_ref()
+                .is_some_and(|m| m.contains_key(&bd))
+            {
+                return true;
+            }
+            d = bd;
+        }
+        false
+    }
+
     fn find_own_clones(&self) -> FxHashMap<DefId, DefId> {
         let mut out = FxHashMap::default();
         for (i, def) in self.hir.defs.iter().enumerate() {
@@ -543,6 +624,11 @@ impl FnLower<'_, '_> {
         let pname = self.cx.type_name(part);
         match (part == ty, promise) {
             (_, true) => "it holds a promise, which cannot be copied".to_string(),
+            // A `clone()` a base class declares is not one: it would return the base's type.
+            (true, false) if self.cx.inherits_clone(ty) => {
+                "it owns a resource ([Symbol.dispose]) without a clone() method of its own"
+                    .to_string()
+            }
             (true, false) => {
                 "it owns a resource ([Symbol.dispose]) without a clone() method".to_string()
             }

@@ -1,0 +1,6 @@
+trap q
+no true 'deleteProperty' on proxy: trap returned falsish for property 'q'
+trap q
+yes deleted true
+arr true Cannot delete property 'length' of [object Array]
+str true Cannot delete property '0' of [object String]

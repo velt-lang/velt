@@ -174,10 +174,13 @@ impl Translator<'_, '_> {
             Some(Inlined::Unit) => None,
             None => match self.try_callee(callee, unwind, &params)? {
                 Some((target, pad)) => self.try_call(target, &values, ret, pad)?,
-                None => {
-                    let inst = self.emit_call(callee, &values)?;
-                    self.builder.inst_results(inst).first().copied()
-                }
+                None => match self.checked_pad(callee, unwind) {
+                    Some((pads, pad)) => self.checked_call(callee, &values, pad, pads)?,
+                    None => {
+                        let inst = self.emit_call(callee, &values)?;
+                        self.builder.inst_results(inst).first().copied()
+                    }
+                },
             },
         };
         self.call_result(dest, ret, result, next)
@@ -229,7 +232,8 @@ impl Translator<'_, '_> {
     }
 
     /// A call of `velt_eh_resume` (vir.rs invariant 14): `_Unwind_Resume` of the exception the
-    /// landing block kept, or (where nothing unwinds) a trap. Whether it was one.
+    /// landing block kept (on Windows x64 `RaiseException`, eh_pads.rs), or (where nothing
+    /// unwinds) a trap. Whether it was one.
     fn resume(&mut self, callee: &Callee) -> CodegenResult<bool> {
         let Callee::Extern(id) = callee else {
             return Ok(false);
@@ -238,6 +242,10 @@ impl Translator<'_, '_> {
             .is_some_and(|e| velt_vir::eh::is_resume(&e.symbol))
         {
             return Ok(false);
+        }
+        if let Some(pads) = self.decls.seh_pads.filter(|_| !self.function.stops_unwind) {
+            self.checked_resume(pads);
+            return Ok(true);
         }
         match self.decls.unwind_resume.filter(|_| self.unwinds()) {
             Some(f) => {
@@ -261,7 +269,7 @@ impl Translator<'_, '_> {
         self.decls.unwinds && !self.function.stops_unwind
     }
 
-    fn exn_var(&mut self) -> Variable {
+    pub(super) fn exn_var(&mut self) -> Variable {
         match self.exn {
             Some(v) => v,
             None => {
@@ -510,7 +518,11 @@ impl Translator<'_, '_> {
         r
     }
 
-    fn emit_call(&mut self, callee: &Callee, args: &[ir::Value]) -> CodegenResult<ir::Inst> {
+    pub(super) fn emit_call(
+        &mut self,
+        callee: &Callee,
+        args: &[ir::Value],
+    ) -> CodegenResult<ir::Inst> {
         Ok(match callee {
             Callee::Func(id) => {
                 let func = self.func_id(*id)?;

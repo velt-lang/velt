@@ -91,10 +91,14 @@ export function rootEnd(e: usize, k: usize): void {
 
 /** The end of a `main` that returned an exit code other than 0 or threw: nothing more runs. */
 export function finishFailed(): void {
+  // Nothing more runs: the stall monitor's duties end, as in `finishTail` (#5206), or it took
+  // worker 0 for stalled through the exit and moved the tasks still queued there to run elsewhere.
+  m.st(t.main() + t.E_RESCUE, 0);
   if (wk.counting()) {
     mod.dropAtExit();
   }
   st.report();
+  dbg.handlePause(dbg.EXITING);
 }
 
 /**
@@ -109,6 +113,10 @@ export function soloLive(e: usize): bool {
 
 /** The program's end once no task is left on executor `e`: what is held goes, the counts. */
 export function finishTail(e: usize): void {
+  // No task is left to rescue: the stall monitor's duties end (sched_monitor.velt), as the end's
+  // work and the process's exit run on worker 0 without a poll, which it took for a stall and
+  // turned worker 0's reactor at every tick until the exit (#5206).
+  m.st(m.ld(e + t.E_MAIN) + t.E_RESCUE, 0);
   wk.settleWakes();
   mv.settle(e);
   // Streams dropped unclosed stay open to the end, as the runtime's: their buffers go now, after
@@ -120,4 +128,5 @@ export function finishTail(e: usize): void {
     mod.dropAtExit();
   }
   st.report();
+  dbg.handlePause(dbg.EXITING);
 }

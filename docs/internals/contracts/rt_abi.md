@@ -241,12 +241,32 @@ reference.
 freezable type (hir `Program::freezable`, or an array type the program freezes, #3513) is set
 once `Object.freeze` froze it, and stays set
 for the object's life; compiled code reads it before each write of the type's fields
-(`Object.isFrozen`, the write check). Such a type's count is bits 0..59: its release tests
+(`Object.isFrozen`, the write check). Such a type's count is bits 0..58: its release tests
 `(c & !RC_FROZEN) == 1` (and its weak-capable release, below, compares the count without the bit
 the same way); a decrement keeps the bit; a uniqueness test compares the whole word with 1, so a
 frozen object is never unique; the transfer glue's copy of a frozen object is frozen. A
 freezable type is never in a lock set, so bits 61 and 62's read-mode meanings (`STORED`,
 `LOCAL`) never meet it. The runtime never reads the bit.
+
+**Count word.** A counted object's count word holds, from the top: bit 63 `RC_WEAK` and bit 62
+`RC_GATED` (weak references, below; bit 62 and bit 61 are `LOCAL` and `STORED` of a lock-set
+type's read mode instead), bit 60 `RC_FROZEN` (above), bit 59 `RC_BUFFERED` (the cycle collector,
+below), and the count proper in bits 0..58 (std's `RC_COUNT`). A count at or above `RC_IMMORTAL`
+(`1 << 40`, velt_vir `undefined_array.rs` `IMMORTAL`) marks a block that is never freed (static
+data, the `undefined` box): the cold release paths in std never write such a word (it may be
+read-only), and the cycle collector never buffers, decrements, frees or enters such a block. A
+static block with a count (a static string box) uses that count.
+
+**Cycle collector** (#3119; [cycles.md](../design/cycles.md) "The collector"; std
+`std/lang/hooks/cycles*.velt`). `RC_BUFFERED` is set while the object is a possible root in a
+task's root set (its count was left above 0 since the last collection). A uniqueness test of a
+transfer compares the whole word with 1, so a buffered object never moves to another task in
+place. The collector is reached through `cycleRelease(obj, desc) -> bool` (the cold path of a
+cycle-capable type's release, given the caller's reference: true = it was the last one of an
+unbuffered object, the caller drops and frees it; false = it was released), and finds a child's
+descriptor by its trace glue in the program's table (`cycleTableSet(at, n)`: `n` pairs `(trace,
+descriptor)` sorted by trace). A descriptor is four words: trace glue, dispose glue (0: none),
+field drop glue, free glue; the last three take the object as one 64-bit word.
 
 **The vtable word.** An object whose class has a vtable (its first field, which `Callee::Virtual`
 calls and the drop glue of a class with subclasses read; hir_encodings.md) gets that word from its
@@ -299,8 +319,8 @@ the object's thread-local values (`velt_tls_data_<id>`). Design:
 - **Count word.** Bit 63 (`RC_WEAK`) of a counted object's count is set while the object is weakly
   held. Bit 62 (`RC_GATED`) is set besides once its record has a release gate (a weak map key, or
   an object on an entry's path back to its key): a release of an object without one needs the
-  core only when it frees the object. The count proper is bits 0..59 (std's `RC_COUNT`); bit 60
-  is a frozen object's `RC_FROZEN` (above), which the core keeps when it clears its own bits. Retain is unchanged
+  core only when it frees the object. The count proper is bits 0..58 (std's `RC_COUNT`); bit 60
+  is a frozen object's `RC_FROZEN` and bit 59 a possible root's `RC_BUFFERED` (above), which the core keeps when it clears its own bits. Retain is unchanged
   (`count += 1`).
 - **Release** of a *weak-capable* type (decided program-wide: weak keys, `WeakRef` targets, `weak`
   targets and every type reachable from a weak map's key and value types): `c = count; if (int64_t)c
