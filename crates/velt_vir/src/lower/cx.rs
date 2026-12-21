@@ -41,6 +41,8 @@ pub(super) struct Cx<'h> {
     pub(super) target: String,
     /// CPU checks known while lowering (cpu_checks.rs).
     pub(super) cpu_checks: cpu_checks::CpuChecks,
+    /// The pools' sizes the manifests set, by C library (`LowerOptions::native_threads`).
+    pub(super) native_threads: Vec<(String, usize)>,
     /// Calls of C and host functions the target lacks: (the declaration, the calling function, the
     /// user code being lowered then, `user_site`).
     pub(super) unavailable: Vec<(DefId, Option<DefId>, velt_common::Span)>,
