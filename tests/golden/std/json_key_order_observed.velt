@@ -1,0 +1,59 @@
+// An object `JSON.parse<T>` builds lists its keys in the order of the text, as in Node, through
+// every way a program can list them (#1593). Its type keeps that order only when some code can
+// observe it (#5228): each path below has an object type of its own (its own key names), observed
+// by that path alone, so a path the analysis missed lists the declaration's order instead.
+
+type T0 = { a0: number; b0: number };
+type T1 = { a1: number; b1: number };
+type T2 = { a2: number; b2: number };
+type T3 = { a3: number; b3: number };
+type T4 = { a4: number; b4: number };
+type T5 = { a5: number; b5: number };
+type T6 = { a6: number; b6: number };
+type T7 = { a7: number; b7: number };
+type T8 = { a8: number; b8: number };
+type T9 = { a9: number; b9: number };
+type T10 = { a10: number; b10: number };
+type T11 = { a11: number; b11: number };
+type Inner = { ia: number; ib: number };
+type Outer = { inner: Inner; n: number };
+type Unseen = { ua: number; ub: number };
+
+function show<T>(x: T): void {
+  console.log(x);
+}
+
+function viaShow<T>(x: T): void {
+  show(x);
+}
+
+function viaClosure<T>(x: T): void {
+  const f = () => show(x);
+  f();
+}
+
+function main() {
+  console.log("keys", Object.keys(JSON.parse<T0>('{"b0":1,"a0":2}')).join(","));
+  const forIn: string[] = [];
+  for (const k in JSON.parse<T1>('{"b1":1,"a1":2}')) {
+    forIn.push(k);
+  }
+  console.log("for-in", forIn.join(","));
+  const s = JSON.parse<T2>('{"b2":1,"a2":2}');
+  console.log("spread", Object.keys({ ...s, c: 3 }).join(","));
+  console.log("stringify", JSON.stringify(JSON.parse<T3>('{"b3":1,"a3":2}')));
+  console.log(JSON.parse<T4>('{"b4":1,"a4":2}'));
+  const any: any = JSON.parse<T5>('{"b5":1,"a5":2}');
+  console.log("any", Object.keys(any).join(","));
+  show(JSON.parse<T6>('{"b6":1,"a6":2}'));
+  viaShow(JSON.parse<T7>('{"b7":1,"a7":2}'));
+  viaClosure(JSON.parse<T8>('{"b8":1,"a8":2}'));
+  console.log([JSON.parse<T9>('{"b9":1,"a9":2}')]);
+  console.log("clone", JSON.stringify(structuredClone(JSON.parse<T10>('{"b10":1,"a10":2}'))));
+  console.log(`template ${JSON.stringify(JSON.parse<T11>('{"b11":1,"a11":2}'))}`);
+  console.log(JSON.parse<Outer>('{"n":5,"inner":{"ib":1,"ia":2}}'));
+  const u = JSON.parse<Unseen>('{"ub":1,"ua":2}');
+  console.log("fields", u.ua, u.ub);
+}
+
+main();
