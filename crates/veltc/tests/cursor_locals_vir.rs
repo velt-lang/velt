@@ -135,3 +135,44 @@ fn walking_locals_hold_no_count() {
     }
     assert_eq!(increments(&body(&v, "_V4walk(")), 0);
 }
+
+const HELD: &str = "class Node {
+  v: number = 0;
+  up: Node | null = null;
+  next: Node[] = [];
+}
+function sum(cur: Node): number {
+  let s = 0;
+  for (const nb of cur.next) {
+    s += nb.v;
+  }
+  return s;
+}
+function sumUnlinking(cur: Node): number {
+  let s = 0;
+  for (const nb of cur.next) {
+    s += nb.v;
+    nb.up = null;
+  }
+  return s;
+}
+function main() {
+  const a = new Node();
+  const b = new Node();
+  b.up = a;
+  a.next.push(b);
+  console.log(sum(a), sumUnlinking(a));
+}
+";
+
+/// A `for...of` over an array reached through an object (sema `ForOf::array_stays`) reads the
+/// array where it is when the body leaves alive everything that holds it; a body that writes a
+/// field referring to an object (which may release the array's last holder) holds a reference of
+/// its own.
+#[test]
+fn arrays_their_holders_keep_take_no_count() {
+    let v = vir(HELD);
+    let (f, t) = (body(&v, "_V3sum("), body(&v, "_V12sumUnlinking("));
+    assert_eq!(increments(&f), 0, "{}", f.join("\n"));
+    assert_eq!(increments(&t), 1, "{}", t.join("\n"));
+}

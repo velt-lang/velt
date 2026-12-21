@@ -537,6 +537,7 @@ impl FnCx<'_, '_> {
                 consume: false,
                 share_elems: false,
                 elems_stay: false,
+                array_stays: false,
             },
             span,
         }

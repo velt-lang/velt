@@ -29,7 +29,7 @@ impl FnLower<'_, '_> {
         iter: &hir::Expr,
         body: &hir::Block,
         consume: bool,
-        (share_elems, elems_stay): (bool, bool),
+        (share_elems, elems_stay, array_stays): (bool, bool, bool),
     ) {
         // `for (const x of boom())`: the loop is never reached (never_operand.rs).
         if self.diverges(iter) {
@@ -72,6 +72,11 @@ impl FnLower<'_, '_> {
         if table.is_none() && !frozen && self.iterates_shared(iter) {
             let held = match consume {
                 true => ArrayHeld::Consumed,
+                // Through objects the body leaves alive (sema `ForOf::array_stays`): the array
+                // stays where it is for the whole loop. A proxy's trap may run on any field read.
+                false if array_stays && !self.cx.has_proxies() && self.root_stays(iter) => {
+                    ArrayHeld::Frame
+                }
                 false => ArrayHeld::Shared,
             };
             return self.for_of_shared(label, binding, iter, body, held, elems_stay);

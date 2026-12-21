@@ -387,6 +387,7 @@ impl FnCx<'_, '_> {
             consume: !copy,
             share_elems: false,
             elems_stay: false,
+            array_stays: false,
         };
         lets.push(hir::Stmt { kind, span });
         let result = self.mk(H::Local(out, UseMode::Move), exp, span);

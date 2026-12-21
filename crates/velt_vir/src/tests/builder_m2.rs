@@ -239,6 +239,7 @@ pub(super) fn for_of(binding: Pat, iter: Expr, body: Vec<Stmt>) -> Stmt {
         consume: false,
         share_elems: false,
         elems_stay: false,
+        array_stays: false,
     })
 }
 pub(super) fn try_(

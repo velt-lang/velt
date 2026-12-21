@@ -304,6 +304,12 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   and no drop that may run a `[Symbol.dispose]()`: no local of a type that may have one is
   assigned, bound or moved). A loop that holds its own reference to the array may then bind each element without a share:
   that reference keeps the elements alive.
+  `array_stays: true` (only with `consume: false`; set by the same check): the iterated array is
+  reached through at least one field from a local (`cur.neighbors`, a narrowed `g.root.kids`; no
+  element on the way), and the body writes no field of a non-scalar type, removes or overwrites
+  no element of an array that may hold objects, runs no code of the program (as for
+  `elems_stay`) and does not move that local. Whatever holds the array then lives through the
+  loop, which reads the array where it is instead of holding a reference of its own.
 - Cursor locals (`LocalDef::cursor`, set by the exclusive-access check): a `let` of a class type
   (or `C | null`) in a function without captures whose every initializer and assigned value is
   `null`, a param (one the body never assigns nor moves elsewhere), or a borrowed place reached

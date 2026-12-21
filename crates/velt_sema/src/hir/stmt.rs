@@ -65,6 +65,13 @@ pub enum StmtKind {
         /// `for_of_shared`) binds each element without a share of its own. Set by the
         /// exclusive-access check; `false` everywhere else.
         elems_stay: bool,
+        /// A loop over an array reached through objects (`for (const nb of cur.neighbors)`)
+        /// whose body writes no field that refers to an object, releases no element of an array
+        /// that may hold one, moves no local the iterated place starts from and runs no code of
+        /// the program: everything that keeps the array alive stays, so the loop (velt_vir
+        /// `for_of_shared`) reads it where it is instead of holding a reference of its own. Set by
+        /// the exclusive-access check; `false` everywhere else.
+        array_stays: bool,
     },
     /// `try { body } catch (e) { handler } finally { fin }`: the catch local has the union `body`
     /// can throw (`None` / `Never`: nothing is caught; see hir_encodings.md "Errors").
