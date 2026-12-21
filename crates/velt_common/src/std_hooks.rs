@@ -673,7 +673,6 @@ with_outside_hooks! {
     any_set_sym => lang_hooks_proxy, "anySetSym", sig((move any, &string, symbol, move any) -> void);
     /// `Object.values(o)` of an `any` that may be a proxy.
     any_values_proxy => lang_hooks_proxy, "anyValuesProxy", sig((move any) -> [any]);
-
     /// `o.key` of a class getter on an instance brand holding a typed proxy (`proxy_getters.rs`).
     brand_getter_read => lang_hooks_proxy, "brandGetterRead", sig((move any, move string) -> any);
     /// `has_own_property` where proxies exist (`velt_sema` `proxy.rs`, `velt_vir` `any_proxy.rs`).
