@@ -264,43 +264,73 @@ describe("TlsStream.takeIn", () => {
     async () => {
       const l = await listenTls("127.0.0.1:0", { cert: TEST_CERT, key: TEST_KEY });
       const accepting = l;
-      const serving = spawn(async () => {
-        const conn = await accepting.accept();
-        await conn.read();
-        await conn.write("a notification");
-        await conn.shutdown();
-        conn.close();
+      // The server answers "ping" with "pong" before it waits for "go". Its errors end its task,
+      // not the program: a client that stops early (a failed expect) cuts the connection, and
+      // the read it waits in fails then, which must not fail the next test (#5064).
+      const serving = spawn(async (): Promise<string> => {
+        try {
+          const conn = await accepting.accept();
+          await conn.read();
+          await conn.write("pong");
+          await conn.read();
+          await conn.write("a notification");
+          await conn.shutdown();
+          conn.close();
+          return "served";
+        } catch (e) {
+          return `${e}`;
+        }
       });
       const tcp = await connect(`127.0.0.1:${l.port}`);
       const tls = await startTls(tcp, { verify: false });
-      // A look at an idle connection: nothing has come, and nothing is taken.
-      const one: u8[] = [0xee, 0];
-      expect(tcp.tryRead(one, 1, 2)).toBe(0);
-      await tls.write("go");
-      // Now the server's record is on its way: one byte of it is read from the socket, as a look
-      // at an idle connection does, and given to the stream. `readable()` may wake before the
-      // record has arrived, and `tryRead` then finds nothing (0): wait again, a bounded number of
-      // times (#3908). `null`, the end of the stream, stops the loop and fails below.
-      let got: number | null = 0;
-      for (let waits = 0; got === 0 && waits < 1000; waits++) {
-        await tcp.readable();
-        got = tcp.tryRead(one, 1, 2);
-      }
-      expect(got).toBe(1);
-      tls.takeIn(one, 1, 2);
-      let text = "";
-      while (true) {
-        const chunk = await tls.read();
-        if (chunk.length == 0) {
-          break;
+      let closed = false;
+      try {
+        // A TLS 1.3 server sends its resumption tickets right after the handshake, before any data
+        // of its own: once "pong" has been read through the stream, so have they, and nothing
+        // more comes until the client writes again. Looked at straight after `startTls`, a
+        // ticket could already be there (#5064).
+        await tls.write("ping");
+        let pong = "";
+        while (pong.length < 4) {
+          const chunk = await tls.read();
+          expect(chunk.length > 0).toBe(true);
+          pong += String.fromCharCode(...chunk.map((b) => b as number));
         }
-        text += String.fromCharCode(...chunk.map((b) => b as number));
+        expect(pong).toBe("pong");
+        // A look at an idle connection: nothing has come, and nothing is taken.
+        const one: u8[] = [0xee, 0];
+        expect(tcp.tryRead(one, 1, 2)).toBe(0);
+        await tls.write("go");
+        // Now the server's record is on its way: one byte of it is read from the socket, as a
+        // look at an idle connection does, and given to the stream. `readable()` may wake before
+        // the record has arrived, and `tryRead` then finds nothing (0): wait again, a bounded
+        // number of times (#3908). `null`, the end of the stream, stops the loop and fails below.
+        let got: number | null = 0;
+        for (let waits = 0; got === 0 && waits < 1000; waits++) {
+          await tcp.readable();
+          got = tcp.tryRead(one, 1, 2);
+        }
+        expect(got).toBe(1);
+        tls.takeIn(one, 1, 2);
+        let text = "";
+        while (true) {
+          const chunk = await tls.read();
+          if (chunk.length == 0) {
+            break;
+          }
+          text += String.fromCharCode(...chunk.map((b) => b as number));
+        }
+        expect(text).toBe("a notification");
+        expect(() => tls.takeIn(one, 2, 1)).toThrow("takeIn: the range");
+        tls.close();
+        closed = true;
+        expect(await serving).toBe("served");
+      } finally {
+        if (!closed) {
+          tls.close();
+        }
+        l.close();
       }
-      expect(text).toBe("a notification");
-      expect(() => tls.takeIn(one, 2, 1)).toThrow("takeIn: the range");
-      tls.close();
-      await serving;
-      l.close();
     },
   );
 });
