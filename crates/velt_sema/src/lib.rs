@@ -74,6 +74,7 @@ mod display;
 pub mod effects;
 mod enum_keys;
 mod error_message;
+mod extra_keys;
 mod expansive_types;
 mod ffi_ptr;
 mod finalize;

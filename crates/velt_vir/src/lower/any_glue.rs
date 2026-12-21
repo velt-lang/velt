@@ -432,6 +432,8 @@ impl FnLower<'_, '_> {
             }
             // `Array.prototype`'s methods (any_array_proto.rs).
             self.array_prototype_member(data, key, &outp, ty);
+            // A key the object has that its type lacks (extra_keys.rs).
+            self.extras_get((data, key), &outp, ty);
             // A property `defineProperty` added (any_added_props.rs).
             if self.added_props() {
                 self.added_get(data, key, &outp);
@@ -698,6 +700,8 @@ impl FnLower<'_, '_> {
             }
             self.switch_to(next);
         }
+        // A key the object has that its type lacks (extra_keys.rs).
+        self.extras_call((data, key, argv, argc, out), ty);
         // A property `defineProperty` added, before `Object.prototype`'s (any_added_props.rs).
         self.added_call((data, key, argv, argc, out), ty);
         for name in OBJECT_PROTO {

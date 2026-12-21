@@ -326,6 +326,12 @@ pub struct Program {
     pub fn_wrappers: HashMap<DefId, FnWrapped>,
     /// The keys `Object.defineProperty` adds to `object` / `any` values, sorted. Additive.
     pub added_keys: Vec<String>,
+    /// The object types whose objects keep the keys their type lacks, sorted (#5360): the
+    /// targets of the program's conversions of an `any` to an object type and their object
+    /// fields' types. Lowering gives each object of such a type one more field after its order
+    /// word, a nullable reference to std's `ExtraKeys` (std/lang/hooks/extra_keys.velt), which
+    /// a conversion fills with the source's other keys and the `any` slots read. Additive.
+    pub extra_keys: Vec<DefId>,
     /// The impls of `extend … implements I` blocks (by index into `impls`) with the bounds on
     /// their type parameters: such an impl fits a type only where they hold, and a type without
     /// an impl of its own (or a base class's) gets the most specific that fits (A over B when

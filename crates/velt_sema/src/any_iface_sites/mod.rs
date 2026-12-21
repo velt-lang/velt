@@ -240,6 +240,33 @@ pub(crate) fn instantiated_targets(
     out
 }
 
+/// The targets of all the conversions of dynamic values (`Intrinsic::AnyTo`) that `keep` selects:
+/// those written with type parameters as each site instantiating their definitions makes them
+/// (as [`instantiated_targets`]), the others as written (`crate::extra_keys`).
+pub(crate) fn conversion_targets(
+    cx: &mut Ctx,
+    keep: &mut dyn FnMut(&mut Ctx, TyId) -> bool,
+) -> Vec<TyId> {
+    if crate::instantiation_cycles::has_growing_cycle(cx) {
+        return vec![];
+    }
+    let units = collect(cx);
+    let callers = callers_of(&units);
+    let mut convs = vec![];
+    for (d, u) in &units {
+        for (t, span) in &u.convs {
+            if keep(cx, *t) {
+                convs.push((*d, *t, 0, *span));
+            }
+        }
+    }
+    let mut out = vec![];
+    carry(cx, &callers, convs, &mut |_, t, _, _| out.push(t));
+    out.sort_unstable_by_key(|t| t.0);
+    out.dedup();
+    out
+}
+
 /// `e` out of its conversions to dynamic types.
 fn unwrap_to_dyn(mut e: &Expr) -> &Expr {
     while let E::ToDyn { expr, .. } = &e.kind {

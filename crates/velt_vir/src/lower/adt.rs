@@ -68,6 +68,8 @@ impl FnLower<'_, '_> {
         if let Some(w) = spread.or_else(|| self.order_operand(ty, written.as_deref())) {
             ops.push(w);
         }
+        // A literal has no keys its type lacks (extra_keys.rs).
+        ops.extend(self.no_extras(ty));
         self.build_agg(ty, ops)
     }
 
@@ -92,9 +94,16 @@ impl FnLower<'_, '_> {
         // (a spread): its keys in declaration order (key_order_word.rs). The fills from an
         // `any` build theirs with [`Self::filled_object`].
         let mut ops = ops;
-        if self.cx.order_slot(ty).is_some() && ops.len() + 1 == self.cx.part_types(ty).len() {
+        let parts = self.cx.part_types(ty).len();
+        let extras = self.cx.extras_slot(ty).is_some();
+        let before_extras = parts - usize::from(extras);
+        if self.cx.order_slot(ty).is_some() && ops.len() + 1 == before_extras {
             let w = self.order_operand(ty, None).unwrap_or_else(unit);
             ops.push(w);
+        }
+        // Nor the keys its type lacks (extra_keys.rs).
+        if extras && ops.len() == before_extras {
+            ops.extend(self.no_extras(ty));
         }
         let ops = self.stored_fields(ty, ops);
         let t = self.temp(Ty::Agg(a));
@@ -119,8 +128,13 @@ impl FnLower<'_, '_> {
             ice("an object type that is no aggregate")
         };
         if let Some(slot) = self.cx.order_slot(ty) {
-            if ops.len() != slot as usize + 1 {
+            if ops.len() < slot as usize + 1 {
                 ice("an object of a type with per-object key order filled without its word")
+            }
+        }
+        if let Some(slot) = self.cx.extras_slot(ty) {
+            if ops.len() != slot as usize + 1 {
+                ice("an object of a type that keeps extra keys filled without them")
             }
         }
         let t = self.temp(Ty::Agg(a));

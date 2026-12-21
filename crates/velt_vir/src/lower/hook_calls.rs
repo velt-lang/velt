@@ -59,6 +59,7 @@ pub mod ty {
     markers!(
         ArrayView,
         RecordViewSource,
+        ExtraKeys,
         BufferView,
         CString,
         ClassMarker,

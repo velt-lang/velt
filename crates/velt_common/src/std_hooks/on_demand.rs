@@ -118,6 +118,9 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The table of properties added to objects (#2554), demanded by sema's call for such an
     // `Object.defineProperty` (`Construct::AddedProps`).
     "std/lang/hooks/added_props",
+    // The keys an object has that its type lacks (#5360), demanded where the program's code
+    // converts an `any` to an object type (`Construct::ExtraKeys`).
+    "std/lang/hooks/extra_keys",
     // The inline `Mutex` lock (#2196), demanded by a `Mutex`'s `with` (`Construct::Mutex`).
     "std/lang/hooks/mutex",
     // Its waiting, which mutex.velt calls by role, and its checked lock.
