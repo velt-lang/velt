@@ -104,6 +104,7 @@ pub(super) fn parse_build(
         }
         b.target = Some(static_target(
             b.target.as_deref(),
+            is_run,
             std::env::consts::OS,
             std::env::consts::ARCH,
         )?);
@@ -115,9 +116,22 @@ pub(super) fn parse_build(
 /// machine): the musl target of the Linux architecture, whose executables are linked statically
 /// (docs/internals/linking.md). Without `--target`, the host's architecture on a Linux host; a
 /// target that isn't Linux is an error (macOS and Windows link their C library dynamically).
-fn static_target(target: Option<&str>, host_os: &str, host_arch: &str) -> Result<String, String> {
+/// `velt run` can't run one elsewhere, so its error names `velt build`.
+fn static_target(
+    target: Option<&str>,
+    is_run: bool,
+    host_os: &str,
+    host_arch: &str,
+) -> Result<String, String> {
     let arch = match target {
         None if host_os == "linux" => host_arch,
+        None if is_run => {
+            return Err(format!(
+                "`--static` builds a static Linux executable, and this machine runs {host_os}: \
+                 `velt build --static --target {host_arch}-unknown-linux-musl` builds one to run \
+                 on Linux"
+            ))
+        }
         None => {
             return Err(format!(
                 "`--static` builds a static Linux executable, and this machine runs {host_os}: \
@@ -132,7 +146,7 @@ fn static_target(target: Option<&str>, host_os: &str, host_arch: &str) -> Result
             None => {
                 return Err(format!(
                     "`--static` is for Linux targets (`<arch>-unknown-linux-gnu` or `-musl`), \
-                     not `{t}`: macOS and Windows executables link their C library dynamically"
+                     not `{t}`"
                 ))
             }
         },
@@ -291,7 +305,7 @@ mod tests {
 
     #[test]
     fn static_builds_for_linux_musl() {
-        let musl = |t: Option<&str>, os: &str, arch: &str| static_target(t, os, arch);
+        let musl = |t: Option<&str>, os: &str, arch: &str| static_target(t, false, os, arch);
         assert_eq!(
             musl(None, "linux", "x86_64").as_deref(),
             Ok("x86_64-unknown-linux-musl")
@@ -308,7 +322,15 @@ mod tests {
             );
         }
         let err = musl(None, "macos", "aarch64").unwrap_err();
-        assert!(err.contains("--target aarch64-unknown-linux-musl"), "{err}");
+        assert!(
+            err.contains("add `--target aarch64-unknown-linux-musl`"),
+            "{err}"
+        );
+        let err = static_target(None, true, "macos", "aarch64").unwrap_err();
+        assert!(
+            err.contains("`velt build --static --target aarch64-unknown-linux-musl`"),
+            "{err}"
+        );
         for t in [
             "x86_64-pc-windows-msvc",
             "aarch64-apple-darwin",

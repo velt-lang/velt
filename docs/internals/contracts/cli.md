@@ -233,7 +233,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
 - **`--static`** (`velt build`, `velt run`): a static Linux executable: the target becomes
   `<arch>-unknown-linux-musl`, of `--target <arch>-unknown-linux-gnu|musl`, else of this machine on
   Linux ([linking.md](../linking.md)). Needs that target's pack (`velt target add`). Errors:
-  another OS without `--target` ("add `--target <arch>-unknown-linux-musl`"), a target that isn't
+  another OS without `--target` ("add `--target <arch>-unknown-linux-musl`"; `velt run` names
+  `velt build --static --target …`), a target that isn't
   Linux, with `--host`. `velt dev` doesn't take it.
 - `playground`: serves a page where programs are edited, compiled
   on the server to `wasm32-unknown-unknown` (`POST /api/compile[?release=1]`, body = source →
