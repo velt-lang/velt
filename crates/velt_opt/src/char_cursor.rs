@@ -62,7 +62,8 @@ const WIDE: &str = velt_common::std_hook!(string_char_code_at);
 const FROM: &str = velt_common::std_hook!(string_char_code_at_from);
 /// `s.slice(a, b)` of text that is not ASCII, and the cut it makes: they read `s` (and write the
 /// thread's last translation and its breadcrumbs, as `charCodeAtFrom` does) and write their result.
-const SLICE_WIDE: &str = velt_common::std_hook!(string_slice);
+/// (Recognized, never called: the hook `string_slice` is std's own `sliceWide`.)
+const SLICE_WIDE: &str = velt_common::std_item!(lang_string_positions, "sliceWide");
 const CUT_WIDE: &str = velt_common::std_item!(lang_string_positions, "cutWide");
 /// `sliceWide`'s prebuilt entry point.
 static SLICE_ENTRY: LazyLock<String> =

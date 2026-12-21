@@ -722,3 +722,10 @@ fn a_program_without_char_code_at_has_nothing_to_do() {
     p.funcs[at].symbol = "other".into();
     assert!(Cursor::find(&mut p).is_none());
 }
+
+#[test]
+fn the_slice_it_recognizes_is_the_string_slice_hook() {
+    // Named as a std item (recognized, not called), it must stay the hook's item.
+    assert_eq!(SLICE_WIDE, velt_common::std_hook!(string_slice));
+    assert!(CUT_WIDE.starts_with(velt_common::std_module!(lang_string_positions)));
+}
