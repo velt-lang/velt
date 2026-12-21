@@ -4,8 +4,9 @@
 // calls never hold up file I/O and file I/O never holds up them.
 //
 // - A pool has at most `VELT_NATIVE_THREADS_<LIB>` threads (the library's name in capitals,
-//   other characters `_`), else as many as the cores this process may use (`#sched-thread`
-//   `cores`). Threads start on demand: a call queued while no thread is idle starts one, up to
+//   other characters `_`), else as many as the manifests set (the root's `nativeThreads`, else the
+//   package's `native.c.<lib>.threads`: `nativeCall`'s `threads`), else as many as the cores this
+//   process may use (`#sched-thread` `cores`). Threads start on demand: a call queued while no thread is idle starts one, up to
 //   that number; past it, calls wait in the order they came. A thread idle for 10 seconds ends.
 // - A call waiting in the queue whose task goes away (its promise dropped: a `Promise.race`
 //   loser, a cancelled task) leaves the queue at once and drops its closure, with what it holds
@@ -80,10 +81,11 @@ function nodeSize(): usize {
 }
 
 /**
- * The pool of C library `library`, made on first use with its thread limit. Lock-free once made:
- * a pool is never removed, and a new one is published at the list's head.
+ * The pool of C library `library`, made on first use with its thread limit (`limit`, with
+ * `configured` the manifests' number). Lock-free once made: a pool is never removed, and a new one
+ * is published at the list's head.
  */
-export function poolOf(library: string): usize {
+export function poolOf(library: string, configured: usize = 0): usize {
   let p = POOLS.load("acquire");
   while (p !== 0) {
     if (named(p, library)) {
@@ -109,7 +111,7 @@ export function poolOf(library: string): usize {
       }
     }
     m.st(p + P_NAME_LEN, n);
-    m.st(p + P_MAX, limit(library));
+    m.st(p + P_MAX, limit(library, configured));
     m.st(p + P_NEXT, POOLS.load("relaxed"));
     POOLS.store(p, "release");
   }
@@ -140,8 +142,12 @@ function named(p: usize, library: string): bool {
   return true;
 }
 
-/** The most threads `library`'s pool runs: `VELT_NATIVE_THREADS_<LIB>`, else the cores. */
-export function limit(library: string): usize {
+/**
+ * The most threads `library`'s pool runs: `VELT_NATIVE_THREADS_<LIB>`, else `configured` (what the
+ * manifests set: the root's `nativeThreads`, else the package's `threads`; 0 for neither), else
+ * the cores.
+ */
+export function limit(library: string, configured: usize = 0): usize {
   if (!th.SUPPORTED) {
     return 1;
   }
@@ -165,7 +171,7 @@ export function limit(library: string): usize {
       return n;
     }
   }
-  return th.cores();
+  return configured > 0 ? configured : th.cores();
 }
 
 /** `VELT_NATIVE_THREADS_` and `library` in capitals, any other character than a letter or digit `_`. */

@@ -80,6 +80,7 @@ pub(crate) fn fn_stub(cx: &Ctx, d: DefId) -> hir::Def {
             mutable: false,
             boxed: false,
             weak: false,
+            cursor: false,
             span: *span,
         })
         .collect();

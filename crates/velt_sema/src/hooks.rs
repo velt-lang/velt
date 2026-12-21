@@ -334,6 +334,7 @@ fn adapter(
         mutable: false,
         boxed: false,
         weak: false,
+        cursor: false,
         span,
     };
     let mut locals = vec![local("this", self_ty)];

@@ -1,0 +1,38 @@
+// An awaited rejection reaches a `catch` whose variable is `any` (a `JSON.stringify` in the
+// `try`) as its class or its `null`, as in Node: the promise's error type is `LoadError | null`
+// once a `reject(null)` rejects one, and the error was boxed as that option, so `instanceof`
+// saw no class and the line printed `LoadError { ... }`.
+class LoadError extends Error {}
+async function fail(n: string): Promise<string> {
+  if (n.startsWith("bad")) throw new LoadError("no " + n);
+  return n;
+}
+function nul(k: number): Promise<number> {
+  return new Promise((res, rj) => {
+    if (k === 0) rj(null);
+    else res(k);
+  });
+}
+async function viaJson(v: any, p: Promise<unknown>) {
+  try {
+    console.log(JSON.stringify(v), await p);
+  } catch (e) {
+    console.log("json", e instanceof Error ? e.message : e, e instanceof LoadError, e === null);
+  }
+}
+async function plain(p: Promise<unknown>) {
+  try {
+    console.log("plain", await p);
+  } catch (e) {
+    console.log("plain", e instanceof Error ? e.message : e, e === null);
+  }
+}
+async function main() {
+  const v: any = { a: 1 };
+  await viaJson(v, fail("bad-a"));
+  await viaJson(v, nul(0));
+  await viaJson(v, fail("good"));
+  await viaJson(v, nul(2));
+  await plain(fail("bad-b"));
+  await plain(nul(0));
+}

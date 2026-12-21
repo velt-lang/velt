@@ -1,0 +1,18 @@
+// check: no leaks
+// A program that defines a property on a record, spreads a record and calls `then` of a promise
+// held as an `any`: sema demands the spread's module and the `any` promise's module during the
+// check. The spread's module once had an `extend`, which may not be served there; the refused
+// demand threw the check away, and what it checked after reached `anyPromiseCall` unserved, an
+// ICE (#379).
+type R = Record<string, number>;
+function split(p: R): R { const { a, ...rest } = p; return { ...rest }; }
+async function later(n: number): Promise<number> { return n; }
+async function main() {
+  const r: R = { a: 1, b: 2 };
+  Object.defineProperty(r, "h", { value: 9, enumerable: false, writable: true, configurable: true });
+  const s = split({ a: 1, b: 2, c: 3 });
+  const p: any = later(5);
+  const v = await p.then((x: any) => x + 1);
+  console.log(JSON.stringify(s), JSON.stringify({ ...r }), v);
+}
+main();

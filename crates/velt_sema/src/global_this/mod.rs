@@ -148,6 +148,7 @@ pub(crate) fn rewrite(
             ast: m.ast.clone(),
             imports: m.imports.clone(),
             jsx_runtime: m.jsx_runtime.clone(),
+            lazy_bodies: m.lazy_bodies.clone(),
         })
         .collect();
     // The types of `declare global { var K: T }`, which the loader gives as type aliases.

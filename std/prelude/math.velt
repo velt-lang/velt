@@ -245,7 +245,7 @@ function hypotMany(xs: f64[]): f64 {
     }
   }
   if (nan) {
-    return 0.0 / 0.0;
+    return NaN;
   }
   if (big == 0.0) {
     return 0.0;

@@ -1,0 +1,74 @@
+// check: no leaks
+// Variables that walk a structure from a param where the walker counts what it holds: a value
+// that is not a plain pointer (`Node | null | undefined`), and every walker of a program with a
+// proxy (a field read may run a trap). The count each holds is given up with its scope, on every
+// way out of it (end of the loop, `return` from inside it, a `break`).
+class Node {
+  v: number;
+  next: Node | null | undefined = undefined;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+function chain(n: number): Node {
+  const head = new Node(0);
+  let tail = head;
+  for (let i = 1; i < n; i++) {
+    const nd = new Node(i);
+    tail.next = nd;
+    tail = nd;
+  }
+  return head;
+}
+
+function sum(head: Node | null | undefined): number {
+  let s = 0;
+  let p = head;
+  while (p != null) {
+    s += p.v;
+    p = p.next;
+  }
+  return s;
+}
+
+function find(head: Node, v: number): number {
+  let p: Node | null | undefined = head;
+  while (p != null) {
+    if (p.v === v) {
+      return p.v * 10;
+    }
+    p = p.next;
+  }
+  return -1;
+}
+
+function firstOver(head: Node | undefined, v: number): number {
+  let p: Node | null | undefined = head;
+  let n = 0;
+  while (p !== undefined && p !== null) {
+    if (p.v > v) {
+      break;
+    }
+    n++;
+    p = p.next;
+  }
+  return n;
+}
+
+function same(a: Node | null | undefined, b: Node | null | undefined): boolean {
+  return a == b;
+}
+
+const traced: any = new Proxy({ v: 7 }, {
+  get(t: any, k: any): any {
+    return k === "v" ? t.v * 2 : t[k];
+  },
+});
+
+function main(): void {
+  const c = chain(8);
+  console.log(sum(c), sum(c.next), sum(null), sum(undefined));
+  console.log(find(c, 5), find(c, 50), firstOver(c, 3), firstOver(undefined, 3));
+  console.log(same(c, c), same(c, c.next), same(null, undefined), traced.v);
+}

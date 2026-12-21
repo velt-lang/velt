@@ -31,6 +31,11 @@ pub const SUPPRESSED_ERROR_MODULE: &str = velt_common::std_specifier!(lang_suppr
 /// under it into a module that declares one, and sema writes the function as a call of it.
 pub const NATIVE_CALL_FN: &str = "__nativeCall";
 
+/// The local name of `nativeThreads` (#2187 step 6b), imported with [`NATIVE_CALL_FN`] from
+/// [`NATIVE_CALL_MODULE`]: the most threads the library's pool runs as the manifests set it, which
+/// sema passes to `nativeCall`.
+pub const NATIVE_THREADS_FN: &str = "__nativeThreads";
+
 /// The std module that exports `nativeCall`.
 pub const NATIVE_CALL_MODULE: &str = velt_common::std_specifier!(ffi_native_call);
 

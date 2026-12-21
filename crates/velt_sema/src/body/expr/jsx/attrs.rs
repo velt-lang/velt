@@ -25,6 +25,21 @@ pub(super) struct Attr {
     written: TyId,
 }
 
+impl Attr {
+    /// Attribute `name` written as `name={…}`, with its checked value (no compile-time value: the
+    /// runtime writes it, `jsxAttr`).
+    pub(super) fn dynamic(name: String, value: hir::Expr) -> Attr {
+        let written = value.ty;
+        Attr {
+            name,
+            value,
+            fixed: None,
+            explicit: true,
+            written,
+        }
+    }
+}
+
 /// A compile-time attribute value.
 pub(super) enum Fixed {
     /// `name="text"` (entities already decoded).

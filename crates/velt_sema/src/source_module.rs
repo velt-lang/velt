@@ -51,4 +51,7 @@ pub struct SourceModule {
     /// `None` when it has none. Sema binds it as the namespace `JSX` and lowers JSX to calls of
     /// its exports.
     pub jsx_runtime: Option<String>,
+    /// The function bodies of a std module kept encoded until the check reaches them
+    /// ([`crate::lazy_bodies`]); their functions have empty bodies in `ast`.
+    pub lazy_bodies: crate::lazy_bodies::LazyBodies,
 }

@@ -127,6 +127,7 @@ impl Loader {
             ast,
             imports: vec![],
             jsx_runtime: None,
+            lazy_bodies: Default::default(),
         });
         self.files.push(file.to_path_buf());
         self.modules.len() - 1
