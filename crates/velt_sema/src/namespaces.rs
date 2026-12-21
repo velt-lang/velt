@@ -94,6 +94,7 @@ pub(crate) fn flatten(
                 ast,
                 imports: m.imports.clone(),
                 jsx_runtime: m.jsx_runtime.clone(),
+                lazy_bodies: m.lazy_bodies.clone(),
             }
         })
         .collect();
