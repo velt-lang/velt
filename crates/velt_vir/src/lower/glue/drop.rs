@@ -364,6 +364,11 @@ impl FnLower<'_, '_> {
             let r = self.record_place(this.clone());
             self.record_view_drop(&r, ty);
         }
+        // A shaped record releases its shape and slots (record_shaped.rs).
+        if self.cx.record_shaped(ty) {
+            let r = self.record_place(this.clone());
+            self.record_shaped_drop(&r, ty);
+        }
         let Some(m) = self.cx.dispose_of(d) else {
             return;
         };

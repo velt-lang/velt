@@ -113,8 +113,10 @@ impl Cx<'_> {
             Some(PassMode::BorrowMut) => attrs.noalias = self.unique_refs(ty),
             // A counted object may be written through a share of the param (`const o = p;
             // o.x = 1`), a pointer derived from it: not read-only then.
+            // A shaped record turns into a plain one in place (`recordUnshape`) behind any
+            // borrow of it, a read of the whole record included: neither read-only nor frozen.
             Some(PassMode::Borrow) => {
-                let unchanged = !written && self.unique_refs(ty);
+                let unchanged = !written && self.unique_refs(ty) && !self.record_shaped(ty);
                 attrs.readonly = unchanged && !self.holds_mutex(ty, 0, true);
                 attrs.frozen = unchanged && !self.holds_mutex(ty, 0, false);
             }

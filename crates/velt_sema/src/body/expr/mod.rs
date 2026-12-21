@@ -280,6 +280,7 @@ mod record_literal;
 mod record_logical;
 mod record_present;
 mod record_props;
+mod record_shaped;
 mod record_view;
 mod record_view_cast;
 mod regex_args;
