@@ -1,8 +1,9 @@
 // `charCodeAt` in loops over text that is not ASCII that build other strings as they scan
 // (#2223): slices of the string appended (`+=`), joined (`+`) or put in a template, as an HTML
-// escape does, over a parameter's string and the function's own. velt_opt's `char_cursor` lets
-// such reads step from the one before. Also the shapes that must not: the scanned string appended
-// to, reassigned to a slice of itself or to a piece the loop built. Strings: BMP, astral (pairs
+// escape does, over a parameter's string, the function's own and a `string | null` local's.
+// velt_opt's `char_cursor` lets such reads step from the one before. Also the shapes that must
+// not: the scanned string appended to, reassigned to a slice of itself or to a piece the loop
+// built, a `string | null` local set to another string in the loop. Strings: BMP, astral (pairs
 // read half by half), short (inline) and long. Expected output from node 22; the twin (.mjs) maps
 // Velt's -1 back to NaN's.
 
@@ -108,6 +109,29 @@ function pairs(s: string): string {
   return out;
 }
 
+/** A `string | null` local scanned by index (#2223: a header's value), and one the loop sets
+ * to another string part way. */
+function nullable(text: string, flip: boolean): string {
+  let h: string | null = text.length > 0 ? text : null;
+  if (h == null) {
+    return "none";
+  }
+  const n = h.length;
+  let hash = 0;
+  let semis = 0;
+  for (let i = 0; i < n; i++) {
+    const c = h.charCodeAt(i);
+    hash = (hash * 31 + c) % 1000003;
+    if (c === 0x3b) {
+      semis++;
+    }
+    if (flip && i === 5) {
+      h = text.slice(3) + "é;é";
+    }
+  }
+  return `${hash} ${semis}`;
+}
+
 function main() {
   const texts = [
     "Hello <b>world</b> — a page",
@@ -135,4 +159,7 @@ function main() {
   console.log(replacedInLoop("héllo 😀 wörld 😀😀"));
   console.log(units(pairs("aé😀bc😀")));
   console.log(units(pairs(long)).length);
+  console.log(nullable("a=é; b=c; d=😀;e", false));
+  console.log(nullable("a=é; b=c; d=😀;e", true));
+  console.log(nullable(long, false), nullable(long, true), nullable("", false));
 }

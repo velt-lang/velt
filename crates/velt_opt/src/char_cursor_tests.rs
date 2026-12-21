@@ -38,6 +38,11 @@ enum Extra {
     Nested,
     /// The string is in memory at a pointer the loop computes each step (`ptradd q, 0`).
     MovingPointer,
+    /// The string is the second field of a local (`o.1`, a `string | null`'s), its pointer
+    /// assigned `&o.1` again in each step, as lowering does.
+    FieldOfLocal,
+    /// As `FieldOfLocal`, and the loop writes the local's first field (`o.0 = 0`).
+    FieldOfLocalWritten,
     /// The local's address is stored in memory (`*pe = &l`, as a closure's environment holds
     /// it), and the loop stores a string through the pointer it loads back (`*(*pe) = s2`).
     Escapes,
@@ -210,6 +215,7 @@ fn program(extra: Extra, form: Form) -> Program {
         }
     };
     let env = pb.agg("env", 8, 8, &[(Ty::Ptr, 0)]);
+    let opt = pb.agg("opt", 32, 8, &[(Ty::U64, 0), (Ty::Agg(STR), 8)]);
     // `id(p) = p`, and `stash(p, at)`: `*at = p`.
     let id = pb.add({
         let mut t = FuncBuilder::internal("id", &[Ty::Ptr], Ty::Ptr);
@@ -243,8 +249,9 @@ fn program(extra: Extra, form: Form) -> Program {
     let n = f.param(0);
     let entry = f.block();
     let s = f.local(Ty::Agg(STR));
+    let o = f.local(Ty::Agg(opt));
     let p = match extra {
-        Extra::MovingPointer => f.local(Ty::Ptr),
+        Extra::MovingPointer | Extra::FieldOfLocal | Extra::FieldOfLocalWritten => f.local(Ty::Ptr),
         _ if in_memory(extra) => f.param(1),
         _ => {
             let p = f.local(Ty::Ptr);
@@ -324,6 +331,15 @@ fn program(extra: Extra, form: Form) -> Program {
         let q = f.param(1);
         let at = bin(BinOp::PtrAdd, copy_local(q), int(0, Ty::U64));
         f.assign(body, p, at);
+    }
+    if matches!(extra, Extra::FieldOfLocal | Extra::FieldOfLocalWritten) {
+        f.assign(body, p, Rvalue::AddrOf(field(o, 1)));
+        if extra == Extra::FieldOfLocalWritten {
+            f.push(
+                body,
+                Stmt::Assign(field(o, 0), Rvalue::Use(int(0, Ty::U64))),
+            );
+        }
     }
     let mut at = read(&mut f, body, i, d);
     if extra == Extra::TwoCalls {
@@ -514,7 +530,12 @@ mod ascii;
 #[test]
 fn a_loop_over_a_string_it_keeps_steps_from_its_last_read() {
     for form in FORMS {
-        for extra in [Extra::Nothing, Extra::Param, Extra::CloneFrom] {
+        for extra in [
+            Extra::Nothing,
+            Extra::Param,
+            Extra::CloneFrom,
+            Extra::FieldOfLocal,
+        ] {
             let (p, q, changed) = run_pass(extra, form);
             assert!(changed, "{extra:?} {form:?}");
             assert_eq!(sum(&p, extra, 6), 0, "{extra:?} {form:?} before");
@@ -567,6 +588,7 @@ fn a_loop_that_may_change_its_string_keeps_the_plain_call() {
     for form in FORMS {
         for extra in [
             Extra::AssignField,
+            Extra::FieldOfLocalWritten,
             Extra::AssignWhole,
             Extra::PassToExtern,
             Extra::MovingPointer,

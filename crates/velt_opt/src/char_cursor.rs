@@ -388,6 +388,10 @@ fn wide_call<'c>(cursor: &'c Cursor, term: &Terminator) -> Option<(Local, &'c Ta
 enum Holder {
     /// The local `l`, `p` being `&l` (or a copy of it).
     Local(Local),
+    /// A part of the local `l`, `p` being `&l.…` without a dereference (or a copy of it): the
+    /// string of a `string | null` local. Kept as `l` is: a write to any part of `l` counts as
+    /// one to the string, and a loop that assigns the pointer again assigns the same address.
+    Field(Local),
     /// A local whose address escapes ([`escapes`]): something else may write it.
     Escaped,
     /// Memory: `p` is (a copy of) the pointer `root`, which the loop must not assign.
@@ -410,10 +414,13 @@ fn holder_of(func: &Function, p: Local, depth: u32) -> Holder {
         // A local whose address goes nowhere the loop's checks can't follow; one that escapes
         // (into a closure's environment, say, whose code, inlined or not, may assign it through
         // a pointer it loads back) has no cursor.
-        [Some(Rvalue::AddrOf(l))] if l.proj.is_empty() => match escapes(func, l.local) {
-            false => Holder::Local(l.local),
-            true => Holder::Escaped,
-        },
+        [Some(Rvalue::AddrOf(l))] if l.proj.iter().all(|p| !is_deref(p)) => {
+            match (escapes(func, l.local), l.proj.is_empty()) {
+                (true, _) => Holder::Escaped,
+                (false, true) => Holder::Local(l.local),
+                (false, false) => Holder::Field(l.local),
+            }
+        }
         // A copy of another pointer (a parameter's, before copy propagation).
         [Some(Rvalue::Use(Operand::Copy(q)))] if q.proj.is_empty() && q.local != p && depth > 0 => {
             holder_of(func, q.local, depth - 1)
@@ -501,7 +508,7 @@ fn each_def(func: &Function, f: &mut impl FnMut(&Place, Option<&Rvalue>)) {
 fn pointers_to(func: &Function, holder: Holder) -> Vec<bool> {
     let mut ptr = vec![false; func.locals.len()];
     let l = match holder {
-        Holder::Local(l) => Some(l),
+        Holder::Local(l) | Holder::Field(l) => Some(l),
         Holder::Escaped => None,
         Holder::Memory(root) => {
             ptr[root.0 as usize] = true;
@@ -569,7 +576,7 @@ fn local_address(func: &Function, op: &Operand) -> bool {
 fn addressed_local(func: &Function, op: &Operand) -> Option<Local> {
     match op {
         Operand::Copy(q) if q.proj.is_empty() => match holder_of(func, q.local, 4) {
-            Holder::Local(l) => Some(l),
+            Holder::Local(l) | Holder::Field(l) => Some(l),
             _ => None,
         },
         _ => None,
@@ -590,11 +597,11 @@ fn keeps(
     let ptr = pointers_to(func, holder);
     let memory = matches!(holder, Holder::Memory(_));
     let bases = match holder {
-        Holder::Local(_) | Holder::Escaped => vec![],
+        Holder::Local(_) | Holder::Field(_) | Holder::Escaped => vec![],
         Holder::Memory(root) => bases_of(func, root),
     };
     let held = |pl: &Place| match holder {
-        Holder::Local(l) => pl.local == l,
+        Holder::Local(l) | Holder::Field(l) => pl.local == l,
         Holder::Escaped => true,
         // The pointer to it assigned: another string from then on; or a local it points into.
         Holder::Memory(root) => {

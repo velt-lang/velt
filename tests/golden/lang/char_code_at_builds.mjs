@@ -109,6 +109,29 @@ function pairs(s) {
   return out;
 }
 
+/** A `string | null` local scanned by index (#2223: a header's value), and one the loop sets
+ * to another string part way. */
+function nullable(text, flip) {
+  let h = text.length > 0 ? text : null;
+  if (h == null) {
+    return "none";
+  }
+  const n = h.length;
+  let hash = 0;
+  let semis = 0;
+  for (let i = 0; i < n; i++) {
+    const c = cc(h, i);
+    hash = (hash * 31 + c) % 1000003;
+    if (c === 0x3b) {
+      semis++;
+    }
+    if (flip && i === 5) {
+      h = text.slice(3) + "é;é";
+    }
+  }
+  return `${hash} ${semis}`;
+}
+
 {
   const texts = [
     "Hello <b>world</b> — a page",
@@ -136,4 +159,7 @@ function pairs(s) {
   console.log(replacedInLoop("héllo 😀 wörld 😀😀"));
   console.log(units(pairs("aé😀bc😀")));
   console.log(units(pairs(long)).length);
+  console.log(nullable("a=é; b=c; d=😀;e", false));
+  console.log(nullable("a=é; b=c; d=😀;e", true));
+  console.log(nullable(long, false), nullable(long, true), nullable("", false));
 }
