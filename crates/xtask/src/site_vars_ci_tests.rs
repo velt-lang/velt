@@ -99,6 +99,13 @@ fn the_job_compares_every_program_in_shards_and_the_ci_job_waits_for_it() {
 
 #[test]
 fn the_error_set_code_the_test_and_its_programs_start_the_job() {
+    // On Windows the `bash` on PATH is WSL's launcher (System32\bash.exe), which GitHub's
+    // runners have no Linux for: it fails. The ci.yml steps this runs run on Linux runners,
+    // and so does this test.
+    if cfg!(windows) {
+        eprintln!("skipping on Windows: the ci.yml step runs on Linux");
+        return;
+    }
     let Some(bash) = ["bash"].into_iter().find(|b| {
         Command::new(b)
             .args(["-c", "true"])
