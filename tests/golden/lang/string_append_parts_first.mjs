@@ -85,6 +85,18 @@ function local() {
   u += esc("<") + u + u.length;
   u += num(1) + u;
   console.log(u);
+  // The target alone, in one piece, and read by a part that chooses.
+  u = "ab";
+  for (let i = 0; i < 4; i++) {
+    u += u;
+  }
+  u += u + esc("<") + u;
+  console.log(u.length, u);
+  let v = "v";
+  for (let i = 0; i < 3; i++) {
+    v += esc(`${i}`) + (i > 0 ? v : "-") + i;
+  }
+  console.log(v);
 }
 
 function fields() {
@@ -103,6 +115,12 @@ function fields() {
   // The parts read the target field.
   o.text = "ab";
   o.text += esc("<") + o.text + o.text.length;
+  console.log(o.text);
+  // Through another variable that holds the same object.
+  const same = [o];
+  o.text += esc("<") + same[0].text + "|" + num(2) + same[0].text;
+  console.log(o.text);
+  o.text += o.text;
   console.log(o.text);
   shared.text = "old";
   shared.text += fillShared() + shared.text + "!";

@@ -214,7 +214,11 @@ impl FnLower<'_, '_> {
         let first = self.place_expr(place);
         let old = self.share_value(Operand::Copy(first), ty);
         let old = self.own_value(old, ty);
-        if self.evaluable_first(rest) {
+        // A text that reads the target itself (`s += s`) is built apart: its value held while the
+        // old one goes back would be a second reference to the target's buffer, and the first
+        // push would copy the whole target out of a buffer with room.
+        let reads_target = |p: &Part| matches!(p, Part::Str(e) if same_place(e, place));
+        if !rest.iter().any(reads_target) && self.evaluable_first(rest) {
             return self.keep_old_and_push(place, rest, old, pin, ty);
         }
         let text = self.build_parts(rest, ty);
@@ -258,9 +262,10 @@ impl FnLower<'_, '_> {
 
     /// [`append_keeping_old`](Self::append_keeping_old) without a string in between: every part
     /// is evaluated first (`old` holds the target's old value meanwhile), each string value
-    /// that may be the target's slot held also against what follows (a part that read the
-    /// target, `f() + s`, keeps what it read when the old value goes back and the parts before
-    /// it are pushed onto that slot), then the old value goes back and the parts are pushed.
+    /// that may be the target's slot held also against what follows (a part that read the target
+    /// another way, `f() + same.s` or `f() + (c ? s : t)`, keeps what it read when the old
+    /// value goes back and the parts before it are pushed onto that slot), then the old value
+    /// goes back and the parts are pushed.
     fn keep_old_and_push(
         &mut self,
         place: &hir::Expr,
