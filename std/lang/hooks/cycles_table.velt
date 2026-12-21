@@ -5,14 +5,14 @@
 // Trace glue reports a child with the child's trace glue (rt_abi.md "Weak references"), so the
 // collector finds a child's descriptor here, by that address, and a child whose glue has no entry
 // is not of a cycle-capable type: the collector leaves it out of its graph. The table is the
-// program's static data, set once before the first collection (`cycleTableSet`), and read with no
-// lock.
+// program's, copied and sorted once before the first collection (`cycleTableSet`: lowering emits
+// it as read-only data in no order of addresses), and read with no lock.
 //
 // A descriptor is four words: the trace glue, the dispose glue (0: no `[Symbol.dispose]()`), the
 // glue that drops the object's fields, and the glue that frees its block. Each takes the object
 // (its value address) as one 64-bit word.
 
-import { W, ld } from "./weak_mem";
+import { W, alloc, copy, free, ld, st } from "./weak_mem";
 
 /** A descriptor's words. */
 export const D_TRACE: usize = 0;
@@ -24,10 +24,37 @@ export const D_FREE: usize = 24;
 const TABLE = new Atomic<u64>(0);
 const ENTRIES = new Atomic<u64>(0);
 
-/** Sets the program's table: `n` pairs `(trace, descriptor)` at `at`, sorted by trace. */
-export function cycleTableSet(at: usize, n: usize): void {
+/**
+ * Sets the program's table from `n` pairs `(trace, descriptor)` at `src`: a copy of them, sorted
+ * by trace (lowering's table is read-only data, in no order of addresses). The copy lives as long
+ * as the process.
+ */
+export function cycleTableSet(src: usize, n: usize): void {
+  // No entries: no table (a lookup finds nothing).
+  const at = n === 0 ? 0 : alloc(n * 2 * W);
+  if (at !== 0) {
+    copy(at, src, n * 2 * W);
+  }
+  // Insertion sort: once, at the start, over a table of one entry per cycle-capable type.
+  for (let i: usize = 1; i < n; i++) {
+    const k = ld(at + i * 2 * W);
+    const d = ld(at + (i * 2 + 1) * W);
+    let j = i;
+    while (j > 0 && ld(at + (j - 1) * 2 * W) > k) {
+      st(at + j * 2 * W, ld(at + (j - 1) * 2 * W));
+      st(at + (j * 2 + 1) * W, ld(at + ((j - 1) * 2 + 1) * W));
+      j--;
+    }
+    st(at + j * 2 * W, k);
+    st(at + (j * 2 + 1) * W, d);
+  }
+  // Set once in a program, before anything collects; a test sets one table after another.
+  const old = TABLE.load() as usize;
   ENTRIES.store(n as u64);
   TABLE.store(at as u64);
+  if (old !== 0) {
+    free(old);
+  }
 }
 
 /** The descriptor of objects whose trace glue is `t`; 0 when `t` is no cycle-capable type's. */

@@ -213,9 +213,11 @@ impl FnLower<'_, '_> {
         if !self.cx.counted(ty) {
             return;
         }
-        if self.cx.weak_capable(ty) || self.cx.lock_counted(ty) || self.cx.freezable(ty) {
+        let cycles = self.cx.cycle_class(ty);
+        if self.cx.weak_capable(ty) || self.cx.lock_counted(ty) || self.cx.freezable(ty) || cycles {
             // A weakly held node is never unique by its count word (weak-refs.md), nor one an
-            // `RwLock`'s readers share (locks.rs), nor a frozen one (frozen_mark.rs): the release
+            // `RwLock`'s readers share (locks.rs), nor a frozen one (frozen_mark.rs), nor a buffered
+            // cycle-capable one (the collector's `BUFFERED` bit, rc.rs `release_cycle`): the release
             // decides, and its last reference continues the loop.
             let own = self.new_block();
             let weak = self.cx.weak_capable(ty);

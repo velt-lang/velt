@@ -449,6 +449,20 @@ impl FnLower<'_, '_> {
     /// A new (uninitialized) object of class `ty`: counted when the class is (boxing/).
     pub(super) fn object_alloc(&mut self, ty: TyId) -> Operand {
         let oa = Ty::Agg(self.cx.obj_agg(ty));
+        if self.cx.tracked_class(ty) {
+            let (size, align) = self.cx.size_align(oa);
+            let header = super::rc::tracked_header(align);
+            let p = self.counted_alloc_with(size, header, super::rc::tracked_align(align));
+            // Zeroed: a collection may reach it (through a field it was stored in) before its
+            // constructor has written every field, and trace glue skips a null reference.
+            self.push_stmt(crate::vir::Stmt::MemSet {
+                dst: p.clone(),
+                byte: super::cint(0, Ty::U8),
+                len: super::cint(i128::from(size), Ty::U64),
+            });
+            self.tracked_new(p.clone());
+            return p;
+        }
         if self.cx.counted(ty) {
             self.counted_alloc_of(oa, ty)
         } else {
@@ -462,6 +476,13 @@ impl FnLower<'_, '_> {
             return self.gen_object_free(ptr);
         }
         let oa = Ty::Agg(self.cx.obj_agg(ty));
+        if self.cx.tracked_class(ty) {
+            let (size, align) = self.cx.size_align(oa);
+            let header = super::rc::tracked_header(align);
+            // Out of its owner's set, when it joined one: its slot emptied.
+            self.untrack(ptr.clone(), false);
+            return self.counted_free_with(ptr, size, header, super::rc::tracked_align(align));
+        }
         if self.cx.counted(ty) {
             self.counted_free(ptr, oa);
         } else {

@@ -123,6 +123,9 @@ impl FnLower<'_, '_> {
                     });
                 }
             }
+            // Null niche (an uncounted class's pointer, `Option<Map<..>>`): the value is the
+            // payload, whose own walk tests for null (`trace_uncounted`), as `drop_option` does.
+            TyKind::Option(e, _) if self.cx.ty(ty) == Ty::Ptr => self.trace_part(place, e, tv),
             TyKind::Option(e, _) => {
                 let done = self.new_block();
                 let some = self.option_is_some(&place, ty);

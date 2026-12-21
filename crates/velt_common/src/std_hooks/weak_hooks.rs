@@ -59,6 +59,18 @@ macro_rules! with_weak_hooks {
             /// A `weak T` field's or variable's reference to `(slot)` given up.
             weak_slot_drop => lang_hooks_weak, "weakSlotDrop", sig((usize) -> void), lowered,
                 constructs(Weak), prebuilt;
+            // cycles.velt: the cycle collector (#3119; design/cycles.md "The collector", rt_abi.md
+            // "Cycle collector").
+            /// A tracked object in no set released and still shared: `(obj, descriptor)`, it and
+            /// the objects in no set it reaches join the running owner's set.
+            cycle_adopt => lang_hooks_cycles, "cycleAdopt", sig((usize, usize) -> void), lowered,
+                constructs(Cycles);
+            /// The normal end, module state dropped: the root set outside every task collected.
+            cycles_exit => lang_hooks_cycles, "cyclesExit", sig(() -> void), lowered,
+                constructs(Cycles);
+            /// The program's descriptor table: `(at, n)`, `n` pairs `(trace glue, descriptor)`.
+            cycle_table_set => lang_hooks_cycles_table, "cycleTableSet", sig((usize, usize) -> void),
+                lowered, constructs(Cycles);
             // fn_props.velt: the properties of function values (#924, #2196; rt_abi.md
             // "Function properties"), keyed by the function's environment (`env`), in a
             // program that writes through `any` (velt_vir `any_fn_props.rs`).

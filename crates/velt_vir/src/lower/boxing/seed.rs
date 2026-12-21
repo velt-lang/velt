@@ -84,11 +84,12 @@ const TYPE_SETS: [Option<&str>; 7] = [
 ];
 
 /// Likewise for [`CountedSeed::defs`].
-const DEF_SETS: [&str; 4] = [
+const DEF_SETS: [&str; 5] = [
     "counted",
     "counted (recursive)",
     "carrying its `any` table",
     "counted under an `RwLock`",
+    "cycle-capable (released through the cycle collector)",
 ];
 
 /// Likewise for [`CountedSeed::unseeded_types`] and [`CountedSeed::unseeded_defs`].
@@ -253,8 +254,10 @@ impl Cx<'_> {
             weak_roots,
             weak,
             weak_object,
-            // Not seeded: found again by each lowering from its own facts.
-            cycles: _,
+            // Seeded by its class hierarchies, which the allocation, release and free of a tracked
+            // class read (`Cx::tracked_class`): the rest no code reads (`ClosedCycles`). None
+            // where the build didn't compute the set.
+            cycles,
             // Not seeded: found again from each lowering's closures, like the weak sets.
             env_traced: _,
             weak_envs: _,
@@ -323,6 +326,7 @@ impl Cx<'_> {
                 defs(&mut recursive.iter()),
                 defs(&mut dyn_to_any.iter()),
                 defs(&mut lock_roots.iter()),
+                defs(&mut cycles.0.iter().flat_map(|c| c.roots.iter())),
             ],
             flags: flags.to_vec(),
             any_call_keys: any_call_keys.clone(),
@@ -383,6 +387,10 @@ impl Cx<'_> {
         b.recursive.extend(d(1));
         b.dyn_to_any.extend(d(2));
         b.lock_roots.extend(d(3));
+        let cycle_roots: Vec<_> = d(4).collect();
+        if !cycle_roots.is_empty() {
+            (b.cycles.0.get_or_insert_with(Default::default).roots).extend(cycle_roots);
+        }
         let flags: [&mut bool; FLAG_COUNT] = [
             &mut b.any_identity,
             &mut b.fn_identity,

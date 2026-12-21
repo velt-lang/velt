@@ -76,27 +76,91 @@ pub(in crate::lower) struct CycleCapable {
 }
 
 /// The cycle-capable blocks as the last pass closed them (`Boxing::cycles`), or `None` in a
-/// build that doesn't ask for them. Equal to any other: no code depends on them yet, so they
-/// never cost the counted-types fixed point a pass (the first pass starts from none). The
-/// collector's lowering, which will read them, compares them and seeds them
-/// (docs/internals/design/cycles.md "The collector").
+/// build that doesn't ask for them. The allocation, release and free of a tracked class read its
+/// class hierarchies (`Cx::tracked_class`), so a change of those reruns the pass, as a changed
+/// counted set does (docs/internals/design/cycles.md "The collector"). The other blocks are
+/// compared as equal: no code reads them, and the types, closures and interfaces a pass reaches
+/// may differ from the last one's without changing a release (a program with a regex took two
+/// passes more).
 ///
-/// Only the cycle report and the `perf/cycle-capable` lint (`Cx::cycle_facts`) have the pass
-/// compute them: the analysis is a stage's worth of work on a large program (2,581 instructions
-/// per source line of a debug build at 10k lines, 6,156 at 100k: the build-speed yardstick,
-/// #5278), and until the collector's lowering reads the set, every other build would do it for
-/// nothing. The facts it reads are recorded on every build all the same, so the set is the same
-/// whenever it is computed. The collector's lowering turns it on and pays for it.
+/// A pass computes them when the program has the collector (`Cx::collects_cycles`), and for the
+/// cycle report and the `perf/cycle-capable` lint (`Cx::cycle_facts`): the analysis is a stage's
+/// worth of work on a large program (2,581 instructions per source line of a debug build at 10k
+/// lines, 6,156 at 100k: the build-speed yardstick, #5278), which a program without the
+/// collector doesn't pay. The facts it reads are recorded on every build all the same, so the
+/// set is the same whenever it is computed.
 #[derive(Clone, Debug, Default)]
 pub(in crate::lower) struct ClosedCycles(pub(in crate::lower) Option<CycleCapable>);
 
 impl PartialEq for ClosedCycles {
-    fn eq(&self, _: &ClosedCycles) -> bool {
-        true
+    fn eq(&self, other: &Self) -> bool {
+        self.0.as_ref().map(|c| &c.roots) == other.0.as_ref().map(|c| &c.roots)
     }
 }
 
 impl Eq for ClosedCycles {}
+
+impl Cx<'_> {
+    /// Does the program have the cycle collector: did sema demand it (`Construct::Cycles`: live
+    /// code has a class whose fields may hold counted values)? Without it every class keeps the
+    /// release it had before the collector, and a cycle stays allocated.
+    pub(in crate::lower) fn collects_cycles(&self) -> bool {
+        let index = velt_common::std_hooks::hook_index::cycle_adopt;
+        self.hir.hooks_demanded.contains(index)
+    }
+
+    /// Is `ty` a cycle-capable class the collector tracks from its allocation (std's cycles.velt):
+    /// not yet one that is also weakly held, lock-set or freezable (their count words carry
+    /// other marks), nor one the trace glue cannot walk.
+    pub(in crate::lower) fn tracked_class(&mut self, ty: TyId) -> bool {
+        self.cycle_class(ty)
+            && self.traceable(ty)
+            && !self.lock_counted(ty)
+            && !self.freezable(ty)
+            && !self.weak_capable(ty)
+    }
+
+    /// Does the class `ty` reach a class of its own hierarchy through the static types of its
+    /// fields (an `Element` with `Element[]` children)? Not through `any`, interface values or
+    /// closures, whose contents the types don't show (a `Proxy`'s target).
+    pub(in crate::lower) fn reaches_itself_typed(&mut self, ty: TyId) -> bool {
+        let TyKind::Adt(d, _) = self.kind(ty) else {
+            return false;
+        };
+        let root = self.class_root(d);
+        let mut seen = FxHashSet::default();
+        let mut stack = self.part_types(ty);
+        while let Some(t) = stack.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            match self.kind(t) {
+                TyKind::Adt(d2, _) if self.is_class(t) && self.class_root(d2) == root => {
+                    return true;
+                }
+                TyKind::Array(e) | TyKind::Shared(e) => stack.push(e),
+                TyKind::Map(k, v) => stack.extend([k, v]),
+                _ => stack.extend(self.part_types(t)),
+            }
+        }
+        false
+    }
+
+    /// Is `ty` a class whose hierarchy the last pass closed as cycle-capable? Its release then
+    /// goes through the cycle collector's sequence (`release_cycle`), in a program that has it.
+    pub(in crate::lower) fn cycle_class(&self, ty: TyId) -> bool {
+        if !self.collects_cycles() {
+            return false;
+        }
+        match self.kind(ty) {
+            TyKind::Adt(d, _) if self.is_class(ty) => {
+                let root = self.class_root(d);
+                (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.roots.contains(&root))
+            }
+            _ => false,
+        }
+    }
+}
 
 /// The ownership graph, numbered as the walk reaches its nodes.
 #[derive(Default)]
@@ -525,6 +589,14 @@ impl Cx<'_> {
                 }
                 // A generic closure held as `unknown` (glue/vtable.rs `ClosureAny`).
                 out.push(Node::Closures(None));
+            }
+            // A class std marks `@acyclic()` (a copy-on-write tree): what its fields hold never
+            // leads back to it, so they give it no edges. A weak map entry keyed by one may still
+            // (an ephemeron's value is the program's).
+            Node::Ty(t) if self.acyclic_class(t) => {
+                if let Some(vs) = g.ephemerons.get(&t) {
+                    out.extend(vs.iter().copied().map(Node::Ty));
+                }
             }
             Node::Ty(t) => {
                 match self.kind(t) {

@@ -161,11 +161,16 @@ pub enum Construct {
     /// (std/lang/hooks/added_props.velt), which the `any` slots of object types read in such a
     /// program only (velt_vir `any_added_props.rs`). Sema sets it where it makes such a call.
     AddedProps,
+    /// A class that may hold a reference cycle (#3119): live code has a class, not marked
+    /// `@acyclic()`, with a field that may hold a counted value. Lowering routes the cycle-capable
+    /// classes it finds through std's cycle collector (std/lang/hooks/cycles.velt) only in such a
+    /// program (velt_vir `rc.rs` `release_cycle`); a program of numbers and strings never loads it.
+    Cycles,
 }
 
 impl Construct {
     /// Every construct, in bit order ([`ConstructSet`]).
-    pub const ALL: [Construct; 28] = [
+    pub const ALL: [Construct; 29] = [
         Construct::TextInt,
         Construct::TextUint,
         Construct::Format,
@@ -194,6 +199,7 @@ impl Construct {
         Construct::CFunction,
         Construct::FormatHidden,
         Construct::AddedProps,
+        Construct::Cycles,
     ];
 
     /// The construct as the ICE names it.
@@ -231,6 +237,7 @@ impl Construct {
             Construct::CFunction => "CFunction (a function converted to a CFunction<F>)",
             Construct::FormatHidden => "FormatHidden (%o in a format string)",
             Construct::AddedProps => "AddedProps (defineProperty of a property a type lacks)",
+            Construct::Cycles => "Cycles (a class whose fields may hold counted values)",
         }
     }
 

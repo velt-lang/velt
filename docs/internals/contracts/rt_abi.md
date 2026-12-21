@@ -250,23 +250,28 @@ freezable type is never in a lock set, so bits 61 and 62's read-mode meanings (`
 
 **Count word.** A counted object's count word holds, from the top: bit 63 `RC_WEAK` and bit 62
 `RC_GATED` (weak references, below; bit 62 and bit 61 are `LOCAL` and `STORED` of a lock-set
-type's read mode instead), bit 60 `RC_FROZEN` (above), bit 59 `RC_BUFFERED` (the cycle collector,
-below), and the count proper in bits 0..58 (std's `RC_COUNT`). A count at or above `RC_IMMORTAL`
+type's read mode instead), bit 60 `RC_FROZEN` (above), bit 59 `RC_BUFFERED` (reserved: no
+object carries it since the cycle collector tracks objects in sets, below), and the count proper in bits 0..58 (std's `RC_COUNT`). A count at or above `RC_IMMORTAL`
 (`1 << 40`, velt_vir `undefined_array.rs` `IMMORTAL`) marks a block that is never freed (static
 data, the `undefined` box): the cold release paths in std never write such a word (it may be
-read-only), and the cycle collector never buffers, decrements, frees or enters such a block. A
+read-only), and the cycle collector never decrements, frees or enters such a block. A
 static block with a count (a static string box) uses that count.
 
-**Cycle collector** (#3119; [cycles.md](../design/cycles.md) "The collector"; std
-`std/lang/hooks/cycles*.velt`). `RC_BUFFERED` is set while the object is a possible root in a
-task's root set (its count was left above 0 since the last collection). A uniqueness test of a
-transfer compares the whole word with 1, so a buffered object never moves to another task in
-place. The collector is reached through `cycleRelease(obj, desc) -> bool` (the cold path of a
-cycle-capable type's release, given the caller's reference: true = it was the last one of an
-unbuffered object, the caller drops and frees it; false = it was released), and finds a child's
-descriptor by its trace glue in the program's table (`cycleTableSet(at, n)`: `n` pairs `(trace,
-descriptor)` sorted by trace). A descriptor is four words: trace glue, dispose glue (0: none),
-field drop glue, free glue; the last three take the object as one 64-bit word.
+**Cycle collector** (#3119; [cycles.md](../design/cycles.md) "Tracked sets"; std
+`std/lang/hooks/cycles*.velt`). An object of a tracked cycle-capable class (velt_vir
+`boxing/cycles.rs` `tracked_class`) has a 16-byte header: before its count word, the address of
+its slot in its owner's tracked set, or all ones (`UNTRACKED`) in none. Allocation writes
+`UNTRACKED` and zeroes the payload (a collection may reach the object through a field before its
+constructor has written the others). Its release is the plain one with no other mark in the count
+word: a count of 1 is the last reference; any other is decremented, and an object found
+`UNTRACKED` then joins the running owner's set through `cycleAdopt(obj, desc)` (cold, may
+collect). Its free, and a transfer that moves it in place to another task, empties its slot
+inline: the slot's first word (its object) is set to 0, and a moved object's slot word to
+`UNTRACKED`. A slot is four words: object, descriptor, a count used by collections, and the set.
+The collector finds a child's descriptor by its trace glue in the program's table
+(`cycleTableSet(at, n)`: `n` pairs `(trace, descriptor)` sorted by trace). A descriptor is four
+words: trace glue, dispose glue (0: none), field drop glue, free glue; the last three take the
+object as one 64-bit word.
 
 **The vtable word.** An object whose class has a vtable (its first field, which `Callee::Virtual`
 calls and the drop glue of a class with subclasses read; hir_encodings.md) gets that word from its

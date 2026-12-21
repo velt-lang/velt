@@ -666,9 +666,19 @@ fn live_types_of(cx: &mut Ctx, mut todo: Vec<TyId>, mut adts: Vec<DefId>) {
         if let Some(a) = cx.adt(d) {
             todo.extend(a.fields.iter().map(|f| f.ty));
             todo.extend(a.base);
+            // A class whose fields may hold counted values may hold a reference cycle: lowering
+            // releases the cycle-capable ones through std's collector (velt_vir `rc.rs`
+            // `release_cycle`). Not one std marks `@acyclic()` (a copy-on-write tree).
+            let cycles = cx.lazy.live.present & Construct::Cycles.bit() == 0
+                && a.kind == crate::hir::AdtKind::Class
+                && a.fields.iter().any(|f| may_hold_counted(cx, f.ty))
+                && !crate::decorators::acyclic::marked(cx, d);
             // A `weak` field's reads, writes and drop call the weak core's hooks (`weak_fields`).
             if a.fields.iter().any(|f| f.weak) {
                 cx.lazy.live.present |= Construct::Weak.bit();
+            }
+            if cycles {
+                cx.lazy.live.present |= Construct::Cycles.bit();
             }
             // The `Proxy` class: a typed proxy's view of an object (velt_vir `any_view.rs`).
             if constructs::def_name(cx, d).as_deref() == Some(constructs::PROXY_CLASS) {
@@ -762,6 +772,9 @@ pub(crate) use units_walk::{
     walk_throws, walks, UnitsWalked,
 };
 use walk::{walk_def, walk_expr};
+#[path = "live_counted.rs"]
+mod counted;
+use counted::may_hold_counted;
 
 #[cfg(test)]
 #[path = "live_tests.rs"]
