@@ -95,6 +95,16 @@ function shapes() {
   e += "ab";
   e += "cd";
   console.log(e);
+  // One-byte literals: onto the empty string, a literal's text, and a copy of a buffer.
+  let f = "";
+  f += "!";
+  f += "?";
+  let g = "lit";
+  g += "!";
+  let h = grow(2);
+  const k = h;
+  h += "!";
+  console.log(f, g, h, k);
 }
 
 shared();
