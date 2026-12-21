@@ -1,0 +1,44 @@
+// A conversion out of `any` to an object type with a typed record member, caught in the same
+// function, in a program whose proxy traps throw: the conversion checks the record's values
+// (#5294), and that check's walk of the source runs the traps. It stopped the compiler (#5422):
+// the check could throw, and lowering called it as a call that cannot. A trap that throws during
+// the check leaves the record to its reads, which see only what the program reads, as in Node.
+// Valid TypeScript: the output is Node's.
+interface Item {
+  name: string;
+  props: Record<string, number>;
+}
+function read(x: any): string {
+  try {
+    const n = x as Item;
+    return `${n.name} ${n.props.a}`;
+  } catch (e) {
+    return `caught ${(e as Error).message}`;
+  }
+}
+function main() {
+  // Its trap throws for "b" only, which the check reads and the program doesn't.
+  const failing = new Proxy({ a: 1, b: 2 }, {
+    get(t, k) {
+      if (k === "b") {
+        throw new Error("no b");
+      }
+      return (t as any)[k];
+    },
+  });
+  const noKeys = new Proxy({ a: 2 }, {
+    ownKeys(t) {
+      throw new Error("no keys");
+    },
+  });
+  const doubled = new Proxy({ a: 3 }, {
+    get(t, k) {
+      return (t as any)[k] * 2;
+    },
+  });
+  console.log(read({ name: "plain", props: { a: 4 } }));
+  console.log(read({ name: "get", props: failing }));
+  console.log(read({ name: "keys", props: noKeys }));
+  console.log(read({ name: "doubled", props: doubled }));
+}
+main();

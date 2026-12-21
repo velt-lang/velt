@@ -146,17 +146,24 @@ export function recordViewSyncAll<V>(s: RecordViewSource): Map<string, V> {
  * At a conversion to a typed view (`Record<string, V>`) whose `TypeError` a `catch` takes
  * (velt_vir record_view.rs `record_view_make`, #5294): each of the source's values converted to
  * `V` once, as a read converts it; `undefined`, or the message of the first that is not a `V`.
- * A value written to the source later is converted where it is read.
+ * A value written to the source later is converted where it is read. Reading the source may run
+ * the program's code (a proxy's trap, a getter): when that throws, the check gives up and answers
+ * `undefined`, so the view stays lazy and the error comes from the read that reaches it, as in
+ * Node. So the check throws nothing: lowering calls it as a call that cannot throw (#5422).
  */
 export function recordViewCheck<V>(s: RecordViewSource): any {
   const m: Map<string, V> = new Map();
-  for (const [k, v] of Object.entries(s.target)) {
-    try {
-      m.set(k, v as V);
-    } catch (e) {
-      const msg: any = (e as Error).message;
-      return msg;
+  try {
+    for (const [k, v] of Object.entries(s.target)) {
+      try {
+        m.set(k, v as V);
+      } catch (e) {
+        const msg: any = (e as Error).message;
+        return msg;
+      }
     }
+  } catch (e) {
+    return undefined;
   }
   return undefined;
 }
