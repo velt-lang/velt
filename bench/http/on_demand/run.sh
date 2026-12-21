@@ -104,5 +104,5 @@ for r in $(seq "$ROUNDS"); do
   wait $load 2>/dev/null
   echo "run=$r$line"
   kill -- -$pid
-  wait $pid 2>/dev/null
+  wait $pid 2>/dev/null || true
 done
