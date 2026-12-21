@@ -1,0 +1,11 @@
+// `/plaintext` with the idle timeout off, so connections held open stay open while they are
+// counted (run.sh). Usage: server <port>.
+import { serve } from "http-server";
+
+async function main() {
+  const port = parseInt(process.argv[process.argv.length - 1]);
+  const server = await serve({ port: port, idleTimeout: 600000 }, async (req: Request) => {
+    return new Response("Hello, World!");
+  });
+  console.log(`listening on http://127.0.0.1:${server.port}`);
+}
