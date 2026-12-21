@@ -373,3 +373,39 @@ fn a_generator_that_makes_no_module_is_asked_once() {
     assert_eq!(d.requests.len(), 2);
     assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
 }
+
+/// `console.log(f, x)` with a format string known only as the program runs loads std's writer of
+/// the line, `%j` included, which writes JSON through std's walk of an `any`: no generated
+/// function is asked for, so the program is checked once and no generator runs (#5249; it was
+/// `JSON.stringify` of an `any`, whose writer is generated, in every program with such a line).
+#[test]
+fn a_line_formatted_as_the_program_runs_asks_for_no_generated_function() {
+    // This loader has no load callback: the module of `%j`'s hook (`jsonAny`), which a build's
+    // loader serves when the line's writer asks for it, is imported.
+    let src = "import \"velt/prelude/json/json_any\";\nfunction show(f: string) {\n  \
+               console.log(f, [1]);\n}\nfunction main() {\n  show(\"%j\");\n}\n";
+    let l = load_src(src);
+    let (out, diags) = velt_sema::check_generating(
+        &l.modules,
+        l.root,
+        CheckOptions::default(),
+        &GenInput::default(),
+        &[],
+        None,
+        None,
+    );
+    assert!(diags.iter().all(|d| !d.is_error()), "{}", l.render(&diags));
+    match out {
+        Some(Checked::Program(_)) => {}
+        Some(Checked::Demand(d)) => {
+            let asked: Vec<String> = (d.requests.iter())
+                .map(|r| {
+                    let f = &d.functions[r.function];
+                    format!("{}::{}", f.generator, f.function)
+                })
+                .collect();
+            panic!("generated functions asked for: {asked:?}");
+        }
+        other => panic!("not a checked program: {other:?}"),
+    }
+}
