@@ -218,6 +218,7 @@ mod quiet;
 mod rc;
 mod receiver;
 mod record_routed;
+mod record_shaped;
 mod record_view;
 mod record_view_drop;
 mod record_view_own;

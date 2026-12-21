@@ -168,6 +168,7 @@ table! {
     lang_hooks_proxy_json => "lang/hooks/proxy_json",
     lang_hooks_proxy_record => "lang/hooks/proxy_record",
     lang_hooks_record => "lang/hooks/record",
+    lang_hooks_record_shaped => "lang/hooks/record_shaped",
     lang_hooks_sched => "lang/hooks/sched",
     lang_hooks_sched_all => "lang/hooks/sched_all",
     lang_hooks_sched_blocking => "lang/hooks/sched_blocking",

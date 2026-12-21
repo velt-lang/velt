@@ -133,6 +133,7 @@ impl<'h> Cx<'h> {
             callees: vec![],
             callee_ids: FxHashMap::default(),
             str_objects: FxHashMap::default(),
+            shapes_made: FxHashMap::default(),
             symbol_records: Default::default(),
             boxing,
             facts: Default::default(),
