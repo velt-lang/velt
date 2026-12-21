@@ -1,0 +1,71 @@
+//! Workers that start on demand (std/lang/hooks/sched_workers.velt `startNext`, #5224): an idle
+//! program with several workers configured runs worker 0 and the monitor only; a task pinned to
+//! a worker starts it (and those before it); tasks that compute behind each other start helpers.
+//! Linux only: the program counts its threads in `/proc/self/status`.
+#![cfg(target_os = "linux")]
+
+mod no_window;
+mod sched_workers_support;
+mod test_dir;
+
+use sched_workers_support::{build_and_run, has_threads};
+
+const PROGRAM: &str = r#"import { readFileSync } from "velt/fs";
+import { workerCount, currentWorker } from "velt/task";
+
+function threads(): string {
+  for (const line of readFileSync("/proc/self/status").split("\n")) {
+    if (line.startsWith("Threads:")) {
+      return line.substring(8).trim();
+    }
+  }
+  return "?";
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function busy(): Promise<i64> {
+  const until = Date.now() + 150;
+  let x = 0;
+  while (Date.now() < until) {
+    x++;
+  }
+  return currentWorker();
+}
+
+async function main() {
+  await sleep(50);
+  console.log(`idle: workers ${workerCount()}, threads ${threads()}`);
+  const at = await spawn((async () => currentWorker())(), { worker: 5 });
+  console.log(`pinned to 5 ran on ${at}, threads ${threads()}`);
+  const tasks: Promise<i64>[] = [];
+  for (let i = 0; i < 6; i++) {
+    tasks.push(spawn(busy()));
+  }
+  const seen = new Set<i64>();
+  for (const t of tasks) {
+    seen.add(await t);
+  }
+  console.log(`computing tasks spread: ${seen.size > 1}`);
+}
+"#;
+
+#[test]
+fn workers_start_when_work_needs_them() {
+    if !has_threads() {
+        return;
+    }
+    let dir = test_dir::TestDir::new();
+    let (code, out) = build_and_run(dir.path(), "on_demand", PROGRAM, "8");
+    assert_eq!(
+        (code, out.as_str()),
+        (
+            0,
+            // Idle: worker 0 and the monitor. Pinned to worker 5: workers 0-5 and the monitor.
+            "idle: workers 8, threads 2\npinned to 5 ran on 5, threads 7\ncomputing tasks spread: true\n"
+        ),
+        "on_demand"
+    );
+}

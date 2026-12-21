@@ -13,6 +13,7 @@ import * as al from "./sched_all";
 import * as pt from "./program_thread";
 import * as dbg from "./sched_debug";
 import * as end from "./sched_end";
+import * as ex from "./sched_exit";
 import * as io from "./sched_io";
 import * as ld from "./sched_lead";
 import * as lk from "./sched_lock";
@@ -261,23 +262,89 @@ function startWorkers(e: usize): void {
     m.st32(w + t.E_PARK, 1);
     m.st(ws + 8 * i, w);
   }
-  if (n > 1 && processEnv("VELT_SCHED_LEAD") === "1") {
+  const lead = n > 1 && processEnv("VELT_SCHED_LEAD") === "1";
+  if (lead) {
     // One idle worker waits for every worker's I/O (sched_lead.velt), only when asked for: on a
     // machine whose cores are busy with other processes, each event of a sleeping worker waited
     // for that one thread to get a core, then often for the worker too (#4540).
     ld.setUp(e, n);
   }
-  for (let i: usize = 1; i < n; i++) {
-    if (!startThread(t.worker(i))) {
-      break;
+  // On demand: worker 0 alone until there is work for another (`startNext`), which the monitor
+  // sees when nothing else does (a stalled worker 0). The lead's idle worker waits for every
+  // worker's I/O (sched_lead.velt): with it, all start now.
+  const demand = n > 1 && monitor && !lead;
+  if (demand) {
+    m.st(e + t.E_COUNT, n);
+  } else {
+    for (let i: usize = 1; i < n; i++) {
+      if (!startThread(t.worker(i))) {
+        break;
+      }
+      m.st(e + t.E_COUNT, i + 1);
     }
-    m.st(e + t.E_COUNT, i + 1);
   }
-  m.swap(e + t.E_STARTED, m.ld(e + t.E_COUNT));
+  m.swap(e + t.E_STARTED, demand ? 1 : m.ld(e + t.E_COUNT));
   if (monitor) {
     mon.start(e);
   }
   dbg.start(e);
+}
+
+/**
+ * Taken while a thread starts the next worker (`startNext`): one start at a time, from any
+ * worker or the monitor.
+ */
+const STARTING = new Atomic<u32>(0);
+/** A worker's thread failed to start: no other starts on demand from then on. */
+const NO_MORE = new Atomic<u32>(0);
+
+/**
+ * Starts the thread of the next worker (index `E_STARTED` of worker 0's block `g`) when that is
+ * below `limit` (`E_COUNT`: the workers configured; with the spares, `E_COUNT + mon.SPARES`), at
+ * the monitor's tick `ticks`: its block, or 0 when all up to `limit` run, an exit is due, another
+ * thread starts one now (unless `wait`: then this one waits for it and looks again) or no thread
+ * starts. The workers configured start on demand, the first time one is needed: to take what a
+ * busy or stalled worker offers (sched_spread.velt `helperOrNew`), or a task pinned to it
+ * (sched.velt `schedPinned`). An idle program runs worker 0 and the monitor only, and keeps the
+ * other workers' stacks and memory out of its resident set (#5224).
+ */
+export function startNext(g: usize, limit: usize, ticks: usize, wait: bool): usize {
+  if (NO_MORE.load("relaxed") !== 0) {
+    return 0;
+  }
+  while (STARTING.compareExchange(0, 1, "acquire", "relaxed") !== 0) {
+    if (!wait) {
+      return 0;
+    }
+    m.yieldCore();
+  }
+  const i = m.load(g + t.E_STARTED);
+  if (i >= limit || NO_MORE.load("relaxed") !== 0) {
+    STARTING.store(0, "release");
+    return 0;
+  }
+  const w = t.worker(i);
+  // Not stalled before its first poll, and its spread's window starts now.
+  m.st(w + t.E_PROGRESS, ticks);
+  m.st(w + t.E_W_START, sp.now());
+  m.swap(g + t.E_STARTED, i + 1);
+  // Counted started, then the exit looked at, against the exit's store, then its read of the count
+  // (sched_exit.velt `handToMain`): either the worker gets `EXIT_DUE` or it never starts.
+  const ok = !ex.exitDue() && startThread(w);
+  if (!ok) {
+    // No thread: asleep for good and away (no helper's choice falls on it), as far as the
+    // others can tell.
+    m.store32(w + t.E_RETIRED, t.R_AWAY);
+    m.store32(w + t.E_PARK, 1);
+    NO_MORE.store(1, "relaxed");
+  }
+  STARTING.store(0, "release");
+  return ok ? w : 0;
+}
+
+/** Did a worker's thread fail to start (`startNext`)? Then no other starts on demand. */
+export function startFailed(): bool {
+  return NO_MORE.load("relaxed") !== 0;
 }
 
 /** Starts the thread of worker block `w`: whether it started. */

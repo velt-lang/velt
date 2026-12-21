@@ -189,6 +189,7 @@ export function schedPinned(worker: i64): void {
       `spawn: worker ${worker} is out of range (the runtime has ${n} worker${n === 1 ? "" : "s"})`,
     );
   }
+  startUpTo(m.ld(e + t.E_MAIN), worker as usize);
   if (fg.foreign()) {
     // Its spawn is made for worker 0's block, whose own next spawn this pin isn't.
     fg.pinNext(worker as usize);
@@ -197,7 +198,45 @@ export function schedPinned(worker: i64): void {
   m.st(e + t.E_PIN, (worker as usize) + 1);
 }
 
-/** `workerCount()`: the workers running (fixed once the executor starts). */
+/**
+ * Starts the workers up to worker `i` that have not started (they start on demand:
+ * sched_workers.velt `startNext`), before a task is pinned to it. One that cannot start ends
+ * the program as a pin out of range does: its tasks would never run.
+ */
+function startUpTo(g: usize, i: usize): void {
+  if (i < m.load(g + t.E_STARTED) && !workers.startFailed()) {
+    return;
+  }
+  startUpToSlow(g, i);
+}
+
+@noInline
+function startUpToSlow(g: usize, i: usize): void {
+  while (i >= m.load(g + t.E_STARTED) && !workers.startFailed()) {
+    workers.startNext(g, i + 1, m.load(g + t.E_TICKS), true);
+  }
+  // A worker whose thread did not start is away for good (`startNext`); so is every one after it.
+  const w = t.worker(i);
+  if (i < m.load(g + t.E_STARTED) && (m.load32(w + t.E_RETIRED) & t.R_AWAY) !== t.R_AWAY) {
+    return;
+  }
+  if (ex.exitDue()) {
+    // The program ends: no task runs any more.
+    return;
+  }
+  let n: usize = 0;
+  while (
+    n < m.load(g + t.E_STARTED) && (m.load32(t.worker(n) + t.E_RETIRED) & t.R_AWAY) !== t.R_AWAY
+  ) {
+    n++;
+  }
+  panic(`spawn: worker ${i} is out of range (the runtime has ${n} worker${n === 1 ? "" : "s"})`);
+}
+
+/**
+ * `workerCount()`: the workers configured (fixed once the executor starts; their threads start on
+ * demand, sched_workers.velt `startNext`).
+ */
 export function schedWorkerCount(): u64 {
   return m.ld(m.ld(exec() + t.E_MAIN) + t.E_COUNT) as u64;
 }
