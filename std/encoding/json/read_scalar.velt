@@ -1,0 +1,30 @@
+// velt/encoding/json (internal): the scalars a generated `readJson` reads, each a value or the
+// failure the decoder reports for it: one call where the generated code had a test and a read.
+
+import { Reader } from "velt/encoding/json/reader";
+import { readerReadBool } from "velt/encoding/json/reader_ops";
+import { JsonFail, jsonFailed } from "velt/encoding/json/fail";
+
+/** A JSON number as `f64`, or the failure "number". */
+export function readJsonF64(r: Reader): f64 throws JsonFail {
+  if (!r.readF64()) {
+    throw jsonFailed("number");
+  }
+  return r.lastF64();
+}
+
+/** A JSON string, or the failure "string". */
+export function readJsonString(r: Reader): string throws JsonFail {
+  if (!r.readString()) {
+    throw jsonFailed("string");
+  }
+  return r.value();
+}
+
+/** `true` or `false`, or the failure "boolean". */
+export function readJsonBool(r: Reader): bool throws JsonFail {
+  if (!readerReadBool(r)) {
+    throw jsonFailed("boolean");
+  }
+  return r.lastI64() != 0;
+}

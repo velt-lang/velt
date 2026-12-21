@@ -4,7 +4,12 @@
 import { Model, Output, Type } from "velt/generate";
 import { hiddenKey, isIdentifier } from "velt/encoding/json/generate/facts";
 import { choices, messageQuote, recordKeys } from "velt/encoding/json/generate/choice";
-import { readInto, readNullable, utf8Length } from "velt/encoding/json/generate/read_value";
+import {
+  readInto,
+  readNullable,
+  scalarRead,
+  utf8Length,
+} from "velt/encoding/json/generate/read_value";
 
 /** The body of `readJson<T>` for a `Map<string, V>`: each member `set` in document order. */
 export function readMap(out: Output, model: Model, t: Type): void {
@@ -194,6 +199,9 @@ export function readObject(out: Output, model: Model, t: Type): void {
   if (n > 0) {
     out.line(`const len = r.keyLength();`);
   }
+  // One `if`/`else if` per key; a key read goes on to the key order's bookkeeping, written once
+  // after them (the field's index is in `at`).
+  let first = true;
   for (let i: i64 = 0; i < n; i++) {
     const f = fields[i];
     if (hiddenKey(f)) {
@@ -203,25 +211,37 @@ export function readObject(out: Output, model: Model, t: Type): void {
     const name = out.literal(f.name);
     // The key's length in UTF-8 bytes, as the reader counts it.
     const bytes = utf8Length(f.name);
-    out.line(`if (len == ${bytes} && r.keyIs(${name})) {`);
+    out.line(`${first ? "if" : "} else if"} (len == ${bytes} && r.keyIs(${name})) {`);
+    first = false;
     out.line(`at = ${i};`);
+    const scalar = scalarRead(model, f.type);
     if (f.optional && model.type(f.type).kind != "option") {
       readNullable(out, model, f.type, true, `${out.typeName(f.type)} | undefined`, "v");
+      out.line(`f${i} = v;`);
+    } else if (scalar.length > 0) {
+      out.line(`f${i} = ${scalar};`);
     } else {
       readInto(out, model, f.type, "v");
+      out.line(empty[i] == "seen" ? `f${i} = true;` : `f${i} = v;`);
     }
-    out.line(empty[i] == "seen" ? `f${i} = true;` : `f${i} = v;`);
-    if (own) {
-      out.line(
-        `if ((got & ${1 << i}) == 0) { got = got | ${1 << i}; ord = ord | (${i} << sh); sh += 4; }`,
-      );
-    }
-    out.line(`continue;`);
-    out.line(`}`);
   }
   // An unknown key: its value is skipped (a malformed one fails at `.<key>`; with unknown keys
   // rejected, any does).
-  out.line(`if (!readerSkipUnknown(r)) { throw new JsonFail("value", "." + r.key()); }`);
+  const skip = `if (!readerSkipUnknown(r)) { throw new JsonFail("value", "." + r.key()); }`;
+  if (first) {
+    out.line(skip);
+  } else {
+    out.line(`} else {`);
+    out.line(skip);
+    if (own) {
+      out.line(`continue;`);
+    }
+    out.line(`}`);
+    if (own) {
+      out.line(`const bit: u64 = 1 << (at as u64);`);
+      out.line(`if ((got & bit) == 0) { got = got | bit; ord = ord | ((at as u64) << sh); sh += 4; }`);
+    }
+  }
   out.line(`}`);
   const props: string[] = [];
   const segs: string[] = [];

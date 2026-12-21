@@ -46,19 +46,40 @@ export function intRange(repr: string): string[] {
 }
 
 /**
+ * The expression that reads a value of type `id` when it is a float, a string or a boolean, with
+ * the decoder's failure for it (velt/encoding/json/read_scalar): one call where the code had a
+ * test and a read. Empty for other types.
+ */
+export function scalarRead(model: Model, id: i64): string {
+  const t = model.type(id);
+  if (t.kind == "number" && (t.repr == "f64" || t.repr == "f32")) {
+    return t.repr == "f32" ? "readJsonF64(r) as f32" : "readJsonF64(r)";
+  }
+  if (t.kind == "string") {
+    return "readJsonString(r)";
+  }
+  if (t.kind == "boolean") {
+    return "readJsonBool(r)";
+  }
+  return "";
+}
+
+/**
  * Writes the code that reads a value of type `id` into a new local `name`, throwing a
  * `JsonFail` for the value itself (the code around it adds the value's path segment).
  */
 export function readInto(out: Output, model: Model, id: i64, name: string): void {
   const t = model.type(id);
   const k = t.kind;
+  const scalar = scalarRead(model, id);
+  if (scalar.length > 0) {
+    out.line(`const ${name} = ${scalar};`);
+    return;
+  }
   if (k == "number") {
     const repr = t.repr;
     const what = out.literal(repr);
-    if (repr == "f64" || repr == "f32") {
-      out.line(`if (!r.readF64()) { throw jsonFailed("number"); }`);
-      out.line(`const ${name} = r.lastF64()${repr == "f32" ? " as f32" : ""};`);
-    } else if (repr == "u64") {
+    if (repr == "u64") {
       // `readU64` checks `[0, 2^64)` and leaves the bits in `lastI64`.
       out.line(`if (!readerReadU64(r)) { throw jsonFailed("u64"); }`);
       out.line(`const ${name} = r.lastI64() as u64;`);
@@ -74,12 +95,6 @@ export function readInto(out: Output, model: Model, id: i64, name: string): void
       out.line(`if (${tests.join(" || ")}) { throw jsonFailed(${what}); }`);
       out.line(`const ${name} = r.lastI64()${repr == "i64" ? "" : ` as ${repr}`};`);
     }
-  } else if (k == "boolean") {
-    out.line(`if (!readerReadBool(r)) { throw jsonFailed("boolean"); }`);
-    out.line(`const ${name} = r.lastI64() != 0;`);
-  } else if (k == "string") {
-    out.line(`if (!r.readString()) { throw jsonFailed("string"); }`);
-    out.line(`const ${name} = r.value();`);
   } else if (k == "option") {
     readOption(out, model, t, name);
   } else if (k == "literal" || k == "enum" || (k == "union" && choices(model, t).length > 0)) {
