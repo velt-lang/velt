@@ -11,8 +11,9 @@
 //! - **The parameter only reads** ([`reads_only`]): every use of it is a field or element read,
 //!   an argument of an intrinsic that reads it, or an argument passed on to a parameter that only
 //!   reads in turn; or a use of a value of a plain type (a number, a string, a union of those)
-//!   read out of it. A test of a field for `null` reads it, and `p.f!` is the place `p.f` again
-//!   (std's `Record` tests and reads its map, made at its first write). It is not captured, assigned, returned, stored, compared or made dynamic.
+//!   read out of it. A test of a field for `null` reads it (std's `Record` tests whether it has
+//!   made its map, at its first write, then reads the field narrowed). It is not captured,
+//!   assigned, returned, stored, compared or made dynamic.
 //! - **What the call may run** ([`reach`]): the callee, the functions it calls directly, and the
 //!   closures and functions given as arguments, where a call through a function value is a call
 //!   through a function-typed parameter of the function making it that nothing assigns (so its
@@ -337,7 +338,6 @@ impl Uses {
             E::Local(l, _) => *l == self.local,
             E::Field { base, .. } | E::Index { base, .. } => self.rooted(base),
             E::UnwrapSome(x, _) | E::UnwrapVariant { expr: x, .. } | E::Upcast(x) => self.rooted(x),
-            E::Match { .. } => unwrapped(e).is_some_and(|(x, _)| self.rooted(x)),
             _ => false,
         }
     }
@@ -388,36 +388,6 @@ fn tests_only(p: &Pat) -> bool {
     }
 }
 
-/// The local a pattern binds an option's payload to without moving it (`Some(l)`, by borrow or
-/// by copy), if it does only that.
-fn borrowed(p: &Pat) -> Option<LocalId> {
-    match &p.kind {
-        PatKind::Some(inner) => borrowed(inner),
-        PatKind::Binding(l, UseMode::Borrow | UseMode::Copy) => Some(*l),
-        _ => None,
-    }
-}
-
-/// `x!` (`match x { Some(l) => l, null => panic(…) }`): the payload of its scrutinee, a place
-/// again, if `e` is such a match; with the mode the arm uses the payload in.
-fn unwrapped(e: &Expr) -> Option<(&Expr, UseMode)> {
-    let E::Match { scrutinee, arms } = &e.kind else {
-        return None;
-    };
-    let mut payload = None;
-    for a in arms {
-        if a.guard.is_some() {
-            return None;
-        }
-        match (borrowed(&a.pat), &a.body.kind) {
-            (Some(l), E::Local(b, m)) if *b == l && payload.is_none() => payload = Some(*m),
-            (None, _) if tests_only(&a.pat) => {}
-            _ => return None,
-        }
-    }
-    Some((scrutinee, payload?))
-}
-
 /// Does intrinsic `i` keep its argument, or tell it apart by identity: a share of it, a key or
 /// hash of it, an identity test, or its address as a value?
 fn keeps(i: crate::hir::Intrinsic) -> bool {
@@ -445,7 +415,6 @@ fn place_mode(e: &Expr) -> Option<UseMode> {
     match &e.kind {
         E::Local(_, m) | E::Field { mode: m, .. } | E::Index { mode: m, .. } => Some(*m),
         E::UnwrapSome(_, m) | E::UnwrapVariant { mode: m, .. } => Some(*m),
-        E::Match { .. } => unwrapped(e).map(|(_, m)| m),
         _ => None,
     }
 }

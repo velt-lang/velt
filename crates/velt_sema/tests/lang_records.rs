@@ -175,8 +175,9 @@ fn copy_given_to(body: &str) -> String {
 #[test]
 fn a_record_copy_given_to_a_callee_that_only_reads_it_is_accepted() {
     // Each of these reads goes through std's `Record`, whose map is made at its first write: the
-    // reads test it for `null` and read it with `!`, which read the record.
+    // reads test it for `null` (a read of the record), then read it narrowed.
     for body in [
+        "let s = \"\"; for (const k in obj) s += k; return s;",
         "return Object.entries(obj).map(([k, v]) => k + \"=\" + String(v)).join(\" \");",
         "return Object.keys(obj).join(\",\");",
         "return Object.values(obj).join(\",\");",

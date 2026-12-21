@@ -90,9 +90,9 @@ import {
  * (array-index keys first, ascending, then insertion order).
  */
 export class Record<K, V> {
-  // Field 0: the entries, a map made by the first use (`map()`): a shaped record, an empty one
-  // and a spread copy of a shaped one have none (null). The JSON and formatting glue read it
-  // directly, in the order `[RECORD_POSITIONS]` gives, null as no entries.
+  // Field 0: the entries, a map made by the first write (`[RECORD_MAP]`): a shaped record, an
+  // empty one and a spread copy of a shaped one have none (null). The JSON and formatting glue
+  // read it directly, in the order `[RECORD_POSITIONS]` gives, null as no entries.
   private entries: Map<K, V> | null = null;
   // Field 1: a key that is an array index was added (or decoded), so the entries may not be in
   // JavaScript's order (`[RECORD_PERM]`).
@@ -121,15 +121,12 @@ export class Record<K, V> {
   // The methods that read fields 2 and 3 are in std/lang/record/symbols.velt, which a
   // program loads only when it mentions symbols or property definitions.
 
-  /** The map of the entries (field 0), made by the first use. */
-  private map(): Map<K, V> {
-    if (this.entries == null) {
-      this.entries = new Map();
-    }
-    return this.entries!;
-  }
-
-  /** Field 0 made when the record has none: the glue that reads it directly calls this first. */
+  /**
+   * Field 0 made when the record has none: a write calls this first, then uses the field in
+   * place, narrowed by a null test, and the glue that reads the field directly calls it too.
+   * Never `this.entries!` or a method returning the map: either shares the map, and one share
+   * counts every map of the program and boxes the arrays in it.
+   */
   [RECORD_MAP]() {
     if (this.entries == null) {
       this.entries = new Map();
@@ -139,11 +136,7 @@ export class Record<K, V> {
   /** `r`'s string-keyed entries (the hook `recordEntriesOf`; static: in no `any` table). */
   static [RECORD_ENTRIES_OF]<RK, RV>(r: Record<RK, RV>): Map<RK, RV> {
     recordViewSync(r);
-    const m = r.entries;
-    if (m == null) {
-      return new Map();
-    }
-    return m;
+    return r.entries != null ? r.entries : new Map();
   }
 
   /** `r[k]` / `r.name` of an open record: the value, or `undefined` (the compiler calls it). */
@@ -154,7 +147,7 @@ export class Record<K, V> {
     if (recordShapedIs(this)) {
       return recordShapedGet(this, key);
     }
-    return this.entries == null ? undefined : this.entries!.get(key);
+    return this.entries != null ? this.entries.get(key) : undefined;
   }
 
   /** The symbol key `key` set to `value` (a spread's copy; the table made by the first). */
@@ -171,7 +164,10 @@ export class Record<K, V> {
 
   /** A literal-key record holds every key (sema checks literals; JSON checks documents). */
   [RECORD_AT](key: K): V {
-    return this.entries![MAP_AT](key);
+    if (this.entries == null) {
+      panic("ICE: Record[RECORD_AT] of a record with no entries");
+    }
+    return this.entries[MAP_AT](key);
   }
 
   /** `r[k] = v` / `r.name = v` (the compiler calls it). */
@@ -191,11 +187,13 @@ export class Record<K, V> {
       }
       recordUnshape(this);
     }
-    const m = this.map();
-    const n = m.size;
-    m.set(key, value);
-    if (m.size != n && !this.unordered) {
-      this.unordered = m[MAP_NEWEST_KEY_DIGIT]() && arrayIndex(`${key}`) >= 0;
+    this[RECORD_MAP]();
+    if (this.entries != null) {
+      const n = this.entries.size;
+      this.entries.set(key, value);
+      if (this.entries.size != n && !this.unordered) {
+        this.unordered = this.entries[MAP_NEWEST_KEY_DIGIT]() && arrayIndex(`${key}`) >= 0;
+      }
     }
   }
 
@@ -216,7 +214,7 @@ export class Record<K, V> {
     if (this.entries == null) {
       return;
     }
-    for (const k of this.entries!.keys()) {
+    for (const k of this.entries.keys()) {
       if (arrayIndex(`${k}`) >= 0) {
         this.unordered = true;
         return;
@@ -234,10 +232,10 @@ export class Record<K, V> {
       return [];
     }
     const at = this[RECORD_PERM]();
-    if (at.length == 0) {
+    if (at.length == 0 || this.entries == null) {
       return at;
     }
-    const live = this.entries![MAP_LIVE_POSITIONS]();
+    const live = this.entries[MAP_LIVE_POSITIONS]();
     const out: usize[] = [];
     for (const i of at) {
       out.push(live[i]);
@@ -256,7 +254,7 @@ export class Record<K, V> {
       return true;
     }
     if (this.entries != null) {
-      this.entries!.delete(key);
+      this.entries.delete(key);
     }
     return true;
   }
@@ -272,7 +270,7 @@ export class Record<K, V> {
       return;
     }
     if (this.entries != null) {
-      mapDeleteFresh(this.entries!, key);
+      mapDeleteFresh(this.entries, key);
     }
   }
 
@@ -284,7 +282,10 @@ export class Record<K, V> {
   [RECORD_UNSHAPE]() {
     const s = recordShapedOf<K, V, RecordShaped<V>>(this);
     recordShapedClear(this);
-    recordShapedFill(this.map(), s);
+    this[RECORD_MAP]();
+    if (this.entries != null) {
+      recordShapedFill(this.entries, s);
+    }
   }
 
   /** Whether the record has the key `key` (the compiler calls it for `k in r`). */
@@ -295,7 +296,7 @@ export class Record<K, V> {
     if (recordShapedIs(this)) {
       return recordShapedHas(this, key);
     }
-    return this.entries != null && this.entries!.has(key);
+    return this.entries != null && this.entries.has(key);
   }
 
   /**
@@ -337,8 +338,13 @@ export class Record<K, V> {
       // From a view, as in Node: its own keys, then each key's descriptor, value and write.
       recordCopyFromView(this, other);
     } else {
-      const copied =
-        !recordViewIs(this) && (other.entries == null || mapCopyFrom(this.map(), other.entries!));
+      let copied = !recordViewIs(this) && other.entries == null;
+      if (!recordViewIs(this) && other.entries != null) {
+        this[RECORD_MAP]();
+        if (this.entries != null && other.entries != null) {
+          copied = mapCopyFrom(this.entries, other.entries);
+        }
+      }
       if (copied) {
         // Into a record that never held a key: the same entries, order and array-index keys.
         this.unordered = this.unordered || other.unordered;
@@ -389,12 +395,15 @@ export class Record<K, V> {
   /** The number of keys. */
   [RECORD_SIZE](): usize {
     recordViewSync(this);
-    return this.entries == null ? 0 : this.entries!.size;
+    return this.entries != null ? this.entries.size : 0;
   }
 
   /** `Object.create(null)`: this record has no prototype (marked in its map). */
   [RECORD_MARK_NULL_PROTO]() {
-    this.map()[MAP_MARK_NULL_PROTO]();
+    this[RECORD_MAP]();
+    if (this.entries != null) {
+      this.entries[MAP_MARK_NULL_PROTO]();
+    }
   }
 
   /**
@@ -406,7 +415,7 @@ export class Record<K, V> {
     if (!recordShapedIs(this)) {
       recordViewSync(this);
     }
-    return this.entries != null && this.entries![MAP_IS_NULL_PROTO]();
+    return this.entries != null && this.entries[MAP_IS_NULL_PROTO]();
   }
 
   /** `Object.keys(r)`: as strings, so a string enum key is listed as its value. */
@@ -420,7 +429,7 @@ export class Record<K, V> {
     if (this.entries == null) {
       return [];
     }
-    const names = mapKeyNames(this.entries!);
+    const names = mapKeyNames(this.entries);
     return this.unordered ? inOrder(names, this[RECORD_PERM]()) : names;
   }
 
@@ -430,7 +439,7 @@ export class Record<K, V> {
     if (this.entries == null) {
       return [];
     }
-    const values = mapValues(this.entries!);
+    const values = mapValues(this.entries);
     return this.unordered ? inOrder(values, this[RECORD_PERM]()) : values;
   }
 
@@ -440,7 +449,7 @@ export class Record<K, V> {
     if (this.entries == null) {
       return [];
     }
-    const entries = mapEntries(this.entries!);
+    const entries = mapEntries(this.entries);
     return this.unordered ? inOrder(entries, this[RECORD_PERM]()) : entries;
   }
 }

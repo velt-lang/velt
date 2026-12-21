@@ -23,10 +23,12 @@ const copy: Record<string, any> = { ...shaped };
 show("copy", copy);
 const emptyCopy: Record<string, any> = { ...empty };
 show("copy of empty", emptyCopy);
+
 function restOf(r: Record<string, any>): Record<string, any> {
   const { a, ...others } = r;
   return others;
 }
+
 const rest = restOf(shaped);
 show("rest", rest);
 
@@ -52,4 +54,10 @@ const eqB: Record<string, number> = { x: 1, y: 3 };
 const eqC: Record<string, number> = { ...eqA };
 const eqD: Record<string, number> = {};
 const eqE: Record<string, number> = {};
-console.log(deepEqual(eqA, eqB), deepEqual(eqA, eqC), deepEqual(eqC, eqA), deepEqual(eqD, eqE), deepEqual(eqA, eqD));
+console.log(
+  deepEqual(eqA, eqB),
+  deepEqual(eqA, eqC),
+  deepEqual(eqC, eqA),
+  deepEqual(eqD, eqE),
+  deepEqual(eqA, eqD),
+);
