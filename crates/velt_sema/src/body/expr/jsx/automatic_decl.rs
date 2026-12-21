@@ -160,7 +160,7 @@ impl FnCx<'_, '_> {
     /// The attributes object type `t` declares (`shown` in messages): an object type or record,
     /// also with named members; a dynamic type, or a union, whose shape depends on the value,
     /// takes anything. `None` for another type.
-    fn declared_of(&mut self, t: TyId, shown: String) -> Option<Declared> {
+    pub(super) fn declared_of(&mut self, t: TyId, shown: String) -> Option<Declared> {
         let core = self.cx.ty.core(t).unwrap_or(t);
         let open = self.cx.dynamic(core).is_some()
             || self.cx.union_members(core).is_some()
