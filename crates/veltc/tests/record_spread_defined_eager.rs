@@ -11,7 +11,12 @@ mod test_dir;
 
 /// A record with a property `Object.defineProperty` defined, and a spread of a record.
 const PROGRAM: &str = "const hidden: Record<string, number> = { a: 1 };
-Object.defineProperty(hidden, \"h\", { value: 2, enumerable: false });
+Object.defineProperty(hidden, \"h\", {
+  value: 2,
+  enumerable: false,
+  writable: false,
+  configurable: true,
+});
 const r: Record<string, number> = { b: 3 };
 const copy = { ...r };
 console.log(Object.keys(copy).length, hidden.a);
