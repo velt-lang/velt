@@ -4,9 +4,7 @@
 
 import { clz64, ctz64 } from "velt/lang/intrinsics/bits";
 import {
-  arraySetLen,
-  arrayWithCapacity,
-  hookCall,
+  addressStore,
   inline,
   noInline,
   share,
@@ -16,26 +14,25 @@ import {
   strLoadPartialU8x16,
   strLoadU8x16,
 } from "velt/lang/intrinsics";
-import { pushU8s } from "velt/lang/string/builder_push";
+import { writtenBuffer, writtenText } from "velt/lang/string/written_text";
 
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
 declare function velt_simd_u8x16_or(a: u8x16, b: u8x16): u8x16;
 declare function velt_simd_u8x16_eq(a: u8x16, b: u8x16): mask8x16;
 declare function velt_simd_u8x16_select(m: mask8x16, a: u8x16, b: u8x16): u8x16;
-declare function velt_simd_u8x16_store(v: u8x16, to: u8[], at: u64);
 declare function velt_simd_u8x16_as_u64x2(v: u8x16): u64x2;
 declare function velt_simd_u64x2_lane(v: u64x2, lane: u64): u64;
-declare function velt_simd_u64x2_splat(x: u64): u64x2;
-declare function velt_simd_u64x2_as_u8x16(v: u64x2): u8x16;
 declare function velt_simd_mask8x16_or(a: mask8x16, b: mask8x16): mask8x16;
 declare function velt_simd_mask8x16_any(m: mask8x16): bool;
+declare function velt_simd_mask8x16_count(m: mask8x16): u64;
 
 const AMP: u8 = 0x26;
+const APOS: u8 = 0x27;
 const LT: u8 = 0x3c;
 const GT: u8 = 0x3e;
 const QUOTE: u8 = 0x22;
-// The length of a text that says "unknown" to the builder, which then counts its UTF-16 units.
-const UNITS_UNKNOWN: u64 = 0xffffffffffffffff;
+// Bytes a store may write past the text's end: a block of 16 starting at its last byte.
+const SLACK: usize = 16;
 
 // The lanes of `v` to escape. `&` and `'` differ in one bit, as do `<` and `>`, so three
 // comparisons cover the five bytes.
@@ -93,32 +90,36 @@ function block(s: string, i: usize, n: usize): u8x16 {
   return i + 16 <= n ? strLoadU8x16(s, i as u64) : strLoadPartialU8x16(s, i as u64, (n - i) as u64);
 }
 
-// `s` (`n` bytes), whose first byte to escape is at `first`, with the entities written into a byte
-// array and then made a string once. The text is copied in 16-byte blocks, each stored whole: a
-// block holding a byte to escape is overwritten from there by its entity, and the entity by the
-// plain run after it. Each byte becomes at most six and the bytes before `first` stay one each,
-// so with ten bytes to spare every store fits, even at the last byte. Compiled into its two
-// entry points, `escapeFromPlain` and `escapeFromHex`, each with `hexApos` fixed.
+// `s` (`n` bytes), whose first byte to escape is at `first`, written straight into the buffer of
+// the result, which is allocated once at the escaped length (`extraBytes` counts it first) plus
+// `SLACK`. The text is copied in 16-byte blocks, each stored whole: a block holding a byte to
+// escape is overwritten from there by its entity, and the entity by the plain run after it. No
+// store starts past the text's last byte, so each fits in the slack. Compiled into its two entry
+// points, `escapeFromPlain` and `escapeFromHex`, each with `hexApos` fixed.
 @inline("always")
 function escapeFrom(s: string, first: usize, n: usize, hexApos: bool): string {
-  const room = first + (n - first) * 6 + 10;
-  const buf: u8[] = arrayWithCapacity(room);
-  arraySetLen(buf, room);
+  const extra = extraBytes(s, first, n, hexApos);
+  const len = n + extra;
+  const cap = len + SLACK;
+  // ASCII stays ASCII; otherwise the result needs a header (it may hold a lone surrogate).
+  const units = strLen(s);
+  const ascii = units == n;
+  const data = writtenBuffer(cap, ascii);
   let i: usize = 0;
   while (i < first) {
-    velt_simd_u8x16_store(block(s, i, n), buf, i as u64);
+    storeBlock(data + i, block(s, i, n));
     i += 16;
   }
   i = first;
   let o = first;
   while (i < n) {
-    o = writeEntity(buf, o, strByteAt(s, i as u64), hexApos);
+    o = writeEntity(data, o, strByteAt(s, i as u64), hexApos);
     i++;
     let run = true;
     while (run && i < n) {
       const v = block(s, i, n);
       const m = marks(v);
-      velt_simd_u8x16_store(v, buf, o as u64);
+      storeBlock(data + o, v);
       const k = velt_simd_mask8x16_any(m) ? firstLane(m) : 16;
       const step = k < n - i ? k : n - i;
       i += step;
@@ -126,20 +127,60 @@ function escapeFrom(s: string, first: usize, n: usize, hexApos: bool): string {
       run = k == 16;
     }
   }
-  // ASCII stays ASCII, which the builder needn't scan; otherwise the text may hold a lone surrogate.
-  const units = strLen(s) == n ? (o as u64) : UNITS_UNKNOWN;
-  const len = o as u64;
-  let out: string = hookCall("strbuf_new", len);
-  pushU8s(out, buf, len, units);
-  let text: string = hookCall("strbuf_finish", out);
-  return text;
+  // Each entity is one code unit's byte grown to ASCII bytes, as many units as bytes.
+  return writtenText(data, cap, len, units + extra, ascii);
 }
 
-// Writes the entity of byte `b` at `buf[o]`, as one 16-byte store of its bytes (the rest of the
-// block is overwritten by what follows, or past the end); the position after it.
-function writeEntity(buf: u8[], o: usize, b: u8, hexApos: bool): usize {
+// The bytes the entities add to `s` (`n` bytes) from `first`: 3 for each byte to escape, one more
+// for `&` and `'` (`&amp;`, `&#39;`), two more for `"` (`&quot;`), and with `'` as `&#x27;` one
+// more for `'`. Per 16-byte block, the lanes of each kind counted; the three comparisons are
+// `marks`'s.
+function extraBytes(s: string, first: usize, n: usize, hexApos: bool): usize {
+  let extra: u64 = 0;
+  let i = first;
+  while (i < n) {
+    const v = block(s, i, n);
+    const quote = velt_simd_u8x16_eq(v, velt_simd_u8x16_splat(QUOTE));
+    const ampApos = velt_simd_u8x16_eq(
+      velt_simd_u8x16_or(v, velt_simd_u8x16_splat(1)),
+      velt_simd_u8x16_splat(APOS),
+    );
+    const ltGt = velt_simd_u8x16_eq(
+      velt_simd_u8x16_or(v, velt_simd_u8x16_splat(2)),
+      velt_simd_u8x16_splat(GT),
+    );
+    const all = velt_simd_mask8x16_or(quote, velt_simd_mask8x16_or(ampApos, ltGt));
+    extra +=
+      3 * velt_simd_mask8x16_count(all) +
+      velt_simd_mask8x16_count(ampApos) +
+      2 * velt_simd_mask8x16_count(quote);
+    if (hexApos) {
+      extra += velt_simd_mask8x16_count(velt_simd_u8x16_eq(v, velt_simd_u8x16_splat(APOS)));
+    }
+    i += 16;
+  }
+  return extra as usize;
+}
+
+// The 16 bytes of `v` at `at`, as two words (unaligned).
+function storeBlock(at: usize, v: u8x16) {
+  const halves = velt_simd_u8x16_as_u64x2(v);
+  // SAFETY: `at` and the 15 bytes after it lie in the buffer `escapeFrom` writes, which nothing
+  // else reads or writes until it becomes the result.
+  unsafe {
+    addressStore<u64>(at, velt_simd_u64x2_lane(halves, 0));
+    addressStore<u64>(at + 8, velt_simd_u64x2_lane(halves, 1));
+  }
+}
+
+// Writes the entity of byte `b` at `data + o`, as one 8-byte store of its bytes (the rest of the
+// word is overwritten by what follows, or lies in the slack); the position after it.
+function writeEntity(data: usize, o: usize, b: u8, hexApos: bool): usize {
   const word = entityWord(b, hexApos);
-  velt_simd_u8x16_store(velt_simd_u64x2_as_u8x16(velt_simd_u64x2_splat(word)), buf, o as u64);
+  // SAFETY: as `storeBlock`: `o` is at most the text's last byte, so the word fits in the slack.
+  unsafe {
+    addressStore<u64>(data + o, word);
+  }
   return o + 8 - (clz64(word) >> 3);
 }
 
