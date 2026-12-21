@@ -90,6 +90,7 @@ fn add_capture(f: &mut Frame, name: &str, outer: LocalId, ty: TyId, span: Span) 
         mutable: false,
         boxed: false,
         weak: false,
+        cursor: false,
         span,
     });
     f.kinds.push(LocalKind::Capture);
@@ -142,6 +143,7 @@ impl FnCx<'_, '_> {
             mutable,
             boxed: false,
             weak: false,
+            cursor: false,
             span,
         });
         self.f.kinds.push(kind);

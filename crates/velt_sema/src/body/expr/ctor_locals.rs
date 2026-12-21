@@ -116,6 +116,7 @@ impl FnCx<'_, '_> {
                     mutable: false,
                     boxed: false,
                     weak: false,
+                    cursor: false,
                     span,
                 });
                 f.kinds.push(LocalKind::Const);

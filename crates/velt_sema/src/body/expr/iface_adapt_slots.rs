@@ -106,6 +106,7 @@ pub(super) fn adapter_stub(cx: &mut Ctx, p: &AdapterParts, s: &SlotSig, own: u32
                 mutable: false,
                 boxed: false,
                 weak: false,
+                cursor: false,
                 span,
             }],
             block: hir::Block {
