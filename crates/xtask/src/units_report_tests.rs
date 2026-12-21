@@ -19,8 +19,12 @@ fn python() -> Option<&'static str> {
     })
 }
 
-/// The script's lines on the given logs (file name, text), each as (golden, shard, excerpt).
-fn failures(name: &str, logs: &[(&str, &str)]) -> Option<Vec<(Option<String>, String, String)>> {
+/// One line of the script's: golden (None for a log naming none), shard, excerpt, and whether
+/// the golden only passed where it is listed `units`.
+type Row = (Option<String>, String, String, bool);
+
+/// The script's lines on the given logs (file name, text).
+fn failures(name: &str, logs: &[(&str, &str)]) -> Option<Vec<Row>> {
     let Some(python) = python() else {
         assert!(
             std::env::var_os("CI").is_none(),
@@ -52,9 +56,10 @@ fn failures(name: &str, logs: &[(&str, &str)]) -> Option<Vec<(Option<String>, St
     Some(stdout.lines().map(row).collect())
 }
 
-/// One line of the script's, `{"golden": <string or null>, "shard": "...", "excerpt": "..."}`
-/// as Python's json.dumps writes it (ASCII, `\n`, `\"`, `\\` and `\uXXXX` escapes).
-fn row(line: &str) -> (Option<String>, String, String) {
+/// One line of the script's,
+/// `{"golden": <string or null>, "shard": "...", "excerpt": "...", "passes": <bool>}` as
+/// Python's json.dumps writes it (ASCII, `\n`, `\"`, `\\` and `\uXXXX` escapes).
+fn row(line: &str) -> Row {
     let mut rest = line
         .strip_prefix("{\"golden\": ")
         .unwrap_or_else(|| panic!("not a row: {line}"));
@@ -68,8 +73,12 @@ fn row(line: &str) -> (Option<String>, String, String) {
     };
     let (shard, r) = string(rest.strip_prefix(", \"shard\": ").unwrap());
     let (excerpt, r) = string(r.strip_prefix(", \"excerpt\": ").unwrap());
-    assert_eq!(r, "}", "{line}");
-    (golden, shard, excerpt)
+    let passes = match r {
+        ", \"passes\": true}" => true,
+        ", \"passes\": false}" => false,
+        _ => panic!("not a row: {line}"),
+    };
+    (golden, shard, excerpt, passes)
 }
 
 /// The JSON string at the start of `s`, and what follows it.
@@ -136,9 +145,10 @@ fn each_failed_golden_is_named_once_with_its_failures() {
         return;
     };
     assert_eq!(rows.len(), 2, "{rows:?}");
-    let (golden, shard, excerpt) = &rows[0];
+    let (golden, shard, excerpt, passes) = &rows[0];
     assert_eq!(golden.as_deref(), Some("tests/golden/lang/a.velt"));
     assert_eq!(shard, "3/8");
+    assert!(!passes);
     assert_eq!(
         excerpt,
         "tests/golden/lang/a.velt [debug]: exit 1 (want 0)\n--- want ---\nok\n--- got ---\n\
@@ -150,6 +160,8 @@ fn each_failed_golden_is_named_once_with_its_failures() {
         rows[1].2,
         "tests/golden/lang/b.velt passes: take it off golden_known_failing.txt (#56)"
     );
+    // Listed `units` and passing: its issue says to take it off the list, not to fix it.
+    assert!(rows[1].3);
     // A known failure's report names a golden that did not fail the run.
     assert!(!rows
         .iter()
@@ -171,21 +183,54 @@ fn a_failed_log_naming_no_golden_is_reported_whole() {
     };
     assert_eq!(rows.len(), 3, "{rows:?}");
     assert_eq!(rows[0].1, "1/8");
-    let (golden, shard, excerpt) = &rows[2];
+    let (golden, shard, excerpt, passes) = &rows[2];
     assert_eq!(*golden, None);
+    assert!(!passes);
     assert_eq!(shard, "one context");
     assert!(excerpt.contains("could not compile `veltc`"), "{excerpt}");
 }
 
 #[test]
-fn an_excerpt_stops_at_forty_lines() {
-    let mut log = String::from("tests/golden/std/long.velt [debug]: exit 1 (want 0)\n");
-    for i in 0..100 {
-        log.push_str(&format!("line {i}\n"));
+fn an_excerpt_keeps_fifteen_lines_a_failure_and_forty_in_all() {
+    // One long stderr dump doesn't push the golden's next failure out of its excerpt.
+    let mut log = String::new();
+    for mode in ["debug", "release", "llvm"] {
+        log.push_str(&format!(
+            "tests/golden/std/long.velt [{mode}]: the build failed\n"
+        ));
+        for i in 0..30 {
+            log.push_str(&format!("{mode} line {i}\n"));
+        }
     }
     let Some(rows) = failures("long", &[("units-8of8.log", &log)]) else {
         return;
     };
     assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0].2.lines().count(), 40);
+    let excerpt = &rows[0].2;
+    assert_eq!(excerpt.lines().count(), 40, "{excerpt}");
+    assert!(
+        excerpt.contains("[release]: the build failed\nrelease line 0\n"),
+        "{excerpt}"
+    );
+    assert!(!excerpt.contains("debug line 14"), "{excerpt}");
+    assert!(
+        excerpt.contains("[llvm]: the build failed\nllvm line 0\n"),
+        "{excerpt}"
+    );
+}
+
+#[test]
+fn colours_are_no_part_of_a_failure_line() {
+    // CARGO_TERM_COLOR=always: a coloured failure line still names its golden.
+    let log = "\x1b[1m\x1b[31mtests/golden/lang/red.velt [debug]\x1b[0m: exit 1 (want 0)\n\
+               \x1b[33m--- got ---\x1b[0m\nboom\n";
+    let Some(rows) = failures("ansi", &[("units-2of8.log", log)]) else {
+        return;
+    };
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0.as_deref(), Some("tests/golden/lang/red.velt"));
+    assert_eq!(
+        rows[0].2,
+        "tests/golden/lang/red.velt [debug]: exit 1 (want 0)\n--- got ---\nboom"
+    );
 }

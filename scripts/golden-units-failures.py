@@ -10,10 +10,12 @@ context` as `one-context`): the output of `cargo test --test golden` there. The 
 `units` in golden_known_failing.txt that passes as `tests/golden/<path>.velt passes: take it off
 golden_known_failing.txt`. Each golden is printed once per shard:
 
-  {"golden": "tests/golden/<path>.velt", "shard": "1/8", "excerpt": "<its failures>"}
+  {"golden": "tests/golden/<path>.velt", "shard": "1/8", "excerpt": "<its failures>", "passes": false}
 
-the excerpt being its failures' lines (each up to the next failure's line, at most 40 lines in
-all). A failed log that names no golden (a build error, a crash of the harness) is printed with
+the excerpt being its failures' lines (each up to the next failure's line, at most 15 lines a
+failure and 40 in all), `passes` true when every one of them is a `passes:` line (the golden is
+to come off golden_known_failing.txt rather than be fixed). A failed log that names no golden (a
+build error, a crash of the harness, a leg that failed before its goldens ran) is printed with
 `"golden": null` and the log's last 40 lines. The nightly's `golden-units-report` job opens or
 updates one issue per printed line.
 """
@@ -24,9 +26,11 @@ import re
 import sys
 
 EXCERPT_LINES = 40
+# A failure's own cap, so that one long stderr dump leaves room for the golden's other failures.
+FAILURE_LINES = 15
 # The nightly sets CARGO_TERM_COLOR=always: its colours are not part of a line.
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-FAILURE = re.compile(r"^(tests[\\/]golden[\\/]\S+?\.velt)(?: \[[^\]\n]*\])?(?::| passes:) ")
+FAILURE = re.compile(r"^(tests[\\/]golden[\\/]\S+?\.velt)(?: \[[^\]\n]*\])?(:| passes:) ")
 
 
 def shard_name(file_name):
@@ -37,11 +41,16 @@ def shard_name(file_name):
 
 
 def failures(text):
-    """(golden, excerpt) per golden the log names, in the order of its first failure."""
+    """(golden, excerpt, passes) per golden the log names, in the order of its first failure."""
     lines = text.splitlines()
-    starts = [(i, m.group(1).replace("\\", "/")) for i, l in enumerate(lines) if (m := FAILURE.match(l))]
+    starts = [
+        (i, m.group(1).replace("\\", "/"), m.group(2) == " passes:")
+        for i, l in enumerate(lines)
+        if (m := FAILURE.match(l))
+    ]
     found = {}
-    for k, (at, golden) in enumerate(starts):
+    passes = {}
+    for k, (at, golden, passed) in enumerate(starts):
         end = starts[k + 1][0] if k + 1 < len(starts) else len(lines)
         part = lines[at:end]
         # The harness's own lines after the last failure (libtest's summary) are not the golden's.
@@ -52,8 +61,9 @@ def failures(text):
                     break
         while part and not part[-1].strip():
             part.pop()
-        found.setdefault(golden, []).extend(part)
-    return [(g, "\n".join(p[:EXCERPT_LINES])) for g, p in found.items()]
+        found.setdefault(golden, []).extend(part[:FAILURE_LINES])
+        passes[golden] = passes.get(golden, True) and passed
+    return [(g, "\n".join(p[:EXCERPT_LINES]), passes[g]) for g, p in found.items()]
 
 
 def main():
@@ -66,11 +76,11 @@ def main():
             text = ANSI.sub("", f.read())
         shard = shard_name(name)
         named = failures(text)
-        for golden, excerpt in named:
-            print(json.dumps({"golden": golden, "shard": shard, "excerpt": excerpt}))
+        for golden, excerpt, passed in named:
+            print(json.dumps({"golden": golden, "shard": shard, "excerpt": excerpt, "passes": passed}))
         if not named:
-            tail = [l for l in text.splitlines()][-EXCERPT_LINES:]
-            print(json.dumps({"golden": None, "shard": shard, "excerpt": "\n".join(tail)}))
+            tail = text.splitlines()[-EXCERPT_LINES:]
+            print(json.dumps({"golden": None, "shard": shard, "excerpt": "\n".join(tail), "passes": False}))
 
 
 if __name__ == "__main__":

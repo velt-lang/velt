@@ -416,6 +416,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
+      # Each leg's output goes to units-<shard>.log (the shard `1/8` as `1of8`, `one context` as
+      # `one-context`), kept when the leg fails, for `golden-units-report`. Until the goldens run
+      # it says so: a leg that fails before them (checkout, setup, zig) is still filed.
+      - name: a log until the goldens run
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/units"
+          s="${SHARD/\//of}"
+          log="$RUNNER_TEMP/units/units-${s// /-}.log"
+          echo "UNITS_LOG=$log" >> "$GITHUB_ENV"
+          echo "golden-units ($SHARD) failed before its goldens ran: the run's log has the failed step." > "$log"
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
         with:
@@ -425,8 +437,6 @@ jobs:
       - uses: ./.github/actions/zig
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-      # Each leg's output also goes to units-<shard>.log, kept when the leg fails, for
-      # `golden-units-report`.
       - name: every golden of the shard by units
         if: matrix.shard != 'one context'
         env:
@@ -434,9 +444,7 @@ jobs:
           VELT_GOLDEN_SHARD: ${{ matrix.shard }}
         run: |
           set -o pipefail
-          mkdir -p "$RUNNER_TEMP/units"
-          log="$RUNNER_TEMP/units/units-${VELT_GOLDEN_SHARD/\//of}.log"
-          VELT_GOLDEN_REPORT="$GITHUB_STEP_SUMMARY" cargo test --workspace --test golden 2>&1 | tee "$log"
+          VELT_GOLDEN_REPORT="$GITHUB_STEP_SUMMARY" cargo test --workspace --test golden 2>&1 | tee "$UNITS_LOG"
       - name: the goldens of overrides and classes by units in one context
         if: matrix.shard == 'one context'
         env:
@@ -444,8 +452,7 @@ jobs:
           VELT_GOLDEN: override,virtual,abstract,super,getter,extends,async_dispatch,subclass,inherit
         run: |
           set -o pipefail
-          mkdir -p "$RUNNER_TEMP/units"
-          VELT_GOLDEN_REPORT="$GITHUB_STEP_SUMMARY" cargo test --workspace --test golden 2>&1 | tee "$RUNNER_TEMP/units/units-one-context.log"
+          VELT_GOLDEN_REPORT="$GITHUB_STEP_SUMMARY" cargo test --workspace --test golden 2>&1 | tee "$UNITS_LOG"
       - name: keep the log
         if: failure()
         uses: actions/upload-artifact@v4
@@ -457,8 +464,9 @@ jobs:
 
   # One issue per golden that failed by units on main (scripts/golden-units-failures.py reads the
   # failed legs' logs): an open issue carrying the golden's marker gets a comment, else an issue
-  # "By units: <golden>" is opened. A failed leg whose log names no golden (a build error) is
-  # filed under the leg's name.
+  # "By units: <golden>" is opened ("By units, passes now: <golden>" for a golden listed `units`
+  # that passed). A failed leg whose log names no golden (a build error, a step before the
+  # goldens) is filed under the leg's name.
   golden-units-report:
     needs: golden-units
     if: ${{ !cancelled() && needs.golden-units.result == 'failure' && github.ref == 'refs/heads/main' }}
@@ -489,8 +497,9 @@ jobs:
             const byId = new Map();
             for (const r of rows) {
               const id = r.golden ?? `golden-units (${r.shard})`;
-              const t = byId.get(id) ?? { shards: [], excerpts: [] };
+              const t = byId.get(id) ?? { shards: [], excerpts: [], passes: true };
               t.shards.push(r.shard);
+              t.passes = t.passes && r.passes;
               t.excerpts.push(`${r.shard}:\n\`\`\`\n${r.excerpt.replace(/```/g, '~~~').slice(0, 4000)}\n\`\`\``);
               byId.set(id, t);
             }
@@ -500,16 +509,20 @@ jobs:
             for (const [id, t] of byId) {
               const marker = `<!-- units: ${id} -->`;
               const existing = open.find(i => (i.body ?? '').includes(marker));
-              const body = `\`${id}\` failed by units (\`golden-units\`, ${t.shards.join(', ')}) in the nightly after ${context.sha.slice(0, 7)}: ${run}\n\n${t.excerpts.join('\n\n')}`;
+              const what = t.passes ? 'is listed `units` in golden_known_failing.txt but passed by units' : 'failed by units';
+              const body = `\`${id}\` ${what} (\`golden-units\`, ${t.shards.join(', ')}) in the nightly after ${context.sha.slice(0, 7)}: ${run}\n\n${t.excerpts.join('\n\n')}`;
+              const advice = t.passes
+                ? 'Take the golden\'s `units` entry off golden_known_failing.txt and close this issue with that change.'
+                : 'A golden that passes as one program and fails by units (`VELT_UNITS=2`, #2943) is a bug in checking std and the program apart: fix it, or list the golden `units` in golden_known_failing.txt with this issue.';
               if (existing) {
                 await github.rest.issues.createComment({ ...context.repo, issue_number: existing.number, body });
                 core.info(`${id}: commented on #${existing.number}`);
               } else {
                 const created = await github.rest.issues.create({
                   ...context.repo,
-                  title: `By units: ${id}`,
-                  labels: ['kind:bug'],
-                  body: `${marker}\n${body}\n\nA golden that passes as one program and fails by units (\`VELT_UNITS=2\`, #2943) is a bug in checking std and the program apart: fix it, or list the golden \`units\` in golden_known_failing.txt with this issue.`,
+                  title: t.passes ? `By units, passes now: ${id}` : `By units: ${id}`,
+                  labels: t.passes ? [] : ['kind:bug'],
+                  body: `${marker}\n${body}\n\n${advice}`,
                 });
                 core.info(`${id}: opened #${created.data.number}`);
               }
