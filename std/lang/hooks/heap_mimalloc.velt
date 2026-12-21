@@ -22,6 +22,7 @@ declare c("c") function mi_zalloc(size: usize): Ptr<u8> | null;
 declare c("c") function mi_zalloc_aligned(size: usize, alignment: usize): Ptr<u8> | null;
 // `long value`: 64 bits, or 32 on Windows, whose callee reads the register's low half.
 declare c("c") function mi_option_set_default(option: i32, value: i64): void;
+declare c("c") function mi_collect(force: bool): void;
 
 /** mimalloc's `mi_option_arena_eager_commit`. */
 const ARENA_EAGER_COMMIT: i32 = 4;
@@ -104,6 +105,22 @@ export function blockStart(): void {
   // SAFETY: sets an option's default before the arenas read it; no other effect.
   unsafe {
     mi_option_set_default(ARENA_EAGER_COMMIT, 0);
+  }
+}
+
+/** `blockTrim` gives memory back: a worker going to sleep calls it (sched_trim.velt). */
+export const BLOCK_TRIMS: bool = true;
+
+/**
+ * The calling thread's emptied pages go back to the system (the scheduler calls it as a worker
+ * goes to sleep for a while, sched_park.velt `trim`). mimalloc gives a page back only from
+ * within its own calls on that thread, so a worker asleep would keep the memory its tasks freed
+ * last (an idle server's connection buffers) resident until it allocates again.
+ */
+export function blockTrim(): void {
+  // SAFETY: collects the calling thread's heap; no live block is touched.
+  unsafe {
+    mi_collect(true);
   }
 }
 

@@ -46,12 +46,14 @@ pub(crate) fn defines(symbol: &str) -> bool {
 /// The functions of mimalloc std's heap hooks call (std/lang/hooks/heap_mimalloc.velt): `velt dev`'s
 /// programs allocate with `velt`'s own mimalloc, its global allocator, and the hook library takes
 /// them from `velt` too (veltc `build.rs` exports them).
-pub(crate) fn mimalloc() -> [(&'static str, *const u8); 8] {
+pub(crate) fn mimalloc() -> [(&'static str, *const u8); 9] {
     use libmimalloc_sys as mi;
     extern "C" {
-        // In the mimalloc library libmimalloc-sys builds; its binding is behind the crate's
-        // `extended` feature. std's start sets an option's default with it (heap_mimalloc.velt).
+        // In the mimalloc library libmimalloc-sys builds; their bindings are behind the crate's
+        // `extended` feature. std's start sets an option's default with the first, and an idle
+        // worker gives freed pages back with the second (heap_mimalloc.velt `blockTrim`).
         fn mi_option_set_default(option: i32, value: std::ffi::c_long);
+        fn mi_collect(force: bool);
     }
     [
         ("mi_malloc", mi::mi_malloc as *const u8),
@@ -62,6 +64,7 @@ pub(crate) fn mimalloc() -> [(&'static str, *const u8); 8] {
         ("mi_zalloc", mi::mi_zalloc as *const u8),
         ("mi_zalloc_aligned", mi::mi_zalloc_aligned as *const u8),
         ("mi_option_set_default", mi_option_set_default as *const u8),
+        ("mi_collect", mi_collect as *const u8),
     ]
 }
 
@@ -92,6 +95,26 @@ mod tests {
         assert_eq!(host, std);
         assert!(defines("velt_process_str_epoch"));
         assert!(!defines("velt_process_nothing"));
+    }
+
+    /// Every C function std's mimalloc hooks declare is in the table: one missing fails every
+    /// `velt dev` program that reaches it at load ("not found in the libraries loaded").
+    #[test]
+    fn the_table_has_every_function_the_mimalloc_hooks_declare() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../std/lang/hooks/heap_mimalloc.velt"
+        );
+        let src = std::fs::read_to_string(path).expect("std/lang/hooks/heap_mimalloc.velt");
+        let declared: Vec<&str> = (src.lines())
+            .filter_map(|l| l.strip_prefix("declare c(\"c\") function "))
+            .map(|l| l.split('(').next().unwrap_or(l))
+            .collect();
+        assert!(declared.contains(&"mi_malloc"), "{declared:?}");
+        let table: Vec<&str> = mimalloc().iter().map(|(s, _)| *s).collect();
+        for f in &declared {
+            assert!(table.contains(f), "`{f}` is missing from `mimalloc()`");
+        }
     }
 
     /// Windows exports by name (`host_exports.rs`): every word as data, every function of
