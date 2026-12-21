@@ -1,0 +1,6 @@
+// A sigx-shaped automatic runtime with its precompile exports whose `jsxRuntimeAttributes` is not
+// a string constant.
+
+export { jsx, jsxs, Fragment, jsxTemplate, jsxEscape, jsxAttr, jsxSoleChild } from "../../_jsx_sigx_pre/impl";
+
+export const jsxRuntimeAttributes = ["ref", "use:"];

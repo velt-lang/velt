@@ -1,0 +1,43 @@
+// An automatic runtime that exports `jsxTemplate`, `jsxEscape`, `jsxAttr` and `jsxSoleChild`
+// (sigx) gets its host elements compiled into template strings, and they render byte-identical
+// to the same page lowered as `jsx()` calls through the runtime without those exports: text
+// separators, placeholders, only children (`null`, `undefined`, arrays), numbers, attributes
+// the runtime renames or drops, component and fragment slots, evaluation order. Its Node twin is
+// bench/sigx_precompile/twin.mjs; which elements stay `jsx()` calls is `jsx_sigx_precompile_calls`.
+
+import { render } from "./_jsx_sigx_pre/impl";
+import type { VNode } from "./_jsx_sigx_pre/impl";
+import * as off from "./_jsx_sigx_pre_page_off";
+import * as on from "./_jsx_sigx_pre_page_on";
+
+function check(label: string, a: VNode, b: VNode): void {
+  const x = render(a);
+  const y = render(b);
+  console.log(`${label}: ${x}`);
+  console.log(x == y ? "same" : `different:\n${y}`);
+}
+
+check("texts", off.texts("Tom & <Jerry>", 3, true), on.texts("Tom & <Jerry>", 3, true));
+check("texts", off.texts("", -0.5, false), on.texts("", -0.5, false));
+check("attrs", off.attrs('a "b"', true, 2.5), on.attrs('a "b"', true, 2.5));
+check("attrs", off.attrs("", false, 0), on.attrs("", false, 0));
+for (const show of [true, false]) {
+  const a = off.slots(["x", "y<"], show, null);
+  const b = on.slots(["x", "y<"], show, null);
+  check("slots", a, b);
+}
+check("slots", off.slots(["p", "q"], true, ["s", 1]), on.slots(["p", "q"], true, ["s", 1]));
+check("slots", off.slots(["p", "q"], true, off.texts("v", 1, true)), on.slots(["p", "q"], true, on.texts("v", 1, true)));
+check("slots", off.slots(["p", "q"], false, "str"), on.slots(["p", "q"], false, "str"));
+check("runtime", off.runtime(), on.runtime());
+// Evaluated in source order, as `tsc`'s `jsx()` calls are: attributes, text, component props.
+const logA: string[] = [];
+const logB: string[] = [];
+check("order", off.order(logA), on.order(logB));
+console.log(logA.join(" "));
+console.log(logA.join(" ") == logB.join(" ") ? "same order" : `different order: ${logB.join(" ")}`);
+check("reads", off.reads(), on.reads());
+// A child with a `slot` attribute stays a vnode with its props, so the component routes it to
+// the named slot.
+check("named", off.named("head", true), on.named("head", true));
+check("named", off.named("other", false), on.named("other", false));
