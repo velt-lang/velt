@@ -296,6 +296,7 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
+        out.shrink_to_fit();
         Ok(out)
     }
 
