@@ -139,9 +139,10 @@ pub(super) struct Boxing {
     weak_roots: FxHashSet<DefId>,
     weak: FxHashSet<TyId>,
     /// The cycle-capable blocks (cycles.rs), from the counted types and the facts of the pass
-    /// that closed. Computed on every build so that a pass's code can depend on them (the
-    /// collector's release sequence, docs/internals/design/cycles.md "The collector"); no code
-    /// reads them yet (`VELT_DEBUG_COUNTED` prints the same analysis of the final pass).
+    /// that closed, in a build that asks for them (`ClosedCycles`), so that a pass's code can
+    /// depend on them (the collector's release sequence, docs/internals/design/cycles.md "The
+    /// collector"); no code reads them yet (`VELT_DEBUG_COUNTED` prints the same analysis of the
+    /// final pass).
     pub(super) cycles: cycles::ClosedCycles,
     /// `object` is a weak key or `WeakRef` target (issue #926): the concrete types that reach
     /// `object` (`dyn_types`) are counted and weak-capable, the `any` tables have the weak slot,
@@ -569,7 +570,9 @@ impl Cx<'_> {
                 self.close_transfers(&mut next);
                 self.close_weak(&mut next);
                 self.close_locks(&mut next);
-                next.cycles = cycles::ClosedCycles(self.cycle_analysis(false).0);
+                if self.cycle_facts {
+                    next.cycles = cycles::ClosedCycles(Some(self.cycle_analysis(false).0));
+                }
                 return next;
             }
         }
