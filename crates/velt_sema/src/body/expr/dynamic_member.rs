@@ -278,12 +278,21 @@ impl FnCx<'_, '_> {
                 return Ok(self.error_expr(span));
             }
             let key = self.key_lit(&name, index.span);
-            if !self.uses_proxy() {
+            let own = super::dynamic_write::own_symbol_key(&name);
+            if !self.uses_proxy() && !own {
                 return Ok(self.any_op(Intrinsic::AnyGet, vec![obj, key], any, span));
             }
-            // A proxy's `get` trap sees the symbol itself (`anyGetSym`).
+            // A proxy's `get` trap sees the symbol itself (`anyGetSym`), and so does a record's
+            // table of symbol keys (`anyGetSymPlain`, #5353).
             let sym = self.expr(index, None, Want::Borrow);
-            let call = hooks::any_get_sym(ty::Any::of(obj), ty::Str::of(key), ty::Symbol::of(sym));
+            let (o, k, sym) = (ty::Any::of(obj), ty::Str::of(key), ty::Symbol::of(sym));
+            let call = match self.uses_proxy() {
+                true => hooks::any_get_sym(o, k, sym),
+                false => {
+                    self.demand_any_sym();
+                    hooks::any_get_sym_plain(o, k, sym)
+                }
+            };
             return Ok(call.emit(self, any, span));
         }
         let k = self.expr(index, None, Want::Borrow);

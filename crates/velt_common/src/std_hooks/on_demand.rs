@@ -128,6 +128,9 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/mutex_slow",
     // The errors of a write to a frozen object (#2623), demanded by sema's test of the mark.
     "std/lang/hooks/frozen",
+    // A program's own symbol as a key of an `any` without `Proxy` (#5353): a record's table of
+    // symbol keys, demanded where sema writes such a key.
+    "std/lang/hooks/any_sym",
     // The transfer map (#3584), demanded by a construct that can start a transfer
     // (`Construct::Transfer`).
     "std/lang/hooks/transfer",

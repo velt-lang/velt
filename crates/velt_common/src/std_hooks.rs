@@ -673,6 +673,19 @@ with_outside_hooks! {
     any_set_sym => lang_hooks_proxy, "anySetSym", sig((move any, &string, symbol, move any) -> void);
     /// `Object.values(o)` of an `any` that may be a proxy.
     any_values_proxy => lang_hooks_proxy, "anyValuesProxy", sig((move any) -> [any]);
+
+    // any_sym.velt: a symbol constant key of an `any` in a program without `Proxy` (#5353): a
+    // record's own table of symbol keys, else the member the symbol names.
+    /// `o[KEY]` (`dynamic_member.rs`, `dynamic_write.rs`).
+    any_get_sym_plain => lang_hooks_any_sym, "anyGetSymPlain", sig((move any, &string, symbol) -> any);
+    /// `o[KEY] = v` (`dynamic_write.rs`).
+    any_set_sym_plain => lang_hooks_any_sym, "anySetSymPlain", sig((move any, &string, symbol, move any) -> void);
+    /// `KEY in o` (`velt_sema` `proxy.rs`).
+    any_has_sym_plain => lang_hooks_any_sym, "anyHasSymPlain", sig((&any, &string, symbol) -> bool);
+    /// `delete o[KEY]`, strict code, in a program that defines no properties (`proxy.rs`).
+    any_delete_sym_fault => lang_hooks_any_sym, "anyDeleteSymFault", sig((&any, move string, symbol) -> bool throws TypeError);
+    /// `delete o[KEY]`, strict code, in a program that defines properties (`proxy.rs`).
+    any_delete_sym_checked => lang_hooks_any_sym, "anyDeleteSymChecked", sig((&any, move string, symbol) -> string);
     /// `o.key` of a class getter on an instance brand holding a typed proxy (`proxy_getters.rs`).
     brand_getter_read => lang_hooks_proxy, "brandGetterRead", sig((move any, move string) -> any);
     /// `has_own_property` where proxies exist (`velt_sema` `proxy.rs`, `velt_vir` `any_proxy.rs`).

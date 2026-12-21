@@ -651,6 +651,17 @@ impl FnCx<'_, '_> {
                         );
                         return Some(call.check(self, span));
                     }
+                    // A record's table of symbol keys, else the member (#5353).
+                    Some(name) if super::dynamic_write::own_symbol_key(&name) => {
+                        let (o, n) = (ty::Any::of(object.clone()), ty::Str::of(lit(name, e.span)));
+                        let k = ty::Symbol::of((*e).clone());
+                        self.demand_any_sym();
+                        if self.cx.objects.brands.added.is_empty() {
+                            return Some(hooks::any_delete_sym_fault(o, n, k).check(self, span));
+                        }
+                        let h = hooks::any_delete_sym_checked(o, n, k).check(self, span);
+                        return Some(self.throw_message(h, span));
+                    }
                     Some(name) => lit(name, e.span),
                     None => (*e).clone(),
                 }
@@ -694,13 +705,24 @@ impl FnCx<'_, '_> {
         let dynamic = self.cx.dynamic(t)?;
         // A symbol constant (`KEY in o`) names the member it keys; a proxy's `has` trap sees the
         // symbol itself.
-        if dynamic == crate::any::Dynamic::Any && self.uses_proxy() {
+        // So does a record's table of symbol keys, for a program's own symbols (#5353).
+        if dynamic == crate::any::Dynamic::Any {
             if let Some(name) = self.symbol_key_of(lhs) {
-                self.note_dyn_members();
-                let name = super::setters::synth(ast::ExprKind::Lit(ast::Lit::Str(name)), lhs.span);
-                let (o, k) = (ty::Any::of(rhs.clone()), ty::Symbol::of(lhs.clone()));
-                let call = hooks::any_has_sym(o, ty::Str::of(name), k);
-                return Some(call.check(self, span));
+                let proxy = self.uses_proxy();
+                if proxy || super::dynamic_write::own_symbol_key(&name) {
+                    self.note_dyn_members();
+                    let name =
+                        super::setters::synth(ast::ExprKind::Lit(ast::Lit::Str(name)), lhs.span);
+                    let (o, k) = (ty::Any::of(rhs.clone()), ty::Symbol::of(lhs.clone()));
+                    let call = match proxy {
+                        true => hooks::any_has_sym(o, ty::Str::of(name), k),
+                        false => {
+                            self.demand_any_sym();
+                            hooks::any_has_sym_plain(o, ty::Str::of(name), k)
+                        }
+                    };
+                    return Some(call.check(self, span));
+                }
             }
         }
         let k = match self.symbol_key_of(lhs) {
