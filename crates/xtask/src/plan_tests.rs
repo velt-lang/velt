@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "plan_identity_tests.rs"]
 mod identity_rules;
+#[path = "site_vars_ci_tests.rs"]
+mod site_vars_ci;
 #[path = "plan_sweep_tests.rs"]
 mod sweep_rules;
 

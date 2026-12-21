@@ -429,7 +429,10 @@ opening it.
   so `cfg(windows)`-only findings show before the queue. The test files the change adds or edits
   run many times at once under load (`cargo xtask repeat`), Rust integration test files
   (`crates/<crate>/tests/<name>.rs`) on Windows too. The label `ci:full` makes them check everything (add it before
-  pushing, or close and reopen the pull request). When a pull
+  pushing, or close and reopen the pull request). A change to velt_sema's `throws/`, the
+  site_vars test or its programs also compares every program with and without error-set
+  variables (`pr-site-vars`, 4 shards, about 16 minutes), not the one in 8 the other runs
+  compare. When a pull
   request is approved, the maintainer who approves it adds the label `ci:approved`, which starts
   those checks (a push starts none; run `scripts/check.sh` locally),
   and adds it to the **merge queue** in the same step (`gh pr merge <n> --auto`): the queue runs the whole gate against the pull
