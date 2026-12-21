@@ -46,13 +46,12 @@ describe("an idle server on several workers", () => {
     }
     const server = await serveHttp({ port: 0 }, hello);
     try {
-      await delay(50);
       // Worker 0 and the monitor.
       expect(threads()).toBe(2);
       expect((await get(server.port)).endsWith("hi")).toBe(true);
       // Every worker, once its listener is bound: within a few seconds at most.
       for (let i = 0; i < 300 && threads() < (workerCount() as i64) + 1; i++) {
-        await delay(10);
+        await delay(10); // timing: polls the thread count, which no event reports
       }
       expect(threads()).toBe((workerCount() as i64) + 1);
       for (let i = 0; i < 16; i++) {
