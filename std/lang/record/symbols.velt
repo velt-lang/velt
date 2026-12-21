@@ -249,7 +249,7 @@ extend<K, V> Record<K, V> {
     if (recordShapedIs(this)) {
       return recordShapedGet(this, key as K);
     }
-    return this.entries.get(key as K);
+    return this.map().get(key as K);
   }
 
   /** `r[k] = v` with a `string | symbol` key: an accessor's setter, else the entry. */
@@ -314,7 +314,7 @@ extend<K, V> Record<K, V> {
     if (recordShapedIs(this)) {
       return recordShapedHas(this, key as K);
     }
-    return this.entries.has(key as K);
+    return this.map().has(key as K);
   }
 
   /** `Object.getOwnPropertySymbols(r)`: the symbol keys in insertion order, accessors' after. */

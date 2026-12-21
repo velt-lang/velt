@@ -21,7 +21,7 @@ extend<K, V> Record<K, V> {
     if (!this.unordered) {
       return [];
     }
-    const keys = mapKeys(this.entries);
+    const keys = mapKeys(this.map());
     const rank: i64[] = [];
     let sorted = true;
     let last: i64 = -1;

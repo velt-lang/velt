@@ -108,6 +108,25 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// The map of the prelude `Record` at `obj` (of type `ty`) and the map's type. Field 0 is
+    /// `Map<K, V> | null`: a shaped record, an empty one and a spread copy of a shaped one have no
+    /// map (std/prelude/record.velt), so the record's `[RECORD_MAP]()` makes it first. A view's
+    /// mirror and a shaped record's entries are the caller's to sync first.
+    pub(in crate::lower) fn record_map(&mut self, obj: &Place, ty: TyId) -> (Place, TyId) {
+        let TyKind::Adt(d, targs) = self.cx.kind(ty) else {
+            crate::lower::ice("Record map of a non-ADT type")
+        };
+        let def = self.class_method(d, velt_common::std_key!(record_map));
+        let f = self.cx.func_for_direct(def, targs, self.mode);
+        self.call(vir::Callee::Func(f), vec![Operand::Copy(obj.clone())], None, false);
+        let opt = self.cx.adt_field_tys(ty)[0];
+        let TyKind::Option(map_ty, _) = self.cx.kind(opt) else {
+            crate::lower::ice("Record field 0 is not a `Map | null`")
+        };
+        let field = self.field_place(obj, ty, 0);
+        (self.some_payload(&field, opt), map_ty)
+    }
+
     /// `(T, bool)` if `ty` is std's `Set<T>` class (a `Map<T, bool>` in field 0).
     pub(in crate::lower) fn std_set(&mut self, ty: TyId) -> Option<(TyId, TyId)> {
         let TyKind::Adt(d, _) = self.cx.kind(ty) else {
@@ -175,16 +194,10 @@ impl FnLower<'_, '_> {
         let (map, map_ty, kt, vt, entries) = if let Some((kt, vt)) = self.prelude_map(ty) {
             (obj.clone(), ty, kt, vt, Entries::Map)
         } else if let Some((kt, vt)) = self.prelude_record(ty) {
-            let map_ty = self.cx.adt_field_tys(ty)[0];
-            // A record view's mirror up to date first (record_view.rs).
+            // A record view's mirror up to date first (record_view.rs), then the map made.
             self.record_view_sync_glue(obj, ty);
-            (
-                self.field_place(obj, ty, 0),
-                map_ty,
-                kt,
-                vt,
-                Entries::Record,
-            )
+            let (map, map_ty) = self.record_map(obj, ty);
+            (map, map_ty, kt, vt, Entries::Record)
         } else if let Some((t, vt)) = self.std_set(ty) {
             let map_ty = self.cx.adt_field_tys(ty)[0];
             (self.field_place(obj, ty, 0), map_ty, t, vt, Entries::Set)

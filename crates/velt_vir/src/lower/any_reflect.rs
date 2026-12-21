@@ -334,7 +334,12 @@ impl FnLower<'_, '_> {
             if !matches!(self.cx.kind(k), TyKind::Str) || !self.reflect_boxable(v) {
                 return Entries::Unlisted;
             }
-            let map = self.cx.adt_field_tys(ty)[0];
+            // Field 0 is `Map<string, V> | null` (`record_map` makes it before a read).
+            let field = self.cx.adt_field_tys(ty)[0];
+            let map = match self.cx.kind(field) {
+                TyKind::Option(m, _) => m,
+                _ => crate::lower::ice("Record field 0 is not a `Map | null`"),
+            };
             return Entries::Map {
                 record: true,
                 map,
@@ -463,7 +468,7 @@ impl FnLower<'_, '_> {
             self.record_view_sync_glue(&vp, ty);
         }
         match record {
-            true => (self.field_place(&vp, ty, 0), map),
+            true => self.record_map(&vp, ty),
             false => (vp, map),
         }
     }

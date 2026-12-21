@@ -2143,9 +2143,13 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `RecordViewSync(r)` (the mirror rebuilt from the source, before a read of the
   whole record) tests field 4 itself. In any other record type `RecordViewIs`, `RecordViewProxy`
   and `RecordViewHas` are `false`, `RecordViewGet` and `RecordViewKeys` a zero value (behind that
-  `false`) and the others no code at all. The glue that
-  reads field 0 directly (formatting, `AnyReflect`, deep copy) syncs a view first, and a deep copy
-  or a view sent to another task is a plain record (field 4 zero).
+  `false`) and the others no code at all. Field 0 is `Map<K, V> | null`: a record makes its
+  map at its first use (a shaped record, an empty one and a spread copy of a shaped one have
+  none). The glue that reads field 0 directly (formatting, `AnyReflect`, string conversion's
+  null-prototype test, a view's write through `recordViewTrySetOne`) syncs a view first and then
+  calls the record's `[RECORD_MAP]()`, which makes the map when there is none; a deep copy or
+  a view sent to another task is a plain record (field 4 zero), its field 0 copied as the
+  `Map | null` it is.
   Identity: std's table of object views (rt_abi.md "Views"), keyed by the source object's
   address with bit 0 set; the view's drop removes its entry and releases the source.
   An error that a source's trap or getter throws during a view operation is uncaught (#5424;
@@ -2295,8 +2299,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
 - `Program::null_proto_records` (additive): the program calls `Object.create(null)` (sema's scan
   of the user modules, `null` in any parentheses; sema accepts the call only when the scan found
   it). Such a call is an empty `Record<string, V>` whose map is marked with the top bit of its
-  `edits` counter (`[RECORD_MARK_NULL_PROTO]`, std/prelude/record.velt, which calls the map's
-  `[MAP_MARK_NULL_PROTO]`, std/prelude/map.velt). Only when the flag is set does sema test the
+  `edits` counter (`[RECORD_MARK_NULL_PROTO]`, std/prelude/record.velt, which makes the map and
+  calls its `[MAP_MARK_NULL_PROTO]`, std/prelude/map.velt; a record with no map is not marked). Only when the flag is set does sema test the
   mark (`in` on a record with a key known only at run time or one `Object.prototype` has;
   `structuredClone` of a record is an error then) and lowering print a marked record as
   `[Object: null prototype] { … }`; other programs have neither.
