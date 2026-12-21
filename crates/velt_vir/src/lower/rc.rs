@@ -628,7 +628,10 @@ impl FnLower<'_, '_> {
             ice("a temp is a place");
         };
         // The slot's first word, its object (`S_OBJ`).
-        self.assign(proj(&slot, Proj::Deref(Ty::U64)), Rvalue::Use(cint(0, Ty::U64)));
+        self.assign(
+            proj(&slot, Proj::Deref(Ty::U64)),
+            Rvalue::Use(cint(0, Ty::U64)),
+        );
         if mark {
             self.assign(at, Rvalue::Use(none));
         }
