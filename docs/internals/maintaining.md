@@ -200,8 +200,8 @@ not a reason for another round.
   accepts a head over the budgets when no stage grew more than 3% (re-run the job after adding
   it); a growth past 3% is the owner's call. `ci:yardstick-100k` adds the debug build at 100k.
   The benchmark guard runs before merge too for changes to velt_sema, velt_vir, velt_opt,
-  velt_codegen_llvm, velt_support, std, the hook table (velt_common's `std_hooks`) or the
-  release build's driver (`crates/xtask/src/bench_gate.rs`; `pr-bench` in ci.yml):
+  velt_codegen_llvm, velt_support, std, the hook table (velt_common's `std_hooks`), the
+  release build's driver, std's compilation (`std_cache`) or the link (`crates/xtask/src/bench_gate.rs`; `pr-bench` in ci.yml):
   `bench/nightly.sh` with the base's velt and std and with the head's, at once (the base leaves
   out a benchmark it can't build or run, the head fails on one), compared by
   `bench/nightly_compare.py`; a

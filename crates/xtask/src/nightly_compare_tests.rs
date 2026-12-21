@@ -237,12 +237,19 @@ fn the_base_run_leaves_out_a_benchmark_whose_program_fails() {
     assert!(t.contains("crash: its program fails; left out"), "{t}");
 }
 
-/// The head's run (no `--skip-unbuilt`) fails on it.
+/// The head's run (no `--skip-unbuilt`) fails on it, for its program's exit (not a missing tool).
 #[cfg(unix)]
 #[test]
 fn the_head_run_fails_on_a_benchmark_whose_program_fails() {
-    let Some((out, _)) = run_nightly("strict", false) else {
+    let Some((out, counts)) = run_nightly("strict", false) else {
         return;
     };
-    assert!(!out.status.success(), "{}", text(&out));
+    let t = text(&out);
+    assert!(!out.status.success(), "{t}");
+    assert!(
+        t.contains("_crash']' returned non-zero exit status 3"),
+        "{t}"
+    );
+    // It stops there: the benchmarks after it and the check of std are not counted.
+    assert!(!counts.contains("compile/check_all_std"), "{counts}\n{t}");
 }

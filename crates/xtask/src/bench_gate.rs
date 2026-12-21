@@ -18,6 +18,9 @@ const PATHS: &[&str] = &[
     "crates/velt_common/src/std_hooks/",
     "crates/veltc/src/driver/optimize.rs",
     "crates/veltc/src/backend.rs",
+    // How std is compiled into a program and what of it may be inlined, and the link.
+    "crates/veltc/src/driver/std_cache/",
+    "crates/veltc/src/link.rs",
     // std is compiled into every program, and its runtime support with it.
     "std/",
     "crates/velt_support/src/",
@@ -50,6 +53,8 @@ mod tests {
         ));
         assert!(depends_on("crates/veltc/src/driver/optimize.rs"));
         assert!(depends_on("crates/veltc/src/backend.rs"));
+        assert!(depends_on("crates/veltc/src/driver/std_cache/no_inline.rs"));
+        assert!(depends_on("crates/veltc/src/link.rs"));
         assert!(depends_on("std/lang/hooks/sched.velt"));
         assert!(depends_on("bench/nightly.sh"));
         assert!(depends_on("crates/xtask/src/bench_gate.rs"));
