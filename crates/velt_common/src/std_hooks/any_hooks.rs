@@ -69,6 +69,25 @@ macro_rules! with_any_hooks {
             any_to_record_any => lang_hooks_any_record, "anyToRecordAny", sig((&any) -> Record(string, any)), lowered;
             /// `x as Record<string, V>` of such an `any`: `any_to_record_any`, each value a `V`.
             any_to_record => lang_hooks_any_record, "anyToRecord", sig(<A>(&any) -> Record(string, A)), lowered;
+            // extra_keys.velt: the keys an object has that its type lacks, kept by the objects of
+            // the types a conversion from `any` builds (#5360, `velt_vir` `extra_keys.rs`).
+            /// The class of one object's keys its type lacks.
+            extra_keys => lang_hooks_extra_keys, "ExtraKeys", class, lowered;
+            /// `(src, own)`: the keys of the object `src` holds that are not in `own` (names
+            /// each followed by a NUL), with their values; `null` for none.
+            extra_fill => lang_hooks_extra_keys, "extraFill", sig((&any, &string) -> or_null(ExtraKeys)), lowered, constructs(ExtraKeys);
+            /// `(e, key)`: the index of that key, or -1.
+            extra_index => lang_hooks_extra_keys, "extraIndex", sig((&ExtraKeys, &string) -> i64), lowered, constructs(ExtraKeys);
+            /// `(e, index)`: a share of that key's value.
+            extra_at => lang_hooks_extra_keys, "extraAt", sig((&ExtraKeys, i64) -> any), lowered, constructs(ExtraKeys);
+            /// `(e, key, value)`: that key written through `any`, or added last.
+            extra_put => lang_hooks_extra_keys, "extraPut", sig((&ExtraKeys, move string, move any) -> void), lowered, constructs(ExtraKeys);
+            /// `(key, value)`: the keys of an object that had none its type lacks.
+            extra_new => lang_hooks_extra_keys, "extraNew", sig((move string, move any) -> ExtraKeys), lowered, constructs(ExtraKeys);
+            /// `(e, index)`: that key deleted through `any`.
+            extra_delete => lang_hooks_extra_keys, "extraDelete", sig((&ExtraKeys, i64) -> void), lowered, constructs(ExtraKeys);
+            /// `(e)`: its keys, in the order they were set.
+            extra_names => lang_hooks_extra_keys, "extraNames", sig((&ExtraKeys) -> [string]), lowered, constructs(ExtraKeys);
             /// The source of a record view (`velt_vir` `record_view.rs`): the object an `any` held.
             record_view_source => lang_hooks_any_record, "RecordViewSource", class, lowered;
             /// The source of a view of the object an `any` holds.

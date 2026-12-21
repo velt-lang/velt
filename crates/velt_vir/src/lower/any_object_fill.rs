@@ -206,6 +206,9 @@ impl FnLower<'_, '_> {
         let names: Vec<String> = fields.iter().map(|(n, _)| n.clone()).collect();
         let keys_of = src.map(|(s, _)| s);
         ops.extend(self.fill_order_word((&data, &desc, keys_of), ty, &names));
+        // The keys the object has that `ty` lacks, when it keeps them (extra_keys.rs).
+        let listed = self.listed_names(ty, &names);
+        ops.extend(self.fill_extras((&data, &desc), ty, &listed));
         for key in owed {
             self.take_run(key);
         }
