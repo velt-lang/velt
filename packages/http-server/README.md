@@ -83,12 +83,12 @@ key that does not parse) throws `IoError`.
 - A handler returns a `Response` or a promise of one, as in Deno and Bun: an arrow or any
   function value, sync or `async` (`serve({ port: 8080 }, handle)`), and may take only `req`.
   `E` is what its promise rejects with, `F` what it throws.
-- Handlers run on several threads at once, each request with its own copy of what the handler
+- Handlers run on several workers at once, each worker with its own copy of what the handler
   captured, so a handler (and the callbacks it reaches) must not change a variable it captured:
   `(req) => { count++; … }` is a compile error at the `serve` call, with the `shared(...)` fix,
   as for any library function that runs a callback on other threads
   ([Async](https://veltlang.com/docs/reference/async/#tasks)). Neither may it change a captured
-  object, in the handler itself (`c.count++`) or through what it calls: each request would change
+  object, in the handler itself (`c.count++`) or through what it calls: each worker would change
   its own copy, where Node changes the one object, so the compiler reports such a change, naming
   the field, with the fix: share the object, `const c = shared(new Mutex(new C()))`, and change
   it with `c.with((v) => v.handle(path))`, or keep what changes in a `shared(...)` or an
@@ -101,7 +101,7 @@ key that does not parse) throws `IoError`.
 
   Known limits ([#854](https://github.com/velt-lang/velt/issues/854)): the check does not see
   every change, and these still change only the
-  request's copy, silently; use `shared(...)`, an `Atomic` or a `Mutex` for state requests
+  worker's copy, silently; use `shared(...)`, an `Atomic` or a `Mutex` for state requests
   must share:
   - an element of a spread copy (`[...list][0].visits++`, `const xs = [...list]; xs[0]…`) and
     a captured value stored in a local container first (`p.rows = list; p.rows[0].visits++`,

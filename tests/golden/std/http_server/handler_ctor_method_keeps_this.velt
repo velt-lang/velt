@@ -1,7 +1,7 @@
 // A new object is fresh only when its constructor keeps `this` to itself (#2893): here the
 // constructor calls one of its own methods that stores `this` in the factory's list, which the
-// handler's captured factory reaches, so the counter each request changes may be shared between
-// requests on other threads. Refused.
+// handler's captured factory reaches, so the counter each request changes is in what each worker
+// copied when the handler was installed. Refused.
 import { serve } from "http-server";
 
 class Counter {

@@ -7,4 +7,7 @@ export const pkg: Package = {
   // `serve` takes its requests from the JS host's queue on a `velt build --host` build (the
   // built-in condition `js`, which every host build has); natively, from its own TCP listener.
   imports: { "#standard": { js: "./src/hosted/standard.velt", default: "./src/standard.velt" } },
+  // State the tests' handlers change, one copy for the process as in Node (#5224): the clients
+  // the h2 tests open, which `closeAll` closes from the test, and the counts of handlers.test.
+  workers: { process: ["tests/h2/_h2.velt", "tests/handlers.test.velt"] },
 };
