@@ -3,17 +3,20 @@
 use crate::vir::{Callee, Const, Operand, Program, StaticId, Terminator};
 use crate::LowerOptions;
 
-/// A lock set (a `shared` `RwLock`) and views read inside a `read` callback.
+/// A lock set (a `shared` `RwLock`) and views read inside a `read` callback. The lock's value
+/// holds no type a conversion from `any` builds: those keep the keys their type lacks as `any`
+/// values (velt_vir `extra_keys.rs`), which readers can't share.
 const READ_VIEWS: &str = "
 type A = { a: number; b: string };
 type B = { c: string; d: number };
+type Item = { i: number; j: string };
 class Box {
-  items: A[];
-  constructor(items: A[]) {
+  items: Item[];
+  constructor(items: Item[]) {
     this.items = items;
   }
 }
-const lock = shared(new RwLock<Box>(new Box([{ a: 1, b: \"x\" }])));
+const lock = shared(new RwLock<Box>(new Box([{ i: 1, j: \"x\" }])));
 const ra: any = [{ a: 1, b: \"x\" }];
 const rb: any = [{ c: \"y\", d: 2 }];
 const n = lock.read((bx) => {
