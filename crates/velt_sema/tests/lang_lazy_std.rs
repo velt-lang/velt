@@ -164,6 +164,7 @@ fn probe_check(
             ast,
             imports: vec![],
             jsx_runtime: None,
+            lazy_bodies: Default::default(),
         });
     }
     let n = l.modules.len();

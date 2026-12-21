@@ -109,6 +109,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Copied> {
             },
             imports: m.imports.clone(),
             jsx_runtime: m.jsx_runtime.clone(),
+            lazy_bodies: m.lazy_bodies.clone(),
         };
         (module, rw.renamed)
     });
