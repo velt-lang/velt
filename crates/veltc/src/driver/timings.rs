@@ -56,13 +56,15 @@ impl Session {
         }
         // Nothing loaded (a stamp said the build is unchanged): nothing to say about it.
         if !self.std_files.is_empty() {
+            // Each file counted once: std's files are in both sums.
+            let counts: Vec<usize> = (self.sm.files()).map(|(_, f)| lines(f)).collect();
             let std_lines: usize = (self.std_files.iter())
-                .map(|f| lines(self.sm.get(*f)))
+                .map(|f| counts.get(f.0 as usize).copied().unwrap_or(0))
                 .sum();
             s.push_str(&format!("velt: {std_lines} std lines loaded\n"));
             // The rest: the program's own modules, its packages' and generated code, so a report
             // shows how much of what a build checks is std (#2943).
-            let all: usize = (self.sm.files()).map(|(_, f)| lines(f)).sum();
+            let all: usize = counts.iter().sum();
             s.push_str(&format!(
                 "velt: {} other lines loaded\n",
                 all.saturating_sub(std_lines)
@@ -81,6 +83,51 @@ impl Session {
 fn lines(file: &velt_common::SourceFile) -> usize {
     match file.is_unread() {
         true => 0,
-        false => file.text().lines().count(),
+        false => line_count(file.text()),
+    }
+}
+
+/// `text.lines().count()`, from its newline bytes, counted into a byte per chunk of 240: the
+/// compiler compares and adds 16 bytes at a time. `lines()`, or a count into `usize` (each byte
+/// widened to 64 bits, 4 at a time), cost 18M instructions of every `-v` check of 10k lines
+/// (#5249).
+fn line_count(text: &str) -> usize {
+    let newlines: usize = (text.as_bytes().chunks(240))
+        .map(|c| usize::from(c.iter().map(|&b| u8::from(b == b'\n')).sum::<u8>()))
+        .sum();
+    newlines + usize::from(!text.is_empty() && !text.ends_with('\n'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::line_count;
+
+    #[test]
+    fn line_count_is_the_count_of_lines() {
+        let texts = [
+            "",
+            "\n",
+            "\n\n",
+            "a",
+            "a\n",
+            "a\nb",
+            "a\nb\n",
+            "a\r\nb\r\n",
+            "a\r\nb",
+            "\r",
+            "\r\n",
+            "a\n\n\nb",
+            "é\nü",
+            "\n\na",
+        ];
+        // Across chunks, and chunks of nothing but newlines.
+        let long = [
+            "\n".repeat(600),
+            "ab\n".repeat(500),
+            "x".repeat(1000) + "\ny",
+        ];
+        for text in texts.iter().copied().chain(long.iter().map(String::as_str)) {
+            assert_eq!(line_count(text), text.lines().count(), "{text:?}");
+        }
     }
 }
