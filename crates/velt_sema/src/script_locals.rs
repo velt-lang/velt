@@ -226,6 +226,7 @@ fn with_moved(
                 path: s.path.clone(),
                 is_std: s.is_std,
                 is_dependency: s.is_dependency,
+                worker_class: s.worker_class,
                 extra: s.extra,
                 file: s.file,
                 ast: ast::Module {
@@ -266,6 +267,7 @@ mod tests {
             path: "main".into(),
             is_std: false,
             is_dependency: false,
+            worker_class: Default::default(),
             extra: false,
             file: FileId(0),
             ast,

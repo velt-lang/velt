@@ -3,6 +3,24 @@
 use velt_common::FileId;
 use velt_syntax::ast;
 
+/// Where a module's state lives once a value is installed on the workers (#5224): the class the
+/// loader gives each module from the root package's `workers` (package.velt).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WorkerClass {
+    /// std, or a dependency `workers.checked` doesn't name: each worker has its own copy, as
+    /// each of Node's `worker_threads` has its own modules. Not checked.
+    #[default]
+    Package,
+    /// The program's own module, or a `checked` dependency's: each worker has its own copy, and
+    /// the compiler checks that request handlers don't change it.
+    App,
+    /// Listed in `workers.process`: one copy for the whole process, as one Node process has.
+    Process,
+    /// Listed in `workers.perWorker`: each worker has its own copy, which its handlers may
+    /// change (a cache).
+    PerWorker,
+}
+
 /// One parsed module handed to sema by the driver.
 pub struct SourceModule {
     /// Canonical module path: `"main"` for the root file, `"std/fs"`, `"./util"` resolved to a
@@ -17,6 +35,9 @@ pub struct SourceModule {
     /// library code (a callback a library runs on other threads) treat both alike. It grants no
     /// privilege.
     pub is_dependency: bool,
+    /// Where the module's state lives once a value is installed on the workers (#5224, the
+    /// root package's `workers` in package.velt).
+    pub worker_class: WorkerClass,
     /// A std module that is here only because a check by units holds all of std
     /// (`CheckOptions::units`): a load of the program alone doesn't have it.
     pub extra: bool,

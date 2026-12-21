@@ -408,6 +408,7 @@ mod tests {
             path: "main".into(),
             is_std: false,
             is_dependency: false,
+            worker_class: Default::default(),
             extra: false,
             file: FileId(0),
             ast,

@@ -10,6 +10,8 @@ use velt_common::std_modules;
 
 use super::spec::ModuleRef;
 
+pub(crate) mod workers;
+
 /// Answers "where is dependency `name` of the package containing `importer`?" (implemented by
 /// [`vpm::PackageGraph`]; tests may use a map).
 pub trait PackageResolver {
@@ -48,6 +50,11 @@ pub trait PackageResolver {
         let _ = (importer, name);
         None
     }
+
+    /// The root package's `workers` (#5224) and its root directory, if it has one.
+    fn workers(&self) -> Option<(PathBuf, vpm::WorkersConfig)> {
+        None
+    }
 }
 
 impl PackageResolver for vpm::PackageGraph {
@@ -78,6 +85,11 @@ impl PackageResolver for vpm::PackageGraph {
 
     fn npm_package(&self, importer: &Path, name: &str) -> Option<PathBuf> {
         vpm::PackageGraph::npm_package(self, importer, name)
+    }
+
+    fn workers(&self) -> Option<(PathBuf, vpm::WorkersConfig)> {
+        let (root, w) = vpm::PackageGraph::workers(self)?;
+        Some((root.to_path_buf(), w.clone()))
     }
 }
 
