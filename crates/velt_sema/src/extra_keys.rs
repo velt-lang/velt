@@ -8,12 +8,22 @@
 //! a fill goes, velt_vir `any_record::FILL_DEPTH`). A program with none has the slot nowhere.
 
 use rustc_hash::FxHashSet;
+use velt_common::std_hooks::{Construct, ConstructSet};
 
 use crate::ctx::Ctx;
 use crate::hir::{AdtKind, DefId, TyId, TyKind, TyOp};
 
 /// How deep the fields of a target are followed: velt_vir's `FILL_DEPTH`.
 const FILL_DEPTH: u32 = 4;
+
+/// What a non-std definition's conversions of an `any` (`AnyTo` targets) demand:
+/// `Construct::ExtraKeys` where one may build an object whose type keeps extra keys.
+pub(crate) fn constructs(cx: &Ctx, conversions: &[TyId]) -> ConstructSet {
+    match conversions.iter().any(|&t| may_keep(cx, t)) {
+        true => Construct::ExtraKeys.bit(),
+        false => 0,
+    }
+}
 
 /// May a conversion of an `any` to `t` build an object whose type keeps extra keys: an object
 /// type, a type known per instantiation, or one holding either (an option, an array, a union)?
@@ -66,7 +76,8 @@ fn keeps(cx: &Ctx, d: DefId) -> bool {
     let Some(a) = cx.adt(d) else {
         return false;
     };
-    let object = a.kind == AdtKind::Anon || a.kind == AdtKind::Struct || cx.field_only_of.contains_key(&d);
+    let object =
+        a.kind == AdtKind::Anon || a.kind == AdtKind::Struct || cx.field_only_of.contains_key(&d);
     object
         && !a.fields.is_empty()
         && !crate::any_iface_sites::std_def(cx, d)

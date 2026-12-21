@@ -55,7 +55,7 @@ pub use const_array::{ConstArray, ConstElem};
 pub use decorators::{CExport, ConstTree, Decorator, DecoratorTarget};
 pub use extern_fn::{CImport, CTy, ExternFnDef, HostImport, HostTy};
 pub use fields::{AccessorDef, DynMember, DynMemberKind, FieldDef, FieldInit};
-pub use fresh::{FnWrapped, FreshClosure};
+pub use fresh::{FnShape, FnWrapped, FreshClosure};
 pub use impl_bound::{ImplBound, ImplDef};
 pub use intrinsic::Intrinsic;
 pub use local_def::LocalDef;
@@ -434,19 +434,6 @@ pub fn declared_fn_name(full: &str) -> &str {
         true => "",
         false => last.split('#').next().unwrap_or(last),
     }
-}
-
-/// What JavaScript says of a function as a value (`hir::Program::fn_shapes`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FnShape {
-    /// `f.name` where the qualified name doesn't say it: a function literal's, given or
-    /// inferred from where it stands. `None`: a declared function's, or an anonymous one's.
-    pub name: Option<String>,
-    /// `f.length`: the parameters before the first with a default or a rest parameter.
-    pub length: u32,
-    /// A closure sema made around this function, to fit a function type: it reads as that
-    /// function does.
-    pub wraps: Option<DefId>,
 }
 
 #[derive(Clone, Debug)]

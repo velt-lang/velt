@@ -111,9 +111,14 @@ impl FnLower<'_, '_> {
         let oa = self.operand_addr(own, Ty::Agg(crate::vir::STR_AGG));
         let sa = self.addr(src);
         self.push_scope(ScopeKind::Block);
-        let e = hooks::extra_fill(self, Construct::ExtraKeys, ty::Any::arg(sa), ty::Str::arg(oa))
-            .emit(self)
-            .op();
+        let e = hooks::extra_fill(
+            self,
+            Construct::ExtraKeys,
+            ty::Any::arg(sa),
+            ty::Str::arg(oa),
+        )
+        .emit(self)
+        .op();
         self.pop_scope();
         let l = self.copy_to_temp(e, Ty::Ptr);
         Some(Operand::Copy(Place::local(l)))
@@ -134,7 +139,10 @@ impl FnLower<'_, '_> {
         let ep = self.extras_place(&vp, ty)?;
         let e = Operand::Copy(Place::local(self.copy_to_temp(Operand::Copy(ep), Ty::Ptr)));
         let (has, absent) = (self.new_block(), self.new_block());
-        let some = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, e.clone(), cint(0, Ty::Ptr)));
+        let some = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Ne, e.clone(), cint(0, Ty::Ptr)),
+        );
         self.branch(some, has, absent);
         self.switch_to(has);
         let k = ty::Str::arg(Operand::Copy(Place::local(key)));
@@ -166,12 +174,31 @@ impl FnLower<'_, '_> {
             return;
         };
         self.push_scope(ScopeKind::Block);
-        let v = hooks::extra_at(self, Construct::ExtraKeys, ty::ExtraKeys::arg(e), ty::I64::arg(i))
-            .emit_std(self);
+        let v = hooks::extra_at(
+            self,
+            Construct::ExtraKeys,
+            ty::ExtraKeys::arg(e),
+            ty::I64::arg(i),
+        )
+        .emit_std(self);
         self.pop_scope();
         self.store(out.clone(), v);
         self.ret_status(super::any_member::ST_OK);
         self.switch_to(absent);
+    }
+
+    /// In the `AnyGet` slot body of object type `ty`, after its members: [`Self::extras_get`],
+    /// then a property `defineProperty` added (any_added_props.rs `added_get`).
+    pub(super) fn extra_or_added_get(
+        &mut self,
+        (data, key): (crate::vir::Local, crate::vir::Local),
+        out: &Place,
+        ty: TyId,
+    ) {
+        self.extras_get((data, key), out, ty);
+        if self.added_props() {
+            self.added_get(data, key, out);
+        }
     }
 
     /// In the `AnyHas` slot body of object type `ty`, after its members: `yes` when the object
@@ -202,8 +229,13 @@ impl FnLower<'_, '_> {
             return;
         };
         self.push_scope(ScopeKind::Block);
-        hooks::extra_delete(self, Construct::ExtraKeys, ty::ExtraKeys::arg(e), ty::I64::arg(i))
-            .emit(self);
+        hooks::extra_delete(
+            self,
+            Construct::ExtraKeys,
+            ty::ExtraKeys::arg(e),
+            ty::I64::arg(i),
+        )
+        .emit(self);
         self.pop_scope();
         self.ret_status(yes);
         self.switch_to(absent);
@@ -228,8 +260,13 @@ impl FnLower<'_, '_> {
             return;
         };
         self.push_scope(ScopeKind::Block);
-        let v = hooks::extra_at(self, Construct::ExtraKeys, ty::ExtraKeys::arg(e), ty::I64::arg(i))
-            .emit_std(self);
+        let v = hooks::extra_at(
+            self,
+            Construct::ExtraKeys,
+            ty::ExtraKeys::arg(e),
+            ty::I64::arg(i),
+        )
+        .emit_std(self);
         self.pop_scope();
         let any = self.cx.any_ty();
         let vt = self.cx.ty(any);
@@ -261,12 +298,17 @@ impl FnLower<'_, '_> {
         let Some(ep) = self.extras_place(&vp, ty) else {
             return;
         };
-        let e = Operand::Copy(Place::local(self.copy_to_temp(Operand::Copy(ep.clone()), Ty::Ptr)));
+        let e = Operand::Copy(Place::local(
+            self.copy_to_temp(Operand::Copy(ep.clone()), Ty::Ptr),
+        ));
         let str_ = self.cx.str_ty();
         let kp = self.deref_param(key, str_);
         let val = || ty::Any::moved(Operand::Copy(Place::local(v)));
         let (has, none) = (self.new_block(), self.new_block());
-        let some = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, e.clone(), cint(0, Ty::Ptr)));
+        let some = self.rvalue_temp(
+            Ty::Bool,
+            Rvalue::Binary(BinOp::Ne, e.clone(), cint(0, Ty::Ptr)),
+        );
         self.branch(some, has, none);
         self.switch_to(has);
         self.push_scope(ScopeKind::Block);
