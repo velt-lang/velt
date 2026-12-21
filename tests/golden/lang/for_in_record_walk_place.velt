@@ -3,31 +3,32 @@
 // on, `break` leaves the place behind, and the walk sees what Node sees when the body adds keys
 // (growing the record past its table), when the record's entries were renumbered by deletes
 // before the loop (its order kept in segments), and when two walks of one record nest. Every
-// body here runs no code of the program and deletes nothing, so each loop is the live walk.
+// body here runs no code of the program, deletes nothing and writes no array (any array may be a
+// view: for_in_quiet.rs), only strings and the walked record's keys, so each loop is the live walk.
 
 const r: Record<string, number> = { a: 1, b: 2, c: 3, d: 4, e: 5 };
 
 // `continue` skips to the next key.
-const odd: string[] = [];
+let odd = "";
 for (const k in r) {
   if (r[k] % 2 == 0) {
     continue;
   }
-  odd.push(k);
+  odd += k + ",";
 }
-console.log("continue", odd.join(","));
+console.log("continue", odd);
 
 // A labeled `continue` from an inner walk steps the outer one.
-const firsts: string[] = [];
+let firsts = "";
 outer: for (const k in r) {
   for (const j in r) {
     if (j == k) {
       continue outer;
     }
-    firsts.push(k + j);
+    firsts += k + j + ",";
   }
 }
-console.log("labeled continue", firsts.join(","));
+console.log("labeled continue", firsts);
 
 // `break`, then a second walk from the start.
 let stopped = "";
@@ -37,22 +38,22 @@ for (const k in r) {
     break;
   }
 }
-const again: string[] = [];
+let again = "";
 for (const k in r) {
-  again.push(k);
+  again += k + ",";
 }
-console.log("break", stopped, again.join(","));
+console.log("break", stopped, again);
 
 // Keys added during the walk are not visited, also when the record grows past its table.
 const grow: Record<string, number> = { x: 0, y: 1 };
-const visited: string[] = [];
+let visited = "";
 for (const k in grow) {
-  visited.push(k);
+  visited += k + ",";
   for (let i = 0; i < 40; i++) {
-    grow[`${k}${i}`] = i;
+    grow[k + i] = i;
   }
 }
-console.log("grown", visited.join(","), Object.keys(grow).length);
+console.log("grown", visited, Object.keys(grow).length);
 
 // Entries renumbered before the loop (deletes, then compaction), keys added after them, and keys
 // added during the walk.
@@ -66,24 +67,24 @@ for (let i = 0; i < 25; i++) {
 for (let i = 0; i < 4; i++) {
   seg[`t${i}`] = i;
 }
-const order: string[] = [];
+let order = "";
 for (const k in seg) {
-  order.push(k);
-  seg[`u${k}`] = 1;
+  order += k + ",";
+  seg["u" + k] = 1;
 }
-console.log("renumbered", order.join(","));
+console.log("renumbered", order);
 console.log("after", Object.keys(seg).join(","));
 
 // Nested walks of the same record, the inner one adding keys.
 const pair: Record<string, number> = { p: 1, q: 2 };
-const nested: string[] = [];
+let nested = "";
 for (const k in pair) {
   for (const j in pair) {
-    nested.push(k + j);
+    nested += k + j + ",";
     pair[k + j] = 0;
   }
 }
-console.log("nested", nested.join(","), Object.keys(pair).join(","));
+console.log("nested", nested, Object.keys(pair).join(","));
 
 // An empty record, and one emptied before its walk.
 const none: Record<string, number> = {};
