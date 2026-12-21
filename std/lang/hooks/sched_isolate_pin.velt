@@ -4,12 +4,16 @@
 
 import { inline } from "velt/lang/intrinsics";
 import { setIdsHere, setPropsMine } from "./fn_props_here";
+import { choose } from "./sched_isolate_blocks";
 import * as m from "./sched_mem";
 import * as isoF from "./sched_isolate_fields";
 import * as t from "./sched_task";
 
-/** This thread's next pinned spawn is in its worker's isolate (`next`). */
-const NEXT = new ThreadLocal<u32>(0);
+/**
+ * This thread's next pinned spawn is in its worker's isolate (`next`): the index of the snapshot
+ * its copy of module state is made from, plus 1 (0: not asked).
+ */
+const NEXT = new ThreadLocal<u64>(0);
 
 /**
  * The worker block of this thread's task when that task is in an isolate; else 0 (outside a task,
@@ -44,30 +48,41 @@ export function isCopying(): bool {
   return COPYING.get() !== 0;
 }
 
-/** The next pinned spawn of this thread is in its worker's isolate (velt/task's `Installed`). */
-export function next(): void {
-  NEXT.set(1);
-}
-
-/** Was the next spawn asked to be in an isolate (sched_make.velt `pinned`)? Asked once. */
-export function takeNext(): bool {
-  if (NEXT.get() === 0) {
-    return false;
-  }
-  NEXT.set(0);
-  return true;
+/**
+ * The next pinned spawn of this thread is in its worker's isolate, with the copy of module state
+ * made from snapshot `gen` (velt/task's `Installed`: its install's).
+ */
+export function next(gen: u64): void {
+  NEXT.set(gen + 1);
 }
 
 /**
- * A poll of a task in worker `e`'s isolate starts (sched_run.velt `runOther`): its spawns are
- * pinned to `e` (sched_make.velt `pinned`, which pins the next one again), and the declared
- * functions it gives properties are the isolate's, as are the entries of the properties it gives
- * (fn_props_here.velt; kept after the poll, for drops outside one).
+ * Was the next spawn asked to be in an isolate (sched_make.velt `pinned`)? Asked once: the index
+ * of its snapshot plus 1, or 0.
  */
-export function enter(e: usize): void {
+export function takeNext(): u64 {
+  const n = NEXT.get();
+  if (n !== 0) {
+    NEXT.set(0);
+  }
+  return n;
+}
+
+/**
+ * A poll of task `k` in worker `e`'s isolate starts (sched_run.velt `runOther`): its spawns are
+ * pinned to `e` (sched_make.velt `pinned`, which pins the next one again), its module state is the
+ * worker's copy of its install's snapshot (`T_GEN`; chosen first when the last poll's was
+ * another's), and the declared functions it gives properties are that copy's, as are the entries
+ * of the properties it gives (fn_props_here.velt; kept after the poll, for drops outside one).
+ */
+export function enter(e: usize, k: usize): void {
   m.st(e + t.E_PIN, m.ld(e + t.E_INDEX) + 1);
-  setIdsHere(e + isoF.E_ISO_IDS);
-  setPropsMine(e + isoF.E_ISO_PROPS);
+  let c = m.ld(e + isoF.E_ISO_COPY);
+  if (c === 0 || m.ld(k + t.T_GEN) !== m.ld(e + isoF.E_ISO_GEN)) {
+    c = choose(e, m.ld(k + t.T_GEN));
+  }
+  setIdsHere(c + isoF.C_IDS);
+  setPropsMine(c + isoF.C_PROPS);
 }
 
 /** That poll ends (sched_run.velt `runEnd`): the next task polled here is outside the isolate. */
@@ -76,11 +91,11 @@ export function leave(e: usize): void {
   setIdsHere(0);
 }
 
-/** `enter` when a poll's task flags `fl` say its task is in an isolate (`ISOLATED`). */
+/** `enter` when the flags `fl` of a poll's task `k` say it is in an isolate (`ISOLATED`). */
 @inline("always")
-export function enterIf(e: usize, fl: u32): void {
+export function enterIf(e: usize, k: usize, fl: u32): void {
   if ((fl & isoF.ISOLATED) !== 0) {
-    enter(e);
+    enter(e, k);
   }
 }
 

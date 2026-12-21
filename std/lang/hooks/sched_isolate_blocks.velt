@@ -1,8 +1,9 @@
-// velt/lang/hooks (internal): the blocks of isolates (sched_isolate.velt, #5224): the snapshot of
-// module state an install takes, and the workers' copies made from it, kept apart so that the
-// module lock's end (sched_module.velt `dropAtExit`) drops them with the shared block.
+// velt/lang/hooks (internal): the blocks of isolates (sched_isolate.velt, #5224): the snapshots of
+// module state the installs take, one per install a worker copied from, and the workers' copies
+// made from them, kept apart so that the module lock's end (sched_module.velt `dropAtExit`) drops
+// them with the shared block.
 
-import { atomicAddress } from "velt/lang/intrinsics";
+import { noInline } from "velt/lang/intrinsics";
 import { addressCall3 } from "velt/lang/intrinsics/future";
 import { propsMine, setPropsMine } from "./fn_props_here";
 import { lastingRelease, lastingZeroed } from "./mem_raw";
@@ -10,24 +11,34 @@ import * as m from "./sched_mem";
 import * as isoF from "./sched_isolate_fields";
 import * as t from "./sched_task";
 
-/** The descriptor and copy glue of the snapshot's block (0: no snapshot yet). */
-export const SNAP_DESC = new Atomic<u64>(0);
-export const SNAP_COPY = new Atomic<u64>(0);
-/** The snapshot's block, and how many of its slots were initialized when it was taken. */
-export const SNAP_BLOCK = new Atomic<u64>(0);
-export const SNAP_READY = new Atomic<u64>(0);
-/** Worker copies made from the snapshot: an install after the first copy can't change it. */
-export const COPIES = new Atomic<u64>(0);
 /**
- * The snapshot's map of declared functions' identities with properties (fn_props_isolate.velt), a
- * map field (fn_props_map.velt): each worker's isolate starts with a copy of it.
+ * The snapshots, by install (`slots`: 0, none yet): an install takes one, which replaces the last
+ * one while no worker copied from it. Read and changed under the lock of the copies
+ * (sched_isolate.velt `lock`).
  */
-export const SNAP_IDS = new Atomic<u64>(0);
+export const SNAPS = new Atomic<u64>(0);
+/** How many snapshots there are (the last one's index plus 1). */
+export const SNAP_COUNT = new Atomic<u64>(0);
 /**
  * fn_props_isolate.velt `releaseIsolate`, by address (0: no snapshot taken): set by the snapshot,
  * so the executor's end, which every program has, loads no table of function properties.
  */
 export const RELEASE_IDS = new Atomic<u64>(0);
+
+/**
+ * A snapshot's fields: its block, how many of its slots were initialized when it was taken, its
+ * map of declared functions' identities with properties (fn_props_isolate.velt, a map field
+ * (fn_props_map.velt): each worker's copy starts with a copy of it), and how many workers copied
+ * it (an install after the first can't change it any more); then the descriptor and copy glue of
+ * its block (code `velt dev` swapped in has others).
+ */
+export const S_BLOCK: usize = 0;
+export const S_READY: usize = 8;
+export const S_IDS: usize = 16;
+export const S_COPIES: usize = 24;
+export const S_DESC: usize = 32;
+export const S_COPY: usize = 40;
+const S_SIZE: usize = 48;
 
 /** The module descriptor's fields (rt_abi.md `ModuleDesc`): size, alignment. */
 const DESC_SIZE: usize = 0;
@@ -47,16 +58,85 @@ export function newBlock(desc: usize): usize {
 }
 
 /**
- * Drops block `p`, a copy of a block of the snapshot's descriptor initialized below `n` (only a
+ * Slot `i` of the table at `tab` (a length, then that many words; 0: an empty table), or 0 past
+ * its end.
+ */
+export function slotAt(tab: usize, i: usize): usize {
+  if (tab === 0 || i >= m.ld(tab)) {
+    return 0;
+  }
+  return m.ld(tab + 8 + 8 * i);
+}
+
+/**
+ * Table `tab` with slot `i` set to `v`: `tab` itself, or a longer table with its slots (and the
+ * new ones 0) that replaces it, `tab` freed.
+ */
+export function slotSet(tab: usize, i: usize, v: usize): usize {
+  let to = tab;
+  const len = tab === 0 ? 0 : m.ld(tab);
+  if (i >= len) {
+    let n: usize = len === 0 ? 4 : len * 2;
+    while (n <= i) {
+      n = n * 2;
+    }
+    to = lastingZeroed(8 + 8 * n);
+    m.st(to, n);
+    if (len !== 0) {
+      m.copy(to + 8, tab + 8, 8 * len);
+      lastingRelease(tab);
+    }
+  }
+  m.st(to + 8 + 8 * i, v);
+  return to;
+}
+
+/** Snapshot `g` (0: none), the lock of the copies held. */
+export function snapAt(g: usize): usize {
+  return slotAt(SNAPS.load("acquire") as usize, g);
+}
+
+/** A new snapshot, zeroed, the last one from now on (the lock of the copies held): its index. */
+export function snapNew(): usize {
+  const g = SNAP_COUNT.load("relaxed") as usize;
+  const s = lastingZeroed(S_SIZE);
+  SNAPS.store(slotSet(SNAPS.load("relaxed") as usize, g, s) as u64, "release");
+  SNAP_COUNT.store((g + 1) as u64, "release");
+  return g;
+}
+
+/**
+ * Worker `e`'s polls reach its copy of snapshot `gen` from now on (sched_isolate_pin.velt
+ * `enter`): its record, made (empty: the copy itself is made at its first access,
+ * sched_isolate.velt `ensure`) if the worker has none for it yet.
+ */
+@noInline
+export function choose(e: usize, gen: usize): usize {
+  const copies = m.ld(e + isoF.E_ISO_COPIES);
+  let c = slotAt(copies, gen);
+  if (c === 0) {
+    c = lastingZeroed(isoF.C_SIZE);
+    m.st(e + isoF.E_ISO_COPIES, slotSet(copies, gen, c));
+  }
+  m.st(e + isoF.E_ISO_DESC, m.ld(c + isoF.C_DESC));
+  m.st(e + isoF.E_ISO_BLOCK, m.ld(c + isoF.C_BLOCK));
+  m.st(e + isoF.E_ISO_READY, m.ld(c + isoF.C_READY));
+  m.st(e + isoF.E_ISO_GEN, gen);
+  m.st(e + isoF.E_ISO_COPY, c);
+  return c;
+}
+
+/**
+ * Drops block `p`, a copy made with copy glue `copy` of a block initialized below `n` (only a
  * whole block is dropped: else its values are kept), and frees it. The copy glue drops what it
  * copied (`src` 0): the slots of `workers.process` modules are `main`'s, not the copy's.
  */
-export function dropBlock(p: usize, n: u64): void {
+export function dropBlock(p: usize, n: u64, copy: usize): void {
   if (n === ALL_READY) {
-    // SAFETY: the copy glue of the descriptor `p` is a block of, with `src` 0, drops the slots
-    // it copied into `p` (velt_vir `_Gmodule_copy`), once.
+    // SAFETY: `copy` is the copy glue of the descriptor `p` is a block of; with `src` 0 it drops
+    // the slots it copied into `p` (velt_vir `_Gmodule_copy`), once.
     unsafe {
-      addressCall3(SNAP_COPY.load("relaxed") as usize, p, 0, n as usize);
+      addressCall3(copy, p, 0, n as usize);
     }
   }
   lastingRelease(p);
@@ -64,33 +144,67 @@ export function dropBlock(p: usize, n: u64): void {
 
 /**
  * The program ends normally with the debug counters on (sched_module.velt `dropAtExit`, the module
- * lock held): the workers' copies and the snapshot go, as the shared block does, so their values
+ * lock held): the workers' copies and the snapshots go, as the shared block does, so their values
  * count as freed. Their tasks have ended by then.
  */
 export function dropAtExit(): void {
-  const s = SNAP_BLOCK.load("acquire") as usize;
-  if (s === 0) {
+  const snaps = SNAPS.load("acquire") as usize;
+  if (snaps === 0) {
     return;
   }
-  const desc = SNAP_DESC.load("relaxed") as usize;
+  // Only the blocks of the code that runs now are dropped (the last snapshot's descriptor): those
+  // of code `velt dev` swapped out keep their values.
+  const count = SNAP_COUNT.load("relaxed") as usize;
+  const last = slotAt(snaps, count - 1);
+  const desc = m.ld(last + S_DESC);
+  const glue = m.ld(last + S_COPY);
   const n = m.ld(t.main() + t.E_COUNT);
   // A worker's values are dropped with its map of entries of function properties as this
   // thread's (fn_props_open.velt), where their functions' entries are.
   const own = propsMine();
   for (let i: usize = 0; i < n; i++) {
     const e = t.worker(i);
-    if (m.ld(e + isoF.E_ISO_DESC) === desc) {
-      m.st(e + isoF.E_ISO_DESC, 0);
-      setPropsMine(e + isoF.E_ISO_PROPS);
-      dropBlock(m.ld(e + isoF.E_ISO_BLOCK), m.ld(e + isoF.E_ISO_READY) as u64);
+    const copies = m.ld(e + isoF.E_ISO_COPIES);
+    const len = copies === 0 ? 0 : m.ld(copies);
+    for (let g: usize = 0; g < len; g++) {
+      const c = slotAt(copies, g);
+      if (c !== 0) {
+        dropCopy(c, desc, glue);
+      }
     }
-    // The worker's identities of declared functions, with their properties (fn_props_isolate.velt).
-    releaseIds(e + isoF.E_ISO_IDS, e + isoF.E_ISO_PROPS);
+    m.st(e + isoF.E_ISO_DESC, 0);
+    m.st(e + isoF.E_ISO_COPY, 0);
+    m.st(e + isoF.E_ISO_COPIES, 0);
+    if (copies !== 0) {
+      lastingRelease(copies);
+    }
     setPropsMine(own);
   }
-  SNAP_BLOCK.store(0, "relaxed");
-  dropBlock(s, SNAP_READY.load("relaxed"));
-  releaseIds(atomicAddress(SNAP_IDS), 0);
+  for (let g: usize = 0; g < count; g++) {
+    const s = slotAt(snaps, g);
+    if (m.ld(s + S_DESC) === desc) {
+      dropBlock(m.ld(s + S_BLOCK), m.ld(s + S_READY) as u64, glue);
+    }
+    releaseIds(s + S_IDS, 0);
+    lastingRelease(s);
+  }
+  SNAPS.store(0, "relaxed");
+  SNAP_COUNT.store(0, "relaxed");
+  lastingRelease(snaps);
+}
+
+/**
+ * Drops a worker's copy `c` of module state and frees it: its block's values too when it is a
+ * block of descriptor `desc`, whose copy glue is `glue`.
+ */
+function dropCopy(c: usize, desc: usize, glue: usize): void {
+  setPropsMine(c + isoF.C_PROPS);
+  if (m.ld(c + isoF.C_DESC) === desc) {
+    dropBlock(m.ld(c + isoF.C_BLOCK), m.ld(c + isoF.C_READY) as u64, glue);
+  }
+  // The isolate's identities of declared functions, with their properties (fn_props_isolate.velt).
+  releaseIds(c + isoF.C_IDS, c + isoF.C_PROPS);
+  lastingRelease(c);
 }
 
 /** fn_props_isolate.velt `releaseIsolate(ids, props)` (`RELEASE_IDS`). */

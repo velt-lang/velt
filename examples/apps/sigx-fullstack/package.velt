@@ -10,4 +10,7 @@ export const pkg: Package = {
   jsx: { importSource: "sigx" },
   // What sigx's own build defines (its vite.config): the server build is a production one.
   define: { __DEV__: "false", __SIGX_VERSION__: "\"1.0.2\"" },
+  // The book store is one for the whole server, as in Node: the request handlers, which run on
+  // every worker, change it, so its module keeps one copy that requests take turns on.
+  workers: { process: ["src/store.ts"] },
 };

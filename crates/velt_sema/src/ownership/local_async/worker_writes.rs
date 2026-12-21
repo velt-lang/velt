@@ -1,6 +1,6 @@
 //! E1 (#5224): code that runs on the workers changes the app's module state. Each worker gets
 //! its own copy of the program's module state when a value is installed on the workers
-//! (velt/task `installOnWorkers`; `serve`'s handlers are not installed yet), so a change a
+//! (velt/task `installOnWorkers`, which http-server's `serve` calls), so a change a
 //! request handler makes to a module-level variable is made to its worker's copy: Node, with one
 //! copy for the whole process, would see it on every request. Such a change is an error unless
 //! the variable's module says where its state lives (`package.velt` `workers`: `process` keeps

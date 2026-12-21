@@ -399,7 +399,7 @@ export const E_CLOCK: usize = 1168;
  */
 export const E_HELD: usize = 1216;
 /** The size of a worker block: the fields above, then its isolate's (sched_isolate_fields.velt). */
-export const E_SIZE: usize = 1264;
+export const E_SIZE: usize = 1272;
 /** The spawns of a lazy worker 0's poll that go on `E_PREST`, which the monitor may take. */
 export const PEND_STACKED: usize = 64;
 /** `E_LAZY`'s states. */
@@ -511,9 +511,16 @@ export const T_NAMED: usize = 216;
  */
 export const T_CYCLES: usize = 224;
 export const T_CYCLES_END: usize = 232;
+/**
+ * Which install's copy of module state a task in an isolate reaches (sched_isolate_fields.velt
+ * `ISOLATED`): the index of that install's snapshot (sched_isolate_blocks.velt), set when the task
+ * is made (sched_make.velt `pinned`) and never changed; not read, nor written, without the flag.
+ * (The word after it keeps the result slot 16-aligned.)
+ */
+export const T_GEN: usize = 240;
 /** The join handle (a heap future: its header, then its result slot at `T_SLOT`). */
-export const T_JOIN: usize = 240;
-export const T_SLOT: usize = 256;
+export const T_JOIN: usize = 256;
+export const T_SLOT: usize = 272;
 
 /** A task's states. */
 export const IDLE: u32 = 0;

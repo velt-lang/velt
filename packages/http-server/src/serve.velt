@@ -1,11 +1,20 @@
 // http-server (internal): `serveHttp`, the HTTP server written in Velt on velt/net
 // (docs/serve-http.md): it binds, accepts, and serves each connection on a task of its own
 // (http1/connection.velt, and HTTP/2 in h2/). Nothing on the request path is module state (#1487).
+// The handler is installed on the workers (velt/task `installOnWorkers`, #5224): each worker
+// serves its connections with its own copy of it and of the program's module state.
 
 import { IoError } from "velt/io";
 import { variant } from "velt/compiler";
-import { listen, listenTls, TcpListener } from "velt/net";
-import { AbortController, AbortSignal, TaskScope, taskScope } from "velt/task";
+import { listen, listenTls, TcpListener, TcpStream } from "velt/net";
+import {
+  AbortController,
+  AbortSignal,
+  Installed,
+  installOnWorkers,
+  TaskScope,
+  taskScope,
+} from "velt/task";
 import { drained, joinStop } from "velt/dev";
 import { delay } from "velt/time";
 import { WebSocketKeepAlive } from "velt/net/websocket";
@@ -111,32 +120,25 @@ async function serveOn<E>(
     const closing = spawn(closeWhen(stopped, listener));
   }
   const reload = dev != null;
-  // Spread over the workers when there are several, in a program with module state too (its
-  // handlers that touch it take the module lock for each poll); with one, every connection is a
-  // promise of one task (`acceptAll`).
-  let done: Promise<void>;
-  const workers = listener.workers() as i64;
-  if (workers > 1) {
-    done = spawn(
-      acceptSpread(
-        listener,
-        handler,
-        maxHead,
-        maxBody,
-        idle,
-        limits,
-        stopped,
-        reload,
-        h2,
-        secure,
-        workers,
-      ),
-    );
-  } else {
-    done = spawn(
-      acceptAll(listener, handler, maxHead, maxBody, idle, limits, stopped, reload, h2, secure),
-    );
-  }
+  // Each worker gets its own copy of the handler, with what it captured, and of the program's
+  // module state as it is now (velt/task `installOnWorkers`): its connections reach those copies,
+  // without a lock and without copying the handler for each one.
+  const installed = installOnWorkers(handler);
+  const done = spawn(
+    acceptAll(
+      listener,
+      installed,
+      maxHead,
+      maxBody,
+      idle,
+      limits,
+      stopped,
+      reload,
+      h2,
+      secure,
+      listener.workers() as i64,
+    ),
+  );
   return new HttpServer(listener.port, (): void => listener.close(), stop, done);
 }
 
@@ -146,81 +148,51 @@ async function closeWhen(stopped: AbortSignal, listener: TcpListener) {
   listener.close();
 }
 
+/** A `serveHttp` handler. */
+type Handler<E> = (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E;
+
+/** An accepted connection, and how to serve it. */
+type Accepted = {
+  conn: TcpStream;
+  maxHead: i64;
+  maxBody: i64;
+  idle: i64;
+  limits: Limits;
+  stopped: AbortSignal;
+  h2: H2Options | null;
+  secure: bool;
+};
+
+/** A connection's task, with its worker's `handler`: what it throws ends only that connection. */
+async function serveAccepted<E>(handler: Handler<E>, a: Accepted): Promise<void> {
+  try {
+    await connection(
+      a.conn,
+      handler,
+      a.maxHead,
+      a.maxBody,
+      a.idle,
+      a.limits,
+      a.stopped,
+      a.h2,
+      a.secure,
+    );
+  } catch (e) {}
+}
+
 /**
  * Accepts connections until `stopped` (`close()`, or `velt dev`'s stop request with `reload`),
  * each served on a task of its own in one task scope, so this settles only once the last of them
  * finished. Only stopping ends the loop: another failure (out of file descriptors, a connection
  * reset before it was accepted) is waited out, 5 ms doubling up to 1 s, as Go's net/http does.
+ *
+ * The connections go to the `workers` workers in turn (#2744), each a task pinned to its worker
+ * with that worker's copy of the handler (`installed`), so it stays on the worker it was given, as
+ * in thread-per-core servers, and the connections share every core.
  */
 async function acceptAll<E>(
   listener: TcpListener,
-  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
-  maxHead: i64,
-  maxBody: i64,
-  idle: i64,
-  limits: Limits,
-  stopped: AbortSignal,
-  reload: bool,
-  h2: H2Options | null,
-  secure: bool,
-): Promise<void> {
-  await taskScope(
-    async (scope: TaskScope<never>): Promise<void> => {
-      let backoff: i64 = 0;
-      while (!stopped.aborted) {
-        try {
-          const conn = await listener.accept();
-          backoff = 0;
-          // The scope waits for it: nothing awaits the handle.
-          const served = connection(
-            conn,
-            handler,
-            maxHead,
-            maxBody,
-            idle,
-            limits,
-            stopped,
-            h2,
-            secure,
-          );
-          const task = scope.spawn(guarded(served));
-        } catch (e) {
-          if (stopped.aborted || (e instanceof IoError && e.code == "EBADF")) {
-            break;
-          }
-          backoff = backoff == 0 ? 5 : backoff >= 500 ? 1000 : backoff * 2;
-          await delay(backoff);
-        }
-      }
-    },
-    { cancelOnError: false },
-  );
-  // Every connection has ended: nothing is left for the keep-alive to watch.
-  limits.webSockets?.stop();
-  if (reload) {
-    // Every connection finished: the program may stop for the next version.
-    drained();
-  }
-}
-
-/** A connection's task: what it throws ends only that connection. */
-async function guarded(served: Promise<void>): Promise<void> {
-  try {
-    await served;
-  } catch (e) {}
-}
-
-/**
- * `acceptAll` for a program that spreads its connections over `workers` workers (#2744): each
- * connection is a task of its own, pinned to the workers in turn, so it stays on the worker it
- * was given, as in thread-per-core servers, and the connections share every core. (Started here
- * and handed to `scope.spawn`, as `acceptAll` does, a connection keeps running on this task;
- * spawned unpinned, they would all start on this worker and wait for the runtime to move them, a
- * third less throughput on four workers.)
- */
-async function acceptSpread<E>(
-  listener: TcpListener,
-  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  installed: Installed<Handler<E>>,
   maxHead: i64,
   maxBody: i64,
   idle: i64,
@@ -239,12 +211,23 @@ async function acceptSpread<E>(
         try {
           const conn = await listener.accept();
           backoff = 0;
-          // A task from the call; the scope waits for its handle: nothing else awaits it.
-          const served = spawn(
-            connection(conn, handler, maxHead, maxBody, idle, limits, stopped, h2, secure),
-            { worker: next },
+          // A task with its own copy of the options, as a spawn's arguments; the scope waits for
+          // its handle: nothing else awaits it.
+          const served = installed.spawnWith(
+            next,
+            {
+              conn: conn,
+              maxHead: maxHead,
+              maxBody: maxBody,
+              idle: idle,
+              limits: limits,
+              stopped: stopped,
+              h2: h2,
+              secure: secure,
+            } as Accepted,
+            serveAccepted,
           );
-          next = next + 1 == workers ? 0 : next + 1;
+          next = next + 1 >= workers ? 0 : next + 1;
           const task = scope.spawn(served);
         } catch (e) {
           if (stopped.aborted || (e instanceof IoError && e.code == "EBADF")) {

@@ -205,7 +205,7 @@ function runOther(e: usize, k: usize, fl: u32): void {
   if ((fl & t.TOUCHED) !== 0) {
     mod.enter();
   }
-  iso.enterIf(e, fl);
+  iso.enterIf(e, k, fl);
   if ((fl & t.CANCEL) !== 0 && lt.lastPoll(k)) {
     // Nothing can wake it: its root is dropped, not polled (sched_task_lost.velt).
   } else if ((fl & t.LOCALS) !== 0) {

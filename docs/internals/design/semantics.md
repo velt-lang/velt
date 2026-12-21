@@ -331,7 +331,7 @@ which goes through the transfer glue (`crates/velt_vir/src/lower/transfer.rs`,
 `lower/glue/transfer.rs`):
 
 - `spawn(...)` and `spawn(..., { worker })` (`Intrinsic::Spawn`, `SpawnHandled`), a task scope's
-  `spawn`, and a spawn inside a library the program hands a callback to (`serve`'s handler): the
+  `spawn`, and a spawn inside a library the program hands a callback to: the
   spawned promise's callee, arguments and result;
 - a channel send, and a value that settles a promise another task awaits (`Intrinsic::Transfer`);
 - `shared(...)`, `new Mutex(...)` and `new RwLock(...)`, whose value every thread may reach, and
@@ -366,6 +366,12 @@ reaches it through one of the places above, never through a runtime hook of its 
   copy without the module lock (`std/lang/hooks/sched_isolate.velt`); `main` and the tasks it
   spawns keep the program's own block, behind the lock. Module code runs once, before the
   snapshot, as in one Node process; the debug cell check counts a worker's isolate as one owner.
+  Each install has its own snapshot once a worker copied the one before it, and a task carries
+  the index of its install's (`T_GEN`), so a server started after another one served sees the
+  state as it is at its own start while the first one's tasks keep theirs; installs before any
+  copy share the last snapshot. http-server's `serve` installs its handler, and each connection
+  is a task of the install on the next worker in turn (`Installed.spawnWith`), which gets the
+  connection's arguments as a spawn does.
 - **Which closures cross.** A closure passed to an unknown callee (a function value, an interface
   method, an overridden method) crosses when a value that crosses holds its function type
   (`ownership/local_async/types.rs`). A callback that spawns its argument is followed per call

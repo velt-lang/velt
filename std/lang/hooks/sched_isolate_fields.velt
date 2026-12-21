@@ -1,7 +1,8 @@
-// velt/lang/hooks (internal): the task flag of isolates (sched_isolate.velt, #5224) and a worker
-// block's fields of its isolate, after those of sched_task.velt (which counts them in its
-// `E_SIZE`). The fields are read and written by the worker's thread only, and at a normal end by
-// the thread that drops the isolates.
+// velt/lang/hooks (internal): the task flag and field of isolates (sched_isolate.velt, #5224), a
+// worker block's fields of its isolates, after those of sched_task.velt (which counts them in its
+// `E_SIZE`), and the fields of a worker's copy of module state. The worker's fields and copies are
+// read and written by the worker's thread only, and at a normal end by the thread that drops the
+// isolates.
 
 /**
  * A task flag (sched_task.velt `T_FLAGS`, a bit no other flag has: sched_flags.test.velt): it
@@ -13,19 +14,36 @@
 export const ISOLATED: u32 = 268435456;
 
 /**
- * The descriptor of the worker's copy of module state (0: none made yet), the copy, and how many
- * of its slots were initialized when it was copied.
+ * The worker's copy of module state its polls reach now, kept here for the straight path of an
+ * access: its descriptor (0: none made yet), the copy, and how many of its slots were initialized
+ * when it was copied. They are those of the copy (`C_DESC` ...) whose snapshot is `E_ISO_GEN`,
+ * which a poll of a task of another install's sets first (sched_isolate_pin.velt `enter`).
  */
 export const E_ISO_DESC: usize = 1224;
 export const E_ISO_BLOCK: usize = 1232;
 export const E_ISO_READY: usize = 1240;
+/** The snapshot of the copy above (an index), and that copy's address (0: none chosen yet). */
+export const E_ISO_GEN: usize = 1248;
+export const E_ISO_COPY: usize = 1256;
+/**
+ * The worker's copies by snapshot (sched_isolate_blocks.velt `slots`: its length, then a copy's
+ * address or 0 for each; 0: none yet). A copy is made the first time a task of its install polls
+ * on the worker, and lives until the program ends.
+ */
+export const E_ISO_COPIES: usize = 1264;
+
+/** A worker's copy of module state: `E_ISO_DESC`'s three fields, then its isolate's maps. */
+export const C_DESC: usize = 0;
+export const C_BLOCK: usize = 8;
+export const C_READY: usize = 16;
 /**
  * The isolate's map of declared functions' identities (fn_props_here.velt; 0: empty), which its
  * tasks' polls use in place of the process's.
  */
-export const E_ISO_IDS: usize = 1248;
+export const C_IDS: usize = 24;
 /**
  * The isolate's map of the entries of function properties (fn_props_open.velt; 0: empty): those of
  * the functions its tasks made or copied, reached without the table's lock.
  */
-export const E_ISO_PROPS: usize = 1256;
+export const C_PROPS: usize = 32;
+export const C_SIZE: usize = 40;
