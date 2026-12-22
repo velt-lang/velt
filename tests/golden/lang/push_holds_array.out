@@ -1,0 +1,15 @@
+push2 old,a,b new
+push1 old,a new
+spread old,b,a,x new
+spread1 old,a,x new
+unshift a,b,old new
+splice a,b,old new
+captured old,a,b new
+captured1 new,a new
+record old,a,b new
+nested old,a,b new
+length 3 1,2,3
+length 5 1,2,3,1,2 100
+same array 4 100,0,7,8 1
+undefined old,a,b true
+await old,p,q async
