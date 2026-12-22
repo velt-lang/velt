@@ -160,8 +160,8 @@ pub(crate) fn program_types(
     cx: &mut Ctx,
     demanded: &velt_common::hook_demand::HookSet,
 ) -> (Vec<DefId>, Vec<TyId>) {
-    let fill = velt_common::std_hooks::hook_index::extra_fill;
-    if !demanded.contains(fill) || cx.any.is_none() {
+    let from = velt_common::std_hooks::hook_index::extra_from;
+    if !demanded.contains(from) || cx.any.is_none() {
         return Default::default();
     }
     let mut keep = |cx: &mut Ctx, t: TyId| may_keep(cx, t);

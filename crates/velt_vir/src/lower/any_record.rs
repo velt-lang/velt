@@ -204,8 +204,8 @@ impl FnLower<'_, '_> {
         ops.extend(word);
         // The record's keys `ty` lacks, and the order it set them in, when `ty` keeps them
         // (extra_keys.rs).
-        let listed = self.listed_names(ty, &names);
-        match self.fill_extras((p, from), ty, &listed) {
+        let known = self.known_source(&desc, ty, &names);
+        match self.fill_extras((p, from), ty, known.as_ref()) {
             Some(e) => ops.push(e),
             None => self.drop_glue(p.clone(), from),
         }
