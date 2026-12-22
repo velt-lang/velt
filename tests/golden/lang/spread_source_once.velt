@@ -51,6 +51,32 @@ let i = 0;
 count("an index", [...table[i++], ...table[i + 1], i]);
 count("an index by a call", [...table[key()], "q"]);
 
+// An array the program holds is copied before an element after it changes it.
+let shared = [["a", "b"]];
+const whole = (): string[][] => shared;
+const part = (): string[] => shared[0];
+const change = (): string => {
+  shared[0].push("late");
+  return "changed";
+};
+const more = (): string[] => ["z"];
+count("an element of a call", [...whole()[0], change(), ...more()]);
+shared = [["a", "b"]];
+count("a call", [...part(), change(), ...more()]);
+shared = [["a", "b"]];
+count("twice", ["s", ...part(), change(), ...more(), change(), ...part()]);
+
+// A proxy's trap runs once for each spread.
+const traps: string[] = [];
+const proxy = new Proxy(new Holder(), {
+  get(target: any, name: any) {
+    traps.push(String(name));
+    return target[name];
+  },
+});
+count("a proxy", [...proxy.list, "q"]);
+count("its traps", traps);
+
 async function later(): Promise<void> {
   const load = async (): Promise<string[][]> => rows();
   count("await", [...(await load())[0], "q"]);

@@ -22,8 +22,9 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::eval_effects::Effects;
+use super::spread_reads::is_new_array;
 use crate::body::consume::{Consumable, Synth};
-use crate::body::places::{is_place, runs_once, set_place_mode};
+use crate::body::places::{is_place, set_place_mode};
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{
     self, BinOp, ExprKind as H, Intrinsic, Pat, PatKind, StmtKind as S, TyId, UseMode,
@@ -57,7 +58,7 @@ impl FnCx<'_, '_> {
         // An earlier element is an iterable (or see the module docs): a later one is evaluated
         // in place.
         let mut in_place = false;
-        // An earlier spread of a place, read where it is pushed.
+        // An earlier spread of an array the program may hold, copied where it is pushed.
         let mut place_read = false;
         // Elements that are not constants not bound yet, and those bound before a spread
         // (`Unbound`).
@@ -135,7 +136,10 @@ impl FnCx<'_, '_> {
             }
             // A place is read again, for its length, where it is pushed and by each step of its
             // loop: one whose read runs something (`get()[0]`, `xs[next()]`) is a value.
-            if is_place(&h) && runs_once(&h) {
+            // Its array may still be the program's, which an element after it can change: it is
+            // copied before that one runs, as a place's is.
+            let held = is_place(&h) || !is_new_array(&h);
+            if is_place(&h) && self.read_runs(&h) {
                 let (ty, at) = (h.ty, h.span);
                 h = self.intrinsic(Intrinsic::Share, vec![h], ty, at);
             }
@@ -146,9 +150,6 @@ impl FnCx<'_, '_> {
                 Some(cur) => Some(cur),
                 None => Some(et),
             };
-            if is_place(&h) {
-                place_read = true;
-            }
             let fx = match is_place(&h) {
                 true => Effects::Constant,
                 false => self.hir_effects(&h),
@@ -169,11 +170,13 @@ impl FnCx<'_, '_> {
             {
                 pending.drain(..).for_each(|(k, _)| bind[k] = true);
                 bind[i] = true;
+                place_read |= held;
                 sources.push(Some(Src::Unbound(h, et)));
                 continue;
             } else {
                 self.temp("<spread>", h, &mut lets)
             };
+            place_read |= held;
             set_place_mode(&mut src, UseMode::Borrow);
             sources.push(Some(Src::Array(src, et)));
         }

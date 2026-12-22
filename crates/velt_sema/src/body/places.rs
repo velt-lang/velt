@@ -42,24 +42,6 @@ pub(crate) fn quiet_place(e: &hir::Expr) -> bool {
     }
 }
 
-/// Has reading the place `e` to be done once: is there a call (a getter, `next()` in an index), an
-/// `await` or an assignment in it? Unlike [`quiet_place`], any other index may be computed again
-/// (`xs[i + 1]`).
-pub(crate) fn runs_once(e: &hir::Expr) -> bool {
-    let mut runs = false;
-    crate::visit_ref::exprs_in(e, &mut |e| {
-        runs |= match &e.kind {
-            H::Call { callee, .. } => !matches!(
-                callee,
-                Callee::Intrinsic(Intrinsic::ArrayLen | Intrinsic::StrLen)
-            ),
-            H::Await(_) | H::New { .. } | H::Assign { .. } | H::CompoundAssign { .. } => true,
-            _ => false,
-        }
-    });
-    runs
-}
-
 /// Does pattern `p` bind `l`?
 pub(crate) fn binds(p: &hir::Pat, l: LocalId) -> bool {
     use hir::PatKind as P;
