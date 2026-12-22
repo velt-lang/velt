@@ -172,6 +172,47 @@ fn nightly_benchmarks_need_no_arguments() {
     );
 }
 
+/// The shell scripts under `dir`, recursively, with their text.
+fn scripts(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
+    let entries = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    for entry in entries {
+        let path = entry.expect("directory entry").path();
+        if path.is_dir() {
+            scripts(&path, out);
+        } else if path.extension().is_some_and(|e| e == "sh") {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            out.push((path, text));
+        }
+    }
+}
+
+/// With a `$VELT_HOME` of its own a cargo-built velt finds no pinned zig, and compiles release
+/// programs with the system's clang: numbers of an LLVM no installed velt uses, with a warning in
+/// a log nobody reads (#5228).
+#[test]
+fn bench_scripts_with_a_home_of_their_own_name_the_clang() {
+    let bench = root().join("bench");
+    let mut all = vec![];
+    scripts(&bench, &mut all);
+    all.sort();
+    let builds = |t: &str| t.contains("VELT_HOME") && t.contains("--release");
+    let named = |t: &str| {
+        let code = || t.lines().filter(|l| !l.trim_start().starts_with('#'));
+        code().any(|l| {
+            l.contains("/pinned_zig.sh\"") || l.contains("VELT_ZIG") || l.contains("VELT_CLANG")
+        })
+    };
+    let missing: Vec<String> = (all.iter())
+        .filter(|(_, text)| builds(text) && !named(text))
+        .map(|(path, _)| path.display().to_string())
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "source bench/pinned_zig.sh in these scripts, or say which clang they mean:\n{}",
+        missing.join("\n")
+    );
+}
+
 #[test]
 fn bench_programs_compile() {
     let root = &root();
