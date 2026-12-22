@@ -73,36 +73,41 @@ export function byteSlice(s: string, start: u64, end: u64, units: u64): string {
     return "";
   }
   const n = end - start;
+  if (n > INLINE_MAX_WIDE) {
+    // Before anything is read, so that it is a jump there.
+    return longPiece(s, start, end, units);
+  }
   const w1 = strWord1(s);
   const w2 = strWord2(s);
   // ASCII: an inline string's tag says so, any other's two halves of `w1` agree.
   const ascii = (w2 & INLINE) != 0 ? (w2 & INLINE_WIDE) == 0 : (w1 >> 32) == (w1 & 0xffffffff);
   if (w2 == 0) {
-    const u =
-      units != UNCOUNTED ? units : ascii ? n : countUnits(s, start as usize, end as usize) as u64;
-    // SAFETY: a sub-range of a static string's bytes, which live as long as it does (a literal,
-    // or a view the caller keeps alive as long as its pieces).
-    return unsafe { strBorrowedWords(strWord0(s) + start, (u << 32) | n) };
+    return borrowed(s, start, end, units, ascii);
   }
   if (start == 0 && end == (strByteLen(s) as u64)) {
     return share(s);
   }
-  // Most pieces: inline whatever their text, with no call.
-  if (n <= INLINE_MAX_WIDE) {
-    return inlined(s, start, end, units, units == n || (units == UNCOUNTED && ascii));
-  }
-  return longPiece(s, start, end, units, ascii);
+  // Inline whatever its text, with no call.
+  return inlined(s, start, end, units, units == n || (units == UNCOUNTED && ascii));
 }
 
 /**
- * Bytes `start..end` of `s`, a part of a string that is not static, of more than
- * `INLINE_MAX_WIDE` bytes: a slice, an inline copy of 23 ASCII bytes or a copy in a buffer. Out of
- * line, so that `byteSlice` saves no registers and clears no strings for its short pieces.
+ * `byteSlice` of more than `INLINE_MAX_WIDE` bytes: a part or all of a static string, another
+ * reference to `s`, a slice, an inline copy of 23 ASCII bytes or a copy in a buffer. Out of line,
+ * so that `byteSlice` saves no registers and clears no strings for its short pieces.
  */
 @noInline
-function longPiece(s: string, start: u64, end: u64, units: u64, ascii: bool): string {
+function longPiece(s: string, start: u64, end: u64, units: u64): string {
   const n = end - start;
+  const w1 = strWord1(s);
   const w2 = strWord2(s);
+  const ascii = (w2 & INLINE) != 0 ? (w2 & INLINE_WIDE) == 0 : (w1 >> 32) == (w1 & 0xffffffff);
+  if (w2 == 0) {
+    return borrowed(s, start, end, units, ascii);
+  }
+  if (start == 0 && end == (strByteLen(s) as u64)) {
+    return share(s);
+  }
   // A heap string: bit 63 clear.
   if ((w2 as i64) > 0) {
     const cap = (w2 & SLICE) != 0 ? w2 & FIELD : w2;
@@ -120,6 +125,17 @@ function longPiece(s: string, start: u64, end: u64, units: u64, ascii: bool): st
     return inlined(s, start, end, units, asciiPiece);
   }
   return copied(s, start, n, units, asciiPiece);
+}
+
+/** Bytes `start..end` of the static string `s`, borrowed. */
+@inline("always")
+function borrowed(s: string, start: u64, end: u64, units: u64, ascii: bool): string {
+  const n = end - start;
+  const u =
+    units != UNCOUNTED ? units : ascii ? n : countUnits(s, start as usize, end as usize) as u64;
+  // SAFETY: a sub-range of a static string's bytes, which live as long as it does (a literal,
+  // or a view the caller keeps alive as long as its pieces).
+  return unsafe { strBorrowedWords(strWord0(s) + start, (u << 32) | n) };
 }
 
 /** Sixteen bytes of `s` from `at`, those at and past `end` 0. */
