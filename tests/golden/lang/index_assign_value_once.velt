@@ -62,3 +62,48 @@ const other = (): number => {
 const key = (): string => "k" + calls++;
 console.log((rec[key()] = 1), (rec[key()] ??= 2), (rec["a"] += 2), calls, rec);
 console.log((rec["b"] = other()), rec, first);
+
+// A getter, or a `valueOf`, in the index or the value that puts another array in the field.
+class Grid {
+  cells: number[] = [1, 2, 3];
+  typed: Float64Array = new Float64Array([1, 2, 3]);
+  row = 0;
+  box: any = null;
+  constructor() {
+    this.box = { valueOf: () => this.swap() };
+  }
+  swap(): number {
+    this.cells = [7, 8, 9];
+    this.typed = new Float64Array([7, 8, 9]);
+    return 10;
+  }
+  get next(): number {
+    this.swap();
+    return this.row;
+  }
+  get size(): number {
+    return this.swap() + 1;
+  }
+  put(kind: number): any[] {
+    this.cells = [1, 2, 3];
+    this.typed = new Float64Array([1, 2, 3]);
+    const { cells, typed } = this;
+    switch (kind) {
+      case 0:
+        return [(this.cells[this.next] = 5), cells.join(), this.cells.join()];
+      case 1:
+        return [(this.typed[this.next] = 5), typed.join(), this.typed.join()];
+      case 2:
+        return [(this.cells[0] = (this.size + 1) * 2), cells.join(), this.cells.join()];
+      case 3:
+        return [(this.cells[1] = Math.abs(-this.size)), cells.join(), this.cells.join()];
+      default:
+        return [(this.cells[2] = this.box - 4), cells.join(), this.cells.join()];
+    }
+  }
+}
+
+const grid = new Grid();
+for (const kind of [0, 1, 2, 3, 4]) {
+  console.log(grid.put(kind).join(" "));
+}
