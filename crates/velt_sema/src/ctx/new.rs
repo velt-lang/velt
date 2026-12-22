@@ -58,6 +58,8 @@ impl<'m> Ctx<'m> {
             marked_aliases: Default::default(),
             bad_key_sites: vec![],
             extensions: vec![],
+            std_known: Default::default(),
+            make_std_known: false,
             ext_lookup: Default::default(),
             impls: vec![],
             iface_writes: Default::default(),

@@ -66,6 +66,8 @@ pub(crate) struct StdLoad<'a> {
     /// The prebuilt hook modules' objects the build may link instead of loading the modules
     /// (`std_cache::prebuilt`, `velt_sema::Loads::prebuilt`).
     pub(crate) prebuilt: Option<&'a super::std_cache::Finder>,
+    /// What the check knows of std's functions without their bodies (`std_known`).
+    pub(crate) known: Option<&'a velt_sema::std_known::StdKnown>,
     /// The build's recording of what it looks at (`vpm::probe`, for the stamp), which the type
     /// checker's thread, where demanded modules load, does not have: the loads record with it
     /// here, and what they noted joins the recording when this is dropped.
@@ -78,7 +80,10 @@ impl<'a> StdLoad<'a> {
         (state, base): (&'a mut loader::LoadState, &'a [velt_sema::SourceModule]),
         generator_build: bool,
         (opts, scope): (&'a BuildOptions, &'a CheckScope),
-        prebuilt: Option<&'a super::std_cache::Finder>,
+        (prebuilt, known): (
+            Option<&'a super::std_cache::Finder>,
+            Option<&'a velt_sema::std_known::StdKnown>,
+        ),
     ) -> Self {
         StdLoad {
             state,
@@ -90,6 +95,7 @@ impl<'a> StdLoad<'a> {
             served: vec![],
             refused: vec![],
             prebuilt,
+            known,
             carried: vpm::probe::carry(),
             seen: Default::default(),
         }
@@ -160,7 +166,17 @@ impl<'a> StdLoad<'a> {
             }
             None => load_more(),
         };
-        if !batch.refused.is_empty() {
+        // A module the table of std's functions was not made from: the program is checked again
+        // with it loaded up front, and so without the table (`std_known::open`).
+        let same = |m: &velt_sema::SourceModule| {
+            let table = self.known.filter(|_| m.is_std);
+            table.is_none_or(|t| super::std_known::is_same(t, self.state, &sess.sm, m))
+        };
+        let other = batch.modules.iter().find(|m| !same(m));
+        if let Some(m) = other {
+            super::std_known::trace(|| format!("given up: demanded another {}", m.path));
+        }
+        if !batch.refused.is_empty() || other.is_some() {
             self.refused.extend(demanded.iter().cloned());
             return refusal(demanded);
         }
