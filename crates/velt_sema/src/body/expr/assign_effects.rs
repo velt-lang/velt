@@ -1,6 +1,7 @@
 //! What an index assignment used as a value (`(a[i] = v)`) has to hold while its index and value
 //! run (#5488): JavaScript fixes the array first, so when either may put another one in the
-//! variable's or field's place, the array is bound to a temporary before them.
+//! variable's or field's place, the array is bound to a temporary before them, whatever path
+//! leads to it ([`FnCx::fixed_path`]).
 //!
 //! Whether something may is asked of the checked code, not of how it is written: `this.next` is a
 //! field or a getter, and `x + 1` runs `x`'s `valueOf` where `x` is an `any`. Whatever isn't known
@@ -9,7 +10,9 @@
 use velt_syntax::ast;
 use velt_syntax::operators::SET_INDEX;
 
-use super::assign_paths::{is_hoisted, is_plain_path, is_pure_place, is_pure_value, strip_parens};
+use super::assign_paths::{
+    is_hoisted, is_literal, is_plain_path, is_pure_place, is_pure_value, strip_parens,
+};
 use crate::body::{FnCx, Want};
 use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyId, TyKind};
 use crate::visit_ref;
@@ -24,59 +27,144 @@ enum Use {
 }
 
 impl FnCx<'_, '_> {
-    /// Element target `t` of an assignment used as a value, with its array, record or other
-    /// object bound first when an index or `value` may put another one in its place
-    /// (`(xs[0] = swap())`, `(xs[this.next] = 1)` with a getter `next`).
+    /// Target `t` of an assignment used as a value, an element or a member, with the object it
+    /// writes into bound first when code of the program's runs before the target is read again:
+    /// in an index, in `value`, or in the path itself (a getter). JavaScript evaluates the path
+    /// from left to right, then the index, then the value, and writes into the object the path
+    /// gave. Where nothing runs `t` stays as it is.
     pub(super) fn bind_replaceable(
         &mut self,
-        t: ast::Expr,
+        mut t: ast::Expr,
         value: &ast::Expr,
         stmts: &mut Vec<hir::Stmt>,
     ) -> ast::Expr {
-        let ast::ExprKind::Index {
-            object,
-            index,
-            more,
-            optional,
-        } = &t.kind
-        else {
-            return t;
-        };
-        if !is_plain_path(object) || is_hoisted(object) || self.never_replaced(object) {
-            return t;
+        match &mut t.kind {
+            ast::ExprKind::Index {
+                object,
+                index,
+                more,
+                ..
+            } => {
+                let index_runs = self.runs_code(index, Use::Operand)
+                    || more.iter().any(|k| self.runs_code(k, Use::Operand));
+                // The assignment to an `any` or a typed array (an indexer class) holds a variable
+                // or field itself while the value runs.
+                if !index_runs && is_plain_path(object) && self.holds_itself(object) {
+                    return t;
+                }
+                let into_any = self.holds_any(object);
+                let later = index_runs || self.runs_code(value, Use::Stored { into_any });
+                **object = self.fixed_path(object, (later, true), stmts);
+            }
+            ast::ExprKind::Member { object, .. } => {
+                let later = self.runs_code(value, Use::Stored { into_any: false });
+                **object = self.fixed_path(object, (later, true), stmts);
+            }
+            _ => {}
         }
-        let Some(ty) = self.peek_ty(object) else {
-            return t;
-        };
+        t
+    }
+
+    /// Path `e` as one that gives the same object when it is read again: as it is when nothing
+    /// runs (`later`: code of the program's runs before that), else with the object bound to a
+    /// temporary, each part before the index that comes after it. A tuple is part of the object
+    /// that holds it, which is bound instead. `target`: `e` is what is written into, not a step on
+    /// the way.
+    fn fixed_path(
+        &mut self,
+        e: &ast::Expr,
+        (later, target): (bool, bool),
+        stmts: &mut Vec<hir::Stmt>,
+    ) -> ast::Expr {
+        if is_hoisted(e) || self.never_replaced(e) {
+            return e.clone();
+        }
+        let mut e = strip_parens(e).clone();
+        let is_path = is_pure_place(&e);
+        match &mut e.kind {
+            ast::ExprKind::Ident(_) | ast::ExprKind::This | ast::ExprKind::Super => {}
+            ast::ExprKind::Member {
+                object,
+                optional: false,
+                ..
+            } => **object = self.fixed_path(object, (false, false), stmts),
+            ast::ExprKind::Index {
+                object,
+                index,
+                more,
+                optional: false,
+            } => {
+                let keys = std::iter::once(&mut **index).chain(more.iter_mut());
+                let mut keys: Vec<&mut ast::Expr> = keys.collect();
+                let runs: Vec<bool> = (keys.iter())
+                    .map(|k| self.runs_code(k, Use::Operand))
+                    .collect();
+                let index_runs = runs.contains(&true);
+                **object = self.fixed_path(object, (index_runs, false), stmts);
+                let mut after = later || index_runs;
+                for (k, &runs) in keys.iter_mut().zip(&runs) {
+                    // A variable may be assigned before it is read again.
+                    if runs || (after && !is_literal(k) && !is_hoisted(k)) {
+                        **k = self.bind_hoisted(k, stmts);
+                    }
+                    after |= runs;
+                }
+            }
+            ast::ExprKind::NonNull(inner) | ast::ExprKind::Cast { expr: inner, .. } => {
+                **inner = self.fixed_path(inner, (false, target), stmts)
+            }
+            // A call, or another expression that is no path.
+            _ if !is_path => return self.bind_hoisted(&e, stmts),
+            _ => {}
+        }
+        let h = self.peeked(&e);
+        let runs = self.code_in(&h);
+        if !later && !runs {
+            return e;
+        }
+        // What a getter on the way gives is a value of its own, a tuple too.
+        if self.is_reference(h.ty) || (runs && !target) {
+            return self.bind_hoisted(&e, stmts);
+        }
+        if let ast::ExprKind::Member { object, .. }
+        | ast::ExprKind::Index { object, .. }
+        | ast::ExprKind::NonNull(object)
+        | ast::ExprKind::Cast { expr: object, .. } = &mut e.kind
+        {
+            **object = self.fixed_path(object, (true, target), stmts);
+        }
+        e
+    }
+
+    /// Is a value of type `t` a reference to an object, which a temporary holding it shares: not
+    /// a tuple, a struct or a union, whose copy it would be?
+    fn is_reference(&self, t: TyId) -> bool {
+        match self.cx.ty.kind(t) {
+            TyKind::Array(_) | TyKind::Dyn(..) => true,
+            TyKind::Adt(d, _) => self.cx.enum_info(*d).is_none() && !self.cx.declared_struct(t),
+            _ => false,
+        }
+    }
+
+    /// Is `object` an `any` or of an indexer class (a typed array), whose element's assignment
+    /// binds it itself before the value?
+    fn holds_itself(&mut self, object: &ast::Expr) -> bool {
+        let ty = self.peeked(object).ty;
+        self.record_args(ty).is_none()
+            && (self.cx.dynamic(ty).is_some() || self.has_instance_op(ty, SET_INDEX))
+    }
+
+    /// Is `object` (a path) an array or record of `any`, whose elements take one as it is?
+    fn holds_any(&mut self, object: &ast::Expr) -> bool {
+        if !is_pure_place(object) {
+            return false;
+        }
+        let ty = self.peeked(object).ty;
         let element = match self.cx.ty.kind(ty) {
             TyKind::Array(e) => Some(*e),
-            _ => None,
+            _ => self.record_args(ty).map(|(_, v)| v),
         };
-        let into_any = element.is_some_and(|e| self.cx.dynamic(e).is_some());
-        // The assignment itself holds an `any` or a typed array (an indexer class) while the
-        // value runs, but not while an index does, which is bound here (#5503).
-        let index_runs = self.runs_code(index, Use::Operand)
-            || more.iter().any(|k| self.runs_code(k, Use::Operand));
-        let holds = match element.is_some() || self.record_args(ty).is_some() {
-            true => {
-                index_runs
-                    || self.runs_code(value, Use::Stored { into_any })
-                    || !self.reads_only(object)
-            }
-            false => {
-                index_runs && (self.cx.dynamic(ty).is_some() || self.has_instance_op(ty, SET_INDEX))
-            }
-        };
-        if !holds {
-            return t;
-        }
-        let kind = ast::ExprKind::Index {
-            object: Box::new(self.bind_hoisted(object, stmts)),
-            index: index.clone(),
-            more: more.clone(),
-            optional: *optional,
-        };
-        ast::Expr { kind, ..t }
+        element.is_some_and(|e| self.cx.dynamic(e).is_some())
     }
 
     /// May evaluating `e`, or using its value as `used`, run code of the program's?

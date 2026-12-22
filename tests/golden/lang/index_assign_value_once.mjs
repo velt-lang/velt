@@ -107,3 +107,34 @@ const grid = new Grid();
 for (const kind of [0, 1, 2, 3, 4]) {
   console.log(grid.put(kind).join(" "));
 }
+
+// The whole path to the array is evaluated first, whatever it goes through.
+class Table {
+  rows = [{ cells: [1, 2, 3] }];
+  grid = [[1, 2], [3, 4]];
+  byName = { a: { pair: [[1, 2, 3], 0] } };
+  zero = 0;
+  swap() {
+    this.rows = [{ cells: [7, 8, 9] }];
+    this.grid = [[7, 8], [9, 9]];
+    this.byName = { a: { pair: [[7, 8, 9], 0] } };
+    return 1;
+  }
+  get next() {
+    return this.swap();
+  }
+}
+
+const table = new Table();
+const before = { rows: table.rows, grid: table.grid, byName: table.byName };
+const show = (value) => {
+  console.log(value, before.rows, before.grid, before.byName.a);
+  console.log("  now", table.rows, table.grid, table.byName.a);
+  table.rows = before.rows;
+  table.grid = before.grid;
+  table.byName = before.byName;
+};
+show((table.rows[0].cells[table.next] = 5));
+show((table.grid[table.zero][0] = table.swap() + 5));
+show((table.grid[table.next][table.zero] += 10));
+show((table.byName["a"].pair[0][table.swap()] = 4));
