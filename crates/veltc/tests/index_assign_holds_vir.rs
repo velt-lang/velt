@@ -1,7 +1,7 @@
 //! An index assignment used as a value (`m += (this.a[j] = v)`) holds the array, a counted
-//! reference, only where the value may, by a call or a
-//! getter, put another array in its place (#5488): a held one costs
-//! about 12 instructions per assignment, 69% of the time of a short loop.
+//! reference, only where a call, a getter or the like in the value may put another array in its
+//! place (#5488): a held one costs about 12 instructions per assignment, 69% of the time of a
+//! short loop.
 
 mod no_window;
 mod test_dir;
