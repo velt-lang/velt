@@ -65,16 +65,34 @@ impl Ctx<'_> {
         for t in self.fn_members(exp) {
             if self.has_type_params(t) {
                 self.fn_views.generic.get_or_insert(module);
-            } else if let Entry::Vacant(e) = self.fn_views.made.entry(t) {
-                e.insert(None);
-                self.fn_views.pending.push((t, module, span));
+            } else {
+                self.note_fn_view(t, module, span);
             }
+        }
+    }
+
+    /// Note the function type `t`, which lowering may convert a dynamic value to (module docs),
+    /// for a conversion at `span` in `module`.
+    pub(super) fn note_fn_view(&mut self, t: TyId, module: usize, span: Span) {
+        if let Entry::Vacant(e) = self.fn_views.made.entry(t) {
+            e.insert(None);
+            self.fn_views.pending.push((t, module, span));
         }
     }
 
     /// The function types among the members of `t` (`note_fn_views`), not `t` itself, and the
     /// overload sets, `t` itself included (lowering converts to one with its function).
     fn fn_members(&mut self, t: TyId) -> Vec<TyId> {
+        let mut out = self.fn_types_in(t);
+        if matches!(self.ty.kind(t), TyKind::FnPtr { .. }) {
+            out.retain(|f| *f != t);
+        }
+        out
+    }
+
+    /// The function types a value of type `t` converts to one of when it is converted from
+    /// `any`: `t` itself, or those among its members (`note_fn_views`).
+    pub(super) fn fn_types_in(&mut self, t: TyId) -> Vec<TyId> {
         let (mut out, mut seen) = (vec![], vec![]);
         let mut work = vec![(t, 0)];
         while let Some((t, depth)) = work.pop() {
@@ -95,9 +113,7 @@ impl Ctx<'_> {
                     continue;
                 }
                 TyKind::FnPtr { .. } => {
-                    if depth > 0 {
-                        out.push(t);
-                    }
+                    out.push(t);
                     continue;
                 }
                 TyKind::Array(x) | TyKind::Option(x, _) => vec![x],
@@ -122,6 +138,7 @@ impl Ctx<'_> {
 /// functions' bodies included (an interface result, `get: () => Item`), then the conversion
 /// functions those two noted.
 pub(crate) fn make_dynamic_impls(cx: &mut Ctx) {
+    super::dynamic_write_views::note(cx);
     make_fn_views(cx);
     super::iface_adapt_dynamic::make_dynamic_iface_adapters(cx);
     crate::object_ifaces::make_dynamic_object_impls(cx);

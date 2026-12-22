@@ -1,0 +1,1 @@
+TypeError: the value is not a (arg0: number) => boolean throws never (it is a function of other parameter or result types, or one that throws something else)

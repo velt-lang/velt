@@ -2282,8 +2282,12 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   result type. Each returns the closure calling `f` through `any` that a conversion of an `any`
   to `F` makes in sema. Lowering calls the one whose result is the target when an `AnyTo` it
   makes inside another conversion (a field of an object type filled from a record or object, an
-  array view's element) meets a function of another type than `F`; it passes the `any`, which
-  the function takes. Empty in a program without such conversions.
+  array view's element) meets a function of another type than `F`, if only for what it throws;
+  it passes the `any`, which the function takes. The glue of a write or a call through `any`
+  (`AnySet`, `AnySetIndex`, `AnyCall`, `AnyApply`) converts a value to a member's or a parameter's
+  type the same way (#5444): sema lists those function types too, where they are written without
+  `throws` (`dynamic_write_views.rs`). A union with one function member converts such a function
+  to that member. Empty in a program without such conversions.
 
 ## Object built-ins (issue #925)
 

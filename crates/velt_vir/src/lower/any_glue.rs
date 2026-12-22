@@ -625,14 +625,14 @@ impl FnLower<'_, '_> {
                 let st = self.any_slot(fdesc, SLOT_APPLY, a, p);
                 self.drop_glue(held, fty);
                 self.terminate(Terminator::Return(st));
+            } else if self.may_hold_fn(fty) {
+                self.any_call_held(&vp, (ty, d, i), fty, (argv, argc, out));
             } else {
                 self.any_drop_args(argv, 0, argc);
-                let st = if self.cx.any_boxable(fty) {
-                    ST_NOT_FN
-                } else {
-                    ST_UNSUPPORTED
-                };
-                self.ret_status(st);
+                self.ret_status(match self.cx.any_boxable(fty) {
+                    true => ST_NOT_FN,
+                    false => ST_UNSUPPORTED,
+                });
             }
             self.switch_to(next);
         }
