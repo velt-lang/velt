@@ -210,7 +210,7 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         // A path through a narrowed value is not read back either: the value may clear it.
         if wanted
-            && (!is_plain_path(target)
+            && (!super::assign_start::reads_back(target, value)
                 || (self.has_breakable_narrowing() && self.through_narrowed(target)))
         {
             if let Some(h) = self.element_assign_value(op, target, value, span) {

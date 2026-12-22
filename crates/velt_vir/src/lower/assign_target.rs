@@ -22,7 +22,8 @@ use std::collections::VecDeque;
 
 use velt_sema::hir::{self, TyId, TyKind};
 
-use super::sequence::Later;
+use super::module_state::walk_expr_writes;
+use super::sequence::{root_local, Later};
 use super::{ice, FnLower};
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
 
@@ -39,14 +40,27 @@ pub(super) struct Pinned {
     owner: Option<(crate::vir::Local, usize)>,
 }
 
+/// Does `e` itself, not a closure it makes, assign variable `l` as a whole?
+fn sets(e: &hir::Expr, l: hir::LocalId) -> bool {
+    let mut found = false;
+    walk_expr_writes(e, &mut |w| {
+        if let hir::ExprKind::Assign { place, .. } | hir::ExprKind::CompoundAssign { place, .. } =
+            &w.kind
+        {
+            found |= matches!(place.kind, hir::ExprKind::Local(x, _) if x == l);
+        }
+    });
+    found
+}
+
 impl FnLower<'_, '_> {
-    /// Read the object `place` lies in before the right-hand side (whose effects are `later`)
+    /// Read the object `place` lies in before the right-hand side `rhs` (whose effects are `later`)
     /// runs, when that may replace it. `pre`: the target's index operands, evaluated already.
     pub(super) fn pin_target(
         &mut self,
         place: &hir::Expr,
         pre: &VecDeque<Operand>,
-        later: Later,
+        (rhs, later): (&[&hir::Expr], Later),
     ) -> Option<Pinned> {
         if !later.any() || self.dead() {
             return None;
@@ -54,9 +68,9 @@ impl FnLower<'_, '_> {
         let (base, cty) = self.object_hop(place)?;
         // The objects (class or boxed) above the target's: `hops` (the target's own pointer is `bp`).
         let (bp, hops) = self.class_path(base, &mut pre.clone());
-        // A variable that is not in a cell changes only by a direct assignment in the
-        // right-hand side (`o.v = (o = p).v`), which is left as it was.
-        if bp.proj.is_empty() {
+        // A variable that is not in a cell changes only by an assignment in the right-hand side
+        // itself (`t.next = t = new N()`, `o.v = (o = p).v`).
+        if bp.proj.is_empty() && !root_local(base).is_some_and(|l| rhs.iter().any(|e| sets(e, l))) {
             return None;
         }
         self.test_pinned(place, base, &bp);
@@ -89,6 +103,28 @@ impl FnLower<'_, '_> {
             depth,
             owner,
         })
+    }
+
+    /// Does the assignment of `value` to field `place` write to an object literal stored inline in
+    /// a variable that `value` replaces (`o.v = (o = { … }).v`)? Nothing else refers to the
+    /// old object (another name would make it a counted box), so the write can't be observed.
+    pub(super) fn writes_replaced(&mut self, place: &hir::Expr, value: &hir::Expr) -> bool {
+        let mut e = place;
+        while let hir::ExprKind::Field { base, .. } = &e.kind {
+            let bty = self.sub(base.ty);
+            if self.holder(bty) || !matches!(self.cx.kind(bty), TyKind::Adt(..)) {
+                return false;
+            }
+            e = base;
+        }
+        match e.kind {
+            hir::ExprKind::Local(l, _) => {
+                !matches!(place.kind, hir::ExprKind::Local(..))
+                    && !self.info[l.0 as usize].in_cell
+                    && sets(value, l)
+            }
+            _ => false,
+        }
     }
 
     /// Store into the target place `p` (formed after the right-hand side) with `write`, in the

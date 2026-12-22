@@ -34,6 +34,10 @@ impl FnLower<'_, '_> {
         if let Some(done) = self.weak_local_assign(place, value) {
             return done;
         }
+        if self.writes_replaced(place, value) {
+            self.expr_stmt(value);
+            return unit();
+        }
         if let Some(done) = self.str_append(place, value) {
             return done;
         }
@@ -43,7 +47,7 @@ impl FnLower<'_, '_> {
             hir::ExprKind::Local(..) => None,
             _ => {
                 let later = self.later_of(value);
-                self.pin_target(place, &pre, later)
+                self.pin_target(place, &pre, (&[value], later))
             }
         };
         // Into the caller's container in a `read` callback: counted as the caller counts.
