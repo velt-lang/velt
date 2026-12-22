@@ -227,6 +227,8 @@ struct Walk {
     std_guarded: Vec<(String, DefId)>,
     /// The last type added to `types` (a body repeats the same type many times in a row).
     last_type: Option<TyId>,
+    /// The next expression visited is the function `fnAddress` takes the address of.
+    fn_address: bool,
 }
 
 impl Walk {

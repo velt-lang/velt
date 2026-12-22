@@ -84,11 +84,11 @@ pub(in crate::lower) struct CycleCapable {
 /// passes more).
 ///
 /// A pass computes them when the program has the collector (`Cx::collects_cycles`), and for the
-/// cycle report and the `perf/cycle-capable` lint (`Cx::cycle_facts`): the analysis is a stage's
-/// worth of work on a large program (2,581 instructions per source line of a debug build at 10k
-/// lines, 6,156 at 100k: the build-speed yardstick, #5278), which a program without the
-/// collector doesn't pay. The facts it reads are recorded on every build all the same, so the
-/// set is the same whenever it is computed.
+/// cycle report and the `perf/cycle-capable` lint (`Cx::cycle_facts`): the analysis walks every
+/// type of the program, which a program without the collector doesn't pay (with it, lowering
+/// takes 1.3% more instructions at 10k and at 100k lines: the build-speed yardstick, #5278). The
+/// facts it reads are recorded on every build all the same, so the set is the same whenever it is
+/// computed.
 #[derive(Clone, Debug, Default)]
 pub(in crate::lower) struct ClosedCycles(pub(in crate::lower) Option<CycleCapable>);
 

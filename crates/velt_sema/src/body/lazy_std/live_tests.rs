@@ -435,6 +435,45 @@ fn each_intrinsic_that_starts_a_transfer_demands_the_transfer_map() {
     }
 }
 
+/// `fnAddress(f)` makes `f` live but no function value: its type isn't one of the walk's, so
+/// std's `Function` methods (and the arrays they take) stay unchecked in a program whose only
+/// function values are the addresses std's hooks take (the cycle collector's `visit`).
+#[test]
+fn the_function_of_fn_address_is_live_without_its_type() {
+    use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic, TyKind};
+    let mut ty = crate::types::Types::new();
+    let f = ty.intern(TyKind::FnPtr {
+        params: vec![ty.i64],
+        ret: ty.unit,
+        throws: ty.never,
+        rest: false,
+    });
+    let expr = |kind, ty| Expr {
+        kind,
+        ty,
+        span: velt_common::Span::default(),
+    };
+    let named = || expr(E::FnRef(DefId(7), vec![]), f);
+    let call = expr(
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::FnAddress),
+            args: vec![named()],
+        },
+        ty.u64,
+    );
+    let walk = |es: &[&Expr]| {
+        let mut w = super::Walk::default();
+        for e in es {
+            crate::visit_ref::exprs_in(e, &mut |e| super::walk_expr(&ty, e, &mut w));
+        }
+        (w.refs, w.types)
+    };
+    assert_eq!(walk(&[&call]), (vec![DefId(7)], vec![]));
+    // Read as a value, before or after an address of it is taken, its type counts.
+    assert_eq!(walk(&[&call, &named()]), (vec![DefId(7); 2], vec![f]));
+    assert_eq!(walk(&[&named(), &call]), (vec![DefId(7); 2], vec![f]));
+}
+
 /// A conversion of an `any` in the program's own code, or an object put into one, may make a
 /// view: sema demands std's table of views (`Construct::View`). A program that puts only
 /// scalars into an `any` and converts it only to scalars makes none, and checks none of it.
