@@ -18,6 +18,7 @@ mod linear_tests;
 pub mod operators;
 mod parser;
 pub mod scope;
+pub mod unsafe_sites;
 pub mod visit;
 mod work;
 

@@ -314,6 +314,8 @@ describe("pass", () => {
     expect(2).toBeGreaterThanOrEqual(2);
     expect(1).toBeLessThan(2);
     expect(2).toBeLessThanOrEqual(2);
+    expect(0.1 + 0.2).toBeCloseTo(0.3);
+    expect(12).toBeCloseTo(16, -1);
     expect(() => boom()).toThrow();
     expect(() => boom()).toThrow("boom");
     expect(() => boom()).toThrow(/here$/);
@@ -327,6 +329,7 @@ describe("pass", () => {
     expect([1]).not.toContain(2);
     expect("a").not.toMatch("b");
     expect(1).not.toBeGreaterThan(2);
+    expect(NaN).not.toBeCloseTo(NaN);
     expect(1).not.toBeNull();
   });
 });
@@ -347,6 +350,7 @@ describe("fail", () => {
   it("toBeGreaterThanOrEqual", () => expect(1).toBeGreaterThanOrEqual(2));
   it("toBeLessThan", () => expect(2).toBeLessThan(1));
   it("toBeLessThanOrEqual", () => expect(2).toBeLessThanOrEqual(1));
+  it("toBeCloseTo", () => expect(1).toBeCloseTo(1.25));
   it("toThrow", () => expect(() => 1).toThrow());
   it("toThrow string", () => expect(() => boom()).toThrow("x"));
   it("toThrow regexp", () => expect(() => boom()).toThrow(/x/));
@@ -382,6 +386,7 @@ describe("negated", () => {
   it("not.toBeGreaterThan", () => expect(2).not.toBeGreaterThan(1));
   it("not.toBeGreaterThanOrEqual", () => expect(2).not.toBeGreaterThanOrEqual(1));
   it("not.toBeLessThanOrEqual", () => expect(1).not.toBeLessThanOrEqual(2));
+  it("not.toBeCloseTo", () => expect(1).not.toBeCloseTo(1.25, 0));
   it("toEqual", () => expect({ a: 1 }).toEqual({ a: 2 }));
 });
 "#;
@@ -423,6 +428,7 @@ fn every_matcher_passes_and_fails_as_in_vitest() {
             r#"AssertionError: expected 1 to be greater than or equal to 2"#,
             r#"AssertionError: expected 2 to be less than 1"#,
             r#"AssertionError: expected 2 to be less than or equal to 1"#,
+            r#"AssertionError: expected 1 to be close to 1.25, received difference is 0.25, but expected 0.005"#,
             r#"AssertionError: expected [Function] to throw an error"#,
             r#"AssertionError: expected [Function] to throw error including 'x' but got 'boom here'"#,
             r#"AssertionError: expected [Function] to throw error matching /x/ but got 'boom here'"#,
@@ -448,15 +454,16 @@ fn every_matcher_passes_and_fails_as_in_vitest() {
             r#"AssertionError: expected 2 to be not greater than 1"#,
             r#"AssertionError: expected 2 to be not greater than or equal to 1"#,
             r#"AssertionError: expected 1 to be not less than or equal to 2"#,
+            r#"AssertionError: expected 1 to not be close to 1.25, received difference is 0.25, but expected 0.5"#,
             r#"AssertionError: expected { a: 1 } to deeply equal { a: 2 }"#,
         ],
         "{stdout}"
     );
     assert!(
-        block.contains(&"    AssertionError: expected 1 to be null at t/matchers.test.velt:56:24"),
+        block.contains(&"    AssertionError: expected 1 to be null at t/matchers.test.velt:59:24"),
         "{stdout}"
     );
-    assert!(stdout.contains("2 passed; 41 failed"), "{stdout}");
+    assert!(stdout.contains("2 passed; 43 failed"), "{stdout}");
 }
 
 /// Vitest's semantics where they are easy to get wrong:
