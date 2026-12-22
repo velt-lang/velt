@@ -98,6 +98,13 @@ serves each connection; requests on one connection are answered in order.
   a client that waits for them (or for `100 Continue`) sends it.
 - Accepting stops only with `close()`: when it fails otherwise (out of file descriptors), the
   server waits (5 ms, doubling up to 1 s) and accepts again.
+- With several workers, the connections are spread over them. On Linux a plain (not TLS) server
+  listens once per worker on its port (`listen`'s `reusePort`), the kernel gives each listener
+  its share of the connections, and each worker serves the ones it accepted. Elsewhere, with
+  TLS, and under `velt dev`, one task accepts and hands the connections to the workers in turn.
+  A port another socket has still fails with `EADDRINUSE`, and `close()` closes every listener
+  before it returns. For comparing them, `VELT_SERVE_ACCEPT=shared` makes every worker accept on
+  one listener, and `VELT_SERVE_ACCEPT=one` hands the connections out in turn on Linux too.
 
 `HttpServer`: `port: number`, `close()` (stops accepting and closes the idle connections; one in
 the middle of a request answers it first).

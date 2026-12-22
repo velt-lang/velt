@@ -282,6 +282,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_task_lost",
             "std/lang/hooks/sched_tick",
             "std/lang/hooks/sched_timers",
+            "std/lang/hooks/sched_trim",
             "std/lang/hooks/sched_turn_ack",
             "std/lang/hooks/sched_turn_fresh",
             "std/lang/hooks/sched_turn_hold",

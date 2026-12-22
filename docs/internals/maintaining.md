@@ -187,7 +187,10 @@ not a reason for another round.
   `bench/compile/scale/budgets.tsv` (instructions per line +3%, peak memory +10%, counts of the
   code +1%), fails on `main` and opens, or comments on, the issue "nightly build-speed yardstick
   failed"; the budgets are written from the job's `yardstick` artifact with `yardstick.py
-  --reuse --write-budgets`); fix failures first ("A red nightly" below). A dispatch on a branch
+  --reuse --write-budgets`; `bench/compile/scale/yard_bisect.py <green> <red> --mode <mode>
+  --size <size> --metric <row>` names the commits between two runs that grew a row, measuring
+  the halves of the range that grew with one copy of the yardstick); fix failures first ("A red
+  nightly" below). A dispatch on a branch
   files no issue for either guard.
   An intended slowdown is accepted with `gh workflow run nightly -f only=bench -f
   bench_baseline=accept`. Run one part alone with `gh workflow run nightly -f only=stress` (or
@@ -276,7 +279,11 @@ not a reason for another round.
   `VELT_VIR_IDENTITY`). A pull request's `golden` job (Linux) runs the sample too, except for a
   change to the code loading std on demand (`VIR_IDENTITY_CODE` in
   `crates/xtask/src/plan_rules.rs`), which its own plan knows: then every golden
-  (`Plan::vir_identity_pr`). A pull request that selects every golden runs them in the queue's
+  (`Plan::vir_identity_pr`). The same binary's site_vars test (each program with and without
+  error-set variables) compares every program before merge for a change to velt_sema's
+  `throws/`, the test or its programs (`pr-site-vars` in ci.yml, 4 shards of about 16
+  minutes; the paths in pr-plan's step `site_vars`): a change there broke programs outside
+  the sample on 12-15 to 12-17 (#5337). A pull request that selects every golden runs them in the queue's
   Linux shards instead of the one `golden` job (`pr-golden`, crates/xtask/src/pr_golden.rs:
   goldens, WebAssembly goldens and the whole comparison together ran past the job's 210 minutes,
   #4672), the comparison of every golden in three shards of its own (`--part identity`). The queue's `--full` plan knows no changes, and until 2026-11-23 it ran

@@ -1,0 +1,72 @@
+// check: no leaks
+// check: heap blocks at most 12000
+// `const { a, ...rest } = r` of a `Record<string, V>` in a program that defines properties on
+// records (#379): a property `Object.defineProperty` defined is not enumerable, so the rest
+// leaves it out, and a record with one is copied though nothing else references it. Symbol keys
+// come along in the rest, as in Node.
+const SYM = Symbol("tag");
+type R = Record<string, number>;
+
+function make(i: number): R {
+  return { a: i, b: i + 1, c: i + 2, d: i + 3 };
+}
+
+// An accessor defined not enumerable: the rest leaves it out and never calls its getter.
+function withAccessor(): string {
+  let reads = 0;
+  const r = make(1);
+  Object.defineProperty(r, "g", {
+    get(): number {
+      reads++;
+      return 7;
+    },
+    enumerable: false,
+    configurable: true,
+  });
+  const { a, ...rest } = r;
+  return `${reads} ${"g" in rest} ${Object.keys(rest)} ${JSON.stringify(rest)}`;
+}
+
+// A data property defined not enumerable is left out of the rest.
+function withHidden(): string {
+  const r = make(1);
+  Object.defineProperty(r, "h", { value: 5, enumerable: false, writable: true, configurable: true });
+  const { a, ...rest } = r;
+  return `${"h" in rest} ${Object.keys(rest)} ${JSON.stringify(rest)}`;
+}
+
+// A symbol key comes along with the rest, taken or copied.
+function tagged(): R {
+  const r = make(1);
+  (r as Record<symbol, number>)[SYM] = 7;
+  return r;
+}
+
+function tagRest(): string {
+  const { a, ...rest } = tagged();
+  return `${(rest as Record<symbol, number>)[SYM]} ${JSON.stringify(rest)}`;
+}
+
+function tagRestShared(): string {
+  const r = tagged();
+  const { a, ...rest } = r;
+  (rest as Record<symbol, number>)[SYM] = 8;
+  return `${(r as Record<symbol, number>)[SYM]} ${(rest as Record<symbol, number>)[SYM]}`;
+}
+
+function main() {
+  console.log(withAccessor());
+  console.log(withHidden());
+  console.log(tagRest());
+  console.log(tagRestShared());
+
+  // In a loop: each round's record is taken.
+  let sum = 0;
+  for (let i = 0; i < 1000; i++) {
+    const { a, ...rest } = make(i);
+    sum += rest.b + a;
+  }
+  console.log(sum);
+}
+
+main();

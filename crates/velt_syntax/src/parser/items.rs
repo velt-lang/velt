@@ -77,6 +77,9 @@ impl<'a> Parser<'a> {
                 items.push(self.call_hold_import(hold));
             }
         }
+        if self.c_async_ptrs {
+            items.push(self.held_ptr_import());
+        }
         items.extend(self.import_type_items());
         let mut fn_names = std::mem::take(&mut self.fn_names);
         // By span; the literal's own name, noted first, goes before what surrounds it.

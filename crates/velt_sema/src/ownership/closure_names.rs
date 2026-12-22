@@ -276,6 +276,7 @@ mod tests {
             mutable,
             boxed: false,
             weak: false,
+            cursor: false,
             span: Span::new(FileId(0), 0, 0),
         };
         let locals = [

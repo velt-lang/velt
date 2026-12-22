@@ -55,19 +55,17 @@ const WINDOWS: Platform = Platform {
 
 const LINUX: Platform = Platform {
     runtime_lib_name: "libvelt_support.a",
-    native_libs: &[
-        "-lgcc_s",
-        "-lutil",
-        "-lrt",
-        "-lpthread",
-        "-lm",
-        "-ldl",
-        "-lc",
-    ],
+    // As needed (`unix_args`): a program that calls nothing of libm's doesn't load it. The
+    // unwinder (`libgcc_s`) is linked statically ([`LINUX_UNWINDER`]).
+    native_libs: &["-lutil", "-lrt", "-lpthread", "-lm", "-ldl", "-lc"],
     base_args: &["-pie"],
     debug_args: &[],
     release_args: &["-Wl,--gc-sections", "-s"],
 };
+
+/// `cc`'s flag linking gcc's unwinder (`libgcc_eh.a`) into the program in place of
+/// `libgcc_s.so.1`.
+const LINUX_UNWINDER: &str = "-static-libgcc";
 
 const MACOS: Platform = Platform {
     runtime_lib_name: "libvelt_support.a",
@@ -155,11 +153,26 @@ pub(crate) fn unix_args(req: &LinkRequest, os: TargetOs) -> Vec<OsString> {
     args.extend(native::static_objects(req.native));
     args.extend(native::unix_shared_args(req.native));
     let libs = p.native_libs;
+    let linux = os == TargetOs::Linux;
+    if linux {
+        // The unwinder in the program, not `libgcc_s.so.1` (about 100 KB of a program's resident
+        // memory and one more library to load), unless a package's shared library is linked:
+        // an exception crossing it and the program's frames then has one unwinder.
+        let shared = req.native.iter().any(|n| n.static_obj.is_none());
+        args.push(if shared { "-lgcc_s" } else { LINUX_UNWINDER }.into());
+        args.push("-Wl,--as-needed".into());
+    }
     args.extend(libs.iter().map(OsString::from));
     // The C libraries of `declare c` functions besides (`cc` links libSystem on macOS).
     let covered: Vec<&str> = libs.iter().copied().chain(["-lSystem"]).collect();
     args.extend(native::c_lib_args(req.c_libs, &covered));
     args.push(req.runtime_lib.into());
+    if linux {
+        // Again after the runtime's archive: GNU ld records a library linked as needed only for
+        // what the objects before it call.
+        args.extend(libs.iter().map(OsString::from));
+        args.push("-Wl,--no-as-needed".into());
+    }
     args.push("-o".into());
     args.push(req.output.into());
     args
@@ -377,6 +390,12 @@ mod tests {
             .collect();
         assert_eq!(&a[a.len() - 2..], &["-o".to_string(), "out".to_string()]);
         assert!(a.contains(&"-lpthread".to_string()) && a.contains(&"-s".to_string()));
+        // The C libraries as needed, also after the runtime's archive; the unwinder static.
+        let pos = |s: &str| a.iter().position(|x| x == s).unwrap();
+        let last = |s: &str| a.iter().rposition(|x| x == s).unwrap();
+        assert!(pos("-Wl,--as-needed") < pos("-lm") && pos("-lm") < pos("libvelt_support.a"));
+        assert!(pos("libvelt_support.a") < last("-lm") && last("-lm") < pos("-Wl,--no-as-needed"));
+        assert!(a.contains(&"-static-libgcc".to_string()) && !a.contains(&"-lgcc_s".to_string()));
     }
 }
 

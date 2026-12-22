@@ -1,0 +1,143 @@
+//! Std function bodies kept encoded until the check reaches them (#5249). A program loads far
+//! more std than its live code reaches (lazy std, docs/internals/design/lazy-std.md, leaves the
+//! rest unchecked), and the parsed bodies of the unreached functions were a large part of the
+//! check's peak memory. The loader hands sema such a body in the compact form of the AST cache
+//! ([`velt_syntax::encode_fragment`]) and the function's AST with an empty body of the same
+//! span; the body check decodes it the first time it checks the function ([`LazyBody::block`]):
+//! the same nodes, spans and node ids as the parse.
+//!
+//! Only bodies that nothing before the body check reads are kept so ([`keep_lazy`]): the
+//! passes that walk bodies earlier (nested items, the lifting of local generic and named
+//! arrows, return inference, the loader's JSX and (a1) checks) find nothing in them, so an
+//! empty body tells them what the whole one would.
+
+use std::sync::{Arc, OnceLock};
+
+use velt_common::FileId;
+use velt_syntax::ast;
+use velt_syntax::visit::{walk_block, Visit};
+
+/// One kept body: where it starts and its encoding, decoded once.
+pub struct LazyBody {
+    lo: u32,
+    bytes: Vec<u8>,
+    block: OnceLock<ast::Block>,
+}
+
+/// A module's kept bodies, by where they start. A copy (the source rewrites rebuild modules)
+/// shares them, each decoded once.
+#[derive(Clone, Default)]
+pub struct LazyBodies {
+    bodies: Arc<Vec<LazyBody>>,
+}
+
+impl LazyBodies {
+    /// The kept body that starts at byte `lo`, if any.
+    pub fn at(&self, lo: u32) -> Option<&LazyBody> {
+        let i = self.bodies.binary_search_by_key(&lo, |b| b.lo).ok()?;
+        Some(&self.bodies[i])
+    }
+
+    /// How many bodies are kept.
+    pub fn len(&self) -> usize {
+        self.bodies.len()
+    }
+
+    /// No body is kept.
+    pub fn is_empty(&self) -> bool {
+        self.bodies.is_empty()
+    }
+}
+
+impl LazyBody {
+    /// The body, decoded the first time it is asked for (with its spans in `file`).
+    ///
+    /// Decoded right here, on the checking thread's stack (sema's, `SEMA_STACK_BYTES`, as the
+    /// units' fragments are): the check recurses over the body on this stack next, deeper per
+    /// level than the decoder, and a thread of the parser's own for each body (what a decode
+    /// does elsewhere) cost a program's check more wall time than the decoding.
+    pub fn block(&self, file: FileId) -> &ast::Block {
+        self.block.get_or_init(|| {
+            velt_syntax::with_stack_of(crate::SEMA_STACK_BYTES, || {
+                velt_syntax::decode_fragment::<ast::Block>(&self.bytes, file, &[])
+            })
+            .expect("ICE: a std function body kept encoded does not decode")
+        })
+    }
+}
+
+/// Keeps the eligible free function bodies of std module `module` (parsed from `file`)
+/// encoded, leaving each an empty block of its span in the AST. A body is eligible when its
+/// function has a written result type, is neither async nor a generator, and the body declares
+/// no item, has no JSX, no generic arrow and no arrow or function
+/// expression stored in a local of its own: what the passes before the body check look for.
+pub fn keep_lazy(module: &mut ast::Module, file: FileId) -> LazyBodies {
+    let mut bodies = vec![];
+    for item in &mut module.items {
+        let ast::ItemKind::Function(f) = &mut item.kind else {
+            continue;
+        };
+        if !eligible(f) {
+            continue;
+        }
+        let bytes = velt_syntax::encode_fragment(&f.body, file, &mut |other| other.0);
+        let span = f.body.span;
+        f.body = ast::Block {
+            stmts: Vec::new(),
+            span,
+        };
+        bodies.push(LazyBody {
+            lo: span.lo,
+            bytes,
+            block: OnceLock::new(),
+        });
+    }
+    bodies.sort_by_key(|b| b.lo);
+    LazyBodies {
+        bodies: Arc::new(bodies),
+    }
+}
+
+/// May `f`'s body be kept encoded ([`keep_lazy`])?
+fn eligible(f: &ast::FnDecl) -> bool {
+    let sig = &f.sig;
+    if f.body.stmts.is_empty() || sig.ret.is_none() || sig.is_async || sig.generator.is_some() {
+        return false;
+    }
+    let mut scan = Scan { found: false };
+    walk_block(&f.body, &mut scan);
+    !scan.found
+}
+
+/// Looks for what a pass before the body check reads in a body.
+struct Scan {
+    found: bool,
+}
+
+impl<'a> Visit<'a> for Scan {
+    fn item(&mut self, _item: &'a ast::Item) {
+        self.found = true;
+    }
+
+    fn var_decl(&mut self, v: &'a ast::VarDecl) {
+        let named_fn = v.init.as_ref().is_some_and(|e| {
+            matches!(
+                e.kind,
+                ast::ExprKind::Arrow { .. } | ast::ExprKind::Function(_)
+            )
+        });
+        if named_fn {
+            self.found = true;
+        }
+    }
+
+    fn expr(&mut self, e: &'a ast::Expr) {
+        match &e.kind {
+            ast::ExprKind::Jsx(_) => self.found = true,
+            ast::ExprKind::Arrow { type_params, .. } if !type_params.is_empty() => {
+                self.found = true
+            }
+            _ => {}
+        }
+    }
+}

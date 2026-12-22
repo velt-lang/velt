@@ -632,6 +632,7 @@ impl FB {
             mutable: true,
             boxed: false,
             weak: false,
+            cursor: false,
             span: SP,
         });
         LocalId(self.locals.len() as u32 - 1)

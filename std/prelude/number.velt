@@ -3,6 +3,7 @@
 // the static members of `Number` (`Number.isInteger`, `Number.MAX_SAFE_INTEGER`, …).
 
 import { hookCall, trunc } from "velt/lang/intrinsics";
+import { abs } from "velt/lang/intrinsics/math";
 
 // Doc comments adapted from TypeScript's lib.*.d.ts (Apache-2.0, © Microsoft); see NOTICE.
 
@@ -18,7 +19,7 @@ export interface Numeric {}
  * A value that is not a number (an `f64`). NaN does not equal any value, including itself: test
  * for it with `isNaN(x)`.
  */
-export const NaN: f64 = 0.0 / 0.0;
+export const NaN: f64 = abs(0.0 / 0.0);
 /** Positive infinity, an `f64` greater than every finite one. `-Infinity` is its negation. */
 export const Infinity: f64 = 1.0 / 0.0;
 
@@ -196,7 +197,7 @@ export class NumberConstructor {
    * In equality comparisons, NaN does not equal any value, including itself. To test whether a
    * value is equivalent to NaN, use the `Number.isNaN` function.
    */
-  static readonly NaN: f64 = 0.0 / 0.0;
+  static readonly NaN: f64 = NaN;
   /** An `f64` greater than every finite `f64`, shown as `Infinity`. */
   static readonly POSITIVE_INFINITY: f64 = 1.0 / 0.0;
   /** An `f64` less than every finite `f64`, shown as `-Infinity`. */

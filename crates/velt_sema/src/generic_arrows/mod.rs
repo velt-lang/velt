@@ -100,6 +100,7 @@ pub(crate) fn lift(modules: &[SourceModule]) -> Option<Lifted> {
             },
             imports: m.imports.clone(),
             jsx_runtime: m.jsx_runtime.clone(),
+            lazy_bodies: m.lazy_bodies.clone(),
         })
         .collect();
     let unsafe_fns = locals.unsafe_lifted.into_iter().collect();
@@ -272,6 +273,7 @@ mod tests {
             ast,
             imports: vec![],
             jsx_runtime: None,
+            lazy_bodies: Default::default(),
         };
         lift(&[m]).map(|mut l| l.modules.remove(0).ast.items.remove(0).kind)
     }
@@ -332,6 +334,7 @@ mod tests {
                 ast,
                 imports: vec![],
                 jsx_runtime: None,
+                lazy_bodies: Default::default(),
             };
             let mut l = lift(&[m])?;
             match l.modules.remove(0).ast.items.remove(at).kind {

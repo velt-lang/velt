@@ -35,12 +35,20 @@ function viaPointer(f: CFunction<(p: Ptr<u8>) => usize>, h: NativeHandle<u8>, b:
   }
 }
 
-// An async C function doesn't take a handle yet (#4977): its call runs after the statement.
-declare c("c") async function strlen$async(p: Ptr<u8>): usize;
+// An async C function takes one (#4977) only for a parameter written `Ptr<T>` (not through an
+// alias) of the handle's `T`.
+type Bytes = Ptr<u8>;
+declare c("c") async function strlen$async(p: Bytes): usize;
+declare c("c") async function abs$async(p: Ptr<i32>): i32;
+declare c("c") async function memchr$async(p: Ptr<u8>, c: i32, n: usize, alias: Bytes): Ptr<u8>;
 
 async function onThePool(h: NativeHandle<u8>) {
   // SAFETY: never run: the program doesn't compile.
   await unsafe { strlen$async(h) };
+  // SAFETY: as above.
+  await unsafe { abs$async(h) };
+  // SAFETY: as above.
+  await unsafe { memchr$async(h, 0, 1, h) };
 }
 
 class Taker {

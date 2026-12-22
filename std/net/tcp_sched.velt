@@ -44,6 +44,7 @@ import * as tb from "velt/lang/hooks/sched_io_table";
 import * as wt from "velt/lang/hooks/sched_io_wait";
 import { READY } from "velt/lang/hooks/sched_io_waiter";
 import { standing } from "velt/net/fd_abort";
+import * as sys from "#net-sys";
 import * as handover from "#dev-handover";
 import { parkStream, unparkStream } from "velt/net/tcp_sched_pool";
 import { isTls } from "velt/net/tls/fd_hook";
@@ -61,12 +62,12 @@ function devHandover(): bool {
   return socket !== undefined && socket.length > 0;
 }
 
-export async function tcpListen(addr: string): Promise<IoResult<u64>> {
+export async function tcpListen(addr: string, reusePort: bool = false): Promise<IoResult<u64>> {
   if (!io.supported()) {
     return { code: 12, message: `listen: no sockets on this OS`, value: 0 };
   }
   if (!devHandover()) {
-    return await fs.listenOn(addr);
+    return await fs.listenOn(addr, reusePort);
   }
   const handed = await handedOver(addr);
   if (handed.code !== 0) {
@@ -88,6 +89,15 @@ async function handedOver(addr: string): Promise<IoResult<u64>> {
   } finally {
     schedKeepAliveRelease();
   }
+}
+
+/**
+ * Whether listeners bound to one port with `reusePort` share its connections: where the OS spreads
+ * them (`REUSEPORT_SPREADS`), and not under `velt dev`, whose supervisor hands over one listener
+ * per address and ignores `reusePort`.
+ */
+export function reusePortSpreads(): bool {
+  return sys.REUSEPORT_SPREADS && io.supported() && !devHandover();
 }
 
 export function tcpListenerPort(l: u64): u32 {

@@ -90,3 +90,51 @@ fn workers_allocating_a_little_keep_the_process_small() {
     }
     assert!(lazy < 24 << 20, "{lazy} bytes resident");
 }
+
+/// A program printing mimalloc's arena reserve (KiB) as its start left it.
+const ARENA_RESERVE_PROGRAM: &str = "declare c(\"c\") function mi_option_get(option: i32): i64;
+
+function main() {
+  // SAFETY: reads an option (`mi_option_arena_reserve`); no other effect.
+  console.log(unsafe { mi_option_get(23) });
+}
+";
+
+/// The first arena reserves 64 MiB, not mimalloc's 1 GiB: an idle server kept about 150 KiB more
+/// of the arena's bookkeeping resident. `MIMALLOC_ARENA_RESERVE` still overrides it.
+#[test]
+fn the_first_arena_reserves_64_mib_unless_the_environment_says_otherwise() {
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), ARENA_RESERVE_PROGRAM).unwrap();
+    // mimalloc is in the runtime's archive; its header isn't the C library's: unchecked.
+    std::fs::write(
+        dir.path().join("package.velt"),
+        "import type { Package } from \"velt/package\";\n\nexport const pkg: Package = { name: \"arena\", version: \"0.1.0\", native: { c: { c: { unchecked: true } } } };\n",
+    )
+    .unwrap();
+    let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "main.velt", "-o", "main"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let reserve = |env: &[(&str, &str)]| {
+        let mut cmd = crate::no_window::command(dir.path().join("main"));
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    assert_eq!(reserve(&[]), "65536");
+    assert_eq!(reserve(&[("MIMALLOC_ARENA_RESERVE", "1GiB")]), "1048576");
+}

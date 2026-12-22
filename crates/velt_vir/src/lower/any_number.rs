@@ -43,7 +43,8 @@ pub(super) enum Numeric {
 }
 
 impl FnLower<'_, '_> {
-    /// `AnyTag(a)`: the tag word of the value's descriptor, as an `i64`.
+    /// `AnyTag(a)`: the `typeof` tag of the value's descriptor (its tag word without the flag
+    /// bits, `any_tag_of`), as an `i64`.
     pub(super) fn any_tag_value(&mut self, a: &hir::Expr) -> Operand {
         let t = self.sub(a.ty);
         let v = self.expr(a);

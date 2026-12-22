@@ -1,0 +1,8 @@
+import type { Package } from "velt/package";
+
+// Resident memory per held connection of the repository's HTTP server package (run.sh).
+export const pkg: Package = {
+  name: "memory-bench",
+  version: "0.1.0",
+  dependencies: { "http-server": { path: "../../../packages/http-server" } },
+};

@@ -1,0 +1,40 @@
+// velt/lang/string (internal): a string whose bytes the caller writes straight into its heap
+// buffer, for std code that knows the text's length up front and writes it in wide stores
+// (std/text/html.velt's escaper): one allocation, no copy, where a scratch array and a builder
+// would make two.
+
+import { strFromWords } from "velt/lang/intrinsics";
+import { allocBuffer, setLoneField } from "velt/lang/string/buffer_alloc";
+import { finishBuilder } from "velt/lang/string/builder";
+import { countLone } from "velt/lang/string/text_parts";
+
+/**
+ * A new heap buffer of `cap` bytes for text the caller writes, with a header when the text may
+ * not be ASCII: the address of its first byte, for `writtenText`.
+ */
+export function writtenBuffer(cap: usize, ascii: bool): usize {
+  return allocBuffer(cap, !ascii);
+}
+
+/**
+ * The string of the `len` bytes written into `data`, a buffer of `cap` bytes from
+ * `writtenBuffer` (with `ascii` as given there), which it takes: canonical WTF-8 of `units`
+ * UTF-16 code units (`len` for ASCII). Its lone surrogates are counted here when it is not ASCII;
+ * a short text becomes an inline string and the buffer is freed, as a builder's would be.
+ */
+export function writtenText(
+  data: usize,
+  cap: usize,
+  len: usize,
+  units: usize,
+  ascii: bool,
+): string {
+  if (!ascii) {
+    setLoneField(data, countLone(data, len));
+  }
+  const w1 = ((units as u64) << 32) | (len as u64);
+  // SAFETY: the buffer's only reference, `len` bytes of text written of its `cap`, and their
+  // `units` code units: the words of a builder holding them, finished at once.
+  let buf: string = unsafe { strFromWords(data as u64, w1, cap as u64) };
+  return finishBuilder(buf);
+}

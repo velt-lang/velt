@@ -217,6 +217,8 @@ table! {
     lang_math_fma_check => "lang/math/fma_check",
     lang_record => "lang/record",
     lang_record_reflect => "lang/record/reflect",
+    lang_record_spread => "lang/record/spread",
+    lang_record_spread_defined => "lang/record/spread_defined",
     lang_sort => "lang/sort",
     lang_sort_stable => "lang/sort/stable",
     lang_string_case => "lang/string/case",
@@ -282,6 +284,7 @@ table! {
     ffi_readonly_lease => "ffi/readonly_lease",
     ffi_owned_lease => "ffi/owned_lease",
     ffi_held_lease => "ffi/held_lease",
+    ffi_held_ptr => "ffi/held_ptr",
     /// `velt/host`: `HostRef`, the handle to a JS value host functions pass (https://veltlang.com/docs/reference/host-functions/).
     host => "host",
     host_host_ref => "host/host_ref",
