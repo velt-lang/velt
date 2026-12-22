@@ -114,11 +114,11 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// The class hierarchies the last pass closed as cycle-capable (none where the set was not
-    /// computed).
+    /// The class hierarchies the last pass closed as on a cycle the collector can walk (none where
+    /// the set was not computed).
     fn cycle_roots(&self) -> Vec<DefId> {
         (self.cx.boxing.cycles.0.as_ref())
-            .map_or_else(Vec::new, |c| c.roots.iter().copied().collect())
+            .map_or_else(Vec::new, |c| c.walked.iter().copied().collect())
     }
 
     /// `Glue::CycleFree`: the block of `ObjDrop`, its fields gone.

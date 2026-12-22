@@ -1,14 +1,15 @@
 //! Which classes are counted because a cycle collection may free their objects as parts of others
 //! (docs/internals/design/cycles.md "What a dispose sees").
 
-use velt_sema::hir::{TyId, TyKind};
+use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::cycles::{Graph, Node};
 use crate::lower::Cx;
+use rustc_hash::FxHashSet;
 
 impl Cx<'_> {
-    /// The uncounted classes with a `[Symbol.dispose]()` on a path from a counted class on a cycle
-    /// to one (the same or another). Such an object is a part of its owner, and its hook would run
+    /// The uncounted classes with a `[Symbol.dispose]()` on a path from a class of the hierarchies
+    /// `walked`, whose cycles the collector frees, to one (the same or another). Such an object is a part of its owner, and its hook would run
     /// as the collector drops the owner's fields, where it could still reach objects of the garbage
     /// whose fields are gone. Counted, it is an object of its own: on a cycle, a member of the
     /// garbage, whose hook runs before any field is dropped; elsewhere, or of a class the collector
@@ -16,7 +17,7 @@ impl Cx<'_> {
     pub(super) fn disposed_parts(
         &self,
         g: &Graph,
-        comps: &[Vec<usize>],
+        walked: &FxHashSet<DefId>,
         edges: &[Vec<usize>],
     ) -> Vec<TyId> {
         let parts: Vec<(usize, TyId)> = (g.nodes.iter().enumerate())
@@ -31,12 +32,11 @@ impl Cx<'_> {
         if parts.is_empty() {
             return vec![];
         }
-        let counted =
-            |n: &usize| matches!(g.nodes[*n], Node::Ty(t) if self.is_class(t) && self.counted(t));
-        let from: Vec<usize> = (comps.iter())
-            .filter(|c| c.iter().any(counted))
-            .flatten()
-            .copied()
+        let from: Vec<usize> = (0..g.nodes.len())
+            .filter(|&i| {
+                matches!(g.nodes[i], Node::Ty(t) if self.counted(t)
+                    && self.root_in(t, walked).is_some())
+            })
             .collect();
         let mut back = vec![vec![]; edges.len()];
         for (i, out) in edges.iter().enumerate() {

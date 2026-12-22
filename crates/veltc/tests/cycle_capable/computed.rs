@@ -74,6 +74,49 @@ fn a_program_with_the_collector_computes_the_set_on_every_build() {
     );
 }
 
+#[test]
+fn a_class_only_on_cycles_the_collector_cannot_walk_is_not_tracked() {
+    // The type graph has a cycle through the map behind the record: its `any` values may hold
+    // it. The collector follows no `any`, so the map's releases stay plain ones
+    // (bench/compile/pick_fill.velt: 4.6% of its instructions).
+    let record = "function fill(n: number): Record<string, any> {
+                    const r: Record<string, any> = {};
+                    r[\"n\"] = n;
+                    r[\"self\"] = r;
+                    return r;
+                  }
+                  function main() {
+                    const r = fill(2);
+                    const s = r;
+                    console.log(Object.keys(s).length, Object.keys(r).length);
+                  }";
+    let (vir, err) = vir_and_stderr(record, &[("VELT_DEBUG_COUNTED", "1")]);
+    let line = (err.lines())
+        .find_map(|l| l.strip_prefix("velt: cycle-capable types:"))
+        .unwrap_or_else(|| panic!("no cycle-capable types reported:\n{err}"));
+    assert!(line.contains("::Map"), "{line}");
+    assert!(!vir.contains("cycleAdopt"), "a map of `any` is tracked");
+    // With a class in it whose cycle runs through its own field, that class is tracked, and only it.
+    let both = record
+        .replace(
+            "function fill",
+            "class N { next: N | null = null; }\nfunction fill",
+        )
+        .replace(
+            "const r = fill(2);",
+            "const r = fill(2); const n = new N(); const m = n; m.next = n; r[\"n\"] = n;",
+        );
+    let (vir, _) = vir_and_stderr(&both, &[]);
+    assert!(
+        vir.contains("cycleAdopt"),
+        "a class on a cycle of fields is not tracked"
+    );
+    assert!(
+        vir.contains("_Gcyclefree_") && !vir.contains("_Gcyclefree_84std"),
+        "a map is tracked"
+    );
+}
+
 /// The `VELT_LOWER_PROFILE` lines of passes that say `what` about the cycle-capable set.
 fn passes(err: &str, what: &str) -> usize {
     (err.lines())

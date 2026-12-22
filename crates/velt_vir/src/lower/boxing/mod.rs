@@ -14,6 +14,7 @@ mod cycles_lint;
 mod cycles_parts;
 mod cycles_scc;
 mod cycles_sites;
+mod cycles_walked;
 mod kinds;
 mod locks;
 mod module_reach;

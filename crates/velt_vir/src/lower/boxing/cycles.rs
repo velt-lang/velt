@@ -65,6 +65,8 @@ pub(super) enum Node {
 pub(in crate::lower) struct CycleCapable {
     /// Class hierarchies, by root class.
     pub(in crate::lower) roots: FxHashSet<DefId>,
+    /// Those of `roots` on a cycle the collector can walk (cycles_walked.rs): the ones it tracks.
+    pub(in crate::lower) walked: FxHashSet<DefId>,
     /// Other counted types: arrays, object types, boxed values.
     pub(in crate::lower) tys: FxHashSet<TyId>,
     /// The closure environments (and their captured variables' cells), by key.
@@ -77,7 +79,7 @@ pub(in crate::lower) struct CycleCapable {
 
 /// The cycle-capable blocks as the last pass closed them (`Boxing::cycles`), or `None` in a
 /// build that doesn't ask for them. The allocation, release and free of a tracked class read its
-/// class hierarchies (`Cx::tracked_class`), so a change of those reruns the pass, as a changed
+/// walked hierarchies (`Cx::tracked_class`), so a change of those reruns the pass, as a changed
 /// counted set does (docs/internals/design/cycles.md "The collector"). The other blocks are
 /// compared as equal: no code reads them, and the types, closures and interfaces a pass reaches
 /// may differ from the last one's without changing a release (a program with a regex took two
@@ -94,7 +96,7 @@ pub(in crate::lower) struct ClosedCycles(pub(in crate::lower) Option<CycleCapabl
 
 impl PartialEq for ClosedCycles {
     fn eq(&self, other: &Self) -> bool {
-        self.0.as_ref().map(|c| &c.roots) == other.0.as_ref().map(|c| &c.roots)
+        self.0.as_ref().map(|c| &c.walked) == other.0.as_ref().map(|c| &c.walked)
     }
 }
 
@@ -148,8 +150,9 @@ impl Cx<'_> {
         false
     }
 
-    /// Is `ty` a class whose hierarchy the last pass closed as cycle-capable? Its release then
-    /// goes through the cycle collector's sequence (`release_cycle`), in a program that has it.
+    /// Is `ty` a class whose hierarchy the last pass closed as on a cycle the collector can walk
+    /// (cycles_walked.rs)? Its release then goes through the cycle collector's sequence, in a
+    /// program that has it.
     pub(in crate::lower) fn cycle_class(&self, ty: TyId) -> bool {
         if !self.collects_cycles() {
             return false;
@@ -157,7 +160,7 @@ impl Cx<'_> {
         match self.kind(ty) {
             TyKind::Adt(d, _) if self.is_class(ty) => {
                 let root = self.class_root(d);
-                (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.roots.contains(&root))
+                (self.boxing.cycles.0.as_ref()).is_some_and(|c| c.walked.contains(&root))
             }
             _ => false,
         }
@@ -211,8 +214,6 @@ impl Cx<'_> {
     ) -> (CycleCapable, Vec<String>, Vec<TyId>) {
         let mark = self.unreduced.len();
         let (g, comps, edges) = self.cycle_graph();
-        self.unreduced.truncate(mark);
-        let disposed = self.disposed_parts(&g, &comps, &edges);
         let mut witnesses = vec![];
         for comp in comps.iter().filter(|_| witness) {
             let members: std::collections::HashSet<usize> = comp.iter().copied().collect();
@@ -253,6 +254,9 @@ impl Cx<'_> {
                 Node::Dynamics => out.dynamics = true,
             }
         }
+        out.walked = self.walked_roots(&g, &out.roots);
+        self.unreduced.truncate(mark);
+        let disposed = self.disposed_parts(&g, &out.walked, &edges);
         (out, witnesses, disposed)
     }
 

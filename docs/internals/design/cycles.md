@@ -290,6 +290,11 @@ cycle-capable classes (`boxing/cycles.rs` `tracked_class`) that are not also wea
 lock-set or freezable, whose count words carry other marks, and have no class table; the others
 keep their release, and a cycle of them stays allocated ("What stays allocated" below).
 
+A tracked class also has to lie on a cycle the collector can walk, one of links its trace glue reports
+between classes it traces (`boxing/cycles_walked.rs`). The type graph has more: the map behind a
+`Record<string, any>` may hold itself, but only through an `any`, where a collection stops, so
+tracking it would cost at every release and free nothing.
+
 **Tracked sets.** CPython's scheme, without its cost at every allocation: a tracked object joins
 its owner's set (the running task's, or its thread's outside every task) only at its first release
 that leaves its count above zero. Only such a release can leave a cycle behind (the release of a
@@ -405,8 +410,8 @@ first `await`, in a cycle with one of the task's) is kept until one owner gives 
 **What a dispose sees.** Every dispose that can reach the garbage runs in the dispose pass, while all
 of it is whole. A member's own does. An object only one owner refers to is a part of that owner, freed
 as the owner's fields drop, so its dispose would run after some of them are gone. A class with a
-`[Symbol.dispose]()` is therefore counted when it lies on a path of the ownership graph from a counted
-class on a cycle to one (`boxing/cycles_parts.rs`). On a cycle itself, its objects are then members like
+`[Symbol.dispose]()` is therefore counted when it lies on a path of the ownership graph from a tracked
+class to one (`boxing/cycles_parts.rs`). On a cycle itself, its objects are then members like
 any other. On the way to a second cycle they are references from outside to that one, which a later
 collection frees.
 
