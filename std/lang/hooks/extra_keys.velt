@@ -160,3 +160,8 @@ export function extraDelete(e: ExtraKeys, own: string, key: string) {
     list.values.splice(i, 1);
   }
 }
+
+/** The text of the number `n` used as a key: `x[5]` is `x["5"]`. */
+export function extraKeyText(n: number): string {
+  return `${n}`;
+}
