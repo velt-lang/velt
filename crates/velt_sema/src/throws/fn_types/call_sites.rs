@@ -1,11 +1,20 @@
 //! The call sites of function types returning a promise or a generator ([`super::call_site`]):
 //! what a closure stored into one throws when called, before its promise or generator exists.
 
+use rustc_hash::FxHashSet;
 use velt_common::Span;
 
 use super::{call_site, is_call_site};
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
+
+/// The function types of a program's sites ([`Ctx::site_types`]).
+#[derive(Default)]
+pub(crate) struct SiteTypes {
+    exact: FxHashSet<TyId>,
+    /// Those written with type parameters, which an instance matches structurally.
+    generic: Vec<TyId>,
+}
 
 impl Ctx<'_> {
     /// The function type `t`, written with `throws` in `module`: in a program's module, a value
@@ -20,6 +29,43 @@ impl Ctx<'_> {
     /// Is `t` the type of a function type written without `throws` in this check (a site)?
     pub(crate) fn is_fn_site_type(&self, t: TyId) -> bool {
         self.fn_sites.sites.iter().any(|&(_, g)| g == t)
+    }
+
+    /// The function types of the program's sites, for [`Self::takes_any_error`].
+    pub(crate) fn site_types(&self) -> SiteTypes {
+        let mut out = SiteTypes::default();
+        for &(_, g) in &self.fn_sites.sites {
+            if out.exact.insert(g) && self.has_type_params(g) {
+                out.generic.push(g);
+            }
+        }
+        out
+    }
+
+    /// Can the function type `t` take whatever a function stored into it throws: is it one of the
+    /// program's written without `throws` (`sites`), or an instance of one (its errors are
+    /// inferred), and not also written with a `throws`?
+    pub(crate) fn takes_any_error(&self, sites: &SiteTypes, t: TyId) -> bool {
+        !self.written_throws_fns.contains(&t)
+            && (sites.exact.contains(&t)
+                || (sites.generic.iter()).any(|&g| self.site_matches(g, t, 0)))
+    }
+
+    /// A function of type `h`, a site's, held as `any` may be stored as the function type `f`,
+    /// another site's (`body/expr/dynamic_write_views.rs`), which takes whatever a call through
+    /// `any` throws. `h`, the same type but for its errors, takes it as well: from the next check
+    /// on the two are one type, so the function is stored as it is, with no closure around it.
+    pub(crate) fn join_held_twin(&mut self, h: TyId) {
+        let Some(any) = self.any_type().filter(|_| self.any_calls_flagged()) else {
+            return;
+        };
+        self.seed_fn_sites(h, any, None, None);
+    }
+
+    /// Are the function types `a` and `b`, without type parameters, one type but for what they
+    /// throw?
+    pub(crate) fn same_but_errors(&self, a: TyId, b: TyId) -> bool {
+        self.site_matches(a, b, 0) && self.site_matches(b, a, 0)
     }
 
     /// What a closure of type `used_as`, returning a promise or a generator, throws when called
