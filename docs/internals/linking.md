@@ -147,6 +147,21 @@ The kit is musl's `crt1.o`, `crti.o`, `crtbegin.o`, `crtend.o`, `crtn.o`, `libc.
 The program's objects are the same as for glibc. musl is a target pack (`velt target add x86_64-unknown-linux-musl`), not part of the
 Linux toolchain archives.
 
+`velt build --static` (and `velt run --static`) is the documented way to ask for one: the musl
+target of this machine's architecture, or of `--target`'s when that names a Linux target
+(veltc `cli/build.rs` `static_target`); off Linux without a Linux `--target` it is an error.
+glibc stays the default (#5224: the owner's choice). An idle hello server is about 2.2 MB
+resident against 4-5 MB with glibc, but a static executable gives up what the system's C
+library does at run time:
+- **Name lookups:** musl's resolver reads `/etc/hosts` and `/etc/resolv.conf` only. There are
+  no NSS modules: `.local` names (mDNS), `myhostname`, LDAP/SSSD users, and systemd-resolved
+  only through its stub resolver address.
+- **Shared libraries:** no `dlopen`, and native packages link their static libraries only.
+  A package that needs a distribution's shared library (OpenSSL, libpq, …) doesn't link.
+- **Locales:** musl's locale support is minimal (UTF-8 and C).
+`scripts/smoke-clean.sh` builds and runs a hello HTTP server with `--static` where the
+host's musl target pack is installed (release.yml).
+
 ## macOS (`*-apple-darwin`)
 
 `ld64.lld` with the kit as the SDK (`-syslibroot`): `usr/lib/libSystem.tbd` and the `CoreFoundation`
