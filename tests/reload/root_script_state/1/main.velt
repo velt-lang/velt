@@ -26,3 +26,5 @@ const server = await serve({ port: 0 }, async (req: Request): Promise<Response> 
 });
 console.log(`listening on ${server.port}`);
 await sleep(1000000000);
+
+// workers.process: main.velt
