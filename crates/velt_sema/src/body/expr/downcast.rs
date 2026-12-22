@@ -161,6 +161,41 @@ impl FnCx<'_, '_> {
             Ok(Instance::Maybe(narrowed)) if narrowed == target => {}
             _ => return Err(h),
         }
+        Ok(self.tested_downcast(h, class, target, span))
+    }
+
+    /// A value `h` of a base class of class `C` (`target`) as a `C`, checked as
+    /// [`Self::iface_class_cast`] checks an interface value: an element of a tuple with an array
+    /// rest whose array holds the base class (`readonly [Animal, ...Dog[]]`, #4885). `Err` with
+    /// `h` for any other value.
+    pub(super) fn base_class_value_cast(
+        &mut self,
+        h: hir::Expr,
+        target: TyId,
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let Some((class, _)) = self.cx.class_of(target) else {
+            return Err(h);
+        };
+        match self.cx.class_of(h.ty) {
+            Some((d, _)) if d != class && self.cx.class_extends(class, d) => {}
+            _ => return Err(h),
+        }
+        match self.instance_kind(h.ty, class) {
+            Ok(Instance::Maybe(narrowed)) if narrowed == target => {}
+            _ => return Err(h),
+        }
+        Ok(self.tested_downcast(h, class, target, span))
+    }
+
+    /// `h` bound to a temporary, then `tmp instanceof C ? tmp : panic` (`type assertion failed`).
+    fn tested_downcast(
+        &mut self,
+        h: hir::Expr,
+        class: DefId,
+        target: TyId,
+        span: Span,
+    ) -> hir::Expr {
         let (ty, hspan) = (h.ty, h.span);
         let tmp = self.new_local("<cast>", ty, false, hspan, crate::body::LocalKind::Temp);
         let stmt = hir::Stmt {
@@ -173,7 +208,7 @@ impl FnCx<'_, '_> {
         let read = |s: &mut Self, mode| s.mk(hir::ExprKind::Local(tmp, mode), ty, hspan);
         let test = read(self, hir::UseMode::Borrow);
         let Some(cond) = self.class_test(test, class, span) else {
-            return Err(self.error_expr(span));
+            return self.error_expr(span);
         };
         let value = read(self, hir::UseMode::Move);
         let then = self.mk(hir::ExprKind::Downcast(Box::new(value)), target, span);
@@ -188,7 +223,7 @@ impl FnCx<'_, '_> {
             els: Box::new(els),
         };
         let pick = self.mk(kind, target, span);
-        Ok(self.with_temps_value(vec![stmt], pick))
+        self.with_temps_value(vec![stmt], pick)
     }
 
     /// `x as A | B` of a local `x` of a base class of the classes `A` and `B` (each one `x`'s

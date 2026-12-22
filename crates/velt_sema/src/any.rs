@@ -137,6 +137,16 @@ impl Ctx<'_> {
         if self.ty.is_readonly_array(a) != self.ty.is_readonly_array(b) {
             return false;
         }
+        // Nor are tuples with array rests whose types by position differ, or one and an array.
+        match (self.ty.array_rest_of(a), self.ty.array_rest_of(b)) {
+            (None, None) => {}
+            (Some((xs, x)), Some((ys, y))) => {
+                return xs.len() == ys.len()
+                    && self.any_unknown_equal(*x, *y)
+                    && (xs.iter().zip(ys)).all(|(x, y)| self.any_unknown_equal(*x, *y));
+            }
+            _ => return false,
+        }
         let top = |t: TyId| matches!(self.dynamic(t), Some(Dynamic::Any) | Some(Dynamic::Unknown));
         if top(a) && top(b) {
             return true;

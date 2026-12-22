@@ -1,0 +1,47 @@
+// check: no leaks
+// Elements of many kinds in a tuple with an array rest, and one seen as another with a wider
+// rest (#4885). The output is Node's.
+type Two = readonly [string, number, ...boolean[]];
+const src: Two = ["s", 1, true, false];
+const asOne: readonly [string, ...(number | boolean)[]] = src;
+console.log(asOne[0], asOne[1], asOne.length);
+const [s, ...tail] = asOne;
+console.log(s, tail);
+
+interface Pt {
+  x: number;
+}
+
+interface P3 {
+  x: number;
+  y: number;
+}
+
+const w: readonly [Pt, ...P3[]] = [{ x: 1 }, { x: 2, y: 3 }];
+console.log(w[0].x, w[1]!.y, w.length);
+const lits: readonly ["k", ...("a" | "b")[]] = ["k", "a", "b"];
+const [k, ...ab] = lits;
+console.log(k, ab, lits[0]);
+const arrs: readonly [string[], ...number[][]] = [["a"], [1, 2], [3]];
+const [names, ...groups] = arrs;
+names.push("b");
+groups[0]!.push(9);
+console.log(arrs, names === arrs[0]);
+const un: readonly [undefined | string, ...number[]] = [undefined, 2];
+console.log(un[0] === undefined, un[0] ?? "none", un[1]);
+const fnT: readonly [(n: number) => string, ...((n: number) => string)[]] = [
+  (n) => "f" + n,
+  (n) => "g" + n,
+];
+console.log(fnT[0](1), fnT[1]!(2), fnT.map((f) => f(3)).join());
+const pr: readonly [Promise<number>, ...Promise<string>[]] = [
+  Promise.resolve(1),
+  Promise.resolve("x"),
+];
+console.log(await pr[0], await pr[1]!);
+// A position before the rest is always there: read as `T | undefined`, it is the element itself.
+const fixed: readonly [string | null, number, ...string[]] = [null, 1, "z"];
+const second: number | undefined = fixed[1];
+const first: string | null | undefined = fixed[0];
+console.log(first, second, second! + 1);
+export {};

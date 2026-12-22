@@ -435,8 +435,10 @@ impl FnCx<'_, '_> {
             // What is taken apart is the payload of a narrowed value (`checked_copies`).
             None => self.pattern_init(e, &v.pattern),
         };
+        // `const [x, ...ts] = t` of a `readonly [X, ...T[]]`: by position (`array_rest.rs`).
+        let array_rest = self.cx.ty.array_rest_of(init.ty).is_some();
         // `const [a, b] = v` of an `any`: read through it (`literal_patterns`).
-        if self.cx.dynamic(init.ty).is_some()
+        if (self.cx.dynamic(init.ty).is_some() || array_rest)
             && matches!(
                 v.pattern.kind,
                 ast::PatternKind::Array { .. } | ast::PatternKind::Object { .. }
@@ -448,6 +450,9 @@ impl FnCx<'_, '_> {
             };
             self.hidden_local(name.clone(), init, false, out);
             let tmp = super::pattern_defaults::mk(ast::ExprKind::Ident(name), span);
+            if array_rest {
+                return self.decl_with_defaults(v.kind, &v.pattern, tmp, out);
+            }
             return self.any_pattern_decls(v.kind, &v.pattern, &tmp, out);
         }
         if let ast::PatternKind::Object { fields, rest: None } = &v.pattern.kind {

@@ -80,7 +80,9 @@ impl Ctx<'_> {
                 let e = self.resolve_type(e, env);
                 self.ty.array(e)
             }
-            ast::TypeExprKind::Tuple(ts) => self.resolve_tuple(ts, env),
+            ast::TypeExprKind::Tuple { elems, readonly } => {
+                self.resolve_tuple(elems, *readonly, env)
+            }
             ast::TypeExprKind::Function { .. } => self.resolve_function_type(t, env),
             ast::TypeExprKind::TupleRest(_) => {
                 self.error(

@@ -61,6 +61,10 @@ impl Ctx<'_> {
         if let Some(n) = self.alias_names.get(&t) {
             return crate::namespaces::written(n).into_owned();
         }
+        if let Some((fixed, rest)) = self.ty.array_rest_of(t) {
+            let rest = self.array_text(*rest, names);
+            return format!("readonly [{}, ...{rest}]", list(self, fixed));
+        }
         // A read-only array is its array's kind (#3061): shown as written, `readonly T[]`.
         if let (true, TyKind::Array(e)) = (self.ty.is_readonly_array(t), self.ty.kind(t)) {
             return format!("readonly {}", self.array_text(*e, names));

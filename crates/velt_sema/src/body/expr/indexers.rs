@@ -157,9 +157,17 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
-        let Some(elem) = self.cx.ty.array_elem(obj.ty) else {
+        let Some(mut elem) = self.cx.ty.array_elem(obj.ty) else {
             return Err(obj);
         };
+        // A tuple with an array rest: the type at the position read; one before the rest is
+        // never outside the array.
+        let position = self.array_rest_position(obj.ty, index);
+        match position {
+            Some((_, true)) => return Err(obj),
+            Some((at, _)) => elem = at,
+            None => {}
+        }
         let allows_undefined = |s: &Self, t: TyId| {
             matches!(
                 s.cx.ty.nothing_of(t),
@@ -189,7 +197,17 @@ impl FnCx<'_, '_> {
         {
             return Err(obj);
         }
-        Ok(self.read_through(obj, &[index], GET, span))
+        let of = obj.ty;
+        let read = self.read_through(obj, &[index], GET, span);
+        // At the position's type, or with the `undefined` that is expected.
+        let target = position.map(|(at, _)| match (allows_undefined(self, at), exp) {
+            (false, Some(t)) => t,
+            _ => at,
+        });
+        Ok(match target {
+            Some(t) => self.element_at(read, of, t),
+            None => read,
+        })
     }
 
     /// `obj.<method>(keys…)`, each key evaluated once, after the object.
