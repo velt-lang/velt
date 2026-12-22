@@ -82,6 +82,7 @@ fn sema_once(
         jit: scope.jit,
         std_stubs: sess.stubbed,
         check_only: scope.check_only,
+        make_std_known: sess.make_std_known,
     };
     let packages = opts.packages.as_ref();
     sess.no_generators |= opts.no_generators;
@@ -90,12 +91,13 @@ fn sema_once(
     let demands = !scope.eager_std;
     let generator_build = sess.generator_build;
     let finder = prebuilt_finder(sess, opts, scope);
+    let known = super::std_known::open(sess, scope, (&loaded.state, &loaded.modules));
     let mut more = demands.then(|| {
         StdLoad::new(
             (&mut loaded.state, &loaded.modules),
             generator_build,
             (opts, scope),
-            finder.as_ref(),
+            (finder.as_ref(), known.as_ref()),
         )
     });
     let hir = crate::generate::check(

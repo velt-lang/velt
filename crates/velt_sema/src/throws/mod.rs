@@ -14,7 +14,7 @@
 //!   callee bodies on demand; a cycle counts as not throwing yet). They are re-checked against
 //!   the final inference ([`checks`]): recursion may need a `throws` clause.
 
-mod any_calls;
+pub(crate) mod any_calls;
 mod any_generators;
 mod checks;
 mod conventions;
@@ -55,7 +55,7 @@ use velt_common::Span;
 pub(crate) use fn_types::FnSites;
 pub(crate) use fn_types::FnTypeSeeds;
 pub(crate) use groups::Groups;
-pub(crate) use infer::{infer_all, srcs_final};
+pub(crate) use infer::{infer_all, slot_group_final as slot_throws, srcs_final};
 pub(crate) use inits::InitsSeen;
 pub(crate) use promise_sites::written_init_type;
 pub(crate) use recheck::{adds_errors, first_check_only};

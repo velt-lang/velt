@@ -331,7 +331,7 @@ impl FnLower<'_, '_> {
 
     /// Register the drop of the value at `place` (of type `t`) for a panic's way out of the
     /// conversion, until [`take_run`](Self::take_run) with the key returned.
-    fn owe_drop(&mut self, place: Place, t: TyId) -> vir::Local {
+    pub(super) fn owe_drop(&mut self, place: Place, t: TyId) -> vir::Local {
         let key = self.temp(Ty::Bool);
         let drop: super::cleanup::Awaited =
             std::rc::Rc::new(move |lw| lw.drop_glue(place.clone(), t));
@@ -341,7 +341,7 @@ impl FnLower<'_, '_> {
 
     /// The converted member `v` (of type `t`) in a local of its own, owed as
     /// [`owe_drop`](Self::owe_drop) says.
-    fn owe_value(&mut self, v: Operand, t: TyId, owed: &mut Vec<vir::Local>) -> Operand {
+    pub(super) fn owe_value(&mut self, v: Operand, t: TyId, owed: &mut Vec<vir::Local>) -> Operand {
         let vt = self.cx.ty(t);
         let l = self.copy_to_temp(v, vt);
         owed.push(self.owe_drop(Place::local(l), t));

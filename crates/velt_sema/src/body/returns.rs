@@ -136,10 +136,12 @@ pub(crate) fn ret_of(cx: &mut Ctx, d: DefId, at: Span) -> TyId {
         }
     }
     // A deferred std function is checked before its first call is (`lazy_std`): what a caller's
-    // check learns from the callee's body is there, as when every body was checked first.
+    // check learns from the callee's body is there, as when every body was checked first. Std's
+    // own code learns nothing from one that is known (`std_known`).
     if cx.fn_info(d).state == BodyState::Unchecked
         && super::lazy_std::deferred(cx, d)
         && !stack_exhausted(cx)
+        && !(crate::std_known::skips(cx, d) && known_to_caller(cx, d))
     {
         ensure_body(cx, d);
     }
@@ -167,6 +169,12 @@ pub(crate) fn ret_of(cx: &mut Ctx, d: DefId, at: Span) -> TyId {
             r
         }
     }
+}
+
+/// Is the body being checked std's, and `d`'s result type written?
+fn known_to_caller(cx: &Ctx, d: DefId) -> bool {
+    let std = |c: &DefId| cx.modules[cx.fn_info(*c).module].is_std;
+    matches!(cx.fn_info(d).ret_source, RetSource::Known) && cx.checking.last().is_some_and(std)
 }
 
 /// While type queries fill deferred signatures (`collect::sigs::fill_pending`): `d`'s result is

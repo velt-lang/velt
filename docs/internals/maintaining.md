@@ -169,8 +169,8 @@ not a reason for another round.
   pinned in `tests/tscompat-oracle`), a Worker under workerd with its start-up and CPU budgets
   (`crates/veltc/tests/workerd.rs` with `VELT_WORKERD_TIMINGS=1`, the Miniflare pinned in
   `tests/workerd`), and the benchmark guard
-  (`bench/nightly.sh`: the instructions each benchmark executes, counted with valgrind, against
-  the last run that passed, `compile/check_all_std` per code line of `std/`; more than 3% more
+  (`bench/nightly.sh`: the instructions each benchmark executes, built with the pinned zig's
+  clang and counted with valgrind, against the last run that passed, `compile/check_all_std` per code line of `std/`; more than 3% more
   fails and opens, or comments on, the issue "nightly benchmarks regressed" with the benchmarks
   over the limit and the commits since the baseline; a second table in the job summary marks the
   benchmarks that take longer than their Node version, by wall time, which doesn't fail the
