@@ -260,8 +260,10 @@ fn the_head_run_fails_on_a_benchmark_whose_program_fails() {
     };
     let t = text(&out);
     assert!(!out.status.success(), "{t}");
+    // Python before 3.15 puts the command in quotes.
     assert!(
-        t.contains("_crash']' returned non-zero exit status 3"),
+        t.contains("_crash']' returned non-zero exit status 3")
+            || t.contains("_crash'] returned non-zero exit status 3"),
         "{t}"
     );
     // It stops there: the benchmarks after it and the check of std are not counted.
