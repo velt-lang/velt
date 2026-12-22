@@ -255,7 +255,7 @@ impl FnLower<'_, '_> {
         // So does an async function's promise, which nobody may await (`f()` as a statement).
         if !self.dead() {
             self.start_union_promises(&v, t);
-            self.start_promise(&v, t);
+            self.start_boxed_promise(&v, t);
         }
         if self.cx.is_dynamic(t) {
             self.assign(out.clone(), Rvalue::Use(v));
@@ -668,6 +668,8 @@ impl FnLower<'_, '_> {
         ty: TyId,
     ) -> Operand {
         let ty = self.sub(ty);
+        // Not a call in the receiver or an argument.
+        let awaited = std::mem::take(&mut self.awaited_call);
         if let Some(k) = key {
             // The built-in methods the `AnyCall` slots look for (any_builtin.rs).
             match &k.kind {
@@ -714,6 +716,11 @@ impl FnLower<'_, '_> {
         };
         let avt = self.cx.ty(ty);
         let mut list = None;
+        // An `AnyApplyThis` goes through a glue of its own, not the slot.
+        let flag = match awaited && this.is_none() {
+            true => super::any_awaited::AWAITED,
+            false => 0,
+        };
         let (argv, argc) = match spread {
             Some(at) => {
                 let v = vals
@@ -728,14 +735,14 @@ impl FnLower<'_, '_> {
                 list = Some((held, arr, at));
                 (argv, argc)
             }
-            None if vals.is_empty() => (cint(0, Ty::Ptr), cint(0, Ty::U64)),
+            None if vals.is_empty() => (cint(0, Ty::Ptr), cint(flag, Ty::U64)),
             None => {
                 let tvt = self.cx.any_args_ty(vals.len());
                 let buf = Place::local(self.temp(tvt));
                 for (k, v) in vals.into_iter().enumerate() {
                     self.assign(proj(&buf, Proj::Field(k as u32)), Rvalue::Use(v));
                 }
-                (self.addr(buf), cint(args.len() as i128, Ty::U64))
+                (self.addr(buf), cint(flag | args.len() as i128, Ty::U64))
             }
         };
         let out = self.temp(avt);

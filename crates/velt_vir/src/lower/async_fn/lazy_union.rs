@@ -52,7 +52,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Whether `t` is a promise type (a placeholder whose representative is not known: no).
-    fn is_promise_ty(&mut self, t: TyId) -> bool {
+    pub(in crate::lower) fn is_promise_ty(&mut self, t: TyId) -> bool {
         let r = self.cx.ph_rep(t);
         !self.cx.is_ph(r) && matches!(self.cx.raw_kind(r), TyKind::Promise(..))
     }

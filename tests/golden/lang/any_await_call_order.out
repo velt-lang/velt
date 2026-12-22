@@ -1,0 +1,25 @@
+in 1
+tick a
+out 1
+got 10
+in 2
+kept
+tick b
+out 2
+got 20
+in 3
+dropped
+tick c
+out 3
+run 4
+tick d
+run later 4
+got 4
+in 5
+passed
+tick e
+out 5
+got 50
+none 1 undefined undefined undefined
+boom
+caught Error: b

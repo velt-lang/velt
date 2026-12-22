@@ -1865,7 +1865,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   is in `*out`), 1 (not supported yet: a `TypeError` naming #924) or 2 (not a function). Without
   them the tables have no member slots. A promise a slot boxes as its result is started (a no-op
   for one that was): an async function called through `any` runs at the call, as in JavaScript,
-  whether or not its promise is awaited (#5444). A function called through `any` may throw: when the
+  whether or not its promise is awaited (#5444). A call whose result goes straight into an
+  `await` sets bit 62 of `argc` instead, and its promise is left to that `await`
+  (velt_vir `any_awaited.rs`); only in a program that awaits an `any`. A function called through `any` may throw: when the
   program converts to `any` a value holding a function, method or accessor whose error type isn't
   empty (in the value, its fields, elements, options or results, through generic instantiations
   too; a standard library class counts only through its type arguments, not by its own

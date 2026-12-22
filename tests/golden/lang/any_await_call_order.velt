@@ -1,0 +1,57 @@
+// The order of an async function's effects when it is called through `any` (#5444): its body runs
+// at the call up to its first `await`, before what follows the call, whether the call is awaited
+// at once, kept and awaited later, dropped, or an argument of an awaited call.
+class Box {
+  async run(n: number): Promise<number> {
+    console.log("run " + n);
+    await null;
+    console.log("run later " + n);
+    return n;
+  }
+}
+
+function note(name: string): void {
+  Promise.resolve().then(() => console.log("tick " + name));
+}
+
+async function main(): Promise<void> {
+  const f: any = async (n: number): Promise<number> => {
+    console.log("in " + n);
+    await null;
+    console.log("out " + n);
+    return n * 10;
+  };
+  note("a");
+  console.log("got " + (await f(1)));
+  note("b");
+  const kept = f(2);
+  console.log("kept");
+  console.log("got " + (await kept));
+  note("c");
+  f(3);
+  console.log("dropped");
+  await null;
+  const o: any = new Box();
+  note("d");
+  console.log("got " + (await o.run(4)));
+  const pass: any = (p: any): any => {
+    console.log("passed");
+    return p;
+  };
+  note("e");
+  console.log("got " + (await pass(f(5))));
+  const none: any = async (): Promise<string> => "none";
+  const missing: any = async (a?: number, b?: number): Promise<string> => `${a} ${b}`;
+  console.log(await none(), await missing(1), await missing());
+  try {
+    const boom: any = async (): Promise<void> => {
+      console.log("boom");
+      throw new Error("b");
+    };
+    await boom();
+  } catch (e) {
+    console.log("caught " + String(e));
+  }
+}
+
+main();
