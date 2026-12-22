@@ -269,7 +269,11 @@ object another way and replace or free what the borrow points to. Such borrows a
   read from (`receiver.rs`): `cur.bump()` where `bump` calls a function that assigns
   `cur = new State()`. The function value of a call through a function value is kept alive the
   same way when it is read from such a place, since the function may replace its holder
-  (`this.f = …`) and so drop its own environment while it runs.
+  (`this.f = …`) and so drop its own environment while it runs. A holder that is not counted is
+  reached by no other reference, but an argument may hand it to the function (`t.cb(t)`) or
+  replace the function before the call (`t.cb(swap(t))`): a function read from a field or an
+  element is also kept when an argument's type can lead to a function, or an argument runs code
+  that can reach the holder (`callee.rs` `callee_handed`).
 
 Every stabilized borrow is a fact: a container that becomes counted makes the values borrowed
 through it counted too, so uncounted values stay reachable only through unique owners.
