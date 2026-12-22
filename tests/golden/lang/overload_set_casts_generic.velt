@@ -1,0 +1,145 @@
+// Casts between overload sets of generic signatures (#5461): the signature with the same bounds is
+// taken, also where results are written with conditional types.
+function sig(t: number): number;
+function sig(t: string): string;
+function sig(t: any): any {
+  return t;
+}
+
+interface Fn {
+  (i: number, name: string): number;
+  (i: string, name: string): string;
+  (i: number): number;
+  (i: string): string;
+}
+
+const f =
+  function (i: any, name?: string): any {
+    return i;
+  } as Fn;
+
+interface G1 {
+  <T extends (string | number)>(x: T, tag: string): T[];
+  <T extends object>(x: T): T;
+  <T extends (string | number)>(x: T): T[];
+}
+
+const g1 = ((x: any, tag?: any): any => typeof x === "object" ? x : [x]) as G1;
+
+interface G2 {
+  <T extends (string | number)>(x: T): T[];
+  <T extends object>(x: T): T;
+}
+
+const g2 = g1 as G2;
+console.log(g2(3).length, g2({ a: 7 }).a, g2("s")[0]);
+const g3 = g1 as unknown as G2;
+console.log(g3(3).length, g3({ a: 7 }).a, g3("s")[0]);
+const u: unknown = g1;
+const g4 = u as G2;
+console.log(g4(3).length, g4({ a: 7 }).a, g4("s")[0]);
+const g5 = g1 as <T extends object>(x: T) => T;
+console.log(g5({ b: 1 }).b);
+const g6 = g1 as unknown as <T extends object>(x: T) => T;
+console.log(g6({ b: 2 }).b);
+const g7 = g1 as (x: { c: number }) => { c: number };
+console.log(g7({ c: 9 }).c);
+type Primitive = string | number | boolean;
+type Widen<T> = T extends boolean ? boolean : T extends number ? number : T extends string ? string : T;
+type Signal<T> = T & { $set: (newValue: T) => void };
+type PrimitiveSignal<T> = { value: Widen<T> };
+
+const m = new Map<string, any>();
+
+function signal<T extends Primitive>(t: T): PrimitiveSignal<T>;
+function signal<T extends object>(t: T): Signal<T>;
+function signal(t: any): any {
+  return made(t);
+}
+
+function made(t: any): any {
+  if (typeof t === "object") {
+    return {
+      a: t.a,
+      $set(n: any) {
+        m.set("set", n);
+      },
+    };
+  }
+  return { value: t };
+}
+
+interface StateSignalFn {
+  <T extends Primitive>(initial: T, name: string): PrimitiveSignal<T>;
+  <T extends object>(initial: T, name: string): Signal<T>;
+  <T extends Primitive>(initial: T): PrimitiveSignal<T>;
+  <T extends object>(initial: T): Signal<T>;
+}
+
+function createTrackingSignal(m: Map<string, any>): StateSignalFn {
+  return function (initial: any, name?: string): any {
+    const s = made(initial);
+    m.set(name ?? "k" + m.size, s);
+    return s;
+  } as StateSignalFn;
+}
+
+const g = createTrackingSignal(m) as typeof signal;
+const c = g(3);
+c.value = 9;
+console.log(c.value, m.size);
+const o = g({ a: 1 });
+o.$set({ a: 5 });
+console.log(o.a, m.get("set").a);
+const viaUnknown = createTrackingSignal(m) as unknown as typeof signal;
+console.log(viaUnknown("s").value, viaUnknown({ a: 2 }).a);
+
+interface Bx<T> {
+  (x: T, n: number): T;
+  (x: T[]): number;
+  (x: T): T;
+}
+
+interface Cx<T> {
+  (x: T): T;
+  (x: T[]): number;
+}
+
+function conv<T>(bx: Bx<T>, x: T): T {
+  const c = bx as Cx<T>;
+  console.log(c([x, x]));
+  const u: unknown = bx;
+  const d = u as Cx<T>;
+  console.log(d([x]));
+  return d(x);
+}
+
+const bx = ((x: any, n?: number): any => Array.isArray(x) ? x.length : x) as Bx<string>;
+console.log(conv(bx, "hey"));
+const nb = ((x: any, n?: number): any => Array.isArray(x) ? x.length : x) as Bx<number>;
+console.log(conv(nb, 4));
+const w: any = (x: any): any => x;
+const anyGen = w as <T>(x: T) => T;
+console.log(anyGen(4), anyGen("s"));
+
+function gen<T>(x: T): T;
+function gen<T>(x: T, n: number): T[];
+function gen<T>(x: T, n?: number): any {
+  return n === undefined ? x : [x];
+}
+
+interface G {
+  <T>(x: T, n: number): T[];
+  <T>(x: T): T;
+}
+
+const gg = gen as G;
+console.log(gg(1), gg("a", 1)[0]);
+const hh: typeof gen = gen;
+const ii = hh as unknown as G;
+console.log(ii(1), ii("a", 1)[0]);
+const jj = gen as unknown as G;
+console.log(jj(1), jj("a", 1)[0]);
+const uu: unknown = hh;
+const kk = uu as G;
+console.log(kk(1), kk("a", 1)[0]);

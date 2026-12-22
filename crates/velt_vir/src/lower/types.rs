@@ -652,8 +652,9 @@ impl<'h> Cx<'h> {
         }
         let tys: Vec<TyId> = a.fields.iter().map(|f| f.ty).collect();
         self.map_fields += u32::from(map);
-        let out = tys.into_iter().map(|f| self.subst(f, &args)).collect();
+        let mut out: Vec<TyId> = tys.into_iter().map(|f| self.subst(f, &args)).collect();
         self.map_fields -= u32::from(map);
+        self.drop_unread_set_fn(t, &mut out);
         out
     }
 

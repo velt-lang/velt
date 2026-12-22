@@ -114,6 +114,7 @@ mod generic_dynamic;
 mod identity_eq;
 mod native_callback;
 mod native_handle_args;
+mod overload_set_casts;
 mod overload_sets;
 mod proxy_getters;
 mod static_call;

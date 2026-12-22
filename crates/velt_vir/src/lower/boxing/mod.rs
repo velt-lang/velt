@@ -121,6 +121,9 @@ pub(super) struct Boxing {
     /// does a function's apply slot call one that returns a promise, whose table, glue and
     /// executor a program that never calls it would carry for nothing (any_glue.rs).
     pub(super) any_applies: bool,
+    /// The program holds an overload set's function as `any` (set_identity.rs): only then does
+    /// a set keep it.
+    pub(super) set_fns: bool,
     /// The program holds promises of two or more types as `any` (a cast's `Promise<T, unknown>`
     /// and the promise it converts, any_promise_cast.rs): only then does `===` of two `any`s of
     /// different types look for one promise seen through two of them (any_eq.rs).
@@ -403,6 +406,8 @@ pub(super) struct Facts {
     contexts: Option<TyId>,
     /// A value held as `any` is called.
     any_applies: bool,
+    /// An overload set's function is held as `any`.
+    set_fns: bool,
     /// Method names called through `any`.
     any_call_keys: BTreeSet<String>,
     /// Capture types of the closure environments built (transfers.rs).
@@ -495,6 +500,7 @@ impl Cx<'_> {
         next.any_number |= self.facts.any_number;
         next.contexts = next.contexts.or(self.facts.contexts);
         next.any_applies |= self.facts.any_applies;
+        next.set_fns |= self.facts.set_fns;
         next.any_promise_types |= (self.facts.dyn_types.iter())
             .filter(|t| matches!(self.kind(**t), TyKind::Promise(..)))
             .nth(1)
@@ -687,6 +693,7 @@ impl Boxing {
             any_number,
             contexts,
             any_applies,
+            set_fns,
             any_promise_types,
             any_call_keys,
             recursive,
