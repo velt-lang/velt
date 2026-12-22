@@ -486,12 +486,12 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             // The keys an object has that its type lacks (extra_keys.velt): the program converts
             // no `any` to an object type (`Construct::ExtraKeys`, #5360).
             "extra_fill",
+            "extra_from",
             "extra_index",
             "extra_at",
             "extra_put",
             "extra_new",
             "extra_delete",
-            "extra_from",
             "class_object",
             "class_object_statics",
             "rw_read",
