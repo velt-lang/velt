@@ -1,0 +1,106 @@
+// velt/lang/bytes (internal): a range of a byte array as text in one of Node's encodings other
+// than UTF-8 (`buf.toString(encoding, start, end)`, std/prelude/bytes.velt; UTF-8 is
+// range_text.velt's): hex and Base64 by velt/encoding's encoders, Latin-1, ASCII and UTF-16LE a
+// code unit at a time.
+
+import { base64Encode, base64UrlEncode } from "velt/encoding/base64";
+import { hexEncode } from "velt/encoding/hex";
+import { asciiText } from "velt/lang/bytes/utf8_text";
+import { bytesSlice } from "velt/lang/bytes/raw";
+import { StringBuilder } from "velt/text/string_builder";
+
+/**
+ * `b[from..to)` as text in `encoding` (`from <= to <= b.length`), as Node's
+ * `buf.toString(encoding, start, end)` writes it: `hex` lowercase, `base64` with `=` padding,
+ * `base64url` without, `latin1` / `binary` each byte as the code unit of its value, `ascii` each
+ * byte's low seven bits, `utf16le` / `ucs2` each two bytes as a code unit, the low one first (a
+ * last odd byte is dropped; a surrogate pair is one character, a lone surrogate stays one). Names
+ * ignore case; an unknown one (the empty name too) throws Node's `TypeError`. UTF-8 is not
+ * decoded here (the caller's `rangeText`).
+ */
+export function encodedText(b: u8[], encoding: string, from: usize, to: usize): string {
+  const e = encoding.toLowerCase();
+  if (e == "hex") {
+    return hexEncode(rangeOf(b, from, to));
+  }
+  if (e == "base64") {
+    return base64Encode(rangeOf(b, from, to));
+  }
+  if (e == "base64url") {
+    return base64UrlEncode(rangeOf(b, from, to));
+  }
+  if (e == "latin1" || e == "binary") {
+    return byteText(b, from, to, 0xff);
+  }
+  if (e == "ascii") {
+    return byteText(b, from, to, 0x7f);
+  }
+  if (e == "utf16le" || e == "utf-16le" || e == "ucs2" || e == "ucs-2") {
+    return unitText(b, from, to);
+  }
+  throw new TypeError(`Unknown encoding: ${encoding}`);
+}
+
+/** Does `encoding` name UTF-8 (`utf8` / `utf-8`, any case)? */
+export function isUtf8Name(encoding: string): bool {
+  const e = encoding.toLowerCase();
+  return e == "utf8" || e == "utf-8";
+}
+
+// `b[from..to)` as an array of its own (the whole array as it is).
+function rangeOf(b: u8[], from: usize, to: usize): u8[] {
+  return from == 0 && to == b.length ? b : bytesSlice(b, from as i64, to as i64);
+}
+
+// Each byte of `b[from..to)`, masked with `mask`, as a code unit: ASCII bytes as they are, in one
+// copy, else a character at a time.
+function byteText(b: u8[], from: usize, to: usize, mask: u8): string {
+  let ascii = true;
+  for (let i = from; i < to; i++) {
+    if ((b[i] & mask) >= 0x80) {
+      ascii = false;
+      break;
+    }
+  }
+  if (ascii) {
+    const out = bytesSlice(b, from as i64, to as i64);
+    if (mask != 0xff) {
+      for (let i: usize = 0; i < out.length; i++) {
+        out[i] = out[i] & mask;
+      }
+    }
+    return asciiText(out);
+  }
+  const out = new StringBuilder(to - from);
+  for (let i = from; i < to; i++) {
+    out.appendCodePoint((b[i] & mask) as number);
+  }
+  return out.take();
+}
+
+// Each two bytes of `b[from..to)`, the low one first, as a UTF-16 code unit; a high surrogate
+// followed by a low one is the character they make together.
+function unitText(b: u8[], from: usize, to: usize): string {
+  const n = (to - from) / 2;
+  const out = new StringBuilder(n);
+  let k: usize = 0;
+  while (k < n) {
+    const u = unitAt(b, from + k * 2);
+    k++;
+    if (u >= 0xd800 && u < 0xdc00 && k < n) {
+      const low = unitAt(b, from + k * 2);
+      if (low >= 0xdc00 && low < 0xe000) {
+        k++;
+        out.appendCodePoint((((u - 0xd800) << 10) + (low - 0xdc00) + 0x10000) as number);
+        continue;
+      }
+    }
+    out.appendCodePoint(u as number);
+  }
+  return out.take();
+}
+
+// The code unit at byte `i` (low byte first).
+function unitAt(b: u8[], i: usize): u32 {
+  return (b[i] as u32) | ((b[i + 1] as u32) << 8);
+}
