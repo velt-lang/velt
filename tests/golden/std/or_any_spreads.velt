@@ -128,7 +128,7 @@ console.log(c.n);
 }
 
 {
-  let v = s || t.nm;
+  let v: any = s || t.nm;
   v = "later";
   console.log(v.length, str(v));
   v = s || t.x;

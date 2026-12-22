@@ -169,3 +169,59 @@ function loops(p, o, k) {
 loops(0, { n: 7, s: "abc" }, 4);
 loops(3, { n: 7, s: "" }, 4);
 loops(0, { n: "7", s: [1, 2] }, 4);
+
+// The same with a `let` that is the type of its left side, being assigned again.
+function countedTyped(p, q) {
+  let m = p || q;
+  const next = () => {
+    m = m + 1;
+    return m;
+  };
+  console.log(m + next(), next() + m, m + next() + m, m);
+}
+
+countedTyped(2, 0);
+countedTyped(0, 2);
+
+function lets(a, s, o) {
+  let t = 0;
+  let i = a || o.from;
+  while (i < 10) {
+    t += i;
+    i++;
+  }
+  let pad = a || o.from;
+  if (pad > 3) {
+    pad = 3;
+  }
+  let out = s || o.s;
+  out += "!";
+  out = out + "?";
+  for (let k = a || o.from; k < 9; k += 2) {
+    out += k;
+  }
+  let first;
+  first = s || o.s;
+  first += "f";
+  let once = a || o.other;
+  let word = s || o.other;
+  console.log(t, i, pad * 2, out, first, once, word, typeof once);
+}
+
+lets(0, "", { from: 7, s: "w", other: { k: 1 } });
+lets(5, "v", {});
+lets(0, "", { from: 1, s: "", other: undefined });
+
+function keys(x, o) {
+  const v = x || o.v;
+  for (const k in v) {
+    console.log(k, v[k]);
+  }
+  for (const k in x || o.v) {
+    console.log(k);
+  }
+}
+
+const plainRecord = { a: 1, b: 2 };
+keys(null, { v: plainRecord });
+keys({ c: 3 }, {});

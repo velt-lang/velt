@@ -157,6 +157,7 @@ impl Moves<'_> {
             }
             ExprKind::If { cond, then, els } => {
                 self.expr(cond, st);
+                Self::count_branches(1, st);
                 let mut other = st.clone();
                 self.expr(then, st);
                 self.expr(els, &mut other);
@@ -216,8 +217,14 @@ impl Moves<'_> {
         }
     }
 
+    fn count_branches(copies: usize, st: &Flow) {
+        let entries = st.as_ref().map_or(0, |s| s.entries());
+        crate::check_work::add_move_branch_state((copies * entries) as u64);
+    }
+
     fn match_arms(&mut self, scrutinee: &Expr, arms: &[Arm], st: &mut Flow) {
         self.expr(scrutinee, st);
+        Self::count_branches(arms.len(), st);
         let start = st.take();
         let mut out = None;
         for arm in arms {

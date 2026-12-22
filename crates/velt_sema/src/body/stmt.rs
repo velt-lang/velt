@@ -704,12 +704,7 @@ impl FnCx<'_, '_> {
             self.narrow_to_assigned(local, ty, h);
         }
         self.note_checked_copy(local, v.ty.is_none(), v.init.as_ref());
-        let init = match init {
-            Some(h) if kind == LocalKind::Const && ann.is_none() => {
-                Some(self.held_in_cases(local, h, out))
-            }
-            init => init,
-        };
+        let init = init.map(|h| self.held_in_cases(local, h, out));
         Self::push(out, S::Let { local, init }, span);
     }
 

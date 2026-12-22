@@ -64,6 +64,31 @@ pub(crate) struct AnyUses {
     origins: FxHashMap<Span, Span>,
 }
 
+/// What the check of an expression adds to an [`AnyUses`], as it was before.
+pub(super) struct Noted {
+    node: Node,
+    found: usize,
+    cases: u32,
+    statement: bool,
+}
+
+impl AnyUses {
+    pub(super) fn noted(&self) -> Noted {
+        Noted {
+            node: self.node.clone(),
+            found: self.found.len(),
+            cases: self.cases,
+            statement: self.statement,
+        }
+    }
+
+    pub(super) fn restore(&mut self, n: Noted) {
+        self.node = n.node;
+        self.found.truncate(n.found);
+        (self.cases, self.statement) = (n.cases, n.statement);
+    }
+}
+
 /// One expression or statement being checked.
 #[derive(Clone, Default)]
 pub(crate) struct Node {
@@ -288,6 +313,22 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// The initializer `h` of the `let` `name` (`None`: of a module): an `x || a` converts to the
+    /// type of `x` when the variable is assigned again. Such a variable has one type: held as
+    /// an `any`, `i++` or `s += t` in a loop would box each value it takes.
+    pub(super) fn let_of_any(&mut self, h: hir::Expr, name: Option<&str>) -> hir::Expr {
+        let Some(&(_, typed)) = self.cx.ty.any_fallbacks.get(&h.ty) else {
+            return h;
+        };
+        let assigned = name.is_none_or(|n| {
+            self.f.assign_ends.contains_key(n) || self.f.closure_assigned.contains_key(n)
+        });
+        match assigned {
+            true => self.coerce(h, typed),
+            false => h,
+        }
+    }
+
     /// Is there an `any` in `t`, or an object type with a field that remembers a type?
     fn holds_any(&self, t: TyId) -> bool {
         let mut any = false;
@@ -365,7 +406,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Is `x || a` with an `any` `a` that `any`, for an `x` of type `left`? Not (yet) when that
-    /// is an array, a tuple or an object type, or has one as a member: every use of the `any`
+    /// is an array, a tuple, a record or an object type, or has one as a member: every use of the `any`
     /// would read it by name. There `a` converts to `left`, as in the standard library's code.
     fn keeps_any(&mut self, left: TyId) -> bool {
         if self.any_uses.off {
@@ -382,7 +423,8 @@ impl FnCx<'_, '_> {
             TyKind::Adt(d, _) => {
                 // An enum has no fields.
                 let class = (self.cx.adt(*d)).is_none_or(|a| a.kind == hir::AdtKind::Class);
-                class && self.cx.ty.array_elem(left).is_none()
+                let list = self.cx.ty.array_elem(left).is_some();
+                class && !list && self.record_args(left).is_none()
             }
             TyKind::Dyn(..) => self.cx.dynamic(left).is_some(),
             _ => true,

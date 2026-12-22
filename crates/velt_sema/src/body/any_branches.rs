@@ -71,6 +71,39 @@ fn small(e: &ast::Expr, room: &mut u32) -> bool {
     }
 }
 
+/// Does the check of `e` leave nothing behind that a second check must not find: no function in
+/// it, no assignment other than `e` itself?
+fn plain(e: &ast::Expr) -> bool {
+    match &e.kind {
+        E::Ident(_) | E::Lit(_) => true,
+        E::Paren(x) | E::Unary { expr: x, .. } | E::Spread(x) => plain(x),
+        E::Member { object, .. } => plain(object),
+        E::Index { object, index, .. } => plain(object) && plain(index),
+        E::Binary { lhs, rhs, .. } => plain(lhs) && plain(rhs),
+        E::Cond { cond, then, els } => plain(cond) && plain(then) && plain(els),
+        E::Call { callee, args, .. } => plain(callee) && args.iter().all(plain),
+        E::Array(es) | E::Template { exprs: es, .. } => es.iter().all(plain),
+        _ => false,
+    }
+}
+
+/// [`plain`] of a use, which may be a write.
+fn plain_use(e: &ast::Expr) -> bool {
+    match &e.kind {
+        E::Assign { target, value, .. } => plain(target) && plain(value),
+        E::Update { target, .. } => plain(target),
+        _ => plain(e),
+    }
+}
+
+/// The state of the function before a use is tried, to restore when it doesn't check. All of it
+/// is copied only for a use that needs it ([`plain`]): a function of many uses would copy its
+/// many variables for each.
+enum Before {
+    Uses(super::any_fallback::Noted),
+    All(Box<super::expr::closure::TrialFrames>),
+}
+
 /// Is `e` names and literals, also joined by `||` and the like, whose value assigns nothing?
 fn reads_only(e: &ast::Expr) -> bool {
     match &e.kind {
@@ -286,8 +319,16 @@ impl FnCx<'_, '_> {
             return Err(h);
         }
         let whole = h.clone();
+        let sample = synth(
+            E::Ident(ast::Ident {
+                name: "v".into(),
+                span: h.span,
+            }),
+            h.span,
+        );
+        let all = !plain_use(&use_of(sample, h.ty));
         let mark = crate::body::recheck::Mark::here(self.cx);
-        let frames = self.trial_frames();
+        let before = self.before_use(all);
         let split = self.split_any(h, t);
         self.any_uses.cases += 1;
         let used = self.each_branch(
@@ -295,13 +336,13 @@ impl FnCx<'_, '_> {
             &mut |cx, v| {
                 let is_any = cx.is_any(v.ty);
                 let tried = crate::body::recheck::Mark::here(cx.cx);
-                let frames = is_any.then(|| (v.clone(), cx.trial_frames()));
+                let before = is_any.then(|| (v.clone(), cx.before_use(all)));
                 let r = cx.use_value(v, use_of);
-                match frames {
+                match before {
                     // What takes no `any` takes the `T` it converts to.
-                    Some((v, frames)) if tried.own_failed(cx.cx) => {
+                    Some((v, before)) if tried.own_failed(cx.cx) => {
                         tried.rollback(cx.cx);
-                        cx.restore_trial_frames(frames);
+                        cx.restore_before(before);
                         let v = cx.coerce(v, t);
                         Some(cx.use_value(v, use_of))
                     }
@@ -323,10 +364,24 @@ impl FnCx<'_, '_> {
         self.any_uses.cases -= 1;
         if used.is_err() || mark.own_failed(self.cx) {
             mark.rollback(self.cx);
-            self.restore_trial_frames(frames);
+            self.restore_before(before);
             return Err(whole);
         }
         used
+    }
+
+    fn before_use(&self, all: bool) -> Before {
+        match all {
+            true => Before::All(Box::new(self.trial_frames())),
+            false => Before::Uses(self.any_uses.noted()),
+        }
+    }
+
+    fn restore_before(&mut self, before: Before) {
+        match before {
+            Before::All(frames) => self.restore_trial_frames(*frames),
+            Before::Uses(noted) => self.any_uses.restore(noted),
+        }
     }
 
     /// `use_of(v)` with `v` a variable holding the value `h`.
@@ -452,6 +507,19 @@ impl FnCx<'_, '_> {
         // Its type first, from a name or an `||` alone: nothing else is checked twice.
         let t = match &super::switch::cases::strip_parens(object).kind {
             E::Ident(id) => self.peek_local_ty(&id.name)?,
+            E::Binary {
+                op: ast::BinaryOp::Or | ast::BinaryOp::Nullish,
+                ..
+            } if plain(object) => {
+                let mark = crate::body::recheck::Mark::here(self.cx);
+                let before = self.before_use(false);
+                let temps = self.call_temps.len();
+                let t = self.expr(object, None, Want::Borrow).ty;
+                mark.rollback(self.cx);
+                self.call_temps.truncate(temps);
+                self.restore_before(before);
+                t
+            }
             E::Binary {
                 op: ast::BinaryOp::Or | ast::BinaryOp::Nullish,
                 ..

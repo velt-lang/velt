@@ -72,6 +72,7 @@ impl FnCx<'_, '_> {
     /// restores the context): locals, captures, throws, moves, literal-local uses and the
     /// pending callback notes of the call being checked.
     pub(crate) fn trial_frames(&self) -> TrialFrames {
+        crate::check_work::add_trial_locals(self.f.locals.len() as u64);
         TrialFrames {
             f: self.f.clone(),
             outer: self.outer.clone(),

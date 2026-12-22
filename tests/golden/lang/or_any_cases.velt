@@ -47,7 +47,7 @@ function falsy(n: number, s: string, b: boolean, a: any): void {
 }
 
 function reassigned(p: number, q: any): void {
-  let n = p || q;
+  let n: any = p || q;
   console.log(n + 1);
   n = "x";
   console.log(n + 1, n.length);
@@ -55,7 +55,7 @@ function reassigned(p: number, q: any): void {
   console.log(n + (n = "y") + n);
   console.log(n);
   let i = 1;
-  let m = p || q;
+  let m: any = p || q;
   console.log(m * (i = 3) + i, (m = 2) * m);
   const next = () => {
     m = m + 1;
@@ -65,7 +65,7 @@ function reassigned(p: number, q: any): void {
 }
 
 function captured(p: string, q: any): void {
-  let s = p || q;
+  let s: any = p || q;
   const swap = (v: any) => {
     s = v;
     return "";
@@ -75,12 +75,12 @@ function captured(p: string, q: any): void {
 }
 
 function compound(p: number, q: any): void {
-  let n = p || q;
+  let n: any = p || q;
   n += 2;
   console.log(n);
   n *= 3;
   console.log(n, n++, ++n, n--, n);
-  let s = "" || q;
+  let s: any = "" || q;
   s += "!";
   console.log(s);
 }
@@ -141,7 +141,7 @@ list(undefined, far);
 console.log(far.l.length);
 
 function counted(p: number, q: any): void {
-  let m = p || q;
+  let m: any = p || q;
   const next = () => {
     m = m + 1;
     return m;
@@ -169,3 +169,59 @@ function loops(p: number, o: any, k: number): void {
 loops(0, { n: 7, s: "abc" }, 4);
 loops(3, { n: 7, s: "" }, 4);
 loops(0, { n: "7", s: [1, 2] }, 4);
+
+// The same with a `let` that is the type of its left side, being assigned again.
+function countedTyped(p: number, q: any): void {
+  let m = p || q;
+  const next = () => {
+    m = m + 1;
+    return m;
+  };
+  console.log(m + next(), next() + m, m + next() + m, m);
+}
+
+countedTyped(2, 0);
+countedTyped(0, 2);
+
+function lets(a: number, s: string, o: any): void {
+  let t = 0;
+  let i = a || o.from;
+  while (i < 10) {
+    t += i;
+    i++;
+  }
+  let pad = a || o.from;
+  if (pad > 3) {
+    pad = 3;
+  }
+  let out = s || o.s;
+  out += "!";
+  out = out + "?";
+  for (let k = a || o.from; k < 9; k += 2) {
+    out += k;
+  }
+  let first;
+  first = s || o.s;
+  first += "f";
+  let once = a || o.other;
+  let word = s || o.other;
+  console.log(t, i, pad * 2, out, first, once, word, typeof once);
+}
+
+lets(0, "", { from: 7, s: "w", other: { k: 1 } });
+lets(5, "v", {});
+lets(0, "", { from: 1, s: "", other: undefined });
+
+function keys(x: Record<string, number> | null, o: any): void {
+  const v = x || o.v;
+  for (const k in v) {
+    console.log(k, v[k]);
+  }
+  for (const k in x || o.v) {
+    console.log(k);
+  }
+}
+
+const plainRecord: Record<string, number> = { a: 1, b: 2 };
+keys(null, { v: plainRecord });
+keys({ c: 3 }, {});

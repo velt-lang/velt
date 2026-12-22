@@ -50,7 +50,7 @@ impl FnCx<'_, '_> {
         (l, hir::Stmt { kind, span })
     }
 
-    /// The value `h` of the `const` in `local`: of an `x || a` it is first held as its cases, in
+    /// The value `h` of the variable `local` that is never assigned again (`let_of_any`): of an `x || a` it is first held as its cases, in
     /// `out`, and put together of them.
     pub(super) fn held_in_cases(
         &mut self,
@@ -62,7 +62,10 @@ impl FnCx<'_, '_> {
         let Some((any, t)) = remembered.filter(|_| !self.any_uses.off) else {
             return h;
         };
-        if self.cx.ty.opt_payload(t).is_some() {
+        let l = local.0 as usize;
+        let own = self.f.locals[l].ty == h.ty
+            && matches!(self.f.kinds[l], LocalKind::Const | LocalKind::Let);
+        if !own || self.cx.ty.opt_payload(t).is_some() {
             return h;
         }
         let (ty, span) = (h.ty, h.span);
