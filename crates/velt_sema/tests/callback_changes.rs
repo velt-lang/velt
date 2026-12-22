@@ -191,6 +191,95 @@ fn a_callback_that_keeps_nothing_costs_nothing() {
     }
 }
 
+/// std's functions that copy or walk an array keep only its elements, as the call's type arguments
+/// say: `T` is no array there. A share here would count `number[]` in the whole program.
+#[test]
+fn an_array_std_copies_or_walks_is_not_kept() {
+    let shares = |f: &str, call: &str| {
+        count(&format!(
+            "{f}\nfunction f() {{ const b = [1, 2]; let t = 0; {call} console.log(t); }}\n\
+             function main() {{ f(); }}\n"
+        ))
+    };
+    for (f, call) in [
+        ("", "t += b.concat(b).length;"),
+        // Through a C function.
+        ("", "const c: u8[] = [1, 2]; t += c.concat(c).length as f64;"),
+        ("", "b.forEach((x) => { t += b.slice().length; });"),
+        ("", "b.forEach((x) => { t += b.filter((y) => y > x).length; });"),
+        ("", "b.forEach((x) => { t += b.map((y) => y + x).length + b.indexOf(x); });"),
+        ("", "b.forEach((x) => { t += [...b, x].length + b.concat([x]).length; });"),
+        (
+            "function g(a: number[], b: number[]): number { return a.slice().length + b.length; }",
+            "t += g(b, b);",
+        ),
+        (
+            "function g(a: number[], b: number[]): number {
+               let t = 0; a.forEach((x, i) => { t += b[i]; }); return t;
+             }",
+            "t += g(b, b);",
+        ),
+        (
+            "function g(a: number[], b: number[]): boolean {
+               return a.length === b.length && a.every((x, i) => x === b[i]);
+             }",
+            "if (g(b, b)) { t++; }",
+        ),
+        (
+            "function g<T>(a: T[], b: T[]): number { return a.slice().length + b.concat(a).length; }",
+            "t += g(b, b);",
+        ),
+        // Functions that call each other in a circle and return an array of their own, as std's
+        // multiplication of bigints.
+        (
+            "function g(a: number[], b: number[]): number[] {
+               return a.length < b.length ? h(b, a) : h(a, b);
+             }
+             function h(a: number[], b: number[]): number[] {
+               if (b.length < 2) { return [a[0]]; }
+               return g(a.slice(1), b.slice(1));
+             }",
+            "t += g(b, b).length;",
+        ),
+        (
+            "class Q<T> { xs: T[] = []; n(o: T[]): number { return this.xs.length + o.slice().length; } }",
+            "const q = new Q<number>(); b.forEach((x) => { t += q.n(b); });",
+        ),
+    ] {
+        assert_eq!(shares(f, call), 0, "{f} {call}");
+    }
+    // One that does keep it, given as the `T` of a generic function or class.
+    for (f, call) in [
+        (
+            "const all: number[][] = []; function put<T>(xs: T[], x: T): void { xs.push(x); }",
+            "b.forEach((x) => { put(all, b); });",
+        ),
+        (
+            "class Q<T> { last: T | null = null; set(x: T): void { this.last = x; } }
+             const q = new Q<number[]>();",
+            "b.forEach((x) => { q.set(b); });",
+        ),
+        (
+            "let kept: number[] = []; function id<T>(x: T): T { return x; }",
+            "b.forEach((x) => { kept = id(b); });",
+        ),
+        (
+            "let kept: number[] = [];
+             function even(q: number[], n: number): number[] { return n > 0 ? odd(q, n - 1) : q; }
+             function odd(q: number[], n: number): number[] { return n > 0 ? even(q, n - 1) : [n]; }",
+            "b.forEach((x) => { kept = odd(b, x); });",
+        ),
+        (
+            "let kept: number[] = [];
+             function up(q: number[], n: number): void { if (n > 0) { down(q, n - 1); } }
+             function down(q: number[], n: number): void { up(q, n); if (n == 1) { kept = q; } }",
+            "b.forEach((x) => { up(b, x); });",
+        ),
+    ] {
+        assert_eq!(shares(f, call), 1, "{f} {call}");
+    }
+}
+
 /// The same for the object the array is in: what the callback runs on it is followed.
 #[test]
 fn a_callback_may_keep_the_object_the_array_is_in() {
