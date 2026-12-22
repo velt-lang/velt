@@ -40,17 +40,19 @@ impl FnCx<'_, '_> {
     }
 
     /// `"key" in r` of the variable `r`, a record that may be one of a proxy: the proxy's `has`
-    /// trap answers for it, and a plain record tests its entry as in a program without `Proxy`.
+    /// trap answers for it (the method `whole`), and a plain record tests its entry (`entry`) as
+    /// in a program without `Proxy`.
     pub(super) fn maybe_proxy_entry(
         &mut self,
         r: hir::Expr,
+        (whole, entry): (&str, &str),
         key: &ast::Expr,
         span: Span,
     ) -> hir::Expr {
         let (bool_, key) = (self.cx.ty.bool_, std::slice::from_ref(key));
         let test = self.intrinsic(Intrinsic::RecordViewIs, vec![r.clone()], bool_, span);
-        let then = self.record_call(r.clone(), velt_common::std_key!(record_in_any), key, span);
-        let els = self.record_call(r, velt_common::std_key!(record_has), key, span);
+        let then = self.record_call(r.clone(), whole, key, span);
+        let els = self.record_call(r, entry, key, span);
         self.pick(test, then, els)
     }
 

@@ -96,7 +96,13 @@ impl FnCx<'_, '_> {
             InKey::Str(k) => k.as_str(),
         };
         if OBJECT_PROTOTYPE.contains(&name) {
-            return Some(Presence::Yes);
+            // A record may be one of a proxy, whose `has` trap answers for these too.
+            let proxied = self.uses_proxy()
+                && (self.record_args(t)).is_some_and(|(k, _)| k == self.cx.ty.str_);
+            return Some(match proxied {
+                true => Presence::Entry,
+                false => Presence::Yes,
+            });
         }
         if let Some((k, _)) = self.record_args(t) {
             return match self.record_keys(k) {

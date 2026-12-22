@@ -358,14 +358,17 @@ extend<K, V> Record<K, V> {
    */
   [RECORD_IN_KEYED](key: K | symbol): bool {
     // A view: `key in` its source, a class's methods too (#3087), and a proxy's `has` trap alone.
-    if (typeof key === "string" && recordViewIs(this)) {
-      return (this.accessors != null && this[RECORD_ACCESSOR](key as K) != null) ||
-        recordViewIn(this, key as K);
-    }
-    if (this[RECORD_HAS_KEYED](key)) {
+    if (this.accessors != null && this[RECORD_ACCESSOR](key) != null) {
       return true;
     }
-    return typeof key === "string" && !this[RECORD_IS_NULL_PROTO]() && objectPrototypeKey(key);
+    if (typeof key === "symbol") {
+      return this[RECORD_HAS_SYM](key as symbol);
+    }
+    if (recordViewIs(this)) {
+      return recordViewIn(this, key as K);
+    }
+    return this.entries.has(key as K) ||
+      (!this[RECORD_IS_NULL_PROTO]() && objectPrototypeKey(key as string));
   }
 }
 
