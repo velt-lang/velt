@@ -213,9 +213,8 @@ pub(super) struct Memo {
     /// checks that report an error do so, conservatively; the answers that change code
     /// generation (`super::record`) don't.
     pub held: bool,
-    /// The outermost body's changes before this offset are not looked at: E2's part of a body
-    /// that runs before the install (`super::worker_late`).
-    pub from: u32,
+    /// Every change of a root is wanted, not only the first (`super::worker_late`).
+    pub every: bool,
 }
 
 /// One change in a body: (root, where, the place written, the call, where a field fed by key got it).
@@ -250,13 +249,6 @@ pub(super) fn changes(
     // Closures passed to a call with a reached argument: their parameters are reached.
     let mut passed: FxHashMap<DefId, Root> = params.clone();
     for ev in events {
-        let at = match &ev {
-            Event::Write(_, s) | Event::Call(_, _, s) | Event::New(_, _, s) => s.lo,
-            Event::Closure(_) => u32::MAX,
-        };
-        if depth == 0 && at < memo.from {
-            continue;
-        }
         match ev {
             Event::Write(place, span) => {
                 let base = match &place.kind {
@@ -273,7 +265,7 @@ pub(super) fn changes(
                     continue;
                 };
                 let site = memo.via_site.take();
-                if !out.iter().any(|x| x.0 == r.local) {
+                if !has(out, r.local, span, memo) {
                     out.push((r.local, span, text(cx, &names, &place), None, site));
                 }
             }
@@ -286,8 +278,10 @@ pub(super) fn changes(
                     }
                 }
                 // A closure given to a call with a reached argument may be handed what that
-                // argument holds (`users.forEach((u) => …)`).
-                if let Some(&(_, r, _, _)) = reached.first() {
+                // argument holds (`users.forEach((u) => …)`), but not by one that only stores it
+                // (`hooks.push((u) => …)`).
+                let runs = !super::worker_callbacks::only_stores(cx, &callee);
+                if let (true, Some(&(_, r, _, _))) = (runs, reached.first()) {
                     for a in &args {
                         if let E::Closure(k) = a.kind {
                             passed.entry(k).or_insert(r);
@@ -299,7 +293,7 @@ pub(super) fn changes(
                     // A loop's own iterator advancing (`for (const x of m)`): its position is
                     // the loop's, not what it walks.
                     let cursor = matches!(a.kind, E::Local(l, _) if names[l.0 as usize].starts_with("<iterator"));
-                    if out.iter().any(|x| x.0 == r.local) || cursor {
+                    if has(out, r.local, span, memo) || cursor {
                         continue;
                     }
                     let base = text(cx, &names, a);
@@ -326,7 +320,7 @@ pub(super) fn changes(
                         continue;
                     };
                     let site = memo.via_site.take();
-                    if out.iter().any(|x| x.0 == r.local) {
+                    if has(out, r.local, span, memo) {
                         continue;
                     }
                     let Some(written) =
@@ -362,13 +356,18 @@ pub(super) fn changes(
                 changes(cx, &kf, &kroots, &passed, depth + 1, memo, &mut inner);
                 cx.defs[k.0 as usize] = Some(Def::Fn(kf));
                 for x in inner {
-                    if !out.iter().any(|y| y.0 == x.0) {
+                    if !has(out, x.0, x.1, memo) {
                         out.push(x);
                     }
                 }
             }
         }
     }
+}
+
+/// Is a change of root `l` found already (the one at `span`, when every one is wanted)?
+fn has(out: &[Found], l: LocalId, span: Span, memo: &Memo) -> bool {
+    out.iter().any(|x| x.0 == l && (!memo.every || x.1 == span))
 }
 
 /// Does the call of `callee` change its argument `i` (`a`, written `base`, reached from a

@@ -100,6 +100,11 @@ pub(super) type Site = Option<(Span, bool)>;
 
 #[derive(Default)]
 pub(super) struct Graph {
+    /// The program's named functions used as values in its function bodies, each with
+    /// where it goes ([`super::module_installs`]).
+    pub named: Vec<(DefId, To)>,
+    /// The constants whose values are being followed (`Walk::global`).
+    consts: Vec<DefId>,
     pub ids: FxHashMap<Node, usize>,
     pub nodes: Vec<Node>,
     pub tys: Vec<TyId>,
@@ -229,7 +234,7 @@ impl Graph {
 
 /// Where a value goes.
 #[derive(Clone, Copy)]
-enum To {
+pub(super) enum To {
     /// Used here (read, compared, called, borrowed, matched): nowhere the graph follows.
     Drop,
     /// Into a node, passed by the call at the span (an argument), if any.
@@ -602,6 +607,9 @@ impl Walk<'_, '_> {
             E::FnRef(d, targs) => {
                 self.g.fn_values.push((*d, e.ty));
                 self.g.held.referenced.insert(*d);
+                if !self.std {
+                    self.g.named.push((*d, to));
+                }
                 // A generic function used as a value is one more instantiation of it.
                 if !targs.is_empty() {
                     let site = (self.d, targs.clone());

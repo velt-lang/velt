@@ -1,0 +1,31 @@
+// error: E2 (#5224): module variables of the entry are made between its statements, as they are
+// written, and an arrow function held by a `const` runs where it is called: after the install here,
+// or at any time once it is used as a value.
+import { installOnWorkers } from "velt/task";
+
+let made = "a";
+let direct = "a";
+let called = "a";
+let timed = "a";
+let local = "a";
+
+function make(): number {
+  made = "b";
+  return 1;
+}
+const call = async () => { called = "b"; };
+const time = () => { timed = "b"; };
+
+const inst = installOnWorkers((k: string): string => `${made} ${direct} ${called} ${timed} ${local} ${k}`);
+const first = make();
+const second = (direct = "b");
+function both(): string { return `${first} ${second}`; }
+await call();
+setTimeout(time, 1);
+async function later(): Promise<void> {
+  const set = async () => { local = "b"; };
+  await set();
+}
+await later();
+console.log(both(), await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+// timing: nothing waits: the program has compile errors, and the timer is one of them

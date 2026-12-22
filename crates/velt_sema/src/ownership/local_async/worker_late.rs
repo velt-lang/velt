@@ -5,20 +5,29 @@
 //! that code installed on the workers reads is an error, with E1's ways out
 //! (`super::worker_writes`).
 //!
-//! What runs before the install is known only for the straight line that leads to it: the
-//! entry's statements before the one that reaches the install, through a chain of functions each
-//! called once, from a statement of its caller, and taken as a value nowhere; the top-level
-//! statements of imported modules, which run before the entry; and the functions only that code
-//! calls, but for async ones whose promise is not awaited before the install
-//! (`const p = setup();` then the install, then `await p`; `super::worker_awaits` has the rule,
-//! which takes what it can't show to be awaited as not awaited): such a call
-//! returns at the callee's first `await`, and the rest of it runs later. Everything else may run
-//! after it: the rest of those bodies, those async functions, every function taken as a value (a
-//! timer, a callback, a handler `main` registered before the install), and what they call. When
-//! that line is not known (installs in two functions, a function on it called twice or taken as a
-//! value), all of the program's code may run after the install. A change found there (the same
-//! changes E1 finds) to a variable the installed code reads is reported, unless E1 reports the
-//! variable already.
+//! The check starts from each change to such a variable and goes up through every place that may
+//! run the code making it (`super::worker_uses`). Each must be shown to run, and to end, before
+//! the install; a place in any other form is the error, which names it. Shown to run before it:
+//!
+//! - the straight line that leads to the install: the entry's statements before the one that
+//!   reaches it, through a chain of functions each called once, from a statement of its caller,
+//!   and used in no other way;
+//! - the top-level statements of imported modules and the initializers of their variables, which
+//!   run before the entry, and those of the root module's variables written before the install;
+//! - a function that only such code calls, or gives to a std call that runs it before it returns
+//!   (`forEach`, `new Promise`) or before the promise it settles does (`then`).
+//!
+//! What an async function does is done only when something awaits its promise before the install
+//! (`super::worker_awaits`: the shapes shown to). Anything else may run after it: a function
+//! taken as a value other than by a `const` only ever called (a timer, a callback, a function the program gives to its own), the body of a
+//! generator (run by what iterates it), and a method that std or the language calls by itself
+//! (`toJSON`, `[Symbol.dispose]()`, `super::worker_implicit`). When the line to the install is not
+//! known (installs in two functions, a function on it called twice or taken as a value), so may
+//! all of the program's code.
+//!
+//! A change made through a call that is given the variable's value (`fill(cache)`) is made by the
+//! functions that call runs, so those that change what they are given are followed up to it the
+//! same way. A variable E1 reports is not reported again.
 
 use std::rc::Rc;
 
@@ -30,167 +39,604 @@ use crate::ctx::{Ctx, Item};
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, Stmt, StmtKind as S, TyId};
 use crate::ownership::local_closures::walk::{self, Visit};
 
-use super::changes::{in_library, Memo};
+use super::changes::Memo;
+use super::module_installs::initializer;
 use super::reach::constructor;
-use super::targets::Literals;
-use super::worker_awaits::{callbacks, held_calls, settles_after, Held, HeldCalls};
+use super::targets::{held_adts, Literals};
+use super::worker_awaits::{call_at, held_calls, Call, Caught, Held, HeldCalls, Mode};
+use super::worker_implicit::{as_function, called_by_std, initializers, method_key};
 use super::worker_roots::{app_fn, app_slot, call_targets, Returns};
-use super::worker_writes::{help_notes, isolate_code, slot_changes, slot_name, Site};
+use super::worker_uses::{program_classes, Code, Use, Uses, Way};
+use super::worker_writes::{help_notes, isolate_code, slot_changes, slot_name, Isolate, Site};
 use super::Crossing;
 
 /// Functions above this many in a chain from the entry to the install are not followed.
 const MAX_CHAIN: usize = 16;
-/// Functions run before the install whose calls are looked at for async ones nothing awaits
-/// (`started`); the calls of more are not.
-const MAX_STARTED: usize = 10_000;
 
 /// Report E2 for the variables `isolate`'s code reads (module docs). `e1`: the variables E1
 /// reported, not reported again; `at`: an install of the values.
 pub(super) fn check_late_writes(
     cx: &mut Ctx,
-    isolate: &[DefId],
-    lits: &Rc<Literals>,
+    isolate: &Isolate,
+    (lits, uses): (&Rc<Literals>, Uses),
     rets: &mut Returns,
     e1: &FxHashSet<DefId>,
     installed: &[&Crossing],
 ) {
     let at = installed[0];
     let spans: Vec<Span> = installed.iter().map(|x| x.at).collect();
+    let mut read = reads(cx, isolate);
+    read.retain(|s| !e1.contains(s));
+    if read.is_empty() {
+        return;
+    }
+    let mut before = Before {
+        lits: lits.clone(),
+        entry: entry(cx),
+        cuts: FxHashMap::default(),
+        uses,
+        held: FxHashMap::default(),
+        errors: FxHashMap::default(),
+        caught: FxHashMap::default(),
+        shown: FxHashSet::default(),
+        reached: FxHashMap::default(),
+    };
+    before.cuts = before.line(cx, &spans);
+    let in_isolate: FxHashSet<DefId> = (isolate.fns.iter().chain(&isolate.classes))
+        .copied()
+        .collect();
+    let mut codes: Vec<Code> = (cx.unit_fns().into_iter())
+        .filter(|&d| app_fn(cx, d) && !in_isolate.contains(&d))
+        .map(Code::Fn)
+        .collect();
+    let classes = program_classes(cx).into_iter();
+    codes.extend(
+        classes
+            .filter(|c| !in_isolate.contains(c))
+            .map(Code::Fields),
+    );
+    let slots = cx.unit_defs().into_iter().map(|i| DefId(i as u32));
+    codes.extend(slots.filter(|&d| app_slot(cx, d)).map(Code::Slot));
+    let mut found: FxHashMap<DefId, Vec<(Site, Option<Why>)>> = FxHashMap::default();
+    let mut order: Vec<DefId> = vec![];
+    for code in codes {
+        let Some(f) = body(cx, code) else { continue };
+        let mut memo = Memo {
+            lits: lits.clone(),
+            held: true,
+            every: true,
+            ..Memo::default()
+        };
+        let mut sites = slot_changes(cx, &f, rets, &mut memo);
+        sites.retain(|s| read.contains(&s.0));
+        for (slot, site) in sites {
+            let within = innermost(cx, code, &f, site.span);
+            let late = match before.late(cx, within, site.span) {
+                None if site.view => None,
+                None => continue,
+                Some(why) => why,
+            };
+            let list = found.entry(slot).or_default();
+            if list.is_empty() {
+                order.push(slot);
+            }
+            if !list.iter().any(|s| s.0.span == site.span) {
+                list.push((site, late));
+            }
+        }
+    }
+    for slot in order {
+        report(cx, slot, &found[&slot], at);
+    }
+}
+
+/// The app's variables the installed code reads.
+fn reads(cx: &mut Ctx, isolate: &Isolate) -> FxHashSet<DefId> {
     let mut read = FxHashSet::default();
-    for &d in isolate {
+    for &d in &isolate.fns {
         if app_fn(cx, d) {
             if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
                 walk::block(&f.body.block, &mut Reads { cx, out: &mut read });
             }
         }
     }
-    read.retain(|s| !e1.contains(s));
-    if read.is_empty() {
-        return;
-    }
-    let in_place = callbacks_in_place(cx);
-    let (cuts, links) = cuts(cx, &spans);
-    let in_isolate: FxHashSet<DefId> = isolate.iter().copied().collect();
-    // What may run after the install: what the bodies with a cut call after it, and every
-    // function taken as a value.
-    let mut roots: Vec<DefId> = vec![];
-    // The functions called before a cut and run to their end there: their async calls that
-    // nothing awaits go on after the install (`started`).
-    let mut before: Vec<Begun> = vec![];
-    // The functions that go on after the install, each with the call that starts it.
-    let mut begun: Vec<(DefId, Span)> = vec![];
-    for (&d, &cut) in &cuts {
-        let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() else {
-            continue;
-        };
-        let mut calls = SpanCalls::default();
-        walk::block(&f.body.block, &mut calls);
-        let held = held_calls(cx, &f, Some(cut), false);
-        cx.defs[d.0 as usize] = Some(Def::Fn(f));
-        for (span, callee, args, ty) in calls.calls {
-            // The call on the line to the install runs its callee up to its own cut.
-            if links.contains(&span) {
-                continue;
-            }
-            let mut targets = call_targets(cx, lits, &callee, &args);
-            if !matches!(callee, Callee::Def(..)) {
-                targets.retain(|g| !in_place.contains(g));
-            }
-            if span.lo >= cut {
-                roots.extend(targets);
-            } else {
-                // A body that returns before the cut never gets to the install.
-                let call = Begun {
-                    f: d,
-                    awaited: held.how(span).is_some(),
-                    caught: held.caught(cx, span, ty),
-                    at: span,
-                };
-                before.extend(targets.into_iter().map(|f| Begun { f, ..call }));
-                run_callbacks(cx, &callee, &args, call, &mut before, &mut begun);
-            }
-        }
-        for (span, class) in calls.news {
-            let made = constructor(cx, class);
-            if span.lo >= cut {
-                roots.extend(made);
-            } else {
-                before.extend(made.into_iter().map(|f| Begun {
-                    f,
-                    awaited: true,
-                    caught: held.caught(cx, span, cx.ty.unit),
-                    at: span,
-                }));
-            }
-        }
-        // A callback run before its call returns, made after the cut, runs after the install.
-        roots.extend(calls.closures.iter().filter(|c| c.0.lo >= cut).map(|c| c.1));
-    }
-    begun.extend(started(cx, lits, &in_place, before));
-    roots.extend(begun.iter().map(|b| b.0));
-    roots.extend(taken_as_values(cx));
-    // No known line to the install: any of the program's code may run after it.
-    if cuts.is_empty() {
-        roots.extend(cx.unit_fns().into_iter().filter(|&d| !in_library(cx, d)));
-    }
-    let after: Vec<DefId> = isolate_code(cx, lits, &in_place, roots.into_iter());
-    let again: FxHashSet<DefId> = after.iter().copied().collect();
-    // A body with a cut that may run again after the install has no line before it.
-    let mut bodies: Vec<(DefId, Option<u32>)> = after.iter().map(|&d| (d, None)).collect();
-    for (&d, &cut) in &cuts {
-        if !again.contains(&d) {
-            bodies.push((d, Some(cut)));
+    for &c in &isolate.classes {
+        if let Some(f) = initializers(cx, c) {
+            walk::block(&f.body.block, &mut Reads { cx, out: &mut read });
         }
     }
-    let mut found: FxHashMap<DefId, Vec<Site>> = FxHashMap::default();
-    let mut order: Vec<(DefId, DefId)> = vec![];
-    for (d, cut) in bodies {
-        if in_isolate.contains(&d) || !app_fn(cx, d) {
-            continue;
+    read
+}
+
+/// The body `code` is.
+fn body(cx: &mut Ctx, code: Code) -> Option<FnDef> {
+    match code {
+        Code::Fn(d) => match &cx.defs[d.0 as usize] {
+            Some(Def::Fn(f)) => Some(f.clone()),
+            _ => None,
+        },
+        Code::Fields(c) => initializers(cx, c),
+        Code::Slot(g) => {
+            let info = cx.global(g)?;
+            let init = initializer(cx, g)?.clone();
+            let (name, ty, span) = (info.name.clone(), info.ty, info.span);
+            Some(as_function(cx, name, ty, vec![init], span))
         }
-        let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() else {
-            continue;
-        };
-        let mut memo = Memo {
-            lits: lits.clone(),
-            held: true,
-            from: cut.unwrap_or(0),
-            ..Memo::default()
-        };
-        let sites = slot_changes(cx, &f, rets, &mut memo);
-        cx.defs[d.0 as usize] = Some(Def::Fn(f));
-        for (slot, site) in sites {
-            if !read.contains(&slot) || cut.is_some_and(|c| site.span.lo < c) {
-                continue;
-            }
-            let list = found.entry(slot).or_default();
-            if list.is_empty() {
-                order.push((slot, d));
-            }
-            if !list.iter().any(|s| s.span == site.span) {
-                list.push(site);
-            }
-        }
-    }
-    for (slot, d) in order {
-        // The call before the install whose work, not awaited there, makes the first change.
-        let begins = (begun.iter())
-            .find(|b| isolate_code(cx, lits, &in_place, std::iter::once(b.0)).contains(&d))
-            .map(|b| b.1);
-        report(cx, slot, &found[&slot], at, begins);
     }
 }
 
-/// A function that code before the install calls.
-#[derive(Clone, Copy)]
-struct Begun {
-    f: DefId,
-    /// Something awaits its promise before the install (`super::worker_awaits`).
-    awaited: bool,
-    /// An error it throws may be caught before the install.
-    caught: bool,
+/// Do the top-level statements of module `m` run as the program's entry?
+fn in_entry(cx: &Ctx, m: usize) -> bool {
+    crate::module_scripts::is_root_script(cx, m)
+}
+
+/// The closure of `f` (which is `code`) that holds `at`, or `f` itself: a change made to what a
+/// closure captured is found in the function that makes the closure.
+fn innermost(cx: &Ctx, code: Code, f: &FnDef, at: Span) -> Code {
+    struct Holding(Span, Option<DefId>);
+    impl Visit for Holding {
+        fn expr(&mut self, e: &Expr) {
+            if let E::Closure(k) = e.kind {
+                let s = e.span;
+                if s.file == self.0.file && s.lo <= self.0.lo && self.0.hi <= s.hi {
+                    self.1 = Some(k);
+                }
+            }
+        }
+    }
+    let (mut code, mut f) = (code, f);
+    loop {
+        let mut v = Holding(at, None);
+        walk::block(&f.body.block, &mut v);
+        let Some(k) = v.1 else { return code };
+        let Some(Def::Fn(g)) = &cx.defs[k.0 as usize] else {
+            return code;
+        };
+        (code, f) = (Code::Fn(k), g);
+    }
+}
+
+/// Why a change may be made after the install: the place that is not shown to run before it.
+#[derive(Clone)]
+struct Why {
+    span: Span,
+    text: String,
+}
+
+fn why(span: Span, text: &str) -> Why {
+    Why {
+        span,
+        text: text.to_string(),
+    }
+}
+
+/// The part of the program a call that is given a variable's value runs, in which the functions
+/// that change what they are given are followed up to the call.
+struct Handed {
+    fns: FxHashSet<DefId>,
+    /// The functions the call itself runs.
+    called: Vec<DefId>,
     /// The call.
-    at: Span,
+    call: Use,
+}
+
+/// What runs before the install (module docs).
+struct Before {
+    lits: Rc<Literals>,
+    entry: Option<DefId>,
+    /// The bodies on the line to the install, each with where its part after the install starts.
+    cuts: FxHashMap<Code, u32>,
+    uses: Uses,
+    held: FxHashMap<DefId, Rc<HeldCalls>>,
+    errors: FxHashMap<DefId, Rc<Caught>>,
+    caught: FxHashMap<Code, bool>,
+    /// Code shown to run before the install, with what must have settled by then.
+    shown: FxHashSet<(Code, Option<Mode>)>,
+    /// What each function given a variable's value runs.
+    reached: FxHashMap<Vec<DefId>, Rc<Vec<DefId>>>,
+}
+
+impl Before {
+    /// May the change at `at` in `code` be made after the install? The place that is why, if
+    /// it is not the change itself.
+    fn late(&mut self, cx: &mut Ctx, code: Code, at: Span) -> Option<Option<Why>> {
+        if let Code::Slot(g) = code {
+            if self.slot_runs_late(cx, g, at.lo) {
+                return Some(None);
+            }
+            return self.handed(cx, code, at).map(Some);
+        }
+        match self.cuts.get(&code) {
+            Some(&cut) if at.lo >= cut => return Some(None),
+            Some(_) => {}
+            None => {
+                if self.entry.map(Code::Fn) == Some(code) {
+                    return Some(None);
+                }
+                if let Some(w) = self.up(cx, code, None, None) {
+                    return Some(Some(w));
+                }
+            }
+        }
+        self.handed(cx, code, at).map(Some)
+    }
+
+    /// May the initializer of module variable `g` run its part at `at` after the install? Those of
+    /// the entry's module run between its top-level statements, as they are written.
+    fn slot_runs_late(&self, cx: &Ctx, g: DefId, at: u32) -> bool {
+        let Some(cut) = self.entry.and_then(|e| self.cuts.get(&Code::Fn(e))) else {
+            return true;
+        };
+        cx.global(g)
+            .is_none_or(|g| in_entry(cx, g.module) && at >= *cut)
+    }
+
+    /// `code` isn't shown to run to its end before the install, and what it returns to settle:
+    /// why. `within`: only the uses there count, up to the call it starts from.
+    fn up(
+        &mut self,
+        cx: &mut Ctx,
+        code: Code,
+        settle: Option<Mode>,
+        within: Option<&Handed>,
+    ) -> Option<Why> {
+        let mut seen: FxHashSet<(Code, Option<Mode>)> = FxHashSet::default();
+        let mut work = vec![(code, settle)];
+        while let Some((code, settle)) = work.pop() {
+            if within.is_none() && self.shown.contains(&(code, settle)) {
+                continue;
+            }
+            if self.cuts.contains_key(&code) || !seen.insert((code, settle)) {
+                continue;
+            }
+            let mut uses = self.uses.of(code).to_vec();
+            if let Some(h) = within {
+                // The call's own body: checked by its caller, but for what it returns.
+                if code == h.call.from {
+                    if let Some(w) = self.up(cx, code, settle, None) {
+                        return Some(w);
+                    }
+                    continue;
+                }
+                uses.retain(|u| matches!(u.from, Code::Fn(d) if h.fns.contains(&d)));
+                if matches!(code, Code::Fn(d) if h.called.contains(&d)) {
+                    uses.push(h.call);
+                }
+            }
+            let mut settle = settle;
+            if let Code::Fn(d) = code {
+                if self.entry == Some(d) {
+                    let at = cx.fn_info(d).name_span;
+                    return Some(why(
+                        at,
+                        "no single line of calls leads from here to the install",
+                    ));
+                }
+                if within.is_none() {
+                    if let Some(w) = self.unknown(cx, d) {
+                        return Some(w);
+                    }
+                }
+                let i = cx.fn_info(d);
+                if let (true, Some(u)) = (i.is_generator, uses.first()) {
+                    return Some(why(
+                        u.span,
+                        "a generator's body runs when it is iterated, not at this call",
+                    ));
+                }
+                if i.is_async {
+                    // Its promise waits for the one it returns, but for none in an array.
+                    if let (Some(Mode::Each), Some(u)) = (settle, uses.first()) {
+                        return Some(not_awaited(u.span));
+                    }
+                    settle = Some(Mode::Whole);
+                }
+            }
+            for u in uses {
+                match self.one(cx, settle, &u) {
+                    Ok(Some(next)) => work.push(next),
+                    Ok(None) => {}
+                    Err(w) => return Some(w),
+                }
+            }
+        }
+        // Everything `code` is run by was looked at.
+        if within.is_none() {
+            self.shown.extend(seen);
+        }
+        None
+    }
+
+    /// The use `u` of code whose promises (`settle`) must have settled by the install: the code
+    /// that must run before it too, or why `u` may run after it.
+    fn one(
+        &mut self,
+        cx: &mut Ctx,
+        settle: Option<Mode>,
+        u: &Use,
+    ) -> Result<Option<(Code, Option<Mode>)>, Why> {
+        let wanted = match (u.way, settle) {
+            (Way::Value, _) => {
+                return Err(why(
+                    u.span,
+                    "this function is used as a value, which may be called at any time",
+                ))
+            }
+            (Way::Call, m) => m,
+            (Way::Now | Way::Mapped, None) => None,
+            (Way::Mapped, Some(Mode::Whole)) => Some(Mode::Each),
+            (Way::Settled, None | Some(Mode::Whole)) => Some(Mode::Whole),
+            (Way::Now | Way::Mapped | Way::Settled, Some(_)) => return Err(not_awaited(u.span)),
+        };
+        let late = match u.from {
+            Code::Slot(g) => self.slot_runs_late(cx, g, u.at),
+            from => self.cuts.get(&from).is_some_and(|&cut| u.at >= cut),
+        };
+        if late {
+            return Err(why(u.span, "this runs after the install"));
+        }
+        let mut settle = None;
+        if let Some(m) = wanted {
+            match self.held(cx, u.from).and_then(|h| h.how(u.call, m)) {
+                Some(Held::Awaited) => {}
+                Some(Held::Returned(m)) => settle = Some(m),
+                None => return Err(not_awaited(u.span)),
+            }
+        }
+        // Module start-up is done by the install, and a body on the line to it that returns before
+        // its cut never gets there.
+        let done = matches!(u.from, Code::Slot(_)) || self.cuts.contains_key(&u.from);
+        Ok((!done).then_some((u.from, settle)))
+    }
+
+    /// May code this check doesn't see call `d`?
+    fn unknown(&self, cx: &mut Ctx, d: DefId) -> Option<Why> {
+        let at = cx.fn_info(d).name_span;
+        if cx.c_exports.iter().any(|e| e.def == d) {
+            return Some(why(at, "C code may call this function at any time"));
+        }
+        let (owner, key) = method_key(cx, d)?;
+        let (key, accessor) = (key.to_string(), cx.fn_info(d).is_getter);
+        // `Object.assign(…, v)` and the like read what an `any` holds.
+        let read = (accessor || crate::defs::is_setter_key(&key))
+            && held_adts(cx, &self.lits.clone()).contains(&owner);
+        (read || called_by_std(cx, d)).then(|| Why {
+            span: at,
+            text: format!("`{key}` may run at any time, with no call written for it"),
+        })
+    }
+
+    /// The change at `at` in `code` is a call given the variable's value: a function it runs that
+    /// changes what it is given, and is not shown to have done so before the install.
+    fn handed(&mut self, cx: &mut Ctx, code: Code, at: Span) -> Option<Why> {
+        let f = body(cx, code)?;
+        let mut calls = CallsAt(at, vec![]);
+        walk::block(&f.body.block, &mut calls);
+        for (callee, args, ty, call_of) in calls.1 {
+            let mut called = match &callee {
+                Made::Call(c) => call_targets(cx, &self.lits.clone(), c, &args),
+                Made::New(c) => constructor(cx, *c).into_iter().collect(),
+            };
+            called.retain(|&d| !cx.modules[cx.fn_info(d).module].is_std);
+            if called.is_empty() {
+                continue;
+            }
+            let fns = match self.reached.get(&called) {
+                Some(r) => r.clone(),
+                None => {
+                    let roots = called.iter().copied();
+                    let r = Rc::new(isolate_code(cx, &self.lits.clone(), &self.uses, roots).fns);
+                    self.reached.insert(called.clone(), r.clone());
+                    r
+                }
+            };
+            let handed = Handed {
+                fns: fns.iter().copied().collect(),
+                called,
+                call: Use {
+                    from: code,
+                    span: at,
+                    call: call_of,
+                    ty,
+                    at: at.lo,
+                    way: Way::Call,
+                },
+            };
+            for &g in fns.iter() {
+                let Some(i) = cx.try_fn(g) else { continue };
+                if cx.modules[i.module].is_std || i.modified_params | i.modified_captures == 0 {
+                    continue;
+                }
+                if let Some(w) = self.up(cx, Code::Fn(g), None, Some(&handed)) {
+                    return Some(w);
+                }
+            }
+        }
+        None
+    }
+
+    /// Which calls of `code` are awaited (`super::worker_awaits`); `None` where nothing can be.
+    fn held(&mut self, cx: &mut Ctx, code: Code) -> Option<Rc<HeldCalls>> {
+        let Code::Fn(d) = code else { return None };
+        if let Some(h) = self.held.get(&d) {
+            return Some(h.clone());
+        }
+        let errors = self.errors(cx, d)?;
+        let all = self.throws(cx, d) && self.caught(cx, code);
+        let end = self.cuts.get(&code).copied();
+        let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+            return None;
+        };
+        let h = Rc::new(held_calls(cx, f, end, &errors, all));
+        self.held.insert(d, h.clone());
+        Some(h)
+    }
+
+    /// Where function `d` may catch an error.
+    fn errors(&mut self, cx: &Ctx, d: DefId) -> Option<Rc<Caught>> {
+        if let Some(c) = self.errors.get(&d) {
+            return Some(c.clone());
+        }
+        let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+            return None;
+        };
+        let c = Rc::new(Caught::of(cx, f));
+        self.errors.insert(d, c.clone());
+        Some(c)
+    }
+
+    fn throws(&self, cx: &Ctx, d: DefId) -> bool {
+        match &cx.defs[d.0 as usize] {
+            // What an async function rejects with is in the type of its call (`Caught::catches`).
+            Some(Def::Fn(f)) => f.is_async || f.throws.is_some_and(|t| t != cx.ty.never),
+            _ => true,
+        }
+    }
+
+    /// May an error `code` throws be caught by what runs it, before the install?
+    fn caught(&mut self, cx: &Ctx, code: Code) -> bool {
+        if let Some(&c) = self.caught.get(&code) {
+            return c;
+        }
+        let mut seen = FxHashSet::default();
+        let mut work = vec![code];
+        let mut out = false;
+        while let Some(c) = work.pop() {
+            // An error out of the line to the install ends the program.
+            if !seen.insert(c) || self.cuts.contains_key(&c) {
+                continue;
+            }
+            for u in self.uses.of(c).to_vec() {
+                match u.from {
+                    Code::Fn(d) => {
+                        let errors = self.errors(cx, d);
+                        out |= errors.is_none_or(|e| e.catches(cx, u.span, u.ty));
+                        if self.throws(cx, d) {
+                            work.push(u.from);
+                        }
+                    }
+                    Code::Fields(_) => work.push(u.from),
+                    Code::Slot(_) => {}
+                }
+            }
+        }
+        self.caught.insert(code, out);
+        out
+    }
+
+    /// The bodies on the straight line from the entry to the install, each with where its part
+    /// after the install starts (module docs); none when the line is not known.
+    fn line(&self, cx: &mut Ctx, spans: &[Span]) -> FxHashMap<Code, u32> {
+        self.climb(cx, spans).unwrap_or_default()
+    }
+
+    fn climb(&self, cx: &mut Ctx, spans: &[Span]) -> Option<FxHashMap<Code, u32>> {
+        let entry = self.entry?;
+        let mut installs: Vec<(Code, Span)> = vec![];
+        for d in cx.unit_fns() {
+            if cx.modules[cx.fn_info(d).module].is_std {
+                continue;
+            }
+            let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+                continue;
+            };
+            let mut v = Installs(spans, vec![]);
+            walk::block(&f.body.block, &mut v);
+            installs.extend(v.1.into_iter().map(|s| (Code::Fn(d), s)));
+        }
+        for i in cx.unit_defs() {
+            let g = Code::Slot(DefId(i as u32));
+            if let (true, Some(f)) = (app_slot(cx, DefId(i as u32)), body(cx, g)) {
+                let mut v = Installs(spans, vec![]);
+                walk::block(&f.body.block, &mut v);
+                installs.extend(v.1.into_iter().map(|s| (g, s)));
+            }
+        }
+        // The function the installs are in, then each caller up to the entry.
+        let mut at = installs.first()?.0;
+        if installs.iter().any(|i| i.0 != at) {
+            return None;
+        }
+        let mut span = installs.iter().map(|i| i.1).min_by_key(|s| s.lo)?;
+        let mut out = FxHashMap::default();
+        loop {
+            let d = match at {
+                Code::Fn(d) => d,
+                // `const inst = installOnWorkers(…);` of the entry's module.
+                Code::Slot(g) if cx.global(g).is_some_and(|g| in_entry(cx, g.module)) => {
+                    out.insert(Code::Fn(entry), body(cx, at)?.body.block.stmts[0].span.lo);
+                    return Some(out);
+                }
+                _ => return None,
+            };
+            let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+                return None;
+            };
+            // A call in a loop runs its callee's part before the install again after it.
+            if at != installs[0].0 && in_loop(f, span) {
+                return None;
+            }
+            out.insert(Code::Fn(d), statement_start(f, span));
+            if d == entry {
+                return Some(out);
+            }
+            let [only] = self.uses.of(Code::Fn(d)) else {
+                return None;
+            };
+            let unknown = f.is_generator || self.unknown(cx, d).is_some();
+            if unknown || only.way != Way::Call || out.len() >= MAX_CHAIN {
+                return None;
+            }
+            (at, span) = (only.from, only.span);
+            if out.contains_key(&at) {
+                return None;
+            }
+        }
+    }
+}
+
+fn not_awaited(call: Span) -> Why {
+    why(
+        call,
+        "this call starts that work, and nothing awaits it on every path to the install",
+    )
+}
+
+/// The calls and `new`s at a span, with their arguments and the type of their value.
+struct CallsAt(Span, Vec<(Made, Vec<Expr>, TyId, Call)>);
+
+enum Made {
+    Call(Callee),
+    New(DefId),
+}
+
+impl Visit for CallsAt {
+    fn expr(&mut self, e: &Expr) {
+        if e.span != self.0 {
+            return;
+        }
+        match &e.kind {
+            E::Call { callee, args } => {
+                (self.1).push((Made::Call(callee.clone()), args.clone(), e.ty, call_at(e)))
+            }
+            E::New { def, args, .. } => {
+                self.1
+                    .push((Made::New(*def), args.clone(), e.ty, call_at(e)))
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A body's installs: the calls at the spans given.
+struct Installs<'a>(&'a [Span], Vec<Span>);
+
+impl Visit for Installs<'_> {
+    fn expr(&mut self, e: &Expr) {
+        if matches!(e.kind, E::Call { .. }) && self.0.contains(&e.span) {
+            self.1.push(e.span);
+        }
+    }
 }
 
 /// The program's entry: the root's top-level statements, or its `main`.
@@ -201,80 +647,6 @@ fn entry(cx: &Ctx) -> Option<DefId> {
         Some(Item::Def(d)) if cx.try_fn(*d).is_some() => Some(*d),
         _ => None,
     }
-}
-
-/// The bodies on the straight line from the entry to the install, each with where its part
-/// after the install starts (module docs), and the calls that make that line; none when the line
-/// is not known.
-fn cuts(cx: &mut Ctx, spans: &[Span]) -> (FxHashMap<DefId, u32>, Vec<Span>) {
-    let none = || (FxHashMap::default(), vec![]);
-    let Some(entry) = entry(cx) else {
-        return none();
-    };
-    let fns: Vec<DefId> = cx.unit_fns();
-    let mut installs: Vec<(DefId, Span)> = vec![];
-    let mut calls_of: FxHashMap<DefId, Vec<(DefId, Span)>> = FxHashMap::default();
-    let mut values: FxHashSet<DefId> = FxHashSet::default();
-    for &d in &fns {
-        if in_library(cx, d) {
-            continue;
-        }
-        let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
-            continue;
-        };
-        let mut v = Lines {
-            cx,
-            spans,
-            installs: vec![],
-            calls: vec![],
-            values: vec![],
-        };
-        walk::block(&f.body.block, &mut v);
-        installs.extend(v.installs.into_iter().map(|s| (d, s)));
-        for (g, s) in v.calls {
-            calls_of.entry(g).or_default().push((d, s));
-        }
-        values.extend(Lines::values(cx, f));
-    }
-    // The function the installs are in, then each caller up to the entry.
-    let Some(&(mut d, _)) = installs.first() else {
-        return none();
-    };
-    if installs.iter().any(|i| i.0 != d) {
-        return none();
-    }
-    let mut at = installs.iter().map(|i| i.1).min_by_key(|s| s.lo);
-    let mut chain: Vec<(DefId, Span)> = vec![];
-    while let Some(span) = at {
-        chain.push((d, span));
-        if d == entry {
-            break;
-        }
-        let callers = calls_of.get(&d).map(Vec::as_slice).unwrap_or(&[]);
-        if values.contains(&d) || callers.len() != 1 || chain.len() >= MAX_CHAIN {
-            return none();
-        }
-        // A call in a loop runs its callee's part before the install again after it.
-        if let Some(Def::Fn(f)) = &cx.defs[callers[0].0 .0 as usize] {
-            if in_loop(f, callers[0].1) {
-                return none();
-            }
-        }
-        (d, at) = (callers[0].0, Some(callers[0].1));
-    }
-    if chain.last().map(|c| c.0) != Some(entry) {
-        return none();
-    }
-    let mut out = FxHashMap::default();
-    // Each body's span on the line is the call of the next one up (the install in the first).
-    let links: Vec<Span> = chain.iter().skip(1).map(|c| c.1).collect();
-    for (d, span) in chain {
-        let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
-            return none();
-        };
-        out.insert(d, statement_start(f, span));
-    }
-    (out, links)
 }
 
 /// Is `span` in a loop of `f`'s body (a `while`, `for` or `for…of`, at any depth)?
@@ -329,106 +701,6 @@ fn statement_start(f: &FnDef, span: Span) -> u32 {
         .map_or(0, |s| s.lo)
 }
 
-/// The async functions that code before the install starts and nothing awaits before it: such a
-/// call returns at the callee's first `await`, and the rest of the callee runs later, after the
-/// install too (`const p = setup(); installOnWorkers(…); await p;`). `calls`: the program's
-/// functions called before a cut. Those awaited there and the synchronous ones run to their end before the install,
-/// so their own calls are looked at the same way.
-fn started(
-    cx: &mut Ctx,
-    lits: &Rc<Literals>,
-    in_place: &FxHashSet<DefId>,
-    calls: Vec<Begun>,
-) -> Vec<(DefId, Span)> {
-    let mut out = vec![];
-    let mut seen: FxHashSet<(DefId, bool, bool)> = FxHashSet::default();
-    let mut work = calls;
-    while let Some(b) = work.pop() {
-        let (d, awaited) = (b.f, b.awaited);
-        if in_library(cx, d) || !seen.insert((d, awaited, b.caught)) {
-            continue;
-        }
-        let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() else {
-            continue;
-        };
-        // Past the bound, the function counts as one that goes on after the install.
-        let goes_on = (f.is_async && !awaited) || seen.len() > MAX_STARTED;
-        let mut calls = SpanCalls::default();
-        if !goes_on {
-            walk::block(&f.body.block, &mut calls);
-        }
-        let held = held_calls(cx, &f, None, b.caught);
-        cx.defs[d.0 as usize] = Some(Def::Fn(f));
-        if goes_on {
-            out.push((d, b.at));
-            continue;
-        }
-        for (span, callee, args, ty) in calls.calls {
-            let awaited = match held.how(span) {
-                Some(Held::Awaited) => true,
-                Some(Held::Returned) => awaited,
-                None => false,
-            };
-            let mut targets = call_targets(cx, lits, &callee, &args);
-            if !matches!(callee, Callee::Def(..)) {
-                targets.retain(|g| !in_place.contains(g));
-            }
-            let call = Begun {
-                f: d,
-                awaited,
-                caught: held.caught(cx, span, ty),
-                at: span,
-            };
-            work.extend(targets.into_iter().map(|f| Begun { f, ..call }));
-            run_callbacks(cx, &callee, &args, call, &mut work, &mut out);
-        }
-        for (span, class) in calls.news {
-            work.extend(constructor(cx, class).into_iter().map(|f| Begun {
-                f,
-                awaited: true,
-                caught: held.caught(cx, span, cx.ty.unit),
-                at: span,
-            }));
-        }
-    }
-    out
-}
-
-/// The callbacks a call before the install runs: a collection's method runs them before it
-/// returns, and what an async one does after its first `await` is done only when the call's
-/// result is awaited (`await Promise.all(names.map(async (n) => …))`); `then`, `catch` and
-/// `finally` run them before their own promise settles, so before the install when that is
-/// awaited, and at any time otherwise (`later`).
-fn run_callbacks(
-    cx: &Ctx,
-    callee: &Callee,
-    args: &[Expr],
-    call: Begun,
-    before: &mut Vec<Begun>,
-    later: &mut Vec<(DefId, Span)>,
-) {
-    if runs_callbacks_now(cx, callee) || (call.awaited && settles_after(cx, callee)) {
-        before.extend(callbacks(args).map(|f| Begun { f, ..call }));
-    } else if settles_after(cx, callee) {
-        later.extend(callbacks(args).map(|f| (f, call.at)));
-    }
-}
-
-/// The program's functions taken as values anywhere (a closure made, a function named), which
-/// may run at any time.
-fn taken_as_values(cx: &Ctx) -> Vec<DefId> {
-    let mut out = vec![];
-    for d in cx.unit_fns() {
-        if in_library(cx, d) {
-            continue;
-        }
-        if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
-            out.extend(Lines::values(cx, f));
-        }
-    }
-    out
-}
-
 /// The app's variables a body reads.
 struct Reads<'a, 'm> {
     cx: &'a Ctx<'m>,
@@ -445,206 +717,25 @@ impl Visit for Reads<'_, '_> {
     }
 }
 
-/// A body's installs (the calls at `spans`), its direct calls of the program's functions, and
-/// the functions it takes as values.
-struct Lines<'a, 'm> {
-    cx: &'a Ctx<'m>,
-    spans: &'a [Span],
-    installs: Vec<Span>,
-    calls: Vec<(DefId, Span)>,
-    values: Vec<DefId>,
-}
-
-impl Lines<'_, '_> {
-    /// The functions taken as values, but for the callbacks a std collection's method runs
-    /// before it returns, and those of a `then`, `catch` or `finally` whose promise the body
-    /// awaits or returns: those run where their call does (`run_callbacks`).
-    fn values(cx: &Ctx, f: &FnDef) -> Vec<DefId> {
-        let mut v = Lines {
-            cx,
-            spans: &[],
-            installs: vec![],
-            calls: vec![],
-            values: vec![],
-        };
-        walk::block(&f.body.block, &mut v);
-        let mut sync = Callbacks {
-            cx,
-            held: held_calls(cx, f, None, false),
-            out: vec![],
-        };
-        walk::block(&f.body.block, &mut sync);
-        // One use as a value for each: a named function may be one of another call too.
-        for k in sync.out {
-            if let Some(i) = v.values.iter().position(|&x| x == k) {
-                v.values.swap_remove(i);
-            }
-        }
-        v.values
-    }
-}
-
-/// The std collection methods that run a callback they are given before they return, and keep
-/// none of it.
-const SYNC_METHODS: &[&str] = &[
-    "forEach",
-    "map",
-    "filter",
-    "reduce",
-    "reduceRight",
-    "some",
-    "every",
-    "find",
-    "findIndex",
-    "findLast",
-    "findLastIndex",
-    "flatMap",
-    "sort",
-    "toSorted",
-];
-
-/// Is `callee` a std collection's method that runs its callback before it returns
-/// (`items.forEach((x) => …)`), or `new Promise`, whose executor it runs at once?
-fn runs_callbacks_now(cx: &Ctx, callee: &Callee) -> bool {
-    let Callee::Def(d, _) = callee else {
-        return false;
-    };
-    cx.try_fn(*d).is_some_and(|i| {
-        // `std/prelude/array::T[].forEach`, `…::Map<K, V>.forEach#1` name `T[].forEach`, `Map.forEach`.
-        let name = i.name.rsplit("::").next().unwrap_or(&i.name);
-        if cx.modules[i.module].is_std && name.starts_with("promiseNew") {
-            return true;
-        }
-        let mut plain = String::new();
-        let mut depth = 0;
-        for c in name.chars() {
-            match c {
-                '<' => depth += 1,
-                '>' => depth -= 1,
-                '#' if depth == 0 => break,
-                _ if depth == 0 => plain.push(c),
-                _ => {}
-            }
-        }
-        let collection = |c: &str| matches!(c, "T[]" | "Array" | "Map" | "Set" | "ReadonlyArray");
-        cx.modules[i.module].is_std
-            && (plain.rsplit_once('.'))
-                .is_some_and(|(c, m)| collection(c) && SYNC_METHODS.contains(&m))
-    })
-}
-
-/// The closures the program gives a collection's method, `then`, `catch` or `finally`: only that
-/// call runs them, so no call through a function value of the same type does.
-pub(super) fn callbacks_in_place(cx: &Ctx) -> FxHashSet<DefId> {
-    let mut v = InPlace {
-        cx,
-        out: FxHashSet::default(),
-    };
-    for d in cx.unit_fns() {
-        if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
-            walk::block(&f.body.block, &mut v);
-        }
-    }
-    v.out
-}
-
-struct InPlace<'a, 'm> {
-    cx: &'a Ctx<'m>,
-    out: FxHashSet<DefId>,
-}
-
-impl Visit for InPlace<'_, '_> {
-    fn expr(&mut self, e: &Expr) {
-        if let E::Call { callee, args } = &e.kind {
-            if runs_callbacks_now(self.cx, callee) || settles_after(self.cx, callee) {
-                self.out.extend(args.iter().filter_map(|a| match a.kind {
-                    E::Closure(k) => Some(k),
-                    _ => None,
-                }));
-            }
-        }
-    }
-}
-
-/// The callbacks of a body that run where their call does (`Lines::values`).
-struct Callbacks<'a, 'm> {
-    cx: &'a Ctx<'m>,
-    held: HeldCalls,
-    out: Vec<DefId>,
-}
-
-impl Visit for Callbacks<'_, '_> {
-    fn expr(&mut self, e: &Expr) {
-        let E::Call { callee, args } = &e.kind else {
-            return;
-        };
-        let held = self.held.how(e.span).is_some();
-        // `await (async () => { … })()`.
-        if let (Callee::Indirect(c), true) = (callee, held) {
-            self.out.extend(callbacks(std::slice::from_ref(&**c)));
-        }
-        if runs_callbacks_now(self.cx, callee) || (held && settles_after(self.cx, callee)) {
-            self.out.extend(callbacks(args));
-        }
-    }
-}
-
-impl Visit for Lines<'_, '_> {
-    fn expr(&mut self, e: &Expr) {
-        match &e.kind {
-            E::Call { .. } if self.spans.contains(&e.span) => self.installs.push(e.span),
-            E::Call {
-                callee: Callee::Def(d, _),
-                ..
-            } if !in_library(self.cx, *d) => self.calls.push((*d, e.span)),
-            E::Closure(k) | E::FnRef(k, _) => self.values.push(*k),
-            _ => {}
-        }
-    }
-}
-
-/// A body's calls and `new`s, each with where it is.
-#[derive(Default)]
-struct SpanCalls {
-    calls: Vec<(Span, Callee, Vec<Expr>, TyId)>,
-    news: Vec<(Span, DefId)>,
-    closures: Vec<(Span, DefId)>,
-}
-
-impl Visit for SpanCalls {
-    fn expr(&mut self, e: &Expr) {
-        match &e.kind {
-            E::Call { callee, args } => {
-                self.calls
-                    .push((e.span, callee.clone(), args.clone(), e.ty))
-            }
-            E::New { def, .. } => self.news.push((e.span, *def)),
-            E::Closure(k) | E::FnRef(k, _) => self.closures.push((e.span, *k)),
-            _ => {}
-        }
-    }
-}
-
 /// The error for variable `slot` and the changes found after the install `at`.
-/// `begins`: the call before the install whose work makes the first change after it.
-fn report(cx: &mut Ctx, slot: DefId, sites: &[Site], at: &Crossing, begins: Option<Span>) {
+/// Each change comes with the place that is not shown to run before the install.
+fn report(cx: &mut Ctx, slot: DefId, sites: &[(Site, Option<Why>)], at: &Crossing) {
     let name = slot_name(cx, slot);
     let declared = cx.global(slot).map(|g| g.src.span);
     let mut d = Diagnostic::error(
         format!("`{name}` changes after the handler is installed on the workers, but each worker copied it at the install"),
-        sites[0].span,
+        sites[0].0.span,
     );
     if let Some(span) = declared {
         d = d.with_label(span, format!("`{name}` is declared here"));
     }
-    for s in sites {
+    let mut named: Vec<Span> = vec![];
+    for (s, why) in sites {
         d = d.with_label(s.span, format!("{}, after the install", s.text));
-    }
-    if let Some(span) = begins {
-        d = d.with_label(
-            span,
-            "this call starts that work, and nothing awaits it on every path to the install",
-        );
+        if let Some(w) = why.as_ref().filter(|w| !named.contains(&w.span)) {
+            named.push(w.span);
+            d = d.with_label(w.span, w.text.clone());
+        }
     }
     d = d
         .with_label(at.at, format!("the handler is installed on the workers here, and reads `{name}`"))

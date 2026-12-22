@@ -1,0 +1,14 @@
+isolate_app_state_late_const.velt:13:3: error: `made` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_const.velt:13:3: `made` is assigned here, after the install
+isolate_app_state_late_const.velt:20:15: this runs after the install
+isolate_app_state_late_const.velt:26:29: error: `local` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_const.velt:26:29: `local` is assigned here, after the install
+isolate_app_state_late_const.velt:29:7: this runs after the install
+isolate_app_state_late_const.velt:16:28: error: `called` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_const.velt:16:28: `called` is assigned here, after the install
+isolate_app_state_late_const.velt:23:7: this runs after the install
+isolate_app_state_late_const.velt:17:22: error: `timed` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_const.velt:17:22: `timed` is assigned here, after the install
+isolate_app_state_late_const.velt:24:12: this function is used as a value, which may be called at any time
+isolate_app_state_late_const.velt:21:17: error: `direct` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_const.velt:21:17: `direct` is assigned here, after the install
