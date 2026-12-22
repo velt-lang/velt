@@ -30,7 +30,8 @@ export const RELEASE_IDS = new Atomic<u64>(0);
  * map of declared functions' identities with properties (fn_props_isolate.velt, a map field
  * (fn_props_map.velt): each worker's copy starts with a copy of it), and how many workers copied
  * it (an install after the first can't change it any more); then the descriptor and copy glue of
- * its block (code `velt dev` swapped in has others).
+ * its block (code `velt dev` swapped in has others), and which workers copied it (`slots`, by the
+ * worker's index: 1 for those).
  */
 export const S_BLOCK: usize = 0;
 export const S_READY: usize = 8;
@@ -38,7 +39,8 @@ export const S_IDS: usize = 16;
 export const S_COPIES: usize = 24;
 export const S_DESC: usize = 32;
 export const S_COPY: usize = 40;
-const S_SIZE: usize = 48;
+export const S_WORKERS: usize = 48;
+const S_SIZE: usize = 56;
 
 /** The module descriptor's fields (rt_abi.md `ModuleDesc`): size, alignment. */
 const DESC_SIZE: usize = 0;
@@ -186,6 +188,10 @@ export function dropAtExit(): void {
       dropBlock(m.ld(s + S_BLOCK), m.ld(s + S_READY) as u64, glue);
     }
     releaseIds(s + S_IDS, 0);
+    const workers = m.ld(s + S_WORKERS);
+    if (workers !== 0) {
+      lastingRelease(workers);
+    }
     lastingRelease(s);
   }
   SNAPS.store(0, "relaxed");

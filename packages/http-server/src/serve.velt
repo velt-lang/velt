@@ -6,11 +6,11 @@
 
 import { variant } from "velt/compiler";
 import { listen, listenTls, reusePortSpreads, spreadsConnections, TcpListener } from "velt/net";
-import { AbortController, AbortSignal, installOnWorkers, workerCount } from "velt/task";
-import { joinStop } from "velt/dev";
+import { AbortController, AbortSignal, Installed, installOnWorkers, workerCount } from "velt/task";
+import { drained, joinStop } from "velt/dev";
 import { WebSocketKeepAlive } from "velt/net/websocket";
 import { H2Options, h2Options } from "./h2/options";
-import { acceptEach, acceptOn, listenOwn, OwnListeners } from "./accept";
+import { acceptEach, acceptOn, Handler, listenOwn, OwnListeners } from "./accept";
 import { HEADERS_MS, IDLE_MS, Limits, REQUEST_MS } from "./http1/connection";
 import { byteClasses } from "./http1/head_parser";
 import { HeadParts } from "./http1/head_parts";
@@ -163,7 +163,6 @@ async function serveOn<E>(
   if (dev != null) {
     const closing = spawn(closeWhen(stopped, listener));
   }
-  const reload = dev != null;
   // Each worker gets its own copy of the handler, with what it captured, and of the program's
   // module state as it is now (velt/task `installOnWorkers`): its connections reach those copies,
   // without a lock and without copying the handler for each one.
@@ -171,12 +170,12 @@ async function serveOn<E>(
   // Spread over the workers when there are several: each accepts the connections it serves on a
   // listener of its own (`acceptEach`, or on the one with `VELT_SERVE_ACCEPT=shared`), or else one
   // task hands them out in turn (`acceptOn`), as it does with one worker.
-  let done: Promise<void>;
+  let loops: Promise<void>;
   const workers = listener.workers() as i64;
   // The other workers' listeners (`later`), which `close()` closes with the first.
   const own = shared(new Mutex(new OwnListeners()));
   if (workers > 1 && (later != "" || acceptMode() == "shared")) {
-    done = spawn(
+    loops = spawn(
       acceptEach(
         listener,
         later,
@@ -187,14 +186,13 @@ async function serveOn<E>(
         idle,
         limits,
         stopped,
-        reload,
         h2,
         secure,
         workers,
       ),
     );
   } else {
-    done = spawn(
+    loops = spawn(
       acceptOn(
         listener,
         -1,
@@ -205,7 +203,6 @@ async function serveOn<E>(
         idle,
         limits,
         stopped,
-        reload,
         h2,
         secure,
         null,
@@ -213,6 +210,7 @@ async function serveOn<E>(
       ),
     );
   }
+  const done = spawn(ended(loops, installed, webSockets, dev != null));
   // All closed at once, so the port is free when `close()` returns (#1020).
   const close = (): void => {
     listener.close();
@@ -225,6 +223,26 @@ async function serveOn<E>(
     });
   };
   return new HttpServer(listener.port, close, stop, done);
+}
+
+/**
+ * The server's end, once its accept `loops` and every connection finished: the handler goes, with
+ * its workers' copies and what they captured.
+ */
+async function ended<E>(
+  loops: Promise<void>,
+  installed: Installed<Handler<E>>,
+  webSockets: WebSocketKeepAlive | null,
+  reload: bool,
+): Promise<void> {
+  await loops;
+  // Nothing is left for the keep-alive to watch.
+  webSockets?.stop();
+  await installed.release();
+  if (reload) {
+    // The program may stop for the next version.
+    drained();
+  }
 }
 
 /** Stops accepting once `stopped` is aborted (`close()` stops the listener itself). */

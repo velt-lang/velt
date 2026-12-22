@@ -5,9 +5,16 @@ import { schedIsolateAsk } from "velt/lang/hooks/sched";
 // Imported from their own modules, not through the executor's hooks: a program that installs
 // loads the isolates' modules, so on WebAssembly it compiles the executor with them in place of
 // the executor's object (velt_common `prebuilt.rs`).
-import { taken as isolateTaken } from "velt/lang/hooks/sched_isolate";
+import {
+  copied as isolateCopied,
+  reach as isolateReach,
+  reached as isolateReached,
+  snapshots as isolateSnapshots,
+  taken as isolateTaken,
+} from "velt/lang/hooks/sched_isolate";
 import { next as isolateNext } from "velt/lang/hooks/sched_isolate_pin";
 import { noInline, noteStdUse, workerInstall } from "velt/lang/intrinsics";
+import { workerCount } from "./workers";
 
 /**
  * The installed values, by install. Module state, so each worker's copy of module state holds its
@@ -82,6 +89,44 @@ export class Installed<T> {
     isolateNext(this.gen);
     return spawn(startWith(this.id, arg, run), { worker: worker });
   }
+
+  /**
+   * Drops the value: the program's, and every worker's copy of it, with what they captured, so a
+   * resource is released. Settles once all of them are. Call it once the tasks started with the
+   * value have ended, from `main` or a task it spawned; none can be started after it. The workers'
+   * copies of module state stay, for the tasks still running in them.
+   */
+  async release(): Promise<void> {
+    const own = take(this.id);
+    const cleared: Promise<void>[] = [];
+    // A snapshot taken after this install, by a later one, has the value too.
+    for (let gen = this.gen; gen < isolateSnapshots(); gen++) {
+      isolateReach(gen);
+      const kept = take(this.id);
+      isolateReached();
+      for (let worker: i64 = 0; worker < workerCount(); worker++) {
+        // Only a worker that made its copy: another one makes it without the value from now on.
+        if (isolateCopied(gen, worker)) {
+          isolateNext(gen);
+          cleared.push(spawn(clear(this.id), { worker: worker }));
+        }
+      }
+    }
+    await Promise.all(cleared);
+  }
+}
+
+/** Takes value `id` out of the module state it reaches, in a call of its own (`isolateReach`). */
+@noInline
+function take(id: i64): unknown {
+  const value = installed[id];
+  installed[id] = undefined;
+  return value;
+}
+
+/** The task that drops a worker's copy of value `id`. */
+async function clear(id: i64): Promise<void> {
+  const value = take(id);
 }
 
 /** The task of `Installed.spawnOn`: `run` with this worker's copy of value `id`. */

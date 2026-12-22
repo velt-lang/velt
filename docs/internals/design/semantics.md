@@ -376,9 +376,11 @@ reaches it through one of the places above, never through a runtime hook of its 
   Each install has its own snapshot once a worker copied the one before it, and a task carries
   the index of its install's (`T_GEN`), so a server started after another one served sees the
   state as it is at its own start while the first one's tasks keep theirs; installs before any
-  copy share the last snapshot. http-server's `serve` installs its handler, and each connection
-  is a task of the install on the next worker in turn (`Installed.spawnWith`), which gets the
-  connection's arguments as a spawn does.
+  copy share the last snapshot. `Installed.release` drops the value from the program's block,
+  every snapshot and every worker's copy; the copies of module state stay. http-server's `serve`
+  installs its handler, each connection is a task of the install pinned to its worker
+  (`Installed.spawnWith`), which gets the connection's arguments as a spawn does, and the server's
+  end releases the handler.
 - **Which closures cross.** A closure passed to an unknown callee (a function value, an interface
   method, an overridden method) crosses when a value that crosses holds its function type
   (`ownership/local_async/types.rs`). A callback that spawns its argument is followed per call

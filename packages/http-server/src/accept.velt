@@ -6,7 +6,6 @@
 import { IoError } from "velt/io";
 import { listen, TcpListener, TcpStream } from "velt/net";
 import { AbortController, AbortSignal, Installed, TaskScope, taskScope } from "velt/task";
-import { drained } from "velt/dev";
 import { delay } from "velt/time";
 import { H2Options } from "./h2/options";
 import { connection, Limits } from "./http1/connection";
@@ -69,7 +68,6 @@ export async function acceptEach<E>(
   idle: i64,
   limits: Limits,
   stopped: AbortSignal,
-  reload: bool,
   h2: H2Options | null,
   secure: bool,
   workers: i64,
@@ -93,7 +91,6 @@ export async function acceptEach<E>(
             idle,
             limits,
             stopped,
-            false,
             h2,
             secure,
             traffic,
@@ -127,7 +124,6 @@ export async function acceptEach<E>(
             idle,
             limits,
             stopped,
-            false,
             h2,
             secure,
             null,
@@ -141,12 +137,6 @@ export async function acceptEach<E>(
     },
     { cancelOnError: false },
   );
-  // Every worker's connections have ended: nothing is left for the keep-alive to watch.
-  limits.webSockets?.stop();
-  if (reload) {
-    // Every connection finished: the program may stop for the next version.
-    drained();
-  }
 }
 
 /**
@@ -185,7 +175,7 @@ export class OwnListeners {
 }
 
 /**
- * Accepts connections until `stopped` (`close()`, or `velt dev`'s stop request with `reload`),
+ * Accepts connections until `stopped` (`close()`, or `velt dev`'s stop request),
  * each served on a task of its own in one task scope, so this settles only once the last of them
  * finished. Only stopping ends the loop: another failure (out of file descriptors, a connection
  * reset before it was accepted) is waited out, 5 ms doubling up to 1 s, as Go's net/http does.
@@ -207,7 +197,6 @@ export async function acceptOn<E>(
   idle: i64,
   limits: Limits,
   stopped: AbortSignal,
-  reload: bool,
   h2: H2Options | null,
   secure: bool,
   traffic: AbortController | null,
@@ -262,15 +251,6 @@ export async function acceptOn<E>(
     },
     { cancelOnError: false },
   );
-  // The server's only loop, with `worker` -1: nothing is left for the keep-alive to watch.
-  // (`acceptEach` stops it once every worker's loop has ended.)
-  if (worker < 0) {
-    limits.webSockets?.stop();
-  }
-  if (reload) {
-    // Every connection finished: the program may stop for the next version.
-    drained();
-  }
 }
 
 /** A listener on `addr` that shares its port (`reusePort`; null when the bind fails). */
