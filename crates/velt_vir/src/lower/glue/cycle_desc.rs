@@ -182,26 +182,33 @@ impl super::super::Cx<'_> {
         id
     }
 
-    /// Notes that trace glue reports the counted type `ty`: in a program with the collector, a
-    /// block it looks through (`cycle_table_fill`) when it is no class, whose objects have
+    /// Notes that trace glue reports a counted block with the trace glue `work`: in a program with
+    /// the collector, one it looks through (`cycle_table_fill`). Not a class, whose objects have
     /// descriptors, nor lock-set, whose objects another task may reach.
-    pub(in crate::lower) fn note_cycle_block(&mut self, ty: TyId) {
-        if self.collects_cycles() && !self.is_class(ty) && !self.lock_counted(ty) {
-            self.cycle_blocks.insert(ty);
+    pub(in crate::lower) fn note_cycle_block(&mut self, work: Work) {
+        if self.collects_cycles() {
+            self.cycle_blocks.insert(work);
         }
     }
 
-    /// Does an object of the counted type `ty` lead to one of a tracked class through what trace
-    /// glue reports?
-    fn leads_to_tracked(&mut self, ty: TyId) -> bool {
+    /// Does a block with the trace glue `work` lead to an object of a tracked class through what
+    /// trace glue reports?
+    fn leads_to_tracked(&mut self, work: &Work) -> bool {
+        let mut stack = match work {
+            Work::Glue(Glue::Trace, t) => vec![*t],
+            Work::Glue(Glue::WeakBoxTrace, t) => self.weak_refs_inline(None, *t),
+            Work::EnvTrace(def, targs) => (self.env_owned(*def, targs).into_iter())
+                .flat_map(|(t, _)| self.weak_refs_inline(None, t))
+                .collect(),
+            _ => vec![],
+        };
         let mut seen = FxHashSet::default();
-        let mut work = vec![ty];
-        while let Some(t) = work.pop() {
+        while let Some(t) = stack.pop() {
             if self.tracked_class(t) {
                 return true;
             }
             if seen.insert(t) {
-                work.extend(self.weak_refs_of(None, t));
+                stack.extend(self.weak_refs_of(None, t));
             }
         }
         false
@@ -223,15 +230,17 @@ impl super::super::Cx<'_> {
             relocs.push(((8 + i * 16) as u32, Const::Func(trace)));
             relocs.push(((8 + i * 16 + 8) as u32, Const::Static(*d)));
         }
-        let mut blocks: Vec<TyId> = self.cycle_blocks.iter().copied().collect();
-        blocks.sort_by_key(|t| t.0);
-        blocks.retain(|&t| self.leads_to_tracked(t));
+        let noted: Vec<Work> = self.cycle_blocks.iter().cloned().collect();
+        let mut blocks: Vec<_> = (noted.into_iter())
+            .filter(|w| self.leads_to_tracked(w))
+            .map(|w| self.func(w))
+            .collect();
+        blocks.sort_by_key(|f| f.0);
         let n = descs.len() + blocks.len();
         let mut bytes = vec![0u8; 8 + n * 16];
         bytes[..8].copy_from_slice(&(n as u64).to_le_bytes());
-        for (i, t) in blocks.into_iter().enumerate() {
+        for (i, trace) in blocks.into_iter().enumerate() {
             let at = 8 + (descs.len() + i) * 16;
-            let trace = self.func(Work::Glue(Glue::Trace, t));
             relocs.push((at as u32, Const::Func(trace)));
             bytes[at + 8] = 1;
         }

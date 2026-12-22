@@ -31,7 +31,9 @@ impl FnLower<'_, '_> {
         if self.cx.weak_refs_of(None, ty).is_empty() {
             return cint(0, Ty::Ptr);
         }
-        self.cx.note_cycle_block(ty);
+        if !self.cx.is_class(ty) && !self.cx.lock_counted(ty) {
+            self.cx.note_cycle_block(Work::Glue(Glue::Trace, ty));
+        }
         cfunc(self.cx.func(Work::Glue(Glue::Trace, ty)))
     }
 

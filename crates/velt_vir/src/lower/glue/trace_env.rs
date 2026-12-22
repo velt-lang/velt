@@ -113,7 +113,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         for (field, ty) in lw.cell_captures(def) {
             if !lw.cx.weak_refs_inline(None, ty).is_empty() {
                 let cell = Operand::Copy(proj(&base, Proj::Field(field)));
-                let glue = cfunc(lw.cx.func(Work::Glue(Glue::WeakBoxTrace, ty)));
+                let work = Work::Glue(Glue::WeakBoxTrace, ty);
+                lw.cx.note_cycle_block(work.clone());
+                let glue = cfunc(lw.cx.func(work));
                 lw.visit_child(cell, glue, tv);
             }
         }
@@ -159,7 +161,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let (yes, no) = (self.new_block(), self.new_block());
             self.branch(is, yes, no);
             self.switch_to(yes);
-            let glue = cfunc(self.cx.func(Work::EnvTrace(def, targs)));
+            let work = Work::EnvTrace(def, targs);
+            self.cx.note_cycle_block(work.clone());
+            let glue = cfunc(self.cx.func(work));
             self.visit_child(env.clone(), glue, tv);
             self.goto(done);
             self.switch_to(no);

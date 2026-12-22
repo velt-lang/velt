@@ -312,8 +312,13 @@ impl Cx<'_> {
         // closures made at each function type (glue/trace_env.rs), and every environment and
         // captured variable's cell may then be weakly held: their releases take the three-way
         // sequence (`Boxing::weak_envs`, program-wide, so no shape question depends on it).
-        if !self.facts.weak_seeds.is_empty() || next.weak_object {
+        let weak = !self.facts.weak_seeds.is_empty() || next.weak_object;
+        // The cycle collector looks through environments and cells as blocks (cycle_desc.rs), whose
+        // releases stay plain.
+        if weak || self.collects_cycles() {
             next.env_traced = self.closures_by_key();
+        }
+        if weak {
             next.weak_envs = !next.env_traced.is_empty();
             let mut classes: Vec<TyId> = (self.facts.vtable_types.iter().copied())
                 .filter(|&t| self.is_class(t))
