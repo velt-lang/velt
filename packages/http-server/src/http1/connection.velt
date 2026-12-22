@@ -17,6 +17,7 @@ import { ReadDeadline } from "../read_deadline";
 import { HttpRequest } from "../request";
 import { HttpResponse } from "../response";
 import { BODY_CHUNKED, BODY_LENGTH } from "./head";
+import { HeadParts } from "./head_parts";
 import { Parser } from "./parser";
 import { Http1Request } from "./request";
 import { Http1Response } from "./response";
@@ -39,6 +40,10 @@ export struct Limits {
   requestMs: i64;
   maxHeaders: i64;
   webSockets: WebSocketKeepAlive | null;
+  /// The server's head parts and byte classes, read in place by all its connections on every
+  /// worker (`shared`: one copy, not one per connection task).
+  parts: shared<HeadParts>;
+  classes: shared<u8[]>;
 }
 
 export async function connection<E>(
@@ -64,9 +69,9 @@ export async function connection<E>(
       return;
     }
   }
-  const parser = new Parser(maxHead, maxBody, limits.maxHeaders);
+  const parser = new Parser(maxHead, maxBody, limits.maxHeaders, limits.classes);
   const req = new Http1Request(parser, conn, idle, limits.requestMs);
-  const res = new Http1Response(conn, stopped, req.head, req.watch);
+  const res = new Http1Response(conn, stopped, req.head, req.watch, limits.parts);
   res.webSockets = limits.webSockets;
   let open = true;
   let rejected = false;
@@ -144,7 +149,7 @@ export async function connection<E>(
         first = false;
       }
       // One clock read per batch: the Date header and the time limits.
-      const now = res.tick();
+      const now = res.date.tick();
       if (headStart < 0) {
         headStart = now;
       }
