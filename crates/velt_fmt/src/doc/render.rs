@@ -78,7 +78,12 @@ impl<'d> Renderer<'d> {
 
     fn step(&mut self, cmd: Cmd<'d>) {
         match cmd.doc.node() {
-            Node::Nil | Node::BreakParent | Node::KeepStart | Node::KeepEnd => {}
+            Node::Nil
+            | Node::BreakParent
+            | Node::KeepStart
+            | Node::KeepEnd
+            | Node::KeepNext
+            | Node::OwnLine => {}
             Node::FreshLine => {
                 let line = self.out.rsplit('\n').next().unwrap_or("");
                 if !line.trim_start().is_empty() || !self.suffixes.is_empty() {
@@ -258,7 +263,9 @@ fn fits_stack<'d>(
             | Node::BreakParent
             | Node::LineSuffix(_)
             | Node::KeepStart
-            | Node::KeepEnd => {}
+            | Node::KeepEnd
+            | Node::KeepNext
+            | Node::OwnLine => {}
             Node::FreshLine => return true,
             Node::Text(s) => match s.find('\n') {
                 Some(nl) => return width - text_width(&s[..nl]) >= 0,

@@ -18,7 +18,7 @@ pub(crate) fn keep_lines(doc: &Doc) -> Option<Doc> {
         failed: false,
     };
     let out = k.walk(doc, false);
-    (!k.failed && !k.state.active).then_some(out)
+    (!k.failed && !k.state.active && !k.state.next).then_some(out)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -32,6 +32,8 @@ struct State {
     /// An end-of-line comment waits for the end of the line: the next line break stays one, or
     /// the comment would move past what follows.
     comment: bool,
+    /// The next line break starts a stretch ([`Node::KeepNext`]).
+    next: bool,
 }
 
 struct Keeper {
@@ -45,7 +47,7 @@ struct Keeper {
 impl Keeper {
     /// `flat`: the enclosing group was entered inside a stretch, so its own lines stay flat.
     fn walk(&mut self, doc: &Doc, flat: bool) -> Doc {
-        if !self.state.active && !flat {
+        if !self.state.active && !self.state.next && !flat {
             if !doc.0.marked {
                 return self.pass(doc);
             }
@@ -66,13 +68,17 @@ impl Keeper {
         match doc.node() {
             Node::Nil => nil(),
             Node::KeepStart => {
-                self.state = State {
-                    active: true,
-                    spaced: true,
-                    line_over: false,
-                    comment: false,
-                };
+                self.start();
                 nil()
+            }
+            Node::KeepNext => {
+                self.failed |= active;
+                self.state.next = true;
+                nil()
+            }
+            Node::Line(_) if self.state.next => {
+                self.start();
+                super::hardline()
             }
             Node::KeepEnd => {
                 self.state.active = false;
@@ -97,7 +103,7 @@ impl Keeper {
                 }
             }
             Node::Group { contents, broken } => {
-                if !active && !doc.0.marked {
+                if !active && !self.state.next && !doc.0.marked {
                     return self.pass(doc);
                 }
                 let contents = self.walk(contents, active);
@@ -107,7 +113,7 @@ impl Keeper {
                 }
             }
             Node::Conditional(states) => self.conditional(doc, states),
-            Node::Fill(parts) if active || doc.0.marked => {
+            Node::Fill(parts) if active || self.state.next || doc.0.marked => {
                 let parts = parts.iter().map(|p| self.walk(p, flat)).collect();
                 match active {
                     true => concat(parts),
@@ -134,12 +140,27 @@ impl Keeper {
             }
             Node::BreakParent if active => nil(),
             Node::BreakParent => doc.clone(),
+            Node::OwnLine if active || flat => {
+                self.failed |= active;
+                self.state.line_over = true;
+                self.state.comment = false;
+                super::fresh_line()
+            }
+            Node::OwnLine => nil(),
             // The line of a stretch starts after its comment, so this comes before one.
             Node::FreshLine => {
                 self.failed |= active;
                 doc.clone()
             }
         }
+    }
+
+    fn start(&mut self) {
+        self.state = State {
+            active: true,
+            spaced: true,
+            ..State::default()
+        };
     }
 
     fn line_break(&mut self) -> Doc {
@@ -188,7 +209,7 @@ impl Keeper {
         if self.state.active {
             return states.first().map_or_else(nil, |s| self.walk(s, true));
         }
-        if !doc.0.marked {
+        if !self.state.next && !doc.0.marked {
             return self.pass(doc);
         }
         let before = self.state;

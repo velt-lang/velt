@@ -34,7 +34,9 @@ use std::collections::HashSet;
 use velt_syntax::ast::Module;
 
 use crate::comments::{Comment, Comments};
-use crate::doc::{cat, concat, fresh_line, hardline, keep_end, keep_start, nil, text, Doc};
+use crate::doc::{
+    cat, concat, fresh_line, hardline, keep_end, keep_next, keep_start, nil, own_line, text, Doc,
+};
 use crate::safety::KeptLine;
 
 /// Builds the document for one source file.
@@ -94,6 +96,7 @@ impl<'a> Printer<'a> {
         // The rule wants the comment on lines of its own.
         let fresh = match comments.first() {
             Some(c) if !start.is_nil() && self.starts_line(c.lo) => fresh_line(),
+            Some(c) if c.needs_newline() && self.starts_line(c.lo) => own_line(),
             _ => nil(),
         };
         let parts: Vec<Doc> = comments
@@ -127,6 +130,15 @@ impl<'a> Printer<'a> {
         match comment {
             Some(c) if self.kept_lines.iter().any(|l| above(c, l)) => keep_start(),
             _ => nil(),
+        }
+    }
+
+    /// [`keep_after`](Self::keep_after) for a comment at the end of a list or block, whose
+    /// closing bracket starts the line.
+    fn keep_below(&self, comment: Option<&Comment>) -> Doc {
+        match self.keep_after(comment).is_nil() {
+            true => nil(),
+            false => keep_next(),
         }
     }
 

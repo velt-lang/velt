@@ -22,7 +22,7 @@ pub(crate) struct Doc(Rc<Inner>);
 struct Inner {
     node: Node,
     breaks: bool,
-    /// Contains a [`Node::KeepStart`] or [`Node::KeepEnd`].
+    /// Contains a [`Node::KeepStart`], [`Node::KeepEnd`] or [`Node::KeepNext`].
     marked: bool,
 }
 
@@ -68,24 +68,33 @@ pub(crate) enum Node {
     BreakParent,
     /// A newline, unless nothing but indentation is on the line yet.
     FreshLine,
+    /// Before a comment that has its lines to itself: prints nothing, but a break after a kept
+    /// line, which has none of its own left ([`keep_lines`]).
+    OwnLine,
     /// What follows stays on one line up to the next [`Node::KeepEnd`] ([`keep_lines`], which
     /// replaces both).
     KeepStart,
     KeepEnd,
+    /// [`Node::KeepStart`] at the next line break, which stays one: before the `)` or `}` that
+    /// follows a comment at the end of a list or a block.
+    KeepNext,
 }
 
 impl Node {
     fn marked(&self) -> bool {
         match self {
-            Node::KeepStart | Node::KeepEnd => true,
+            Node::KeepStart | Node::KeepEnd | Node::KeepNext => true,
             Node::Concat(parts) | Node::Conditional(parts) | Node::Fill(parts) => {
                 parts.iter().any(|d| d.0.marked)
             }
             Node::Indent(d) | Node::LineSuffix(d) | Node::Group { contents: d, .. } => d.0.marked,
             Node::IfBreak { broken, flat } => broken.0.marked || flat.0.marked,
-            Node::Nil | Node::Text(_) | Node::Line(_) | Node::BreakParent | Node::FreshLine => {
-                false
-            }
+            Node::Nil
+            | Node::Text(_)
+            | Node::Line(_)
+            | Node::BreakParent
+            | Node::FreshLine
+            | Node::OwnLine => false,
         }
     }
 }
@@ -255,6 +264,11 @@ pub(crate) fn fresh_line() -> Doc {
     Doc::new(Node::FreshLine, true)
 }
 
+/// See [`Node::OwnLine`].
+pub(crate) fn own_line() -> Doc {
+    Doc::new(Node::OwnLine, false)
+}
+
 /// Starts a stretch that stays on one line (see [`Node::KeepStart`]).
 pub(crate) fn keep_start() -> Doc {
     Doc::new(Node::KeepStart, false)
@@ -263,6 +277,11 @@ pub(crate) fn keep_start() -> Doc {
 /// Ends it.
 pub(crate) fn keep_end() -> Doc {
     Doc::new(Node::KeepEnd, false)
+}
+
+/// See [`Node::KeepNext`].
+pub(crate) fn keep_next() -> Doc {
+    Doc::new(Node::KeepNext, false)
 }
 
 /// `docs` separated by `sep`.

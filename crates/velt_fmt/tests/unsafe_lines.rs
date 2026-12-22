@@ -124,6 +124,17 @@ const STATEMENTS: &[&str] = &[
     "@Sconst x = [...@U, @N];",
     "@Sconst x = @U, y = @U;",
     "@Sf(@U, @U, @U);",
+    // A comment before a later variable of a declaration is that one's.
+    "let a = 1,\n@Sb = @U;",
+    "@Slet a = @U,\n@Sb = @U, /* c */ c = @N;",
+    "const a = @N, // why\n@S{ b, c } = f(@N, @U);",
+    "const a = @N, b = f(\n@S@U, @N);",
+    "@Sfor (let a = 1,\n@Sb = @U; a < b; a++) f(a);",
+    // A comment on a line of its own after the kept one.
+    "@Sf(@U,\n/* the size */\n@N, @N);",
+    "@Sf(@N, @U,\n// the size\n@N, @N);",
+    "@Sconst x = [@U,\n/* the size */\n@N, { a: @N }];",
+    "@Sconst x = (@U)[\n@S@U];",
     "@Sif (@U) { f(@N); }",
     "@Sif (@N && @U) { f(@N); } else { g(); }",
     "@Sif (@N) { f(@U); }",
@@ -176,6 +187,7 @@ const ITEMS: &[&str] = &[
     "@S@logged(@N) unsafe function f(p: i64): i64 { return p; }",
     "@Sexport function f(p: @N) { return @U; }",
     "@Sconst a = @N; function f() { return @U; }",
+    "export const a = 1,\n@Sb = @U;",
     "enum E {\n@SA = @U,\nB = 2,\n}",
 ];
 
@@ -253,6 +265,125 @@ fn in_items_and_members() {
 #[test]
 fn in_jsx() {
     check_all(JSX, |s| format!("function f() {{\n{s}\n}}\n"));
+}
+
+/// Deterministic xorshift generator.
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+
+    /// What stands between two parts: usually nothing, else a line break or a comment.
+    fn gap(&mut self) -> &'static str {
+        match self.below(24) {
+            0 => "\n",
+            1 => " /* c */ ",
+            2 => " // c\n",
+            3 => "\n/* c */\n",
+            4 => "\n// c\n",
+            5 | 6 => "\n// SAFETY: s\n",
+            _ => "",
+        }
+    }
+
+    fn name(&mut self) -> String {
+        let len = match self.below(4) {
+            0 => 5 + self.below(60),
+            _ => 1 + self.below(8),
+        };
+        "n".repeat(len)
+    }
+
+    fn args(&mut self, depth: usize) -> String {
+        let mut out = String::new();
+        for i in 0..1 + self.below(3) {
+            let comma = if i > 0 { "," } else { "" };
+            let (gap, e) = (self.gap(), self.expr(depth));
+            out += &format!("{comma} {gap}{e}{}", self.gap());
+        }
+        out
+    }
+
+    fn expr(&mut self, depth: usize) -> String {
+        if depth == 0 {
+            return self.name();
+        }
+        let d = depth - 1;
+        let g = self.gap();
+        match self.below(17) {
+            0..=4 => format!("unsafe {{ {g}{} }}", self.expr(d)),
+            5 | 6 => format!("{}({})", self.name(), self.args(d)),
+            7 => format!("({}) =>{g} f({})", self.name(), self.args(d)),
+            8 => format!("(x) => {{ {g}return {}; }}", self.expr(d)),
+            9 => format!("{{ a: {g}{}, {} b: 1 }}", self.expr(d), self.gap()),
+            10 => format!("[{}]", self.args(d)),
+            11 => format!("({g}{})", self.expr(d)),
+            12 => format!("(c ? {g}{} : {}{})", self.expr(d), self.gap(), self.expr(d)),
+            13 => format!("({} +{g} {})", self.expr(d), self.expr(d)),
+            14 => format!("`t ${{{}}} u`", self.expr(d)),
+            15 => format!("await f({})", self.args(d)),
+            _ => format!("n.a({}).b({}).c()", self.args(d), self.args(d)),
+        }
+    }
+
+    fn statement(&mut self) -> String {
+        let (e, g) = (self.expr(3), self.gap());
+        match self.below(9) {
+            0..=2 => format!("const x ={g} {e};"),
+            3 => format!("let a = {e},{g} b = {};", self.expr(2)),
+            4 => format!("return {e};"),
+            5 => format!("this.x ={g} {e};"),
+            6 => format!("if ({g}{e}) {{ {} return {}; }}", self.gap(), self.expr(2)),
+            7 => format!("f({g}{e});"),
+            _ => format!("for (const x of {g}{e}) {{ f(x); }}"),
+        }
+    }
+}
+
+/// Statements put together at random, with line breaks and comments between their parts: no
+/// unsafe code loses its comment, and formatting twice changes nothing. A few are refused: a
+/// comment inside a template literal (kept as written) for code after it, and a chain of calls
+/// broken before such code. `VELT_FMT_RANDOM` sets how many are made.
+#[test]
+fn in_statements_made_at_random() {
+    let (mut rng, mut failures, mut covering, mut refused) = (Rng(0x5559), vec![], 0, 0);
+    let count = std::env::var("VELT_FMT_RANDOM").map_or(1500, |n| n.parse().expect("a number"));
+    for _ in 0..count {
+        let first = ["", "// SAFETY: s\n", "// SAFETY: s\n"][rng.below(3)];
+        let src = format!("async function f() {{\n{first}{}\n}}\n", rng.statement());
+        let before = covered(&src);
+        if !common::parses(&src) || !before.contains(&true) {
+            continue;
+        }
+        covering += 1;
+        let out = match format_source(&src) {
+            Ok(out) => out,
+            Err(_) => {
+                refused += 1;
+                continue;
+            }
+        };
+        let lost = (before.iter().zip(covered(&out))).any(|(b, a)| *b && !a);
+        let failed = match common::check(&src) {
+            Err(e) => Some(e),
+            Ok(()) if lost => Some("lost its comment".to_string()),
+            Ok(()) => None,
+        };
+        if let Some(e) = failed {
+            failures.push(format!("{e}\nfrom:\n{src}to:\n{out}"));
+        }
+    }
+    assert!(
+        failures.is_empty() && covering > count / 5 && refused * 100 <= covering,
+        "{} of {covering} ({refused} refused):\n{}",
+        failures.len(),
+        failures.join("\n----\n")
+    );
 }
 
 #[test]
