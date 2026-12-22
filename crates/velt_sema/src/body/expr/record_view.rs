@@ -230,7 +230,7 @@ impl FnCx<'_, '_> {
 impl FnCx<'_, '_> {
     /// The key of `r["name"]` (or `r[k]` with a variable `k` of a string literal type), as the
     /// identifier `r.name` would have, when `t` is a record view.
-    fn view_key(&mut self, t: TyId, index: &ast::Expr) -> Option<ast::Ident> {
+    pub(super) fn view_key(&mut self, t: TyId, index: &ast::Expr) -> Option<ast::Ident> {
         self.cx.record_view(t)?;
         if let Some(id) = literal_key(index) {
             return Some(id);

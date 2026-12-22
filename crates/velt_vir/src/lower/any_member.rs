@@ -150,7 +150,7 @@ impl Cx<'_> {
     }
 
     /// Can glue box a value of `t` (`any_box_into`)? Types sema unpacks before boxing (unions,
-    /// literal and enum types) and interface values are not reached yet.
+    /// literal and enum types) and generic function values are not reached yet.
     pub(super) fn any_boxable(&self, t: TyId) -> bool {
         if self.is_dynamic(t) {
             return true;
@@ -182,6 +182,9 @@ impl Cx<'_> {
             // A promise, boxed as it is (any_await.rs): a field, element or result read through
             // `any` (#924). Only where the executor runs: a program with no async code holds none.
             TyKind::Promise(..) => self.executor_loaded(),
+            // An interface value (`{ get st() { … } }` of an object type is one too): the object
+            // it holds.
+            TyKind::Dyn(..) => !self.is_dynamic(t) && !self.is_generic_fn_value(t),
             TyKind::Adt(d, args) => match self.hir.def(*d) {
                 hir::Def::Adt(_) => true,
                 // A union whose members are boxable (`string | symbol`, an element of the keys
@@ -319,6 +322,13 @@ impl FnLower<'_, '_> {
                     },
                     _ => ice(format_args!("a union member without one payload boxed")),
                 });
+            }
+            // The object an interface value holds, as `ToDyn` of one.
+            TyKind::Dyn(..) => {
+                let any = self.cx.any_ty();
+                let v = self.make_dyn_any(v, t, any);
+                let v = self.take_owned(v);
+                self.assign(out.clone(), Rvalue::Use(v));
             }
             _ => self.any_box_raw(v, t, out),
         }
