@@ -35,7 +35,8 @@ impl FnCx<'_, '_> {
     /// `number | undefined` and a `string | null`), an array of the union of the elements'
     /// types, as TypeScript infers it. Elements checked so far are in `out`. A literal that
     /// `partial`, the element type expected while a call infers it (`T | false`), has as a member
-    /// is that member, not widened (`[false, 1]` gives `false | number`).
+    /// is that member, not widened (`[false, 1]` gives `false | number`). With an `any` among the
+    /// elements it is an array of `any`s that remember that type (`any_elem`).
     pub(super) fn mixed_array(
         &mut self,
         elems: &[ast::Expr],
@@ -46,6 +47,7 @@ impl FnCx<'_, '_> {
         let mut hs = vec![];
         let mut tys = vec![];
         let mut mixed = false;
+        let mut any = None;
         for (i, e) in elems.iter().enumerate() {
             let member = partial.and_then(|r| self.literal_member(r, e));
             let h = match (out[i].take(), member) {
@@ -55,6 +57,12 @@ impl FnCx<'_, '_> {
                 (None, Some(m)) => self.expr(e, Some(m), Want::Move),
                 (None, None) => self.mixed_elem(e, elem),
             };
+            let h = self.any_right(elem, h, e);
+            if self.is_any(h.ty) && !self.is_any(elem) {
+                any.get_or_insert(h.ty);
+                hs.push(h);
+                continue;
+            }
             tys.push(match member {
                 Some(m) if h.ty == m => m,
                 _ => self.cx.widened(h.ty),
@@ -67,14 +75,12 @@ impl FnCx<'_, '_> {
                 }
             }
         }
-        let elem = if mixed {
-            let u = self.cx.union_of(&tys, false, span);
-            hs = hs.into_iter().map(|h| self.coerce(h, u)).collect();
-            u
-        } else {
-            hs = hs.into_iter().map(|h| self.coerce(h, elem)).collect();
-            elem
+        let elem = match mixed {
+            true => self.cx.union_of(&tys, false, span),
+            false => elem,
         };
+        let elem = self.any_elem(any, elem);
+        let hs = hs.into_iter().map(|h| self.coerce(h, elem)).collect();
         let ty = self.cx.ty.array(elem);
         self.mk(H::ArrayLit(hs), ty, span)
     }
@@ -161,6 +167,7 @@ impl FnCx<'_, '_> {
         // types no other element.
         let promises = self.promise_elems(elem);
         let mut joined = promises.then_some(elem);
+        let mut any = None;
         for (i, e) in elems.iter().enumerate() {
             if matches!(e.kind, ast::ExprKind::Spread(_)) {
                 continue;
@@ -169,6 +176,12 @@ impl FnCx<'_, '_> {
                 true if self.never_valued(elem) => self.expr(e, None, Want::Move),
                 _ => self.mixed_elem(e, elem),
             };
+            let h = self.any_right(elem, h, e);
+            if self.is_any(h.ty) && !self.is_any(elem) {
+                any.get_or_insert(h.ty);
+                plain[i] = Some(h);
+                continue;
+            }
             let t = self.cx.widened(h.ty);
             if promises && nothing_word(e).is_none() {
                 joined = joined.and_then(|j| self.join_promises(j, t));
@@ -181,10 +194,11 @@ impl FnCx<'_, '_> {
         if let Some(j) = joined {
             return j;
         }
-        if tys.len() == 1 {
-            return elem;
-        }
-        self.cx.union_of(&tys, false, span)
+        let elem = match tys.len() {
+            1 => elem,
+            _ => self.cx.union_of(&tys, false, span),
+        };
+        self.any_elem(any, elem)
     }
 
     /// Is `elem` a function type (or one that may be `null`)? Elements of such an array are

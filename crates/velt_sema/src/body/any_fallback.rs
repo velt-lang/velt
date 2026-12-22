@@ -408,6 +408,16 @@ impl FnCx<'_, '_> {
         (self.coerce(left, any), r, Some(any))
     }
 
+    /// The element type of an array literal whose other elements are `elem`s, with an element of
+    /// type `any` (`["x", a]`): that `any`, which remembers `elem`, as TypeScript's `any[]`. Where
+    /// `x || a` would convert `a` (`keeps_any`), it converts here too.
+    pub(super) fn any_elem(&mut self, any: Option<TyId>, elem: TyId) -> TyId {
+        match any {
+            Some(any) if self.keeps_any(elem) => self.any_or(any, elem),
+            _ => elem,
+        }
+    }
+
     /// The right operand `r`, checked from `rhs`, of a left one of type `left`, as the `any` it
     /// is where it was converted to an expected type (`unconverted_any`).
     pub(super) fn any_right(&mut self, left: TyId, r: hir::Expr, rhs: &ast::Expr) -> hir::Expr {
