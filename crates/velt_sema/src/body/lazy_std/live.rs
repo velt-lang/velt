@@ -144,6 +144,13 @@ pub(crate) struct Live {
     std_noted: FxHashSet<String>,
     /// Live definitions with such a block whose name isn't noted yet, walked again once it is.
     std_guarded: Vec<(String, DefId)>,
+    /// Live code may hold an overload set as an `any`, and the definitions walked without the
+    /// functions of the sets they make ([`sets`]).
+    sets_held: bool,
+    /// Generic code puts a value of a type parameter into an `any`, and a type argument has a
+    /// set in it ([`sets::note_held`]).
+    sets_generic: (bool, bool),
+    sets_left: Vec<DefId>,
     /// With [`Live::units`], the modules lazy std would have loaded so far
     /// ([`walk_units_program`]; empty: every module). A std unit has every module's extensions
     /// and implementations, lazy std only those of the modules it loaded: the others' methods
@@ -233,6 +240,12 @@ struct Walk {
     std_noted: Vec<String>,
     /// Its definitions with an `if (stdUsed(name) …)` block it left out, not noted when walked.
     std_guarded: Vec<(String, DefId)>,
+    /// The type arguments it gives ([`sets`]).
+    targs: Vec<TyId>,
+    /// Its definitions making an overload set, whose function it left out ([`sets`]).
+    sets_left: Vec<DefId>,
+    /// It reads the function of a set.
+    set_read: bool,
     /// The last type added to `types` (a body repeats the same type many times in a row).
     last_type: Option<TyId>,
 }
@@ -404,6 +417,7 @@ fn walk_set(cx: &mut Ctx) {
             }
             let start = w.start();
             let thrown = w.thrown.len();
+            let (formats, targs, prints) = (w.formats.len(), w.targs.len(), w.prints.len());
             if !walk_def(cx, d, &mut w) {
                 pending.push(d);
                 continue;
@@ -411,7 +425,15 @@ fn walk_set(cx: &mut Ctx) {
             roots::forget_own_atomic(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);
             extra_keys::note_dynamic(cx, d, &mut w, start.2);
-            if program_code(cx, d) {
+            let program = program_code(cx, d);
+            let boxed = sets::boxed(cx, &w, (start.2, prints));
+            sets::note_held(
+                cx,
+                (&w.formats[formats..], &boxed),
+                &w.targs[targs..],
+                program,
+            );
+            if program {
                 w.promises = w.promises
                     || cx.lazy.live.promises
                     || super::share_off::holds_promise(cx, &w.types[start.0..], &mut no_promise);
@@ -495,6 +517,7 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     cx.lazy.live.module_state |= w.module_state;
     cx.lazy.live.ifaces.extend(w.ifaces);
     note_std_uses(cx, w.std_noted, w.std_guarded);
+    sets::note_left(cx, w.sets_left, w.set_read);
     class_methods::note_texts(cx, &w.texts);
     let bound = match w.stub_calls.is_empty() {
         true => FxHashMap::default(),
@@ -737,6 +760,8 @@ fn defaults(cx: &mut Ctx, d: DefId) {
         }
     }
     cx.lazy.live.texts.extend(&w.texts);
+    let boxed = sets::boxed(cx, &w, (0, 0));
+    sets::note_held(cx, (&w.formats, &boxed), &w.targs, true);
     evaluate(cx, &w);
     add_walk(cx, w);
 }
@@ -766,6 +791,8 @@ pub(crate) use extra_keys::has_keyed_types;
 use impls::live_impls;
 use roots::seed;
 use roots::{kind_bit, DYNAMIC};
+#[path = "live_sets.rs"]
+mod sets;
 #[path = "live_units.rs"]
 mod units_walk;
 #[path = "live_walk.rs"]

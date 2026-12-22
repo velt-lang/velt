@@ -641,6 +641,19 @@ impl FnCx<'_, '_> {
                 }
             }
             TyKind::FnPtr { rest: false, .. } => return self.fn_member_test(x, owned, m, span),
+            // An overload set: any function, converted to it (`dynamic_as_set`).
+            _ if self.cx.is_overload_set(m) => {
+                self.note_fn_views(m, span);
+                let str_ = self.cx.ty.str_;
+                let x = read(self);
+                let t = self.intrinsic(Intrinsic::AnyTypeof, vec![x], str_, span);
+                let kind = H::Binary {
+                    op: hir::BinOp::Eq,
+                    lhs: Box::new(t),
+                    rhs: Box::new(self.str_lit("function", span)),
+                };
+                self.mk(kind, b, span)
+            }
             // The promise member: the value's table is a promise's (#924).
             TyKind::Promise(..) => {
                 let x = read(self);

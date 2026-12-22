@@ -120,6 +120,7 @@ impl FnCx<'_, '_> {
         // such a field.
         matches!(self.cx.ty.kind(p), TyKind::FnPtr { .. })
             || self.cx.generic_sig(p).is_some()
+            || self.cx.is_overload_set(p)
             || matches!(
                 self.cx.dynamic(p),
                 Some(crate::any::Dynamic::Function | crate::any::Dynamic::Any)
@@ -127,6 +128,6 @@ impl FnCx<'_, '_> {
     }
 
     fn callable_member(&self, m: hir::TyId) -> bool {
-        matches!(self.cx.ty.kind(m), TyKind::FnPtr { .. })
+        matches!(self.cx.ty.kind(m), TyKind::FnPtr { .. }) || self.cx.is_overload_set(m)
     }
 }

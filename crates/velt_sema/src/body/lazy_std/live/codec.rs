@@ -10,7 +10,7 @@ crate::units::codec::structs! {
         ref_atomic, opened,
         waiting, texts, dynamic_classes, finishing, present, extra_targets, any_written, makes_proxies, assumed, late, demanded, int_text,
         prints_float, prints_containers, tasks, module_state, promises, host_text, std_noted,
-        std_guarded,
+        std_guarded, sets_held, sets_generic, sets_left,
         units, units_loaded,
     }
 }

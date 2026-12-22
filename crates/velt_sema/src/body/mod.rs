@@ -507,6 +507,9 @@ pub(crate) struct FnCx<'a, 'm> {
     pub asserted_fn: Option<Span>,
     /// The object literal being checked as the operand of a type assertion (`member_cast`):
     /// its values convert to the fields' types as assertions do (`asserted_field`).
+    /// A conversion to an overload set, made in a closure of its own where no frame holds its
+    /// temporaries, is written with `as` (`overload_set_casts.rs` `in_frame`).
+    pub framed_cast: bool,
     pub asserted_lit: Option<Span>,
     /// Names read before their later declaration in the block, already reported
     /// (`forward_consts::report_early_reads`): not reported again as not found.
@@ -625,6 +628,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             this_fn_forwarding: vec![],
             program_valued_ifaces: vec![],
             asserted_fn: None,
+            framed_cast: false,
             asserted_lit: None,
             early_reads: vec![],
             kept_option_casts: vec![],
