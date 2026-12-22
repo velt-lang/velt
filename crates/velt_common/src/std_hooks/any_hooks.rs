@@ -88,9 +88,9 @@ macro_rules! with_any_hooks {
             extra_new => lang_hooks_extra_keys, "extraNew", sig((move string, move any) -> ExtraKeys), lowered, constructs(ExtraKeys);
             /// `(e, key)`: that key deleted through `any`.
             extra_delete => lang_hooks_extra_keys, "extraDelete", sig((&mut ExtraKeys, move string) -> void), lowered, constructs(ExtraKeys);
-            /// `(e, own, have)`: all the keys of the object, whose type's names are `own` (each
-            /// followed by a NUL) and which has the fields `have`.
-            extra_key_names => lang_hooks_extra_keys, "extraKeyNames", sig((&ExtraKeys, &string, &[string]) -> [string]), lowered, constructs(ExtraKeys);
+            /// `(e, own, have)`: all the keys of the object, whose type's fields are named `own`
+            /// and which has the fields `have`.
+            extra_key_names => lang_hooks_extra_keys, "extraKeyNames", sig((&ExtraKeys, &[string], &[string]) -> [string]), lowered, constructs(ExtraKeys);
             /// `(n)`: the text of a number used as a key.
             extra_key_text => lang_hooks_extra_keys, "extraKeyText", sig((f64) -> string), lowered, constructs(ExtraKeys);
             /// The source of a record view (`velt_vir` `record_view.rs`): the object an `any` held.

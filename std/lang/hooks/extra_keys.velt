@@ -18,16 +18,20 @@ class KeyList {
   values: any[] = [];
   /** The source's own keys that were deleted. */
   gone: string[] = [];
+}
 
-  /** The index of the written key `key`, or -1. */
-  find(key: string): i64 {
-    for (let i = 0; i < this.names.length; i++) {
-      if (this.names[i] === key) {
-        return i as i64;
-      }
+/**
+ * The index of `key` in `names`, or -1. A loop of its own: this module's code is checked in every
+ * program that keeps such keys, and `includes`, `sort` or a string's `indexOf` would bring in
+ * more code to check than all of it.
+ */
+function indexIn(names: string[], key: string): i64 {
+  for (let i = 0; i < names.length; i++) {
+    if (names[i] === key) {
+      return i as i64;
     }
-    return -1;
   }
+  return -1;
 }
 
 /**
@@ -59,19 +63,6 @@ export function extraFrom(src: any): ExtraKeys {
   return new ExtraKeys(src);
 }
 
-/** Is `key` among the names in `own`, each followed by a NUL? */
-function listed(own: string, key: string): bool {
-  let at: i64 = 0;
-  while (at < (own.length as i64)) {
-    const end = own.indexOf("\0", at);
-    if (end - at === (key.length as i64) && own.startsWith(key, at)) {
-      return true;
-    }
-    at = end + 1;
-  }
-  return false;
-}
-
 /**
  * Where key `key`, which is no member of the type, is among `e`'s: its index among those written,
  * -2 for one of the source's, -1 for none.
@@ -79,11 +70,11 @@ function listed(own: string, key: string): bool {
 export function extraIndex(e: ExtraKeys, key: string): i64 {
   const list = e.list;
   if (list !== null) {
-    const i = list.find(key);
+    const i = indexIn(list.names, key);
     if (i >= 0) {
       return i;
     }
-    if (list.gone.includes(key)) {
+    if (indexIn(list.gone, key) >= 0) {
       return -1;
     }
   }
@@ -104,7 +95,7 @@ export function extraRead(src: any, key: string): any {
 /** `x.k = value` through `any` of key `key` of an object that has `e`: written, or added last. */
 export function extraPut(e: ExtraKeys, key: string, value: any) {
   const list = e.changes();
-  const i = list.find(key);
+  const i = indexIn(list.names, key);
   if (i >= 0) {
     list.values[i as usize] = value;
     return;
@@ -123,12 +114,12 @@ export function extraNew(key: string, value: any): ExtraKeys {
 /** `delete x.k` through `any` of key `key` of `e`, which has it. */
 export function extraDelete(e: ExtraKeys, key: string) {
   const list = e.changes();
-  const i = list.find(key);
+  const i = indexIn(list.names, key);
   if (i >= 0) {
     list.names.splice(i, 1);
     list.values.splice(i, 1);
   }
-  if (e.src !== undefined && Object.hasOwn(e.src, key) && !list.gone.includes(key)) {
+  if (e.src !== undefined && indexIn(list.gone, key) < 0 && indexIn(Object.keys(e.src), key) >= 0) {
     list.gone.push(key);
   }
 }
@@ -136,27 +127,28 @@ export function extraDelete(e: ExtraKeys, key: string) {
 /**
  * `Object.keys` through `any` of an object that has `e`: the source's keys, in its order, but for
  * those deleted, then the others the object has. `have`: the keys of its type's fields it has now,
- * `own`: the names of all its type's fields, each followed by a NUL.
+ * `own`: the names of all its type's fields.
  */
-export function extraKeyNames(e: ExtraKeys, own: string, have: string[]): string[] {
+export function extraKeyNames(e: ExtraKeys, own: string[], have: string[]): string[] {
   const out: string[] = [];
   const list = e.list;
   if (e.src !== undefined) {
     for (const k of Object.keys(e.src)) {
-      const kept = listed(own, k) ? have.includes(k) : list === null || !list.gone.includes(k);
+      const kept =
+        indexIn(own, k) >= 0 ? indexIn(have, k) >= 0 : list === null || indexIn(list.gone, k) < 0;
       if (kept) {
         out.push(k);
       }
     }
   }
   for (const k of have) {
-    if (!out.includes(k)) {
+    if (indexIn(out, k) < 0) {
       out.push(k);
     }
   }
   if (list !== null) {
     for (const k of list.names) {
-      if (!out.includes(k)) {
+      if (indexIn(out, k) < 0) {
         out.push(k);
       }
     }
@@ -166,25 +158,40 @@ export function extraKeyNames(e: ExtraKeys, own: string, have: string[]): string
 
 /** `keys` as Node lists an object's: array indexes first, in ascending order. */
 function indexesFirst(keys: string[]): string[] {
-  const indexes: number[] = [];
-  const names: string[] = [];
+  const out: string[] = [];
+  const indexes: f64[] = [];
   for (const k of keys) {
-    const n = Number(k);
-    if (n >= 0 && n < 4294967295 && Math.trunc(n) === n && `${n}` === k) {
-      indexes.push(n);
-    } else {
-      names.push(k);
+    const n = arrayIndex(k);
+    if (n < 0) {
+      continue;
+    }
+    // In its place among those before it.
+    out.push(k);
+    indexes.push(n);
+    let i: usize = indexes.length - 1;
+    while (i > 0 && indexes[i - 1] > n) {
+      indexes[i] = indexes[i - 1];
+      out[i] = out[i - 1];
+      i--;
+    }
+    indexes[i] = n;
+    out[i] = k;
+  }
+  if (indexes.length === 0) {
+    return keys;
+  }
+  for (const k of keys) {
+    if (arrayIndex(k) < 0) {
+      out.push(k);
     }
   }
-  indexes.sort((a, b) => a - b);
-  const out: string[] = [];
-  for (const n of indexes) {
-    out.push(`${n}`);
-  }
-  for (const k of names) {
-    out.push(k);
-  }
   return out;
+}
+
+/** The array index `key` is the text of (`"7"`, not `"07"`), or -1. */
+function arrayIndex(key: string): f64 {
+  const n = Number(key);
+  return n >= 0 && n < 4294967295 && `${n}` === key && n % 1 === 0 ? n : -1;
 }
 
 /** The text of the number `n` used as a key: `x[5]` is `x["5"]`. */
