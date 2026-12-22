@@ -368,7 +368,8 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
     // gives it back at its end, sched_blocking.velt); the end of a panic's mark of a thread
     // already ending the process (panic.velt `EXITING`), as the program's own panics read it; and
     // where the thread's last error was thrown (thrown_at.velt), which an uncaught error's report
-    // reads, as the program's own throws write it.
+    // reads, as the program's own throws write it; and which worker the thread is
+    // (worker_here.velt), which the cycle collector asks on a native target.
     (
         EXECUTOR,
         &[
@@ -377,6 +378,7 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
             "std/lang/hooks/process",
             "std/lang/hooks/rw_self",
             "std/lang/hooks/thrown_at",
+            "std/lang/hooks/worker_here",
             "std/lang/string/positions",
         ],
     ),
