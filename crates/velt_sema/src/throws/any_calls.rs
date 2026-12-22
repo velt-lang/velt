@@ -320,7 +320,7 @@ impl Ctx<'_> {
         if again {
             crate::timings::mark("mark: any_calls started over without the flag");
         }
-        again.then(|| super::FnTypeSeeds::without_any_calls(&sites.seeds))
+        again.then(|| super::FnTypeSeeds::without_any_calls(&sites.found))
     }
 }
 

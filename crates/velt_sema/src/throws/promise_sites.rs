@@ -133,8 +133,52 @@ impl Ctx<'_> {
             self.fn_sites.any_promises = true;
         }
         let from = self.ty.promise_rejecting(t, any);
-        if from != p && self.any_calls_now() {
-            self.seed_promise_site(from, p);
+        let outside = self.rejection_error(p);
+        let outside = self.error_outside(outside, Some(any)).is_some();
+        if !outside || !self.any_calls_now() {
+            return;
+        }
+        // A site that has `any`'s errors in this check already, where this value's type has not
+        // (`x ?? a.f()`, typed as `x` is): its type is another one's, which is not known.
+        let had = (self.target_site(p)).is_some_and(|s| {
+            let set = self.fn_sites.seeds.sites.get(&s).cloned();
+            let any = self.port_thrown(any);
+            any.is_some_and(|a| set.is_some_and(|v| v.contains(&a)))
+        });
+        if (!self.seed_promise_site(from, p) || had) && user {
+            let closure = self.fn_sites.closure_return;
+            self.fn_sites.any_loose.push((closure, p));
+        }
+    }
+
+    /// The promises held as `any` that this check converted to a `Promise<T>` with no site known
+    /// for it (a field of an object that is returned, the right side of `??`, a closure in a
+    /// field or an array: [`Self::seed_any_promise`]): every `Promise<T>` of that type written
+    /// without an error type takes `any`'s errors, as a function type's site matched by shape
+    /// does. Where that gives errors, the program is checked again without it
+    /// (`Ctx::without_any_calls`).
+    pub(super) fn seed_loose_promises(&mut self) {
+        let loose = std::mem::take(&mut self.fn_sites.any_loose);
+        let Some(any) = self.any_type().filter(|_| !loose.is_empty()) else {
+            return;
+        };
+        // Not in a check with errors: they are the program's, or the next check has none and
+        // finds these again. So a program with a type error is not checked more often for them.
+        let errors = crate::error_count(self) > 0;
+        if errors || self.fn_sites.seeds.any_loose_off || self.fn_sites.is_last() {
+            return;
+        }
+        let types: rustc_hash::FxHashSet<TyId> = (loose.into_iter())
+            .filter(|(c, _)| !c.is_some_and(|c| self.fn_sites.any_bound.contains(&c)))
+            .map(|(_, p)| p)
+            .collect();
+        let sites: Vec<Span> = (self.fn_sites.sites.iter())
+            .filter(|(_, g)| types.contains(g))
+            .map(|(s, _)| *s)
+            .collect();
+        for s in sites {
+            self.seed_site_with(s, any);
+            self.fn_sites.found.any_loose = true;
         }
     }
 
@@ -612,6 +656,7 @@ impl Ctx<'_> {
                 .flatten()
         });
         if let Some(site) = site {
+            self.fn_sites.any_bound.extend(closure);
             for e in errs {
                 if !self.reject_into_site_var(site, e) {
                     self.seed_site_with(site, e);

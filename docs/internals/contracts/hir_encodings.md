@@ -1878,7 +1878,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   uncaught as in another program. A program that converts an `any` to a promise type is one too when a
   value converted to `any` holds a promise that rejects; the `Promise<T>` written without an
   error type an `any` is stored into then takes `any`'s errors (`Ctx::seed_any_promise`,
-  #5489). A comparator of a typed array's `sort` or `toSorted` that
+  #5489). Where the type that takes the promise is not known (a field of a returned object, the
+  right side of `??`, a closure in a field or an array), every `Promise<T>` of that type written
+  without an error type does (`Ctx::seed_loose_promises`); where that gives a compile error, the
+  program is checked again without it. A comparator of a typed array's `sort` or `toSorted` that
   throws `any` through what it calls sorts through `sortDynamic` / `toSortedDynamic`
   (std/prelude/sort.velt), found by a check of the program and applied by the next one. The call
   slots then return 4 (the function threw; `*out` holds its error boxed as an `any`), which a
