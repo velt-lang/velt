@@ -14,7 +14,7 @@ function addTo<T extends G>(b: T, k: number): void {
   b.count = b.count + k;
 }
 function appendTo<T extends G>(b: T, k: number): void {
-  b.items[b.items.length] = k;
+  b.items.push(k);
 }
 function generic(b: G2, n: number): number {
   let t = 0;
