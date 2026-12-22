@@ -1,0 +1,59 @@
+// `JSON.parse` into types with read-only arrays (#5527): as the whole value, in fields, nested,
+// optional, in unions and records, in a recursive interface and through a type parameter; and
+// written back by `JSON.stringify`.
+interface Page {
+  readonly tags: readonly string[];
+  readonly kids: readonly Page[];
+}
+
+interface Maybe {
+  a?: readonly number[];
+  b: (readonly number[]) | null;
+}
+
+type One = string | (readonly number[]) | { readonly k: readonly string[] };
+
+const field = JSON.parse('{"b":["x","y"]}') as { b: readonly string[] };
+console.log("field", field.b.join(), JSON.stringify(field));
+
+const named = JSON.parse('{"b":["x"],"n":1}') as Readonly<{ b: ReadonlyArray<string>; n: number }>;
+console.log("ReadonlyArray", named.b.join(), JSON.stringify(named));
+
+const whole = JSON.parse("[1,2,3]") as readonly number[];
+console.log("whole", whole.length, JSON.stringify(whole));
+
+const annotated: readonly boolean[] = JSON.parse("[true,false]");
+console.log("annotated", annotated.join());
+
+const nested = JSON.parse("[[1,2],[],[3]]") as readonly (readonly number[])[];
+console.log("nested", nested.map((x) => x.length).join(), JSON.stringify(nested));
+
+const page = JSON.parse('{"tags":["a"],"kids":[{"tags":["b","c"],"kids":[]}]}') as Page;
+console.log("recursive", page.kids[0].tags.join(), JSON.stringify(page));
+
+for (const text of ['{"a":[1],"b":null}', '{"b":[2,3]}']) {
+  const m = JSON.parse(text) as Maybe;
+  console.log("optional", m.a?.join(), m.b?.join(), JSON.stringify(m));
+}
+
+for (const text of ['"s"', "[1,2]", '{"k":["z"]}']) {
+  const u = JSON.parse(text) as One;
+  console.log("union", typeof u, Array.isArray(u), JSON.stringify(u));
+}
+
+const record = JSON.parse('{"a":[1,2],"b":[]}') as Record<string, readonly number[]>;
+console.log("record", record["a"].join(), JSON.stringify(record));
+
+const mixed =
+  JSON.parse('{"e":["a","b"],"d":[{"x":1}],"t":["y",2]}') as {
+    e: readonly ("a" | "b")[];
+    d: readonly { x: number }[];
+    t: readonly [string, number];
+  };
+console.log("elements", mixed.e.join(), mixed.d[0].x, mixed.t[1], JSON.stringify(mixed));
+
+function parse<T>(text: string): T {
+  return JSON.parse(text) as T;
+}
+
+console.log("generic", parse<{ b: readonly string[] }>('{"b":["q"]}').b.join());

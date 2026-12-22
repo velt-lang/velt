@@ -241,6 +241,8 @@ fn golden() {
         pending_failures,
         known_failures
     );
+    // Each failure starts `<rel>: `, `<rel> [mode]: ` or `<rel> passes: ` on a line of its own:
+    // scripts/golden-units-failures.py (the nightly's issues per golden) finds them by that.
     if !failures.is_empty() {
         panic!(
             "

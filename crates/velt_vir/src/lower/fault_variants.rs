@@ -29,7 +29,7 @@ impl FnLower<'_, '_> {
         let v = self.cx.std_hook_if_loaded(variant)?;
         let throws = self.cx.call_sig(self.cx.fn_def(v)).1?;
         let to = self.innermost_catch()?;
-        if !self.takes_all(to, throws) || !self.same_modes(def, v) {
+        if !self.takes_error(to, throws) || !self.same_modes(def, v) {
             return None;
         }
         Some(self.call_def(v, vec![], vec![], args))
@@ -45,15 +45,6 @@ impl FnLower<'_, '_> {
             ScopeKind::Uncaught | ScopeKind::CatchesNothing => Some(None),
             _ => None,
         })?
-    }
-
-    /// Can an error of type `to` hold every error of type `from` (each member of a union)?
-    fn takes_all(&mut self, to: TyId, from: TyId) -> bool {
-        let members = self.union_members(from);
-        if members.is_empty() {
-            return self.takes_error(to, from);
-        }
-        members.into_iter().all(|m| self.takes_error(to, m))
     }
 
     /// Do functions `a` and `b` take their parameters the same ways (the hook table holds both

@@ -7,7 +7,8 @@
 
 use velt_sema::hir::{self, DefId, DynMember, DynMemberKind, Nothing, TyId, TyKind};
 
-use super::any_member::{SLOT_APPLY, ST_CLASS_CALL, ST_NOT_FN, ST_OK, ST_UNSUPPORTED};
+use super::any_awaited::Awaits;
+use super::any_member::{ST_CLASS_CALL, ST_NOT_FN, ST_OK, ST_UNSUPPORTED};
 use super::any_proxy::ProxyKey;
 use super::glue::Glue;
 use super::operand::proj;
@@ -298,6 +299,7 @@ impl FnLower<'_, '_> {
     /// results in a scope of their own; every one is moved into a box before returning.
     pub(super) fn any_member_glue(&mut self, g: Glue, args: &[vir::Local], ty: TyId) {
         self.push_scope(super::ScopeKind::Block);
+        self.take_awaited(g, args);
         match (g, args) {
             (Glue::AnyGet, &[d, k, o]) => self.any_get_body(d, k, o, ty),
             (Glue::AnyIndex, &[d, i, o]) => self.any_index_body(d, i, o, ty),
@@ -569,7 +571,6 @@ impl FnLower<'_, '_> {
             return self.any_record_call((data, key, argv, argc, out), ty);
         }
         let outp = self.any_out(out);
-        // A record's function values (later).
         let adt = self
             .plain_adt(ty)
             .filter(|_| self.prelude_record(ty).is_none());
@@ -577,7 +578,8 @@ impl FnLower<'_, '_> {
             self.any_drop_args(argv, 0, argc);
             return self.ret_status(ST_UNSUPPORTED);
         };
-        self.any_subclass_dispatch(Glue::AnyCall, ty, d, &[data, key, argv, argc, out]);
+        let n = self.subclass_count(argc, d);
+        self.any_subclass_dispatch(Glue::AnyCall, ty, d, &[data, key, argv, n, out]);
         self.any_class_call((data, key, argv, argc), (ty, d), &outp);
         let vp = self.any_value_place(data, ty);
         let fields = self.member_fields(d);
@@ -619,20 +621,18 @@ impl FnLower<'_, '_> {
                 let held = Place::local(self.copy_to_temp(v, vt));
                 let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), fty);
                 self.this_fn_method_call((&held, fty, &fd, &fdesc), (data, argv, argc, out), ty);
-                let a = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
-                let a = vec![fd, a[0].clone(), a[1].clone(), a[2].clone()];
-                let p = vec![Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
-                let st = self.any_slot(fdesc, SLOT_APPLY, a, p);
+                let [v, c, o] = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
+                let st = self.any_call_slot((fd, fdesc, None), (v, c, o), Awaits::AsCalled);
                 self.drop_glue(held, fty);
                 self.terminate(Terminator::Return(st));
+            } else if self.may_hold_fn(fty) {
+                self.any_call_held(&vp, (ty, d, i), fty, (argv, argc, out));
             } else {
                 self.any_drop_args(argv, 0, argc);
-                let st = if self.cx.any_boxable(fty) {
-                    ST_NOT_FN
-                } else {
-                    ST_UNSUPPORTED
-                };
-                self.ret_status(st);
+                self.ret_status(match self.cx.any_boxable(fty) {
+                    true => ST_NOT_FN,
+                    false => ST_UNSUPPORTED,
+                });
             }
             self.switch_to(next);
         }
