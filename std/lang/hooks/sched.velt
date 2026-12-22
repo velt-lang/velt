@@ -182,22 +182,19 @@ export function schedPinned(worker: i64): void {
     return;
   }
   const e = exec();
-  const n = m.ld(m.ld(e + t.E_MAIN) + t.E_COUNT);
-  if (worker < 0 || (worker as usize) >= n) {
-    // The runtime's message.
-    panic(
-      `spawn: worker ${worker} is out of range (the runtime has ${n} worker${n === 1 ? "" : "s"})`,
-    );
-  }
+  const at = workers.startUpTo(m.ld(e + t.E_MAIN), worker);
   if (fg.foreign()) {
     // Its spawn is made for worker 0's block, whose own next spawn this pin isn't.
-    fg.pinNext(worker as usize);
+    fg.pinNext(at);
     return;
   }
-  m.st(e + t.E_PIN, (worker as usize) + 1);
+  m.st(e + t.E_PIN, at + 1);
 }
 
-/** `workerCount()`: the workers running (fixed once the executor starts). */
+/**
+ * `workerCount()`: the workers configured (their threads start on demand, sched_workers.velt
+ * `startNext`), or those that run once a thread could not start.
+ */
 export function schedWorkerCount(): u64 {
   return m.ld(m.ld(exec() + t.E_MAIN) + t.E_COUNT) as u64;
 }
