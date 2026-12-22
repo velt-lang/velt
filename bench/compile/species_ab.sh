@@ -12,6 +12,7 @@
 # programs with a `RegExp` and an `Int32Array` subclass. Run rows: those programs,
 # built with `--release`. Prints `row base head change`.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 BASE=${1:?base tree}
 HEAD=${2:?head tree}
 W=${3:-${TMPDIR:-/tmp}/species-ab}

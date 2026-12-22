@@ -8,6 +8,7 @@
 #
 # $OUT is the work directory (default a new temporary one).
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/pinned_zig.sh"
 velt=$1 std=$2 tree=$3
 shift 3
 N=${N:-20}

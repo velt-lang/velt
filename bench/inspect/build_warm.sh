@@ -7,6 +7,7 @@
 #
 #   bench/inspect/build_warm.sh WORK NAME=TREE=VELT ... -- PROGRAM.velt ...
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 WORK=$1; shift
 mkdir -p "$WORK"
 WORK=$(cd "$WORK" && pwd)
