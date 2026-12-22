@@ -261,7 +261,41 @@ pub(crate) fn erase(
             }
         }
     }
+    cx.erasure = Some(Erasure {
+        twins,
+        cache,
+        merged,
+    });
     unique_names(named)
+}
+
+/// What [`erase`] replaced, for the program parts made after it: the `any` table's entries take
+/// a method's defaults and result from its declaration (`crate::any_defaults`).
+#[derive(Clone)]
+pub(crate) struct Erasure {
+    twins: FxHashMap<DefId, (DefId, Option<Vec<TyId>>)>,
+    cache: FxHashMap<TyId, TyId>,
+    merged: crate::union_layouts::Merged,
+}
+
+impl Ctx<'_> {
+    /// `t` as [`erase`] left it in the program.
+    pub(crate) fn erase_type(&mut self, t: TyId) -> TyId {
+        match &mut self.erasure {
+            Some(e) => erase_ty(&mut self.ty, &e.twins, &mut e.cache, t),
+            None => t,
+        }
+    }
+
+    /// The types of `x`, checked before [`erase`], as it left them in the program.
+    pub(crate) fn erase_expr(&mut self, x: &mut crate::hir::Expr) {
+        let Some(e) = &mut self.erasure else {
+            return;
+        };
+        let ty = &mut self.ty;
+        crate::union_layouts::renumber_expr(x, ty, &e.merged);
+        visit::map_expr_types(x, &mut |t| erase_ty(ty, &e.twins, &mut e.cache, t));
+    }
 }
 
 /// Each type's name, when only one name calls it.

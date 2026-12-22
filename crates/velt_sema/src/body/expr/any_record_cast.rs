@@ -71,16 +71,23 @@ impl FnCx<'_, '_> {
         self.any_as_record_read(object, key, optional, exp, want, span)
     }
 
-    /// `(x as Record<K, V>)[k]` read on an `any` `x` (`any_as_record_read`).
+    /// `(x as Record<K, V>)[k]` (`?.[k]`: `optional`) read on an `any` `x` (`any_as_record_read`).
     pub(super) fn any_as_record_index(
         &mut self,
         object: &ast::Expr,
-        index: &ast::Expr,
+        (index, optional): (&ast::Expr, bool),
         exp: Option<TyId>,
         want: Want,
         span: Span,
     ) -> Option<hir::Expr> {
-        self.any_as_record_read(object, AnyRecordKey::Index(index), false, exp, want, span)
+        self.any_as_record_read(
+            object,
+            AnyRecordKey::Index(index),
+            optional,
+            exp,
+            want,
+            span,
+        )
     }
 
     /// `(x as Record<K, V>)[k]` / `.name` read on an `any` `x` (module docs); `None` for another
@@ -105,10 +112,18 @@ impl FnCx<'_, '_> {
             AnyRecordKey::Index(index) => self.view_key(record, index).map(|k| k.name),
         };
         let member = named.and_then(|n| self.cx.record_view_member(record, &n));
+        // `(x as R)?.n` also gives `undefined` for an `x` that is missing.
+        let member = match (member, optional) {
+            (Some(m), true) => Some(self.cx.ty.option_of(m, hir::Nothing::Undefined)),
+            (m, _) => m,
+        };
         let read = match (key, optional) {
-            // `(x as Record<K, V>)?.name`: `x?.name` on the `any`.
+            // `(x as Record<K, V>)?.name`: `x?.name` on the `any` (`?.[k]` too).
             (AnyRecordKey::Name(prop), true) if self.trial_type(x) == self.any_ty() => {
                 self.member(x, prop, true, None, want, span)
+            }
+            (AnyRecordKey::Index(index), true) if self.trial_type(x) == self.any_ty() => {
+                self.index_expr(x, index, true, None, want, span)
             }
             (_, true) => return None,
             (AnyRecordKey::Index(index), false) => {

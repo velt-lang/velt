@@ -174,6 +174,8 @@ pub(crate) struct Ctx<'m> {
     /// lowering. Apart from [`Self::readonly_twins`], which other conversions take as one type
     /// in both directions: only `readonly_nested` converts between these, in one direction.
     pub array_twins: FxHashMap<DefId, DefId>,
+    /// What `crate::readonly::erase` replaced, once it ran.
+    pub erasure: Option<crate::readonly::Erasure>,
     /// The last answer of `key_order_seen::observed`, with the sizes it was computed at.
     pub(crate) key_order_seen: Option<(
         (usize, usize, usize, usize),
