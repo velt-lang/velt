@@ -338,9 +338,6 @@ impl Glue {
             Glue::Drop
             | Glue::ObjDrop
             | Glue::ObjDropDisposed
-            | Glue::CycleDispose
-            | Glue::CycleFields
-            | Glue::CycleFree
             | Glue::QueuedDrop
             | Glue::AnyArrayLoop
             | Glue::DynDrop
@@ -370,6 +367,9 @@ impl Glue {
             Glue::Trace | Glue::TraceIn | Glue::ObjTrace | Glue::WeakBoxTrace => {
                 (vec![Ptr, Ptr, Ptr], Unit)
             }
+            // Called at their address by std with the object as one 64-bit word on every target
+            // (cycles_collect.velt), as wasm32 checks an indirect call's signature.
+            Glue::CycleDispose | Glue::CycleFields | Glue::CycleFree => (vec![U64], Unit),
             Glue::WeakRetain | Glue::WeakRelease => (vec![U64], Unit),
             Glue::AnyTruthy => (vec![Ptr], Bool),
             Glue::AnySame => (vec![Ptr, Ptr, U8], Bool),
@@ -426,9 +426,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::BitsHash => lw.bits_hash_body(args[0], ty),
             Glue::ObjDrop => lw.obj_drop_body(args[0], ty),
             Glue::ObjDropDisposed => lw.obj_drop_disposed_body(args[0], ty),
-            Glue::CycleDispose => lw.cycle_dispose_body(args[0], ty),
-            Glue::CycleFields => lw.cycle_fields_body(args[0], ty),
-            Glue::CycleFree => lw.cycle_free_body(args[0], ty),
+            Glue::CycleDispose | Glue::CycleFields | Glue::CycleFree => {
+                lw.cycle_part_body(g, args[0], ty);
+            }
             Glue::QueuedDrop => lw.queued_drop_body(args[0], ty),
             Glue::AnyArrayLoop => lw.any_array_loop_body(args[0], ty),
             Glue::ObjClone => lw.obj_clone_body(args[0], ty),

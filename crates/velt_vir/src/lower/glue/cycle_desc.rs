@@ -17,8 +17,20 @@ use crate::vir::{
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 impl FnLower<'_, '_> {
+    /// The glue `g` of a descriptor for the object whose address is the word `w`.
+    pub(super) fn cycle_part_body(&mut self, g: Glue, w: vir::Local, ty: TyId) {
+        let obj = self.temp(vir::Ty::Ptr);
+        let at = self.cast_to(Operand::Copy(Place::local(w)), vir::Ty::U64, vir::Ty::Ptr);
+        self.assign(Place::local(obj), Rvalue::Use(at));
+        match g {
+            Glue::CycleDispose => self.cycle_dispose_body(obj, ty),
+            Glue::CycleFields => self.cycle_fields_body(obj, ty),
+            _ => self.cycle_free_body(obj, ty),
+        }
+    }
+
     /// `Glue::CycleDispose`: the user's `[Symbol.dispose]()`, for a class that has one.
-    pub(super) fn cycle_dispose_body(&mut self, obj: vir::Local, ty: TyId) {
+    fn cycle_dispose_body(&mut self, obj: vir::Local, ty: TyId) {
         self.call_dispose_hook(Operand::Copy(Place::local(obj)), ty);
         self.terminate(Terminator::Return(unit()));
     }
@@ -26,7 +38,7 @@ impl FnLower<'_, '_> {
     /// `Glue::CycleFields`: what a view gives up (`leave_views`), then the fields of `ObjDrop`, one
     /// after the other, the block kept. A panic
     /// out of a field's drop during a collection is step E's (cycles.md).
-    pub(super) fn cycle_fields_body(&mut self, obj: vir::Local, ty: TyId) {
+    fn cycle_fields_body(&mut self, obj: vir::Local, ty: TyId) {
         let p = Place::local(obj);
         self.leave_views(Operand::Copy(p.clone()), ty);
         let tys = self.cx.adt_field_tys(ty);
@@ -122,7 +134,7 @@ impl FnLower<'_, '_> {
     }
 
     /// `Glue::CycleFree`: the block of `ObjDrop`, its fields gone.
-    pub(super) fn cycle_free_body(&mut self, obj: vir::Local, ty: TyId) {
+    fn cycle_free_body(&mut self, obj: vir::Local, ty: TyId) {
         self.object_free(Operand::Copy(Place::local(obj)), ty);
         self.terminate(Terminator::Return(unit()));
     }
