@@ -53,12 +53,18 @@ import { sleepsAndNobodyWaits, waitsForTimers } from "velt/zz_probe";
 const FIRED = new Atomic<i64>(0);
 
 /**
- * When the timer is due, and when worker 1 stops waiting for it (ms after it was set). Both within
- * a second of worker 0's sleep: it wakes by itself then to give memory back (sched_trim.velt), and
- * would fire a timer that is due.
+ * When the timer is due, and when worker 1 stops waiting for it (ms after it was set). Worker 0
+ * also wakes by itself, a second after it last gave memory back or first slept without a time
+ * (sched_trim.velt), and would then fire a timer that is due: for the first timer that is after
+ * `LATE`. For a later one it may fall between the two, and that run says "fired" either way.
  */
 const DUE = 600;
 const LATE = 900;
+/**
+ * Worker 1 was off its core for longer than this (ms): the whole process may have stood still past
+ * `LATE`, and worker 1 be the first to run again, so nothing is judged.
+ */
+const PAUSE = 50;
 
 /** Keeps worker 0 running until worker 1 waits for the timer: true, or false after 100 ms. */
 async function untilWorker1Waits(): Promise<bool> {
@@ -74,7 +80,7 @@ async function untilWorker1Waits(): Promise<bool> {
 /**
  * On worker 1, the timer set at `set`: worker 1 parks and takes the role while worker 0 runs, then
  * worker 0 parks without it; worker 1 wakes, gives the role up and stays in this poll. "fired" or
- * "late", or "again" when worker 0 took the role as it parked or woke for something else.
+ * "late", or "again" when worker 0 took the role as it parked or woke for something else, or on a `PAUSE`.
  */
 async function longPoll(set: number): Promise<string> {
   if (!(await spawn(untilWorker1Waits(), { worker: 0 }))) {
@@ -88,12 +94,17 @@ async function longPoll(set: number): Promise<string> {
       return "again";
     }
   }
-  while (Date.now() - set < DUE - 50) {
-    if (!sleepsAndNobodyWaits(0)) {
+  let last = Date.now();
+  while (last - set < LATE && (last - set < DUE - 10 || FIRED.load() === 0)) {
+    if (last - set < DUE - 10 && !sleepsAndNobodyWaits(0)) {
       return "again";
     }
+    const now = Date.now();
+    if (now - last > PAUSE) {
+      return "again";
+    }
+    last = now;
   }
-  while (FIRED.load() === 0 && Date.now() - set < LATE) {}
   return FIRED.load() === 1 ? "fired" : "late";
 }
 
