@@ -60,6 +60,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             any_context: None,
             cast_fail: Default::default(),
             any_write: false,
+            any_exact_args: false,
             view_loops: Default::default(),
             str_datas: vec![],
             lk_mode: None,
@@ -79,6 +80,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             scope_ends: FxHashMap::default(),
             asyncx: None,
             lazy_call: false,
+            lazy_returns: vec![],
             view_widen: false,
             retain_hops: false,
             pending_borrows: vec![],
@@ -298,6 +300,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
         }
         let abi = lw.cx.ret_abi(ret, lw.throws);
+        lw.lazy_returns = lw.cx.lazy_returns_of(def, f);
         lw.lower_body(f);
         lw.by_mode_done();
         lw.describe_locals(f, f.params.len());
@@ -596,7 +599,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 if block.stmts.is_empty() && self.asyncx.is_none() && self.lazy_union_body(v) {
                     self.lazy_call = true;
                 }
+                // A call's promise returned unstarted (async_fn/lazy_return.rs).
+                self.lazy_call |= self.lazy_return(v);
                 let op = self.consume(v);
+                self.lazy_call = false;
                 self.emit_return(Some(op));
             } else {
                 self.expr(v);

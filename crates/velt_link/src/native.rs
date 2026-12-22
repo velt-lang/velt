@@ -145,6 +145,10 @@ mod tests {
         assert!(pos("p.o") < pos(static_lib) && pos(static_lib) < pos("libvelt_support.a"));
         assert!(pos("-lvelt_c_b__y") < pos("libvelt_support.a"));
         assert!(!a.iter().any(|x| x.contains("velt_c_a__x.so")));
+        // A shared library of a package's: the program keeps the shared unwinder, and the
+        // package's library is linked whether or not it looks needed.
+        assert!(a.contains(&"-lgcc_s".to_string()) && !a.contains(&"-static-libgcc".to_string()));
+        assert!(pos("-lvelt_c_b__y") < pos("-Wl,--as-needed"));
 
         let dll = [NativeLink {
             shared: PathBuf::from("C:/c/b/b.dll"),

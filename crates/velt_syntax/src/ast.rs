@@ -259,8 +259,12 @@ pub enum TypeExprKind {
     },
     /// `T[]`
     Array(Box<TypeExpr>),
-    /// `[A, B]`
-    Tuple(Vec<TypeExpr>),
+    /// `[A, B]`, or `readonly [A, B]` (`readonly`, #4885: it matters to a tuple with an array
+    /// rest, `readonly [A, ...B[]]`; any other tuple type means the same with and without it).
+    Tuple {
+        elems: Vec<TypeExpr>,
+        readonly: bool,
+    },
     /// `...T` in a tuple type (a variadic tuple type, `[string, ...A]`): `T`'s elements. Only
     /// a direct element of [`TypeExprKind::Tuple`].
     TupleRest(Box<TypeExpr>),

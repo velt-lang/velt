@@ -5,7 +5,7 @@
 //!
 //! | slot | entry |
 //! |---|---|
-//! | 0 | the `typeof` tag (`TAG_*`, an integer, not an address) |
+//! | 0 | the `typeof` tag (`TAG_*`, an integer, not an address), with [`TAG_ARRAY_BIT`] in an array's table (any_length.rs) |
 //! | 1 | `AnyTruthy`: `(data: ptr) -> bool` |
 //! | 2 | `AnySame`: `(a: ptr, b: ptr, mode: u8) -> bool`, `===` of two data pointers of this type; `mode` (`ANY_SAME_*`, any_eq.rs) asks for SameValueZero or SameValue, which only a C struct's content needs here |
 //! | 3 | `AnyNumber`: `(data: ptr) -> f64`, JavaScript's `ToNumber` (booleans, numbers and strings; every type in a program with operators on `any`, any_number.rs) |
@@ -44,6 +44,11 @@ pub(super) const TAG_STRING: u64 = 4;
 pub(super) const TAG_SYMBOL: u64 = 5;
 pub(super) const TAG_FUNCTION: u64 = 6;
 pub(super) const TAG_OBJECT: u64 = 7;
+
+/// Set in the tag word of a `T[]`'s table besides `TAG_OBJECT` (any_length.rs); [`TAG_MASK`]
+/// keeps the `typeof` tag.
+pub(super) const TAG_ARRAY_BIT: u64 = 8;
+pub(super) const TAG_MASK: u64 = 7;
 
 /// `typeof` text of each tag.
 pub(super) const TYPEOF: [&str; 8] = [
@@ -105,11 +110,16 @@ impl Cx<'_> {
     }
 
     /// [`Self::holds_dynamic`], or a class instance (`Intrinsic::HoldsDynamicOrClass`). A union
-    /// (`"x" | "y"`, an `Adt` of an enum definition) is neither.
+    /// (`"x" | "y"`, an `Adt` of an enum definition) is neither. A class instance inside `null` /
+    /// `undefined` (`C | null`) is one too: as an `any`, the nothing is written as such (#5385).
     pub(super) fn holds_dynamic_or_class(&mut self, t: TyId) -> bool {
         let class = |d: &hir::Def| matches!(d, hir::Def::Adt(a) if a.kind == hir::AdtKind::Class);
+        let mut core = t;
+        while let TyKind::Option(e, _) = self.raw_kind(core) {
+            core = *e;
+        }
         self.holds_dynamic(t)
-            || matches!(self.raw_kind(t), TyKind::Adt(d, _) if class(self.hir.def(*d)))
+            || matches!(self.raw_kind(core), TyKind::Adt(d, _) if class(self.hir.def(*d)))
     }
 
     /// Is `t` `object` or `Function` (issue #926)?
@@ -390,8 +400,15 @@ impl FnLower<'_, '_> {
         )
     }
 
-    /// The tag word of descriptor `desc`.
+    /// The `typeof` tag of descriptor `desc` (its tag word without [`TAG_ARRAY_BIT`]).
     pub(super) fn any_tag_of(&mut self, desc: Operand) -> Operand {
+        let word = self.any_tag_word(desc);
+        let mask = cint(TAG_MASK as i128, Ty::U64);
+        self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitAnd, word, mask))
+    }
+
+    /// The tag word of descriptor `desc`, as its table holds it.
+    pub(super) fn any_tag_word(&mut self, desc: Operand) -> Operand {
         let off = cint(8 * (SLOT_TAG + super::glue::vtable::HIDDEN), Ty::U64);
         let p = self.rvalue_temp(Ty::Ptr, Rvalue::Binary(BinOp::PtrAdd, desc, off));
         let pp = self.operand_place(p, Ty::Ptr);
@@ -502,6 +519,9 @@ impl FnLower<'_, '_> {
             self.cx.note_tuple_view_source(src);
         }
         self.note_array_view_of_tuple(a, ty);
+        if let Some(v) = self.any_length_read(a, ty) {
+            return v;
+        }
         if let Some(v) = self.unboxed_own(a, ty) {
             return v;
         }
@@ -670,11 +690,7 @@ impl FnLower<'_, '_> {
         let data = if self.cx.is_class(t) || self.cx.boxed(t) {
             v
         } else {
-            let vt = self.cx.ty(t);
-            let b = self.dyn_box_alloc(t);
-            let bp = self.operand_place(b.clone(), Ty::Ptr);
-            self.store(proj(&bp, Proj::Deref(vt)), v);
-            b
+            self.dyn_box_new(v, t)
         };
         let imp = self.cx.hir.any_impl.unwrap_or(0);
         let table = self.vtable_addr(VtableKey::Impl(imp, t));

@@ -47,6 +47,9 @@ impl FnCx<'_, '_> {
         if let Some(TyKind::Tuple(ts)) = exp.map(|t| self.cx.ty.kind(t).clone()) {
             return self.tuple_lit(elems, &ts, exp.expect("ICE: tuple"), span);
         }
+        if let Some(h) = exp.and_then(|t| self.array_rest_lit(elems, t, span)) {
+            return h;
+        }
         match exp.and_then(|t| self.tuple_rest_elems(t, elems, span)) {
             Some(Ok(ts)) => {
                 let ty = self.cx.ty.intern(TyKind::Tuple(ts.clone()));

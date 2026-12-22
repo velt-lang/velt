@@ -130,14 +130,11 @@ fn mutating_or_moving_while_borrowed_by_the_call() {
     );
     let r = err_main("const xs: i64[] = [1]; xs.push(popIt(xs));");
     assert!(r.contains(MSG), "{r}");
-    let r = err_src(
+    // Passed again as an owned argument, it is shared with the callee (#5467).
+    ok_src(
         "function keep(a: string[], b: string[]): i64 { const out: string[][] = []; out.push(b);
            return a.length as i64; }
          function main() { const ss: string[] = [\"a\"]; console.log(keep(ss, ss)); }",
-    );
-    assert!(
-        r.contains("cannot move `ss` here: it is already borrowed by this call"),
-        "{r}"
     );
 }
 

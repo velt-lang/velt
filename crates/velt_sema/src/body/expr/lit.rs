@@ -422,7 +422,17 @@ impl FnCx<'_, '_> {
             Ok(text) => return self.implicit_text(text),
             Err(h) => h,
         };
+        // `[Symbol.toPrimitive]("default")`, else a `valueOf()` (also inside `null` /
+        // `undefined`, #5385).
+        let h = match self.primitive_text(h, Hint::Default) {
+            Ok(text) => return text,
+            Err(h) => h,
+        };
         let h = match self.concat_value_of(h) {
+            Ok(text) => return text,
+            Err(h) => h,
+        };
+        let h = match self.concat_option_value_of(h) {
             Ok(text) => return text,
             Err(h) => h,
         };
@@ -599,6 +609,11 @@ impl FnCx<'_, '_> {
                 return self.dynamic_text(h, span);
             }
         }
+        // A class instance with a `[Symbol.toPrimitive]`, before its `toString()` (#5385).
+        let h = match self.primitive_text(h, Hint::String) {
+            Ok(text) => return text,
+            Err(h) => h,
+        };
         let h = match self.nullable_text(h, what) {
             Ok(text) => return text,
             Err(h) => h,

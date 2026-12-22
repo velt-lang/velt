@@ -21,6 +21,7 @@ import { HttpResponse } from "../response";
 import { SourceHold } from "../source_hold";
 import { lastChunk, oneChunk, pieceLength, writePiece } from "./chunks";
 import { ClientEnd, ClientWatch } from "./client_watch";
+import { DateValue } from "./date_value";
 import { FieldBuf } from "./fields_buf";
 import { Head } from "./head";
 import { HeadParts, TYPE_BYTES, TYPE_HTML, TYPE_JSON, TYPE_SSE, TYPE_TEXT } from "./head_parts";
@@ -35,13 +36,15 @@ const QUEUED: number = 65536;
 export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
   /** The responses not yet written to the connection. */
   out: Out = new Out();
-  /** The fixed parts of a head, and the `Date` value. */
-  parts: HeadParts = new HeadParts();
+  /** The fixed parts of a head: the server's, shared by its connections (`Limits.parts`). */
+  parts: shared<HeadParts>;
+  /// The `Date` header value: `date.tick()` gives the time now, and a new value once a second.
+  date: DateValue = new DateValue();
   /** The head of the request being answered (its `Expect: 100-continue` state). */
   request: Head;
   statusCode: number = 200;
   /** The headers set for this response, and its trailers. */
-  extra: FieldBuf = new FieldBuf(256);
+  extra: FieldBuf = new FieldBuf(0);
   trailers: FieldBuf = new FieldBuf(0);
   hasType: bool = false;
   /// The handler set a `Server` header: the server's own is not sent.
@@ -87,9 +90,16 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
   /** The source of a streamed body being written. */
   source: SourceHold | null = null;
 
-  constructor(conn: TcpStream, stopped: AbortSignal, request: Head, watch: ClientWatch) {
+  constructor(
+    conn: TcpStream,
+    stopped: AbortSignal,
+    request: Head,
+    watch: ClientWatch,
+    parts: shared<HeadParts>,
+  ) {
     super();
     this.conn = conn;
+    this.parts = parts;
     this.stopped = stopped;
     this.request = request;
     this.watch = watch;
@@ -324,11 +334,6 @@ export class Http1Response extends HttpResponse implements BodySink, ClientEnd {
     if (send) {
       await this.flush();
     }
-  }
-
-  /** The time now, and the `Date` value for the responses of this batch (once a second). */
-  tick(): i64 {
-    return this.parts.tick();
   }
 
   /** Writes what is buffered to the connection; a failure aborts `signal()`. */

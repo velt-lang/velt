@@ -7,7 +7,9 @@
 
 pub mod ast;
 mod ast_names;
-pub use ast_names::{call_hold, CallHold, CALL_HOLDS};
+pub use ast_names::{
+    call_hold, held_ptr_param, CallHold, CALL_HOLDS, HELD_PTR_CLASS, HELD_PTR_MODULE,
+};
 mod codec;
 mod js_number;
 mod lexer;
@@ -100,6 +102,7 @@ pub fn is_synthesized_import(import: &ast::Import) -> bool {
         || hidden_import(import, NATIVE_COMPLETE_MODULE, NATIVE_COMPLETE_FN)
         || hidden_import(import, NATIVE_COMPLETE_MODULE, COMPLETION_PROMISE)
         || (CALL_HOLDS.iter()).any(|h| hidden_import(import, h.module, h.local))
+        || hidden_import(import, HELD_PTR_MODULE, HELD_PTR_CLASS)
         || (import.namespace.as_ref()).is_some_and(|n| n.name.starts_with("import("))
 }
 

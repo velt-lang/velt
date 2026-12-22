@@ -93,7 +93,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Is `t` an integer type, or that or-null?
-    fn integer_number(&self, t: TyId) -> bool {
+    pub(super) fn integer_number(&self, t: TyId) -> bool {
         match self.cx.kind(t) {
             TyKind::Int(_) => true,
             TyKind::Option(x, _) => self.integer_number(x),

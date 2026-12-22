@@ -1,0 +1,53 @@
+// check: no leaks
+// A `NativeHandle`'s release may reach module state when its handle went to an async C call
+// (#4977): the waiting call keeps the handle entered until its `await` is over, so a `dispose()`
+// while the call is queued or runs releases on the caller's thread, before it goes on, never on
+// the pool's thread (where it would wait for module state the program holds), with one pool
+// thread as with more.
+import { NativeHandle, Ptr } from "velt/ffi";
+import { setEnv } from "velt/process";
+
+declare c("c") function malloc(n: usize): Ptr<u8>;
+declare c("c") function free(p: Ptr<u8>): void;
+declare c("c") async function memset$async(p: Ptr<u8>, c: i32, n: usize): Ptr<u8>;
+
+let released = 0;
+const log: string[] = [];
+
+/** A block of C's allocator, whose release frees it and counts in module state. */
+function block(name: string): NativeHandle<u8> {
+  // SAFETY: a fresh block, whose only owner is the handle.
+  const p = unsafe { malloc(64) };
+  return new NativeHandle<u8>(p, (q) => {
+    // SAFETY: the block from `malloc`, freed once: the handle runs its release once.
+    unsafe { free(q) };
+    released++;
+    log.push(name);
+  });
+}
+
+async function main() {
+  setEnv("VELT_NATIVE_THREADS_C", "1");
+  // Disposed while its one call is queued or runs.
+  const one = block("one");
+  // SAFETY: the handle holds the block until the call left it.
+  const p1 = unsafe { memset$async(one, 1, 64) };
+  one.dispose();
+  await p1;
+  console.log("after one call:", released, log.join(","));
+  // Two calls on one handle, disposed before either is awaited.
+  const two = block("two");
+  // SAFETY: as above.
+  const a = unsafe { memset$async(two, 2, 64) };
+  // SAFETY: as above.
+  const b = unsafe { memset$async(two, 3, 64) };
+  two.dispose();
+  await Promise.all([a, b]);
+  console.log("after two calls:", released, log.join(","));
+  // Awaited first, disposed after: released at the dispose.
+  const three = block("three");
+  // SAFETY: as above.
+  await unsafe { memset$async(three, 4, 64) };
+  three.dispose();
+  console.log("disposed after:", released, log.join(","));
+}

@@ -2,15 +2,16 @@
 // (docs/serve-http.md): it binds, accepts, and serves each connection on a task of its own
 // (http1/connection.velt, and HTTP/2 in h2/). Nothing on the request path is module state (#1487).
 
-import { IoError } from "velt/io";
 import { variant } from "velt/compiler";
-import { listen, listenTls, TcpListener } from "velt/net";
-import { AbortController, AbortSignal, TaskScope, taskScope } from "velt/task";
-import { drained, joinStop } from "velt/dev";
-import { delay } from "velt/time";
+import { listen, listenTls, reusePortSpreads, spreadsConnections, TcpListener } from "velt/net";
+import { AbortController, AbortSignal, workerCount } from "velt/task";
+import { joinStop } from "velt/dev";
 import { WebSocketKeepAlive } from "velt/net/websocket";
 import { H2Options, h2Options } from "./h2/options";
-import { connection, HEADERS_MS, IDLE_MS, Limits, REQUEST_MS } from "./http1/connection";
+import { acceptAll, acceptEach, acceptOn, listenOwn, OwnListeners } from "./accept";
+import { HEADERS_MS, IDLE_MS, Limits, REQUEST_MS } from "./http1/connection";
+import { byteClasses } from "./http1/head_parser";
+import { HeadParts } from "./http1/head_parts";
 import { HttpRequest } from "./request";
 import { HttpResponse } from "./response";
 import { HttpServeOptions, MAX_BODY } from "./serve_options";
@@ -40,11 +41,11 @@ export async function serveHttp<E>(
   const addr = addressOf(opts);
   const tls = opts.tls;
   if (tls == null) {
-    return await serveOn(opts, handler, await listen(addr), false);
+    return await servePlain(opts, handler, addr);
   }
   // HTTP/2 first when the client offers it (ALPN), unless the options chose the protocols.
   const alpn = tls.alpn ?? ((opts.http2 ?? true) ? ["h2", "http/1.1"] : ["http/1.1"]);
-  return await serveOn(opts, handler, await listenTls(addr, { ...tls, alpn: alpn }), true);
+  return await serveOn(opts, handler, await listenTls(addr, { ...tls, alpn: alpn }), true, "");
 }
 
 /**
@@ -55,7 +56,52 @@ export async function serveHttpPlain<E>(
   opts: HttpServeOptions,
   handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
 ): Promise<HttpServer> {
-  return await serveOn(opts, handler, await listen(addressOf(opts)), false);
+  return await servePlain(opts, handler, addressOf(opts));
+}
+
+/**
+ * A plain server on `addr`: with a listener per worker where `ownListeners()`, the others bound
+ * once the first connection came (`acceptEach`).
+ */
+async function servePlain<E>(
+  opts: HttpServeOptions,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
+  addr: string,
+): Promise<HttpServer> {
+  if (!ownListeners()) {
+    return await serveOn(opts, handler, await listen(addr), false, "");
+  }
+  // A port another socket has (this program's own servers included) fails as without
+  // `reusePort`, which would let this server join the other's share of it: the port is bound
+  // without first, then again with it, once per worker.
+  const probe = await listen(addr);
+  const port = probe.port;
+  probe.close();
+  const at = `${opts.host ?? DEFAULT_HOST}:${port}`;
+  const first = await listenOwn(at);
+  if (first == null) {
+    // Taken meanwhile by a socket that shares it: one listener, as without `reusePort`.
+    return await serveOn(opts, handler, await listen(at), false, "");
+  }
+  return await serveOn(opts, handler, first, false, at);
+}
+
+/**
+ * How a server on several workers takes its connections, `VELT_SERVE_ACCEPT` (for A/B rows):
+ * - by default, each worker accepts on a listener of its own where the OS spreads a port's
+ *   connections over its listeners (`reusePortSpreads()`: Linux); else as `one`: workers that
+ *   all accept on one listener take its connections in no set order (on Windows one worker may
+ *   take every connection while the others wait);
+ * - `shared`: each worker accepts on the one listener;
+ * - `one`: one task accepts, and hands each connection to the workers in turn (`acceptOn`).
+ */
+function acceptMode(): string {
+  return process.env.VELT_SERVE_ACCEPT ?? "";
+}
+
+/** Does each worker of a plain (not TLS) server listen on the port itself (`acceptMode`)? */
+function ownListeners(): bool {
+  return acceptMode() == "" && reusePortSpreads() && spreadsConnections() && workerCount() > 1;
 }
 
 /** Where `serveHttp` binds: `host:port`, the host 127.0.0.1 by default. */
@@ -63,12 +109,15 @@ function addressOf(opts: HttpServeOptions): string {
   return `${opts.host ?? DEFAULT_HOST}:${opts.port}`;
 }
 
-// `serveHttp` on `listener`, bound for it (`secure`: with TLS).
+// `serveHttp` on `listener`, bound for it (`secure`: with TLS), and with `later` (not "") on the
+// listeners of the other workers, bound at `later` (its port shared: `ownListeners`) once the
+// first connection came.
 async function serveOn<E>(
   opts: HttpServeOptions,
   handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
   listener: TcpListener,
   secure: bool,
+  later: string,
 ): Promise<HttpServer> {
   const maxHead = (opts.maxHeadSize ?? MAX_HEAD) as i64;
   const maxBody = (opts.maxBodySize ?? MAX_BODY) as i64;
@@ -106,20 +155,28 @@ async function serveOn<E>(
       requestMs: (opts.requestTimeout ?? REQUEST_MS) as i64,
       maxHeaders: maxHeaders,
       webSockets: webSockets,
+      parts: shared(new HeadParts()),
+      classes: shared(byteClasses()),
     } as Limits);
   if (dev != null) {
     const closing = spawn(closeWhen(stopped, listener));
   }
   const reload = dev != null;
   // Spread over the workers when there are several, in a program with module state too (its
-  // handlers that touch it take the module lock for each poll); with one, every connection is a
-  // promise of one task (`acceptAll`).
+  // handlers that touch it take the module lock for each poll): each accepts the connections it
+  // serves on a listener of its own (`acceptEach`, or on the one with `VELT_SERVE_ACCEPT=shared`),
+  // or else one task hands them out in turn (`acceptOn`). With one, every connection is a promise
+  // of one task (`acceptAll`).
   let done: Promise<void>;
   const workers = listener.workers() as i64;
-  if (workers > 1) {
+  // The other workers' listeners (`later`), which `close()` closes with the first.
+  const own = shared(new Mutex(new OwnListeners()));
+  if (workers > 1 && (later != "" || acceptMode() == "shared")) {
     done = spawn(
-      acceptSpread(
+      acceptEach(
         listener,
+        later,
+        own,
         handler,
         maxHead,
         maxBody,
@@ -132,135 +189,46 @@ async function serveOn<E>(
         workers,
       ),
     );
+  } else if (workers > 1) {
+    done = spawn(
+      acceptOn(
+        listener,
+        -1,
+        workers,
+        handler,
+        maxHead,
+        maxBody,
+        idle,
+        limits,
+        stopped,
+        reload,
+        h2,
+        secure,
+        null,
+        shared(0),
+      ),
+    );
   } else {
     done = spawn(
       acceptAll(listener, handler, maxHead, maxBody, idle, limits, stopped, reload, h2, secure),
     );
   }
-  return new HttpServer(listener.port, (): void => listener.close(), stop, done);
+  // All closed at once, so the port is free when `close()` returns (#1020).
+  const close = (): void => {
+    listener.close();
+    own.with((o) => {
+      o.closed = true;
+      for (const l of o.listeners) {
+        l.close();
+      }
+      o.listeners = [];
+    });
+  };
+  return new HttpServer(listener.port, close, stop, done);
 }
 
 /** Stops accepting once `stopped` is aborted (`close()` stops the listener itself). */
 async function closeWhen(stopped: AbortSignal, listener: TcpListener) {
   await stopped.whenAborted();
   listener.close();
-}
-
-/**
- * Accepts connections until `stopped` (`close()`, or `velt dev`'s stop request with `reload`),
- * each served on a task of its own in one task scope, so this settles only once the last of them
- * finished. Only stopping ends the loop: another failure (out of file descriptors, a connection
- * reset before it was accepted) is waited out, 5 ms doubling up to 1 s, as Go's net/http does.
- */
-async function acceptAll<E>(
-  listener: TcpListener,
-  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
-  maxHead: i64,
-  maxBody: i64,
-  idle: i64,
-  limits: Limits,
-  stopped: AbortSignal,
-  reload: bool,
-  h2: H2Options | null,
-  secure: bool,
-): Promise<void> {
-  await taskScope(
-    async (scope: TaskScope<never>): Promise<void> => {
-      let backoff: i64 = 0;
-      while (!stopped.aborted) {
-        try {
-          const conn = await listener.accept();
-          backoff = 0;
-          // The scope waits for it: nothing awaits the handle.
-          const served = connection(
-            conn,
-            handler,
-            maxHead,
-            maxBody,
-            idle,
-            limits,
-            stopped,
-            h2,
-            secure,
-          );
-          const task = scope.spawn(guarded(served));
-        } catch (e) {
-          if (stopped.aborted || (e instanceof IoError && e.code == "EBADF")) {
-            break;
-          }
-          backoff = backoff == 0 ? 5 : backoff >= 500 ? 1000 : backoff * 2;
-          await delay(backoff);
-        }
-      }
-    },
-    { cancelOnError: false },
-  );
-  // Every connection has ended: nothing is left for the keep-alive to watch.
-  limits.webSockets?.stop();
-  if (reload) {
-    // Every connection finished: the program may stop for the next version.
-    drained();
-  }
-}
-
-/** A connection's task: what it throws ends only that connection. */
-async function guarded(served: Promise<void>): Promise<void> {
-  try {
-    await served;
-  } catch (e) {}
-}
-
-/**
- * `acceptAll` for a program that spreads its connections over `workers` workers (#2744): each
- * connection is a task of its own, pinned to the workers in turn, so it stays on the worker it
- * was given, as in thread-per-core servers, and the connections share every core. (Started here
- * and handed to `scope.spawn`, as `acceptAll` does, a connection keeps running on this task;
- * spawned unpinned, they would all start on this worker and wait for the runtime to move them, a
- * third less throughput on four workers.)
- */
-async function acceptSpread<E>(
-  listener: TcpListener,
-  handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E,
-  maxHead: i64,
-  maxBody: i64,
-  idle: i64,
-  limits: Limits,
-  stopped: AbortSignal,
-  reload: bool,
-  h2: H2Options | null,
-  secure: bool,
-  workers: i64,
-): Promise<void> {
-  await taskScope(
-    async (scope: TaskScope<never>): Promise<void> => {
-      let backoff: i64 = 0;
-      let next: i64 = 0;
-      while (!stopped.aborted) {
-        try {
-          const conn = await listener.accept();
-          backoff = 0;
-          // A task from the call; the scope waits for its handle: nothing else awaits it.
-          const served = spawn(
-            connection(conn, handler, maxHead, maxBody, idle, limits, stopped, h2, secure),
-            { worker: next },
-          );
-          next = next + 1 == workers ? 0 : next + 1;
-          const task = scope.spawn(served);
-        } catch (e) {
-          if (stopped.aborted || (e instanceof IoError && e.code == "EBADF")) {
-            break;
-          }
-          backoff = backoff == 0 ? 5 : backoff >= 500 ? 1000 : backoff * 2;
-          await delay(backoff);
-        }
-      }
-    },
-    { cancelOnError: false },
-  );
-  // Every connection has ended: nothing is left for the keep-alive to watch.
-  limits.webSockets?.stop();
-  if (reload) {
-    // Every connection finished: the program may stop for the next version.
-    drained();
-  }
 }

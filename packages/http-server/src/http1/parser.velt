@@ -51,10 +51,10 @@ export class Parser {
   private lf: u8x16 = u8x16.splat(LF);
   private heads: HeadParser;
 
-  constructor(maxHead: i64, maxBody: i64, maxHeaders: i64) {
+  constructor(maxHead: i64, maxBody: i64, maxHeaders: i64, classes: shared<u8[]>) {
     this.maxHead = maxHead;
     this.maxBody = maxBody;
-    this.heads = new HeadParser(maxBody, maxHeaders);
+    this.heads = new HeadParser(maxBody, maxHeaders, classes);
   }
 
   /// Reads what `conn` has into the buffer: the bytes read, 0 when nothing has arrived yet,

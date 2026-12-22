@@ -297,6 +297,12 @@ impl FnCx<'_, '_> {
                 return Ok(h);
             }
         }
+        // `as` converts to or from a tuple with an array rest as an assignment does (`array_rest.rs`).
+        let ty = &self.cx.ty;
+        if ty.mentions_array_rest(inner.ty) || ty.mentions_array_rest(target) {
+            return (self.try_coerce(inner, target))
+                .or_else(|h| self.narrowing_assertion(h, target, span));
+        }
         // A symbol as a union whose one symbol member is `typeof K`: checked to be `K`.
         let inner = match self.symbol_as_unique_member(inner, target) {
             Ok(h) => return Ok(h),
@@ -314,6 +320,7 @@ impl FnCx<'_, '_> {
         // `x as object` of an unbounded `T` (issue #926): checked at run time.
         self.object_view_cast(inner, target, span)
             .or_else(|h| self.try_coerce(h, target))
+            .or_else(|h| self.set_as_fns(h, target, true))
             .or_else(|h| self.literal_union_cast(h, target, span))
             .or_else(|h| self.param_as_object(h, target))
             .or_else(|h| self.param_as_object_part(h, target))

@@ -10,6 +10,7 @@
 # Prints `<label> <row> instr=<n>` per row, and appends them to <out.tsv> if given. Run it for
 # base and head on one machine and compare.
 set -eu
+. "$(dirname "${BASH_SOURCE[0]}")/pinned_zig.sh"
 sizes="2000 8000 100000"
 if [ "${1:-}" = --quick ]; then
   sizes="2000 8000"

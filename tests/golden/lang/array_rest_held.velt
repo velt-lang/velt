@@ -1,0 +1,30 @@
+// check: no leaks
+// A tuple with an array rest made from a tuple whose element another part of the type may hold
+// (#4885): a record viewed as a wider one, an array viewed as one of wider elements, an array
+// that is an iterable next to a read-only array. A read by position finds it, as in Node.
+const counts: Record<string, number> = { a: 1 };
+const wide: Record<string, unknown> = counts;
+const records: [Record<string, unknown>, Record<string, number>] = [wide, { a: 2 }];
+const r: readonly [Record<string, unknown>, ...Record<string, number>[]] = records;
+console.log(r[0].a, r[1].a, r[0] === records[0], r[1] === records[1], r.length);
+const [first, ...more] = r;
+console.log(first.a, more[0].a, more.length);
+counts.a = 5;
+console.log(r[0].a, first.a);
+
+const numbers: number[] = [1, 2];
+const mixed: readonly (number | string)[] = numbers;
+const arrays: [readonly (number | string)[], number[]] = [mixed, [3]];
+const a: readonly [readonly (number | string)[], ...number[][]] = arrays;
+console.log(a[0].length, a[1].length, a[0][0], a[1][0] + 1);
+const [head, ...rest] = a;
+console.log(head.length, rest[0][0] + 1);
+numbers.push(9);
+a[1].push(8);
+console.log(a[0].length, arrays[1].length, head.length, a[1].join());
+
+const values: number[] = [1, 2];
+const shown: readonly (number | string)[] = [3];
+const lists: [number[], readonly (number | string)[]] = [values, shown];
+const it: readonly [Iterable<number>, ...(readonly (number | string)[])[]] = lists;
+console.log([...it[0]].length, it[1].length, it[1] === lists[1]);

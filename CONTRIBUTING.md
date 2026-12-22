@@ -107,7 +107,8 @@ The quality gate is `cargo xtask check` (crates/xtask), with two ways to run it:
   one changes, and `npm ci` plus `npm test` (tsc and the unit tests) of the VS Code extension when
   `editors/vscode/` changes (skipped without npm, except in CI). A Rust file where only comments
   changed runs the tests and doctests of its crate (and of the crates compiling its sources),
-  clippy, `veltc`'s unit tests and the file-size test (`standards`), nothing else. The WebAssembly
+  clippy and `veltc`'s unit tests. Whatever is tested, `xtask`'s tests and the file-size test
+  (`standards`) run too: they compare files anywhere in the repository with lists. The WebAssembly
   goldens (`wasm_goldens`, about half of the test time) run only for changes to WebAssembly code
   (a path containing `wasm`, or LLVM's target setup) and for changed goldens; the nightly run
   checks them all on Linux, Windows and macOS. Changes to the build, the toolchain, CI or the
@@ -429,7 +430,15 @@ opening it.
   so `cfg(windows)`-only findings show before the queue. The test files the change adds or edits
   run many times at once under load (`cargo xtask repeat`), Rust integration test files
   (`crates/<crate>/tests/<name>.rs`) on Windows too. The label `ci:full` makes them check everything (add it before
-  pushing, or close and reopen the pull request). When a pull
+  pushing, or close and reopen the pull request). A change to velt_sema's `throws/`, the
+  site_vars test or its programs also compares every program with and without error-set
+  variables (`pr-site-vars`, 4 shards, about 16 minutes), not the one in 8 the other runs
+  compare. A change to velt_syntax, velt_sema, velt_vir,
+  velt_opt or std also runs the build-speed yardstick against its base (`pr-yardstick`:
+  `velt check` and a debug build at 10k lines; `ci:yardstick-100k` adds 100k): a stage more
+  than 3% slower per line fails, more than 0.5% is a warning in the job's summary for the
+  review, and the nightly's budgets apply as they do there (one main is over already only
+  warns: the nightly reports it). When a pull
   request is approved, the maintainer who approves it adds the label `ci:approved`, which starts
   those checks (a push starts none; run `scripts/check.sh` locally),
   and adds it to the **merge queue** in the same step (`gh pr merge <n> --auto`): the queue runs the whole gate against the pull

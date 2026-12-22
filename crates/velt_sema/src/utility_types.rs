@@ -54,7 +54,10 @@ impl Ctx<'_> {
         }
         // `Readonly<T[]>` is `readonly T[]` (#3061), as `ReadonlyArray<T>` is.
         if let ("Readonly", &TyKind::Array(e)) = (name, self.ty.kind(tys[0])) {
-            return self.ty.readonly_array(e);
+            return match self.ty.is_readonly_array(tys[0]) {
+                true => tys[0],
+                false => self.ty.readonly_array(e),
+            };
         }
         let written = match &args[0].kind {
             ast::TypeExprKind::Named { path, .. } if path.len() == 1 => Some(path[0].name.clone()),
@@ -135,6 +138,9 @@ impl Ctx<'_> {
                     return e;
                 }
             }
+        }
+        if let Some(e) = self.array_rest_key(t, k, key.span) {
+            return e;
         }
         let op = "an indexed access type";
         let written = match &object.kind {

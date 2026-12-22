@@ -91,7 +91,9 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    argument, but the merged call instruction carries the first site's debug location, so a
    debugger or a backtrace shows that line for every merged check); `null_exits` (a call of a
    function that returns at once when a pointer it is passed points at null, as every drop
-   glue does, tests that pointer first, so dropping a null field costs no call); `heap_calls`
+   glue does, tests that pointer first, so dropping a null field costs no call); `return_slots`
+   (a call whose result the function only returns writes it to the function's own return slot,
+   not to a temporary that is copied, so LLVM can make the call a jump); `heap_calls`
    (allocations of a constant size call std's allocator hooks, `std/lang/hooks/heap.velt`, when
    lowering included them: release builds for native targets); and
    `dead_funcs` again at the end. Five change how objects and numbers are

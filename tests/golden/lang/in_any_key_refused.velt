@@ -1,0 +1,8 @@
+// A key typed `unknown` is refused, as in TypeScript (TS18046); a key typed `any` on an object
+// with fixed fields is not supported (#5441).
+const u: unknown = "a";
+const r: Record<string, number> = { a: 1 };
+console.log(u in r);
+const key: any = "a";
+const o = { a: 1 };
+console.log(key in o);

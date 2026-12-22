@@ -330,21 +330,20 @@ impl FnLower<'_, '_> {
             Nothing::Undefined
         };
         let t = self.cx.intern(TyKind::Option(b, n));
-        if n == Nothing::Undefined {
-            // One immortal box for every `undefined` (`Cx::undefined_box`): no allocation, and
-            // its drop frees nothing.
-            let imp = self.cx.hir.any_impl.unwrap_or(0);
-            let data = Operand::Const(Const::Static(self.cx.undefined_box()), Ty::Ptr);
-            let desc = self.vtable_addr(VtableKey::Impl(imp, t));
-            let any = self.cx.any_ty();
-            let Ty::Agg(a) = self.cx.ty(any) else {
-                ice("an `any` is an aggregate")
-            };
-            self.assign(out.clone(), Rvalue::Aggregate(a, vec![data, desc]));
-            return;
-        }
-        let none = self.none_value(t);
-        self.any_box_raw(none, t, out);
+        // One immortal box for every `undefined` (`Cx::undefined_box`) and one for every `null`
+        // (`Cx::null_box`, #379): no allocation, and their drops free nothing.
+        let s = match n {
+            Nothing::Undefined => self.cx.undefined_box(),
+            _ => self.cx.null_box(),
+        };
+        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let data = Operand::Const(Const::Static(s), Ty::Ptr);
+        let desc = self.vtable_addr(VtableKey::Impl(imp, t));
+        let any = self.cx.any_ty();
+        let Ty::Agg(a) = self.cx.ty(any) else {
+            ice("an `any` is an aggregate")
+        };
+        self.assign(out.clone(), Rvalue::Aggregate(a, vec![data, desc]));
     }
 
     fn any_box_raw(&mut self, v: Operand, t: TyId, out: &Place) {
@@ -357,6 +356,12 @@ impl FnLower<'_, '_> {
             self.switch_to(next);
             return;
         }
+        if self.cx.is_overload_set(t) {
+            let f = self.set_as_any(v, t);
+            let f = self.take_owned(f);
+            self.assign(out.clone(), Rvalue::Use(f));
+            return;
+        }
         // An object type is one counted object when the program writes through `any`
         // (`any_set`), so the box holds the object itself, not a copy.
         let any = self.cx.any_ty();
@@ -364,11 +369,7 @@ impl FnLower<'_, '_> {
         let data = if self.cx.is_class(t) || self.cx.boxed(t) {
             v
         } else {
-            let vt = self.cx.ty(t);
-            let b = self.dyn_box_alloc(t);
-            let bp = self.operand_place(b.clone(), Ty::Ptr);
-            self.store(proj(&bp, Proj::Deref(vt)), v);
-            b
+            self.dyn_box_new(v, t)
         };
         let imp = self.cx.hir.any_impl.unwrap_or(0);
         let table = self.vtable_addr(VtableKey::Impl(imp, t));
