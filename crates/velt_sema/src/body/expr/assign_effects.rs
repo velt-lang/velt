@@ -65,9 +65,18 @@ impl FnCx<'_, '_> {
         t
     }
 
+    /// Can't `target`, assigned `value`, be read back for the assignment's value as it is written:
+    /// no plain path, one through a narrowed value, which `value` may clear, or a member whose
+    /// object a getter gives or `value` may replace (#5549)?
+    pub(super) fn not_read_back(&mut self, target: &ast::Expr, value: &ast::Expr) -> bool {
+        !is_plain_path(target)
+            || (self.has_breakable_narrowing() && self.through_narrowed(target))
+            || self.member_object_changes(target, value)
+    }
+
     /// Is `target` a member of an object that isn't the same when `target` is read again after
     /// `value` was assigned to it: a getter gives it, or `value` may put another in its place?
-    pub(super) fn member_object_changes(&mut self, target: &ast::Expr, value: &ast::Expr) -> bool {
+    fn member_object_changes(&mut self, target: &ast::Expr, value: &ast::Expr) -> bool {
         let ast::ExprKind::Member { object, .. } = &strip_parens(target).kind else {
             return false;
         };
