@@ -258,6 +258,11 @@ impl FnCx<'_, '_> {
                 return Some((self.error_expr(span), false));
             }
         };
+        // `if (p.box) p.box.v = 1` with `p: P & { box?: Box }` (`crate::part_access`).
+        let read = match f.part {
+            true => self.narrowed_field(object, &prop, read, Want::Borrow, None),
+            false => read,
+        };
         let (pty, pspan) = (read.ty, read.span);
         let part = self.new_local(PART, pty, true, pspan, LocalKind::Temp);
         let scope = self.f.scopes.last_mut().expect("ICE: no scope");

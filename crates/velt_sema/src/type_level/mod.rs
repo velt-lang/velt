@@ -252,7 +252,6 @@ impl Ctx<'_> {
                 self.type_level.failed_sites.insert(w);
             }
             self.type_level.reduced.insert(t, r);
-            self.link_part_ifaces(r);
             return r;
         };
         let span = self

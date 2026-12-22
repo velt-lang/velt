@@ -759,7 +759,7 @@ struct IfaceImpls {
 }
 
 impl ImplIndex {
-    fn extend(&mut self, impls: &[ImplDef]) {
+    pub(crate) fn extend(&mut self, impls: &[ImplDef]) {
         for (i, imp) in impls.iter().enumerate().skip(self.indexed) {
             let e = self.by_iface.entry(imp.iface).or_default();
             if imp.generics == 0 {
@@ -772,7 +772,7 @@ impl ImplIndex {
     }
 
     /// The non-generic impl of `iface` for `t`, and every generic impl of `iface`.
-    fn candidates(&self, iface: DefId, t: TyId) -> (Option<u32>, Vec<u32>) {
+    pub(crate) fn candidates(&self, iface: DefId, t: TyId) -> (Option<u32>, Vec<u32>) {
         match self.by_iface.get(&iface) {
             Some(e) => (e.exact.get(&t).copied(), e.generic.clone()),
             None => (None, vec![]),

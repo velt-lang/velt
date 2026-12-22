@@ -29,8 +29,8 @@ pub(crate) struct PartIfaces {
     /// Per part, as written over its own type parameters: the interface and those parameters
     /// (the interface's arguments, in its parameter order).
     by_part: FxHashMap<TyId, (DefId, Vec<u32>)>,
-    /// The interfaces, in creation order: (interface, part over the interface's parameters).
-    list: Vec<(DefId, TyId)>,
+    /// Per interface, its part over the interface's parameters.
+    parts: FxHashMap<DefId, TyId>,
     /// (interface, object type def) pairs implemented.
     linked: FxHashSet<(DefId, DefId)>,
     /// (interface, class instance brand def) pairs implemented by the brand's class
@@ -39,12 +39,17 @@ pub(crate) struct PartIfaces {
     /// (implementation, field index) whose object can't take what the part's type allows: a
     /// write is an error (`crate::part_access`).
     pub(crate) unwritable: FxHashSet<(u32, usize)>,
+    /// The implementation found or made for (type, interface, interface arguments);
+    /// `None`: an interface value's own table (`Ctx::part_impl`).
+    pub(crate) impls: FxHashMap<(TyId, DefId, Vec<TyId>), Option<u32>>,
+    /// The fields of interfaces written through the interface values that type arguments are.
+    pub(crate) through_values: FxHashSet<(DefId, usize)>,
 }
 
 impl PartIfaces {
     /// Is `iface` made of an intersection's part?
     pub(crate) fn holds(&self, iface: DefId) -> bool {
-        self.list.iter().any(|&(i, _)| i == iface)
+        self.parts.contains_key(&iface)
     }
 }
 
@@ -200,7 +205,9 @@ impl Ctx<'_> {
     /// Member `name` of `t`, an intersection with a part that is a type parameter, found in one
     /// of its object parts: the interface made of that part (its arguments are the type
     /// parameters the part mentions) and the field's index there.
-    pub(crate) fn part_field(&mut self, t: TyId, name: &str) -> Option<PartField> {
+    /// `bounds`: the types the bounds of its type parameter parts give the member. Of several
+    /// parts that have it (`P & { x?: T } & { x: T }`), it has the intersection of their types.
+    pub(crate) fn part_field(&mut self, t: TyId, name: &str, bounds: &[TyId]) -> Option<PartField> {
         let TyKind::Op(TyOp::Intersect, top) = self.ty.kind(t).clone() else {
             return None;
         };
@@ -220,25 +227,53 @@ impl Ctx<'_> {
         if !parts.iter().any(|&p| self.deferred_part(p)) {
             return None;
         }
+        let mut found: Vec<(TyId, usize, ShapeField, TyId)> = vec![];
         for p in parts {
             if !self.is_object_type(p) {
                 continue;
             }
             let fields = self.public_fields(p);
-            let Some(index) = fields.iter().position(|f| f.name == name) else {
-                continue;
-            };
-            let (iface, params) = self.part_iface(p);
-            let f = &fields[index];
-            return Some(PartField {
-                iface,
-                args: params.iter().map(|&n| self.ty.param(n)).collect(),
-                index,
-                ty: self.read_ty(f),
-                readonly: f.readonly,
-            });
+            if let Some(index) = fields.iter().position(|f| f.name == name) {
+                let ty = self.read_ty(&fields[index]);
+                found.push((p, index, fields[index].clone(), ty));
+            }
         }
-        None
+        let own = found.iter().map(|f| f.3);
+        let mut tys = own.chain(bounds.iter().copied());
+        let first = tys.next()?;
+        let rest: Vec<TyId> = tys.collect();
+        let mut ty = first;
+        for t in rest {
+            // Types with nothing in common: the first one, as before (no value has the type).
+            match self.meet(ty, t, 0, 0) {
+                Ok(m) => ty = m,
+                Err(_) => {
+                    ty = first;
+                    break;
+                }
+            }
+        }
+        let readonly = !found.is_empty() && found.iter().all(|f| f.2.readonly);
+        let (part, index) = match (found.iter()).find(|f| f.3 == ty && f.2.readonly == readonly) {
+            Some(f) => (f.0, f.1),
+            // No part gives the member that type: a part of the member alone does.
+            None => {
+                let field = ShapeField {
+                    readonly,
+                    ..ShapeField::plain(name, ty)
+                };
+                let module = self.type_level.op_modules.get(&t).copied().unwrap_or(0);
+                (self.anon_type_with(&[field], module), 0)
+            }
+        };
+        let (iface, params) = self.part_iface(part);
+        Some(PartField {
+            iface,
+            args: params.iter().map(|&n| self.ty.param(n)).collect(),
+            index,
+            ty,
+            readonly,
+        })
     }
 
     /// The interface made of an intersection's part and its arguments, when `t` is its type.
@@ -316,27 +351,18 @@ impl Ctx<'_> {
         self.part_ifaces
             .by_part
             .insert(part, (iface, params.clone()));
-        self.part_ifaces.list.push((iface, generic_part));
-        // The object types reduced before this interface existed implement it too.
-        let done: Vec<TyId> = self.type_level.reduced.values().copied().collect();
-        for r in done {
-            self.link_part_iface(iface, generic_part, r);
-        }
+        self.part_ifaces.parts.insert(iface, generic_part);
         (iface, params)
-    }
-
-    /// `r`, an object type an intersection reduced to, implements every part interface whose
-    /// fields it has.
-    pub(crate) fn link_part_ifaces(&mut self, r: TyId) {
-        for (iface, part) in self.part_ifaces.list.clone() {
-            self.link_part_iface(iface, part, r);
-        }
     }
 
     /// The impl of part interface `iface` (made of `part`, over the interface's parameters)
     /// for object type `r`'s definition, over that definition's own parameters, when `r`
     /// has the part's fields: one getter per field and the setters of the writable ones.
-    fn link_part_iface(&mut self, iface: DefId, part: TyId, r: TyId) {
+    pub(crate) fn link_part_iface(&mut self, iface: DefId, r: TyId) {
+        let Some(&part) = self.part_ifaces.parts.get(&iface) else {
+            return;
+        };
+        crate::check_work::add_part_impl_steps(1);
         if self.link_class_part_iface(iface, part, r) {
             return;
         }
@@ -407,6 +433,6 @@ impl Ctx<'_> {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     PartIfaces {
-        by_part, list, linked, linked_brands, unwritable,
+        by_part, parts, linked, linked_brands, unwritable, impls, through_values,
     }
 }

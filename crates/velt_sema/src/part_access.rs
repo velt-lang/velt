@@ -27,23 +27,25 @@ use crate::resolve::TyEnv;
 
 impl FnCx<'_, '_> {
     /// The access at `span` (an expression of type `ty`) of member `f` of an object part of the
-    /// intersection type `recv`: its requirement (module docs). `write`: the name of the member
-    /// written.
+    /// intersection type `recv`: its requirement (module docs).
     pub(crate) fn note_part_access(
         &mut self,
         recv: TyId,
         f: &IfaceField,
         ty: TyId,
-        write: Option<&str>,
+        write: bool,
         span: Span,
     ) {
         if !f.part {
             return;
         }
         let part = (self.cx.ty).intern(TyKind::Dyn(f.iface, f.args.clone()));
-        let mut args = vec![recv, part];
-        if let Some(name) = write {
-            args.push(self.cx.lit_type(LitValue::Str(name.into())));
+        // The member's name, twice for a write.
+        let name = (self.cx.iface(f.iface)).map(|i| i.fields[f.index].name.clone());
+        let name = self.cx.lit_type(LitValue::Str(name.unwrap_or_default()));
+        let mut args = vec![recv, part, name];
+        if write {
+            args.push(name);
         }
         let level = &mut self.cx.type_level;
         let site = level.converts.len() as u32;
@@ -56,23 +58,34 @@ impl FnCx<'_, '_> {
 
 impl Ctx<'_> {
     /// The requirement of an access of an intersection's part (module docs) with known types:
-    /// `recv` implements the part's interface `iface<args>`, and holds the member `write` as the
-    /// part declares it when it is written. `Error` (reported at `span`) otherwise.
+    /// `recv` implements the part's interface `iface<args>`, and takes a `write` of the member
+    /// `name` as the part declares it. `Error` (reported at `span`) otherwise.
     pub(crate) fn reduce_part_access(
         &mut self,
         recv: TyId,
         (iface, args): (DefId, Vec<TyId>),
-        write: Option<TyId>,
+        (name, write): (TyId, bool),
         span: Span,
     ) -> TyId {
         // A value of type `never` has no members to read: lowering stops there.
         if self.ty.is_bottom(recv) {
             return recv;
         }
-        let write = write.and_then(|w| match self.lit_value(w) {
-            Some(LitValue::Str(name)) => Some(name.to_string()),
-            _ => None,
-        });
+        let name = match self.lit_value(name) {
+            Some(LitValue::Str(name)) => name.to_string(),
+            _ => return self.ty.error,
+        };
+        if self.class_method_read(recv, &name) {
+            let tn = self.display(recv);
+            self.error(
+                Diagnostic::error(
+                    format!("this generic function reads `{name}` as a function-typed member, which is a method of the class at this instantiation (`{tn}`): not supported yet (#350)"),
+                    span,
+                )
+                .with_note(format!("pass an object with a function for `{name}` (`{{ {name}: (…) => c.{name}(…) }}`), or declare it in the class as a field")),
+            );
+            return self.ty.error;
+        }
         let index = match self.part_impl(recv, iface, &args) {
             Ok(index) => index,
             Err(name) => {
@@ -87,9 +100,9 @@ impl Ctx<'_> {
                 return self.ty.error;
             }
         };
-        let Some(name) = write else {
+        if !write {
             return recv;
-        };
+        }
         let Some(index) = index else {
             return self.write_through_value(recv, &name, span);
         };
@@ -98,24 +111,35 @@ impl Ctx<'_> {
             return recv;
         };
         let src = self.setter_sources(index).and_then(|s| s.get(k));
-        let whole = !self.part_written(iface, k);
-        let takes = match src {
-            Some(SetterSrc::Field { .. }) => true,
-            Some(SetterSrc::Method { .. }) => {
-                whole && !self.part_ifaces.unwritable.contains(&(index, k))
-            }
-            _ => false,
-        };
-        if takes {
+        let method = matches!(src, Some(SetterSrc::Method { .. }));
+        let field = matches!(src, Some(SetterSrc::Field { .. }));
+        let want = (self.iface(iface)).map_or(self.ty.error, |i| i.fields[k].ty);
+        let want = self.subst(want, &args);
+        let own = self.field_of(recv, &name).map(|(_, own)| own);
+        // A part of the member written goes back through the setter: into a required field too.
+        let some = own.is_some_and(|o| {
+            self.ty
+                .opt_payload(want)
+                .is_some_and(|p| self.same_ty(p, o))
+        });
+        let whole = some || !self.part_written(iface, k);
+        if field || (method && whole && !self.part_ifaces.unwritable.contains(&(index, k))) {
             return recv;
         }
         let (tn, pn) = (self.display(recv), self.iface_name(iface));
+        // The object's own field of another type, else a member no field of it holds alone (an
+        // accessor's, a union's, one of an `any`).
+        let other = own.is_some_and(|own| !self.same_ty(own, want));
+        let note = match other {
+            true => format!("the object's own `{name}` has another type, so TypeScript lets the write store a value it can't hold; give both the same type"),
+            false => format!("write `{name}` where the value's own type is known, or pass a function that writes it"),
+        };
         self.error(
             Diagnostic::error(
-                format!("this generic function writes `{name}` as a member of `{pn}`, which a `{tn}` can't take as that type at this instantiation: not supported yet (#350)"),
+                format!("this generic function writes `{name}` as a member of `{pn}`, which a `{tn}` can't take at this instantiation: not supported yet (#350)"),
                 span,
             )
-            .with_note(format!("the object's own `{name}` has another type, so TypeScript lets the write store a value it can't hold; give both the same type")),
+            .with_note(note),
         );
         self.ty.error
     }
@@ -130,6 +154,9 @@ impl Ctx<'_> {
         let Some(k) = k else {
             return recv;
         };
+        if !self.part_ifaces.through_values.insert((own, k)) {
+            return recv;
+        }
         self.note_field_written(own, k, span);
         if !self.mark_iface_written(own, span) {
             return self.ty.error;
@@ -168,11 +195,33 @@ impl Ctx<'_> {
     ) -> Result<Option<u32>, String> {
         // A class instance brand's values are the class's (`crate::intersection_class_parts`).
         let brand = (self.brand_base(recv)).and_then(|b| Some((self.class_of(b)?.0, b)));
+        let given = recv;
         let recv = brand.map_or(recv, |(_, base)| base);
-        for i in 0..self.impls.len() as u32 {
-            if self.impls[i as usize].iface != iface {
-                continue;
-            }
+        let key = (recv, iface, args.to_vec());
+        if let Some(&found) = self.part_ifaces.impls.get(&key) {
+            return Ok(found);
+        }
+        // An object that holds the members as the part declares them, also a generic
+        // interface's (`crate::intersection_members`).
+        self.link_part_iface(iface, given);
+        let found = self.make_part_impl(recv, brand, iface, args)?;
+        self.part_ifaces.impls.insert(key, found);
+        Ok(found)
+    }
+
+    /// [`Self::part_impl`] not known yet. `brand`: the class of `recv` and its type, where it is
+    /// the class of a class instance brand.
+    fn make_part_impl(
+        &mut self,
+        recv: TyId,
+        brand: Option<(DefId, TyId)>,
+        iface: DefId,
+        args: &[TyId],
+    ) -> Result<Option<u32>, String> {
+        self.impl_index.extend(&self.impls);
+        let (exact, generic) = self.impl_index.candidates(iface, recv);
+        crate::check_work::add_part_impl_steps(1 + generic.len() as u64);
+        for i in exact.into_iter().chain(generic) {
             if let Some((_, have, _)) = self.try_impl(i, recv) {
                 if have.iter().zip(args).all(|(&h, &a)| self.same_ty(h, a)) {
                     return Ok(Some(i));
@@ -347,6 +396,21 @@ impl Ctx<'_> {
         }
         self.defs[def.0 as usize] = Some(Def::Fn(body));
         Some(def)
+    }
+
+    /// Is member `name` a method of the class instance type (or brand of one) `recv`?
+    fn class_method_read(&mut self, recv: TyId, name: &str) -> bool {
+        let recv = self.brand_base(recv).unwrap_or(recv);
+        let Some((d, args)) = self.class_of(recv) else {
+            return false;
+        };
+        match crate::collect::lookup_method(self, d, &args, name) {
+            Some(crate::collect::Found::Class { m, .. }) => {
+                !m.is_static && !self.fn_info(m.def).is_getter
+            }
+            Some(crate::collect::Found::Default { .. }) => true,
+            None => false,
+        }
     }
 
     /// The type interface value `recv` gives member `name`: a field's or a getter's.

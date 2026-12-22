@@ -641,8 +641,10 @@ impl Ctx<'_> {
                 }
                 // A part of the field is written: it can't take that (reported from the writes
                 // left once every body is checked, `report_part_refusals`).
+                // Of an intersection's part, each write is checked (`crate::part_access`).
                 SetterSrc::Method { .. } | SetterSrc::GetterOnly { .. }
-                    if self.iface_writes.parts.contains_key(&(iface, k)) =>
+                    if self.iface_writes.parts.contains_key(&(iface, k))
+                        && !self.part_ifaces.holds(iface) =>
                 {
                     return;
                 }
