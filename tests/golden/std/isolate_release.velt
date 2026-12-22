@@ -1,6 +1,6 @@
 // `Installed.release` drops the value with every copy of it: the program's, those kept in the
-// snapshots of module state (this install's and a later one's) and each worker's. A task of the
-// install that still runs keeps what it holds, and a later install's value stays.
+// snapshots of module state (this install's and a later one's) and each worker's. A later
+// install's value stays.
 import { Installed, installOnWorkers, workerCount } from "velt/task";
 
 /** A resource whose live copies are counted. */
