@@ -179,6 +179,9 @@ pub struct Loads<'a> {
     pub kept: &'a StdLoads,
     /// Which prebuilt hooks the build calls in their objects (`None`: none).
     pub prebuilt: Option<&'a PrebuiltFn<'a>>,
+    /// What std's functions throw, found once for every program (`crate::std_known`), when each
+    /// std module of this check, those `run` gives too, is the one the table was made from.
+    pub known: Option<&'a crate::std_known::StdKnown>,
 }
 
 impl<'a> Loads<'a> {
@@ -382,6 +385,7 @@ impl<'m> Ctx<'m> {
         let ms: Vec<usize> = (first..self.modules.len()).collect();
         let from = crate::collect::collect_added(self, &ms);
         crate::decorators::check(self, from.defs);
+        crate::std_known::refuse_proxy(self);
         crate::body::lazy_std::plan_added(self, &ms, from.defs);
         crate::body::check_added(self, from);
     }
