@@ -1,0 +1,83 @@
+i32 number 2.5 false undefined false 2
+i32 number -2.5 false undefined false 2
+i32 number NaN false undefined false 2
+i32 number Infinity false undefined false 2
+i32 number 4294967298 false undefined false 2
+i32 string 2 false undefined false 2
+i32 string xy false undefined false 2
+i32 bigint 2 false undefined false 2
+i32 boolean true false undefined false 2
+i32 object null false undefined false 2
+i32 undefined undefined false undefined false 2
+i32 number 2 true two true 1
+i32 number 0 true zero true 0
+named number 2.5 false undefined false 1
+named string 2 false undefined false 1
+named number 2 true two true 0
+nullable number 2.5 false undefined false 2
+nullable string 2 false undefined false 2
+nullable object null true 30 true 1
+nullable number 2 true 20 true 0
+union number 2.5 false undefined false 2
+union boolean true false undefined false 2
+union number NaN false undefined false 2
+union string 2 true 22 true 1
+union number 2 true 20 true 0
+string number 2 false undefined false 1
+string number 2.5 false undefined false 1
+string boolean true false undefined false 1
+string object null false undefined false 1
+string string 3 false undefined false 1
+string string 2 true 2 true 0
+bigint number 2 false undefined false 1
+bigint number 2.5 false undefined false 1
+bigint string 2 false undefined false 1
+bigint bigint 2 true two true 0
+number string 2.5 false undefined false 3
+number bigint 2 false undefined false 3
+number number 2.5 true 1 true 2
+number number NaN true 2 true 1
+number number 0 true 3 true 0
+u8 number 300 false false 3
+u8 number -1 false false 3
+u8 number 256 false false 3
+u8 number 44.5 false false 3
+u8 number 44 true true 2
+u8 number 255 true true 1
+u8 number 0 true true 0
+i32 number 2.5 false false 1
+i32 number -2.5 false false 1
+i32 number NaN false false 1
+i32 number Infinity false false 1
+i32 number 4294967298 false false 1
+i32 string 2 false false 1
+i32 string xy false false 1
+i32 bigint 2 false false 1
+i32 boolean true false false 1
+i32 object null false false 1
+i32 undefined undefined false false 1
+bool number 1 false false 1
+bool string true false false 1
+bool boolean true true true 0
+i64 number 9007199254740992 false false 2
+i64 number 18446744073709551615 false false 2
+i64 number 9007199254740993 true true 1
+i64 number -1 true true 0
+u64 number 18446744073709552000 false false 1
+u64 number -1 false false 1
+u64 number 18446744073709551615 true true 0
+false undefined false 1
+false true k true 0
+false undefined false
+false undefined false true
+true weak false true false
+2.5 false -1 -1
+2 true 0 0
+0 true 1 1
+NaN false -1 -1
+2 false -1 -1
+2 false -1 -1
+null false -1 -1
+undefined false -1 -1
+false -1 true -1
+false true 0 -1

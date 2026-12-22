@@ -1793,12 +1793,19 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   the arguments of an overload signature's adapted callback, `crate::overload_adapter`).
   Lowering reads the text while compiling; it is never evaluated. The second operand may
   instead be the literal `true` (`ExprKind::Lit(Lit::Bool(true))`, additive, #5420): a number
-  converted to an integer type (or one or-null) is then kept when it is such an integer and
+  converted to an integer type (one or-null, or a union with an integer member and no float
+  member, #5563) is then kept when it is such an integer and
   otherwise stops with `TypeError: the number written through `any` doesn't fit the type <t>`,
   as an argument passed through `any` to an integer parameter converts, instead of ToIntN (`-0`
   is 0, where a write, `AnySet`, stops). Sema writes it for the integer arguments of `new` of a
   class held as `any` (`Frame::keep_ints`, `body/expr/ctor_any.rs`), and std for the
   values its array hooks store (`anyToKept`: `push`, `unshift`, `splice` through `any`).
+  An argument of a std method called through `any` converts this way where the declared
+  parameter is a type parameter (`set(key: K, value: V)` of `Map`, `add(value: T)` of `Set`,
+  #5563), and is truncated where std declares an integer (`charAt(1.5)`). `has`, `get` and
+  `delete` of `Map`, `Set`, `SortedMap` and `BTreeMap` through `any` have no
+  `TypeError`: a key that doesn't convert to the key type is not there (velt_vir
+  `lower/any_ready.rs`, `any_lookup`).
   To a `Record<string, V>`, an
   object of another type (an object literal, a class instance, an array, a record of other
   values) gives a new record of its own enumerable entries, each converted to `V` (#1219;

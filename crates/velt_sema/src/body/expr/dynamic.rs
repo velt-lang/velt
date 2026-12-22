@@ -540,7 +540,12 @@ impl FnCx<'_, '_> {
             None => None,
         };
         if let Some(members) = members {
-            return self.dynamic_to_members(h, exp, members);
+            // Not in a union with a float member, which holds the number.
+            let keep = self.f.keep_ints && self.integer_or_null(exp);
+            let outer = std::mem::replace(&mut self.f.keep_ints, keep);
+            let v = self.dynamic_to_members(h, exp, members);
+            self.f.keep_ints = outer;
+            return v;
         }
         if let Some(def) = self.plain_enum(exp) {
             return self.dynamic_to_enum(h, def, exp);
@@ -573,19 +578,29 @@ impl FnCx<'_, '_> {
         self.note_object_fill(exp);
         self.note_fn_views(exp, span);
         self.cx.note_dyn_object_target(exp);
-        let mut args = vec![self.share_if_place(h)];
-        if self.f.keep_ints && self.integer_or_null(exp) {
-            // Kept or stopping, not cut (`AnyTo` with the literal `true`).
-            let b = self.cx.ty.bool_;
-            args.push(self.mk(hir::ExprKind::Lit(hir::Lit::Bool(true)), b, span));
-        }
-        self.intrinsic(Intrinsic::AnyTo, args, exp, span)
+        let h = self.share_if_place(h);
+        self.any_to_kept(h, exp, span)
     }
 
-    /// Is `t` an integer type, or one or-null?
-    fn integer_or_null(&self, t: TyId) -> bool {
-        let int = |t: TyId| matches!(self.cx.ty.kind(t), TyKind::Int(_));
-        int(t) || self.cx.ty.opt_payload(t).is_some_and(int)
+    /// `AnyTo` the type `t` of the owned `h`: where a number is kept or stops (`Frame::keep_ints`)
+    /// and `t` is an integer type, with the literal `true`.
+    fn any_to_kept(&mut self, h: hir::Expr, t: TyId, span: Span) -> hir::Expr {
+        let mut args = vec![h];
+        if self.f.keep_ints && self.integer_or_null(t) {
+            let b = self.cx.ty.bool_;
+            args.push(self.mk(H::Lit(hir::Lit::Bool(true)), b, span));
+        }
+        self.intrinsic(Intrinsic::AnyTo, args, t, span)
+    }
+
+    /// Is `t` an integer type, a union a number becomes an integer in (`i32 | string`), or
+    /// one of these or-null?
+    fn integer_or_null(&mut self, t: TyId) -> bool {
+        let t = self.cx.ty.opt_payload(t).unwrap_or(t);
+        let int = |s: &Self, t: TyId| matches!(s.cx.ty.kind(t), TyKind::Int(_));
+        let float = |s: &Self, t: TyId| matches!(s.cx.ty.kind(t), TyKind::Float(_));
+        let members = self.cx.union_members(t).unwrap_or_else(|| vec![t]);
+        members.iter().any(|m| int(self, *m)) && !members.iter().any(|m| float(self, *m))
     }
 
     /// A variable keeps its value: a conversion out of it takes a share of it, reading the
@@ -696,7 +711,7 @@ impl FnCx<'_, '_> {
                 self.mk(kind, b, span)
             }
         };
-        let value = self.intrinsic(Intrinsic::AnyTo, vec![owned], m, span);
+        let value = self.any_to_kept(owned, m, span);
         Some((test, value))
     }
 

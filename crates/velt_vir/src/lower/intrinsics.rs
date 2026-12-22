@@ -539,19 +539,7 @@ impl FnLower<'_, '_> {
                 Operand::Const(crate::vir::Const::Bool(b), Ty::Bool)
             }
             (I::AnyTo, [a]) => self.any_to(a, ty),
-            // A number converted to an integer type is kept or stops, as an argument passed
-            // through `any` (#5420).
-            (I::AnyTo, [a, kept])
-                if matches!(kept.kind, hir::ExprKind::Lit(hir::Lit::Bool(true))) =>
-            {
-                let outer = (self.any_write, self.any_exact_args);
-                let t = self.sub(ty);
-                self.any_write = self.integer_number(t);
-                self.any_exact_args = true;
-                let v = self.any_to(a, ty);
-                (self.any_write, self.any_exact_args) = outer;
-                v
-            }
+            (I::AnyTo, [a, kept]) if super::any_number::is_true(kept) => self.any_to_kept(a, ty),
             (I::AnyTo, [a, text]) => {
                 let text = match &text.kind {
                     hir::ExprKind::Lit(hir::Lit::Str(s)) => s.clone(),
