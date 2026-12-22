@@ -107,7 +107,8 @@ The quality gate is `cargo xtask check` (crates/xtask), with two ways to run it:
   one changes, and `npm ci` plus `npm test` (tsc and the unit tests) of the VS Code extension when
   `editors/vscode/` changes (skipped without npm, except in CI). A Rust file where only comments
   changed runs the tests and doctests of its crate (and of the crates compiling its sources),
-  clippy, `veltc`'s unit tests and the file-size test (`standards`), nothing else. The WebAssembly
+  clippy and `veltc`'s unit tests. Whatever is tested, `xtask`'s tests and the file-size test
+  (`standards`) run too: they compare files anywhere in the repository with lists. The WebAssembly
   goldens (`wasm_goldens`, about half of the test time) run only for changes to WebAssembly code
   (a path containing `wasm`, or LLVM's target setup) and for changed goldens; the nightly run
   checks them all on Linux, Windows and macOS. Changes to the build, the toolchain, CI or the
