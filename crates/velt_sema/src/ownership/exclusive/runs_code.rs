@@ -63,7 +63,7 @@ pub(crate) fn code_written(cx: &Ctx) -> CodeWritten {
             types.extend(written.into_iter().map(|t| (t, vec![])));
         }
     }
-    written_from(cx, |_| true, false, types, ifaces)
+    written_from(cx, |_| true, types, ifaces)
 }
 
 /// What code not known where it runs may write ([`code_written`]).
@@ -104,15 +104,13 @@ fn borrowed_writes(cx: &Ctx, d: DefId) -> Vec<TyId> {
 /// [`code_written`] of the hooks and function values that write and `keep` says (`keep` is asked of
 /// each of those).
 pub(super) fn code_written_by(cx: &Ctx, keep: impl Fn(DefId) -> bool) -> FxHashSet<DefId> {
-    written_from(cx, keep, true, vec![], vec![]).classes
+    written_from(cx, keep, vec![], vec![]).classes
 }
 
 /// [`code_written_by`], and what else is written: `types` and the types implementing `ifaces`.
-/// `owned`: as [`fn_value_writes`] says.
 fn written_from(
     cx: &Ctx,
     keep: impl Fn(DefId) -> bool,
-    owned: bool,
     types: Vec<(TyId, Vec<TyId>)>,
     ifaces: Vec<(DefId, Vec<TyId>)>,
 ) -> CodeWritten {
@@ -120,7 +118,7 @@ fn written_from(
         (cx.fn_info(m).this.as_ref()).is_some_and(|t| t.mode == PassMode::BorrowMut) && keep(m)
     };
     let writers = classes_with(cx, writes_this);
-    let (mut seeds, mut bound_ifaces) = fn_value_writes(cx, writes_this, &keep, owned);
+    let (mut seeds, mut bound_ifaces) = fn_value_writes(cx, writes_this, &keep);
     seeds.extend(types);
     bound_ifaces.extend(ifaces);
     if writers.is_empty() && seeds.is_empty() && bound_ifaces.is_empty() {
@@ -241,15 +239,11 @@ fn written_from(
 /// value counts once per instance (`bumpT` as a `(x: C) => number` writes a `C`).
 /// Where the instance is not known, a type parameter a written type mentions stands for its
 /// bound ([`param_bounds`]): returned apart, the interfaces bounding one with their arguments.
-/// Only those `keep` says; and, with `owned`, what one writes of a param or capture it owns. For
-/// lowering that is no write of another function's param: its attributes say something only of a
-/// type no value of which is shared, and one the function value owns is then another object (the
-/// bytes a closure of std's writes to a pipe, which it takes with it).
+/// Only those `keep` says.
 fn fn_value_writes(
     cx: &Ctx,
     writes_this: impl Fn(DefId) -> bool,
     keep: impl Fn(DefId) -> bool,
-    owned: bool,
 ) -> FnValueWrites {
     let mut named: FxHashMap<DefId, Vec<Vec<TyId>>> = FxHashMap::default();
     for (d, args, _) in &cx.fn_values {
@@ -289,7 +283,6 @@ fn fn_value_writes(
         let modes = &cx.fn_info(d).params;
         let first = f.params.len().saturating_sub(modes.len());
         let written: Vec<TyId> = (f.params.iter().enumerate())
-            .filter(|(_, p)| owned || p.mode != PassMode::Owned)
             .filter(|(k, p)| {
                 locals.get(p.local.0 as usize).is_some_and(|l| l.mutable)
                     || (k.checked_sub(first).and_then(|k| modes.get(k)))

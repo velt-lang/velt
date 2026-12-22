@@ -1,7 +1,7 @@
 // A function value that took an array, a tuple or an object with it writes it, while a loop reads
 // the same one through a param (#5375): shared before or after the function value was made,
 // returned with it, through an alias, a field, an async function or a generator. A release build
-// reads the param again after each call. An array only the function value has is no param's.
+// reads the param again after each call.
 
 class Point {
   x: number = 0;

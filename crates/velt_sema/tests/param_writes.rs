@@ -241,23 +241,18 @@ function main() {{ const p = new P(); run(p, new H((x) => {value})); console.log
     }
 }
 
-/// An array a function value took with it is its own: no param's of another function. One it
-/// borrows may be.
+/// An array a function value owns may be a param all the same: it may lend it to a function that
+/// calls the function value again.
 #[test]
-fn an_array_a_function_value_owns_is_no_one_elses() {
-    let values = |f: &str| {
-        let main = "function main() { console.log(make([2, 3])(), read([1])); }";
-        let read = "function read(b: number[]): number { return b.length; }";
-        ok_src(&format!("{f}\n{read}\n{main}\n")).code_writes_values
-    };
-    assert!(!values(
-        "function make(q: number[]): () => number {
-           const own = q.slice();
-           return () => { own.push(1); return own.length; };
-         }"
-    ));
-    assert!(values(
-        "const add = (q: number[]): number => { q.push(1); return q.length; };
-         function make(q: number[]): () => number { return () => add(q); }"
-    ));
+fn an_array_a_function_value_owns_counts() {
+    assert!(
+        ok_src(
+            "function make(q: number[]): () => number {
+               const own = q.slice();
+               return () => { own.push(1); return own.length; };
+             }
+             function main() { console.log(make([2, 3])()); }\n"
+        )
+        .code_writes_values
+    );
 }

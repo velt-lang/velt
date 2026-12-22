@@ -150,7 +150,7 @@ fn borrowed_locks_and_atomics_are_not_readonly() {
 
 /// A loop's array is read again after each call where the function value it calls may own the same
 /// one, whatever way both came to have it: each a program of its own, since one array the program
-/// may write counts for all. One only the function value has leaves the param read-only.
+/// may write counts for all.
 #[test]
 fn an_array_a_function_value_took_with_it_may_be_the_params() {
     let lengths = "function lengths(b: number[], g: () => void): number {
@@ -222,7 +222,17 @@ function sums(b: P, g: () => void): number {
     ] {
         assert!(!read_only("", body), "{body}");
     }
-    let own = "const xs = [1]; const mine = [2]; const g = () => { mine.push(1); };
-               const all = [g]; return lengths(xs, all[0]);";
-    assert!(read_only("", own), "{own}");
+    // The function value lends what it owns to the loop, which calls it again.
+    for body in [
+        "const p = new P(); let self = (deep: bool): number => 0;
+         self = (deep) => {
+           if (deep) { p.n++; return 0; }
+           return sums(p, () => { self(true); });
+         };
+         return self(false);",
+        "const p = new P(); let up = (): void => {}; const run = () => sums(p, up);
+         up = () => { p.n++; }; return run();",
+    ] {
+        assert!(!read_only("", body), "{body}");
+    }
 }
