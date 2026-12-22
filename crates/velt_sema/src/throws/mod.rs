@@ -14,7 +14,7 @@
 //!   callee bodies on demand; a cycle counts as not throwing yet). They are re-checked against
 //!   the final inference ([`checks`]): recursion may need a `throws` clause.
 
-mod any_calls;
+pub(crate) mod any_calls;
 mod any_generators;
 mod checks;
 mod conventions;

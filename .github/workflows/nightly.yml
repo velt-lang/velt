@@ -653,13 +653,19 @@ jobs:
           tools: "false"
       - name: valgrind
         run: sudo apt-get update -q && sudo apt-get install -y -q valgrind
+      # The benchmarks are compiled with the pinned zig's clang, as an installed velt compiles.
+      - uses: ./.github/actions/zig
+        with:
+          working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+      # Counts of one clang say nothing about another's: the key names it. It starts unlike the
+      # runner's clang's (`bench-baseline-`), which a branch from before restores by prefix.
       - name: restore the baseline
         id: baseline
         uses: actions/cache/restore@v4
         with:
           path: bench-baseline.tsv
-          key: bench-baseline-${{ github.run_id }}-${{ github.sha }}
-          restore-keys: bench-baseline-
+          key: bench-zig-baseline-${{ github.run_id }}-${{ github.sha }}
+          restore-keys: bench-zig-baseline-
       - name: bench/nightly.sh
         id: bench
         env:
@@ -688,7 +694,7 @@ jobs:
       - uses: actions/cache/save@v4
         with:
           path: bench-baseline.tsv
-          key: bench-baseline-${{ github.run_id }}-${{ github.sha }}
+          key: bench-zig-baseline-${{ github.run_id }}-${{ github.sha }}
       - name: report the failure
         # Only a run on main speaks for main: a dispatch on a branch files nothing.
         if: failure() && steps.bench.outcome == 'failure' && github.ref == 'refs/heads/main'

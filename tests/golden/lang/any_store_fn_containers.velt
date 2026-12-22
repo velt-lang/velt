@@ -1,0 +1,29 @@
+// A function that throws, stored through `any` in an array, a `Map` or a `Set` of functions by a
+// method (#5444): the container's functions throw what it throws.
+function main(): void {
+  const list: ((n: number) => string)[] = [];
+  const f: any = (n: number): string => {
+    if (n > 5) throw new Error("w" + n);
+    return "x" + n;
+  };
+  const a: any = list;
+  a.push(f);
+  a.unshift(f);
+  const map = new Map<string, (n: number) => string>();
+  const am: any = map;
+  am.set("a", f);
+  const set = new Set<(n: number) => string>();
+  const as: any = set;
+  as.add(f);
+  console.log(list.length, map.size, set.size, as.has(f));
+  for (const g of [...list, map.get("a")!, ...set]) {
+    try {
+      console.log(g(1));
+      g(9);
+    } catch (e) {
+      console.log("caught " + e);
+    }
+  }
+}
+
+main();
