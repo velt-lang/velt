@@ -29,6 +29,7 @@ use crate::ownership::local_closures::walk::{self, Visit};
 use super::changes::{changes, in_library, Memo};
 use super::reach::constructor;
 use super::targets::{self, Literals, Read};
+use super::worker_late::callbacks_in_place;
 use super::worker_roots::{app_fn, app_slot, rooted, Returns};
 use super::Crossing;
 
@@ -50,7 +51,8 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &[Crossing]) {
     let lits = std::rc::Rc::new(Literals::scan(cx));
     let mut roots: Vec<DefId> = installed.iter().map(|x| x.closure).collect();
     roots.extend(spawn_on_runs(cx));
-    let fns = isolate_code(cx, &lits, roots.into_iter());
+    let in_place = callbacks_in_place(cx);
+    let fns = isolate_code(cx, &lits, &in_place, roots.into_iter());
     let mut found: FxHashMap<DefId, Vec<Site>> = FxHashMap::default();
     let mut order: Vec<DefId> = vec![];
     let mut rets = Returns::default();
@@ -88,10 +90,13 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &[Crossing]) {
     super::worker_late::check_late_writes(cx, &fns, &lits, &mut rets, &e1, &installed);
 }
 
-/// The functions the installed values may run, the values themselves first.
+/// The functions the installed values may run, the values themselves first. `in_place`: the
+/// closures only the call they are given to runs, so no call through a function value elsewhere
+/// does (`super::worker_late::callbacks_in_place`).
 pub(super) fn isolate_code(
     cx: &mut Ctx,
     lits: &Literals,
+    in_place: &FxHashSet<DefId>,
     roots: impl Iterator<Item = DefId>,
 ) -> Vec<DefId> {
     let mut seen: FxHashSet<DefId> = FxHashSet::default();
@@ -121,7 +126,11 @@ pub(super) fn isolate_code(
                 _ => (args, Read::Untyped),
             };
             if let Some(t) = targets::value_targets(cx, lits, &want, read, 0) {
-                next.extend(t.into_iter().map(|(g, _)| g));
+                next.extend(
+                    t.into_iter()
+                        .map(|(g, _)| g)
+                        .filter(|g| !in_place.contains(g)),
+                );
             }
         }
         for class in calls.news {

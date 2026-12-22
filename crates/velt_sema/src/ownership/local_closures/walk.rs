@@ -19,7 +19,8 @@ pub(crate) fn block(b: &Block, v: &mut dyn Visit) {
     }
 }
 
-fn stmt(s: &Stmt, v: &mut dyn Visit) {
+/// `s` and everything inside it.
+pub(in crate::ownership) fn stmt(s: &Stmt, v: &mut dyn Visit) {
     v.stmt(s);
     match &s.kind {
         S::Let { init, .. } => {
