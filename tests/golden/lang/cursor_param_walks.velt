@@ -1,0 +1,96 @@
+// check: no leaks
+// A walk that starts from a param (`let cur = leaf; while (cur) cur = cur.up;`) reads the same
+// nodes whether the param is passed with a count or borrowed from the caller: a fresh node passed
+// straight to the call, a node only the caller's variable holds, a walk that returns where it
+// stopped, a walk that drops links on its way and one that first drops the caller's link all give
+// the same results and free the same objects.
+class Node {
+  v: number;
+  up: Node | null = null;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+class Holder {
+  n: Node | null = null;
+}
+
+function chain(n: number): Node {
+  let leaf = new Node(0);
+  for (let i = 1; i < n; i++) {
+    const nd = new Node(i);
+    nd.up = leaf;
+    leaf = nd;
+  }
+  return leaf;
+}
+
+function depth(leaf: Node): number {
+  let d = 0;
+  let cur: Node | null = leaf;
+  while (cur !== null) {
+    d++;
+    cur = cur.up;
+  }
+  return d;
+}
+
+function sum(leaf: Node): number {
+  let s = 0;
+  let cur: Node | null = leaf;
+  while (cur !== null) {
+    s += cur.v;
+    cur.v = cur.v + 0;
+    cur = cur.up;
+  }
+  return s;
+}
+
+function root(leaf: Node): Node {
+  let cur = leaf;
+  while (cur.up !== null) {
+    cur = cur.up;
+  }
+  return cur;
+}
+
+function cut(leaf: Node, h: Holder): number {
+  h.n = null;
+  let s = 0;
+  let cur: Node | null = leaf;
+  while (cur !== null) {
+    s += cur.v;
+    cur = cur.up;
+  }
+  return s;
+}
+
+function unlink(leaf: Node): number {
+  let s = 0;
+  let cur: Node | null = leaf;
+  while (cur !== null) {
+    s += cur.v;
+    const next: Node | null = cur.up;
+    cur.up = null;
+    cur = next;
+  }
+  return s;
+}
+
+function main(): void {
+  console.log(depth(chain(5)));
+  console.log(sum(chain(10)));
+  const c = chain(4);
+  console.log(depth(c), sum(c));
+  const r = root(chain(6));
+  console.log(r.v, r.up === null);
+  const h = new Holder();
+  h.n = chain(3);
+  console.log(cut(h.n, h), h.n === null);
+  const u = chain(5);
+  console.log(unlink(u), depth(u));
+  console.log("end");
+}
+
+main();
