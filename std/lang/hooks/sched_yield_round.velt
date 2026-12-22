@@ -20,16 +20,25 @@
 // a poll still counts that poll toward the look (sched_loop.velt `adopted`). Every look arms the
 // worker again while timers are set (`looked`, from sched_tick.velt `ioDue`): the timers due were
 // looked at, and a task that left the second queue another way (taken, queued on the input, done)
-// holds the mark for an I/O interval at most. The first timer arms its worker at once
+// holds the mark for two I/O intervals at most: the first time the countdown kept aside runs out
+// before the round is reached, the look is put off (`putOff`: the reactor alone is looked at, the
+// round stays marked), and the second time it comes (#4630). The first timer arms its worker at once
 // (sched_task.velt `timersMade`); a worker whose thread made none is armed by its next look.
 // Nothing changes while no timer is set: a yield's end reads one word, and the other polls nothing.
 
-import { inline } from "velt/lang/intrinsics";
+import { inline, noInline } from "velt/lang/intrinsics";
 import * as io from "./sched_io";
 import * as m from "./sched_mem";
 import * as pk from "./sched_park";
 import * as t from "./sched_task";
 import * as tw from "./sched_turn_work";
+
+/**
+ * sched_task.velt `E_YTICK`'s bit for a round whose look was put off once (`putOff`): the
+ * countdown is in the bits below it (at most an I/O interval), and the next time it runs out (at
+ * the bit) the look comes, round reached or not.
+ */
+export const YTICK_PUT_OFF: usize = 1 << 30;
 
 /**
  * Task `k` on worker `e` yielded, and its poll ends (before it is queued again): it starts the
@@ -106,13 +115,35 @@ export function lookNow(e: usize): bool {
   if (due(e) || io.anyDue(m.ld(e + t.E_IO))) {
     return true;
   }
+  // Below `YTICK_PUT_OFF` too: a put-off look's countdown runs out at the bit (`putOff`).
   const n = m.ld(e + t.E_YTICK) - 1;
-  if (n === 0) {
+  if (n === 0 || n === YTICK_PUT_OFF) {
     return true;
   }
   m.st(e + t.E_YTICK, n);
   m.st(e + t.E_TICK, 1);
   return false;
+}
+
+/**
+ * A look comes on worker `e` with a round marked (`lookNow` said so): when the second queue has
+ * not reached the round and its look was not put off yet, it is put off now (true): the caller
+ * looks at the reactor alone (sched_tick.velt `ioDue`), and the timers and the inbox wait for the
+ * round's own look. The countdown goes on from the polls left (`interval` when it ran out), and
+ * the next time it runs out the look comes, round reached or not. A round's countdown starts from
+ * what was left of the I/O interval when the round was marked, which an idle round's look leaves
+ * as it was (sched_park.velt `roundIdle`): without this, it ran out in the middle of a round, and
+ * a timer due fired before the round's last yielders (#4630).
+ */
+@noInline
+export function putOff(e: usize, interval: usize): bool {
+  const y = m.ld(e + t.E_YTICK);
+  if (y >= YTICK_PUT_OFF || due(e)) {
+    return false;
+  }
+  m.st(e + t.E_YTICK, YTICK_PUT_OFF | (y > 1 ? y - 1 : interval));
+  m.st(e + t.E_TICK, 1);
+  return true;
 }
 
 /** Worker `e` looks at its timers now: the next yield starts the next round while any are set. */
