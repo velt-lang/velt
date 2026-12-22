@@ -418,7 +418,8 @@ pub fn key_orders_with(
 /// The first element of a spread's entry in `hir::Program::key_orders` (and, after the result
 /// type, in `hir::Program::literal_orders`, where lowering builds a per-object result's word):
 /// the keys the spread literal adds, in order, each a field index of the result, or
-/// [`PLAN_SOURCE`], a source type, the source's variable ([`NO_LOCAL`] when it is not one), the
+/// [`PLAN_SOURCE`], a source type, the source's variable (its index in the literal's
+/// `hir::SpreadLit::sources`; [`NO_LOCAL`] when it is not one), the
 /// number of steps from it to the source and that many pairs, each `(type, field index)` (`h.p`:
 /// one) or `(STEP_INDEX, index variable)`, a count and that many `(index in the result, index in the source)` pairs: a source's
 /// keys, added in the order its object lists them.
@@ -433,10 +434,10 @@ pub const PLAN_SOURCE: u32 = u32::MAX - 3;
 pub const SPREAD_RESULT: &str = "<spread result>";
 
 /// A step of a [`PLAN_SOURCE`]'s path: an element of an array, at the index in a variable
-/// (`(STEP_INDEX, hir::LocalId)`).
+/// (`(STEP_INDEX, index in SpreadLit::sources)`).
 pub const STEP_INDEX: u32 = u32::MAX;
 
-/// A [`PLAN_SOURCE`] whose source is not a variable (`hir::LocalId`) of the literal's function.
+/// A [`PLAN_SOURCE`] whose source is not a variable of the literal's function.
 pub const NO_LOCAL: u32 = u32::MAX;
 
 /// The parts of a spread plan (after [`SPREAD_PLAN`]): a key, or a source with its pairs.
@@ -444,7 +445,8 @@ pub enum PlanPart<'p> {
     Key(u32),
     Source {
         def: DefId,
-        /// The variable the source is or is read from ([`NO_LOCAL`] when none).
+        /// The variable the source is or is read from, as an index in the literal's
+        /// `SpreadLit::sources` ([`NO_LOCAL`] when none).
         local: u32,
         /// The fields read from `local` to the source, each `(type, field index)`.
         path: &'p [[u32; 2]],
