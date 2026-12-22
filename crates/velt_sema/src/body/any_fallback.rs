@@ -269,7 +269,7 @@ impl FnCx<'_, '_> {
                 }
                 _ => made.then_some(span),
             };
-            if let Some(from) = from.filter(|_| typed != h.ty || self.holds_any(h.ty)) {
+            if let Some(from) = from.filter(|_| typed != h.ty || self.any_inside(h.ty)) {
                 self.any_uses.node.made.push(from);
                 // Its own check converts it, when this one fails for it still.
                 if self.any_uses.node.converts && !self.any_uses.decided.contains(&from) {
@@ -316,11 +316,11 @@ impl FnCx<'_, '_> {
     fn converts_whole(&self, t: TyId) -> bool {
         match self.cx.ty.kind(t) {
             TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Promise(e, _) => {
-                !self.holds_any(*e) || self.converts_whole(*e)
+                !self.any_inside(*e) || self.converts_whole(*e)
             }
             TyKind::Tuple(es) => es
                 .iter()
-                .all(|e| !self.holds_any(*e) || self.converts_whole(*e)),
+                .all(|e| !self.any_inside(*e) || self.converts_whole(*e)),
             _ => self.is_any(t),
         }
     }
@@ -342,7 +342,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Is there an `any` in `t`, or an object type with a field that remembers a type?
-    fn holds_any(&self, t: TyId) -> bool {
+    fn any_inside(&self, t: TyId) -> bool {
         let mut any = false;
         let defs = self.cx.any.map(|a| a.any);
         self.cx.ty.visit(t, &mut |k| {
