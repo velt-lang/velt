@@ -1,0 +1,187 @@
+// A function value that took an array, a tuple or an object with it writes it, while a loop reads
+// the same one through a param (#5375): shared before or after the function value was made,
+// returned with it, through an alias, a field, an async function or a generator. A release build
+// reads the param again after each call. An array only the function value has is no param's.
+
+class Point {
+  x: number = 0;
+  tags: string[] = [];
+}
+
+class Holder {
+  xs: number[] = [1];
+}
+
+function lengths(b: number[], g: () => void): number {
+  let t = 0;
+  for (let i = 0; i < 5; i++) {
+    g();
+    t += b.length;
+  }
+  return t;
+}
+
+function shared(): number {
+  const xs = [1];
+  const g = (): void => {
+    xs.push(1);
+  };
+  return lengths(xs, g);
+}
+
+function makeBoth(): { xs: number[]; g: () => void } {
+  const xs = [1];
+  return {
+    xs,
+    g: () => {
+      xs.push(1);
+    },
+  };
+}
+
+function returned(): number {
+  const { xs, g } = makeBoth();
+  const first = lengths(xs, g);
+  return first * 100 + lengths(xs, g);
+}
+
+const handed: number[][] = [];
+
+function handedOut(): number {
+  const xs = [1];
+  const g = (): void => {
+    if (handed.length == 0) {
+      handed.push(xs);
+    }
+    xs.push(1);
+  };
+  g();
+  return lengths(handed[0], g);
+}
+
+function alias(): number {
+  const xs = [1];
+  const ys = xs;
+  return lengths(xs, () => {
+    ys.push(1);
+  });
+}
+
+function field(): number {
+  const h = new Holder();
+  const g = (): void => {
+    h.xs.push(1);
+  };
+  return lengths(h.xs, g);
+}
+
+function replacedField(): number {
+  const h = new Holder();
+  const g = (): void => {
+    h.xs = [...h.xs, 1];
+  };
+  let t = 0;
+  const read = (q: Holder): number => {
+    let s = 0;
+    for (let i = 0; i < 5; i++) {
+      g();
+      s += q.xs.length;
+    }
+    return s;
+  };
+  t += read(h);
+  return t;
+}
+
+function own(b: number[]): number {
+  const mine = b.slice();
+  const g = (): void => {
+    mine.push(1);
+  };
+  return lengths(b, g) * 100 + mine.length;
+}
+
+function sums(p: Point, g: () => void): number {
+  let t = 0;
+  for (let i = 0; i < 5; i++) {
+    g();
+    t += p.x + p.tags.length;
+  }
+  return t;
+}
+
+function object(): number {
+  const p = new Point();
+  const g = (): void => {
+    p.x++;
+    p.tags.push("a");
+  };
+  return sums(p, g);
+}
+
+function tupleSum(q: [number, number[]], g: () => void): number {
+  let t = 0;
+  for (let i = 0; i < 5; i++) {
+    g();
+    t += q[0] + q[1].length;
+  }
+  return t;
+}
+
+function tuple(): number {
+  const q: [number, number[]] = [0, []];
+  const g = (): void => {
+    q[0]++;
+    q[1].push(1);
+  };
+  return tupleSum(q, g);
+}
+
+async function asyncLengths(b: number[], g: () => Promise<void>): Promise<number> {
+  let t = 0;
+  for (let i = 0; i < 5; i++) {
+    await g();
+    t += b.length;
+  }
+  return t;
+}
+
+async function asyncFunction(): Promise<number> {
+  const xs = [1];
+  const g = async (): Promise<void> => {
+    await null;
+    xs.push(1);
+  };
+  return await asyncLengths(xs, g);
+}
+
+function generator(): number {
+  const xs = [1];
+  function* steps(): Generator<number> {
+    while (true) {
+      xs.push(1);
+      yield xs.length;
+    }
+  }
+  const it = steps();
+  return lengths(xs, () => {
+    it.next();
+  });
+}
+
+function inside(): number {
+  const xs = [1];
+  const outer = (): (() => void) => () => {
+    xs.push(1);
+  };
+  return lengths(xs, outer());
+}
+
+async function main(): Promise<void> {
+  console.log("shared", shared(), "returned", returned(), "handed out", handedOut());
+  console.log("alias", alias(), "field", field(), "replaced field", replacedField());
+  console.log("own", own([1, 2]), "object", object(), "tuple", tuple());
+  console.log("async", await asyncFunction(), "generator", generator(), "inside", inside());
+}
+
+main();
