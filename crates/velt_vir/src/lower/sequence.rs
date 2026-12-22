@@ -626,6 +626,10 @@ impl FnLower<'_, '_> {
             K::ArrayLit(es) => es.iter().any(|x| self.reaches_objects(x)),
             K::ConstArray(c) => c.elem_exprs(e.span.file).any(|x| self.reaches_objects(&x)),
             K::Field { base, .. } => self.read_runs_code(e) || self.reaches_objects(base),
+            // `xs[i]` by a number: the index is checked by a function of std's.
+            K::Index { base, index, .. } => {
+                self.read_runs_code(e) || self.reaches_objects(base) || self.reaches_objects(index)
+            }
             _ => true,
         }
     }

@@ -1382,6 +1382,7 @@ dependencies = [
 name = "velt_sema"
 version = "0.6.0"
 dependencies = [
+ "crc32fast",
  "rustc-hash",
  "velt_common",
  "velt_syntax",

@@ -141,6 +141,7 @@ impl<'p> Hashing<'p> {
                 let class = matches!(self.p.def(*d), Def::Adt(a) if a.kind == hir::AdtKind::Class);
                 !class || depth == 0
             }
+            TyKind::Array(_) | TyKind::Tuple(_) if self.p.code_writes_values => true,
             TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Shared(e) => {
                 self.may_hold_hooked(*e, depth + 1)
             }

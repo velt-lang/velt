@@ -85,9 +85,10 @@ pub(crate) struct Frame {
     /// The `try` bodies with a `catch` being checked: what each assignment in them does to the
     /// narrowing of a variable declared outside them (`expr::catch_kept`).
     pub try_kept: Vec<super::expr::catch_kept::TryKept>,
-    /// Body of a closure whose function type allows no `any` error (a comparator of a typed
-    /// `sort`, a callback stored as `(x: T) => void`): a call through `any` in it throws only
-    /// to a `catch` in it (`throws::any_calls`).
+    /// Body of a closure whose function type can take no `any` error (a comparator of a typed
+    /// `sort`, a type written with a `throws` that names others): a call through `any` in it
+    /// throws only to a `catch` in it (`throws::any_calls`). Not one stored as a function type
+    /// written without `throws`, whose errors are inferred (`Ctx::infers_any_error`).
     pub any_calls_kept: bool,
     /// Body of a closure whose error type is written or expected (not inferred): a proxy's
     /// errors from a call `o.m(args)` through `any` in it are not what it throws (`proxy.rs`,

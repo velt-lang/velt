@@ -5,13 +5,13 @@ use super::*;
 
 crate::units::codec::structs! {
     FnSites {
-        seeds, sites, seen, resolving, by_file, found, quiet, grew, sites_grew, indirect,
+        seeds, sites, seen, site_types, generic_sites, resolving, by_file, found, quiet, grew, sites_grew, indirect,
         indirect_sites,
         written, target, push, param_types, value_args, async_ret, promise_var_at, generator_ret,
         rejects, anon_written, alias_written, async_args, closure_return, closure_rejects,
         closure_sites, rest_closures, flows, added, last, use_vars, user_vars, var_of, trap_vars,
         vars, solved_anons, solved, var_sets, stored, thrown, reject_values, sets_empty,
-        site_closures, closure_defs, structural, var_values, any_calls, proxy_fields, proxy_refused,
+        site_closures, closure_defs, target_defs, structural, var_values, any_calls, proxy_fields, proxy_refused,
         proxy_refused_unknown, sort_cmps,
         any_now, tdz_thrown, tdz_reads, tdz_strip, fn_value_seeded, any_patterns,
     }

@@ -41,6 +41,9 @@ pub fn warm_command(background: bool) -> Result<(), String> {
         eprintln!("velt: the build cache is off ($VELT_BUILD_CACHE): nothing to warm");
         return Ok(());
     };
+    if !background {
+        make_std_known();
+    }
     let Some(dir) = warm_dir() else {
         return Err("no warm-up programs: this velt has no share/velt/warm/".into());
     };
@@ -138,7 +141,8 @@ pub fn hooks_command(out: &Path, target: Option<&str>) -> Result<(), String> {
 }
 
 /// `velt cache std-snapshot --out <dir>`: the snapshot of every std file this `velt` finds, for
-/// its version, in `<dir>/std.snapshot` (velt_loader `std_snapshot.rs`).
+/// its version, in `<dir>/std.snapshot` (velt_loader `std_snapshot.rs`), and what a check knows of
+/// std's functions without their bodies, in `<dir>/std.known` (`driver::std_known`).
 pub fn std_snapshot_command(out: &Path) -> Result<(), String> {
     let std_root = velt_loader::std_root().ok_or("no std root")?;
     let version = crate::build_cache::version_identity();
@@ -146,6 +150,12 @@ pub fn std_snapshot_command(out: &Path) -> Result<(), String> {
     eprintln!(
         "velt: wrote the snapshot of {n} std files to {}",
         out.join("std.snapshot").display()
+    );
+    let (path, size) = crate::driver::std_known::ship(out)?;
+    eprintln!(
+        "velt: wrote what std's functions throw to {} ({} KB)",
+        path.display(),
+        size / 1024
     );
     Ok(())
 }
@@ -295,6 +305,21 @@ fn make_std_unit() -> Result<(), String> {
             Ok(())
         }
         false => Err("std's unit could not be made: its check failed".into()),
+    }
+}
+
+/// Make what checks know of std's functions without their bodies, unless it is there for std as it
+/// is now (`driver::std_known`): an edit of std needs it made again, whether or not the cache is
+/// warm. Without it checks are slower, so a std that can't be checked only says so.
+fn make_std_known() {
+    let started = std::time::Instant::now();
+    match crate::driver::std_known::warm() {
+        Ok(true) => eprintln!(
+            "velt: std's functions are known ({:.1}s)",
+            started.elapsed().as_secs_f64()
+        ),
+        Ok(false) => {}
+        Err(why) => eprintln!("velt: checks will look at std's functions themselves: {why}"),
     }
 }
 

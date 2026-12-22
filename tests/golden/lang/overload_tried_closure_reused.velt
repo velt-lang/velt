@@ -1,0 +1,54 @@
+// An overload that is tried and not taken leaves nothing behind (#5494): the closures its try made
+// are made again for the overload that is taken, in the same places, and what the try noted of
+// them (that one converts its getter to the first overload's tuple type) is gone with it.
+type Falsy = "" | false | null | undefined;
+type KeyTuple = readonly (string | number)[];
+type KeyValue = string | KeyTuple;
+
+interface Ref<A extends KeyTuple = KeyTuple, R = unknown> {
+  (...args: A): R | Promise<R>;
+  __key: string;
+}
+
+type Fetcher<T, A> = (arg: A) => Promise<T>;
+
+interface Opts {
+  server?: boolean;
+}
+
+interface State<T> {
+  key: string;
+  value: T | null;
+}
+
+interface Engine {
+  read<T>(key: string, fetcher: ((arg: unknown) => Promise<T>) | undefined): State<T>;
+}
+
+const engine: Engine = {
+  read(key, fetcher) {
+    return { key: fetcher === undefined ? `${key} without` : `${key} with`, value: null };
+  },
+};
+
+function useData<A extends KeyTuple, R>(key: () => readonly [Ref<A, R>, ...A] | Falsy, opts?: Opts): State<R>;
+function useData<T, const K extends KeyValue>(key: () => K | Falsy, fetcher: Fetcher<T, K>, opts?: Opts): State<T>;
+function useData<T>(
+  keyArg: () => KeyValue | Falsy | readonly unknown[],
+  f?: Fetcher<T, any> | Opts,
+  o?: Opts,
+): State<T> {
+  const fetcher = typeof f === "function" ? (f as Fetcher<T, any>) : undefined;
+  return engine.read<T>(String(keyArg()), fetcher as (arg: unknown) => Promise<T>);
+}
+
+const late = (q: string): (() => string) => () => "late:" + q;
+
+function main() {
+  console.log(useData(() => "a", async (k) => k + "!").key);
+  console.log(useData(() => ["b", 1], async (k) => k.length).key);
+  console.log(useData(() => null, async (k: string) => k).key);
+  console.log(useData(late("c"), async (k) => k + "!").key);
+  const again = [1, 2].map((n) => useData(() => `k${n}`, async (k) => k.length + n).key);
+  console.log(again.join(" "));
+}
