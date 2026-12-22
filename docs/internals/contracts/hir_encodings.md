@@ -319,15 +319,15 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   code of the program, in a function without closures: lowering then takes no share of it even
   through a counted object or array. So are the names a pattern of a `const` or of a `for...of`
   binds by `UseMode::Borrow` (`const { name, list } = CFG`), of any type, when the rest of the block
-  or the body also writes no string and grows no array of non-scalars; otherwise lowering gives a
-  name in a module value or in a counted object a share of its own, unless nothing writes what lies
-  on the way to it: no code of the program, or neither the function (the body of the loop) nor what
-  it calls, as far as lowering sees (`velt_vir` `lower/replaceable.rs`). A binding by
-  `UseMode::BorrowMut` is one whose part of the value the rest of its block may change through the
-  value itself (`const { name } = o; o.name = v`, `ownership/exclusive/pattern_borrow.rs`): it
-  refers to a share of its own. The check reads the whole function (a `let`) or the rest of the
-  block (a `const`): one call anywhere in it, a `console.log` included, leaves every variable
-  counted.
+  or the body also writes no string and grows no array of non-scalars; otherwise lowering gives each
+  name a share of its own, unless it can prove that nothing writes a field on the way to its part:
+  no code of the program does once others may see the object, or neither the function (the body of
+  the loop) nor what it calls does; code it can't see through may write anything (`velt_vir`
+  `lower/replaceable.rs`, `ctor_writes.rs`). A binding by `UseMode::BorrowMut` is one whose part of
+  the value the rest of its block may change through the value itself (`const { name } = o; o.name =
+  v`, `ownership/exclusive/pattern_borrow.rs`): it refers to a share of its own. The check reads the
+  whole function (a `let`) or the rest of the block (a `const`): one call anywhere in it, a
+  `console.log` included, leaves every variable counted.
 - `for...of` over an iterable (a type with `[Symbol.iterator]()`, docs/internals/design/
   iteration.md) has no HIR form of its own: sema emits a `Block` with `let <iterator@N> =
   src[Symbol.iterator]()`, a `<open@N>` flag and a `Try { finally }` around a `While` that calls

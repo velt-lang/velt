@@ -8,6 +8,9 @@ module top | top tag
 rows cell
 pairs 1 pair | pair tag
 boxes box
+constructor known | known tag
+constructor base | base tag
+derived constructor again
 kept kept | kept too
 generator shared | shared tag
 default of an element title | title

@@ -301,12 +301,12 @@ impl FnLower<'_, '_> {
                 self.cx.counted(ty) || self.through_counted(at, ty) || self.in_shared_cell(at);
             match others {
                 true => (RefBinds::Share, true),
-                false => (RefBinds::Counted, false),
+                false => (RefBinds::Proven, false),
             }
         } else if by_ref && self.rooted_in_slot(at) {
-            (RefBinds::Slot, !self.slot_place_stays(at))
+            (RefBinds::Proven, !self.slot_place_stays(at))
         } else {
-            (RefBinds::Counted, false)
+            (RefBinds::Proven, false)
         };
         self.push_scope(ScopeKind::Temps);
         // Each binding records whether it names a tuple (pattern.rs `bind_local`).
@@ -359,7 +359,7 @@ impl FnLower<'_, '_> {
             K::Global(d) => !self.slot_reassigned(*d),
             K::Field { base, index, .. } => {
                 let bty = self.sub(base.ty);
-                !self.cx.field_written(bty, *index) && self.slot_place_stays(base)
+                !self.cx.field_rewritten(bty, *index) && self.slot_place_stays(base)
             }
             K::UnwrapSome(base, _) | K::UnwrapVariant { expr: base, .. } | K::Downcast(base) => {
                 self.slot_place_stays(base)

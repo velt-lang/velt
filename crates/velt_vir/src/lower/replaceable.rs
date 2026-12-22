@@ -17,6 +17,7 @@ use std::rc::Rc;
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, AdtKind, Callee, DefId, ExprKind as K, StmtKind as S, TyId, TyKind};
 
+use super::ctor_writes::LateWrites;
 use super::frame_envs::children;
 use super::quiet::pure_intrinsic;
 use super::Cx;
@@ -57,6 +58,8 @@ pub(super) struct FieldWrites {
     tuples: bool,
     /// A write the scan cannot name: any field of a type with an assigned field may change.
     keyed: bool,
+    /// Fields constructors write once others may see the object (ctor_writes.rs).
+    pub(super) late: LateWrites,
     /// The direct subclasses of each class.
     subclasses: rustc_hash::FxHashMap<DefId, Vec<DefId>>,
 }
@@ -81,7 +84,7 @@ impl CalleeId {
 
 /// What one body does.
 #[derive(Default)]
-struct Scan {
+pub(super) struct Scan {
     classes: Vec<(DefId, String)>,
     plain: Vec<String>,
     names: Vec<String>,
@@ -96,6 +99,13 @@ struct Scan {
     drops: bool,
     /// `this` in a constructor: a write of a field of it is the field's first value.
     ctor_this: Option<hir::LocalId>,
+}
+
+impl Scan {
+    /// The fields marked: of classes, and the name of each.
+    pub(super) fn fields(self) -> (Vec<(DefId, String)>, Vec<String>) {
+        (self.classes, self.names)
+    }
 }
 
 impl<'h> Cx<'h> {
@@ -191,7 +201,7 @@ impl<'h> Cx<'h> {
     }
 
     /// The class or object type declaring field `index` of `d`, and its name.
-    fn field_root(&self, d: DefId, index: u32) -> Option<(DefId, &'h str)> {
+    pub(super) fn field_root(&self, d: DefId, index: u32) -> Option<(DefId, &'h str)> {
         let hir::Def::Adt(first) = self.hir.def(d) else {
             return None;
         };
@@ -230,6 +240,7 @@ impl<'h> Cx<'h> {
                 hir::Def::Fn(f) => {
                     s.ctor_this = ctor_this(f);
                     self.scan_block(&f.body.block, &mut s);
+                    self.scan_late_writes(f, &mut out.late);
                 }
                 _ => {}
             }
@@ -536,7 +547,7 @@ impl<'h> Cx<'h> {
         }
     }
 
-    fn mark_field(&mut self, base: TyId, index: u32, s: &mut Scan) {
+    pub(super) fn mark_field(&mut self, base: TyId, index: u32, s: &mut Scan) {
         match self.raw_kind(base) {
             // A `[X, ...A]` of a generic body is a tuple in every instantiation (a union of
             // tuples at a union `A`).
@@ -562,7 +573,7 @@ impl<'h> Cx<'h> {
 }
 
 /// `this` of a constructor.
-fn ctor_this(f: &hir::FnDef) -> Option<hir::LocalId> {
+pub(super) fn ctor_this(f: &hir::FnDef) -> Option<hir::LocalId> {
     let ctor = f.self_ty.is_some() && f.name.ends_with(".constructor");
     ctor.then(|| f.params.first().map(|p| p.local)).flatten()
 }

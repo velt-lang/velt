@@ -129,6 +129,34 @@ function secondNameOfPart() {
   fill();
   show("part", name, a);
 }
+// A constructor writes its fields again, once others know the object.
+const known = [];
+class Known {
+  name;
+  tags;
+  constructor(s) {
+    this.name = made(s);
+    this.tags = [made(s + " tag")];
+    known.push(this);
+    for (const { name, tags } of known) {
+      this.name = made("again");
+      this.tags = [made("again tag")];
+      fill();
+      show("constructor", name, tags.join());
+    }
+  }
+}
+class Derived extends Known {
+  extra = { a: made("extra") };
+  constructor() {
+    super("base");
+    for (const { name } of known) {
+      this.name = made("derived");
+      fill();
+      show("derived constructor", name);
+    }
+  }
+}
 // What is read only, and what is written in place.
 function total(xs) {
   let n = 0;
@@ -150,6 +178,9 @@ called([new Node("one")]);
 found();
 fromModule();
 deeper();
+new Known("known");
+known.length = 0;
+new Derived();
 const functions = kept();
 fill();
 show("kept", ...functions.map((f) => f()));

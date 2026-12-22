@@ -99,11 +99,40 @@ impl<'a, 'm> Keeps<'a, 'm> {
                 E::Index { base, .. } => !self.may_hold(base.ty),
                 E::Field { .. } if self.fields => self.plain(place.ty),
                 E::Global(_) if self.places => self.plain(place.ty),
+                // The old value may hold the last reference to what a name refers to.
+                E::Local(..) if self.places => plain(self.cx, place.ty),
                 E::Local(..) => !self.disposes(place.ty),
+                _ if self.places => self.plain(place.ty),
                 _ => true,
             },
             E::Local(_, UseMode::Move) => !self.disposes(e.ty),
-            _ => true,
+            // Reads and new values: every kind is named, so that a new one is looked at here.
+            E::Lit(_)
+            | E::Local(..)
+            | E::Unary { .. }
+            | E::Binary { .. }
+            | E::Logical { .. }
+            | E::Cast(_)
+            | E::If { .. }
+            | E::Block(_)
+            | E::Global(_)
+            | E::FnRef(..)
+            | E::Field { .. }
+            | E::Index { .. }
+            | E::AdtLit { .. }
+            | E::Variant { .. }
+            | E::ArrayLit(_)
+            | E::ConstArray(_)
+            | E::Tuple(_)
+            | E::Closure(_)
+            | E::Match { .. }
+            | E::WrapSome(_)
+            | E::UnwrapSome(..)
+            | E::UnwrapVariant { .. }
+            | E::Upcast(_)
+            | E::Downcast(_)
+            | E::ToDyn { .. }
+            | E::Throw(_) => true,
         }
     }
 

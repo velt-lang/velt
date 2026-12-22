@@ -122,8 +122,7 @@ impl FnLower<'_, '_> {
         let how = match binding.kind {
             hir::PatKind::Binding(..) => RefBinds::Stay,
             _ if share_elems => RefBinds::Share,
-            _ if bare => RefBinds::Slot,
-            _ => RefBinds::Counted,
+            _ => RefBinds::Proven,
         };
         let stores = self.stores_while_bound(binding, Some(body));
         if consume {

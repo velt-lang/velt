@@ -48,12 +48,10 @@ pub(super) enum RefBinds {
     Stay,
     /// All: the value may be replaced or released itself.
     Share,
-    /// Those with a step on the way that some code writes: the value lies in a module state slot,
-    /// which keeps it.
-    Slot,
-    /// The same, for those inside a counted object, which other references reach (the others are
-    /// changed only through the value itself, which sema sees).
-    Counted,
+    /// All but those proven to stay: nothing that runs while the name lives writes a step on the
+    /// way to the part (`step_written`), or it does nothing but what sema lists (`cursor_lets`).
+    /// What holds the value (the variable, the slot, the loop's array) lives on.
+    Proven,
 }
 
 impl FnLower<'_, '_> {
@@ -372,11 +370,11 @@ impl FnLower<'_, '_> {
 
     /// May field `index` of a `ty` on the way to a part be written while its name lives?
     fn step_written(&mut self, ty: TyId, index: u32) -> bool {
-        if !matches!(self.ref_binds, RefBinds::Slot | RefBinds::Counted) || self.part_written {
+        if self.ref_binds != RefBinds::Proven || self.part_written {
             return false;
         }
         let stores = self.part_stores.clone();
-        self.cx.field_written(ty, index) && self.cx.stores_may_write(stores.as_deref(), ty, index)
+        self.cx.field_rewritten(ty, index) && self.cx.stores_may_write(stores.as_deref(), ty, index)
     }
 
     /// For a pattern that binds parts by reference: what `body`, where its names live, writes
@@ -408,8 +406,7 @@ impl FnLower<'_, '_> {
         match self.ref_binds {
             RefBinds::Stay => false,
             RefBinds::Share => true,
-            RefBinds::Slot => self.part_written && !stays,
-            RefBinds::Counted => self.share_binds && self.part_written && !stays,
+            RefBinds::Proven => self.part_written && !stays,
         }
     }
 

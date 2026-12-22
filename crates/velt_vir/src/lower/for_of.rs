@@ -141,7 +141,7 @@ impl FnLower<'_, '_> {
         if consume {
             // Element `k - 1` now belongs to the binding (what it does not move is dropped
             // with the iteration's scope).
-            let how = (binding, RefBinds::Counted, false);
+            let how = (binding, RefBinds::Proven, false);
             let stores = self.stores_while_bound(binding, Some(body));
             self.bind_declared(how, stores, &ep, elem, true);
             self.own_rest(ep, elem, Rc::new(binding.clone()));
@@ -151,10 +151,10 @@ impl FnLower<'_, '_> {
             self.bind_pat(binding, &ep, elem, false);
             self.frozen_binds = outer;
         } else {
-            // A counted element's fields may be written through another reference to it.
+            // The parts of an element may be written through another reference to it.
             let how = match share_elems {
                 true => RefBinds::Share,
-                false => RefBinds::Counted,
+                false => RefBinds::Proven,
             };
             let stores = self.stores_while_bound(binding, Some(body));
             self.bind_declared((binding, how, share_elems), stores, &ep, elem, false);
