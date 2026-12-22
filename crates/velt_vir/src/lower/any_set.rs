@@ -92,6 +92,32 @@ impl FnLower<'_, '_> {
         val
     }
 
+    /// A member of type `t` that holds only `undefined` or `null` (`{ m: undefined }`, `m` read
+    /// from a variable) has no storage: any other value written to it is refused, not lost.
+    fn refuse_kept_nothing(&mut self, v: vir::Local, t: TyId) {
+        let TyKind::Option(p, n) = self.cx.kind(t) else {
+            return;
+        };
+        if !matches!(self.cx.kind(p), TyKind::Never) {
+            return;
+        }
+        let vp = self.any_out(v);
+        let tag = self.any_tag_of(Operand::Copy(proj(&vp, Proj::Field(1))));
+        let (op, own) = match n {
+            velt_sema::hir::Nothing::Null => (BinOp::Eq, super::any::TAG_NULL),
+            velt_sema::hir::Nothing::Undefined => (BinOp::Eq, super::any::TAG_UNDEFINED),
+            // Both are below every other tag.
+            velt_sema::hir::Nothing::Both => (BinOp::Le, super::any::TAG_NULL),
+        };
+        let own = super::cint(own as i128, Ty::U64);
+        let kept = self.rvalue_temp(Ty::Bool, Rvalue::Binary(op, tag, own));
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(kept, yes, no);
+        self.switch_to(no);
+        self.any_set_refuse(v, ST_UNSUPPORTED);
+        self.switch_to(yes);
+    }
+
     /// Is `t` an integer type, or that or-null?
     pub(super) fn integer_number(&self, t: TyId) -> bool {
         match self.cx.kind(t) {
@@ -167,6 +193,7 @@ impl FnLower<'_, '_> {
             if !writable {
                 self.any_set_refuse(v, ST_UNSUPPORTED);
             } else {
+                self.refuse_kept_nothing(v, fty);
                 let val = self.any_set_value(v, fty);
                 let fp = self.field_place(&vp, ty, i as u32);
                 let order = self.order_before_write(&fp, ty, i as u32);

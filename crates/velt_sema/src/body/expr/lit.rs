@@ -746,12 +746,13 @@ fn holds_join(e: &ast::Expr) -> bool {
 }
 
 /// Does the field value `e` of an object literal converted to an `any` take the `any` as its
-/// expected type: the literal `null` (in parentheses or not), a conditional, `&&`, `||` or `??`
+/// expected type: the literal `null` or `undefined` (in parentheses or not; the field takes any
+/// value later), a conditional, `&&`, `||` or `??`
 /// (whose `any` value stays one), or an object or array literal holding or spreading one?
 pub(super) fn dynamic_hinted(e: &ast::Expr) -> bool {
     match &e.kind {
         ast::ExprKind::Paren(inner) => dynamic_hinted(inner),
-        ast::ExprKind::Lit(ast::Lit::Null) => true,
+        ast::ExprKind::Lit(ast::Lit::Null | ast::Lit::Undefined) => true,
         _ if joins_any(e) => true,
         ast::ExprKind::Array(xs) => xs.iter().any(dynamic_hinted),
         ast::ExprKind::Spread(x) => dynamic_hinted(x),

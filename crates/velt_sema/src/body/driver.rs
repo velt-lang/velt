@@ -286,6 +286,14 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
             stored = true;
         }
     }
+    // An object, array or map an `any` in the constant holds is changed through the `any`, which
+    // no use of the constant shows (`ctx.m = v`, `const o = ctx.inner; o.x = 1`): evaluated at
+    // each use, the change would go to an object of its own.
+    if let (Some(i), false) = (&init, stored) {
+        if !cx.modules[module].is_std && super::pure_init::boxes_object(cx, i) {
+            stored = true;
+        }
+    }
     // A constant holding an `Atomic` is one word the program changes in place (atomics.md):
     // evaluated at each use, every use would change a new one. `new Atomic<T>(literal)` is
     // that word in the program's data instead, with no module state (a static atomic).
