@@ -22,11 +22,13 @@ use crate::hir::{
 };
 use crate::iface_writes::SetterSrc;
 
-/// What was made for the literals so far, for the time of [`make_dynamic_object_impls`]: each
-/// literal and each interface cast to may meet in an `any`, so what a pair has in common with
-/// another is made once.
+/// The literals' implementations made so far, by what [`Ctx::literal_iface_via_any`] asks, kept
+/// while the implementations for conversions through `any` are made.
 ///
-/// [`make_dynamic_object_impls`]: crate::object_ifaces::make_dynamic_object_impls
+/// Each pair of a literal and an interface gets functions of its own. Two interfaces can't share
+/// one, though their members have the same types: what a slot's functions throw is one type for
+/// the whole slot (`crate::throws`, it is part of how they are called), so a shared one would
+/// make a call through the one interface throw what a class implementing the other throws.
 #[derive(Default)]
 pub(crate) struct LiteralImpls {
     /// How many of `Ctx::impls` are in the two below.
@@ -35,30 +37,6 @@ pub(crate) struct LiteralImpls {
     own: FxHashMap<DefId, Vec<ImplDef>>,
     /// The implementations of literals' structs.
     made: FxHashSet<(TyId, DefId, Vec<TyId>)>,
-    /// The functions made to fill slots: two interfaces whose members have one type share them.
-    slots: FxHashMap<Made, DefId>,
-    /// How a write of a field (by the literal's struct, the name and the interface field's type)
-    /// reaches the literal.
-    stores: FxHashMap<(TyId, String, TyId), SetterSrc>,
-}
-
-/// A function that fills a slot.
-#[derive(PartialEq, Eq, Hash)]
-enum Made {
-    /// Getter `.0`'s value as a `.1`.
-    Get(DefId, TyId),
-    /// Struct `.0` lacks field `.1`, of type `.2`.
-    Absent(DefId, String, TyId),
-    /// A method calling `callee` (the function of type `fn_ty` it gives) with its first `takes`
-    /// arguments, of the signature `params` and `ret` over the type parameters `generics`.
-    Method {
-        callee: DefId,
-        fn_ty: Option<TyId>,
-        takes: usize,
-        params: Vec<TyId>,
-        ret: TyId,
-        generics: String,
-    },
 }
 
 impl LiteralImpls {
@@ -78,9 +56,7 @@ impl LiteralImpls {
 
 /// How a member of the wanted interface is filled.
 enum Slot {
-    /// The literal's own slot, of the same type.
-    Same(DefId),
-    /// Getter `.0` (giving a `.1`), its value converted to a `.2`.
+    /// Getter `.0` (giving a `.1`), its value converted to a `.2` when that is another type.
     Get(DefId, TyId, TyId),
     /// Method `.1` of the literal for method `.0` of the interface, with `.2` arguments.
     Call(usize, DefId, usize),
@@ -112,11 +88,12 @@ impl Ctx<'_> {
                 continue;
             };
             let known = made.made.contains(&(imp.ty, iface, args.to_vec()));
-            if known || self.class_of(imp.ty).is_some() {
+            // (A literal whose methods use `this` is an object of a class of its own.)
+            if known {
                 continue;
             }
             if let Some(slots) = self.literal_slots(d, &imp, iface, args) {
-                self.build_literal_impl(made, d, &imp, iface, args, slots);
+                self.build_literal_impl(d, &imp, iface, args, slots);
             }
         }
     }
@@ -222,15 +199,11 @@ impl Ctx<'_> {
     fn literal_getter(&mut self, imp: &ImplDef, name: &str, want: TyId) -> Option<Slot> {
         let g = self.literal_member(imp, name, true)?;
         let ty = self.fn_info(g).ret;
-        if ty == want {
-            return Some(Slot::Same(g));
-        }
-        (self.converts_via_any(ty, want)).then_some(Slot::Get(g, ty, want))
+        (ty == want || self.converts_via_any(ty, want)).then_some(Slot::Get(g, ty, want))
     }
 
     fn build_literal_impl(
         &mut self,
-        made: &mut LiteralImpls,
         d: DefId,
         imp: &ImplDef,
         iface: DefId,
@@ -247,29 +220,8 @@ impl Ctx<'_> {
                 Some(f) => fields[f].name.clone(),
                 None => methods[k].name.clone(),
             };
-            // A slot of the literal's own is no function to make.
-            if let Slot::Same(def) = slot {
-                defs.push(def);
-                continue;
-            }
-            let key = match &slot {
-                Slot::Same(_) => unreachable!("ICE: handled above"),
-                Slot::Get(g, _, want) => Made::Get(*g, *want),
-                Slot::Absent(name, want) => Made::Absent(d, name.clone(), *want),
-                Slot::Call(j, def, takes) => {
-                    self.slot_method(&methods[*j], &full, (*def, None, *takes))
-                }
-                Slot::CallField(j, def, fn_ty, takes) => {
-                    self.slot_method(&methods[*j], &full, (*def, Some(*fn_ty), *takes))
-                }
-            };
-            if let Some(&def) = made.slots.get(&key) {
-                defs.push(def);
-                continue;
-            }
             crate::check_work::add_literal_slot();
-            let def = match slot {
-                Slot::Same(def) => def,
+            defs.push(match slot {
                 Slot::Get(g, ty, want) => self.literal_read(d, imp.ty, &name, g, (ty, want)),
                 Slot::Absent(name, want) => absent_getter(self, d, imp.ty, &name, want),
                 Slot::Call(j, def, takes) => {
@@ -285,9 +237,7 @@ impl Ctx<'_> {
                     let to = (def, Some(fn_ty), takes);
                     self.literal_method(d, imp.ty, &methods[j], &full, target, to)
                 }
-            };
-            made.slots.insert(key, def);
-            defs.push(def);
+            });
         }
         let index = self.impls.len() as u32;
         self.impls.push(ImplDef {
@@ -300,38 +250,12 @@ impl Ctx<'_> {
         let srcs = (fields.iter())
             .map(|f| {
                 let ty = self.subst(f.ty, &full);
-                let key = (imp.ty, f.name.clone(), ty);
-                if let Some(src) = made.stores.get(&key) {
-                    return src.clone();
-                }
-                let src = self.literal_store(d, imp, &f.name, ty);
-                made.stores.insert(key, src.clone());
-                src
+                self.literal_store(d, imp, &f.name, ty)
             })
             .collect();
         self.note_setters(index, srcs);
         self.note_method_sources(index, vec![None; methods.len()]);
         self.groups = None;
-    }
-
-    /// The function for method `m` of the interface (its arguments `full`) calling `callee`
-    /// ([`Self::literal_method`]).
-    fn slot_method(
-        &mut self,
-        m: &IfaceMethod,
-        full: &[TyId],
-        (callee, fn_ty, takes): (DefId, Option<TyId>, usize),
-    ) -> Made {
-        let margs = self.method_args(full, m);
-        let params = (m.params.iter()).map(|p| self.subst(p.ty, &margs));
-        Made::Method {
-            callee,
-            fn_ty,
-            takes,
-            params: params.collect(),
-            ret: self.subst(m.ret, &margs),
-            generics: format!("{:?}", m.generics),
-        }
     }
 
     /// How a write of the interface's field `name` (of type `want`) reaches the literal: its
