@@ -311,6 +311,7 @@ impl<'h> Cx<'h> {
         let hir = self.hir;
         let fields = |x: DefId| match hir.def(x) {
             hir::Def::Adt(a) if a.kind == AdtKind::Anon => a.fields.iter().map(|f| f.ty).collect(),
+            hir::Def::Enum(e) if e.is_union => e.variants.iter().map(|v| v.payload[0]).collect(),
             _ => vec![],
         };
         let mut seen = FxHashSet::default();
@@ -329,7 +330,7 @@ impl<'h> Cx<'h> {
                     stack.extend(fields(x));
                     stack.extend(args);
                 }
-                TyKind::Tuple(es) => stack.extend(es),
+                TyKind::Tuple(es) | TyKind::Op(_, es) => stack.extend(es),
                 TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Shared(e) => stack.push(e),
                 TyKind::Map(a, b) | TyKind::Result(a, b) | TyKind::Promise(a, b) => {
                     stack.extend([a, b]);

@@ -148,7 +148,13 @@ impl Ctx<'_> {
             }
             TyKind::Adt(d, args) => match &self.info[d.0 as usize] {
                 DefInfo::Adt(_) if self.ctor_sig_own(t).is_some() => self.display_ctor(t, names),
-                DefInfo::Adt(a) if a.kind == AdtKind::Anon => {
+                // And one moved out of a recursive alias (`recursive_aliases::members`), which a
+                // union in its own fields may hold (`{ u: Un | number }`).
+                DefInfo::Adt(_) if self.literal_display.borrow().contains(d) => "...".into(),
+                DefInfo::Adt(a)
+                    if a.kind == AdtKind::Anon
+                        || crate::recursive_aliases::member_of(&a.name).is_some() =>
+                {
                     // Field types are written over the anon def's own parameters, which
                     // `args` binds to the parameters in scope.
                     let bound: Vec<String> =
@@ -160,6 +166,10 @@ impl Ctx<'_> {
                             .map(|f| format!("({})", self.display_in(f.ty, &bound)))
                             .collect();
                         return parts.join(" & ");
+                    }
+                    let member = crate::recursive_aliases::member_of(&a.name).is_some();
+                    if member {
+                        self.literal_display.borrow_mut().push(*d);
                     }
                     let fs: Vec<String> = a
                         .fields
@@ -195,6 +205,9 @@ impl Ctx<'_> {
                             }
                         })
                         .collect();
+                    if member {
+                        self.literal_display.borrow_mut().pop();
+                    }
                     format!("{{ {} }}", fs.join("; "))
                 }
                 // A brand over type parameters (`symbol & { __t?: T }`) with their names here.

@@ -321,6 +321,7 @@ impl Builder {
                 }
                 m.args = args.iter().map(|t| self.id(*t)).collect();
             }
+            TyKind::Adt(d, args) if cx.cut_growing(d, &args) => m.kind = "opaque",
             TyKind::Adt(d, args) => self.adt(cx, d, &args, &mut m),
             TyKind::Shared(x) => {
                 m.kind = "shared";
@@ -498,10 +499,8 @@ impl Builder {
                     }
                 }
                 if kind == AdtKind::Class {
-                    for t in subclasses(cx, d, args) {
-                        let id = self.id(t);
-                        m.subclasses.push(id);
-                    }
+                    let subs = subclasses(cx, d, args).into_iter();
+                    m.subclasses.extend(subs.map(|t| self.id(t)));
                 }
             }
             DefInfo::Enum(e) if e.is_union => {

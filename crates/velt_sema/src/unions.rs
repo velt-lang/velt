@@ -77,6 +77,12 @@ impl Ctx<'_> {
         for &m in members {
             self.flatten_member(m, &mut flat, &mut nothing);
         }
+        if let Some(open) = members.iter().find_map(|&m| self.open_union(m)) {
+            let one = members
+                .iter()
+                .all(|&m| self.open_union(m).is_none_or(|o| o == open));
+            return self.with_open_union(open, one && flat.is_empty(), nothing, span);
+        }
         if flat.contains(&self.ty.error) {
             return self.ty.error;
         }
