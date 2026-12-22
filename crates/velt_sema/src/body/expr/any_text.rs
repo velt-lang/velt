@@ -57,7 +57,12 @@ fn call_expr(callee: ast::Expr, args: Vec<ast::Expr>, span: Span) -> ast::Expr {
 }
 
 /// `recv.<name>(args)` (`name` may be a symbol member's, `[Symbol.toPrimitive]`).
-fn method_call(recv: ast::Expr, name: &str, args: Vec<ast::Expr>, span: Span) -> ast::Expr {
+pub(super) fn method_call(
+    recv: ast::Expr,
+    name: &str,
+    args: Vec<ast::Expr>,
+    span: Span,
+) -> ast::Expr {
     let prop = ast::Ident {
         name: name.into(),
         span,
@@ -118,7 +123,7 @@ impl Hint {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Hint::String => "string",
             Hint::Default => "default",
@@ -479,7 +484,8 @@ impl FnCx<'_, '_> {
     ///
     /// `implicit`: a template part or a `+` operand, where the dynamic branch writes the value
     /// as such a part of an `any` (a symbol throws); with `Hint::Default` (`+`), a class
-    /// instance takes that branch too, which asks for its `valueOf()` first.
+    /// instance takes that branch too, which asks for its `valueOf()` first; so does one with
+    /// `Hint::String` in a program with a `[Symbol.toPrimitive]` ([`Self::program_to_primitive`]).
     pub(crate) fn param_text(
         &mut self,
         h: hir::Expr,
@@ -495,9 +501,11 @@ impl FnCx<'_, '_> {
         };
         let (span, bool_, str_) = (h.span, self.cx.ty.bool_, self.cx.ty.str_);
         let probe = self.intrinsic(Intrinsic::NullAs, vec![], h.ty, span);
+        // A class instance with the hint `"string"` too where a class may have a
+        // `[Symbol.toPrimitive]` (#5385).
         let test = match hint {
-            Hint::Default => Intrinsic::HoldsDynamicOrClass,
-            Hint::String => Intrinsic::HoldsDynamic,
+            Hint::String if !self.program_to_primitive() => Intrinsic::HoldsDynamic,
+            _ => Intrinsic::HoldsDynamicOrClass,
         };
         let cond = self.intrinsic(test, vec![probe], bool_, span);
         let value = self.share_if_place(h.clone());
@@ -521,19 +529,8 @@ impl FnCx<'_, '_> {
     /// `Date` is written by its `toString()` (its `[Symbol.toPrimitive]` takes `"default"` as
     /// `"string"`). `Err` gives `h` back otherwise.
     pub(crate) fn concat_value_of(&mut self, h: hir::Expr) -> Result<hir::Expr, hir::Expr> {
-        let Some((c, _)) = self.adt_of(h.ty) else {
+        if !self.concat_value_of_class(h.ty) {
             return Err(h);
-        };
-        let date = self.cx.prelude_adt("Date");
-        if self.cx.class_of(h.ty).is_none() || date.is_some_and(|d| self.cx.class_extends(c, d)) {
-            return Err(h);
-        }
-        let n = self.cx.adt(c).map_or(0, |a| a.generics.len());
-        let params: Vec<_> = (0..n as u32).map(|i| self.cx.ty.param(i)).collect();
-        let to_primitive = self.callable_method(c, &params, "[Symbol.toPrimitive]");
-        match self.callable_method(c, &params, "valueOf") {
-            Some((ret, 0)) if to_primitive.is_none() && self.primitive_ty(ret) => {}
-            _ => return Err(h),
         }
         let span = h.span;
         let Some(call) = self.method_call_hir(h.clone(), "valueOf", span) else {
@@ -544,6 +541,25 @@ impl FnCx<'_, '_> {
         }
         let str_ = self.cx.ty.str_;
         Ok(self.intrinsic(Intrinsic::ToString, vec![call], str_, span))
+    }
+
+    /// Is `t` a class (no `Date`) whose `valueOf()`, callable without arguments, returns a
+    /// primitive, and that has no `[Symbol.toPrimitive]` ([`Self::concat_value_of`])?
+    pub(crate) fn concat_value_of_class(&mut self, t: TyId) -> bool {
+        let Some((c, _)) = self.adt_of(t) else {
+            return false;
+        };
+        let date = self.cx.prelude_adt("Date");
+        if self.cx.class_of(t).is_none() || date.is_some_and(|d| self.cx.class_extends(c, d)) {
+            return false;
+        }
+        let n = self.cx.adt(c).map_or(0, |a| a.generics.len());
+        let params: Vec<_> = (0..n as u32).map(|i| self.cx.ty.param(i)).collect();
+        let to_primitive = self.callable_method(c, &params, "[Symbol.toPrimitive]");
+        match self.callable_method(c, &params, "valueOf") {
+            Some((ret, 0)) => to_primitive.is_none() && self.primitive_ty(ret),
+            _ => false,
+        }
     }
 
     /// Is `t` a `string`, number or boolean (a `valueOf()` result `ToPrimitive` keeps)?
