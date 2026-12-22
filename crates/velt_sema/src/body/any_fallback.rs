@@ -1,0 +1,499 @@
+//! The `any` of `x || a` with `x: T` and `a: any` (#5458). The value is `a`'s as it is, as in
+//! TypeScript, where converting it to `T` would stop a program whose `a` holds something else.
+//! Its type is an `any` that remembers `T` ([`crate::types::Types::any_or`]), so inference spreads
+//! it: to a variable, a result type, an element. Most uses take an `any`. One that doesn't yet
+//! (`switch (v) { case "a": … }`, `xs[v]`, `v.map((x) => …)` without a type on `x`) converts it to
+//! `T`, checked at run time.
+//!
+//! Which uses those are is found by checking: an expression or statement that reports an error
+//! with such an `any` among its operands is noted, and the body is checked again with the operands
+//! of the noted ones converted ([`decide`]), until nothing new is noted. What is then still an
+//! error is one with the type `T`, too. A use that checks but stops at run time for a `T` in an
+//! `any` (#924) always converts: a `string` that is walked or indexed ([`always_converted`]), and
+//! a method that can't be called through `any` ([`NOT_THROUGH_ANY`]).
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use velt_common::Span;
+use velt_syntax::ast::{self, ExprKind as E};
+
+use super::{FnCx, Want};
+use crate::anon::ShapeField;
+use crate::ctx::Ctx;
+use crate::hir::{self, DefId, ExprKind as H, TyId, TyKind};
+
+/// The methods of strings, numbers and arrays that a call through `any` doesn't have (#924).
+const NOT_THROUGH_ANY: [&str; 20] = [
+    "entries",
+    "fill",
+    "findLast",
+    "findLastIndex",
+    "flat",
+    "isWellFormed",
+    "keys",
+    "match",
+    "matchAll",
+    "normalize",
+    "search",
+    "substr",
+    "toExponential",
+    "toLocaleString",
+    "toReversed",
+    "toSorted",
+    "toSpliced",
+    "toWellFormed",
+    "values",
+    "with",
+];
+
+/// How many times a body is checked again: a use may convert where its operand was declared, and
+/// that where the one it was made from was.
+pub(super) const PASSES: usize = 12;
+
+/// The uses of one body, while it is checked.
+#[derive(Clone, Default)]
+pub(crate) struct AnyUses {
+    /// The body is the standard library's, which has none.
+    pub(super) off: bool,
+    /// The noted expressions and statements, whose operands convert.
+    pub(super) decided: FxHashSet<Span>,
+    /// Those this check notes.
+    pub(super) found: Vec<Span>,
+    /// The innermost expression or statement being checked.
+    node: Node,
+    /// The diagnostics looked at already.
+    seen: usize,
+    /// The declarations whose initializer has such an `any` in it, by the variable's place.
+    origins: FxHashMap<Span, Span>,
+}
+
+/// One expression or statement being checked.
+#[derive(Clone, Default)]
+pub(crate) struct Node {
+    converts: bool,
+    /// The operands whose remembered `string` converts.
+    strings: Vec<Span>,
+    /// The receiver of a method in [`NOT_THROUGH_ANY`], which converts.
+    receiver: Option<Span>,
+    /// It has an operand of such a type.
+    any_operand: bool,
+    /// Its operands that don't convert themselves (`v.k`, `new Box(v)`, a variable holding one):
+    /// where the `any` they are made from does.
+    made: Vec<Span>,
+    /// It, or a part of it that is not noted for it, reported an error.
+    failed: bool,
+}
+
+impl AnyUses {
+    /// Those of a body of `module`, before its check.
+    pub(super) fn of(cx: &Ctx, module: usize) -> Self {
+        AnyUses {
+            off: cx.scopes.get(module).is_some_and(|m| m.is_std),
+            ..Self::default()
+        }
+    }
+}
+
+/// Whether the last check of `def`'s body, which reported errors when `failed`, noted a use that
+/// was not noted before (the body is checked again).
+pub(crate) fn decide(cx: &mut Ctx, def: DefId, failed: bool) -> bool {
+    let found = cx.any_uses_found.remove(&def).unwrap_or_default();
+    if !failed || found.is_empty() {
+        return false;
+    }
+    let decided = cx.any_uses.entry(def).or_default();
+    let before = decided.len();
+    decided.extend(found);
+    decided.len() > before
+}
+
+impl Ctx<'_> {
+    /// The anonymous object type of `fields` when one holds an `any` that remembers a type: that
+    /// of the plain `any`s, with what they remember kept beside it ([`Ctx::any_fields`]).
+    pub(crate) fn anon_def_of_any(
+        &mut self,
+        fields: &[ShapeField],
+        module: usize,
+    ) -> Option<(DefId, Vec<TyId>)> {
+        if !self.ty.has_any_fallbacks() {
+            return None;
+        }
+        let mut plain = fields.to_vec();
+        for f in &mut plain {
+            f.ty = self.ty.without_fallbacks(f.ty, false);
+        }
+        if (plain.iter().zip(fields)).all(|(p, f)| p.ty == f.ty) {
+            return None;
+        }
+        let (d, args) = self.anon_def_with(&plain, module);
+        for f in fields {
+            let typed = self.ty.without_fallbacks(f.ty, true);
+            if typed != f.ty {
+                let key = (d, f.name.clone());
+                self.any_fields.entry(key).or_insert(typed);
+            }
+        }
+        Some((d, args))
+    }
+}
+
+impl FnCx<'_, '_> {
+    /// Starts the check of the expression or statement at `span`, with what it converts whatever
+    /// its check finds.
+    pub(super) fn any_node(&mut self, span: Span, always: Node) -> Node {
+        // A trial that was undone dropped its diagnostics.
+        self.any_uses.seen = self.any_uses.seen.min(self.cx.diags.len());
+        self.any_errors();
+        let decided = &self.any_uses.decided;
+        let node = Node {
+            converts: !decided.is_empty() && decided.contains(&span),
+            ..always
+        };
+        std::mem::replace(&mut self.any_uses.node, node)
+    }
+
+    /// Ends the check [`Self::any_node`] started: notes the node at `span` when it is the
+    /// innermost with such an operand around an error. Returns whether it has such an operand, or
+    /// one made from one.
+    pub(super) fn any_node_end(&mut self, span: Span, outer: Node) -> bool {
+        self.any_errors();
+        let mut node = std::mem::replace(&mut self.any_uses.node, outer);
+        let has = node.any_operand || !node.made.is_empty();
+        if node.failed {
+            let decided = &self.any_uses.decided;
+            node.made.retain(|s| !decided.contains(s));
+            if node.any_operand && !node.converts {
+                self.any_uses.found.push(span);
+            } else if !node.made.is_empty() {
+                self.any_uses.found.append(&mut node.made);
+            } else {
+                self.any_uses.node.failed = true;
+            }
+        }
+        has
+    }
+
+    /// Notes that the statement `s` declares its variables from such an `any`.
+    pub(super) fn any_origin(&mut self, s: &ast::Stmt) {
+        if let ast::StmtKind::Var(v) = &s.kind {
+            self.any_origin_of(&v.pattern, s.span);
+        }
+    }
+
+    fn any_origin_of(&mut self, p: &ast::Pattern, from: Span) {
+        use ast::PatternKind as P;
+        let rest = match &p.kind {
+            P::Ident(id) => Some(id),
+            P::Wildcard => None,
+            P::Object { fields, rest } => {
+                fields.iter().for_each(|(_, p)| self.any_origin_of(p, from));
+                rest.as_ref()
+            }
+            P::Array { elems, rest } => {
+                elems.iter().for_each(|p| self.any_origin_of(p, from));
+                rest.as_ref()
+            }
+            P::Default { pattern, .. } => return self.any_origin_of(pattern, from),
+        };
+        if let Some(id) = rest {
+            self.any_uses.origins.insert(id.span, from);
+        }
+    }
+
+    /// Marks the node being checked when an error was reported since the last look.
+    fn any_errors(&mut self) {
+        let uses = &mut self.any_uses;
+        let len = self.cx.diags.len();
+        if len > uses.seen {
+            uses.node.failed |= self.cx.diags[uses.seen..].iter().any(|d| d.is_error());
+        }
+        uses.seen = len;
+    }
+
+    /// The operand `h`, checked from the expression at `span`, of the node being checked:
+    /// converted to what its `any` remembers when the node takes no `any`. `made`: a part of it
+    /// is such an `any`.
+    pub(super) fn any_operand(
+        &mut self,
+        h: hir::Expr,
+        span: Span,
+        want: Want,
+        made: bool,
+    ) -> hir::Expr {
+        if !self.cx.ty.has_any_fallbacks() {
+            return h;
+        }
+        let typed = self.remembered(&h);
+        let converts = typed != h.ty && self.converts_whole(h.ty);
+        if !converts {
+            let from = match h.kind {
+                H::Local(l, _) => {
+                    let decl = self.f.locals.get(l.0 as usize).map(|l| l.span);
+                    decl.and_then(|d| self.any_uses.origins.get(&d).copied())
+                }
+                _ => made.then_some(span),
+            };
+            if let Some(from) = from.filter(|_| typed != h.ty || self.holds_any(h.ty)) {
+                self.any_uses.node.made.push(from);
+                // Its own check converts it, when this one fails for it still.
+                if self.any_uses.node.converts && !self.any_uses.decided.contains(&from) {
+                    self.any_uses.found.push(from);
+                }
+            }
+            return h;
+        }
+        self.any_uses.node.any_operand = true;
+        let node = &self.any_uses.node;
+        let (strings, receiver) = (node.strings.contains(&span), node.receiver == Some(span));
+        let ty = &self.cx.ty;
+        let string = typed == ty.str_;
+        let list = ty.is_numeric(typed) || ty.array_elem(typed).is_some();
+        let always = strings && string || receiver && (string || list);
+        if (!node.converts && !always) || want == Want::BorrowMut {
+            return h;
+        }
+        let Some(any) = self.any_ty() else {
+            return h;
+        };
+        if self.cx.ty.any_fallbacks.contains_key(&h.ty) {
+            return self.coerce(h, typed);
+        }
+        let mut h = h;
+        h.ty = self.cx.ty.without_fallbacks(h.ty, false);
+        let h = self.coerce(h, any);
+        self.coerce(h, typed)
+    }
+
+    /// Does a value of type `t` convert to what the `any`s in it remember: is it one, or an
+    /// array, a tuple, an option or a promise of them?
+    fn converts_whole(&self, t: TyId) -> bool {
+        match self.cx.ty.kind(t) {
+            TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Promise(e, _) => {
+                !self.holds_any(*e) || self.converts_whole(*e)
+            }
+            TyKind::Tuple(es) => es
+                .iter()
+                .all(|e| !self.holds_any(*e) || self.converts_whole(*e)),
+            _ => self.is_any(t),
+        }
+    }
+
+    /// Is there an `any` in `t`, or an object type with a field that remembers a type?
+    fn holds_any(&self, t: TyId) -> bool {
+        let mut any = false;
+        let defs = self.cx.any.map(|a| a.any);
+        self.cx.ty.visit(t, &mut |k| {
+            any |= match k {
+                TyKind::Dyn(d, _) => Some(*d) == defs,
+                TyKind::Adt(d, _) => self.cx.any_fields.keys().any(|(f, _)| f == d),
+                _ => false,
+            }
+        });
+        any
+    }
+
+    /// The type of `h` with what each `any` in it remembers in its place, that of an object
+    /// type's field from [`Ctx::any_fields`].
+    fn remembered(&mut self, h: &hir::Expr) -> TyId {
+        let typed = self.cx.ty.without_fallbacks(h.ty, true);
+        let H::Field { base, index, .. } = &h.kind else {
+            return typed;
+        };
+        if typed != h.ty || self.cx.any_fields.is_empty() {
+            return typed;
+        }
+        let TyKind::Adt(d, _) = *self.cx.ty.kind(base.ty) else {
+            return typed;
+        };
+        let name = (self.cx.adt(d)).and_then(|a| a.fields.get(*index as usize));
+        let key = name.map(|f| (d, f.name.clone()));
+        (key.and_then(|k| self.cx.any_fields.get(&k).copied())).unwrap_or(typed)
+    }
+
+    /// `x || a` as `exp`, in place of the `any` it is: `x` stays what it is and only `a`
+    /// converts, checked at run time. `Err(h)`: `h` as it came, not written so.
+    pub(super) fn any_branches(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
+        let boxed = |e: &hir::Expr| matches!(e.kind, H::ToDyn { .. });
+        let whole = h.clone();
+        let (span, any) = (h.span, h.ty);
+        let kind = match h.kind {
+            H::Block(mut b) => {
+                let Some(v) = b.value.take() else {
+                    return Err(whole);
+                };
+                let Ok(v) = self.any_branches(*v, exp) else {
+                    return Err(whole);
+                };
+                b.value = Some(Box::new(v));
+                H::Block(b)
+            }
+            H::If { cond, then, els } if boxed(&then) || boxed(&els) => {
+                let (Ok(then), Ok(els)) = (
+                    self.any_branch(*then, any, exp),
+                    self.any_branch(*els, any, exp),
+                ) else {
+                    return Err(whole);
+                };
+                let (then, els) = (Box::new(then), Box::new(els));
+                H::If { cond, then, els }
+            }
+            H::Match { scrutinee, arms } if arms.iter().any(|a| boxed(&a.body)) => {
+                let mut out = Vec::with_capacity(arms.len());
+                for mut arm in arms {
+                    let Ok(body) = self.any_branch(arm.body, any, exp) else {
+                        return Err(whole);
+                    };
+                    arm.body = body;
+                    out.push(arm);
+                }
+                H::Match {
+                    scrutinee,
+                    arms: out,
+                }
+            }
+            _ => return Err(whole),
+        };
+        Ok(self.mk(kind, exp, span))
+    }
+
+    /// One branch of [`Self::any_branches`].
+    fn any_branch(&mut self, h: hir::Expr, any: TyId, exp: TyId) -> Result<hir::Expr, hir::Expr> {
+        let h = match self.any_branches(h, exp) {
+            Ok(h) => return Ok(h),
+            Err(h) => h,
+        };
+        match h.kind {
+            H::ToDyn { expr, .. } => self.try_coerce(*expr, exp),
+            kind => {
+                let ty = self.cx.ty.without_fallbacks(any, false);
+                self.try_coerce(hir::Expr { kind, ty, ..h }, exp)
+            }
+        }
+    }
+
+    /// The value `v` and default `d` of `v ?? d` (or `v || d` of a nullable `v`) when `d` is an
+    /// `any`: both as one that remembers `v`'s type, which is returned too.
+    pub(super) fn any_default_join(
+        &mut self,
+        v: hir::Expr,
+        d: hir::Expr,
+    ) -> (hir::Expr, hir::Expr, Option<TyId>) {
+        if self.any_uses.off || !self.is_any(d.ty) || self.cx.dynamic(v.ty).is_some() {
+            return (v, d, None);
+        }
+        let any = self.any_or(d.ty, v.ty);
+        (self.coerce(v, any), self.coerce(d, any), Some(any))
+    }
+
+    /// [`Self::any_default_join`] of the operands of `left || r` or `left && r` (`is_and`).
+    pub(super) fn any_logical_join(
+        &mut self,
+        is_and: bool,
+        left: hir::Expr,
+        r: hir::Expr,
+    ) -> (hir::Expr, hir::Expr, Option<TyId>) {
+        if self.is_any(left.ty) {
+            return (left, r, None);
+        }
+        if !is_and {
+            return self.any_default_join(left, r);
+        }
+        if self.any_uses.off || !self.is_any(r.ty) {
+            return (left, r, None);
+        }
+        let any = r.ty;
+        (self.coerce(left, any), r, Some(any))
+    }
+
+    /// The right operand `r`, checked from `rhs`, as the `any` it is where it was converted to
+    /// an expected type (`unconverted_any`).
+    pub(super) fn any_right(&mut self, r: hir::Expr, rhs: &ast::Expr) -> hir::Expr {
+        match self.any_uses.off {
+            true => r,
+            false => self.unconverted_any(r, rhs),
+        }
+    }
+
+    /// `h`, whose type has an `any` that remembers a type or `exp` has one, as `exp`: as an
+    /// `any` converts, in its branches when it is written with them ([`Self::any_branches`]).
+    pub(super) fn coerce_remembering(
+        &mut self,
+        mut h: hir::Expr,
+        exp: TyId,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let remembers = self.cx.ty.any_fallbacks.contains_key(&h.ty);
+        if remembers && self.cx.dynamic(exp).is_none() {
+            h = match self.any_branches(h, exp) {
+                Ok(h) => return Ok(h),
+                Err(h) => h,
+            };
+        }
+        h.ty = self.cx.ty.without_fallbacks(h.ty, false);
+        let plain = self.cx.ty.without_fallbacks(exp, false);
+        let mut h = self.try_coerce(h, plain)?;
+        h.ty = exp;
+        Ok(h)
+    }
+
+    /// The type of `x || a` with an `any` `a`: an `any` that remembers `left`, the type of `x`.
+    /// The standard library's own code converts `a` as it always did.
+    pub(super) fn any_or(&mut self, any: TyId, left: TyId) -> TyId {
+        let left = self.cx.widened(left);
+        let left = self.cx.ty.without_fallbacks(left, true);
+        let nothing = self.cx.ty.is_bottom(left) || left == self.cx.ty.unit;
+        if nothing || self.cx.maybe_dynamic(left) {
+            return any;
+        }
+        let any = self.cx.ty.without_fallbacks(any, false);
+        self.cx.ty.any_or(any, left)
+    }
+}
+
+/// What the operands of `e` convert to whatever its check finds: those that are only arrays
+/// through `any`, and a receiver whose method an `any` doesn't have.
+pub(super) fn always_converted(e: &ast::Expr) -> Node {
+    let strings = match &e.kind {
+        E::Index { object, .. } => vec![object.span],
+        E::Array(es) => spreads(es),
+        E::Call { args, .. } | E::New { args, .. } => spreads(args),
+        _ => vec![],
+    };
+    let receiver = match &e.kind {
+        E::Call { callee, .. } => match &callee.kind {
+            E::Member { object, prop, .. } if NOT_THROUGH_ANY.contains(&prop.name.as_str()) => {
+                Some(object.span)
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    Node {
+        strings,
+        receiver,
+        ..Node::default()
+    }
+}
+
+/// The values spread in the list `es`.
+fn spreads(es: &[ast::Expr]) -> Vec<Span> {
+    (es.iter())
+        .filter_map(|e| match &e.kind {
+            E::Spread(inner) => Some(inner.span),
+            _ => None,
+        })
+        .collect()
+}
+
+/// [`always_converted`] of a statement: what a `for...of` walks, or an array pattern takes apart.
+pub(super) fn always_converted_in(s: &ast::Stmt) -> Node {
+    let strings = match &s.kind {
+        ast::StmtKind::ForOf { iter, .. } => vec![iter.span],
+        ast::StmtKind::Var(v) if matches!(v.pattern.kind, ast::PatternKind::Array { .. }) => {
+            v.init.iter().map(|e| e.span).collect()
+        }
+        _ => vec![],
+    };
+    Node {
+        strings,
+        ..Node::default()
+    }
+}
