@@ -3,6 +3,8 @@
 //! (its trace glue, dispose glue, field drop glue and free glue, each taking the object as one
 //! word), the glue behind the last three, and the program's table of `(trace glue, descriptor)`
 //! pairs that std's `cycleTableSet` copies and sorts at the start (`entry.rs`).
+//! The collector finds a type by its trace glue's address, so no link may fold identical functions
+//! into one (velt_codegen_llvm `Target::function_sections`).
 //!
 //! A collection frees its garbage in passes (std's cycles_collect.velt): every object's dispose
 //! first, then every object's fields, then every block, so no dispose sees a field another
