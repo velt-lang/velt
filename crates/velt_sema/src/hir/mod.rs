@@ -238,6 +238,14 @@ pub struct Program {
     /// lowering takes the module lock before the lock of every other such call in a program
     /// whose functions may have properties. Additive.
     pub lock_free_callbacks: HashSet<DefId>,
+    /// The functions that may run one changing a param or capture it only borrows, or one not
+    /// known where it is called; and the classes, structs and enums, and whether an array or
+    /// tuple, such a change may reach. Another param of the caller may be the same object, which
+    /// no mode tells: lowering marks no param of such a type read-only or frozen in such a
+    /// function (velt_vir `param_attrs.rs`, #5375). Additive.
+    pub runs_writers: HashSet<DefId>,
+    pub written_types: HashSet<DefId>,
+    pub writes_values: bool,
     /// Standard-library functions and module constants that no checked code reaches, left
     /// unchecked (hir_encodings.md "Unchecked definitions"): each has a stub definition (an
     /// empty body, a `void` constant) that lowering never builds or reads. Additive.

@@ -355,7 +355,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     true => None,
                     false => Some(p.mode),
                 };
-                let a = self.cx.param_attrs(mode, ty, shape, decl.mutable);
+                // The function may run one that writes such a value through a param it only borrows,
+                // which may be this one (#5375).
+                let written = decl.mutable
+                    || self.cx.hir.runs_writers.contains(&def) && self.cx.may_be_written(ty, 0);
+                let a = self.cx.param_attrs(mode, ty, shape, written);
                 if a.noalias || a.frozen {
                     self.cx.note_unique_param(attrs.len(), ty);
                 }

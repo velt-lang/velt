@@ -459,6 +459,9 @@ fn check_timed(
     let extension_impls = collect::ext_impls::hir_bounds(&cx);
     let dyn_bounds = collect::ext_impls::dyn_bounds(&mut cx);
     let live = body::lazy_std::live_defs(&mut cx, &unchecked);
+    let writes = timings::pass("ownership::borrowed_writes", || {
+        ownership::borrowed_writes(&mut cx)
+    });
     let ctx::Ctx {
         ty,
         defs,
@@ -509,6 +512,9 @@ fn check_timed(
         extension_impls: extension_impls.into_iter().collect(),
         dyn_bounds: dyn_bounds.into_iter().collect(),
         lock_free_callbacks: lock_free_callbacks.into_iter().collect(),
+        runs_writers: writes.runs.into_iter().collect(),
+        written_types: writes.types.into_iter().collect(),
+        writes_values: writes.values,
         unchecked: unchecked.into_iter().collect(),
         hooks_demanded,
         live: live.map(|l| l.into_iter().collect()),

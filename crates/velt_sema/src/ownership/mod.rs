@@ -12,6 +12,7 @@
 //! checks what `Mutex.with` callbacks let past the lock, and [`many`] (last) closures callable
 //! from several threads at once that would share one.
 
+mod borrowed_writes;
 mod boundary;
 mod cells;
 mod closure_names;
@@ -33,6 +34,7 @@ mod soft;
 mod validate;
 mod worklist;
 
+pub(crate) use borrowed_writes::borrowed_writes;
 pub(crate) use boundary::check_boundaries;
 pub(crate) use cells::{
     assignment_in, box_cells, unshareable_nested, unshareable_note, Unshareable, NESTED_ASSIGN,

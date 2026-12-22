@@ -10,12 +10,13 @@ How to:
       scripts/frozen_marks.py --old VELT_060 STD_060 --new target/release/velt std src/main.velt
     (several entry files: one after another; std may be `-` for the one a velt finds itself)
  3. No line printed below the summary: no function of the program is affected.
- 4. For each line, read the function: it is wrong if, in a loop, it reads a field of that param
-    that a function it calls in the loop changes. `LOOP` marks the likely ones; read all of them,
-    as a read or a call in a small helper is not seen.
+ 4. For each line, read the function: it is wrong if, in a loop, it reads a field (an array's
+    length) of that param that a function it calls in the loop changes, through that param or
+    through another one that may be the same object (`total(b, b)`, `total(b.part, b)`). `LOOP`
+    marks the likely ones; read all of them, as a read in a small helper is not seen.
  5. A program that either velt does not build is reported as SKIP: it was not checked.
 
-Checked on 51 small programs v0.6.0 gets wrong: each has a line here, 48 of them with LOOP."""
+Checked on 137 small programs v0.6.0 gets wrong: each has a line here, 119 of them with LOOP."""
 import argparse
 import os
 import re
@@ -71,15 +72,15 @@ def loops(text):
 
 
 def in_loop(text, i):
-    """A loop of the function reads through param `i` and hands it to a call."""
+    """A loop of the function reads through param `i` and calls a function."""
     names = {f"_{i}"}
     for _ in range(4):
         for m in re.finditer(r"\n\s*(_\d+) = (?:use )?(_\d+)\s*(?:;|//|\n)", text):
             if m[2] in names:
                 names.add(m[1])
     n = "(?:" + "|".join(names) + ")"
-    return any(re.search(r"\(\*" + n + r"\b", body)
-               and re.search(r"call [^\n]*\([^\n]*\b" + n + r"\b", body) for body in loops(text))
+    return any(re.search(r"\(\*" + n + r"\b", body) and re.search(r"\bcall ", body)
+               for body in loops(text))
 
 
 def vir(side, path, home):

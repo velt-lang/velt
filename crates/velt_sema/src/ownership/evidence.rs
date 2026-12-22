@@ -35,8 +35,6 @@ use crate::hir::{
 };
 use crate::visit::{self, VisitMut};
 
-use super::patch::{call_target, Target};
-
 /// What one body does to its locals.
 #[derive(Default)]
 pub(super) struct Evidence {
@@ -91,40 +89,19 @@ pub(super) fn collect_in(cx: &mut Ctx, d: crate::hir::DefId, f: &mut FnDef) -> E
     // Std's own bodies change only what they write directly: its containers never change
     // what they hold or walk (`Map.set`'s value goes into an array the map then changes, an
     // iterator steps over its source). Their edges are not even collected.
-    if cx.modules[cx.fn_info(d).module].is_std {
+    if !cx.frozen_reads || cx.modules[cx.fn_info(d).module].is_std {
         return ev;
     }
     let edges = super::derived::edges(cx, f);
-    if !cx.frozen_reads {
-        let mut written: FxHashSet<LocalId> = ev.mutated.union(&ev.weak).copied().collect();
-        // Bounded: each round adds a local.
-        while (edges
-            .iter()
-            .filter(|e| !e.held && !e.projected && written.contains(&e.bound)))
-        .filter_map(|e| e.src)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .fold(false, |grew, x| {
-            ev.weak.insert(x);
-            written.insert(x) || grew
-        }) {}
-        return ev;
-    }
     let mut changed: FxHashSet<LocalId> = ev.mutated.iter().copied().collect();
     changed.extend(ev.modified.iter().copied());
     changed.extend(ev.weak.iter().copied());
     let mut deep: FxHashSet<LocalId> = ev.deep.iter().copied().collect();
-    // Written where they are: a local that is the same object as another (`const q = b`) writes it.
-    let mut written: FxHashSet<LocalId> = ev.mutated.union(&ev.weak).copied().collect();
     // Bounded: each round adds a local.
     for _ in 0..=f.body.locals.len() {
         let mut grew = false;
         for e in &edges {
             let Some(x) = e.src else { continue };
-            if !e.held && !e.projected && written.contains(&e.bound) && written.insert(x) {
-                ev.weak.insert(x);
-                grew = true;
-            }
             let through = match e.held {
                 true => deep.contains(&e.bound),
                 false => changed.contains(&e.bound),
@@ -234,28 +211,16 @@ impl Collector<'_, '_> {
     }
 
     /// Arguments of a call through a function value `callee` (see the module docs): one whose
-    /// closure or function this body knows (a local only ever holding it, a module-level `const`,
-    /// the literal itself, a named function) changes what that callee changes, as a direct call
-    /// would (#1836: `poke(this)` changes `this`); any other may change anything it is given
-    /// (weakly).
-    ///
-    /// A param the known callee writes is weak evidence for the argument's root, and so is one a
-    /// direct call's callee writes without a mode (`FnInfo::written_params`): the write checks
-    /// (`exclusive::Stores::callees`) count such a call as running only known code, so nothing
-    /// else keeps a caller's param from being read-only (#5375: `run(b)` calling `step(b)`
-    /// calling `const bump = (b) => { b.count = … }` got `readonly frozen` on `run`'s `b`, and
-    /// `velt_opt` read `b.count` once around the loop). Not a mode change: a closure's params
-    /// take aliasing arguments (`part(a, a)`, a call inside a loop over a part of the argument).
+    /// closure this body knows (a local only ever holding it, or a module-level `const`) changes
+    /// what that closure changes, as a direct call would (#1836: `poke(this)` changes `this`);
+    /// any other may change anything it is given (weakly).
     fn indirect_args(&mut self, callee: &Expr, args: &[Expr]) {
         let known = match &callee.kind {
             E::Local(l, _) => self.closures.get(l).copied(),
-            // Resolved in every program, as the write checks resolve it.
-            E::Global(g) => global_closure(self.cx, *g),
-            E::Closure(c) | E::FnRef(c, _) => Some(*c),
+            E::Global(g) if self.cx.frozen_reads => global_closure(self.cx, *g),
             _ => None,
         };
         let bits = known.map(|c| closure_changes(self.cx, c));
-        let writes = known.map_or(0, |c| self.cx.fn_info(c).written_params);
         // A function value in a param is the caller's to check (the callback rule, so std's
         // `forEach` keeps reading what it walks); any other this body can't resolve to one
         // closure may change whatever it is given (#1836).
@@ -269,100 +234,15 @@ impl Collector<'_, '_> {
             if strong {
                 self.ev.deep.extend(place_root(a));
                 self.ev.modified.extend(place_root(a));
-            }
-            // Weak evidence in every program, for a known callee what it writes: what reads
-            // `mutable` must not depend on whether the program reads a `shared` (`mutation`).
-            if bits.is_some() && !writes_param(writes, i) {
                 continue;
             }
-            if let Some(l) = own_root(a) {
+            if !in_root_memory(a) {
+                continue;
+            }
+            if let Some(l) = place_root(a) {
                 self.ev.weak.insert(l);
             }
         }
-    }
-}
-
-impl Collector<'_, '_> {
-    /// The callee writes the params `written` (`FnInfo::written_params`), whose param `first` the first
-    /// of `args` is, without a mode that says so: weak evidence for the arguments' roots.
-    fn written_args(&mut self, written: u64, first: usize, args: &[Expr]) {
-        if written == 0 {
-            return;
-        }
-        for (i, a) in args.iter().enumerate() {
-            if writes_param(written, first + i) && !self.cx.is_copy(a.ty) {
-                self.ev.weak.extend(own_root(a));
-            }
-        }
-    }
-
-    /// What `e` writes with no mode that says so, in every program (#5375): lowering marks a
-    /// borrowed param not marked written `readonly frozen`. A place behind an upcast, and a param
-    /// a callee writes while borrowed: of a direct call, of any method of a virtual call's slot, of
-    /// a constructor (`this`, its param 0, is not an argument). An interface's implementation may
-    /// write whatever it is given.
-    fn marks(&mut self, e: &Expr) {
-        match &e.kind {
-            E::Assign { place, .. } | E::CompoundAssign { place, .. } => self.written_upcast(place),
-            E::Field {
-                mode: UseMode::BorrowMut,
-                ..
-            }
-            | E::Index {
-                mode: UseMode::BorrowMut,
-                ..
-            }
-            | E::UnwrapSome(_, UseMode::BorrowMut) => self.written_upcast(e),
-            E::Call { callee, args } => {
-                let written = match callee {
-                    Callee::Def(d, _) => self.cx.fn_info(*d).written_params,
-                    Callee::Virtual { .. } => match call_target(self.cx, callee, args) {
-                        Some(Target::Fn(m)) => {
-                            let slot = self.cx.slot_writes.get(&m).copied().unwrap_or(0);
-                            slot | self.cx.fn_info(m).written_params
-                        }
-                        _ => u64::MAX,
-                    },
-                    Callee::Dyn { .. } | Callee::ParamMethod { .. } => u64::MAX,
-                    _ => 0,
-                };
-                self.written_args(written, 0, args);
-            }
-            E::New { def, args, .. } => {
-                if let Some(c) = self.cx.adt(*def).and_then(|a| a.ctor) {
-                    self.written_args(self.cx.fn_info(c).written_params, 1, args);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// The place `e` is written through an upcast (`(b as Base).x = 1`, `b.x = 1` of a
-    /// `b: T extends Base`), which use modes don't pass: weak evidence for its root.
-    fn written_upcast(&mut self, e: &Expr) {
-        // An element written at an array's length changes the array's header too.
-        let e = match &e.kind {
-            E::Index { base, .. } => base,
-            _ => e,
-        };
-        if place_root(e).is_none() {
-            self.ev.weak.extend(own_root(e));
-        }
-    }
-}
-
-/// The local whose own memory place `e` is part of (no array element on the way), an upcast one
-/// too: the same object as its base class.
-fn own_root(e: &Expr) -> Option<LocalId> {
-    match &e.kind {
-        E::Local(l, _) => Some(*l),
-        E::Field { base, .. }
-        | E::UnwrapSome(base, _)
-        | E::UnwrapVariant { expr: base, .. }
-        | E::Downcast(base)
-        | E::Upcast(base)
-        | E::Cast(base) => own_root(base),
-        _ => None,
     }
 }
 
@@ -428,7 +308,6 @@ impl VisitMut for Collector<'_, '_> {
     }
 
     fn expr(&mut self, e: &mut Expr) {
-        self.marks(e);
         if self.skip.remove(&(e as *const Expr)) {
             return;
         }
@@ -648,27 +527,6 @@ fn closure_changes(cx: &Ctx, c: crate::hir::DefId) -> u64 {
         }
     }
     bits
-}
-
-impl Evidence {
-    /// The params of `f` its body writes in place (`FnInfo::written_params`). Not one it only
-    /// assigns as a whole: that rebinds the local and leaves the caller's value alone.
-    pub(super) fn written_params(&self, f: &FnDef) -> u64 {
-        let params = f.params.iter().skip(f.captures.len()).enumerate();
-        params
-            .filter(|(_, p)| self.mutated.contains(&p.local) || self.weak.contains(&p.local))
-            .fold(0, |bits, (k, _)| {
-                bits | 1u64.checked_shl(k as u32).unwrap_or(u64::MAX)
-            })
-    }
-}
-
-/// Is param `k` one of `written` (`FnInfo::written_params`)? One past the bits is when all are set.
-fn writes_param(written: u64, k: usize) -> bool {
-    match k < 64 {
-        true => written & (1 << k) != 0,
-        false => written == u64::MAX,
-    }
 }
 
 /// The closure argument `a` is (a literal, or a variable holding one).

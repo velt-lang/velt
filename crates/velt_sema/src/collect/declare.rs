@@ -140,7 +140,6 @@ pub(crate) fn fn_placeholder<'m>(
         assigns_capture: false,
         soft_params: vec![],
         modified_params: 0,
-        written_params: 0,
         modified_captures: 0,
     }
 }

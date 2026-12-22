@@ -130,6 +130,34 @@ impl Cx<'_> {
         vec![frame, ParamAttrs::default()]
     }
 
+    /// May a function of the program write the bytes a param of type `ty` points to through a
+    /// param it only borrows (`Program::written_types`)? Those of a value held inline count; a
+    /// class below the top is another object.
+    pub(super) fn may_be_written(&mut self, ty: TyId, depth: u32) -> bool {
+        if self.hir.written_types.is_empty() && !self.hir.writes_values {
+            return false;
+        }
+        if depth > 32 {
+            return true;
+        }
+        match self.kind(ty) {
+            TyKind::Array(_) | TyKind::Tuple(_) => return self.hir.writes_values,
+            TyKind::Adt(d, _) => {
+                let class = matches!(self.hir.def(d), hir::Def::Adt(a) if a.kind == AdtKind::Class);
+                if class && depth > 0 {
+                    return false;
+                }
+                if self.hir.written_types.contains(&d) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        self.part_types(ty)
+            .into_iter()
+            .any(|p| self.may_be_written(p, depth + 1))
+    }
+
     /// Attributes of the out-pointer of an aggregate return of type `ty` (VIR type).
     pub(super) fn out_ptr_attrs(&self, ty: Ty) -> ParamAttrs {
         ParamAttrs {

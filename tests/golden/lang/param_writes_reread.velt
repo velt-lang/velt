@@ -14,7 +14,7 @@ function addTo<T extends G>(b: T, k: number): void {
   b.count = b.count + k;
 }
 function appendTo<T extends G>(b: T, k: number): void {
-  b.items.push(k);
+  b.items[b.items.length] = k;
 }
 function generic(b: G2, n: number): number {
   let t = 0;
@@ -158,6 +158,48 @@ function constructed(b: N, n: number): number {
   return t;
 }
 
+// A closure that writes its param only by a constructor or a virtual call.
+class M {
+  count: number = 0;
+}
+const bumpM = (b: M, k: number): void => {
+  b.count = b.count + k;
+};
+class Built {
+  at: number;
+  constructor(b: M, k: number) {
+    bumpM(b, k);
+    this.at = k;
+  }
+}
+const build = (b: M, k: number): number => new Built(b, k).at;
+class W {
+  count: number = 0;
+}
+const bumpW = (b: W, k: number): void => {
+  b.count = b.count + k;
+};
+class Rests {
+  go(b: W, k: number): void {}
+}
+class Works extends Rests {
+  override go(b: W, k: number): void {
+    bumpW(b, k);
+  }
+}
+const send = (o: Rests, b: W, k: number): void => {
+  o.go(b, k);
+};
+function closures(o: Rests, m: M, w: W, n: number): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    t += build(m, i);
+    send(o, w, i);
+    t += m.count + w.count;
+  }
+  return t;
+}
+
 function main(): void {
   const g = new G2();
   console.log(generic(g, 5), generic(g, 9), g.count, g.items.length);
@@ -174,6 +216,9 @@ function main(): void {
   console.log(self(s, 5), self(s, 9), self(new S(), 9), s.count);
   const n = new N();
   console.log(constructed(n, 5), constructed(n, 9), n.count);
+  const m = new M();
+  const w = new W();
+  console.log(closures(new Works(), m, w, 5), closures(new Rests(), m, w, 9), m.count, w.count);
 }
 
 main();
