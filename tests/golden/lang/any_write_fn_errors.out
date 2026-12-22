@@ -1,0 +1,25 @@
+attached true
+attached caught Error: e9
+quiet false
+quiet true
+setter true
+setter caught RangeError: r9
+field true
+field caught RangeError: r9
+generic true
+generic caught RangeError: r9
+true true
+closure true
+closure caught Error: t1
+wider false
+wider true
+nested true
+nested caught RangeError: r9
+union true
+union caught RangeError: r9
+true
+caught TypeError: void
+record true
+record caught RangeError: r9
+element true
+element caught RangeError: r9

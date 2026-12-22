@@ -159,8 +159,9 @@ impl FnLower<'_, '_> {
             d
         } else if self.cx.shared_dyn_box(ty) {
             // It never changes in place: its box is shared (any_borrowed.rs). The immortal
-            // `undefined` (`Cx::undefined_box`) has no count: the copy is the same pointer.
-            let skip = self.unless_undefined_box(d.clone(), ty);
+            // `undefined` or `null` (`Cx::immortal_box`) has no count: the copy is the same
+            // pointer.
+            let skip = self.unless_immortal_box(d.clone(), ty);
             self.retain(d.clone());
             if let Some(done) = skip {
                 self.goto(done);

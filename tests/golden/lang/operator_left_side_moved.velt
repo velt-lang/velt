@@ -1,0 +1,210 @@
+// The left side of an operator, or another operand read later, whose value the right side gives away
+// (#5467). The answers depend on the text: a freed string is not equal to the one it held.
+class C {
+  s: string = "a".repeat(30);
+  n = 5;
+  next: C | null = null;
+  v: number[] = [1, 2, 3];
+  o: { t: string } = { t: "a".repeat(30) };
+}
+
+type U = string | number;
+
+function a(): string {
+  return "a".repeat(30);
+}
+
+function eats(s: string): string {
+  const k: string[] = [s];
+  k.length = 0;
+  return "a".repeat(30);
+}
+
+function eatn(s: string | null): string | null {
+  const k: (string | null)[] = [s];
+  k.length = 0;
+  return "a".repeat(30);
+}
+
+function eatu(s: U): U {
+  const k: U[] = [s];
+  k.length = 0;
+  return "a".repeat(30);
+}
+
+function eatc(c: C): string {
+  const k: C[] = [c];
+  k.length = 0;
+  return "a".repeat(30);
+}
+
+function eata(c: string[]): string {
+  const k: string[][] = [c];
+  k.length = 0;
+  return "a".repeat(30);
+}
+
+function num(s: string): number {
+  const k: string[] = [s];
+  k.length = 0;
+  return 0;
+}
+
+function same(c: C): C {
+  const k: C[] = [c];
+  return k[0];
+}
+
+function main(): void {
+  const s1 = a();
+  console.log(s1 === eats(s1));
+  const s2 = a();
+  console.log(s2 !== eats(s2));
+  const s3 = a();
+  console.log(s3 == eats(s3));
+  const s4 = a();
+  console.log(s4 < eats(s4), "x");
+  const s5 = a();
+  console.log(s5 <= eats(s5));
+  const s6 = a();
+  console.log(s6 >= eats(s6));
+  const s7 = a();
+  console.log(s7 + eats(s7));
+  const s8 = a();
+  console.log(`${s8}${eats(s8)}`);
+  const s9: string | null = eatn(null);
+  console.log(s9 === eatn(s9));
+  const s10: string | null = eatn(null);
+  console.log(s10! === eats(s10!));
+  const s11: U = eatu(1);
+  console.log(s11 === eatu(s11));
+  const c12 = new C();
+  console.log(c12.s === eatc(c12));
+  const c13 = new C();
+  console.log(c13.o.t === eatc(c13));
+  const c14 = new C();
+  console.log(c14.s + eatc(c14));
+  const c15 = new C();
+  console.log(c15 === same(c15));
+  const xs16 = [a(), "b"];
+  console.log(xs16[0] === eata(xs16));
+  const xs17 = [a(), "b"];
+  console.log(xs17[0] + eata(xs17));
+  const s18 = a();
+  const r18 = s18 === eats(s18) ? "y" : "n";
+  console.log(r18);
+  const s19 = a();
+  if (s19 === eats(s19)) {
+    console.log("eq");
+  } else {
+    console.log("ne");
+  }
+  const s20 = a();
+  console.log(!(s20 === eats(s20)), s20 === s20);
+  const s21 = a();
+  console.log(s21 === eats(s21) && true);
+  const s22 = a();
+  switch (s22) {
+    case eats(s22):
+      console.log("case");
+      break;
+    default:
+      console.log("default");
+  }
+  const c23 = new C();
+  switch (c23.s) {
+    case eatc(c23):
+      console.log("case");
+      break;
+    default:
+      console.log("default");
+  }
+  const s24 = a();
+  console.log([s24].includes(eats(s24)));
+  const s25 = a();
+  console.log(s25.startsWith(eats(s25)));
+  const s26 = a();
+  console.log(s26.concat(eats(s26)));
+  const s27 = a();
+  console.log(s27.at(num(s27)), s27.charAt(0));
+  const s28 = a();
+  console.log(s28.charAt(num(s28)));
+  const s29 = a();
+  console.log(s29[num(s29)]);
+  const s30 = a();
+  console.log(s30.replace("a", eats(s30)));
+  const m31 = new Map<string, string>();
+  const k31 = a();
+  m31.set(k31, eats(k31));
+  console.log(m31.get(a()));
+  const r32: Record<string, string> = {};
+  const k32 = a();
+  r32[k32] = eats(k32);
+  console.log(Object.keys(r32)[0], r32[a()]);
+  const r33: Record<string, number> = {};
+  const k33 = a();
+  r33[k33] = num(k33);
+  console.log(Object.keys(r33)[0]);
+  const c34 = new C();
+  c34.s += eatc(c34);
+  console.log("done");
+  const c35 = new C();
+  const d35 = c35;
+  d35.s += eats(c35.s);
+  console.log(d35.s);
+  let s36 = a();
+  s36 += eats(s36);
+  console.log(s36);
+  let s37 = a();
+  s37 = s37 + eats(s37) + s37;
+  console.log(s37);
+  const s38 = a();
+  const o38 = { x: s38, y: eats(s38) };
+  console.log(o38.x === o38.y);
+  const s39 = a();
+  const t39 = [s39, eats(s39)];
+  console.log(t39[0] === t39[1]);
+  const s40 = a();
+  console.log((s40 as any) === eats(s40));
+  const s41: any = a();
+  console.log(s41 === eats(s41));
+  const s42: any = a();
+  console.log(s42 + eats(s42));
+  const s43: any = a();
+  console.log(s43 == eats(s43));
+  const s44: unknown = a();
+  console.log(s44 === eats(s44 as string));
+  const s45 = a();
+  console.log(Object.is(s45, eats(s45)));
+  const s46 = a();
+  console.log(s46 === (eats(s46) as any));
+  const s47 = a();
+  const f47 = () => eats(s47);
+  console.log(s47 === f47());
+  const s48 = a();
+  console.log(s48 === ((x: string) => eats(x))(s48));
+  const s49 = a();
+  console.log(s49 === [eats(s49)][0]);
+  const s50 = a();
+  console.log((s50 === eats(s50)) === true, s50.length);
+  const c51 = new C();
+  console.log(c51.v.length === 3 && c51.s === eatc(c51));
+  const c52 = new C();
+  console.log("s" in c52, c52.s === eatc(c52));
+  const c53: C | null = same(new C());
+  console.log(c53?.s === eatc(c53!));
+  const s54: string | undefined = [a()].find((x) => x.length > 1);
+  console.log((s54 ?? "") === eats(s54 ?? ""));
+  const s55 = a();
+  console.log(s55 === eats(s55) || s55 === "x");
+  const xs56 = [a()];
+  for (const x56 of xs56) {
+    console.log(x56 === eata(xs56));
+  }
+  const { s: s57 } = new C();
+  console.log(s57 === eats(s57));
+  const s58 = a();
+  console.log(s58.localeCompare(eats(s58)));
+}
+
+main();

@@ -71,6 +71,9 @@ impl FnCx<'_, '_> {
         let l = self.compared_operand(l, any);
         let r = self.compared_operand(r, any);
         if !strict {
+            // The hook's `TypeError`, of an object that converts to no primitive, goes to a
+            // `catch` around the comparison (catch_any.rs).
+            self.note_any_call();
             // An object against a primitive is the hook `anyLooseEq` (velt_vir
             // any_eq.rs), which reads its members through `any`.
             self.note_dyn_members();

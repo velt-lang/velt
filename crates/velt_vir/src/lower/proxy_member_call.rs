@@ -23,6 +23,7 @@
 
 use velt_sema::hir::{self, TyId};
 
+use super::any_awaited::Awaits;
 use super::any_member::{SLOT_APPLY, ST_OK};
 use super::any_proxy::ProxyKey;
 use super::any_ready::Ready;
@@ -40,6 +41,7 @@ impl FnLower<'_, '_> {
         (key, ka, this): (Option<&hir::Expr>, Option<&Operand>, Option<Operand>),
         (data, desc): (Operand, Operand),
         (argv, argc, out): (Operand, Operand, vir::Local),
+        awaits: Awaits,
     ) -> Operand {
         let oa = self.addr(Place::local(out));
         // `f(args)` / `o[k](args)` of a proxy whose `apply` trap may throw: the trap called
@@ -63,12 +65,13 @@ impl FnLower<'_, '_> {
             // drop flag) is dropped before the paths join: the routed path never set the flag.
             Some(ka) if routed.is_some() => {
                 self.push_scope(ScopeKind::Block);
-                let st = self.member_call_slot((&data, &desc, ka), (&argv, &argc, out));
+                let call = (&argv, &argc, out);
+                let st = self.member_call_slot((&data, &desc, ka), call, awaits);
                 let st = self.copy_to_temp(st, Ty::U8);
                 self.pop_scope();
                 Operand::Copy(Place::local(st))
             }
-            Some(ka) => self.member_call_slot((&data, &desc, ka), (&argv, &argc, out)),
+            Some(ka) => self.member_call_slot((&data, &desc, ka), (&argv, &argc, out), awaits),
             None => {
                 let via_this = match this {
                     Some(t) => {
@@ -80,11 +83,7 @@ impl FnLower<'_, '_> {
                 };
                 match via_this {
                     Some(st) => st,
-                    None => {
-                        let a = vec![data, argv, argc, oa];
-                        let p = vec![Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
-                        self.any_slot(desc, SLOT_APPLY, a, p)
-                    }
+                    None => self.any_call_slot((data, desc, None), (argv, argc, oa), awaits),
                 }
             }
         };
@@ -218,16 +217,6 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Can an error of type `to` hold every error of type `from` (a union's members each)?
-    fn holds_errors(&mut self, to: TyId, from: TyId) -> bool {
-        if to == from || !self.cx.is_union(from) {
-            return self.takes_error(to, from);
-        }
-        let n = self.union_len(from);
-        let members: Vec<TyId> = (0..n).map(|k| self.cx.variant_tys(from, k)[0]).collect();
-        members.into_iter().all(|m| self.takes_error(to, m))
-    }
-
     /// Call the method `r` of the object `obj` (of the class type `pty`: a `Proxy`, or an
     /// `ArrayMethod`) with the owned `args` ([`proxy_direct_call`](Self::proxy_direct_call)), its
     /// errors going where a `throw` here would, to an error of type `to`: all of them when `to`
@@ -240,7 +229,7 @@ impl FnLower<'_, '_> {
         args: Vec<(Place, TyId)>,
         to: TyId,
     ) -> Operand {
-        let Some(e) = r.throws.filter(|&e| !self.holds_errors(to, e)) else {
+        let Some(e) = r.throws.filter(|&e| !self.takes_error(to, e)) else {
             return self.proxy_direct_call(r, obj, pty, args);
         };
         let vt = self.cx.ty(e);
