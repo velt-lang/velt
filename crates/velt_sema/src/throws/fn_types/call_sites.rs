@@ -1,20 +1,11 @@
 //! The call sites of function types returning a promise or a generator ([`super::call_site`]):
 //! what a closure stored into one throws when called, before its promise or generator exists.
 
-use rustc_hash::FxHashSet;
 use velt_common::Span;
 
 use super::{call_site, is_call_site};
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
-
-/// The function types of a program's sites ([`Ctx::site_types`]).
-#[derive(Default)]
-pub(crate) struct SiteTypes {
-    exact: FxHashSet<TyId>,
-    /// Those written with type parameters, which an instance matches structurally.
-    generic: Vec<TyId>,
-}
 
 impl Ctx<'_> {
     /// The function type `t`, written with `throws` in `module`: in a program's module, a value
@@ -31,24 +22,23 @@ impl Ctx<'_> {
         self.fn_sites.sites.iter().any(|&(_, g)| g == t)
     }
 
-    /// The function types of the program's sites, for [`Self::takes_any_error`].
-    pub(crate) fn site_types(&self) -> SiteTypes {
-        let mut out = SiteTypes::default();
-        for &(_, g) in &self.fn_sites.sites {
-            if out.exact.insert(g) && self.has_type_params(g) {
-                out.generic.push(g);
-            }
-        }
-        out
+    /// Can the function type `t` take whatever a function stored into it throws: is it one of the
+    /// program's written without `throws`, or an instance of one (its errors are inferred), and
+    /// not also written with a `throws`?
+    pub(crate) fn takes_any_error(&self, t: TyId) -> bool {
+        !self.written_throws_fns.contains(&t)
+            && (self.fn_sites.site_types.contains(&t)
+                || (self.fn_sites.generic_sites.iter()).any(|&g| self.site_matches(g, t, 0)))
     }
 
-    /// Can the function type `t` take whatever a function stored into it throws: is it one of the
-    /// program's written without `throws` (`sites`), or an instance of one (its errors are
-    /// inferred), and not also written with a `throws`?
-    pub(crate) fn takes_any_error(&self, sites: &SiteTypes, t: TyId) -> bool {
-        !self.written_throws_fns.contains(&t)
-            && (sites.exact.contains(&t)
-                || (sites.generic.iter()).any(|&g| self.site_matches(g, t, 0)))
+    /// Does the function type `t` (or `t | null`) a closure is checked against take the `any` of the closure's
+    /// calls through `any` (`throws::any_calls`, #5451)? As [`Self::takes_any_error`], in the
+    /// checks after the first, whose sets can still grow: in the last one a report of an `any`
+    /// its set lacks would have nowhere to go.
+    pub(crate) fn infers_any_error(&self, t: TyId) -> bool {
+        // (An optional member's type, `f?: F`, is an option.)
+        let f = self.ty.core(t).unwrap_or(t);
+        !self.fn_sites.is_last() && self.takes_any_error(f)
     }
 
     /// A function of type `h`, a site's, held as `any` may be stored as the function type `f`,

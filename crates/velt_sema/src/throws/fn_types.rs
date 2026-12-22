@@ -136,6 +136,9 @@ pub(crate) struct FnSites {
     /// Every site resolved, with its type (in its own generic context).
     pub(super) sites: Vec<(Span, TyId)>,
     seen: FxHashSet<(Span, TyId)>,
+    /// The types of `sites`, and those of them written with type parameters.
+    site_types: FxHashSet<TyId>,
+    generic_sites: Vec<TyId>,
     /// The sites resolved while a written union's member is (`Ctx::join_site_twins`).
     pub(super) resolving: Option<Vec<Span>>,
     /// `sites` by file, as indices into it.
@@ -564,6 +567,9 @@ impl Ctx<'_> {
         if self.fn_sites.seen.insert((span, t)) {
             let i = self.fn_sites.sites.len();
             self.fn_sites.sites.push((span, t));
+            if self.fn_sites.site_types.insert(t) && self.has_type_params(t) {
+                self.fn_sites.generic_sites.push(t);
+            }
             self.fn_sites.by_file.entry(span.file).or_default().push(i);
         }
     }
