@@ -403,17 +403,17 @@ impl FnLower<'_, '_> {
     }
 
     /// The `any` at `got` (owned) a view's source gave, as the `V | undefined` of type `ty`
-    /// (unsubstituted) a read is.
+    /// (unsubstituted) a read is, registered as a call's result is (else it leaked, #5303).
     fn view_value(&mut self, got: Place, ty: TyId) -> Operand {
-        // `V | undefined` at `V = any`: an option holding the `any` the hook gives (an `any`
-        // holding `undefined` reads as `undefined` too).
+        // At `V = any`, an option holding the `any` (one holding `undefined` reads as it too).
         let st = self.sub(ty);
         let any = self.cx.any_ty();
         if st == any {
-            return Operand::Copy(got);
+            return self.own_value(Operand::Copy(got), any);
         }
         if !matches!(self.cx.kind(st), TyKind::Option(v, _) if v == any) {
-            return self.any_unbox(&got, any, st);
+            let v = self.any_unbox(&got, any, st);
+            return self.own_value(v, st);
         }
         let some = Operand::Const(Const::Bool(true), Ty::Bool);
         self.build_agg(st, vec![some, Operand::Copy(got)])
