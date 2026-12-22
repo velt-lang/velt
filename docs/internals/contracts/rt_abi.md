@@ -1270,7 +1270,12 @@ The object and record fills compare the source's table with those of up to eight
 only the target's keys and keeps none itself (no key can be added to its objects). An object of
 any other type is kept by `extraFrom(src)`. A member such a type has as a string, a number, a
 boolean or an object of the target's very type is read from the object, not through its table
-(velt_vir `lower/any_known_source.rs`). The `AnyGet` slot of a type that keeps keys reads a key its
+(velt_vir `lower/any_known_source.rs`). A `for…of` over a shared array whose body does nothing with
+its element but convert it gives the object its own reference to it (velt_vir
+`lower/loop_element.rs`). Three limits follow from the source being kept: it, and all it holds,
+lives as long as the converted object, as in Node; a method kept there runs with the source as
+`this`, so it doesn't see a field of the type written on the converted object since; and only
+sources of the first seven such types of a program are kept without an allocation. The `AnyGet` slot of a type that keeps keys reads a key its
 members don't have in the source with `extraRead(src, key)`, and an `AnyCall` calls it there, with
 the source as `this`. In an `ExtraKeys`, the `AnyGet`, `AnyHas`, `AnyCall` and `AnyDelete` slots look it
 up with `extraIndex(e, key)` (-1 when absent), then `extraAt(e, key, i)` (a
