@@ -30,6 +30,7 @@ use crate::visit_ref::{self, Visit};
 
 use super::iteration::contains;
 use super::keeps;
+use super::keeps_types::Args;
 use super::reads;
 use super::runs_code::{self, CodeWritten};
 use super::stores::{primitive, runs_methods, Stores};
@@ -475,7 +476,7 @@ pub(super) fn share_written(
                 writes
                     || kept(
                         col,
-                        callees.as_deref(),
+                        (callee, callees.as_deref()),
                         w,
                         [param(j), param(k)],
                         inner,
@@ -516,25 +517,25 @@ fn captured_inside(col: &Collector<'_, '_>, a: &Expr) -> Vec<Use> {
 /// object, either may be the one kept.
 fn kept(
     col: &Collector<'_, '_>,
-    callees: Option<&[DefId]>,
+    (callee, callees): (Option<&Callee>, Option<&[DefId]>),
     w: &Use,
     params: [Option<usize>; 2],
     inner: &Expr,
     steps: usize,
 ) -> bool {
-    let mut walk = keeps::Walk {
-        cx: col.cx,
-        stores: col.stores,
-        on_way: types_on_the_way(inner, steps),
-        seen: FxHashMap::default(),
-    };
-    match (w.capture, callees) {
-        (Some((c, outer)), _) => walk.closure_keeps(c, outer),
-        (None, Some(ds)) => (params.iter().take(if steps == 0 { 2 } else { 1 }))
-            .any(|p| p.is_some_and(|p| walk.callees(ds, p).keeps)),
+    let mut walk = keeps::Walk::new(col.cx, col.stores, types_on_the_way(inner, steps));
+    walk.settled(|walk| match (w.capture, callees) {
+        (Some((c, outer)), _) => walk.closure_keeps(c, outer, &Args::OWN),
+        (None, Some(ds)) => {
+            let tys = callee.map_or_else(Args::unknown, |c| {
+                keeps::callee_types(col.cx, &Args::OWN, c)
+            });
+            (params.iter().take(if steps == 0 { 2 } else { 1 }))
+                .any(|p| p.is_some_and(|p| walk.callees(ds, p, &tys).keeps))
+        }
         // What it runs is not known; `written` says what it may change.
         (None, None) => false,
-    }
+    })
 }
 
 /// The types of the place `e` and the objects it is in, `steps` steps up; `None` where a step is

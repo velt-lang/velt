@@ -12,9 +12,11 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::intrinsic_code::{runs_program_code, Code};
+use super::keeps_types::Args;
 use super::runs_code::hook_names;
 use super::stores::{primitive, runs_methods, Stores};
 use crate::ctx::Ctx;
+use crate::defs::FnKind;
 use crate::hir::{
     Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, PassMode, Pat, Stmt,
     StmtKind as S, TyId, TyKind, UseMode,
@@ -23,19 +25,29 @@ use crate::visit_ref::{self, Visit};
 
 /// How many functions one question follows; past that the object counts as kept.
 const MAX_BODIES: usize = 128;
+/// How many rounds ([`Walk::settled`]); past that too.
+const MAX_ROUNDS: usize = 8;
 
 /// Whether code keeps an object it is given, or a part of it of one of the types `on_way`: those
 /// of the objects from it to the borrowed one (`None`: not all known, so any object is).
 pub(super) struct Walk<'a, 'm> {
-    pub cx: &'a Ctx<'m>,
-    pub stores: &'a Stores,
-    pub on_way: Option<Vec<TyId>>,
-    /// The bodies followed, each for one of its locals. What each does.
-    pub seen: FxHashMap<(DefId, LocalId), Found>,
+    cx: &'a Ctx<'m>,
+    stores: &'a Stores,
+    on_way: Option<Vec<TyId>>,
+    /// What each body followed does, so far.
+    seen: FxHashMap<Followed, Found>,
+    /// What the last round found ([`Walk::settled`]).
+    last: FxHashMap<Followed, Found>,
+    /// The bodies being followed, and those asked for meanwhile.
+    following: FxHashSet<Followed>,
+    asked: FxHashSet<Followed>,
 }
 
+/// A body followed for one of its locals, and what its type parameters stand for.
+type Followed = (DefId, LocalId, Args);
+
 /// What a body does with an object.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Found {
     /// It may keep it.
     pub keeps: bool,
@@ -55,40 +67,70 @@ const KEPT: Found = Found {
     returns: false,
 };
 
-impl Walk<'_, '_> {
+impl<'a, 'm> Walk<'a, 'm> {
+    pub fn new(cx: &'a Ctx<'m>, stores: &'a Stores, on_way: Option<Vec<TyId>>) -> Self {
+        Walk {
+            cx,
+            stores,
+            on_way,
+            seen: FxHashMap::default(),
+            last: FxHashMap::default(),
+            following: FxHashSet::default(),
+            asked: FxHashSet::default(),
+        }
+    }
+
+    /// The answer of `ask`. Functions that call each other in a circle are asked for while they
+    /// are followed: they do nothing in the first round, and what the round before found in each
+    /// after it, until nothing changes.
+    pub fn settled(&mut self, ask: impl Fn(&mut Self) -> bool) -> bool {
+        for _ in 0..MAX_ROUNDS {
+            let keeps = ask(self);
+            let of = |m: &FxHashMap<Followed, Found>, k| m.get(k).copied().unwrap_or_default();
+            if keeps || (self.asked.iter()).all(|k| of(&self.seen, k) == of(&self.last, k)) {
+                return keeps;
+            }
+            self.last = std::mem::take(&mut self.seen);
+            self.asked.clear();
+        }
+        true
+    }
+
     /// Does closure `c`, or a function it calls, keep its capture of `outer`? One that returns
     /// it gives it to code not known here.
-    pub fn closure_keeps(&mut self, c: DefId, outer: LocalId) -> bool {
+    pub fn closure_keeps(&mut self, c: DefId, outer: LocalId, tys: &Args) -> bool {
         let cx = self.cx;
         let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
             return true;
         };
         f.captures.iter().filter(|k| k.outer == outer).any(|k| {
             k.mode == PassMode::Owned || {
-                let found = self.body(c, f, k.inner);
+                let found = self.body(c, f, k.inner, tys);
                 found.keeps || found.returns
             }
         })
     }
 
     /// What the body of `f` (function `d`) does with its local `l`.
-    fn body(&mut self, d: DefId, f: &FnDef, l: LocalId) -> Found {
-        if let Some(found) = self.seen.get(&(d, l)) {
-            return *found;
+    fn body(&mut self, d: DefId, f: &FnDef, l: LocalId, tys: &Args) -> Found {
+        let key = (d, l, tys.clone());
+        if let Some(found) = self.seen.get(&key).copied() {
+            if self.following.contains(&key) {
+                self.asked.insert(key);
+            }
+            return found;
         }
         if self.seen.len() >= MAX_BODIES {
             return KEPT;
         }
-        // Until it is known: it keeps what the rest of this walk finds, and may return it.
-        let open = Found {
-            keeps: false,
-            returns: true,
-        };
-        self.seen.insert((d, l), open);
+        let before = self.last.get(&key).copied().unwrap_or_default();
+        self.seen.insert(key.clone(), before);
+        self.following.insert(key.clone());
         let mut v = Uses {
             walk: self,
             local: l,
             of: (d, f),
+            tys,
             known: FxHashSet::default(),
             skipped: FxHashSet::default(),
             found: Found::default(),
@@ -98,20 +140,23 @@ impl Walk<'_, '_> {
         }
         visit_ref::block(&f.body.block, &mut v);
         let found = v.found;
-        self.seen.insert((d, l), found);
+        self.following.remove(&key);
+        self.seen.insert(key, found);
         found
     }
 
-    /// What `callees` do with their param `i` (`this` first).
-    pub fn callees(&mut self, callees: &[DefId], i: usize) -> Found {
+    /// What `callees` do with their param `i` (`this` first); `tys`: their type parameters.
+    pub fn callees(&mut self, callees: &[DefId], i: usize, tys: &Args) -> Found {
         let cx = self.cx;
         let mut found = Found::default();
         for d in callees {
             found |= match &cx.defs[d.0 as usize] {
                 Some(Def::Fn(g)) => match g.params.get(g.captures.len() + i) {
-                    Some(p) if p.mode != PassMode::Owned => self.body(*d, g, p.local),
+                    Some(p) if p.mode != PassMode::Owned => self.body(*d, g, p.local, tys),
                     _ => KEPT,
                 },
+                // C gets an address, no reference.
+                _ if cx.fn_info(*d).kind == FnKind::Extern => Found::default(),
                 _ => KEPT,
             };
         }
@@ -130,25 +175,22 @@ impl Walk<'_, '_> {
             .filter(of_program)
             .collect();
         hooks.sort_unstable();
-        self.callees(&hooks, 0).keeps
+        self.callees(&hooks, 0, &Args::unknown()).keeps
     }
 
-    /// Is a part of type `t` one of the objects on the way? One whose type is not known may be.
-    fn is_on_way(&self, t: TyId) -> bool {
+    /// Is a part of type `t`, of a body with the type parameters `tys`, one of the objects on the
+    /// way? One whose type is not known may be.
+    fn is_on_way(&self, t: TyId, tys: &Args) -> bool {
         match self.cx.ty.kind(t) {
-            TyKind::Option(x, _) => self.is_on_way(*x),
+            TyKind::Option(x, _) => self.is_on_way(*x, tys),
             _ => match &self.on_way {
-                Some(ts) => ts.contains(&t) || self.open(t),
+                Some(ws) => ws.iter().any(|w| match self.cx.ty.kind(*w) {
+                    TyKind::Option(w, _) => tys.may_be(self.cx, t, *w),
+                    _ => tys.may_be(self.cx, t, *w),
+                }),
                 None => !primitive(self.cx, t),
             },
         }
-    }
-
-    /// Does type `t` of a generic body stand for more than one type?
-    fn open(&self, t: TyId) -> bool {
-        let mut params = vec![];
-        crate::types::collect_params(&self.cx.ty, t, &mut params);
-        !params.is_empty()
     }
 }
 
@@ -157,6 +199,8 @@ struct Uses<'w, 'a, 'm> {
     local: LocalId,
     /// The body walked: `local`'s.
     of: (DefId, &'w FnDef),
+    /// What its type parameters stand for.
+    tys: &'w Args,
     /// Uses whose parent says what they do: they keep nothing.
     known: FxHashSet<*const Expr>,
     /// Code that does not run for an object of a known type ([`Self::expr`], `HoldsDynamic`).
@@ -242,7 +286,7 @@ impl Uses<'_, '_, '_> {
             }
             _ => false,
         };
-        ours && (whole || self.walk.is_on_way(source(e).ty))
+        ours && (whole || self.walk.is_on_way(source(e).ty, self.tys))
     }
 
     /// The use `e`, and the references it is made through, keep nothing.
@@ -272,24 +316,31 @@ impl Uses<'_, '_, '_> {
     /// Does `p` bind an object on the way, which may be kept under the new name?
     fn binds_on_way(&self, p: &Pat) -> bool {
         (crate::ownership::derived::pat_locals(p).iter())
-            .any(|l| (self.walk).is_on_way(self.of.1.body.locals[l.0 as usize].ty))
+            .any(|l| (self.walk).is_on_way(self.of.1.body.locals[l.0 as usize].ty, self.tys))
     }
 
     /// What a call does with the arguments that are the object.
     fn call(&mut self, callee: &Callee, args: &[Expr]) -> Found {
         let callees = self.walk.stores.callees(self.walk.cx, callee, args);
-        self.given(callees.as_deref(), args, 0)
+        let tys = callee_types(self.walk.cx, self.tys, callee);
+        self.given(callees.as_deref(), args, 0, &tys)
     }
 
     /// The arguments of a call of `callees` (`None`: code not known), the first one param `first`.
-    fn given(&mut self, callees: Option<&[DefId]>, args: &[Expr], first: usize) -> Found {
+    fn given(
+        &mut self,
+        callees: Option<&[DefId]>,
+        args: &[Expr],
+        first: usize,
+        tys: &Args,
+    ) -> Found {
         let mut found = Found::default();
         for (i, a) in args.iter().enumerate() {
             if !self.tracked(a) {
                 continue;
             }
             let f = match callees {
-                Some(ds) => self.walk.callees(ds, i + first),
+                Some(ds) => self.walk.callees(ds, i + first, tys),
                 None => KEPT,
             };
             if !f.keeps {
@@ -298,6 +349,20 @@ impl Uses<'_, '_, '_> {
             found |= f;
         }
         found
+    }
+}
+
+/// What the type parameters of `callee`, called from a body with `tys`, stand for.
+pub(super) fn callee_types(cx: &Ctx, tys: &Args, callee: &Callee) -> Args {
+    match callee {
+        Callee::Def(_, args) => tys.of_call(cx, args),
+        Callee::Indirect(c) => match &c.kind {
+            E::FnRef(_, args) => tys.of_call(cx, args),
+            // A closure of this body has its parameters.
+            E::Closure(_) => tys.clone(),
+            _ => Args::unknown(),
+        },
+        _ => Args::unknown(),
     }
 }
 
@@ -310,7 +375,7 @@ impl Visit for Uses<'_, '_, '_> {
                 init: Some(init),
             } if !self.skipped.contains(&(init as *const Expr)) && self.tracked(init) => {
                 let (d, f) = self.of;
-                self.found |= self.walk.body(d, f, *local);
+                self.found |= self.walk.body(d, f, *local, self.tys);
                 self.know(init);
             }
             S::ForOf { iter, .. } => self.know(iter),
@@ -352,7 +417,7 @@ impl Visit for Uses<'_, '_, '_> {
             E::If { cond, then, .. } if is_dynamic_test(cond) => {
                 visit_ref::expr(then, &mut All(&mut self.skipped));
             }
-            E::Closure(d) => self.found.keeps |= self.walk.closure_keeps(*d, self.local),
+            E::Closure(d) => self.found.keeps |= self.walk.closure_keeps(*d, self.local, self.tys),
             E::Call {
                 callee: Callee::Intrinsic(i),
                 args,
@@ -373,9 +438,14 @@ impl Visit for Uses<'_, '_, '_> {
                 let f = self.call(callee, args);
                 self.found.keeps |= f.keeps || f.returns && !known && !primitive(cx, e.ty);
             }
-            E::New { def, args, .. } => {
+            E::New {
+                def,
+                type_args,
+                args,
+            } => {
                 let ctor = cx.adt(*def).and_then(|a| a.ctor);
-                let f = self.given(ctor.as_ref().map(std::slice::from_ref), args, 1);
+                let tys = self.tys.of_call(cx, type_args);
+                let f = self.given(ctor.as_ref().map(std::slice::from_ref), args, 1, &tys);
                 self.found.keeps |= f.keeps;
             }
             _ => {}
