@@ -1,0 +1,5 @@
+// velt/lang/cpu (internal): the start-up check's error under a JS host (`#cpu-err`,
+// std/imports.velt): nothing, as the check does nothing on WebAssembly (start_none.velt).
+
+/** Nothing to write. */
+export function writeError(p: usize, n: usize, scratch: usize): void {}

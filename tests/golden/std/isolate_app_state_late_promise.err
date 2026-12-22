@@ -1,0 +1,19 @@
+isolate_app_state_late_promise.velt:66:5: error: `chained` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_promise.velt:66:5: `chained` is assigned here, after the install
+isolate_app_state_late_promise.velt:65:13: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_promise.velt:28:3: error: `made` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_promise.velt:28:3: `made` is assigned here, after the install
+isolate_app_state_late_promise.velt:47:17: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_promise.velt:33:3: error: `chosen` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_promise.velt:33:3: `chosen` is assigned here, after the install
+isolate_app_state_late_promise.velt:61:13: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_promise.velt:23:3: error: `given` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_promise.velt:23:3: `given` is assigned here, after the install
+isolate_app_state_late_promise.velt:53:14: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_promise.velt:18:3: error: `raced` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_promise.velt:18:3: `raced` is assigned here, after the install
+isolate_app_state_late_promise.velt:52:23: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_promise.velt:56:5: error: `each` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_promise.velt:56:5: `each` is assigned here, after the install
+isolate_app_state_late_promise.velt:41:3: error: `timed` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_promise.velt:41:3: `timed` is assigned here, after the install

@@ -1,6 +1,6 @@
 // An aborted signal has one reason object, as in Node: every read of `signal.reason` is the same
-// object, `throwIfAborted()` throws it, and an `AbortSignal.any` has its source's. Velt reads
-// an equal copy each time (#3011, known failing). Valid TypeScript; prints what Node prints.
+// object, `throwIfAborted()` throws it, and an `AbortSignal.any` has its source's (#3011).
+// Valid TypeScript; prints what Node prints.
 const c = new AbortController();
 c.abort();
 console.log("same", c.signal.reason === c.signal.reason);

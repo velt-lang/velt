@@ -32,8 +32,9 @@ macro_rules! with_prelude_hooks {
             console_float => prelude_console_format, "consoleFloat", sig((f64) -> f64);
             /// Does a format string known only as the program runs format its line (#4542)?
             console_formats => lang_hooks_console_format_plan, "consoleFormats", sig((&string) -> bool);
-            /// The line of such a format string and its arguments as `any`.
-            console_format_line => lang_hooks_console_format_value, "consoleFormatLine", sig((&string, &[any]) -> string);
+            /// The line of such a format string and its arguments as `any`; what `%j`'s
+            /// `JSON.stringify` throws is thrown (a fault, `text_faults.rs`), as for the two below.
+            console_format_line => lang_hooks_console_format_value, "consoleFormatLine", sig((&string, &[any]) -> string throws any);
             /// The line when the arguments are all numbers, strings, booleans, `null`, `undefined`.
             console_format_scalars => lang_hooks_console_format_scalars, "consoleFormatScalars", sig((&string, &[any]) -> string);
             /// The line when the arguments are all of type `number`, an integer, `boolean`, `string`.
@@ -45,9 +46,9 @@ macro_rules! with_prelude_hooks {
             console_formats_any => lang_hooks_console_format_plan, "consoleFormatsAny", sig((&any) -> bool);
             console_format_string => lang_hooks_console_format_plan, "consoleFormatString", sig((&any) -> string);
             /// `%j` of a typed value: its `JSON.stringify`.
-            json_text => prelude_json, "jsonText", sig(<A>(&A) -> string);
+            json_text => prelude_json, "jsonText", sig(<A>(&A) -> string throws any);
             /// `%j` of an `any`: `undefined` where `JSON.stringify` gives it.
-            json_any => prelude_json_any, "jsonAny", sig((&any) -> string);
+            json_any => prelude_json_any, "jsonAny", sig((&any) -> string throws any);
             /// `JSON.stringify(value, null, space)`: the value's text laid out with `space` (its
             /// gap and whether it has one), the arguments evaluated before the value is written.
             json_stringify_spaced => prelude_json_layout, "jsonStringifySpaced", sig(<A>(&A, &tuple(string, bool)) -> string throws any);

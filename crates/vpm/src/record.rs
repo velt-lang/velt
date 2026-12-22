@@ -253,7 +253,7 @@ impl Package {
 }
 
 /// The per-package compile settings of `manifest`: `paths`, `imports`, `hostModules`, `host`,
-/// `jsx`, `define` and `native.c`.
+/// `jsx`, `define`, `nativeThreads` and `native.c`.
 pub(crate) fn configure(package: &mut GraphPackage, manifest: &Manifest) {
     package.paths = manifest.paths.clone();
     package.imports = manifest.imports.clone();
@@ -262,6 +262,7 @@ pub(crate) fn configure(package: &mut GraphPackage, manifest: &Manifest) {
     package.jsx_import_source = manifest.jsx.as_ref().and_then(|j| j.import_source.clone());
     package.define = manifest.define.clone();
     package.workers = manifest.workers.clone();
+    package.native_threads = manifest.native_threads.clone();
     package.c_libraries = manifest.c_libraries.clone().unwrap_or_default();
     package.has_native_code = manifest.has_native_code();
 }

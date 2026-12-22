@@ -21,7 +21,7 @@ fn velt(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     cmd.output().unwrap()
 }
 
-/// What std's start-up check (std/lang/cpu/start.velt `startWith`) checks the CPU for in the VIR
+/// What std's start-up check (std/lang/cpu/start.velt `checkCpu`) checks the CPU for in the VIR
 /// `velt build <args>` prints for x86_64 Linux: the feature word bits the driver puts in place of
 /// `velt_simd_cpu_required()` (`driver/cpu_check.rs`), 0 for none.
 fn required(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> u64 {
@@ -38,24 +38,72 @@ fn required(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> u64 {
     required_in(&String::from_utf8(o.stdout).unwrap())
 }
 
-/// [`required`] of printed VIR: the block of `startWith` that is only the constant and a `goto`.
+/// [`required`] of printed VIR: in the definition of `checkCpu`, the constant the call's result
+/// was, which a `goto` follows.
 fn required_in(vir: &str) -> u64 {
     let from = vir
-        .find("N9startWith(u64, bool) -> unit")
+        .find("N8checkCpu() -> unit baseline {")
         .expect("std's start-up check");
     let body: Vec<&str> = vir[from..].lines().take_while(|l| *l != "}").collect();
     assert!(!body.iter().any(|l| l.contains("velt_simd_cpu_required")));
-    body.windows(3)
+    body.windows(2)
         .find_map(|w| {
-            let value = w[1].trim().split(" = ").nth(1)?.strip_suffix("_u64")?;
-            let block = w[0].trim_start().starts_with("bb") && w[0].ends_with(':');
-            (block && w[2].trim().starts_with("goto")).then(|| value.parse().ok())?
+            let value = w[0].trim().split(" = ").nth(1)?.strip_suffix("_u64")?;
+            w[1].trim()
+                .starts_with("goto")
+                .then(|| value.parse().ok())?
         })
         .expect("the requirement")
 }
 
 fn checks_the_cpu(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> bool {
     required(dir, args, env) != 0
+}
+
+/// Where the start-up check's code may come from: the check (std/lang/cpu, std/lang/hooks/cpu),
+/// its work (cpu_found), the process's exit call (`#exit`) and velt/ffi's pointers.
+const START_UP_MODULES: &[&str] = &[
+    "std/lang/cpu/",
+    "std/lang/hooks/cpu::",
+    "std/lang/hooks/cpu_found::",
+    "std/lang/hooks/exit_c::",
+    "std/lang/hooks/exit_win32::",
+    "std/ffi/ptr",
+];
+
+/// The start-up check and what it reaches are compiled for the baseline CPU (`velt_vir`
+/// `start_up`), so that a CPU without the build's features gets the error, not an illegal
+/// instruction. That must be the check's own code: std's writer and string core are prebuilt
+/// objects a build links compiled for `--cpu` (out_native's and str_core's, with BMI2 and AVX
+/// code for `--cpu x86-64-v3`), so the check's error never goes through them. In hello world's
+/// VIR, every function marked `baseline` comes from [`START_UP_MODULES`], on every native target.
+#[test]
+fn the_start_up_check_reaches_only_its_own_code() {
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), PROGRAM).unwrap();
+    for target in [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "x86_64-pc-windows-msvc",
+    ] {
+        let args = ["build", "main.velt", "--target", target, "--emit", "vir"];
+        let o = velt(dir.path(), &args, &[]);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let vir = String::from_utf8(o.stdout).unwrap();
+        let baseline: Vec<String> = (vir.lines())
+            .filter(|l| l.starts_with("fn#") && l.ends_with(" baseline {"))
+            .filter_map(|l| l.split_whitespace().nth(2))
+            .map(|s| velt_vir::mangle::demangle(s.split('(').next().unwrap_or(s)))
+            .collect();
+        assert!(
+            baseline.iter().any(|f| f.ends_with("::checkCpu")),
+            "{target}: {baseline:?}"
+        );
+        let others: Vec<&String> = (baseline.iter())
+            .filter(|f| !START_UP_MODULES.iter().any(|m| f.starts_with(m)))
+            .collect();
+        assert!(others.is_empty(), "{target}: {others:?}");
+    }
 }
 
 #[test]

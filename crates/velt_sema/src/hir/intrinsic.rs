@@ -786,10 +786,15 @@ pub enum Intrinsic {
     /// integer literals in range (sema checks them), so they are part of the operation: lowering
     /// calls the `velt_simd_<T>_shuffle_<i0>_<i1>…` extern (`velt_vir::simd`).
     SimdShuffle(super::SimdTy, [u8; 16]),
-    /// std only: `(value: owned T) -> T`, the value itself: `value` is installed on the workers
-    /// (velt/task `installOnWorkers`, #5224), each of which gets its own copy, made with the copy
-    /// of module state its isolate gets. For the ownership passes a boundary of its own
-    /// (`ownership::local_async`: a handler that changes what it captured; `ownership::boundary`:
-    /// what can't be copied for the workers). Additive.
+    /// std only: `(value: owned T) -> T` (velt/task `installOnWorkers`, #5224): each worker gets
+    /// its own copy of `value`, made with its isolate's copy of module state. A boundary of its
+    /// own for the ownership passes (`local_async`, `boundary`). Additive.
     WorkerInstall,
+    /// `(library: string) -> usize` (`nativeThreads`, velt/ffi's async C calls, #2187 step 6b):
+    /// the most threads the pool of C library `library` runs as the manifests set it (the
+    /// root's `nativeThreads`, else the package's `native.c.<lib>.threads`), 0 where neither
+    /// does. Lowering folds it to a constant from `LowerOptions::native_threads`; `library` is the
+    /// string literal sema writes in an async C function's wrapper (`collect/c_async.rs`), and
+    /// any other argument gives 0. Additive.
+    NativeThreads,
 }

@@ -32,6 +32,8 @@ function bytesOf(s: string): u8[] {
 /// A parser whose buffer holds `data`, none of it read yet, and stale CR LF pairs after it.
 function loaded(data: u8[]): Parser {
   const p = new Parser(1 << 20, 1 << 20, 100);
+  // A connection's buffer (its first read takes one: INITIAL + SLACK bytes).
+  p.buf = Buffer.allocUnsafe(2048 + 16);
   for (let i = 0; i < (p.buf.length as i64); i++) {
     p.buf[i] = i % 2 == 0 ? CR : LF;
   }

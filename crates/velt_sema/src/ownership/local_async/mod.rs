@@ -58,6 +58,7 @@ mod instances;
 mod keyed;
 mod labels;
 mod leftovers;
+mod module_installs;
 mod reach;
 mod record;
 mod reports;
@@ -70,8 +71,12 @@ mod untyped_calls;
 mod values;
 mod views;
 mod why;
+mod worker_awaits;
+mod worker_callbacks;
+mod worker_implicit;
 mod worker_late;
 mod worker_roots;
+mod worker_uses;
 mod worker_writes;
 
 pub(super) use types::subclass_map;
@@ -319,6 +324,8 @@ fn infer_local_async_walked(cx: &mut Ctx) {
             }
         }
     }
+    let installs = module_installs::named_installs(cx, &g, &p);
+    cx.crossing_callbacks.extend(installs);
 }
 
 /// May closure literal `l` (its type, or one of its instantiations) be a value of crossing function

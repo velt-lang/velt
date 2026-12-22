@@ -1,0 +1,44 @@
+// A value whose type holds both `null` and `undefined` around an object or an array, converted
+// to text by a template, `String()` or `+`: JS's ToString of the value (`[object Object]`, an
+// array's elements joined with ","), not the console's text (#1286).
+class Plain {
+  constructor(public n: number) {}
+}
+class Named {
+  constructor(public n: string) {}
+  toString(): string {
+    return "Named(" + this.n + ")";
+  }
+}
+
+function lit(x: { v: string } | null | undefined): string {
+  return `${x}`;
+}
+function cls(x: Plain | null | undefined): string {
+  return "" + x;
+}
+function own(x: Named | null | undefined): string {
+  return String(x);
+}
+function list(x: number[] | null | undefined): string {
+  return `[${x}]`;
+}
+function either(x: number[] | string | null | undefined): string {
+  return String(x);
+}
+function generic<T>(x: T | undefined): string {
+  return `${x}`;
+}
+
+console.log(lit({ v: "a" }), lit(null), lit(undefined));
+console.log(cls(new Plain(1)), cls(null), cls(undefined));
+console.log(own(new Named("b")), own(null), own(undefined));
+console.log(list([1, 2]), list([]), list(null), list(undefined));
+console.log(either([3, [4, 5].length]), either("s"), either(null), either(undefined));
+console.log(generic<{ v: string } | null>({ v: "o" }), generic<{ v: string } | null>(null));
+console.log(generic<Plain | null>(new Plain(2)), generic<Named | null>(new Named("c")));
+console.log(generic<number[] | null>([6, 7]), generic<number[] | null>(undefined));
+function elems(x: ({ v: number } | null | undefined)[] | null | undefined): string {
+  return String(x);
+}
+console.log(elems([{ v: 1 }, null, undefined]), elems(undefined));

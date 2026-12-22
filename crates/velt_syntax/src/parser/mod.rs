@@ -148,7 +148,7 @@ pub(crate) struct Parser<'a> {
     import_meta: Option<Span>,
     /// The module has a `using` or `await using` declaration (`suppressed_error_import`).
     using_decl: bool,
-    /// The module declares an async C function (`native_call_import`).
+    /// The module declares an async C function (`native_call_imports`).
     c_async: bool,
     /// The module declares an async C function with a `Completion<R>` (`native_complete_imports`).
     c_complete: bool,

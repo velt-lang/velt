@@ -1,0 +1,24 @@
+isolate_app_state_late_implicit.velt:17:3: error: `started` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_implicit.velt:17:3: `started` is assigned here, after the install
+isolate_app_state_late_implicit.velt:24:38: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_implicit.velt:21:3: error: `counted` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_implicit.velt:21:3: `counted` is assigned here, after the install
+isolate_app_state_late_implicit.velt:57:15: this runs after the install
+isolate_app_state_late_implicit.velt:28:30: error: `dropped` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_implicit.velt:28:30: `dropped` is assigned here, after the install
+isolate_app_state_late_implicit.velt:28:3: `[Symbol.dispose]` may run at any time, with no call written for it
+isolate_app_state_late_implicit.velt:33:5: error: `asJson` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_implicit.velt:33:5: `asJson` is assigned here, after the install
+isolate_app_state_late_implicit.velt:32:3: `toJSON` may run at any time, with no call written for it
+isolate_app_state_late_implicit.velt:39:5: error: `asNumber` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_implicit.velt:39:5: `asNumber` is assigned here, after the install
+isolate_app_state_late_implicit.velt:38:3: `valueOf` may run at any time, with no call written for it
+isolate_app_state_late_implicit.velt:45:5: error: `asText` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_implicit.velt:45:5: `asText` is assigned here, after the install
+isolate_app_state_late_implicit.velt:44:3: `toString` may run at any time, with no call written for it
+isolate_app_state_late_implicit.velt:50:17: error: `byName` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_implicit.velt:50:17: `byName` is assigned here, after the install
+isolate_app_state_late_implicit.velt:63:3: this runs after the install
+isolate_app_state_late_implicit.velt:26:29: error: `direct` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_implicit.velt:26:29: `direct` is assigned here, after the install
+isolate_app_state_late_implicit.velt:57:32: this runs after the install

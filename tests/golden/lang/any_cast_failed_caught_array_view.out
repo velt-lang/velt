@@ -1,0 +1,23 @@
+6 caught the value is not a Leaf (it is a string) ok 9
+ok 3
+caught the value is not a number (it is a string)
+caught the value is not a number (it is a string)
+caught the value is not a number (it is a boolean)
+caught the value is not a number (it is undefined)
+caught the value is not a Leaf (it is a number)
+ok 0
+ok 3
+caught true
+ok h 3 | caught true
+6 caught the value is not a Leaf (it is a string) ok 9
+ok 3
+caught the value is not a number (it is a string)
+caught the value is not a number (it is a string)
+caught the value is not a number (it is a boolean)
+caught the value is not a number (it is undefined)
+caught the value is not a Leaf (it is a number)
+ok 0
+ok 3
+caught true
+ok h 3 | caught true
+end

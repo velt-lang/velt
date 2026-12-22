@@ -29,6 +29,15 @@ pub(crate) struct Precompile {
     pub list: Option<DefId>,
     /// `JSX.Text`: what `jsxEscape` writes into the template string.
     pub text: TyId,
+    /// What a slot is passed as: `JSX.Element` for the provider contract, the element type of
+    /// `jsxTemplate`'s `slots` parameter for an automatic runtime.
+    pub slot: TyId,
+    /// An automatic runtime's precompile (docs/internals/contracts/jsx.md "SSR precompile of an
+    /// automatic runtime"): components are `jsx()` slots, a child that is not text is a slot as it
+    /// is (the runtime normalizes it), and every attribute goes through `jsxAttr`.
+    pub automatic: bool,
+    /// `jsxSoleChild(v)` (automatic runtimes): an element's only child that is not text.
+    pub sole_child: Option<DefId>,
 }
 
 /// What generated code calls and what JSX values are checked against.
@@ -48,6 +57,9 @@ pub(crate) struct Provider {
     /// `jsxVoidElements`: the tags whose children are an error (they have no end tag), and that
     /// templates write without one; `None` without the export (templates use HTML's list).
     pub void_elements: Option<Vec<String>>,
+    /// `jsxRuntimeAttributes` (automatic runtimes): attributes whose element is not precompiled
+    /// (it needs the runtime's `jsx`); a name ending in `:` is a prefix.
+    pub runtime_attrs: Vec<String>,
     /// `JSX.IntrinsicAttributes`: attributes every component element accepts besides its props
     /// (sigx's `client:load`), passed to `jsxComponentAttributes`.
     pub component_attrs: Option<ComponentAttrs>,
@@ -188,7 +200,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Does a value of type `from` convert to `to`?
-    fn fits(&mut self, from: TyId, to: TyId) -> bool {
+    pub(super) fn fits(&mut self, from: TyId, to: TyId) -> bool {
         let probe = self.mk(H::Lit(Lit::Unit), from, Span::DUMMY);
         self.try_coerce(probe, to).is_ok()
     }
@@ -203,8 +215,9 @@ enum Lowering {
 }
 
 /// What runtime module `t`'s exports choose; the one place that decides. Only `jsxComponent` marks
-/// the provider contract: anything else a runtime exports next to `jsx` and `jsxs` (`jsxDEV`,
-/// Deno's `jsxTemplate`, `jsxAttr` and `jsxEscape`) changes nothing.
+/// the provider contract: an automatic runtime that also exports `jsxTemplate`, `jsxEscape`,
+/// `jsxAttr` and `jsxSoleChild` (sigx) stays automatic, with its host elements precompiled
+/// (`super::automatic_template`); `jsxDEV` changes nothing.
 fn lowering_of(cx: &mut Ctx, t: usize) -> Lowering {
     if export_of(cx, t, "jsxComponent").is_none() && super::automatic::exports_automatic(cx, t) {
         return Lowering::Automatic;
@@ -265,7 +278,7 @@ fn load(cx: &mut Ctx, m: usize, at: Span) -> Option<Provider> {
         return None;
     }
     let children_field = children_field(cx, t, &source, at)?;
-    let precompile = precompile(cx, t, at);
+    let precompile = element.and_then(|e| precompile(cx, t, at, e));
     let (text_separator, sole_empty) = match precompile {
         Some(_) => (
             string_const(cx, t, &source, at, "jsxTextSeparator", "<!--t-->", FOLDED)?,
@@ -291,6 +304,7 @@ fn load(cx: &mut Ctx, m: usize, at: Span) -> Option<Provider> {
         text_separator,
         sole_empty,
         void_elements,
+        runtime_attrs: vec![],
         source,
         jsx: jsx?,
         fragment: fragment?,
@@ -385,7 +399,7 @@ fn type_export(cx: &mut Ctx, t: usize, name: &str, at: Span) -> Option<TyId> {
     Some(cx.item_type(item, name, &[], &written, &TyEnv::new(t, &[])))
 }
 
-fn precompile(cx: &mut Ctx, t: usize, at: Span) -> Option<Precompile> {
+fn precompile(cx: &mut Ctx, t: usize, at: Span, element: TyId) -> Option<Precompile> {
     Some(Precompile {
         template: function(cx, t, "jsxTemplate")?,
         escape: function(cx, t, "jsxEscape")?,
@@ -394,7 +408,62 @@ fn precompile(cx: &mut Ctx, t: usize, at: Span) -> Option<Precompile> {
         template_string: function(cx, t, "jsxTemplateString"),
         list: function(cx, t, "jsxList"),
         text: type_export(cx, t, "Text", at)?,
+        slot: element,
+        automatic: false,
+        sole_child: None,
     })
+}
+
+/// The precompile exports of automatic runtime module `t` (docs/internals/contracts/jsx.md "SSR
+/// precompile of an automatic runtime"): `jsxTemplate(strings, slots)`, `jsxEscape(text)`,
+/// `jsxAttr(name, value)` and `jsxSoleChild(child)`, all four or none. The text type is
+/// `jsxEscape`'s parameter and the slot type the element type of `jsxTemplate`'s `slots`: such a
+/// runtime's own `Text` export may be a value (sigx's is a symbol). `Err(())` once a shape the
+/// compiler cannot call was reported.
+pub(super) fn precompile_automatic(
+    cx: &mut Ctx,
+    t: usize,
+    source: &str,
+    at: Span,
+) -> Result<Option<Precompile>, ()> {
+    let (Some(template), Some(escape), Some(attr), Some(sole_child)) = (
+        function(cx, t, "jsxTemplate"),
+        function(cx, t, "jsxEscape"),
+        function(cx, t, "jsxAttr"),
+        function(cx, t, "jsxSoleChild"),
+    ) else {
+        return Ok(None);
+    };
+    let slot = match cx.fn_info(template).params.as_slice() {
+        [_, slots] => cx.ty.array_elem(slots.ty),
+        _ => None,
+    };
+    let text = match cx.fn_info(escape).params.as_slice() {
+        [text] => Some(text.ty),
+        _ => None,
+    };
+    let (Some(slot), Some(text)) = (slot, text) else {
+        cx.error(
+            Diagnostic::error(
+                format!("the precompile exports of the JSX provider '{source}' have the wrong shape"),
+                at,
+            )
+            .with_note("they are called as `jsxTemplate(strings: string[], slots: T[])` and `jsxEscape(text)` (docs/internals/contracts/jsx.md \"SSR precompile of an automatic runtime\")"),
+        );
+        return Err(());
+    };
+    Ok(Some(Precompile {
+        template,
+        escape,
+        escape_string: function(cx, t, "jsxEscapeString"),
+        attr,
+        template_string: function(cx, t, "jsxTemplateString"),
+        list: None,
+        text,
+        slot,
+        automatic: true,
+        sole_child: Some(sole_child),
+    }))
 }
 
 /// Why [`string_const`] needs a constant, for the precompile exports.

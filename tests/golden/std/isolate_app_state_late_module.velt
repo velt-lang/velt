@@ -1,0 +1,7 @@
+// error: E2 (#5224): an imported module's top-level statements run before the entry, but the work
+// they start through a function goes on after it.
+import { installOnWorkers } from "velt/task";
+import { config } from "./_worker_late_start_lib";
+
+const inst = installOnWorkers((k: string): string => `${config()} ${k}`);
+console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));

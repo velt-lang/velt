@@ -41,6 +41,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Option<Vec<SourceModule>>, V
             ast: m.ast.clone(),
             imports: m.imports.clone(),
             jsx_runtime: m.jsx_runtime.clone(),
+            lazy_bodies: m.lazy_bodies.clone(),
         })
         .collect();
     let mut diags = vec![];

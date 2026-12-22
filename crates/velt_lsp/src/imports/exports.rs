@@ -117,6 +117,7 @@ pub fn of_parsed(sm: SourceMap, file: FileId, ast: ast::Module) -> ModuleExports
         ast,
         imports: vec![],
         jsx_runtime: None,
+        lazy_bodies: Default::default(),
     };
     let analysis = Analysis {
         sm,

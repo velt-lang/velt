@@ -492,6 +492,15 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
     recursion::completed(cx, def, inferred);
 }
 
+/// The body of `d`, a function of module `m`: decoded the first time when the loader kept it
+/// encoded (`crate::lazy_bodies`).
+fn decl_body<'a>(m: &'a crate::SourceModule, d: &'a ast::FnDecl) -> &'a ast::Block {
+    match m.lazy_bodies.at(d.body.span.lo) {
+        Some(lazy) if d.body.stmts.is_empty() => lazy.block(m.file),
+        _ => &d.body,
+    }
+}
+
 /// Drops the diagnostics from `from` on at a place reported before (a static method's copy
 /// repeats the method's errors, naming the subclass where the method names its own class).
 /// The ones kept say which copy they come from.
@@ -567,7 +576,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
         .cloned()
         .unwrap_or_default();
     let body = match src {
-        FnSource::Decl(d) => &d.body,
+        FnSource::Decl(d) => decl_body(cx.modules[f.module], d),
         FnSource::Default(_, b) => b,
     };
     frame.scopes[0].hi = body.span.hi;

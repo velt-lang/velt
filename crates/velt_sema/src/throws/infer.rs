@@ -15,7 +15,40 @@ use crate::hir::{Def, DefId, TyId, TyKind};
 /// Fill `FnInfo::throws` of every checked function, then check written clauses and the error
 /// types sema committed to while checking bodies.
 pub(crate) fn infer_all(cx: &mut Ctx) {
-    let fns: Vec<DefId> = cx.unit_fns();
+    // In a check of both units in one context (`VELT_UNITS=1`) every std function is checked,
+    // also the ones the program never reaches. A program's override that throws joins its
+    // std method's group, and with it every std caller of that method would throw more,
+    // breaking `throws` clauses and function types std code reaching no program
+    // writes (#5128). So std's functions' error types are inferred alone first (std's own
+    // answer, which the app's stage of `VELT_UNITS=2` has from std's stage), with no checks:
+    // those take what the bodies committed, the program's too, and are the second pass's.
+    // Then the program's with the std code the program has (the live walk, as lazy std loads
+    // it in a whole-program check), checked.
+    if let Some(end) = one_context_std_end(cx) {
+        let std_fns: Vec<DefId> = (cx.unit_fns().into_iter()).filter(|d| d.0 < end).collect();
+        settle(cx, &std_fns, Some(end));
+        crate::body::lazy_std::program_walk(cx, |cx| {
+            crate::body::lazy_std::prepare_walk(cx);
+            let fns: Vec<DefId> = (cx.unit_fns().into_iter())
+                .filter(|&d| crate::body::lazy_std::walks(cx, d))
+                .collect();
+            infer_fns(cx, &fns);
+        });
+        return;
+    }
+    let fns = cx.unit_fns();
+    infer_fns(cx, &fns);
+}
+
+/// Where std's definitions end in a check of both units in one context, once that is marked
+/// (`Ctx::both_std_end`); `None` in any other check.
+fn one_context_std_end(cx: &Ctx) -> Option<u32> {
+    let both = cx.units && cx.units_stage == crate::units::Stage::Both;
+    (both && cx.both_std_end > 0).then_some(cx.both_std_end)
+}
+
+/// [`infer_all`] for `fns`: their error types, then the checks.
+fn infer_fns(cx: &mut Ctx, fns: &[DefId]) {
     // Whether a type committed while bodies were checked counted the calls through `any` as
     // nothing; what inference and its checks ask later counts as the result does.
     let dead = cx.fn_sites.any_now.dead;
@@ -24,9 +57,9 @@ pub(crate) fn infer_all(cx: &mut Ctx) {
         // no committed type counted the calls through `any` as nothing (`any_calls::note`):
         // inference and its checks run again with them, from the state before inference.
         let saved = super::any_calls::Before::save(cx);
-        let groups = settle(cx, &fns);
+        let groups = settle(cx, fns, None);
         cx.std_catches_grown(&groups);
-        super::checks::check_all(cx, &fns, &groups);
+        super::checks::check_all(cx, fns, &groups);
         let again = super::any_calls::note(cx, dead, saved.is_some());
         match saved {
             Some(s) if again => s.restore(cx),
@@ -34,12 +67,14 @@ pub(crate) fn infer_all(cx: &mut Ctx) {
         }
     }
     cx.note_any_generators();
-    cx.record_recursion_hints(&fns);
+    cx.record_recursion_hints(fns);
 }
 
 /// The error types of `fns` as a fixpoint; the dispatch groups they were found with.
-fn settle(cx: &mut Ctx, fns: &[DefId]) -> super::groups::Groups {
-    let groups = start(cx, fns);
+/// `std_end`: std's functions alone, the groups without the program's members (those from
+/// `std_end` on).
+fn settle(cx: &mut Ctx, fns: &[DefId], std_end: Option<u32>) -> super::groups::Groups {
+    let groups = start(cx, fns, std_end);
     // By units, std's functions that the program's proxy traps make throw (`std_trap_callers`),
     // and then those that call what the program made throw (`std_throw_callers`): a whole-program
     // check infers them with the program's functions.
@@ -55,12 +90,17 @@ fn settle(cx: &mut Ctx, fns: &[DefId]) -> super::groups::Groups {
 }
 
 /// [`settle`]'s start: the dispatch groups, and the error types written clauses give.
-fn start(cx: &mut Ctx, fns: &[DefId]) -> super::groups::Groups {
+fn start(cx: &mut Ctx, fns: &[DefId], std_end: Option<u32>) -> super::groups::Groups {
     // Built again with everything checking made: the implementations of object literals'
     // interfaces and the conversions between interfaces (`groups.rs`) are made after a first
     // use while checking.
     cx.groups = None;
-    let groups = cx.throw_groups().clone();
+    let mut groups = cx.throw_groups().clone();
+    if let Some(end) = std_end {
+        for g in &mut groups.list {
+            g.members.retain(|m| m.0 < end);
+        }
+    }
     for &d in fns {
         let decl = cx.fn_info(d).declared_throws.map(|t| t.ty);
         let t = decl.flatten();

@@ -50,6 +50,7 @@ impl FnLower<'_, '_> {
     /// proxiable type a typed proxy or a view (any_view.rs) reads it through `[RECORD_GET]`, as
     /// `place.f` does (`proxy_read_at`; the value is borrowed from a slot of the scope).
     fn pat_field(&mut self, place: &Place, ty: TyId, index: u32) -> Place {
+        self.cx.note_proxy_read(ty, index);
         if !self.cx.proxiable(ty) || self.is_unit_field(ty, index) {
             return self.field_place(place, ty, index);
         }

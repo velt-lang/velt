@@ -68,6 +68,7 @@ mod array;
 mod array_view;
 mod array_view_index;
 mod array_view_ops;
+mod assign;
 mod assign_target;
 mod async_context;
 mod async_fn;
@@ -118,6 +119,7 @@ mod console;
 mod console_format;
 mod cpu_checks;
 mod ctor_init;
+mod cursor_locals;
 mod cx;
 mod debug_vars;
 mod decorators;
@@ -140,6 +142,7 @@ mod keep_pretest;
 mod lent_variant;
 mod lower_profile;
 mod moved_args;
+mod native_threads;
 mod never_operand;
 mod never_receiver;
 mod ptr_memory;
@@ -194,6 +197,7 @@ mod place;
 mod program;
 mod proxy_apply;
 mod proxy_call;
+mod proxy_close;
 mod proxy_member_call;
 mod proxy_method;
 mod proxy_routed;
@@ -290,6 +294,8 @@ use glue::VtableKey;
 pub(crate) use glue::{inspect_key, inspect_quote};
 #[cfg(test)]
 pub(crate) use lower_profile::PASSES;
+#[cfg(test)]
+pub(crate) use lower_profile::WALK_ANSWERS;
 
 /// Per-function lowering state.
 struct FnLower<'c, 'h> {
@@ -518,6 +524,9 @@ struct FnLower<'c, 'h> {
     /// through `any` on its caller's behalf (`ANY_CALL_MODULES`): its calls through `any` throw
     /// what the callee throws, as velt_sema counts them (any_threw.rs).
     any_call_routes: bool,
+    /// The body of a function of a standard library module whose `catch` takes a conversion's
+    /// `TypeError` (`CAST_CATCH_MODULES`), routed as in a user body (any_not_fn.rs).
+    cast_routes: bool,
     /// Lowering the call of a slot that catches the callee's error (any_threw.rs
     /// `call_catching`): a `Proxy` method's error goes to its scope (`finish_ready_call`).
     slot_catch: bool,

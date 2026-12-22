@@ -1,0 +1,22 @@
+// check: also with VELT_THREADS=4
+// A rejection its owner still holds but never awaited stays on its task's list when a later
+// rejection is watched and handled, though the later one takes the claimed entries off the list
+// first (#1682): only an awaited one (`DELIVERED`) goes. So it is reported at the next turn, as in
+// Node, before `main` goes on; not when its owner drops it at the end.
+async function bad(n: number): Promise<number> {
+  throw new Error("bad " + n);
+}
+
+async function main() {
+  const first = bad(1);
+  const second = bad(2);
+  try {
+    await second;
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  await yieldNow();
+  console.log("after a turn", first !== null);
+}
+
+main();

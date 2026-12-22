@@ -194,7 +194,7 @@ impl<'a> Parser<'a> {
 
     /// `declare c("<library>"[, { errno: true }]) [async] function name(…): R;` (the caller
     /// checked [`Self::at_c_decl`]). An `async` one makes the module import the function its
-    /// calls go through ([`Self::native_call_import`]), and one whose last parameter is a
+    /// calls go through ([`Self::native_call_imports`]), and one whose last parameter is a
     /// `Completion<R>` also those of [`Self::native_complete_imports`].
     pub(super) fn parse_c_decl(&mut self, lo: u32) -> PResult<FnSig> {
         self.bump(); // declare

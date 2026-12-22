@@ -6,8 +6,9 @@
 //!
 //! Only the *proxiable* types can hold such a pointer: the class hierarchies and object types
 //! that an `any` is converted to (`AnyTo`) in the program's own code, in a program that
-//! creates a proxy, and what values of those types are upcast to. A program without
-//! `new Proxy` has none, and its code is unchanged. On a proxiable type:
+//! creates a proxy, what the fields read on them hold, and what values of those types are
+//! upcast to (proxy_close.rs). A program without `new Proxy` has none, and its code is
+//! unchanged. On a proxiable type:
 //!
 //! | operation | bit 0 clear | bit 0 set (cold, outlined per field type) |
 //! |---|---|---|
@@ -22,12 +23,9 @@
 //!
 //! The receiver the traps see is the proxy itself, as an `any`.
 
-use rustc_hash::FxHashSet;
+use velt_sema::hir::{self, TyId, TyKind};
 
-use velt_sema::hir::{self, AdtKind, DefId, TyId, TyKind};
-
-use super::any_proxy::{ProxyKey, PRELUDE_PROXY};
-use super::boxing::Boxing;
+use super::any_proxy::ProxyKey;
 use super::operand::proj;
 use super::{cint, Cx, FnLower, Glue, Work};
 use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -93,95 +91,6 @@ impl Cx<'_> {
     pub(super) fn note_proxy_cast(&mut self, from: TyId, to: TyId) {
         if from != to {
             self.facts.proxy_casts.insert((from, to));
-        }
-    }
-
-    /// The proxiable types implied by this pass's facts (rules 1 to 3 of #823's design), and
-    /// the counts they need.
-    pub(super) fn close_proxies(&mut self, next: &mut Boxing) {
-        // The pairs of `Program::object_views` make their types hold a view; any conversion does
-        // where the program makes proxies of its own.
-        let anywhere = self.facts.proxy_new || self.hir.nothing_slots;
-        let views = self.object_view_pairs();
-        if !anywhere && views.is_empty() {
-            return;
-        }
-        next.proxies_anywhere |= anywhere;
-        if next.proxy_class.is_none() {
-            next.proxy_class = (0..self.hir.defs.len() as u32)
-                .map(DefId)
-                .find(|d| matches!(self.hir.def(*d), hir::Def::Adt(a) if a.name == PRELUDE_PROXY));
-        }
-        let Some(proxy) = next.proxy_class else {
-            return;
-        };
-        let mut targets: Vec<TyId> = views.into_iter().map(|p| p.1).collect();
-        if next.proxies_anywhere {
-            targets.extend(self.facts.proxy_targets.iter().copied());
-        }
-        // A proxy held as a record is a record view of it (record_view.rs), no tagged pointer.
-        targets.retain(|t| !next.record_views.contains(t));
-        for &t in &targets {
-            self.add_proxiable(next, t, proxy);
-        }
-        let traced = targets.into_iter().filter(|&t| match self.raw_kind(t) {
-            TyKind::Adt(_, args) if self.is_class(t) => args.is_empty(),
-            _ => next.proxy_types.contains(&t),
-        });
-        next.proxy_traced.extend(traced.collect::<Vec<_>>());
-        let pty = self.intern(TyKind::Adt(proxy, vec![]));
-        next.proxy_traced.insert(pty);
-        // Rule 2, to a fixed point: what a proxiable value is upcast to.
-        let casts: Vec<(TyId, TyId)> = self.facts.proxy_casts.iter().copied().collect();
-        let mut seen = FxHashSet::default();
-        loop {
-            let mut changed = false;
-            for &(from, to) in &casts {
-                if !seen.contains(&(from, to)) && self.proxiable_in(next, from) {
-                    seen.insert((from, to));
-                    self.add_proxiable(next, to, proxy);
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-    }
-
-    /// Make `t` proxiable in `next` when it is a class (rule 3: its whole hierarchy) or an
-    /// object type; either is counted.
-    fn add_proxiable(&mut self, next: &mut Boxing, t: TyId, proxy: DefId) {
-        match self.raw_kind(t) {
-            TyKind::Adt(d, _) if self.is_class(t) => {
-                if *d == proxy {
-                    return;
-                }
-                let root = self.class_root(*d);
-                next.proxy_roots.insert(root);
-                next.roots.insert(root);
-            }
-            TyKind::Adt(d, _) => {
-                // A function with properties (`#call`, a class value `#new`) is called, which
-                // a proxy of it can't be yet: its conversions stay the function itself.
-                if self.is_function_object(t) {
-                    return;
-                }
-                if matches!(self.hir.def(*d), hir::Def::Adt(a) if a.kind == AdtKind::Anon) {
-                    next.proxy_types.insert(t);
-                    next.boxes.insert(t);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    pub(super) fn proxiable_in(&self, b: &Boxing, t: TyId) -> bool {
-        match self.raw_kind(t) {
-            TyKind::Adt(d, _) if self.is_class(t) => {
-                b.proxy_roots.contains(&self.class_root(*d)) && !b.record_views.contains(&t)
-            }
-            _ => b.proxy_types.contains(&t),
         }
     }
 

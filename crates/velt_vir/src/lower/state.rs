@@ -48,6 +48,10 @@ pub(super) struct LInfo {
     /// holds the target's slot, read by `Intrinsic::WeakRead`, written by `weak_store` and given
     /// up at the end of its scope.
     pub(super) weak: Option<TyId>,
+    /// A cursor local (`hir::LocalDef::cursor`, cursor_locals.rs): `Some(true)` holds no count;
+    /// `Some(false)`, in a program where a field read may run a proxy trap, counts what it is
+    /// given (its values are borrowed places all the same).
+    pub(super) cursor: Option<bool>,
 }
 
 /// A pending drop obligation.

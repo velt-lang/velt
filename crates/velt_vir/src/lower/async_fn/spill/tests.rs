@@ -169,7 +169,11 @@ fn per_local_liveness_matches_the_dense_fixpoint() {
     for seed in 0..300 {
         let f = random_fn(seed, 1 + seed as usize % 23, 2 + seed as usize % 70);
         let all: Vec<usize> = (0..f.blocks.len()).collect();
-        assert_eq!(live_in_at(&f, &all), dense_liveness(&f), "seed {seed}");
+        assert_eq!(
+            live_in_at(&f, &all, &Bits::new(f.locals.len())),
+            dense_liveness(&f),
+            "seed {seed}"
+        );
     }
 }
 
@@ -177,7 +181,7 @@ fn per_local_liveness_matches_the_dense_fixpoint() {
 fn liveness_is_reported_only_for_the_queried_blocks() {
     let f = random_fn(7, 20, 30);
     let full = dense_liveness(&f);
-    let got = live_in_at(&f, &[3, 11]);
+    let got = live_in_at(&f, &[3, 11], &Bits::new(f.locals.len()));
     for (b, live) in got.iter().enumerate() {
         let want = if b == 3 || b == 11 { &full[b][..] } else { &[] };
         assert_eq!(live, want, "block {b}");
@@ -333,7 +337,7 @@ fn long_poll(n: usize) -> Function {
 /// Words of dense sets the analysis makes for `f`, and the locals it spills.
 fn analysis_work(f: &Function) -> (usize, Vec<usize>) {
     WORDS.with(|w| w.set(0));
-    let (spilled, _) = super::analyse(f, &[]);
+    let (spilled, _) = super::analyse(f, &[], &[]);
     (WORDS.with(|w| w.get()), spilled.iter().collect())
 }
 
@@ -398,7 +402,7 @@ fn wide_poll(k: usize, n: usize) -> Function {
 fn interference_of_many_held_locals_grows_each_row_once() {
     let (k, n) = (64, 2000);
     ROW_UNIONS.with(|r| r.set(0));
-    let (spilled, interf) = super::analyse(&wide_poll(k, n), &[]);
+    let (spilled, interf) = super::analyse(&wide_poll(k, n), &[], &[]);
     let rows = ROW_UNIONS.with(|r| r.get());
     assert_eq!(
         spilled.iter().collect::<Vec<_>>(),
@@ -484,9 +488,14 @@ fn interference_matches_all_pairs_over_the_swept_liveness() {
         (0..n)
             .filter(|l| seed % 2 == 0 || l % 3 != 1)
             .for_each(|l| spilled.set(l));
+        // Some locals taken as awaited states, whose tag write kills them (flow.rs `ends_value`).
+        let mut starts = Bits::new(n);
+        (0..n)
+            .filter(|l| seed % 3 == 0 && l % 4 == 2)
+            .for_each(|l| starts.set(l));
         let pts = super::pts::points_to(&f);
-        let got = interference(&f, &pts, &spilled, &s);
-        let want = interference_reference(&f, &pts, &spilled, &s);
+        let got = interference(&f, &pts, &spilled, &s, &starts);
+        let want = interference_reference(&f, &pts, &spilled, &s, &starts);
         for a in 0..n {
             for b in 0..n {
                 assert_eq!(
@@ -578,7 +587,7 @@ fn a_local_the_dispatch_block_sets_gets_no_field() {
         block(vec![], Terminator::Unreachable),
     ];
     let f = func(5, blocks);
-    let (spilled, _) = super::analyse(&f, &[]);
+    let (spilled, _) = super::analyse(&f, &[], &[]);
     assert!(spilled.get(3), "the held local is spilled");
     assert!(!spilled.get(2), "the local set at every poll is not");
 }
@@ -629,7 +638,7 @@ fn a_pointer_kept_to_a_fresh_local_keeps_its_bytes_apart() {
         block(vec![], Terminator::Unreachable),
     ];
     let f = func(7, blocks);
-    let (spilled, interf) = super::analyse(&f, &[]);
+    let (spilled, interf) = super::analyse(&f, &[], &[]);
     assert!(spilled.get(3), "the pointer is spilled");
     assert!(
         spilled.get(2),
@@ -642,4 +651,59 @@ fn a_pointer_kept_to_a_fresh_local_keeps_its_bytes_apart() {
     );
     assert!(interf.conflict(4, 2));
     assert!(interf.conflict(2, 3));
+}
+
+/// The states of two calls awaited in turn in a loop (suspend.rs `await_child`): each is set up
+/// by writing its tag (ctor.rs `init_state`), which starts it anew, so the two never hold a
+/// value at once and share bytes. Without that kill, each would stay live around the loop's
+/// back edge and they would interfere.
+#[test]
+fn the_states_of_two_awaits_in_a_loop_share_bytes() {
+    let field = |l: usize, i: u32| Place {
+        local: Local(l as u32),
+        proj: vec![Proj::Field(i)],
+    };
+    let start = |l: usize| Stmt::Assign(field(l, 0), Rvalue::Use(int(0, Ty::U32)));
+    let read =
+        |to: usize, l: usize| Stmt::Assign(local(to), Rvalue::Use(Operand::Copy(field(l, 1))));
+    let suspend = |k: i128| Stmt::Assign(tag(), Rvalue::Use(int(k, Ty::U32)));
+    let blocks = vec![
+        block(
+            vec![],
+            Terminator::Switch {
+                value: Operand::Copy(tag()),
+                cases: vec![(0, BlockId(1)), (1, BlockId(2)), (2, BlockId(3))],
+                default: BlockId(4),
+            },
+        ),
+        // The start: the first call's state (local 2), awaited.
+        block(
+            vec![start(2), suspend(1)],
+            Terminator::Return(int(0, Ty::U32)),
+        ),
+        // Its result, then the second call's state (local 3), awaited.
+        block(
+            vec![read(4, 2), start(3), suspend(2)],
+            Terminator::Return(int(0, Ty::U32)),
+        ),
+        // Its result, then the first call again: the loop.
+        block(
+            vec![read(5, 3), start(2), suspend(1)],
+            Terminator::Return(int(0, Ty::U32)),
+        ),
+        block(vec![], Terminator::Unreachable),
+    ];
+    let f = func(6, blocks);
+    let (spilled, interf) = super::analyse(&f, &[], &[Local(2), Local(3)]);
+    assert!(
+        spilled.get(2) && spilled.get(3),
+        "both states are held across an await"
+    );
+    assert!(!interf.conflict(2, 3), "they share bytes");
+    let (spilled, interf) = super::analyse(&f, &[], &[]);
+    assert!(spilled.get(2) && spilled.get(3));
+    assert!(
+        interf.conflict(2, 3),
+        "without the kill, the loop keeps both live"
+    );
 }

@@ -463,8 +463,10 @@ fn a_body_edit_reloads_warm_to_the_cold_program() {
         vec![("main.velt", WARM_MAIN.replace("x * 2", "x * 3"))],
         vec![("main.velt", WARM_MAIN.replace("this.n += k", "this.n -= k"))],
         vec![("util.velt", WARM_UTIL.replace("n=", "N="))],
-        // A length-changing edit of the last definition of its file moves nothing.
-        vec![("util.velt", WARM_UTIL.replace("n=", "count="))],
+        // A length-changing edit of the last definition of its file moves nothing. Not of the
+        // literal: a longer one would change what std's `strPushText` is known to get (the join
+        // of every constant length passed to it), which rightly refuses the warm reload.
+        vec![("util.velt", WARM_UTIL.replace("${n}", "${n * 1}"))],
         // A loop whose counter the debug optimizer narrows to an integer (`numrep`), in `main`,
         // the last definition, so that the edit's length moves nothing.
         vec![(

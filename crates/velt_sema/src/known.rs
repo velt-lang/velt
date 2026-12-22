@@ -15,6 +15,20 @@ use velt_common::Span;
 /// The method of the prelude's `Comparable<T>`; `a < b` on a bounded `T` calls it.
 pub(crate) const COMPARE_TO: &str = "compareTo";
 
+/// The prelude classes the checker asks for most (at every method call, every Copy check),
+/// remembered by [`Ctx::prelude_class`] once found instead of looked up by name each time.
+#[derive(Clone, Copy)]
+pub(crate) enum PreludeClass {
+    Generator,
+    AsyncGenerator,
+    Mutex,
+    RwLock,
+}
+
+/// The defs of the [`PreludeClass`]es found so far.
+#[derive(Clone, Default)]
+pub(crate) struct PreludeClasses([std::cell::OnceCell<DefId>; 4]);
+
 /// The interfaces a generator may be declared to return (`Generator<T, E>` implements them).
 const SYNC_RESULTS: [&str; 4] = ["Iterator", "Iterable", "IterableIterator", "IteratorObject"];
 
@@ -245,14 +259,31 @@ impl Ctx<'_> {
             .collect()
     }
 
+    /// [`Self::prelude_adt`] of `c`, kept once found: a prelude class's def never changes, and
+    /// one not loaded yet is looked up again.
+    fn prelude_class(&self, c: PreludeClass) -> Option<DefId> {
+        let cell = &self.prelude_classes.0[c as usize];
+        if let Some(d) = cell.get() {
+            return Some(*d);
+        }
+        let name = match c {
+            PreludeClass::Generator => "Generator",
+            PreludeClass::AsyncGenerator => "AsyncGenerator",
+            PreludeClass::Mutex => "Mutex",
+            PreludeClass::RwLock => "RwLock",
+        };
+        let d = self.prelude_adt(name)?;
+        Some(*cell.get_or_init(|| d))
+    }
+
     /// The prelude's `Generator<T, E>` class: what calling a generator creates.
     pub fn generator_class(&self) -> Option<DefId> {
-        self.prelude_adt("Generator")
+        self.prelude_class(PreludeClass::Generator)
     }
 
     /// The prelude's `AsyncGenerator<T, E>` class: what calling an async generator creates.
     pub fn async_generator_class(&self) -> Option<DefId> {
-        self.prelude_adt("AsyncGenerator")
+        self.prelude_class(PreludeClass::AsyncGenerator)
     }
 
     /// Is `d` the prelude's `Generator` or `AsyncGenerator` class?
@@ -511,12 +542,12 @@ impl Ctx<'_> {
 
     /// `struct Mutex<T> { lock: u64; value: T }` from the prelude.
     pub fn mutex_ty(&self) -> Option<DefId> {
-        self.prelude_adt("Mutex")
+        self.prelude_class(PreludeClass::Mutex)
     }
 
     /// `struct RwLock<T> { lock: u64; value: T }` from the prelude.
     pub fn rwlock_ty(&self) -> Option<DefId> {
-        self.prelude_adt("RwLock")
+        self.prelude_class(PreludeClass::RwLock)
     }
 
     /// `struct Atomic<T> { v: T }` from the prelude (docs/internals/design/atomics.md).

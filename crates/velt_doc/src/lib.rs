@@ -25,6 +25,7 @@ mod ts;
 mod ts_extend;
 mod ts_lib;
 mod ts_package;
+mod ts_text;
 
 use std::path::{Path, PathBuf};
 

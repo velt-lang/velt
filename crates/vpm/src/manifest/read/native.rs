@@ -143,6 +143,7 @@ impl Reader<'_> {
                                 }
                             }
                         }
+                        "threads" => lib.threads = self.pool_threads(f, "threads"),
                         "unchecked" => match f.kind {
                             ValueKind::Bool(b) => lib.unchecked = b,
                             ref other => self.error(

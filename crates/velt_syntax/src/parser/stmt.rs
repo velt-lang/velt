@@ -37,6 +37,7 @@ impl<'a> Parser<'a> {
             self.var_ok = fn_body;
             self.parse_stmt_recovering(&mut stmts);
         }
+        stmts.shrink_to_fit();
         Ok(Block {
             stmts,
             span: self.span_from(lo),

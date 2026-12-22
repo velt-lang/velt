@@ -129,6 +129,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Brands, Option<Vec<SourceMod
             ast: m.ast.clone(),
             imports: m.imports.clone(),
             jsx_runtime: m.jsx_runtime.clone(),
+            lazy_bodies: m.lazy_bodies.clone(),
         })
         .collect();
     for m in out.iter_mut().filter(|m| !m.is_std) {

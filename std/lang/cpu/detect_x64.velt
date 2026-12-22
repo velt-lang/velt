@@ -1,0 +1,12 @@
+// velt/lang/cpu (internal): the CPU's features on x86-64 (`#cpu-detect`'s `x64` variant,
+// std/imports.velt), for the start-up check's work (std/lang/hooks/cpu_found.velt).
+
+import { detectX86 } from "./detect_x86";
+
+/** Whether the feature word's bits are arm64's (from bit 32): not on x86-64. */
+export const ARM: bool = false;
+
+/** This CPU's feature word bits. */
+export function detect(): u64 {
+  return detectX86();
+}

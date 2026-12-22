@@ -217,6 +217,7 @@ pub(crate) fn add_stubs(
             },
             imports: vec![],
             jsx_runtime: None,
+            lazy_bodies: Default::default(),
         });
     }
     Ok(true)

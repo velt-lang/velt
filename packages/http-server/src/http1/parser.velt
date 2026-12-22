@@ -28,9 +28,12 @@ const MAX_READ: i64 = 65536;
 /// A buffer above this is replaced by an `INITIAL` one when all of it was taken.
 const SHRINK_ABOVE: i64 = 16384;
 
-/// A connection's read buffer and the requests in it.
+/// A connection's read buffer and the requests in it. A connection waiting for its next request
+/// with nothing left to parse holds no buffer (`idle`): its next read gets one. Its bytes are
+/// not cleared: only `buf[0..end)`, read from this connection, is ever parsed (`headEnd` leaves
+/// out the lanes past `end`).
 export class Parser {
-  buf: u8[] = Buffer.alloc((INITIAL + SLACK) as usize);
+  buf: u8[] = [];
   /// The first byte of the next request, and the bytes read.
   pos: i64 = 0;
   end: i64 = 0;
@@ -61,8 +64,9 @@ export class Parser {
       this.pos = 0;
       this.end = 0;
       this.scanned = 0;
-      if ((this.buf.length as i64) > SHRINK_ABOVE + SLACK && !this.filled) {
-        this.buf = Buffer.alloc((INITIAL + SLACK) as usize);
+      const size = this.buf.length as i64;
+      if (size == 0 || (size > SHRINK_ABOVE + SLACK && !this.filled)) {
+        this.buf = Buffer.allocUnsafe((INITIAL + SLACK) as usize);
       }
     }
     let want = MIN_READ;
@@ -96,6 +100,27 @@ export class Parser {
   /// The request being answered is finished: its bytes in the buffer may be reused.
   release() {
     this.held = false;
+  }
+
+  /// The buffer could go back to the allocator now (`idle`): it holds nothing left to parse and
+  /// no request holds it.
+  canIdle(): bool {
+    return this.pos == this.end && !this.held && this.buf.length > 0;
+  }
+
+  /// The connection has waited a while for its next request: with nothing left to parse and no
+  /// request holding the buffer, the buffer goes back to the allocator (`head`, the last
+  /// request's head, lets go of it too) and the next read takes one. A connection that stays
+  /// idle holds no buffer, and the allocator's own free list for this thread is the pool.
+  idle(head: Head) {
+    if (this.canIdle()) {
+      this.buf = [];
+      this.pos = 0;
+      this.end = 0;
+      this.scanned = 0;
+      this.filled = false;
+      head.detach();
+    }
   }
 
   /// Room for `n` more bytes while the request being answered holds the buffer: its head stays

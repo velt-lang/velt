@@ -4,7 +4,10 @@
 use super::*;
 
 /// Most lowering passes the counted-type fixpoint may take (boxing/): each pass adds types,
-/// and the closure computed after a pass already contains everything its facts imply.
+/// and the closure computed after a pass already contains everything its facts imply (the
+/// proxiable types close over the fields read on them, proxy_close.rs). What the `any` glue of
+/// a newly proxiable class converts is found by the next pass, so a program that proxies a
+/// `Map` and serves HTTP still takes 5 (#5218), the sigx program of #5218 6.
 const MAX_BOXING_PASSES: usize = 8;
 /// Passes `lower_program` may take: the fixpoint's, and one more without the `await` steps.
 const MAX_PASSES: usize = MAX_BOXING_PASSES + 1;
@@ -141,6 +144,7 @@ pub(super) fn lower_program_kept<'h>(
             .target
             .map_or_else(crate::c_abi::host_triple, str::to_string);
         cx.cpu_checks.no_extensions = opts.no_cpu_extensions;
+        cx.native_threads = opts.native_threads.to_vec();
         cx.jit = opts.jit;
         cx.no_await_steps = no_await_steps;
         cx.entry_no_steps = entry_no_steps;
@@ -199,6 +203,14 @@ pub(super) fn lower_program_kept<'h>(
         if profile && next != counted {
             eprintln!("velt-lower: pass {pass} grew: {}", counted.changes(&next));
         }
+        if profile {
+            // Only a build that asks for the set pays for its analysis (`ClosedCycles`).
+            let cycles = match next.cycles.0 {
+                Some(_) => "computed",
+                None => "not computed",
+            };
+            eprintln!("velt-lower: pass {pass}: cycle-capable set {cycles}");
+        }
         if next == counted {
             // A lock shared by value is never counted: it is reported below.
             if cx.facts.unmet && cx.shared_locks.is_empty() {
@@ -207,7 +219,7 @@ pub(super) fn lower_program_kept<'h>(
             if opts.debug_report && debug_counted() {
                 // The set the pass closed with is the one reported: the analysis depends only on
                 // the counted types and the pass's facts.
-                if cx.cycle_analysis(false).0 != next.cycles.0 {
+                if next.cycles.0.as_ref() != Some(&cx.cycle_analysis(false).0) {
                     ice("the cycle-capable types changed after their pass closed");
                 }
                 eprintln!("velt: counted types: {}", cx.counted_names().join(", "));

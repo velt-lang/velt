@@ -68,7 +68,15 @@ impl FnLower<'_, '_> {
                 body,
                 consume,
                 share_elems,
-            } => self.for_of(label, binding, iter, body, *consume, *share_elems),
+                elems_stay,
+            } => self.for_of(
+                label,
+                binding,
+                iter,
+                body,
+                *consume,
+                (*share_elems, *elems_stay),
+            ),
             S::Try {
                 body,
                 catch,
@@ -123,6 +131,17 @@ impl FnLower<'_, '_> {
         }
         if self.init_local(local) {
             self.declare_init_local(local, init);
+        }
+        if let Some(bare) = self.info[local.0 as usize].cursor {
+            if let Some(e) = init {
+                self.cursor_store(local, e, bare, false);
+            }
+            // A cursor that counts (not a plain pointer, or a program with proxies) holds what
+            // it was given: dropped with its scope like any local (`lang/undefined_loose_eq`).
+            if !bare {
+                self.own_let(local, init);
+            }
+            return;
         }
         if self.info[local.0 as usize].weak.is_some() {
             self.weak_let(local, init);

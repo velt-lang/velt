@@ -1,0 +1,20 @@
+// Abort signals aborted and their reasons read (std/task/signal.velt): a controller aborted after
+// an `AbortSignal.any` of it was made, both reasons read twice.
+function main() {
+  const n = 50000;
+  let same = 0;
+  for (let i = 0; i < n; i++) {
+    const a = new AbortController();
+    const any = AbortSignal.any([a.signal]);
+    a.abort();
+    const r = a.signal.reason;
+    if (any.reason === any.reason) {
+      same++;
+    }
+    if (r === a.signal.reason) {
+      same++;
+    }
+  }
+  console.log(same);
+}
+main();

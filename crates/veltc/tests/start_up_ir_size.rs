@@ -56,8 +56,12 @@ mod test_dir;
 /// path that hands a full buffer to the list (stdout_buffer.velt `appendOwned`, out of line on
 /// Linux and macOS, inlined into `appendSlow` on Windows).
 /// About 24,990 on Windows since the count includes std's heap hooks (std/lang/hooks/heap.velt), which
-/// every native build calls (#2196).
-const HELLO_BUDGET: usize = 25_200;
+/// every native build calls (#2196). 25,448 on Windows (from 25,068; 23,628 on x86-64 Linux, 23,398
+/// to 23,562 on arm64, 380 more on every target) since a builder's push of literal ASCII copies a
+/// piece of up to 16 bytes itself, in two size classes with no call (std/lang/hooks/str_core.velt
+/// `strPushText`, +313), and longer ones in std/lang/string/append_write.velt `writeLong` (62).
+/// Prebuilt in a real build.
+const HELLO_BUDGET: usize = 25_700;
 
 #[test]
 fn hello_world_with_the_start_up_check_stays_within_its_budget() {

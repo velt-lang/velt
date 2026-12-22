@@ -7,8 +7,10 @@
 //! one copy, `perWorker` accepts a copy per worker) or it holds a value made for threads.
 //!
 //! The code checked is every function the installed values may run: direct calls, closures and
-//! functions they make as values, methods a call through a slot may pick, constructors, and the
-//! program's function values a call through a function value may run (`targets`). In it, a
+//! functions they make as values, methods a call through a slot may pick, constructors with the
+//! initializers of their class's fields, the hooks std and the language call (`toJSON`,
+//! `[Symbol.dispose]()`, `super::worker_implicit`), and the program's function values a call
+//! through a function value may run (`targets`). In it, a
 //! change is what [`super::changes`] finds for a captured value, with the app's module-level
 //! variables as roots (a field or element written, a mutating call, a call of a function that
 //! changes the argument, `delete`), also through what a function returns (`getStore().items`,
@@ -23,13 +25,17 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, TyId, TyKind};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, TyId, TyKind};
 use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::changes::{changes, in_library, Memo};
 use super::reach::constructor;
 use super::targets::{self, Literals, Read};
+use super::worker_implicit::{
+    any_member, any_targets, classes_in, hook_methods, initializers, with_bases, Member,
+};
 use super::worker_roots::{app_fn, app_slot, rooted, Returns};
+use super::worker_uses::Uses;
 use super::Crossing;
 
 /// Functions deeper than this in the call graph from an installed value are not followed.
@@ -39,6 +45,8 @@ const MAX_FNS: usize = 100_000;
 pub(super) struct Site {
     pub(super) span: Span,
     pub(super) text: String,
+    /// It keeps a view over what the variable holds, which may be written through at any time.
+    pub(super) view: bool,
 }
 
 /// Report E1 for the values installed on the workers among `list` (module docs).
@@ -50,19 +58,24 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &[Crossing]) {
     let lits = std::rc::Rc::new(Literals::scan(cx));
     let mut roots: Vec<DefId> = installed.iter().map(|x| x.closure).collect();
     roots.extend(spawn_on_runs(cx));
-    let fns = isolate_code(cx, &lits, roots.into_iter());
+    let uses = Uses::scan(cx, &lits);
+    let isolate = isolate_code(cx, &lits, &uses, roots.into_iter());
     let mut found: FxHashMap<DefId, Vec<Site>> = FxHashMap::default();
     let mut order: Vec<DefId> = vec![];
     let mut rets = Returns::default();
-    for &d in &fns {
+    let fns = isolate.fns.iter().map(|&d| (d, false));
+    for (d, fields) in fns.chain(isolate.classes.iter().map(|&c| (c, true))) {
         // Only the app's code names the app's variables; a library's may change one it is
         // given, which the walk of its caller finds by the modes of the library's parameters.
-        if !app_fn(cx, d) {
-            continue;
-        }
-        let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() else {
-            continue;
+        let f = match fields {
+            true => initializers(cx, d),
+            false if !app_fn(cx, d) => None,
+            false => match &cx.defs[d.0 as usize] {
+                Some(Def::Fn(f)) => Some(f.clone()),
+                _ => None,
+            },
         };
+        let Some(f) = f else { continue };
         // One per body, as `check_crossing_changes` keeps one per callback.
         let mut memo = Memo {
             lits: lits.clone(),
@@ -70,7 +83,6 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &[Crossing]) {
             ..Memo::default()
         };
         let sites = slot_changes(cx, &f, &mut rets, &mut memo);
-        cx.defs[d.0 as usize] = Some(Def::Fn(f));
         for (slot, site) in sites {
             let list = found.entry(slot).or_default();
             if list.is_empty() {
@@ -85,31 +97,63 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &[Crossing]) {
         report(cx, slot, &found[&slot], first);
     }
     let e1: FxHashSet<DefId> = order.into_iter().collect();
-    super::worker_late::check_late_writes(cx, &fns, &lits, &mut rets, &e1, &installed);
+    super::worker_late::check_late_writes(cx, &isolate, (&lits, uses), &mut rets, &e1, &installed);
 }
 
-/// The functions the installed values may run, the values themselves first.
+/// The code the installed values may run.
+pub(super) struct Isolate {
+    /// Its functions, the values themselves first.
+    pub(super) fns: Vec<DefId>,
+    /// The program's classes it makes, whose fields' initializers it runs.
+    pub(super) classes: Vec<DefId>,
+}
+
+/// What the functions `roots` may run, themselves first. A call through a function value runs no
+/// function that `uses` shows to be only named (`Uses::only_named`). Beside the calls written, a `new` runs the
+/// initializers of the class's fields, and the hooks (`super::worker_implicit`) of each class
+/// whose values the code makes, gets from a call, gives to std or replaces may run.
 pub(super) fn isolate_code(
     cx: &mut Ctx,
     lits: &Literals,
+    uses: &Uses,
     roots: impl Iterator<Item = DefId>,
-) -> Vec<DefId> {
+) -> Isolate {
+    let is_std = |cx: &Ctx, m: usize| cx.modules[m].is_std;
     let mut seen: FxHashSet<DefId> = FxHashSet::default();
-    let mut out = vec![];
+    let mut types: FxHashSet<TyId> = FxHashSet::default();
+    let mut out = Isolate {
+        fns: vec![],
+        classes: vec![],
+    };
     let mut todo: Vec<DefId> = roots.collect();
     todo.reverse();
     while let Some(d) = todo.pop() {
-        if !seen.insert(d) || out.len() >= MAX_FNS {
+        if !seen.insert(d) || out.fns.len() >= MAX_FNS {
             continue;
         }
-        out.push(d);
-        let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() else {
-            continue;
-        };
+        out.fns.push(d);
         let mut calls = Calls::default();
-        walk::block(&f.body.block, &mut calls);
-        cx.defs[d.0 as usize] = Some(Def::Fn(f));
+        if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
+            walk::block(&f.body.block, &mut calls);
+        }
+        // The initializers of the classes made, and of those they make.
+        let mut k = 0;
+        while let Some(&class) = calls.news.get(k) {
+            k += 1;
+            calls.direct.extend(constructor(cx, class));
+            for c in with_bases(cx, class) {
+                let std = cx.adt(c).is_none_or(|a| is_std(cx, a.module));
+                if std || out.classes.contains(&c) {
+                    continue;
+                }
+                out.classes.push(c);
+                if let Some(f) = initializers(cx, c) {
+                    walk::block(&f.body.block, &mut calls);
+                }
+            }
+        }
         let mut next: Vec<DefId> = calls.direct;
+        next.extend(calls.globals.iter().filter_map(|&g| uses.held_by(g)));
         for (callee, args) in calls.slots {
             if let Some(t) = targets::method_targets(cx, lits, &callee, &args) {
                 next.extend(t.into_iter().map(|(g, _)| g));
@@ -121,11 +165,31 @@ pub(super) fn isolate_code(
                 _ => (args, Read::Untyped),
             };
             if let Some(t) = targets::value_targets(cx, lits, &want, read, 0) {
-                next.extend(t.into_iter().map(|(g, _)| g));
+                next.extend(
+                    t.into_iter()
+                        .map(|(g, _)| g)
+                        .filter(|&g| !uses.only_named(g)),
+                );
             }
         }
-        for class in calls.news {
-            next.extend(constructor(cx, class));
+        for member in calls.members {
+            next.extend(any_targets(cx, lits, &member));
+        }
+        // std's own code is generic: its caller names the types of the values it gets.
+        if cx.try_fn(d).is_some_and(|i| !is_std(cx, i.module)) {
+            for (callee, tys) in calls.given {
+                if callee.is_some_and(|g| cx.try_fn(g).is_some_and(|i| !is_std(cx, i.module))) {
+                    continue;
+                }
+                calls.made.extend(tys);
+            }
+            for t in calls.made {
+                for c in classes_in(cx, lits, t, &mut types) {
+                    if cx.adt(c).is_some_and(|a| !is_std(cx, a.module)) {
+                        next.extend(hook_methods(cx, c));
+                    }
+                }
+            }
         }
         next.retain(|g| !seen.contains(g));
         next.reverse();
@@ -142,23 +206,48 @@ struct Calls {
     /// A call through a function value: its type, and the arguments' types.
     values: Vec<(TyId, Vec<TyId>)>,
     news: Vec<DefId>,
+    /// The module variables and constants it names.
+    globals: Vec<DefId>,
+    /// The members called by name on an `any`, or read or written there when the name is known.
+    members: Vec<Member>,
+    /// The types of the values it makes, gets from a call or replaces.
+    made: Vec<TyId>,
+    /// The types of the arguments of a direct call (its callee) or an intrinsic.
+    given: Vec<(Option<DefId>, Vec<TyId>)>,
 }
 
 impl Visit for Calls {
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
-            E::Call { callee, args } => match callee {
-                Callee::Def(d, _) => self.direct.push(*d),
-                Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. } => {
-                    self.slots.push((callee.clone(), args.clone()))
+            E::Call { callee, args } => {
+                self.made.push(e.ty);
+                let tys = || args.iter().map(|a| a.ty).collect::<Vec<_>>();
+                match callee {
+                    Callee::Def(d, _) => {
+                        self.direct.push(*d);
+                        self.given.push((Some(*d), tys()));
+                    }
+                    Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. } => {
+                        self.slots.push((callee.clone(), args.clone()))
+                    }
+                    Callee::Indirect(fv) => self.values.push((fv.ty, tys())),
+                    Callee::Intrinsic(i) => {
+                        self.given.push((None, tys()));
+                        let called = matches!(i, Intrinsic::AnyCall);
+                        let member = any_member(callee, args);
+                        self.members
+                            .extend(member.filter(|m| called || m.is_some()));
+                    }
                 }
-                Callee::Indirect(fv) => self
-                    .values
-                    .push((fv.ty, args.iter().map(|a| a.ty).collect())),
-                _ => {}
-            },
+            }
             E::Closure(k) | E::FnRef(k, _) => self.direct.push(*k),
-            E::New { def, .. } => self.news.push(*def),
+            E::New { def, .. } => {
+                self.news.push(*def);
+                self.made.push(e.ty);
+            }
+            E::Global(g) => self.globals.push(*g),
+            E::Assign { place, .. } => self.made.push(place.ty),
+            E::ToDyn { expr, .. } => self.made.push(expr.ty),
             _ => {}
         }
     }
@@ -221,7 +310,8 @@ pub(super) fn slot_changes(
     for (d, span) in assigned.out {
         let name = slot_name(cx, d);
         let text = format!("`{name}` is assigned here");
-        out.push((d, Site { span, text }));
+        let view = false;
+        out.push((d, Site { span, text, view }));
     }
     let lits = memo.lits.clone();
     let r = rooted(cx, f, &lits, rets);
@@ -247,6 +337,7 @@ pub(super) fn slot_changes(
         // A place not written as such (a variable given as an `any`, `Reflect.set(stats, …)`)
         // is named by the variable it is reached from.
         let name = &r.copy.body.locals[local.0 as usize].name;
+        let view = via.as_deref() == Some(super::views::HELD_VIEW);
         let text = match via {
             Some(via) if place == "…" => {
                 format!("`{via}` changes `{name}`, or a value it holds, here")
@@ -254,7 +345,7 @@ pub(super) fn slot_changes(
             Some(via) => format!("`{via}` changes `{place}` here"),
             None => format!("`{place}` is written here"),
         };
-        out.push((d, Site { span, text }));
+        out.push((d, Site { span, text, view }));
     }
     out
 }

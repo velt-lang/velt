@@ -290,6 +290,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/sched_task_lost",
             "std/lang/hooks/sched_tick",
             "std/lang/hooks/sched_timers",
+            "std/lang/hooks/sched_trim",
             "std/lang/hooks/sched_turn_ack",
             "std/lang/hooks/sched_turn_fresh",
             "std/lang/hooks/sched_turn_hold",
@@ -548,8 +549,9 @@ pub fn for_target(object: &str, wasm: bool, host: bool) -> bool {
 
 /// The objects no WebAssembly build links, whose programs load the modules instead, as before: a
 /// `Mutex`'s waiting, whose code reaches WASI's clock buffer, a thread-local value of a module the
-/// program loads too (its copy would be state of its own).
-const NATIVE_ONLY: &[&str] = &["lang_hooks_mutex_slow"];
+/// program loads too (its copy would be state of its own); and the start-up check's work, which
+/// WebAssembly's check, doing nothing, never calls.
+const NATIVE_ONLY: &[&str] = &["lang_hooks_mutex_slow", "lang_hooks_cpu_found"];
 
 /// The objects that call C functions (weak references' `calloc` and `sched_yield`): no JS host
 /// build links them, as it has no C library; nothing there reaches their hooks. std's writer's

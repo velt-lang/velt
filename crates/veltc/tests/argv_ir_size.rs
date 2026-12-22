@@ -15,12 +15,16 @@ mod test_dir;
 /// and 13,190 with the string builder in std (std/lang/string/builder_push.velt, text_parts.velt,
 /// str_core.velt's `strbufAdopt`), whose pushes, appends and their out-of-memory end were calls
 /// of the runtime's builder before: the higher of a Linux and a Windows `velt`'s counts (8,253 and
-/// 8,566 for x86-64 Linux, 13,190 and 12,753 for Windows).
+/// 8,566 for x86-64 Linux, 13,190 and 12,753 for Windows). Windows' is 26,396 since the start-up
+/// check of the CPU writes its error as bytes (std/lang/hooks/cpu_found.velt): hello world on
+/// Windows then has no heap or string core left (13,159 lines, was 24,815, a release `velt`'s
+/// counts), so the arguments' readers bring them; the program reading them grew by what the other
+/// targets' did (37,200 to 38,579 lines, x86-64 Linux 31,257 to 32,570: the check's own bytes).
 const BUDGETS: [(&str, usize); 4] = [
     ("x86_64-unknown-linux-gnu", 9_100),
     ("aarch64-unknown-linux-gnu", 9_100),
     ("aarch64-apple-darwin", 8_400),
-    ("x86_64-pc-windows-msvc", 14_000),
+    ("x86_64-pc-windows-msvc", 27_500),
 ];
 
 /// Functions of the general decoders that reading the arguments must not compile in.

@@ -330,6 +330,7 @@ impl Reader<'_> {
             host: None,
             c_libraries: Default::default(),
             allow_native: Vec::new(),
+            native_threads: BTreeMap::new(),
             jsx: None,
             define: BTreeMap::new(),
             ts_compat: vec![],
@@ -391,6 +392,7 @@ impl Reader<'_> {
                 "define" => manifest.define = self.define(v),
                 "native" => (manifest.c_libraries, manifest.c_targets) = self.native(v),
                 "allowNative" => manifest.allow_native = self.allow_native(v),
+                "nativeThreads" => manifest.native_threads = self.native_threads(v),
                 "tsCompat" => manifest.ts_compat = self.ts_compat(v),
                 "lint" => manifest.lint = self.lint(v),
                 "build" => manifest.build = self.build(v),
@@ -591,6 +593,36 @@ impl Reader<'_> {
                 None
             }
         }
+    }
+
+    /// `value` as a pool's size (`threads: 4`): a whole number from 1 to
+    /// [`crate::manifest::MAX_POOL_THREADS`], or an error naming `key`.
+    pub(super) fn pool_threads(&mut self, value: &Value, key: &str) -> Option<u32> {
+        let max = crate::manifest::MAX_POOL_THREADS;
+        match value.kind {
+            ValueKind::Num(Some(n)) if (1..=u128::from(max)).contains(&n) => Some(n as u32),
+            _ => {
+                self.error(
+                    format!("`{key}` must be a whole number from 1 to {max}"),
+                    value.span,
+                );
+                None
+            }
+        }
+    }
+
+    /// `nativeThreads: { lib: n }`: each C library's pool size ([`Self::pool_threads`]).
+    fn native_threads(&mut self, value: &Value) -> BTreeMap<String, u32> {
+        let mut out = BTreeMap::new();
+        if let Some(entries) = self.object(value, "`nativeThreads`") {
+            for (lib, n) in entries {
+                let key = format!("nativeThreads.{}", lib.name);
+                if let Some(n) = self.pool_threads(n, &key) {
+                    out.insert(lib.name.clone(), n);
+                }
+            }
+        }
+        out
     }
 
     /// `value` as a small non-negative integer (`strip: 1`), or an error naming `key`.

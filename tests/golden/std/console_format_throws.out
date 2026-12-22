@@ -1,0 +1,8 @@
+caught bad toJSON
+caught true Do not know how to serialize a BigInt
+caught bad toJSON
+[Circular]
+caught literal bad toJSON
+caught literal Do not know how to serialize a BigInt
+caught typed bad toJSON
+after {"ok":true}

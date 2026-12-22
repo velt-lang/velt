@@ -1,0 +1,81 @@
+// check: only with VELT_THREADS=1
+// timing: the waits of at least a second, so the worker sleeps long enough to give memory back;
+// the output is the same however long the server takes.
+// An idle server gives the memory of a burst back to the system: 400 connections each send a
+// request with a 6 KB header and get a 12 KB body, and the handler holds every request until all
+// have arrived, so all their buffers (grown to about 8 KB and 16 KB) are in use at once. Once
+// answered, the connections stay open and idle: within 2.5 s each gives its buffers back to
+// the allocator (packages/http-server), and the worker, going to sleep with nothing to do, has
+// the allocator give the emptied pages back to the system (std/lang/hooks/sched_trim.velt).
+// Linux only: the figure is the process's anonymous resident pages there; other systems count
+// memory given back this way differently.
+import { serve } from "http-server";
+import { connect, TcpStream } from "velt/net";
+import { platform } from "velt/os";
+import { delay } from "velt/time";
+
+// Server and client side, within the default limit of 1,024 open files.
+const N = 400;
+const BODY = 12000;
+// What the connections' buffers hold at least: 16 KB each for the responses.
+const HELD = N * 16384;
+
+// One response, read until all of its body came, every piece kept: what the client frees doesn't
+// count.
+async function readOne(conn: TcpStream, kept: string[]): Promise<void> {
+  let head = "";
+  let at = -1;
+  while (at < 0) {
+    head += await conn.readString();
+    at = head.indexOf("\r\n\r\n");
+  }
+  kept.push(head);
+  let body = head.length - at - 4;
+  while (body < BODY) {
+    const piece = await conn.readString();
+    kept.push(piece);
+    body += piece.length;
+  }
+}
+
+async function main() {
+  const body = "o".repeat(BODY);
+  // Every request waits until all have arrived.
+  const all = Promise.withResolvers<void>();
+  const arrived = shared(0);
+  const count = arrived.clone();
+  // The idle timeout off for the test: the connections stay open.
+  const options = { port: 0, idleTimeout: 600000 };
+  const server = await serve(options, async (req: Request): Promise<Response> => {
+    count.add(1);
+    if (count.get() == N) {
+      all.resolve();
+    }
+    await all.promise;
+    return new Response(body);
+  });
+  const conns: TcpStream[] = [];
+  const kept: string[] = [];
+  for (let i = 0; i < N; i++) {
+    conns.push(await connect(`127.0.0.1:${server.port}`));
+  }
+  const head = `GET / HTTP/1.1\r\nHost: x\r\nX-Pad: ${"p".repeat(6000)}\r\n\r\n`;
+  for (const c of conns) {
+    await c.write(head);
+  }
+  for (const c of conns) {
+    await readOne(c, kept);
+  }
+  console.log(`answered ${arrived.get()}`);
+  const busy = process.memoryUsage().heapUsed;
+  let back = platform() != "linux";
+  for (let i = 0; i < 10 && !back; i++) {
+    await delay(1500);
+    back = busy - process.memoryUsage().heapUsed >= HELD;
+  }
+  console.log(back ? "memory given back" : "memory kept", kept.length >= N);
+  for (const c of conns) {
+    c.close();
+  }
+  server.close();
+}

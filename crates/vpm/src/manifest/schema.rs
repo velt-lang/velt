@@ -48,6 +48,8 @@ pub enum Entry {
     CLibrary,
     /// A C library's additions for a build condition: an object with [`C_PLATFORM`]'s fields.
     CPlatform,
+    /// A whole number (`nativeThreads` pool sizes).
+    Num,
 }
 
 /// The manifest object: `export const pkg: Package = { … }`.
@@ -191,6 +193,15 @@ pub const PACKAGE: &[Field] = &[
               prefix. Installing or building with any other package that has native code, or \
               with a listed one from another source, is an error. Only the root package's \
               applies.",
+    },
+    Field {
+        key: "nativeThreads",
+        kind: Kind::Map(Entry::Num),
+        ty: "Record<string, number>",
+        required: false,
+        doc: "The most threads each C library's pool runs its async calls on, by library name \
+              (`{ llama: 2 }`), from 1 to 4096: over the packages' own `threads`, under \
+              `VELT_NATIVE_THREADS_<LIB>` at run time. Only the root package's applies.",
     },
     Field {
         key: "tsCompat",
@@ -538,6 +549,15 @@ pub const C_LIBRARY: &[Field] = &[
         required: false,
         doc: "The library has no headers (a binary-only SDK): its declarations go unchecked, \
               which `velt check` and `allowNative`'s error say.",
+    },
+    Field {
+        key: "threads",
+        kind: Kind::Num,
+        ty: "number",
+        required: false,
+        doc: "The most threads the library's pool runs its async calls on (`declare c async`), \
+              from 1 to 4096; unset, as many as the cores. The root's `nativeThreads` and \
+              `VELT_NATIVE_THREADS_<LIB>` at run time override it.",
     },
     Field {
         key: "sources",

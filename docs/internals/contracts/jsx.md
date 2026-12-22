@@ -50,9 +50,10 @@ two lowerings ([#2314](https://github.com/velt-lang/velt/issues/2314) discusses 
 that exports `jsxComponent` has the provider contract below, and one that exports `jsx` or `jsxs`
 needing at most `type`, `props` and `key` is TypeScript's automatic runtime, as React's, Vue's,
 Preact's, Hono's and sigx's are: `tsc` with `"jsx": "react-jsx"` compiles against it unchanged, and
-so does Velt. Anything else such a runtime exports changes nothing: `jsxDEV` is for
-`react-jsxdev`, and Deno's `jsxTemplate`, `jsxAttr` and `jsxEscape` are not read. Every element
-is one call, as `tsc` emits it (`crates/velt_sema/src/body/expr/jsx/automatic.rs`):
+so does Velt. `jsxDEV` is for `react-jsxdev` and is not read. A runtime that also exports
+`jsxTemplate`, `jsxEscape`, `jsxAttr` and `jsxSoleChild` (sigx) gets its host elements compiled
+into template strings ("SSR precompile of an automatic runtime" below); without all four, every
+element is one call, as `tsc` emits it (`crates/velt_sema/src/body/expr/jsx/automatic.rs`):
 
 ```ts ignore
 <box a={x}>c</box>     // jsx("box", { a: x, children: c }, key)
@@ -367,6 +368,57 @@ of a precompiled element (`{}` and `{/* */}` are no children) and is `true`, `fa
 
 Without the export nothing changes, and the generic lowering ignores it. The golden
 `lang/jsx_sole_child` renders these cases through a sigx-like provider in both lowerings.
+
+### SSR precompile of an automatic runtime
+An automatic runtime (TypeScript's `react-jsx`, above) that also exports
+
+```ts
+function jsxTemplate(strings: string[], slots: Slot[]): Element; // a vnode holding the markup
+function jsxEscape(value: Text): string;                         // its parameter type is `Text`
+function jsxAttr(name: string, value: any): string;              // ` name="…"`, ` name`, or ""
+function jsxSoleChild(value: any): Element;                      // an element's only child
+export const jsxRuntimeAttributes = "ref model model: modelModifiers use: client: slot"; // optional
+```
+(sigx's `runtime-core/src/jsx-precompile.ts`) gets the template lowering above for its host
+elements, in a server build; `tsc` and a browser build never call these. It writes exactly what
+the runtime's server renderer writes for the same `jsx()` tree, and differs from the provider
+contract where such a runtime differs from a provider:
+- **Attributes** are checked as `tsc` checks them (`JSX.IntrinsicElements[tag]`, as for a `jsx()`
+  call), and every one, static ones too, goes through `jsxAttr(name, value)`: the runtime's own
+  rules decide what is written (sigx writes `className` as `class`, a `style` object as CSS, and
+  leaves out `on*` handlers), so no attribute is folded at compile time.
+- **Not precompiled** (a `jsx()` call; its children may still be templates): an element with a
+  spread, a `key`, a `children` attribute, an attribute named in `jsxRuntimeAttributes` (a name
+  ending in `:` is a prefix: sigx's `use:show`, `model`, `ref`, `client:load` need its `jsx`, and
+  its renderer reads `slot`), or children `tsc` checks against a typed `children` field (sigx's is
+  `any`, so its elements are precompiled). `jsxRuntimeAttributes` must be a string constant (an
+  error otherwise). A runtime lists every attribute its renderer reads from a child's props, not
+  only the ones its `jsx` consumes: a template keeps no props, so such a read finds nothing (sigx's
+  `namedSlotFor` reads `slot`; without it `<Card><p slot="extra">x</p></Card>` lands in the default
+  slot).
+- **Slots** are components and fragments as `jsx()` calls, and any child whose type is not
+  assignable to `jsxEscape`'s parameter (an array, a vnode, a union with one, `any`, `unknown`) as
+  it is: `jsxTemplate` normalizes each slot as `jsx()` normalizes one of several children (sigx:
+  `null` and booleans are `<!---->`, an array a fragment). The slot type is the element type of
+  `jsxTemplate`'s `slots`; sigx's is `any`, so a slot is passed as its `children` prop would be. An
+  element's only such child is `jsxSoleChild(v)`, which renders it as `jsx()` renders an element's
+  `children` prop (`null` and booleans as nothing). Text children are written through `jsxEscape`
+  as above.
+- **Evaluation order** is the source order, as for `tsc`'s calls. `jsxTemplate(strings, slots)`
+  evaluates every string before the slots, so a slot that is not a literal and is followed by a
+  string that is not one either (a call, or a read of what the slot reads: `{b.v}<span
+  title={set()}>`) is bound to a temporary first, with the strings before it.
+- `jsxTextSeparator`, `jsxSoleEmpty` and `jsxVoidElements` are read as for a provider; the
+  runtime's `Text` export, if any, is not (sigx's is a symbol).
+- `jsxTemplate` must take `(strings, slots)` with `slots` an array and `jsxEscape` one parameter
+  (an error otherwise). Without all four functions the runtime is a plain automatic runtime.
+
+The golden `lang/jsx_sigx_precompile_equals_generic` renders a page through a sigx-shaped runtime
+with and without these exports (text, numbers, only children, attributes, slots, evaluation
+order) and prints what Node prints for it (its twin: `bench/sigx_precompile/twin.mjs`);
+`lang/jsx_sigx_precompile_calls` checks that the elements above stay `jsx()` calls, and
+`lang/errors/jsx_runtime_attributes_not_string` and `lang/errors/jsx_automatic_template_shape` the
+messages.
 
 ## Attributes of every component (optional exports)
 TypeScript checks a component element's attributes against `Props & JSX.IntrinsicAttributes`:
