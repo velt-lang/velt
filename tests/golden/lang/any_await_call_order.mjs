@@ -36,6 +36,15 @@ async function main() {
   };
   note("e");
   console.log("got " + await pass(f(5)));
+  const all = await Promise.all([
+    6,
+    7
+  ].map((n)=>{
+    const p = f(n);
+    console.log("mapped " + n);
+    return p;
+  }));
+  console.log(all.join());
   const none = async ()=>"none";
   const missing = async (a, b)=>`${a} ${b}`;
   console.log(await none(), await missing(1), await missing());
