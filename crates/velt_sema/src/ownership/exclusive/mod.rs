@@ -51,6 +51,7 @@ mod intrinsic_code;
 mod iteration;
 mod let_borrow;
 mod may_dispose;
+pub(super) use may_dispose::Disposes;
 mod method_setter;
 mod overlap;
 mod runs_code;
@@ -95,8 +96,8 @@ use super::soft::make_share;
 
 /// The params of `f` whose only moves start cursor `let`s: mode inference leaves them borrowed
 /// (`cursor_params`).
-pub(super) fn cursor_param_moves(cx: &Ctx, f: &FnDef) -> FxHashSet<LocalId> {
-    cursor_params::param_moves(cx, f)
+pub(super) fn cursor_param_moves(cx: &Ctx, disposes: &Disposes, f: &FnDef) -> FxHashSet<LocalId> {
+    cursor_params::param_moves(cx, disposes, f)
 }
 
 pub(crate) fn check_exclusive(cx: &mut Ctx) {
@@ -107,6 +108,7 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
     let mut closures: Option<Closures> = None;
     let stores = stores::param_stores(cx);
     let replaced = overlap::Replaced::of(cx, &stores);
+    let disposes = Disposes::default();
     let value_params = {
         let cx = &*cx;
         // In a check by units, std's code the program has (`lazy_std::walks`, made ready by
@@ -170,6 +172,7 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
             value_params: &value_params,
             stores: &stores,
             replaced: &replaced,
+            disposes: &disposes,
             soft: &soft,
             param_groups: &groups,
             errors: vec![],
@@ -190,7 +193,7 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
         errors.extend(conflicts);
         let shares = kept;
         cx.diags.extend(errors);
-        cursor_lets::mark(cx, &mut f);
+        cursor_lets::mark(cx, &disposes, &mut f);
         cx.defs[d.0 as usize] = Some(Def::Fn(f));
         for (c, outer, counted) in shares {
             share_capture(cx, c, outer, counted);
@@ -275,6 +278,8 @@ struct Checker<'a, 'm> {
     stores: &'a stores::Stores,
     /// What code not known where it runs may replace (`overlap`).
     replaced: &'a overlap::Replaced,
+    /// Which types' drops may run code (`may_dispose`).
+    disposes: &'a Disposes,
     /// The declared params that may be the same value, each with the first ([`alias_groups`]).
     param_groups: &'a FxHashMap<LocalId, LocalId>,
     /// The function's soft moves (`FnInfo::soft_moves`).
@@ -616,7 +621,8 @@ impl VisitMut for Checker<'_, '_> {
                 if let Some((mut p, _)) = self.collector().place_of(iter) {
                     if !*consume {
                         if let TyKind::Array(elem) = self.cx.ty.kind(iter.ty).clone() {
-                            *elems_stay = elems_stay::elems_stay(self.cx, body, elem);
+                            *elems_stay =
+                                elems_stay::elems_stay(self.cx, self.disposes, body, elem);
                         }
                         let text = place_text(self.cx, self.locals, iter);
                         let col = self.collector();
