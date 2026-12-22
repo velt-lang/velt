@@ -1247,7 +1247,9 @@ The keys an object has that its type lacks (#5360; velt_sema `extra_keys.rs`, ve
 `any` builds (`v as T`, a typed parameter given an `any`, the `{} as D` record's) keeps the
 source's other keys too. The types whose objects do are `hir::Program::extra_keys`: the targets
 of the program's conversions of an `any` to an object type (a generic one's as each instantiation
-makes it) and their object fields' types, to the depth a fill goes, where a value the program
+makes it), those a call or write through `any` makes (the parameters of each function and method a
+value held as `any` is, has or returns, its setters, and its fields that are written through `any`;
+`any_iface_sites/taken.rs`), and their object fields' types, to the depth a fill goes, where a value the program
 holds as `any` may have a key the type lacks (an object type with another field, a record or a
 map) or the program writes another key through `any` (`any_iface_sites/key_sources.rs`); never a
 class, a function with properties or a type std declares. In a program with proxies a proxiable

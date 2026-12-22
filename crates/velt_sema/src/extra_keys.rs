@@ -4,7 +4,7 @@
 //! typed parameter given an `any`, the `{} as D` record's) keeps the source's other keys in a
 //! hidden field of its own (velt_vir `extra_keys.rs`, std/lang/hooks/extra_keys.velt). The types
 //! are those the program's conversions target, a generic one's as each site instantiating it
-//! makes it, and the object types of their fields, which the same conversion fills (to the depth
+//! makes it, or a call or write through `any` does (`any_iface_sites::taken`), and the object types of their fields, which the same conversion fills (to the depth
 //! a fill goes, velt_vir `any_record::FILL_DEPTH`). A type is one only where a value the program holds as `any`, or
 //! writes through one, may have a key it lacks (`any_iface_sites::key_sources`). A program with
 //! none has the slot nowhere.

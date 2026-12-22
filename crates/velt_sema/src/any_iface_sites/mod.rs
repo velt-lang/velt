@@ -32,6 +32,7 @@ mod added_defines;
 pub(crate) use added_defines::added_define_values;
 mod casts;
 mod key_sources;
+pub(crate) mod taken;
 pub(crate) use casts::{held_outside_casts, instantiated_casts};
 pub(crate) use key_sources::{conversions_and_keys, KeySources};
 

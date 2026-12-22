@@ -6,7 +6,7 @@ use rustc_hash::FxHashSet;
 use super::{callers_of, carry, collect};
 use crate::ctx::Ctx;
 use crate::defs::AdtInfo;
-use crate::hir::{AdtKind, Callee, DefId, Expr, ExprKind as E, Intrinsic, Lit, TyId, TyKind};
+use crate::hir::{AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, Lit, TyId, TyKind};
 use velt_common::Span;
 
 /// How many types are looked through before any key counts as possible.
@@ -118,24 +118,88 @@ impl KeySources {
     }
 }
 
-/// The names of the methods and accessors an object of type `a` has: a literal's own, a class's
-/// from its prototypes.
-fn members<'c>(cx: &'c Ctx, a: &'c AdtInfo) -> Vec<&'c str> {
+/// The methods and accessors an object of type `a` has, with their names in `AdtInfo::methods`
+/// (`get x`, `set x`): a literal's own, a class's from its prototypes.
+pub(super) fn methods<'c>(cx: &'c Ctx, a: &'c AdtInfo) -> Vec<(&'c str, DefId)> {
     let mut out = vec![];
     let mut cur = Some(a);
     for _ in 0..64 {
         let Some(a) = cur else { break };
         let own = a.methods.iter().filter(|(_, m)| !m.is_static);
-        out.extend(own.map(|(name, _)| {
-            let name = name.strip_prefix("get ").unwrap_or(name);
-            name.strip_prefix("set ").unwrap_or(name)
-        }));
+        out.extend(own.map(|(name, m)| (name.as_str(), m.def)));
         cur = match a.base.map(|b| cx.ty.kind(b)) {
             Some(TyKind::Adt(b, _)) => cx.adt(*b),
             _ => None,
         };
     }
     out
+}
+
+/// The names of the methods and accessors an object of type `a` has.
+fn members<'c>(cx: &'c Ctx, a: &'c AdtInfo) -> Vec<&'c str> {
+    let name = |n: &'c str| {
+        let n = n.strip_prefix("get ").unwrap_or(n);
+        n.strip_prefix("set ").unwrap_or(n)
+    };
+    (methods(cx, a).into_iter()).map(|(n, _)| name(n)).collect()
+}
+
+/// The fields of struct, object type or class `d`, by name: as the finished definition has them,
+/// whose types are the program's (`crate::readonly::erase`), or, while bodies are checked, as
+/// they are declared.
+pub(super) fn fields<'c>(cx: &'c Ctx, d: DefId) -> Vec<(&'c str, TyId)> {
+    match (cx.defs.get(d.0 as usize), cx.adt(d)) {
+        (Some(Some(Def::Adt(a))), _) => {
+            (a.fields.iter()).map(|f| (f.name.as_str(), f.ty)).collect()
+        }
+        (_, Some(a)) => a.fields.iter().map(|f| (f.name.as_str(), f.ty)).collect(),
+        _ => vec![],
+    }
+}
+
+/// The parameter types of function `f`, without `this`, and what it returns, as [`fields`].
+pub(super) fn signature(cx: &Ctx, f: DefId) -> (Vec<TyId>, TyId) {
+    let info = cx.fn_info(f);
+    match cx.defs.get(f.0 as usize) {
+        Some(Some(Def::Fn(d))) => {
+            let this = usize::from(info.this.is_some());
+            (d.params.iter().skip(this).map(|p| p.ty).collect(), d.ret)
+        }
+        _ => (info.params.iter().map(|p| p.ty).collect(), info.ret),
+    }
+}
+
+/// The types of the values code can get from one of type `t` held as `any`: its elements,
+/// payloads and fields, what it or a method of it returns, what a promise settles with, and what
+/// a class of std's holds (its type arguments).
+pub(super) fn parts(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
+    let (parts, args) = match cx.ty.kind(t).clone() {
+        TyKind::Array(e) | TyKind::Option(e, _) => return vec![e],
+        TyKind::Tuple(p) => return p,
+        TyKind::Map(k, v) | TyKind::Promise(k, v) => return vec![k, v],
+        TyKind::FnPtr { ret, .. } => return vec![ret],
+        TyKind::Adt(d, args) => {
+            let mut parts: Vec<TyId> = vec![];
+            if let Some(e) = cx.enum_info(d) {
+                parts.extend(e.variants.iter().flat_map(|v| v.payload.iter().copied()));
+            } else if let Some(a) = cx.adt(d) {
+                // Node lists no keys for std's classes, whose fields are its own.
+                if a.kind == AdtKind::Class && super::std_def(cx, d) {
+                    return args;
+                }
+                parts.extend(fields(cx, d).into_iter().map(|(_, t)| t));
+                parts.extend((methods(cx, a).into_iter()).map(|(_, m)| signature(cx, m).1));
+            }
+            (parts, args)
+        }
+        _ => return vec![],
+    };
+    (parts.into_iter())
+        .map(|p| match args.is_empty() {
+            true => p,
+            false => cx.subst(p, &args),
+        })
+        .collect()
 }
 
 /// The targets of the program's conversions of an `any` that `keep` selects, as each site
@@ -152,10 +216,23 @@ pub(crate) fn conversions_and_keys(
     let units = collect(cx);
     let callers = callers_of(&units);
     let mut convs = vec![];
+    let any_written: Vec<_> = (units.iter())
+        .flat_map(|(d, u)| {
+            let std = super::std_def(cx, *d);
+            // std's writes of a computed key are into its own records and arrays.
+            (u.written.iter()).filter(move |k| !std || k.is_some())
+        })
+        .cloned()
+        .collect();
     for (d, u) in &units {
         for (t, span) in &u.convs {
             if keep(cx, *t) {
                 convs.push((*d, *t, 0, *span));
+            }
+        }
+        for t in super::taken::targets(cx, &u.held, &any_written) {
+            if keep(cx, t) {
+                convs.push((*d, t, 0, Span::DUMMY));
             }
         }
     }
@@ -214,8 +291,8 @@ fn is_known(cx: &Ctx, t: TyId) -> bool {
                 todo.extend(e.variants.iter().flat_map(|v| v.payload.iter().copied()));
             }
             // What a class of std's has inside is its own.
-            if let Some(a) = cx.adt(d).filter(|_| !super::std_def(cx, d)) {
-                todo.extend(a.fields.iter().map(|f| f.ty));
+            if cx.enum_info(d).is_none() && !super::std_def(cx, d) {
+                todo.extend(fields(cx, d).into_iter().map(|(_, t)| t));
             }
         }
     }
@@ -236,25 +313,16 @@ impl KeySources {
                 break;
             }
             match cx.ty.kind(t).clone() {
-                TyKind::Array(e) | TyKind::Option(e, _) => todo.push(e),
-                TyKind::Tuple(p) => todo.extend(p),
                 TyKind::Map(..) => out.open = true,
                 TyKind::Param(_) | TyKind::Op(..) => out.params = true,
-                TyKind::Adt(d, args) => {
-                    let mut parts: Vec<TyId> = vec![];
-                    if let Some(e) = cx.enum_info(d) {
-                        parts.extend(e.variants.iter().flat_map(|v| v.payload.iter().copied()));
-                    } else if let Some(a) = cx.adt(d) {
-                        if a.name == "Record" || a.name.ends_with("::Record") {
-                            out.open = true;
-                            out.objects.push(t);
-                            continue;
-                        }
-                        // Node lists no keys for std's classes, whose fields are its own.
-                        if a.kind == AdtKind::Class && super::std_def(cx, d) {
-                            continue;
-                        }
-                        parts.extend(a.fields.iter().map(|f| f.ty));
+                TyKind::Adt(d, _) if cx.enum_info(d).is_none() => {
+                    let Some(a) = cx.adt(d) else { continue };
+                    if a.name == "Record" || a.name.ends_with("::Record") {
+                        out.open = true;
+                        out.objects.push(t);
+                        continue;
+                    }
+                    if a.kind != AdtKind::Class || !super::std_def(cx, d) {
                         let fields_only = a.methods.is_empty();
                         out.shapes.insert(d);
                         // Not one lowering can't evaluate, as with the errors of a function
@@ -263,16 +331,11 @@ impl KeySources {
                             out.objects.push(t);
                         }
                     }
-                    for p in parts {
-                        todo.push(match args.is_empty() {
-                            true => p,
-                            false => cx.subst(p, &args),
-                        });
-                    }
                 }
                 TyKind::Dyn(..) if cx.dynamic(t).is_none() => out.ifaces = true,
                 _ => {}
             }
+            todo.extend(parts(cx, t));
         }
         out.objects.sort_unstable_by_key(|t| t.0);
     }
