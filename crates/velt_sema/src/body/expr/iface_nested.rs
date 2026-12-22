@@ -697,7 +697,8 @@ impl FnCx<'_, '_> {
     /// `let <iface hoisted k> = e` (appended to `stmts`), named by the result.
     pub(super) fn bind_hoisted(&mut self, e: &ast::Expr, stmts: &mut Vec<hir::Stmt>) -> ast::Expr {
         let h = self.expr(e, None, Want::Move);
-        let name = format!("<iface hoisted {}>", stmts.len());
+        // Apart from every other in the function: a target bound twice, by nested calls, names both.
+        let name = format!("<iface hoisted {}>", self.f.locals.len());
         let (ty, span) = (h.ty, h.span);
         let l = self.new_local(&name, ty, true, span, LocalKind::Temp);
         let scope = self.f.scopes.last_mut().expect("ICE: no scope");

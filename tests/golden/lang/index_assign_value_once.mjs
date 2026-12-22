@@ -138,3 +138,32 @@ show((table.rows[0].cells[table.next] = 5));
 show((table.grid[table.zero][0] = table.swap() + 5));
 show((table.grid[table.next][table.zero] += 10));
 show((table.byName["a"].pair[0][table.swap()] = 4));
+
+// `??=`, `||=` and `&&=` read their target and write it: a getter in it runs once, as a statement
+// and as a value.
+class Counted {
+  cells = [0, 2, 0];
+  reads = 0;
+  get next() {
+    this.reads++;
+    return 0;
+  }
+  get list() {
+    this.reads += 10;
+    return this.cells;
+  }
+  replace() {
+    this.cells = [7, 8, 9];
+    return 1;
+  }
+}
+
+const counted = new Counted();
+const original = counted.cells;
+counted.cells[counted.next] ||= 4;
+counted.cells[(counted.next + 1) % 3] &&= 5;
+counted.list[2] ||= 6;
+console.log(original, counted.reads);
+counted.cells[counted.replace()] &&= counted.next + 9;
+console.log(original, counted.cells, counted.reads);
+console.log((counted.list[counted.next] &&= 3), counted.cells, counted.reads);
