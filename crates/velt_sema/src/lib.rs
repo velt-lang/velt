@@ -478,12 +478,11 @@ fn check_renaming(
     let stage = std::cell::Cell::new(units::Stage::Both);
     // std's modules first, which std's unit is checked over alone, then the app's.
     let mut order = (opts.units && units::stage2()).then(|| units::Order::of(modules, root));
+    let found = [null_proto, record_accessors, ctor_reads, gen_throw];
     // Where std's unit is kept on disk, when it is (`units::disk`): not for a program that
     // changes what std's stage makes of std.
     let disk = (order.as_ref())
-        .and_then(|_| {
-            units::disk::path(opts, [null_proto, record_accessors, ctor_reads, gen_throw])
-        })
+        .and_then(|_| units::disk::path(opts, found))
         .filter(|_| {
             !units::disk::shaped_by_program(input, &brands, &global_ns, std_facts.as_ref())
         });
@@ -506,7 +505,6 @@ fn check_renaming(
         cx.wasm32 = opts.wasm32;
         cx.lazy.jit = opts.jit;
         cx.lazy.check_only = opts.check_only;
-        let found = [null_proto, ctor_reads, record_accessors, gen_throw];
         std_known::install(cx, loads, opts, (input, &brands, &global_ns, found));
         generating::install(cx, gen, generator.as_ref());
         cx.stack_budget = stack_budget;

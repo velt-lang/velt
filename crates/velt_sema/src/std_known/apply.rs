@@ -7,7 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::file::{Record, CLOSED, SKIPS};
 use super::{set_modes, tag, StdKnown};
 use crate::ctx::{Ctx, Item};
-use crate::defs::{BodyState, DeclaredThrows, DefInfo};
+use crate::defs::{BodyState, DeclaredThrows, DefInfo, RetSource};
 use crate::hir::{DefId, TyId, TyKind};
 use crate::{CheckOptions, Loads, SourceModule};
 
@@ -248,6 +248,26 @@ fn is_extended(cx: &mut Ctx, table: &StdKnown, id: u16) -> bool {
 /// Can the check do without std function `d`'s body?
 pub(crate) fn skips(cx: &Ctx, d: DefId) -> bool {
     cx.std_known.skips.contains_key(&d)
+}
+
+/// Leaves out of `refs`, from `from` on what the live code of definition `d` calls, the functions
+/// the check can do without, when `d` is std's: they stay unchecked. The program's own calls of
+/// one have its body checked (`returns::ret_of`), as has one whose result comes from its body.
+pub(crate) fn leave_out(cx: &Ctx, d: DefId, refs: &mut Vec<DefId>, from: usize) {
+    let module = match &cx.info[d.0 as usize] {
+        DefInfo::Fn(f) => f.module,
+        DefInfo::Global(g) => g.module,
+        _ => return,
+    };
+    if !cx.std_known.on || !cx.modules[module].is_std {
+        return;
+    }
+    let written = |r: DefId| {
+        let known = |f: &crate::defs::FnInfo<'_>| matches!(f.ret_source, RetSource::Known);
+        cx.try_fn(r).is_some_and(known)
+    };
+    let called = refs.split_off(from);
+    refs.extend((called.into_iter()).filter(|&r| !(skips(cx, r) && written(r))));
 }
 
 /// Gives the functions whose bodies were not checked the modes theirs would have

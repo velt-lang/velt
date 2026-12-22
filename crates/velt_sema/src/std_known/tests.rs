@@ -278,13 +278,30 @@ fn a_program_that_brings_code_std_runs_is_checked_with_the_bodies() {
     ] {
         assert_eq!(skipped(src, &known), Vec::<String>::new(), "{why}");
     }
-    // A class of the program that extends one of std's: what calls its methods is looked at.
-    let src = "import { Base } from \"velt/probe\";\nclass Mine extends Base { step(): number { return 1; } }\nfunction main() { console.log(new Mine().twice()); }";
-    let some = skipped(src, &known);
-    assert!(has(&some, "plain") && has(&some, "callsOne"), "{some:?}");
-    for name in ["usesBase", "Base.step", "Base.twice"] {
-        assert!(has(&all, name), "{name}: {all:?}");
-        assert!(!has(&some, name), "{name}: {some:?}");
+    // A class of the program that extends one of std's, wherever it is declared: what calls its
+    // methods is looked at.
+    let import = "import { Base } from \"velt/probe\";\n";
+    let body = "{ step(): number { return 1; } }";
+    for (why, src) in [
+        (
+            "a class of the module",
+            format!("class Mine extends Base {body}\nfunction main() {{ console.log(new Mine().twice()); }}"),
+        ),
+        (
+            "a class of a function",
+            format!("function main() {{ class Mine extends Base {body}\n console.log(new Mine().twice()); }}"),
+        ),
+        (
+            "a class expression",
+            format!("function main() {{ const Mine = class extends Base {body};\n console.log(new Mine().twice()); }}"),
+        ),
+    ] {
+        let some = skipped(&format!("{import}{src}"), &known);
+        assert!(has(&some, "plain") && has(&some, "callsOne"), "{why}: {some:?}");
+        for name in ["usesBase", "Base.step", "Base.twice"] {
+            assert!(has(&all, name), "{name}: {all:?}");
+            assert!(!has(&some, name), "{why}: {name}: {some:?}");
+        }
     }
 }
 

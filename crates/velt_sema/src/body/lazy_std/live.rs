@@ -413,12 +413,7 @@ fn walk_set(cx: &mut Ctx) {
                 pending.push(d);
                 continue;
             }
-            // What std's code calls whose body can't matter to the program stays unchecked.
-            if !program_code(cx, d) {
-                let called = w.refs.split_off(refs);
-                let looked = called.into_iter().filter(|&r| !unlooked(cx, r));
-                w.refs.extend(looked);
-            }
+            crate::std_known::leave_out(cx, d, &mut w.refs, refs);
             roots::forget_own_atomic(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);
             let program = program_code(cx, d);
@@ -444,15 +439,6 @@ fn walk_set(cx: &mut Ctx) {
     }
     // Not checked: a hook waiting, or a definition with no code yet. Walked once it has.
     cx.lazy.live.todo.extend(pending);
-}
-
-/// Can the check do without the body of `d` (`crate::std_known`), a function with its result
-/// written?
-fn unlooked(cx: &Ctx, d: DefId) -> bool {
-    crate::std_known::skips(cx, d)
-        && cx
-            .try_fn(d)
-            .is_some_and(|f| matches!(f.ret_source, crate::defs::RetSource::Known))
 }
 
 /// Record the `noteStdUse` names a walk found, and the definitions whose `if (stdUsed(name) …)`
