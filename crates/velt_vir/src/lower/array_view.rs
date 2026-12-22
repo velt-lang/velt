@@ -424,8 +424,11 @@ impl FnLower<'_, '_> {
             }
             ViewFlush::Slots(at) => {
                 for i in at {
+                    let seen = self.view_field(&v, e, "seen");
+                    let kept = self.extras_aside((&seen, t), &i, e);
                     let i = ty::USize::arg(i);
                     _ = hooks::array_view_flush_at(self, [e], view(), i).emit(self);
+                    self.extras_restore(kept);
                 }
             }
         }
