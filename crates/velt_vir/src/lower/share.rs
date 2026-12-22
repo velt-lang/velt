@@ -147,9 +147,9 @@ impl FnLower<'_, '_> {
 
     /// `Glue::DynShare`: the data pointer of another reference to an interface value's data. A
     /// counted value (class object, boxed value) and the shared box of a value that never changes
-    /// in place (any_borrowed.rs) are retained; a function value (and, in a program with a lock
-    /// set, such a value) gets a new box holding a share of it (part by part); anything else is
-    /// recorded so the next pass counts it.
+    /// in place (any_borrowed.rs) are retained; a function value whose box isn't shared (its
+    /// environment is traced, or the program has a lock set) gets a new box holding a share of
+    /// it (part by part); anything else is recorded so the next pass counts it.
     pub(super) fn dyn_share_body(&mut self, data: vir::Local, ty: TyId) {
         self.cx.note_share(ty);
         let d = Operand::Copy(Place::local(data));
@@ -158,8 +158,14 @@ impl FnLower<'_, '_> {
             self.retain_of(c, ty);
             d
         } else if self.cx.shared_dyn_box(ty) {
-            // It never changes in place: its box is shared (any_borrowed.rs).
+            // It never changes in place: its box is shared (any_borrowed.rs). The immortal
+            // `undefined` (`Cx::undefined_box`) has no count: the copy is the same pointer.
+            let skip = self.unless_undefined_box(d.clone(), ty);
             self.retain(d.clone());
+            if let Some(done) = skip {
+                self.goto(done);
+                self.switch_to(done);
+            }
             d
         } else if matches!(
             self.cx.share_kind(ty),
