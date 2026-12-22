@@ -120,7 +120,7 @@ impl FnCx<'_, '_> {
             if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
                 self.cx.glue_bodies.insert(d);
             }
-            // In a closure whose function type allows no `any` error, the error leaves only to
+            // In a closure whose function type can take no `any` error, the error leaves only to
             // a `catch` in it; else it is reported as uncaught where it is thrown, as in a
             // program that converts no throwing function (`any_threw_check`): such a closure
             // compiles as it does there.
@@ -140,7 +140,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Does the error type `t` a closure is checked against leave out `any` (a function type
-    /// written without `throws`, whose inferred errors can't include it, or one whose `throws`
+    /// written without `throws`, before its inferred errors include it, or one whose `throws`
     /// names other types)?
     pub(crate) fn allows_no_any(&mut self, t: TyId) -> bool {
         let Some(any) = self.cx.any_type() else {
