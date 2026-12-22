@@ -320,6 +320,7 @@ impl FnCx<'_, '_> {
         // `x as object` of an unbounded `T` (issue #926): checked at run time.
         self.object_view_cast(inner, target, span)
             .or_else(|h| self.try_coerce(h, target))
+            .or_else(|h| self.set_as_fns(h, target, true))
             .or_else(|h| self.literal_union_cast(h, target, span))
             .or_else(|h| self.param_as_object(h, target))
             .or_else(|h| self.param_as_object_part(h, target))

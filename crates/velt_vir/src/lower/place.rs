@@ -52,6 +52,9 @@ impl FnLower<'_, '_> {
     ) -> Operand {
         let bty = self.sub(base.ty);
         let write = std::mem::take(&mut self.owner_write);
+        if self.cx.is_set_fn(bty, index) {
+            return self.set_fn_read(base, bty);
+        }
         self.cx.note_proxy_read(bty, index);
         if self.cx.proxiable(bty) {
             return match self.is_unit_field(bty, index) {

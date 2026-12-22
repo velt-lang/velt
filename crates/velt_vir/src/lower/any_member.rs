@@ -357,6 +357,12 @@ impl FnLower<'_, '_> {
             self.switch_to(next);
             return;
         }
+        if self.cx.is_overload_set(t) {
+            let f = self.set_as_any(v, t);
+            let f = self.take_owned(f);
+            self.assign(out.clone(), Rvalue::Use(f));
+            return;
+        }
         // An object type is one counted object when the program writes through `any`
         // (`any_set`), so the box holds the object itself, not a copy.
         let any = self.cx.any_ty();
