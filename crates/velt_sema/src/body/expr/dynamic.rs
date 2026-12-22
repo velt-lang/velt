@@ -564,6 +564,11 @@ impl FnCx<'_, '_> {
                 Err(back) => h = back,
             }
         }
+        // A generator a function held as `any` returned (dynamic_generator.rs).
+        let h = match self.dynamic_generator(h, exp) {
+            Ok(g) => return g,
+            Err(back) => back,
+        };
         self.note_dynamic_iface(exp, span);
         self.note_object_fill(exp);
         self.note_fn_views(exp, span);

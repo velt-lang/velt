@@ -7,7 +7,8 @@
 # (tests/tscompat-oracle), the benchmarks' instruction counts against the last accepted ones
 # (bench/nightly.sh), the build-speed yardstick (bench/compile/scale/yardstick.py), the
 # WebAssembly goldens on Windows and macOS, every golden by units (`golden-units`, `VELT_UNITS=2`,
-# #2943, in shards, and the goldens of overrides and classes with `VELT_UNITS=1`), and the
+# #2943, in shards, and the goldens of overrides and classes with `VELT_UNITS=1`; one issue per
+# golden that fails, `golden-units-report`), and the
 # deletion of superseded build caches
 # (`cache-prune`). At 05:07 UTC, when the macOS runners are less busy, a second run
 # has only the timing-sensitive tests, run many times on Windows and macOS (`flake`). A manual run
@@ -415,6 +416,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
+      # Each leg's output goes to units-<shard>.log (the shard `1/8` as `1of8`, `one context` as
+      # `one-context`), kept when the leg fails, for `golden-units-report`. Until the goldens run
+      # it says so: a leg that fails before them (checkout, setup, zig) is still filed.
+      - name: a log until the goldens run
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/units"
+          s="${SHARD/\//of}"
+          log="$RUNNER_TEMP/units/units-${s// /-}.log"
+          echo "UNITS_LOG=$log" >> "$GITHUB_ENV"
+          echo "golden-units ($SHARD) failed before its goldens ran: the run's log has the failed step." > "$log"
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
         with:
@@ -429,13 +442,91 @@ jobs:
         env:
           VELT_UNITS: "2"
           VELT_GOLDEN_SHARD: ${{ matrix.shard }}
-        run: VELT_GOLDEN_REPORT="$GITHUB_STEP_SUMMARY" cargo test --workspace --test golden
+        run: |
+          set -o pipefail
+          VELT_GOLDEN_REPORT="$GITHUB_STEP_SUMMARY" cargo test --workspace --test golden 2>&1 | tee "$UNITS_LOG"
       - name: the goldens of overrides and classes by units in one context
         if: matrix.shard == 'one context'
         env:
           VELT_UNITS: "1"
           VELT_GOLDEN: override,virtual,abstract,super,getter,extends,async_dispatch,subclass,inherit
-        run: VELT_GOLDEN_REPORT="$GITHUB_STEP_SUMMARY" cargo test --workspace --test golden
+        run: |
+          set -o pipefail
+          VELT_GOLDEN_REPORT="$GITHUB_STEP_SUMMARY" cargo test --workspace --test golden 2>&1 | tee "$UNITS_LOG"
+      - name: keep the log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          # Shard names hold `/`, which an artifact's name can't.
+          name: golden-units-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/units
+          if-no-files-found: ignore
+
+  # One issue per golden that failed by units on main (scripts/golden-units-failures.py reads the
+  # failed legs' logs): an open issue carrying the golden's marker gets a comment, else an issue
+  # "By units: <golden>" is opened ("By units, passes now: <golden>" for a golden listed `units`
+  # that passed). A failed leg whose log names no golden (a build error, a step before the
+  # goldens) is filed under the leg's name.
+  golden-units-report:
+    needs: golden-units
+    if: ${{ !cancelled() && needs.golden-units.result == 'failure' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/golden-units-failures.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: golden-units-*
+          path: units
+          merge-multiple: true
+      - run: python3 -I scripts/golden-units-failures.py units > failures.jsonl
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const run = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const rows = fs.readFileSync('failures.jsonl', 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+            // One issue per golden, its legs together (a golden fails in one shard; the one-context
+            // leg runs some goldens a second time).
+            const byId = new Map();
+            for (const r of rows) {
+              const id = r.golden ?? `golden-units (${r.shard})`;
+              const t = byId.get(id) ?? { shards: [], excerpts: [], passes: true };
+              t.shards.push(r.shard);
+              t.passes = t.passes && r.passes;
+              t.excerpts.push(`${r.shard}:\n\`\`\`\n${r.excerpt.replace(/```/g, '~~~').slice(0, 4000)}\n\`\`\``);
+              byId.set(id, t);
+            }
+            if (byId.size === 0) return;
+            const open = (await github.paginate(github.rest.issues.listForRepo, { ...context.repo, state: 'open', per_page: 100 }))
+              .filter(i => !i.pull_request);
+            for (const [id, t] of byId) {
+              const marker = `<!-- units: ${id} -->`;
+              const existing = open.find(i => (i.body ?? '').includes(marker));
+              const what = t.passes ? 'is listed `units` in golden_known_failing.txt but passed by units' : 'failed by units';
+              const body = `\`${id}\` ${what} (\`golden-units\`, ${t.shards.join(', ')}) in the nightly after ${context.sha.slice(0, 7)}: ${run}\n\n${t.excerpts.join('\n\n')}`;
+              const advice = t.passes
+                ? 'Take the golden\'s `units` entry off golden_known_failing.txt and close this issue with that change.'
+                : 'A golden that passes as one program and fails by units (`VELT_UNITS=2`, #2943) is a bug in checking std and the program apart: fix it, or list the golden `units` in golden_known_failing.txt with this issue.';
+              if (existing) {
+                await github.rest.issues.createComment({ ...context.repo, issue_number: existing.number, body });
+                core.info(`${id}: commented on #${existing.number}`);
+              } else {
+                const created = await github.rest.issues.create({
+                  ...context.repo,
+                  title: t.passes ? `By units, passes now: ${id}` : `By units: ${id}`,
+                  labels: t.passes ? [] : ['kind:bug'],
+                  body: `${marker}\n${body}\n\n${advice}`,
+                });
+                core.info(`${id}: opened #${created.data.number}`);
+              }
+            }
 
   # The differential test of C structs by value natively on each convention CI can run but the
   # pull request gate doesn't (Windows runners are scarce, #2901): Win64, Apple's arm64 variant,
@@ -537,13 +628,19 @@ jobs:
           tools: "false"
       - name: valgrind
         run: sudo apt-get update -q && sudo apt-get install -y -q valgrind
+      # The benchmarks are compiled with the pinned zig's clang, as an installed velt compiles.
+      - uses: ./.github/actions/zig
+        with:
+          working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+      # Counts of one clang say nothing about another's: the key names it. It starts unlike the
+      # runner's clang's (`bench-baseline-`), which a branch from before restores by prefix.
       - name: restore the baseline
         id: baseline
         uses: actions/cache/restore@v4
         with:
           path: bench-baseline.tsv
-          key: bench-baseline-${{ github.run_id }}-${{ github.sha }}
-          restore-keys: bench-baseline-
+          key: bench-zig-baseline-${{ github.run_id }}-${{ github.sha }}
+          restore-keys: bench-zig-baseline-
       - name: bench/nightly.sh
         id: bench
         env:
@@ -572,7 +669,7 @@ jobs:
       - uses: actions/cache/save@v4
         with:
           path: bench-baseline.tsv
-          key: bench-baseline-${{ github.run_id }}-${{ github.sha }}
+          key: bench-zig-baseline-${{ github.run_id }}-${{ github.sha }}
       - name: report the failure
         # Only a run on main speaks for main: a dispatch on a branch files nothing.
         if: failure() && steps.bench.outcome == 'failure' && github.ref == 'refs/heads/main'

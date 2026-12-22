@@ -1,0 +1,24 @@
+two 1,2,3 33
+owned second 1,2,3 33
+closure 1,2,3 33
+held closure 1,2,3 33
+held twice 1,2,3 33
+part 1,2,3 33
+whole and part 7,832
+receiver 3ab2zz3
+three ab2ab2q3
+stored ab2zz3
+element ab2zz3 7,832
+param 1,2,3 33
+pick 1,2,3 33 1,2,3 43 1,2,3 33 1,2,3 43 1,2,3 33 1,2,3 33
+new 1,2,333
+rest 1,2,333
+async 1,2,333
+called closure 1,2,333
+called held 1,2,333
+string long text long text long text long text long text long text long text long text long text 48
+narrowed 1,2,3 33
+tuple 1,2,3 33 4 33
+loop 1,2,3,0 431,2,3,1 43
+alias 1,2,3 33
+try 1,2,3 33

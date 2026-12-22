@@ -1,0 +1,28 @@
+// An async function written through `any` into a member whose function type is written in another
+// place (#5444): its promise rejects into the caller's `catch`, as the function's own does.
+type Load = (n: number) => Promise<number>;
+type Holder = { load?: (n: number) => Promise<number> };
+
+const load: Load = async (n: number): Promise<number> => {
+  if (n > 5) throw new Error("e" + n);
+  return n;
+};
+
+function put(h: any, f: any): void {
+  h.load = f;
+}
+
+async function main(): Promise<void> {
+  const h: Holder = {};
+  put(h, load);
+  console.log(await h.load!(1));
+  try {
+    console.log(await h.load!(9));
+  } catch (e) {
+    console.log("caught " + e);
+  }
+  put(h, async (n: number): Promise<number> => n * 2);
+  console.log(await h.load!(9));
+}
+
+main();
