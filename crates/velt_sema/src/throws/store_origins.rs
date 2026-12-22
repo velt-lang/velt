@@ -66,6 +66,11 @@ impl StoreOrigins {
         self.own_sites = false;
     }
 
+    /// The members recorded, to name their definitions as this check does (`fn_types::rename`).
+    pub(super) fn members_mut(&mut self) -> impl Iterator<Item = &mut Portable> {
+        self.by_site.values_mut().flatten().map(|(p, ..)| p)
+    }
+
     /// What is added from now on goes to the sites a structural match found (`on`), or not:
     /// the previous setting. Those are the sites of a shape unless they are the value's own.
     pub(super) fn by_shape(&mut self, on: bool) -> bool {
