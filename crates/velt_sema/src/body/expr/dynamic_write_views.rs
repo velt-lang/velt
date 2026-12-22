@@ -21,6 +21,18 @@ use crate::defs::{is_setter_key, key_member_name, AdtInfo};
 use crate::hir::{AdtKind, DefId, TyId, TyKind};
 use crate::throws::any_calls::{larger_than, std_class, MAX_TYPES, MAX_TYPE_SIZE};
 
+/// The array methods that store a value they are given in an array.
+const ELEMENT_METHODS: [&str; 8] = [
+    "push",
+    "unshift",
+    "splice",
+    "fill",
+    "concat",
+    "with",
+    "toSpliced",
+    "of",
+];
+
 /// The members the program writes and calls through `any`.
 struct Uses {
     /// The names it writes.
@@ -62,6 +74,11 @@ impl Uses {
         self.any_write || self.writes.contains(member)
     }
 
+    /// May it store a value in an array through a method called through `any`?
+    fn stores_elements(&self, cx: &Ctx) -> bool {
+        ELEMENT_METHODS.iter().any(|m| self.calls(cx, m))
+    }
+
     fn calls(&self, cx: &Ctx, member: &str) -> bool {
         self.calls && (self.any_call || cx.method_facts.glue_keys.contains(member))
     }
@@ -97,7 +114,7 @@ pub(super) fn note(cx: &mut Ctx) {
                 work.push(*ret);
             }
             TyKind::Array(e) => {
-                if uses.any_write {
+                if uses.any_write || uses.stores_elements(cx) {
                     stored.push(*e);
                 }
                 work.push(*e);
@@ -108,7 +125,12 @@ pub(super) fn note(cx: &mut Ctx) {
                 }
                 work.extend(args);
             }
-            TyKind::Adt(d, args) if std_class(cx, *d) => work.extend(args),
+            // What a call of one of its methods takes (`Map.set`, `Set.add`); what it holds is its
+            // type arguments.
+            TyKind::Adt(d, args) if std_class(cx, *d) => {
+                called_params(cx, *d, args, &uses, &mut stored);
+                work.extend(args);
+            }
             TyKind::Adt(d, args) if cx.adt(*d).is_some() => {
                 members(cx, *d, args, &uses, &mut stored, &mut work);
             }
@@ -243,12 +265,6 @@ fn members(
     let fields: Vec<(TyId, bool)> = (a.fields.iter())
         .map(|f| (f.ty, !f.readonly && uses.writes(&f.name)))
         .collect();
-    let called: Vec<DefId> = (a.methods.iter())
-        .filter(|(key, m)| {
-            !m.is_static && !is_setter_key(key) && uses.calls(cx, key_member_name(key))
-        })
-        .map(|(_, m)| m.def)
-        .collect();
     let class = a.kind == AdtKind::Class;
     let base = a.base.filter(|_| class);
     let setters: Vec<DefId> = (a.methods.iter())
@@ -271,13 +287,30 @@ fn members(
             stored.push(at(cx, p));
         }
     }
+    called_params(cx, d, args, uses, stored);
+    if let Some(b) = base {
+        work.push(at(cx, b));
+    }
+}
+
+/// The types of the parameters of the methods of `d` at `args` that `uses` calls, to `stored`.
+fn called_params(cx: &mut Ctx, d: DefId, args: &[TyId], uses: &Uses, stored: &mut Vec<TyId>) {
+    let Some(a) = cx.adt(d) else {
+        return;
+    };
+    let called: Vec<DefId> = (a.methods.iter())
+        .filter(|(key, m)| {
+            !m.is_static && !is_setter_key(key) && uses.calls(cx, key_member_name(key))
+        })
+        .map(|(_, m)| m.def)
+        .collect();
     for m in called {
         let params: Vec<TyId> = cx.fn_info(m).params.iter().map(|p| p.ty).collect();
         for p in params {
-            stored.push(at(cx, p));
+            stored.push(match args.is_empty() {
+                true => p,
+                false => cx.subst(p, args),
+            });
         }
-    }
-    if let Some(b) = base {
-        work.push(at(cx, b));
     }
 }

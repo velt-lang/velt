@@ -36,6 +36,9 @@ pub(crate) struct FnViews {
     /// in `read<T>`): the module of the first one. Its instantiations are found once every body
     /// is checked ([`make_fn_views`]).
     pub generic: Option<usize>,
+    /// A conversion function calls std's generator helpers (`dynamic_generator.rs`), which no
+    /// code before it reached: their bodies are to be checked.
+    pub generators: bool,
 }
 
 impl FnViews {
@@ -143,6 +146,10 @@ pub(crate) fn make_dynamic_impls(cx: &mut Ctx) {
     super::iface_adapt_dynamic::make_dynamic_iface_adapters(cx);
     crate::object_ifaces::make_dynamic_object_impls(cx);
     make_fn_views(cx);
+    // Before the passes that see every body (`lazy_std::finish_live`).
+    if std::mem::take(&mut cx.fn_views.generators) {
+        crate::body::lazy_std::reach(cx);
+    }
 }
 
 /// Make the conversion function of every function type noted (module docs), and of those the
@@ -257,6 +264,6 @@ fn make_view(cx: &mut Ctx, t: TyId, module: usize, span: Span) -> Option<DefId> 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     FnViews {
-        made, pending, generic,
+        made, pending, generic, generators,
     }
 }

@@ -252,8 +252,10 @@ impl FnLower<'_, '_> {
     ) {
         // Kept as an `any` (a call through `any` boxes its result here): a sync-or-async
         // result's promise runs now, as at a call that keeps the union (async_fn/lazy_union.rs).
+        // So does an async function's promise, which nobody may await (`f()` as a statement).
         if !self.dead() {
             self.start_union_promises(&v, t);
+            self.start_promise(&v, t);
         }
         if self.cx.is_dynamic(t) {
             self.assign(out.clone(), Rvalue::Use(v));

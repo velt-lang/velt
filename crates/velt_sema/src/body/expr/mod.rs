@@ -129,6 +129,7 @@ pub(crate) mod await_value;
 mod checked_key;
 mod delete_optional;
 mod dynamic_fn_throws;
+mod dynamic_generator;
 mod error_message;
 mod error_slots;
 mod error_view;

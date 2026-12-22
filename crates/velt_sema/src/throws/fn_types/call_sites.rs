@@ -134,7 +134,8 @@ impl Ctx<'_> {
     /// A value held as `any` called as function type `exp` (`dynamic_as_fn`), whose result is a
     /// `Promise<T>` written without an error type: the promise its call returns may reject
     /// with anything, so that site takes `any`'s error, as a call through `any` throws it
-    /// (#4871). Seeded at each check, as the wrapper is made in each.
+    /// (#4871), and so does the site of a `Generator<T>` in a program whose calls through `any`
+    /// throw. Seeded at each check, as the wrapper is made in each.
     pub(crate) fn seed_dynamic_rejection(&mut self, exp: TyId) {
         let Some(any) = self.any_type() else {
             return;
@@ -142,9 +143,13 @@ impl Ctx<'_> {
         let TyKind::FnPtr { ret, .. } = *self.ty.kind(exp) else {
             return;
         };
-        let Some(e) = self.ty.promise_error(ret) else {
+        let Some(e) = self.rejection_error(ret) else {
             return;
         };
+        // A generator's errors are only what a function the program converts throws.
+        if self.ty.promise_error(ret).is_none() && !self.any_calls_flagged() {
+            return;
+        }
         if self.error_outside(Some(e), Some(any)).is_none() {
             return;
         }
