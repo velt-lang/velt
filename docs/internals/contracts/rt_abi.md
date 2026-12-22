@@ -264,14 +264,19 @@ its slot in its owner's tracked set, or all ones (`UNTRACKED`) in none. Allocati
 `UNTRACKED` and zeroes the payload (a collection may reach the object through a field before its
 constructor has written the others). Its release is the plain one with no other mark in the count
 word: a count of 1 is the last reference; any other is decremented, and an object found
-`UNTRACKED` then joins the running owner's set through `cycleAdopt(obj, desc)` (cold, may
-collect). Its free, and a transfer that moves it in place to another task, empties its slot
+`UNTRACKED` then joins the running owner's set through `cycleAdopt(obj, desc)` (cold; it notes
+that a collection is due and never collects). A due collection starts in `cycleSafepoint()`,
+called before the allocation of each `new` of a tracked class in the program's own code (never
+std's). Code of the program that a drop runs (a dispose hook, the close of an embedded generator)
+is called between `cycleHold()` and `cycleUnhold()`, also when a panic leaves it: no collection
+starts in between. Its free, and a transfer that moves it in place to another task, empties its slot
 inline: the slot's first word (its object) is set to 0, and a moved object's slot word to
 `UNTRACKED`. A slot is four words: object, descriptor, a count used by collections, and the set.
 The collector finds a child's descriptor by its trace glue in the program's table
 (`cycleTableSet(at, n)`: `n` pairs `(trace, descriptor)` sorted by trace). A descriptor is four
-words: trace glue, dispose glue (0: none), field drop glue, free glue; the last three take the
-object as one 64-bit word.
+words: trace glue, dispose glue (0: the class has no `[Symbol.dispose]()`), field drop glue, free
+glue; the last three take the object as one 64-bit word. Not tracked, so a cycle through only such
+blocks stays allocated: cycles.md "What stays allocated".
 
 **The vtable word.** An object whose class has a vtable (its first field, which `Callee::Virtual`
 calls and the drop glue of a class with subclasses read; hir_encodings.md) gets that word from its

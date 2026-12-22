@@ -260,9 +260,10 @@ export class Map<K, V> implements ReadonlySetLike<K> {
   /** Removes all entries. */
   clear() {
     this.edits++;
-    mapDropEntries(this);
+    // The index first: a value's `[Symbol.dispose]()` that reads the map finds nothing.
     this.slots = [];
     this.shift = 64;
+    mapDropEntries(this);
   }
 
   /**

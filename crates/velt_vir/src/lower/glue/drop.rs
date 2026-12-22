@@ -354,6 +354,13 @@ impl FnLower<'_, '_> {
     /// Run the type's `[Symbol.dispose]()` hook (if it has one) on the value `this` points to (the
     /// object pointer for classes), before its fields are dropped.
     pub(super) fn call_dispose(&mut self, this: Operand, ty: TyId) {
+        self.leave_views(this.clone(), ty);
+        self.call_dispose_hook(this, ty);
+    }
+
+    /// What a value of type `ty` that is a view gives up before its fields drop, which runs no
+    /// code of the program.
+    pub(super) fn leave_views(&mut self, this: Operand, ty: TyId) {
         let TyKind::Adt(d, _) = self.cx.kind(ty) else {
             return;
         };
@@ -361,12 +368,24 @@ impl FnLower<'_, '_> {
         self.proxy_unview(this.clone(), d);
         // A record view leaves it too, and releases its source (record_view.rs).
         if self.cx.record_view(ty) {
-            let r = self.record_place(this.clone());
+            let r = self.record_place(this);
             self.record_view_drop(&r, ty);
         }
+    }
+
+    /// The hook alone (`call_dispose`). It may allocate while the drop it is part of is under way:
+    /// no collection starts until it returns.
+    pub(super) fn call_dispose_hook(&mut self, this: Operand, ty: TyId) {
+        let TyKind::Adt(d, _) = self.cx.kind(ty) else {
+            return;
+        };
         let Some(m) = self.cx.dispose_of(d) else {
             return;
         };
+        self.held_from_collecting(|lw| lw.dispose_hook_call(this, ty, m));
+    }
+
+    fn dispose_hook_call(&mut self, this: Operand, ty: TyId, m: velt_sema::hir::DefId) {
         let targs = self.cx.method_targs(m, ty);
         let fd = self.cx.fn_def(m);
         let (ret, throws) = self.cx.call_sig(fd);

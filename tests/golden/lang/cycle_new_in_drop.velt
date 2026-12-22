@@ -1,0 +1,80 @@
+// check: no leaks
+// Code a drop runs may allocate: a field's `[Symbol.dispose]()`, or the `finally` of a generator
+// the object holds. No collection starts there, though one is due: the object being dropped still
+// lists the fields freed before. Node runs neither at a drop: there is no Node twin.
+class Leaf {
+  back: P | null = null;
+  s = "x";
+}
+
+let closed = 0;
+
+class Closer {
+  [Symbol.dispose](): void {
+    closed++;
+    const l = new Leaf();
+    l.s = "y";
+  }
+}
+
+function* steps(): Generator<number> {
+  try {
+    yield 1;
+    yield 2;
+  } finally {
+    closed++;
+    const l = new Leaf();
+    l.s = "z";
+  }
+}
+
+class P {
+  a: Leaf | null = null;
+  b: Leaf | null = null;
+  c: Closer | null = null;
+  g: Generator<number> | null = null;
+}
+
+const keep: Leaf[] = [];
+
+function make(): P[] {
+  const q: P[] = [];
+  const p = new P();
+  q.push(p);
+  q.push(p);
+  q.pop();
+  // `d` joins a set only when the drop of `p` releases it, after `a` was freed.
+  const d = new Leaf();
+  keep.push(d);
+  q[0].a = new Leaf();
+  q[0].b = d;
+  return q;
+}
+
+function dispose(): void {
+  const q = make();
+  q[0].c = new Closer();
+}
+
+function generator(): void {
+  const q = make();
+  const g = steps();
+  g.next();
+  q[0].g = g;
+}
+
+function run(name: string, one: () => void): void {
+  closed = 0;
+  keep.length = 0;
+  for (let i = 0; i < 9000; i++) {
+    one();
+  }
+  let s = 0;
+  for (const k of keep) {
+    s += k.s.length;
+  }
+  console.log(name, s, closed);
+}
+
+run("dispose", dispose);
+run("generator", generator);

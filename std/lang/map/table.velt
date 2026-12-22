@@ -167,10 +167,11 @@ export function mapMarkLive<K, V>(m: Map<K, V>, moved: u64[]) {
 
 export function mapDropEntries<K, V>(m: Map<K, V>) {
   const next = mapNextSeq(m);
-  arrayTruncate(m.entryKeys, 0);
-  arrayTruncate(m.entryValues, 0);
+  // Empty before a value is released: its `[Symbol.dispose]()` may read the map.
   m._size = 0;
   m.dead = 0;
+  arrayTruncate(m.entryKeys, 0);
+  arrayTruncate(m.entryValues, 0);
   mapSeqTail(m, 0, next);
   m.renumbers++;
 }

@@ -573,7 +573,8 @@ impl FnLower<'_, '_> {
     pub(in crate::lower) fn drop_gen_local(&mut self, place: Place, gen: &GenLocal) {
         let f = self.cx.func(Work::AsyncDrop(gen.def, gen.targs.clone()));
         let a = self.addr(place);
-        self.call(vir::Callee::Func(f), vec![a], None, false);
+        // Its `finally` blocks are code of the program, and the frame may be one a drop drops.
+        self.held_from_collecting(|lw| lw.call(vir::Callee::Func(f), vec![a], None, false));
     }
 
     /// `GeneratorEmbed(call)` outside a `let` it can embed into: the call's generator object.

@@ -279,16 +279,16 @@ restricted to cycle-capable types. The weak core's ephemeron trial ([weak-refs.m
 is this algorithm over one small subgraph; the collector generalizes it to a root set and shares
 its graph code.
 
-**Built:** the collector in std (`std/lang/hooks/cycles.velt`, `cycles_roots.velt`,
-`cycles_table.velt`, `#cycles-owner`), with its tests on hand-built objects (`cycles.test.velt`,
+**Built:** the collector in std (`std/lang/hooks/cycles.velt`, `cycles_collect.velt`,
+`cycles_roots.velt`, `cycles_table.velt`, `#cycles-owner`), with its tests on hand-built objects (`cycles.test.velt`,
 `cycles_test_objects.velt`); the task's set word (`T_CYCLES`) and its collection at the task's end
 in the executor (`sched_cycles.velt`): the executor's object is prebuilt for every program, so it
 reads no fact of the collector and never links it. It zeroes the word at a spawn, tests it when a
 task's root is done and when it finishes (not at every poll), and calls the collector through the
 word after it (`T_CYCLES_END`), which the collector sets with the set. Lowering tracks the
 cycle-capable classes (`boxing/cycles.rs` `tracked_class`) that are not also weakly held,
-lock-set or freezable, whose count words carry other marks; those keep their release, and a cycle
-of them stays allocated.
+lock-set or freezable, whose count words carry other marks, and have no class table; the others
+keep their release, and a cycle of them stays allocated ("What stays allocated" below).
 
 **Tracked sets.** CPython's scheme, without its cost at every allocation: a tracked object joins
 its owner's set (the running task's, or its thread's outside every task) only at its first release
@@ -316,7 +316,7 @@ transfers see the plain count.
 `{ trace, dispose, drop_fields, free }`: the drop glue split where `obj_drop_body`
 (`crates/velt_vir/src/lower/glue/drop.rs`) separates the dispose call from the field drops, and
 `free` knowing the block's size. The weak core's trace function is the descriptor's first field,
-so weak maps work with either.
+so weak maps work with either. A class without a dispose has 0 there.
 
 **Which blocks a collection may touch.** A trial reads every count in its graph and frees what it
 finds dead, so it is sound only while no other thread reads or writes those counts. The rule: *a
@@ -347,9 +347,27 @@ freed.* A wrong "external" only keeps garbage; it never frees a live block.
 - **`RwLock` read mode** shares objects between readers with the lock-set bits; a cycle-capable
   type makes its lock exclusive, so read mode never sees one.
 
-**A collection** runs when the objects that joined a set since its last collection reach the
+**A collection** is due when the objects that joined a set since its last collection reach the
 set's threshold: twice what the last collection left, at least 4,096, so a long-lived graph is
-traversed a bounded number of times however long it lives. It also runs when the task ends (until
+traversed a bounded number of times however long it lives.
+
+*A release never collects.* It may be one of a drop, whose object still lists the fields it freed,
+or of a container's change (`Map.clear`, a replaced record), whose live owner still reaches what it
+released: tracing either reads freed memory. The release only sets a bit, and the next `new` of a
+tracked class in the program's own code collects, before it allocates (`cycleSafepoint`, one
+compare of a thread-local word when nothing is due). There every object is whole or still zero.
+While a drop runs code of the program (a dispose, the `finally` of a dropped generator), which may
+itself allocate, collections are held off (`cycleHold`; an unwind pad lets go after a panic).
+std's own `new`s are no safe points: its hooks allocate where the compiler takes them as running no
+code of the program.
+
+*A `new` may then run any dispose of the program*, which may change any object it reaches. sema
+needs no rule of its own for it: every `new` already counts as code that may replace what a borrow
+without a count reads (`ownership/exclusive` `elems_stay.rs`, `stores.rs`), and a class that a
+dispose or a `finally` writes is never a read-only parameter (`runs_code.rs` `code_written`). A
+release has no such rule, one more reason why it never collects.
+
+It also runs when the task ends (until
 it frees nothing; what is left stays allocated, in no set). At exit, the process collects only
 when `VELT_RC_STATS` is set (leak-checked tests must balance) or when a cycle-capable type has a
 `[Symbol.dispose]()` the program can observe; otherwise it exits with its sets as they are, as
@@ -365,26 +383,43 @@ Node runs no finalizers at exit.
    immortal count is taken as referenced from outside; a collection never writes it.
 4. The objects left are cyclic garbage. Free them in three passes, so a cycle is never seen half
    freed:
-   1. **Pin** each (count + 1) and take it out of the set.
+   1. **Pin** each (count + 1).
    2. **Dispose**: run each one's `[Symbol.dispose]()`, in the order the set holds them
-      (deterministic, unspecified). A dispose sees the other members alive. If a dispose stores
-      a member outside the garbage (resurrection: a count above the pin; a dispose that drops a
-      reference into the garbage, `this.parent = null`, leaves one below it), the program
-      panics, the way Swift traps an object retained during `deinit`.
+      (deterministic, unspecified). A dispose sees the other members alive, and may rewire them,
+      attach new objects or drop references. If any dispose ran, the references of the set are
+      counted again (steps 1 to 3, less the pins). What the disposes attached and is garbage too
+      joins the group, pinned and disposed of in turn. If a member is live now, a dispose stored or
+      moved it outside the garbage (resurrection): the program panics, the way Swift traps an
+      object retained during `deinit`.
    3. **Drop the fields** of each: references to other members only decrement (they are
       pinned); references out of the cycle are ordinary releases. Then free every block.
 
 Releases caused by a collection's own disposes and drops join objects to the set for the next
-collection; a collection never starts inside another. A tracked object is allocated zeroed, so
+collection; a collection never starts inside another. The members keep their slots until they are
+freed, so the releases among them join nothing. A tracked object is allocated zeroed, so
 every field trace glue reads holds a live pointer or 0, even before its constructor has written
 them all. A cycle across two owners' sets (an object that joined its thread's set before `main`'s
 first `await`, in a cycle with one of the task's) is kept until one owner gives its objects up
 (at its task's end), and freed by the other's next collection.
 
+**What stays allocated.** A collection frees a cycle whose every link is a field, an array only
+its owner refers to, a map, record, tuple or uncounted object between objects of tracked classes.
+These cycles are not freed yet (#3119 step D):
+
+| Cycle through | Why |
+|---|---|
+| an array that is shared, which one alias anywhere in the program (`const ks = n.kids`) makes every array of that element type | it is a counted block of its own, in no set: what it holds counts as referenced from outside |
+| a closure's environment (`a.f = () => a.v`) or a captured variable's cell | as above |
+| a class with a table: one with a subclass, one implementing an interface that is used as a type, one whose dispose is also called explicitly or may keep `this` | not tracked |
+| an interface value, `any` or `unknown` | its trace glue reports nothing here |
+| a promise | its frame is not traced |
+| a weakly held, lock-set or freezable class | its count word carries other marks |
+
 **In std.** The collector is written in std next to the weak core it generalizes
 (`std/lang/hooks/weak*.velt`), not in `velt_rt`. Lowering reaches it through std hooks, as it
 reaches the weak core (`crates/velt_common/src/std_hooks/weak_hooks.rs`): `cycleAdopt(obj, desc)`
-at a release that leaves an object in no set shared, `cyclesExit()` at exit, and
+at a release that leaves an object in no set shared, `cycleSafepoint()` at a `new`, `cycleHold()` and `cycleUnhold()` around code a drop runs,
+`cyclesExit()` at exit, and
 `cycleTableSet(at, n)` with the program's descriptors; the executor calls the task's end through
 `T_CYCLES_END`. Like the weak core, it uses the std-only intrinsics for memory at an address
 (`addressLoad`, `addressStore`, `addressAtomic*`) and calls trace glue through `addressCall3`
@@ -564,6 +599,7 @@ its own slots but may be given copies of its keys. Mapping `weak` fields as tran
 |---|---|
 | Uncounted, or counted but not cycle-capable | none: the same code as without the collector |
 | Tracked, shared release of an object in a set | a compare of its slot word |
+| Tracked, a `new` in the program's code | a compare of a thread-local word |
 | Tracked, first shared release | a cold call and a slot |
 | Tracked, freed | a compare and a store into its slot (when it has one) |
 | Tracked, in a collection | its share of the traversal: trace, its slot's count, the frees |

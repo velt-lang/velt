@@ -953,3 +953,36 @@ fn an_object_with_hundreds_of_functions_with_pads_links() {
         "{stderr}"
     );
 }
+
+/// A panic out of a dispose a drop runs lets go of what holds collections off (std's `cycleHold`,
+/// glue/cycle_desc.rs `held_from_collecting`): cyclic garbage made after the catch is collected
+/// while the program runs, not only at its end.
+#[test]
+fn a_caught_dispose_panic_leaves_the_cycle_collector_running() {
+    let dir = test_dir::TestDir::new();
+    let main = r#"
+import { catchVeltPanic } from "velt/zz_unwind";
+
+let disposed = 0;
+class Bad { v = 1; [Symbol.dispose](): void { panic("in dispose"); } }
+class Q { o: Q | null = null; [Symbol.dispose](): void { disposed++; } }
+function bad(): void { const b = new Bad(); console.log(b.v); }
+function junk(): void { const a = new Q(); const b = new Q(); a.o = b; b.o = a; }
+
+function main() {
+  console.log(catchVeltPanic(() => { bad(); }));
+  for (let i = 0; i < 6000; i++) { junk(); }
+  console.log(disposed > 0);
+}
+"#;
+    for args in [&["run"][..], &["run", "--release"][..]] {
+        let out = velt(&dir, main, args);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stdout.starts_with("1\nin dispose"),
+            "{args:?}: {stdout}{stderr}"
+        );
+        assert!(stdout.ends_with("true\n"), "{args:?}: {stdout}{stderr}");
+    }
+}

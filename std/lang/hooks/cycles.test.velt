@@ -4,7 +4,15 @@
 // cycle only one of whose members joined, the threshold, disposes, a ring of a million objects,
 // blocks the collector must leave alone, and sets of other owners. Run by `velt test std/`.
 import { describe, expect, it } from "velt/test";
-import { cycleCollect, cycleCollections, cycleFreed, cycleUntrack } from "velt/lang/hooks/cycles";
+import {
+  cycleCollect,
+  cycleCollections,
+  cycleFreed,
+  cycleHold,
+  cycleSafepoint,
+  cycleUnhold,
+  cycleUntrack,
+} from "velt/lang/hooks/cycles";
 import { RC_FROZEN, RC_IMMORTAL, ld, ld64, st64 } from "velt/lang/hooks/weak_mem";
 import {
   FIRST_THRESHOLD,
@@ -263,11 +271,12 @@ describe("the cycle collector", () => {
     expect(n - trackedCount(set)).toBe(2);
   });
 
-  it("runs a collection by itself once enough objects joined the set", () => {
+  it("runs a collection at a safe point once enough objects joined the set", () => {
     setUp();
     const before = live();
     const runs = cycleCollections();
     for (let i = 0; i < 5000; i++) {
+      cycleSafepoint();
       const [a, b] = pair();
       release(a);
       release(b);
@@ -289,6 +298,7 @@ describe("the cycle collector", () => {
       retain(o);
       release(o);
       release(o);
+      cycleSafepoint();
     }
     expect(cycleCollections() - runs).toBe(0);
     expect(ld(set + TS_NEW) < th).toBe(true);
@@ -308,7 +318,9 @@ describe("the cycle collector", () => {
       kept.push(o);
     }
     const left = trackedCount(set);
-    // The last join reached the threshold: the collection left every object.
+    // The last join reached the threshold: the next safe point's collection left every object.
+    expect(ld(set + TS_NEW)).toBe(th);
+    cycleSafepoint();
     expect(ld(set + TS_NEW)).toBe(0);
     expect(ld(set + TS_THRESHOLD)).toBe(left * 2);
     for (const o of kept) {
@@ -399,7 +411,7 @@ describe("the cycle collector", () => {
     expect(live() - before).toBe(0);
   });
 
-  it("collects when a release inside a drop reaches the threshold", () => {
+  it("collects at the next safe point, never at a release, nor while a drop runs code", () => {
     setUp();
     cycleCollect();
     const before = live();
@@ -416,9 +428,18 @@ describe("the cycle collector", () => {
       fill.push(o);
     }
     const runs = cycleCollections();
-    // x's last release drops its reference to y, which joins the set and starts the collection
+    // x's last release drops its reference to y, which joins the set and reaches the threshold
     // while x's block is still to be freed.
     release(x);
+    expect(cycleCollections() - runs).toBe(0);
+    cycleHold();
+    cycleSafepoint();
+    expect(cycleCollections() - runs).toBe(0);
+    cycleUnhold();
+    cycleSafepoint();
+    expect(cycleCollections() - runs).toBe(1);
+    // Done: the next one waits for the next threshold.
+    cycleSafepoint();
     expect(cycleCollections() - runs).toBe(1);
     release(y);
     for (const o of fill) {

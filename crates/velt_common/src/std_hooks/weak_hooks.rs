@@ -61,9 +61,17 @@ macro_rules! with_weak_hooks {
                 constructs(Weak), prebuilt;
             // cycles.velt: the cycle collector (#3119; design/cycles.md "The collector", rt_abi.md
             // "Cycle collector").
-            /// A tracked object in no set released and still shared: `(obj, descriptor)`, it and
-            /// the objects in no set it reaches join the running owner's set.
+            /// A tracked object in no set released and still shared: `(obj, descriptor)` joins the
+            /// running owner's set. It never collects.
             cycle_adopt => lang_hooks_cycles, "cycleAdopt", sig((usize, usize) -> void), lowered,
+                constructs(Cycles);
+            /// Before a `new` of a tracked class in the program's code: a due collection runs.
+            cycle_safepoint => lang_hooks_cycles, "cycleSafepoint", sig(() -> void), lowered,
+                constructs(Cycles);
+            /// Around code of the program a drop runs: no collection starts in between.
+            cycle_hold => lang_hooks_cycles, "cycleHold", sig(() -> void), lowered,
+                constructs(Cycles);
+            cycle_unhold => lang_hooks_cycles, "cycleUnhold", sig(() -> void), lowered,
                 constructs(Cycles);
             /// The normal end, module state dropped: the root set outside every task collected.
             cycles_exit => lang_hooks_cycles, "cyclesExit", sig(() -> void), lowered,

@@ -4,7 +4,7 @@
 //! word), the glue behind the last three, and the program's table of `(trace glue, descriptor)`
 //! pairs that std's `cycleTableSet` copies and sorts at the start (`entry.rs`).
 //!
-//! A collection frees its garbage in passes (std's cycles.velt `freeAll`): every object's dispose
+//! A collection frees its garbage in passes (std's cycles_collect.velt): every object's dispose
 //! first, then every object's fields, then every block, so no dispose sees a field another
 //! object's drop released. `ObjDrop` does the three for one object; these are its parts.
 
@@ -14,20 +14,21 @@ use super::super::{cint, unit, FnLower, Glue, Work};
 use crate::vir::{
     self, BinOp, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator,
 };
-use velt_sema::hir::{DefId, TyId};
+use velt_sema::hir::{DefId, TyId, TyKind};
 
 impl FnLower<'_, '_> {
-    /// `Glue::CycleDispose`: the dispose step of `ObjDrop` (`call_dispose`): the user's
-    /// `[Symbol.dispose]()` and a view's or record view's own release.
+    /// `Glue::CycleDispose`: the user's `[Symbol.dispose]()`, for a class that has one.
     pub(super) fn cycle_dispose_body(&mut self, obj: vir::Local, ty: TyId) {
-        self.call_dispose(Operand::Copy(Place::local(obj)), ty);
+        self.call_dispose_hook(Operand::Copy(Place::local(obj)), ty);
         self.terminate(Terminator::Return(unit()));
     }
 
-    /// `Glue::CycleFields`: the fields of `ObjDrop`, one after the other, the block kept. A panic
+    /// `Glue::CycleFields`: what a view gives up (`leave_views`), then the fields of `ObjDrop`, one
+    /// after the other, the block kept. A panic
     /// out of a field's drop during a collection is step E's (cycles.md).
     pub(super) fn cycle_fields_body(&mut self, obj: vir::Local, ty: TyId) {
         let p = Place::local(obj);
+        self.leave_views(Operand::Copy(p.clone()), ty);
         let tys = self.cx.adt_field_tys(ty);
         for (i, t) in tys.into_iter().enumerate() {
             self.drop_field(&p, ty, i as u32, t, None);
@@ -63,6 +64,38 @@ impl FnLower<'_, '_> {
         .emit(self);
     }
 
+    /// Before the allocation of a `new` of class `ty`: std's `cycleSafepoint`, where a collection
+    /// that is due runs. Only a `new` in the program's own code: std's hooks allocate too, in
+    /// places sema takes as running no code of the program (`intrinsic_code.rs`).
+    pub(in crate::lower) fn cycle_safepoint(&mut self, ty: TyId) {
+        if self.dead() || !self.cx.tracked_class(ty) || self.in_std() {
+            return;
+        }
+        hooks::cycle_safepoint(self, Construct::Cycles).emit(self);
+    }
+
+    /// Emits `run`, which calls code of the program from a drop, between std's `cycleHold` and
+    /// `cycleUnhold`: a collection it started would trace the object being dropped. A panic out of
+    /// it lets go too (an unwind pad). In a program without tracked classes, `run` alone.
+    pub(in crate::lower) fn held_from_collecting(&mut self, run: impl FnOnce(&mut Self)) {
+        if self.dead() || !self.cx.collects_cycles() || self.cycle_roots().is_empty() {
+            return run(self);
+        }
+        hooks::cycle_hold(self, Construct::Cycles).emit(self);
+        let key = self.temp(vir::Ty::U8);
+        let let_go: crate::lower::cleanup::Awaited = std::rc::Rc::new(|lw| {
+            hooks::cycle_unhold(lw, Construct::Cycles).emit(lw);
+        });
+        let held = self.pads.popped.len();
+        let entry = super::super::DropEntry::Run(key, let_go.clone(), let_go);
+        self.pads.popped.push(entry);
+        run(self);
+        self.pads.popped.truncate(held);
+        if !self.dead() {
+            hooks::cycle_unhold(self, Construct::Cycles).emit(self);
+        }
+    }
+
     /// At the program's normal end: std's `cyclesExit`, where the end can tell that cyclic
     /// garbage is still allocated: a leak-checked build (`LowerOptions::heap_checks`), or a
     /// cycle-capable class with a dispose. Otherwise the process exits with it, as Node runs no
@@ -96,21 +129,27 @@ impl FnLower<'_, '_> {
 }
 
 impl super::super::Cx<'_> {
-    /// The descriptor of cycle-capable class `ty` (made once): `{ trace, dispose, fields, free }`.
+    /// The descriptor of cycle-capable class `ty` (made once): `{ trace, dispose, fields, free }`,
+    /// `dispose` 0 for a class without a `[Symbol.dispose]()`.
     pub(in crate::lower) fn cycle_desc(&mut self, ty: TyId) -> StaticId {
         if let Some(&id) = self.cycle_descs.get(&ty) {
             return id;
         }
+        let disposes = match self.kind(ty) {
+            TyKind::Adt(d, _) => self.dispose_of(d).is_some(),
+            _ => false,
+        };
         let words = [
-            Work::Glue(Glue::Trace, ty),
-            Work::Glue(Glue::CycleDispose, ty),
-            Work::Glue(Glue::CycleFields, ty),
-            Work::Glue(Glue::CycleFree, ty),
+            Some(Glue::Trace),
+            disposes.then_some(Glue::CycleDispose),
+            Some(Glue::CycleFields),
+            Some(Glue::CycleFree),
         ];
         let relocs = words
             .into_iter()
             .enumerate()
-            .map(|(i, w)| ((i * 8) as u32, Const::Func(self.func(w))))
+            .filter_map(|(i, g)| Some(((i * 8) as u32, g?)))
+            .map(|(at, g)| (at, Const::Func(self.func(Work::Glue(g, ty)))))
             .collect();
         let id = StaticId(self.statics.len() as u32);
         self.statics.push(StaticData {
