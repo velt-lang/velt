@@ -130,7 +130,7 @@ unit_fields! {
         // Read only by the check of the constructor that made the closure, in the same unit.
         this_free_closures,
         // Found again over every function by each check's `ownership::exclusive` pass.
-        runs_code, hooked_classes,
+        runs_code, reaches_writes, hooked_classes,
     ],
     memo: [
         marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
