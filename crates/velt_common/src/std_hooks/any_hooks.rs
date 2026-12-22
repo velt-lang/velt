@@ -88,6 +88,8 @@ macro_rules! with_any_hooks {
             extra_new => lang_hooks_extra_keys, "extraNew", sig((move string, move any) -> ExtraKeys), lowered, constructs(ExtraKeys);
             /// `(e, own, key)`: that key deleted through `any`.
             extra_delete => lang_hooks_extra_keys, "extraDelete", sig((&mut ExtraKeys, &string, &string) -> void), lowered, constructs(ExtraKeys);
+            /// `(n)`: the text of a number used as a key.
+            extra_key_text => lang_hooks_extra_keys, "extraKeyText", sig((f64) -> string), lowered, constructs(ExtraKeys);
             /// The source of a record view (`velt_vir` `record_view.rs`): the object an `any` held.
             record_view_source => lang_hooks_any_record, "RecordViewSource", class, lowered;
             /// The source of a view of the object an `any` holds.
