@@ -5,7 +5,9 @@
 // record allocate nothing; each transport read allocates its view of the buffer (3 blocks, all
 // freed).
 
+import { CryptoError } from "velt/crypto/errors";
 import { u8View } from "velt/lang/typed_array/u8_view";
+import { IoError } from "velt/io/error";
 import { ByteStream, TryStream } from "velt/net/byte_stream";
 import {
   alertName,
@@ -16,6 +18,7 @@ import {
   UNEXPECTED_MESSAGE,
 } from "velt/net/tls/alert";
 import { HEADER, RecordCipher } from "velt/net/tls/record_cipher";
+import { transportError } from "velt/net/tls/transport_error";
 import { arrayMove } from "velt/lang/intrinsics/array";
 
 /** The content type change_cipher_spec. */
@@ -110,7 +113,7 @@ export class RecordReader {
    * which may be a truncation (`after`: once the handshake is done). After a failure every call
    * throws it again.
    */
-  async next(after: bool): Promise<u8> {
+  async next(after: bool): Promise<u8, CryptoError | IoError | TlsFailure> {
     while (true) {
       const type = this.step();
       if (type != MORE) {
@@ -126,7 +129,7 @@ export class RecordReader {
    * `next` from what has been read so far, a content type or END; MORE when no whole record is
    * left in it.
    */
-  step(): u16 {
+  step(): u16 throws CryptoError | TlsFailure {
     if (this.ended) {
       return END as u16;
     }
@@ -182,7 +185,7 @@ export class RecordReader {
   }
 
   /** The transport ended where a record or close_notify was due: throws what that means. */
-  cut(after: bool) {
+  cut(after: bool): void throws TlsFailure {
     const failure = new TlsFailure(
       CLOSE_NOTIFY,
       !after
@@ -210,7 +213,7 @@ export class RecordReader {
   }
 
   // The content type of the record at buf[at..at + 5 + len], its content decrypted in place.
-  private open(at: usize, len: usize): u8 {
+  private open(at: usize, len: usize): u8 throws CryptoError | TlsFailure {
     const type = this.buf[at];
     const cipher = this.cipher;
     if (type == CHANGE_CIPHER_SPEC || cipher == null) {
@@ -290,10 +293,15 @@ export class RecordReader {
   }
 
   // Reads more of the transport behind the unread records: false at its end.
-  private async readMore(): Promise<bool> {
+  private async readMore(): Promise<bool, IoError> {
     this.makeRoom();
     // `u8View`, not `subarray`, whose `extend` of `Array` can't load in the middle of a check.
-    const got = await this.t.readInto(u8View(this.buf, this.rend, BUFFER - this.rend));
+    let got: number | null;
+    try {
+      got = await this.t.readInto(u8View(this.buf, this.rend, BUFFER - this.rend));
+    } catch (e: unknown) {
+      throw transportError(e);
+    }
     if (got == null) {
       return false;
     }
