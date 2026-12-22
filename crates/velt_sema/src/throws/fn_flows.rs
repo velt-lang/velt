@@ -222,6 +222,14 @@ impl Ctx<'_> {
         }
     }
 
+    /// Closure `d` was made by a check that is undone, and another closure may be made in its
+    /// definition: where `d` throws into and whether it ends in a rest parameter don't hold for
+    /// that one (`body::recheck`).
+    pub(crate) fn forget_closure_def(&mut self, d: DefId) {
+        self.fn_sites.closure_defs.remove(&d);
+        self.fn_sites.rest_closures.remove(&d);
+    }
+
     /// The sites closure `d`, used as a value of function type `used_as`, throws into: the one
     /// its type's variable named in this check, else those an earlier check found for its span
     /// that `used_as` is a value of ([`Ctx::earlier_closure_sites`]), else the site it was

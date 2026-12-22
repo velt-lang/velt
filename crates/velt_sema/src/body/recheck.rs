@@ -191,7 +191,7 @@ impl Mark {
             match cx.object_impls.keeps(c) {
                 true => kept.push(c),
                 false => {
-                    cx.callback_wrappers.remove(&c);
+                    forget_closure(cx, c);
                     dropped.push(c);
                 }
             }
@@ -298,8 +298,8 @@ impl Mark {
             .collect();
         own_closures.retain(|c| !kept.contains(c));
         cx.closure_defs.extend(kept);
-        for c in &own_closures {
-            cx.callback_wrappers.remove(c);
+        for &c in &own_closures {
+            forget_closure(cx, c);
         }
         keep_ranges(&mut cx.rec.reported, m.reported, &ranges(|l| l.reported));
         keep_ranges(&mut cx.rec.completed, m.completed, &ranges(|l| l.completed));
@@ -364,6 +364,18 @@ fn drop_orphan(cx: &mut Ctx, d: DefId) {
     }
 }
 
+/// What a check that is undone noted of closure `c`: the next check may make another closure in
+/// the same definition ([`reuse_closure`]), for which none of it holds. A closure of an overload
+/// that was tried and not taken left its conversion to that overload's parameter type to the
+/// closure of the one taken (#5494).
+fn forget_closure(cx: &mut Ctx, c: DefId) {
+    cx.callback_wrappers.remove(&c);
+    cx.dynamic_fn_closures.remove(&c);
+    cx.forget_closure_def(c);
+    cx.generic_fns.fresh.remove(&c);
+    cx.generic_fns.wrappers.remove(&c);
+}
+
 /// A closure definition to create the closure `name` in (`None`: allocate a new one): one of
 /// the rolled-back check of the body being checked, or the one a rolled-back try created
 /// under that name.
@@ -378,6 +390,9 @@ pub(crate) fn reuse_closure(cx: &mut Ctx, name: &str) -> Option<DefId> {
 /// (`units::glue`): its next check creates them again in the same definitions, under the same
 /// names, as the check after a rollback does ([`renumber`]).
 pub(crate) fn reuse_closures(cx: &mut Ctx, old: &[DefId]) {
+    for &c in old {
+        forget_closure(cx, c);
+    }
     renumber(cx, old, &[]);
 }
 
@@ -560,8 +575,8 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
         .collect();
     own_closures.retain(|c| !kept.contains(c));
     cx.closure_defs.extend(kept.iter().copied());
-    for c in &own_closures {
-        cx.callback_wrappers.remove(c);
+    for &c in &own_closures {
+        forget_closure(cx, c);
     }
     // A generator's value wrapper (`gen_value.rs`) made by a forgotten check is made again by the
     // new one, with what its check adds (the copies of its coercions went with the old one's).
