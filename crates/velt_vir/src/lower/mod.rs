@@ -107,6 +107,7 @@ mod call;
 mod consts;
 use consts::{cfunc, cint, ice, unit};
 mod callee;
+mod callee_stores;
 mod caller_aliases;
 mod caller_stores;
 mod callers_own;
@@ -143,6 +144,7 @@ mod for_of_shared;
 mod foreign;
 mod frame_envs;
 mod keep_pretest;
+mod known_calls;
 mod lent_variant;
 mod lower_profile;
 mod moved_args;
@@ -469,7 +471,7 @@ struct FnLower<'c, 'h> {
     part_written: bool,
     /// While binding a pattern: what the code that runs while its names live writes (`None`:
     /// anything, replaceable.rs).
-    part_stores: Option<std::rc::Rc<replaceable::Stores>>,
+    part_stores: Option<std::rc::Rc<callee_stores::Stores>>,
     /// The function instance lowered, for what it writes (none for a closure, an async function
     /// or a generator, which others' code runs between the parts of).
     instance: Option<replaceable::CalleeId>,

@@ -121,7 +121,7 @@ struct Whole {
     fn_writes: Option<write_effects::FnWrites>,
     field_writes: Option<std::rc::Rc<replaceable::FieldWrites>>,
     value_params: Option<std::rc::Rc<velt_sema::value_params::ValueParams>>,
-    callee_stores: FxHashMap<u32, Option<std::rc::Rc<replaceable::Stores>>>,
+    callee_stores: FxHashMap<u32, Option<std::rc::Rc<super::super::callee_stores::Stores>>>,
 }
 
 /// What code outside a function reads of a layout it owns (an async function's state, a
@@ -337,7 +337,7 @@ impl Cx<'_> {
             self.value_params = Some(now);
         }
         for (callee, was) in was.callee_stores {
-            let now = self.stores_of(replaceable::CalleeId::of(callee));
+            let now = self.summary_of(replaceable::CalleeId::of(callee));
             if now.as_deref() != was.as_deref() {
                 let def = self.callees[callee as usize].0;
                 let name = self.fn_def(def).name.clone();

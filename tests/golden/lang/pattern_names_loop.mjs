@@ -157,6 +157,56 @@ class Derived extends Known {
     }
   }
 }
+// Arrows whose body is known: they write, or something they call does.
+const rename = (it) => {
+  it.name = made("arrow");
+  it.tags = [];
+  fill();
+};
+const twice = (it) => rename(it);
+const down = (it, n) => (n > 0 ? up(it, n - 1) : rename(it));
+function up(it, n) {
+  down(it, n);
+}
+const run = (f, it) => f(it);
+let seen = 0;
+const read = (s) => (seen += s.length);
+function arrows(xs) {
+  const local = (it) => {
+    it.name = made("local arrow");
+    fill();
+  };
+  const writers = [
+    ["reset", (ys) => { ys[0] = item("first"); }],
+  ];
+  writers[0][1](xs);
+  for (const { name, tags } of xs) {
+    twice(xs[0]);
+    show("arrow", name, tags.join());
+  }
+  for (const { name } of xs) {
+    local(xs[0]);
+    show("local arrow", name);
+  }
+  for (const { name } of xs) {
+    down(xs[0], 3);
+    show("arrows calling each other", name);
+  }
+  for (const { name } of xs) {
+    run(local, xs[0]);
+    show("given an arrow", name);
+  }
+  for (const { name } of top) {
+    [1].forEach(() => {
+      top[0].name = made("inline arrow");
+      fill();
+    });
+    show("inline arrow", name);
+  }
+  for (const { name } of xs) {
+    show("only read", name, String(read(name) > 0));
+  }
+}
 // What is read only, and what is written in place.
 function total(xs) {
   let n = 0;
@@ -181,6 +231,7 @@ deeper();
 new Known("known");
 known.length = 0;
 new Derived();
+arrows([item("first")]);
 const functions = kept();
 fill();
 show("kept", ...functions.map((f) => f()));

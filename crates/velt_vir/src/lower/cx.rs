@@ -189,8 +189,10 @@ pub(super) struct Cx<'h> {
     pub(super) value_params: Option<std::rc::Rc<velt_sema::value_params::ValueParams>>,
     /// Whether dropping a value of each type can run a `dispose` (replaceable.rs).
     pub(super) dispose_types: FxHashMap<TyId, bool>,
-    /// What direct callees write, once asked (replaceable.rs).
-    pub(super) callee_stores: FxHashMap<u32, Option<std::rc::Rc<replaceable::Stores>>>,
+    /// The function values whose body is known (known_calls.rs), once asked for.
+    pub(super) known_calls: Option<std::rc::Rc<super::known_calls::KnownCalls>>,
+    /// What direct callees write, once asked (callee_stores.rs).
+    pub(super) callee_stores: FxHashMap<u32, Option<std::rc::Rc<super::callee_stores::Stores>>>,
     /// Direct callees asked about, by `replaceable::CalleeId`.
     pub(super) callees: Vec<(DefId, Vec<TyId>)>,
     /// Their ids, by definition and type arguments.

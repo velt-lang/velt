@@ -54,6 +54,7 @@ struct Handed {
     locs: Option<srcloc::LocMap>,
     value_params: Option<std::rc::Rc<velt_sema::value_params::ValueParams>>,
     field_writes: Option<std::rc::Rc<super::replaceable::FieldWrites>>,
+    known_calls: Option<std::rc::Rc<super::known_calls::KnownCalls>>,
     assigned_fields: Option<super::index_order::AssignedFields>,
     reassigned_slots: Option<rustc_hash::FxHashSet<hir::DefId>>,
     fn_writes: Option<super::write_effects::FnWrites>,
@@ -66,6 +67,7 @@ impl Handed {
             locs: cx.locs.take(),
             value_params: cx.value_params.take(),
             field_writes: cx.field_writes.take(),
+            known_calls: cx.known_calls.take(),
             assigned_fields: cx.assigned_fields.take(),
             reassigned_slots: cx.reassigned_slots.take(),
             fn_writes: cx.fn_writes.take(),
@@ -77,6 +79,7 @@ impl Handed {
     fn give(self, cx: &mut Cx) -> Option<srcloc::LocMap> {
         cx.value_params = self.value_params;
         cx.field_writes = self.field_writes;
+        cx.known_calls = self.known_calls;
         cx.assigned_fields = self.assigned_fields;
         cx.reassigned_slots = self.reassigned_slots;
         cx.fn_writes = self.fn_writes;
