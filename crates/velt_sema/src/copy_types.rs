@@ -65,8 +65,6 @@ impl Ctx<'_> {
             TyKind::Tuple(ts) => self.parts_copy(t, depth, &ts, None, seen),
             TyKind::Option(x, _) => self.parts_copy(t, depth, &[x], None, seen),
             TyKind::Result(a, b) => self.parts_copy(t, depth, &[a, b], None, seen),
-            // Copying a lock would duplicate its lock word.
-            TyKind::Adt(d, _) if Some(d) == self.mutex_ty() || Some(d) == self.rwlock_ty() => false,
             TyKind::Adt(d, args) => {
                 // Objects are references: never Copy. A declared `struct` is a value (#641):
                 // Copy when every field is (a struct with a `[Symbol.dispose]` is an error); a C
@@ -86,6 +84,11 @@ impl Ctx<'_> {
                             && !a.has_dispose
                             && !self.place_struct(d) =>
                     {
+                        // Copying a lock would duplicate its lock word. The prelude's `Mutex`
+                        // and `RwLock` are structs: asked here, not of every class type.
+                        if Some(d) == self.mutex_ty() || Some(d) == self.rwlock_ty() {
+                            return false;
+                        }
                         a.fields.iter().map(|f| f.ty).collect()
                     }
                     _ => return false,
