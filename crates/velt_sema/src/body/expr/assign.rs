@@ -209,9 +209,11 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         // A path through a narrowed value is not read back either: the value may clear it.
+        // Nor is a member whose object a getter gives, or the value may replace (#5549).
         if wanted
             && (!is_plain_path(target)
-                || (self.has_breakable_narrowing() && self.through_narrowed(target)))
+                || (self.has_breakable_narrowing() && self.through_narrowed(target))
+                || self.member_object_changes(target, value))
         {
             if let Some(h) = self.element_assign_value(op, target, value, span) {
                 return h;

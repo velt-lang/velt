@@ -7,10 +7,12 @@
 //! field or a getter, and `x + 1` runs `x`'s `valueOf` where `x` is an `any`. Whatever isn't known
 //! to run nothing of the program's counts as able to replace the array.
 
+use velt_common::Span;
 use velt_syntax::ast;
 use velt_syntax::operators::SET_INDEX;
 
 use super::assign_paths::{is_hoisted, is_literal, is_plain_path, strip_parens};
+use super::setters::side_effect_free;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyId, TyKind};
 use crate::visit_ref;
@@ -61,6 +63,49 @@ impl FnCx<'_, '_> {
             _ => {}
         }
         t
+    }
+
+    /// Is `target` a member of an object that isn't the same when `target` is read again after
+    /// `value` was assigned to it: a getter gives it, or `value` may put another in its place?
+    pub(super) fn member_object_changes(&mut self, target: &ast::Expr, value: &ast::Expr) -> bool {
+        let ast::ExprKind::Member { object, .. } = &strip_parens(target).kind else {
+            return false;
+        };
+        if self.never_replaced(object) {
+            return false;
+        }
+        let h = self.peeked(object);
+        self.is_reference(h.ty)
+            && (self.code_in(&h) || self.runs_code(value, Use::Stored { into_any: false }))
+    }
+
+    /// `target op= value` on a record's key, the record and the key bound first where reading the
+    /// target twice, as `r[k] = r[k] op value` does, runs something twice. `None` when it doesn't.
+    pub(super) fn record_compound_once(
+        &mut self,
+        op: ast::BinaryOp,
+        target: &ast::Expr,
+        value: &ast::Expr,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        self.push_scope();
+        let mut stmts = vec![];
+        let t = self.read_twice(target, &mut stmts).or_else(|| {
+            let mut t = strip_parens(target).clone();
+            let (ast::ExprKind::Index { object, .. } | ast::ExprKind::Member { object, .. }) =
+                &mut t.kind
+            else {
+                return None;
+            };
+            if side_effect_free(object) {
+                return None;
+            }
+            **object = self.bind_hoisted(object, &mut stmts);
+            Some(t)
+        });
+        let h = t.map(|t| self.assign(Some(op), &t, value, span));
+        self.pop_scope();
+        h.map(|h| self.with_temps_value(stmts, h))
     }
 
     /// Target `t` of `??=`, `||=` or `&&=`, which reads it and may then write it, as one that can
@@ -270,6 +315,21 @@ impl FnCx<'_, '_> {
         let h = self.expr(e, None, Want::Borrow);
         self.cx.diags.truncate(mark);
         h
+    }
+
+    /// May evaluating the checked `index` put another array in the place `base` of `base[index]`:
+    /// does it run code of the program's, or assign an object somewhere itself (`xs[(xs = ys, 0)]`)?
+    pub(super) fn may_replace_array(&mut self, index: &hir::Expr, base: &hir::Expr) -> bool {
+        if self.const_local(base) {
+            return false;
+        }
+        let mut assigns = false;
+        visit_ref::exprs_in(index, &mut |e| {
+            if let H::Assign { place, .. } = &e.kind {
+                assigns |= !self.is_primitive(place.ty);
+            }
+        });
+        assigns || self.code_in(index)
     }
 
     /// May the checked `h` (a variable, member, element or literal, or an operator on such) run
