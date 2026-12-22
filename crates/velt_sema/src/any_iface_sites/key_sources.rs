@@ -185,6 +185,43 @@ pub(crate) fn conversions_and_keys(
     (targets, out)
 }
 
+/// Is `t` a type lowering evaluates whole: no deferred type (`TyKind::Op`), type in error or
+/// type parameter in it, nor in a type its values' fields hold at any depth? A type substituted
+/// here may be of an instantiation no code runs.
+fn is_known(cx: &Ctx, t: TyId) -> bool {
+    let mut params = false;
+    (cx.ty).visit(t, &mut |k| params |= matches!(k, TyKind::Param(_)));
+    if params {
+        return false;
+    }
+    let mut seen: FxHashSet<TyId> = FxHashSet::default();
+    let mut todo = vec![t];
+    while let Some(t) = todo.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        let (mut defs, mut unknown) = (vec![], seen.len() > MAX_TYPES);
+        cx.ty.visit(t, &mut |k| match k {
+            TyKind::Adt(d, _) => defs.push(*d),
+            TyKind::Op(..) | TyKind::Error => unknown = true,
+            _ => {}
+        });
+        if unknown {
+            return false;
+        }
+        for d in defs {
+            if let Some(e) = cx.enum_info(d) {
+                todo.extend(e.variants.iter().flat_map(|v| v.payload.iter().copied()));
+            }
+            // What a class of std's has inside is its own.
+            if let Some(a) = cx.adt(d).filter(|_| !super::std_def(cx, d)) {
+                todo.extend(a.fields.iter().map(|f| f.ty));
+            }
+        }
+    }
+    true
+}
+
 impl KeySources {
     /// Adds the types `todo`, held as `any`, and what is read through their values.
     fn hold(&mut self, cx: &mut Ctx, mut todo: Vec<TyId>) {
@@ -220,7 +257,9 @@ impl KeySources {
                         parts.extend(a.fields.iter().map(|f| f.ty));
                         let fields_only = a.methods.is_empty();
                         out.shapes.insert(d);
-                        if cx.is_object_type(t) && fields_only {
+                        // Not one lowering can't evaluate, as with the errors of a function
+                        // in it: its objects take the path of any other value.
+                        if cx.is_object_type(t) && fields_only && is_known(cx, t) {
                             out.objects.push(t);
                         }
                     }
