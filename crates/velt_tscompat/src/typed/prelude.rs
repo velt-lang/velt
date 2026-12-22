@@ -217,7 +217,6 @@ pub(crate) const VELT_GLOBALS: &[VeltOnly] = &[
     ("promiseFinallyAsyncThrows", "use `p.finally(…)`"),
     ("promiseFinallyThrows", "use `p.finally(…)`"),
     ("promiseNew", "use `new Promise(…)`"),
-    ("promiseNewResolveOnly", "use `new Promise(…)`"),
     ("promiseReject", "use `Promise.reject(…)`"),
     ("promiseResolve", "use `Promise.resolve(…)`"),
     ("promiseResolveVoid", "use `Promise.resolve()`"),
