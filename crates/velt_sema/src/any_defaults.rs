@@ -26,6 +26,7 @@ use crate::hir::{self, Def, DefId, ExprKind as H, LocalId, Nothing, PassMode, Ty
 /// (`crate::hand_back`) and is `called` through `any` by name returns `this` from its entry,
 /// as its [`crate::hand_back::value_entry`] does.
 pub(crate) fn default_entry(cx: &mut Ctx, def: DefId, called: bool) -> DefId {
+    let def = cx.any_generic_entries.get(&def).copied().unwrap_or(def);
     let hands_back = crate::hand_back::hands_back(cx, def);
     if hands_back && !called {
         return def;
