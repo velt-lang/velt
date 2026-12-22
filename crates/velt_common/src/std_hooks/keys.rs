@@ -100,6 +100,7 @@ keys! {
     record_positions => "RECORD_POSITIONS", "recordPositions";
     record_set => "RECORD_SET", "recordSet";
     record_size => "RECORD_SIZE", "recordSize";
+    record_spread_takes => "RECORD_SPREAD_TAKES", "recordSpreadTakes";
     record_values => "RECORD_VALUES", "recordValues";
     record_accessor => "RECORD_ACCESSOR", "recordAccessor";
     record_define_accessor => "RECORD_DEFINE_ACCESSOR", "recordDefineAccessor";

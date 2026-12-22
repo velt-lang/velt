@@ -37,6 +37,23 @@ export class Head {
   bodyEnd: i64 = 0;
   bodyLength: i64 = 0;
 
+  /// The connection's buffer goes back to the allocator while the connection waits (its request
+  /// was answered, `Parser.idle`): no range of it is left, so nothing reads it after it was
+  /// given to another connection.
+  detach() {
+    this.buf = [];
+    this.heads.length = 0;
+    this.methodStart = 0;
+    this.methodEnd = 0;
+    this.targetStart = 0;
+    this.targetEnd = 0;
+    this.pathEnd = 0;
+    this.bodyMode = BODY_NONE;
+    this.bodyStart = 0;
+    this.bodyEnd = 0;
+    this.bodyLength = 0;
+  }
+
   /// The index in `heads` of the first header `name` (any case), or -1.
   find(name: string): i64 {
     return this.findFrom(name, 0);

@@ -244,8 +244,11 @@ export function discard(h: u64, s: usize): void {
   io.free(s);
 }
 
-/** `listen("host:port")`: the listener's handle. */
-export async function listenOn(addr: string): Promise<IoResult<u64>> {
+/**
+ * `listen("host:port")`: the listener's handle; with `reusePort`, bound with `SO_REUSEPORT` where
+ * the OS has it, so other listeners may bind the same port (`listen`'s `reusePort`).
+ */
+export async function listenOn(addr: string, reusePort: bool = false): Promise<IoResult<u64>> {
   const found = await resolve(addr, true);
   if (found.code !== 0) {
     return failed({ code: found.code, message: found.message }, 0);
@@ -259,6 +262,9 @@ export async function listenOn(addr: string): Promise<IoResult<u64>> {
   } else {
     const prep = r.prepare(fd);
     setOn(fd, sys.SOL_SOCKET, sys.SO_REUSEADDR);
+    if (reusePort && sys.SO_REUSEPORT !== 0) {
+      setOn(fd, sys.SOL_SOCKET, sys.SO_REUSEPORT);
+    }
     if (prep !== 0) {
       st = osError(prep);
     } else {
@@ -281,7 +287,7 @@ export async function listenOn(addr: string): Promise<IoResult<u64>> {
     }
     return failed(st, 0);
   }
-  return adopt(fd, io.F_LISTENER, io.READ);
+  return adopt(fd, io.F_LISTENER | (reusePort ? io.F_FOLLOWS : 0), io.READ);
 }
 
 /** The port listener `l` is bound to (0 once closed). */

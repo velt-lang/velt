@@ -1,0 +1,79 @@
+// check: only with VELT_THREADS=1
+// timing: the first client stays quiet past the 2.5 s within which its connection gives its
+// buffers back, and a gap between the two writes of the second client's head, so the server
+// reads its first part alone; the output is the same without them.
+// A connection quiet for a while, waiting for its next request, gives its buffers back to the
+// allocator, and the next connection to read gets one of them, not cleared (one worker: the
+// allocator's free list hands out the block freed last). Nothing of the first connection's bytes
+// reaches the second: its head ends where its own bytes do. The first client's request has a header `s` whose CR LF
+// CR LF lies just past where the second client's first part ends, within the 16 bytes the end
+// of a head is looked for in; the second client's request must have only its own headers, and
+// its response only its own bytes.
+import { serve } from "http-server";
+import { connect, TcpStream } from "velt/net";
+import { delay } from "velt/time";
+
+// Everything the server sends until it closes the connection, without its `Date` line.
+async function readAll(conn: TcpStream): Promise<string> {
+  let out = "";
+  while (true) {
+    const text = await conn.readString();
+    if (text == "") {
+      break;
+    }
+    out += text;
+  }
+  return out
+    .split("\r\n")
+    .filter((l: string): bool => !l.toLowerCase().startsWith("date:"))
+    .join(" | ");
+}
+
+// One response's body, read by its `Content-Length`.
+async function readOne(conn: TcpStream): Promise<string> {
+  let got = "";
+  while (true) {
+    const at = got.indexOf("\r\n\r\n");
+    if (at >= 0) {
+      const lower = got.toLowerCase();
+      const cl = lower.indexOf("content-length: ");
+      const n = parseInt(lower.slice(cl + 16, lower.indexOf("\r\n", cl)));
+      if (got.length >= at + 4 + n) {
+        return got.slice(at + 4, at + 4 + n);
+      }
+    }
+    got += await conn.readString();
+  }
+}
+
+async function main() {
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const names: string[] = [];
+    for (const [name, value] of req.headers) {
+      names.push(`${name}=${value}`);
+    }
+    return new Response(`${req.method} ${new URL(req.url).pathname} [${names.join(", ")}]`);
+  });
+  // A client whose head never ends: its connection keeps its read buffer, so the allocator's page
+  // of such buffers never empties and isn't given back to the system (which would hand it out
+  // again zeroed) while the worker sleeps.
+  const c = await connect(`127.0.0.1:${server.port}`);
+  await c.write("GET /c HTTP/1.1\r\n");
+  await delay(50);
+  // The first client: 32 bytes, its last six `S:` CR LF CR LF. It stays open and idle.
+  const a = await connect(`127.0.0.1:${server.port}`);
+  await a.write("GET /a HTTP/1.1\r\nHost: x\r\nS:\r\n\r\n");
+  console.log(`first: ${await readOne(a)}`);
+  // Quiet for longer than the connection keeps its buffers.
+  await delay(3000);
+  // The second: the first 26 bytes of the same head, then the rest.
+  const b = await connect(`127.0.0.1:${server.port}`);
+  await b.write("GET /a HTTP/1.1\r\nHost: x\r\n");
+  await delay(50);
+  await b.write("Connection: close\r\n\r\n");
+  console.log(`second: ${await readAll(b)}`);
+  b.close();
+  c.close();
+  a.close();
+  server.close();
+}

@@ -150,6 +150,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Rewritten> {
             },
             imports: m.imports.clone(),
             jsx_runtime: m.jsx_runtime.clone(),
+            lazy_bodies: m.lazy_bodies.clone(),
         });
     }
     Some(out)
@@ -687,6 +688,7 @@ mod tests {
             ast,
             imports: vec![],
             jsx_runtime: None,
+            lazy_bodies: Default::default(),
         }
     }
 

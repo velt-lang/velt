@@ -98,6 +98,41 @@ pub fn call_hold(t: &crate::ast::TypeExpr) -> Option<&'static CallHold> {
     }
 }
 
+/// The local name of velt/ffi's `HeldPtr<T>`, the type of a pointer parameter of an async C
+/// function's wrapper that takes handles (#4977, velt_sema `collect/c_async.rs`): the parser
+/// imports it from [`HELD_PTR_MODULE`] into a module that declares an async C function with a
+/// parameter [`held_ptr_param`] finds.
+pub const HELD_PTR_CLASS: &str = "__HeldPtr";
+
+/// The std module that exports `HeldPtr`.
+pub const HELD_PTR_MODULE: &str = velt_common::std_specifier!(ffi_held_ptr);
+
+/// The pointee of a parameter written `t`, when it is written `Ptr<T>` (`ffi.Ptr<T>`), and
+/// whether it is written `Ptr<T> | null`: the parameters an async C function's call may be given
+/// a `NativeHandle<T>` for (#4977). By the type's name, as [`call_hold`]: sema checks the type the
+/// name means.
+pub fn held_ptr_param(t: &crate::ast::TypeExpr) -> Option<(&crate::ast::TypeExpr, bool)> {
+    use crate::ast::TypeExprKind as K;
+    fn ptr(t: &crate::ast::TypeExpr) -> Option<&crate::ast::TypeExpr> {
+        match &t.kind {
+            crate::ast::TypeExprKind::Named { path, args }
+                if args.len() == 1 && path.last()?.name == "Ptr" =>
+            {
+                args.first()
+            }
+            _ => None,
+        }
+    }
+    match &t.kind {
+        K::Union(ts) if ts.len() == 2 => match (&ts[0].kind, &ts[1].kind) {
+            (_, K::Null) => ptr(&ts[0]).map(|p| (p, true)),
+            (K::Null, _) => ptr(&ts[1]).map(|p| (p, true)),
+            _ => None,
+        },
+        _ => ptr(t).map(|p| (p, false)),
+    }
+}
+
 /// The prelude function an object-literal property with a computed key known only at run time
 /// is written as a spread of: `{ [k]: v }` is `{ ...computedKey(k, v) }` (a one-entry
 /// `Record<string, V>`). The callee's span is the bracketed key, which tells it from a written

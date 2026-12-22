@@ -12,6 +12,7 @@ import * as m from "velt/lang/hooks/sched_mem";
 import * as tb from "velt/lang/hooks/sched_io_table";
 import * as t from "velt/lang/hooks/sched_task";
 import * as fs from "./fd_socket";
+import { workerCount } from "velt/task";
 
 /** The task being polled. */
 function current(): usize {
@@ -51,5 +52,55 @@ describe("velt/net a source's tasks", () => {
     const s = tb.enter(h);
     fs.discard(h, s);
     tb.leave(s);
+  });
+});
+
+/** Uses listener `h` from this task: the reactor of its registration after, and this worker's. */
+async function reactors(h: u64): Promise<[usize, usize]> {
+  const s = tb.enter(h);
+  const at = m.ld(s + io.S_IOB);
+  tb.leave(s);
+  return [at, m.ld(t.here() + t.E_IO)];
+}
+
+/** This worker's reactor's block. */
+async function ioHere(): Promise<usize> {
+  return m.ld(t.here() + t.E_IO);
+}
+
+/** Closes listener `h` (nothing waits on it). */
+function closeListener(h: u64): void {
+  const s = tb.enter(h);
+  fs.discard(h, s);
+  tb.leave(s);
+}
+
+describe("velt/net a listener's worker", () => {
+  // A listener stays in the reactor it was registered with (tasks on every worker may accept on
+  // it), but one of a port's listeners per worker (`reusePort`, `F_FOLLOWS`) follows the one task
+  // that accepts on it, so its connections' events reach that worker without crossing threads.
+  it("follows the one task that uses it only when it shares its port", async () => {
+    if (workerCount() < 2) {
+      return;
+    }
+    tb.share();
+    const plain = await fs.listenOn("127.0.0.1:0");
+    const per = await fs.listenOn("127.0.0.1:0", true);
+    expect(plain.code).toBe(0);
+    expect(per.code).toBe(0);
+    // A worker whose reactor neither listener is registered with (both are this task's worker's).
+    const was = m.ld(tb.lookup(per.value) + io.S_IOB);
+    expect(m.ld(tb.lookup(plain.value) + io.S_IOB)).toBe(was);
+    let other: i64 = 0;
+    while ((await spawn(ioHere(), { worker: other })) === was) {
+      other++;
+    }
+    const [plainAt, plainHere] = await spawn(reactors(plain.value), { worker: other });
+    expect(plainAt).toBe(was);
+    expect(plainHere === was).toBe(false);
+    const [perAt, perHere] = await spawn(reactors(per.value), { worker: other });
+    expect(perAt).toBe(perHere);
+    closeListener(plain.value);
+    closeListener(per.value);
   });
 });

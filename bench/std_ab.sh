@@ -8,7 +8,8 @@
 # Builds each program (--release) against <base>/std and <head>/std, runs each side <runs> times
 # (default 2), interleaved, under cachegrind with VELT_THREADS=1 and VELT_RESCUE=0 (one worker,
 # so counts repeat), and prints `<program> base=<n> head=<n> change=<percent>` from the medians.
-# Programs run with no arguments from their own directory. Needs valgrind and python3.
+# Programs run with no arguments from their own directory. Needs valgrind and python3. Knob:
+# THREADS (1): the workers, for programs whose workers wait for each other (counts vary more).
 set -uo pipefail
 VELT=$1 BASE=$2 HEAD=$3
 shift 3
@@ -23,7 +24,7 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 count() { # exe: its instructions
-  (cd "$(dirname "$1")" && VELT_THREADS=1 VELT_RESCUE=0 valgrind --tool=cachegrind --vgdb=no \
+  (cd "$(dirname "$1")" && VELT_THREADS=${THREADS:-1} VELT_RESCUE=0 valgrind --tool=cachegrind --vgdb=no \
     --cache-sim=no --cachegrind-out-file=/dev/null "$1" 2>&1 >/dev/null) |
     sed -n 's/.*I[[:space:]]*refs:[[:space:]]*\([0-9,]*\).*/\1/p' | tr -d ,
 }

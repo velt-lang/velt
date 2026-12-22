@@ -26,6 +26,7 @@ fn module(
             .map(|(s, p)| (s.to_string(), p.to_string()))
             .collect(),
         jsx_runtime: None,
+        lazy_bodies: Default::default(),
     }
 }
 

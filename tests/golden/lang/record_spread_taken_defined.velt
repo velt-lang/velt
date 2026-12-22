@@ -1,0 +1,80 @@
+// check: no leaks
+// check: heap blocks at most 15000
+// `{ ...r }` of a `Record<string, V>` in a program that defines properties on records with
+// `Object.defineProperty` (std's `recordFromSpreadDefined`, #379): a record with such a property
+// is copied, as the spread leaves the property out; any other record no other reference reaches
+// is still given back as it is (record_spread_taken.velt has the cases without them).
+const SYM = Symbol("tag");
+
+// An accessor defined not enumerable, on a record spread at its last use: the spread leaves it
+// out and never calls its getter.
+function withAccessor(): string {
+  let reads = 0;
+  const acc: Record<string, number> = { a: 1 };
+  Object.defineProperty(acc, "g", {
+    get(): number {
+      reads++;
+      return 7;
+    },
+    enumerable: false,
+    configurable: true,
+  });
+  const c: Record<string, number> = { ...acc };
+  return `${reads} ${"g" in c} ${Object.keys(c)} ${JSON.stringify(c)}`;
+}
+
+// A data property defined not enumerable is left out of the spread, which is a record of its own.
+function withHidden(): string {
+  const hid: Record<string, number> = { a: 1 };
+  Object.defineProperty(hid, "h", { value: 5, enumerable: false, writable: true, configurable: true });
+  const c: Record<string, number> = { ...hid };
+  return `${"h" in c} ${Object.keys(c)} ${JSON.stringify(c)}`;
+}
+
+// A record made by `Object.create(null)`, spread at its last use: the spread has
+// `Object.prototype`.
+function bareSpread(): Record<string, number> {
+  const bare = Object.create(null) as Record<string, number>;
+  bare.n = 1;
+  return { ...bare };
+}
+
+// A record viewed through an `any`, spread at its last use: writing the spread leaves the
+// `any`'s object as it was.
+function viewSpread(src: any): Record<string, any> {
+  const v = src as Record<string, any>;
+  return { ...v };
+}
+
+// A symbol key comes along with the record given back.
+function tagSpread(): Record<string, number> {
+  const tagged: Record<string, number> = { s: 1 };
+  (tagged as Record<symbol, number>)[SYM] = 7;
+  return { ...tagged };
+}
+
+function main() {
+  console.log(withAccessor());
+  console.log(withHidden());
+
+  const p = bareSpread();
+  console.log("toString" in p, p.n);
+
+  const o: any = { a: 1 };
+  const v = viewSpread(o);
+  v.b = 2;
+  console.log(JSON.stringify(o), JSON.stringify(v));
+
+  const t = tagSpread();
+  console.log((t as Record<symbol, number>)[SYM], JSON.stringify(t));
+
+  // In a loop: each round's record is taken, the last one is kept.
+  let last: Record<string, number> = {};
+  for (let i = 0; i < 1000; i++) {
+    const { drop, ...kept } = { drop: i, v: i, w: i * 2 } as Record<string, number>;
+    last = { ...kept };
+  }
+  console.log(JSON.stringify(last));
+}
+
+main();

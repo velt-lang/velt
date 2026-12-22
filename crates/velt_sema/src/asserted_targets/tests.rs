@@ -17,6 +17,7 @@ fn module(src: &str, is_std: bool) -> SourceModule {
         ast,
         imports: vec![],
         jsx_runtime: None,
+        lazy_bodies: Default::default(),
     }
 }
 
