@@ -1273,10 +1273,9 @@ any other type is kept by `extraFrom(src)`. A member such a type has as a string
 boolean or an object of the target's very type is read from the object, not through its table
 (velt_vir `lower/any_known_source.rs`). A `for…of` over a shared array whose body does nothing with
 its element but convert it gives the object its own reference to it (velt_vir
-`lower/loop_element.rs`). Three limits follow from the source being kept: it, and all it holds,
-lives as long as the converted object, as in Node; a method kept there runs with the source as
-`this`, so it doesn't see a field of the type written on the converted object since; and only
-sources of the first seven such types of a program are kept without an allocation. The `AnyGet` slot of a type that keeps keys reads a key its members don't have
+`lower/loop_element.rs`). Two limits follow from the source being kept: it, and all it holds,
+lives as long as the converted object, as in Node; and only sources of the first seven such types
+of a program are kept without an allocation. The `AnyGet` slot of a type that keeps keys reads a key its members don't have
 in the source with `extraRead(src, key)`, or in an `ExtraKeys` with `extraGet(e, key)` (`undefined`
 for none), and an `AnyCall` calls it on the source, unless it was written through the object. The
 `AnyHas`, `AnyCall` and `AnyDelete` slots ask `extraIndex(e, key)`: the index of a key that was
@@ -1290,6 +1289,22 @@ the field, where a type that keeps none stops with the fixed shape's `TypeError`
 was absent at the conversion comes after the source's keys). Static field reads and writes never
 read the field. The hooks are loaded where the program's own code converts an `any` to a type that
 may get such a key (`Construct::ExtraKeys`).
+
+The converted object is not the source (`t === src` is `false`, `true` in Node): a field of the
+type written on one is not seen on the other. So a member of the source's that uses `this` could
+run on neither, and stops with a catchable `TypeError` that says why: calling such a method,
+reading a key whose getter does, and writing a key that has an accessor. One that uses only kept
+keys (keys no type of `Program::extra_keys` has as a field) runs on the source while no kept key
+was written or deleted through the object. A member that doesn't use `this` runs as it is, and a
+function a key holds as a value is called with the converted object as `this`, as in Node.
+velt_sema tells which members use `this` (`Program::source_members`, a `ThisUse` for each that
+does or is an accessor), and slot 20 of the `any` table, `AnyMember (data, key: *string) -> u8`
+(velt_vir `lower/extra_members.rs`), gives the answer for a key of the source; the tables have it
+where the program has such members or calls through `any`.
+
+A write into an element of an array view (`views[i].x = 1` with `views` an `arr as unknown as
+T[]`) puts the element back in the array without its extra keys, so an array whose elements need
+them stops with the `TypeError` of a missing key instead of getting a copy (`extras_aside`).
 
 A number key (`x[5]`) is looked up as its text (`extraKeyText`, `any_index_key.rs`). Limits:
 
