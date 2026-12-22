@@ -1,6 +1,7 @@
 // http-server (internal): `HeadParts`, the fixed parts of an HTTP/1.1 response head and the
-// default content types, encoded once per connection (not module state, #1487) and copied as
-// bytes, and the `Date` value, encoded once a second.
+// default content types, encoded once per server and copied as bytes. Not module state, which
+// every handler would take the module lock for (#1487): the server makes one, `shared` so that
+// connection tasks on other workers read it in place rather than a copy (`Limits.parts`).
 
 import { utf8Encode } from "velt/encoding";
 
@@ -11,7 +12,7 @@ export const TYPE_JSON: i64 = 2;
 export const TYPE_HTML: i64 = 3;
 export const TYPE_SSE: i64 = 4;
 
-/// A connection's encoded head parts.
+/// A server's encoded head parts.
 export class HeadParts {
   ok: u8[] = utf8Encode("HTTP/1.1 200 OK\r\nServer: Velt\r\nDate: ");
   statusStart: u8[] = utf8Encode("HTTP/1.1 ");
@@ -30,18 +31,4 @@ export class HeadParts {
     utf8Encode("text/html; charset=utf-8"),
     utf8Encode("text/event-stream"),
   ];
-  /// The `Date` header value for `dateSecond`.
-  date: u8[] = [];
-  private dateSecond: i64 = -1;
-
-  /// The time now (`Date.now()`), and a new `date` when the second changed.
-  tick(): i64 {
-    const now = Date.now();
-    const second = (now / 1000) as i64;
-    if (second != this.dateSecond) {
-      this.dateSecond = second;
-      this.date = utf8Encode(new Date(now).toUTCString());
-    }
-    return now as i64;
-  }
 }
