@@ -1,0 +1,70 @@
+// A function in a named member of a record type (`{ f: (x: number) => number } & Record<string,
+// unknown>`, an interface with an index signature) is called as it is read: `o.f(4)`, on a cast
+// too. Its parameters type the arguments, and what it throws is caught.
+type O = { f: (x: number) => number; name: string } & Record<string, unknown>;
+interface I {
+  f: (x: number) => number;
+  h: () => string;
+  [k: string]: unknown;
+}
+const o: O = { f: (x) => x * 2, name: "o", extra: 1 };
+console.log(o.f(4), o["f"](5), o.name.toUpperCase());
+const r: Record<string, unknown> = { f: (x: number) => x + 1, name: "r" };
+console.log((r as O).f(5));
+
+function use(p: O): number {
+  return p.f(3);
+}
+
+console.log(use(o), use({ f: (x) => x, name: "l" }));
+const i: I = { f: (x) => x + 10, h: () => "h" };
+console.log(i.f(1), i.h(), i.h().length);
+const f = o.f;
+console.log(f(6));
+type G = {
+  map: <T>(x: T) => T[];
+  on: (cb: (s: string) => void, times?: number) => void;
+  make: () => { v: number };
+} & Record<string, unknown>;
+
+const seen: string[] = [];
+const g: G = {
+  map: <T>(x: T) => [x],
+  on: (cb, times = 1) => {
+    for (let k = 0; k < times; k++) {
+      cb("c" + k);
+    }
+  },
+  make: () => ({ v: 7 }),
+};
+console.log(g.map(3)[0], g.map("s").length, g.make().v);
+g.on((s) => {
+  seen.push(s);
+});
+g.on(
+  (s) => {
+    seen.push(s.toUpperCase());
+  },
+  2,
+);
+console.log(seen.join());
+o.f = (x) => x * 100;
+console.log(o.f(2));
+type T = { fail: (m: string) => number } & Record<string, unknown>;
+const t: T = {
+  fail: (m) => {
+    throw new Error(m);
+  },
+};
+try {
+  t.fail("no");
+} catch (e) {
+  console.log((e as Error).message);
+}
+
+async function main() {
+  const a: { load: () => Promise<string> } & Record<string, unknown> = { load: async () => "done" };
+  console.log(await a.load());
+}
+
+main();
