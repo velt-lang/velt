@@ -43,6 +43,14 @@ impl FnCx<'_, '_> {
         let Some(ast::BinaryOp::And | ast::BinaryOp::Or | ast::BinaryOp::Nullish) = op else {
             return None;
         };
+        self.push_scope();
+        let mut stmts = vec![];
+        let bound = self.read_twice(target, &mut stmts);
+        let r = bound.map(|t| self.assign_as(op, &t, value, as_value, span));
+        self.pop_scope();
+        if let Some((h, valued)) = r {
+            return Some((self.with_temps_value(stmts, h), valued));
+        }
         if is_pure_place(target) {
             return None;
         }
