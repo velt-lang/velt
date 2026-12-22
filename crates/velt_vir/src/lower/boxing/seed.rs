@@ -73,7 +73,7 @@ pub struct CountedSeed {
 /// What each of [`CountedSeed::types`] decides about values of its types, for
 /// [`CountedSeed::representation_change`]; `None`: nothing live values carry (`interior` only
 /// changes which parameters are `noalias`, decided per version).
-const TYPE_SETS: [Option<&str>; 7] = [
+const TYPE_SETS: [Option<&str>; 8] = [
     Some("counted"),
     None,
     Some("held by identity as an interface"),
@@ -81,6 +81,7 @@ const TYPE_SETS: [Option<&str>; 7] = [
     Some("an array view"),
     Some("an `RwLock` value"),
     Some("counted under an `RwLock`"),
+    Some("an overload set with its function"),
 ];
 
 /// Likewise for [`CountedSeed::defs`].
@@ -243,6 +244,7 @@ impl Cx<'_> {
             // that uses contexts costs a reload one more pass.
             contexts: _,
             any_applies,
+            set_fns,
             any_promise_types,
             any_call_keys,
             recursive,
@@ -317,6 +319,7 @@ impl Cx<'_> {
                 types(&mut array_views.iter()),
                 types(&mut lock_values.iter()),
                 types(&mut lock_boxes.iter()),
+                types(&mut set_fns.iter()),
                 types(&mut record_views.iter()),
                 types(&mut frozen_arrays.iter()),
                 types(&mut tuple_views.iter()),
@@ -377,9 +380,10 @@ impl Cx<'_> {
         b.array_views.extend(t(4));
         b.lock_values.extend(t(5));
         b.lock_boxes.extend(t(6));
-        b.record_views.extend(t(7));
-        b.frozen_arrays.extend(t(8));
-        b.tuple_views.extend(t(9));
+        b.set_fns.extend(t(7));
+        b.record_views.extend(t(8));
+        b.frozen_arrays.extend(t(9));
+        b.tuple_views.extend(t(10));
         let d = |i: usize| {
             (seed.defs.get(i).into_iter().flatten()).filter_map(|n| defs.get(n).copied())
         };

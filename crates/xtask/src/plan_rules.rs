@@ -160,3 +160,8 @@ pub(crate) const NOTHING: &[&str] = &[
     ".github/ISSUE_TEMPLATE/",
     ".claude/",
 ];
+
+/// The tests, as nextest filters, that compare the repository's files with lists (which tests use
+/// a package, file sizes, budgets). No changed crate says that a file added elsewhere breaks one
+/// (a new test naming a package broke a merge train of ten that way). They take under a minute.
+pub(crate) const REPOSITORY_TESTS: &[&str] = &["package(xtask)", "binary_id(veltc::standards)"];

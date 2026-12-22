@@ -27,6 +27,7 @@ import * as sc from "./sched_sleep_carry";
 import * as tq from "./sched_take";
 import * as t from "./sched_task";
 import * as wk from "./sched_wake";
+import * as workers from "./sched_workers";
 import * as ta from "./sched_turn_ack";
 import * as tt from "./sched_turn_transit";
 
@@ -135,7 +136,7 @@ export function maybeHelp(e: usize, mode: u32): void {
   if (!windowEnd(e, now(), polls) || all < 2) {
     return;
   }
-  const helper = sleepingHelper(e);
+  const helper = helperOrNew(e);
   if (helper !== 0) {
     offer(e, mode, helper);
   }
@@ -166,6 +167,28 @@ export function sleepingHelper(e: usize): usize {
     }
   }
   return best;
+}
+
+/**
+ * Whether a configured worker has not started yet (sched_workers.velt `startNext`): one that
+ * `helperOrNew` can start.
+ */
+export function canStart(): bool {
+  const g = t.main();
+  return m.load(g + t.E_STARTED) < m.ld(g + t.E_COUNT);
+}
+
+/**
+ * A helper for worker `e`'s tasks: the sleeping worker that did least (`sleepingHelper`), else the
+ * next configured worker, whose thread starts now; 0 when none sleeps and all run.
+ */
+export function helperOrNew(e: usize): usize {
+  const s = sleepingHelper(e);
+  if (s !== 0 || !canStart()) {
+    return s;
+  }
+  const g = t.main();
+  return workers.startNext(g, m.ld(g + t.E_COUNT), m.load(g + t.E_TICKS), false);
 }
 
 /**
@@ -205,7 +228,7 @@ export function reclaim(e: usize, top: usize): void {
     m.st(e + t.E_OFFER_SEEN, top);
     return;
   }
-  const h = sleepingHelper(e);
+  const h = helperOrNew(e);
   if (h !== 0) {
     wk.unpark(h);
     return;

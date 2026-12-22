@@ -53,6 +53,7 @@ mod drop_depth;
 mod eq;
 mod eq_cycles;
 mod eq_numbers;
+mod eq_objects;
 mod format;
 mod format_array;
 mod format_inspect;
@@ -205,6 +206,9 @@ pub(crate) enum Glue {
     /// `(data, desc, out)`: as `AnyNumericOrError`, for a write through `any`: a number the
     /// integer type can't hold stops too (any_number.rs).
     AnyNumericExact,
+    /// `(data, desc, out)`: as `AnyNumericExact`, for an argument of the program's own function
+    /// passed through `any`: `-0` converts to `0` (any_number.rs).
+    AnyNumericArg,
     /// `(data, desc, out, memo)`: the slow path of an `any` converted to the type, taking the
     /// `any` and writing the value or stopping with the `TypeError` (any_unbox_slow.rs); `memo`
     /// is the word of the calling conversion's memo (any_memo.velt), or null in the outermost.
@@ -314,6 +318,7 @@ impl Glue {
             Glue::AnyNumberError => "anynumbererror",
             Glue::Uncaught => "uncaught",
             Glue::AnyNumericExact => "anynumericexact",
+            Glue::AnyNumericArg => "anynumericarg",
             Glue::AnyUnbox => "anyunbox",
             Glue::AnyUnboxTry => "anyunboxtry",
             Glue::JsText => "jstext",
@@ -385,7 +390,9 @@ impl Glue {
             Glue::FnLength => (vec![Ptr], F64),
             Glue::FnName => (vec![Ptr, Ptr], Unit),
             Glue::FnKind => (vec![Ptr], U8),
-            Glue::AnyNumericOrError | Glue::AnyNumericExact => (vec![Ptr, Ptr, Ptr], Unit),
+            Glue::AnyNumericOrError | Glue::AnyNumericExact | Glue::AnyNumericArg => {
+                (vec![Ptr, Ptr, Ptr], Unit)
+            }
             // The `any`'s data and descriptor, the target, and the memo's word (any_memo.velt).
             Glue::AnyUnbox => (vec![Ptr, Ptr, Ptr, Ptr], Unit),
             // As `AnyUnbox`, then where the message goes: `false` when the conversion failed.
@@ -482,6 +489,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             Glue::AnyNumericExact => {
                 lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::Exact)
+            }
+            Glue::AnyNumericArg => {
+                lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::ExactArg)
             }
             Glue::AnyNumberError => lw.any_type_error(a(0), ty),
             Glue::Uncaught => lw.uncaught_body(args[0], ty),

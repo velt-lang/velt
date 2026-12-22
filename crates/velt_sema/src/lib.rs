@@ -44,6 +44,7 @@ mod anon;
 mod any;
 mod any_defaults;
 mod any_iface_sites;
+mod array_rest;
 mod asserted_targets;
 mod assigned_fields;
 mod ast_walk;

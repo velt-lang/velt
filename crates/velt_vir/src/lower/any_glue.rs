@@ -204,8 +204,7 @@ impl FnLower<'_, '_> {
             rest,
         } = self.cx.kind(fty)
         else {
-            self.any_drop_args(argv, 0, argc);
-            return self.ret_status(ST_UNSUPPORTED);
+            return self.set_apply(fp, fty, (argv, argc), out);
         };
         // A function returning a promise is called from its apply slot only in a program that
         // calls a value held as `any` (`Boxing::any_applies`); a field's is called by name.
@@ -225,15 +224,7 @@ impl FnLower<'_, '_> {
         // What the function throws leaves the slot with `ST_THREW` in a program whose calls
         // through `any` throw, and as uncaught in another (any_threw.rs).
         let throws = self.cx.error_ty(Some(throws));
-        let slots = match (rest, params.split_last()) {
-            // A rest parameter gets the arguments past the fixed ones, packed (`any_rest`).
-            (true, Some((&last, fixed))) => {
-                let mut slots = self.any_fixed_params(argv, argc, fixed);
-                slots.push(self.any_rest_arg(argv, argc, fixed.len() as u64, last));
-                slots
-            }
-            _ => self.any_params(argv, argc, &params),
-        };
+        let slots = self.any_method_params(None, rest, (argv, argc), &params);
         let held = field.then(|| {
             let v = self.share_value(Operand::Copy(fp.clone()), fty);
             let vt = self.cx.ty(fty);
@@ -601,7 +592,7 @@ impl FnLower<'_, '_> {
             }
             let next = self.on_key(key, name);
             let fty = self.cx.member_ty(ty, i as u32);
-            if matches!(self.cx.kind(fty), TyKind::FnPtr { .. }) {
+            if matches!(self.cx.kind(fty), TyKind::FnPtr { .. }) || self.cx.is_overload_set(fty) {
                 let fp = self.field_place(&vp, ty, i as u32);
                 // A function field a constructor let escape unset is `undefined`: not a
                 // function, as Node says (unset_reads.rs).
@@ -669,16 +660,7 @@ impl FnLower<'_, '_> {
                         .into_iter()
                         .map(|t| self.cx.subst(t, &r.targs))
                         .collect();
-                    let args = match (m.rest, params.split_last()) {
-                        // A rest parameter gets the arguments past the fixed ones, packed
-                        // (`any_rest`), as a function value's does.
-                        (true, Some((&last, fixed))) => {
-                            let mut args = self.any_fixed_params(argv, argc, fixed);
-                            args.push(self.any_rest_arg(argv, argc, fixed.len() as u64, last));
-                            args
-                        }
-                        _ => self.any_params(argv, argc, &params),
-                    };
+                    let args = self.any_method_params(Some(r.def), m.rest, (argv, argc), &params);
                     let this = self.any_this(data, ty);
                     match self.slot_catches(r.throws) {
                         Some(e) => {

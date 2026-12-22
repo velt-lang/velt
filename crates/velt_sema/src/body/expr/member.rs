@@ -482,6 +482,10 @@ impl FnCx<'_, '_> {
             Ok(h) => return h,
             Err(obj) => obj,
         };
+        let obj = match self.array_rest_index(obj, index, want, span) {
+            Ok(h) => return h,
+            Err(obj) => obj,
+        };
         let obj = match self.dynamic_index(obj, index, want, span) {
             Ok(h) => return h,
             Err(obj) => obj,
@@ -576,7 +580,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `xs[i]`: the index is converted to `usize`.
-    fn array_index(
+    pub(super) fn array_index(
         &mut self,
         mut obj: hir::Expr,
         elem: TyId,

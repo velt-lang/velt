@@ -24,6 +24,8 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
         });
     }
     let visit = |e: &hir::Expr, w: &mut Walk| walk_expr(ty, e, w);
+    let noted = &cx.lazy.live.std_noted;
+    let sets = super::sets::left_out(cx).then_some(cx as &Ctx);
     match (&cx.defs[i], &cx.info[i]) {
         (Some(hir::Def::Fn(f)), info) => {
             if let DefInfo::Fn(fi) = info {
@@ -54,9 +56,9 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
                 w.constructs |= Construct::Transfer.bit();
             }
             w.tasks |= f.is_async;
-            let noted = &cx.lazy.live.std_noted;
             let mut v = Guarded {
                 ty,
+                sets,
                 w,
                 d,
                 noted,
@@ -79,7 +81,16 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
             // A stored global, or a constant of the program's, kept later (kept_consts.rs).
             w.module_state |= g.stored || !cx.modules[g.module].is_std;
             if let Some(e) = &g.init {
-                crate::visit_ref::exprs_in(e, &mut |e| visit(e, w));
+                let mut v = Guarded {
+                    ty,
+                    sets,
+                    w,
+                    d,
+                    noted,
+                    every: true,
+                    skip: Default::default(),
+                };
+                crate::visit_ref::expr(e, &mut v);
             }
             true
         }
@@ -99,6 +110,8 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
 /// std declares none in such a block.
 struct Guarded<'a> {
     ty: &'a crate::types::Types,
+    /// The function an overload set's literal keeps is left out ([`super::sets`]).
+    sets: Option<&'a Ctx<'a>>,
     w: &'a mut Walk,
     d: DefId,
     noted: &'a rustc_hash::FxHashSet<String>,
@@ -125,9 +138,18 @@ impl crate::visit_ref::Visit for Guarded<'_> {
     }
 
     fn expr(&mut self, e: &hir::Expr) {
-        if self.skip.is_empty() || !self.skip.contains(&(e as *const hir::Expr)) {
-            walk_expr(self.ty, e, self.w);
+        if !self.skip.is_empty() && self.skip.contains(&(e as *const hir::Expr)) {
+            return;
         }
+        if let Some(cx) = self.sets {
+            self.w.set_read |= super::sets::reads_fn(cx, e);
+            if let Some(f) = super::sets::set_fn(cx, e) {
+                self.w.sets_left.push(self.d);
+                let skip = &mut self.skip;
+                crate::visit_ref::exprs_in(f, &mut |e| _ = skip.insert(e as *const hir::Expr));
+            }
+        }
+        walk_expr(self.ty, e, self.w);
     }
 }
 
@@ -228,10 +250,12 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
         | E::FnRef(d, targs) => {
             w.refs.push(*d);
             w.types.extend(targs);
+            w.targs.extend(targs);
         }
         E::Global(d) | E::Closure(d) => w.refs.push(*d),
         E::AdtLit { type_args, .. } | E::Variant { type_args, .. } | E::New { type_args, .. } => {
-            w.types.extend(type_args)
+            w.types.extend(type_args);
+            w.targs.extend(type_args);
         }
         E::ToDyn { expr, .. } => {
             w.formats.push(expr.ty);
@@ -362,7 +386,10 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
                 method_type_args, ..
             },
             ..
-        } => w.types.extend(method_type_args),
+        } => {
+            w.types.extend(method_type_args);
+            w.targs.extend(method_type_args);
+        }
         E::Call {
             callee:
                 Callee::ParamMethod {
@@ -375,6 +402,7 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
         } => {
             w.ifaces.push(*iface);
             w.types.extend(method_type_args.iter().chain(iface_args));
+            w.targs.extend(method_type_args);
         }
         // A write through `any` (also `o[k] = v` where `o` may be one once instantiated) and a
         // record view: function values may get properties there (velt_vir `any_fn_props.rs`,

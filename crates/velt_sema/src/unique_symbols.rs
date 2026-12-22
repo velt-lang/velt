@@ -143,6 +143,9 @@ impl Ctx<'_> {
             return self.ty.intern(TyKind::Symbol);
         }
         let d = depth + 1;
+        if let Some(r) = self.map_array_rest(t, &mut |cx, x| cx.erased(x, ifaces, d)) {
+            return r;
+        }
         let go = |cx: &mut Self, x: TyId| cx.erased(x, ifaces, d);
         let kind = match self.ty.kind(t).clone() {
             TyKind::Array(e) => TyKind::Array(go(self, e)),

@@ -390,7 +390,7 @@ impl Walk<'_> {
             | K::Construct { ty: e, .. }
             | K::TupleRest(e)
             | K::TupleOptional(e) => self.ty(e),
-            K::Tuple(ts) | K::Union(ts) | K::Intersection(ts) => {
+            K::Tuple { elems: ts, .. } | K::Union(ts) | K::Intersection(ts) => {
                 ts.iter_mut().for_each(|t| self.ty(t))
             }
             K::Function {
