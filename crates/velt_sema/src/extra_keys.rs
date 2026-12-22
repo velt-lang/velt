@@ -79,14 +79,38 @@ fn members(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
     }
 }
 
+/// May a value of the struct `d` be copied as plain bits (`Ctx::is_copy`), for some type
+/// arguments? Ownership has let such copies be made without a share of what the value holds, so
+/// it can hold no reference to a source.
+fn may_be_bits(cx: &Ctx, d: DefId, depth: u32) -> bool {
+    let bits = |t: TyId| match cx.ty.kind(t) {
+        TyKind::Str
+        | TyKind::Array(_)
+        | TyKind::Map(..)
+        | TyKind::Promise(..)
+        | TyKind::FnPtr { .. }
+        | TyKind::Closure(_)
+        | TyKind::Dyn(..)
+        | TyKind::Shared(_) => false,
+        TyKind::Adt(d, _) => match cx.adt(*d) {
+            Some(a) => a.kind == AdtKind::Struct && (depth >= 32 || may_be_bits(cx, *d, depth + 1)),
+            None => true,
+        },
+        _ => true,
+    };
+    cx.adt(d)
+        .is_some_and(|a| a.fields.iter().all(|f| bits(f.ty)))
+}
+
 /// Is `d` an object type of the program's (an anonymous one, a field-only interface's, a
-/// `struct`), not a class, whose objects can keep extra keys?
+/// `struct` that is never copied as plain bits), not a class, whose objects can keep extra keys?
 fn keeps(cx: &Ctx, d: DefId) -> bool {
     let Some(a) = cx.adt(d) else {
         return false;
     };
-    let object =
-        a.kind == AdtKind::Anon || a.kind == AdtKind::Struct || cx.field_only_of.contains_key(&d);
+    let object = a.kind == AdtKind::Anon
+        || (a.kind == AdtKind::Struct && !may_be_bits(cx, d, 0))
+        || cx.field_only_of.contains_key(&d);
     object
         && !a.fields.is_empty()
         && !crate::any_iface_sites::std_def(cx, d)
