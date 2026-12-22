@@ -312,7 +312,11 @@ impl FnCx<'_, '_> {
                                 (false, true) => velt_common::std_key!(record_in_any),
                                 (false, false) => velt_common::std_key!(record_has),
                             };
-                            self.record_call(obj, has, &[lit], span)
+                            if !keyed && !view && self.uses_proxy() {
+                                self.maybe_proxy_entry(obj, &lit, span)
+                            } else {
+                                self.record_call(obj, has, &[lit], span)
+                            }
                         }
                         _ => self.mk(H::Lit(hir::Lit::Bool(false)), b, span),
                     };
