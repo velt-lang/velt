@@ -204,8 +204,7 @@ impl FnLower<'_, '_> {
             rest,
         } = self.cx.kind(fty)
         else {
-            self.any_drop_args(argv, 0, argc);
-            return self.ret_status(ST_UNSUPPORTED);
+            return self.set_apply(fp, fty, (argv, argc), out);
         };
         // A function returning a promise is called from its apply slot only in a program that
         // calls a value held as `any` (`Boxing::any_applies`); a field's is called by name.
@@ -593,7 +592,7 @@ impl FnLower<'_, '_> {
             }
             let next = self.on_key(key, name);
             let fty = self.cx.member_ty(ty, i as u32);
-            if matches!(self.cx.kind(fty), TyKind::FnPtr { .. }) {
+            if matches!(self.cx.kind(fty), TyKind::FnPtr { .. }) || self.cx.is_overload_set(fty) {
                 let fp = self.field_place(&vp, ty, i as u32);
                 // A function field a constructor let escape unset is `undefined`: not a
                 // function, as Node says (unset_reads.rs).
