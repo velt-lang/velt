@@ -141,3 +141,31 @@ fn a_param_only_moved_into_a_cursor_stays_borrowed() {
     assert_eq!(mode("walkDisposable"), PassMode::Owned);
     assert_eq!(mode("keeps"), PassMode::Owned);
 }
+
+/// The `[Symbol.dispose]()` may be a subclass's or a base's of the variable's class: a variable of
+/// either type keeps the count, one of a class beside them doesn't.
+#[test]
+fn a_subclass_or_a_base_that_disposes_keeps_the_count() {
+    let p = ok_src(&format!(
+        "{CLASS}
+         class Plain {{ n: i64 = 0; }}
+         class Sub extends Plain {{ [Symbol.dispose](): void {{ this.n = 1; }} }}
+         class Lower extends Sub {{ m: i64 = 0; }}
+         class Root {{ n: i64 = 0; }}
+         class Leaf extends Root {{ m: i64 = 0; }}
+         class Holder {{ p: Plain | null = null; }}
+         function base(t: T, d: Plain): i64 {{ let q: Plain | null = d; let cur: T | null = t;
+           let s: i64 = 0; while (cur !== null) {{ q = null; s += cur.d; cur = cur.up; }} return s; }}
+         function lower(t: T, d: Lower): i64 {{ let q: Lower | null = d; let cur: T | null = t;
+           let s: i64 = 0; while (cur !== null) {{ q = null; s += cur.d; cur = cur.up; }} return s; }}
+         function held(t: T, d: Holder): i64 {{ let q: Holder | null = d; let cur: T | null = t;
+           let s: i64 = 0; while (cur !== null) {{ q = null; s += cur.d; cur = cur.up; }} return s; }}
+         function beside(t: T, d: Leaf): i64 {{ let q: Leaf | null = d; let cur: T | null = t;
+           let s: i64 = 0; while (cur !== null) {{ q = null; s += cur.d; cur = cur.up; }} return s; }}
+         function main() {{ console.log(new Lower().m, new Leaf().m, new Holder().p); }}"
+    ));
+    assert!(!cursor(&p, "base", "cur"), "a subclass disposes");
+    assert!(!cursor(&p, "lower", "cur"), "a base disposes");
+    assert!(!cursor(&p, "held", "cur"), "a field's subclass disposes");
+    assert!(cursor(&p, "beside", "cur"));
+}

@@ -20,10 +20,10 @@ use crate::visit::{self, VisitMut};
 use crate::visit_ref::{self, Visit};
 
 use super::elems_stay::Keeps;
-use super::may_dispose::may_dispose;
+use super::may_dispose::Disposes;
 
 /// Mark the cursor `let`s of `f` and rewrite their values and moves (module docs).
-pub(super) fn mark(cx: &Ctx, f: &mut FnDef) {
+pub(super) fn mark(cx: &Ctx, disposes: &Disposes, f: &mut FnDef) {
     let n = f.body.locals.len();
     if !f.captures.is_empty() || f.is_generator || n <= f.params.len() {
         return;
@@ -32,13 +32,13 @@ pub(super) fn mark(cx: &Ctx, f: &mut FnDef) {
     visit_ref::exprs(&f.body.block, &mut |e| {
         closures |= matches!(e.kind, E::Closure(_))
     });
-    let mut k = Keeps::new(cx, true);
+    let mut k = Keeps::new(cx, disposes, true);
     visit_ref::block(&f.body.block, &mut k);
     let keep = k.ok;
     if closures {
         return;
     }
-    borrowed_consts(cx, f);
+    borrowed_consts(cx, disposes, f);
     if !keep {
         return;
     }
@@ -73,6 +73,7 @@ pub(super) fn mark(cx: &Ctx, f: &mut FnDef) {
     let cursor = loop {
         let mut w = Writes {
             cx,
+            disposes,
             tys: &tys,
             candidate: &candidate,
             root: &root,
@@ -110,8 +111,8 @@ pub(super) fn mark(cx: &Ctx, f: &mut FnDef) {
 /// runs no code of the program (another reference may lead to the same place):
 /// what they point to stays where it is, so lowering needs no share of it even when the place is
 /// reached through a counted object or array, which other references could change.
-fn borrowed_consts(cx: &Ctx, f: &mut FnDef) {
-    struct Consts<'a, 'm>(&'a Ctx<'m>, Vec<LocalId>);
+fn borrowed_consts(cx: &Ctx, disposes: &Disposes, f: &mut FnDef) {
+    struct Consts<'a, 'm>(&'a Ctx<'m>, Vec<LocalId>, &'a Disposes);
     impl Consts<'_, '_> {
         fn scan(&mut self, b: &Block) {
             for (i, s) in b.stmts.iter().enumerate() {
@@ -124,7 +125,7 @@ fn borrowed_consts(cx: &Ctx, f: &mut FnDef) {
                 if !class_like(self.0, pat.ty) {
                     continue;
                 }
-                let mut k = Keeps::new(self.0, true);
+                let mut k = Keeps::new(self.0, self.2, true);
                 for r in &b.stmts[i + 1..] {
                     visit_ref::stmt(r, &mut k);
                 }
@@ -170,7 +171,7 @@ fn borrowed_consts(cx: &Ctx, f: &mut FnDef) {
             }
         }
     }
-    let mut c = Consts(cx, vec![]);
+    let mut c = Consts(cx, vec![], disposes);
     c.scan(&f.body.block);
     visit_ref::block(&f.body.block, &mut c);
     for l in c.1 {
@@ -232,6 +233,7 @@ impl Visit for Uses {
 /// Checks every value a candidate is given.
 struct Writes<'a, 'm> {
     cx: &'a Ctx<'m>,
+    disposes: &'a Disposes,
     /// Per local, its type.
     tys: &'a [TyId],
     candidate: &'a [bool],
@@ -269,7 +271,7 @@ impl Writes<'_, '_> {
                 // frame: later than its last reference would drop it, which no `[Symbol.dispose]`
                 // may notice.
                 self.root_moves[x.0 as usize][p.0 as usize] += 1;
-                !may_dispose(self.cx, self.tys[p.0 as usize])
+                !self.disposes.may(self.cx, self.tys[p.0 as usize])
             }
             _ => false,
         }
