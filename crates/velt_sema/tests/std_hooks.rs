@@ -487,7 +487,7 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             // no `any` to an object type (`Construct::ExtraKeys`, #5360).
             "extra_from",
             "extra_index",
-            "extra_find",
+            "extra_get",
             "extra_at",
             "extra_read",
             "extra_put",
