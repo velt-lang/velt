@@ -2342,7 +2342,18 @@ by the members (`velt_sema` `callables.rs`). Values are built as ordinary `AdtLi
 `f()` is `Callee::Indirect` through a `Field` read of `#call`, and a conversion to the plain
 function type is that field read (shared). As for an ES private name, the `#` keeps the field
 out of `Object.keys`, `JSON.stringify` and printing. Held as `any` or `unknown`, its `typeof` tag
-is `function`.
+is `function`. With several call signatures `#call` holds an overload set (below).
+
+## Overload sets (issues #2617, #379, #5461)
+
+No new HIR form. A type of several call signatures (`interface F { (x: A): R; (x: B): S }`, or
+`typeof f` of an overloaded function) is an `AdtKind::Anon` object type of one field per
+signature, `#0`, `#1`, …, each of that signature's function type, and last `#fn`, an `any`: the
+function they were made from (`velt_sema` `typeof_generic.rs`). A set converted to `any` or
+`unknown`, by `ToDyn` or in glue, is the value of its `#fn` (`velt_vir` `set_identity.rs`), so
+`typeof`, `===` and calls there see the one function; `AnyTo` a set calls its conversion function
+in `Program::any_fn_views`. Where lowering converts no set so, `#fn` is zero-sized and an `AdtLit`
+doesn't evaluate its value, which has no effects.
 
 ## Classes as values (issue #943)
 

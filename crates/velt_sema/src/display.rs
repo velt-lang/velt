@@ -151,11 +151,8 @@ impl Ctx<'_> {
                         args.iter().map(|t| self.display_in(*t, names)).collect();
                     // An overloaded function's signatures (`crate::typeof_generic`): their
                     // intersection, as TypeScript reads several call signatures.
-                    let set = !a.fields.is_empty()
-                        && (a.fields.iter().enumerate())
-                            .all(|(k, f)| f.name == crate::typeof_generic::set_field(k));
-                    if set {
-                        let parts: Vec<String> = (a.fields.iter())
+                    if let Some(n) = crate::typeof_generic::set_len(a) {
+                        let parts: Vec<String> = (a.fields[..n].iter())
                             .map(|f| format!("({})", self.display_in(f.ty, &bound)))
                             .collect();
                         return parts.join(" & ");
@@ -167,6 +164,9 @@ impl Ctx<'_> {
                         .map(|(i, f)| {
                             // A function with properties shows its call signature (#921).
                             if f.name == crate::callables::CALL_FIELD {
+                                if self.is_overload_set(f.ty) {
+                                    return self.display_in(f.ty, &bound);
+                                }
                                 if let TyKind::FnPtr { params, ret, .. } = self.ty.kind(f.ty) {
                                     let ps: Vec<String> = params
                                         .iter()

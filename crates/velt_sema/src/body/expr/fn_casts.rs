@@ -23,7 +23,9 @@ impl FnCx<'_, '_> {
         target: TyId,
         want: Want,
     ) -> Option<hir::Expr> {
-        if !matches!(self.cx.ty.kind(target), TyKind::FnPtr { .. }) {
+        let fixed = matches!(self.cx.ty.kind(target), TyKind::FnPtr { .. });
+        let to_set = self.cx.is_overload_set(target);
+        if !fixed && !to_set && !(self.cx.overload_sets && self.cx.is_generic_fn(target)) {
             return None;
         }
         let ast::ExprKind::Cast { expr: x, ty } = &strip_parens(expr).kind else {
@@ -31,7 +33,12 @@ impl FnCx<'_, '_> {
         };
         let top = matches!(&ty.kind, ast::TypeExprKind::Named { path, args }
             if args.is_empty() && path.len() == 1 && matches!(path[0].name.as_str(), "unknown" | "any"));
-        if !top || !is_path(x) {
+        if top && self.cx.overload_sets {
+            if let Some(h) = self.set_through_top(x, target, to_set, want) {
+                return Some(h);
+            }
+        }
+        if !top || !fixed || !is_path(x) {
             return None;
         }
         // A brand is its primitive at run time: a function returning (or taking) a `symbol` is
@@ -54,6 +61,40 @@ impl FnCx<'_, '_> {
         mark.rollback(self.cx);
         self.restore_trial_frames(frames);
         None
+    }
+
+    /// `f as unknown as F` where `f` is an overload set, or a function and `F` (`target`) a set:
+    /// converted directly where the signatures fit, as `f as F` is (`overload_set_casts`), so a
+    /// call costs no more through the cast. `None`: another form, or none fits: the function
+    /// goes through `any` then.
+    fn set_through_top(
+        &mut self,
+        x: &ast::Expr,
+        target: TyId,
+        to_set: bool,
+        want: Want,
+    ) -> Option<hir::Expr> {
+        let call = matches!(&strip_parens(x).kind, ast::ExprKind::Call { .. });
+        if !call && !is_path(x) {
+            return None;
+        }
+        // An overloaded function's name takes its set's type from the target.
+        let hint = (!call).then_some(target);
+        let direct = |s: &mut Self| {
+            let h = s.expr(x, hint, want);
+            let own = s.cx.call_type(h.ty).unwrap_or(h.ty);
+            let is_fn = matches!(s.cx.ty.kind(own), TyKind::FnPtr { .. });
+            match s.cx.is_overload_set(own) || (to_set && is_fn) {
+                true if h.ty == target => Some(h),
+                true => s.try_coerce(h, target).ok(),
+                false => None,
+            }
+        };
+        let fits = self.trial_with(|s| direct(s).map_or(s.cx.ty.error, |h| h.ty));
+        if fits != Some(target) {
+            return None;
+        }
+        direct(self)
     }
 
     /// `f as unknown as G` (or `as any`) for a generic function type `G` (#943): a generic

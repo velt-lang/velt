@@ -141,18 +141,11 @@ function notYet(model: Model, t: Type): string {
 
 /**
  * Is `t` the object type Velt holds a value of several call signatures as: fields `#0`, `#1`, …
- * (names no source can write), one per signature?
+ * (names no source can write), one per signature, and `#fn`, the function they were made from?
  */
 function callSignatureSet(t: Type): boolean {
-  if (t.kind != "object" || t.fields.length == 0) {
-    return false;
-  }
-  for (let k = 0; k < t.fields.length; k++) {
-    if (t.fields[k].name != `#${k}`) {
-      return false;
-    }
-  }
-  return true;
+  const n = t.fields.length - 1;
+  return t.kind == "object" && n > 0 && t.fields[0].name == "#0" && t.fields[n].name == "#fn";
 }
 
 /**

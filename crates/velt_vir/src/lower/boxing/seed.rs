@@ -95,7 +95,7 @@ const DEF_SETS: [&str; 4] = [
 const UNSEEDED_SETS: [&str; 2] = ["weak-capable", "a possible proxy"];
 
 /// How many [`CountedSeed::flags`] there are: [`FLAGS`] names each, and `with_seed` sets each.
-const FLAG_COUNT: usize = 20;
+const FLAG_COUNT: usize = 21;
 
 /// What each of [`CountedSeed::flags`] decides, program-wide, about live values or the tables
 /// they point at.
@@ -115,6 +115,7 @@ const FLAGS: [&str; FLAG_COUNT] = [
     "the `any` tables' member slots",
     "the wrappers of function values",
     "whether a function's apply slot calls one that returns a promise",
+    "whether an overload set keeps its function",
     "how `any` values compare promises of two types",
     "the `any` tables' try-write slot",
     "whether an array's drop tests for an owner of its buffer",
@@ -242,6 +243,7 @@ impl Cx<'_> {
             // that uses contexts costs a reload one more pass.
             contexts: _,
             any_applies,
+            set_fns,
             any_promise_types,
             any_call_keys,
             recursive,
@@ -299,6 +301,7 @@ impl Cx<'_> {
             *any_members,
             *fn_wrappers,
             *any_applies,
+            *set_fns,
             *any_promise_types,
             *any_try_writes,
             *array_owners,
@@ -399,6 +402,7 @@ impl Cx<'_> {
             &mut b.any_members,
             &mut b.fn_wrappers,
             &mut b.any_applies,
+            &mut b.set_fns,
             &mut b.any_promise_types,
             &mut b.any_try_writes,
             &mut b.array_owners,
