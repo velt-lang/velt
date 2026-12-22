@@ -2,7 +2,7 @@
 // lower/record_shaped.rs, docs/internals/design/record.md "Shaped records").
 //
 // A record literal of the program's own code whose keys are all written as names or string
-// literals (no spread, computed, integer-like or `__proto__` key, no accessor, at most
+// literals (no spread, computed, integer-like or `__proto__` key, no accessor, one to
 // `SHAPE_MAX` keys) and that builds a `Record<string, V>` is made by `recordShapedNew`: its keys
 // are a static the compiler made for the literal (the *shape*: their number, a tag per key, then
 // the strings), its values a slot array in the shape's order, both in a `RecordShaped` that the
@@ -27,8 +27,11 @@
 // (`recordUnshape`): its entries are set in the shape's order, which is the literal's (Node's
 // too: a shape has no integer-like key), and field 4 is cleared. That is a write of a key the
 // shape can't take, a read of the whole map (`Object.values`, JSON, `console.log`, a copy, a
-// transfer to another thread: lowering calls it where it syncs a record view) and every symbol
-// or accessor operation.
+// transfer to another thread: lowering calls it where it syncs a record view).
+//
+// Symbol keys and accessors are in tables of their own (the record's fields 2 and 3), so a shaped
+// record that gets one stays shaped: whatever reads a whole record, a copy of it too, must look at
+// those tables for a shaped one as well.
 
 import {
   addressLoad,
