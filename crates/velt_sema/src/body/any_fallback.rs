@@ -443,13 +443,22 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// `h`, whose type has an `any` that remembers a type or `exp` has one, as `exp`: as an
-    /// `any` converts, in its branches when it is written with them (any_branches.rs).
+    /// `h` as `exp` when an `any` that remembers a type is in either's type, which converts as an
+    /// `any`; `Err(h)`: there is none.
     pub(super) fn coerce_remembering(
         &mut self,
-        mut h: hir::Expr,
+        h: hir::Expr,
         exp: TyId,
-    ) -> Result<hir::Expr, hir::Expr> {
+    ) -> Result<Result<hir::Expr, hir::Expr>, hir::Expr> {
+        match h.ty != exp && self.cx.ty.remember(h.ty, exp) {
+            true => Ok(self.any_as(h, exp)),
+            false => Err(h),
+        }
+    }
+
+    /// `h` as `exp`, as an `any` converts, in its branches when it is written with them
+    /// (any_branches.rs).
+    fn any_as(&mut self, mut h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
         let remembers = self.cx.ty.any_fallbacks.contains_key(&h.ty);
         if remembers && self.cx.dynamic(exp).is_none() {
             h = match self.any_branches(h, exp) {
