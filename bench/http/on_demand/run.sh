@@ -11,6 +11,7 @@
 # Usage: bench/http/on_demand/run.sh <velt> <base checkout> <head checkout>
 # Knobs: ROUNDS (5), OHA (oha). Linux only (/proc). Only stops what it started.
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../../pinned_zig.sh"
 
 VELT=$1 BASE=$2 HEAD=$3
 ROUNDS=${ROUNDS:-5}
