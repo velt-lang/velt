@@ -159,7 +159,13 @@ pub(super) fn note(cx: &mut Ctx) {
                 .near(cx, f)
                 .any(|h| h != f && held.may_stand_for(cx, h, f))
             {
-                let (module, at) = places.get(&f).copied().unwrap_or((module, uses.at));
+                let (module, at) = match places.get(&f).map(Vec::as_slice) {
+                    Some([(module, at), others @ ..]) => {
+                        cx.note_shared_closure(*at, others.iter().map(|p| p.1));
+                        (*module, *at)
+                    }
+                    _ => (module, uses.at),
+                };
                 cx.note_fn_view(f, module, at);
                 let twins: Vec<TyId> = (held.near(cx, f))
                     .filter(|&h| h != f && cx.same_but_errors(h, f))
@@ -174,21 +180,23 @@ pub(super) fn note(cx: &mut Ctx) {
 }
 
 /// The function types among the parameters of the entries of generic methods
-/// (`crate::any_method_calls`), each with the module and the span of its parameter. What a
+/// (`crate::any_defaults::method_calls`), each with the module and the span of every such parameter: until
+/// a check finds what they throw, those written alike are one type, whose one conversion stands
+/// for all of them (`Ctx::note_shared_closure`). What a
 /// conversion's closure throws is recorded for the type written there by the closure's span
 /// (`Ctx::closure_sites_for`): an instance of it (`() => any` of a `() => T`) names no written
 /// type itself, so two of them with one span would be taken for each other.
-fn generic_places(cx: &mut Ctx) -> FxHashMap<TyId, (usize, Span)> {
+fn generic_places(cx: &mut Ctx) -> FxHashMap<TyId, Vec<(usize, Span)>> {
     let mut entries: Vec<DefId> = cx.any_generic_entries.values().copied().collect();
     entries.sort_unstable();
-    let mut out: FxHashMap<TyId, (usize, Span)> = FxHashMap::default();
+    let mut out: FxHashMap<TyId, Vec<(usize, Span)>> = FxHashMap::default();
     for e in entries {
         let f = cx.fn_info(e);
         let module = f.module;
         let params: Vec<(TyId, Span)> = f.params.iter().map(|p| (p.ty, p.span)).collect();
         for (t, span) in params {
             for f in cx.fn_types_in(t) {
-                out.entry(f).or_insert((module, span));
+                out.entry(f).or_default().push((module, span));
             }
         }
     }
@@ -328,7 +336,7 @@ fn called_params(cx: &mut Ctx, d: DefId, args: &[TyId], uses: &Uses, stored: &mu
         .map(|(_, m)| m.def)
         .collect();
     for m in called {
-        // A generic method's entry takes what is converted (`crate::any_method_calls`).
+        // A generic method's entry takes what is converted (`crate::any_defaults::method_calls`).
         let m = cx.any_generic_entries.get(&m).copied().unwrap_or(m);
         let params: Vec<TyId> = cx.fn_info(m).params.iter().map(|p| p.ty).collect();
         for p in params {

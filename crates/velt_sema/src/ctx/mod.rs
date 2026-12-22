@@ -180,7 +180,7 @@ pub(crate) struct Ctx<'m> {
     pub array_twins: FxHashMap<DefId, DefId>,
     /// What `crate::readonly::erase` replaced, once it ran.
     pub erasure: Option<crate::readonly::Erasure>,
-    /// The entries of generic methods called through `any` (`crate::any_method_calls`).
+    /// The entries of generic methods called through `any` (`crate::any_defaults::method_calls`).
     pub any_generic_entries: FxHashMap<DefId, DefId>,
     /// The last answer of `key_order_seen::observed`, with the sizes it was computed at.
     pub(crate) key_order_seen: Option<(
