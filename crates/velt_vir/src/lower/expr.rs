@@ -597,6 +597,13 @@ impl FnLower<'_, '_> {
         Operand::Copy(Place::local(t))
     }
 
+    /// `e`'s value moved into a fresh owned temporary.
+    pub(super) fn own_consumed(&mut self, e: &hir::Expr) -> Operand {
+        let v = self.consume(e);
+        let t = self.sub(e.ty);
+        self.own_value(v, t)
+    }
+
     /// Place of a local read in place-expression position (`x = …`, `x.f = …`).
     pub(super) fn local_target(&mut self, id: LocalId) -> Option<Place> {
         self.info[id.0 as usize].vir?;

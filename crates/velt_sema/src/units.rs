@@ -55,6 +55,9 @@ pub struct Summaries {
     /// The unit's functions that hand a parameter to a channel, with those parameters
     /// (`ownership::boundary`).
     pub(crate) senders: rustc_hash::FxHashMap<crate::hir::DefId, Vec<usize>>,
+    /// The unit's functions that install a parameter on the workers, with those parameters
+    /// (`ownership::boundary`, #5224).
+    pub(crate) installers: rustc_hash::FxHashMap<crate::hir::DefId, Vec<usize>>,
     /// The unit's code that reads a `shared` value (`Ctx::frozen_reads`, [`app_reads_shared`]).
     pub(crate) shared_readers: Users,
     /// What the `try`s with a `catch` in each of the unit's functions throw: the program may
@@ -193,7 +196,7 @@ pub(crate) fn place(info: &crate::defs::DefInfo) -> (u8, u32) {
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
 codec::structs! {
     Summaries {
-        json_needs, state_facts, module_edges, senders, shared_readers, proxy_bodies, member_readers, caught,
+        json_needs, state_facts, module_edges, senders, installers, shared_readers, proxy_bodies, member_readers, caught,
         declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised,
         converted, reads_direct_writes, methods_by_owner, subclasses, places, slots,
         generated_fns, host_fns, closures, private_fns,

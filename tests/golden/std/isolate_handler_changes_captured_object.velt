@@ -1,0 +1,14 @@
+// A handler installed on the workers (#5224) that changes an object it captured through a method:
+// each worker changes its own copy (E3, through calls).
+import { installOnWorkers } from "velt/task";
+
+async function main() {
+  const seen: string[] = [];
+  const inst = installOnWorkers((k: string): number => {
+    seen.push(k);
+    return seen.length;
+  });
+  console.log(await inst.spawnOn(0, async (f: (k: string) => number): Promise<number> => f("a")));
+}
+
+await main();
