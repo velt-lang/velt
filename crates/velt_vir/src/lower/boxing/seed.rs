@@ -95,7 +95,7 @@ const DEF_SETS: [&str; 4] = [
 const UNSEEDED_SETS: [&str; 2] = ["weak-capable", "a possible proxy"];
 
 /// How many [`CountedSeed::flags`] there are: [`FLAGS`] names each, and `with_seed` sets each.
-const FLAG_COUNT: usize = 21;
+const FLAG_COUNT: usize = 22;
 
 /// What each of [`CountedSeed::flags`] decides, program-wide, about live values or the tables
 /// they point at.
