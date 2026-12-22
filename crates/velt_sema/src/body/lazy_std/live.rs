@@ -110,7 +110,7 @@ pub(crate) struct Live {
     /// the keys live code writes through one ([`extra_keys`]).
     pub(super) extra_targets: Vec<TyId>,
     pub(super) any_written: Vec<Option<String>>,
-    /// Live code makes a proxy: every conversion of an object to an object type is a view then.
+    /// The program's own code makes a proxy: every conversion of an object to an object type is a view then.
     pub(super) makes_proxies: bool,
     /// Definitions live from the start ([`assume`]), until they are declared.
     assumed: Vec<(DefId, String)>,

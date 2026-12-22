@@ -19,7 +19,7 @@ pub(crate) struct KeySources {
     open: bool,
     /// The object and class types held, whose objects have their fields' keys.
     shapes: FxHashSet<DefId>,
-    /// The object types among them (not classes), sorted.
+    /// The object types among them (not classes) whose fields are all their keys, sorted.
     pub(crate) objects: Vec<TyId>,
     /// The keys the program writes through `any` by name.
     written: FxHashSet<String>,
@@ -36,8 +36,12 @@ impl KeySources {
         self.open
             || self.written.iter().any(|k| !has(k))
             || (self.shapes.iter()).any(|&s| {
-                cx.adt(s)
-                    .is_none_or(|s| s.fields.iter().any(|f| !has(&f.name)))
+                cx.adt(s).is_none_or(|s| {
+                    // A literal's methods are its own keys, as its fields are.
+                    let literal = s.kind == AdtKind::Anon;
+                    s.fields.iter().any(|f| !has(&f.name))
+                        || (literal && s.methods.keys().any(|m| !has(m)))
+                })
             })
     }
 
@@ -142,8 +146,9 @@ impl KeySources {
                             continue;
                         }
                         parts.extend(a.fields.iter().map(|f| f.ty));
+                        let fields_only = a.methods.is_empty();
                         out.shapes.insert(d);
-                        if cx.is_object_type(t) {
+                        if cx.is_object_type(t) && fields_only {
                             out.objects.push(t);
                         }
                     }
