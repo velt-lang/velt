@@ -70,6 +70,7 @@ fn what_a_callback_may_write_is_shared() {
         "const o = [\"a\"]; b.forEach((x) => { add(o); const c = b; add(c); });",
         "b.forEach((x) => { keep(b); add(kept); });",
         "b.forEach((x) => { put(b); });",
+        "let n = 0; const g = b.flatMap((x) => { n++; add(b); return [x]; }); console.log(g.length, n);",
         "const o = [\"a\"]; b.forEach((x) => { add(o); console.log(same(b).length); });",
     ] {
         assert_eq!(shares(&body(b)), 1, "{b}");
@@ -131,4 +132,109 @@ fn a_callback_that_changes_the_array_itself_is_refused() {
     let main = "function main() { f([\"a\"], { xs: [] }); }";
     let (_, diags) = load_src(&format!("{DECLS}{f}\n{main}\n")).check();
     assert!((diags.iter()).any(|d| d.message.contains("this call may modify it")));
+}
+
+/// Declarations for what a callback may keep: another reference to an array or to the object it is
+/// in, under which anything may change it later.
+const KEEPERS: &str = "\
+let held: H | null = null;
+const names = new Map<string, string[]>();
+function store(q: string[]): void { kept = q; }
+function hold(h: H): void { held = h; }
+";
+
+/// How many values `f` with body `b` shares beside `KEEPERS`. No function here replaces a field
+/// `xs`, which is a reason of its own to share it (#4579).
+fn shares_kept(b: &str) -> usize {
+    let decls: String = (DECLS.lines())
+        .filter(|l| !l.contains("h.xs = []"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let main = "function main() { f([\"a\"], { xs: [\"a\"] }); }\n";
+    count(&format!("{decls}{KEEPERS}{}\n{main}", body(b)))
+}
+
+#[test]
+fn what_a_callback_may_keep_is_shared() {
+    for b in [
+        "b.forEach((x) => { kept = b; });",
+        "b.forEach((x) => { store(b); });",
+        "b.forEach((x) => { keep(b); });",
+        "b.forEach((x) => { kept = same(b); });",
+        "b.forEach((x) => { names.set(x, b); });",
+        "const l: string[][] = []; b.forEach((x) => { if (l.length == 0) { l.push(b); } });",
+        "b.forEach((x) => { [1].forEach((k) => { kept = b; }); });",
+        "h.xs.forEach((x) => { kept = h.xs; });",
+        "h.xs.forEach((x) => { held = h; });",
+        "h.xs.forEach((x) => { hold(h); });",
+        "h.xs.forEach((x) => { const { xs } = h; kept = xs; });",
+        "each(b, (x) => { kept = b; });",
+        "const g = b.map((x) => b); console.log(g.length);",
+        "let n = 0; const g = b.flatMap((x) => { n++; kept = b; return [x]; }); console.log(g.length, n);",
+        "b.forEach((x) => { const g = () => b; kept = g(); });",
+        "b.forEach((x) => { const c = b; const e = c; kept = e; });",
+    ] {
+        assert_eq!(shares_kept(b), 1, "{b}");
+    }
+}
+
+#[test]
+fn a_callback_that_keeps_nothing_costs_nothing() {
+    for b in [
+        "b.forEach((x) => { console.log(len(b), b.length, b[0]); });",
+        "b.forEach((x) => { kept = [x]; console.log(b.length); });",
+        "let n = 0; const g = b.flatMap((x) => { n += b.length; return [x]; }); console.log(g.length, n);",
+        "b.forEach((x) => { for (const y of b) { console.log(y); } });",
+        "const c = [\"a\"]; b.forEach((x) => { kept = c; console.log(b === c); });",
+    ] {
+        assert_eq!(shares_kept(b), 0, "{b}");
+    }
+}
+
+/// The same for the object the array is in: what the callback runs on it is followed.
+#[test]
+fn a_callback_may_keep_the_object_the_array_is_in() {
+    let shares = |b: &str| {
+        count(&format!(
+            "\
+let kept: string[] = [];
+let own: Own | null = null;
+class Own {{
+  xs: string[] = [\"a\"]; n: number = 0;
+  get items(): string[] {{ return this.xs; }}
+  save(): void {{ own = this; }}
+  count(k: number): number {{ return k > 0 ? this.count(k - 1) : this.xs.length; }}
+}}
+function text<T>(q: T): number {{ return `${{q}}`.length; }}
+function read(o: Own): number {{ let n = 0; for (const x of o.xs) {{ n += x.length; }} return n; }}
+function f() {{ const o = new Own(); o.xs.forEach((x) => {{ {b} }}); }}
+function main() {{ f(); console.log(kept.length, own === null); }}
+"
+        ))
+    };
+    for b in ["kept = o.xs;", "kept = o.items;", "own = o;", "o.save();"] {
+        assert_eq!(shares(b), 1, "{b}");
+    }
+    // A conversion runs the program's hooks: `Own` has none that keeps it, `Loud` below one.
+    assert_eq!(shares("console.log(`${o}`);"), 0);
+    assert_eq!(shares("console.log(text(o));"), 0);
+    let loud = "\
+let kept: string[] = [];
+class Loud { xs: string[] = [\"a\"]; toString(): string { kept = this.xs; return \"l\"; } }
+function f() { const o = new Loud(); o.xs.forEach((x) => { text(o); }); }
+function text<T>(q: T): number { return `${q}`.length; }
+function main() { f(); console.log(kept.length); }
+";
+    assert_eq!(count(loud), 1);
+    for b in [
+        "console.log(o.xs.length, x);",
+        "console.log(read(o));",
+        "console.log(o.count(3));",
+        "console.log(o.items.length);",
+        "const q = o.items; console.log(q.length);",
+        "const { n } = o; console.log(n);",
+        "kept = [x]; console.log(o.n);",
+    ] {
+        assert_eq!(shares(b), 0, "{b}");
+    }
 }
