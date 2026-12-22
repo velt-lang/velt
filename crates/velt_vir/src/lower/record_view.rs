@@ -28,9 +28,9 @@
 //! value to `any` and writes it to the source. Before, only a proxy got a view there, and any
 //! other object a copy that writes through the record never reached.
 //!
-//! **Proxies.** A proxy held as a record is a view whose source is the `Proxy`, so each of these
-//! runs its traps, and a symbol key too. No view type is proxiable (proxy_typed.rs): a record is
-//! never a tagged pointer.
+//! **Proxies.** A proxy held as a record is a view whose source is the `Proxy`: each of these runs
+//! its traps, a symbol key too. What one throws here ends the process: the program's own code runs
+//! them at the operation (record_routed.rs, #5424). No view type is proxiable (proxy_typed.rs).
 //!
 //! **Identity.** An object has at most one live view per record type: std's table of views
 //! (rt_abi.md "Views") keeps it with the array views, keyed by the object's address with bit 0

@@ -27,6 +27,10 @@ impl FnCx<'_, '_> {
             Ok(h) => return h,
             Err(recv) => recv,
         };
+        // A `Record` method the compiler calls (std's symbols name it): a proxy's traps' errors.
+        if prop.name.starts_with('\u{FFFF}') {
+            self.record_trap_src(recv.ty, &prop.name, span);
+        }
         // `xs.reduce(f)` without an initial value: TypeScript's other overload, std's
         // `[ARRAY_REDUCE_FIRST]` (array_nested.velt), and the same for `reduceRight`.
         let first = match prop.name.as_str() {
