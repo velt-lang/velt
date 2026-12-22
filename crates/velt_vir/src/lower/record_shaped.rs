@@ -175,6 +175,28 @@ impl FnLower<'_, '_> {
         });
     }
 
+    /// The trace of the record of type `ty` at `r` (glue/trace.rs): the objects a shaped record's
+    /// slots refer to, which its map doesn't hold.
+    pub(super) fn record_shaped_trace(
+        &mut self,
+        r: &Place,
+        ty: TyId,
+        tv: (crate::vir::Local, crate::vir::Local),
+    ) {
+        if !self.cx.record_shaped(ty) {
+            return;
+        }
+        let Some(sty) = self.cx.shaped_ty(ty) else {
+            return;
+        };
+        let at = r.clone();
+        self.when_shaped(r, ty, |lw| {
+            let p = lw.shaped_ptr(&at, ty);
+            let sp = lw.record_place(p);
+            lw.trace_part(sp, sty, tv);
+        });
+    }
+
     /// The `recordShape*` and `recordShaped*` intrinsics (module docs).
     pub(super) fn record_shaped_intrinsic(
         &mut self,

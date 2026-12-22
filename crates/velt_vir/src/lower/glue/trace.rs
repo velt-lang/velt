@@ -98,6 +98,7 @@ impl FnLower<'_, '_> {
             }
         }
         self.trace_proxy_target(o, ty, tv);
+        self.record_shaped_trace(o, ty, tv);
         if self.cx.is_generator_obj(ty) {
             self.trace_gen_state(o, ty, tv);
         }
@@ -123,6 +124,9 @@ impl FnLower<'_, '_> {
                     });
                 }
             }
+            // Null niche (an uncounted class's pointer, `Option<Map<..>>`): the value is the
+            // payload, whose own walk tests for null (`trace_uncounted`), as `drop_option` does.
+            TyKind::Option(e, _) if self.cx.ty(ty) == Ty::Ptr => self.trace_part(place, e, tv),
             TyKind::Option(e, _) => {
                 let done = self.new_block();
                 let some = self.option_is_some(&place, ty);
@@ -185,6 +189,7 @@ impl FnLower<'_, '_> {
                     self.trace_part(fp, t, tv);
                 }
             }
+            self.record_shaped_trace(&o, ty, tv);
         } else {
             // One with a vtable may be any class of its hierarchy (trace_dyn.rs).
             self.trace_by_table(Operand::Copy(o), ty, tv);
