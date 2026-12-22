@@ -68,6 +68,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         fn_wrappers: _,         // Per function.
         added_keys,             // "dynamic members"
         extra_keys,             // "type tables"
+        extra_sources,          // "type tables"
     } = h.p;
     let declarations = (defs.iter()).filter_map(|d| h.declaration(d)).collect();
     // Which object types have a field assigned: a flag of each declaration until it became a table
@@ -164,6 +165,9 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
     keys.sort_unstable();
     // The object types whose objects keep the keys their type lacks: one more field each.
     let extra = h.sorted_names(extra_keys.iter().copied());
+    let mut sources = h.tys(extra_sources);
+    sources.sort_unstable();
+    let extra = (extra, sources);
     let type_tables = finish((unordered(anon), unordered(unions), ops, keys, extra));
 
     let mut counted = h.tys(counted_objects);
