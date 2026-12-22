@@ -1,0 +1,61 @@
+// Keyed reads and writes of a `Record<string, number>` (#5424) in a program whose proxies' traps
+// may throw: of a plain record (`plain`, `plainw`), which only tests that it is no view of a
+// proxy, and through a proxy held as a record (`proxy`, `proxyw`). One row per argument
+// (typed_field_throws_ab.sh runs them).
+function sum(r: Record<string, number>, ks: string[], n: number): number {
+  let s = 0;
+  for (let i = 0; i < n; i++) {
+    s += r[ks[i % ks.length]] ?? 0;
+  }
+  return s;
+}
+
+function writes(r: Record<string, number>, ks: string[], n: number): number {
+  for (let i = 0; i < n; i++) {
+    r[ks[i % ks.length]] = i;
+  }
+  return r["a"] ?? 0;
+}
+
+function main() {
+  const p: any = new Proxy(
+    { a: 1, b: 2, c: 3 },
+    {
+      get(t: any, k: string | symbol): any {
+        if (k === "bad") {
+          throw new Error("bad");
+        }
+        return t[k];
+      },
+      set(t: any, k: string | symbol, v: any): boolean {
+        if (k === "bad") {
+          throw new Error("bad");
+        }
+        t[k] = v;
+        return true;
+      },
+    },
+  );
+  const ks = ["a", "b", "c"];
+  const which = process.argv[2] ?? "";
+  const plain: Record<string, number> = { a: 1, b: 2, c: 3 };
+  const prox = p as Record<string, number>;
+  try {
+    if (which == "plain") {
+      console.log(sum(plain, ks, 1000000));
+    }
+    if (which == "plainw") {
+      console.log(writes(plain, ks, 1000000));
+    }
+    if (which == "proxy") {
+      console.log(sum(prox, ks, 300000));
+    }
+    if (which == "proxyw") {
+      console.log(writes(prox, ks, 300000));
+    }
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+
+main();

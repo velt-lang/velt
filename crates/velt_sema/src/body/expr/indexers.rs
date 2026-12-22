@@ -386,13 +386,6 @@ impl FnCx<'_, '_> {
                 };
                 (binary(op, name_ref(OLD, span), one, span), None)
             }
-            Rmw::Logical(_, _) if as_value => {
-                self.cx.err(
-                    "`??=`, `||=` and `&&=` on an element of a typed array are not supported as a value yet",
-                    span,
-                );
-                return self.error_expr(span);
-            }
             Rmw::Logical(op, v) => (v.clone(), Some(self.decides(op, name_ref(OLD, span), span))),
         };
         let mut set = vec![];
@@ -408,6 +401,24 @@ impl FnCx<'_, '_> {
         let call = self.method_call_on(recv, &set_prop, &[], &args, None, span);
         set.push(stmt(hir::StmtKind::Expr(call), span));
         match cond {
+            // As a value: the new one where the write happens, else the old one.
+            Some(cond) if as_value => {
+                let v = self.read_temp(new, new_ty, span);
+                if v.ty != old_ty {
+                    let what = "`??=`, `||=` and `&&=` on an element of a typed array are not supported yet as a value where the right-hand side has another type than the element";
+                    self.cx.err(what, span);
+                    return self.error_expr(span);
+                }
+                let then = self.mk(H::Block(block(set, Some(v), span)), old_ty, span);
+                let kind = H::If {
+                    cond: Box::new(cond),
+                    then: Box::new(then),
+                    els: Box::new(self.read_temp(old, old_ty, span)),
+                };
+                let value = self.mk(kind, old_ty, span);
+                let b = block(std::mem::take(stmts), Some(value), span);
+                return self.mk(H::Block(b), old_ty, span);
+            }
             // The write happens only when the old value does not decide the result.
             Some(cond) => {
                 let then = self.mk(H::Block(block(set, None, span)), unit, span);
