@@ -237,7 +237,7 @@ impl Construct {
             Construct::CFunction => "CFunction (a function converted to a CFunction<F>)",
             Construct::FormatHidden => "FormatHidden (%o in a format string)",
             Construct::AddedProps => "AddedProps (defineProperty of a property a type lacks)",
-            Construct::Cycles => "Cycles (a class whose fields may hold counted values)",
+            Construct::Cycles => "Cycles (a class whose objects may form a cycle)",
         }
     }
 

@@ -5,7 +5,7 @@ use super::{has, has_closures, vir_and_stderr};
 
 #[test]
 fn only_a_build_that_asks_for_the_set_computes_it_and_the_program_is_the_same() {
-    // A program without the collector (no class whose fields may hold counted values) has no
+    // A program without the collector (no class on a cycle of class types) has no
     // code that reads the set: a build computes it only for the report (and the lint), since on
     // every build the analysis cost 2.3% of a debug build's lowering at 10k lines and 8.8% at 100k
     // (#5278). Asking changes nothing in the program.

@@ -106,6 +106,8 @@ pub(crate) struct Live {
     pub(crate) finishing: bool,
     /// The constructs met in live code.
     pub(super) present: ConstructSet,
+    /// The classes that lead to no cycle of classes ([`counted::note_class`]).
+    pub(super) acyclic: FxHashSet<DefId>,
     /// Definitions live from the start ([`assume`]), until they are declared.
     assumed: Vec<(DefId, String)>,
     /// What [`finish`] found too late, for the next round ([`too_late`]).

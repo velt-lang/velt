@@ -584,16 +584,19 @@ fn a_check_nothing_lowers_leaves_lowerings_hooks_unchecked() {
     );
 }
 
-/// The cycle collector (`Cycles`) is demanded where live code has a class whose fields may hold
-/// counted values, which lowering may find cycle-capable: a parent pointer, an array of objects,
-/// a callback. A program of numbers, strings and classes of them alone, or of arrays and structs
-/// of them, never loads it.
+/// The cycle collector (`Cycles`) is demanded where live code has a class whose objects may form a
+/// cycle a collection can walk: a parent pointer, an array of its own objects, two classes that
+/// hold each other, through a struct, a union or a type argument. A program whose classes hold one
+/// another in one direction, or hold only callbacks and dynamic values, never loads it.
 #[test]
-fn a_class_holding_objects_demands_the_cycle_collector() {
+fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
     for with in [
         "class Node { next: Node | null = null; }\nfunction main() { console.log(new Node().next === null); }",
         "class Bag { items: Bag[] = []; }\nfunction main() { console.log(new Bag().items.length); }",
-        "class View { onClick: () => void = () => {}; }\nfunction main() { new View().onClick(); }",
+        "class A { b: B | null = null; }\nclass B { of: A[] = []; }\nfunction main() { console.log(new A().b === null, new B().of.length); }",
+        "class Box<T> { v: T | null = null; }\nclass Own { me: Box<Own> = new Box(); }\nfunction main() { console.log(new Own().me.v === null); }",
+        "struct Link { to: Node; }\nclass Node { links: Link[] = []; }\nfunction main() { console.log(new Node().links.length); }",
+        "class Tree { kids: Map<string, Tree | string> = new Map(); }\nfunction main() { console.log(new Tree().kids.size); }",
     ] {
         let (present, _) = live(with);
         assert!(present & Construct::Cycles.bit() != 0, "{with}: {present:#x}");
@@ -601,6 +604,8 @@ fn a_class_holding_objects_demands_the_cycle_collector() {
     for without in [
         "function fib(n: number): number { return n < 2 ? n : fib(n - 1) + fib(n - 2); }\nfunction main() { console.log(fib(20)); }",
         "class P { x: number = 1; name: string = \"p\"; tags: string[] = []; }\nfunction main() { const p = new P(); console.log(p.x, p.name, p.tags.length); }",
+        "class View { onClick: () => void = () => {}; }\nfunction main() { new View().onClick(); }",
+        "class Leaf { n = 1; }\nclass Bag { items: Leaf[] = []; first: Leaf | null = null; }\nclass Room { bags: Map<string, Bag> = new Map(); }\nfunction main() { console.log(new Room().bags.size); }",
         "struct Pt { x: f64; y: f64; }\nclass Path { pts: Pt[] = []; }\nfunction main() { console.log(new Path().pts.length); }",
     ] {
         let (present, _) = live(without);

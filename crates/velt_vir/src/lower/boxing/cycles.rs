@@ -104,7 +104,7 @@ impl Eq for ClosedCycles {}
 
 impl Cx<'_> {
     /// Does the program have the cycle collector: did sema demand it (`Construct::Cycles`: live
-    /// code has a class whose fields may hold counted values)? Without it every class keeps the
+    /// code has a class on a cycle of class types)? Without it every class keeps the
     /// release it had before the collector, and a cycle stays allocated.
     pub(in crate::lower) fn collects_cycles(&self) -> bool {
         let index = velt_common::std_hooks::hook_index::cycle_adopt;

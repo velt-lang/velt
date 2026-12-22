@@ -295,6 +295,14 @@ between classes it traces (`boxing/cycles_walked.rs`). The type graph has more: 
 `Record<string, any>` may hold itself, but only through an `any`, where a collection stops, so
 tracking it would cost at every release and free nothing.
 
+Sema decides whether a program has the collector at all, before lowering knows which classes are
+counted (`lazy_std/live_counted.rs`, `Construct::Cycles`): where a live class lies on a cycle of
+classes by the types of their fields, or leads to one. Its edges are the same links, so a program
+whose classes hold one another in one direction only, or hold callbacks and `any` values, loads,
+checks and links nothing of the collector. The owner's module (`cycles_owner_sched.velt`) finds the
+running task through `worker_here.velt`, which imports nothing of the executor: a program with the
+collector that runs no task loads none of the executor.
+
 **Tracked sets.** CPython's scheme, without its cost at every allocation: a tracked object joins
 its owner's set (the running task's, or its thread's outside every task) only at its first release
 that leaves its count above zero. Only such a release can leave a cycle behind (the release of a
@@ -346,7 +354,7 @@ freed.* A wrong "external" only keeps garbage; it never frees a live block.
   sender's set (its slot emptied, its slot word `UNTRACKED`); otherwise it deep-copies it, the
   copy in no set, and the sender's reference is released on the sender.
 - **Tasks that move between workers**: the tracked set is a word of the task block, found through
-  the worker's current task (`E_CURRENT`, std/lang/hooks/sched.velt) at each cold call and each
+  the worker's current task (`E_CURRENT`, std/lang/hooks/worker_here.velt) at each cold call and each
   collection, never cached in a thread-local across polls, so it moves with the task. Code
   outside any task uses its worker block's set. On WebAssembly there is one set for the process.
 - **`RwLock` read mode** shares objects between readers with the lock-set bits; a cycle-capable
@@ -421,7 +429,7 @@ These cycles are not freed yet (#3119 step D):
 
 | Cycle through | Why |
 |---|---|
-| an array that is shared, which one alias anywhere in the program (`const ks = n.kids`) makes every array of that element type | it is a counted block of its own, in no set: what it holds counts as referenced from outside |
+| an array that is shared, which one alias anywhere in the program (`const ks = n.kids`) makes every array of that element type; and any array of a `struct` that holds objects | it is a counted block of its own, in no set: what it holds counts as referenced from outside |
 | a closure's environment (`a.f = () => a.v`) or a captured variable's cell | as above |
 | a class with a table: one with a subclass, one implementing an interface that is used as a type, one whose dispose is also called explicitly or may keep `this` | not tracked |
 | an interface value, `any` or `unknown` | its trace glue reports nothing here |
