@@ -1860,7 +1860,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   5 `AnyGet (data, key, out) -> u8`, 6 `AnyIndex (data, f64, out) -> u8`, 7 `AnyCall (data, key,
   argv, argc, out) -> u8`, 8 `AnyApply (data, argv, argc, out) -> u8`, returning 0 (the result
   is in `*out`), 1 (not supported yet: a `TypeError` naming #924) or 2 (not a function). Without
-  them the tables have no member slots. A function called through `any` may throw: when the
+  them the tables have no member slots. A promise a slot boxes as its result is started (a no-op
+  for one that was): an async function called through `any` runs at the call, as in JavaScript,
+  whether or not its promise is awaited (#5444). A function called through `any` may throw: when the
   program converts to `any` a value holding a function, method or accessor whose error type isn't
   empty (in the value, its fields, elements, options or results, through generic instantiations
   too; a standard library class counts only through its type arguments, not by its own
@@ -2287,7 +2289,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   (`AnySet`, `AnySetIndex`, `AnyCall`, `AnyApply`) converts a value to a member's or a parameter's
   type the same way (#5444): sema lists those function types too, where they are written without
   `throws` (`dynamic_write_views.rs`). A union with one function member converts such a function
-  to that member. Empty in a program without such conversions.
+  to that member. For an `F` returning a `Generator<T, any>` or an `AsyncGenerator<T, any>` the
+  closure passes the result through std's `anyGenerator` or `anyAsyncGenerator`
+  (std/lang/hooks/any_generator_view.velt), as a generator's results are laid out by its error
+  type. Empty in a program without such conversions.
 
 ## Object built-ins (issue #925)
 
