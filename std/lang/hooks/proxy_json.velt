@@ -33,12 +33,7 @@ export function jsonWriteProxy(w: StringBuilder, v: any): bool {
   if (enter(w, self)) {
     // The traps are the program's code, which runs without the key list.
     try {
-      if (
-        withoutList((): boolean => {
-          proxyToJSON(v, self);
-          return v[PROXY_IS_ARRAY]();
-        })
-      ) {
+      if (readsAsArray(v, self)) {
         writeElements(w, v, self);
       } else {
         writeMembers(w, v, self);
@@ -52,14 +47,14 @@ export function jsonWriteProxy(w: StringBuilder, v: any): bool {
 }
 
 function writeElements(w: StringBuilder, p: Proxy, self: any): void {
-  const len = withoutList((): any => p[PROXY_GET]("length", self));
+  const len = readMember(p, "length", self);
   const n = typeof len === "number" ? (len as number) : 0;
   w.append("[");
   for (let i = 0; i < n && !jsonFaulted(); i++) {
     if (i > 0) {
       w.append(",");
     }
-    writeJsonAny(w, withoutList((): any => p[PROXY_GET](`${i}`, self)), `${i}`);
+    writeJsonAny(w, readMember(p, `${i}`, self), `${i}`);
   }
   w.append("]");
 }
@@ -67,14 +62,14 @@ function writeElements(w: StringBuilder, p: Proxy, self: any): void {
 function writeMembers(w: StringBuilder, p: Proxy, self: any): void {
   w.append("{");
   let first = true;
-  for (const k of withoutList((): string[] => p[PROXY_KEYS]())) {
+  for (const k of readKeys(p)) {
     if (jsonFaulted()) {
       break;
     }
     if (stdUsed("jsonKeyList") && jsonKeyLeftOut(k)) {
       continue;
     }
-    const x = withoutList((): any => p[PROXY_GET](k, self));
+    const x = readMember(p, k, self);
     if (!jsonPresent(x)) {
       continue;
     }
@@ -89,14 +84,44 @@ function writeMembers(w: StringBuilder, p: Proxy, self: any): void {
   w.append("}");
 }
 
-/** `read()` with the key list of `JSON.stringify(value, keys)` put aside. */
-function withoutList<T, E>(read: () => T throws E): T throws E {
+// The reads below run the program's traps with the key list of `JSON.stringify(value, keys)` put
+// aside. Each calls the proxy itself, not a function given to one generic helper: std is checked
+// before the program by units, where a helper's error type would stay what std's own code throws.
+
+/** Node's read of `toJSON`, then whether `p` is written as an array. */
+function readsAsArray(p: Proxy, self: any): boolean {
   if (!stdUsed("jsonKeyList")) {
-    return read();
+    proxyToJSON(p, self);
+    return p[PROXY_IS_ARRAY]();
   }
   const list = jsonKeyListPause();
   try {
-    return read();
+    proxyToJSON(p, self);
+    return p[PROXY_IS_ARRAY]();
+  } finally {
+    jsonKeyListResume(list);
+  }
+}
+
+function readMember(p: Proxy, key: string, self: any): any {
+  if (!stdUsed("jsonKeyList")) {
+    return p[PROXY_GET](key, self);
+  }
+  const list = jsonKeyListPause();
+  try {
+    return p[PROXY_GET](key, self);
+  } finally {
+    jsonKeyListResume(list);
+  }
+}
+
+function readKeys(p: Proxy): string[] {
+  if (!stdUsed("jsonKeyList")) {
+    return p[PROXY_KEYS]();
+  }
+  const list = jsonKeyListPause();
+  try {
+    return p[PROXY_KEYS]();
   } finally {
     jsonKeyListResume(list);
   }
