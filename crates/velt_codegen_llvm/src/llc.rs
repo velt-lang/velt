@@ -13,6 +13,8 @@
 //! LLVM backend. The command registers how to get it ([`set_zig`]), as this crate doesn't
 //! download anything. `$VELT_LLVM_BIN` stays final: when set, zig is not tried.
 
+mod large;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -120,7 +122,14 @@ fn llvm_major(banner: &str) -> Option<u32> {
 }
 
 /// Compile `ir` to a WebAssembly object file: `opt -O3` (or `$VELT_LLVM_OPT`; release) then `llc`.
+/// A debug build's large functions are optimized (`large`).
 pub(crate) fn compile(ir: &str, target: &Target, optimize: bool) -> CodegenResult<Vec<u8>> {
+    let large = match optimize {
+        true => None,
+        false => large::with_large_functions(ir),
+    };
+    let debug_level = if large.is_some() { "-O1" } else { "-O0" };
+    let ir = large.as_deref().unwrap_or(ir);
     let Some(tools) = find_wasm_tools() else {
         let explicit = std::env::var_os("VELT_LLVM_BIN").is_some_and(|d| !d.is_empty());
         if let (false, Some(source)) = (explicit, ZIG.get()) {
@@ -130,7 +139,12 @@ pub(crate) fn compile(ir: &str, target: &Target, optimize: bool) -> CodegenResul
                      llvm-tools`) or zig, which could not be had: {e}"
                 )
             })?;
-            return compile_with_zig(&zig, ir, target, optimize);
+            return compile_with_zig(
+                &zig,
+                ir,
+                target,
+                optimize.then(crate::clang::opt_flag).unwrap_or(debug_level),
+            );
         }
         bail!(
             "WebAssembly targets need LLVM's `llc` and `opt` with the WebAssembly backend: run \
@@ -151,7 +165,7 @@ pub(crate) fn compile(ir: &str, target: &Target, optimize: bool) -> CodegenResul
         input = run_piped(cmd, &input, "opt")?.into();
     }
     let mut cmd = Command::new(&tools.llc);
-    cmd.arg(if optimize { "-O3" } else { "-O0" })
+    cmd.arg(if optimize { "-O3" } else { debug_level })
         .args(["-filetype=obj", &format!("-mtriple={}", target.triple)])
         .args(["-", "-o", "-"]);
     run_piped(cmd, &input, "llc")
@@ -166,14 +180,15 @@ fn zig_target(triple: &str) -> &'static str {
     }
 }
 
-/// Compile `ir` to a WebAssembly object file with `zig cc` (clang): optimized as `opt` + `llc`
-/// would be, for the same generic CPU `llc` defaults to. zig reads and writes files only (it
-/// takes neither `-x ir` from stdin nor `-o -`), so both go through a directory of their own.
+/// Compile `ir` to a WebAssembly object file with `zig cc` (clang) at `level` (`-O0`): optimized
+/// as `opt` + `llc` would be, for the same generic CPU `llc` defaults to. zig reads and writes
+/// files only (it takes neither `-x ir` from stdin nor `-o -`), so both go through a directory of
+/// their own.
 pub(crate) fn compile_with_zig(
     zig: &Path,
     ir: &str,
     target: &Target,
-    optimize: bool,
+    level: &str,
 ) -> CodegenResult<Vec<u8>> {
     let dir = ZigDir::new()?;
     let (input, output) = (dir.0.join("unit.ll"), dir.0.join("unit.o"));
@@ -182,11 +197,7 @@ pub(crate) fn compile_with_zig(
     cmd.args(["cc", "-target", zig_target(&target.triple), "-mcpu=generic"])
         // The IR names `wasm32-unknown-unknown`, which zig spells with one more `-unknown`.
         .arg("-Wno-override-module")
-        .arg(if optimize {
-            crate::clang::opt_flag()
-        } else {
-            "-O0"
-        })
+        .arg(level)
         .arg("-c")
         .arg(&input)
         .arg("-o")
