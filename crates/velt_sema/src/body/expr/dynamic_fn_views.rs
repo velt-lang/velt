@@ -72,7 +72,8 @@ impl Ctx<'_> {
         }
     }
 
-    /// The function types among the members of `t` (`note_fn_views`), not `t` itself.
+    /// The function types among the members of `t` (`note_fn_views`), not `t` itself, and the
+    /// overload sets, `t` itself included (lowering converts to one with its function).
     fn fn_members(&mut self, t: TyId) -> Vec<TyId> {
         let (mut out, mut seen) = (vec![], vec![]);
         let mut work = vec![(t, 0)];
@@ -81,7 +82,18 @@ impl Ctx<'_> {
                 continue;
             }
             seen.push(t);
+            // An overload set, or a generic function type, is made from the one function by its
+            // own conversion function.
+            if self.is_overload_set(t) || self.is_generic_fn(t) {
+                out.push(t);
+                continue;
+            }
             let inner: Vec<TyId> = match self.ty.kind(t).clone() {
+                // A type its arguments decide (`T & { $set(v: T): void }`): its instances' own.
+                TyKind::Op(..) if self.has_type_params(t) => {
+                    out.push(t);
+                    continue;
+                }
                 TyKind::FnPtr { .. } => {
                     if depth > 0 {
                         out.push(t);
@@ -135,14 +147,16 @@ fn make_fn_views(cx: &mut Ctx) {
     }
 }
 
-/// The function `(f: any) => T` for the function type `t`: the closure calling `f` through
+/// The function `(f: any) => T` for the function or overload set type `t`: the closure calling `f` through
 /// `any`. `None` when there is no `any` or `t` has no such conversion (a result of a promise
 /// type, which no `any` holds).
 fn make_view(cx: &mut Ctx, t: TyId, module: usize, span: Span) -> Option<DefId> {
     let defs = cx.any?;
     let any = cx.ty.intern(TyKind::Dyn(defs.any, vec![]));
-    let TyKind::FnPtr { params, .. } = cx.ty.kind(t).clone() else {
-        return None;
+    let params = match cx.ty.kind(t) {
+        TyKind::FnPtr { params, .. } => Some(params.len()),
+        _ if cx.is_overload_set(t) || cx.is_generic_fn(t) => None,
+        _ => return None,
     };
     let name = format!("<any as {}>", cx.display(t));
     let mut info =
@@ -165,9 +179,14 @@ fn make_view(cx: &mut Ctx, t: TyId, module: usize, span: Span) -> Option<DefId> 
     g.cx.checking.push(def);
     let f = g.new_local("f", any, false, span, LocalKind::Param);
     let held = g.mk(H::Local(f, UseMode::Move), any, span);
-    let (value, made) = match g.dynamic_as_fn(held, t, params.len()) {
-        Ok(v) => (v, true),
-        Err(_) => {
+    let value = match params {
+        Some(n) => g.dynamic_as_fn(held, t, n).ok(),
+        None if g.cx.is_generic_fn(t) => g.dynamic_as_generic(held, t),
+        None => g.dynamic_as_set(held, t),
+    };
+    let (value, made) = match value {
+        Some(v) => (v, true),
+        None => {
             // Never called (lowering keeps the exact check): a body all the same.
             let msg = g.str_lit(
                 "ICE: an `any` converted to a function type it has none to",

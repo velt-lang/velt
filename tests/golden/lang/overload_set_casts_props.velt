@@ -1,0 +1,51 @@
+// A function with properties and several call signatures: called, cast to a set of its signatures
+// or to one of them, and held as `any` (#5461).
+function sig(t: number): number;
+function sig(t: string): string;
+function sig(t: any): any {
+  return t;
+}
+
+interface Fn {
+  (i: number, name: string): number;
+  (i: string, name: string): string;
+  (i: number): number;
+  (i: string): string;
+}
+
+const f =
+  function (i: any, name?: string): any {
+    return i;
+  } as Fn;
+
+interface P {
+  (x: number): number;
+  (x: string): string;
+  tag: string;
+  n(): number;
+}
+
+const p = Object.assign((x: any): any => x, { tag: "t", n: () => 4 }) as P;
+console.log(p(1), p("a"), p.tag, p.n(), typeof p);
+
+interface Rev {
+  (t: string): string;
+  (t: number): number;
+}
+
+const q = p as Rev;
+console.log(q(1), q("a"));
+const q1 = p as unknown as Rev;
+console.log(q1(1), q1("a"));
+const one = p as (x: string) => string;
+console.log(one("one"));
+const u: any = p;
+console.log(u(3), u.tag, u("k"));
+const q2 = u as Rev;
+console.log(q2(1), q2("a"));
+const back = u as P;
+console.log(back(1), back("b"), back.tag, back.n());
+const w = ((x: any): any => x) as P;
+w.tag = "later";
+w.n = () => 5;
+console.log(w(1), w.tag, w.n());
