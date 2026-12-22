@@ -165,3 +165,20 @@ fn brotli_distance_codes_read_from_the_loops_locals() {
     let fills = commands.matches("bitsN4BitsM4fill").count();
     assert!(fills <= 8, "{fills} calls of `Bits.fill`: {commands}");
 }
+
+#[test]
+fn a_function_in_a_field_is_kept_only_where_an_argument_may_replace_it() {
+    let vir = vir("field_calls");
+    // A kept function is dropped after the call.
+    let kept = |name: &str| {
+        let mut calls = function(&vir, name)
+            .lines()
+            .filter(|l| l.contains("_Gdrop_"));
+        calls.any(|l| l.contains("fn_28"))
+    };
+    assert!(kept("4HookM6handed"), "{vir}");
+    // Two records, and two arrays of numbers, lead to no function.
+    assert!(!kept("4HeapM7records"), "{vir}");
+    assert!(!kept("4HeapM7indexed"), "{vir}");
+    assert!(!kept("8elements"), "{vir}");
+}

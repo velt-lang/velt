@@ -56,6 +56,11 @@ impl FnCx<'_, '_> {
             Ok(s) => return Ok(s),
             Err(h) => h,
         };
+        // A set of call signatures as another, or as one function type.
+        h = match self.set_as_fns(h, exp, false) {
+            Ok(s) => return Ok(s),
+            Err(h) => h,
+        };
         // `K` (a constant holding a fresh symbol) where its `typeof K` is expected.
         h = self.unique_symbol_value(h, exp);
         // Nothing where a `T | void` is expected: `undefined` (#4986).

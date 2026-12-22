@@ -1,0 +1,10 @@
+bench/startup_order/gen.sh
+bench/startup_order/keep_symbols.sh
+bench/startup_order/order.py
+crates/velt_codegen_llvm/src/clang.rs
+crates/velt_codegen_llvm/src/target.rs
+crates/velt_link/src/fast_ld.rs
+crates/velt_link/src/lib.rs
+crates/velt_link/src/startup_order.rs
+crates/velt_link/startup_order/linux.txt
+crates/veltc/tests/startup_order.rs

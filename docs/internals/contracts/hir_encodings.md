@@ -1076,6 +1076,9 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
 - `==` / `!=` on non-primitive types are `Intrinsic::Same` (JS `===`: objects — class instances,
   arrays, object literals, interface and function values — by identity; `T | null`,
   unions and tuples part by part; a `struct` by content, see below; `!=` wraps it in `Not`).
+  Two members of a union that may hold one object (a class and its base class, a class or object
+  type and an interface, two interfaces) are equal when they hold the same one, and hash alike
+  (velt_vir `lower/glue/eq_objects.rs`), as two number members do by their numbers.
   Structural equality (`deepEqual`, `assertEq`, `velt/test`'s `toEqual`) is no intrinsic: std's
   `equalByContent` and `equalByFields` (velt/lang/equal) are generated per type by a source
   generator (design/source-generators.md). `Map` and `Set` keys compare with `Intrinsic::KeyEq`
@@ -2359,7 +2362,18 @@ by the members (`velt_sema` `callables.rs`). Values are built as ordinary `AdtLi
 `f()` is `Callee::Indirect` through a `Field` read of `#call`, and a conversion to the plain
 function type is that field read (shared). As for an ES private name, the `#` keeps the field
 out of `Object.keys`, `JSON.stringify` and printing. Held as `any` or `unknown`, its `typeof` tag
-is `function`.
+is `function`. With several call signatures `#call` holds an overload set (below).
+
+## Overload sets (issues #2617, #379, #5461)
+
+No new HIR form. A type of several call signatures (`interface F { (x: A): R; (x: B): S }`, or
+`typeof f` of an overloaded function) is an `AdtKind::Anon` object type of one field per
+signature, `#0`, `#1`, …, each of that signature's function type, and last `#fn`, an `any`: the
+function they were made from (`velt_sema` `typeof_generic.rs`). A set converted to `any` or
+`unknown`, by `ToDyn` or in glue, is the value of its `#fn` (`velt_vir` `set_identity.rs`), so
+`typeof`, `===` and calls there see the one function; `AnyTo` a set calls its conversion function
+in `Program::any_fn_views`. Where lowering converts no set so, `#fn` is zero-sized and an `AdtLit`
+doesn't evaluate its value, which has no effects.
 
 ## Classes as values (issue #943)
 

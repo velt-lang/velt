@@ -116,3 +116,28 @@ fn a_drop_that_may_dispose_keeps_the_count() {
     assert!(!cursor(&p, "drops", "cur"));
     assert!(cursor(&p, "plain", "cur"));
 }
+
+/// A param whose only move starts a cursor (`let cur = leaf`) stays borrowed, so a call neither
+/// shares the argument nor releases it; one whose type may run a `[Symbol.dispose]()` keeps its
+/// move (borrowed, the caller would dispose it later), and so does one moved elsewhere too.
+#[test]
+fn a_param_only_moved_into_a_cursor_stays_borrowed() {
+    use velt_sema::hir::PassMode;
+    let p = ok_src(&format!(
+        "{CLASS}
+         class D {{ t: T | null = null; [Symbol.dispose](): void {{ this.t = null; }} }}
+         class W {{ d: i64 = 0; up: W | null = null; res: D | null = null; }}
+         function walk(leaf: T): i64 {{ let s: i64 = 0; let cur: T | null = leaf;
+           while (cur !== null) {{ s += cur.d; cur = cur.up; }} return s; }}
+         function walkDisposable(leaf: W): i64 {{ let s: i64 = 0; let cur: W | null = leaf;
+           while (cur !== null) {{ s += cur.d; cur = cur.up; }} return s; }}
+         function keeps(leaf: T, out: T[]): i64 {{ let cur: T | null = leaf; out.push(leaf);
+           let s: i64 = 0; while (cur !== null) {{ s += cur.d; cur = cur.up; }} return s; }}
+         function main() {{}}"
+    ));
+    let mode = |f: &str| common::hir_walk::func(&p, f).params[0].mode;
+    assert_eq!(mode("walk"), PassMode::Borrow);
+    assert!(cursor(&p, "walk", "cur"));
+    assert_eq!(mode("walkDisposable"), PassMode::Owned);
+    assert_eq!(mode("keeps"), PassMode::Owned);
+}

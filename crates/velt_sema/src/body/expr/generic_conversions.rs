@@ -76,6 +76,30 @@ impl FnCx<'_, '_> {
         Err(h)
     }
 
+    /// The `any` value `h` as generic function type `exp`: the generic closure calling it through
+    /// `any`, as [`Self::dynamic_as_fn`] makes one of fixed types. `None` when an argument or
+    /// the result has no conversion through `any`.
+    pub(super) fn dynamic_as_generic(&mut self, h: hir::Expr, exp: TyId) -> Option<hir::Expr> {
+        let g = self.cx.generic_sig(exp)?;
+        let shape = (g.method.params.len(), g.rest);
+        let mark = crate::body::recheck::Mark::here(self.cx);
+        let frames = self.trial_frames();
+        let diags = self.cx.diags.len();
+        let v = self.forwarding(h, exp, shape, |s, arrow, exp| {
+            let outer = std::mem::replace(&mut s.dyn_fn.forwarding, true);
+            let c = s.generic_closure(arrow, Some(exp));
+            s.dyn_fn.forwarding = outer;
+            c
+        });
+        if !mark.own_failed(self.cx) {
+            return Some(v);
+        }
+        self.cx.diags.truncate(diags);
+        mark.rollback(self.cx);
+        self.restore_trial_frames(frames);
+        None
+    }
+
     /// The dynamic `h` as the function type `exp`: the function it holds when that is of
     /// exactly `exp` (`Intrinsic::AnyToExact`: the one value, so `===`, `Set` and `Map` keys
     /// see it, a round trip through `any` adds nothing, and a call costs what a call of the
@@ -628,7 +652,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Is static field `prop` of class `d` (or a base class) of a function type, a generic
-    /// function type or a callable object's?
+    /// function type, an overload set or a callable object's?
     pub(super) fn static_fn_field(&mut self, d: DefId, prop: &ast::Ident) -> bool {
         let mut cur = Some(d);
         for _ in 0..64 {
@@ -645,6 +669,7 @@ impl FnCx<'_, '_> {
                 let t = self.cx.ty.core(t).unwrap_or(t);
                 return matches!(self.cx.ty.kind(t), TyKind::FnPtr { .. })
                     || self.cx.is_generic_fn(t)
+                    || self.cx.is_overload_set(t)
                     || self.cx.is_callable_object(t);
             }
             cur = self

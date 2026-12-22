@@ -15,6 +15,7 @@
 # RT is a release velt_rt library. Prints one line per row: name, base, head, delta.
 # Needs: valgrind, python3.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 BV=$1 HV=$2 STD=$3 RT=$4 OUT=$5
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$OUT/src"
