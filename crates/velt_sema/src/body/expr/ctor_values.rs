@@ -311,6 +311,7 @@ impl FnCx<'_, '_> {
         }
         let abs = self.cx.is_abstract_ctor(target);
         let lit = self.class_value_lit(&name, &name, (f, abs), span)?;
+        let once = crate::body::recheck::Once::start(self.cx);
         let info = GlobalInfo {
             weak: false,
             name: format!("{name}#value"),
@@ -347,6 +348,7 @@ impl FnCx<'_, '_> {
             info.init = Some(init);
             info.state = BodyState::Done;
         }
+        once.done(self.cx);
         Some(g)
     }
 
