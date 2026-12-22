@@ -386,7 +386,16 @@ fn check_program(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Result<hir::Program, BuildError> {
-    let mut loaded = load_stage(sess, opts, scope)?;
+    load_stage(sess, opts, scope).and_then(|loaded| check_loaded(sess, opts, scope, loaded))
+}
+
+/// [`check_program`] of the program `loaded` in `scope`.
+fn check_loaded(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    scope: &CheckScope,
+    mut loaded: loader::Loaded,
+) -> Result<hir::Program, BuildError> {
     let hir = sema_stage(sess, opts, scope, &mut loaded);
     // The kept check borrows the parsed modules: it takes them over, or nothing is kept.
     if let Some(h) = sess.pending_kept.take() {
@@ -492,18 +501,12 @@ fn compile_to_vir_linking(
         jit: dest == VirFor::Jit,
         ..CheckScope::default()
     };
-    // A build by units lowers what a check by units checks (`all_std`); std's prebuilt objects
-    // are built from the whole-program check's std, so such a build compiles std with the program.
-    // A source generator's host is built apart, as a check by units builds it (`all_std`).
     let whole = scope.clone();
-    if all_std::by_units() && !sess.generator_build {
-        scope = all_std::for_units(scope, opts)?;
-        scope.prebuilt = false;
-    }
-    let units = scope.units;
     // What a check again starts from: the files and diagnostics from before this one.
     let before = (sess.sm.files().count(), sess.diagnostics.len());
-    let checked = check_program(sess, opts, &scope)?;
+    let loaded = units_lowering::load(sess, opts, &mut scope)?;
+    let units = scope.units;
+    let checked = check_loaded(sess, opts, &scope, loaded)?;
     let mut refused = None;
     let lowered = lower_checked(sess, opts, dest, checked, units.then_some(&mut refused));
     match refused {
