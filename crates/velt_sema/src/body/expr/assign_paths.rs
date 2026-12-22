@@ -3,7 +3,6 @@
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
-use velt_syntax::operators::SET_INDEX;
 
 use crate::body::places::{is_place, set_place_mode};
 use crate::body::{FnCx, LocalKind, Want};
@@ -472,113 +471,6 @@ impl crate::body::FnCx<'_, '_> {
             id: e.id,
             kind,
             span: e.span,
-        }
-    }
-
-    /// Element target `t` of an assignment used as a value, with its array, record or other
-    /// object bound first when an index or `value` has an effect that may put another one in its
-    /// place
-    /// (`(xs[0] = swap())`): the target is read again after the assignment, in the object it
-    /// wrote into, which JavaScript fixes first.
-    pub(super) fn bind_replaceable(
-        &mut self,
-        t: ast::Expr,
-        value: &ast::Expr,
-        stmts: &mut Vec<hir::Stmt>,
-    ) -> ast::Expr {
-        if self.replaces_nothing(value) && pure_indexes(&t) {
-            return t;
-        }
-        let ast::ExprKind::Index {
-            object,
-            index,
-            more,
-            optional,
-        } = &t.kind
-        else {
-            return t;
-        };
-        if !is_plain_path(object) || is_hoisted(object) || self.never_replaced(object) {
-            return t;
-        }
-        // The assignment itself holds an `any` or a typed array (an indexer class) while the
-        // value runs, but not while an index does, which is bound here (#5503).
-        let index_runs = !pure_indexes(&t);
-        let shared = self.peek_ty(object).is_some_and(|ty| {
-            matches!(self.cx.ty.kind(ty), TyKind::Array(_))
-                || self.record_args(ty).is_some()
-                || (index_runs
-                    && (self.cx.dynamic(ty).is_some() || self.has_instance_op(ty, SET_INDEX)))
-        });
-        if !shared {
-            return t;
-        }
-        let kind = ast::ExprKind::Index {
-            object: Box::new(self.bind_hoisted(object, stmts)),
-            index: index.clone(),
-            more: more.clone(),
-            optional: *optional,
-        };
-        ast::Expr { kind, ..t }
-    }
-
-    /// Does `value` run nothing that may assign a variable or a field: a pure value, one assigned
-    /// to an array's elements (`a[0] = a[1] = 0`), a `Math` function of such, or operators on
-    /// them?
-    fn replaces_nothing(&mut self, value: &ast::Expr) -> bool {
-        match &strip_parens(value).kind {
-            ast::ExprKind::Unary { expr, .. }
-            | ast::ExprKind::Cast { expr, .. }
-            | ast::ExprKind::NonNull(expr) => self.replaces_nothing(expr),
-            ast::ExprKind::Binary { lhs, rhs, .. } => {
-                self.replaces_nothing(lhs) && self.replaces_nothing(rhs)
-            }
-            ast::ExprKind::Cond { cond, then, els } => {
-                [cond, then, els].iter().all(|e| self.replaces_nothing(e))
-            }
-            ast::ExprKind::Call { callee, args, .. } => {
-                self.is_math_fn(callee) && args.iter().all(|a| self.replaces_nothing(a))
-            }
-            ast::ExprKind::Assign { target, value, .. } => {
-                let ast::ExprKind::Index { object, .. } = &strip_parens(target).kind else {
-                    return false;
-                };
-                let ty = self.peek_ty(object).filter(|_| is_pure_place(target));
-                ty.is_some_and(|t| matches!(self.cx.ty.kind(t), TyKind::Array(_)))
-                    && self.replaces_nothing(value)
-            }
-            _ => is_pure_value(value),
-        }
-    }
-
-    /// Is `callee` a function of JavaScript's `Math` (`Math.abs`), not of a name of the program's?
-    fn is_math_fn(&mut self, callee: &ast::Expr) -> bool {
-        let ast::ExprKind::Member { object, .. } = &strip_parens(callee).kind else {
-            return false;
-        };
-        let ast::ExprKind::Ident(m) = &object.kind else {
-            return false;
-        };
-        if crate::global_this::global_spelling(&m.name) != "Math" || self.is_local_name(&m.name) {
-            return false;
-        }
-        let item = self.cx.lookup_item_at(self.module, "Math", m.span);
-        let math = self.cx.prelude_adt("Math");
-        math.is_some_and(|m| matches!(item, Some(crate::ctx::Item::Def(d)) if d == m))
-    }
-
-    /// Does path `e` name the same object whatever runs: `this`, or a `const`?
-    fn never_replaced(&mut self, e: &ast::Expr) -> bool {
-        let e = strip_parens(e);
-        if !matches!(e.kind, ast::ExprKind::Ident(_)) {
-            return matches!(e.kind, ast::ExprKind::This);
-        }
-        let mark = self.cx.diags.len();
-        let h = self.expr(e, None, Want::Borrow);
-        self.cx.diags.truncate(mark);
-        match h.kind {
-            H::Global(d) => self.cx.global(d).is_some_and(|g| !g.mutable),
-            _ => self.const_local(&h),
         }
     }
 

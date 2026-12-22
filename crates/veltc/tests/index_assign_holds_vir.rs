@@ -1,5 +1,6 @@
 //! An index assignment used as a value (`m += (this.a[j] = v)`) holds the array, a counted
-//! reference, only where the value may put another array in its place (#5488): a held one costs
+//! reference, only where the value may, by a call or a
+//! getter, put another array in its place (#5488): a held one costs
 //! about 12 instructions per assignment, 69% of the time of a short loop.
 
 mod no_window;
@@ -15,6 +16,10 @@ fn held(value: &str) -> usize {
   other(i: number): number {{
     this.a = [7, 8, 9];
     return i;
+  }}
+  n = 0;
+  get next(): number {{
+    return this.other(0);
   }}
   fill(j: number): number {{
     return (this.a[j] = {value});
@@ -53,9 +58,11 @@ fn only_a_value_that_may_replace_the_array_holds_it() {
         "Math.abs(this.b[j] - (j + 1))",
         "j > 1 ? -(this.b[0]) : Math.max(j, (this.b[1]))",
         "(this.b[j] = (j + 1) * 2)",
+        "this.n + this.b.length",
     ] {
         assert_eq!(held(value), 0, "`{value}` holds the array");
     }
     assert_eq!(held("this.other(j)"), 1);
     assert_eq!(held("Math.abs(this.other(j))"), 1);
+    assert_eq!(held("this.next + 1"), 1);
 }
