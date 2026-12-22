@@ -111,12 +111,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cancelling: false,
             proxy_routes: false,
             any_call_routes: false,
+            cast_routes: false,
             slot_catch: false,
             finally_left: vec![],
             held_targets: vec![],
             user_body: false,
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
             record_fill: 0,
+            any_memo: None,
             pads: Default::default(),
             never_clean: Default::default(),
             never_clean_added: Vec::new(),
@@ -491,8 +493,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     t => (t, false),
                 };
                 let vir = (vt != Ty::Unit).then(|| self.new_local(vt, Some(ld.name.clone())));
-                let droppable = cell || vir.is_some() && !by_ref && self.cx.needs_drop(ty);
+                let cursor = ld.cursor.then(|| self.bare_cursor(t, cell));
+                let bare = cursor == Some(true);
+                let droppable = cell || vir.is_some() && !by_ref && !bare && self.cx.needs_drop(ty);
                 let mut li = LInfo::new(vir, ty, indirect, droppable, LState::Uninit);
+                li.cursor = cursor;
                 li.cell = cell;
                 li.in_cell = cell;
                 li.fixed = !ld.mutable && !cell && !by_ref && !ld.weak;
@@ -537,6 +542,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.proxy_routes = self.user_body || in_module(&velt_common::std_modules::PROXY_MODULES);
         self.any_call_routes =
             self.user_body || in_module(&velt_common::std_modules::ANY_CALL_MODULES);
+        self.cast_routes = in_module(&velt_common::std_modules::CAST_CATCH_MODULES);
         // Outermost scope: owned params, dropped on every return.
         self.push_scope(ScopeKind::Block);
         for p in &f.params[f.captures.len()..] {
@@ -557,7 +563,21 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.ctor_entry_inits();
         let unit_super = self.unit_super_at(f);
         let block = &f.body.block;
+        // `return <union holding the promise of the body's only call>;` as the whole body: that
+        // promise is left unstarted for the caller (async_fn/lazy_union.rs).
+        let lazy_return = match (&block.stmts[..], &block.value) {
+            ([s], None) => match &s.kind {
+                hir::StmtKind::Return(Some(v)) => {
+                    self.asyncx.is_none() && !self.in_generator() && self.lazy_union_body(v)
+                }
+                _ => false,
+            },
+            _ => false,
+        };
         for (i, s) in block.stmts.iter().enumerate() {
+            if lazy_return {
+                self.lazy_call = true;
+            }
             self.stmt(s);
             if unit_super == Some(i) {
                 self.unit_super_inits();
@@ -570,6 +590,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
             // A trailing value expression of a function body is its return value.
             self.push_scope(ScopeKind::Temps);
             if returns_value {
+                // A union holding the promise of the body's only call: that promise is left
+                // unstarted for the caller (async_fn/lazy_union.rs).
+                if block.stmts.is_empty() && self.asyncx.is_none() && self.lazy_union_body(v) {
+                    self.lazy_call = true;
+                }
                 let op = self.consume(v);
                 self.emit_return(Some(op));
             } else {
@@ -671,6 +696,7 @@ impl LInfo {
             gen: None,
             fixed: false,
             weak: None,
+            cursor: None,
         }
     }
 }

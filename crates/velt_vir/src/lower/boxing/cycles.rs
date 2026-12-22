@@ -31,9 +31,12 @@
 //! behind an `object` or `any` key).
 //!
 //! A counted block is cycle-capable when it lies on a cycle of that graph (cycles_scc.rs).
-//! Classes are decided per hierarchy, by root class, as counting is. Nothing in code generation
-//! uses the set yet: it is computed on demand, for `VELT_DEBUG_COUNTED=1` and for the
-//! `perf/cycle-capable` lint (cycles_lint.rs).
+//! Classes are decided per hierarchy, by root class, as counting is. Every build records the
+//! facts, and a pass computes the set when it closes (`Boxing::cycles`) in the builds that ask
+//! for it, so the next pass's code can depend on it, as on the counted types; nothing in code
+//! generation reads it yet, so only `VELT_DEBUG_COUNTED=1`, which prints it with the cycles
+//! behind it, and the `perf/cycle-capable` lint, which reads its components (cycles_lint.rs),
+//! ask (`ClosedCycles`).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -58,7 +61,7 @@ pub(super) enum Node {
 }
 
 /// The cycle-capable blocks of a program.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::lower) struct CycleCapable {
     /// Class hierarchies, by root class.
     pub(in crate::lower) roots: FxHashSet<DefId>,
@@ -71,6 +74,29 @@ pub(in crate::lower) struct CycleCapable {
     /// The boxes dynamic values keep their data in.
     pub(in crate::lower) dynamics: bool,
 }
+
+/// The cycle-capable blocks as the last pass closed them (`Boxing::cycles`), or `None` in a
+/// build that doesn't ask for them. Equal to any other: no code depends on them yet, so they
+/// never cost the counted-types fixed point a pass (the first pass starts from none). The
+/// collector's lowering, which will read them, compares them and seeds them
+/// (docs/internals/design/cycles.md "The collector").
+///
+/// Only the cycle report and the `perf/cycle-capable` lint (`Cx::cycle_facts`) have the pass
+/// compute them: the analysis is a stage's worth of work on a large program (2,581 instructions
+/// per source line of a debug build at 10k lines, 6,156 at 100k: the build-speed yardstick,
+/// #5278), and until the collector's lowering reads the set, every other build would do it for
+/// nothing. The facts it reads are recorded on every build all the same, so the set is the same
+/// whenever it is computed. The collector's lowering turns it on and pays for it.
+#[derive(Clone, Debug, Default)]
+pub(in crate::lower) struct ClosedCycles(pub(in crate::lower) Option<CycleCapable>);
+
+impl PartialEq for ClosedCycles {
+    fn eq(&self, _: &ClosedCycles) -> bool {
+        true
+    }
+}
+
+impl Eq for ClosedCycles {}
 
 /// The ownership graph, numbered as the walk reaches its nodes.
 #[derive(Default)]
@@ -103,13 +129,19 @@ impl Graph {
 
 impl Cx<'_> {
     /// The cycle-capable blocks of the program, as the counted types and this pass's facts
-    /// stand (call it once they have settled). With `witness`, also a shortest cycle through each entry, as the names of the nodes it
-    /// passes (`entry: a -> b -> a`).
+    /// stand (call it once they have settled). With `witness`, also a shortest cycle through
+    /// each entry, as the names of the nodes it passes (`entry: a -> b -> a`).
+    ///
+    /// It reports nothing: a type it substitutes that cannot be reduced (#943, an error only
+    /// where a program's code needs that type) counts as `()` here: an edge left out, so at worst a
+    /// type on a cycle only through it stays out of the set (a leak, never a wrong free).
     pub(in crate::lower) fn cycle_analysis(
         &mut self,
         witness: bool,
     ) -> (CycleCapable, Vec<String>) {
+        let mark = self.unreduced.len();
         let (g, comps, edges) = self.cycle_graph();
+        self.unreduced.truncate(mark);
         let mut witnesses = vec![];
         for comp in comps.iter().filter(|_| witness) {
             let members: std::collections::HashSet<usize> = comp.iter().copied().collect();
@@ -173,7 +205,7 @@ impl Cx<'_> {
             .map(Node::Ty)
             .collect();
         let mut keys: Vec<Option<CycleKey>> = g.envs.keys().cloned().collect();
-        keys.sort_by_key(|k| format!("{k:?}"));
+        keys.sort_by_cached_key(|k| format!("{k:?}"));
         starts.extend(keys.into_iter().map(Node::Closures));
         let mut ifaces: Vec<TyId> = g.impls.keys().copied().collect();
         ifaces.sort_by_key(|t| t.0);
@@ -204,6 +236,14 @@ impl Cx<'_> {
     /// Display names of the cycle-capable blocks, a line of sites per entry (cycles_sites.rs)
     /// and a shortest cycle per component (`VELT_DEBUG_COUNTED=1`).
     pub(in crate::lower) fn cycle_report(&mut self) -> (Vec<String>, Vec<String>, Vec<String>) {
+        let mark = self.unreduced.len();
+        let out = self.cycle_report_lines();
+        // Like the analysis, the report adds no error (`cycle_analysis`).
+        self.unreduced.truncate(mark);
+        out
+    }
+
+    fn cycle_report_lines(&mut self) -> (Vec<String>, Vec<String>, Vec<String>) {
         let (c, witnesses) = self.cycle_analysis(true);
         let mut names: Vec<String> = c.roots.iter().map(|&d| self.class_name(d)).collect();
         let tys: Vec<TyId> = c.tys.iter().copied().collect();
@@ -349,7 +389,7 @@ impl Cx<'_> {
     /// of them is an over-approximation), substituted.
     pub(in crate::lower) fn gen_frame_types(&mut self) -> FxHashMap<TyId, Vec<TyId>> {
         let mut frames: Vec<_> = self.facts.gen_frames.iter().cloned().collect();
-        frames.sort_by_key(|f| format!("{f:?}"));
+        frames.sort_by_cached_key(|f| format!("{f:?}"));
         let mut out: FxHashMap<TyId, Vec<TyId>> = FxHashMap::default();
         for (g, def, targs) in frames {
             let locals: Vec<TyId> = self.fn_def(def).body.locals.iter().map(|l| l.ty).collect();
@@ -364,11 +404,8 @@ impl Cx<'_> {
     /// Record that a generator object of class type `g` holds the state of generator `def` at
     /// `targs`.
     pub(in crate::lower) fn note_gen_frame(&mut self, g: TyId, def: DefId, targs: &[TyId]) {
-        // Read by the cycle analysis and, in a program with weak references, by the trace glue
-        // of generator objects (async_fn/gen_trace.rs).
-        if !self.cycle_facts && !self.has_weak() {
-            return;
-        }
+        // Recorded always, read by the cycle analysis (`Boxing::cycles`) and, in a program with
+        // weak references, by the trace glue of generator objects (async_fn/gen_trace.rs).
         (self.facts.gen_frames).insert((g, def, targs.to_vec()));
     }
 
@@ -376,7 +413,7 @@ impl Cx<'_> {
     /// cell holds a value of the variable's type), substituted; a `weak` variable is no edge.
     fn env_captures(&mut self) -> FxHashMap<Option<CycleKey>, Vec<TyId>> {
         let mut envs: Vec<_> = self.facts.closure_envs.iter().cloned().collect();
-        envs.sort_by_key(|e| format!("{e:?}"));
+        envs.sort_by_cached_key(|e| format!("{e:?}"));
         let mut out: FxHashMap<Option<CycleKey>, Vec<TyId>> = FxHashMap::default();
         for (key, def, targs) in envs {
             let f = self.fn_def(def);

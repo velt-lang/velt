@@ -1,0 +1,16 @@
+// The scan of scan.velt over text that is not ASCII (each line has an e-acute).
+function main() {
+  const lines: string[] = [];
+  for (let i = 0; i < 100000; i++) {
+    lines.push(`l\u00e9ne ${i}: ok`);
+  }
+  const text = lines.join("\n");
+  let digits = 0;
+  for (let i: i64 = 0; i < (text.length as i64); i++) {
+    const c = text.charCodeAt(i);
+    if (c >= 48 && c <= 57) {
+      digits++;
+    }
+  }
+  console.log(text.length, digits);
+}

@@ -54,10 +54,12 @@ serveHttp<E>(opts: HttpServeOptions,
              handler: (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E)
   : Promise<HttpServer>
 HttpServeOptions { port: number; host?; maxHeadSize?; maxHeaders?; maxBodySize?; idleTimeout?;
-                   tls?; headersTimeout?; requestTimeout?; http2?; maxConcurrentStreams? }
+                   tls?; headersTimeout?; requestTimeout?; http2?; maxConcurrentStreams?;
+                   webSocketPingInterval?; webSocketIdleTimeout? }
 ```
 
-`http2` and `maxConcurrentStreams` are described under [HTTP/2](#http2). The default host is 127.0.0.1 and port 0 picks a free port.
+`http2` and `maxConcurrentStreams` are described under [HTTP/2](#http2),
+`webSocketPingInterval` and `webSocketIdleTimeout` under [WebSockets](websocket.md#dead-clients). The default host is 127.0.0.1 and port 0 picks a free port.
 `idleTimeout` (5 s) is how long a connection waits for its next request or more of one;
 `headersTimeout` (60 s) the most a head may take from its first byte, and `requestTimeout` (300 s)
 the most a body may take from its head, however steadily they trickle in: past either, the request
@@ -96,6 +98,13 @@ serves each connection; requests on one connection are answered in order.
   a client that waits for them (or for `100 Continue`) sends it.
 - Accepting stops only with `close()`: when it fails otherwise (out of file descriptors), the
   server waits (5 ms, doubling up to 1 s) and accepts again.
+- With several workers, the connections are spread over them. On Linux a plain (not TLS) server
+  listens once per worker on its port (`listen`'s `reusePort`), the kernel gives each listener
+  its share of the connections, and each worker serves the ones it accepted. Elsewhere, with
+  TLS, and under `velt dev`, one task accepts and hands the connections to the workers in turn.
+  A port another socket has still fails with `EADDRINUSE`, and `close()` closes every listener
+  before it returns. For comparing them, `VELT_SERVE_ACCEPT=shared` makes every worker accept on
+  one listener, and `VELT_SERVE_ACCEPT=one` hands the connections out in turn on Linux too.
 
 `HttpServer`: `port: number`, `close()` (stops accepting and closes the idle connections; one in
 the middle of a request answers it first).

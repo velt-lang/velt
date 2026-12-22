@@ -1,0 +1,21 @@
+// The cast form of `reduce_error_after_trial`, in a closure group (nested functions that capture
+// a local and call each other, checked in trial rounds that are undone): the error of the
+// failed reduction is still reported (#5158).
+type Mapped<T> = { readonly [K in keyof T]: T[K] };
+
+function view<T>(value: T): Mapped<T> {
+  return value as Mapped<T>;
+}
+
+function createRenderer(prefix: string) {
+  function mount(items: number[], n: number): string {
+    if (n > 0) return patch(items, n - 1);
+    return prefix + String((view(items) as any)[0]);
+  }
+  function patch(items: number[], n: number): string {
+    return mount(items, n);
+  }
+  return mount;
+}
+
+console.log(createRenderer("> ")([1, 2], 1));

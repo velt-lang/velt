@@ -1,0 +1,68 @@
+// A type parameter nothing in a call's object literal can give takes its default (#5215): one only
+// the parameters an annotated arrow leaves out name (sigx's `createFetchHandler<TPlatform =
+// unknown>({ template, app: (url) => … })`), with the default on the function or on the options
+// type, and one no field of the options type names. A sibling field or the arrow's own
+// annotation still decides it.
+
+interface Options<TPlatform = unknown> {
+  template: string;
+  app: (url: string, platform: TPlatform) => string;
+}
+
+function createHandler<TPlatform = unknown>(options: Options<TPlatform>): (url: string) => string {
+  return (url) => options.template.replace("<!--app-->", options.app(url, undefined as TPlatform));
+}
+
+console.log(createHandler({ template: "<main><!--app--></main>", app: (url: string) => `page ${url}` })("/books"));
+
+// The default only on the function.
+interface Plain<P> {
+  template: string;
+  app: (url: string, platform: P) => string;
+}
+
+function plain<P = unknown>(options: Plain<P>): (url: string) => string {
+  return (url) => options.template.replace("<!--app-->", options.app(url, undefined as P));
+}
+
+console.log(plain({ template: "<b><!--app--></b>", app: (url: string) => url })("/x"));
+
+// A sibling field gives it, before or after the arrow.
+interface WithPlatform<P = unknown> {
+  platform: P;
+  app: (url: string, platform: P) => string;
+}
+
+function withPlatform<P = unknown>(options: WithPlatform<P>): (url: string) => P {
+  return (url) => {
+    options.app(url, options.platform);
+    return options.platform;
+  };
+}
+
+const n = withPlatform({ app: (url: string) => url, platform: 7 })("/x");
+const s = withPlatform({ platform: "s", app: (url: string) => url })("/x");
+console.log(n + 1, s.length);
+
+// The arrow's own annotation gives it.
+console.log(withPlatform({ platform: 7, app: (url: string, p: number) => `${url} ${p + 1}` })("/y"));
+
+// A type parameter no field names.
+interface Pair<A, B = A[]> {
+  first: A;
+  make: (a: A) => string;
+}
+
+function show<A, B = A[]>(p: Pair<A, B>): string {
+  return p.make(p.first);
+}
+
+console.log(show({ first: 3, make: (a: number) => `n=${a}` }));
+
+// Another argument still gives it.
+function both<A, B = A[]>(p: Pair<A, B>, b: B): B {
+  console.log(p.make(p.first));
+  return b;
+}
+
+console.log(both({ first: 4, make: (a: number) => `m=${a}` }, "given").length);

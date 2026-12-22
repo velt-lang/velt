@@ -59,6 +59,12 @@ export const OUT: i64 = 0;
 export const NOT_OUT: i64 = -1;
 /** `W_OUTCOME`: the stream was aborted (`abort`, Node's `destroy()`): its bytes were dropped. */
 export const ABORTED: i64 = -2;
+/**
+ * The result of a wait for input or room (`K_READ`, `K_WRITE`) that ended with its source ready
+ * (an error or abort included, as `satisfied` counts them); `NOT_OUT` when it ended otherwise
+ * (closed, its deadline, its other future).
+ */
+export const READY: i64 = 1;
 export const W_SIZE: usize = 144;
 
 /**

@@ -144,3 +144,21 @@ pub struct TypeAlias {
     pub generics: Vec<GenericParam>,
     pub ty: TypeExpr,
 }
+
+/// The import module of a host function: the string of `declare host("<module>") function`.
+#[derive(Clone, Debug)]
+pub struct HostModule {
+    pub module: String,
+    pub span: Span,
+}
+
+/// The library of a C function: the logical name in `declare c("<library>") function`, which the
+/// package's manifest maps to a library per target (`"c"`: the platform's C library).
+#[derive(Clone, Debug)]
+pub struct CLibrary {
+    pub library: String,
+    /// `declare c("<library>", { errno: true })`: `lastOsError()` reads the `errno` this
+    /// function's calls leave. Additive.
+    pub errno: bool,
+    pub span: Span,
+}

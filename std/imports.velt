@@ -155,6 +155,11 @@ export const imports: Imports = {
     wasm: "./lang/hooks/sched_output_none.velt",
     default: "./lang/hooks/sched_output.velt",
   },
+  /** Whose root set the cycle collector records a possible root in: the running task's. */
+  "#cycles-owner": {
+    wasm: "./lang/hooks/cycles_owner_none.velt",
+    default: "./lang/hooks/cycles_owner_sched.velt",
+  },
   "#stdout-os": {
     win32: "./lang/hooks/out_win32.velt",
     wasi: "./lang/hooks/out_wasi.velt",
@@ -288,6 +293,17 @@ export const imports: Imports = {
     win32: "./lang/hooks/thread_win32.velt",
     native: "./lang/hooks/thread_posix.velt",
     default: "./lang/hooks/thread_none.velt",
+  },
+  /**
+   * A thread naming itself (std/lang/hooks/thread_name.velt: `velt-worker-1`, …):
+   * `pthread_setname_np` on macOS and Linux (their signatures differ), `SetThreadDescription` on
+   * Windows; elsewhere no thread to name.
+   */
+  "#thread-name": {
+    darwin: "./lang/hooks/thread_name_darwin.velt",
+    linux: "./lang/hooks/thread_name_linux.velt",
+    win32: "./lang/hooks/thread_name_win32.velt",
+    default: "./lang/hooks/thread_name_none.velt",
   },
   /**
    * A panic's line on stderr (std/lang/hooks/panic.velt): one write where threads run, three on
@@ -498,6 +514,11 @@ export const imports: Imports = {
     default: "./fs/whole/posix.velt",
   },
   /**
+   * The files `readFile` and `readFileBytes` read on the calling thread rather than the blocking
+   * pool: Linux's procfs and cgroup files (std/fs/whole/pseudo_linux.velt), none elsewhere.
+   */
+  "#fs-pseudo": { linux: "./fs/whole/pseudo_linux.velt", default: "./fs/whole/pseudo_none.velt" },
+  /**
    * The path `openRead` and `openWrite` hand the runtime, and their errors: Node's resolved
    * path on Windows (std/fs/whole/win_path.velt), the path as given elsewhere.
    */
@@ -604,16 +625,34 @@ export const imports: Imports = {
     default: "./lang/math/fma_check_needed.velt",
   },
   /**
-   * The arm64 features of this CPU (std/lang/cpu, read by `cpuStart` at start-up): the kernel's
-   * capability words on Linux, sysctls on macOS, `IsProcessorFeaturePresent` on Windows; none
-   * elsewhere, where std has no way to ask.
-   * The start-up check of the CPU's features (std/lang/hooks/cpu.velt): CPUID on x86-64, the
-   * operating system's answer on arm64 (`#cpu-arm`), nothing on WebAssembly.
+   * The start-up check of the CPU's features (std/lang/hooks/cpu.velt): on x86-64 and arm64,
+   * through std/lang/hooks/cpu_found.velt's hooks; nothing on WebAssembly.
    */
   "#cpu-start": {
-    x64: "./lang/cpu/start_x64.velt",
-    arm64: "./lang/cpu/start_arm64.velt",
+    x64: "./lang/cpu/start.velt",
+    arm64: "./lang/cpu/start.velt",
     wasm: "./lang/cpu/start_none.velt",
+  },
+  /**
+   * The features of this CPU (std/lang/hooks/cpu_found.velt, for the start-up check): CPUID on
+   * x86-64, the operating system's answer on arm64 (`#cpu-arm`), none on WebAssembly.
+   * The arm64 features (`#cpu-arm`): the kernel's capability words on Linux, sysctls on macOS,
+   * `IsProcessorFeaturePresent` on Windows; none elsewhere, where std has no way to ask.
+   */
+  "#cpu-detect": {
+    x64: "./lang/cpu/detect_x64.velt",
+    arm64: "./lang/cpu/detect_arm64.velt",
+    wasm: "./lang/cpu/detect_none.velt",
+  },
+  /**
+   * The start-up check's error on standard error, written straight to the OS
+   * (std/lang/hooks/cpu_found.velt): `WriteFile` on Windows, the C library's `write` elsewhere,
+   * nothing under a JS host.
+   */
+  "#cpu-err": {
+    win32: "./lang/cpu/err_win32.velt",
+    js: "./lang/cpu/err_none.velt",
+    default: "./lang/cpu/err_posix.velt",
   },
   "#cpu-arm": {
     darwin: "./lang/cpu/arm_darwin.velt",

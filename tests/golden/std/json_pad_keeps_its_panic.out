@@ -1,0 +1,7 @@
+any written 6
+typed written 6
+toJSON written 6
+toJSON in any written 6
+cycle written 6
+list of keys PanicError: RangeError: Maximum call stack size exceeded
+shallow written 6

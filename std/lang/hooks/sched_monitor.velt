@@ -40,6 +40,7 @@ import * as io from "./sched_io";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
 import * as lazy from "./sched_monitor_lazy";
+import * as ms from "./sched_monitor_sleep";
 import * as ld from "./sched_lead";
 import * as rx from "./sched_relax";
 import * as q from "./sched_queue";
@@ -51,6 +52,7 @@ import * as tq from "./sched_take";
 import * as t from "./sched_task";
 import * as workers from "./sched_workers";
 import * as ta from "./sched_turn_ack";
+import { nameThread } from "./thread_name";
 
 /** The monitor's tick (nanoseconds). */
 const TICK: usize = 1000000;
@@ -84,6 +86,7 @@ export function start(g: usize): bool {
 @cExport("std_sched_monitor")
 function monitorMain(arg: Ptr<u8> | null): Ptr<u8> | null {
   const g = m.addr(arg);
+  nameThread("velt-monitor");
   // Its waits' count and the sources it makes due, while it delivers a stalled worker's events.
   m.swap(g + t.E_MON_IO, io.openBare());
   let nextTick = sp.now() + TICK;
@@ -94,13 +97,13 @@ function monitorMain(arg: Ptr<u8> | null): Ptr<u8> | null {
   // Worker 0's lazy poll is watched closely (sched_monitor_lazy.velt `lazyDuties`).
   let close = false;
   while (true) {
-    if (allParked(g) && !ld.unled(g)) {
+    if (ms.allParked(g) && !ld.unled(g)) {
       if (m.ld(g + t.E_RESCUE) !== 0 && m.ld(g + t.E_STAY) === 0 && rx.idleDuties(g)) {
         // Spares asked to retire: their answers come within a tick.
         nap(g, TICK);
         continue;
       }
-      sleepWhileParked(g);
+      ms.sleepWhileParked(g);
       nextTick = sp.now() + TICK;
       step = 1;
       continue;
@@ -156,27 +159,6 @@ function monitorMain(arg: Ptr<u8> | null): Ptr<u8> | null {
  */
 function napsLong(g: usize): bool {
   return m.load(g + t.E_STARTED) === 1 && m.load(g + t.E_LAZY) === t.LAZY_WATCH;
-}
-
-/** Is every started worker parked? */
-function allParked(g: usize): bool {
-  const n = m.load(g + t.E_STARTED);
-  for (let i: usize = 0; i < n; i++) {
-    if (m.load32(t.worker(i) + t.E_PARK) !== 1) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/** Sleeps while every worker is parked, until one kicks (`kick`). */
-function sleepWhileParked(g: usize): void {
-  m.store32(g + t.E_MON_ASLEEP, 1);
-  // A worker that woke between the caller's look and the store above kicks after it.
-  while (m.load32(g + t.E_MON_ASLEEP) === 1 && allParked(g)) {
-    r.wordWait(g + t.E_MON_ASLEEP, 1);
-  }
-  m.store32(g + t.E_MON_ASLEEP, 0);
 }
 
 /** Wakes the monitor if it sleeps (a worker woke up: its polls need watching). */

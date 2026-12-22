@@ -61,6 +61,8 @@ mod for_await;
 mod for_helpers;
 mod for_in_nullable;
 pub(crate) mod for_in_proxy;
+mod for_in_quiet;
+mod for_in_record;
 mod for_iter;
 mod for_map;
 mod for_map_held;

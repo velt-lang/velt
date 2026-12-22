@@ -3,7 +3,7 @@
 // the server closes it with 1011 (internal error), as a request whose handler failed is answered
 // 500 (#2156). Without it the client would wait on an open socket nobody serves.
 
-import { WebSocket } from "velt/net/websocket";
+import { WebSocket, WebSocketKeepAlive } from "velt/net/websocket";
 import { HttpResponse } from "../response";
 import { Http1Response } from "../http1/response";
 import { H2Response } from "../h2/response";
@@ -11,12 +11,21 @@ import { H2Response } from "../h2/response";
 /** Close code 1011: the server met a condition that kept it from serving the connection. */
 const INTERNAL_ERROR: i64 = 1011;
 
-/** Keeps `ws`, accepted on `res`'s connection or stream, for `closeFailedSocket`. */
+/**
+ * Keeps `ws`, accepted on `res`'s connection or stream, for `closeFailedSocket`, and hands it
+ * to the server's keep-alive (`webSocketIdleTimeout`).
+ */
 export function keepSocket(res: HttpResponse, ws: WebSocket) {
+  let watch: WebSocketKeepAlive | null = null;
   if (res instanceof Http1Response) {
     res.socket = ws;
+    watch = res.webSockets;
   } else if (res instanceof H2Response) {
     res.socket = ws;
+    watch = res.webSockets();
+  }
+  if (watch != null) {
+    watch.add(ws);
   }
 }
 

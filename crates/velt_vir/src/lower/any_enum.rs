@@ -58,7 +58,7 @@ impl FnLower<'_, '_> {
             self.goto(done);
             self.switch_to(next);
         }
-        self.any_type_error(desc.clone(), ty);
+        self.any_type_error_owning(p, from, ty);
         // Anything else: a number, the numeric member of that value.
         self.switch_to(number);
         let f64_ty = self.cx.intern(TyKind::Float(FloatTy::F64));

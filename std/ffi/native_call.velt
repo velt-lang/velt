@@ -1,9 +1,9 @@
 // velt/ffi (internal): `nativeCall`, what a call of an async C function goes through (`declare
 // c("lib") async function`, #2187 step 6, docs/internals/design/c-ffi.md "Async"). Sema writes
-// the function as `nativeCall("lib", () => <the C call>)` (velt_sema `collect/c_async.rs`): the
-// closure owns the call's arguments and runs on the library's pool (native_pool.velt); its
-// result comes back through a `HandOff` (std/sync/hand_off.velt), whose `give` wakes the waiting
-// task from the pool's thread.
+// the function as `nativeCall("lib", nativeThreads("lib"), () => <the C call>)` (velt_sema
+// `collect/c_async.rs`): the closure owns the call's arguments and runs on the library's pool
+// (native_pool.velt); its result comes back through a `HandOff` (std/sync/hand_off.velt), whose
+// `give` wakes the waiting task from the pool's thread.
 //
 // What the closure holds is released when C is done, whatever happens to the waiting task: a
 // task that goes away while the call waits in the queue takes it out (`Pending`, dropped with
@@ -12,6 +12,9 @@
 
 import { HandOff, parkAfterWake } from "velt/sync/hand_off";
 import * as pool from "./native_pool";
+
+/** The pool's size the manifests set, which an async C function's wrapper passes to `nativeCall`. */
+export { nativeThreads } from "velt/lang/intrinsics";
 
 /** A queued or running call's node, given back when its caller is done with it. */
 class Pending {
@@ -30,11 +33,16 @@ class Pending {
 
 /**
  * Runs `work` (an async C function's call, with the arguments it owns) on C library `library`'s
- * pool and resolves with what it returns. Unsafe: `work` runs on another thread, so it must reach
+ * pool and resolves with what it returns. `threads` is the pool's size the manifests set (0: not
+ * set), which applies when the pool is made. Unsafe: `work` runs on another thread, so it must reach
  * no module state (sema writes it as a call of a C function with its arguments).
  */
-export unsafe async function nativeCall<T>(library: string, work: () => T): Promise<T> {
-  const p = pool.poolOf(library);
+export unsafe async function nativeCall<T>(
+  library: string,
+  threads: usize,
+  work: () => T,
+): Promise<T> {
+  const p = pool.poolOf(library, threads);
   const h = shared(new HandOff<T>());
   const n = pool.submit(p, () => {
     const left = h.give(work());

@@ -28,6 +28,15 @@ impl FnCx<'_, '_> {
     }
 }
 
+/// The object types [`Ctx::erased_alike`] replaces, kept from one check to the next (a check
+/// made them again for every coercion: a program's every anonymous object type, at each one).
+#[derive(Clone, Default)]
+pub(crate) struct EraseTwins {
+    /// The lengths of `array_twins`, `readonly_twins` and `field_only_of` it was made from.
+    lens: Option<(usize, usize, usize)>,
+    twins: FxHashMap<hir::DefId, (hir::DefId, Option<Vec<TyId>>)>,
+}
+
 impl Ctx<'_> {
     /// Are `a` and `b` different types that are one type once read-only arrays are mutable (and
     /// object types holding them their twins, `Ctx::array_twins`)? Not `readonly` fields or a
@@ -56,20 +65,32 @@ impl Ctx<'_> {
 
     /// `a` and `b` with read-only arrays mutable and object types holding them their twins.
     fn erased_pair(&mut self, a: TyId, b: TyId) -> (TyId, TyId) {
-        let mut twins: FxHashMap<_, _> = (self.array_twins.iter())
-            .map(|(&d, &t)| (d, (t, None)))
-            .collect();
-        // A field-only interface's object type is the anonymous one of its fields (`P` and
-        // `{ xs: readonly number[] }`), whose own twin has mutable arrays.
-        for (&d, (t, template)) in &self.readonly_twins {
-            if self.field_only_of.contains_key(&d) {
-                let t = self.array_twins.get(t).copied().unwrap_or(*t);
-                twins.insert(d, (t, template.clone()));
+        let lens = (
+            self.array_twins.len(),
+            self.readonly_twins.len(),
+            self.field_only_of.len(),
+        );
+        if self.erase_twins.lens != Some(lens) {
+            let mut twins: FxHashMap<_, _> = (self.array_twins.iter())
+                .map(|(&d, &t)| (d, (t, None)))
+                .collect();
+            // A field-only interface's object type is the anonymous one of its fields (`P` and
+            // `{ xs: readonly number[] }`), whose own twin has mutable arrays.
+            for (&d, (t, template)) in &self.readonly_twins {
+                if self.field_only_of.contains_key(&d) {
+                    let t = self.array_twins.get(t).copied().unwrap_or(*t);
+                    twins.insert(d, (t, template.clone()));
+                }
             }
+            self.erase_twins = EraseTwins {
+                lens: Some(lens),
+                twins,
+            };
         }
+        let twins = &self.erase_twins.twins;
         let mut cache = FxHashMap::default();
-        let ea = crate::readonly::erase_ty(&mut self.ty, &twins, &mut cache, a);
-        let eb = crate::readonly::erase_ty(&mut self.ty, &twins, &mut cache, b);
+        let ea = crate::readonly::erase_ty(&mut self.ty, twins, &mut cache, a);
+        let eb = crate::readonly::erase_ty(&mut self.ty, twins, &mut cache, b);
         (ea, eb)
     }
 

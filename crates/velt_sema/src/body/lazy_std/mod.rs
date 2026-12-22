@@ -22,6 +22,12 @@
 //! hooks whose table entry lists constructs (velt_common `hook_demand.rs`) are demanded by the
 //! constructs of live code, and `hir::Program::hooks_demanded` tells lowering.
 //!
+//! A check that nothing lowers (`velt check`, `CheckOptions::check_only`, [`lowers`]) has none
+//! of those roots. Nor does it make live the module slots lowering initializes, the methods that
+//! are live with their type, or the hooks the constructs of live code demand. What the program's
+//! own code calls is live as in a build, so its diagnostics are the same. A hello world checks
+//! half the std definitions it would for a build.
+//!
 //! All of std is checked with laziness off (`VELT_CHECK_ALL_STD=1`), as `velt check --std` and
 //! veltc's `all_of_std_checks_without_diagnostics` do. The editor's analysis checks everything.
 
@@ -65,8 +71,8 @@ pub(crate) use units_defs::{
 
 pub(crate) use live::{
     assume, demanded as hooks_demanded, finish as finish_live, forget_walk, live_defs,
-    methods_by_owner, prepare_walk, reach_again, too_late, units_live_set, walk_throws, walks,
-    Assumed, UnitsWalked,
+    methods_by_owner, prepare_walk, program_walk, reach_again, std_then_program, too_late,
+    units_live_set, walk_base, walk_throws, walks, Assumed, UnitsWalked,
 };
 
 /// Is `d` live (for the passes after [`finish_live`])? Lowering builds only live definitions (a
@@ -76,6 +82,15 @@ pub(crate) use live::{
 /// that misses a closure in a release compiler (`VELT_LIVE_CHECK=1` asserts there too).
 pub(crate) fn is_live(cx: &Ctx, d: DefId) -> bool {
     cx.lazy.modules.is_empty() || cx.lazy.live.live.contains(&d)
+}
+
+/// Does lowering build the checked program? Not in `velt check` (`CheckOptions::check_only`).
+/// Then the live set has none of what lowering alone calls or builds. That covers the
+/// functions it looks up by name and the hooks (the roots' [`BY_NAME`], [`HELPERS`] and hook
+/// table, the hooks of constructs, [`reach`]'s), the module slots it initializes and the
+/// methods live with their type. Only what the program's code reaches is live.
+pub(crate) fn lowers(cx: &Ctx) -> bool {
+    !cx.lazy.check_only
 }
 
 /// Std modules (path prefixes) whose free functions lowering looks up by name (`velt_vir`
@@ -213,7 +228,7 @@ pub(crate) struct Lazy {
     /// The build is for the `velt dev` JIT (`CheckOptions::jit`): a `with` demands the hooks that
     /// count its `Mutex` (`Construct::MutexHeld`).
     pub jit: bool,
-    /// Nothing lowers the checked program (`CheckOptions::check_only`).
+    /// Nothing lowers the checked program (`CheckOptions::check_only`): see [`lowers`].
     pub check_only: bool,
     /// Per module: how it is checked (empty while off).
     modules: Vec<Mode>,
@@ -464,9 +479,12 @@ pub(crate) fn reach(cx: &mut Ctx) {
         let defs_before = cx.info.len();
         let texts = live::step(cx);
         let mut found = vec![];
-        if !cx.lazy.record_hooks && record_hooks_needed(cx) && cx.lazy.live.finishing {
+        // The hooks below are lowering's alone: a check nothing lowers has none of them.
+        let lowers = lowers(cx);
+        let records = lowers && !cx.lazy.record_hooks && record_hooks_needed(cx);
+        if records && cx.lazy.live.finishing {
             cx.lazy.live.late.record_conversion = true;
-        } else if !cx.lazy.record_hooks && record_hooks_needed(cx) {
+        } else if records {
             cx.demand_std(velt_common::std_module!(lang_hooks_any_record));
             let mut hooks: Vec<DefId> = vec![];
             demanded::hooks(cx, RECORD_HOOKS, &mut hooks);
@@ -480,7 +498,9 @@ pub(crate) fn reach(cx: &mut Ctx) {
                 cx.note_dyn_members(None);
             }
         }
-        number_text::reach_hooks(cx, texts, &mut found);
+        if lowers {
+            number_text::reach_hooks(cx, texts, &mut found);
+        }
         // A std function C calls (`@export`) is live though no checked code refers to it; in a
         // walk of std's unit, only once its module is loaded, as in lazy std (`loaded_for`).
         found.extend(
@@ -488,11 +508,13 @@ pub(crate) fn reach(cx: &mut Ctx) {
                 .map(|e| e.def)
                 .filter(|&d| live::loaded_for(cx, d, None)),
         );
-        sched_hooks(cx, &mut found);
-        module_hooks(cx, &mut found);
-        share_off::share_off_hooks(cx, &mut found);
-        cpu_hook(cx, &mut found);
-        string_core::string_core(cx, &mut found);
+        if lowers {
+            sched_hooks(cx, &mut found);
+            module_hooks(cx, &mut found);
+            share_off::share_off_hooks(cx, &mut found);
+            cpu_hook(cx, &mut found);
+            string_core::string_core(cx, &mut found);
+        }
         let mut checked = false;
         for d in found {
             checked |= live::mark(cx, d);

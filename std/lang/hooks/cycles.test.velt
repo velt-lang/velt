@@ -1,0 +1,323 @@
+// velt/lang/hooks (tests): the cycle collector (cycles.velt) on hand-built objects of two
+// cycle-capable types (cycles_test_objects.velt): cycles freed, live ones kept, what hangs off
+// garbage, possible roots whose last reference goes before a collection, the threshold, disposes,
+// a ring of a million objects, and blocks the collector must leave alone. Run by `velt test std/`.
+import { describe, expect, it } from "velt/test";
+import { cycleCollect, cycleCollections, cycleFreed, cycleRelease } from "velt/lang/hooks/cycles";
+import { RC_FROZEN, RC_IMMORTAL, ld, ld64, st64 } from "velt/lang/hooks/weak_mem";
+import { RS_THRESHOLD, dropSet, newSet, ownSet, rootCount } from "velt/lang/hooks/cycles_roots";
+import { ownerSet, setOwnerSet } from "velt/lang/hooks/cycles_owner_sched";
+import {
+  clearsInDispose,
+  count,
+  disposed,
+  disposing,
+  field,
+  freeObj,
+  isBuffered,
+  live,
+  newObj,
+  release,
+  retain,
+  setField,
+  setUp,
+} from "velt/lang/hooks/cycles_test_objects";
+
+/** Two objects referring to each other, the caller holding one reference to each. */
+function pair(): usize[] {
+  const a = newObj(0, 0, 0);
+  const b = newObj(retain(a), 0, 0);
+  setField(a, 0, retain(b));
+  return [a, b];
+}
+
+/** The test's own end for blocks the collector keeps by design (frozen): each block freed. */
+function freeKept(objs: usize[]): void {
+  for (const o of objs) {
+    freeObj(o as u64);
+  }
+}
+
+/** A cycle made and dropped in a task of its own: its root set holds it until the task ends. */
+async function cycleInATask(): Promise<i64> {
+  const [a, b] = pair();
+  release(a);
+  release(b);
+  return live();
+}
+
+/** A cycle's two possible roots, recorded after the task's root returned: a promise it drives. */
+async function cycleAfterRoot(): Promise<void> {
+  await yieldNow();
+  const [a, b] = pair();
+  release(a);
+  release(b);
+}
+
+/** Returns at once, leaving `cycleAfterRoot` to the task, which finishes after it. */
+async function rootReturnsFirst(): Promise<i64> {
+  const later = cycleAfterRoot();
+  return live();
+}
+
+describe("the cycle collector", () => {
+  it("frees a cycle once nothing outside refers to it", () => {
+    setUp();
+    const before = live();
+    const [a, b] = pair();
+    release(a);
+    release(b);
+    // Each release left a count of 1: both are possible roots, still allocated.
+    expect(live() - before).toBe(2);
+    expect(isBuffered(a)).toBe(true);
+    const freed = cycleFreed();
+    cycleCollect();
+    expect(live() - before).toBe(0);
+    expect(cycleFreed() - freed).toBe(2);
+  });
+
+  it("keeps a cycle referenced from outside, and frees it once that reference goes", () => {
+    setUp();
+    const before = live();
+    const [a, b] = pair();
+    const outside = newObj(retain(a), 0, 0);
+    release(a);
+    release(b);
+    cycleCollect();
+    expect(live() - before).toBe(3);
+    expect(count(a)).toBe(2);
+    // A collection clears the mark: the next release records it again.
+    expect(isBuffered(a)).toBe(false);
+    release(outside);
+    expect(isBuffered(a)).toBe(true);
+    cycleCollect();
+    expect(live() - before).toBe(0);
+  });
+
+  it("frees what hangs off cyclic garbage, and keeps what the program still holds", () => {
+    setUp();
+    const before = live();
+    const kept = newObj(0, 0, 0);
+    const tail = newObj(newObj(0, 0, 0), retain(kept), 0);
+    const [a, b] = pair();
+    setField(b, 1, tail);
+    release(a);
+    release(b);
+    cycleCollect();
+    expect(live() - before).toBe(1);
+    expect(count(kept)).toBe(1);
+    // The garbage's release of `kept` left it shared no more but buffered: its last release
+    // drops it, and its block goes at the next collection.
+    expect(isBuffered(kept)).toBe(true);
+    release(kept);
+    expect(live() - before).toBe(1);
+    cycleCollect();
+    expect(live() - before).toBe(0);
+  });
+
+  it("frees the block of a possible root whose last reference went before the collection", () => {
+    setUp();
+    const before = live();
+    const child = newObj(0, 0, 0);
+    const a = newObj(child, 0, 0);
+    retain(a);
+    release(a);
+    expect(isBuffered(a)).toBe(true);
+    // Its last reference: its fields go now, its block at the collection.
+    release(a);
+    expect(live() - before).toBe(1);
+    expect(count(a)).toBe(0);
+    cycleCollect();
+    expect(live() - before).toBe(0);
+  });
+
+  it("runs a collection by itself once a task has recorded enough possible roots", () => {
+    setUp();
+    const before = live();
+    const runs = cycleCollections();
+    for (let i = 0; i < 5000; i++) {
+      const [a, b] = pair();
+      release(a);
+      release(b);
+    }
+    expect(cycleCollections() - runs > 0).toBe(true);
+    cycleCollect();
+    expect(live() - before).toBe(0);
+  });
+
+  it("runs the dispose of each object of cyclic garbage once, all before any is freed", () => {
+    setUp();
+    const before = live();
+    const d0 = disposed();
+    const a = disposing(0, 0, 0);
+    const b = disposing(retain(a), 0, 0);
+    setField(a, 0, retain(b));
+    release(a);
+    release(b);
+    cycleCollect();
+    expect(disposed() - d0).toBe(2);
+    expect(live() - before).toBe(0);
+  });
+
+  it("frees a ring of a million objects without deepening the stack", () => {
+    setUp();
+    const before = live();
+    const head = newObj(0, 0, 0);
+    let cur = head;
+    for (let i = 1; i < 1_000_000; i++) {
+      const n = newObj(0, 0, 0);
+      setField(cur, 0, n);
+      cur = n;
+    }
+    setField(cur, 0, retain(head));
+    release(head);
+    expect(live() - before).toBe(1_000_000);
+    cycleCollect();
+    expect(live() - before).toBe(0);
+  });
+
+  it("leaves an immortal block alone: never written, decremented or freed", () => {
+    setUp();
+    const before = live();
+    const imm = newObj(0, 0, 0);
+    st64(imm - 8, RC_IMMORTAL);
+    const [a, b] = pair();
+    setField(a, 1, imm);
+    release(a);
+    release(b);
+    cycleCollect();
+    expect(live() - before).toBe(1);
+    expect(ld64(imm - 8)).toBe(RC_IMMORTAL);
+    freeObj(imm as u64);
+  });
+
+  it("never enters a frozen block, so a cycle through one stays", () => {
+    setUp();
+    const before = live();
+    const [a, b] = pair();
+    release(a);
+    release(b);
+    st64(b - 8, ld64(b - 8) | RC_FROZEN);
+    // Frozen after it was recorded: as a root too, its word is never written.
+    const word = ld64(b - 8);
+    cycleCollect();
+    expect(live() - before).toBe(2);
+    expect(field(a, 0)).toBe(b);
+    expect(ld64(b - 8)).toBe(word);
+    freeKept([a, b]);
+  });
+
+  it("never enters a frozen block it reaches from a root", () => {
+    setUp();
+    const before = live();
+    const [a, b] = pair();
+    // b frozen before its release: never recorded, so only the frozen test keeps it out.
+    st64(b - 8, ld64(b - 8) | RC_FROZEN);
+    expect(cycleRelease(b, 0)).toBe(false);
+    release(a);
+    const word = ld64(b - 8);
+    cycleCollect();
+    expect(live() - before).toBe(2);
+    expect(ld64(b - 8)).toBe(word);
+    freeKept([a, b]);
+  });
+
+  it("decrements a frozen object without recording it", () => {
+    setUp();
+    const o = newObj(0, 0, 0);
+    retain(o);
+    st64(o - 8, ld64(o - 8) | RC_FROZEN);
+    // Lowering's frozen path compares the count without the bit, so a frozen object's release
+    // above 1 reaches the cold path; the test objects' `release` doesn't mask it, so call it.
+    expect(cycleRelease(o, 0)).toBe(false);
+    expect(isBuffered(o)).toBe(false);
+    expect(count(o)).toBe(1);
+    freeKept([o]);
+  });
+
+  it("frees a cycle whose dispose clears a field pointing into that cycle", () => {
+    setUp();
+    const before = live();
+    const a = disposing(0, 0, 0);
+    const b = disposing(retain(a), 0, 0);
+    setField(a, 0, retain(b));
+    release(a);
+    release(b);
+    clearsInDispose(true);
+    cycleCollect();
+    clearsInDispose(false);
+    expect(live() - before).toBe(0);
+  });
+
+  it("starts no collection while a possible root's last release drops its fields", () => {
+    setUp();
+    cycleCollect();
+    const before = live();
+    // x: buffered, count 1, holding y (count 2, not buffered).
+    const y = newObj(0, 0, 0);
+    retain(y);
+    const x = newObj(y, 0, 0);
+    retain(x);
+    release(x);
+    const rs = ownSet();
+    const th = ld(rs + RS_THRESHOLD);
+    // The set one below its threshold, with dead entries.
+    while (rootCount(rs) + 1 < th) {
+      const o = newObj(0, 0, 0);
+      retain(o);
+      release(o);
+      release(o);
+    }
+    const runs = cycleCollections();
+    // x's last release drops y's reference, which records the threshold's root: the collection
+    // runs once x's fields are gone, and x's block goes with it.
+    release(x);
+    expect(cycleCollections() - runs).toBe(1);
+    release(y);
+    cycleCollect();
+    cycleCollect();
+    expect(live() - before).toBe(0);
+  });
+
+  it("keeps an object another root set holds", () => {
+    setUp();
+    const before = live();
+    const [a, b] = pair();
+    // a buffered in another set (as main's code before its first await records into the
+    // thread's set, outside every task).
+    const other = newSet();
+    const mine = ownerSet();
+    setOwnerSet(other);
+    release(a);
+    setOwnerSet(mine);
+    release(b);
+    // This set's collection reaches a, which the other set still holds: a and b stay.
+    cycleCollect();
+    expect(live() - before).toBe(2);
+    expect(isBuffered(a)).toBe(true);
+    // The other set's collection finds the cycle, and frees it.
+    setOwnerSet(other);
+    cycleCollect();
+    setOwnerSet(mine);
+    dropSet(other);
+    expect(live() - before).toBe(0);
+  });
+
+  it("collects a task's root set when the task ends", async () => {
+    setUp();
+    const before = live();
+    // Still allocated when the task returns; freed when its root is done, whose collection
+    // the executor calls through the task's word (sched_run_done.velt `rootDone`, `T_CYCLES_END`).
+    const during = await spawn(cycleInATask());
+    expect(during - before).toBe(2);
+    expect(live() - before).toBe(0);
+  });
+
+  it("collects what a task records after its root is done, when the task finishes", async () => {
+    setUp();
+    // The task's second set, made after its root's collection: collected when the task finishes,
+    // which comes after the join, so the file's leak check (`VELT_RC_STATS=1`) sees it freed.
+    const during = await spawn(rootReturnsFirst());
+    expect(during >= 0).toBe(true);
+  });
+});

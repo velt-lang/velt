@@ -1,0 +1,50 @@
+// Switches whose arms only give constants, on input without a pattern and on input a branch
+// predictor learns: `velt run --release bench/switch_constants.velt <random|runs|one> [rounds]`.
+import { argv } from "velt/process";
+
+// A lexer's character classes.
+function kind(c: i64): i64 {
+  switch (c) {
+    case 32:
+    case 9:
+    case 10:
+    case 13:
+      return 0;
+    case 34:
+    case 39:
+      return 1;
+    case 40:
+    case 41:
+    case 44:
+    case 59:
+      return 2;
+    case 43:
+    case 45:
+    case 42:
+    case 47:
+      return 4;
+    default:
+      return 3;
+  }
+}
+
+function main() {
+  const args = argv();
+  const mode = args.length > 1 ? args[1] : "random";
+  const rounds = args.length > 2 ? Number(args[2]) as i64 : 2000;
+  const letters = " \t\n\"'(),;+-*/abcdefgh0123";
+  const text: i64[] = [];
+  let seed: u64 = 42;
+  for (let i: i64 = 0; i < 65536; i++) {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    const at: i64 = mode == "random" ? (seed / 65536) as i64 : mode == "runs" ? i / 64 : 14;
+    text.push(letters.charCodeAt(at % (letters.length as i64)) as i64);
+  }
+  let sum = 0;
+  for (let r = 0; r < rounds; r++) {
+    for (const c of text) {
+      sum = sum * 3 + kind(c);
+    }
+  }
+  console.log(sum);
+}

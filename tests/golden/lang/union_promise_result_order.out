@@ -1,0 +1,33 @@
+start a
+kept a
+after keep
+end a
+got a
+start b
+kept b
+plain c
+kept c
+start d
+kept d
+after the array
+end b
+end d
+got b
+got c
+got d
+start e
+start f
+both started
+end e
+end f
+awaited e
+awaited f
+e f
+plain g
+awaited g
+g
+start h
+tick
+end h
+awaited h
+h

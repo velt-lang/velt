@@ -218,7 +218,8 @@ async function* otherChunks(b: BodyCell): AsyncGenerator<u8[], IoError | AbortEr
  */
 export function serverParts(r: Response): ResponseParts throws IoError {
   const source = r.cell.source;
-  let headers: string[] = [];
+  // Null, not `[]`: an empty array a server keeps is one more allocation per response.
+  let headers: string[] | null = null;
   let implied = r.headImplied;
   const fields = r.headFields;
   if (fields != null) {
@@ -229,7 +230,7 @@ export function serverParts(r: Response): ResponseParts throws IoError {
     headers = r.headers.raw();
   }
   if (r.headRemote != null) {
-    headers = passedOn(headers, r.decoded());
+    headers = passedOn(headers ?? [], r.decoded());
   }
   let stream: BodyStream | null = null;
   if (source == STREAM || source == RUNTIME) {
@@ -251,7 +252,7 @@ export function serverParts(r: Response): ResponseParts throws IoError {
     type: impliedType(implied),
     kind: kindOf(source == RUNTIME ? STREAM : source),
     text: r.cell.text,
-    bytes: r.cell.bytes ?? [],
+    bytes: r.cell.bytes,
     stream: stream,
   };
 }

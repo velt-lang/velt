@@ -10,6 +10,16 @@ macro_rules! with_any_hooks {
     ($($rows:tt)*) => {
         with_object_hooks! {
             $($rows)*
+            /// Whether the conversion from `any` about to build an object from members nears the
+            /// end of the stack (stack.velt): a value nested too deep to convert (#2422).
+            any_stack_out => lang_hooks_stack, "stackNearlyOut", sig(() -> bool), lowered, constructs(Dynamic);
+            // any_memo.velt: what one conversion from `any` built, so a cyclic value converts to
+            // a cyclic one (#2422).
+            /// What was built from `(src, type id)` by the conversion whose memo's word is at
+            /// `memo`, else 0 with the new object `made` recorded.
+            any_memo_take => lang_hooks_any_memo, "anyMemoTake", sig((usize, usize, u64, usize) -> usize), lowered, constructs(Dynamic);
+            /// Gives back the table of the memo whose word is at `memo`, if it made one.
+            any_memo_free => lang_hooks_any_memo, "anyMemoFree", sig((usize) -> void), lowered, constructs(Dynamic);
             // any_text.velt: the text of an `any` (`velt_sema` `any_text.rs`); lowering keeps one
             // instance of each and passes the call site (`velt_vir` `track_caller.rs`).
             /// `String(v)` and `${v}` of an `any`: sema writes the dispatch over the program's classes.
@@ -77,6 +87,9 @@ macro_rules! with_any_hooks {
             record_view_delete_one => lang_hooks_any_record, "recordViewDeleteOne", sig((&mut RecordViewSource, move string) -> void), lowered;
             /// A view's mirror rebuilt from its source before a read of the whole record.
             record_view_sync_all => lang_hooks_any_record, "recordViewSyncAll", sig(<A>(&RecordViewSource) -> Map(string, A)), lowered;
+            /// At a conversion to a typed view whose `TypeError` a `catch` takes: each source value
+            /// converted once; `undefined`, or the first failure's message (#5294).
+            record_view_check => lang_hooks_any_record, "recordViewCheck", sig(<A>(&RecordViewSource) -> any), lowered;
             /// `Object.keys` of a view's source.
             record_view_keys => lang_hooks_any_record, "recordViewKeys", sig((&RecordViewSource) -> [string]), lowered;
             /// The same, and a proxy source's `ownKeys` trap's string and symbol keys.

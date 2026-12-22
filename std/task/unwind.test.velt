@@ -4,7 +4,7 @@
 // whose Rust frames would claim it (and abort) before the end of the stack.
 import { describe, expect, it } from "velt/test";
 import { fnAddress } from "velt/lang/intrinsics";
-import { panicText, unwoundFramesDrop } from "velt/lang/hooks/unwind";
+import { panicText } from "velt/lang/hooks/unwind";
 import { xferResume, xferSuspend } from "velt/lang/hooks/transfer";
 import { canCatchPanics, catchPanicAt, catchVeltPanic } from "velt/task/unwind";
 
@@ -128,8 +128,8 @@ describe("catchVeltPanic", () => {
       owning(20, [1, 2, 3]);
     });
     expect(msg === null).toBe(false);
-    // Without cleanup pads (Cranelift on Windows, #2979) the unwound frames leak what they own.
-    expect(disposed).toBe(unwoundFramesDrop() ? 21 : 0);
+    // The unwound frames drop what they own: their cleanup pads.
+    expect(disposed).toBe(21);
   });
 
   it("nests: the inner catch takes the panic", () => {

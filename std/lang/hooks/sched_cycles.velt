@@ -1,0 +1,41 @@
+// velt/lang/hooks (internal): the cycle collector at a task's end, as the executor in Velt calls
+// it: when its root is done, before its join completes (sched_run_done.velt `rootDone`), and when
+// the task finishes (sched_run.velt `runEnd`), for what its microtasks and promises recorded after
+// that. The executor reads no fact of the collector and never links it: its object is prebuilt
+// for every program. It tests the task's root set (`T_CYCLES`, made by the task's first possible
+// root) and calls the collector's end of a task through the word the collector set with it
+// (`T_CYCLES_END`; cycles.velt `endOfTask`).
+
+import { addressCallWord, inline, noInline } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import * as t from "./sched_task";
+
+/**
+ * Task `k` on worker `e` is done, or its root is: its root set collected, if it made one. One
+ * load and test for a task that never recorded a possible root, paid at those two points (not at
+ * every poll).
+ */
+@inline("always")
+export function taskEnded(e: usize, k: usize): void {
+  if (m.ld(k + t.T_CYCLES) !== 0) {
+    collectAtEnd(e, k);
+  }
+}
+
+/**
+ * The collection at task `k`'s end, out of line, with `k` the running task while it runs (`runEnd`
+ * comes after `ended` cleared `E_CURRENT`), so what a dispose releases goes to the task's own set.
+ */
+@noInline
+function collectAtEnd(e: usize, k: usize): void {
+  const collector = m.ld(k + t.T_CYCLES_END);
+  if (collector !== 0) {
+    const was = m.ld(e + t.E_CURRENT);
+    m.st(e + t.E_CURRENT, k);
+    // SAFETY: a function of one 64-bit word.
+    unsafe {
+      addressCallWord(collector, k as u64);
+    }
+    m.st(e + t.E_CURRENT, was);
+  }
+}

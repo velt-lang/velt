@@ -1,9 +1,9 @@
 //! The executor's prebuilt object on WebAssembly (velt_common `std_hooks/prebuilt.rs`
 //! `EXECUTOR`) for the WebAssembly goldens: an async program links it once the build cache or the
 //! toolchain holds it, as a user's does after `velt cache warm` or with an installed toolchain,
-//! so the goldens fill it first, and half the wasm32-wasip1 shards and half the browser goldens
-//! link it ([`env`]); the other half compile the executor into each program, as a build does
-//! before the cache holds the object. With a cold cache only (as on CI) a program the object runs wrong would pass (an
+//! so the goldens fill it first, and half the files of each wasm32-wasip1 shard and of the browser
+//! goldens link it ([`env`]); the other half compile the executor into each program, as a build
+//! does before the cache holds the object. With a cold cache only (as on CI) a program the object runs wrong would pass (an
 //! object compiled without Node's timer order never fired a timer).
 //! tests/prebuilt_executor_wasm.rs checks both ways.
 
@@ -52,11 +52,12 @@ pub fn ready(root: &Path, target: &str) {
     filled.push(target.to_string());
 }
 
-/// The variables of shard `shard` of the wasm32-wasip1 goldens (or of half `shard` of the browser
-/// goldens): every other one compiles the executor into each program (`VELT_PREBUILT_HOOKS=0`), as a build does before the cache holds
-/// the object, so both ways run every CI build.
-pub fn env(shard: usize) -> &'static [(&'static str, &'static str)] {
-    match shard % 2 {
+/// The variables of the `k`-th file of a wasm32-wasip1 shard or of the browser goldens: every
+/// other one compiles the executor into the program (`VELT_PREBUILT_HOOKS=0`), as a build does
+/// before the cache holds the object, so both ways run in every shard. (When whole shards took one
+/// way each, the ones compiling the executor in took 1.5 to 2.5 times as long.)
+pub fn env(k: usize) -> &'static [(&'static str, &'static str)] {
+    match k % 2 {
         0 => &[],
         _ => &[("VELT_PREBUILT_HOOKS", "0")],
     }

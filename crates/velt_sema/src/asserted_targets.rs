@@ -65,6 +65,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> Asserted {
                 ast,
                 imports: m.imports.clone(),
                 jsx_runtime: m.jsx_runtime.clone(),
+                lazy_bodies: m.lazy_bodies.clone(),
             };
             (m, w.rmw)
         },

@@ -1,0 +1,49 @@
+// A WebSocket client and an echo server in one process, over loopback, for instruction counts
+// (cachegrind, bench/websocket/loopback_ab.sh): sequential round trips of a short text message
+// (a `receive` per message on both sides), then bursts of 100 messages sent before their echoes
+// are read. The server runs with its default keep-alive (pings after 30 s of quiet). Prints a
+// checksum of what came back.
+import { serve } from "http-server";
+import { isWebSocketRequest, upgradeWebSocket } from "http-server/websocket";
+import { connectWebSocket, WebSocket } from "velt/net/websocket";
+
+const ROUND_TRIPS: i64 = 20000;
+const BURSTS: i64 = 100;
+const BURST: i64 = 100;
+
+async function echo(ws: WebSocket) {
+  let m = await ws.receive();
+  while (m != null) {
+    await ws.send(m.text);
+    m = await ws.receive();
+  }
+  await ws.close();
+}
+
+async function main() {
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    if (!isWebSocketRequest(req)) {
+      return new Response("not a WebSocket request", { status: 400 });
+    }
+    const up = upgradeWebSocket(req);
+    spawn(echo(up.socket));
+    return up.response;
+  });
+  const ws = await connectWebSocket(`ws://127.0.0.1:${server.port}/`);
+  let sum: i64 = 0;
+  for (let i: i64 = 0; i < ROUND_TRIPS; i++) {
+    await ws.send(`message ${i}`);
+    sum += ((await ws.receive())?.text.length ?? 0) as i64;
+  }
+  for (let b: i64 = 0; b < BURSTS; b++) {
+    for (let i: i64 = 0; i < BURST; i++) {
+      await ws.send(`burst ${b} ${i}`);
+    }
+    for (let i: i64 = 0; i < BURST; i++) {
+      sum += ((await ws.receive())?.text.length ?? 0) as i64;
+    }
+  }
+  await ws.close();
+  await server.shutdown();
+  console.log(`checksum ${sum}`);
+}

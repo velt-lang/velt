@@ -1,0 +1,24 @@
+// "Velt today": the same render behind http-server's `serve`, which spreads connections over
+// VELT_THREADS workers. build.sh builds it with the provider (provider/); with sigx 1.0.2 it does
+// not compile yet (#5212, #5231, then the thread checks of #5224: README.md).
+import { serve } from "http-server";
+import { spreadsConnections } from "velt/net";
+import { workerCount } from "velt/task";
+import { createRenderer } from "../src/render";
+
+async function main() {
+  const port = parseInt(process.env.PORT ?? "3000", 10);
+  const render = createRenderer();
+  const server = await serve({ port, host: "127.0.0.1" }, async (
+    req: Request,
+  ): Promise<Response> => {
+    const html = await render(new URL(req.url).pathname);
+    if (html == null) {
+      return new Response("not found", { status: 404 });
+    }
+    return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
+  });
+  console.log(
+    `velt serve: listening on ${server.port}, ${workerCount()} workers, spreads connections: ${spreadsConnections()}`,
+  );
+}

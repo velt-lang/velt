@@ -1,10 +1,10 @@
-// reverse-complement, multi-threaded: main.velt with each sequence's output split into blocks
-// of whole lines (like the Rust #1 program's rayon tasks). Block k of the output is the reverse
-// complement of a slice taken from the end of the sequence, so every spawned task gets its own
-// slice and `Promise.all` returns the blocks in order.
+// reverse-complement, multi-threaded: main.velt with each sequence's output split into blocks of
+// whole lines (like the Rust #1 program's rayon tasks). All of stdin is one `shared` byte array;
+// every spawned task writes one block of the output from its part of the input, and the blocks go
+// to stdout in order, each as soon as it is ready. Like Rust #1, it relies on the FASTA layout:
+// all lines of a sequence but the last have 60 characters.
 
-import { openRead } from "velt/fs";
-import { stdout } from "velt/process";
+import { readAllBytesSync, stdout } from "velt/process";
 
 const LINE_LENGTH: usize = 60;
 // Output characters per task (a whole number of lines).
@@ -29,75 +29,66 @@ function complementTable(): u8[] {
   return table;
 }
 
-// The reverse complement of `seq`, folded into lines.
-function reverseComplement(seq: u8[], table: u8[]): u8[] {
-  const out: u8[] = [];
-  let column: usize = 0;
-  for (let i = seq.length; i > 0; i--) {
-    out.push(table[seq[i - 1] as usize]);
-    column++;
-    if (column == LINE_LENGTH) {
-      out.push(NEWLINE);
-      column = 0;
+// The reverse complement of `count` characters of `input`, backwards from index `last`, in lines.
+async function reverseComplement(
+  input: shared<u8[]>,
+  last: usize,
+  count: usize,
+  table: shared<u8[]>,
+): Promise<u8[]> {
+  const out = Buffer.alloc(count + (count + LINE_LENGTH - 1) / LINE_LENGTH);
+  let o: usize = 0;
+  let i = last + 1;
+  for (let left = count; left > 0;) {
+    const line = left < LINE_LENGTH ? left : LINE_LENGTH;
+    const lineEnd = o + line;
+    while (o < lineEnd) {
+      i--;
+      const b = input[i];
+      if (b != NEWLINE) {
+        out[o] = table[b as usize];
+        o++;
+      }
     }
-  }
-  if (column > 0) {
-    out.push(NEWLINE);
+    out[o] = NEWLINE;
+    o++;
+    left -= line;
   }
   return out;
 }
 
-async function reverseComplementTask(seq: u8[], table: u8[]): Promise<u8[]> {
-  return reverseComplement(seq, table);
-}
-
-// The reverse complement of `seq` in line-aligned blocks, computed concurrently.
-async function reverseComplementBlocks(seq: u8[], table: u8[]): Promise<u8[][]> {
-  const tasks: Promise<u8[]>[] = [];
-  for (let end = seq.length as usize; end > 0;) {
-    const start = end > BLOCK_CHARS ? end - BLOCK_CHARS : 0;
-    tasks.push(spawn(reverseComplementTask(seq.slice(start as i64, end as i64), table)));
-    end = start;
-  }
-  return await Promise.all(tasks);
-}
-
 async function main() {
-  const table = complementTable();
-  const input = await openRead("/dev/stdin");
-  let header: u8[] = [];
-  let seq: u8[] = [];
-  let inHeader = false;
-  for (;;) {
-    const chunk = await input.read();
-    if (chunk.length == 0) {
-      break;
+  const table = shared(complementTable());
+  const input = shared(readAllBytesSync());
+  const n = input.length as usize;
+  const headers: u8[][] = [];
+  const sequences: Promise<u8[]>[][] = [];
+  let pos: usize = 0;
+  while (pos < n) {
+    const newline = input.indexOf(NEWLINE, pos as i64);
+    const start = newline < 0 ? n : (newline as usize) + 1;
+    const nextHeader = input.indexOf(HEADER_START, start as i64);
+    const next = nextHeader < 0 ? n : nextHeader as usize;
+    // The sequence without its last line end: `length` characters in lines of LINE_LENGTH.
+    const end = next > start && input[next - 1] == NEWLINE ? next - 1 : next;
+    const length = end - start - (end - start) / (LINE_LENGTH + 1);
+    const tasks: Promise<u8[]>[] = [];
+    for (let left = length; left > 0;) {
+      const count = left < BLOCK_CHARS ? left : BLOCK_CHARS;
+      const last = start + (left - 1) + (left - 1) / LINE_LENGTH;
+      tasks.push(spawn(reverseComplement(input, last, count, table)));
+      left -= count;
     }
-    for (const b of chunk) {
-      if (inHeader) {
-        header.push(b);
-        inHeader = b != NEWLINE;
-      } else if (b == HEADER_START) {
-        if (header.length > 0) {
-          stdout.write(header);
-          for (const block of await reverseComplementBlocks(seq, table)) {
-            stdout.write(block);
-          }
-          header = [];
-          seq = [];
-        }
-        header.push(b);
-        inHeader = true;
-      } else if (b != NEWLINE) {
-        seq.push(b);
-      }
+    headers.push(input.slice(pos as i64, start as i64));
+    sequences.push(tasks);
+    pos = next;
+  }
+  let k: usize = 0;
+  for (const tasks of sequences) {
+    stdout.write(headers[k]);
+    k++;
+    for (const task of tasks) {
+      stdout.write(await task);
     }
   }
-  if (header.length > 0) {
-    stdout.write(header);
-    for (const block of await reverseComplementBlocks(seq, table)) {
-      stdout.write(block);
-    }
-  }
-  input.close();
 }

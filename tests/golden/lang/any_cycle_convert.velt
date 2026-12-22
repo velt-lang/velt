@@ -1,0 +1,39 @@
+// check: no leaks
+// A value held as `any` that holds itself, converted to an object type (#2422): the target is
+// built from the members, each converted the same way, so the conversion went on without end and
+// overflowed the stack. The conversion now keeps what it built, so a member that is an object
+// already converted is that object, and the result holds itself as the value did (Node keeps the
+// object itself). The result is a cycle of its own: one nothing breaks, as when it is converted
+// into a temporary (`f(o)` with `f(t: N)`), stays allocated, as any reference cycle does in Velt
+// until the cycle collector (#3119).
+type N = { v: number; self: N | null };
+type P = { name: string; other: Q | null };
+type Q = { n: number; back: P | null };
+
+function main(): void {
+  // An object that holds itself.
+  const o: any = { v: 1, self: null };
+  o.self = o;
+  const t: N = o;
+  console.log(t.v, t.self === t, t.self!.self!.v);
+  // Two objects that hold each other, through two types.
+  const a: any = { name: "a", other: null };
+  const b: any = { n: 2, back: a };
+  a.other = b;
+  const p: P = a;
+  console.log(p.name, p.other!.n, p.other!.back === p);
+  // Objects without a cycle convert as before.
+  const leaf: any = { v: 3, self: null };
+  const two: any = { name: "two", other: { n: 4, back: null } };
+  const pair: any = { v: 5, self: leaf };
+  const u: N = pair;
+  const w: P = two;
+  console.log(u.self!.v, w.other!.n);
+  // Break the cycles, so the program frees all it made.
+  t.self = null;
+  p.other!.back = null;
+  o.self = null;
+  a.other = null;
+}
+
+main();

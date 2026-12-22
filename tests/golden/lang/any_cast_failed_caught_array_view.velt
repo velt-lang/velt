@@ -1,0 +1,87 @@
+// check: no leaks
+// A conversion out of `any` to an array type, caught in the same function (#4712), of an array
+// with an element that is not of the element type: the array is a view (array_view.rs) whose
+// elements converted when a read reached them, so the failure came from the view's code, past
+// the `catch` (#5294). Where a `catch` takes the conversion's `TypeError`, the elements are
+// converted at the conversion now. Node never fails these casts (TypeScript erases them), so
+// there is no Node twin.
+interface Leaf {
+  v: number;
+  w: string;
+}
+interface Holder {
+  name: string;
+  leaves: Leaf[];
+}
+function leaf(v: any, w: any): any {
+  return { v: v, w: w };
+}
+function list(o: any): string {
+  try {
+    const r = o as Leaf[];
+    let t = 0;
+    for (const l of r) {
+      t += l.v;
+    }
+    return `ok ${t}`;
+  } catch (e) {
+    return `caught ${(e as Error).message}`;
+  }
+}
+function nested(o: any): string {
+  try {
+    const r = o as Leaf[][];
+    let t = 0;
+    for (const row of r) {
+      for (const l of row) {
+        t += l.v;
+      }
+    }
+    return `ok ${t}`;
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+function holder(o: any): string {
+  try {
+    const h = o as Holder;
+    let t = 0;
+    for (const l of h.leaves) {
+      t += l.v;
+    }
+    return `ok ${h.name} ${t}`;
+  } catch (e) {
+    return `caught ${e instanceof TypeError}`;
+  }
+}
+// The array's live view, every element read by a conversion nobody catches, so its mirror is
+// full; then an element of the original replaced by one that is not a `Leaf`: a caught
+// conversion of the array is that view, and checks the elements its mirror holds too (#5312).
+function stale(): string {
+  const arr: any[] = [leaf(1, "w"), leaf(2, "w"), leaf(3, "w")];
+  const first = (arr as any) as Leaf[];
+  let t0 = 0;
+  for (const l of first) {
+    t0 += l.v;
+  }
+  arr[1] = "bad";
+  const before = list(arr);
+  arr[1] = leaf(5, "w");
+  return `${t0} ${before} ${list(arr)}`;
+}
+for (let i = 0; i < 2; i++) {
+  console.log(stale());
+  console.log(list([leaf(1, "w"), leaf(2, "w")] as any[]));
+  console.log(list([leaf(1, "w"), leaf("x", "w")] as any[]));
+  console.log(list([leaf("x", "w"), leaf(1, "w")] as any[]));
+  console.log(list([leaf(1, "w"), leaf(true, "w"), leaf(3, "w")] as any[]));
+  console.log(list([leaf(1, "w"), { w: "w" }] as any[]));
+  console.log(list([leaf(1, "w"), 5] as any[]));
+  console.log(list([] as any[]));
+  console.log(nested([[leaf(1, "w")], [leaf(2, "w")]] as any[]));
+  console.log(nested([[leaf(1, "w")], [leaf(2, 3)]] as any[]));
+  const good: any = { name: "h", leaves: [leaf(1, "w"), leaf(2, "w")] };
+  const bad: any = { name: "h", leaves: [leaf(1, "w"), leaf("x", "w")] };
+  console.log(holder(good), "|", holder(bad));
+}
+console.log("end");

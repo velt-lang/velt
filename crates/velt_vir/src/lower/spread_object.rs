@@ -299,6 +299,7 @@ impl FnLower<'_, '_> {
             // The slot a proxy's answer lands in is dropped at the end of this key's arm: a
             // statement's temporaries drop after the join, where the other arms never set it.
             self.push_scope(ScopeKind::Temps);
+            self.cx.note_proxy_read(oty, *k);
             // A proxiable object may be a proxy: its `get` trap answers.
             let fp = match self.cx.proxiable(oty) {
                 true => {

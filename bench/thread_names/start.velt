@@ -1,0 +1,11 @@
+// Rows of #5082 (threads named by kind): a program that starts the executor's threads (run with
+// VELT_THREADS=4: three worker threads and the monitor) and the blocking pool's (async file
+// reads), so the names' cost, once per thread, shows. bench/thread_names/rows.sh runs it.
+import * as fs from "velt/fs";
+
+let n = 0;
+for (let i = 0; i < 200; i++) {
+  const s = await fs.readFile("/etc/hostname");
+  n += s.length;
+}
+console.log(n > 0 ? "ok" : "empty");

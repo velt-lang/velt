@@ -4,8 +4,7 @@
 // itself: the promise runs on, as it does without the panic, and its rejection goes quietly,
 // since the `await` handled it, as in Node (#4247). Held in a local, a field, an array element,
 // and a second local awaited after a first. A promise nobody awaited is still reported (not
-// here: that ends the program). (The drops are the cleanup pads', which Windows' debug builds
-// don't have yet: #2979.)
+// here: that ends the program). (The drops are the cleanup pads'.)
 import { catchPanic, PanicError } from "velt/task";
 
 class Held {

@@ -1,0 +1,8 @@
+// @jsxImportSource ./_jsx_bad_template_shape
+
+// The precompile exports of an automatic runtime are called as `jsxTemplate(strings, slots)` and
+// `jsxEscape(text)`: another shape is reported.
+
+function main() {
+  const a = <p>one {2}</p>;
+}

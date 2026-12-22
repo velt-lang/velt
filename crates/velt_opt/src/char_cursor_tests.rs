@@ -408,6 +408,9 @@ fn sum(program: &Program, extra: Extra, n: u64) -> i64 {
 
 const FORMS: [Form; 2] = [Form::Func, Form::Extern];
 
+#[path = "char_cursor_ascii_tests.rs"]
+mod ascii;
+
 #[test]
 fn a_loop_over_a_string_it_keeps_steps_from_its_last_read() {
     for form in FORMS {

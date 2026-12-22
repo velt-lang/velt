@@ -1,0 +1,90 @@
+// velt/net/websocket (tests): `WebSocketKeepAlive` on a client connection (the server side is
+// tested through packages/http-server, tests/golden/std/http_server/websocket_idle_close): its
+// pings are masked as a client's frames must be, and a server that answers nothing gets the
+// close frame 1001, while the client's waiting `receive` sees the end.
+import { utf8Decode } from "velt/encoding";
+import { listen, TcpStream } from "velt/net";
+import { channel, Channel } from "velt/sync";
+import { describe, expect, it } from "velt/test";
+import { connectWebSocket, webSocketAccept, WebSocketKeepAlive } from "velt/net/websocket";
+import { Frame, OP_CLOSE, OP_PING, parse, PARTIAL, WHOLE } from "velt/net/websocket/frame";
+
+function headEnd(buf: u8[]): i64 {
+  for (let i: i64 = 0; i + 3 < (buf.length as i64); i++) {
+    if (buf[i] == 13u8 && buf[i + 1] == 10u8 && buf[i + 2] == 13u8 && buf[i + 3] == 10u8) {
+      return i + 4;
+    }
+  }
+  return -1;
+}
+
+// Shakes hands on `stream`, then reads the client's frames (which must be masked) and answers
+// none: "pings <n>, close <code>" once the close frame comes, or how the stream ended.
+async function silentServer(stream: TcpStream, out: Channel<string>) {
+  let buf: u8[] = [];
+  while (headEnd(buf) < 0) {
+    buf = buf.concat(await stream.read());
+  }
+  const end = headEnd(buf);
+  let key = "";
+  for (const line of utf8Decode(buf.slice(0, end)).split("\r\n")) {
+    if (line.toLowerCase().startsWith("sec-websocket-key:")) {
+      key = line.slice(18).trim();
+    }
+  }
+  await stream.write(
+    "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+      `Sec-WebSocket-Accept: ${webSocketAccept(key)}\r\n\r\n`,
+  );
+  buf = buf.slice(end);
+  let pings = 0;
+  const f = new Frame();
+  while (true) {
+    const status = parse(buf, 0, true, 1024, f);
+    if (status == WHOLE) {
+      if (f.op == OP_PING) {
+        pings++;
+      } else if (f.op == OP_CLOSE) {
+        const code = ((buf[f.start] as i64) << 8) | (buf[f.start + 1] as i64);
+        await out.send(`pings ${pings > 0}, close ${code}`);
+        stream.close();
+        return;
+      }
+      buf = buf.slice(f.end);
+      continue;
+    }
+    if (status != PARTIAL) {
+      await out.send(`invalid frame: ${f.error}`);
+      stream.close();
+      return;
+    }
+    const chunk = await stream.read();
+    if (chunk.length == 0) {
+      await out.send(`ended without a close frame (pings ${pings})`);
+      return;
+    }
+    buf = buf.concat(chunk);
+  }
+}
+
+describe("WebSocketKeepAlive", () => {
+  it("pings from a client, masked, and closes a silent connection with 1001", async () => {
+    const listener = await listen("127.0.0.1:0");
+    const seen = channel<string>(1);
+    spawn(async () => {
+      const stream = await listener.accept();
+      await silentServer(stream, seen);
+    });
+    const ws = await connectWebSocket(`ws://127.0.0.1:${listener.port}/`);
+    const keepAlive = new WebSocketKeepAlive({ pingInterval: 50, idleTimeout: 400 });
+    keepAlive.add(ws);
+    // The client waits in `receive`, so its silence counts: it ends as a peer's close does.
+    expect(await ws.receive()).toBe(null);
+    expect(await seen.receive()).toBe("pings true, close 1001");
+    await ws.close();
+    // Adding a closed connection does nothing.
+    keepAlive.add(ws);
+    keepAlive.stop();
+    listener.close();
+  });
+});

@@ -93,6 +93,17 @@ pub(crate) struct Ctx<'m> {
     /// Where the unit being checked starts (`crate::units`): the passes after the bodies take
     /// their functions from here ([`Ctx::unit_fns`]). 0 in a whole-program check.
     pub unit_base: u32,
+    /// In a check of both units in one context (`VELT_UNITS=1`), where std's definitions end
+    /// once its bodies are checked (`crate::units::check_definitions`): the live walk takes the
+    /// program to start there (`body::lazy_std::walk_base`). 0 before, and in every other check.
+    pub both_std_end: u32,
+    /// An analysis whose answer is the program's, not std's own, is running in a check of both
+    /// units in one context: the live walk applies to it (`body::lazy_std::walk_base`).
+    pub program_walk: bool,
+    /// This round's analysis of the bodies reached the object copies' check
+    /// (`analysis::analyze_after_phase`), so the program's writes are known: a round it left early
+    /// (its throws sets grew) decides nothing about views (`Ctx::views_changed`).
+    pub copies_checked: bool,
     /// Functions of std's unit whose bodies are checked for the program (`crate::units::glue`).
     pub unit_glue: FxHashSet<DefId>,
     pub wasm32: bool, // the target is wasm32 (`CheckOptions::wasm32`)
@@ -163,6 +174,15 @@ pub(crate) struct Ctx<'m> {
     /// lowering. Apart from [`Self::readonly_twins`], which other conversions take as one type
     /// in both directions: only `readonly_nested` converts between these, in one direction.
     pub array_twins: FxHashMap<DefId, DefId>,
+    /// The last answer of `key_order_seen::observed`, with the sizes it was computed at.
+    pub(crate) key_order_seen: Option<(
+        (usize, usize, usize, usize),
+        crate::key_order_seen::Observed,
+    )>,
+    /// The object types `erased_alike` replaces (`body/expr/readonly_nested.rs`), made from
+    /// [`Self::array_twins`], [`Self::readonly_twins`] and `field_only_of` with their lengths
+    /// then: the three only gain new keys, so it is made again when a length changes.
+    pub(crate) erase_twins: crate::body::expr::readonly_nested::EraseTwins,
     /// The `(from, to, out)` pairs `readonly_widens` is comparing: one met again inside itself
     /// (a recursive type, `L<T> { next: L<T> | null }`) holds, as structural relations take it.
     pub readonly_widening: Vec<(TyId, TyId, bool)>,
@@ -172,6 +192,9 @@ pub(crate) struct Ctx<'m> {
     /// Whether a value of each type holds a function with properties whose call can't be made
     /// (`never_call`), as the walks so far found: a cache, not saved with a unit.
     pub never_call_memo: FxHashMap<TyId, bool>,
+    /// The prelude classes asked for at every method call or type check, once found
+    /// (`crate::known::PreludeClass`): a cache, not saved with a unit.
+    pub prelude_classes: crate::known::PreludeClasses,
     /// The interfaces object literals implement whose methods use `this` (`iface_object.rs`): a
     /// value of one boxed into an `any` may load `ThisFn` (lazy_std `literal_method.rs`, #4678).
     pub literal_this_ifaces: FxHashSet<DefId>,
@@ -505,6 +528,9 @@ pub(crate) struct Ctx<'m> {
     /// The classes extending each class, directly or not (`ownership::locked::regions`), built
     /// on first use once every class is known.
     pub subclasses: Option<FxHashMap<DefId, Vec<DefId>>>,
+    /// The defs that are object types, kept up to date as defs are made (`ctx/classes.rs`): a
+    /// cache, not saved with a unit.
+    pub(crate) adt_defs: std::cell::RefCell<classes::AdtDefs>,
     /// The member names symbols give (`crate::symbols`).
     pub symbol_keys: crate::symbols::KeyNames,
     /// Set while [`Ctx::match_context`] runs (`crate::infer`).

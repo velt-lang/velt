@@ -1,0 +1,9 @@
+// A sigx-shaped automatic runtime whose `jsxTemplate` does not take `(strings, slots)`.
+
+import type { VNode } from "../../_jsx_sigx_pre/impl";
+
+export { jsx, jsxs, Fragment, jsxEscape, jsxAttr, jsxSoleChild } from "../../_jsx_sigx_pre/impl";
+
+export function jsxTemplate(html: string): VNode {
+  return { type: html, props: {}, key: null, children: [], text: "", strings: [] };
+}

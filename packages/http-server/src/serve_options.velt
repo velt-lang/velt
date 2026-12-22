@@ -37,6 +37,17 @@ export type HttpServeOptions = {
   http2?: bool;
   /** HTTP/2's SETTINGS_MAX_CONCURRENT_STREAMS: requests of a connection at once. Default 128. */
   maxConcurrentStreams?: number;
+  /**
+   * Milliseconds after which a WebSocket connection nothing arrived from is pinged (a live
+   * client answers with a pong). Default 30000; 0 sends no pings.
+   */
+  webSocketPingInterval?: number;
+  /**
+   * Milliseconds after which a WebSocket connection nothing arrived from (no pong, no message)
+   * while it was being read is closed with 1001 (going away): a client gone without a close
+   * frame. Default 120000, as Bun's `idleTimeout`; 0 never closes one for that.
+   */
+  webSocketIdleTimeout?: number;
 };
 
 /** A request body larger than this is refused (413), unless `maxBodySize` says otherwise. */

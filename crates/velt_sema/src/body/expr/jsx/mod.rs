@@ -10,12 +10,14 @@
 //!   `jsxAsyncComponent` ([`component`], [`props`]);
 //! - children → [`children`]; `key` → [`key`];
 //! - with TypeScript's automatic runtime (`jsx(type, props, key)`), each of them one `jsx` call
-//!   ([`automatic`]).
+//!   ([`automatic`]), or a `jsxTemplate` call for host elements when the runtime also exports the
+//!   precompile functions ([`automatic_template`]).
 
 mod attrs;
 mod automatic;
 mod automatic_decl;
 mod automatic_props;
+mod automatic_template;
 mod children;
 mod component;
 mod component_call;
@@ -51,10 +53,13 @@ impl FnCx<'_, '_> {
     pub(super) fn jsx_element(&mut self, p: &Provider, el: &ast::JsxElement) -> hir::Expr {
         let mark = self.cx.rec_mark();
         let h = match &el.name {
-            _ if p.automatic.is_some() => {
-                let a = p.automatic.as_ref().expect("ICE: an automatic runtime");
-                self.jsx_automatic(p, a, el)
-            }
+            _ if p.automatic.is_some() => match self.automatic_precompiled(p, el) {
+                Some(h) => h,
+                None => {
+                    let a = p.automatic.as_ref().expect("ICE: an automatic runtime");
+                    self.jsx_automatic(p, a, el)
+                }
+            },
             None => self.jsx_fragment(p, el),
             Some(name) => match intrinsic_tag(name) {
                 Some(tag) => {

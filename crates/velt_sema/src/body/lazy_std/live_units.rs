@@ -19,7 +19,7 @@ pub(crate) fn walk_units_program(cx: &mut Ctx, entry: Option<DefId>) -> FxHashSe
         units: true,
         ..Live::default()
     };
-    let base = cx.unit_base as usize;
+    let base = program_base(cx) as usize;
     cx.lazy.subclasses.clear();
     note_subclasses(cx, base);
     if let Some(e) = entry {
@@ -44,7 +44,7 @@ pub(crate) fn walk_units_program(cx: &mut Ctx, entry: Option<DefId>) -> FxHashSe
 /// program's, and the walk runs to its end again. Lazy std's walk only adds to what is live,
 /// so this ends where a walk from the roots would (`VELT_UNITS_WALK_CHECK` compares them).
 fn walk_units_more(cx: &mut Ctx, from: usize) -> FxHashSet<DefId> {
-    note_subclasses(cx, from.max(cx.unit_base as usize));
+    note_subclasses(cx, from.max(program_base(cx) as usize));
     // The modules added since (generated code) and what they import are loaded as a walk from
     // the roots would load them ([`units_loaded_modules`]).
     let mut loaded = cx.lazy.live.units_loaded.clone();
@@ -57,10 +57,10 @@ fn walk_units_more(cx: &mut Ctx, from: usize) -> FxHashSet<DefId> {
     cx.lazy.live.units_loaded = loaded.clone();
     // A module slot or C export added since, of a loaded module.
     mark_slots(cx, &loaded);
-    super::roots::seed_units_from(cx, from.max(cx.unit_base as usize));
+    super::roots::seed_units_from(cx, from.max(program_base(cx) as usize));
     if new.contains(&true) {
         units_loaded_more(cx, &loaded, &new);
-        seed_units_named(cx, cx.unit_base as usize, &new);
+        seed_units_named(cx, program_base(cx) as usize, &new);
     }
     walk_units_on(cx, loaded)
 }
@@ -84,7 +84,7 @@ fn note_subclasses(cx: &mut Ctx, from: usize) {
 
 /// The loop of [`walk_units_program`] from its seeds, with the modules `loaded` so far.
 fn walk_units_on(cx: &mut Ctx, mut loaded: Vec<bool>) -> FxHashSet<DefId> {
-    let base = cx.unit_base as usize;
+    let base = program_base(cx) as usize;
     let mut thrown = FxHashSet::default();
     // Lazy std's loop: the walk, the hooks the constructs demand, and those that wait for what
     // the program does (the executor's, the record and number-text hooks, C's exports).
@@ -175,7 +175,7 @@ fn walk_units_on(cx: &mut Ctx, mut loaded: Vec<bool>) -> FxHashSet<DefId> {
 /// the methods they list.
 fn reaches_members(cx: &Ctx) -> bool {
     let live = &cx.lazy.live;
-    cx.units_stage == crate::units::Stage::App
+    walk_base(cx).is_some()
         && cx.any.is_some_and(|a| !a.members)
         && (cx.unit_sums.member_readers)
             .any(|d| live.live.contains(&d) && !live.waiting.contains(&d))
@@ -246,7 +246,7 @@ fn mark_thrown(cx: &mut Ctx, seen: &mut FxHashSet<crate::hir::TyId>) -> bool {
 /// At the start of the program's build, find the std code it has ([`units_live_set`]) again,
 /// with what inference found its functions to throw.
 pub(crate) fn walk_throws(cx: &mut Ctx) {
-    if cx.units_stage == crate::units::Stage::App {
+    if walk_base(cx).is_some() {
         cx.lazy.units_live_memo = None;
         units_live_set(cx);
     }
@@ -272,7 +272,7 @@ fn mark_generated(cx: &mut Ctx) -> bool {
 /// the first walks) has only those of the std it links, so it gives the program's.
 fn mark_slots(cx: &mut Ctx, of: &[bool]) {
     let in_of = |m: usize| of.get(m).copied().unwrap_or(true);
-    let base = cx.unit_base;
+    let base = program_base(cx);
     let own = cx.module_slots.iter().filter(|d| d.0 >= base);
     // A slot made for a value of std's (`Objects::class_values`) is in a std module though the
     // program's code made it: live with the code that reads it.
@@ -306,7 +306,7 @@ pub(crate) fn units_live_set(cx: &mut Ctx) -> FxHashSet<DefId> {
         }
     }
     let set = walk_units_live_set(cx);
-    let base = cx.unit_base;
+    let base = program_base(cx);
     let mut std_defs: Vec<usize> = (set.iter())
         .filter(|d| d.0 < base)
         .map(|d| d.0 as usize)
@@ -326,7 +326,7 @@ pub(crate) fn forget_walk(cx: &mut Ctx) {
 /// Before an analysis whose answer depends on the std code a program has asks [`walks`]: in the
 /// app's stage of a check by units, find that code ([`units_live_set`]).
 pub(crate) fn prepare_walk(cx: &mut Ctx) {
-    if cx.units_stage == crate::units::Stage::App {
+    if walk_base(cx).is_some() {
         units_live_set(cx);
     }
 }
@@ -336,9 +336,72 @@ pub(crate) fn prepare_walk(cx: &mut Ctx) {
 /// lazy std would have checked is the program's ([`units_live_set`], found by
 /// [`prepare_walk`]); otherwise every body the check has.
 pub(crate) fn walks(cx: &Ctx, d: DefId) -> bool {
-    cx.units_stage != crate::units::Stage::App
-        || d.0 >= cx.unit_base
-        || (cx.lazy.units_live_memo.as_ref()).is_none_or(|(_, _, live)| live.contains(&d))
+    walk_base(cx).is_none_or(|base| {
+        d.0 >= base
+            || (cx.lazy.units_live_memo.as_ref()).is_none_or(|(_, _, live)| live.contains(&d))
+    })
+}
+
+/// Where the program's definitions start for the live walk of a check by units: std's unit ends
+/// at `Ctx::unit_base` in the app's stage. In a check of both units in one context the passes
+/// after the bodies check std's own code too, so all of it is theirs; an analysis whose answer
+/// is the program's ([`program_walk`]) takes std to end at `Ctx::both_std_end` (#5128). `None`
+/// in any other check: every body there is the program's.
+pub(crate) fn walk_base(cx: &Ctx) -> Option<u32> {
+    match cx.units_stage {
+        crate::units::Stage::App => Some(cx.unit_base),
+        crate::units::Stage::Both if cx.program_walk && cx.both_std_end > 0 => {
+            Some(cx.both_std_end)
+        }
+        _ => None,
+    }
+}
+
+/// Runs `f`, a pass that also decides something of std's own code (the closures it marks), and
+/// reports what the program's code does: in a check of both units in one context, over all of std
+/// first with its reports dropped (std's own, as the app's stage of `VELT_UNITS=2` has them from
+/// std's stage), then over the std code the program has ([`program_walk`], #5128). What the
+/// first pass's reporting changes besides the reports (what it took to report and noted as
+/// reported) is kept by `save` before it and put back by `restore` after it, so the program's
+/// pass reports as if it were the only one.
+pub(crate) fn std_then_program<S>(
+    cx: &mut Ctx,
+    f: fn(&mut Ctx),
+    save: fn(&mut Ctx) -> S,
+    restore: fn(&mut Ctx, S),
+) {
+    if cx.units && cx.units_stage == crate::units::Stage::Both && cx.both_std_end > 0 {
+        let reported = cx.diags.len();
+        let kept = save(cx);
+        f(cx);
+        cx.diags.truncate(reported);
+        restore(cx, kept);
+    }
+    program_walk(cx, f);
+}
+
+/// Runs `f`, an analysis whose answer depends on the std code the program has, with the live
+/// walk applying to it in a check of both units in one context too ([`walk_base`]): there it
+/// sees what lazy std would have loaded for the program, as in the app's stage, not all of std.
+pub(crate) fn program_walk<T>(cx: &mut Ctx, f: impl FnOnce(&mut Ctx) -> T) -> T {
+    let both = cx.units && cx.units_stage == crate::units::Stage::Both && cx.both_std_end > 0;
+    let before = cx.program_walk;
+    if both {
+        cx.program_walk = true;
+        // The walk's memo is the program's: none from a pass that saw all of std.
+        forget_walk(cx);
+    }
+    let out = f(cx);
+    if both {
+        cx.program_walk = before;
+        forget_walk(cx);
+    }
+    out
+}
+
+/// [`walk_base`], or `Ctx::unit_base` where there is none.
+fn program_base(cx: &Ctx) -> u32 {
+    walk_base(cx).unwrap_or(cx.unit_base)
 }
 
 /// The state a units walk ended in, which the next one goes on from (`Ctx::units_walked`).
@@ -431,7 +494,7 @@ fn check_same(
     // program gives some another (`readonly::erase`, `layout_merge`): a walk that went on has
     // both.
     let own_type = |d: &DefId| {
-        d.0 >= cx.unit_base
+        d.0 >= program_base(cx)
             && !matches!(&cx.info[d.0 as usize], DefInfo::Fn(_) | DefInfo::Global(_))
     };
     let std_and_code = |set: &FxHashSet<DefId>| -> FxHashSet<DefId> {
@@ -525,14 +588,23 @@ fn import_closure(cx: &Ctx, reached: &[bool]) -> Vec<bool> {
 /// the std modules a program module imports directly, the prelude's (`std/prelude/…`), and the
 /// hooks' modules it loads with the prelude whose functions lowering calls by name with nothing
 /// of them in the program: the allocator's, and the methods of a value held as `any`
-/// (`velt_common::std_hooks::any_methods`).
+/// (`velt_common::std_hooks::any_methods`). In a check that expects views, also the global
+/// module of `Proxy`, which a whole-program check demands then (`object_view_demand::
+/// demand_proxy`): its slot makes the class live, and with it the view maker `[PROXY_VIEW]` and
+/// the traps lowering calls by name (`[PROXY_GET]`, …); without it a build by units lowered a
+/// cast that makes a view with no view maker and was refused.
 pub(crate) fn units_loaded_modules(cx: &Ctx) -> Vec<bool> {
     let mut loaded = program_loaded_modules(cx);
+    let proxy = crate::object_view_demand::proxy_demanded(cx);
+    let proxy = proxy.then_some(crate::object_view_demand::PROXY_GLOBAL);
     for path in [
         velt_common::std_module!(lang_hooks_heap),
         velt_common::std_module!(lang_hooks_any_methods),
         velt_common::std_module!(lang_hooks_any_array_methods),
-    ] {
+    ]
+    .into_iter()
+    .chain(proxy)
+    {
         if let Some(m) = crate::collect::exports::std_module(cx, path) {
             loaded[m] = true;
         }

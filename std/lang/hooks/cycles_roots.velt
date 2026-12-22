@@ -1,0 +1,90 @@
+// velt/lang/hooks (internal): the cycle collector's root sets (cycles.velt; docs/internals/design/
+// cycles.md "Possible roots"). A root set belongs to a task (or to a thread outside every task:
+// `#cycles-owner`) and is made by its first possible root, so a task that never records one
+// costs nothing but a null test at its end. It holds the possible roots as pairs (object,
+// descriptor), and the number of roots that starts a collection.
+//
+// A root set is a block of the C library's (weak_mem.velt `alloc`), outside the leak counters,
+// as the collector's graph is.
+
+import { alloc, free, ld, st, vat, vecFree, vecLen, vecPush } from "./weak_mem";
+import { ownerSet, setOwnerSet } from "#cycles-owner";
+
+/** The roots: a vector of pairs (object, descriptor). */
+export const RS_ENTRIES: usize = 0;
+/** The number of roots that starts a collection. */
+export const RS_THRESHOLD: usize = 8;
+/** A collection of this set is running (a release it causes never starts another). */
+export const RS_BUSY: usize = 16;
+const RS: usize = 24;
+
+/** The first threshold, and the most it grows to (cycles.md "A collection"). */
+export const FIRST_THRESHOLD: usize = 4096;
+const MOST_THRESHOLD: usize = 1 << 22;
+
+/** A new, empty root set. */
+export function newSet(): usize {
+  const rs = alloc(RS);
+  st(rs + RS_THRESHOLD, FIRST_THRESHOLD);
+  return rs;
+}
+
+/** The running owner's root set, made when it has none. */
+export function ownSet(): usize {
+  let rs = ownerSet();
+  if (rs === 0) {
+    rs = newSet();
+    setOwnerSet(rs);
+  }
+  return rs;
+}
+
+/** The roots recorded in `rs`. */
+export function rootCount(rs: usize): usize {
+  return vecLen(rs + RS_ENTRIES) / 2;
+}
+
+/** Records object `o` (descriptor `d`) in `rs`; whether `rs` reached its threshold. */
+export function record(rs: usize, o: usize, d: usize): bool {
+  vecPush(rs + RS_ENTRIES, o);
+  vecPush(rs + RS_ENTRIES, d);
+  return ld(rs + RS_BUSY) === 0 && rootCount(rs) >= ld(rs + RS_THRESHOLD);
+}
+
+/** Takes the roots of `rs` (a vector of pairs, or 0), leaving it empty for new ones. */
+export function takeRoots(rs: usize): usize {
+  const v = ld(rs + RS_ENTRIES);
+  st(rs + RS_ENTRIES, 0);
+  return v;
+}
+
+/** The pair `i` of a vector of roots. */
+export function rootAt(v: usize, i: usize): usize {
+  return vat(v, i * 2);
+}
+
+/** The descriptor of pair `i` of a vector of roots. */
+export function descAt(v: usize, i: usize): usize {
+  return vat(v, i * 2 + 1);
+}
+
+/**
+ * Adapts `rs`'s threshold after a collection that traversed `traced` objects and freed `freed`
+ * (Nim's ORC): doubled while a collection frees less than a quarter of what it looks at, so a
+ * long-lived graph is not traversed again and again; back toward the first one when it frees
+ * more than half.
+ */
+export function adapt(rs: usize, traced: usize, freed: usize): void {
+  const th = ld(rs + RS_THRESHOLD);
+  if (freed * 4 < traced && th < MOST_THRESHOLD) {
+    st(rs + RS_THRESHOLD, th * 2);
+  } else if (freed * 2 > traced && th > FIRST_THRESHOLD) {
+    st(rs + RS_THRESHOLD, th / 2);
+  }
+}
+
+/** Gives back an empty root set's block. */
+export function dropSet(rs: usize): void {
+  vecFree(rs + RS_ENTRIES);
+  free(rs);
+}

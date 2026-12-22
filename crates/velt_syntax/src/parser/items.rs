@@ -67,7 +67,7 @@ impl<'a> Parser<'a> {
             items.push(self.suppressed_error_import());
         }
         if self.c_async {
-            items.push(self.native_call_import());
+            items.extend(self.native_call_imports());
         }
         if self.c_complete {
             items.extend(self.native_complete_imports());
@@ -77,11 +77,15 @@ impl<'a> Parser<'a> {
                 items.push(self.call_hold_import(hold));
             }
         }
+        if self.c_async_ptrs {
+            items.push(self.held_ptr_import());
+        }
         items.extend(self.import_type_items());
         let mut fn_names = std::mem::take(&mut self.fn_names);
         // By span; the literal's own name, noted first, goes before what surrounds it.
         fn_names.sort_by_key(|(s, _)| (s.lo, s.hi));
         fn_names.dedup_by_key(|(s, _)| *s);
+        items.shrink_to_fit();
         Module {
             items,
             span: Span::new(self.file, 0, self.src.len() as u32),
@@ -592,6 +596,7 @@ impl<'a> Parser<'a> {
         for i in self.check_param_defaults(&checked, generator, false) {
             params[i].ty = super::param_patterns::applied_in_callee(params[i].ty.clone());
         }
+        params.shrink_to_fit();
         Ok(params)
     }
 

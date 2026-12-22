@@ -51,13 +51,32 @@ pub(super) fn reread_after(
     locals: &[Local],
 ) {
     for bi in (0..n.min(lp.body.len())).filter(|&b| lp.body[b]) {
-        let Terminator::Call { callee, next, .. } = &func.blocks[bi].term else {
+        let Terminator::Call {
+            callee, next, args, ..
+        } = &func.blocks[bi].term
+        else {
             continue;
         };
         if !kinds.appends(callee) {
             continue;
         }
-        let (reads, entry) = read_chain(func, places, locals, *next);
+        let next = *next;
+        // An object of the function's own (`fresh`): only the reads that start at a local it
+        // passes through may change.
+        let own = match args.first() {
+            Some(Operand::Copy(h)) if h.proj.is_empty() => {
+                super::fresh::group(kinds, func, h.local)
+            }
+            _ => None,
+        };
+        let (places, locals): (Vec<Place>, Vec<Local>) = (places.iter().zip(locals))
+            .filter(|(p, _)| own.as_ref().is_none_or(|g| g[p.local.0 as usize]))
+            .map(|(p, l)| (p.clone(), *l))
+            .unzip();
+        if places.is_empty() {
+            continue;
+        }
+        let (reads, entry) = read_chain(func, &places, &locals, next);
         // The pointers between are new locals: 0 for the paths that skip their reads.
         let zeros: Vec<Stmt> = (reads.iter())
             .filter(|l| !locals.contains(l))

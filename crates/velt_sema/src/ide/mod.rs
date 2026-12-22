@@ -413,6 +413,7 @@ mod tests {
             ast,
             imports: vec![],
             jsx_runtime: None,
+            lazy_bodies: Default::default(),
         };
         let (a, retried, _) = analyze(&[m], 0, None, crate::SEMA_STACK_BUDGET);
         let errors = a.diagnostics().iter().filter(|d| d.is_error()).count();

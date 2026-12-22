@@ -1,0 +1,21 @@
+// velt/lang/record (internal): `{ ...r }` in a program that can define properties on records
+// (velt_sema `record_literal.rs`: where `Record` has `[RECORD_SPREAD_TAKES]`).
+
+import { RECORD_EXTEND, RECORD_SPREAD_TAKES } from "velt/lang/hooks/keys";
+import { recordFromSpread } from "velt/lang/record/spread";
+import type { Owned } from "velt/lang/intrinsics/modes";
+
+/**
+ * The record `{ ...r }` makes, as `recordFromSpread` does, except that a record with a property
+ * `Object.defineProperty` defined is copied: such properties are not enumerable, and the spread
+ * leaves them out. Tested per record: a program may define properties on some records and spread
+ * others.
+ */
+export function recordFromSpreadDefined<V>(r: Owned<Record<string, V>>): Record<string, V> {
+  if (r[RECORD_SPREAD_TAKES]()) {
+    return recordFromSpread(r);
+  }
+  const out = new Record<string, V>();
+  out[RECORD_EXTEND](r);
+  return out;
+}

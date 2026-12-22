@@ -1,0 +1,48 @@
+node 1 /small 1 16880.10 3.42ms 15.26ms 59.0 153.9 153.9 1 wrk:1-3 
+node 1 /small 2 14263.22 4.28ms 12.06ms 69.8 177.3 177.3 1 wrk:1-3 
+node 1 /small 3 16051.00 3.57ms 15.89ms 62.2 177.0 177.0 1 wrk:1-3 
+node 2 /small 1 34515.16 1.72ms 9.17ms 57.5 302.8 100.9 3 wrk:2-3 
+node 2 /small 2 33801.23 1.71ms 5.51ms 58.7 361.2 120.4 3 wrk:2-3 
+node 2 /small 3 34952.46 1.66ms 9.13ms 57.1 375.4 125.1 3 wrk:2-3 
+node 3 /small 1 55812.09 0.95ms 6.51ms 53.4 450.7 112.7 4 wrk:3-3 
+node 3 /small 2 55412.47 0.99ms 4.33ms 53.6 474.9 118.7 4 wrk:3-3 
+node 3 /small 3 53627.19 1.07ms 3.64ms 55.7 498.2 124.5 4 wrk:3-3 
+node 4 /small 1 54086.43 1.02ms 6.48ms 55.5 614.0 122.8 5 wrk:0-3 shared 
+node 4 /small 2 55178.05 1.01ms 5.79ms 54.1 702.0 140.4 5 wrk:0-3 shared 
+node 4 /small 3 55437.07 0.98ms 5.39ms 53.2 706.5 141.3 5 wrk:0-3 shared 
+node 1 /table 1 170.77 237.74ms 945.18ms 5832.8 140.3 140.3 1 wrk:1-3   Socket errors: connect 0, read 0, write 0, timeout 33 
+node 1 /table 2 179.53 207.72ms 862.27ms 5561.7 142.6 142.6 1 wrk:1-3   Socket errors: connect 0, read 0, write 0, timeout 36 
+node 1 /table 3 197.62 205.44ms 961.91ms 5050.5 142.0 142.0 1 wrk:1-3   Socket errors: connect 0, read 0, write 0, timeout 38 
+node 2 /table 1 405.59 141.35ms 1.19s 4915.0 334.2 111.4 3 wrk:2-3   Socket errors: connect 0, read 0, write 0, timeout 14 
+node 2 /table 2 403.48 150.24ms 1.17s 4957.9 333.4 111.1 3 wrk:2-3   Socket errors: connect 0, read 0, write 0, timeout 10 
+node 2 /table 3 400.47 148.08ms 1.16s 4981.3 335.4 111.8 3 wrk:2-3   Socket errors: connect 0, read 0, write 0, timeout 7 
+node 3 /table 1 528.30 115.89ms 930.78ms 5613.5 491.4 122.9 4 wrk:3-3 
+node 3 /table 2 559.61 108.74ms 782.09ms 5332.1 490.6 122.6 4 wrk:3-3 
+node 3 /table 3 583.88 102.42ms 756.46ms 5107.8 501.1 125.3 4 wrk:3-3 
+node 4 /table 1 697.28 88.83ms 378.37ms 5540.6 594.2 118.8 5 wrk:0-3 shared 
+node 4 /table 2 726.02 83.28ms 357.11ms 5347.3 619.8 124.0 5 wrk:0-3 shared 
+node 4 /table 3 731.68 84.53ms 331.39ms 5326.8 640.9 128.2 5 wrk:0-3 shared 
+velt-sigx 1 /small 1 6131.77 9.48ms 17.03ms 162.2 32.1 32.1 1 wrk:1-3 
+velt-sigx 1 /small 2 6335.65 9.44ms 18.11ms 156.6 32.1 32.1 1 wrk:1-3 
+velt-sigx 1 /small 3 6396.37 9.52ms 15.46ms 155.6 32.1 32.1 1 wrk:1-3 
+velt-sigx 2 /small 1 11582.52 5.03ms 9.01ms 171.4 61.1 30.6 2 wrk:2-3 
+velt-sigx 2 /small 2 11266.44 5.05ms 10.19ms 176.5 61.1 30.6 2 wrk:2-3 
+velt-sigx 2 /small 3 9988.19 5.44ms 13.98ms 198.9 60.9 30.5 2 wrk:2-3 
+velt-sigx 3 /small 1 18727.21 3.30ms 5.73ms 159.7 88.7 29.6 3 wrk:3-3 
+velt-sigx 3 /small 2 18153.89 3.23ms 9.09ms 164.1 88.9 29.6 3 wrk:3-3 
+velt-sigx 3 /small 3 18763.88 2.94ms 7.08ms 158.6 88.7 29.6 3 wrk:3-3 
+velt-sigx 4 /small 1 22209.13 2.60ms 7.71ms 158.8 117.4 29.3 4 wrk:0-3 shared 
+velt-sigx 4 /small 2 22571.44 2.24ms 8.12ms 155.0 118.0 29.5 4 wrk:0-3 shared 
+velt-sigx 4 /small 3 21389.13 2.78ms 8.56ms 161.9 117.8 29.4 4 wrk:0-3 shared 
+velt-sigx 1 /table 1 51.37 1.04s 1.91s 19456.3 33.8 33.8 1 wrk:1-3   Socket errors: connect 0, read 0, write 0, timeout 11 
+velt-sigx 1 /table 2 51.02 1.05s 1.91s 19589.0 36.4 36.4 1 wrk:1-3   Socket errors: connect 0, read 0, write 0, timeout 3 
+velt-sigx 1 /table 3 44.91 1.20s 1.93s 22177.8 33.8 33.8 1 wrk:1-3   Socket errors: connect 0, read 0, write 0, timeout 37 
+velt-sigx 2 /table 1 91.71 640.47ms 1.30s 21795.4 66.4 33.2 2 wrk:2-3 
+velt-sigx 2 /table 2 107.94 560.92ms 1.07s 18482.9 66.4 33.2 2 wrk:2-3 
+velt-sigx 2 /table 3 111.65 573.55ms 940.56ms 17871.2 65.9 33.0 2 wrk:2-3 
+velt-sigx 3 /table 1 165.28 355.50ms 598.49ms 18113.7 98.4 32.8 3 wrk:3-3 
+velt-sigx 3 /table 2 150.65 392.77ms 654.24ms 19880.6 98.2 32.7 3 wrk:3-3 
+velt-sigx 3 /table 3 155.36 411.23ms 689.42ms 19305.9 98.3 32.8 3 wrk:3-3 
+velt-sigx 4 /table 1 216.32 282.93ms 501.99ms 18414.0 133.6 33.4 4 wrk:0-3 shared 
+velt-sigx 4 /table 2 198.08 321.25ms 470.51ms 20050.4 134.5 33.6 4 wrk:0-3 shared 
+velt-sigx 4 /table 3 207.38 297.24ms 492.18ms 19110.1 134.5 33.6 4 wrk:0-3 shared 

@@ -4,6 +4,8 @@ The same tiny WebSocket server several times, driven by one Rust load generator:
 
 ```
 velt/server.velt   http-server + velt/net/websocket (the codec in Velt; multi-threaded)
+velt/loopback.velt a client and an echo server in one process, for instruction counts of a
+                   std or http-server change: loopback_ab.sh (cachegrind, base vs head)
 velt-raw/          the same server written directly on velt/net, handshake and codec included
 node/server.mjs    node:http + ws 8 (the usual Node library; single-threaded)
 bun/server.ts      Bun.serve websockets (uWebSockets; single-threaded), server.publish for /bcast

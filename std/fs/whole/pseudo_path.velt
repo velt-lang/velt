@@ -1,0 +1,27 @@
+// velt/fs (internal): which paths pseudo_linux.velt may open on the calling thread: those under
+// /proc/ or /sys/ that don't go through a link of /proc out of it (`..`, `/proc/<pid>/cwd`,
+// `root`, `exe`, `fd`, `map_files`), whose open could reach a file system that waits (a network
+// one), and not `/proc/kmsg`, whose read waits for the kernel's next message.
+
+/** Whether `path` names a file under /proc/ or /sys/ without going through a link out of them. */
+export function kernelPath(path: string): bool {
+  if (!path.startsWith("/proc/") && !path.startsWith("/sys/")) {
+    return false;
+  }
+  if (path == "/proc/kmsg") {
+    return false;
+  }
+  for (const part of path.split("/")) {
+    if (
+      part == ".." ||
+      part == "cwd" ||
+      part == "root" ||
+      part == "exe" ||
+      part == "fd" ||
+      part == "map_files"
+    ) {
+      return false;
+    }
+  }
+  return true;
+}

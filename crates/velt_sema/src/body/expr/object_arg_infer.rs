@@ -4,6 +4,12 @@
 //! `S = number` and `R = number`. A member arrow whose parameters are all written is checked on
 //! its own (a trial, rolled back), and its type offers candidates as an arrow argument's does;
 //! the literal is then checked against the interface at those arguments.
+//!
+//! An arrow may declare fewer parameters than the method (`handler: async (): Promise<T[]> =>
+//! …`, sigx's `serverFn({ handler })`, #5216): its written parameters and result are candidates,
+//! and a parameter of an interface type offers its fields (`({ input }: { input: number })` for
+//! `HandlerArgs<S>` gives `S = number`). The slots only the left-out parameters name get their
+//! defaults (`open_slots`).
 
 use velt_syntax::ast;
 
@@ -51,21 +57,30 @@ impl FnCx<'_, '_> {
             let ast::ExprKind::Arrow {
                 type_params,
                 params,
+                ret: written_ret,
                 ..
             } = &value.kind
             else {
                 continue;
             };
-            // An arrow without parameters says nothing by what it takes, and its result is
-            // better typed by the call's context (`const n: i32 = pick({ get: () => 1 })`).
-            if !type_params.is_empty() || params.is_empty() || params.iter().any(|p| p.ty.is_none())
+            // An arrow without parameters or a written result says nothing by what it takes, and
+            // its result is better typed by the call's context (`const n: i32 = pick({ get: () =>
+            // 1 })`).
+            if !type_params.is_empty()
+                || (params.is_empty() && written_ret.is_none())
+                || params.iter().any(|p| p.ty.is_none() || p.rest)
             {
                 continue;
             }
             let Some((_, ps, ret)) = methods.iter().find(|(n, ..)| *n == key.name) else {
                 continue;
             };
-            let params: Vec<TyId> = ps.iter().map(|t| self.cx.subst(*t, &sargs)).collect();
+            if params.len() > ps.len() {
+                continue;
+            }
+            let params: Vec<TyId> = (ps[..params.len()].iter())
+                .map(|t| self.cx.subst(*t, &sargs))
+                .collect();
             let ret = self.cx.subst(*ret, &sargs);
             let unknown = self.cx.ty.error;
             let want = self.cx.ty.intern(TyKind::FnPtr {
@@ -83,6 +98,49 @@ impl FnCx<'_, '_> {
                 continue;
             };
             self.cx.match_ty(want, have, slots);
+            // A parameter of an interface or object type written as another object type: its
+            // fields, by name.
+            if let (TyKind::FnPtr { params: wps, .. }, TyKind::FnPtr { params: hps, .. }) =
+                (self.cx.ty.kind(want).clone(), self.cx.ty.kind(have).clone())
+            {
+                for (w, h) in wps.into_iter().zip(hps) {
+                    self.match_fields(w, h, slots);
+                }
+            }
+        }
+    }
+
+    /// Candidates from the fields of object type `have` for those of the same names in `want`,
+    /// an interface or object type over the call's type parameters.
+    fn match_fields(&mut self, want: TyId, have: TyId, slots: &mut [Option<TyId>]) {
+        if want == have || !super::iface_adapt::has_params(self.cx, want) {
+            return;
+        }
+        let fields: Vec<(String, TyId)> = match self.cx.ty.kind(want).clone() {
+            TyKind::Dyn(d, args) if self.cx.dynamic(want).is_none() => match self.cx.iface(d) {
+                Some(i) => (i.fields.iter())
+                    .map(|f| (f.name.clone(), f.ty))
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .map(|(n, t)| (n, self.cx.subst(t, &args)))
+                    .collect(),
+                None => return,
+            },
+            TyKind::Adt(d, args) => match self.cx.adt(d) {
+                Some(a) => (a.fields.iter())
+                    .map(|f| (f.name.clone(), f.ty))
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .map(|(n, t)| (n, self.cx.subst(t, &args)))
+                    .collect(),
+                None => return,
+            },
+            _ => return,
+        };
+        for (name, wt) in fields {
+            if let Some((_, ht)) = self.field_of(have, &name) {
+                self.cx.match_ty(wt, ht, slots);
+            }
         }
     }
 }

@@ -62,6 +62,16 @@ export class Reader {
   reading: bool = false;
   waiting: i64 = 0;
   turn: Channel<bool> | null = null;
+  /**
+   * Bytes arrived since a `WebSocketKeepAlive` last looked (keep_alive.velt): a store per read,
+   * so a busy connection pays no clock read for it.
+   */
+  heard: bool = false;
+  /**
+   * A `WebSocketKeepAlive` closed the connection for its silence and cut the stream: the read
+   * that fails then is the connection's end, as the peer's close is.
+   */
+  cut: bool = false;
 
   constructor(fromClient: bool, prefix: u8[]) {
     this.fromClient = fromClient;
@@ -221,6 +231,7 @@ export class Reader {
 
   /** What the reading task read (nothing: the stream ended). */
   feed(chunk: u8[]) {
+    this.heard = true;
     if (chunk.length == 0) {
       this.done = true;
     } else if (this.pos >= (this.buf.data.length as i64)) {

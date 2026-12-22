@@ -194,11 +194,13 @@ pub(crate) enum Glue {
     /// `(data, desc, out)`: as `AnyNumericOrError`, for a write through `any`: a number the
     /// integer type can't hold stops too (any_number.rs).
     AnyNumericExact,
-    /// `(data, desc, out)`: the slow path of an `any` converted to the type, taking the `any`
-    /// and writing the value or stopping with the `TypeError` (any_unbox_slow.rs).
+    /// `(data, desc, out, memo)`: the slow path of an `any` converted to the type, taking the
+    /// `any` and writing the value or stopping with the `TypeError` (any_unbox_slow.rs); `memo`
+    /// is the word of the calling conversion's memo (any_memo.velt), or null in the outermost.
     AnyUnbox,
-    /// `(data, desc, out, msg) -> ok`: as `AnyUnbox`, giving back `false` and the `TypeError`'s
-    /// message at `msg` instead of stopping, for a `catch` of the caller to take (#4712).
+    /// `(data, desc, out, memo, msg) -> ok`: as `AnyUnbox`, giving back `false` and the
+    /// `TypeError`'s message at `msg` instead of stopping, for a `catch` of the caller to take
+    /// (#4712).
     AnyUnboxTry,
     JsText,
     ViewDrop,
@@ -366,10 +368,11 @@ impl Glue {
             Glue::FnLength => (vec![Ptr], F64),
             Glue::FnName => (vec![Ptr, Ptr], Unit),
             Glue::FnKind => (vec![Ptr], U8),
-            Glue::AnyNumericOrError | Glue::AnyNumericExact | Glue::AnyUnbox => {
-                (vec![Ptr, Ptr, Ptr], Unit)
-            }
-            Glue::AnyUnboxTry => (vec![Ptr, Ptr, Ptr, Ptr], Bool),
+            Glue::AnyNumericOrError | Glue::AnyNumericExact => (vec![Ptr, Ptr, Ptr], Unit),
+            // The `any`'s data and descriptor, the target, and the memo's word (any_memo.velt).
+            Glue::AnyUnbox => (vec![Ptr, Ptr, Ptr, Ptr], Unit),
+            // As `AnyUnbox`, then where the message goes: `false` when the conversion failed.
+            Glue::AnyUnboxTry => (vec![Ptr, Ptr, Ptr, Ptr, Ptr], Bool),
             Glue::AnyNumberError | Glue::Uncaught => (vec![Ptr], Unit),
             Glue::JsText => (vec![Ptr, Ptr], Unit),
             Glue::ObjToString => (vec![Ptr, Ptr, Bool], Bool),
@@ -462,7 +465,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             Glue::AnyNumberError => lw.any_type_error(a(0), ty),
             Glue::Uncaught => lw.uncaught_body(args[0], ty),
-            Glue::AnyUnbox => lw.any_unbox_body(args[0], args[1], args[2], ty),
+            Glue::AnyUnbox => lw.any_unbox_body(args[0], args[1], (args[2], args[3]), ty),
             Glue::AnyUnboxTry => lw.any_unbox_try_body(&args, ty),
             Glue::JsText => lw.js_text_body(args[0], a(1), ty),
             Glue::ViewDrop => lw.view_drop_body(args[0], ty),

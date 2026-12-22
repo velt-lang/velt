@@ -1,0 +1,15 @@
+[package]
+name = "velt_native"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.84"
+license = "MIT OR Apache-2.0"
+description = "Completing Velt promises from a Rust crate a Velt package declares with `declare c` (velt.h's API)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+# Its own workspace: it is not one of the compiler's crates, and a package's crate builds it as
+# a path dependency of its own.
+[workspace]

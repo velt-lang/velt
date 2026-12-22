@@ -1,0 +1,29 @@
+// check: heap blocks at most 40
+// check: no leaks
+// `x === v` of an `any` and a boolean, a string literal, a symbol or `null` allocates nothing
+// (any_eq_unboxed.rs): no box for `v` in the loop.
+const Comment = Symbol("Comment");
+
+function main() {
+  const xs: any[] = [true, false, null, "abc", Comment, 1];
+  let hits = 0;
+  for (let i = 0; i < 2000; i++) {
+    const x = xs[i % 6];
+    if (x === true) {
+      hits++;
+    }
+    if (false === x) {
+      hits++;
+    }
+    if (x === null) {
+      hits++;
+    }
+    if (x === "abc") {
+      hits++;
+    }
+    if (x === Comment) {
+      hits++;
+    }
+  }
+  console.log(hits);
+}

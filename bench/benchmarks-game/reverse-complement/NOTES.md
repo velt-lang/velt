@@ -16,7 +16,7 @@ official 10 KB `revcomp-input.txt`, and `expected-quick.txt` is the official
 | `main.js` | [Node #2](https://benchmarksgame-team.pages.debian.net/benchmarksgame/program/revcomp-node-2.html) (fastest Node with correct output) | Joe Farro, Jos Hirth, 10iii | 1 |
 | `main.velt` | idiomatic Velt with Node Buffer idioms: all of stdin read with `readAllBytesSync`, headers found with `indexOf`, each sequence written backwards (complemented, 60-column lines) into one `Buffer.alloc` output, sent with one `stdout.write` | | 1 |
 | `main_opt.velt` | Rust #1's algorithm (its scalar `reverse_chunks`, as on arm64): each sequence reversed and complemented in place from both ends inward, line by line, so the newlines stay put; all of stdin read with `readAllBytesSync`, one `stdout.write` | | 1 |
-| `main_mt.velt` | stdin read in chunks (`openRead`), each sequence's output in 16384-line blocks, each block a spawned task over its own slice of the sequence | | all cores |
+| `main_mt.velt` | all of stdin read with `readAllBytesSync` into one `shared<u8[]>`, each sequence's output in 16384-line blocks, each block written by a spawned task straight from the shared input; assumes 60-column lines, as Rust #1 does | | all cores |
 
 Deviations: Rust #1 uses the `memchr` crate, which the bench project does not depend on
 (`rust/Cargo.toml`), so `memchr(b, s)` is a local `s.iter().position(|&x| x == b)`. On aarch64
@@ -38,8 +38,10 @@ on one thread.
 - **Bulk byte operations.** Like Rust #1 and Go #2, `main.velt` finds line ends with a byte
   search instead of scanning one byte at a time: `u8[]`'s `indexOf` is a 16-byte SIMD search in
   Velt (`std/lang/bytes/search.velt`).
-- **`main_mt.velt` is slower than `main.velt`.** It parses its chunks byte by byte in `main` and
-  each task takes a copy of its slice (`seq.slice(a, b)`).
+- **`main_mt.velt`** takes the wall time of the multi-threaded Rust #1 and twice its CPU. Most of
+  that CPU is the write loop of the tasks: one table lookup and one line-end test per byte, where
+  Rust #1 reverses a line at a time in place. The rest is filling `Buffer.alloc` with zeros and
+  the copy in `readAllBytesSync` (#4171). It holds the input and the output (about 730 MB peak).
 - **Hot loops in `async` functions.** `velt_opt::frame_slots` keeps the scalar frame fields a
-  poll function reads in a loop in locals, so a byte loop in `main_mt.velt`'s `async main`
+  poll function reads in a loop in locals, so the byte loop of `main_mt.velt`'s tasks
   compiles like the same loop in a sync function.

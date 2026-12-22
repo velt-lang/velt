@@ -201,7 +201,7 @@ impl Cx<'_> {
                     .filter(|(key, ..)| key == k)
                     .cloned()
                     .collect();
-                envs.sort_by_key(|e| format!("{e:?}"));
+                envs.sort_by_cached_key(|e| format!("{e:?}"));
                 // The first capture of `to`'s type that closes a cycle (`f` and `g` that call each
                 // other, beside `f`'s capture of a parameter `k` of their type), else the first.
                 let mut first = None;

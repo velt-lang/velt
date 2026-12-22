@@ -1,0 +1,11 @@
+closure a,b,c {"x":9}
+delete then assign a,b {"x":9,"c":3}
+passed on one,two {}
+parameter a,b,c {"y":1}
+nested a,b {"n":0}
+module a,b,c {"z":26}
+property a,b,c {"p":16}
+property by method a,b,c {"q":17}
+this property a,b,c
+not assigned a,c {"a":1,"c":3}
+awaited a,b,c {"w":23}

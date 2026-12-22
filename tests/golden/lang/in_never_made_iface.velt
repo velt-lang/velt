@@ -1,0 +1,41 @@
+// `k in o` on an interface value, where an interface extending it declares more names but the
+// program never makes a value of it: its only mentions are casts of values of the parent or of
+// `unknown` (sigx's `ShowElement`, #379). No object made as it can be held, so `in` is answered
+// from the names the value's types have, as if it weren't declared.
+interface Shape {
+  name: string;
+  area(): number;
+}
+interface Labelled extends Shape {
+  label: string;
+}
+class Circle implements Labelled {
+  name = "circle";
+  label = "round";
+  area(): number {
+    return 3;
+  }
+}
+class Dot implements Shape {
+  name = "dot";
+  area(): number {
+    return 0;
+  }
+}
+function has(s: Shape, k: string): boolean {
+  return k in s;
+}
+function labelOf(s: Shape): string {
+  if ("label" in s) {
+    return (s as Labelled).label;
+  }
+  return "-";
+}
+function fromUnknown(v: unknown): string {
+  return (v as Labelled).label;
+}
+const c = new Circle();
+const d = new Dot();
+console.log(has(c, "name"), has(c, "label"), has(d, "label"), has(d, "area"), has(d, "nope"));
+console.log(labelOf(c), labelOf(d));
+console.log(fromUnknown(c));

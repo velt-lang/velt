@@ -7,10 +7,12 @@
 // task can wait in `receive` while another `send`s), released by `close()`: a `receive` already
 // waiting then sees the peer's close (null), and later operations through any copy throw
 // `IoError` `EBADF` ("handle is closed"). Messages are pulled with `receive` (null once the peer
-// has closed); pings are answered automatically.
+// has closed); pings are answered automatically. `WebSocketKeepAlive` pings quiet connections and
+// closes the ones nothing arrives from any more.
 
 export { connectWebSocket, WsConnectOptions } from "velt/net/websocket/connect";
 export { webSocketAccept } from "velt/net/websocket/handshake";
+export { KeepAliveOptions, WebSocketKeepAlive } from "velt/net/websocket/keep_alive";
 export { WsMessage } from "velt/net/websocket/message";
 export { publish, publishBytes } from "velt/net/websocket/publish";
 export { WebSocket, webSocketOver } from "velt/net/websocket/socket";

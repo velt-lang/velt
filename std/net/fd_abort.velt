@@ -1,5 +1,5 @@
-// velt/net (internal): a source's standing wait for an abort signal (std/net/fd_until.velt
-// `readableUntil`): a connection that waits for its next request with the same signal again and
+// velt/net (internal): a source's standing wait for an abort signal (std/net/tcp_sched.velt
+// `tcpReadableUntil`): a connection that waits for its next request with the same signal again and
 // again (http-server's idle wait, its deadline in the signal) links one wait into the signal for
 // as long as the source keeps it, not one per wait. Its waker wakes the source's waiters for the
 // signal's flag (`wakeFlagged`), and each checks the flag (`waitAlso` with

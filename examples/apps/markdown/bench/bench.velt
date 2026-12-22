@@ -1,0 +1,20 @@
+// Rows of examples/apps/markdown against the crate called from Rust (bench/rust): a document
+// rendered `n` times, through `toHtml` or `toHtmlAsync`. bench/rows.sh runs it.
+//
+// velt run --release bench/bench.velt -- <sync|async> <file> <n>
+import { byteLength } from "velt/ffi";
+import { readFileSync } from "velt/fs";
+import { args } from "velt/process";
+import { toHtml, toHtmlAsync } from "../src/markdown";
+
+async function main() {
+  const [mode, file, count] = args();
+  const doc = readFileSync(file);
+  const n = parseInt(count);
+  let bytes: usize = 0;
+  for (let i = 0; i < n; i++) {
+    const html = mode === "async" ? await toHtmlAsync(doc) : toHtml(doc);
+    bytes += byteLength(html);
+  }
+  console.log(`${n} renders, ${bytes} bytes of HTML`);
+}

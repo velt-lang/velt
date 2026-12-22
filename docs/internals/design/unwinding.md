@@ -148,17 +148,17 @@ it. The last `end` clears its copies and releases the references it deferred: th
 belonged to the transfer, not to the abandoned frames. Test: `std/task/unwind.test.velt` "closes
 a transfer the panic left open".
 
-**The leak check.** Where the unwound frames have no cleanup pads (Windows debug builds), what
-they owned leaks, so with `VELT_RC_STATS=1` `caught()` writes `rc stats: std caught a panic` to stderr, which
-`velt test`'s leak check reads (`std/test/plan.velt` `leakedBlocks`) to skip the check. Elsewhere
-the pads drop what the frames owned and the counts balance.
+**The leak check.** The pads drop what the unwound frames owned, so `velt test`'s leak check
+(`std/test/plan.velt` `leakedBlocks`) holds a test that catches a panic to balanced counts too, on
+every target that catches.
 
 **What a catch does not undo.** Every frame between the raise and the catch is abandoned: an
 object it was changing keeps the change half made. A lock a `with`, `write` or `read` of the frame
 holds is unlocked by its pads (`mutex_with`, crates/velt_vir/src/lower/async_fn/sync.rs, registers
 the unlock as a run from the lock to the unlock, and inside it the release of a callback's
 environment that took variables along, which goes first under the lock, as at the end of the
-`with`), so a later `with` of it goes in. Where there are no pads (Windows) it stays locked; under
+`with`), so a later `with` of it goes in. Where there are no pads (WebAssembly, the calls listed
+under [Limitations](#limitations)) it stays locked; under
 `velt dev` (the JIT) a panic is not caught at all. A state
 machine that panicked in its poll is never polled again ([Async state
 machines](#async-state-machines)).
@@ -426,11 +426,20 @@ matches only its own type descriptor, so foreign exceptions pass Rust frames. Wi
   convention, so `velt_eh_try` is fixed machine code, the filter included, whose `.xdata` names
   `__C_specific_handler` and a one-entry scope table.
 - **Cleanup pads, LLVM:** funclets ([LLVM](#llvm)), so release builds drop what the frames a
-  panic unwinds own, as on Itanium targets. **Cranelift** (debug builds) has no Windows
-  `try_call`: the driver lowers for it with `LowerOptions::no_cleanup_pads`, so its calls get no
-  unwind edges, and those frames leak what they own (#2979). std's `unwoundFramesDrop()` tells the
-  two apart: it returns `velt_eh_pads()` (`velt_vir::eh::PADS`), a constant lowering answers for
-  the program's code generator.
+  panic unwinds own, as on Itanium targets.
+- **Cleanup pads, Cranelift** (`crates/velt_codegen_cl/src/eh_pads.rs`, debug builds): there is
+  no Windows `try_call`, so a call with a pad is a plain call with a debug tag, followed by a load
+  of the object's thread-local slot `velt_eh_landing` and a branch (the cold side compares the
+  slot with the frame's `rbp`). A function with such calls names a language handler,
+  `velt_eh_pad_handler`, whose data is the function's frame offset and its tagged calls' return
+  addresses. In the search phase, for `0xE0564C54` at one of them, it stores the frame's `rbp` and
+  the object in the slot and calls `RtlUnwindEx(frame, return address, record, 0, context,
+  history)`, as `__C_specific_handler` does for an `__except`: the frames above run their
+  cleanups, and the call returns into the check with the callee-saved registers restored. The
+  check clears the slot and goes to the pad; `velt_eh_resume` raises the same object again
+  (`RaiseException`), and the search continues above. The frame comparison keeps a function that a
+  cleanup above calls during the unwind from taking the slot. Each frame with a pad costs one more
+  raise on the panic's path; a call that doesn't panic costs the load and the branch.
 - **A function C calls** stops a Velt panic: with LLVM its abort pad is a `cleanuppad` under
   `__C_specific_handler`; with Cranelift its `.xdata` names a language handler (`velt_eh_stop`)
   that ends the process with 101 when the search phase reaches it.
@@ -534,8 +543,11 @@ and cost nothing in programs that do not catch.
 
 - **Not covered by cleanup pads** (what they own leaks): calls of externs; the shared
   `division by zero` panic blocks; Cranelift on Apple arm64 for a call with stack arguments; the
-  JIT; Cranelift on Windows (debug builds); WebAssembly. `velt test` fails the leak check of a test that catches a panic
-  unwinding through one of these on a target with pads.
+  JIT; WebAssembly. `velt test` fails the leak check of a test that catches a panic unwinding
+  through one of these on a target with pads.
+- **Windows, a function C calls between the raise and the catch:** with Cranelift the frames
+  below it run their pads before its handler ends the process (each pad continues the search
+  only after it ran); with LLVM and on Itanium targets the search reaches it first.
 - **`catchPanic` guards the first promise started after `body` is called**, so `body` must be the
   async call itself.
 - **A foreign exception that passes a catch leaves the count up.** One that passes
@@ -556,8 +568,7 @@ and cost nothing in programs that do not catch.
 - **The JIT.** `velt dev` registers the LSDA and the personality's CIE for JIT code (the same bytes
   `__register_frame` takes in `crates/velt_codegen_cl/src/unwind/jit_systemv.rs`), so a panic in a
   handler under `velt dev` answers 500 instead of ending the process.
-- **Windows on arm64**, with SEH as on x64, and cleanup pads in Windows x64 debug builds
-  (Cranelift, #2979).
+- **Windows on arm64**, with SEH as on x64.
 - **`C-unwind` for the runtime's function pointers** listed under Limitations, each with its own
   measurement.
 - **The payload** becomes `{ message, location }`, the message string moved in rather than copied

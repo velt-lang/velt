@@ -259,7 +259,8 @@ impl FnCx<'_, '_> {
                 let declared = (x.fields.iter()).any(|f| f.name == name)
                     || (x.methods.iter()).any(|m| m.name == name);
                 let shown = x.name.clone();
-                if declared && self.cx.iface_extends_def(d, i, 0) {
+                // An interface the program makes no value of holds nothing (`crate::never_made`).
+                if declared && self.cx.iface_extends_def(d, i, 0) && !self.cx.never_made(d) {
                     return Some(shown);
                 }
                 continue;

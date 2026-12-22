@@ -1,0 +1,92 @@
+// requires: unix
+// check: no leaks
+// A `NativeHandle<T>` passed to an async C function for a `Ptr<T>` (#4977): the call enters it in
+// the caller's statement and leaves it on the pool's thread when C returns, so a `dispose()` while
+// the call waits in the queue or runs releases the object only after C is done with it, once; a
+// closed handle is refused with `HandleClosed` before anything is queued. The release writes `R`
+// to a pipe, so the order of the pipe's bytes is the order things happened in. handle_windows.velt
+// is this program on the C library of Windows.
+import { CString, HandleClosed, NativeHandle, Ptr, StrBytes } from "velt/ffi";
+import { setEnv } from "velt/process";
+
+declare c("c") function pipe(fds: i32[]): i32;
+declare c("c") function write(fd: i32, s: StrBytes, n: usize): isize;
+declare c("c") function read(fd: i32, buf: u8[], n: usize): isize;
+declare c("c") function malloc(n: usize): Ptr<u8>;
+declare c("c") function free(p: Ptr<u8>): void;
+declare c("c") async function read$held(fd: i32, buf: Ptr<u8>, n: usize): isize;
+declare c("c") async function write$queued(fd: i32, s: CString, n: usize): isize;
+declare c("c") async function memset$async(p: Ptr<u8> | null, c: i32, n: usize): Ptr<u8> | null;
+
+/** The bytes waiting in pipe `fd`, `n` of them, as text. */
+function take(fd: i32, n: usize): string {
+  const buf: u8[] = new Array<u8>(n as number).fill(0);
+  // SAFETY: `buf` has room for `n` bytes.
+  const got = unsafe { read(fd, buf, n) };
+  return String.fromCharCode(...buf.slice(0, got as number));
+}
+
+/** A block of C's allocator, whose release frees it and writes `R` to pipe `log`. */
+function block(log: i32): NativeHandle<u8> {
+  // SAFETY: a fresh block, whose only owner is the handle.
+  const p = unsafe { malloc(8) };
+  return new NativeHandle<u8>(p, (q) => {
+    // SAFETY: the block from `malloc`, freed once: the handle runs its release once.
+    unsafe {
+      free(q);
+      write(log, "R", 1);
+    }
+  });
+}
+
+async function main() {
+  setEnv("VELT_NATIVE_THREADS_C", "1");
+  const held: i32[] = [0, 0];
+  const out: i32[] = [0, 0];
+  // SAFETY: each array has room for the two descriptors.
+  unsafe {
+    pipe(held);
+    pipe(out);
+  }
+  // Disposed while the call runs: the pool's one thread waits in `_read` until a byte comes.
+  const running = block(out[1]);
+  // SAFETY: the handle holds the block until the call left it.
+  const reading = unsafe { read$held(held[0], running, 1) };
+  // Disposed while the call waits behind it in the queue.
+  const queued = block(out[1]);
+  // SAFETY: as above.
+  const set = unsafe { memset$async(queued, 0, 8) };
+  running.dispose();
+  queued.dispose();
+  // SAFETY: a byte before either release, which wait for their calls.
+  unsafe { write(out[1], "D", 1) };
+  // SAFETY: a byte for the held read.
+  unsafe { write(held[1], "h", 1) };
+  console.log(`read: ${await reading}, set: ${(await set) !== null}`);
+  // SAFETY: a byte after both releases: each call left its handle before its result came.
+  unsafe { write(out[1], "A", 1) };
+  // A closed handle: refused at the call, which queues nothing.
+  try {
+    // SAFETY: never made: the handle is closed.
+    await unsafe { memset$async(queued, 0, 8) };
+    console.log("not refused");
+  } catch (e) {
+    console.log(`refused: ${e instanceof HandleClosed}`);
+  }
+  // A plain pointer still passes where a handle may.
+  const third = block(out[1]);
+  // SAFETY: as above.
+  const plain = unsafe { malloc(8) };
+  // SAFETY: `plain` is freed after the call returned.
+  console.log(`plain: ${(await unsafe { memset$async(plain, 0, 8) }) !== null}`);
+  // SAFETY: the handle holds the block until the call left it.
+  console.log(`third: ${(await unsafe { memset$async(third, 0, 8) }) !== null}`);
+  third.dispose();
+  // SAFETY: `plain` came from `malloc`; the call is done with it.
+  unsafe { free(plain) };
+  // SAFETY: a byte after the third release, which ran at its dispose.
+  unsafe { write(out[1], "E", 1) };
+  // SAFETY: as above.
+  await unsafe { write$queued(out[1], new CString("."), 1) };
+  console.log(`out: ${take(out[0], 7)}`);
+}

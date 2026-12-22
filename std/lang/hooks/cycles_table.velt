@@ -1,0 +1,54 @@
+// velt/lang/hooks (internal): the program's table of cycle-capable types for the cycle collector
+// (cycles.velt; docs/internals/design/cycles.md "Descriptors"): for each such type, its trace
+// glue and its descriptor, sorted by the glue's address.
+//
+// Trace glue reports a child with the child's trace glue (rt_abi.md "Weak references"), so the
+// collector finds a child's descriptor here, by that address, and a child whose glue has no entry
+// is not of a cycle-capable type: the collector leaves it out of its graph. The table is the
+// program's static data, set once before the first collection (`cycleTableSet`), and read with no
+// lock.
+//
+// A descriptor is four words: the trace glue, the dispose glue (0: no `[Symbol.dispose]()`), the
+// glue that drops the object's fields, and the glue that frees its block. Each takes the object
+// (its value address) as one 64-bit word.
+
+import { W, ld } from "./weak_mem";
+
+/** A descriptor's words. */
+export const D_TRACE: usize = 0;
+export const D_DISPOSE: usize = 8;
+export const D_DROP: usize = 16;
+export const D_FREE: usize = 24;
+
+/** The table's address, and its entries (pairs of words: trace glue, descriptor). */
+const TABLE = new Atomic<u64>(0);
+const ENTRIES = new Atomic<u64>(0);
+
+/** Sets the program's table: `n` pairs `(trace, descriptor)` at `at`, sorted by trace. */
+export function cycleTableSet(at: usize, n: usize): void {
+  ENTRIES.store(n as u64);
+  TABLE.store(at as u64);
+}
+
+/** The descriptor of objects whose trace glue is `t`; 0 when `t` is no cycle-capable type's. */
+export function descOf(t: usize): usize {
+  const at = TABLE.load() as usize;
+  if (at === 0 || t === 0) {
+    return 0;
+  }
+  let lo: usize = 0;
+  let hi = ENTRIES.load() as usize;
+  while (lo < hi) {
+    const mid = lo + (hi - lo) / 2;
+    const k = ld(at + mid * 2 * W);
+    if (k === t) {
+      return ld(at + (mid * 2 + 1) * W);
+    }
+    if (k < t) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return 0;
+}

@@ -1,0 +1,60 @@
+// velt/lang/hooks (internal): `#thread-name` on Windows: a thread names itself
+// (`SetThreadDescription` on `GetCurrentThread`'s pseudo handle, the name debuggers, Process
+// Explorer and ETW traces show), and reads its name back (`GetThreadDescription`, whose string
+// `LocalFree` frees). Names are UTF-16 (`WIDE`). Pointers are `Ptr`s, `HANDLE`s `Ptr<void>`s and
+// an `HRESULT` an `i32` (kernel32).
+
+import { Ptr } from "velt/ffi/ptr";
+import { addressLoad } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+
+/** Names are UTF-16 units, not bytes. */
+export const WIDE: bool = true;
+
+declare c("c") function GetCurrentThread(): Ptr<void>;
+declare c("c") function SetThreadDescription(thread: Ptr<void>, name: Ptr<u16> | null): i32;
+declare c("c") function GetThreadDescription(
+  thread: Ptr<void>,
+  name: Ptr<Ptr<u16> | null> | null,
+): i32;
+declare c("c") function LocalFree(mem: Ptr<void> | null): Ptr<void> | null;
+
+/** Names the calling thread `name` (zero-terminated UTF-16 units). */
+export function setName(name: usize): void {
+  // SAFETY: `name` is a zero-terminated UTF-16 string; the handle is the calling thread's.
+  unsafe {
+    SetThreadDescription(GetCurrentThread(), m.ptrTo<u16>(name));
+  }
+}
+
+/**
+ * Reads the calling thread's name into `buf` (`len` bytes, plus 3 for the last store): one byte
+ * per UTF-16 unit, `?` for one outside ASCII, zero-terminated, cut to fit. Whether it could.
+ */
+export function getName(buf: usize, len: usize): bool {
+  const out = m.lastingZeroed(8);
+  // SAFETY: `out` has room for the pointer `GetThreadDescription` writes; the string it points
+  // to is zero-terminated, read up to its zero or `buf`'s room, and freed once with `LocalFree`.
+  const got = unsafe { GetThreadDescription(GetCurrentThread(), m.ptrTo<Ptr<u16> | null>(out)) };
+  const s = m.ld(out);
+  m.lastingRelease(out);
+  if (got < 0 || s === 0) {
+    return false;
+  }
+  let k: usize = 0;
+  while (k + 1 < len) {
+    // SAFETY: a unit of the string, up to its zero.
+    const unit = unsafe { addressLoad<u16>(s + 2 * k) } as u32;
+    if (unit === 0) {
+      break;
+    }
+    m.st32(buf + k, unit < 0x80 ? unit : 63);
+    k++;
+  }
+  m.st32(buf + k, 0);
+  // SAFETY: the string `GetThreadDescription` allocated, freed once.
+  unsafe {
+    LocalFree(m.ptrTo<void>(s));
+  }
+  return true;
+}

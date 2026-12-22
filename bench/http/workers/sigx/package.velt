@@ -1,0 +1,13 @@
+import type { Package } from "velt/package";
+
+// sigx comes from npm (node_modules, after `npm ci`): Velt resolves `sigx` and `@sigx/*` as Node
+// does and compiles their TypeScript sources.
+export const pkg: Package = {
+  name: "sigx-workers-bench",
+  version: "0.1.0",
+  entry: "velt/_server.velt",
+  dependencies: { "http-server": { path: "../../../../packages/http-server" } },
+  jsx: { importSource: "@sigx/runtime-core" },
+  // What sigx's own build defines for a production build.
+  define: { __DEV__: "false", __SIGX_VERSION__: "\"1.0.2\"" },
+};

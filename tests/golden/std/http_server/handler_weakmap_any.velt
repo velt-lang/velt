@@ -1,0 +1,57 @@
+// #5275: a server program that converts a `WeakMap` to `any`. Every `any` may then hold a weak
+// collection, which a value shared between threads must not; std's abort signals keep their
+// reason in a locked cell, and kept it as an `any`, so the program was refused with errors in
+// std. The reason is a string or an `AbortError` (a `TimeoutError` is one), and kept as that.
+// Prints what Node prints.
+import { serve } from "http-server";
+
+const seen: any[] = [];
+
+function remember(v: any): number {
+  for (let i = 0; i < seen.length; i++) {
+    if (seen[i] === v) return i;
+  }
+  seen.push(v);
+  return seen.length - 1;
+}
+
+function reactive<T extends object>(target: T): T {
+  return new Proxy(target, {
+    get(t: any, key: string | symbol, receiver: any): any {
+      return Reflect.get(t, key, receiver);
+    },
+  });
+}
+
+const key = { id: 1 };
+
+function counter(start: number): string {
+  const state = reactive({ count: start });
+  const weak = new WeakMap<object, number>();
+  weak.set(key, start + 1);
+  const viewed = reactive(weak);
+  return `<button>${state.count} ${remember(viewed)} ${remember(state)} ${remember(viewed)} ${weak.get(key)}</button>`;
+}
+
+function reasons(): string {
+  const c = new AbortController();
+  c.abort("stop");
+  const plain = new AbortController();
+  plain.abort();
+  const both = AbortSignal.any([new AbortController().signal, c.signal]);
+  let thrown = "";
+  try {
+    plain.signal.throwIfAborted();
+  } catch (e) {
+    thrown = (e as Error).name;
+  }
+  return `${c.signal.reason} ${(plain.signal.reason as Error).name} ${both.reason} ${thrown}`;
+}
+
+async function main() {
+  const server = await serve({ port: 0 }, async (req: Request) => new Response(counter(1)));
+  const res = await fetch(`http://127.0.0.1:${server.port}/`);
+  console.log(await res.text());
+  console.log(reasons());
+  server.close();
+}

@@ -1,0 +1,32 @@
+// Row: `for (k in r)` over `Record<string, any>` props (sigx's `jsx()` looks for a `model` key,
+// then for any key at all), with bodies that run no code of the program: the live walk, no
+// array of the keys. 200,000 records of six keys, scanned twice each. Count instructions
+// (cachegrind), base and head compiler with their std.
+function main() {
+  let found = 0;
+  let any = 0;
+  for (let i = 0; i < 200000; i++) {
+    const props: Record<string, any> = {
+      id: i,
+      class: "row",
+      title: "t",
+      onClick: null,
+      "data-x": i,
+      children: [i],
+    };
+    if (i % 7 == 0) props["model:value"] = i;
+    for (const propKey in props) {
+      if (propKey === "model" || propKey.startsWith("model:")) {
+        found++;
+        break;
+      }
+    }
+    for (const k in props) {
+      any++;
+      break;
+    }
+  }
+  console.log(found, any);
+}
+
+main();

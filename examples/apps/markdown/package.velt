@@ -1,0 +1,9 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "markdown",
+  version: "0.1.0",
+  // pulldown-cmark, a Rust crate, called as the C library `cmark`: cargo builds native/cmark,
+  // and the declarations in src/cmark.velt are checked against the header written from it.
+  native: { c: { cmark: { crate: "native/cmark" } } },
+};

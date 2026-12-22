@@ -1,0 +1,17 @@
+// Abort signals made, combined and dropped, none aborted and no reason read (std/task/signal.velt):
+// a controller, an `AbortSignal.any` of two signals, `throwIfAborted()` on a live signal.
+function main() {
+  const n = 200000;
+  let live = 0;
+  for (let i = 0; i < n; i++) {
+    const a = new AbortController();
+    const b = new AbortController();
+    const any = AbortSignal.any([a.signal, b.signal]);
+    any.throwIfAborted();
+    if (!any.aborted) {
+      live++;
+    }
+  }
+  console.log(live);
+}
+main();

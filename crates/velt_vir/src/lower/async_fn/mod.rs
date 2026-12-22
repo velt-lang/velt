@@ -37,6 +37,7 @@ mod gen_trace;
 pub(in crate::lower) use gen_trace::TABLE_TRACE;
 mod generator;
 mod kept;
+mod lazy_union;
 mod spawn;
 mod spill;
 mod start;
@@ -121,6 +122,10 @@ pub(super) struct AsyncCx {
     /// (sema's `await_forwarded`): in JS the literal's method is that function, so its `await`
     /// takes no step (#3277).
     forwarder: bool,
+    /// The locals holding the state of an awaited call (suspend.rs `await_child`): writing its
+    /// tag starts it anew, which lets the states of a loop's awaits share bytes (spill
+    /// flow.rs `ends_value`).
+    awaited: Vec<Local>,
 }
 
 impl Cx<'_> {
@@ -172,22 +177,24 @@ impl Cx<'_> {
     /// Build `f$poll` and record the state layout in `asyncs`.
     fn poll_fn(&mut self, def: DefId, targs: &[TyId]) -> vir::Function {
         let f = self.fn_def(def);
-        let (mut func, inputs, result, ctx) = {
+        let (mut func, inputs, result, ctx, awaited) = {
             let mut lw = FnLower::bare(self, targs.to_vec());
             let inputs = lw.lower_poll_body(def, f);
             let result = lw.result_region();
             let ctx = lw.asyncx.as_ref().and_then(|a| a.ctx).map(|c| c.frame);
+            let awaited = lw.asyncx.as_mut().map(|a| std::mem::take(&mut a.awaited));
             let sym = format!("{}$poll", lw.cx.instance_symbol(&f.name, targs));
             (
                 lw.finish(sym, vec![Ty::Ptr, Ty::Ptr], Ty::U32),
                 inputs,
                 result,
                 ctx,
+                awaited.unwrap_or_default(),
             )
         };
         let mut stored: Vec<Local> = inputs.iter().flatten().copied().collect();
         stored.extend(ctx);
-        let (state, fields) = spill::spill(self, &mut func, result, &f.name, &stored);
+        let (state, fields) = spill::spill(self, &mut func, result, &f.name, &stored, &awaited);
         func.is_poll = true;
         func.param_attrs = self.poll_param_attrs(state);
         let inputs = inputs
@@ -246,6 +253,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             closing: false,
             inputs: vec![],
             ctx: None,
+            awaited: vec![],
         });
         self.switch_to(start);
         if f.is_generator {

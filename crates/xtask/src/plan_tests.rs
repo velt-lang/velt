@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "plan_identity_tests.rs"]
 mod identity_rules;
+#[path = "site_vars_ci_tests.rs"]
+mod site_vars_ci;
 #[path = "plan_sweep_tests.rs"]
 mod sweep_rules;
 
@@ -473,17 +475,32 @@ fn the_differential_tester_checks_only_itself() {
         "tests/difftest/corpus/knapsack.velt",
     ]);
     assert!(!p.full);
-    assert!(p.difftest);
+    assert_eq!(p.own_crates, BTreeSet::from([DIFFTEST]));
     assert!(!p.rust, "no workspace clippy");
     assert!(!p.needs_build(), "no workspace build");
     assert_eq!(p.filterset(), None);
     assert_eq!(p.goldens, Goldens::None);
     assert_eq!(p.other_os, None);
     // Its manifest too: the crate is outside the workspace, so it can't change other crates.
-    assert!(plan(&["tests/difftest/Cargo.toml"]).difftest);
+    assert!(plan(&["tests/difftest/Cargo.toml"])
+        .own_crates
+        .contains(DIFFTEST));
     // Workspace changes leave it alone; everything includes it.
-    assert!(!plan(&["crates/velt_syntax/src/lexer.rs"]).difftest);
-    assert!(plan(&["Cargo.lock"]).difftest);
+    assert!(plan(&["crates/velt_syntax/src/lexer.rs"])
+        .own_crates
+        .is_empty());
+    assert!(plan(&["Cargo.lock"]).own_crates.contains(DIFFTEST));
+}
+
+#[test]
+fn velt_native_checks_itself_and_the_crate_test_that_uses_it() {
+    let p = plan(&["sdk/rust/velt_native/src/lib.rs"]);
+    assert!(!p.full);
+    assert_eq!(p.own_crates, BTreeSet::from([VELT_NATIVE]));
+    assert!(!p.rust, "no workspace clippy");
+    // tests/c_crates.rs builds a package's crate with it, in the header check's job.
+    assert!(p.c_headers);
+    assert!(plan(&["Cargo.lock"]).own_crates.contains(VELT_NATIVE));
 }
 
 /// The differential tester's manifest exists where the rule says.
@@ -674,6 +691,9 @@ fn zig_is_selected_for_the_tests_that_build_c_sources() {
         "bench/chat/velt/server.velt",
         // Every package's tests run, sqlite's among them.
         "packages/redis/src/client.velt",
+        // The tests whose C helpers call into Velt.
+        "crates/veltc/tests/c_callbacks.rs",
+        "crates/veltc/tests/c_export_async.rs",
         // Everything.
         "std/fs/index.velt",
         "Cargo.lock",

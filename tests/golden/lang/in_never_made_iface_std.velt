@@ -1,0 +1,26 @@
+// std's containers given an interface used only through casts (`Array.from`, a `Map` built from
+// entries): they hold it as a type argument or in their result and may build values of it, so
+// `"label" in s` can't be told while compiling.
+interface Shape {
+  name: string;
+  area(): number;
+}
+interface Labelled extends Shape {
+  label: string;
+}
+class Circle implements Shape {
+  name = "circle";
+  label = "round";
+  area(): number {
+    return 3;
+  }
+}
+function has(s: Shape): boolean {
+  return "label" in s;
+}
+const c: Shape = new Circle();
+const xs = Array.from([c as Labelled]);
+const m = new Map([["a", c as Labelled]]);
+const s: Shape = xs[0];
+const t: Shape = m.get("a")!;
+console.log(has(s), has(t));

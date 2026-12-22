@@ -147,12 +147,23 @@ pub(super) fn has_deref(p: &Place) -> bool {
     p.proj.iter().any(|x| matches!(x, Proj::Deref(_)))
 }
 
+/// Does a direct write to `p` (no dereference) end its local's old value? A write of the whole
+/// local does; so does the write of the tag of an awaited call's state (`starts`, the locals
+/// suspend.rs `await_child` makes): ctor.rs `init_state` writes the tag first, which starts the
+/// state anew, and the call reads only what `init_state` writes after it. Without that, an
+/// awaited state in a loop would stay live around the back edge and share bytes with no other
+/// awaited state of the loop.
+pub(super) fn ends_value(p: &Place, starts: &Bits) -> bool {
+    p.proj.is_empty()
+        || (matches!(p.proj.as_slice(), [Proj::Field(0)]) && starts.get(p.local.0 as usize))
+}
+
 /// Live-in locals (ascending) of every block in `query`; other blocks get an empty list.
 ///
 /// A local is live into block `b` if some path from `b`'s start reaches a use of it without
-/// first passing a whole write. Each local is traced back from the blocks that use it before
-/// any whole write in them, through predecessors, stopping at blocks that kill it.
-pub(super) fn live_in_at(f: &Function, query: &[usize]) -> Vec<Vec<usize>> {
+/// first passing a whole write ([`ends_value`]). Each local is traced back from the blocks that use
+/// it before any whole write in them, through predecessors, stopping at blocks that kill it.
+pub(super) fn live_in_at(f: &Function, query: &[usize], starts: &Bits) -> Vec<Vec<usize>> {
     let (n, nb) = (f.locals.len(), f.blocks.len());
     // Per local: blocks with an upward-exposed use, and blocks that kill it.
     let mut gens: Vec<Vec<u32>> = vec![vec![]; n];
@@ -165,7 +176,7 @@ pub(super) fn live_in_at(f: &Function, query: &[usize]) -> Vec<Vec<usize>> {
             let (p, uses, kill) = match acc {
                 Acc::Read(p) | Acc::Addr(p) => (p, true, false),
                 Acc::Write(p) if has_deref(p) => (p, true, false),
-                Acc::Write(p) => (p, false, p.proj.is_empty()),
+                Acc::Write(p) => (p, false, ends_value(p, starts)),
             };
             let l = p.local.0 as usize;
             if kill {

@@ -122,7 +122,7 @@ pub(crate) fn declared_mode(cx: &mut Ctx, ty: TyId) -> PassMode {
 }
 
 fn params(cx: &mut Ctx, ps: &[ast::Param], env: &TyEnv) -> Vec<ParamSig> {
-    let mut out: Vec<ParamSig> = vec![];
+    let mut out: Vec<ParamSig> = Vec::with_capacity(ps.len());
     for p in ps {
         if let Some(f) = cx.sigq.filling_sigs.last_mut() {
             f.1.clone_from(&p.name.name);

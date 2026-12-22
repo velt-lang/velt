@@ -1,0 +1,34 @@
+// velt/lang/hooks (internal): whose root set a possible root of the cycle collector goes to where
+// the executor in Velt does not run (`#cycles-owner` on WebAssembly; cycles_roots.velt): one
+// thread, so one set for the process.
+
+/** The process's root set (0: none yet). */
+const OUTSIDE = new ThreadLocal<u64>(0);
+
+/** No task block holds a set here. */
+export function ownerTask(): usize {
+  return 0;
+}
+
+/** The process's root set (0: none yet). */
+export function ownerSet(): usize {
+  return OUTSIDE.get() as usize;
+}
+
+/** Makes `rs` the process's root set. */
+export function setOwnerSet(rs: usize): void {
+  OUTSIDE.set(rs as u64);
+}
+
+/** No task holds a set here. */
+export function taskSet(k: usize): usize {
+  return 0;
+}
+
+/** No task holds a set here. */
+export function takeTaskSet(k: usize): usize {
+  return 0;
+}
+
+/** No executor calls a task's end here. */
+export function setTaskEnd(f: usize): void {}

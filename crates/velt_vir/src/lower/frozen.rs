@@ -123,9 +123,13 @@ impl FnLower<'_, '_> {
                 continue;
             }
             // A view's accesses tell it by the low bit of its data pointer, which a table of
-            // bytes may have; a lock set's write barrier reads the count word.
+            // bytes may have; a table of wider elements is stored aligned to their size (its
+            // bit is 0), so a view type takes it as well (#5320: else the table is evaluated
+            // into a new array at each such call). A lock set's write barrier reads the count
+            // word.
             let ty = self.sub(a.ty);
-            if self.cx.boxed(ty) && !self.cx.array_view(ty) && !self.cx.lock_counted(ty) {
+            let view = self.cx.array_view(ty) && !self.wide_table(ty);
+            if self.cx.boxed(ty) && !view && !self.cx.lock_counted(ty) {
                 mask |= 1 << at;
             }
         }
@@ -149,6 +153,13 @@ impl FnLower<'_, '_> {
             .table_read(a)
             .unwrap_or_else(|| super::ice("table without data"));
         Some(self.addr(place))
+    }
+
+    /// Are the elements of a table of array type `ty` 2 bytes or more, so that its read-only data,
+    /// stored aligned to their size (tables.rs), starts at an even address: never a view's tag?
+    fn wide_table(&mut self, ty: hir::TyId) -> bool {
+        let elem = self.elem_ty(ty);
+        self.cx.ty(elem).scalar_size().is_some_and(|n| n >= 2)
     }
 
     /// Is `a` a table (`table_read`) of a type that is not counted, whose header any borrow of

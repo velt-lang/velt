@@ -1,0 +1,2 @@
+// `@sigx/runtime-core` and `@sigx/server-renderer/server` for the pages: the provider's exports.
+export { component, renderToString } from "sigx";

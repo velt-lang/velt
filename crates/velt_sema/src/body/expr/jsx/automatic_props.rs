@@ -639,7 +639,12 @@ impl FnCx<'_, '_> {
     }
 
     /// TS2741 for every required attribute that was not given.
-    fn missing_declared(&mut self, decl: &Declared, given: &[(String, TyId)], span: Span) {
+    pub(super) fn missing_declared(
+        &mut self,
+        decl: &Declared,
+        given: &[(String, TyId)],
+        span: Span,
+    ) {
         let shown: Vec<String> = given
             .iter()
             .map(|(n, t)| format!("{}: {}", crate::types::display_key(n), self.cx.display(*t)))

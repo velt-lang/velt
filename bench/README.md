@@ -13,6 +13,7 @@ results of the suites at this level and the lessons from past optimization work;
 | `compare.ps1` | two compilers on the micro suite (or another `-Dir`), interleaved: `pwsh bench/compare.ps1 -Baseline <velt.exe> [-Runs N]` |
 | `nightly.sh` | the nightly guard: instructions of each benchmark (cachegrind) against a baseline: `bench/nightly.sh [--baseline FILE] [--out FILE] [--threshold PERCENT] [--velt PATH]` |
 | `compare_refs.sh` | `nightly.sh` for two git refs: `bench/compare_refs.sh BASE_REF HEAD_REF WORK_DIR [RUNS]` |
+| `run_vs_ref.py` | run speed of two releases: builds each ref's release compiler and runtime, builds the nightly's programs with both, and tabulates instructions, wall time and peak memory, marking rows more than 3% slower: `bench/run_vs_ref.py BASE_REF HEAD_REF WORK_DIR [--runs N]` (Linux, cachegrind) |
 | `compiler_ab.sh`, `runtime_ab.sh` | instructions of every benchmark built by two commits' compilers, or linked against two runtimes |
 | `program_instr.sh`, `two_compilers_instr.sh` | instructions of chosen programs built by two refs, or by two `velt` binaries |
 | `vir_diff.sh`, `vir_identical.sh` | whether two compilers emit the same VIR for the benchmarks |

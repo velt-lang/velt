@@ -1,0 +1,123 @@
+// check: no leaks
+// A conversion out of `any` to an interface, caught in the same function (#4712), whose member
+// fails inside the conversion's glue: a number member, a member of a union type or a nested
+// interface's member, from object literals and from classes, before and after values that fit.
+// The glue's member conversions stopped the program past the `catch` (#5283, #5267); they hand
+// the message to the caller now, and what the conversion owes is dropped once. Node never fails
+// these casts (TypeScript erases them), so there is no Node twin.
+enum Color {
+  Red,
+  Green,
+}
+interface Inner {
+  n: number;
+  s: string;
+}
+interface R1 {
+  a: number;
+  g: Inner;
+}
+interface R2 {
+  a: number;
+  d: "x" | "y";
+}
+interface R3 {
+  a: number;
+  h: number | string;
+}
+interface R4 {
+  a: number;
+  b: string;
+  c: boolean;
+  e: Color;
+  f: string[];
+}
+interface Leaf {
+  v: number;
+}
+interface Mid {
+  leaf: Leaf;
+  tag: "m" | "n";
+}
+interface Top {
+  id: number;
+  mid: Mid;
+}
+class LeafBad {
+  v: string = "s";
+}
+class MidBad {
+  leaf: LeafBad = new LeafBad();
+  tag: "m" = "m";
+}
+class TopBad {
+  id: number = 1;
+  mid: MidBad = new MidBad();
+}
+function c1(o: any, w: string): string {
+  try {
+    const r = o as R1;
+    return `${w} ok ${r.a} ${r.g.s}`;
+  } catch (e) {
+    return `${w} caught ${e instanceof TypeError}`;
+  }
+}
+function c2(o: any, w: string): string {
+  try {
+    const r = o as R2;
+    return `${w} ok ${r.a} ${r.d}`;
+  } catch (e) {
+    return `${w} caught ${e instanceof TypeError}`;
+  }
+}
+function c3(o: any, w: string): string {
+  try {
+    const r = o as R3;
+    return `${w} ok ${r.a} ${r.h}`;
+  } catch (e) {
+    return `${w} caught ${e instanceof TypeError}`;
+  }
+}
+function c4(o: any, w: string): string {
+  try {
+    const r = o as R4;
+    return `${w} ok ${r.a} ${r.f.length}`;
+  } catch (e) {
+    return `${w} caught ${e instanceof TypeError}`;
+  }
+}
+function top(o: any, w: string): string {
+  try {
+    const t = o as Top;
+    return `${w} ok ${t.id} ${t.mid.leaf.v} ${t.mid.tag}`;
+  } catch (e) {
+    return `${w} caught ${e instanceof TypeError}`;
+  }
+}
+const b2: any = { a: "str", d: "x" };
+// Before any value fits.
+console.log(c2(b2, "b2 first"));
+const g1: any = { a: 1, g: { n: 1, s: "s" } };
+const b1: any = { a: "str", g: { n: 1, s: "s" } };
+const b1g: any = { a: 1, g: { n: "one", s: "s" } };
+const g2: any = { a: 2, d: "x" };
+const b2d: any = { a: 2, d: "z" };
+const g3: any = { a: 3, h: "t" };
+const b3: any = { a: "str", h: 1 };
+const b3h: any = { a: 3, h: true };
+const g4: any = { a: 4, b: "b", c: true, e: 0, f: ["x"] };
+const b4: any = { a: "str", b: "b", c: true, e: 0, f: ["x"] };
+const b4f: any = { a: 4, b: "b", c: true, e: 0, f: "nope" };
+const good: any = { id: 1, mid: { leaf: { v: 2 }, tag: "m" } };
+const deep: any = { id: 1, mid: { leaf: { v: "x" }, tag: "m" } };
+const tag: any = { id: 1, mid: { leaf: { v: 2 }, tag: "q" } };
+const miss: any = { id: 1, mid: { tag: "m" } };
+for (let i = 0; i < 2; i++) {
+  console.log(c1(g1, "g1"), "|", c1(b1, "b1"), "|", c1(b1g, "b1g"));
+  console.log(c2(g2, "g2"), "|", c2(b2, "b2"), "|", c2(b2d, "b2d"));
+  console.log(c3(g3, "g3"), "|", c3(b3, "b3"), "|", c3(b3h, "b3h"));
+  console.log(c4(g4, "g4"), "|", c4(b4, "b4"), "|", c4(b4f, "b4f"));
+  console.log(top(good, "good"), "|", top(deep, "deep"), "|", top(tag, "tag"), "|", top(miss, "miss"));
+  console.log(top(new TopBad(), "class"));
+}
+console.log("end");

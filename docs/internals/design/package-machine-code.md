@@ -481,7 +481,9 @@ generated from the table and checked against it.
   `velt_rt_check_cpu`) runs first in `velt_main` and does the start-up check in Velt
   (std/lang/cpu: CPUID and XGETBV on x86-64, `getauxval`, `sysctlbyname` or
   `IsProcessorFeaturePresent` on arm64, `VELT_CPU_DISABLE` and `VELT_SIMD_DISABLE`, the message).
-  The driver fills in what the build needs (`velt_simd_cpu_required()`, `--cpu`).
+  The driver fills in what the build needs (`velt_simd_cpu_required()`, `--cpu`). The detection,
+  the variables and the message are std/lang/hooks/cpu_found.velt's prebuilt hooks, so a build
+  links their object, compiled for the baseline CPU, rather than compiling them into every program.
   `velt_rt/src/cpu.rs` is deleted and no runtime code replaces it (#2196): the word is the
   compiler's (`velt_simd_cpu_word_set` / `velt_simd_cpu_word`; under LLVM one `linkonce_odr`
   global per program), CPUID and XGETBV are the existing intrinsics, and Cranelift, which has no

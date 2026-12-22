@@ -5,6 +5,7 @@
 // the client asks for it (h2/).
 
 import { TcpStream } from "velt/net";
+import { WebSocketKeepAlive } from "velt/net/websocket";
 import { AbortSignal, catchPanic, PanicError } from "velt/task";
 import { closeFailedSocket } from "../websocket/failed";
 import { statusText } from "velt/net/http";
@@ -26,12 +27,18 @@ export const IDLE_MS: number = 5000;
 /// `requestTimeout`).
 export const HEADERS_MS: number = 60000;
 export const REQUEST_MS: number = 300000;
+/// How long a connection waits for its next request before its empty buffers may go back to the
+/// allocator, and how far ahead the timer of its waits is armed while it holds them: they go
+/// between `RELEASE_MS` and `CHECK_MS` after its last request.
+const RELEASE_MS: i64 = 1000;
+const CHECK_MS: i64 = 2500;
 
-/// The time limits of a request.
+/// The time limits of a request, and what watches the server's WebSockets.
 export struct Limits {
   headMs: i64;
   requestMs: i64;
   maxHeaders: i64;
+  webSockets: WebSocketKeepAlive | null;
 }
 
 export async function connection<E>(
@@ -60,6 +67,7 @@ export async function connection<E>(
   const parser = new Parser(maxHead, maxBody, limits.maxHeaders);
   const req = new Http1Request(parser, conn, idle, limits.requestMs);
   const res = new Http1Response(conn, stopped, req.head, req.watch);
+  res.webSockets = limits.webSockets;
   let open = true;
   let rejected = false;
   // When the head being read began to arrive (`Date.now()`), or -1 between requests.
@@ -68,6 +76,10 @@ export async function connection<E>(
   let first = true;
   // One timer for the waits for the next request and for the rest of a head.
   const waits = new ReadDeadline();
+  // What `catchPanic` runs for each request, made once: every request of the connection is read
+  // into `req` and answered through `res`.
+  const run = async () => await handler(req, res);
+  const ran = () => req.watch.handlerWaits(res);
   try {
     while (open) {
       const n = parser.readFrom(conn);
@@ -76,11 +88,41 @@ export async function connection<E>(
       }
       if (n == 0) {
         // The idle timeout, but no later than the head's deadline.
-        let deadline = (Date.now() as i64) + idle;
+        const waitStart = Date.now() as i64;
+        let deadline = waitStart + idle;
         if (headStart >= 0 && headStart + limits.headMs < deadline) {
           deadline = headStart + limits.headMs;
         }
-        if (!(await waits.readable(conn, deadline, stopped))) {
+        // A buffer with nothing left in it goes back to the allocator once the connection was
+        // quiet for `RELEASE_MS`, and its next request takes one again. Not at once: a busy
+        // connection would give its buffers back and take them again for every request. Nor on
+        // a timer of its own: the one timer of the connection's waits is armed no further than
+        // `CHECK_MS` ahead, and whenever it fires during a wait that was quiet for long enough,
+        // the buffers go. A busy connection re-arms it every `CHECK_MS`, as it re-arms it for
+        // the idle timeout anyway; a quiet one gives its buffers back within `CHECK_MS`.
+        let wake = deadline;
+        if ((parser.canIdle() || res.out.canIdle()) && waitStart + CHECK_MS < deadline) {
+          wake = waitStart + CHECK_MS;
+        }
+        // `waits.readable`, written out: a wake polls the socket's wait directly.
+        const armed = waits.armedFor(wake, stopped);
+        let input = armed != null && (await conn.readableWithin(-1, armed));
+        if (
+          input ||
+          wake == deadline ||
+          stopped.aborted ||
+          (Date.now() as i64) - waitStart < RELEASE_MS
+        ) {
+          // Input, or a timer that fired too early for the buffers to go: wait on, until
+          // `wake` at the latest.
+          input = input || (await waits.slow(conn, wake, stopped));
+        }
+        if (!input && wake < deadline && !stopped.aborted) {
+          parser.idle(req.head);
+          res.out.idle();
+          input = await waits.readable(conn, deadline, stopped);
+        }
+        if (!input) {
           if (headStart >= 0 && Date.now() >= headStart + limits.headMs && !stopped.aborted) {
             res.begin(false, true);
             res.status(408);
@@ -125,10 +167,7 @@ export async function connection<E>(
             // A panic in the handler is this request's failure, not the server's (#2008). The
             // handler runs in `catchPanic`'s own poll, and the watch learns when it ran up to its
             // first wait or to its end.
-            await catchPanic(
-              async () => await handler(req, res),
-              () => req.watch.handlerWaits(res),
-            );
+            await catchPanic(run, ran);
           } catch (e) {
             failed = true;
             if (req.bodyTooLarge() || req.timedOut() || req.bodyMalformed()) {

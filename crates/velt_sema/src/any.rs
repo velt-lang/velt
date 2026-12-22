@@ -606,7 +606,13 @@ impl Ctx<'_> {
         if let Some(a) = &mut self.any {
             a.members = true;
         }
-        if self.units_stage == crate::units::Stage::Std {
+        // std's bodies in one context too, before std's end is marked (`Ctx::both_std_end`).
+        let std_bodies = match self.units_stage {
+            crate::units::Stage::Std => true,
+            crate::units::Stage::Both => self.units && self.both_std_end == 0,
+            crate::units::Stage::App => false,
+        };
+        if std_bodies {
             self.unit_sums.member_readers.note(by);
         }
     }

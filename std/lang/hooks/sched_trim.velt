@@ -1,0 +1,54 @@
+// velt/lang/hooks (internal): a worker going to sleep for a while (sched_park.velt `park`) gives
+// the memory its tasks freed back to the system. mimalloc returns an emptied page only from within
+// its own calls on that thread, so a worker asleep keeps what was freed last resident: an idle
+// server whose connections gave their buffers back (packages/http-server), a burst's objects.
+
+import { noInline } from "velt/lang/intrinsics";
+import { BLOCK_TRIMS, blockTrim } from "#heap-c";
+import * as sl from "./sched_sleep";
+
+/** A sleep at least this long (or one without a timer) gives the memory back first. */
+const TRIM_SLEEP_MS: i64 = 1000;
+/** At most once in this long per worker: a worker woken often by input sleeps without a timer. */
+const TRIM_EVERY_NS: u64 = 1000000000;
+
+/** When this thread last gave its memory back (`sl.clock()`), 0 before the first time. */
+const TRIMMED = new ThreadLocal<u64>(0);
+
+/**
+ * The worker is about to sleep with nothing to run for `timeout` ms (-1: until woken): the sleep
+ * to take, after a `trim` when it is long. Not when a foreign loop (`hosted`) does the waiting: a
+ * cut sleep would be a timer of the host's, which a JS host counts as work still to come (a
+ * Worker's `waitUntil`). Not where the allocator has nothing to give back (WebAssembly).
+ */
+export function beforeSleep(timeout: i64, hosted: bool): i64 {
+  if (!BLOCK_TRIMS || hosted || (timeout >= 0 && timeout < TRIM_SLEEP_MS)) {
+    return timeout;
+  }
+  const cut = trim();
+  return cut >= 0 && (timeout < 0 || cut < timeout) ? cut : timeout;
+}
+
+/**
+ * The worker is about to sleep with nothing to run, until woken or for at least `TRIM_SLEEP_MS`:
+ * its emptied pages go back to the system, at most once a second. When the last time was less
+ * than a second ago, the sleep is cut to end when the next may run (the result, in ms; -1: not
+ * cut): what was freed since, such as a burst of connections that just closed, would otherwise
+ * stay resident for as long as the worker sleeps.
+ */
+@noInline
+export function trim(): i64 {
+  const now = sl.clock();
+  const last = TRIMMED.get();
+  if (last === 0) {
+    // The first time: a second from now at the earliest, so a short program never trims.
+    TRIMMED.set(now === 0 ? 1 : now);
+    return -1;
+  }
+  if (now - last < TRIM_EVERY_NS) {
+    return ((TRIM_EVERY_NS - (now - last)) / 1000000 + 1) as i64;
+  }
+  TRIMMED.set(now);
+  blockTrim();
+  return -1;
+}

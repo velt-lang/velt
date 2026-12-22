@@ -111,7 +111,11 @@ impl FnCx<'_, '_> {
                 iface_names(self.cx, i, &mut names);
                 for d in (0..self.cx.info.len() as u32).map(DefId) {
                     if let Some(x) = self.cx.iface(d) {
-                        if !self.cx.scopes[x.module].is_std && self.cx.iface_extends_def(d, i, 0) {
+                        // Not one the program makes no value of (`crate::never_made`).
+                        if !self.cx.scopes[x.module].is_std
+                            && self.cx.iface_extends_def(d, i, 0)
+                            && !self.cx.never_made(d)
+                        {
                             iface_names(self.cx, d, &mut names);
                         }
                         continue;

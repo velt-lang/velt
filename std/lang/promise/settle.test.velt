@@ -1,8 +1,7 @@
 // velt/lang/promise (internal): tests of settling on a thread that polls no task (settle.velt: the
 // id `velt_sched_task_id` gives there is 0): the awaiter gets a value of its own, whatever the
 // thread does with it afterwards. And an executor that panics, caught: its process's leak check
-// sees nothing of its promise left (where calls have no cleanup pads, Windows debug builds, the
-// frames the panic unwound keep what they own, and the check says so: plan.velt `leakedBlocks`).
+// sees nothing of its promise left (the frames the panic unwound drop what they own).
 import { describe, expect, it } from "velt/test";
 import { Ptr, export as cExport } from "velt/ffi";
 import {

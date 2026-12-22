@@ -1,0 +1,197 @@
+// velt/lang/hooks (internal): for tests only, hand-built counted objects of two cycle-capable types
+// for the cycle collector's tests (cycles*.test.velt). An object is a count word, a kind word (1:
+// its type has a dispose) and three strong reference fields (0: none); `release` is the release
+// sequence lowering emits for a cycle-capable type (rt_abi.md "Count word"), and `traceObj`,
+// `disposeObj`, `dropFields` and `freeObj` the glue its descriptor holds. Glue written in Velt
+// takes 64-bit words where the compiler's takes pointers, which is the same call on a 64-bit
+// target only: these tests run natively.
+
+import { addressCall3, fnAddress, rawAlloc, rawFree } from "velt/lang/intrinsics";
+import { cycleRelease, cycleTableSet } from "./cycles";
+import { RC_BUFFERED, RC_COUNT, alloc, ld, ld64, st, st64 } from "./weak_mem";
+
+const SIZE: usize = 40;
+
+/** Test objects made and not yet freed, and disposes run, on every thread. */
+const LIVE = new Atomic<i64>(0);
+const DISPOSED = new Atomic<u64>(0);
+
+/** The descriptors of the two types. */
+const DESC = new Atomic<u64>(0);
+const DESC_DISPOSING = new Atomic<u64>(0);
+
+/** An object every dispose stores its object into (to resurrect a member), or 0. */
+const KEEPER = new Atomic<u64>(0);
+/** Whether every dispose clears its object's field 0 (a cleanup like `this.parent = null`). */
+const CLEARS = new Atomic<u64>(0);
+
+export function live(): i64 {
+  return LIVE.load();
+}
+
+export function disposed(): u64 {
+  return DISPOSED.load();
+}
+
+/** Sets up the descriptors and the program's table (once: the table is the process's). */
+export function setUp(): void {
+  if (DESC.load() !== 0) {
+    return;
+  }
+  const d = descriptor(fnAddress(traceObj), 0);
+  const dd = descriptor(fnAddress(traceDisposing), fnAddress(disposeObj));
+  const a = fnAddress(traceObj);
+  const b = fnAddress(traceDisposing);
+  const table = alloc(32);
+  st(table, a < b ? a : b);
+  st(table + 8, a < b ? d : dd);
+  st(table + 16, a < b ? b : a);
+  st(table + 24, a < b ? dd : d);
+  cycleTableSet(table, 2);
+  DESC.store(d as u64);
+  DESC_DISPOSING.store(dd as u64);
+}
+
+function descriptor(trace: usize, dispose: usize): usize {
+  const d = alloc(32);
+  st(d, trace);
+  st(d + 8, dispose);
+  st(d + 16, fnAddress(dropFields));
+  st(d + 24, fnAddress(freeObj));
+  return d;
+}
+
+/** A new object (count 1) holding `a`, `b` and `c` (references it takes over; 0: none). */
+export function newObj(a: usize, b: usize, c: usize): usize {
+  return make(0, a, b, c);
+}
+
+/** A new object of the type with a dispose (it counts its runs, and may resurrect). */
+export function disposing(a: usize, b: usize, c: usize): usize {
+  return make(1, a, b, c);
+}
+
+function make(kind: usize, a: usize, b: usize, c: usize): usize {
+  const block = rawAlloc(SIZE);
+  st64(block, 1);
+  st(block + 8, kind);
+  st(block + 16, a);
+  st(block + 24, b);
+  st(block + 32, c);
+  LIVE.add(1);
+  return block + 8;
+}
+
+function isDisposing(o: usize): bool {
+  return ld(o) === 1;
+}
+
+function descOf(o: usize): usize {
+  return (isDisposing(o) ? DESC_DISPOSING.load() : DESC.load()) as usize;
+}
+
+function traceOf(o: usize): usize {
+  return isDisposing(o) ? fnAddress(traceDisposing) : fnAddress(traceObj);
+}
+
+export function field(o: usize, i: usize): usize {
+  return ld(o + 8 + i * 8);
+}
+
+/** Stores `v` (a reference given up; 0: none) in field `i` of `o`, releasing the old one. */
+export function setField(o: usize, i: usize, v: usize): void {
+  const old = field(o, i);
+  st(o + 8 + i * 8, v);
+  if (old !== 0) {
+    release(old);
+  }
+}
+
+/** `count += 1`; `o`. */
+export function retain(o: usize): usize {
+  st64(o - 8, ld64(o - 8) + 1);
+  return o;
+}
+
+/** The count proper. */
+export function count(o: usize): u64 {
+  return ld64(o - 8) & RC_COUNT;
+}
+
+export function isBuffered(o: usize): bool {
+  return (ld64(o - 8) & RC_BUFFERED) !== 0;
+}
+
+/** The release sequence of a cycle-capable type. */
+export function release(o: usize): void {
+  const c = ld64(o - 8);
+  if ((c as i64) > ((RC_BUFFERED + 1) as i64)) {
+    st64(o - 8, c - 1);
+  } else if (c === 1 || cycleRelease(o, descOf(o))) {
+    if (isDisposing(o)) {
+      disposeObj(o as u64);
+    }
+    dropFields(o as u64);
+    freeObj(o as u64);
+  }
+}
+
+/** The plain type's trace glue. */
+export function traceObj(obj: usize, visit: usize, ctx: usize): void {
+  for (let i: usize = 0; i < 3; i++) {
+    const f = field(obj, i);
+    if (f !== 0) {
+      // SAFETY: `visit` is the collector's callback, taking its context, a child and its glue.
+      unsafe {
+        addressCall3(visit, ctx, f, traceOf(f));
+      }
+    }
+  }
+}
+
+/** The disposing type's trace glue (another address, so another descriptor). */
+export function traceDisposing(obj: usize, visit: usize, ctx: usize): void {
+  traceObj(obj, visit, ctx);
+}
+
+/** The dispose glue: counts, and stores the object in `KEEPER`'s field 0 when one is set. */
+export function disposeObj(o: u64): void {
+  DISPOSED.add(1);
+  if (CLEARS.load() !== 0) {
+    setField(o as usize, 0, 0);
+  }
+  const k = KEEPER.load() as usize;
+  if (k !== 0) {
+    setField(k, 0, retain(o as usize));
+  }
+}
+
+/** The field drop glue. */
+export function dropFields(o: u64): void {
+  for (let i: usize = 0; i < 3; i++) {
+    const f = field(o as usize, i);
+    if (f !== 0) {
+      st(o as usize + 8 + i * 8, 0);
+      release(f);
+    }
+  }
+}
+
+/** The free glue. */
+export function freeObj(o: u64): void {
+  // SAFETY: a block `make` made, freed once.
+  unsafe {
+    rawFree(o as usize - 8, SIZE);
+  }
+  LIVE.sub(1);
+}
+
+/** Makes `k` the object every dispose stores its object into (0: none). */
+export function keepIn(k: usize): void {
+  KEEPER.store(k as u64);
+}
+
+/** Makes every dispose clear its object's field 0 (`on`), or not. */
+export function clearsInDispose(on: bool): void {
+  CLEARS.store(on ? 1 : 0);
+}

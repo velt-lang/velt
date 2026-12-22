@@ -89,3 +89,13 @@ fn release_builds_through_llvm_for_a_sample() {
     // A debug build names no backend.
     assert!(release_backend(None, &goldens[0]).is_empty());
 }
+
+/// json_pad_keeps_its_panic.velt checks a release build through LLVM only (#5310: Windows x64's
+/// funclets): its path keeps it in the sample on every run, so a rename must keep it there too.
+#[test]
+fn a_cleanup_pad_s_panic_golden_builds_through_llvm() {
+    let rel = "tests/golden/std/json_pad_keeps_its_panic.velt";
+    assert!(through_llvm(rel, None));
+    assert!(through_llvm(&rel.replace('/', "\\"), None));
+    assert!(release_backend(Some("release"), rel).is_empty());
+}

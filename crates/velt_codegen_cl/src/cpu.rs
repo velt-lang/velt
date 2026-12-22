@@ -462,19 +462,24 @@ mod tests {
     #[test]
     fn std_checks_the_same_features() {
         // std's start-up check (std/lang/cpu/check.velt) names the bits in this order
-        // (`X86_NAMES`, `ARM_NAMES`) and knows the levels by these masks (`missingMessage`).
+        // (`namesOf`: arm64's literal, then x86's) and knows the levels by these masks
+        // (`missingMessage`).
         let check = include_str!("../../../std/lang/cpu/check.velt");
-        let literal = |constant: &str| -> Vec<&str> {
-            let at = check
-                .find(&format!("export const {constant}: string ="))
-                .expect(constant);
-            let from = &check[at..][check[at..].find('"').expect("its literal") + 1..];
-            from[..from.find('"').expect("its end")]
-                .split(',')
-                .collect()
+        let at = check.find("export function namesOf(").expect("namesOf");
+        let body = &check[at..at + check[at..].find("\n}\n").expect("its end")];
+        let lists: Vec<Vec<&str>> = (body.split('"').skip(1).step_by(2))
+            .map(|l| {
+                l.strip_suffix("\\0")
+                    .expect("NUL-terminated")
+                    .split(',')
+                    .collect()
+            })
+            .collect();
+        let [arm, x86] = &lists[..] else {
+            panic!("two lists: {lists:?}")
         };
         let ours: Vec<&str> = X86_FEATURES.iter().map(|(n, _)| *n).collect();
-        assert_eq!(literal("X86_NAMES"), ours);
+        assert_eq!(x86, &ours);
         // And the one feature table's names, in word order (velt_common `cpu_features`).
         let mut x86: Vec<velt_common::cpu_features::CpuFeature> =
             (velt_common::cpu_features::CpuFeature::ALL.iter().copied())
@@ -483,7 +488,7 @@ mod tests {
         x86.sort_by_key(|f| f.raw_bit());
         let table: Vec<&str> = x86.iter().map(|f| f.check_name()).collect();
         assert_eq!(ours, table);
-        assert_eq!(literal("ARM_NAMES")[0], ARM_FEATURES[0].0);
+        assert_eq!(arm[0], ARM_FEATURES[0].0);
         let masks =
             format!("need == {X86_V2:#x} ? 2 : need == {X86_V3:#x} ? 3 : need == {X86_V4:#x} ? 4");
         assert!(check.contains(&masks), "{masks}");

@@ -1,0 +1,29 @@
+// The part of the server that builds on Velt today: the client build's files and the JSON API,
+// without sigx (no documents, no server functions). For trying `velt dev` and measuring until the
+// sigx gaps listed in README.md are closed.
+import { readFile } from "velt/fs";
+import { resolveUnder, serve, serveFile } from "http-server";
+import { api } from "../src/server/api";
+
+const IMMUTABLE: [string, string][] = [["cache-control", "public, max-age=31536000, immutable"]];
+
+async function main() {
+  const clientDir = process.env.CLIENT_DIR ?? "dist/client";
+  const port = parseInt(process.env.PORT ?? "3000", 10);
+  const host = process.env.HOST ?? "127.0.0.1";
+  const server = await serve({ port, host }, async (req: Request): Promise<Response> => {
+    const path = new URL(req.url).pathname;
+    if (path.startsWith("/assets/")) {
+      const file = await resolveUnder(clientDir, path);
+      if (file != null) {
+        return await serveFile(req, file, { headers: IMMUTABLE });
+      }
+      return new Response("not found", { status: 404 });
+    }
+    if (path.startsWith("/api/")) {
+      return await api(req, path);
+    }
+    return new Response("documents need the sigx server (server/main.velt)", { status: 501 });
+  });
+  console.log(`listening on http://${host}:${server.port}`);
+}

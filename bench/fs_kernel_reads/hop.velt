@@ -1,0 +1,82 @@
+// Kernel file reads next to a busy task (#5066): the cost of an async readFile next to a CPU-bound
+// task (LATE=1: always behind its schedule, `sleep(0)` each tick). Run by rows.sh.
+// A task behind its 20 Hz schedule does UNITS of work per tick (BUSY=0: no such task); another
+// task reads a small file READS times in a row once a second, ROUNDS times. Prints each round's
+// time, the median and max, and how many busy ticks ran during a round (TURNS).
+import { readFile } from "velt/fs";
+
+function work(n: number): number {
+  let s = 0;
+  for (let i = 0; i < n; i++) {
+    s += Math.sqrt(i + (s % 7));
+  }
+  return s;
+}
+
+function envNum(name: string, d: number): number {
+  const v = parseInt(process.env[name] ?? "");
+  return v >= 0 ? v : d;
+}
+
+let done = false;
+let ticksNow = 0;
+
+async function busy(units: number) {
+  let sink = 0;
+  let due = performance.now();
+  let ticks = 0;
+  while (!done) {
+    sink += work(units);
+    ticks++;
+    ticksNow++;
+    due += 50;
+    const wait = envNum("LATE", 0) > 0 ? 0 : due - performance.now();
+    await sleep(wait > 0 ? Math.ceil(wait) as i64 : 0);
+  }
+  console.log(`busy ticks ${ticks} ${sink > 0}`);
+}
+
+async function reader(rounds: number, reads: number, path: string) {
+  const all: number[] = [];
+  const turns: number[] = [];
+  for (let r = 0; r < rounds; r++) {
+    await sleep(1000);
+    const t0 = performance.now();
+    const k0 = ticksNow;
+    let n = 0;
+    for (let i = 0; i < reads; i++) {
+      const s = await readFile(path);
+      n += s.length;
+    }
+    const ms = performance.now() - t0;
+    all.push(ms);
+    turns.push(ticksNow - k0);
+    console.log(`round ${r} ${reads} reads ${ms.toFixed(1)} ms (${n > 0})`);
+  }
+  all.sort((a, b) => a - b);
+  turns.sort((a, b) => a - b);
+  console.log(`TURNS median ${turns[Math.trunc(turns.length / 2)]} min ${turns[0]} max ${turns[turns.length - 1]}`);
+  console.log(`RESULT median ${all[Math.trunc(all.length / 2)].toFixed(1)} max ${all[all.length - 1].toFixed(1)}`);
+  done = true;
+}
+
+// the work per tick: the fastest of 20 tries of 100000 units, scaled to 10 ms (a shared core makes
+// the slower ones slow); UNITS overrides it (the throttled run takes the unthrottled run's figure)
+let best = 1e9;
+let cal = 0;
+for (let i = 0; i < 20; i++) {
+  const c0 = performance.now();
+  cal += work(100000);
+  const ms = performance.now() - c0;
+  if (ms < best) {
+    best = ms;
+  }
+}
+const units = envNum("UNITS", 0) > 0 ? envNum("UNITS", 0) : Math.floor(100000 * 10 / best);
+const path = process.env["HOP_FILE"] ?? "/proc/self/stat";
+console.log(`10 ms of work = ${units} units (${cal > 0}) file ${path}`);
+const b = envNum("BUSY", 1) > 0 ? busy(units) : null;
+await reader(envNum("ROUNDS", 20), envNum("READS", 15), path);
+if (b != null) {
+  await b;
+}

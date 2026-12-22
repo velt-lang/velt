@@ -21,22 +21,31 @@ export class ReadDeadline {
 
   /**
    * Waits until `conn` may have input: true, or false once `deadline` (a `Date.now()` time;
-   * `NO_DEADLINE`: none) passed or `stop` was aborted.
+   * `NO_DEADLINE`: none) passed or `stop` was aborted. A connection's read loop writes it out
+   * instead, as `(s != null && (await conn.readableWithin(-1, s))) || (await waits.slow(...))`
+   * with `s = waits.armedFor(deadline, stop)`, so a wake polls the socket's wait directly, not
+   * this frame too.
    */
   async readable(conn: TcpStream, deadline: i64, stop: AbortSignal): Promise<bool> {
-    // The timer armed fires no later than `deadline`: wait on it (aborted already, by itself or
-    // by `stop`, the wait ends at once and the slow path tells which).
-    const s = this.signal;
-    if (s != null && this.armed <= deadline && this.stop === stop) {
-      if (await conn.readableWithin(-1, s)) {
-        return true;
-      }
+    const s = this.armedFor(deadline, stop);
+    if (s != null && (await conn.readableWithin(-1, s))) {
+      return true;
     }
     return await this.slow(conn, deadline, stop);
   }
 
-  /// `readable` when the timer armed cannot serve: re-armed for `deadline`.
-  private async slow(conn: TcpStream, deadline: i64, stop: AbortSignal): Promise<bool> {
+  /**
+   * The signal of the timer armed when it fires no later than `deadline` (with `stop`): a wait
+   * on it serves; aborted already, by itself or by `stop`, the wait ends at once and `slow`
+   * tells which. Null when it can't serve: `slow` re-arms it.
+   */
+  armedFor(deadline: i64, stop: AbortSignal): AbortSignal | null {
+    const s = this.signal;
+    return s != null && this.armed <= deadline && this.stop === stop ? s : null;
+  }
+
+  /// `readable` when the timer armed cannot serve or its wait ended: re-armed for `deadline`.
+  async slow(conn: TcpStream, deadline: i64, stop: AbortSignal): Promise<bool> {
     while (!stop.aborted) {
       if (deadline == NO_DEADLINE) {
         return await conn.readableWithin(-1, stop);

@@ -20,6 +20,7 @@ use velt_vir::vir;
 use crate::abi::{make_signature, validate_aggregates};
 use crate::cache::{compile_one, CacheStats, CodeCache};
 use crate::debug_info::FunctionLines;
+use crate::eh_pads;
 use crate::function::{translate_function, LibFunction, Target, Translation};
 use crate::parallel;
 use crate::unwind::FunctionUnwind;
@@ -68,6 +69,8 @@ pub(crate) struct Declarations {
     /// `velt_eh_resume` calls, if the program has cleanup pads.
     pub unwinds: bool,
     pub unwind_resume: Option<FuncId>,
+    /// Calls with an unwind edge are plain calls and a check (Windows x64, eh_pads.rs).
+    pub seh_pads: Option<crate::eh_pads::SehPads>,
 }
 
 /// How `build_module` names and links the program's functions.
@@ -199,7 +202,12 @@ pub(crate) fn build_module_cached<M: Module>(
             Some(info) if seh && func.stops_unwind => {
                 unwind.push(crate::eh_seh::stop_unwind(module, &mut stopper, info)?);
             }
-            info => unwind.extend(info),
+            // With cleanup pads on Windows x64, their handler (eh_pads.rs).
+            Some(info) => {
+                let (pads, code) = (decls.seh_pads, &compiled.code);
+                unwind.push(eh_pads::with_pads(pads, code, info)?);
+            }
+            None => {}
         }
         lines.extend(compiled.lines);
         Ok(())
@@ -338,7 +346,7 @@ pub(crate) fn declare_all<M: Module>(
     let (mut tls, mut tls_keys) = (FxHashMap::default(), FxHashMap::default());
     let (mut eh, mut eh_try, mut eh_unwind) = (None, None, vec![]);
     let mut eh_catches = None;
-    let mut unwind_resume = None;
+    let (mut unwind_resume, mut has_pads) = (None, false);
     // `velt_simd_cpuid` and `velt_simd_xgetbv` on x86-64: functions this module defines (cpuid.rs).
     let mut asks: [Option<FuncId>; 2] = [None, None];
     let used = crate::externs::used(program);
@@ -380,8 +388,10 @@ pub(crate) fn declare_all<M: Module>(
             continue;
         }
         // Continuing an unwind from a cleanup pad: emitted in place (function/terminator.rs),
-        // as a call of `_Unwind_Resume` where calls unwind.
+        // as a call of `_Unwind_Resume` where calls unwind (of `RaiseException` on Windows x64,
+        // declared after the externs: eh_pads.rs).
         if velt_vir::eh::is_resume(&e.symbol) {
+            has_pads = true;
             if unwind_resume.is_none() && crate::eh::catches(module) {
                 let sig = make_signature(call_conv, &[vir::Ty::Ptr], vir::Ty::Unit)?;
                 let id = module
@@ -476,6 +486,7 @@ pub(crate) fn declare_all<M: Module>(
             Linkage::Import,
         )?));
     }
+    let seh_pads = crate::eh_pads::declare(module, call_conv, has_pads, &mut eh_unwind)?;
     let mut statics = Vec::with_capacity(program.statics.len());
     for (i, s) in program.statics.iter().enumerate() {
         // A static atomic's word, in a `velt dev` version: the session's (dev/mod.rs), so
@@ -525,6 +536,7 @@ pub(crate) fn declare_all<M: Module>(
         eh_unwind,
         unwinds: crate::eh::catches(module),
         unwind_resume,
+        seh_pads,
     };
     Ok((decls, defs))
 }

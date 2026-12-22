@@ -1,0 +1,96 @@
+velt 1 /small 1 41450.57 1.48ms 2.31ms 23.9 5.4 5.4 1 wrk:1-3 
+velt 1 /small 2 46227.94 1.36ms 1.67ms 21.6 5.4 5.4 1 wrk:1-3 
+velt 1 /small 3 37869.01 1.53ms 3.29ms 26.2 5.4 5.4 1 wrk:1-3 
+node 1 /small 1 15693.69 3.66ms 15.23ms 63.3 150.7 150.7 1 wrk:1-3 
+node 1 /small 2 15927.92 3.57ms 8.57ms 62.4 182.6 182.6 1 wrk:1-3 
+node 1 /small 3 13948.53 3.92ms 15.35ms 71.0 182.8 182.8 1 wrk:1-3 
+bun 1 /small 1 14216.85 4.45ms 9.72ms 70.1 36.5 36.5 1 wrk:1-3 
+bun 1 /small 2 16006.06 3.81ms 7.88ms 62.1 36.5 36.5 1 wrk:1-3 
+bun 1 /small 3 18301.52 3.10ms 7.59ms 54.3 36.0 36.0 1 wrk:1-3 
+velt 2 /small 1 80220.39 764.00us 1.87ms 24.8 9.1 4.5 2 wrk:2-3 
+velt 2 /small 2 80247.29 777.00us 1.76ms 24.7 9.0 4.5 2 wrk:2-3 
+velt 2 /small 3 78726.25 803.00us 1.43ms 25.2 9.0 4.5 2 wrk:2-3 
+node 2 /small 1 26321.80 2.25ms 12.20ms 75.6 272.7 90.9 3 wrk:2-3 
+node 2 /small 2 23421.29 2.52ms 9.58ms 84.7 302.5 100.8 3 wrk:2-3 
+node 2 /small 3 25350.24 2.22ms 11.86ms 78.4 331.0 110.3 3 wrk:2-3 
+bun 2 /small 1 37051.96 1.60ms 4.02ms 53.6 75.1 37.6 2 wrk:2-3 
+bun 2 /small 2 40678.59 1.53ms 3.69ms 48.8 75.5 37.7 2 wrk:2-3 
+bun 2 /small 3 35416.57 1.66ms 4.16ms 56.0 74.4 37.2 2 wrk:2-3 
+velt 3 /small 1 138864.57 350.00us 798.00us 19.2 12.1 4.0 3 wrk:3-3 
+velt 3 /small 2 147119.53 330.00us 0.96ms 17.7 12.4 4.1 3 wrk:3-3 
+velt 3 /small 3 71096.05 443.00us 1.68ms 22.8 12.5 4.2 3 wrk:3-3 
+node 3 /small 1 42941.92 1.33ms 7.80ms 68.9 479.4 119.9 4 wrk:3-3 
+node 3 /small 2 49089.01 1.10ms 4.70ms 60.3 517.4 129.4 4 wrk:3-3 
+node 3 /small 3 44588.20 1.31ms 6.40ms 66.3 524.9 131.2 4 wrk:3-3 
+bun 3 /small 1 52988.71 1.10ms 3.22ms 56.3 114.1 38.0 3 wrk:3-3 
+bun 3 /small 2 54562.85 1.05ms 3.45ms 54.3 114.6 38.2 3 wrk:3-3 
+bun 3 /small 3 61432.41 1.02ms 2.59ms 48.4 114.1 38.0 3 wrk:3-3 
+velt 4 /small 1 134276.56 261.00us 7.26ms 18.9 15.5 3.9 4 wrk:0-3 shared 
+velt 4 /small 2 137390.68 268.00us 6.85ms 18.5 15.3 3.8 4 wrk:0-3 shared 
+velt 4 /small 3 132949.90 259.00us 6.68ms 19.0 15.6 3.9 4 wrk:0-3 shared 
+node 4 /small 1 49401.79 1.10ms 6.68ms 60.2 563.4 112.7 5 wrk:0-3 shared 
+node 4 /small 2 50078.09 1.11ms 5.95ms 58.9 663.5 132.7 5 wrk:0-3 shared 
+node 4 /small 3 46227.75 1.22ms 6.04ms 64.6 706.0 141.2 5 wrk:0-3 shared 
+bun 4 /small 1 65871.19 0.90ms 3.84ms 48.5 155.2 38.8 4 wrk:0-3 shared 
+bun 4 /small 2 76704.18 770.00us 3.07ms 42.0 155.3 38.8 4 wrk:0-3 shared 
+bun 4 /small 3 71095.59 813.00us 3.42ms 45.1 153.8 38.4 4 wrk:0-3 shared 
+velt 1 /table 1 1683.07 39.25ms 44.44ms 591.9 6.8 6.8 1 wrk:1-3 
+velt 1 /table 2 1980.34 30.79ms 39.21ms 502.5 7.2 7.2 1 wrk:1-3 
+velt 1 /table 3 1811.65 33.60ms 51.03ms 549.7 7.2 7.2 1 wrk:1-3 
+node 1 /table 1 132.64 260.30ms 930.65ms 7547.0 119.2 119.2 1 wrk:1-3   Socket errors: connect 0, read 0, write 0, timeout 31 
+node 1 /table 2 174.88 233.17ms 1.07s 5707.8 127.9 127.9 1 wrk:1-3   Socket errors: connect 0, read 0, write 0, timeout 36 
+node 1 /table 3 187.75 214.34ms 918.52ms 5321.6 131.5 131.5 1 wrk:1-3   Socket errors: connect 0, read 0, write 0, timeout 37 
+bun 1 /table 1 160.37 346.70ms 833.67ms 6229.0 47.7 47.7 1 wrk:1-3 
+bun 1 /table 2 181.14 311.13ms 563.41ms 5501.7 47.2 47.2 1 wrk:1-3 
+bun 1 /table 3 160.34 375.84ms 657.03ms 6220.4 47.3 47.3 1 wrk:1-3 
+velt 2 /table 1 3967.58 16.29ms 23.08ms 500.7 12.0 6.0 2 wrk:2-3 
+velt 2 /table 2 3686.96 16.85ms 24.68ms 539.0 12.0 6.0 2 wrk:2-3 
+velt 2 /table 3 4094.32 15.29ms 22.25ms 485.6 12.0 6.0 2 wrk:2-3 
+node 2 /table 1 345.05 169.83ms 1.14s 5762.7 327.3 109.1 3 wrk:2-3   Socket errors: connect 0, read 0, write 0, timeout 17 
+node 2 /table 2 346.81 164.06ms 1.13s 5759.9 332.3 110.8 3 wrk:2-3   Socket errors: connect 0, read 0, write 0, timeout 13 
+node 2 /table 3 357.69 168.15ms 1.15s 5565.5 331.5 110.5 3 wrk:2-3   Socket errors: connect 0, read 0, write 0, timeout 13 
+bun 2 /table 1 381.73 162.54ms 241.60ms 5215.8 91.6 45.8 2 wrk:2-3 
+bun 2 /table 2 385.67 155.63ms 298.20ms 5161.9 91.1 45.6 2 wrk:2-3 
+bun 2 /table 3 365.09 167.91ms 295.20ms 5450.1 91.9 45.9 2 wrk:2-3 
+velt 3 /table 1 6490.82 10.61ms 14.26ms 460.1 17.3 5.8 3 wrk:3-3 
+velt 3 /table 2 6229.25 9.06ms 18.48ms 478.9 17.2 5.8 3 wrk:3-3 
+velt 3 /table 3 6394.19 9.69ms 15.72ms 467.5 17.3 5.8 3 wrk:3-3 
+node 3 /table 1 468.58 127.15ms 1.09s 6348.9 429.0 107.2 4 wrk:3-3 
+node 3 /table 2 563.90 106.71ms 824.67ms 5289.7 459.9 115.0 4 wrk:3-3 
+node 3 /table 3 531.54 113.68ms 1.03s 5621.4 483.5 120.9 4 wrk:3-3 
+bun 3 /table 1 501.48 125.79ms 193.59ms 5982.1 137.6 45.9 3 wrk:3-3 
+bun 3 /table 2 592.57 113.35ms 159.83ms 5047.2 136.9 45.6 3 wrk:3-3 
+bun 3 /table 3 590.80 104.15ms 166.12ms 5065.1 137.0 45.7 3 wrk:3-3 
+velt 4 /table 1 6924.22 8.26ms 17.71ms 502.2 22.2 5.5 4 wrk:0-3 shared 
+velt 4 /table 2 6245.31 9.70ms 18.64ms 546.2 22.5 5.6 4 wrk:0-3 shared 
+velt 4 /table 3 6554.73 9.37ms 21.67ms 527.6 22.5 5.6 4 wrk:0-3 shared 
+node 4 /table 1 620.83 96.51ms 524.94ms 6240.6 610.4 122.1 5 wrk:0-3 shared 
+node 4 /table 2 581.60 106.96ms 478.46ms 6644.4 627.5 125.5 5 wrk:0-3 shared 
+node 4 /table 3 587.08 105.74ms 386.00ms 6521.5 637.8 127.6 5 wrk:0-3 shared 
+bun 4 /table 1 642.24 89.79ms 193.49ms 6118.7 191.5 47.9 4 wrk:0-3 shared 
+bun 4 /table 2 599.71 101.21ms 188.34ms 6519.7 189.0 47.3 4 wrk:0-3 shared 
+bun 4 /table 3 618.66 95.66ms 192.48ms 6338.3 189.5 47.4 4 wrk:0-3 shared 
+velt-serve 1 /small 1 24505.19 2.34ms 4.61ms 40.6 7.9 7.9 1 wrk:1-3 
+velt-serve 1 /small 2 27381.77 2.22ms 3.62ms 36.2 8.2 8.2 1 wrk:1-3 
+velt-serve 1 /small 3 26123.34 2.29ms 3.91ms 38.0 8.2 8.2 1 wrk:1-3 
+velt-serve 2 /small 1 19966.47 3.01ms 7.13ms 53.3 10.2 10.2 1 wrk:2-3 
+velt-serve 2 /small 2 20055.10 2.97ms 7.02ms 53.3 10.2 10.2 1 wrk:2-3 
+velt-serve 2 /small 3 19285.52 3.07ms 7.57ms 55.6 10.5 10.5 1 wrk:2-3 
+velt-serve 3 /small 1 16498.55 3.49ms 12.02ms 65.5 10.5 10.5 1 wrk:3-3 
+velt-serve 3 /small 2 18512.31 3.17ms 10.37ms 57.8 10.6 10.6 1 wrk:3-3 
+velt-serve 3 /small 3 19748.97 2.92ms 9.29ms 54.2 10.6 10.6 1 wrk:3-3 
+velt-serve 4 /small 1 19780.42 2.94ms 17.47ms 54.5 10.8 10.8 1 wrk:0-3 shared 
+velt-serve 4 /small 2 20332.23 2.90ms 14.81ms 52.7 11.0 11.0 1 wrk:0-3 shared 
+velt-serve 4 /small 3 20897.58 2.83ms 13.52ms 51.3 11.1 11.1 1 wrk:0-3 shared 
+velt-serve 1 /table 1 1771.74 34.99ms 57.31ms 563.6 35.7 35.7 1 wrk:1-3 
+velt-serve 1 /table 2 1723.42 35.54ms 53.26ms 575.7 35.7 35.7 1 wrk:1-3 
+velt-serve 1 /table 3 1753.87 35.86ms 46.42ms 567.4 33.3 33.3 1 wrk:1-3 
+velt-serve 2 /table 1 1685.37 36.03ms 108.58ms 600.5 30.7 30.7 1 wrk:2-3 
+velt-serve 2 /table 2 1652.84 36.98ms 133.77ms 611.8 30.5 30.5 1 wrk:2-3 
+velt-serve 2 /table 3 1682.99 36.53ms 98.43ms 602.0 33.2 33.2 1 wrk:2-3 
+velt-serve 3 /table 1 1597.96 35.10ms 232.53ms 639.3 31.4 31.4 1 wrk:3-3 
+velt-serve 3 /table 2 1500.10 37.81ms 162.99ms 678.5 31.4 31.4 1 wrk:3-3 
+velt-serve 3 /table 3 1677.93 29.85ms 322.16ms 609.6 34.1 34.1 1 wrk:3-3 
+velt-serve 4 /table 1 1656.07 20.76ms 528.01ms 617.9 40.9 40.9 1 wrk:0-3 shared 
+velt-serve 4 /table 2 1767.31 19.87ms 350.06ms 578.4 42.7 42.7 1 wrk:0-3 shared 
+velt-serve 4 /table 3 1643.01 21.94ms 433.01ms 622.5 39.4 39.4 1 wrk:0-3 shared 

@@ -1,9 +1,10 @@
 // A fixed-arity `Promise.all` in the task's root over timers that are all due at once: they wake
-// the same waiter and resume in timer order (crates/velt_rt/src/task/local/timers.rs). What this
-// measures is that this costs no poll per timer when they are polled in timer order. `sleep(0)` is
-// due at the next poll, so nothing waits and the count does not depend on timing.
+// the same waiter and resume in timer order. What this measures is that this costs no poll per
+// timer when they are polled in timer order. `sleep(0)` waits 1 ms (Node's `setTimeout(f, 0)`), so
+// each round also parks once and is woken by its timers' look: rows from before that change counted
+// no park and are not comparable. The rounds are fewer for that wait (2,000: about 2 s).
 async function main() {
-  for (let i = 0; i < 20000; i++) {
+  for (let i = 0; i < 2000; i++) {
     await Promise.all([sleep(0), sleep(0), sleep(0), sleep(0), sleep(0), sleep(0), sleep(0), sleep(0)]);
   }
   console.log("done");

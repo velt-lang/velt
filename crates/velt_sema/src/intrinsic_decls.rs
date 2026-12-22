@@ -117,6 +117,8 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("inspect", Op(I::Inspect)),
     ("inspectNested", Op(I::InspectNested)),
     ("throwLoc", Op(I::ThrowLoc)),
+    // native.velt
+    ("nativeThreads", Op(I::NativeThreads)),
     // simd.velt
     ("strLoadPartialU8x16", Op(I::StrLoadPartialU8x16)),
     ("strLoadU8x16", Op(I::StrLoadU8x16)),

@@ -141,10 +141,9 @@ pub fn listed_tests(list: &str) -> Vec<String> {
 /// The tests of shard `i` of `n`: the long ones (the wasm32-wasip1 shard functions, `…_shard_<k>`,
 /// in the order of `k`) dealt out first, so that no shard gets more than one of them more than
 /// another, then the rest, sorted. The deal goes over the shards and back (`0, 1, …, n-1, n-1,
-/// …, 0`, again): an odd function compiles the executor into each program and takes 1.5 to 1.7
-/// times as long as an even one (`executor_object::env`), and every `n`-th one of 8 gave two odd
-/// ones to half of 4 shards (`1, 5` and `3, 7`: 31 to 40 minutes, the others 16 to 26 in two
-/// runs); this way each of 4 gets one of each.
+/// …, 0`, again). (It was for the odd functions, which compiled the executor into every program
+/// and took 1.5 to 1.7 times as long as an even one; now every function runs half its files each
+/// way, `executor_object::env`.)
 pub fn shard_tests(tests: &[String], i: usize, n: usize) -> Vec<String> {
     let long_index = |t: &String| {
         t.rsplit_once("_shard_")
@@ -276,27 +275,6 @@ mod tests {
                 "goldens_in_the_browser_glue"
             ]
         );
-    }
-
-    /// The odd functions compile the executor into each program and take longer: CI's 4 jobs
-    /// get one odd and one even each.
-    #[test]
-    fn each_of_four_shards_gets_an_odd_and_an_even_function() {
-        let tests: Vec<String> = (0..8)
-            .map(|k| format!("goldens_under_wasmtime_shard_{k}"))
-            .chain(["goldens_in_the_browser_glue".into()])
-            .collect();
-        for i in 1..=4 {
-            let ks: Vec<usize> = (shard_tests(&tests, i, 4).iter())
-                .filter_map(|t| t.rsplit_once("_shard_")?.1.parse().ok())
-                .collect();
-            assert_eq!(ks.len(), 2, "shard {i}: {ks:?}");
-            assert_eq!(
-                ks.iter().filter(|k| *k % 2 == 1).count(),
-                1,
-                "shard {i}: {ks:?}"
-            );
-        }
     }
 
     #[test]

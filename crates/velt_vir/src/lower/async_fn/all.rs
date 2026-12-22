@@ -30,9 +30,7 @@
 //!   throw, an unwind). Leaves (`sleep(0)`), promises made before and std's async functions run
 //!   no `await` of the program's in their first polls: no raise for them. It is raised right
 //!   before a child's first poll and lowered before an element that awaits and after the last:
-//!   the raise ends inside the poll that made it. On Windows x64 calls get no cleanup pads: a
-//!   panic in a child's first run that a `catchPanic` further up the task catches leaves the word
-//!   raised on that task, which costs steps but keeps Node's order.
+//!   the raise ends inside the poll that made it.
 //! - The join decides right after the elements, from the children's done flags: a child woken
 //!   by a later element has woken the task, which polls it at the resume, so none is polled
 //!   twice in a row.

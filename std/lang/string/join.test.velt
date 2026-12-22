@@ -106,6 +106,29 @@ describe("join", () => {
     expect(lone + lo).toBe("x,😀");
   });
 
+  it("makes longer text that is not ASCII a string like any other", () => {
+    // Its buffer has the header of text that is not ASCII, counting no lone surrogate.
+    let s = ["ééééé", "東京東京", "ok"].join("|");
+    expect(s).toBe("ééééé|東京東京|ok");
+    expect(s.length).toBe(13);
+    s += "😀";
+    expect(s).toBe("ééééé|東京東京|ok😀");
+    expect(s.slice(6, 10)).toBe("東京東京");
+    // Pieces that are joins' results, a slice of one among them, are copied as they are.
+    const again = [s, s.slice(0, 13), s].join("");
+    expect(again).toBe(s + "ééééé|東京東京|ok" + s);
+    // A long piece that ends in a lone half: its buffer counts it, and the seam joins the pair.
+    const hi = String.fromCharCode(0xd83d);
+    const lo = String.fromCharCode(0xde00);
+    const withHi = [s, hi].join("");
+    expect(withHi.length).toBe(s.length + 1);
+    expect([withHi, lo + "é"].join("")).toBe(s + "😀é");
+    // Both pieces long, so neither is inline with a flag: their buffers' headers tell.
+    const tail = [lo, "ééééééééééééééé"].join("");
+    expect([withHi, tail].join("")).toBe(s + "😀ééééééééééééééé");
+    expect([tail, withHi].join("|").length).toBe(tail.length + 1 + withHi.length);
+  });
+
   it("makes short ASCII text inline and longer text a buffer of its size", () => {
     const short = ["abcdefghij", "klmnopqrstu", ""].join("-");
     expect(short).toBe("abcdefghij-klmnopqrstu-");

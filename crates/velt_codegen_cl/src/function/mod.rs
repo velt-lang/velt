@@ -24,6 +24,7 @@
 mod atomic;
 mod binary;
 mod cast;
+mod eh_pads;
 mod half;
 mod operand;
 mod place;

@@ -15,7 +15,14 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> hir::Expr {
+        let outer = self.cx.objects.never_made.operand_keeps.take();
         let h = self.cast_value(expr, ty, want, span);
+        // A cast to the program's interface that may make a value of it (`crate::never_made`):
+        // any but a type assertion that keeps its operand's object.
+        let keeps = std::mem::replace(&mut self.cx.objects.never_made.operand_keeps, outer);
+        if keeps != Some(true) {
+            self.cx.note_cast_maker(h.ty);
+        }
         self.note_this_cast(ty, &h);
         h
     }
@@ -233,6 +240,14 @@ impl FnCx<'_, '_> {
             false => inner,
         };
         self.asserted_lit = outer_lit;
+        // Whether the cast keeps the object it is given (`crate::never_made`): not a literal,
+        // which takes the asserted type.
+        let literal = matches!(
+            arrow.kind,
+            ast::ExprKind::Object(..) | ast::ExprKind::Array(..) | ast::ExprKind::StructLit { .. }
+        );
+        let keeps = !literal && self.cx.cast_keeps_object(inner.ty, target);
+        self.cx.objects.never_made.operand_keeps = Some(keeps);
         // An `object | null` converts as the `object` holding its nothing (#2144).
         let inner = match inner.ty == target {
             true => inner,

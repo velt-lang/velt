@@ -326,7 +326,8 @@ impl FnLower<'_, '_> {
     }
 
     fn reflect_entries(&mut self, ty: TyId) -> Entries {
-        if self.is_proxy(ty) || self.fn_props(ty) {
+        // A lock's value is read only under its lock (`reflect_boxable`).
+        if self.is_proxy(ty) || self.fn_props(ty) || self.cx.is_lock(ty) {
             return Entries::Unlisted;
         }
         if let Some((k, v)) = self.prelude_record(ty) {

@@ -572,6 +572,15 @@ export function each(n: i32, each: (i: i32) => void): void {
   them instead of its prebuilt object; and the trampoline's hooks (`callbackEnter`, `Leave`,
   `Publish`) are checked only in a program that makes a `NativeCallback`
   (`Construct::NativeCallback`).
+- **Each stop names where the callback was made** (#4633): `... (the NativeCallback made at
+  path:line:col)`. Sema passes the `new` expression's location (`Intrinsic::SourceLocation`) to
+  `nativeCallbackOf`, and the slot keeps its three words (a constant string owns nothing) and
+  the generation it was registered with, written before the key is handed out, the generation
+  first (std/ffi/callback_sites.velt). A stop reads that generation, the words and the generation
+  again, and names the site only when both match its key: a stale pair called after another
+  callback took the slot names none, never the new callback's. The stops are cold functions
+  never inlined, so a call's way in runs the same code as without them. Making a callback pays
+  three stores for a static site (an inline one's third word, flagged in the generation, a fourth).
 - **Output before C**: a program that makes one publishes the calling thread's output before
   each of a package's C calls, as for `CFunction<F>` above (`hir::Program::c_callbacks`), so a
   closure on C's thread that ends the process keeps what was printed before (golden
@@ -641,15 +650,34 @@ release, and counts the calls in flight:
   close a handle that is still shared: its drop hook, `[Symbol.dispose]()`, runs when the last
   reference goes, and a call of it on one of several references (or on `this`) closes nothing.
 - An object of a class extending `NativeHandle<T>` passes for `Ptr<T>` as the handle it is; a
-  call through a `CFunction` doesn't take a handle (a type error saying so), nor does an async C
-  function yet (#4977: its call runs on the library's threads after the statement).
+  call through a `CFunction` doesn't take a handle (a type error saying so).
+- **An async C function** takes one too (#4977), for a parameter written `Ptr<T>` or `Ptr<T> |
+  null` (not through an alias: a type error saying so). Its call runs on the library's pool after
+  the statement, so the call enters the handle in the caller's statement (a closed one throws
+  `HandleClosed` there, before anything is queued). The pool's closure leaves it right after C
+  returns (or when it is dropped unrun: a queued call whose task was cancelled), and the waiting
+  call holds it a second time until its `await` is over, so a `dispose()` meanwhile releases the
+  object on the caller's thread, before it goes on: the release may reach module state, as it
+  may for a synchronous call. When the caller went away first (a task cancelled mid-call, as
+  `catchPanic` cancels a panicking body's other promises), the closure's leave is the last; on a
+  pool thread it is posted to the executor (`sched_post`), which runs the release once, after C
+  returned. This is how a binding gives an async call's result an owner:
+  C writes the result into an object the binding allocated and holds in a handle, whose release
+  frees what C wrote, so a result nobody awaits any more is freed too.
 - Entering a closed handle throws **`HandleClosed`**, a catchable error that the call may throw
   (a call given several handles leaves those it entered first), never a use of the freed object.
 - **How it compiles**: sema lets the argument stay a `NativeHandle<T>` where it would otherwise
   be a type error (`body/expr/native_handle_args.rs`), and lowering enters and leaves its block
   (`lower/c_handles.rs`, std/ffi/native_handle.velt: a state word with the count and the
   closed, released and owned flags, the pointer and the release). A program that passes no
-  handle compiles as before.
+  handle compiles as before. An async C function with a pointer parameter has a second wrapper
+  (`collect/c_async.rs`, a name no source can spell) whose pointer parameters are velt/ffi's
+  `HeldPtr<T>` (std/ffi/held_ptr.velt); a call given a handle calls it, each pointer argument
+  held (`heldHandle`, `heldPtr`), and its closure passes `held.ptr` and returns
+  `held.done(<the call>)`; the wrapper is `async` and returns `<kept>.done(await <the pool's
+  call>)`, `<kept>` being `held.kept()`, the waiting call's own hold
+  (native_handle.velt `handleEnterAgain`, `handleLeaveAway`). A call given no handle calls the
+  first wrapper, unchanged.
 
 ### Async calls: `declare c async`
 
@@ -671,9 +699,14 @@ thread of the library's own pool so the executor's threads never wait. Calls sta
   is gone when the promise settles: the call returns its error). A `CString` is moved in, or
   copied where the caller uses it again; the call drops it on the pool's thread when C is done.
 - **One pool per library** (std/ffi/native_pool.velt), apart from the executor's blocking pool,
-  so a library's long calls never hold up file I/O: at most `VELT_NATIVE_THREADS_<LIB>` threads
-  (the library's name in capitals, other characters `_`; unset, 0 or not a number: the cores
-  this process may use). Threads start on demand and end after 10 s idle; calls past the limit
+  so a library's long calls never hold up file I/O. Its most threads, the first that is set:
+  `VELT_NATIVE_THREADS_<LIB>` at run time (the library's name in capitals, other characters
+  `_`; 0 or not a number counts as unset), the root's `nativeThreads: { lib: n }`, the
+  package's `native.c.lib.threads`, else the cores this process may use. The manifests' numbers
+  (1 to 4096) are a constant of the build: sema passes `nativeThreads("lib")` (an intrinsic) to
+  `nativeCall`, and lowering folds it from the package graph (`vpm::PackageGraph::
+  native_threads`); packages that give one library different sizes need the root's to decide,
+  since the pool is one per library name. Threads start on demand and end after 10 s idle; calls past the limit
   wait in order, and no thread starts past it.
 - **Like a request of Node's thread pool**: a queued or running call keeps the process alive,
   and a started call runs to its end when nothing awaits it any more (a `Promise.race` loser, a
@@ -843,8 +876,7 @@ and the leases out; and the block's home thread. A buffer or view is an ordinary
 may move to another thread while the block stays shared, so Velt code touching the elements on
 another thread than the home stops the program, unless the buffer is the block's only holder
 with no lease out (it moved there alone), and then that thread becomes the home. A view a caught
-panic unwound past on Windows stays counted (no cleanup pads there, [unwinding](unwinding.md),
-#2979), so its buffer keeps that home. A view keeps
+panic unwound past is dropped by the frame's cleanup pad ([unwinding](unwinding.md)). A view keeps
 the elements alive after its buffer is disposed. Velt reads and writes the elements through `view` (`view[i]`,
 `view[i] = x`, `fill`, `toArray`, `for...of`); C gets their address only through a lease:
 
@@ -1064,13 +1096,45 @@ Every library is a logical name in `native.c`, with one source per target:
 - **A crate's header**: a crate that lists no `headers` is checked against one written from it.
   cbindgen, used as a library in vpm (`crates/vpm/src/native/crate_header.rs`), writes the
   crate's `extern "C"` functions, `#[no_mangle]` statics and `#[repr(C)]` types as C (`usize` as
-  `size_t`) into `target/velt-native/headers/<library>.h`, when the check needs it and a file of
+  `size_t`; every public type with a `#[repr(..)]` in the crate's own files, even one no signature
+  names, as a completion's result `Completion<MdPoint>` hides its type from cbindgen) into `target/velt-native/headers/<library>.h`, when the check needs it and a file of
   the crate changed since (a key beside it), so the check is the same as for a listed header,
   constants and structs included, and a mismatch names that file. The header is the author's,
   never shipped: those who install the package compare the record (`c-headers.json`), as for any
   header a registry archive doesn't carry. A crate may still list its own `headers` (a
   hand-written one, or cbindgen with its own configuration). Not yet: other targets than the
   host's need the user's cargo set up for them (zig as cargo's linker is to come).
+- **Completing calls from Rust: `velt_native`** (`sdk/rust/velt_native`, a crate outside the
+  compiler's workspace, not published): velt.h in Rust. `Completion<R>` is
+  `#[repr(transparent)]` over the `VeltCompletion *`, so a crate's `extern "C" fn
+  md_render(text: *const c_char, done: Completion<Text>)` is the function `declare c("md") async
+  function md_render(text: CString, done: Completion<string>): void` calls, and the generated
+  header writes it as `typedef VeltCompletion *Completion_Text` (cbindgen reads `velt_native`
+  alone among the dependencies, and the header includes `<velt.h>` for the opaque struct).
+  `complete(self, value)` takes what `R` is: a number, `bool`, raw pointer or `#[repr(C)]`
+  struct (the `unsafe trait Crossing`, which a crate implements for its own structs) as it is,
+  the marker `Void` for `void` (completed with `()`), and a `&[u8]` or `&str` for the markers
+  `Bytes` and `Text`, copied into a
+  block from `velt_alloc`. `fail(self, code, message)`, `is_cancelled` and `from_raw`/`into_raw`
+  complete the set; a `Completion` is `Send`, and one dropped without completing fails the call
+  with `ECANCELED` instead of keeping the program alive. `is_cancelled` is velt.h's
+  `velt_cancelled` (the awaiting task went away); a promise Velt drops without awaiting it is not
+  cancelled, and completing it later is harmless. Every function calls through the table
+  the completion points at, as velt.h's do (`#![no_std]`, nothing linked by name). A package
+  keeps a copy under `native/` (a crate's path dependencies are all there): what it ships and
+  what its build's key covers.
+- **A worked example: `examples/apps/markdown`** wraps pulldown-cmark, a crate from crates.io,
+  as the C library `cmark`. Its crate (`native/cmark`) exports
+  `cmark_to_html(text: *const u8, len: usize, options: u32, out_len: *mut usize) -> *mut u8`,
+  `cmark_free` and `cmark_to_html_async(text: *const c_char, options: u32, done:
+  Completion<Text>)`, and the option bits as `pub const`s, which the generated header writes as
+  `#define`s and the package declares with `declare c const`. The synchronous call takes the
+  Velt string's own bytes (`StrBytes`) and returns a block the crate allocated; the binding
+  copies it out with `readUtf8` and gives it back with `cmark_free` in one `unsafe` block, so no
+  pointer leaves the module. The asynchronous one renders on a thread of the crate's and
+  completes with the HTML as a `string`. `bench/rows.sh` measures both against the crate called
+  from Rust. The pull request gate checks only that its copy of `velt_native` is the SDK's; the
+  nightly builds and runs it (`c_crates.rs`), since cargo downloads the crate.
 - **Linking**: debug builds link the shared library (with an rpath), release builds the static
   archive, and musl programs always the static one. Windows links the DLL in both modes: zig's
   Windows objects are MinGW's, and a DLL brings its own C runtime behind its import library.
@@ -1232,15 +1296,12 @@ must not depend on code elsewhere.
 - **A position in an array of C structs**, as `subarray` gives one in an array of numbers: a
   C function is given an `S[]` from its first element only.
 - **A ring that keeps only the latest call.**
-- **More of `declare c async`**: a pool's size in the package's manifest (`threads`) and the
-  root's (`nativeThreads: { lib: n }`); and `NativeHandle` arguments moved into the call.
 - **An owned result adopted without a copy**: a `u8[]`'s value differs between programs (a word
   or three), so `nativeComplete` copies the bytes out of native code's block; adopting the block
   needs an intrinsic that makes an array of a buffer.
-- **Rust crates through `declare c`** (#2187 step 7; `crate` libraries and their generated
-  headers are above): the slimmed `velt_native`
-  (`#[repr(C)]` types and safe wrappers of velt.h's `Completion` functions), cross targets with
-  zig as cargo's linker, and an off-the-shelf crate as the worked example. Called like any C
+- **Rust crates through `declare c`** (#2187 step 7; `crate` libraries, their generated
+  headers, `velt_native` and the worked example are above): cross targets with zig as cargo's
+  linker. Called like any C
   library: blocking calls on the library's pool, non-blocking ones through `Completion<R>`, and
   no reactor API in `velt.h` (owner, 2026-12-03: Rust is treated as any FFI, like C; the
   Rust-specific native ABI this replaces is gone, #2563).

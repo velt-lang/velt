@@ -272,7 +272,7 @@ pub(crate) fn run(program: &mut Program, budget: &mut Budget, served: crate::Ser
     state.made_direct = std::mem::take(&mut budget.made_direct);
     let wants = wants(program, &mut state, budget, &sccs);
     budget.share(wants);
-    let mut changed = false;
+    let (mut changed, appends) = (false, crate::append_versions::appends(&program.funcs));
     for scc in &sccs {
         for &caller in scc {
             budget.visit(caller);
@@ -290,7 +290,7 @@ pub(crate) fn run(program: &mut Program, budget: &mut Budget, served: crate::Ser
                 // array lengths, and while it is small: a slow path inlined into it (`union`'s
                 // `findSlow`) no longer hides, behind a call, that its checked indices and the
                 // array's length stay what they were.
-                crate::bounds::run(&program.aggs, f);
+                crate::bounds::run_with(&program.aggs, &appends, f);
             }
         }
     }

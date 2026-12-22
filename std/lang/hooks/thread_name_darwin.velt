@@ -1,0 +1,34 @@
+// velt/lang/hooks (internal): `#thread-name` on macOS: a thread names itself
+// (`pthread_setname_np`, which names only the calling thread there; Activity Monitor, `lldb` and
+// crash reports show it), and reads its name back (`pthread_getname_np` on `pthread_self`).
+//
+// `pthread_self` is declared under a name of its own (`$name`): reactor_kqueue.velt declares it
+// without `| null`, and one C symbol has one signature in a program.
+
+import { Ptr } from "velt/ffi/ptr";
+import * as m from "./sched_mem";
+
+/** Names are bytes (UTF-8), not UTF-16 units. */
+export const WIDE: bool = false;
+
+declare c("c") function pthread_self$name(): Ptr<void> | null;
+declare c("c") function pthread_setname_np(name: Ptr<u8> | null): i32;
+declare c("c") function pthread_getname_np(
+  thread: Ptr<void> | null,
+  name: Ptr<u8> | null,
+  len: usize,
+): i32;
+
+/** Names the calling thread `name` (zero-terminated bytes, at most 15 before the zero). */
+export function setName(name: usize): void {
+  // SAFETY: `name` is a zero-terminated string shorter than macOS's 64-byte limit.
+  unsafe {
+    pthread_setname_np(m.ptrTo<u8>(name));
+  }
+}
+
+/** Reads the calling thread's name into `buf` (`len` bytes, zero-terminated): whether it could. */
+export function getName(buf: usize, len: usize): bool {
+  // SAFETY: `buf` has room for `len` bytes; the thread is the calling one.
+  return unsafe { pthread_getname_np(pthread_self$name(), m.ptrTo<u8>(buf), len) } === 0;
+}

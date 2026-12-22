@@ -229,7 +229,23 @@ impl<'c, 'h> FnLower<'c, 'h> {
             // so the slot (a `U`) gets a zero value (#3644).
             let never = matches!(self.cx.kind(from), TyKind::Promise(v, _) if matches!(self.cx.kind(v), TyKind::Never));
             if !never {
-                ice("widened promise without an error type");
+                // Neither promise can reject (an `E` that is `never` here, as for an async
+                // function passed where `(…) => Promise<T, E> throws F` is expected, #5246): the
+                // value as it is.
+                let (TyKind::Promise(t1, _), None) =
+                    (self.cx.kind(from), self.cx.promise_error(from))
+                else {
+                    ice("widened promise without an error type");
+                };
+                let (vt, vt1) = (self.cx.ty(to_slot), self.cx.ty(t1));
+                if vt != Ty::Unit || vt1 != Ty::Unit {
+                    let v = match vt1 {
+                        Ty::Unit => unit(),
+                        _ => Operand::Copy(proj(src, Proj::Deref(vt1))),
+                    };
+                    self.widen_value(v, t1, to_slot, out);
+                }
+                return;
             }
             // A `Promise<void>` has no slot to fill (its placeholder byte, `widen_agg`).
             let vt = self.cx.ty(to_slot);

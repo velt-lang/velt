@@ -78,6 +78,10 @@ function fedStep(tx: Tx, chunk: u8[], turn: ReadTurn): Step {
   return tx.with((q) => q.fed(chunk));
 }
 
+function wasCut(tx: Tx): bool {
+  return tx.with((q) => q.rx.cut);
+}
+
 function message(step: Step): WsMessage | null {
   if (step.kind == CLOSED) {
     return null;
@@ -138,7 +142,16 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
     while (step.kind > BINARY) {
       if (step.kind == READ) {
         const turn = readTurn(tx);
-        const r = await this.handle.read(READ_CHUNK);
+        let r: u8[] = [];
+        try {
+          r = await this.handle.read(READ_CHUNK);
+        } catch (e) {
+          // A connection closed for its silence (`WebSocketKeepAlive`) ends as if the peer
+          // had closed it: nothing read.
+          if (!wasCut(tx)) {
+            throw e;
+          }
+        }
         step = fedStep(tx, r, turn);
       } else {
         const handled = other(this.stream(), tx, step);
@@ -233,6 +246,18 @@ export struct WebSocket implements AsyncIterable<WsMessage, IoError> {
     }
     stream.close();
   }
+}
+
+/**
+ * The stream and queue of `ws` (std/net/websocket/keep_alive.velt), or null once it was
+ * released. Not part of the public API.
+ */
+export function socketParts(ws: WebSocket): [TcpStream, Tx] | null {
+  const tx = ws.tx;
+  if (tx == null) {
+    return null;
+  }
+  return [ws.handle, tx];
 }
 
 /**

@@ -1,0 +1,90 @@
+// velt/fs (internal): the Linux variant of `#fs-pseudo` (std/imports.velt): the files of procfs
+// and of the cgroup file systems (v1 and v2) read on the calling thread, without the blocking
+// pool. Their reads don't wait for a device: the kernel writes the text out as the read asks for
+// it. A hop to a pool thread costs more than the read, and much more in a process at its CPU
+// quota, where each hop waits for the pool thread's turn in the quota's next period (#5066:
+// 100-600 ms a read at 1/16 of a processor). sysfs is left to the pool: a driver's attribute can
+// do device I/O in its read (an I2C sensor's 10-100 ms, a 1-Wire one's 750 ms). Another process's
+// `/proc/<pid>/{cmdline,environ,maps,smaps}` take its memory map's lock and can wait behind it
+// for as long as that process holds it; the process's own (`/proc/self`) only briefly.
+//
+// Only a path under /proc/ or /sys/ (where cgroup v2 is mounted) is opened here, so a file
+// elsewhere (a network file system's open can wait) is never opened on a worker; the file system
+// is then checked on the open file (`fstatfs`'s `f_type`), so a file of another one (sysfs, a
+// bind mount over /proc, a chroot without procfs) is closed again and read on the pool. Paths
+// through the links of /proc to the rest of the file system (`..`, `/proc/<pid>/cwd`, `root`,
+// `exe`, `fd`, `map_files`) and `/proc/kmsg` go to the pool unopened (pseudo_path.velt).
+
+import { closeFd, lastError } from "#fs-file-calls";
+import { openRetry, readFlags, readRetry } from "velt/fs/whole/posix_calls";
+import { osError } from "velt/fs/errors";
+import { Done } from "velt/fs/whole/done";
+import { readAll } from "velt/fs/whole/read_all";
+import { kernelPath } from "velt/fs/whole/pseudo_path";
+import { Ptr } from "velt/ffi/ptr";
+import { addressLoad } from "velt/lang/intrinsics";
+
+/**
+ * `struct statfs` is 120 bytes on 64-bit Linux and 64 or 84 on 32-bit; `f_type`, a `long`, comes
+ * first, and the magic numbers fit its low 32 bits (little-endian targets).
+ */
+declare c("c", { errno: true }) function fstatfs(fd: i32, buf: Ptr<void>): i32;
+declare c("c") function malloc$statfs(size: usize): Ptr<void> | null;
+declare c("c") function free$statfs(p: Ptr<void> | null): void;
+
+const STATFS_BYTES: usize = 256;
+
+/** The first array a read takes: procfs files say their size is 0, cgroup files a page. */
+const PAGE: usize = 4096;
+
+/** `f_type` of procfs, cgroup v2 and cgroup v1 (linux/magic.h). */
+const PROC_SUPER_MAGIC: u32 = 0x9fa0;
+const CGROUP2_SUPER_MAGIC: u32 = 0x63677270;
+const CGROUP_SUPER_MAGIC: u32 = 0x27e0eb;
+
+/** Whether `fd` is open on procfs or a cgroup file system. */
+function onKernelFs(fd: i32): bool {
+  // SAFETY: malloc's result is checked before use and freed once below.
+  const buf = unsafe { malloc$statfs(STATFS_BYTES) };
+  if (buf === null) {
+    return false;
+  }
+  // SAFETY: `buf` points at STATFS_BYTES bytes, more than any target's `struct statfs`, which
+  // fstatfs fills; it keeps no pointer after it returns.
+  const rc = unsafe { fstatfs(fd, buf) };
+  // SAFETY: fstatfs wrote `f_type` at the start of `buf` (when it returned 0); malloc's memory is
+  // aligned for it.
+  const kind: u32 = rc === 0 ? unsafe { addressLoad<u32>(Ptr.addressOf(buf)) } : 0;
+  // SAFETY: allocated above, freed once.
+  unsafe {
+    free$statfs(buf);
+  }
+  return kind === PROC_SUPER_MAGIC || kind === CGROUP2_SUPER_MAGIC || kind === CGROUP_SUPER_MAGIC;
+}
+
+/**
+ * The bytes of the file at `c` (`path` in errors) when it is a file of the kernel's own file
+ * systems, read here; null when it isn't (read it on the pool). A failed open under /proc/ or
+ * /sys/ is its error, as the pool's read would give it (`ENOENT: ..., open '/proc/x'`).
+ */
+export function kernelFileBytes(c: readonly u8[], path: string): Done<u8[]> | null {
+  if (!kernelPath(path)) {
+    return null;
+  }
+  const fd = openRetry(c, readFlags());
+  if (fd < 0) {
+    return { value: null, error: osError(lastError(), "open", path) };
+  }
+  if (!onKernelFs(fd)) {
+    closeFd(fd);
+    return null;
+  }
+  const first: usize = PAGE;
+  const bytes = readAll(first, (b, start, end) => readRetry(fd, b, start, end) as i64);
+  const r: Done<u8[]> =
+    bytes === null
+      ? { value: null, error: osError(lastError(), "read") }
+      : { value: bytes, error: null };
+  closeFd(fd);
+  return r;
+}

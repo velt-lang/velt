@@ -29,6 +29,7 @@ extern crate self as velt_sema;
 pub mod console_format;
 pub mod hir;
 pub mod js_protos;
+pub mod lazy_bodies;
 
 mod absent_fields;
 mod added_define_fns;
@@ -97,7 +98,9 @@ mod holds_promise;
 mod hook_calls;
 mod hooks;
 pub mod key_order;
+mod key_order_seen;
 mod lock_copies;
+mod never_made;
 mod shown_accessors;
 pub mod transfer_starts;
 mod unshared_locks;
@@ -170,6 +173,7 @@ mod recursive_aliases;
 mod recursive_unions;
 mod replaced_holders;
 mod resolve;
+mod resolve_typed_arrays;
 mod rest_tuples;
 mod rounds;
 mod script_locals;
@@ -653,6 +657,9 @@ fn check_renaming(
         // A round of the app's stage starts from std's unit, not fresh: it takes them too.
         cx.assume_views(&assumed.borrow());
         freezable::assume(&mut cx, &assumed.borrow().frozen);
+        let a = assumed.borrow();
+        never_made::assume(&mut cx, &a.made_ifaces, a.made_off);
+        drop(a);
         if let (true, Some(o), units::Stage::Std) = (fresh, &order, stage.get()) {
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));
         }

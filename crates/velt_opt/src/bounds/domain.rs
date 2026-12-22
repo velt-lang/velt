@@ -44,6 +44,12 @@ pub(super) struct State {
     pub(super) conds: Vec<Cond>,
     /// `(v, u)`: signed `v` holds unsigned `u` cast (`xs.length` compared with a literal).
     pub(super) casts: Vec<(u32, u32)>,
+    /// `(v, t, c)`: local `v` is term `t` plus `c` (modulo 2^64), whatever their values (`fields`).
+    pub(super) eqs: Vec<(u32, u32, i128)>,
+    /// Locals of constants (`terms::constant_aggregates`) whose one assignment has run.
+    pub(super) built: Vec<u32>,
+    /// Signed locals' intervals and comparisons (`signed`).
+    pub(super) signed: super::signed::Signed,
 }
 
 impl State {
@@ -52,6 +58,9 @@ impl State {
         self.facts.sort_by_key(|f| (f.x, f.y, f.k));
         self.conds.sort_by_key(|c| c.c);
         self.casts.sort_unstable();
+        self.eqs.sort_unstable();
+        self.built.sort_unstable();
+        self.signed.normalize();
     }
 }
 
@@ -96,12 +105,98 @@ pub(super) fn val_of_term(st: &State, t: Term) -> Val {
 
 /// Forget local `v`: its value, the values based on it, the facts and conditions naming it.
 pub(super) fn kill(st: &mut State, v: u32) {
+    rebase(st, v);
     st.vals.remove(&v);
     st.vals.retain(|_, x| x.base != Some(v));
     st.facts.retain(|f| f.x != Some(v) && f.y != v);
     st.conds
         .retain(|c| c.c != v && !mentions(&c.a, v) && !mentions(&c.b, v));
     st.casts.retain(|(s, u)| *s != v && *u != v);
+    st.eqs.retain(|(l, t, _)| *l != v && *t != v);
+    st.signed.kill(v);
+}
+
+/// Before `v` is forgotten: when a term `w` is `v + c` exactly (a counter's next value, `j2 = j +
+/// 1`, before `j = j2`), what is known of `v` is known of `w` shifted by `c`, the facts and the
+/// values based on `v`. Only when `v + c` does not wrap: `c` is 0, a fact `v + K <= y` with `K >=
+/// c` (`y` is at most 2^64 - 1), or `v >= -c`.
+fn rebase(st: &mut State, v: u32) {
+    let Some((w, c)) = (st.vals.iter())
+        .filter(|(w, x)| **w != v && x.base == Some(v) && x.lo == x.hi)
+        .map(|(w, x)| (*w, x.lo))
+        .min()
+    else {
+        return;
+    };
+    // `v + 0` is `v`: nothing to wrap (a header's length built from a local the pass forgets).
+    let fits = if c == 0 {
+        true
+    } else if c > 0 {
+        st.facts.iter().any(|f| f.x == Some(v) && f.k >= c)
+    } else {
+        lower_bound(st, v) >= -c
+    };
+    if !fits {
+        return;
+    }
+    shift_onto(st, v, w, c);
+}
+
+/// What is known of `v` moved to `w`, which is `v + c` (mathematically): facts and the values
+/// based on `v`. `v` itself keeps them too until it is forgotten.
+pub(super) fn shift_onto(st: &mut State, v: u32, w: u32, c: i128) {
+    let moved: Vec<Fact> = (st.facts.iter())
+        .filter_map(|f| {
+            if f.x == Some(v) && f.y != w {
+                Some(Fact {
+                    x: Some(w),
+                    k: f.k - c,
+                    y: f.y,
+                })
+            } else if f.y == v && f.x != Some(w) {
+                Some(Fact {
+                    k: f.k + c,
+                    y: w,
+                    ..*f
+                })
+            } else {
+                None
+            }
+        })
+        .collect();
+    let based: Vec<(u32, Val)> = (st.vals.iter())
+        .filter(|(u, x)| **u != w && x.base == Some(v))
+        .map(|(u, x)| {
+            let x = Val {
+                base: Some(w),
+                lo: x.lo - c,
+                hi: x.hi - c,
+            };
+            (*u, x)
+        })
+        .collect();
+    // `w` is `v + c`: what `v` was, plus `c`, when that was an interval or another base.
+    let own = st.vals.get(&v).copied().and_then(|x| match x.base {
+        Some(b) if b == w => None,
+        Some(_) => Some(Val {
+            lo: x.lo + c,
+            hi: x.hi + c,
+            ..x
+        }),
+        None => (x.lo + c >= 0 && x.hi + c <= U64_MAX).then_some(Val {
+            base: None,
+            lo: x.lo + c,
+            hi: x.hi + c,
+        }),
+    });
+    match own {
+        Some(x) => st.vals.insert(w, x),
+        None => st.vals.remove(&w),
+    };
+    st.vals.extend(based);
+    for f in moved {
+        add_fact(st, f);
+    }
 }
 
 pub(super) fn add_fact(st: &mut State, f: Fact) {
@@ -155,14 +250,77 @@ pub(super) fn prove_le(st: &State, p: Val, extra: i128, q: Val) -> bool {
             p.lo >= 0 && ph <= q.lo && st.facts.iter().any(|f| f.x == Some(a) && f.k >= ph.max(0))
         }
         (Some(a), Some(b)) => {
-            p.lo >= 0
-                && st
-                    .facts
-                    .iter()
-                    .any(|f| f.x == Some(a) && f.y == b && ph - q.lo <= f.k && f.k + q.lo >= 0)
+            p.lo >= 0 && reach(st, a, b).is_some_and(|k| ph - q.lo <= k && k + q.lo >= 0)
         }
         (Some(_), None) => false,
     }
+}
+
+/// The largest `K` with `a + K <= b` that a chain of at most [`MAX_CHAIN`] facts proves (`a + k1
+/// <= m`, `m + k2 <= b`: `a + k1 + k2 <= b`).
+fn reach(st: &State, a: u32, b: u32) -> Option<i128> {
+    let mut best: Option<i128> = None;
+    // (term reached, sum of the offsets so far)
+    let mut frontier: Vec<(u32, i128)> = vec![(a, 0)];
+    for _ in 0..MAX_CHAIN {
+        let mut next = vec![];
+        for &(m, k) in &frontier {
+            for f in st.facts.iter().filter(|f| f.x == Some(m) && f.y != a) {
+                let sum = k + f.k;
+                if f.y == b {
+                    best = Some(best.map_or(sum, |x| x.max(sum)));
+                } else if !next
+                    .iter()
+                    .any(|(t, s): &(u32, i128)| *t == f.y && *s >= sum)
+                {
+                    next.push((f.y, sum));
+                }
+            }
+        }
+        frontier = next;
+    }
+    best
+}
+
+/// Most facts in a chain [`reach`] follows.
+const MAX_CHAIN: usize = 3;
+
+/// [`prove_le`] of two terms, each taken as its value and as itself (a term whose value is an
+/// interval, a widened length, still has the facts about it).
+pub(super) fn prove_terms(st: &State, p: Term, extra: i128, q: Term) -> bool {
+    let forms = |t: Term| -> Vec<Val> {
+        match t {
+            Term::Const(c) => vec![Val {
+                base: None,
+                lo: c,
+                hi: c,
+            }],
+            Term::Local(l) => {
+                let raw = Val {
+                    base: Some(l),
+                    lo: 0,
+                    hi: 0,
+                };
+                let mut forms = vec![raw];
+                let v = val_of_local(st, l);
+                if v != raw {
+                    forms.push(v);
+                }
+                // The term it equals (`fields::eq_of`), plus a constant: a copy of a length
+                // whose value is a widened interval is still the length.
+                forms.extend((st.eqs.iter()).filter(|e| e.0 == l).map(|e| Val {
+                    base: Some(e.1),
+                    lo: e.2,
+                    hi: e.2,
+                }));
+                forms
+            }
+        }
+    };
+    let qs = forms(q);
+    forms(p)
+        .iter()
+        .any(|x| qs.iter().any(|y| prove_le(st, *x, extra, *y)))
 }
 
 pub(super) fn meet(a: &State, b: &State) -> State {
@@ -182,16 +340,34 @@ pub(super) fn meet(a: &State, b: &State) -> State {
         }
     }
     let of_b = with_lost_copies(b, &vals);
-    let facts = with_lost_copies(a, &vals)
-        .iter()
+    let of_a = with_lost_copies(a, &vals);
+    // A fact both sides have, or one side has and the other's values prove (a loop's entry,
+    // where the counter and the length are both 0, and its latch, where a fact relates them).
+    let other = |f: &Fact, facts: &[Fact], st: &State| -> Option<i128> {
+        if let Some(g) = facts.iter().find(|g| g.x == f.x && g.y == f.y) {
+            return Some(g.k);
+        }
+        let x = f.x.map_or(Term::Const(0), Term::Local);
+        prove_terms(st, x, f.k, Term::Local(f.y)).then_some(f.k)
+    };
+    let mut facts: Vec<Fact> = (of_a.iter())
         .filter_map(|f| {
-            let g = of_b.iter().find(|g| g.x == f.x && g.y == f.y)?;
             Some(Fact {
-                k: f.k.min(g.k),
+                k: f.k.min(other(f, &of_b, b)?),
                 ..*f
             })
         })
         .collect();
+    for g in &of_b {
+        if !facts.iter().any(|f| f.x == g.x && f.y == g.y) {
+            if let Some(k) = other(g, &of_a, a) {
+                facts.push(Fact {
+                    k: g.k.min(k),
+                    ..*g
+                });
+            }
+        }
+    }
     let conds = a
         .conds
         .iter()
@@ -209,6 +385,15 @@ pub(super) fn meet(a: &State, b: &State) -> State {
         facts,
         conds,
         casts,
+        eqs: (a.eqs.iter())
+            .filter(|e| b.eqs.contains(e))
+            .copied()
+            .collect(),
+        built: (a.built.iter())
+            .filter(|l| b.built.contains(l))
+            .copied()
+            .collect(),
+        signed: super::signed::Signed::meet(&a.signed, &b.signed),
     };
     st.normalize();
     st.facts.truncate(MAX_FACTS);
@@ -296,5 +481,8 @@ pub(super) fn widen(old: &State, new: &State, func: &Function) -> State {
         facts,
         conds: new.conds.clone(),
         casts: new.casts.clone(),
+        eqs: new.eqs.clone(),
+        built: new.built.clone(),
+        signed: super::signed::Signed::widen(&old.signed, &new.signed, func),
     }
 }

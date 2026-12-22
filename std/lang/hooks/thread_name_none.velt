@@ -1,0 +1,13 @@
+// velt/lang/hooks (internal): `#thread-name` where no thread starts (WebAssembly, JS hosts): no
+// name to set or read.
+
+/** Names would be bytes. */
+export const WIDE: bool = false;
+
+/** Nothing to name. */
+export function setName(name: usize): void {}
+
+/** No name to read. */
+export function getName(buf: usize, len: usize): bool {
+  return false;
+}

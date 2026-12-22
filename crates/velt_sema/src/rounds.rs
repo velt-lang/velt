@@ -96,6 +96,10 @@ pub(crate) fn run<'m>(
                 late_views = late_views_round(late_views);
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: views known too late", held, &seeds, last, &views);
+            } else if never_made_grown(&mut cx, &mut assumed.borrow_mut()) {
+                // An interface an `in` took as never made was made (`crate::never_made`).
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: made interfaces", held, &seeds, last, &views);
             } else if error_count(&cx) == 0
                 && body::lazy_std::too_late(&mut cx, &mut assumed.borrow_mut())
             {
@@ -185,6 +189,17 @@ fn late_views_round(taken: bool) -> bool {
          (`Ctx::assume_views`)"
     );
     true
+}
+
+/// [`crate::never_made::grown`] with the rounds' record of it.
+fn never_made_grown(cx: &mut Ctx, a: &mut Assumed) -> bool {
+    let Assumed {
+        made_ifaces,
+        made_rounds,
+        made_off,
+        ..
+    } = a;
+    crate::never_made::grown(cx, made_ifaces, made_rounds, made_off)
 }
 
 #[cfg(test)]

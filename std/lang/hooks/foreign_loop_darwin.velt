@@ -25,6 +25,7 @@ import * as sl from "./sched_sleep";
 import * as t from "./sched_task";
 import * as th from "./thread_posix";
 import * as wk from "./sched_wake";
+import { nameThread } from "./thread_name";
 
 /** Has this OS the foreign loop's wakes and relay? */
 export const SUPPORTED: bool = true;
@@ -206,6 +207,7 @@ function wakeLoop(): void {
 @cExport("std_sched_foreign_loop_relay")
 function relayMain(arg: Ptr<void> | null): Ptr<void> | null {
   const r = arg === null ? 0 : Ptr.addressOf(arg);
+  nameThread("velt-relay");
   const kq = m.ld(r + R_KQ) as i32;
   const worker = m.ld(r + R_WORKER_KQ);
   while (true) {

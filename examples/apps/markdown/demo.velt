@@ -1,0 +1,28 @@
+// Markdown to HTML with pulldown-cmark, a Rust crate the package calls as a C library: on this
+// thread, and on a thread of the crate's that completes the call (velt_native).
+import { toHtml, toHtmlAsync } from "./src/markdown";
+
+const DOC = `# Velt and Rust
+
+A *crate* renders this, with **pulldown-cmark**:
+
+- [x] string in, HTML out
+- [ ] a copy of the text going in
+
+| call | thread |
+|------|--------|
+| \`toHtml\` | this one |
+| \`toHtmlAsync\` | the crate's |
+
+"Quotes" -- and ~~strike~~.
+`;
+
+async function main() {
+  // CommonMark alone: no tables, task lists, strikethrough or smart punctuation.
+  console.log(toHtml(DOC));
+  const all = { tables: true, tasklists: true, strikethrough: true, smartPunctuation: true };
+  console.log(await toHtmlAsync(DOC, all));
+  // Text that isn't ASCII crosses as its UTF-8 bytes, both ways; nothing gives nothing.
+  console.log(toHtml("Grüße, *naïve* café 🎉 &"));
+  console.log(JSON.stringify([toHtml(""), await toHtmlAsync("")]));
+}

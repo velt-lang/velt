@@ -1,0 +1,16 @@
+// The strings row's scan: charCodeAt over a joined string, bounded by its length.
+function main() {
+  const lines: string[] = [];
+  for (let i = 0; i < 100000; i++) {
+    lines.push(`line ${i}: ok`);
+  }
+  const text = lines.join("\n");
+  let digits = 0;
+  for (let i: i64 = 0; i < (text.length as i64); i++) {
+    const c = text.charCodeAt(i);
+    if (c >= 48 && c <= 57) {
+      digits++;
+    }
+  }
+  console.log(text.length, digits);
+}

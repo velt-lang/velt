@@ -218,6 +218,20 @@ impl FnLower<'_, '_> {
             .map_or(String::new(), |c| format!("{c}: "))
     }
 
+    /// [`any_type_error`](Self::any_type_error) for the `any` at `p` (of type `from`), which the
+    /// conversion still owns: a `catch` that takes the error gets it with the `any` dropped (a
+    /// string literal or enum member of an object being filled leaked it). A site of its own, as
+    /// any_unbox_slow.rs `any_unbox_rest_here` makes: the blocks a site's failures share drop
+    /// one `any`.
+    pub(super) fn any_type_error_owning(&mut self, p: &Place, from: TyId, ty: TyId) {
+        let desc = Operand::Copy(super::operand::proj(p, vir::Proj::Field(1)));
+        let outer = self.cast_fail.drop.replace((p.clone(), from));
+        let site = self.cast_fail.site.replace((self.scopes.len(), None, None));
+        self.any_type_error(desc, ty);
+        self.cast_fail.drop = outer;
+        self.cast_fail.site = site;
+    }
+
     /// Stop with `TypeError: the value is not <ty> (it is <found>)`, after the `AnyTo` text
     /// being lowered when there is one.
     pub(super) fn any_type_error(&mut self, desc: Operand, ty: TyId) {
@@ -275,6 +289,31 @@ impl FnLower<'_, '_> {
                 msg.push_str(": only a Record converts to a Record (an object of a fixed shape does not yet, #1219)");
             }
             self.cast_failed(&msg);
+        }
+    }
+
+    /// Does a conversion's `TypeError` here go somewhere other than the program's end: a `catch`
+    /// of this function, or (in `Glue::AnyUnboxTry`) the caller, which throws it to its own?
+    pub(super) fn cast_error_caught(&mut self) -> bool {
+        self.cast_fail.msg.is_some() || self.routes_type_error()
+    }
+
+    /// [`cast_failed`](Self::cast_failed) where [`cast_error_caught`](Self::cast_error_caught),
+    /// with a message made at run time, held as a string in the `any` at `msg` (owned, moved
+    /// here): given back by `Glue::AnyUnboxTry`, or thrown to the `catch`. Ends the block.
+    pub(super) fn cast_failed_with(&mut self, msg: Place) {
+        if let Some((p, t)) = self.cast_fail.drop.clone() {
+            self.drop_glue(p, t);
+        }
+        if let Some(out) = self.cast_fail.msg.clone() {
+            self.assign(out, Rvalue::Use(Operand::Copy(msg)));
+            self.emit_return(Some(Operand::Const(vir::Const::Bool(false), Ty::Bool)));
+            return;
+        }
+        if !self.throw_type_error_text(super::any_not_fn::TypeErrorText::Boxed(msg)) {
+            // No `catch` takes it after all (no TypeError class loaded): the program stops.
+            self.panic_msg("TypeError: an element of the array is not of its element type");
+            self.terminate(Terminator::Unreachable);
         }
     }
 

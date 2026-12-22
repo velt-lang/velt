@@ -1,0 +1,15 @@
+// A deferred type whose reduction fails (a mapped type over an array type, #934), used only
+// through a cast that is an operand of `+`: the operand is checked in a trial that is undone,
+// and the error is still reported (#5158). Before, `velt check` passed and the build stopped
+// with `ICE: type Error cannot be lowered`.
+type Mapped<T> = { readonly [K in keyof T]: T[K] };
+
+function view<T>(value: T): Mapped<T> {
+  return value as Mapped<T>;
+}
+
+function first(prefix: string, items: number[]): string {
+  return prefix + String((view(items) as any)[0]);
+}
+
+console.log(first("a", [1, 2]));

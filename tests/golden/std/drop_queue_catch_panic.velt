@@ -1,7 +1,6 @@
 // check: no leaks
 // requires: unwinding
-// (A caught panic drops what the unwound frames held through their cleanup pads, which Windows'
-// debug builds don't have yet: #2979.)
+// (A caught panic drops what the unwound frames held through their cleanup pads.)
 // A panic in a `[Symbol.dispose]()` while the queue of drops past the depth limit is drained
 // (#543, std/lang/hooks/drop_queue.velt), caught by `catchPanic`: the unwound drops never lowered
 // the depth they had raised, and the drain they cut short left this thread's drop state

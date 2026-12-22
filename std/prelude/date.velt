@@ -55,7 +55,7 @@ export class Date implements Comparable<Date> {
     // where this is compiled (`stdUsed("Date")`), so the zone names stay out of other programs.
     noteStdUse("Date");
     if (month != null) {
-      const y = typeof value === "number" ? value : 0.0 / 0.0;
+      const y = typeof value === "number" ? value : NaN;
       this.t = fromFields(false, [fullYear(y), month, day, hours, minutes, seconds, ms]);
     } else if (value == null) {
       this.t = dateNow() as f64;
@@ -87,7 +87,7 @@ export class Date implements Comparable<Date> {
     if (http != null) {
       return http as f64;
     }
-    return 0.0 / 0.0;
+    return NaN;
   }
 
   /**

@@ -131,6 +131,15 @@ pub(crate) const EVERYTHING: &[&str] = &[
 /// only its own build, lints and unit tests.
 pub(crate) const DIFFTEST: &str = "tests/difftest/";
 
+/// `velt_native` (`sdk/rust/velt_native`), the crate a package's Rust crate completes calls with:
+/// a crate of its own outside the workspace, as [`DIFFTEST`]. Its changes need its own lints and
+/// unit tests, and the end-to-end test that builds a package's crate with it
+/// (tests/c_crates.rs, through the header check's job: crates/xtask/src/c_headers.rs).
+pub(crate) const VELT_NATIVE: &str = "sdk/rust/velt_native/";
+
+/// The crates of their own outside the workspace, which `--workspace` steps never see.
+pub(crate) const OWN_CRATES: &[&str] = &[DIFFTEST, VELT_NATIVE];
+
 /// The VS Code extension, a Node package outside the Rust workspace.
 pub(crate) const VSCODE: &str = "editors/vscode/";
 

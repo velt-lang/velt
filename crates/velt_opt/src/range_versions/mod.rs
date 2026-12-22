@@ -49,9 +49,11 @@
 //! the copy would only add the check in front, every time the loop is entered.
 //!
 //! The check reads each length as `fits` does, the second word of the header, through
-//! `ptradd P, 8`. Loops counted by an `i32` have their own analysis ([`signed`]). Only innermost loops of at most [`MAX_BLOCKS`] blocks and [`MAX_STMTS`]
-//! statements are copied.
+//! `ptradd P, 8`. Loops counted by an `i32` have their own analysis ([`signed`]), and so have
+//! loops whose checks test an index its type bounds (`table[b as usize]`, `b: u8`: [`narrow`]).
+//! Only innermost loops of at most [`MAX_BLOCKS`] blocks and [`MAX_STMTS`] statements are copied.
 
+mod narrow;
 mod rewrite;
 mod same;
 mod signed;
@@ -134,6 +136,7 @@ pub(super) struct Plan {
 enum AnyPlan {
     Unsigned(Plan),
     Signed(signed::Plan),
+    Narrow(narrow::Plan),
 }
 
 /// A test the copy decides.
@@ -214,12 +217,14 @@ pub(crate) fn run(aggs: &[AggLayout], externs: &Externs, func: &mut Function) ->
             analyse(&cx)
                 .map(AnyPlan::Unsigned)
                 .or_else(|| signed::analyse(&cx).map(AnyPlan::Signed))
+                .or_else(|| narrow::analyse(&cx).map(AnyPlan::Narrow))
         })
         .collect();
     for plan in &plans {
         match plan {
             AnyPlan::Unsigned(p) => rewrite::apply(func, p),
             AnyPlan::Signed(p) => signed::apply(func, p),
+            AnyPlan::Narrow(p) => narrow::apply(func, p),
         }
     }
     !plans.is_empty()

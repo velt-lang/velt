@@ -59,3 +59,23 @@ async function main() {
 }
 ```
 
+## Dead clients
+
+A client that disappears without a close frame (a dropped network, a sleeping laptop, a killed
+process behind a NAT) would hold its socket until TCP gives up, which can take hours. The server
+pings a WebSocket nothing arrived from for `webSocketPingInterval` milliseconds (30000), which a
+live client answers with a pong, and closes one nothing arrived from (no pong, no message) for
+`webSocketIdleTimeout` milliseconds (120000, Bun's `idleTimeout`) with close code 1001 (going
+away), or cuts the connection if the close frame cannot be sent. The handler sees it as a
+client's close: its `receive` returns null. `0` turns either off. Bun pings at half its timeout
+and drops the connection without a close frame; `ws` (Node) leaves pinging to the application.
+
+- One timer per server checks every WebSocket once a tick (the ping interval, or a quarter of the
+  idle timeout if shorter), so a client is closed up to a tick after its time; what arrives
+  costs no more than a flag set per read.
+- Silence counts while the socket is being read (a `receive` waits on it): a socket the server
+  only sends on is pinged but not closed, since nothing reads its pongs.
+- The server's keep-alive stops once its connections have ended (after `shutdown()`): a socket a
+  spawned task still uses then is no longer watched.
+- `WebSocketKeepAlive` in [velt/net/websocket](https://veltlang.com/docs/std/net/websocket/) does
+  the same for any socket, a client's too (`add(ws)`, `stop()`).

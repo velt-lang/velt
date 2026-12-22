@@ -1,0 +1,97 @@
+// `charCodeAt` in nests of loops (#5228): velt_opt runs a copy of a loop over ASCII text without
+// the reads' calls, its test made once in front of the outermost loop over which the string stays
+// the same. Here the string stays the same in the outer loop (one text, ASCII or not), or changes
+// between its rounds: one line after another, the text grown after each inner loop, two texts
+// swapped, and an inner `while` over slices. A test made in front of the outer loop would go
+// stale in those. Expected output from node 22 (the twin, .mjs).
+
+/** The digits of `s`, counted `rounds` times over. */
+function sameString(s: string, rounds: number): number {
+  let n = 0;
+  for (let r = 0; r < rounds; r++) {
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c >= 48 && c <= 57) {
+        n += r + 1;
+      }
+    }
+  }
+  return n;
+}
+
+/** A hash of every line's code units, each line in its own inner loop. */
+function perLine(lines: string[]): number {
+  let h = 5;
+  for (const line of lines) {
+    for (let i = 0; i < line.length; i++) {
+      h = (h * 31 + line.charCodeAt(i)) % 1000000007;
+    }
+  }
+  return h;
+}
+
+/** A hash of `s`'s code units, with `s` grown by `extra` after each inner loop. */
+function grows(start: string, extra: string, rounds: number): number {
+  let s = start;
+  let h = 11;
+  for (let r = 0; r < rounds; r++) {
+    for (let i = 0; i < s.length; i++) {
+      h = (h * 131 + s.charCodeAt(i)) % 1000000007;
+    }
+    s = s + extra;
+  }
+  return h;
+}
+
+/** The units above 127 in each round, the two strings swapped after each. */
+function swaps(a: string, b: string, rounds: number): string {
+  let x = a;
+  let y = b;
+  const out: number[] = [];
+  for (let r = 0; r < rounds; r++) {
+    let wide = 0;
+    for (let i = 0; i < x.length; i++) {
+      if (x.charCodeAt(i) > 127) {
+        wide++;
+      }
+    }
+    out.push(wide);
+    const t = x;
+    x = y;
+    y = t;
+  }
+  return out.join(",");
+}
+
+/** The length of each comma-separated field of each slice of `s`, an inner `while` per slice. */
+function commas(s: string, step: number): string {
+  const out: number[] = [];
+  for (let at = 0; at < s.length; at += step) {
+    const part = s.slice(at, at + step);
+    let i = 0;
+    let field = 0;
+    while (i < part.length) {
+      if (part.charCodeAt(i) == 44) {
+        out.push(field);
+        field = 0;
+      } else {
+        field++;
+      }
+      i++;
+    }
+    out.push(field);
+  }
+  return out.join(" ");
+}
+
+function main() {
+  const texts = ["", "a1b2", "line 123: ok", "é1日2😀3", "x".repeat(40) + "42", "日本9".repeat(12)];
+  for (const s of texts) {
+    console.log(s.length, sameString(s, 3), grows(s, "é", 4), grows(s, "x", 4));
+  }
+  console.log(perLine(["ab1", "é", "", "😀x", "plain ascii text that is long enough", "日本語"]));
+  console.log(perLine(texts));
+  console.log(swaps("ascii only text", "é and 日本", 5), swaps("", "😀😀", 4));
+  console.log(swaps("abcdefghijklmnopqrstuvwxyz0123", "ab", 3));
+  console.log(commas("a,bc,,déf,日本,😀,ghij,k", 5), commas("one,two,three,four,five,six", 8));
+}

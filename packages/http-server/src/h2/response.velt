@@ -9,7 +9,7 @@ import { BodyStream } from "velt/net/http";
 import { INTERNAL_ERROR } from "velt/net/http/h2";
 import { AbortSignal } from "velt/task";
 import { TcpStream } from "velt/net";
-import { WebSocket } from "velt/net/websocket";
+import { WebSocket, WebSocketKeepAlive } from "velt/net/websocket";
 import { EventStream } from "../event_stream";
 import { checkName, checkValue, lengthValue } from "../fields";
 import { BodySink, HttpStream } from "../http_stream";
@@ -43,6 +43,11 @@ export class H2Response extends HttpResponse implements BodySink {
   /// The WebSocket the handler accepted on this stream (websocket/failed.velt): it is closed
   /// with 1011 if the handler then fails.
   socket: WebSocket | null = null;
+
+  /// What watches the server's WebSockets (`webSocketIdleTimeout`), if anything does.
+  webSockets(): WebSocketKeepAlive | null {
+    return this.c.opts.webSockets ?? null;
+  }
 
   constructor(c: H2Connection, s: H2Stream) {
     super();

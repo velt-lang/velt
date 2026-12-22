@@ -1,0 +1,100 @@
+// check: no leaks
+// check: heap blocks at most 12000
+// `const { a, ...rest } = r` of a `Record<string, V>`: the rest is `r` itself, its picked keys
+// deleted, where nothing else references `r` (#379), and a copy without them otherwise, as Node
+// always makes: what each case prints shows the two records are separate wherever both live on.
+// This program defines no properties on records (record_rest_taken_defined.velt does).
+type R = Record<string, number>;
+
+function make(i: number): R {
+  return { a: i, b: i + 1, c: i + 2, d: i + 3 };
+}
+
+// The rest of a parameter, at its last use.
+function fromParam(p: R): R {
+  const { a, ...rest } = p;
+  rest.z = a;
+  return rest;
+}
+
+// A key deleted before the rest is taken stays gone; a key added comes along, in order.
+function afterDelete(): R {
+  const r = make(1);
+  delete r.b;
+  r.e = 9;
+  const { c, ...rest } = r;
+  return rest;
+}
+
+// The source read after the rest is taken: the rest is a copy, and writing it leaves the source.
+function usedAfter(): string {
+  const r = make(1);
+  const { a, ...rest } = r;
+  rest.b = 100;
+  delete rest.c;
+  return `${JSON.stringify(r)} ${JSON.stringify(rest)}`;
+}
+
+// A record made by `Object.create(null)`: the rest has `Object.prototype`.
+function bareRest(): string {
+  const bare = Object.create(null) as R;
+  bare.n = 1;
+  bare.m = 2;
+  const { m, ...rest } = bare;
+  return `${"toString" in rest} ${JSON.stringify(rest)}`;
+}
+
+// A record viewed through an `any`: the rest is a record of its own, and writing it leaves the
+// `any`'s object as it was.
+function viewRest(src: any): Record<string, any> {
+  const v = src as Record<string, any>;
+  const { a, ...rest } = v;
+  rest.z = 1;
+  return rest;
+}
+
+// Inside a walk of the source: the walk goes on over the source's own keys.
+function inWalk(): string {
+  const r = make(1);
+  const seen: string[] = [];
+  let kept: R = {};
+  for (const k in r) {
+    seen.push(k);
+    if (k === "b") {
+      const { a, ...rest } = r;
+      kept = rest;
+    }
+  }
+  return `${seen} ${JSON.stringify(kept)} ${JSON.stringify(r)}`;
+}
+
+// Index keys come first in the rest, ascending, as in Node.
+function indexKeys(): R {
+  const r: R = { b: 1, 2: 2, a: 3, 1: 4 };
+  const { a, ...rest } = r;
+  return rest;
+}
+
+function main() {
+  console.log(JSON.stringify(fromParam(make(1))));
+  const kept = make(2);
+  console.log(JSON.stringify(fromParam(kept)), JSON.stringify(kept));
+  console.log(Object.keys(afterDelete()), JSON.stringify(afterDelete()));
+  console.log(usedAfter());
+  console.log(bareRest());
+  const o: any = { a: 1, b: 2 };
+  const v = viewRest(o);
+  console.log(JSON.stringify(o), JSON.stringify(v));
+  console.log(inWalk());
+  console.log(Object.keys(indexKeys()), JSON.stringify(indexKeys()));
+
+  // In a loop: each round's record is taken.
+  let sum = 0;
+  for (let i = 0; i < 1000; i++) {
+    const { a, ...rest } = make(i);
+    sum += rest.b + a;
+  }
+  console.log(sum);
+}
+
+main();

@@ -39,6 +39,11 @@ impl FnLower<'_, '_> {
         if frozen {
             arms.iter().for_each(|a| self.freeze_bindings(&a.pat));
         }
+        // `await f()` of a sync-or-async result: the call's promise is awaited right away
+        // (async_fn/lazy_union.rs).
+        if self.awaits_union_call(scrutinee, arms) {
+            self.lazy_call = true;
+        }
         let v = match !frozen
             && (self.through_counted(scrutinee, sty) || self.in_shared_cell(scrutinee))
         {
@@ -243,7 +248,11 @@ impl FnLower<'_, '_> {
             if frozen {
                 self.freeze_bindings(pat);
             }
-            let shared = !frozen && (self.through_counted(init, ty) || self.in_shared_cell(init));
+            // Unless nothing in the function can (sema `LocalDef::cursor`, cursor_locals.rs).
+            let cursor = matches!(pat.kind, hir::PatKind::Binding(l, _)
+                if self.info[l.0 as usize].cursor == Some(true));
+            let shared =
+                !frozen && !cursor && (self.through_counted(init, ty) || self.in_shared_cell(init));
             let shared = shared || !frozen && hazard.is_some() && !self.stays_put(init);
             let v = self.expr(init);
             if !self.dead() {

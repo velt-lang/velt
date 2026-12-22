@@ -121,8 +121,16 @@ impl FnLower<'_, '_> {
         format!("{kind}|{repr}|{name}|{}{own}", hooks.join(","))
     }
 
-    /// Can an entry of type `t` be boxed into an `any` (`any_into`)?
+    /// Can an entry of type `t` be boxed into an `any` (`any_into`)? Never a `Mutex` or an
+    /// `RwLock` (#5218): its value is read only under its lock, and boxing it would copy the
+    /// lock (a second lock), which in a program comparing `any`s by identity made the lock a
+    /// counted box. sema refuses converting what holds one to `any`, but std's own values (the
+    /// TLS layer's `shared(new Mutex(…))` tables) are among the types `any` values hold: what
+    /// holds a lock is unlisted.
     pub(super) fn reflect_boxable(&self, t: TyId) -> bool {
+        if self.cx.is_lock(t) {
+            return false;
+        }
         self.cx.is_dynamic(t)
             || self.cx.any_boxable(t)
             || self.union_like(t)

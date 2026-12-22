@@ -8,34 +8,27 @@ mod test_dir;
 
 /// What lowering prints for `src` under `VELT_DEBUG_COUNTED=1` (stderr).
 fn debug_out(src: &str) -> String {
+    vir_and_stderr(src, &[("VELT_DEBUG_COUNTED", "1")]).1
+}
+
+/// The VIR lowering prints for `src` (`--emit vir`).
+fn vir_out(src: &str) -> String {
+    vir_and_stderr(src, &[]).0
+}
+
+/// `velt build --emit vir` of `src`, with `env`: its standard output and error.
+fn vir_and_stderr(src: &str, env: &[(&str, &str)]) -> (String, String) {
     let dir = test_dir::TestDir::new();
     std::fs::write(dir.path().join("main.velt"), src).unwrap();
     let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(["build", "main.velt", "--emit", "vir"])
-        .env("VELT_DEBUG_COUNTED", "1")
+        .envs(env.iter().copied())
         .current_dir(dir.path())
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(out.status.success(), "{stderr}");
-    stderr
-}
-
-/// The VIR lowering prints for `src` (`--emit vir`).
-fn vir_out(src: &str) -> String {
-    let dir = test_dir::TestDir::new();
-    std::fs::write(dir.path().join("main.velt"), src).unwrap();
-    let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .args(["build", "main.velt", "--emit", "vir"])
-        .current_dir(dir.path())
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).into_owned()
+    (String::from_utf8_lossy(&out.stdout).into_owned(), stderr)
 }
 
 /// The `velt: cycle-capable types:` line lowering prints for `src` (`VELT_DEBUG_COUNTED=1`).
@@ -864,4 +857,126 @@ fn a_streams_controller_keeps_closures_out_of_the_set() {
         .trim();
     assert!(!has_closures(line), "{out}");
     assert!(!line.contains("CloseWait[]"), "{out}");
+}
+
+/// `VELT_DEBUG_COUNTED=1`'s report for `src`, built with the build cache at `cache` (`"off"`:
+/// none), and its `velt: counted types:` lines (one per lowering that printed a report).
+fn report_with_cache(src: &str, cache: &std::path::Path) -> (String, usize) {
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "main.velt", "--emit", "vir"])
+        .env("VELT_DEBUG_COUNTED", "1")
+        .env("VELT_BUILD_CACHE", cache)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "{stderr}");
+    let reports = stderr
+        .lines()
+        .filter(|l| l.starts_with("velt: counted types:"))
+        .count();
+    let line = (stderr.lines())
+        .filter(|l| l.starts_with("velt: cycle-capable types:"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    (line, reports)
+}
+
+#[test]
+fn the_report_is_the_programs_own_whatever_the_build_cache_holds() {
+    // #3633: a build that compiles a source generator's host (here `JSON.stringify`'s
+    // `writeJson` generator, on a cold build cache) lowered the host in the same process, and
+    // its report came out first, so the program's set seemed to change with the cache's state.
+    // The program's report is the only one, on a cold cache, a warm one and none.
+    let src = "class Point { x = 1; y = 2; }
+               function main() { console.log(JSON.stringify(new Point())); }";
+    let cache = test_dir::TestDir::new();
+    let (cold, cold_reports) = report_with_cache(src, cache.path());
+    let (warm, warm_reports) = report_with_cache(src, cache.path());
+    let (off, off_reports) = report_with_cache(src, std::path::Path::new("off"));
+    assert_eq!(cold_reports, 1, "{cold}");
+    assert_eq!(warm_reports, 1, "{warm}");
+    assert_eq!(off_reports, 1, "{off}");
+    assert_eq!(cold, off);
+    assert_eq!(warm, off);
+}
+
+#[test]
+fn recording_the_cycle_facts_adds_no_error_to_a_program_that_compiles() {
+    // Recording a closure's environment for the cycle analysis substitutes its type, and in a
+    // generic std function (here `includes` and `push` of `(() => void)[]`, through the map's
+    // `get`) that type can name a form its type arguments don't reduce (#943). That is an error
+    // only where code needs the type: the set on every build made this program, which compiled
+    // before, fail with it (bench/proxy/proxy_signal.velt).
+    let src = "const deps: Map<string, (() => void)[]> = new Map();
+               function track(key: string, e: () => void): void {
+                 const list = deps.get(key);
+                 if (list == null) {
+                   deps.set(key, [e]);
+                 } else if (!list.includes(e)) {
+                   list.push(e);
+                 }
+               }
+               let n = 0;
+               const f = () => { n++; };
+               track(\"a\", f);
+               track(\"a\", f);
+               for (const e of deps.get(\"a\")!) e();
+               console.log(n);";
+    vir_out(src);
+    // The report substitutes the same types; it adds no error either.
+    debug_out(src);
+}
+
+#[test]
+fn only_a_build_that_asks_for_the_set_computes_it_and_the_program_is_the_same() {
+    // No code generation reads the set yet: a build computes it only for the report (and the
+    // lint), since on every build the analysis cost 2.3% of a debug build's lowering at 10k
+    // lines and 8.8% at 100k (#5278). Asking changes nothing in the program.
+    let src = "class TreeNode {
+                 parent: TreeNode | null = null;
+                 children: TreeNode[] = [];
+                 add(c: TreeNode) { c.parent = this; this.children.push(c); }
+               }
+               function main() {
+                 const root = new TreeNode();
+                 const kid = new TreeNode();
+                 root.add(kid);
+                 const handlers: (() => number)[] = [];
+                 handlers.push((): number => handlers.length + root.children.length);
+                 console.log(handlers[0](), kid.parent === root);
+               }";
+    let profile = ("VELT_LOWER_PROFILE", "1");
+    let (plain, plain_err) = vir_and_stderr(src, &[profile]);
+    let (asked, asked_err) = vir_and_stderr(src, &[profile, ("VELT_DEBUG_COUNTED", "1")]);
+    let passes = |err: &str, what: &str| {
+        (err.lines())
+            .filter(|l| l.starts_with("velt-lower: pass ") && l.ends_with(what))
+            .count()
+    };
+    assert!(
+        passes(&plain_err, "cycle-capable set not computed") > 0,
+        "{plain_err}"
+    );
+    assert_eq!(
+        passes(&plain_err, "cycle-capable set computed"),
+        0,
+        "{plain_err}"
+    );
+    assert!(
+        passes(&asked_err, "cycle-capable set computed") > 0,
+        "{asked_err}"
+    );
+    assert_eq!(passes(&asked_err, "set not computed"), 0, "{asked_err}");
+    let line = (asked_err.lines())
+        .find_map(|l| l.strip_prefix("velt: cycle-capable types:"))
+        .unwrap_or_else(|| panic!("no cycle-capable types reported:\n{asked_err}"));
+    assert!(has(line.trim(), "class TreeNode"), "{line}");
+    assert!(has_closures(line), "{line}");
+    assert_eq!(
+        plain, asked,
+        "the program's VIR depends on whether the set was asked for"
+    );
 }

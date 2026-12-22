@@ -13,7 +13,7 @@
 
 /// The functions that throw the error to one another (each calls another or throws it), by full
 /// name.
-pub const TEXT_FAULTS: [&str; 33] = [
+pub const TEXT_FAULTS: [&str; 36] = [
     "std/lang/hooks/any_text::anyString",
     "std/lang/hooks/any_text::anyConcatText",
     "std/lang/hooks/any_text::anyConcatPlain",
@@ -47,15 +47,21 @@ pub const TEXT_FAULTS: [&str; 33] = [
     "std/prelude/json/layout::jsonStringifyListed",
     "std/prelude/json/layout::jsonStringifySpaced",
     "std/encoding/json/write_json::writeJson",
+    // `%j` in a `console.log` format string (#5249): `JSON.stringify` of the argument, typed or as
+    // an `any`, and the writer of a line formatted as the program runs, which calls the second.
+    "std/prelude/json/json::jsonText",
+    "std/prelude/json/json_any::jsonAny",
+    "std/lang/hooks/console_format_value::consoleFormatLine",
     // A refused `delete` through `any` (strict code) outside a program that defines properties
     // (velt_sema `proxy.rs` `dynamic_delete`, std/lang/hooks/proxy.velt `anyDeleteProxy`).
     "std/lang/hooks/any_object::anyDeleteFault",
 ];
 
 /// Is the function named `name`, one of [`TEXT_FAULTS`], one of `JSON.stringify`'s, whose error may
-/// be whatever the program's own code throws?
+/// be whatever the program's own code throws? The writer of a line formatted as the program runs
+/// is one: its `%j` is `JSON.stringify` (#5249).
 pub fn is_json_fault(name: &str) -> bool {
-    name.contains("/json")
+    name.contains("/json") || name == "std/lang/hooks/console_format_value::consoleFormatLine"
 }
 
 /// Is the function named `name` (its full name) one of [`TEXT_FAULTS`]?
@@ -66,6 +72,7 @@ pub fn is_text_fault(name: &str) -> bool {
         || name.starts_with("std/prelude/string::")
         || name.starts_with("std/prelude/json/")
         || name.starts_with("std/lang/hooks/json_fault::")
-        || name.starts_with("std/encoding/json/write_json::"))
+        || name.starts_with("std/encoding/json/write_json::")
+        || name.starts_with("std/lang/hooks/console_format_value::"))
         && TEXT_FAULTS.contains(&name)
 }

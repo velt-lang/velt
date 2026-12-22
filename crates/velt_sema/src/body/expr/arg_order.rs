@@ -147,12 +147,14 @@ impl FnCx<'_, '_> {
         // So does an object literal that leaves out every optional field naming a type parameter
         // another parameter also names (`f({}, 1)` for `f<S>(o: { input?: S }, x: S)`, #3116),
         // or gives it only a literal its field's union has as a member (`obj({ v: false }, 3)`
-        // for `obj<T>(o: { v: T | false }, t: T)`, member_fields.rs).
+        // for `obj<T>(o: { v: T | false }, t: T)`, member_fields.rs), or names it where its fields
+        // don't, or only in the parameters its annotated arrows leave out (`unoffered_slots`).
         let nothing: Vec<bool> = (0..args.len())
             .map(|i| {
                 c.params.get(i).is_some_and(|p| {
                     let mut offered: Vec<u32> = self.left_out_slots(&args[i], p.ty).all().collect();
                     offered.extend(self.literal_member_slots(&args[i], p.ty));
+                    offered.extend(self.unoffered_slots(c, &args[i], p.ty));
                     self.bare_nothing_for(&args[i], p.ty)
                         || offered.into_iter().any(|s| {
                             (c.params.iter().enumerate()).any(|(j, q)| {

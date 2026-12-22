@@ -1,0 +1,1 @@
+cannot tell whether a `Shape` has "label" while compiling: it may hold a `Labelled`, which declares it
