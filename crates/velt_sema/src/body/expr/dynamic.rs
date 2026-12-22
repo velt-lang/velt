@@ -564,8 +564,19 @@ impl FnCx<'_, '_> {
         self.note_object_fill(exp);
         self.note_fn_views(exp, span);
         self.cx.note_dyn_object_target(exp);
-        let h = self.moved_or_shared(h);
+        let h = self.share_if_place(h);
         self.intrinsic(Intrinsic::AnyTo, vec![h], exp, span)
+    }
+
+    /// A variable keeps its value: a conversion out of it takes a share of it, reading the
+    /// variable (which stays owned and is dropped with its scope).
+    pub(crate) fn share_if_place(&mut self, mut h: hir::Expr) -> hir::Expr {
+        if !is_place(&h) {
+            return h;
+        }
+        let (ty, span) = (h.ty, h.span);
+        set_place_mode(&mut h, UseMode::Borrow);
+        self.intrinsic(Intrinsic::Share, vec![h], ty, span)
     }
 
     /// The test that the dynamic value in `tmp` (type `dty`) holds a `m`, and the value as `m`.

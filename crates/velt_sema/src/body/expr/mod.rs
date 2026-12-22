@@ -101,7 +101,6 @@ pub(crate) mod dynamic_fn_views;
 mod dynamic_member;
 mod dynamic_members;
 mod dynamic_narrow;
-mod dynamic_operand;
 mod dynamic_optional;
 mod dynamic_relational;
 mod dynamic_rmw;
