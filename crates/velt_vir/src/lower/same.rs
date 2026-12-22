@@ -322,7 +322,13 @@ impl FnLower<'_, '_> {
     /// no identity: each conversion boxes a copy, so its table's class id word names its type
     /// (class_test.rs `VALUE_IDS`) and its `SLOT_VALUE_EQ` compares the content as `BitsEq`
     /// does, for every instance of a generic struct too.
-    fn dyn_values_same(&mut self, a: &Place, b: &Place, ty: TyId, same: Operand) -> Operand {
+    pub(super) fn dyn_values_same(
+        &mut self,
+        a: &Place,
+        b: &Place,
+        ty: TyId,
+        same: Operand,
+    ) -> Operand {
         if !self.cx.holds_values(ty) {
             return same;
         }
