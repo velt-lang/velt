@@ -747,26 +747,6 @@ pub(super) fn loaded_for(cx: &Ctx, m: DefId, owner: Option<DefId>) -> bool {
     owner_module == Some(module) || loaded.get(module).copied().unwrap_or(true)
 }
 
-/// The field defaults and redefined initializers of live class or struct `d` (its constructor
-/// runs them). Whether std's or the program's, their text conversions count for the float hooks.
-fn defaults(cx: &mut Ctx, d: DefId) {
-    let mut w = Walk::default();
-    let ty = &cx.ty;
-    if let DefInfo::Adt(a) = &cx.info[d.0 as usize] {
-        for e in a.fields.iter().filter_map(|f| f.default.as_ref()) {
-            crate::visit_ref::exprs_in(e, &mut |e| walk_expr(ty, e, &mut w));
-        }
-        for e in a.redefined.iter().filter_map(|r| r.init.as_ref()) {
-            crate::visit_ref::exprs_in(e, &mut |e| walk_expr(ty, e, &mut w));
-        }
-    }
-    cx.lazy.live.texts.extend(&w.texts);
-    let boxed = sets::boxed(cx, &w, (0, 0));
-    sets::note_held(cx, (&w.formats, &boxed), &w.targs, true);
-    evaluate(cx, &w);
-    add_walk(cx, w);
-}
-
 #[path = "live_again.rs"]
 mod again;
 #[path = "live_collections.rs"]
@@ -802,7 +782,7 @@ pub(crate) use units_walk::{
     forget_walk, prepare_walk, program_walk, std_then_program, units_live_set, walk_base,
     walk_throws, walks, UnitsWalked,
 };
-use walk::{walk_def, walk_expr};
+use walk::{defaults, walk_def};
 
 #[cfg(test)]
 #[path = "live_tests.rs"]

@@ -3,7 +3,7 @@
 
 use velt_common::std_hooks::Construct;
 
-use super::{constructs, kind_bit, Walk};
+use super::{add_walk, constructs, evaluate, kind_bit, sets, Walk};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{self, Callee, DefId, ExprKind as E, Intrinsic as I, TyId, TyKind};
@@ -453,4 +453,24 @@ fn literal_has_o(args: &[hir::Expr]) -> bool {
     split.is_some_and(|s| {
         (s.pieces.iter()).any(|p| matches!(p, crate::console_format::Piece::Arg(b'o', _)))
     })
+}
+
+/// The field defaults and redefined initializers of live class or struct `d` (its constructor
+/// runs them). Whether std's or the program's, their text conversions count for the float hooks.
+pub(super) fn defaults(cx: &mut Ctx, d: DefId) {
+    let mut w = Walk::default();
+    let ty = &cx.ty;
+    if let DefInfo::Adt(a) = &cx.info[d.0 as usize] {
+        for e in a.fields.iter().filter_map(|f| f.default.as_ref()) {
+            crate::visit_ref::exprs_in(e, &mut |e| walk_expr(ty, e, &mut w));
+        }
+        for e in a.redefined.iter().filter_map(|r| r.init.as_ref()) {
+            crate::visit_ref::exprs_in(e, &mut |e| walk_expr(ty, e, &mut w));
+        }
+    }
+    cx.lazy.live.texts.extend(&w.texts);
+    let boxed = sets::boxed(cx, &w, (0, 0));
+    sets::note_held(cx, (&w.formats, &boxed), &w.targs, true);
+    evaluate(cx, &w);
+    add_walk(cx, w);
 }
