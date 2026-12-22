@@ -12,4 +12,17 @@ length 3 1,2,3
 length 5 1,2,3,1,2 100
 same array 4 100,0,7,8 1
 undefined old,a,b true
+pop r1,1,x [["r0"]]
+pop and push d1,d1,2 [["d0"],["other"]]
+length c1,1,x [["c0"]]
+union old,a,x new
+union + old,a,x new
+nullable old,a,x new
+array old,a,x new
+generic old,a,x new
+generic union old,b,x new
+generic number old,5,x old,5,x
+in mine
+parameter old,a,z new
+parameter kept old,a,z new
 await old,p,q async

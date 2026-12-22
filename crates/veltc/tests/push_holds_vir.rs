@@ -6,6 +6,11 @@ mod test_dir;
 
 /// How many arrays the VIR of a method pushing `items` onto a field holds.
 fn held(items: &str) -> usize {
+    held_by("this.a", items)
+}
+
+/// How many the VIR of a method pushing `items` onto `array` holds.
+fn held_by(array: &str, items: &str) -> usize {
     let dir = test_dir::TestDir::new();
     let src = format!(
         "class Path {{
@@ -15,13 +20,14 @@ fn held(items: &str) -> usize {
     this.a = [7, 8, 9];
     return i;
   }}
-  line(x: number, y: number): void {{
-    this.a.push({items});
+  rows: number[][] = [[1], [2]];
+  line(x: number, y: number, out: number[]): void {{
+    {array}.push({items});
   }}
 }}
 
 const p = new Path();
-p.line(1, 2);
+p.line(1, 2, []);
 console.log(p.a.length + p.other(1));
 "
     );
@@ -60,4 +66,10 @@ fn only_an_item_that_may_replace_the_array_holds_it() {
     }
     assert_eq!(held("this.other(x), y"), 1);
     assert_eq!(held("x, Math.abs(this.other(y))"), 1);
+    // An array changed in place, which a receiver read by index may be part of.
+    assert_eq!(held_by("this.rows[1]", "this.rows.pop()!.length, y"), 1);
+    assert_eq!(held_by("this.rows[1]", "this.rows[0].length, y"), 0);
+    // A parameter nothing assigns is one array, whatever the items call.
+    assert_eq!(held_by("out", "this.other(x), y"), 0);
+    assert_eq!(held_by("out", "this.other(x), ((out = this.b), y)"), 1);
 }

@@ -47,7 +47,7 @@ mod cursor_lets;
 mod cursor_params;
 mod elems_stay;
 mod groups;
-mod intrinsic_code;
+pub(crate) mod intrinsic_code;
 mod iteration;
 mod let_borrow;
 mod may_dispose;

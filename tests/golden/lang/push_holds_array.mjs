@@ -109,6 +109,75 @@ const kept = maybe;
 maybe .push(drop(), "b");
 console.log("undefined", kept.join(), maybe === undefined);
 
+// An item that takes the array away, or cuts it off, without a call of the program's.
+const rows = [["r0"], ["r1"]];
+const last = rows[1];
+rows[1].push(String(rows.pop() .length), "x");
+console.log("pop", last.join(), JSON.stringify(rows));
+const deep = [["d0"], ["d1"]];
+const d1 = deep[1];
+deep[1].push(deep.pop() [0], String(deep.push(["other"])));
+console.log("pop and push", d1.join(), JSON.stringify(deep));
+const cut = [["c0"], ["c1"]];
+const c1 = cut[1];
+cut[1].push(String((cut.length = 1)), "x");
+console.log("length", c1.join(), JSON.stringify(cut));
+
+// The text of an object, whose `toString` puts another array there.
+class A {
+  toString() {
+    h.list = ["new"];
+    return "a";
+  }
+}
+
+class B {
+  toString() {
+    h.list = ["new"];
+    return "b";
+  }
+}
+
+function pick(n) {
+  return n > 0 ? new A() : new B();
+}
+
+function texts(name, f) {
+  h.list = ["old"];
+  const before = h.list;
+  f();
+  console.log(name, before.join(), h.list.join());
+}
+
+function generic (v) {
+  h.list.push(`${v}`, "x");
+}
+
+const either = pick(1);
+const none = pick(1) instanceof A ? new A() : null;
+texts("union", () => h.list.push(`${either}`, "x"));
+texts("union +", () => h.list.push("" + either, "x"));
+texts("nullable", () => h.list.push(`${none}`, "x"));
+texts("array", () => h.list.push(String([new A()]), "x"));
+texts("generic", () => generic(new A()));
+texts("generic union", () => generic (new B()));
+texts("generic number", () => generic(5));
+
+// A parameter that only its own function assigns.
+function param(xs) {
+  xs.push(a(), ((xs = ["mine"]), "z"));
+  return xs.join();
+}
+
+function plainParam(xs) {
+  xs.push(a(), "z");
+}
+
+texts("parameter", () => {
+  console.log("in", param(h.list));
+});
+texts("parameter kept", () => plainParam(h.list));
+
 async function later() {
   const mine = h.list;
   h.list.push(
