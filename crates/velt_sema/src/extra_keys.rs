@@ -4,14 +4,15 @@
 //! typed parameter given an `any`, the `{} as D` record's) keeps the source's other keys in a
 //! hidden field of its own (velt_vir `extra_keys.rs`, std/lang/hooks/extra_keys.velt). The types
 //! are those the program's conversions target, a generic one's as each site instantiating it
-//! makes it, and the object types of their fields, which the same conversion fills (to the depth
+//! makes it, or a call or write through `any` does (`any_iface_sites::taken`), and the object types of their fields, which the same conversion fills (to the depth
 //! a fill goes, velt_vir `any_record::FILL_DEPTH`). A type is one only where a value the program holds as `any`, or
 //! writes through one, may have a key it lacks (`any_iface_sites::key_sources`). A program with
 //! none has the slot nowhere.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::any_iface_sites::KeySources;
+use crate::any_iface_sites::taken::Targets;
+use crate::any_iface_sites::{key_sources, KeySources};
 use crate::ctx::Ctx;
 use crate::hir::{
     AdtKind, Def, DefId, DynMember, DynMemberKind, Expr, ExprKind as E, FnDef, LocalId, ThisUse,
@@ -27,14 +28,14 @@ const FILL_DEPTH: u32 = 4;
 /// writes through one (`written`)? `keyed`: live code has a record or a map.
 pub(crate) fn may_exceed(
     cx: &mut Ctx,
-    targets: Vec<TyId>,
+    targets: Targets,
     held: Vec<TyId>,
     written: &[Option<String>],
     keyed: bool,
 ) -> bool {
     let sources = KeySources::live(cx, held, written, keyed);
     // A target known per instantiation may be a type without the keys.
-    let generic = targets.iter().any(|&t| cx.has_type_params(t));
+    let generic = targets.types.iter().any(|&t| cx.has_type_params(t));
     (generic && sources.any_key())
         || (targets_of(cx, targets).into_iter()).any(|d| sources.may_exceed(cx, d))
 }
@@ -53,9 +54,7 @@ fn may_keep_in(cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
     match cx.ty.kind(t).clone() {
         TyKind::Param(_) | TyKind::Op(TyOp::Intersect, _) => true,
         TyKind::Adt(d, _) if keeps(cx, d) => true,
-        TyKind::Adt(d, _) => (cx.enum_info(d).into_iter())
-            .flat_map(|e| e.variants.iter().flat_map(|v| v.payload.iter().copied()))
-            .collect::<Vec<_>>()
+        TyKind::Adt(d, _) => key_sources::payloads(cx, d)
             .into_iter()
             .any(|p| may_keep_in(cx, p, seen)),
         TyKind::Array(e) | TyKind::Option(e, _) => may_keep_in(cx, e, seen),
@@ -69,9 +68,7 @@ fn members(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
     match cx.ty.kind(t).clone() {
         TyKind::Array(e) | TyKind::Option(e, _) => vec![e],
         TyKind::Adt(d, args) => {
-            let payloads: Vec<TyId> = (cx.enum_info(d).into_iter())
-                .flat_map(|e| e.variants.iter().flat_map(|v| v.payload.iter().copied()))
-                .collect();
+            let payloads: Vec<TyId> = key_sources::payloads(cx, d);
             payloads
                 .into_iter()
                 .map(|p| match args.is_empty() {
@@ -123,11 +120,15 @@ fn keeps(cx: &Ctx, d: DefId) -> bool {
 }
 
 /// The object types a conversion to one of `targets` builds: those that can keep extra keys
-/// ([`keeps`]) among them and their fields.
-fn targets_of(cx: &mut Ctx, targets: Vec<TyId>) -> Vec<DefId> {
+/// ([`keeps`]) among them and their fields, every one of the program's where any may be.
+fn targets_of(cx: &mut Ctx, targets: Targets) -> Vec<DefId> {
+    if targets.any {
+        let defs = (0..cx.info.len() as u32).map(DefId);
+        return defs.filter(|&d| keeps(cx, d)).collect();
+    }
     let mut out: Vec<DefId> = vec![];
     let mut seen: FxHashSet<TyId> = FxHashSet::default();
-    let mut todo: Vec<(TyId, u32)> = targets.into_iter().map(|t| (t, 0)).collect();
+    let mut todo: Vec<(TyId, u32)> = targets.types.into_iter().map(|t| (t, 0)).collect();
     while let Some((t, depth)) = todo.pop() {
         if depth > FILL_DEPTH || !seen.insert(t) {
             continue;
@@ -137,8 +138,8 @@ fn targets_of(cx: &mut Ctx, targets: Vec<TyId>) -> Vec<DefId> {
                 if !out.contains(&d) {
                     out.push(d);
                 }
-                let fields: Vec<TyId> = (cx.adt(d).into_iter())
-                    .flat_map(|a| a.fields.iter().map(|f| f.ty))
+                let fields: Vec<TyId> = (key_sources::fields(cx, d).into_iter())
+                    .map(|(_, t)| t)
                     .collect();
                 for f in fields {
                     let f = match args.is_empty() {

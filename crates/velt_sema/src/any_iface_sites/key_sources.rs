@@ -1,15 +1,18 @@
 //! The keys the values a program holds as `any` may have, for which types' objects need room for
 //! keys their type lacks (`crate::extra_keys`, #5360).
 
+use std::collections::VecDeque;
+
 use rustc_hash::FxHashSet;
 
+use super::taken::Targets;
 use super::{callers_of, carry, collect};
 use crate::ctx::Ctx;
 use crate::defs::AdtInfo;
-use crate::hir::{AdtKind, Callee, DefId, Expr, ExprKind as E, Intrinsic, Lit, TyId, TyKind};
+use crate::hir::{AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, Lit, TyId, TyKind};
 use velt_common::Span;
 
-/// How many types are looked through before any key counts as possible.
+/// How many types are looked through before what is asked of them counts as so for any.
 const MAX_TYPES: usize = 4096;
 
 /// The keys values held as `any` may have.
@@ -118,18 +121,15 @@ impl KeySources {
     }
 }
 
-/// The names of the methods and accessors an object of type `a` has: a literal's own, a class's
-/// from its prototypes.
-fn members<'c>(cx: &'c Ctx, a: &'c AdtInfo) -> Vec<&'c str> {
+/// The methods and accessors an object of type `a` has, with their names in `AdtInfo::methods`
+/// (`get x`, `set x`): a literal's own, a class's from its prototypes.
+pub(super) fn methods<'c>(cx: &'c Ctx, a: &'c AdtInfo) -> Vec<(&'c str, DefId)> {
     let mut out = vec![];
     let mut cur = Some(a);
     for _ in 0..64 {
         let Some(a) = cur else { break };
         let own = a.methods.iter().filter(|(_, m)| !m.is_static);
-        out.extend(own.map(|(name, _)| {
-            let name = name.strip_prefix("get ").unwrap_or(name);
-            name.strip_prefix("set ").unwrap_or(name)
-        }));
+        out.extend(own.map(|(name, m)| (name.as_str(), m.def)));
         cur = match a.base.map(|b| cx.ty.kind(b)) {
             Some(TyKind::Adt(b, _)) => cx.adt(*b),
             _ => None,
@@ -138,32 +138,210 @@ fn members<'c>(cx: &'c Ctx, a: &'c AdtInfo) -> Vec<&'c str> {
     out
 }
 
+/// The names of the methods and accessors an object of type `a` has.
+fn members<'c>(cx: &'c Ctx, a: &'c AdtInfo) -> Vec<&'c str> {
+    let name = |n: &'c str| {
+        let n = n.strip_prefix("get ").unwrap_or(n);
+        n.strip_prefix("set ").unwrap_or(n)
+    };
+    (methods(cx, a).into_iter()).map(|(n, _)| name(n)).collect()
+}
+
+/// The fields of struct, object type or class `d`, by name: as the finished definition has them,
+/// whose types are the program's (`crate::readonly::erase`), or, while bodies are checked, as
+/// they are declared.
+pub(crate) fn fields<'c>(cx: &'c Ctx, d: DefId) -> Vec<(&'c str, TyId)> {
+    match (cx.defs.get(d.0 as usize), cx.adt(d)) {
+        (Some(Some(Def::Adt(a))), _) => {
+            (a.fields.iter()).map(|f| (f.name.as_str(), f.ty)).collect()
+        }
+        (_, Some(a)) => a.fields.iter().map(|f| (f.name.as_str(), f.ty)).collect(),
+        _ => vec![],
+    }
+}
+
+/// The parameter types of function `f`, without `this`, and what it returns, as [`fields`].
+pub(super) fn signature(cx: &Ctx, f: DefId) -> (Vec<TyId>, TyId) {
+    let info = cx.fn_info(f);
+    match cx.defs.get(f.0 as usize) {
+        Some(Some(Def::Fn(d))) => {
+            let this = usize::from(info.this.is_some());
+            (d.params.iter().skip(this).map(|p| p.ty).collect(), d.ret)
+        }
+        _ => (info.params.iter().map(|p| p.ty).collect(), info.ret),
+    }
+}
+
+/// The payload types of union or enum `d`, as [`fields`].
+pub(crate) fn payloads(cx: &Ctx, d: DefId) -> Vec<TyId> {
+    match (cx.defs.get(d.0 as usize), cx.enum_info(d)) {
+        (Some(Some(Def::Enum(e))), _) => (e.variants.iter())
+            .flat_map(|v| v.payload.iter().copied())
+            .collect(),
+        (_, Some(e)) => (e.variants.iter())
+            .flat_map(|v| v.payload.iter().copied())
+            .collect(),
+        _ => vec![],
+    }
+}
+
+/// The types the values code gets from held ones have ([`parts`]), nearest first, each once.
+///
+/// A method of a generic class that returns the class at a type made of its argument (`T<X>`'s
+/// `grow(): T<[X, X]>`) gives a larger type at each step, without end
+/// (`crate::throws::any_calls`, #4906), so how often the instantiations on the way to a type
+/// became larger is bounded, not how long the way is.
+pub(super) struct Reached {
+    todo: VecDeque<Step>,
+    seen: FxHashSet<TyId>,
+    /// Some types were left out: too many, or ones past the bound. What the walk is for holds
+    /// for any type then.
+    pub(super) cut: bool,
+}
+
+/// A type to look at, the size of the largest instantiation on the way to it, and how often a
+/// larger one came.
+struct Step {
+    ty: TyId,
+    largest: usize,
+    grown: u32,
+}
+
+impl Reached {
+    pub(super) fn new(held: impl IntoIterator<Item = TyId>) -> Reached {
+        let start = |ty| Step {
+            ty,
+            largest: 0,
+            grown: 0,
+        };
+        Reached {
+            todo: held.into_iter().map(start).collect(),
+            seen: FxHashSet::default(),
+            cut: false,
+        }
+    }
+
+    /// The next type; what it gives comes later, unless it is `closed` to the walk.
+    pub(super) fn next(
+        &mut self,
+        cx: &mut Ctx,
+        closed: impl Fn(&Ctx, TyId) -> bool,
+    ) -> Option<TyId> {
+        use crate::throws::any_calls::{type_size, MAX_NESTING, MAX_TYPE_SIZE};
+        while let Some(mut at) = self.todo.pop_front() {
+            let t = at.ty;
+            if !self.seen.insert(t) {
+                continue;
+            }
+            if self.seen.len() > MAX_TYPES {
+                self.cut = true;
+                return None;
+            }
+            if matches!(cx.ty.kind(t), TyKind::Adt(_, args) if !args.is_empty()) {
+                let size = type_size(cx, t, MAX_TYPE_SIZE);
+                if size > at.largest {
+                    (at.largest, at.grown) = (size, at.grown + 1);
+                }
+                if size > MAX_TYPE_SIZE || at.grown > MAX_NESTING {
+                    self.cut = true;
+                    continue;
+                }
+            }
+            if !closed(cx, t) {
+                let step = |ty| Step { ty, ..at };
+                self.todo.extend(parts(cx, t).into_iter().map(step));
+            }
+            return Some(t);
+        }
+        None
+    }
+}
+
+/// Is `t` a record?
+fn is_record(cx: &Ctx, t: TyId) -> bool {
+    match cx.ty.kind(t) {
+        TyKind::Adt(d, _) if cx.enum_info(*d).is_none() => {
+            (cx.adt(*d)).is_some_and(|a| a.name == "Record" || a.name.ends_with("::Record"))
+        }
+        _ => false,
+    }
+}
+
+/// The types of the values code can get from one of type `t` held as `any`: its elements,
+/// payloads and fields, what it or a method of it returns, what a promise settles with, and what
+/// a class of std's holds (its type arguments).
+pub(super) fn parts(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
+    let (parts, args) = match cx.ty.kind(t).clone() {
+        TyKind::Array(e) | TyKind::Option(e, _) => return vec![e],
+        TyKind::Tuple(p) => return p,
+        TyKind::Map(k, v) | TyKind::Promise(k, v) => return vec![k, v],
+        TyKind::FnPtr { ret, .. } => return vec![ret],
+        TyKind::Adt(d, args) => {
+            let mut parts: Vec<TyId> = vec![];
+            if cx.enum_info(d).is_some() {
+                parts.extend(payloads(cx, d));
+            } else if let Some(a) = cx.adt(d) {
+                // Node lists no keys for std's classes, whose fields are its own.
+                if a.kind == AdtKind::Class && super::std_def(cx, d) {
+                    return args;
+                }
+                parts.extend(fields(cx, d).into_iter().map(|(_, t)| t));
+                parts.extend((methods(cx, a).into_iter()).map(|(_, m)| signature(cx, m).1));
+            }
+            (parts, args)
+        }
+        _ => return vec![],
+    };
+    (parts.into_iter())
+        .map(|p| match args.is_empty() {
+            true => p,
+            false => cx.subst(p, &args),
+        })
+        .collect()
+}
+
 /// The targets of the program's conversions of an `any` that `keep` selects, as each site
 /// instantiating their definitions makes them, and, where there are any, the keys the values held
 /// as `any` anywhere in the program may have, std's code it has included.
 pub(crate) fn conversions_and_keys(
     cx: &mut Ctx,
     keep: &mut dyn FnMut(&mut Ctx, TyId) -> bool,
-) -> (Vec<TyId>, KeySources) {
+) -> (Targets, KeySources) {
     let mut out = KeySources::default();
     if crate::instantiation_cycles::has_growing_cycle(cx) {
-        return (vec![], out);
+        return (Targets::default(), out);
     }
     let units = collect(cx);
     let callers = callers_of(&units);
-    let mut convs = vec![];
+    let (mut convs, mut any) = (vec![], false);
+    let any_written: Vec<_> = (units.iter())
+        .flat_map(|(d, u)| {
+            let std = super::std_def(cx, *d);
+            // std's writes of a computed key are into its own records and arrays.
+            (u.written.iter()).filter(move |k| !std || k.is_some())
+        })
+        .cloned()
+        .collect();
     for (d, u) in &units {
         for (t, span) in &u.convs {
             if keep(cx, *t) {
                 convs.push((*d, *t, 0, *span));
             }
         }
+        let taken = super::taken::targets(cx, &u.held, &any_written);
+        any |= taken.any;
+        for t in taken.types {
+            if keep(cx, t) {
+                convs.push((*d, t, 0, Span::DUMMY));
+            }
+        }
     }
-    let mut targets = vec![];
-    carry(cx, &callers, convs, &mut |_, t, _, _| targets.push(t));
-    targets.sort_unstable_by_key(|t| t.0);
-    targets.dedup();
-    if targets.is_empty() {
+    let mut types = vec![];
+    carry(cx, &callers, convs, &mut |_, t, _, _| types.push(t));
+    types.sort_unstable_by_key(|t| t.0);
+    types.dedup();
+    let targets = Targets { types, any };
+    if targets.is_none() {
         return (targets, out);
     }
     let mut start = vec![];
@@ -210,12 +388,10 @@ fn is_known(cx: &Ctx, t: TyId) -> bool {
             return false;
         }
         for d in defs {
-            if let Some(e) = cx.enum_info(d) {
-                todo.extend(e.variants.iter().flat_map(|v| v.payload.iter().copied()));
-            }
+            todo.extend(payloads(cx, d));
             // What a class of std's has inside is its own.
-            if let Some(a) = cx.adt(d).filter(|_| !super::std_def(cx, d)) {
-                todo.extend(a.fields.iter().map(|f| f.ty));
+            if cx.enum_info(d).is_none() && !super::std_def(cx, d) {
+                todo.extend(fields(cx, d).into_iter().map(|(_, t)| t));
             }
         }
     }
@@ -224,37 +400,21 @@ fn is_known(cx: &Ctx, t: TyId) -> bool {
 
 impl KeySources {
     /// Adds the types `todo`, held as `any`, and what is read through their values.
-    fn hold(&mut self, cx: &mut Ctx, mut todo: Vec<TyId>) {
+    fn hold(&mut self, cx: &mut Ctx, held: Vec<TyId>) {
         let out = self;
-        let mut seen: FxHashSet<TyId> = FxHashSet::default();
-        while let Some(t) = todo.pop() {
-            if !seen.insert(t) {
+        let mut reached = Reached::new(held);
+        while let Some(t) = reached.next(cx, is_record) {
+            if is_record(cx, t) {
+                out.open = true;
+                out.objects.push(t);
                 continue;
             }
-            if seen.len() > MAX_TYPES {
-                out.open = true;
-                break;
-            }
             match cx.ty.kind(t).clone() {
-                TyKind::Array(e) | TyKind::Option(e, _) => todo.push(e),
-                TyKind::Tuple(p) => todo.extend(p),
                 TyKind::Map(..) => out.open = true,
                 TyKind::Param(_) | TyKind::Op(..) => out.params = true,
-                TyKind::Adt(d, args) => {
-                    let mut parts: Vec<TyId> = vec![];
-                    if let Some(e) = cx.enum_info(d) {
-                        parts.extend(e.variants.iter().flat_map(|v| v.payload.iter().copied()));
-                    } else if let Some(a) = cx.adt(d) {
-                        if a.name == "Record" || a.name.ends_with("::Record") {
-                            out.open = true;
-                            out.objects.push(t);
-                            continue;
-                        }
-                        // Node lists no keys for std's classes, whose fields are its own.
-                        if a.kind == AdtKind::Class && super::std_def(cx, d) {
-                            continue;
-                        }
-                        parts.extend(a.fields.iter().map(|f| f.ty));
+                TyKind::Adt(d, _) if cx.enum_info(d).is_none() => {
+                    let Some(a) = cx.adt(d) else { continue };
+                    if a.kind != AdtKind::Class || !super::std_def(cx, d) {
                         let fields_only = a.methods.is_empty();
                         out.shapes.insert(d);
                         // Not one lowering can't evaluate, as with the errors of a function
@@ -263,17 +423,12 @@ impl KeySources {
                             out.objects.push(t);
                         }
                     }
-                    for p in parts {
-                        todo.push(match args.is_empty() {
-                            true => p,
-                            false => cx.subst(p, &args),
-                        });
-                    }
                 }
                 TyKind::Dyn(..) if cx.dynamic(t).is_none() => out.ifaces = true,
                 _ => {}
             }
         }
+        out.open |= reached.cut;
         out.objects.sort_unstable_by_key(|t| t.0);
     }
 }
