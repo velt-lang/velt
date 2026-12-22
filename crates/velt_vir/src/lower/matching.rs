@@ -22,6 +22,22 @@ struct ArmCx<'p> {
     join: BlockId,
 }
 
+/// Does arm `a` read the scrutinee only to choose itself: no guard, and a pattern that binds
+/// nothing and tests only for a nothing, a literal or a union member (no code of the program
+/// runs in such a test)?
+fn only_tests(a: &hir::Arm) -> bool {
+    fn tests(p: &Pat) -> bool {
+        use hir::PatKind as P;
+        match &p.kind {
+            P::Wildcard | P::None | P::Lit(_) => true,
+            P::Some(p) => tests(p),
+            P::Variant { args: ps, .. } | P::Or(ps) => ps.iter().all(tests),
+            _ => false,
+        }
+    }
+    a.guard.is_none() && tests(&a.pat)
+}
+
 impl FnLower<'_, '_> {
     pub(super) fn match_expr(
         &mut self,
@@ -34,7 +50,8 @@ impl FnLower<'_, '_> {
         // Through a counted object (or a shared cell) other owners may replace the scrutinee
         // while an arm runs: match on a share of it (semantics stage 2, stabilize.rs).
         // A frozen one is replaced by nothing, and must not be counted (frozen.rs): its arms'
-        // bindings by reference are frozen too.
+        // bindings by reference are frozen too. A match that only tests its scrutinee (`a.f !=
+        // null`) has read it before an arm runs, so it needs no share either.
         let frozen = self.frozen_root(scrutinee);
         if frozen {
             arms.iter().for_each(|a| self.freeze_bindings(&a.pat));
@@ -45,6 +62,7 @@ impl FnLower<'_, '_> {
             self.lazy_call = true;
         }
         let v = match !frozen
+            && !arms.iter().all(only_tests)
             && (self.through_counted(scrutinee, sty) || self.in_shared_cell(scrutinee))
         {
             true => {
