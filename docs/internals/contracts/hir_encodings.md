@@ -1873,7 +1873,7 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   too; a standard library class counts only through its type arguments, not by its own
   methods), `Program::any_calls_throw` is set and every `AnyCall` and `AnyApply` in a user module
   throws `any` (sema counts it as a throw source of the enclosing `try` or function), except
-  outside a `try` with a `catch` in a closure whose function type allows no `any` error and in
+  outside a `try` with a `catch` in a closure whose function type can take no `any` error (one written with a `throws`, a typed `sort`) and in
   the methods glue calls (`toString`, `toJSON`, `get message()`), where it is reported as
   uncaught as in another program. A comparator of a typed array's `sort` or `toSorted` that
   throws `any` through what it calls sorts through `sortDynamic` / `toSortedDynamic`

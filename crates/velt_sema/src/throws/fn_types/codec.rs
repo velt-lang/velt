@@ -5,7 +5,7 @@ use super::*;
 
 crate::units::codec::structs! {
     FnSites {
-        seeds, sites, seen, resolving, by_file, found, quiet, grew, sites_grew, indirect,
+        seeds, sites, seen, site_types, generic_sites, resolving, by_file, found, quiet, grew, sites_grew, indirect,
         indirect_sites,
         written, target, push, param_types, value_args, async_ret, promise_var_at, generator_ret,
         rejects, anon_written, alias_written, async_args, closure_return, closure_rejects,
