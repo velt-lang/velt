@@ -233,7 +233,17 @@ impl FnLower<'_, '_> {
                 if self.info[id.0 as usize].cell {
                     return self.bind_cell(*id, moving, register, place);
                 }
-                if *mode == UseMode::Borrow && self.stable_binds && !self.frozen_binds {
+                // Nothing replaces what a cursor name refers to while it lives; a module
+                // variable outlives the block that says so. `BorrowMut`: the block changes it.
+                let stays = self.info[id.0 as usize].cursor.is_some()
+                    && !self.init_local(*id)
+                    && !self.cx.has_proxies();
+                let shares = match mode {
+                    UseMode::BorrowMut => true,
+                    UseMode::Borrow => self.stable_binds && !stays,
+                    _ => false,
+                };
+                if shares && !self.frozen_binds {
                     return self.bind_share(*id, place);
                 }
                 self.bind_local(*id, moving && register, moving, place)

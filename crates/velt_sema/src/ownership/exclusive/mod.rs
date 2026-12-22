@@ -54,6 +54,7 @@ mod may_dispose;
 pub(super) use may_dispose::Disposes;
 mod method_setter;
 mod overlap;
+mod pattern_borrow;
 mod runs_code;
 pub(crate) use runs_code::code_written;
 mod share_value_reads;

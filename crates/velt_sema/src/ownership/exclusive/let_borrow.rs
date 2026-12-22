@@ -54,7 +54,16 @@ impl Lets<'_, '_, '_> {
     fn scan(&mut self, b: &mut Block) {
         for i in 0..b.stmts.len() {
             let (head, rest) = b.stmts.split_at_mut(i + 1);
-            let value = b.value.as_deref_mut();
+            let mut value = b.value.as_deref_mut();
+            super::pattern_borrow::mark_changed(
+                self.col,
+                self.locals,
+                self.shared,
+                &mut head[i],
+                rest,
+                value.as_deref_mut(),
+                self.out,
+            );
             if let Some((d, by_value)) = check_let(self.col, self.locals, &mut head[i], rest, value)
             {
                 match share_binding(&mut head[i], self.shared, by_value) {
@@ -102,7 +111,7 @@ impl VisitMut for Lets<'_, '_, '_> {
 
 /// The first change of the place `s` (a by-reference `const`) borrows, in the statements after it,
 /// and whether only a function value can make it (`changed_by_function_value`).
-fn check_let(
+pub(super) fn check_let(
     col: &Collector,
     locals: &[LocalDef],
     s: &mut Stmt,
