@@ -8,6 +8,7 @@
 #   each velt dir holds a release `velt` and its release runtime (libvelt_support.a)
 # Run from the repository root. Compile rows: bench/sigx_precompile/compile_rows.sh.
 set -u
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 B=$1; H=$2; STD=$3; W=$4
 mkdir -p "$W"
 export VELT_STD=$STD VELT_PREBUILT_HOOKS=0 VELT_BUILD_STAMP=off VELT_THREADS=1

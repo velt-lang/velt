@@ -18,6 +18,7 @@
 # library first) and an empty VELT_HOME of its own, warmed by one build of each kind first. Prints
 # `<row> base=<n> head=<n> <change>`.
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 base=$(cd "$1" && pwd) bv=$2 head=$(cd "$3" && pwd) hv=$4
 work=${5:-$(mktemp -d)}
 mkdir -p "$work/home-base" "$work/home-head" "$work/out"

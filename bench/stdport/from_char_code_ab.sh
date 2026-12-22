@@ -12,6 +12,7 @@
 # each program: bench/strings_utf16/*.velt, bench/stdport/string_methods_wide.velt and
 # bench/stdport/from_char_code.velt; their outputs must agree. Prints `row base head change`.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 BASE=${1:?base tree}
 HEAD=${2:?head tree}
 T=${3:?target dir}
