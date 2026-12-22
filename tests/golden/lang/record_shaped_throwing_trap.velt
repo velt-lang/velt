@@ -1,0 +1,71 @@
+// check: no leaks
+// A record literal (whose keys are kept in a shape, #379) and a record that is a view of a proxy
+// whose traps throw, of one type and through the same reads, writes, deletes and key tests: the
+// trap's error reaches the `catch`, and the literal is read as the record it is.
+type R = Record<string, any>;
+
+const bad: any = new Proxy({ a: 1 } as any, {
+  get(t: any, k: any): any {
+    if (k === "bad") throw new Error("get " + k);
+    return t[k];
+  },
+  set(t: any, k: any, v: any): boolean {
+    if (k === "bad") throw new Error("set " + k);
+    t[k] = v;
+    return true;
+  },
+  has(t: any, k: any): boolean {
+    if (k === "bad") throw new Error("has " + k);
+    return k in t;
+  },
+  deleteProperty(t: any, k: any): boolean {
+    if (k === "bad") throw new Error("delete " + k);
+    delete t[k];
+    return true;
+  },
+});
+
+function get(r: R, k: string): string {
+  try {
+    return String(r[k]);
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+function set(r: R, k: string, v: any): string {
+  try {
+    r[k] = v;
+    return String(r["a"]);
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+function has(r: R, k: string): string {
+  try {
+    return String(k in r);
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+function remove(r: R, k: string): string {
+  try {
+    delete r[k];
+    return Object.keys(r).join();
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+function main(): void {
+  const literal: R = { a: "own", b: { deep: [1, 2] }, bad: "a plain key" };
+  const view = bad as R;
+  for (const r of [literal, view]) {
+    console.log(get(r, "a"), get(r, "bad"), get(r, "none"));
+    console.log(has(r, "a"), has(r, "bad"), has(r, "none"));
+    console.log(set(r, "a", "written"), set(r, "bad", 2), set(r, "c", 3));
+    console.log(remove(r, "bad"), remove(r, "c"));
+  }
+  const shaped: R = { a: 1, b: "two" };
+  console.log(get(shaped, "b"), has(shaped, "b"), JSON.stringify(shaped));
+}
+main();
