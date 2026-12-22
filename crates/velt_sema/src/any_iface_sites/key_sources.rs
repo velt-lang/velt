@@ -18,6 +18,10 @@ pub(crate) struct KeySources {
     /// Any key: a record, a map, or a value whose type isn't known is held as `any`, or a key
     /// computed at run time is written through one.
     open: bool,
+    /// A value whose type is a type parameter's is held.
+    params: bool,
+    /// An interface value is held: any object or class implementing it.
+    ifaces: bool,
     /// The object and class types held, whose objects have their fields' keys.
     shapes: FxHashSet<DefId>,
     /// The object types among them (not classes) whose fields are all their keys, and the
@@ -46,13 +50,37 @@ impl KeySources {
     }
 
     /// Those of the values live code holds as `any` (`held`) and the keys it writes through one
-    /// (`written`), while bodies are checked: a value whose type is a type parameter's may have
-    /// any.
-    pub(crate) fn live(cx: &mut Ctx, held: Vec<TyId>, written: &[Option<String>]) -> KeySources {
+    /// (`written`), while bodies are checked. `keyed`: live code has a record or a map.
+    pub(crate) fn live(
+        cx: &mut Ctx,
+        held: Vec<TyId>,
+        written: &[Option<String>],
+        keyed: bool,
+    ) -> KeySources {
         let mut out = KeySources::default();
         out.write(written);
         out.hold(cx, held);
+        out.any_object(cx, keyed);
         out
+    }
+
+    /// Counts every object and class type of the program's own as held where a value of a type
+    /// parameter or an interface is: it may be of any of them, or, where the program has one
+    /// (`keyed`), be or hold a record or a map.
+    fn any_object(&mut self, cx: &Ctx, keyed: bool) {
+        if !(self.params || self.ifaces) {
+            return;
+        }
+        self.open |= keyed;
+        if self.open {
+            return;
+        }
+        for i in 0..cx.info.len() {
+            let d = DefId(i as u32);
+            if cx.adt(d).is_some() && !super::std_def(cx, d) {
+                self.shapes.insert(d);
+            }
+        }
     }
 
     /// May a value have any key at all?
@@ -110,16 +138,34 @@ fn members<'c>(cx: &'c Ctx, a: &'c AdtInfo) -> Vec<&'c str> {
     out
 }
 
-/// The keys the values held as `any` anywhere in the program may have, std's code it has
-/// included (`JSON.parse` holds the records it makes).
-pub(crate) fn key_sources(cx: &mut Ctx) -> KeySources {
+/// The targets of the program's conversions of an `any` that `keep` selects, as each site
+/// instantiating their definitions makes them, and, where there are any, the keys the values held
+/// as `any` anywhere in the program may have, std's code it has included.
+pub(crate) fn conversions_and_keys(
+    cx: &mut Ctx,
+    keep: &mut dyn FnMut(&mut Ctx, TyId) -> bool,
+) -> (Vec<TyId>, KeySources) {
     let mut out = KeySources::default();
     if crate::instantiation_cycles::has_growing_cycle(cx) {
-        out.open = true;
-        return out;
+        return (vec![], out);
     }
     let units = collect(cx);
     let callers = callers_of(&units);
+    let mut convs = vec![];
+    for (d, u) in &units {
+        for (t, span) in &u.convs {
+            if keep(cx, *t) {
+                convs.push((*d, *t, 0, *span));
+            }
+        }
+    }
+    let mut targets = vec![];
+    carry(cx, &callers, convs, &mut |_, t, _, _| targets.push(t));
+    targets.sort_unstable_by_key(|t| t.0);
+    targets.dedup();
+    if targets.is_empty() {
+        return (targets, out);
+    }
     let mut start = vec![];
     for (d, u) in &units {
         start.extend(u.held.iter().map(|&t| (*d, t, 0, Span::DUMMY)));
@@ -132,7 +178,11 @@ pub(crate) fn key_sources(cx: &mut Ctx) -> KeySources {
     let mut held: Vec<TyId> = vec![];
     carry(cx, &callers, start, &mut |_, t, _, _| held.push(t));
     out.hold(cx, held);
-    out
+    // Every type parameter is carried to what it is given: what is left is not known.
+    out.open |= out.params;
+    let keyed = crate::body::lazy_std::has_keyed_types(cx);
+    out.any_object(cx, keyed);
+    (targets, out)
 }
 
 impl KeySources {
@@ -151,7 +201,8 @@ impl KeySources {
             match cx.ty.kind(t).clone() {
                 TyKind::Array(e) | TyKind::Option(e, _) => todo.push(e),
                 TyKind::Tuple(p) => todo.extend(p),
-                TyKind::Map(..) | TyKind::Param(_) | TyKind::Op(..) => out.open = true,
+                TyKind::Map(..) => out.open = true,
+                TyKind::Param(_) | TyKind::Op(..) => out.params = true,
                 TyKind::Adt(d, args) => {
                     let mut parts: Vec<TyId> = vec![];
                     if let Some(e) = cx.enum_info(d) {
@@ -180,8 +231,7 @@ impl KeySources {
                         });
                     }
                 }
-                // An interface value may be any class or object implementing it.
-                TyKind::Dyn(..) if cx.dynamic(t).is_none() => out.open = true,
+                TyKind::Dyn(..) if cx.dynamic(t).is_none() => out.ifaces = true,
                 _ => {}
             }
         }

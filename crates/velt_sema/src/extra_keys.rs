@@ -20,14 +20,15 @@ const FILL_DEPTH: u32 = 4;
 
 /// May a conversion the program's live code makes, to one of `targets`, build an object with keys
 /// its type lacks, from what live code, std's included, holds as `any` (`held`) and the keys it
-/// writes through one (`written`)?
+/// writes through one (`written`)? `keyed`: live code has a record or a map.
 pub(crate) fn may_exceed(
     cx: &mut Ctx,
     targets: Vec<TyId>,
     held: Vec<TyId>,
     written: &[Option<String>],
+    keyed: bool,
 ) -> bool {
-    let sources = KeySources::live(cx, held, written);
+    let sources = KeySources::live(cx, held, written, keyed);
     // A target known per instantiation may be a type without the keys.
     let generic = targets.iter().any(|&t| cx.has_type_params(t));
     (generic && sources.any_key())
@@ -165,12 +166,8 @@ pub(crate) fn program_types(
         return Default::default();
     }
     let mut keep = |cx: &mut Ctx, t: TyId| may_keep(cx, t);
-    let targets = crate::any_iface_sites::conversion_targets(cx, &mut keep);
+    let (targets, sources) = crate::any_iface_sites::conversions_and_keys(cx, &mut keep);
     let mut out = targets_of(cx, targets);
-    if out.is_empty() {
-        return Default::default();
-    }
-    let sources = crate::any_iface_sites::key_sources(cx);
     out.retain(|&d| sources.may_exceed(cx, d));
     if out.is_empty() {
         return Default::default();

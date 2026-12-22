@@ -33,7 +33,7 @@ pub(crate) use added_defines::added_define_values;
 mod casts;
 mod key_sources;
 pub(crate) use casts::{held_outside_casts, instantiated_casts};
-pub(crate) use key_sources::{key_sources, KeySources};
+pub(crate) use key_sources::{conversions_and_keys, KeySources};
 
 /// A generic interface method called through an interface value or a bound, in unit `.0`: the
 /// interface, the slot, the interface arguments, the method's own type arguments, where.
@@ -60,7 +60,7 @@ struct Unit {
     /// type of the descriptor's `value` and where ([`added_define_values`]).
     defines: Vec<(TyId, Option<TyId>, Span)>,
     /// The keys written through `any` (`Intrinsic::AnySet`), `None` for one computed at run time
-    /// ([`key_sources`]).
+    /// ([`conversions_and_keys`]).
     written: Vec<Option<String>>,
 }
 
@@ -234,33 +234,6 @@ pub(crate) fn instantiated_targets(
     for (d, u) in &units {
         for (t, span) in &u.convs {
             if cx.has_type_params(*t) && keep(cx, *t) {
-                convs.push((*d, *t, 0, *span));
-            }
-        }
-    }
-    let mut out = vec![];
-    carry(cx, &callers, convs, &mut |_, t, _, _| out.push(t));
-    out.sort_unstable_by_key(|t| t.0);
-    out.dedup();
-    out
-}
-
-/// The targets of all the conversions of dynamic values (`Intrinsic::AnyTo`) that `keep` selects:
-/// those written with type parameters as each site instantiating their definitions makes them
-/// (as [`instantiated_targets`]), the others as written (`crate::extra_keys`).
-pub(crate) fn conversion_targets(
-    cx: &mut Ctx,
-    keep: &mut dyn FnMut(&mut Ctx, TyId) -> bool,
-) -> Vec<TyId> {
-    if crate::instantiation_cycles::has_growing_cycle(cx) {
-        return vec![];
-    }
-    let units = collect(cx);
-    let callers = callers_of(&units);
-    let mut convs = vec![];
-    for (d, u) in &units {
-        for (t, span) in &u.convs {
-            if keep(cx, *t) {
                 convs.push((*d, *t, 0, *span));
             }
         }

@@ -7,7 +7,7 @@ use crate::any_iface_sites::KeySources;
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
 
-use super::{program_code, Walk};
+use super::{kind_bit, program_code, Walk};
 
 /// Notes the types the program's own code converts an `any` to (`conversions`) whose objects may
 /// keep extra keys.
@@ -34,9 +34,18 @@ pub(super) fn note_demand(cx: &mut Ctx) {
     }
     let (targets, written) = (live.extra_targets.clone(), live.any_written.clone());
     let held: Vec<TyId> = cx.lazy.dyn_held.iter().copied().collect();
-    if crate::extra_keys::may_exceed(cx, targets, held, &written) {
+    let keyed = has_keyed_types(cx);
+    if crate::extra_keys::may_exceed(cx, targets, held, &written, keyed) {
         cx.lazy.live.present |= bit;
     }
+}
+
+/// Has live code a record or a map?
+pub(crate) fn has_keyed_types(cx: &Ctx) -> bool {
+    let map = kind_bit(&TyKind::Map(TyId(0), TyId(0)));
+    let record = cx.prelude_adt("Record");
+    let live = &cx.lazy.live;
+    live.kinds & map != 0 || record.is_some_and(|r| live.adts.contains(&r))
 }
 
 /// Notes what `d`, walked into `w` (its values held as `any` from `into_any` on), writes through
