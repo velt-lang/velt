@@ -45,7 +45,7 @@ pub(crate) const MAX_TYPES: usize = 1 << 14;
 /// most, with the type arguments of each: a method of `Box<T>` that returns a `Box<{ value: T }>` makes a
 /// deeper type at each step, and each costs more to make (#4883). A program past it counts as
 /// [`MAX_TYPES`] does.
-pub(super) const MAX_NESTING: u32 = 64;
+pub(crate) const MAX_NESTING: u32 = 64;
 
 /// How large, written out, a type the search reaches may be ([`larger_than`]): a method of
 /// `T<X>` that returns a `T<[X, X]>`, `T<[X, X, X]>` or `T<{ a: X; b: X }>` multiplies its type

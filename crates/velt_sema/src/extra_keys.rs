@@ -11,7 +11,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::any_iface_sites::KeySources;
+use crate::any_iface_sites::{key_sources, KeySources};
 use crate::ctx::Ctx;
 use crate::hir::{
     AdtKind, Def, DefId, DynMember, DynMemberKind, Expr, ExprKind as E, FnDef, LocalId, ThisUse,
@@ -53,9 +53,7 @@ fn may_keep_in(cx: &Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
     match cx.ty.kind(t).clone() {
         TyKind::Param(_) | TyKind::Op(TyOp::Intersect, _) => true,
         TyKind::Adt(d, _) if keeps(cx, d) => true,
-        TyKind::Adt(d, _) => (cx.enum_info(d).into_iter())
-            .flat_map(|e| e.variants.iter().flat_map(|v| v.payload.iter().copied()))
-            .collect::<Vec<_>>()
+        TyKind::Adt(d, _) => key_sources::payloads(cx, d)
             .into_iter()
             .any(|p| may_keep_in(cx, p, seen)),
         TyKind::Array(e) | TyKind::Option(e, _) => may_keep_in(cx, e, seen),
@@ -69,9 +67,7 @@ fn members(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
     match cx.ty.kind(t).clone() {
         TyKind::Array(e) | TyKind::Option(e, _) => vec![e],
         TyKind::Adt(d, args) => {
-            let payloads: Vec<TyId> = (cx.enum_info(d).into_iter())
-                .flat_map(|e| e.variants.iter().flat_map(|v| v.payload.iter().copied()))
-                .collect();
+            let payloads: Vec<TyId> = key_sources::payloads(cx, d);
             payloads
                 .into_iter()
                 .map(|p| match args.is_empty() {
@@ -137,8 +133,8 @@ fn targets_of(cx: &mut Ctx, targets: Vec<TyId>) -> Vec<DefId> {
                 if !out.contains(&d) {
                     out.push(d);
                 }
-                let fields: Vec<TyId> = (cx.adt(d).into_iter())
-                    .flat_map(|a| a.fields.iter().map(|f| f.ty))
+                let fields: Vec<TyId> = (key_sources::fields(cx, d).into_iter())
+                    .map(|(_, t)| t)
                     .collect();
                 for f in fields {
                     let f = match args.is_empty() {

@@ -147,7 +147,7 @@ fn members<'c>(cx: &'c Ctx, a: &'c AdtInfo) -> Vec<&'c str> {
 /// The fields of struct, object type or class `d`, by name: as the finished definition has them,
 /// whose types are the program's (`crate::readonly::erase`), or, while bodies are checked, as
 /// they are declared.
-pub(super) fn fields<'c>(cx: &'c Ctx, d: DefId) -> Vec<(&'c str, TyId)> {
+pub(crate) fn fields<'c>(cx: &'c Ctx, d: DefId) -> Vec<(&'c str, TyId)> {
     match (cx.defs.get(d.0 as usize), cx.adt(d)) {
         (Some(Some(Def::Adt(a))), _) => {
             (a.fields.iter()).map(|f| (f.name.as_str(), f.ty)).collect()
@@ -169,6 +169,29 @@ pub(super) fn signature(cx: &Ctx, f: DefId) -> (Vec<TyId>, TyId) {
     }
 }
 
+/// The payload types of union or enum `d`, as [`fields`].
+pub(crate) fn payloads(cx: &Ctx, d: DefId) -> Vec<TyId> {
+    match (cx.defs.get(d.0 as usize), cx.enum_info(d)) {
+        (Some(Some(Def::Enum(e))), _) => (e.variants.iter())
+            .flat_map(|v| v.payload.iter().copied())
+            .collect(),
+        (_, Some(e)) => (e.variants.iter())
+            .flat_map(|v| v.payload.iter().copied())
+            .collect(),
+        _ => vec![],
+    }
+}
+
+/// Is `t`, `depth` steps of [`parts`] from a held type, past what is followed? A method of a
+/// generic class that returns the class at a type made of its argument (`T<X>`'s `grow(): T<[X,
+/// X]>`) gives a larger type at each step, without end (`crate::throws::any_calls`, #4906).
+pub(super) fn has_grown(cx: &Ctx, t: TyId, depth: u32) -> bool {
+    use crate::throws::any_calls::{larger_than, MAX_NESTING, MAX_TYPE_SIZE};
+    depth > MAX_NESTING
+        || (matches!(cx.ty.kind(t), TyKind::Adt(_, args) if !args.is_empty())
+            && larger_than(cx, t, MAX_TYPE_SIZE))
+}
+
 /// The types of the values code can get from one of type `t` held as `any`: its elements,
 /// payloads and fields, what it or a method of it returns, what a promise settles with, and what
 /// a class of std's holds (its type arguments).
@@ -180,8 +203,8 @@ pub(super) fn parts(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
         TyKind::FnPtr { ret, .. } => return vec![ret],
         TyKind::Adt(d, args) => {
             let mut parts: Vec<TyId> = vec![];
-            if let Some(e) = cx.enum_info(d) {
-                parts.extend(e.variants.iter().flat_map(|v| v.payload.iter().copied()));
+            if cx.enum_info(d).is_some() {
+                parts.extend(payloads(cx, d));
             } else if let Some(a) = cx.adt(d) {
                 // Node lists no keys for std's classes, whose fields are its own.
                 if a.kind == AdtKind::Class && super::std_def(cx, d) {
@@ -287,9 +310,7 @@ fn is_known(cx: &Ctx, t: TyId) -> bool {
             return false;
         }
         for d in defs {
-            if let Some(e) = cx.enum_info(d) {
-                todo.extend(e.variants.iter().flat_map(|v| v.payload.iter().copied()));
-            }
+            todo.extend(payloads(cx, d));
             // What a class of std's has inside is its own.
             if cx.enum_info(d).is_none() && !super::std_def(cx, d) {
                 todo.extend(fields(cx, d).into_iter().map(|(_, t)| t));
@@ -301,16 +322,21 @@ fn is_known(cx: &Ctx, t: TyId) -> bool {
 
 impl KeySources {
     /// Adds the types `todo`, held as `any`, and what is read through their values.
-    fn hold(&mut self, cx: &mut Ctx, mut todo: Vec<TyId>) {
+    fn hold(&mut self, cx: &mut Ctx, held: Vec<TyId>) {
         let out = self;
+        let mut todo: Vec<(TyId, u32)> = held.into_iter().map(|t| (t, 0)).collect();
         let mut seen: FxHashSet<TyId> = FxHashSet::default();
-        while let Some(t) = todo.pop() {
+        while let Some((t, depth)) = todo.pop() {
             if !seen.insert(t) {
                 continue;
             }
             if seen.len() > MAX_TYPES {
                 out.open = true;
                 break;
+            }
+            if has_grown(cx, t, depth) {
+                out.open = true;
+                continue;
             }
             match cx.ty.kind(t).clone() {
                 TyKind::Map(..) => out.open = true,
@@ -335,7 +361,7 @@ impl KeySources {
                 TyKind::Dyn(..) if cx.dynamic(t).is_none() => out.ifaces = true,
                 _ => {}
             }
-            todo.extend(parts(cx, t));
+            todo.extend(parts(cx, t).into_iter().map(|p| (p, depth + 1)));
         }
         out.objects.sort_unstable_by_key(|t| t.0);
     }
