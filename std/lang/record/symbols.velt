@@ -357,14 +357,18 @@ extend<K, V> Record<K, V> {
    * a string a member every object inherits from `Object.prototype`.
    */
   [RECORD_IN_KEYED](key: K | symbol): bool {
-    if (this[RECORD_HAS_KEYED](key)) {
+    // A view: `key in` its source, a class's methods too (#3087), and a proxy's `has` trap alone.
+    if (this.accessors != null && this[RECORD_ACCESSOR](key) != null) {
       return true;
     }
-    // A view: `key in` its source, a class's methods too (#3087).
-    if (typeof key === "string" && recordViewIs(this)) {
+    if (typeof key === "symbol") {
+      return this[RECORD_HAS_SYM](key as symbol);
+    }
+    if (recordViewIs(this)) {
       return recordViewIn(this, key as K);
     }
-    return typeof key === "string" && !this[RECORD_IS_NULL_PROTO]() && objectPrototypeKey(key);
+    return this.entries.has(key as K) ||
+      (!this[RECORD_IS_NULL_PROTO]() && objectPrototypeKey(key as string));
   }
 }
 
