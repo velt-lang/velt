@@ -1,0 +1,107 @@
+// check: no leaks
+// `x.length as number` of an `any` reads what the member read does, for every value it can hold
+// (#379): an array's header length without a box, and through the member read a view (and a
+// view of a view) of another element type, a string, a typed array, a `Buffer`, a proxy whose
+// `get` answers `length`, and objects and class instances with a `length` field or getter
+// (`null`: any_length_read_null.velt). `typeof`, `instanceof`, `Array.isArray` and
+// `JSON.stringify` of the same values are unchanged.
+interface Node1 {
+  tag: string;
+  kids: Node1[];
+}
+type Child = Node1 | string | number | boolean | null | undefined | Child[];
+
+function len(x: any): number {
+  return x.length as number;
+}
+
+class Sized {
+  length: number;
+  constructor(n: number) {
+    this.length = n;
+  }
+}
+
+class Counted {
+  items: number[] = [1, 2];
+  get length(): number {
+    return this.items.length * 10;
+  }
+}
+
+function kinds(x: any): string {
+  return `${typeof x} ${x instanceof Uint8Array} ${Array.isArray(x)} ${JSON.stringify(x)}`;
+}
+
+function children(c: Child): number {
+  if (Array.isArray(c)) {
+    // A view of the array the `any` holds, its length read at every step.
+    return c.map((e: Child) => (typeof e === "string" ? e.length : 1)).length;
+  }
+  return 0;
+}
+
+function main() {
+  const nums: any = [1, 2, 3];
+  const strs: any = ["a", "bc"];
+  const objs: any = [{ a: 1 }, { a: 2 }, { a: 3 }, { a: 4 }];
+  const empty: any = [];
+  const nested: any = [[1], [2, 3]];
+  const mixed: any[] = [1, "x", null];
+  const anyList: any = mixed;
+  console.log(len(nums), len(strs), len(objs), len(empty), len(nested), len(anyList));
+  // Readers of the table's tag word see an array as an object: a conversion to a `Record`,
+  // `==` of two arrays.
+  const rec = nums as Record<string, any>;
+  console.log(Object.keys(rec).length, nums == strs, nums == nums, nums != objs);
+  // The length as it is at each read.
+  const grow: number[] = [];
+  const held: any = grow;
+  const seen: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    grow.push(i);
+    seen.push(len(held));
+  }
+  held.pop();
+  seen.push(len(held));
+  console.log(seen.join(","));
+
+  // Views: the `any` holds a `Node1[]` read as `Child[]`, and that view read as `Child[]` again.
+  const n: Node1 = { tag: "n", kids: [] };
+  const raw: any = [n, n, n];
+  const view = raw as Child[];
+  const viewAny: any = view;
+  console.log(len(viewAny), children(raw as Child), children(["ab", "c", n] as any as Child));
+  const view2 = viewAny as Child[];
+  console.log(len(view2 as any), view2.length);
+  raw.push(n);
+  console.log(len(viewAny), view.length);
+
+  // Not arrays: a string, a typed array, a Buffer, a proxy, objects and class instances.
+  console.log(len("héllo"), len(""), len(new Uint8Array(5)), len(new Float64Array([1, 2])));
+  console.log(len(Buffer.from("abcd")));
+  const trap: any = new Proxy([1, 2, 3] as any, {
+    get(t: any, k: any): any {
+      return k === "length" ? 42 : t[k];
+    },
+  });
+  const plain: any = new Proxy([1, 2] as any, {});
+  console.log(len(trap), len(plain));
+  const lit: any = { length: 7 };
+  const getter: any = {
+    get length(): number {
+      return 8;
+    },
+  };
+  console.log(len(lit), len(getter), len(new Sized(9)), len(new Counted()));
+
+  console.log(kinds(nums));
+  console.log(kinds(empty));
+  console.log(kinds(nested));
+  console.log(kinds(viewAny));
+  console.log(kinds(new Uint8Array([1, 2])));
+  console.log(kinds(lit));
+  console.log(kinds(new Sized(2)));
+  console.log(kinds("ab"));
+}
+main();

@@ -22,7 +22,7 @@
 
 mod abstract_fields;
 mod abstracts;
-mod c_async;
+pub(crate) mod c_async;
 mod c_ref;
 pub(crate) mod c_sig;
 mod c_struct;

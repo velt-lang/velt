@@ -16,7 +16,8 @@
 #                                                 it), and push_local, forof_local, index_local
 #                                                 and index_inc: loops over a local string[]
 #                                                 with no_view's guarded conversion, and the
-#                                                 loops described below (field_index ...)
+#                                                 loops described below (field_index ...,
+#                                                 view_map)
 #
 # The programs are written to $WORK (default: a new temporary directory). Each compiler uses
 # its own std (VELT_STD is left as each build finds it).
@@ -351,6 +352,31 @@ $guard
 }
 EOF
 
+# view_map: `map` over a view of an `any` holding a Node1[] read as the recursive Child[]
+# (sigx's normalizeChildren), whose every step reads the original's length through `any`.
+cat >"$WORK/view_map.velt" <<'EOF'
+interface Node1 { tag: string; kids: Node1[] }
+type Child = Node1 | string | number | boolean | null | undefined | Child[];
+function one(c: Child): number {
+  if (typeof c === "string") return c.length;
+  return 1;
+}
+function all(c: Child): number[] {
+  if (Array.isArray(c)) return c.map(one);
+  return [];
+}
+function main() {
+  const n: Node1 = { tag: "n", kids: [] };
+  const held: any = [n, n, n, n, n, n, n, n];
+  let total = 0;
+  for (let i = 0; i < 20000; i++) {
+    total += all(held as Child).length;
+  }
+  console.log(total);
+}
+main();
+EOF
+
 case $mode in
 time)
   velt=$1
@@ -361,7 +387,7 @@ time)
 instr)
   base_velt=$1
   head_velt=$2
-  for p in ${PROGRAMS:-no_view sigx_like push_local forof_local index_local index_inc field_index maybe_assign push_maybe rows_index sum_param module_index}; do
+  for p in ${PROGRAMS:-no_view sigx_like push_local forof_local index_local index_inc field_index maybe_assign push_maybe rows_index sum_param module_index view_map}; do
     line="$p"
     for side in base head; do
       velt=$base_velt
