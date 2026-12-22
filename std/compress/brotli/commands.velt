@@ -4,8 +4,8 @@
 // This is where decoding spends its time, so the bit reader, the output position and the whole
 // command and block state live in locals for the length of the loop (one function, so that
 // they stay in registers), and prefix codes are decoded inline: one table lookup, two for codes
-// longer than 8 bits. Block switches, distances and dictionary words go through calls, with the
-// locals they touch written back around them.
+// longer than 8 bits. Block switches and dictionary words go through calls, with the locals they
+// touch written back around them.
 //
 // The loop works in steps: a command's lengths, one literal (the last one of a command
 // together with the distance), a distance, a copy. After each it stops when the next byte to
@@ -21,6 +21,7 @@ import { writeWord } from "velt/compress/brotli/dictionary";
 import { switchCommands, switchDistances, switchLiterals } from "velt/compress/brotli/header";
 import { State } from "velt/compress/brotli/state";
 import {
+  Cursor,
   STAGE_COMMAND,
   STAGE_COPY,
   STAGE_DISTANCE,
@@ -214,14 +215,45 @@ export function decodeCommands(s: State, safeEnd: i64, limit: usize): i64 {
       let distance = c.d0;
       let push = false;
       if (!lastDistance) {
-        br.bits = bits;
-        br.count = count;
-        br.pos = pos;
-        const code = readDistanceCode(s, copyLength);
-        distance = codeDistance(s, code);
-        bits = br.bits;
-        count = br.count;
-        pos = br.pos;
+        if (c.distLeft == 0) {
+          br.bits = bits;
+          br.count = count;
+          br.pos = pos;
+          switchDistances(s);
+          bits = br.bits;
+          count = br.count;
+          pos = br.pos;
+        }
+        c.distLeft--;
+        // The distance code (at most 15 bits) and its extra bits (at most 24, section 4).
+        if (count < 39) {
+          bits = bits | (load64(buf, pos) << count);
+          pos += ((63 - count) >> 3) as usize;
+          count = count | 56;
+        }
+        const ctx: usize = copyLength > 4 ? 3 : copyLength - 2;
+        const at = s.distTables[s.distMap[c.distMapAt + ctx] as usize];
+        let e = tables[at + ((bits & 255) as usize)];
+        if ((e & 255) > 8) {
+          bits = bits >> 8;
+          count -= 8;
+          e =
+            tables[at +
+              ((e >> 16) as usize) +
+              ((bits & ((1 << (((e & 255) - 8) as u64)) - 1)) as usize)];
+        }
+        bits = bits >> ((e & 255) as u64);
+        count -= (e & 255) as u64;
+        const code = (e >> 16) as usize;
+        if (code < 16) {
+          distance = recentDistance(c, code);
+        } else {
+          const d = s.distCodes[code];
+          const extra = d & 255;
+          distance = ((d >> 8) + ((bits & ((1 << extra) - 1)) << s.postfixBits)) as i64;
+          bits = bits >> extra;
+          count -= extra;
+        }
         if (distance <= 0) {
           s.error = "brotli: invalid distance";
           status = FAILED;
@@ -304,34 +336,16 @@ export function decodeCommands(s: State, safeEnd: i64, limit: usize): i64 {
   return status;
 }
 
-// A command's distance code, read with the bit reader in `s.br` (section 4), after a block
-// switch of the distances if one is due.
-function readDistanceCode(s: State, copyLength: usize): usize {
-  const c = s.cur;
-  if (c.distLeft == 0) {
-    switchDistances(s);
-  }
-  c.distLeft--;
-  const ctx: usize = copyLength > 4 ? 3 : copyLength - 2;
-  return s.br.symbol(s.tables, s.distTables[s.distMap[c.distMapAt + ctx] as usize]);
-}
-
-// The distance distance code `code` stands for (0 or less for an invalid one), reading its
-// extra bits.
-function codeDistance(s: State, code: usize): i64 {
-  const c = s.cur;
+// The distance a distance code below 16 stands for (0 or less for an invalid one): one of the last
+// four, or one near the last two (section 4).
+function recentDistance(c: Cursor, code: usize): i64 {
   if (code < 4) {
     return code == 0 ? c.d0 : code == 1 ? c.d1 : code == 2 ? c.d2 : c.d3;
   }
-  if (code < 16) {
-    // 4-9 change the last distance, 10-15 the one before: -1, +1, -2, +2, -3, +3.
-    const delta = ((code - 4) % 6 >> 1) as i64 + 1;
-    const d = code < 10 ? c.d0 : c.d1;
-    return (code & 1) == 0 ? d - delta : d + delta;
-  }
-  const d = s.distCodes[code];
-  const extra = d & 255;
-  return ((d >> 8) + (s.br.read(extra) << s.postfixBits)) as i64;
+  // 4-9 change the last distance, 10-15 the one before: -1, +1, -2, +2, -3, +3.
+  const delta = ((code - 4) % 6 >> 1) as i64 + 1;
+  const d = code < 10 ? c.d0 : c.d1;
+  return (code & 1) == 0 ? d - delta : d + delta;
 }
 
 // Copies `n` bytes to `out[at]` from `distance` bytes back, which may overlap them (each byte
