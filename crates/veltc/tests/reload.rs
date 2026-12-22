@@ -342,6 +342,7 @@ macro_rules! reload_goldens {
 }
 
 reload_goldens! {
+    any_across_swap
     closed_server_exits
     closure_captures
     compile_error

@@ -103,6 +103,14 @@ closure code pointers, function values). Each reload JIT-compiles the changed fu
 new module and stores the new code pointers into the slots. Old code is never freed during a
 session; after 200 swaps the host restarts to reclaim it.
 
+**One table per type.** What an `any` or an interface value holds is told by the address of its
+type's table, and a value one version's code made reaches another's: a request that waited during
+the edit calls new code, and new code's result goes back to it. So a version doesn't define a table
+the session has already, by contents (`Canon::static_fingerprint`): it imports that one
+(`DevSession::tables`). Two tables of one program with the same contents are told apart by nothing
+a later version could use, so those are not shared. An edit that changes the table of a type both
+versions have restarts, as no code would take the values of both (#5220).
+
 **Continuations are pinned to the version that created their state.** An async function's
 `poll`/`drop` functions depend on its state layout, which comes from liveness analysis, so almost
 any edit to the body changes it; and a parent state machine embeds the states of the children it
@@ -197,6 +205,7 @@ each with its message:
 |---|---|
 | an ambiguous key changed | `` `k` has an ambiguous name `` |
 | a layout name lost a structure and gained another | `Point gained a field`, `the captures of main::{closure#0} changed` |
+| the table of a type changed (its entries, or its class's number) | `the table of Point changed` |
 | the module state's layout changed | `module state gained a slot` |
 | a signature changed | `the signature of greet changed` |
 | one of `main`'s keys changed | `main changed (it already ran)` |

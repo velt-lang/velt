@@ -39,6 +39,12 @@ pub(crate) struct Facts {
     pub main: FxHashSet<String>,
     /// The program's module state, if it has any.
     pub module_state: Option<ModuleState>,
+    /// The read-only statics whose address code may compare (a type's table), by contents, with
+    /// their index: those that no other static of the program equals.
+    pub tables: FxHashMap<Fingerprint, usize>,
+    /// The tables of each type, by contents: those that point at glue made for the type (what
+    /// drops or prints a value of it), under its name in the glue's symbols.
+    pub type_tables: FxHashMap<String, FxHashSet<Fingerprint>>,
 }
 
 /// The module state of a version (module-level `let`s, velt_vir lower/module_state.rs): one
@@ -70,6 +76,8 @@ impl Facts {
             address_taken: FxHashSet::default(),
             main: FxHashSet::default(),
             module_state: None,
+            tables: tables(program, &canon),
+            type_tables: type_tables(program, &canon),
         };
         facts.layouts = layouts(program, &canon);
         for data in &program.statics {
@@ -102,6 +110,8 @@ impl Facts {
             address_taken: FxHashSet::default(),
             main: prev.main.clone(),
             module_state: None,
+            tables: tables(program, &canon),
+            type_tables: type_tables(program, &canon),
         };
         for data in &program.statics {
             for (_, target) in &data.relocs {
@@ -176,6 +186,42 @@ fn layouts(program: &Program, canon: &Canon) -> FxHashMap<String, FxHashMap<Stri
             out.entry(layout.name.clone())
                 .or_default()
                 .insert(text, layout.fields.len());
+        }
+    }
+    out
+}
+
+/// [`Facts::tables`] of `program`.
+fn tables(program: &Program, canon: &Canon) -> FxHashMap<Fingerprint, usize> {
+    let mut found: FxHashMap<Fingerprint, Option<usize>> = FxHashMap::default();
+    for (i, s) in program.statics.iter().enumerate() {
+        if !s.address_free && s.mutable.is_none() && s.symbol.is_none() {
+            let print = canon.static_fingerprint(StaticId(i as u32));
+            found
+                .entry(print)
+                .and_modify(|at| *at = None)
+                .or_insert(Some(i));
+        }
+    }
+    (found.into_iter())
+        .filter_map(|(print, at)| Some((print, at?)))
+        .collect()
+}
+
+/// [`Facts::type_tables`] of `program`.
+fn type_tables(program: &Program, canon: &Canon) -> FxHashMap<String, FxHashSet<Fingerprint>> {
+    let mut out: FxHashMap<String, FxHashSet<Fingerprint>> = FxHashMap::default();
+    for (i, s) in program.statics.iter().enumerate() {
+        let of = s.relocs.iter().find_map(|(_, target)| match target {
+            Const::Func(f) => {
+                let glue = program.funcs.get(f.0 as usize)?;
+                roles::glue_type(&glue.symbol)
+            }
+            _ => None,
+        });
+        if let Some(name) = of {
+            let print = canon.static_fingerprint(StaticId(i as u32));
+            out.entry(name.to_string()).or_default().insert(print);
         }
     }
     out
