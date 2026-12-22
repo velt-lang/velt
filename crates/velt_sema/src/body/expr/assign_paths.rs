@@ -134,7 +134,6 @@ pub(super) fn is_pure_place(e: &ast::Expr) -> bool {
 pub(super) fn is_pure_value(e: &ast::Expr) -> bool {
     match &e.kind {
         ast::ExprKind::Lit(_) => true,
-        ast::ExprKind::Paren(inner) => is_pure_value(inner),
         ast::ExprKind::Unary { expr, .. } => is_pure_value(expr),
         ast::ExprKind::Binary { lhs, rhs, .. } => is_pure_value(lhs) && is_pure_value(rhs),
         _ => is_pure_place(e),

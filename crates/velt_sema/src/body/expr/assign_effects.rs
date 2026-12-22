@@ -10,9 +10,7 @@
 use velt_syntax::ast;
 use velt_syntax::operators::SET_INDEX;
 
-use super::assign_paths::{
-    is_hoisted, is_literal, is_plain_path, is_pure_place, is_pure_value, strip_parens,
-};
+use super::assign_paths::{is_hoisted, is_literal, is_plain_path, strip_parens};
 use crate::body::{FnCx, Want};
 use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyId, TyKind};
 use crate::visit_ref;
@@ -54,40 +52,74 @@ impl FnCx<'_, '_> {
                 }
                 let into_any = self.holds_any(object);
                 let later = index_runs || self.runs_code(value, Use::Stored { into_any });
-                **object = self.fixed_path(object, (later, true), stmts);
+                **object = self.fixed_path(object, later, stmts);
             }
             ast::ExprKind::Member { object, .. } => {
                 let later = self.runs_code(value, Use::Stored { into_any: false });
-                **object = self.fixed_path(object, (later, true), stmts);
+                **object = self.fixed_path(object, later, stmts);
             }
             _ => {}
         }
         t
     }
 
+    /// Target `t` of `??=`, `||=` or `&&=`, which reads it and may then write it, as one that can
+    /// be read twice: what runs something in its path or its index (a getter, `next()`) is bound
+    /// first, in order. `None` when nothing does.
+    pub(super) fn read_twice(
+        &mut self,
+        t: &ast::Expr,
+        stmts: &mut Vec<hir::Stmt>,
+    ) -> Option<ast::Expr> {
+        let mut t = strip_parens(t).clone();
+        match &mut t.kind {
+            ast::ExprKind::Index {
+                object,
+                index,
+                more,
+                optional: false,
+            } if more.is_empty() => {
+                let index_runs = self.runs_code(index, Use::Operand);
+                if !index_runs && is_simple(object) && self.reads_only(object) {
+                    return None;
+                }
+                **object = self.fixed_path(object, index_runs, stmts);
+                if index_runs {
+                    **index = self.bind_hoisted(index, stmts);
+                }
+            }
+            ast::ExprKind::Member {
+                object,
+                optional: false,
+                ..
+            } => {
+                if is_simple(object) && self.reads_only(object) {
+                    return None;
+                }
+                **object = self.fixed_path(object, false, stmts);
+            }
+            _ => return None,
+        }
+        (!stmts.is_empty()).then_some(t)
+    }
+
     /// Path `e` as one that gives the same object when it is read again: as it is when nothing
     /// runs (`later`: code of the program's runs before that), else with the object bound to a
     /// temporary, each part before the index that comes after it. A tuple is part of the object
-    /// that holds it, which is bound instead. `target`: `e` is what is written into, not a step on
-    /// the way.
-    fn fixed_path(
-        &mut self,
-        e: &ast::Expr,
-        (later, target): (bool, bool),
-        stmts: &mut Vec<hir::Stmt>,
-    ) -> ast::Expr {
+    /// that holds it, which is bound instead.
+    fn fixed_path(&mut self, e: &ast::Expr, later: bool, stmts: &mut Vec<hir::Stmt>) -> ast::Expr {
         if is_hoisted(e) || self.never_replaced(e) {
             return e.clone();
         }
         let mut e = strip_parens(e).clone();
-        let is_path = is_pure_place(&e);
+        let is_path = is_simple(&e);
         match &mut e.kind {
             ast::ExprKind::Ident(_) | ast::ExprKind::This | ast::ExprKind::Super => {}
             ast::ExprKind::Member {
                 object,
                 optional: false,
                 ..
-            } => **object = self.fixed_path(object, (false, false), stmts),
+            } => **object = self.fixed_path(object, false, stmts),
             ast::ExprKind::Index {
                 object,
                 index,
@@ -100,7 +132,7 @@ impl FnCx<'_, '_> {
                     .map(|k| self.runs_code(k, Use::Operand))
                     .collect();
                 let index_runs = runs.contains(&true);
-                **object = self.fixed_path(object, (index_runs, false), stmts);
+                **object = self.fixed_path(object, index_runs, stmts);
                 let mut after = later || index_runs;
                 for (k, &runs) in keys.iter_mut().zip(&runs) {
                     // A variable may be assigned before it is read again.
@@ -111,7 +143,7 @@ impl FnCx<'_, '_> {
                 }
             }
             ast::ExprKind::NonNull(inner) | ast::ExprKind::Cast { expr: inner, .. } => {
-                **inner = self.fixed_path(inner, (false, target), stmts)
+                **inner = self.fixed_path(inner, false, stmts)
             }
             // A call, or another expression that is no path.
             _ if !is_path => return self.bind_hoisted(&e, stmts),
@@ -122,8 +154,7 @@ impl FnCx<'_, '_> {
         if !later && !runs {
             return e;
         }
-        // What a getter on the way gives is a value of its own, a tuple too.
-        if self.is_reference(h.ty) || (runs && !target) {
+        if self.is_reference(h.ty) {
             return self.bind_hoisted(&e, stmts);
         }
         if let ast::ExprKind::Member { object, .. }
@@ -131,7 +162,7 @@ impl FnCx<'_, '_> {
         | ast::ExprKind::NonNull(object)
         | ast::ExprKind::Cast { expr: object, .. } = &mut e.kind
         {
-            **object = self.fixed_path(object, (true, target), stmts);
+            **object = self.fixed_path(object, true, stmts);
         }
         e
     }
@@ -156,7 +187,7 @@ impl FnCx<'_, '_> {
 
     /// Is `object` (a path) an array or record of `any`, whose elements take one as it is?
     fn holds_any(&mut self, object: &ast::Expr) -> bool {
-        if !is_pure_place(object) {
+        if !is_simple(object) {
             return false;
         }
         let ty = self.peeked(object).ty;
@@ -197,7 +228,7 @@ impl FnCx<'_, '_> {
                 let ast::ExprKind::Index { object, index, .. } = &target.kind else {
                     return true;
                 };
-                let array = is_pure_place(target)
+                let array = is_simple(target)
                     && self
                         .peek_ty(object)
                         .is_some_and(|t| matches!(self.cx.ty.kind(t), TyKind::Array(_)));
@@ -210,7 +241,7 @@ impl FnCx<'_, '_> {
                     || self.runs_code(index, Use::Operand)
                     || self.runs_code(value, used)
             }
-            _ if is_pure_value(e) => {
+            _ if is_simple(e) => {
                 let h = self.peeked(e);
                 let quiet = match used {
                     Use::Stored { into_any } => into_any || self.cx.dynamic(h.ty).is_none(),
@@ -322,5 +353,28 @@ impl FnCx<'_, '_> {
             H::Global(d) => self.cx.global(d).is_some_and(|g| !g.mutable),
             _ => self.const_local(&h),
         }
+    }
+}
+
+/// Is `e` made of names, literals, members, elements and operators only, in parentheses or not:
+/// something that can be checked an extra time to see what it runs?
+fn is_simple(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Lit(_) | ast::ExprKind::Ident(_) | ast::ExprKind::This => true,
+        ast::ExprKind::Paren(inner) => is_simple(inner),
+        ast::ExprKind::Unary { expr, .. } => is_simple(expr),
+        ast::ExprKind::Binary { lhs, rhs, .. } => is_simple(lhs) && is_simple(rhs),
+        ast::ExprKind::Member {
+            object,
+            optional: false,
+            ..
+        } => is_simple(object),
+        ast::ExprKind::Index {
+            object,
+            index,
+            more,
+            optional: false,
+        } => is_simple(object) && is_simple(index) && more.iter().all(is_simple),
+        _ => false,
     }
 }
