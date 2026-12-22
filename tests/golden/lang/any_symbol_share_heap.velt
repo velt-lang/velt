@@ -1,0 +1,63 @@
+// check: heap blocks at most 40
+// check: no leaks
+// An object whose `unknown` or `any` field holds a symbol is shared without copying the symbol's
+// box (#5380): copies, a conditional that picks it and arguments allocate nothing per pass,
+// as for a string or a number. The symbol stays the same symbol (`===`, its description, a key).
+
+interface V {
+  type: unknown;
+  label: string;
+}
+
+interface W {
+  kind: any;
+}
+
+const Fragment = Symbol.for("velt.fragment");
+const Text = Symbol("text");
+
+function isFragment(v: V): boolean {
+  return v.type === Fragment;
+}
+
+function kindOf(w: W): string {
+  return typeof w.kind;
+}
+
+function main(): void {
+  const a: V = { type: Fragment, label: "a" };
+  const b: V = { type: Text, label: "b" };
+  const w: W = { kind: Text };
+  let fragments = 0;
+  let texts = 0;
+  let symbols = 0;
+  for (let i = 0; i < 1000; i++) {
+    const p = a;
+    const q = i % 2 == 0 ? a : b;
+    if (isFragment(p)) {
+      fragments++;
+    }
+    if (q.type === Text) {
+      texts++;
+    }
+    const x = w;
+    if (kindOf(x) === "symbol") {
+      symbols++;
+    }
+  }
+  console.log(fragments, texts, symbols);
+  const c = a;
+  console.log(c.type === a.type, c.type === Fragment, b.type === Text, b.type === Fragment);
+  console.log(String(c.type), String(b.type), typeof c.type);
+  const keys = new Map<symbol, number>();
+  keys.set(Fragment, 1);
+  const t = c.type as symbol;
+  console.log(keys.get(t), t.description);
+  const list: V[] = [];
+  for (let i = 0; i < 5; i++) {
+    list.push(i % 2 == 0 ? a : b);
+  }
+  console.log(list.filter((v) => v.type === Fragment).length);
+}
+
+main();

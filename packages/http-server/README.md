@@ -11,9 +11,10 @@ they run concurrently. `serve` installs the handler on the workers (`workerCount
 `VELT_THREADS`, else one per core; velt/task `installOnWorkers`): each worker gets its own copy
 of the handler, of what it captured and of the program's module state, made when `serve`
 starts, as Node's `worker_threads` each have theirs, and serves its connections with them,
-without a lock. Each connection is served on a task of its own, which gets the next worker in
-turn and stays there, as in thread-per-core servers, so a handler that computes for a long time
-holds back the other connections on its worker. A handler must not change the program's
+without a lock. Each connection is served on a task of its own, on the worker whose listener the
+OS gave it to (Linux, without TLS) or else the next worker in turn, and stays there, as in
+thread-per-core servers, so a handler that computes for a long time holds back the other
+connections on its worker. A handler must not change the program's
 module-level variables, which each worker has a copy of where Node has one, nor may `main`
 change one the handler reads after `serve`: the compiler reports both, with the fixes
 (package.velt's `workers`: `process` keeps one copy for the process, which requests take turns

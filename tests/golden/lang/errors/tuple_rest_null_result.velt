@@ -1,6 +1,8 @@
 // A bare `null` for `[string, ...A] | null` fixes no `A`. Where `A` is also the result, it is
 // not `never` (`tail(null).push(3)` would push into a `never`): its constraint is what
-// TypeScript infers, `unknown[]`, which makes a tuple with an array rest (#943).
+// TypeScript infers, `unknown[]`, which makes `readonly [string, ...unknown[]]`, a tuple with an
+// array rest (#4885). The generic code reads its first element in place as a `string`, and the
+// array holds each element as an `unknown`, so it is refused.
 function tail<A extends unknown[]>(t: [string, ...A] | null): A {
   return [] as unknown as A;
 }

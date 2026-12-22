@@ -1076,6 +1076,9 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
 - `==` / `!=` on non-primitive types are `Intrinsic::Same` (JS `===`: objects — class instances,
   arrays, object literals, interface and function values — by identity; `T | null`,
   unions and tuples part by part; a `struct` by content, see below; `!=` wraps it in `Not`).
+  Two members of a union that may hold one object (a class and its base class, a class or object
+  type and an interface, two interfaces) are equal when they hold the same one, and hash alike
+  (velt_vir `lower/glue/eq_objects.rs`), as two number members do by their numbers.
   Structural equality (`deepEqual`, `assertEq`, `velt/test`'s `toEqual`) is no intrinsic: std's
   `equalByContent` and `equalByFields` (velt/lang/equal) are generated per type by a source
   generator (design/source-generators.md). `Map` and `Set` keys compare with `Intrinsic::KeyEq`
@@ -1437,6 +1440,18 @@ expected, #943). A part that is itself a tuple or a
 `TupleRest` is flattened when sema makes the type (`[X, ...[P, ...B]]` is `[X, P, ...B]`), so
 lowering never sees one `TupleRest` inside another as its part.
 
+At an array part (`A = T[]`) it reduces to the tuple with an array rest `readonly [X, ...T[]]`
+(#4885), which for lowering is `U[]`, `U` the union of `X` and `T`: sema erases it with the other
+read-only arrays, and reads an element by its position in concrete code as an `Index` with the
+checked assertion to the position's type. Lowering reads the generic body's `Field` the same way: an
+`Index` at the field's index, then, where the element type is wider than `X`, `UnwrapSome` and
+`UnwrapVariant` to `X`, which test the value (velt_vir lower/tuple_rest_array.rs). Sema refuses an
+instantiation whose `X` is no member of `U`. An assignment to the `Field` itself is an instance
+error (`Cx::instance_errors`); one to a part of the element reaches the caller's value.
+Two such tuples with one `U` are one type argument for lowering: a deferred type that reduces
+differently at them (`R[0]`) would need two entries in `Program::type_ops`, and sema refuses the
+program (velt_sema `array_rest/instances.rs`).
+
 `TyOp::ErrSite(n)` (no arguments) exists only while sema checks bodies: an error-set variable
 that sema solves once after every body is checked (issue #1154). It is the error type of the
 function type written without `throws` at site #n, or the rejection type of a `Promise<T>`
@@ -1738,8 +1753,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
 - The table of `any_impl` for a concrete type is its type descriptor (velt_vir `lower/any.rs`).
   Besides the hidden slots of every interface table it holds, at slot 0, the `typeof` tag (an
   integer: 0 `undefined`, 1 `null`, 2 boolean, 3 number, 4 string, 5 symbol, 6 function, 7
-  object), and at slots 1 to 4 the glue `AnyTruthy (data) -> bool`, `AnySame (a, b) -> bool`,
-  `AnyNumber (data) -> f64` (booleans, numbers and strings; every type's table when
+  object; its bits from 3 up are flags, the `typeof` tag is the word `& 7`: bit 3 (8) marks the
+  table of an array type `T[]`, so `x.length as number` reads the header without a box,
+  `lower/any_length.rs`), and at slots 1 to 4 the glue `AnyTruthy (data) -> bool`,
+  `AnySame (a, b) -> bool`, `AnyNumber (data) -> f64` (booleans, numbers and strings; every
+  type's table when
   `Boxing::any_number` is set, that is when the program has an `AnyToNumber`: `null` 0,
   `undefined` and objects `NaN`, a symbol Node's `TypeError`) and `AnyHash (data) -> u64` (agrees
   with SameValueZero: numbers of every width hash their value as a float). Tables are memoized
@@ -2133,6 +2151,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   or a view sent to another task is a plain record (field 4 zero).
   Identity: std's table of object views (rt_abi.md "Views"), keyed by the source object's
   address with bit 0 set; the view's drop removes its entry and releases the source.
+  An error that a source's trap or getter throws during a view operation is uncaught (#5424;
+  Node's `catch` takes it): the intrinsics are in std's `Record` methods, which throw nothing,
+  and lowering calls their hooks as glue. Routing it needs per-instance throws for those methods
+  in view types, so that other record types' reads stay non-throwing and no `throws` clause
+  gains an error.
 - Tuple views (#3055, velt_vir `lower/tuple_view.rs`, std/lang/hooks/tuple_view.velt;
   additive): the tuple types that `AnyTo` targets in the program's own code, and the tuple types
   among their elements, are boxed *tuple view types*. Sema writes an existing tuple used where a
@@ -2253,7 +2276,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   type of another layout (velt_vir `lower/any_view.rs`): an `AnyTo` of a value at one of `casts`
   (the value's span), or in one of the interface-field getters `getters`, and a field read through
   such a view. It makes one of an object of type `s` converted to `t` for a pair `(s, t)` of
-  `pairs`, which velt_sema `view_refusal.rs` accepts. Any other conversion, and one of another
+  `pairs`, which velt_sema `view_refusal.rs` accepts; an object of class `s` held as a base class
+  of `s` is one too, told by its class id. Any other conversion, and one of another
   object, is what it is in a program without views, but that a view the program holds, converted
   to `any` and back, is that view. Where a program constructs a `Proxy` or puts a nothing in a
   slot, every conversion to a proxiable type makes a view instead (typed proxies).
@@ -2339,7 +2363,18 @@ by the members (`velt_sema` `callables.rs`). Values are built as ordinary `AdtLi
 `f()` is `Callee::Indirect` through a `Field` read of `#call`, and a conversion to the plain
 function type is that field read (shared). As for an ES private name, the `#` keeps the field
 out of `Object.keys`, `JSON.stringify` and printing. Held as `any` or `unknown`, its `typeof` tag
-is `function`.
+is `function`. With several call signatures `#call` holds an overload set (below).
+
+## Overload sets (issues #2617, #379, #5461)
+
+No new HIR form. A type of several call signatures (`interface F { (x: A): R; (x: B): S }`, or
+`typeof f` of an overloaded function) is an `AdtKind::Anon` object type of one field per
+signature, `#0`, `#1`, …, each of that signature's function type, and last `#fn`, an `any`: the
+function they were made from (`velt_sema` `typeof_generic.rs`). A set converted to `any` or
+`unknown`, by `ToDyn` or in glue, is the value of its `#fn` (`velt_vir` `set_identity.rs`), so
+`typeof`, `===` and calls there see the one function; `AnyTo` a set calls its conversion function
+in `Program::any_fn_views`. Where lowering converts no set so, `#fn` is zero-sized and an `AdtLit`
+doesn't evaluate its value, which has no effects.
 
 ## Classes as values (issue #943)
 

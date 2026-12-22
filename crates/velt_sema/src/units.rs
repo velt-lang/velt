@@ -259,6 +259,9 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
     cx.unit_sums.declared_now = cx.units_stage == Stage::App;
     crate::timings::pass("units: app", || {
         crate::script_tdz::check(cx);
+        // In one context the program's definitions may have moved since the round before: the
+        // seeds follow them before a signature reads its sets (#5340).
+        cx.move_seed_defs(cx.info.len());
         let from = crate::collect::collect_app(cx, &app);
         cx.collected_defs = cx.defs.len();
         crate::decorators::check(cx, from.defs);

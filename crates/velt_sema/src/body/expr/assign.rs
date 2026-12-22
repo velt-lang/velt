@@ -150,7 +150,7 @@ impl FnCx<'_, '_> {
                 };
                 // An element of a frozen array (`frozen_array.rs`).
                 self.frozen_array_write_check(object, obj.ty, Some(index), target.span);
-                let place = self.index_of(obj, index, Want::BorrowMut, target.span);
+                let place = self.written_element(obj, index, target.span);
                 if self.cx.ty.is_bottom(place.ty) || self.temp_tuple_write(&place, target.span) {
                     return None;
                 }

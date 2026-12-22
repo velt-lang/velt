@@ -2,7 +2,10 @@
 //! #5224): a collection's method and `new Promise`.
 
 use crate::ctx::Ctx;
-use crate::hir::{Callee, Intrinsic};
+use crate::hir::{Block, Callee, DefId, Expr, ExprKind as E, Intrinsic};
+
+use super::module_installs::initializer;
+use super::worker_uses::{made, named, shared};
 
 /// The std collection methods that run a callback they are given before they return, and keep
 /// none of it.
@@ -31,6 +34,17 @@ const STORING_METHODS: &[&str] = &["push", "unshift", "set", "add"];
 pub(super) fn only_stores(cx: &Ctx, callee: &Callee) -> bool {
     matches!(callee, Callee::Intrinsic(Intrinsic::ArrayPush))
         || std_method(cx, callee).is_some_and(|m| STORING_METHODS.contains(&m.as_str()))
+}
+
+/// The function named by argument `e` of a call in body `b` (`p.then(fill)`), also through a `const`
+/// that holds an arrow function. A closure written there is none: what it does is found in it.
+pub(super) fn named_fn(cx: &Ctx, b: &Block, e: &Expr) -> Option<DefId> {
+    match shared(e).kind {
+        E::FnRef(k, _) => Some(k),
+        E::Local(l, _) => named(cx, b).get(&l).copied(),
+        E::Global(g) if cx.global(g).is_some_and(|g| !g.mutable) => made(initializer(cx, g)?),
+        _ => None,
+    }
 }
 
 /// Is `callee` a std collection's method that runs its callback before it returns

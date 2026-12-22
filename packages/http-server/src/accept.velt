@@ -1,0 +1,283 @@
+// http-server (internal): the accept loops of `serveHttp` (serve.velt): a loop on each worker
+// (`acceptEach`), or one task handing the connections out to the workers in turn (`acceptOn`).
+// The loops are tasks of the program. Each connection is a task of its own, pinned to its worker,
+// with that worker's copy of the handler and of module state (velt/task `Installed.spawnWith`).
+
+import { IoError } from "velt/io";
+import { listen, TcpListener, TcpStream } from "velt/net";
+import { AbortController, AbortSignal, Installed, TaskScope, taskScope } from "velt/task";
+import { drained } from "velt/dev";
+import { delay } from "velt/time";
+import { H2Options } from "./h2/options";
+import { connection, Limits } from "./http1/connection";
+import { HttpRequest } from "./request";
+import { HttpResponse } from "./response";
+
+/** A `serveHttp` handler. */
+export type Handler<E> = (req: HttpRequest, res: HttpResponse) => Promise<void, E> throws E;
+
+/** An accepted connection, and how to serve it. */
+type Accepted = {
+  conn: TcpStream;
+  maxHead: i64;
+  maxBody: i64;
+  idle: i64;
+  limits: Limits;
+  stopped: AbortSignal;
+  h2: H2Options | null;
+  secure: bool;
+};
+
+/** A connection's task, with its worker's `handler`: what it throws ends only that connection. */
+async function serveAccepted<E>(handler: Handler<E>, a: Accepted): Promise<void> {
+  try {
+    await connection(
+      a.conn,
+      handler,
+      a.maxHead,
+      a.maxBody,
+      a.idle,
+      a.limits,
+      a.stopped,
+      a.h2,
+      a.secure,
+    );
+  } catch (e) {}
+}
+
+/**
+ * `acceptOn` on each of `workers` workers, on a task pinned to it: a connection is accepted by
+ * the worker that serves it, so its socket is registered with that worker's reactor and its task
+ * is born there (no task handed to another worker, no socket moved after it). With `later` (not
+ * ""), worker 0 accepts on `listener` alone until its first connection; then every other worker
+ * gets a listener of its own at `later` (`ownListener`), the OS giving each listener its own share
+ * of the port's connections (`listen`'s `reusePort`). An idle server so keeps the other workers'
+ * threads unstarted (they start with the first task pinned to them, std/lang/hooks/
+ * sched_workers.velt `startUpTo`), and no listener that nobody accepts on takes a share of the
+ * connections. Without `later`, they all accept on `listener` (`VELT_SERVE_ACCEPT=shared`). A
+ * listener only one task accepts on moves to that task's worker's reactor with its first accept
+ * (std/lang/hooks/sched_io_table.velt `follow`). Settles once every worker's loop and connections
+ * finished.
+ */
+export async function acceptEach<E>(
+  listener: TcpListener,
+  later: string,
+  own: shared<Mutex<OwnListeners>>,
+  installed: Installed<Handler<E>>,
+  maxHead: i64,
+  maxBody: i64,
+  idle: i64,
+  limits: Limits,
+  stopped: AbortSignal,
+  reload: bool,
+  h2: H2Options | null,
+  secure: bool,
+  workers: i64,
+): Promise<void> {
+  await taskScope(
+    async (scope: TaskScope<never>): Promise<void> => {
+      // Aborted at worker 0's first connection (with `later`): the others start then. Until
+      // each has its listener (`bound`), worker 0 hands what it accepts to the workers in turn,
+      // so a burst at the start doesn't stay on it.
+      const traffic = later == "" ? null : new AbortController();
+      const bound = shared(0);
+      for (let n: i64 = 0; n < (traffic == null ? workers : 1); n++) {
+        const loop = spawn(
+          acceptOn(
+            listener,
+            n,
+            workers,
+            installed,
+            maxHead,
+            maxBody,
+            idle,
+            limits,
+            stopped,
+            false,
+            h2,
+            secure,
+            traffic,
+            bound,
+          ),
+          { worker: n },
+        );
+        const task = scope.spawn(loop);
+      }
+      if (traffic == null) {
+        return;
+      }
+      await AbortSignal.any([traffic.signal, stopped]).whenAborted();
+      // Every other worker's listener first, then every loop at once: the workers' threads
+      // start together (each with the first task pinned to it), and their listeners take their
+      // shares of the port from then on.
+      const mine: (TcpListener | null)[] = [];
+      for (let n: i64 = 1; n < workers && !stopped.aborted; n++) {
+        mine.push(await ownListener(later, own));
+      }
+      for (let n: i64 = 1; n <= mine.length && !stopped.aborted; n++) {
+        const l = mine[n - 1];
+        const loop = spawn(
+          acceptOn(
+            l ?? listener,
+            n,
+            workers,
+            installed,
+            maxHead,
+            maxBody,
+            idle,
+            limits,
+            stopped,
+            false,
+            h2,
+            secure,
+            null,
+            bound,
+          ),
+          { worker: n },
+        );
+        const task = scope.spawn(loop);
+      }
+      bound.add(workers - 1);
+    },
+    { cancelOnError: false },
+  );
+  // Every worker's connections have ended: nothing is left for the keep-alive to watch.
+  limits.webSockets?.stop();
+  if (reload) {
+    // Every connection finished: the program may stop for the next version.
+    drained();
+  }
+}
+
+/**
+ * A listener of another worker of `acceptEach` with `later`, bound at `later` and kept in `own`
+ * for `close()`; null where none can be bound (out of descriptors, the port taken meanwhile by
+ * a socket that doesn't share it, or `close()` came first): that worker then accepts on the
+ * first worker's listener.
+ */
+async function ownListener(
+  later: string,
+  own: shared<Mutex<OwnListeners>>,
+): Promise<TcpListener | null> {
+  const l = await listenOwn(later);
+  if (l == null) {
+    return null;
+  }
+  const got = l;
+  const kept = own.with((o) => {
+    if (o.closed) {
+      return false;
+    }
+    o.listeners.push(got);
+    return true;
+  });
+  if (!kept) {
+    got.close();
+    return null;
+  }
+  return got;
+}
+
+/** The listeners `ownListener` bound, which `close()` closes; none bound once it did (`closed`). */
+export class OwnListeners {
+  listeners: TcpListener[] = [];
+  closed: bool = false;
+}
+
+/**
+ * Accepts connections until `stopped` (`close()`, or `velt dev`'s stop request with `reload`),
+ * each served on a task of its own in one task scope, so this settles only once the last of them
+ * finished. Only stopping ends the loop: another failure (out of file descriptors, a connection
+ * reset before it was accepted) is waited out, 5 ms doubling up to 1 s, as Go's net/http does.
+ *
+ * A connection's task is pinned to worker `worker` (`acceptEach`'s loop of that worker, on a task
+ * pinned to it), or, with `worker` -1, to the `workers` workers in turn (one worker, no listener
+ * per worker, or `VELT_SERVE_ACCEPT=one`; #2744), with that worker's copy of the handler
+ * (`installed`): it stays on the worker it was given, as in thread-per-core servers. (A promise of
+ * this task would have every wake of a connection poll this task's node of it first: about 250
+ * instructions a request more on four workers.)
+ */
+export async function acceptOn<E>(
+  listener: TcpListener,
+  worker: i64,
+  workers: i64,
+  installed: Installed<Handler<E>>,
+  maxHead: i64,
+  maxBody: i64,
+  idle: i64,
+  limits: Limits,
+  stopped: AbortSignal,
+  reload: bool,
+  h2: H2Options | null,
+  secure: bool,
+  traffic: AbortController | null,
+  bound: shared<i64>,
+): Promise<void> {
+  await taskScope(
+    async (scope: TaskScope<never>): Promise<void> => {
+      let backoff: i64 = 0;
+      let next: i64 = 0;
+      while (!stopped.aborted) {
+        try {
+          const conn = await listener.accept();
+          backoff = 0;
+          // In turn with `worker` -1, and on worker 0 of `acceptEach` with `later` until the other
+          // workers have their listeners.
+          let to = worker >= 0 ? worker : next;
+          if (traffic != null) {
+            if (!traffic.signal.aborted) {
+              // The first connection: the other workers start accepting (`acceptEach`).
+              traffic.abort();
+            }
+            if (bound.get() < workers - 1) {
+              to = next;
+            }
+          }
+          // A task with its own copy of the options, as a spawn's arguments; the scope waits for
+          // its handle: nothing else awaits it.
+          const served = installed.spawnWith(
+            to,
+            {
+              conn: conn,
+              maxHead: maxHead,
+              maxBody: maxBody,
+              idle: idle,
+              limits: limits,
+              stopped: stopped,
+              h2: h2,
+              secure: secure,
+            } as Accepted,
+            serveAccepted,
+          );
+          next = next + 1 >= workers ? 0 : next + 1;
+          const task = scope.spawn(served);
+        } catch (e) {
+          if (stopped.aborted || (e instanceof IoError && e.code == "EBADF")) {
+            break;
+          }
+          backoff = backoff == 0 ? 5 : backoff >= 500 ? 1000 : backoff * 2;
+          await delay(backoff);
+        }
+      }
+    },
+    { cancelOnError: false },
+  );
+  // The server's only loop, with `worker` -1: nothing is left for the keep-alive to watch.
+  // (`acceptEach` stops it once every worker's loop has ended.)
+  if (worker < 0) {
+    limits.webSockets?.stop();
+  }
+  if (reload) {
+    // Every connection finished: the program may stop for the next version.
+    drained();
+  }
+}
+
+/** A listener on `addr` that shares its port (`reusePort`; null when the bind fails). */
+export async function listenOwn(addr: string): Promise<TcpListener | null> {
+  try {
+    return await listen(addr, { reusePort: true });
+  } catch (e) {
+    return null;
+  }
+}

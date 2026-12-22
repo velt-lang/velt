@@ -8,8 +8,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
 use crate::hir::{
-    AdtKind, Callee, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, Pat, PatKind, Stmt,
-    StmtKind as S, TyId, TyKind,
+    AdtKind, Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, Pat, PatKind,
+    Stmt, StmtKind as S, TyId, TyKind,
 };
 use crate::ownership::local_closures::walk::{self, Visit};
 
@@ -47,7 +47,7 @@ pub(super) fn reached_locals(cx: &mut Ctx, f: &FnDef, roots: &Roots, memo: &mut 
     let mut readers: FxHashMap<LocalId, Vec<usize>> = FxHashMap::default();
     for (i, (_, from, _)) in binds.iter().enumerate() {
         let mut read = vec![];
-        walk::expr(from, &mut Reads(&mut read));
+        walk::expr(from, &mut Reads(&mut read, cx));
         read.sort_by_key(|l| l.0);
         read.dedup();
         for l in read {
@@ -93,13 +93,76 @@ pub(super) fn reached_locals(cx: &mut Ctx, f: &FnDef, roots: &Roots, memo: &mut 
     taint
 }
 
-/// The locals an expression reads.
-struct Reads<'a>(&'a mut Vec<LocalId>);
+/// The locals an expression reads, or a closure made in it captures.
+struct Reads<'a, 'c>(&'a mut Vec<LocalId>, &'a Ctx<'c>);
 
-impl Visit for Reads<'_> {
+impl Visit for Reads<'_, '_> {
     fn expr(&mut self, e: &Expr) {
-        if let E::Local(l, _) = e.kind {
-            self.0.push(l);
+        match e.kind {
+            E::Local(l, _) => self.0.push(l),
+            E::Closure(k) => {
+                if let Some(Def::Fn(f)) = &self.1.defs[k.0 as usize] {
+                    self.0.extend(f.captures.iter().map(|c| c.outer));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Closures nested deeper than this in one another are not looked into for what they return.
+const MAX_CLOSURES: u8 = 3;
+
+/// What closure `k` returns of what it captured (`() => list`), which a call of it gives, and a
+/// `then` it is given to: a value that may hold the root, like an object that does. Only for the
+/// checks that report an error (`Memo::held`).
+fn returned_by(cx: &mut Ctx, k: DefId, taint: &Roots, memo: &mut Memo) -> Option<(Root, bool)> {
+    if !memo.held || memo.closures >= MAX_CLOSURES {
+        return None;
+    }
+    let ret = cx.fn_info(k).ret;
+    let ret = cx.ty.promise_payload(ret).unwrap_or(ret);
+    if plain(cx, ret) || sharing(cx, ret) {
+        return None;
+    }
+    let Some(Def::Fn(f)) = cx.defs[k.0 as usize].take() else {
+        return None;
+    };
+    let roots: Roots = (f.captures.iter())
+        .filter_map(|c| taint.get(&c.outer).map(|&r| (c.inner, r)))
+        .collect();
+    let mut found = None;
+    if !roots.is_empty() {
+        memo.closures += 1;
+        let inner = reached_locals(cx, &f, &roots, memo);
+        let mut values = Values::of(&f);
+        while let (None, Some(x)) = (found, values.0.pop()) {
+            found = reaches(cx, &x, &inner, memo)
+                .filter(|r| r.1)
+                .map(|(r, _)| (r, false));
+        }
+        memo.closures -= 1;
+    }
+    cx.defs[k.0 as usize] = Some(Def::Fn(f));
+    found
+}
+
+/// The values a body returns.
+pub(super) struct Values(pub(super) Vec<Expr>);
+
+impl Values {
+    pub(super) fn of(f: &FnDef) -> Values {
+        let mut v = Values(vec![]);
+        walk::block(&f.body.block, &mut v);
+        v.0.extend(f.body.block.value.as_deref().cloned());
+        v
+    }
+}
+
+impl Visit for Values {
+    fn stmt(&mut self, s: &Stmt) {
+        if let S::Return(Some(x)) = &s.kind {
+            self.0.push(x.clone());
         }
     }
 }
@@ -215,7 +278,8 @@ fn bindings(p: &Pat) -> Vec<LocalId> {
 /// The root a value computed by `e` may reach (module docs), and whether it may be the captured
 /// value itself (`true`) or is a new value that may only hold it (`false`: `new Ctx(app)`, an
 /// object literal, `list.slice()`, a call of a function returning new values). `None` for a value
-/// that holds no reference, one behind a `shared`, `Atomic`, `Mutex` or resource, and a closure.
+/// that holds no reference, one behind a `shared`, `Atomic`, `Mutex` or resource, and a closure
+/// that returns nothing it captured.
 /// A part of a new value (`ctx.app`, `copy[0]`) may be the captured value.
 pub(super) fn reaches(
     cx: &mut Ctx,
@@ -231,7 +295,8 @@ pub(super) fn reaches(
     }
     match &e.kind {
         E::Local(l, _) => taint.get(l).copied(),
-        E::Closure(_) | E::Lit(_) | E::Global(_) | E::FnRef(..) => None,
+        E::Closure(k) => returned_by(cx, *k, taint, memo),
+        E::Lit(_) | E::Global(_) | E::FnRef(..) => None,
         E::Block(b) => b.value.as_deref().and_then(|v| reaches(cx, v, taint, memo)),
         // A conversion keeps the value: a new value converted to an `any` or an interface
         // (`f(ctx)` through `any`) is still the request's own.

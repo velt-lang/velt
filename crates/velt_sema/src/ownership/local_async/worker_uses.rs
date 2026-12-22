@@ -100,10 +100,11 @@ impl Uses {
                 let mut v = Scan::new(cx, Code::Fn(d));
                 v.named = named(cx, &f.body.block);
                 for s in &f.body.block.stmts {
+                    (v.top, v.stmt) = (s.span, s.span);
                     walk::stmt(s, &mut v);
                 }
                 if let Some(e) = &f.body.block.value {
-                    v.stmt = e.span;
+                    (v.top, v.stmt) = (e.span, e.span);
                     walk::expr(e, &mut v);
                 }
                 found.append(&mut v.out);
@@ -119,7 +120,7 @@ impl Uses {
                 consts.insert(d, k);
             } else if let Some(e) = init {
                 let mut v = Scan::new(cx, Code::Slot(d));
-                v.stmt = e.span;
+                (v.top, v.stmt) = (e.span, e.span);
                 walk::expr(e, &mut v);
                 found.append(&mut v.out);
             }
@@ -143,7 +144,7 @@ impl Uses {
 }
 
 /// `e` without the share or conversion around it.
-fn shared(e: &Expr) -> &Expr {
+pub(super) fn shared(e: &Expr) -> &Expr {
     match &e.kind {
         E::Upcast(x) => shared(x),
         E::Call {
@@ -155,7 +156,7 @@ fn shared(e: &Expr) -> &Expr {
 }
 
 /// The function `e` makes or names.
-fn made(e: &Expr) -> Option<DefId> {
+pub(super) fn made(e: &Expr) -> Option<DefId> {
     match e.kind {
         E::Closure(k) | E::FnRef(k, _) => Some(k),
         _ => None,
@@ -164,7 +165,7 @@ fn made(e: &Expr) -> Option<DefId> {
 
 /// The locals of body `b` whose `let` gives them a function, when nothing assigns them and no
 /// closure captures them: calling one calls that function.
-fn named(cx: &Ctx, b: &Block) -> FxHashMap<LocalId, DefId> {
+pub(super) fn named(cx: &Ctx, b: &Block) -> FxHashMap<LocalId, DefId> {
     struct Named<'a, 'm> {
         cx: &'a Ctx<'m>,
         lets: FxHashMap<LocalId, DefId>,
@@ -260,12 +261,38 @@ fn ran(cx: &mut Ctx, lits: &Literals, consts: &FxHashMap<DefId, DefId>, what: &W
     }
 }
 
+/// Is `at` in the code at `outer`?
+pub(super) fn holds(outer: Span, at: Span) -> bool {
+    outer.file == at.file && outer.lo <= at.lo && at.hi <= outer.hi
+}
+
+/// Where in its body the code at `at` runs, in the statement at `stmt`: at its own start, or at the
+/// statement's when it is written elsewhere (a parameter's default value).
+pub(super) fn runs_at(stmt: Span, at: Span) -> u32 {
+    match holds(stmt, at) {
+        true => at.lo,
+        false if stmt.file == at.file => stmt.lo.max(at.lo),
+        false => stmt.lo,
+    }
+}
+
+/// How a call of `callee`, of std's, runs a function it is given.
+pub(super) fn callback_way(cx: &Ctx, callee: &Callee) -> Way {
+    match std_method(cx, callee).as_deref() {
+        Some("map") => Way::Mapped,
+        _ if runs_callbacks_now(cx, callee) => Way::Now,
+        _ if settles_after(cx, callee) => Way::Settled,
+        _ => Way::Value,
+    }
+}
+
 /// The scan of one code's places.
 struct Scan<'a, 'm> {
     cx: &'a Ctx<'m>,
     from: Code,
-    /// The statement being looked at.
+    /// The statement being looked at, and the one of the body's own that holds it.
     stmt: Span,
+    top: Span,
     /// The functions given to a call looked at already, whose own visit comes next.
     given: Vec<DefId>,
     /// The body's `const`s of a function, by local ([`named`]), and those of them a call looked
@@ -281,6 +308,7 @@ impl<'a, 'm> Scan<'a, 'm> {
             cx,
             from,
             stmt: Span::default(),
+            top: Span::default(),
             given: vec![],
             named: FxHashMap::default(),
             called: vec![],
@@ -289,19 +317,12 @@ impl<'a, 'm> Scan<'a, 'm> {
     }
 
     fn add(&mut self, what: What, e: &Expr, way: Way) {
-        let (s, e_) = (self.stmt, e.span);
-        let inside = s.file == e_.file && s.lo <= e_.lo && e_.hi <= s.hi;
-        let at = match inside {
-            true => e_.lo,
-            false if s.file == e_.file => s.lo.max(e_.lo),
-            false => s.lo,
-        };
         let u = Use {
             from: self.from,
             span: e.span,
             call: call_at(e),
             ty: e.ty,
-            at,
+            at: runs_at(self.stmt, e.span),
             way,
         };
         self.out.push((what, u));
@@ -343,7 +364,10 @@ impl<'a, 'm> Scan<'a, 'm> {
 
 impl Visit for Scan<'_, '_> {
     fn stmt(&mut self, s: &Stmt) {
-        self.stmt = s.span;
+        // The statements of a parameter's default value are written elsewhere.
+        if holds(self.top, s.span) {
+            self.stmt = s.span;
+        }
         if let S::Let {
             local,
             init: Some(e),
@@ -373,12 +397,10 @@ impl Visit for Scan<'_, '_> {
                         }
                     }
                 }
-                let way = match std_method(self.cx, callee).as_deref() {
-                    Some("map") => Way::Mapped,
-                    _ if runs_callbacks_now(self.cx, callee) => Way::Now,
-                    _ if settles_after(self.cx, callee) => Way::Settled,
-                    _ => return,
-                };
+                let way = callback_way(self.cx, callee);
+                if way == Way::Value {
+                    return;
+                }
                 for a in args {
                     self.give(a, e, way);
                 }

@@ -1,0 +1,10 @@
+isolate_app_state_late_then.velt:16:13: error: `started` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_then.velt:16:13: `fill(…)` changes `started`, or a value it holds, here, after the install
+isolate_app_state_late_then.velt:16:13: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_then.velt:18:9: error: `named` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_then.velt:18:9: `fill(…)` changes `named`, or a value it holds, here, after the install
+isolate_app_state_late_then.velt:19:49: error: `given` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_then.velt:19:49: `to[…]` is written here, after the install
+isolate_app_state_late_then.velt:19:9: this runs after the install
+isolate_app_state_late_then.velt:20:9: error: `arrow` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_then.velt:20:9: `set(…)` changes `arrow`, or a value it holds, here, after the install

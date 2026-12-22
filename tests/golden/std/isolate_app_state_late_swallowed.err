@@ -1,0 +1,27 @@
+isolate_app_state_late_swallowed.velt:20:58: error: `local` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_swallowed.velt:20:58: `local` is assigned here, after the install
+isolate_app_state_late_swallowed.velt:21:55: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_swallowed.velt:22:60: error: `settled` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_swallowed.velt:22:60: `settled` is assigned here, after the install
+isolate_app_state_late_swallowed.velt:23:57: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_swallowed.velt:24:57: error: `both` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_swallowed.velt:24:57: `both` is assigned here, after the install
+isolate_app_state_late_swallowed.velt:25:54: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_swallowed.velt:26:59: error: `pushed` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_swallowed.velt:26:59: `pushed` is assigned here, after the install
+isolate_app_state_late_swallowed.velt:27:56: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_swallowed.velt:28:61: error: `returned` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_swallowed.velt:28:61: `returned` is assigned here, after the install
+isolate_app_state_late_swallowed.velt:29:58: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_swallowed.velt:31:59: error: `method` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_swallowed.velt:31:59: `method` is assigned here, after the install
+isolate_app_state_late_swallowed.velt:32:56: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_swallowed.velt:36:58: error: `arrow` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_swallowed.velt:36:58: `arrow` is assigned here, after the install
+isolate_app_state_late_swallowed.velt:37:55: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_swallowed.velt:39:58: error: `all` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_swallowed.velt:39:58: `all` is assigned here, after the install
+isolate_app_state_late_swallowed.velt:56:26: this call starts that work, and nothing awaits it on every path to the install
+isolate_app_state_late_swallowed.velt:40:59: error: `held` changes after the handler is installed on the workers, but each worker copied it at the install
+isolate_app_state_late_swallowed.velt:40:59: `held` is assigned here, after the install
+isolate_app_state_late_swallowed.velt:41:60: this call starts that work, and nothing awaits it on every path to the install

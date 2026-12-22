@@ -114,7 +114,10 @@ impl<'a> StdLoad<'a> {
         // helpers' and the walks through `any`'s, the hook of an object literal's method read
         // as a value (velt_sema `lazy_std/literal_method.rs`), `Proxy`'s, which views of
         // objects demand, and the conversions `BigInt(x)` calls (velt_sema
-        // `body/expr/bigint_call.rs`) of velt/math's `BigInt`, whose module doesn't name them;
+        // `body/expr/bigint_call.rs`) of velt/math's `BigInt`, whose module doesn't name them,
+        // and `{ ...r }`'s variant for a program that can define properties on records
+        // (velt_sema `record_literal.rs`), which only the programs that load `Record`'s
+        // defined properties demand, so it is no module loaded up front (`ON_DEMAND_MODULES`);
         // anything else demanded is not served, as without a loader.
         let executor_only: Vec<String>;
         let demanded = match loader::demand_std_on() {
@@ -129,6 +132,7 @@ impl<'a> StdLoad<'a> {
                             || velt_sema::object_views_module(p)
                             || p.as_str() == velt_common::std_module!(lang_this_fn_literal_method)
                             || p.as_str() == velt_common::std_module!(prelude_bigint_convert)
+                            || p.as_str() == velt_common::std_module!(lang_record_spread_defined)
                     })
                     .cloned()
                     .collect();

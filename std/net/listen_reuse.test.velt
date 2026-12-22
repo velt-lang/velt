@@ -1,0 +1,45 @@
+// velt/net (tests): `listen`'s `reusePort`. Listeners that set it may bind one port where the OS
+// has `SO_REUSEPORT` (Linux and macOS; Linux spreads the port's connections over them,
+// `reusePortSpreads()`); one that doesn't set it still can't take the port, nor, on Windows, a
+// second one that does.
+import { describe, expect, it } from "velt/test";
+import { listen, reusePortSpreads } from "velt/net";
+import { platform } from "velt/os";
+
+// The code `listen` fails with on `addr` ("" when it binds; the listener is closed again).
+async function bindCode(addr: string, reusePort: bool): Promise<string> {
+  try {
+    const l = await listen(addr, { reusePort: reusePort });
+    l.close();
+    return "";
+  } catch (e) {
+    return e.code;
+  }
+}
+
+describe("velt/net listen's reusePort", () => {
+  it("lets listeners that set it share a port where the OS can", async () => {
+    const first = await listen("127.0.0.1:0", { reusePort: true });
+    const addr = `127.0.0.1:${first.port}`;
+    try {
+      expect(await bindCode(addr, true)).toBe(platform() == "win32" ? "EADDRINUSE" : "");
+      expect(await bindCode(addr, false)).toBe("EADDRINUSE");
+    } finally {
+      first.close();
+    }
+  });
+
+  it("refuses a port a listener without it has", async () => {
+    const first = await listen("127.0.0.1:0");
+    try {
+      expect(await bindCode(`127.0.0.1:${first.port}`, true)).toBe("EADDRINUSE");
+    } finally {
+      first.close();
+    }
+  });
+
+  it("says the port's connections are spread on Linux only", () => {
+    // (That they are: http-server's tests/workers.test.velt, whose workers each answer some.)
+    expect(reusePortSpreads()).toBe(platform() == "linux");
+  });
+});

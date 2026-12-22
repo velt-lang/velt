@@ -1,0 +1,39 @@
+// Casts between overload sets whose signatures return promises, of a call's result evaluated once
+// (#5461).
+interface A {
+  (x: number, k: string): Promise<number>;
+  (x: number): Promise<number>;
+  (x: string): Promise<string>;
+}
+
+interface B {
+  (x: string): Promise<string>;
+  (x: number): Promise<number>;
+}
+
+let made = 0;
+
+function make(): A {
+  made++;
+  return (async (x: any, k?: string): Promise<any> => {
+    await null;
+    return x;
+  }) as unknown as A;
+}
+
+async function main() {
+  const a = make();
+  const b = a as B;
+  const c = a as unknown as B;
+  console.log(await b(1), await b("s"), await c(2), await c("t"), await a(3, "k"));
+  const d = make() as B;
+  const e = make() as unknown as B;
+  console.log(await d(4), await e("e"), made);
+  const same = a as unknown as A;
+  console.log(await same(1));
+  let v = a as B;
+  v = make();
+  console.log(await v("v"), await a("still"));
+}
+
+main();

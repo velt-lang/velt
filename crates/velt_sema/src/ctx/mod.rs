@@ -174,6 +174,11 @@ pub(crate) struct Ctx<'m> {
     /// lowering. Apart from [`Self::readonly_twins`], which other conversions take as one type
     /// in both directions: only `readonly_nested` converts between these, in one direction.
     pub array_twins: FxHashMap<DefId, DefId>,
+    /// The last answer of `key_order_seen::observed`, with the sizes it was computed at.
+    pub(crate) key_order_seen: Option<(
+        (usize, usize, usize, usize),
+        crate::key_order_seen::Observed,
+    )>,
     /// The object types `erased_alike` replaces (`body/expr/readonly_nested.rs`), made from
     /// [`Self::array_twins`], [`Self::readonly_twins`] and `field_only_of` with their lengths
     /// then: the three only gain new keys, so it is made again when a length changes.
@@ -267,6 +272,9 @@ pub(crate) struct Ctx<'m> {
     /// The classes that declare a `valueOf()` of their own, found when there were this many
     /// definitions (body/expr/concat_sub_value_of.rs).
     pub value_of_classes: (usize, Vec<DefId>),
+    /// The classes of the program that declare a `[Symbol.toPrimitive]`, found when there were
+    /// this many definitions (body/expr/to_primitive_text.rs).
+    pub to_primitive_classes: (usize, Vec<DefId>),
     /// The functions that may run code of the program not known where they are called, and the
     /// classes whose conversion to text, a number or JSON may run a hook (`toString`, `valueOf`,
     /// `[Symbol.toPrimitive]`, `toJSON`, inspect) of theirs, a base's or a subclass's: found by

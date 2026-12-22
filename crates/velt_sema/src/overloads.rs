@@ -617,7 +617,9 @@ pub(crate) fn same_type(a: &ast::TypeExpr, b: &ast::TypeExpr) -> bool {
             p.len() == q.len() && p.iter().zip(q).all(|(p, q)| p.name == q.name) && all(x, y)
         }
         (T::Array(x), T::Array(y)) => same_type(x, y),
-        (T::Tuple(x), T::Tuple(y)) | (T::Union(x), T::Union(y)) => all(x, y),
+        (T::Tuple { elems: x, .. }, T::Tuple { elems: y, .. }) | (T::Union(x), T::Union(y)) => {
+            all(x, y)
+        }
         (T::Null, T::Null) | (T::Void, T::Void) => true,
         _ => false,
     }

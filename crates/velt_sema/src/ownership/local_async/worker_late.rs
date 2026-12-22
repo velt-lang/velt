@@ -26,7 +26,7 @@
 //! all of the program's code.
 //!
 //! A change made through a call that is given the variable's value (`fill(cache)`) is made by the
-//! functions that call runs, so those that change what they are given are followed up to it the
+//! functions that call runs (`fill` of `p.then(fill)` too), so those that change what they are given are followed up to it the
 //! same way. A variable E1 reports is not reported again.
 
 use std::rc::Rc;
@@ -36,17 +36,20 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::{Ctx, Item};
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, Stmt, StmtKind as S, TyId};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, TyId};
 use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::changes::Memo;
 use super::module_installs::initializer;
 use super::reach::constructor;
 use super::targets::{held_adts, Literals};
-use super::worker_awaits::{call_at, held_calls, Call, Caught, Held, HeldCalls, Mode};
+use super::worker_awaits::{call_at, held_calls, Call, Held, HeldCalls, Mode};
+use super::worker_callbacks::named_fn;
+use super::worker_caught::{holds_promise, Caught};
 use super::worker_implicit::{as_function, called_by_std, initializers, method_key};
+use super::worker_places::{in_loop, place, statement_start};
 use super::worker_roots::{app_fn, app_slot, call_targets, Returns};
-use super::worker_uses::{program_classes, Code, Use, Uses, Way};
+use super::worker_uses::{callback_way, program_classes, Code, Use, Uses, Way};
 use super::worker_writes::{help_notes, isolate_code, slot_changes, slot_name, Isolate, Site};
 use super::Crossing;
 
@@ -240,14 +243,17 @@ impl Before {
     /// May the change at `at` in `code` be made after the install? The place that is why, if
     /// it is not the change itself.
     fn late(&mut self, cx: &mut Ctx, code: Code, at: Span) -> Option<Option<Why>> {
+        let f = body(cx, code)?;
+        let (runs, from) = place(&f, at);
+        let here = || from.map(|s| why(s, "this runs it, after the install"));
         if let Code::Slot(g) = code {
-            if self.slot_runs_late(cx, g, at.lo) {
-                return Some(None);
+            if self.slot_runs_late(cx, g, runs) {
+                return Some(here());
             }
-            return self.handed(cx, code, at).map(Some);
+            return self.handed(cx, (code, &f), at, runs).map(Some);
         }
         match self.cuts.get(&code) {
-            Some(&cut) if at.lo >= cut => return Some(None),
+            Some(&cut) if runs >= cut => return Some(here()),
             Some(_) => {}
             None => {
                 if self.entry.map(Code::Fn) == Some(code) {
@@ -258,7 +264,7 @@ impl Before {
                 }
             }
         }
-        self.handed(cx, code, at).map(Some)
+        self.handed(cx, (code, &f), at, runs).map(Some)
     }
 
     /// May the initializer of module variable `g` run its part at `at` after the install? Those of
@@ -408,15 +414,35 @@ impl Before {
 
     /// The change at `at` in `code` is a call given the variable's value: a function it runs that
     /// changes what it is given, and is not shown to have done so before the install.
-    fn handed(&mut self, cx: &mut Ctx, code: Code, at: Span) -> Option<Why> {
-        let f = body(cx, code)?;
+    fn handed(
+        &mut self,
+        cx: &mut Ctx,
+        (code, f): (Code, &FnDef),
+        at: Span,
+        runs: u32,
+    ) -> Option<Why> {
         let mut calls = CallsAt(at, vec![]);
         walk::block(&f.body.block, &mut calls);
+        let mut all = vec![];
         for (callee, args, ty, call_of) in calls.1 {
-            let mut called = match &callee {
-                Made::Call(c) => call_targets(cx, &self.lits.clone(), c, &args),
+            let called = match &callee {
+                Made::Call(c) => {
+                    // What std runs with the value (`p.then(fill)`).
+                    let named = |a: &Expr| named_fn(cx, &f.body.block, a);
+                    let given = args.iter().filter_map(named).collect();
+                    all.push((given, callback_way(cx, c), ty, call_of));
+                    call_targets(cx, &self.lits.clone(), c, &args)
+                }
                 Made::New(c) => constructor(cx, *c).into_iter().collect(),
             };
+            let std = |d: &DefId| cx.modules[cx.fn_info(*d).module].is_std;
+            // A function of the program is looked into for what it does with what it is given.
+            if !called.iter().all(std) {
+                all.pop();
+            }
+            all.push((called, Way::Call, ty, call_of));
+        }
+        for (mut called, way, ty, call_of) in all {
             called.retain(|&d| !cx.modules[cx.fn_info(d).module].is_std);
             if called.is_empty() {
                 continue;
@@ -438,8 +464,8 @@ impl Before {
                     span: at,
                     call: call_of,
                     ty,
-                    at: at.lo,
-                    way: Way::Call,
+                    at: runs,
+                    way,
                 },
             };
             for &g in fns.iter() {
@@ -462,12 +488,13 @@ impl Before {
             return Some(h.clone());
         }
         let errors = self.errors(cx, d)?;
-        let all = self.throws(cx, d) && self.caught(cx, code);
+        let given = self.caught(cx, code);
+        let all = given && self.throws(cx, d);
         let end = self.cuts.get(&code).copied();
         let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
             return None;
         };
-        let h = Rc::new(held_calls(cx, f, end, &errors, all));
+        let h = Rc::new(held_calls(cx, f, end, &errors, (all, given)));
         self.held.insert(d, h.clone());
         Some(h)
     }
@@ -510,8 +537,9 @@ impl Before {
                 match u.from {
                     Code::Fn(d) => {
                         let errors = self.errors(cx, d);
-                        out |= errors.is_none_or(|e| e.catches(cx, u.span, u.ty));
-                        if self.throws(cx, d) {
+                        out |= errors.is_none_or(|e| e.catches(cx, &u));
+                        // A function that throws nothing may return a promise that rejects.
+                        if self.throws(cx, d) || holds_promise(cx, u.ty) {
                             work.push(u.from);
                         }
                     }
@@ -532,6 +560,10 @@ impl Before {
 
     fn climb(&self, cx: &mut Ctx, spans: &[Span]) -> Option<FxHashMap<Code, u32>> {
         let entry = self.entry?;
+        // One called again (`await main();` in `main`) installs again after it.
+        if !self.uses.of(Code::Fn(entry)).is_empty() {
+            return None;
+        }
         let mut installs: Vec<(Code, Span)> = vec![];
         for d in cx.unit_fns() {
             if cx.modules[cx.fn_info(d).module].is_std {
@@ -647,58 +679,6 @@ fn entry(cx: &Ctx) -> Option<DefId> {
         Some(Item::Def(d)) if cx.try_fn(*d).is_some() => Some(*d),
         _ => None,
     }
-}
-
-/// Is `span` in a loop of `f`'s body (a `while`, `for` or `for…of`, at any depth)?
-fn in_loop(f: &FnDef, span: Span) -> bool {
-    struct Loops(Vec<Span>);
-    impl Visit for Loops {
-        fn stmt(&mut self, s: &Stmt) {
-            if let S::While { .. } | S::ForOf { .. } = s.kind {
-                self.0.push(s.span);
-            }
-        }
-    }
-    let mut loops = Loops(vec![]);
-    walk::block(&f.body.block, &mut loops);
-    let holds = |s: &Span| s.file == span.file && s.lo <= span.lo && span.hi <= s.hi;
-    loops.0.iter().any(holds)
-}
-
-/// Where the part of `f`'s body from `span` on starts: the innermost statement that holds `span`
-/// (what a branch does before it runs before; `if (…) { fill(cache); serve(…) }`), or the
-/// outermost loop that does, whose next turn runs all of it again; the body's tail, or its
-/// start, when no statement holds it.
-fn statement_start(f: &FnDef, span: Span) -> u32 {
-    struct Holding {
-        span: Span,
-        /// The statements that hold it, outermost first, each with whether it is a loop.
-        stmts: Vec<(Span, bool)>,
-    }
-    impl Visit for Holding {
-        fn stmt(&mut self, s: &Stmt) {
-            let (a, b) = (s.span, self.span);
-            if a.file == b.file && a.lo <= b.lo && b.hi <= a.hi {
-                let looped = matches!(s.kind, S::While { .. } | S::ForOf { .. });
-                self.stmts.push((a, looped));
-            }
-        }
-    }
-    let mut v = Holding {
-        span,
-        stmts: vec![],
-    };
-    walk::block(&f.body.block, &mut v);
-    if let Some(l) = v.stmts.iter().find(|s| s.1) {
-        return l.0.lo;
-    }
-    if let Some(s) = v.stmts.last() {
-        return s.0.lo;
-    }
-    let holds = |s: Span| s.file == span.file && s.lo <= span.lo && span.hi <= s.hi;
-    (f.body.block.value.iter().map(|v| v.span))
-        .find(|&s| holds(s))
-        .map_or(0, |s| s.lo)
 }
 
 /// The app's variables a body reads.

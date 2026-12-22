@@ -20,7 +20,9 @@
 //! A write through `any` to an integer type keeps the value it was given or stops: `x.a = 1.5`
 //! on an `i32` field, `x.b = 300` on a `u8` one (`Glue::AnyNumericExact`). A float narrowed
 //! rounds, as a typed write does: `0.1` on an `f32` field. A value of the field's own type never
-//! gets here.
+//! gets here. An argument of the program's own function passed through `any` converts the same
+//! way (`Glue::AnyNumericArg`, #2533), except that `-0` is `0`: a `Math.round(-0.2)` passed on
+//! loses nothing an integer could keep.
 
 use velt_sema::hir::{self, IntTy, TyId, TyKind};
 
@@ -40,10 +42,13 @@ pub(super) enum Numeric {
     Stops,
     /// So does a number the integer type can't hold (module docs).
     Exact,
+    /// As `Exact`, for an argument: `-0` converts to `0` (module docs).
+    ExactArg,
 }
 
 impl FnLower<'_, '_> {
-    /// `AnyTag(a)`: the tag word of the value's descriptor, as an `i64`.
+    /// `AnyTag(a)`: the `typeof` tag of the value's descriptor (its tag word without the flag
+    /// bits, `any_tag_of`), as an `i64`.
     pub(super) fn any_tag_value(&mut self, a: &hir::Expr) -> Operand {
         let t = self.sub(a.ty);
         let v = self.expr(a);
@@ -110,6 +115,7 @@ impl FnLower<'_, '_> {
         let stops = (self.any_context.is_none() || self.any_write)
             && (self.any_write || !self.cast_error_caught());
         let g = match (self.any_write, stops) {
+            (true, _) if self.any_exact_args => Glue::AnyNumericArg,
             (true, _) => Glue::AnyNumericExact,
             (_, true) => Glue::AnyNumericOrError,
             _ => Glue::AnyNumeric,
@@ -157,7 +163,8 @@ impl FnLower<'_, '_> {
         how: Numeric,
     ) {
         let stops = how != Numeric::Asks;
-        let exact = how == Numeric::Exact;
+        let exact = matches!(how, Numeric::Exact | Numeric::ExactArg);
+        let neg_zero = how == Numeric::ExactArg;
         let vt = self.cx.ty(ty);
         let dest = self.deref_param(out, ty);
         let (data, desc) = (
@@ -254,7 +261,7 @@ impl FnLower<'_, '_> {
                     _ => self.rvalue_temp(vt, Rvalue::Cast(i, vt)),
                 };
                 if exact {
-                    self.any_write_keeps_float(&f, &c, ty);
+                    self.any_write_keeps_float(&f, &c, ty, neg_zero);
                 }
                 self.assign(dest.clone(), Rvalue::Use(c));
                 self.goto(yes);
@@ -275,7 +282,7 @@ impl FnLower<'_, '_> {
             }
         };
         if exact {
-            self.any_write_keeps_float(&f, &v, ty);
+            self.any_write_keeps_float(&f, &v, ty, neg_zero);
         }
         self.assign(dest, Rvalue::Use(v));
         self.goto(yes);
@@ -290,8 +297,9 @@ impl FnLower<'_, '_> {
     }
 
     /// Stops unless `kept`, the `f64` number `f` as the integer type `ty`, is `f`. Past the top
-    /// a 64-bit integer saturates to a value that reads back as `f`, and an integer has no `-0`.
-    fn any_write_keeps_float(&mut self, f: &Operand, kept: &Operand, ty: TyId) {
+    /// a 64-bit integer saturates to a value that reads back as `f`, and an integer has no `-0`
+    /// (an argument's `-0` is `0` when `neg_zero`).
+    fn any_write_keeps_float(&mut self, f: &Operand, kept: &Operand, ty: TyId, neg_zero: bool) {
         let vt = self.cx.ty(ty);
         let back = self.rvalue_temp(Ty::F64, Rvalue::Cast(kept.clone(), Ty::F64));
         let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, back, f.clone()));
@@ -308,6 +316,9 @@ impl FnLower<'_, '_> {
             }
             None => same,
         };
+        if neg_zero {
+            return self.any_write_fits(ok, ty);
+        }
         let one = Operand::Const(Const::Float(1.0), Ty::F64);
         let inv = self.rvalue_temp(Ty::F64, Rvalue::Binary(BinOp::Div, one, f.clone()));
         let down = Operand::Const(Const::Float(f64::NEG_INFINITY), Ty::F64);

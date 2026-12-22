@@ -52,6 +52,9 @@ impl FnLower<'_, '_> {
     ) -> Operand {
         let bty = self.sub(base.ty);
         let write = std::mem::take(&mut self.owner_write);
+        if self.cx.is_set_fn(bty, index) {
+            return self.set_fn_read(base, bty);
+        }
         self.cx.note_proxy_read(bty, index);
         if self.cx.proxiable(bty) {
             return match self.is_unit_field(bty, index) {
@@ -381,6 +384,7 @@ impl FnLower<'_, '_> {
             // A view's (or a typed proxy's) field holding an object: read once, through the
             // trap, and written into (`proxy_field_root`).
             K::Field { .. } if self.proxy_field_root(e) => self.proxy_root_index(e, out),
+            K::Field { .. } if self.tuple_rest_array_indices(e, out) => {}
             K::Field { base, .. }
             | K::UnwrapSome(base, _)
             | K::UnwrapVariant { expr: base, .. }
@@ -416,9 +420,7 @@ impl FnLower<'_, '_> {
                 .static_atomic(*d)
                 .unwrap_or_else(|| ice("static atomic")),
             K::Field { .. } if self.proxy_field_root(e) => self.proxy_root_place(e, pre),
-            K::Field { base, .. } if self.tuple_rest_union(base).is_some() => {
-                self.tuple_rest_union_place(e, pre)
-            }
+            K::Field { base, .. } if self.tuple_rest_part(base) => self.tuple_rest_place(e, pre),
             K::Field { base, index, .. } => {
                 let bty = self.sub(base.ty);
                 self.cx.note_tuple_write(bty);

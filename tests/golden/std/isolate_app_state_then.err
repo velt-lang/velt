@@ -1,0 +1,4 @@
+isolate_app_state_then.velt:13:11: error: request handlers change `named`, but each worker would have its own copy of it
+isolate_app_state_then.velt:13:11: `fill(…)` changes `named`, or a value it holds, here, in code that runs on every worker
+isolate_app_state_then.velt:14:51: error: request handlers change `given`, but each worker would have its own copy of it
+isolate_app_state_then.velt:14:51: `to[…]` is written here, in code that runs on every worker

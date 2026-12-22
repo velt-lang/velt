@@ -23,11 +23,13 @@
 //!
 //! A promise a body returns (`return load();`) is awaited when the body's own call is.
 //!
-//! An error that is caught leaves the promises it skipped the `await` of going: where one may be
-//! ([`Caught`]: in a `try` with a `catch` or with a `finally` that leaves it, in what `catch` or
-//! `Promise.allSettled` is given, and in the functions called there that throw), a promise kept
-//! in a local doesn't count as awaited, nor do those given to a `Promise.all` that may reject,
-//! nor one started before something that may throw (`await Promise.all([load(), parse(x)])`).
+//! An error that is caught leaves the promises it skipped the `await` of going: where one may be,
+//! a promise kept in a local doesn't count as awaited, nor do those given to a `Promise.all` that
+//! may reject, nor one started before something that may throw
+//! (`await Promise.all([load(), parse(x)])`). An error of a call may be caught unless it is shown
+//! to leave the body, and each body that calls that one, up to the install ([`super::worker_caught`]): thrown
+//! outside every `try` that swallows errors, or in a promise that is awaited or returned there,
+//! itself or through `Promise.all`, `then(f)` or a local used for nothing else.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -39,6 +41,8 @@ use crate::hir::{
     TyId, TyKind,
 };
 use crate::ownership::local_closures::walk::{self, Visit};
+
+use super::worker_caught::Caught;
 
 /// What becomes of a call's promise (module docs); nothing known: no entry.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -85,33 +89,27 @@ impl HeldCalls {
 }
 
 /// [`HeldCalls`] of body `f`. Only the statements before `end` count (where the body's part
-/// before the install stops). `all`: an error `f` throws may be caught before the install.
+/// before the install stops). `all`: an error `f` throws may be caught before the install;
+/// `given`: one of the promise it returns may.
 pub(super) fn held_calls(
     cx: &Ctx,
     f: &FnDef,
     end: Option<u32>,
     caught: &Caught,
-    all: bool,
+    (all, given): (bool, bool),
 ) -> HeldCalls {
-    let mut locals = Locals {
-        cx,
-        changed: FxHashSet::default(),
-        uses: FxHashMap::default(),
-    };
-    walk::block(&f.body.block, &mut locals);
+    let locals = Locals::of(cx, f);
     let mut v = Bodies {
         cx,
         changed: locals.changed,
         uses: locals.uses,
         end: end.unwrap_or(u32::MAX),
         is_async: f.is_async,
-        adopted: (f.body.locals.iter().enumerate())
-            .filter(|(_, l)| l.name == ADOPTED)
-            .map(|(i, _)| LocalId(i as u32))
-            .collect(),
+        adopted: adopted(f),
         held: FxHashMap::default(),
         caught,
         all,
+        given,
         temps: FxHashSet::default(),
     };
     v.block(&f.body.block, true);
@@ -119,87 +117,9 @@ pub(super) fn held_calls(
     HeldCalls(v.held)
 }
 
-/// Where in a body an error may be caught, so that what runs next goes on without the rest of
-/// what threw it.
-#[derive(Default)]
-pub(super) struct Caught {
-    /// The statements of the `try` blocks that have a `catch`, or a `finally` that leaves them.
-    tries: Vec<Span>,
-    /// Of those, the ones with a `finally` that leaves them, whose `return`s are lost too.
-    left: Vec<Span>,
-    /// The promises given to `catch`, `then` with two callbacks and `Promise.allSettled`.
-    given: Vec<Span>,
-}
-
-impl Caught {
-    pub(super) fn of(cx: &Ctx, f: &FnDef) -> Caught {
-        let mut within = CaughtIn {
-            cx,
-            out: Caught::default(),
-        };
-        walk::block(&f.body.block, &mut within);
-        within.out
-    }
-
-    /// May an error of the call at `call`, whose result is a `ty`, be caught in this body?
-    pub(super) fn catches(&self, cx: &Ctx, call: Span, ty: TyId) -> bool {
-        cx.ty.promise_error(ty) != Some(cx.ty.never)
-            && (within(&self.tries, call) || within(&self.given, call))
-    }
-}
-
-fn within(spans: &[Span], at: Span) -> bool {
+pub(super) fn within(spans: &[Span], at: Span) -> bool {
     let holds = |s: &Span| s.file == at.file && s.lo <= at.lo && at.hi <= s.hi;
     spans.iter().any(holds)
-}
-
-struct CaughtIn<'a, 'm> {
-    cx: &'a Ctx<'m>,
-    out: Caught,
-}
-
-impl Visit for CaughtIn<'_, '_> {
-    fn stmt(&mut self, s: &Stmt) {
-        let S::Try {
-            body,
-            catch,
-            finally,
-        } = &s.kind
-        else {
-            return;
-        };
-        let spans = |b: &Block| -> Vec<Span> {
-            (b.stmts.iter().map(|s| s.span))
-                .chain(b.value.iter().map(|e| e.span))
-                .collect()
-        };
-        // `return`, `break` and `continue` in a `finally` drop the error (and a `return` of the
-        // `try`), and so does its `throw`, which another error takes the place of.
-        let leaves = finally.as_ref().is_some_and(|b| {
-            let mut exits = Exits::default();
-            walk::block(b, &mut exits);
-            exits.found
-        });
-        if catch.is_some() || leaves {
-            self.out.tries.extend(spans(body));
-        }
-        if leaves {
-            self.out.left.extend(spans(body));
-            if let Some((_, b)) = catch {
-                self.out.tries.extend(spans(b));
-                self.out.left.extend(spans(b));
-            }
-        }
-    }
-
-    fn expr(&mut self, e: &Expr) {
-        if let E::Call { callee, args } = &e.kind {
-            let name = settling(self.cx, callee).unwrap_or("");
-            if name.contains("Catch") || name.contains("Settled") || name.contains("Else") {
-                self.out.given.extend(args.first().map(|a| a.span));
-            }
-        }
-    }
 }
 
 /// Is `callee` a std function whose promise settles only after the promises it is given
@@ -214,7 +134,7 @@ pub(super) fn settles_after(cx: &Ctx, callee: &Callee) -> bool {
 }
 
 /// The name of the std function `callee` is, when it is one of [`settles_after`]'s.
-fn settling<'a>(cx: &'a Ctx, callee: &Callee) -> Option<&'a str> {
+pub(super) fn settling<'a>(cx: &'a Ctx, callee: &Callee) -> Option<&'a str> {
     match callee {
         Callee::Def(d, _) => cx.try_fn(*d).and_then(|i| {
             let name = i.name.rsplit("::").next().unwrap_or(&i.name);
@@ -256,13 +176,32 @@ fn quiet(cx: &Ctx, e: &Expr) -> bool {
 }
 
 /// What a body does with its locals.
-struct Locals<'a, 'm> {
+pub(super) struct Locals<'a, 'm> {
     cx: &'a Ctx<'m>,
     /// Those assigned after their `let`, or captured by a closure (which may assign them, or
     /// change the array they hold): their value at an `await` is not known.
     changed: FxHashSet<LocalId>,
     /// Where each is used, but as the array a `push` adds to.
     uses: FxHashMap<LocalId, Vec<Span>>,
+}
+
+impl<'a, 'm> Locals<'a, 'm> {
+    pub(super) fn of(cx: &'a Ctx<'m>, f: &FnDef) -> Self {
+        let mut out = Locals {
+            cx,
+            changed: FxHashSet::default(),
+            uses: FxHashMap::default(),
+        };
+        walk::block(&f.body.block, &mut out);
+        out
+    }
+
+    /// Is `l` named once, but for what is pushed to it, and never changed otherwise?
+    pub(super) fn used_once(&self, l: LocalId) -> bool {
+        let uses = self.uses.get(&l).map_or(&[][..], |u| u);
+        let pushes = uses.iter().filter(|s| **s == PUSHED).count();
+        uses.len() == 2 * pushes + 1 && !self.changed.contains(&l)
+    }
 }
 
 impl Visit for Locals<'_, '_> {
@@ -297,6 +236,14 @@ impl Visit for Locals<'_, '_> {
 /// (`body::expr::tasks::adopt`): `return p;` is `{ <adopted> = p; …; break <adopt>; }`.
 const ADOPTED: &str = "<adopted>";
 
+/// The locals of `f` named [`ADOPTED`].
+pub(super) fn adopted(f: &FnDef) -> FxHashSet<LocalId> {
+    (f.body.locals.iter().enumerate())
+        .filter(|(_, l)| l.name == ADOPTED)
+        .map(|(i, _)| LocalId(i as u32))
+        .collect()
+}
+
 /// Marks a use of a local as the receiver of a `push` (followed by where that use is).
 const PUSHED: Span = Span {
     file: velt_common::FileId(u32::MAX),
@@ -315,7 +262,9 @@ struct Bodies<'a, 'm> {
     adopted: FxHashSet<LocalId>,
     held: FxHashMap<Call, (Held, Mode)>,
     caught: &'a Caught,
+    /// See [`held_calls`].
     all: bool,
+    given: bool,
     /// The locals of the blocks inside an awaited expression.
     temps: FxHashSet<LocalId>,
 }
@@ -543,10 +492,10 @@ impl Bodies<'_, '_> {
                 let all = matches!(callee, Callee::Intrinsic(Intrinsic::PromiseAll));
                 let settled = settling(self.cx, callee).is_some_and(|n| n.contains("Settled"));
                 // A `Promise.all` that rejects settles before the other promises do.
-                if all
-                    && (self.cx.ty.promise_error(e.ty)).is_none_or(|x| x != self.cx.ty.never)
-                    && (self.may_catch(e.span) || within(&self.caught.given, e.span))
-                {
+                let caught = self.may_catch(e.span)
+                    || !self.caught.thrown.contains(&call_at(e))
+                    || (self.given && matches!(how, Held::Returned(_)));
+                if all && caught && self.cx.ty.promise_error(e.ty) != Some(self.cx.ty.never) {
                     return;
                 }
                 let Some((first, rest)) = args.split_first() else {
@@ -629,10 +578,10 @@ impl Bodies<'_, '_> {
 
 /// Does a statement hold a `return`, a `throw`, or a `break` or `continue` out of it?
 #[derive(Default)]
-struct Exits {
+pub(super) struct Exits {
     /// The statement is a loop: a `break` or `continue` with no label stays in it.
     looped: bool,
-    found: bool,
+    pub(super) found: bool,
 }
 
 impl Visit for Exits {

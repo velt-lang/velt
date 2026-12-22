@@ -20,6 +20,7 @@
 # `velt check`.
 # Prints `row base head change`. ROWS=run, ROWS=array or ROWS=build runs one group only.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 ROWS=${ROWS:-all}
 BASE=${1:?base tree}
 BASE_T=${2:?base target dir}

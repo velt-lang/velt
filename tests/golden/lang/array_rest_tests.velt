@@ -1,0 +1,19 @@
+// check: no leaks
+// Tests, `?.`, `??`, writes into an element, text and JSON of a tuple with an array rest
+// (#4885). The output is Node's.
+interface Pt { x: number }
+type P = readonly [string, ...Pt[]];
+const p: P = ["a", { x: 1 }];
+console.log(p[1]?.x, (p[7] ?? { x: 0 }).x, p[7] === undefined, p[1] !== undefined, p.at(0));
+const q = p[1];
+console.log(q?.x, typeof p[0], p[0] ? 1 : 2);
+if (p[1]) console.log(p[1].x);
+if (p[1] !== undefined) console.log(p[1].x);
+const n: P | undefined = p.length > 0 ? p : undefined;
+console.log(n?.[0], n?.[1]?.x, n?.length);
+for (const [i, e] of p.entries()) console.log(i, typeof e);
+p[1].x = 5; p[1].x += 2;
+console.log(p[1].x, p.map((e) => typeof e).join());
+console.log(p);
+console.log(`${p[0]}!`, String(p[0]));
+console.log(JSON.stringify(p));

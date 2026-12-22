@@ -16,13 +16,14 @@ use crate::hir::{
     Block, Callee, Def, DefId, Expr, ExprKind as E, FnDef, LocalDef, LocalId, Stmt, StmtKind as S,
     TyKind, UseMode,
 };
-use crate::ownership::local_closures::walk::{self, Visit};
 use crate::visit::VisitMut;
 use crate::WorkerClass;
 
 use super::changes::{Memo, Root, Roots};
-use super::reach::{reached_locals, reaches};
+use super::module_installs::initializer;
+use super::reach::{reached_locals, reaches, Values};
 use super::targets::{self, Literals, Read};
+use super::worker_uses::{callback_way, made, shared, Way};
 
 /// One of the app's variables a value may be: the variable, and whether the value may be the
 /// variable's value itself (`false`: a new value that may hold a part of it, `[store.items]`).
@@ -138,10 +139,7 @@ fn returned(cx: &mut Ctx, g: DefId, lits: &Rc<Literals>, rets: &mut Returns) -> 
             ..Memo::default()
         };
         let taint = reached_locals(cx, &r.copy, &r.roots, &mut memo);
-        let mut values = Values(vec![]);
-        walk::block(&r.copy.body.block, &mut values);
-        values.0.extend(r.copy.body.block.value.as_deref().cloned());
-        for x in &values.0 {
+        for x in &Values::of(&r.copy).0 {
             let Some((root, direct)) = reaches(cx, x, &taint, &mut memo) else {
                 continue;
             };
@@ -158,17 +156,6 @@ fn returned(cx: &mut Ctx, g: DefId, lits: &Rc<Literals>, rets: &mut Returns) -> 
     }
     rets.insert(g, out.clone());
     out
-}
-
-/// The values a body returns.
-struct Values(Vec<Expr>);
-
-impl Visit for Values {
-    fn stmt(&mut self, s: &Stmt) {
-        if let S::Return(Some(x)) = &s.kind {
-            self.0.push(x.clone());
-        }
-    }
 }
 
 /// Makes each of the app's variables a read of its local, and follows each call whose value may
@@ -207,7 +194,15 @@ impl VisitMut for AsRoots<'_, '_> {
                 e.kind = E::Local(self.local((*d, true)), UseMode::Borrow);
             }
             E::Call { callee, args } => {
-                let fns = call_targets(self.cx, self.lits, callee, args);
+                let mut fns = call_targets(self.cx, self.lits, callee, args);
+                // `p.then(f)` is a promise of what `f` returns.
+                if callback_way(self.cx, callee) == Way::Settled {
+                    fns.extend(args.iter().filter_map(|a| match shared(a).kind {
+                        E::Closure(k) | E::FnRef(k, _) => Some(k),
+                        E::Global(g) => made(initializer(self.cx, g)?),
+                        _ => None,
+                    }));
+                }
                 let slot = fns
                     .into_iter()
                     .find_map(|g| returned(self.cx, g, self.lits, self.rets).first().copied());

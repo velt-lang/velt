@@ -2,8 +2,12 @@ use super::*;
 
 #[path = "plan_identity_tests.rs"]
 mod identity_rules;
+#[path = "site_vars_ci_tests.rs"]
+mod site_vars_ci;
 #[path = "plan_sweep_tests.rs"]
 mod sweep_rules;
+#[path = "plan_yardstick_tests.rs"]
+mod yardstick_rules;
 
 fn graph() -> Graph {
     let krate = |dir: &str, deps: &[&str]| {
@@ -164,8 +168,9 @@ fn a_pipeline_crate_runs_its_dependents_and_every_end_to_end_test() {
     assert_eq!(p.goldens, Goldens::All);
     assert_eq!(
         p.filterset().unwrap(),
-        "(package(velt_lsp) | package(velt_sema) | package(veltc)) - \
-         binary_id(veltc::golden) - binary_id(veltc::wasm_goldens)"
+        "(package(velt_lsp) | package(velt_sema) | package(veltc) | package(xtask) | \
+         binary_id(veltc::standards)) - binary_id(veltc::golden) - \
+         binary_id(veltc::wasm_goldens)"
     );
 }
 
@@ -186,8 +191,8 @@ fn a_tooling_crate_runs_veltc_unit_tests_and_its_binaries_only() {
     assert!(!p.velt_fmt);
     assert_eq!(
         p.filterset().unwrap(),
-        "(package(velt_lsp) | (package(veltc) & (kind(lib) | kind(bin) | binary(standards)))) \
-         - binary_id(veltc::golden)"
+        "(package(velt_lsp) | (package(veltc) & (kind(lib) | kind(bin))) | package(xtask) | \
+         binary_id(veltc::standards)) - binary_id(veltc::golden)"
     );
     let fmt = plan(&["crates/velt_fmt/src/lib.rs"]);
     let Veltc::Some(binaries) = fmt.veltc else {
@@ -523,7 +528,7 @@ fn comment_only_changes_check_the_crate_alone_on_linux() {
     assert!(!p.velt_fmt);
     assert_eq!(p.other_os, None);
     assert!(
-        p.filterset().unwrap().contains("binary(standards)"),
+        (p.filterset().unwrap()).contains("binary_id(veltc::standards)"),
         "{:?}",
         p.filterset()
     );

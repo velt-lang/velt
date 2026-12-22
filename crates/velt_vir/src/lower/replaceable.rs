@@ -305,7 +305,7 @@ impl<'h> Cx<'h> {
     /// value of it may be one. An interface or `any` value, a function value's environment, a
     /// promise's task and a type parameter may hold anything; inside a generic type, the type
     /// arguments stand for its parameters.
-    fn drops_dispose(&mut self, t: TyId) -> bool {
+    pub(in crate::lower) fn drops_dispose(&mut self, t: TyId) -> bool {
         if let Some(&d) = self.dispose_types.get(&t) {
             return d;
         }
