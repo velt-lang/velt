@@ -106,7 +106,13 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// (std/lang/cpu/check.velt `missingBytes` 671 lines, `putNames` 382, `putText` 197, out of line;
 /// inlined, `putText` made `missingBytes` 1,183 lines), and `cpu_found`'s `cpuRefuse` (217):
 /// 94,005 on Windows with `putText` inlined, 93,155 out of line.
-const READ_BUDGET: usize = 94_700;
+/// About 650 more since copies of an `any` holding a symbol or `boolean | undefined` share one
+/// counted box: the box glue of `symbol`, `Option<bool>` and `OptionU<bool>` (transfer, drop,
+/// clone, share) tests and steps the count, about 300 lines, and `Reflect.get`, which boxes such
+/// values into its answer, sets the count of each box it makes (about 200); the traps' `proxyGet`
+/// and the proxy's array reads take the rest. 92,942 on Windows before, 93,598 with it; 94,359
+/// with it and the CPU check's module above.
+const READ_BUDGET: usize = 96_100;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {
