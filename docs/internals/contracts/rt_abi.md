@@ -1258,8 +1258,9 @@ class `ExtraKeys` (std/lang/hooks/extra_keys.velt), null while the object has no
 data of an `any` holding the source, an object or record of the `n`th type of
 `Program::extra_sources` with a key such a type lacks (at most seven, whose data is at a multiple
 of 8), whose table is so known. An `ExtraKeys` holds any other source as an `any`. The keys are
-read in the source, as Node's converted value is the source, one added later too; the first write
-or delete of such a key makes the `ExtraKeys` list the names and values and lets go of the source.
+read in the source, as Node's converted value is the source, one added later and the members its
+class gives it too. The first write or delete of such a key makes an `ExtraKeys`, which lists what
+is written and deleted over the source's keys.
 A literal, a copy that is no fill and a struct built in code have it null. The field's type is
 `ExtraKeys | null`: drop, clone, share, transfer, the walk of a value going to many threads and
 trace glue treat a tagged pointer as the `any` it stands for. In a program whose lock readers hold
@@ -1278,11 +1279,13 @@ lives as long as the converted object, as in Node; a method kept there runs with
 sources of the first seven such types of a program are kept without an allocation. The `AnyGet` slot of a type that keeps keys reads a key its
 members don't have in the source with `extraRead(src, key)`, and an `AnyCall` calls it there, with
 the source as `this`. In an `ExtraKeys`, the `AnyGet`, `AnyHas`, `AnyCall` and `AnyDelete` slots look it
-up with `extraIndex(e, key)` (-1 when absent), then `extraAt(e, key, i)` (a
-share of the value) or `extraDelete(e, own, key)`, before the properties `Object.defineProperty`
+up with `extraIndex(e, key)` (-1 when absent, -2 in the source), then `extraAt(e, key, i)` (a
+share of the value) or `extraDelete(e, key)`, before the properties `Object.defineProperty`
 added ("Added properties") and `Object.prototype`; its `AnySet` slot writes such a key with
-`extraPut(e, own, key, value)`, or, for an object with none yet, stores `extraNew(key, value)` in
-the field, where a type that keeps none stops with the fixed shape's `TypeError` (#924). Static
+`extraPut(e, key, value)`, or, for an object with none yet, stores `extraNew(key, value)` in
+the field, where a type that keeps none stops with the fixed shape's `TypeError` (#924). Its
+`AnyKeys` slot lists them too, in the source's order (`extraKeyNames(e, own, have)`; a field that
+was absent at the conversion comes after the source's keys). Static
 field reads and writes never read the field. The hooks are loaded where the program's own code
 converts an `any` to an object type or a type parameter (`Construct::ExtraKeys`).
 
