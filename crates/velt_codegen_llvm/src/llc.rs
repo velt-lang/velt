@@ -13,7 +13,7 @@
 //! LLVM backend. The command registers how to get it ([`set_zig`]), as this crate doesn't
 //! download anything. `$VELT_LLVM_BIN` stays final: when set, zig is not tried.
 
-mod large;
+mod locals;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -121,15 +121,23 @@ fn llvm_major(banner: &str) -> Option<u32> {
         .ok()
 }
 
-/// Compile `ir` to a WebAssembly object file: `opt -O3` (or `$VELT_LLVM_OPT`; release) then `llc`.
-/// A debug build's large functions are optimized (`large`).
+/// Compile `ir` to a WebAssembly object file, optimized (release) or not. A debug build whose
+/// object has a function with more locals than an engine takes is compiled again so that it has
+/// fewer (`locals`).
 pub(crate) fn compile(ir: &str, target: &Target, optimize: bool) -> CodegenResult<Vec<u8>> {
-    let large = match optimize {
-        true => None,
-        false => large::with_large_functions(ir),
-    };
-    let debug_level = if large.is_some() { "-O1" } else { "-O0" };
-    let ir = large.as_deref().unwrap_or(ir);
+    if optimize {
+        return compile_at(ir, target, None);
+    }
+    let obj = compile_at(ir, target, Some("-O0"))?;
+    match locals::too_many(&obj) {
+        true => compile_at(&locals::all_optnone(ir), target, Some("-O1")),
+        false => Ok(obj),
+    }
+}
+
+/// Compile `ir` to a WebAssembly object file: `llc` at the level `debug`, or for a release build
+/// (`None`) `opt -O3` (or `$VELT_LLVM_OPT`), then `llc`.
+fn compile_at(ir: &str, target: &Target, debug: Option<&'static str>) -> CodegenResult<Vec<u8>> {
     let Some(tools) = find_wasm_tools() else {
         let explicit = std::env::var_os("VELT_LLVM_BIN").is_some_and(|d| !d.is_empty());
         if let (false, Some(source)) = (explicit, ZIG.get()) {
@@ -139,12 +147,8 @@ pub(crate) fn compile(ir: &str, target: &Target, optimize: bool) -> CodegenResul
                      llvm-tools`) or zig, which could not be had: {e}"
                 )
             })?;
-            return compile_with_zig(
-                &zig,
-                ir,
-                target,
-                optimize.then(crate::clang::opt_flag).unwrap_or(debug_level),
-            );
+            let level = debug.unwrap_or_else(crate::clang::opt_flag);
+            return compile_with_zig(&zig, ir, target, level);
         }
         bail!(
             "WebAssembly targets need LLVM's `llc` and `opt` with the WebAssembly backend: run \
@@ -153,7 +157,7 @@ pub(crate) fn compile(ir: &str, target: &Target, optimize: bool) -> CodegenResul
         )
     };
     let mut input = std::borrow::Cow::Borrowed(ir.as_bytes());
-    if optimize {
+    if debug.is_none() {
         let mut cmd = Command::new(&tools.opt);
         cmd.args([
             crate::clang::opt_flag(),
@@ -165,7 +169,7 @@ pub(crate) fn compile(ir: &str, target: &Target, optimize: bool) -> CodegenResul
         input = run_piped(cmd, &input, "opt")?.into();
     }
     let mut cmd = Command::new(&tools.llc);
-    cmd.arg(if optimize { "-O3" } else { debug_level })
+    cmd.arg(debug.unwrap_or("-O3"))
         .args(["-filetype=obj", &format!("-mtriple={}", target.triple)])
         .args(["-", "-o", "-"]);
     run_piped(cmd, &input, "llc")
