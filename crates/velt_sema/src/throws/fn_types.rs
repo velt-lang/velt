@@ -17,6 +17,7 @@
 mod call_sites;
 mod codec;
 mod portable;
+mod rename;
 mod rounds;
 mod site_match;
 #[cfg(test)]
@@ -97,6 +98,9 @@ pub(crate) struct FnTypeSeeds {
     pub(crate) tdz_stops: FxHashSet<Span>,
     /// Where the sets' members were stored from, for diagnostics (`throws::store_origins`).
     pub(super) origins: super::store_origins::StoreOrigins,
+    /// By units, where the program's definitions started in the check these sets name them
+    /// from (`fn_types::rename`).
+    program_from: Option<u32>,
 }
 
 /// Where a check stands on `FnTypeSeeds::any_calls_throw` before inference ends, when its
@@ -132,6 +136,9 @@ pub(crate) struct FnSites {
     /// Every site resolved, with its type (in its own generic context).
     pub(super) sites: Vec<(Span, TyId)>,
     seen: FxHashSet<(Span, TyId)>,
+    /// The types of `sites`, and those of them written with type parameters.
+    site_types: FxHashSet<TyId>,
+    generic_sites: Vec<TyId>,
     /// The sites resolved while a written union's member is (`Ctx::join_site_twins`).
     pub(super) resolving: Option<Vec<Span>>,
     /// `sites` by file, as indices into it.
@@ -234,6 +241,9 @@ pub(crate) struct FnSites {
     /// The site each closure was created for by the variable of the function type it was
     /// checked against: exact where spans are shared (a signature's adapters, #3033).
     pub(super) closure_defs: FxHashMap<DefId, Span>,
+    /// The closures behind each of `found.closure_targets`, by the closures' span and the site:
+    /// a target whose closures were all made by checks that are undone goes with them.
+    pub(super) target_defs: FxHashMap<(Span, Span), FxHashSet<DefId>>,
     /// The closures that end in a rest parameter (`(...args) => …`): their function types do.
     pub rest_closures: FxHashSet<DefId>,
     /// Where the values of each site are stored (an argument read from a parameter), so what
@@ -560,6 +570,9 @@ impl Ctx<'_> {
         if self.fn_sites.seen.insert((span, t)) {
             let i = self.fn_sites.sites.len();
             self.fn_sites.sites.push((span, t));
+            if self.fn_sites.site_types.insert(t) && self.has_type_params(t) {
+                self.fn_sites.generic_sites.push(t);
+            }
             self.fn_sites.by_file.entry(span.file).or_default().push(i);
         }
     }

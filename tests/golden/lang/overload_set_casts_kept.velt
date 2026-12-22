@@ -1,0 +1,121 @@
+// The function behind a converted overload set stays the one function: its state, the values it
+// closes over, and the set it was converted from go on working beside it (#5461).
+function pick(x: number): string;
+function pick(x: string): number;
+function pick(x: boolean, y: number): boolean;
+function pick(x: any, y?: any): any {
+  return typeof x === "number" ? "n" + x : typeof x === "string" ? x.length : y > 1;
+}
+
+interface R {
+  (x: boolean, y: number): boolean;
+  (x: number): string;
+}
+
+function take(r: R) {
+  return r(true, 2) + ":" + r(5);
+}
+
+function run() {
+  console.log(take(pick), take(pick as R), take(pick as unknown as R), take(pick as any));
+  const held = pick;
+  const t: typeof pick = pick;
+  console.log(take(t), t("abc"), t(1));
+  const m = new Map<string, R>();
+  m.set("a", t);
+  console.log(m.get("a")!(1));
+  const f = (): R => t;
+  console.log(f()(false, 0));
+  let n = 0;
+  const cnt =
+    ((x: any, y?: any): any => {
+      n++;
+      return typeof x === "number" ? "s" : true;
+    }) as R;
+  const one = cnt as (x: number) => string;
+  one(1);
+  one(2);
+  cnt(true, 1);
+  const an: any = cnt;
+  an(1);
+  console.log(n);
+  console.log([1, 2].map(cnt as (x: number) => string).join());
+}
+
+run();
+
+interface E {
+  (type: "a", n: number): number;
+  (type: "b", s: string): string;
+  (type: string): void;
+}
+
+const log: string[] = [];
+const e =
+  ((t: any, v?: any): any => {
+    log.push(t + v);
+    return v;
+  }) as E;
+
+interface E2 {
+  (type: "b", s: string): string;
+  (type: "a", n: number): number;
+}
+
+const e2 = e as E2;
+console.log(e2("b", "x"), e2("a", 1));
+
+interface E3 {
+  (type: string): void;
+}
+
+const e3 = e as E3;
+e3("zz");
+const e4 = e as unknown as E2;
+console.log(e4("a", 3));
+const ue: unknown = e;
+const e5 = ue as E2;
+console.log(e5("b", "q"));
+console.log(log.join());
+
+class K {
+  f(x: E2) {
+    return x("a", 9);
+  }
+  static s: E2 = e as E2;
+}
+
+console.log(new K().f(e), K.s("b", "st"));
+
+interface N {
+  (x: number | null): number | null;
+  (x: string | undefined): string | undefined;
+  (x: Date): number;
+}
+
+interface M {
+  (x: string | undefined): string | undefined;
+  (x: number | null): number | null;
+}
+
+const n = ((x: any): any => x) as N;
+const mn = n as M;
+console.log(mn(null), mn(undefined), mn("a"), mn(3));
+const u: any = n;
+const k = u as M;
+console.log(k(null), k(undefined), k("a"), k(3));
+
+interface T1 {
+  (x: [number, string]): { a: number };
+  (x: { a: number }): [number, string];
+}
+
+interface T2 {
+  (x: { a: number }): [number, string];
+  (x: [number, string]): { a: number };
+}
+
+const tt = ((x: any): any => Array.isArray(x) ? { a: x[0] } : [x.a, "q"]) as T1;
+const t2 = tt as T2;
+const r = t2({ a: 5 });
+console.log(r[0], r[1], t2([1, "z"]).a);

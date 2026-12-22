@@ -690,11 +690,7 @@ impl FnLower<'_, '_> {
         let data = if self.cx.is_class(t) || self.cx.boxed(t) {
             v
         } else {
-            let vt = self.cx.ty(t);
-            let b = self.dyn_box_alloc(t);
-            let bp = self.operand_place(b.clone(), Ty::Ptr);
-            self.store(proj(&bp, Proj::Deref(vt)), v);
-            b
+            self.dyn_box_new(v, t)
         };
         let imp = self.cx.hir.any_impl.unwrap_or(0);
         let table = self.vtable_addr(VtableKey::Impl(imp, t));

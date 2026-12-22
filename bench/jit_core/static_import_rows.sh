@@ -10,6 +10,7 @@
 #
 # Programs default to the string and JSON rows below (paths under HEAD_TREE).
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 BASE_VELT=$1
 BASE_TREE=$(cd "$2" && pwd)
 HEAD_VELT=$3

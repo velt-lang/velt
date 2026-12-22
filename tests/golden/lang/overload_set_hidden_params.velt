@@ -1,0 +1,53 @@
+// A function whose type names fewer parameters than it takes, converted to an overload set, gets the
+// arguments of the signature it is called through, as in Node; so does one converted from another
+// set whose signature is shorter.
+interface S {
+  (a: number, b: string): string;
+  (a: number): string;
+}
+
+function f(a: number, b?: string): string {
+  return a + ":" + b;
+}
+
+const g: (a: number) => string = f;
+const h: (a: number, b: string) => string = g;
+console.log(h(3, "y"));
+console.log((g as S)(1, "x"), (g as S)(2));
+
+interface A2 {
+  (a: any, b: string): any;
+  (a: string): any;
+}
+
+const an: (a: any) => any = (a: any, b?: any): any => a + "/" + b;
+console.log((an as A2)(1, "k"), (an as unknown as A2)(2, "m"), (an as A2)("s"));
+
+interface S4 {
+  (a: number, b: string): string;
+  (a: string): string;
+}
+
+interface Q {
+  (a: string, b: number): string;
+  (a: number, b: string): string;
+}
+
+const s4 = ((a: any, b?: any): any => a + "|" + b) as S4;
+const q = s4 as Q;
+console.log(q("a", 5), q(1, "b"));
+const w = s4 as unknown as Q;
+console.log(w("a", 5), w(1, "b"));
+
+interface G {
+  <T extends object>(a: T, b: string): string;
+  <T extends string>(a: T): string;
+}
+
+function f5(a: any, b?: string): any {
+  return typeof a + ":" + b;
+}
+
+const g5: (a: any) => any = f5;
+const s5 = g5 as G;
+console.log(s5({ a: 1 }, "x"), s5("q"));

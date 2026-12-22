@@ -1076,6 +1076,9 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
 - `==` / `!=` on non-primitive types are `Intrinsic::Same` (JS `===`: objects — class instances,
   arrays, object literals, interface and function values — by identity; `T | null`,
   unions and tuples part by part; a `struct` by content, see below; `!=` wraps it in `Not`).
+  Two members of a union that may hold one object (a class and its base class, a class or object
+  type and an interface, two interfaces) are equal when they hold the same one, and hash alike
+  (velt_vir `lower/glue/eq_objects.rs`), as two number members do by their numbers.
   Structural equality (`deepEqual`, `assertEq`, `velt/test`'s `toEqual`) is no intrinsic: std's
   `equalByContent` and `equalByFields` (velt/lang/equal) are generated per type by a source
   generator (design/source-generators.md). `Map` and `Set` keys compare with `Intrinsic::KeyEq`
@@ -1860,13 +1863,17 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   5 `AnyGet (data, key, out) -> u8`, 6 `AnyIndex (data, f64, out) -> u8`, 7 `AnyCall (data, key,
   argv, argc, out) -> u8`, 8 `AnyApply (data, argv, argc, out) -> u8`, returning 0 (the result
   is in `*out`), 1 (not supported yet: a `TypeError` naming #924) or 2 (not a function). Without
-  them the tables have no member slots. A function called through `any` may throw: when the
+  them the tables have no member slots. A promise a slot boxes as its result is started (a no-op
+  for one that was): an async function called through `any` runs at the call, as in JavaScript,
+  whether or not its promise is awaited (#5444). A call whose result goes straight into an
+  `await` sets bit 62 of `argc` instead, and its promise is left to that `await`
+  (velt_vir `any_awaited.rs`); only in a program that awaits an `any`. A function called through `any` may throw: when the
   program converts to `any` a value holding a function, method or accessor whose error type isn't
   empty (in the value, its fields, elements, options or results, through generic instantiations
   too; a standard library class counts only through its type arguments, not by its own
   methods), `Program::any_calls_throw` is set and every `AnyCall` and `AnyApply` in a user module
   throws `any` (sema counts it as a throw source of the enclosing `try` or function), except
-  outside a `try` with a `catch` in a closure whose function type allows no `any` error and in
+  outside a `try` with a `catch` in a closure whose function type can take no `any` error (one written with a `throws`, a typed `sort`) and in
   the methods glue calls (`toString`, `toJSON`, `get message()`), where it is reported as
   uncaught as in another program. A comparator of a typed array's `sort` or `toSorted` that
   throws `any` through what it calls sorts through `sortDynamic` / `toSortedDynamic`
@@ -2273,7 +2280,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   type of another layout (velt_vir `lower/any_view.rs`): an `AnyTo` of a value at one of `casts`
   (the value's span), or in one of the interface-field getters `getters`, and a field read through
   such a view. It makes one of an object of type `s` converted to `t` for a pair `(s, t)` of
-  `pairs`, which velt_sema `view_refusal.rs` accepts. Any other conversion, and one of another
+  `pairs`, which velt_sema `view_refusal.rs` accepts; an object of class `s` held as a base class
+  of `s` is one too, told by its class id. Any other conversion, and one of another
   object, is what it is in a program without views, but that a view the program holds, converted
   to `any` and back, is that view. Where a program constructs a `Proxy` or puts a nothing in a
   slot, every conversion to a proxiable type makes a view instead (typed proxies).
@@ -2282,8 +2290,15 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   result type. Each returns the closure calling `f` through `any` that a conversion of an `any`
   to `F` makes in sema. Lowering calls the one whose result is the target when an `AnyTo` it
   makes inside another conversion (a field of an object type filled from a record or object, an
-  array view's element) meets a function of another type than `F`; it passes the `any`, which
-  the function takes. Empty in a program without such conversions.
+  array view's element) meets a function of another type than `F`, if only for what it throws;
+  it passes the `any`, which the function takes. The glue of a write or a call through `any`
+  (`AnySet`, `AnySetIndex`, `AnyCall`, `AnyApply`) converts a value to a member's or a parameter's
+  type the same way (#5444): sema lists those function types too, where they are written without
+  `throws` (`dynamic_write_views.rs`). A union with one function member converts such a function
+  to that member. For an `F` returning a `Generator<T, any>` or an `AsyncGenerator<T, any>` the
+  closure passes the result through std's `anyGenerator` or `anyAsyncGenerator`
+  (std/lang/hooks/any_generator_view.velt), as a generator's results are laid out by its error
+  type. Empty in a program without such conversions.
 
 ## Object built-ins (issue #925)
 
@@ -2359,7 +2374,18 @@ by the members (`velt_sema` `callables.rs`). Values are built as ordinary `AdtLi
 `f()` is `Callee::Indirect` through a `Field` read of `#call`, and a conversion to the plain
 function type is that field read (shared). As for an ES private name, the `#` keeps the field
 out of `Object.keys`, `JSON.stringify` and printing. Held as `any` or `unknown`, its `typeof` tag
-is `function`.
+is `function`. With several call signatures `#call` holds an overload set (below).
+
+## Overload sets (issues #2617, #379, #5461)
+
+No new HIR form. A type of several call signatures (`interface F { (x: A): R; (x: B): S }`, or
+`typeof f` of an overloaded function) is an `AdtKind::Anon` object type of one field per
+signature, `#0`, `#1`, …, each of that signature's function type, and last `#fn`, an `any`: the
+function they were made from (`velt_sema` `typeof_generic.rs`). A set converted to `any` or
+`unknown`, by `ToDyn` or in glue, is the value of its `#fn` (`velt_vir` `set_identity.rs`), so
+`typeof`, `===` and calls there see the one function; `AnyTo` a set calls its conversion function
+in `Program::any_fn_views`. Where lowering converts no set so, `#fn` is zero-sized and an `AdtLit`
+doesn't evaluate its value, which has no effects.
 
 ## Classes as values (issue #943)
 

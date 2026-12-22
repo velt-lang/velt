@@ -8,23 +8,21 @@
 //! `await` or `yield`), the binding needs no count of its own: a BFS's `for (const nb of
 //! cur.neighbors)` binds each neighbor as a plain pointer.
 
-use rustc_hash::FxHashMap;
-
 use crate::ctx::Ctx;
 use crate::hir::{Block, Callee, Expr, ExprKind as E, Intrinsic as I, Stmt, StmtKind as S};
 use crate::hir::{TyId, TyKind, UseMode};
 use crate::visit_ref::{self, Visit};
 
 use super::intrinsic_code::{runs_program_code, Code};
-use super::may_dispose::may_dispose;
+use super::may_dispose::Disposes;
 
 /// Does the body of a loop over class instances of type `elem` leave every element of every
 /// array that may hold them in place?
-pub(super) fn elems_stay(cx: &Ctx, body: &Block, elem: TyId) -> bool {
+pub(super) fn elems_stay(cx: &Ctx, disposes: &Disposes, body: &Block, elem: TyId) -> bool {
     if cx.class_of(elem).is_none() {
         return false;
     }
-    let mut k = Keeps::new(cx, false);
+    let mut k = Keeps::new(cx, disposes, false);
     visit_ref::block(body, &mut k);
     k.ok
 }
@@ -38,22 +36,21 @@ pub(super) struct Keeps<'a, 'm> {
     cx: &'a Ctx<'m>,
     fields: bool,
     pub ok: bool,
-    disposes: FxHashMap<TyId, bool>,
+    disposes: &'a Disposes,
 }
 
 impl<'a, 'm> Keeps<'a, 'm> {
-    pub(super) fn new(cx: &'a Ctx<'m>, fields: bool) -> Self {
+    pub(super) fn new(cx: &'a Ctx<'m>, disposes: &'a Disposes, fields: bool) -> Self {
         Keeps {
             cx,
             fields,
             ok: true,
-            disposes: FxHashMap::default(),
+            disposes,
         }
     }
 
-    fn disposes(&mut self, t: TyId) -> bool {
-        let cx = self.cx;
-        *self.disposes.entry(t).or_insert_with(|| may_dispose(cx, t))
+    fn disposes(&self, t: TyId) -> bool {
+        self.disposes.may(self.cx, t)
     }
 
     /// Does `e` itself keep things in place (its operands are visited on their own)?

@@ -8,12 +8,13 @@ use crate::defs::{is_setter_key, key_member_name};
 use crate::hir::{DefId, TyId, TyKind};
 
 impl Ctx<'_> {
-    /// The types of the objects converted to `any`: those noted, a literal with accessors as
-    /// the type of its object ([`Self::literal_object`]), also where its function is
-    /// instantiated.
+    /// The types of the objects converted to `any`: those noted, with the classes that inherit
+    /// from a class noted (its object may be of one, #5492), a literal with accessors as the
+    /// type of its object ([`Self::literal_object`]), also where its function is instantiated.
     pub(crate) fn view_sources(&mut self) -> Vec<TyId> {
         let mut sources = self.object_impls.sources.clone();
         sources.extend(self.object_impls.views.classes.iter().copied());
+        sources.extend(self.noted_subclasses());
         let literal = |cx: &Self, t: TyId| matches!(cx.ty.kind(t), TyKind::Dyn(..));
         if sources
             .iter()
@@ -29,6 +30,25 @@ impl Ctx<'_> {
                 false => Some(t),
             })
             .collect()
+    }
+
+    /// The program's classes that inherit from one converted to `any`, but for generic ones,
+    /// whose arguments aren't known.
+    fn noted_subclasses(&mut self) -> Vec<TyId> {
+        let noted = self.object_impls.views.classes.clone();
+        let mut out = vec![];
+        for d in (0..self.info.len() as u32).map(DefId) {
+            let plain = |a: &crate::defs::AdtInfo| a.base.is_some() && a.generics.len() == 0;
+            if noted.is_empty() || !self.adt(d).is_some_and(plain) {
+                continue;
+            }
+            let t = self.ty.intern(TyKind::Adt(d, vec![]));
+            let chain = self.class_chain(t);
+            if !noted.contains(&t) && chain.iter().any(|b| noted.contains(b)) {
+                out.push(t);
+            }
+        }
+        out
     }
 
     /// The type of the object an `any` made of a `t` holds, where `t` is the own interface of

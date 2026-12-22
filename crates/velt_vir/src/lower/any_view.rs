@@ -207,11 +207,39 @@ impl FnLower<'_, '_> {
             self.branch(is, hit, next);
             self.switch_to(next);
         }
+        for &s in sources {
+            self.view_source_as_base(p, imp, s, hit);
+        }
         self.goto(no);
         self.switch_to(hit);
         yes(self);
         self.goto(no);
         self.switch_to(no);
+    }
+
+    /// Where the `any` at `p` was made of an object of class `s` held as one of its base classes
+    /// (#5492): on to `hit`. Its descriptor is the base class's, so the object's own class id
+    /// tells; the glue of that descriptor goes by it too (`any_subclass_dispatch`).
+    fn view_source_as_base(&mut self, p: &Place, imp: u32, s: TyId, hit: vir::BlockId) {
+        let d = match self.cx.kind(s) {
+            TyKind::Adt(d, _) if self.cx.is_class(s) && self.cx.has_header(d) => d,
+            _ => return,
+        };
+        let id = self.cx.class_id(d);
+        for base in self.cx.self_and_bases(s).into_iter().skip(1) {
+            let desc = Operand::Copy(proj(p, Proj::Field(1)));
+            let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, base));
+            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want));
+            let (held, next) = (self.new_block(), self.new_block());
+            self.branch(is, held, next);
+            self.switch_to(held);
+            let vt = self.obj_vtable(Operand::Copy(proj(p, Proj::Field(0))), base);
+            let own = self.vtable_class_id(vt);
+            let id = cint(id as i128, Ty::U64);
+            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, own, id));
+            self.branch(is, hit, next);
+            self.switch_to(next);
+        }
     }
 
     /// In `AnyTo` to a proxiable type: when the `any` at `p` (owned) holds `null` or `undefined`,
