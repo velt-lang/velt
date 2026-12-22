@@ -1,0 +1,437 @@
+// The same object given as two params, one read in a loop and the other written by a function known
+// where it is called: a release build reads it again after each call (#5375). Each shape has types
+// of its own: a call not known where it is written protects a type in the whole program.
+
+// The writer called in the loop.
+class K1 {
+  v: number = 0;
+}
+
+const w1 = (q: K1, k: number): void => {
+  q.v += k;
+};
+
+function f1(b: K1, c: K1, n: number): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    w1(c, i);
+    t += b.v;
+  }
+  return t;
+}
+
+// A second local for the same object.
+class K2 {
+  v: number = 0;
+}
+
+const w2 = (q: K2, k: number): void => {
+  q.v += k;
+};
+
+function f2(b: K2, c: K2, n: number): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    w2(c, i);
+    t += b.v;
+  }
+  return t;
+}
+
+// Several known calls deep.
+class K3 {
+  v: number = 0;
+}
+
+const w3 = (q: K3, k: number): void => {
+  q.v += k;
+};
+const x3 = (q: K3, k: number): void => {
+  w3(q, k);
+};
+
+function s3(q: K3, k: number): void {
+  x3(q, k);
+}
+
+function f3(b: K3, c: K3, n: number): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    s3(c, i);
+    t += b.v;
+  }
+  return t;
+}
+
+// Recursion.
+class K4 {
+  v: number = 0;
+}
+
+const w4 = (q: K4, k: number): void => {
+  q.v += k;
+};
+
+function s4(q: K4, k: number, d: number): void {
+  if (d > 0) {
+    s4(q, k, d - 1);
+    return;
+  }
+  w4(q, k);
+}
+
+function f4(b: K4, c: K4, n: number): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    s4(c, i, 2);
+    t += b.v;
+  }
+  return t;
+}
+
+// A constructor.
+class K5 {
+  v: number = 0;
+}
+
+const w5 = (q: K5, k: number): void => {
+  q.v += k;
+};
+
+class M5 {
+  at: number;
+  constructor(q: K5, k: number) {
+    w5(q, k);
+    this.at = k;
+  }
+}
+
+function f5(b: K5, c: K5, n: number): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    t += new M5(c, i).at;
+    t += b.v;
+  }
+  return t;
+}
+
+// An override, called through the base class.
+class K6 {
+  v: number = 0;
+}
+
+const w6 = (q: K6, k: number): void => {
+  q.v += k;
+};
+
+class N6 {
+  go(q: K6, k: number): void {}
+}
+
+class M6 extends N6 {
+  override go(q: K6, k: number): void {
+    w6(q, k);
+  }
+}
+
+function f6(m: N6, b: K6, c: K6, n: number): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    m.go(c, i);
+    t += b.v;
+  }
+  return t;
+}
+
+// A subclass and its base.
+class K7 {
+  v: number = 0;
+}
+
+const w7 = (q: K7, k: number): void => {
+  q.v += k;
+};
+
+class S7 extends K7 {}
+
+function s7(q: S7, k: number): void {
+  w7(q, k);
+}
+
+function f7(b: K7, c: S7, n: number): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    s7(c, i);
+    t += b.v;
+  }
+  return t;
+}
+
+// A write through a type parameter bounded by a class.
+class K8 {
+  v: number = 0;
+}
+
+class S8 extends K8 {}
+
+function s8<T extends K8>(q: T, k: number): void {
+  q.v += k;
+}
+
+function f8(b: K8, c: S8, n: number): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    s8(c, i);
+    t += b.v;
+  }
+  return t;
+}
+
+// A field of the other param is written.
+class K9 {
+  v: number = 0;
+}
+
+const w9 = (q: K9, k: number): void => {
+  q.v += k;
+};
+
+class H9 {
+  part: K9 = new K9();
+}
+
+function s9(q: H9, k: number): void {
+  w9(q.part, k);
+}
+
+function f9(b: K9, c: H9, n: number): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    s9(c, i);
+    t += b.v;
+  }
+  return t;
+}
+
+// The same through a local in the writer.
+class K10 {
+  v: number = 0;
+}
+
+class H10 {
+  part: K10 = new K10();
+}
+
+const w10 = (q: H10, k: number): void => {
+  const r = q.part;
+  r.v += k;
+};
+
+function f10(b: K10, c: H10, n: number): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    w10(c, i);
+    t += b.v;
+  }
+  return t;
+}
+
+// An element of the other param is written.
+class K11 {
+  v: number = 0;
+}
+
+const w11 = (q: K11[], k: number): void => {
+  for (const r of q) {
+    r.v += k;
+  }
+};
+
+function f11(b: K11, c: K11[], n: number): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    w11(c, i);
+    t += b.v;
+  }
+  return t;
+}
+
+// An object type.
+type K12 = { v: number };
+
+const w12 = (q: K12, k: number): void => {
+  q.v += k;
+};
+
+function f12(b: K12, c: K12, n: number): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    w12(c, i);
+    t += b.v;
+  }
+  return t;
+}
+
+// An interface.
+interface K13 {
+  v: number;
+}
+
+const w13 = (q: K13, k: number): void => {
+  q.v += k;
+};
+
+function f13(b: K13, c: K13, n: number): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    w13(c, i);
+    t += b.v;
+  }
+  return t;
+}
+
+// An object type inside the one written.
+type K14 = { v: number };
+type H14 = { n: number; part: K14 };
+
+const w14 = (q: H14, k: number): void => {
+  q.part.v += k;
+};
+
+function f14(b: K14, c: H14, n: number): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    w14(c, i);
+    t += b.v;
+  }
+  return t;
+}
+
+// A generic class.
+class K15<T> {
+  v: number = 0;
+  x: T;
+  constructor(x: T) {
+    this.x = x;
+  }
+}
+
+const w15 = (q: K15<string>, k: number): void => {
+  q.v += k;
+};
+
+function f15(b: K15<string>, c: K15<string>, n: number): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    w15(c, i);
+    t += b.v;
+  }
+  return t;
+}
+
+// A map.
+const w16 = (q: Map<number, string>, k: number): void => {
+  q.set(k, "a");
+};
+
+function f16(b: Map<number, string>, c: Map<number, string>, n: number): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    w16(c, i);
+    t += b.size;
+  }
+  return t;
+}
+
+// A union.
+class K17 {
+  v: number = 0;
+}
+
+const w17 = (q: K17, k: number): void => {
+  q.v += k;
+};
+
+class L17 {
+  u: number = 0;
+}
+
+function f17(b: K17, c: K17 | L17, n: number): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    if (c instanceof K17) {
+      w17(c, i);
+    }
+    ;
+    t += b.v;
+  }
+  return t;
+}
+
+// A generator.
+class K18 {
+  v: number = 0;
+}
+
+const w18 = (q: K18, k: number): void => {
+  q.v += k;
+};
+
+function* s18(q: K18, k: number): Generator<number> {
+  w18(q, k);
+  yield k;
+}
+
+function f18(b: K18, c: K18, n: number): number {
+  let t = 0;
+  for (let i = 0; i < n; i++) {
+    for (const z of s18(c, i)) {
+      t += z;
+    }
+    ;
+    t += b.v;
+  }
+  return t;
+}
+
+function main(): void {
+  const o1 = new K1();
+  console.log(1, f1(o1, o1, 9), f1(o1, o1, 5));
+  const o2 = new K2();
+  const p2 = o2;
+  console.log(2, f2(o2, p2, 9), f2(o2, p2, 5));
+  const o3 = new K3();
+  console.log(3, f3(o3, o3, 9), f3(o3, o3, 5));
+  const o4 = new K4();
+  console.log(4, f4(o4, o4, 9), f4(o4, o4, 5));
+  const o5 = new K5();
+  console.log(5, f5(o5, o5, 9), f5(o5, o5, 5));
+  const o6 = new K6();
+  console.log(6, f6(new M6(), o6, o6, 9), f6(new M6(), o6, o6, 5));
+  const o7 = new S7();
+  console.log(7, f7(o7, o7, 9), f7(o7, o7, 5));
+  const o8 = new S8();
+  console.log(8, f8(o8, o8, 9), f8(o8, o8, 5));
+  const o9 = new H9();
+  console.log(9, f9(o9.part, o9, 9), f9(o9.part, o9, 5));
+  const o10 = new H10();
+  console.log(10, f10(o10.part, o10, 9), f10(o10.part, o10, 5));
+  const o11 = [new K11()];
+  console.log(11, f11(o11[0], o11, 9), f11(o11[0], o11, 5));
+  const o12: K12 = { v: 0 };
+  console.log(12, f12(o12, o12, 9), f12(o12, o12, 5));
+  const o13: K13 = { v: 0 };
+  console.log(13, f13(o13, o13, 9), f13(o13, o13, 5));
+  const o14: H14 = { n: 1, part: { v: 0 } };
+  console.log(14, f14(o14.part, o14, 9), f14(o14.part, o14, 5));
+  const o15 = new K15<string>("a");
+  console.log(15, f15(o15, o15, 9), f15(o15, o15, 5));
+  const o16 = new Map<number, string>();
+  console.log(16, f16(o16, o16, 9), f16(o16, o16, 5));
+  const o17 = new K17();
+  console.log(17, f17(o17, o17, 9), f17(o17, o17, 5));
+  const o18 = new K18();
+  console.log(18, f18(o18, o18, 9), f18(o18, o18, 5));
+}
+
+main();
