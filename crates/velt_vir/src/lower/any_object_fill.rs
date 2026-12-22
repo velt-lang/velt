@@ -225,6 +225,48 @@ impl FnLower<'_, '_> {
         self.goto(done);
         self.switch_to(no);
     }
+
+    /// In `AnyTo` to the union `ty` (`n` variants) of the `any` at `p` (of type `from`, owned)
+    /// that holds none of its members, in a program without proxies: an object of another type
+    /// built as the union's first member [`Self::any_object_fill`] fills, into `out`, and on to
+    /// `done`, as sema's conversion of a union in the program's own code does member by member
+    /// (`o as Leaf | string`). Glue converts a union this way where the target is a type
+    /// argument (`cur as T` of an array view's element, #5312); anything else goes on in the
+    /// current block. With proxies it is a view (any_view.rs `union_object_view`).
+    pub(super) fn union_object_fill(
+        &mut self,
+        p: &Place,
+        from: TyId,
+        ty: TyId,
+        n: u32,
+        out: &Place,
+        done: BlockId,
+    ) {
+        for v in 0..n {
+            let [pt] = self.cx.variant_tys(ty, v)[..] else {
+                continue;
+            };
+            if !self.object_fills(pt, false) {
+                continue;
+            }
+            let vt = self.cx.ty(pt);
+            let val = Place::local(self.temp(vt));
+            let made = self.new_block();
+            self.any_object_fill(p, (from, None), pt, &val, made);
+            let other = self.new_block();
+            self.goto(other);
+            self.switch_to(made);
+            let vp = proj(out, Proj::Cast(self.cx.view(ty, v)));
+            self.assign(
+                proj(&vp, Proj::Field(0)),
+                Rvalue::Use(cint(v as i128, Ty::U32)),
+            );
+            self.assign(proj(&vp, Proj::Field(1)), Rvalue::Use(Operand::Copy(val)));
+            self.goto(done);
+            self.switch_to(other);
+            return;
+        }
+    }
 }
 
 impl FnLower<'_, '_> {

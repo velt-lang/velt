@@ -1,0 +1,30 @@
+texts: <div><p>Hello, <!--t-->Tom &amp; &lt;Jerry&gt;<!--t-->!</p><p>Tom &amp; &lt;Jerry&gt;<!--t-->Tom &amp; &lt;Jerry&gt;</p><p>3</p><p>3<!--t--> items</p><p>a<!---->b<!---->c<!---->d<!---->e</p><p></p><p></p><p></p><p>x <!----> y</p><p>0</p><p>0</p><p>1e+21</p><p>1.5</p><p>-7</p><p></p><p>Tom &amp; &lt;Jerry&gt; © &quot;quoted&quot; it&#39;s</p></div>
+same
+texts: <div><p>Hello, <!--t--><!--t-->!</p><p><!--t--></p><p>-0.5</p><p>-0.5<!--t--> items</p><p>a<!---->b<!---->c<!---->d<!---->e</p><p></p><p></p><p></p><p>x <!----> y</p><p>0</p><p>0</p><p>1e+21</p><p>1.5</p><p>-7</p><p></p><p>Tom &amp; &lt;Jerry&gt; © &quot;quoted&quot; it&#39;s</p></div>
+same
+attrs: <div><span title="a &quot;b&quot;" data-n="2.5" aria-label="static">a</span><span class="a &quot;b&quot;">b</span><span class="c" style="color:red;margin:0;">c</span><span style="width: 1px">d</span><button disabled>e</button><span>f</span><input type="checkbox" checked value="a &quot;b&quot;"><br><img src="a.png" alt="a &quot;b&quot;"></div>
+same
+attrs: <div><span title="" hidden data-n="0" aria-label="static">a</span><span class="">b</span><span class="c" style="color:red;margin:0;">c</span><span style="width: 1px">d</span><button disabled>e</button><span>f</span><input type="checkbox" value=""><br><img src="a.png" alt=""></div>
+same
+slots: <main><ul><li>x</li><li>y&lt;</li></ul><ul><li>first</li><li>x</li><li>y&lt;</li><li>last</li></ul><ol><li>x</li><li>y&lt;</li></ol><p><i>shown</i></p><p>before <i>shown</i> after</p><p><i>yes</i></p><div></div><div>text <!----></div><section class="card"><h2>x</h2><p>inside <!--t-->y&lt;</p>text after</section><!--$c:1--><p>lead <b>2</b><!--$c:2--> trail</p><p><b>1</b><!--$c:3--><b>2</b><!--$c:4--></p><hr>frag text<div>x<!--t-->y&lt;</div><p></p><p>x<!--t-->y&lt;</p></main>
+same
+slots: <main><ul><li>x</li><li>y&lt;</li></ul><ul><li>first</li><li>x</li><li>y&lt;</li><li>last</li></ul><ol><li>x</li><li>y&lt;</li></ol><p></p><p>before <!----> after</p><p>no</p><div></div><div>text <!----></div><section class="card"><h2>x</h2><p>inside <!--t-->y&lt;</p>text after</section><!--$c:1--><p>lead <b>2</b><!--$c:2--> trail</p><p><b>1</b><!--$c:3--><b>2</b><!--$c:4--></p><hr>frag text<div>x<!--t-->y&lt;</div><p></p><p>x<!--t-->y&lt;</p></main>
+same
+slots: <main><ul><li>p</li><li>q</li></ul><ul><li>first</li><li>p</li><li>q</li><li>last</li></ul><ol><li>p</li><li>q</li></ol><p><i>shown</i></p><p>before <i>shown</i> after</p><p><i>yes</i></p><div>s<!--t-->1</div><div>text <!--t-->s<!--t-->1</div><section class="card"><h2>p</h2><p>inside <!--t-->q</p>text after</section><!--$c:1--><p>lead <b>2</b><!--$c:2--> trail</p><p><b>1</b><!--$c:3--><b>2</b><!--$c:4--></p><hr>frag text<div>p<!--t-->q</div><p></p><p>p<!--t-->q</p></main>
+same
+slots: <main><ul><li>p</li><li>q</li></ul><ul><li>first</li><li>p</li><li>q</li><li>last</li></ul><ol><li>p</li><li>q</li></ol><p><i>shown</i></p><p>before <i>shown</i> after</p><p><i>yes</i></p><div><div><p>Hello, <!--t-->v<!--t-->!</p><p>v<!--t-->v</p><p>1</p><p>1<!--t--> items</p><p>a<!---->b<!---->c<!---->d<!---->e</p><p></p><p></p><p></p><p>x <!----> y</p><p>0</p><p>0</p><p>1e+21</p><p>1.5</p><p>-7</p><p></p><p>Tom &amp; &lt;Jerry&gt; © &quot;quoted&quot; it&#39;s</p></div></div><div>text <div><p>Hello, <!--t-->v<!--t-->!</p><p>v<!--t-->v</p><p>1</p><p>1<!--t--> items</p><p>a<!---->b<!---->c<!---->d<!---->e</p><p></p><p></p><p></p><p>x <!----> y</p><p>0</p><p>0</p><p>1e+21</p><p>1.5</p><p>-7</p><p></p><p>Tom &amp; &lt;Jerry&gt; © &quot;quoted&quot; it&#39;s</p></div></div><section class="card"><h2>p</h2><p>inside <!--t-->q</p>text after</section><!--$c:1--><p>lead <b>2</b><!--$c:2--> trail</p><p><b>1</b><!--$c:3--><b>2</b><!--$c:4--></p><hr>frag text<div>p<!--t-->q</div><p></p><p>p<!--t-->q</p></main>
+same
+slots: <main><ul><li>p</li><li>q</li></ul><ul><li>first</li><li>p</li><li>q</li><li>last</li></ul><ol><li>p</li><li>q</li></ol><p></p><p>before <!----> after</p><p>no</p><div>str</div><div>text <!--t-->str</div><section class="card"><h2>p</h2><p>inside <!--t-->q</p>text after</section><!--$c:1--><p>lead <b>2</b><!--$c:2--> trail</p><p><b>1</b><!--$c:3--><b>2</b><!--$c:4--></p><hr>frag text<div>p<!--t-->q</div><p></p><p>p<!--t-->q</p></main>
+same
+runtime: <div><p><span>directive</span></p><input><p>ref</p><p>keyed</p><p title="s" data-k="1">spread</p><p>attr</p><p>client</p><p>plain</p></div>
+same
+order: <div title="a1">t1<b>2</b><!--$c:1--><span title="a2">t2</span><section class="card"><h2>c2</h2>t3</section><!--$c:2-->t4<p>s1</p><p>t5<!--t-->s2</p></div>
+same
+a1 t1 c1 a2 t2 c2 t3 t4 s1 t5 s2
+same order
+reads: <div>old<!--t-->old<i>old</i><span title="a">x</span></div>
+same
+named: <div><div><header><b slot="head">h1</b></header><p>body</p></div><!--$c:1--><div><header><i slot="head">e</i></header><p>first</p></div><!--$c:2--><div><header><u slot="head">c</u></header><em slot="head">f</em></div><!--$c:3--></div>
+same
+named: <div><div><header><b slot="head">h1</b></header><p>body</p></div><!--$c:1--><div><header></header><p>first</p><i slot="other">e</i></div><!--$c:2--><div><header></header><em slot="head">f</em><!----></div><!--$c:3--></div>
+same

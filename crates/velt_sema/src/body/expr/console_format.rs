@@ -532,6 +532,8 @@ impl FnCx<'_, '_> {
                 let ret = self.cx.subst(ret, &targs);
                 let mut args = vec![h];
                 args.extend(rest);
+                // It throws what it throws, as any call does (`%j`'s `JSON.stringify`, #5249).
+                self.call_throws(d, &targs, ret, span);
                 let kind = H::Call {
                     callee: hir::Callee::Def(d, targs),
                     args,

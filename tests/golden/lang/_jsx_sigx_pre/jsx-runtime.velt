@@ -1,0 +1,3 @@
+// The sigx-shaped runtime without its precompile exports: every element is a `jsx()` call.
+export { jsx, jsxs, Fragment } from "./impl";
+export type { VNode } from "./impl";

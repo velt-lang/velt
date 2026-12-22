@@ -29,7 +29,7 @@ impl FnLower<'_, '_> {
         iter: &hir::Expr,
         body: &hir::Block,
         consume: bool,
-        share_elems: bool,
+        (share_elems, elems_stay): (bool, bool),
     ) {
         // `for (const x of boom())`: the loop is never reached (never_operand.rs).
         if self.diverges(iter) {
@@ -59,7 +59,14 @@ impl FnLower<'_, '_> {
         if let Some(place) = shared_place(iter).filter(|_| table.is_none() && !frozen && !consume) {
             let aty = self.sub(iter.ty);
             if !self.cx.boxed(aty) && self.stays_put(place) {
-                return self.for_of_shared(label, binding, place, body, ArrayHeld::Frame);
+                return self.for_of_shared(
+                    label,
+                    binding,
+                    place,
+                    body,
+                    ArrayHeld::Frame,
+                    elems_stay,
+                );
             }
         }
         if table.is_none() && !frozen && self.iterates_shared(iter) {
@@ -67,7 +74,7 @@ impl FnLower<'_, '_> {
                 true => ArrayHeld::Consumed,
                 false => ArrayHeld::Shared,
             };
-            return self.for_of_shared(label, binding, iter, body, held);
+            return self.for_of_shared(label, binding, iter, body, held, elems_stay);
         }
         self.push_scope(ScopeKind::Temps);
         let aty = self.sub(iter.ty);

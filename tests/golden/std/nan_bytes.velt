@@ -1,0 +1,44 @@
+// The bytes a NaN is stored as (#1440). NaN itself, `Number.NaN` and what std gives for "not a
+// number" (`Number("x")`, `parseFloat`, `parseInt`, an invalid `Date`) are JavaScript's canonical
+// NaN (0x7FF8000000000000), as in Node, in a `Float64Array`, a `Float32Array` and a `DataView`
+// either way round. A NaN an operation makes (`0 / 0`, `Math.sqrt(-1)`) keeps the processor's
+// bits, as in Node: on x86-64 the sign bit is set, on ARM it isn't, so those lines compare it with
+// the processor's own `0 / 0` instead of printing it.
+function f64Bytes(x: number): string {
+  const f = new Float64Array(1);
+  f[0] = x;
+  return Array.from(new Uint8Array(f.buffer)).join(",");
+}
+
+function f32Bytes(x: number): string {
+  const f = new Float32Array(1);
+  f[0] = x;
+  return Array.from(new Uint8Array(f.buffer)).join(",");
+}
+
+function viewBytes(x: number): string {
+  const v = new DataView(new ArrayBuffer(12));
+  v.setFloat64(0, x, true);
+  v.setFloat32(8, x, false);
+  return Array.from(new Uint8Array(v.buffer)).join(",");
+}
+
+const text = "x";
+const sources: [string, number][] = [
+  ["NaN", NaN],
+  ["Number.NaN", Number.NaN],
+  ['Number("x")', Number(text)],
+  ['parseFloat("x")', parseFloat(text)],
+  ['parseInt("x")', parseInt(text)],
+  ["invalid Date", new Date(text).getTime()],
+  ["Date out of range", new Date(8.64e15 + 1).getTime()],
+  ["Math.hypot of five", Math.hypot(1, 2, 3, 4, NaN)],
+  ["3 * NaN", 3 * NaN],
+];
+for (const [name, x] of sources) {
+  console.log(name, f64Bytes(x), "|", f32Bytes(x), "|", viewBytes(x));
+}
+
+const zero = sources.length - sources.length;
+const made = f64Bytes(zero / zero);
+console.log("Math.sqrt(-1) as 0 / 0:", f64Bytes(Math.sqrt(zero - 1)) === made);

@@ -19,7 +19,8 @@
 use rustc_hash::FxHashMap;
 
 use super::flow::{
-    has_deref, maybe_written, semantic_edges, stmt_acc, term_acc, Acc, Bits, Susp, Universe,
+    ends_value, has_deref, maybe_written, semantic_edges, stmt_acc, term_acc, Acc, Bits, Susp,
+    Universe,
 };
 use super::pts::{reach, Set};
 use crate::lower::successors;
@@ -56,7 +57,13 @@ impl Interference {
     }
 }
 
-pub(super) fn interference(f: &Function, pts: &[Set], spilled: &Bits, s: &Susp) -> Interference {
+pub(super) fn interference(
+    f: &Function,
+    pts: &[Set],
+    spilled: &Bits,
+    s: &Susp,
+    starts: &Bits,
+) -> Interference {
     let u = Universe::of_set(f.locals.len(), spilled);
     let n = u.len();
     let mut reach = Reach {
@@ -65,7 +72,7 @@ pub(super) fn interference(f: &Function, pts: &[Set], spilled: &Bits, s: &Susp) 
         memo: FxHashMap::default(),
     };
     let units: Vec<Vec<Unit>> = (0..f.blocks.len())
-        .map(|b| block_units(f, b, &mut reach))
+        .map(|b| block_units(f, b, &mut reach, starts))
         .collect();
     let live_out = live_out(f, &units, &s.extra, n);
     let written_in = written_in(f, s, &u);
@@ -160,7 +167,7 @@ impl Reach<'_> {
 }
 
 /// The units of block `b` in order: each statement, then the terminator.
-fn block_units(f: &Function, b: usize, reach: &mut Reach) -> Vec<Unit> {
+fn block_units(f: &Function, b: usize, reach: &mut Reach, starts: &Bits) -> Vec<Unit> {
     let (u, n) = (reach.u, reach.u.len());
     let blk = &f.blocks[b];
     let mut out = vec![];
@@ -184,7 +191,7 @@ fn block_units(f: &Function, b: usize, reach: &mut Reach) -> Vec<Unit> {
                 Acc::Write(p) => {
                     if let Some(i) = u.index(p.local.0 as usize) {
                         unit.writes.set(i);
-                        if p.proj.is_empty() {
+                        if ends_value(p, starts) {
                             unit.kills.set(i);
                         }
                     }
@@ -280,6 +287,7 @@ pub(super) fn interference_reference(
     pts: &[Set],
     spilled: &Bits,
     s: &Susp,
+    starts: &Bits,
 ) -> Interference {
     let u = Universe::of_set(f.locals.len(), spilled);
     let n = u.len();
@@ -289,7 +297,7 @@ pub(super) fn interference_reference(
         memo: FxHashMap::default(),
     };
     let units: Vec<Vec<Unit>> = (0..f.blocks.len())
-        .map(|b| block_units(f, b, &mut reach))
+        .map(|b| block_units(f, b, &mut reach, starts))
         .collect();
     let nb = f.blocks.len();
     let mut succs: Vec<Vec<usize>> = (f.blocks.iter())

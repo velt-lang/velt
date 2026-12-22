@@ -1,0 +1,124 @@
+// A server's WebSocket keep-alive stops once every accept loop has ended, whichever way the
+// server takes its connections (`VELT_SERVE_ACCEPT`, workers.test.velt): a WebSocket the handler
+// kept past `shutdown()` is no longer pinged or closed for its silence. The keep-alive's interval
+// doesn't keep the program alive, so a loop that forgot to stop it would show only here. The
+// client stays silent; the server would close it after IDLE_MS of silence. After `shutdown()` it
+// must still be open 3 × IDLE_MS later (a loaded machine can only delay a close, so this can't
+// fail when the stop is there).
+// timing: a guard timer that must win; a missing stop closes the client after IDLE_MS.
+import { HttpRequest, HttpResponse, serveHttp } from "../src/lib";
+import { acceptWebSocket } from "../src/websocket";
+import { connect, TcpStream } from "velt/net";
+import { WebSocket } from "velt/net/websocket";
+import { removeEnv, setEnv } from "velt/process";
+import { timeout } from "velt/task";
+import { describe, expect, it } from "velt/test";
+import { delay } from "velt/time";
+
+const PING_MS: number = 20;
+const IDLE_MS: number = 1000;
+
+// Keeps the WebSocket open until the client goes.
+async function hold(ws: WebSocket) {
+  try {
+    while ((await ws.receive()) != null) {}
+  } catch (e) {}
+}
+
+async function accept(req: HttpRequest, res: HttpResponse) {
+  const ws = acceptWebSocket(req, res);
+  if (ws != null) {
+    spawn(hold(ws));
+  }
+}
+
+function endOfHead(buf: u8[]): i64 {
+  for (let i: i64 = 3; i < (buf.length as i64); i++) {
+    if (buf[i - 3] == 13u8 && buf[i - 2] == 10u8 && buf[i - 1] == 13u8 && buf[i] == 10u8) {
+      return i + 1;
+    }
+  }
+  return -1;
+}
+
+// A raw WebSocket client that never answers: its bytes after the handshake's head.
+async function openSilent(port: number): Promise<[TcpStream, u8[]]> {
+  const conn = await connect(`127.0.0.1:${port}`);
+  await conn.write(
+    "GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+  );
+  let buf: u8[] = [];
+  while (endOfHead(buf) < 0) {
+    const chunk = await conn.read();
+    if (chunk.length == 0) {
+      panic("no response to the upgrade");
+    }
+    buf = buf.concat(chunk);
+  }
+  return [conn, buf.slice(endOfHead(buf))];
+}
+
+// Reads frames (all short: pings and a close) until `op`: true, or false if the connection
+// ended first.
+async function until(conn: TcpStream, start: u8[], op: u8): Promise<bool> {
+  let buf = start;
+  while (true) {
+    while (buf.length >= 2 && buf.length >= 2 + ((buf[1] & 0x7fu8) as i64)) {
+      const found = (buf[0] & 0x0fu8) == op;
+      buf = buf.slice(2 + ((buf[1] & 0x7fu8) as i64));
+      if (found) {
+        return true;
+      }
+    }
+    let chunk: u8[] = [];
+    try {
+      chunk = await conn.read();
+    } catch (e) {
+      return false;
+    }
+    if (chunk.length == 0) {
+      return false;
+    }
+    buf = buf.concat(chunk);
+  }
+}
+
+// With `VELT_SERVE_ACCEPT` set to `mode` ("": the default): whether the silent client was pinged
+// before `shutdown()`, and whether it was closed in the 3 × IDLE_MS after it.
+async function afterShutdown(mode: string): Promise<[bool, bool]> {
+  if (mode == "") {
+    removeEnv("VELT_SERVE_ACCEPT");
+  } else {
+    setEnv("VELT_SERVE_ACCEPT", mode);
+  }
+  const server = await serveHttp(
+    { port: 0, webSocketPingInterval: PING_MS, webSocketIdleTimeout: IDLE_MS },
+    accept,
+  );
+  removeEnv("VELT_SERVE_ACCEPT");
+  const [conn, rest] = await openSilent(server.port);
+  // A ping: the keep-alive watches this WebSocket.
+  const pinged = await until(conn, rest, 9u8);
+  await timeout(server.shutdown(), 10000);
+  const closed = await Promise.race([
+    until(conn, [], 8u8),
+    delay(3 * IDLE_MS).then((): bool => false),
+  ]);
+  conn.close();
+  return [pinged, closed];
+}
+
+describe("a server's WebSocket keep-alive", () => {
+  it("stops with the accept loops, by default", async () => {
+    expect(await afterShutdown("")).toEqual([true, false]);
+  });
+
+  it("stops with the accept loops, every worker accepting on one listener", async () => {
+    expect(await afterShutdown("shared")).toEqual([true, false]);
+  });
+
+  it("stops with the accept loop, one task handing the connections out", async () => {
+    expect(await afterShutdown("one")).toEqual([true, false]);
+  });
+});

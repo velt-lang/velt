@@ -44,6 +44,42 @@ const KNOWN: &[&str] = &["host_async demands std/io/error: class `IoError` exten
 /// doesn't load one of them, its demand is checked as any other.
 const LOADED_WITH_HELLO_ON_SOME_TARGET: &[&str] = &["std/lang/hooks/mutex"];
 
+/// `{ ...r }`'s module for a program that can define properties on records
+/// (std/lang/record/spread_defined.velt), which sema demands only where `Record` has the method
+/// std/lang/record/spread_takes.velt adds (loaded with the record-symbols global), is served in
+/// place there: a demand refused for an `extend` throws the check away mid-way.
+#[test]
+fn the_spread_of_a_record_with_defined_properties_is_served_in_place() {
+    let mut sm = SourceMap::default();
+    let src = "const r: Record<string, number> = {};\n\
+               Object.defineProperty(r, \"g\", { value: 1 });\n";
+    let mut l = loaded(src, &mut sm);
+    let takes = "std/lang/record/spread_takes";
+    assert!(
+        l.modules.iter().any(|m| m.path == takes),
+        "{takes} not loaded"
+    );
+    let opts = LoadOptions {
+        std_root: Some(real_std()),
+        demand_std: true,
+        refuse_out_of_rule: true,
+        ..Default::default()
+    };
+    let mut diags = vec![];
+    let path = velt_common::std_module!(lang_record_spread_defined);
+    let batch = crate::load_more(
+        &mut sm,
+        &mut l.state,
+        &l.modules,
+        &[path.to_string()],
+        &opts,
+        &mut diags,
+    );
+    assert!(diags.is_empty(), "{diags:?}");
+    assert!(batch.refused.is_empty(), "{:?}", batch.refused);
+    assert!(batch.modules.iter().any(|m| m.path == path), "{path}");
+}
+
 #[test]
 fn every_module_a_reach_time_hook_demands_may_be_served_in_place() {
     let index = load(&real_std(), None);

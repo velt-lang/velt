@@ -1,0 +1,2 @@
+jsx_runtime_attributes_not_string.velt:7:13: error: `jsxRuntimeAttributes` of the JSX provider '_jsx_bad_runtime_attrs' must be a string constant
+write it as `export const jsxRuntimeAttributes = "ref use:";`

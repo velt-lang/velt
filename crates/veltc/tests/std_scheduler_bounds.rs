@@ -12,6 +12,8 @@ mod held;
 mod no_window;
 mod rc_stats;
 mod test_dir;
+#[path = "std_scheduler_bounds/window.rs"]
+mod window;
 
 fn manifest() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -160,8 +162,11 @@ fn a_latch_with_many_waiters_frees_its_waker_buffer_by_size() {
 /// wakes it): a reader and a writer ([`WAKE_SCAN`]; in [`SELF_SCAN`] worker 0's own sleep starts
 /// the scan), a task taking turns with a connection it follows (`join`, [`FOLLOWS`], the program
 /// where Windows lost its output), a timed wait that expires ([`DEADLINE`]) and a sleep
-/// ([`SLEEPER`]). The copies without parts of the fix show which window each covers: in
-/// [`a_scan_without_the_fix_ends_the_program_early`] each ends the program early where it must
+/// ([`SLEEPER`]). A run whose scan came before or after the pauses tested nothing, so each pause
+/// on worker 1 marks itself and a scan that finds the mark says so ([`window`]): a fixed copy must
+/// be seen in its window in one run at least. The copies without parts of the fix show which
+/// window each covers: in [`a_scan_without_the_fix_ends_the_program_early`] each ends the program
+/// early where it must
 /// ("Some(0) ", nothing printed), in every run: worker 1 and the scan wait for each other there
 /// instead of pausing ([`held::patch_held`]), so no run can miss the window.
 /// Runs of each program of both tests.
@@ -232,23 +237,26 @@ fn wake_during_scan(broken: bool) {
                 _ => (DEADLINE, "Some(0) readable false\n"),
             };
             // A copy without part of the fix holds each run in its window (`held::patch_held`):
-            // it ends early in every run. The fixed copies must print in every run.
-            let runs = std_runs_with(
-                &format!("{program}_{variant}"),
-                src,
-                Some(&std_dir),
-                &[("4", "0"); BROKEN_RUNS],
-                &[("VELT_RESCUE", "0")],
-            );
+            // it ends early in every run. The fixed copies must print in every run, and be seen
+            // in their window in one at least (`window::judge`).
+            let runs = || {
+                std_runs_with(
+                    &format!("{program}_{variant}"),
+                    src,
+                    Some(&std_dir),
+                    &[("4", "0"); BROKEN_RUNS],
+                    &[("VELT_RESCUE", "0")],
+                )
+            };
             if ends_early {
+                let runs = runs();
                 assert!(
                     runs.iter().all(|run| run == "Some(0) "),
                     "{variant}, {program}: did not end early in each of {BROKEN_RUNS} runs: {runs:?}"
                 );
             } else {
-                for run in &runs {
-                    assert_eq!(run, want, "{variant}, {program}");
-                }
+                let what = format!("{variant}, {program}");
+                window::judge(&what, window::SCAN_SEEN, want, runs);
             }
         }
     }
@@ -274,16 +282,17 @@ fn patch_std(std_dir: &Path, variant: &str) {
     let mut waiter = read_std(std_dir, "lang/hooks/sched_io_waiter.velt");
     let mut io = read_std(std_dir, "lang/hooks/sched_io.velt");
     let mut end = read_std(std_dir, "lang/hooks/sched_end.velt");
-    wait.push_str(PAUSE);
-    waiter.push_str(&PAUSE.replace("now()", "wt.now()"));
+    window::marked_pause(&mut wait, "now()");
+    window::marked_pause(&mut waiter, "wt.now()");
     let imports = "import * as io from \"./sched_io\";\n";
     patch(
         &mut waiter,
         imports,
         &format!("{imports}import * as wt from \"./sched_io_wait\";\n"),
     );
-    io.push_str(&PAUSE.replace("now()", "wt.now()"));
+    window::marked_pause(&mut io, "wt.now()");
     end.push_str(&PAUSE.replace("now()", "wt.now()"));
+    window::marked_scan(&mut end);
     patch(
         &mut waiter,
         "  let n: isize = 0;\n",
@@ -349,9 +358,10 @@ fn patch_sleep(std_dir: &Path) {
     let mut io = read_std(std_dir, "lang/hooks/sched_io.velt");
     let mut sleep = read_std(std_dir, "lang/hooks/sched_sleep.velt");
     let mut end = read_std(std_dir, "lang/hooks/sched_end.velt");
-    io.push_str(&PAUSE.replace("now()", "wt.now()"));
-    sleep.push_str(&PAUSE.replace("now()", "clock()"));
+    window::marked_pause(&mut io, "wt.now()");
+    window::marked_pause(&mut sleep, "clock()");
     end.push_str(&PAUSE.replace("now()", "wt.now()"));
+    window::marked_scan(&mut end);
     // The scan's pause only while a timer's wake is in its pause (not in an earlier scan).
     io.push_str("export const TIMED_OUT = new Atomic<bool>(false);\n");
     let after = "  if (n === 0 && b !== (IO.load(\"relaxed\") as usize)) {\n    TIMED_OUT.store(true, \"seqcst\");\n    pause(200);\n  }\n";
@@ -612,8 +622,17 @@ fn a_task_ending_last_on_another_worker_frees_its_block_first() {
         let std_dir = dir.path().join(format!("std_{released_first}"));
         copy_dir(&manifest().join("../../std"), &std_dir);
         let mut run = read_std(&std_dir, "lang/hooks/sched_run_done.velt");
-        run.push_str(&PAUSE.replace("now()", clock));
+        let mut end = read_std(&std_dir, "lang/hooks/heap_check.velt");
+        end.insert_str(0, ENV_OWN_IMPORT);
+        patch(
+            &mut end,
+            "    q.freeze(s);\n",
+            "    q.freeze(s);\n    ENV_OWN.or(16, \"acqrel\");\n",
+        );
         let to = if released_first {
+            // The end says when it came during the pause (`window::END_SEEN`).
+            window::marked_pause(&mut run, clock);
+            window::marked_end(&mut end);
             format!("{counted}{pause}")
         } else {
             // Given back only once the counts are frozen: whenever the OS runs it, the end counts
@@ -627,21 +646,21 @@ fn a_task_ending_last_on_another_worker_frees_its_block_first() {
         };
         patch(&mut run, counted, &to);
         std::fs::write(std_dir.join("lang/hooks/sched_run_done.velt"), run).unwrap();
-        let mut end = read_std(&std_dir, "lang/hooks/heap_check.velt");
-        end.insert_str(0, ENV_OWN_IMPORT);
-        patch(
-            &mut end,
-            "    q.freeze(s);\n",
-            "    q.freeze(s);\n    ENV_OWN.or(16, \"acqrel\");\n",
-        );
         std::fs::write(std_dir.join("lang/hooks/heap_check.velt"), end).unwrap();
-        let runs = std_runs_with(
-            &format!("last_task_{released_first}"),
-            LAST_TASK,
-            Some(&std_dir),
-            &[("4", "0"); 3],
-            &[("VELT_RC_STATS", "1"), ("VELT_RESCUE", "0")],
-        );
+        let batch = || {
+            std_runs_with(
+                &format!("last_task_{released_first}"),
+                LAST_TASK,
+                Some(&std_dir),
+                &[("4", "0"); 3],
+                &[("VELT_RC_STATS", "1"), ("VELT_RESCUE", "0")],
+            )
+        };
+        let mut runs = batch();
+        if released_first {
+            // One run at least whose end came during the pause; more batches until one does.
+            window::until_seen("last task", window::END_SEEN, &mut runs, batch);
+        }
         let staged: Vec<&String> = (runs.iter())
             .filter(|r| !r.contains("last task not staged:"))
             .collect();

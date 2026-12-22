@@ -1,4 +1,6 @@
 // Global, conditional (crates/velt_loader/src/globals): the symbol keys and the defined
-// accessors of a `Record` (velt/lang/record/symbols), for a program that mentions one of these words.
+// accessors of a `Record` (velt/lang/record/symbols, and spread_takes, whose test of them a
+// spread calls), for a program that mentions one of these words.
 // load when std/prelude/record uses: symbol Symbol PropertyKey defineProperty getOwnPropertySymbols getOwnPropertyDescriptor ownKeys Proxy Reflect
 import "velt/lang/record/symbols";
+import "velt/lang/record/spread_takes";

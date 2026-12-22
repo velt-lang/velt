@@ -1,0 +1,3 @@
+after one call: 1 one
+after two calls: 2 one,two
+disposed after: 3 one,two,three

@@ -215,6 +215,7 @@ pub(crate) fn rewrite(modules: &[SourceModule]) -> (Vec<Diagnostic>, Option<Vec<
                 ast,
                 imports: m.imports.clone(),
                 jsx_runtime: m.jsx_runtime.clone(),
+                lazy_bodies: m.lazy_bodies.clone(),
             };
             (m, diags)
         },

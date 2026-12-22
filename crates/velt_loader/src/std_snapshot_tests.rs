@@ -83,8 +83,23 @@ fn core(l: &Loaded, sm: &SourceMap) -> (String, String) {
         .expect("core loaded");
     let src = sm.get(m.file).src.clone();
     let fresh = velt_syntax::parse_file(m.file, &src).0;
-    assert_eq!(velt_syntax::dump(&m.ast), velt_syntax::dump(&fresh));
-    (src, velt_syntax::dump(&m.ast))
+    let got = velt_syntax::dump(&whole(m));
+    assert_eq!(got, velt_syntax::dump(&fresh));
+    (src, got)
+}
+
+/// `m`'s AST with the function bodies the load kept encoded (`velt_sema::lazy_bodies`) put back:
+/// what the check reads of it.
+pub(super) fn whole(m: &velt_sema::SourceModule) -> velt_syntax::ast::Module {
+    let mut ast = m.ast.clone();
+    for item in &mut ast.items {
+        if let velt_syntax::ast::ItemKind::Function(f) = &mut item.kind {
+            if let Some(kept) = m.lazy_bodies.at(f.body.span.lo) {
+                f.body = kept.block(m.file).clone();
+            }
+        }
+    }
+    ast
 }
 
 #[test]
@@ -493,7 +508,8 @@ fn a_load_by_skeletons_takes_them_from_the_snapshot() {
             assert_eq!(sm.get(core.file).src, src);
             let parse = velt_syntax::parse_file(core.file, src).0;
             let skeleton = crate::std_skeleton::skeleton(&parse);
-            let [got, parse, skeleton] = [&core.ast, &parse, &skeleton].map(velt_syntax::dump);
+            let got = whole(core);
+            let [got, parse, skeleton] = [&got, &parse, &skeleton].map(velt_syntax::dump);
             assert_ne!(parse, skeleton);
             assert!(got == parse || got == skeleton, "{got}");
             got == skeleton

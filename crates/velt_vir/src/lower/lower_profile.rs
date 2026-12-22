@@ -24,6 +24,17 @@ thread_local! {
 thread_local! {
     /// Passes `lower_program` has run on this thread (tests of the counted seed).
     pub(crate) static PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The walk questions transfer.rs answered from scratch on this thread: (pass, question,
+    /// type), for the test that each is answered once per pass (tests/walk_answers.rs).
+    pub(crate) static WALK_ANSWERS: RefCell<Vec<(usize, &'static str, String)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// Notes that this pass answered `question` about `t` from scratch (tests only).
+#[cfg(test)]
+pub(super) fn walk_answered(question: &'static str, t: velt_sema::hir::TyId) {
+    let pass = PASSES.with(|n| n.get());
+    WALK_ANSWERS.with(|w| w.borrow_mut().push((pass, question, format!("{t:?}"))));
 }
 
 /// Start a lowering pass.

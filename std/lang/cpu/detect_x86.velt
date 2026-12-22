@@ -3,7 +3,8 @@
 // CPUID and XGETBV as Intel's manual says to read them. A feature whose registers the operating
 // system must save (AVX and up, AVX-512) counts only where XCR0 says it does.
 
-import { addressLoad, strDataAddress } from "velt/lang/intrinsics";
+import { addressLoad } from "velt/lang/intrinsics";
+import { dataOf } from "./check";
 
 // x86's CPUID (EAX, EBX, ECX, EDX in lanes 0 to 3) and XGETBV; under Cranelift, which has no
 // instruction for either, functions of fixed code the module defines (velt_codegen_cl cpuid.rs).
@@ -11,13 +12,6 @@ declare function velt_simd_cpuid(leaf: u32, subleaf: u32): u32x4;
 declare function velt_simd_xgetbv(xcr: u32): u64;
 // A lane without the index check.
 declare function velt_simd_u32x4_lane(v: u32x4, index: u64): u32;
-
-// Where each word bit's feature is, in word bit order (SSE3 first, ADX last), three characters
-// each: the register (`0` leaf 1 ECX, `1` leaf 7 EBX, `2` leaf 7 ECX, `3` leaf 0x80000001 ECX), the
-// bit in it (`A` is bit 0), and the register state the OS must save (`0` none, `1` AVX's, `2`
-// AVX-512's too). Data rather than 25 tests: every program runs this (std/lang/cpu/check.velt).
-const X86_BITS: string =
-  "0A00J00T00U00X00N00]11F11D01I00M13F00W00^11Q21_21]21R21`22B22M21^00B00Z01T0";
 
 /**
  * The feature word's x86 bits of a CPU whose CPUID leaf 1 gives `ecx1` in ECX, leaf 7 (sub-leaf
@@ -35,8 +29,14 @@ export function x86Bits(ecx1: u32, ebx7: u32, ecx7: u32, ecxExt: u32, xcr0: u64)
   // leaf's ECX.
   const low: u64 = (ecx1 as u64) | ((ebx7 as u64) << 32);
   const high: u64 = (ecx7 as u64) | ((ecxExt as u64) << 32);
-  const bits = X86_BITS;
-  const table = strDataAddress(bits);
+  // Where each word bit's feature is, in word bit order (SSE3 first, ADX last), three characters
+  // each: the register (`0` leaf 1 ECX, `1` leaf 7 EBX, `2` leaf 7 ECX, `3` leaf 0x80000001 ECX),
+  // the bit in it (`A` is bit 0), and the register state the OS must save (`0` none, `1` AVX's,
+  // `2` AVX-512's too). Data rather than 25 tests: every program runs this
+  // (std/lang/cpu/check.velt). A literal, as check.velt's `dataOf` says why.
+  const table = dataOf(
+    "0A00J00T00U00X00N00]11F11D01I00M13F00W00^11Q21_21]21R21`22B22M21^00B00Z01T0",
+  );
   let word: u64 = 0;
   for (let i: u64 = 0; i < 25; i++) {
     const off = (3 * i) as usize;

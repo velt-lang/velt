@@ -1,7 +1,9 @@
-//! `String(x)` of an array whose element type reaches the array type again (`type C = string |
-//! C[]`, #1485): the inline expansion of [`push_js_string`](FnLower::push_js_string) would not
-//! end, so such an array is written by a glue function of its own (`Glue::JsText`), which calls
-//! itself for the nested arrays. Other arrays are written inline, as before.
+//! `String(x)` of a list: arrays and tuples as JS's `Array.prototype.toString` writes them, also
+//! inside an option or as a union's member ([`push_js_string`](FnLower::push_js_string)).
+//!
+//! An array whose element type reaches the array type again (`type C = string | C[]`, #1485)
+//! would not end the inline expansion, so such an array is written by a glue function of its own
+//! (`Glue::JsText`), which calls itself for the nested arrays. Other arrays are written inline.
 
 use rustc_hash::FxHashSet;
 
@@ -13,6 +15,65 @@ use super::super::{cint, unit, FnLower};
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
+    /// Append `String(x)` of the value at `place` (#757): JS's `Array.prototype.toString` for
+    /// arrays and tuples (the elements joined with ",", nested arrays the same way, `null` as
+    /// empty text), also as the active member of a union, the `console.log` text for
+    /// everything else.
+    pub(in crate::lower) fn push_js_string(&mut self, buf: &Operand, place: &Place, ty: TyId) {
+        match self.cx.kind(ty) {
+            TyKind::Array(e) => self.push_js_array(buf, place, ty, e),
+            TyKind::Tuple(tys) => {
+                for (i, &t) in tys.iter().enumerate() {
+                    if i > 0 {
+                        self.push_text(buf, ",");
+                    }
+                    let p = self.field_place(place, ty, i as u32);
+                    self.push_js_element(buf, &p, t);
+                }
+            }
+            TyKind::Option(e, n) if self.js_list_payload(e) => {
+                let (some_bb, none_bb, done) =
+                    (self.new_block(), self.new_block(), self.new_block());
+                let some = self.option_is_some(place, ty);
+                self.branch(some, some_bb, none_bb);
+                self.switch_to(none_bb);
+                self.push_text(buf, n.word());
+                self.goto(done);
+                self.switch_to(some_bb);
+                let payload = self.some_payload(place, ty);
+                self.push_js_string(buf, &payload, e);
+                self.goto(done);
+                self.switch_to(done);
+            }
+            // `string | string[]`: the active member, an array joined as above (#1485).
+            TyKind::Adt(..) if self.union_has_list(ty) => {
+                self.for_each_variant(place, ty, |lw, v, parts| {
+                    if let Some(l) = lw.variant_literal(ty, v) {
+                        lw.push_literal(buf, &l, false);
+                    }
+                    for (pp, pt) in parts {
+                        lw.push_js_string(buf, &pp, pt);
+                    }
+                });
+            }
+            _ => self.format_top(buf, place, ty),
+        }
+    }
+
+    /// Whether [`push_js_string`](Self::push_js_string) writes values of `ty` as a JS list.
+    pub(in crate::lower) fn writes_js_list(&self, ty: TyId) -> bool {
+        matches!(self.cx.kind(ty), TyKind::Array(_) | TyKind::Tuple(_))
+    }
+
+    /// Whether an option's payload of type `e` is written as a JS list: an array or tuple, a
+    /// union with one, or an option of one (`number[] | null | undefined`, #1286).
+    fn js_list_payload(&mut self, e: TyId) -> bool {
+        match self.cx.kind(e) {
+            TyKind::Option(inner, _) => self.js_list_payload(inner),
+            _ => self.writes_js_list(e) || self.union_has_list(e),
+        }
+    }
+
     /// Append JS's `Array.prototype.toString` of the array at `place` (of type `ty`, elements
     /// of type `e`): through its glue when the array may hold itself, else inline.
     pub(super) fn push_js_array(&mut self, buf: &Operand, place: &Place, ty: TyId, e: TyId) {

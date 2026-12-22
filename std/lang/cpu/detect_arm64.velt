@@ -1,0 +1,13 @@
+// velt/lang/cpu (internal): the CPU's features on arm64 (`#cpu-detect`'s `arm64` variant,
+// std/imports.velt), with the operating system's way to ask (`#cpu-arm`), for the start-up check's
+// work (std/lang/hooks/cpu_found.velt).
+
+import { detectArm } from "#cpu-arm";
+
+/** Whether the feature word's bits are arm64's (from bit 32): they are. */
+export const ARM: bool = true;
+
+/** This CPU's feature word bits. */
+export function detect(): u64 {
+  return detectArm();
+}

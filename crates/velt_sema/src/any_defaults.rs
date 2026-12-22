@@ -166,6 +166,7 @@ pub(crate) fn value_entry(cx: &mut Ctx, def: DefId, ret: TyId) -> DefId {
             mutable: false,
             boxed: false,
             weak: false,
+            cursor: false,
             span,
         })
         .collect();
@@ -349,6 +350,7 @@ fn fill_defaults(
                     mutable,
                     boxed: false,
                     weak: false,
+                    cursor: false,
                     span,
                 });
                 LocalId(f.body.locals.len() as u32 - 1)
@@ -362,6 +364,7 @@ fn fill_defaults(
             mutable: false,
             boxed: false,
             weak: false,
+            cursor: false,
             span,
         });
         let read = |l: LocalId, ty: TyId| hir::Expr {
@@ -403,6 +406,7 @@ fn fill_defaults(
             mutable: false,
             boxed: false,
             weak: false,
+            cursor: false,
             span,
         });
         lets.push(hir::Stmt {

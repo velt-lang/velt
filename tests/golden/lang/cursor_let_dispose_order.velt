@@ -1,0 +1,57 @@
+// check: no leaks
+// A variable given an owned param and later `null` releases the param's object at that `null`
+// (its last reference), so its `[Symbol.dispose]()` runs there, in the walk's first step: a
+// walking variable may not keep such an object to the end of the function.
+class Node {
+  v: number;
+  next: Node | null = null;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+class List {
+  head: Node | null = null;
+  at: number = 0;
+  step: number = 0;
+}
+
+class Cutter {
+  l: List;
+  constructor(l: List) {
+    this.l = l;
+  }
+  [Symbol.dispose](): void {
+    this.l.at = this.l.step;
+    this.l.head = null;
+  }
+}
+
+function build(): List {
+  const l = new List();
+  const a = new Node(1);
+  a.next = new Node(2);
+  l.head = a;
+  return l;
+}
+
+function walk(l: List, d: Cutter): number {
+  let q: Cutter | null = d;
+  let p = l.head;
+  let s = 0;
+  const vals: number[] = [];
+  while (p !== null) {
+    l.step = vals.length;
+    q = null;
+    s += p.v;
+    vals.push(p.v);
+    p = p.next;
+  }
+  return s * 1000 + vals.length + (q === null ? 0 : 1) * 100;
+}
+
+function main() {
+  const l = build();
+  const c = new Cutter(l);
+  console.log(walk(l, c), l.at);
+}

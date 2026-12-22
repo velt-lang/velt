@@ -14,6 +14,18 @@ use super::{FnLower, ScopeKind};
 use crate::vir::{Operand, Place, Ty, STR_AGG};
 
 impl FnLower<'_, '_> {
+    /// Is an option's payload of type `e` written by [`Self::push_js_object`]: an object, a union
+    /// with an object or list member, or an option of one?
+    fn js_object_payload(&mut self, e: TyId) -> bool {
+        match self.cx.kind(e) {
+            TyKind::Option(inner, _) => self.js_object_payload(inner),
+            _ => {
+                self.js_object(e)
+                    || self.cx.is_union(e) && (self.union_has_object(e) || self.union_js_list(e))
+            }
+        }
+    }
+
     /// Append JS's `String(x)` of the object (or `null`) at `place` (of type `ty`) to the
     /// builder at `buf`; false (nothing written) if `ty` is not an object written that way.
     pub(super) fn push_js_object(&mut self, buf: &Operand, place: &Place, ty: TyId) -> bool {
@@ -21,9 +33,9 @@ impl FnLower<'_, '_> {
             return self.push_dyn_error(buf, place, ty);
         }
         if let TyKind::Option(e, n) = self.cx.kind(ty) {
-            // An object, or a union with an object member (`number | VNode | undefined`).
-            let union = self.cx.is_union(e) && (self.union_has_object(e) || self.union_js_list(e));
-            if !self.js_object(e) && !union {
+            // An object, or a union with an object member (`number | VNode | undefined`), also
+            // inside another option (`{ v: string } | null | undefined`, #1286).
+            if !self.js_object_payload(e) {
                 return false;
             }
             let (some_bb, none_bb, done) = (self.new_block(), self.new_block(), self.new_block());

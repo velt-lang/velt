@@ -664,56 +664,6 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Append `String(x)` of the value at `place` (#757): JS's `Array.prototype.toString` for
-    /// arrays and tuples (the elements joined with ",", nested arrays the same way, `null` as
-    /// empty text), also as the active member of a union, the `console.log` text for
-    /// everything else.
-    pub(super) fn push_js_string(&mut self, buf: &Operand, place: &Place, ty: TyId) {
-        match self.cx.kind(ty) {
-            TyKind::Array(e) => self.push_js_array(buf, place, ty, e),
-            TyKind::Tuple(tys) => {
-                for (i, &t) in tys.iter().enumerate() {
-                    if i > 0 {
-                        self.push_text(buf, ",");
-                    }
-                    let p = self.field_place(place, ty, i as u32);
-                    self.push_js_element(buf, &p, t);
-                }
-            }
-            TyKind::Option(e, n) if self.writes_js_list(e) || self.union_has_list(e) => {
-                let (some_bb, none_bb, done) =
-                    (self.new_block(), self.new_block(), self.new_block());
-                let some = self.option_is_some(place, ty);
-                self.branch(some, some_bb, none_bb);
-                self.switch_to(none_bb);
-                self.push_text(buf, n.word());
-                self.goto(done);
-                self.switch_to(some_bb);
-                let payload = self.some_payload(place, ty);
-                self.push_js_string(buf, &payload, e);
-                self.goto(done);
-                self.switch_to(done);
-            }
-            // `string | string[]`: the active member, an array joined as above (#1485).
-            TyKind::Adt(..) if self.union_has_list(ty) => {
-                self.for_each_variant(place, ty, |lw, v, parts| {
-                    if let Some(l) = lw.variant_literal(ty, v) {
-                        lw.push_literal(buf, &l, false);
-                    }
-                    for (pp, pt) in parts {
-                        lw.push_js_string(buf, &pp, pt);
-                    }
-                });
-            }
-            _ => self.format_top(buf, place, ty),
-        }
-    }
-
-    /// Whether [`push_js_string`](Self::push_js_string) writes values of `ty` as a JS list.
-    pub(super) fn writes_js_list(&self, ty: TyId) -> bool {
-        matches!(self.cx.kind(ty), TyKind::Array(_) | TyKind::Tuple(_))
-    }
-
     /// An element of an array being written by [`push_js_string`](Self::push_js_string):
     /// `null` is empty text, a union member is written as itself, a class instance through its
     /// `toString()` (#818), and any other object as JS's default `Object.prototype.toString`

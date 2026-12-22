@@ -23,7 +23,7 @@ import {
 } from "velt/lang/intrinsics";
 import type { Mut } from "velt/lang/intrinsics/modes";
 import { appendBytes, appendText } from "velt/lang/string/append";
-import { writeUnique } from "velt/lang/string/append_write";
+import { writeAscii } from "velt/lang/string/append_write";
 import { isOnly, LONE_UNKNOWN } from "velt/lang/string/buffer_alloc";
 import { appendInline, countLone } from "velt/lang/string/text_parts";
 import { INLINE, INLINE_MAX, INLINE_WIDE, SLICE } from "velt/lang/string/value_bits";
@@ -62,7 +62,9 @@ export function pushText(buf: Mut<string>, at: u64, len: u64): void {
 /**
  * Appends the `n` bytes of ASCII at `at` (which may lie in `buf`'s buffer): written here when
  * `buf` holds the only reference to a plain heap buffer with room (either kind takes ASCII) or is
- * an inline ASCII string with room (a short template's builder), else through `appendAscii`.
+ * an inline ASCII string with room (a short template's builder) for a piece of at most 16 bytes,
+ * copied with no call, else through `appendAscii`: neither fast path holds values across a call,
+ * so the hook saves no registers.
  */
 @inline("always")
 function pushAscii(buf: Mut<string>, at: usize, n: usize): void {
@@ -72,12 +74,12 @@ function pushAscii(buf: Mut<string>, at: usize, n: usize): void {
     const len = (w1 & 0xffffffff) as usize;
     const data = strWord0(buf) as usize;
     if (len + n <= (w2 as usize) && isOnly(data)) {
-      writeUnique(buf, data, len, w1, w2, at, n, n);
+      writeAscii(buf, data, w1, w2, at, n);
       return;
     }
   } else if ((w2 & (INLINE | INLINE_WIDE)) == INLINE) {
     const len = ((w2 >> 56) & 0x1f) as usize;
-    if (len + n <= (INLINE_MAX as usize)) {
+    if (n <= 16 && len + n <= (INLINE_MAX as usize)) {
       appendInline(buf, len, at, n, len + n, 0);
       return;
     }

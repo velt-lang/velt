@@ -625,16 +625,34 @@ export const imports: Imports = {
     default: "./lang/math/fma_check_needed.velt",
   },
   /**
-   * The arm64 features of this CPU (std/lang/cpu, read by `cpuStart` at start-up): the kernel's
-   * capability words on Linux, sysctls on macOS, `IsProcessorFeaturePresent` on Windows; none
-   * elsewhere, where std has no way to ask.
-   * The start-up check of the CPU's features (std/lang/hooks/cpu.velt): CPUID on x86-64, the
-   * operating system's answer on arm64 (`#cpu-arm`), nothing on WebAssembly.
+   * The start-up check of the CPU's features (std/lang/hooks/cpu.velt): on x86-64 and arm64,
+   * through std/lang/hooks/cpu_found.velt's hooks; nothing on WebAssembly.
    */
   "#cpu-start": {
-    x64: "./lang/cpu/start_x64.velt",
-    arm64: "./lang/cpu/start_arm64.velt",
+    x64: "./lang/cpu/start.velt",
+    arm64: "./lang/cpu/start.velt",
     wasm: "./lang/cpu/start_none.velt",
+  },
+  /**
+   * The features of this CPU (std/lang/hooks/cpu_found.velt, for the start-up check): CPUID on
+   * x86-64, the operating system's answer on arm64 (`#cpu-arm`), none on WebAssembly.
+   * The arm64 features (`#cpu-arm`): the kernel's capability words on Linux, sysctls on macOS,
+   * `IsProcessorFeaturePresent` on Windows; none elsewhere, where std has no way to ask.
+   */
+  "#cpu-detect": {
+    x64: "./lang/cpu/detect_x64.velt",
+    arm64: "./lang/cpu/detect_arm64.velt",
+    wasm: "./lang/cpu/detect_none.velt",
+  },
+  /**
+   * The start-up check's error on standard error, written straight to the OS
+   * (std/lang/hooks/cpu_found.velt): `WriteFile` on Windows, the C library's `write` elsewhere,
+   * nothing under a JS host.
+   */
+  "#cpu-err": {
+    win32: "./lang/cpu/err_win32.velt",
+    js: "./lang/cpu/err_none.velt",
+    default: "./lang/cpu/err_posix.velt",
   },
   "#cpu-arm": {
     darwin: "./lang/cpu/arm_darwin.velt",

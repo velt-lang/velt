@@ -1,0 +1,3 @@
+ok 3 | caught the value is not a number (it is a string) | caught the value is not a Leaf (it is a number) | caught the value is not a number (it is undefined)
+ok 3 | caught the value is not a number (it is a string) | caught the value is not a Leaf (it is a number) | caught the value is not a number (it is undefined)
+end

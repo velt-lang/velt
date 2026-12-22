@@ -11,6 +11,7 @@ import {
   holdsNull,
   keyEq,
   keyOf,
+  noInline,
   nullAs,
   share,
 } from "velt/lang/intrinsics";
@@ -70,27 +71,33 @@ export function mapResize<K, V>(m: Map<K, V>, capacity: usize) {
  * Where `V` includes null, a null value does not tell a live entry from a deleted one, so
  * `moved` first marks the positions the slot words point at (1), in one pass, and then is
  * filled in place instead of pushed.
+ * Out of line: only maps with tombstones compact, and inlined it would make `mapAppend` (which
+ * resizes, and a resize compacts) too large to inline into `set` and `upsert`.
  */
+@noInline
 export function mapCompact<K, V>(m: Map<K, V>) {
   const next = mapNextSeq(m);
   const moved: u64[] = arrayWithCapacity(m.entryKeys.length);
   if (holdsNull(nullAs<V>())) {
     mapMarkLive(m, moved);
   }
+  // The old breakpoints (null: none) are read while the new ones are made, which are stored
+  // only when there are any.
   const oldPos = m.seqPos;
   const oldOff = m.seqOff;
-  m.seqPos = [];
-  m.seqOff = [];
+  const oldN = oldPos === null ? 0 : oldPos.length;
+  const seqPos: usize[] = [];
+  const seqOff: usize[] = [];
   let k: usize = 0;
   let off: usize = 0;
-  let nextBp = oldPos.length > 0 ? oldPos[0] : MAX_ENTRIES;
+  let nextBp = oldN > 0 ? oldPos![0] : MAX_ENTRIES;
   let shifted = false;
   let w: usize = 0;
   for (let r: usize = 0; r < m.entryKeys.length; r++) {
     if (r == nextBp) {
-      off = oldOff[k];
+      off = oldOff![k];
       k++;
-      nextBp = k < oldPos.length ? oldPos[k] : MAX_ENTRIES;
+      nextBp = k < oldN ? oldPos![k] : MAX_ENTRIES;
       shifted = true;
     }
     if (m.entryValues[r] != null || (holdsNull(nullAs<V>()) && moved[r] != 0)) {
@@ -101,12 +108,12 @@ export function mapCompact<K, V>(m: Map<K, V>) {
       if (shifted) {
         // The first breakpoint is at position 0: the entries before m one kept their
         // positions, and with them offset 0.
-        if (w > 0 && m.seqPos.length == 0) {
-          m.seqPos.push(0);
-          m.seqOff.push(0);
+        if (w > 0 && seqPos.length == 0) {
+          seqPos.push(0);
+          seqOff.push(0);
         }
-        m.seqPos.push(w);
-        m.seqOff.push(r + off - w);
+        seqPos.push(w);
+        seqOff.push(r + off - w);
         shifted = false;
       }
       w++;
@@ -124,6 +131,13 @@ export function mapCompact<K, V>(m: Map<K, V>) {
   }
   arrayTruncate(m.entryKeys, w);
   arrayTruncate(m.entryValues, w);
+  if (seqPos.length == 0) {
+    m.seqPos = null;
+    m.seqOff = null;
+  } else {
+    m.seqPos = seqPos;
+    m.seqOff = seqOff;
+  }
   mapSeqTail(m, w, next);
   m.renumbers++;
   m.dead = 0;
@@ -190,9 +204,7 @@ export function mapAppend<K, V>(m: Map<K, V>, key: K, value: V, p: u64, s: i64) 
  * tombstones (the caller then sets the entries one by one).
  */
 export function mapCopyFrom<K, V>(dst: Map<K, V>, src: Map<K, V>): bool {
-  if (
-    src.dead != 0 || dst.entryKeys.length != 0 || dst.slots.length != 0 || dst.seqPos.length != 0
-  ) {
+  if (src.dead != 0 || dst.entryKeys.length != 0 || dst.slots.length != 0 || dst.seqPos !== null) {
     return false;
   }
   const n = src.entryKeys.length;

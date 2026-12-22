@@ -4,7 +4,9 @@
 
 use super::{Fail, PResult, Parser};
 use crate::ast::*;
-use crate::ast_names::{COMPLETION_PROMISE, NATIVE_COMPLETE_FN, NATIVE_COMPLETE_MODULE};
+use crate::ast_names::{
+    COMPLETION_PROMISE, NATIVE_COMPLETE_FN, NATIVE_COMPLETE_MODULE, NATIVE_THREADS_FN,
+};
 use crate::lexer::Tok;
 use velt_common::Span;
 
@@ -123,15 +125,19 @@ impl<'a> Parser<'a> {
     }
 
     /// `import { nativeCall as __nativeCall } from "velt/ffi/native_call"`, the function an async
-    /// C function's calls go through (velt_sema `collect/c_async.rs`). As
+    /// C function's calls go through (velt_sema `collect/c_async.rs`), and `nativeThreads as
+    /// __nativeThreads`, the size of the library's pool they pass it. As
     /// [`Self::import_meta_import`], not in the source.
-    pub(super) fn native_call_import(&self) -> Item {
-        self.hidden_import("nativeCall", NATIVE_CALL_FN, NATIVE_CALL_MODULE)
+    pub(super) fn native_call_imports(&self) -> [Item; 2] {
+        [
+            self.hidden_import("nativeCall", NATIVE_CALL_FN, NATIVE_CALL_MODULE),
+            self.hidden_import("nativeThreads", NATIVE_THREADS_FN, NATIVE_CALL_MODULE),
+        ]
     }
 
     /// `import { nativeComplete as __nativeComplete } from "velt/ffi/native_complete"` and the
     /// type its calls return (`CompletionPromise as __CompletionPromise`), for an async C function
-    /// with a `Completion<R>` (velt_sema `collect/c_async.rs`). As [`Self::native_call_import`].
+    /// with a `Completion<R>` (velt_sema `collect/c_async.rs`). As [`Self::native_call_imports`].
     pub(super) fn native_complete_imports(&self) -> [Item; 2] {
         let mut promise = self.hidden_import(
             "CompletionPromise",
@@ -149,9 +155,20 @@ impl<'a> Parser<'a> {
 
     /// `import { holdLease as __holdLease } from "velt/ffi/held_lease"`, a function an async C
     /// function's arguments of a type are held by for the call (`crate::CALL_HOLDS`, velt_sema
-    /// `collect/c_async.rs`). As [`Self::native_call_import`].
+    /// `collect/c_async.rs`). As [`Self::native_call_imports`].
     pub(super) fn call_hold_import(&self, hold: &crate::CallHold) -> Item {
         self.hidden_import(hold.name, hold.local, hold.module)
+    }
+
+    /// `import { type HeldPtr as __HeldPtr } from "velt/ffi/held_ptr"`, the type of the pointer
+    /// parameters of an async C function's wrapper that takes handles (#4977, velt_sema
+    /// `collect/c_async.rs`). As [`Self::native_call_import`].
+    pub(super) fn held_ptr_import(&self) -> Item {
+        let mut held = self.hidden_import("HeldPtr", crate::HELD_PTR_CLASS, crate::HELD_PTR_MODULE);
+        if let ItemKind::Import(i) = &mut held.kind {
+            i.names[0].type_only = true;
+        }
+        held
     }
 
     /// `import { name as alias } from "from"`, with an empty span at the start of the file.

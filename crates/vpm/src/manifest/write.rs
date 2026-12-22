@@ -117,6 +117,9 @@ pub(super) fn to_velt(m: &Manifest) -> String {
                     fields.push(format!("crate: {}", string_lit(dir)));
                 }
                 fields.extend(build_lists_velt(&lib.sources, &lib.defines, &lib.includes));
+                if let Some(n) = lib.threads {
+                    fields.push(format!("threads: {n}"));
+                }
                 if !lib.platforms.is_empty() {
                     let platforms = lib.platforms.iter().map(|(cond, p)| {
                         let mut fields = build_lists_velt(&p.sources, &p.defines, &p.includes);
@@ -138,6 +141,10 @@ pub(super) fn to_velt(m: &Manifest) -> String {
     if !m.allow_native.is_empty() {
         let names: Vec<String> = m.allow_native.iter().map(|n| n.to_source()).collect();
         fields.push(format!("allowNative: [{}]", names.join(", ")));
+    }
+    if !m.native_threads.is_empty() {
+        let sizes = (m.native_threads.iter()).map(|(lib, n)| format!("{}: {n}", key(lib)));
+        fields.push(format!("nativeThreads: {}", inline_object(sizes)));
     }
     if !m.ts_compat.is_empty() {
         let dirs: Vec<String> = m.ts_compat.iter().map(|d| string_lit(d)).collect();
@@ -277,6 +284,9 @@ pub(super) fn to_json(m: &Manifest) -> Value {
                         entry["crate"] = json!(dir);
                     }
                     build_lists_json(&mut entry, &lib.sources, &lib.defines, &lib.includes);
+                    if let Some(n) = lib.threads {
+                        entry["threads"] = json!(n);
+                    }
                     if !lib.platforms.is_empty() {
                         let platforms: Map<String, Value> = (lib.platforms.iter())
                             .map(|(cond, p)| {
@@ -300,6 +310,9 @@ pub(super) fn to_json(m: &Manifest) -> Value {
     if !m.allow_native.is_empty() {
         let entries = m.allow_native.iter().map(|n| n.to_json()).collect();
         out.insert("allowNative".into(), Value::Array(entries));
+    }
+    if !m.native_threads.is_empty() {
+        out.insert("nativeThreads".into(), json!(m.native_threads));
     }
     if !m.ts_compat.is_empty() {
         out.insert("tsCompat".into(), json!(m.ts_compat));

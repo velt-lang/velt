@@ -115,9 +115,13 @@ impl FnCx<'_, '_> {
     }
 
     /// A conversion out of a dynamic value was made here (`unbox_dynamic`): it may fail with a
-    /// `TypeError`, which a `catch` of this function takes (#4712). Counted in user modules only.
+    /// `TypeError`, which a `catch` of this function takes (#4712). Counted in user modules, and
+    /// in the std modules whose `catch` takes it (`CAST_CATCH_MODULES`, #5294).
     pub(crate) fn note_cast_fault(&mut self) {
-        if !self.cx.scopes[self.module].is_std {
+        let path = self.cx.modules[self.module].path.as_str();
+        if !self.cx.scopes[self.module].is_std
+            || velt_common::std_modules::CAST_CATCH_MODULES.contains(&path)
+        {
             self.f.cast_faults += 1;
         }
     }

@@ -184,10 +184,73 @@ export function watch(n: usize, task: usize): void {
     }
     return;
   }
+  listWatched(n, task);
+}
+
+/**
+ * `watch` of rejected node `n`: on task `task`'s list, after what the list holds that was claimed
+ * since (`claimedOff`). Out of line: `watch` is inlined where nodes finish, and a rejection is
+ * their rare path.
+ */
+@noInline
+function listWatched(n: usize, task: usize): void {
+  claimedOff(task);
   m.or32(n + nd.N_FLAGS, WATCHED);
   m.inc(n + nd.N_REFS);
   m.st(n + nd.N_UNHANDLED_NEXT, m.ld(task + t.T_UNHANDLED));
   m.st(task + t.T_UNHANDLED, n);
+}
+
+/**
+ * Takes off the front of task `task`'s list the nodes whose rejection is decided already, doing
+ * now what the checkpoint (`report`) would do with them and nothing else: one its owner claimed
+ * (`DELIVERED`: it awaited it), whose list reference goes; a shared one (`HUB_WATCHED`) whose hub
+ * a holder claimed (sched_share_watch.velt `claimedSince`); and a converted promise whose promise
+ * was handled through the one it stands for (sched_share_alias.velt `handledElsewhere`), whose
+ * result goes quietly, when its owner dropped it: listed by that drop (`dropResult`), which the
+ * checkpoint drops; or watched, then dropped (`DETACHED`), never handed over: nobody else holds
+ * it, and the checkpoint drops it so too, or lists it for the turn's end (`handedRejections`),
+ * whose decision finds it claimed (sched_node_handed.velt `claimed`) and drops it so as well.
+ * A task that never drains its microtasks, a loop awaiting settled promises, would otherwise keep
+ * every rejection it handled, and what it holds, until it ends (#1682), as Node doesn't: it
+ * forgets a rejection once a handler is attached. The usual shape (made, rejected, handled) leaves
+ * its nodes at the front, so this stays O(1) per watch; a node further in waits for the
+ * checkpoint as before.
+ */
+export function claimedOff(task: usize): void {
+  const claimed = nd.DELIVERED | WATCHED;
+  const decided = claimed | tr.HANDED_OVER | sw.HUB_WATCHED;
+  const dropped = WATCHED | nd.DETACHED;
+  let h = m.ld(task + t.T_UNHANDLED);
+  while (h !== 0 && (h & jn.KEPT) === 0) {
+    const fl = m.load32(h + nd.N_FLAGS);
+    const own = (fl & decided) === claimed;
+    const hub = !own && (fl & sw.HUB_WATCHED) !== 0 && sw.claimedSince(h);
+    // Listed by its owner's drop (`dropResult`), never watched: the checkpoint drops it whatever
+    // else it says.
+    const kept = (fl & (WATCHED | sw.HUB_WATCHED)) === 0;
+    const quiet =
+      !own &&
+      !hub &&
+      (kept || (fl & (decided | nd.DETACHED | HANDLED)) === dropped) &&
+      al.handledElsewhere(h);
+    if (!own && !hub && !quiet) {
+      return;
+    }
+    m.st(task + t.T_UNHANDLED, m.ld(h + nd.N_UNHANDLED_NEXT));
+    m.st(h + nd.N_UNHANDLED_NEXT, 0);
+    if (hub) {
+      sw.unwatched(h);
+    } else {
+      m.and32(h + nd.N_FLAGS, ~WATCHED);
+    }
+    if (quiet) {
+      m.or32(h + nd.N_FLAGS, nd.DELIVERED);
+      dropNow(h, 0);
+    }
+    nd.release(h);
+    h = m.ld(task + t.T_UNHANDLED);
+  }
 }
 
 /** Is watched node `n`'s rejection still nobody's at the checkpoint (or was it dropped since)? */

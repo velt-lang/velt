@@ -667,7 +667,8 @@ impl FnLower<'_, '_> {
         let any = self.cx.any_ty();
         self.drop_glue(p.clone(), any);
         self.assign(out.clone(), Rvalue::Use(kept));
-        self.goto(done);
+        let made = self.new_block();
+        self.goto(made);
         self.switch_to(miss);
         let arg = self.addr(p.clone());
         let src = Place::local(self.temp(Ty::Ptr));
@@ -689,7 +690,43 @@ impl FnLower<'_, '_> {
         self.assign(slot, Rvalue::Use(word));
         self.array_view_put(Construct::View, key, tyn, Operand::Copy(r.clone()));
         self.assign(out.clone(), Rvalue::Use(Operand::Copy(r)));
+        self.goto(made);
+        self.switch_to(made);
+        if self.cast_error_caught() && self.cx.view_record_value(ty).is_some() {
+            self.record_view_checked(out, p, ty);
+        }
         self.goto(done);
+    }
+
+    /// After the typed view at `view` (of the view type `ty`, which took the `any` at `p`) is made
+    /// by a conversion whose `TypeError` a `catch` takes (`cast_error_caught`): the source's values
+    /// converted once (`recordViewCheck`), and the first that is not a value its conversion's
+    /// `TypeError` (#5294), where a read's came from std's view code, past that `catch`.
+    fn record_view_checked(&mut self, view: &Place, p: &Place, ty: TyId) {
+        let Some(vt) = self.cx.view_record_value(ty) else {
+            return;
+        };
+        let word = Operand::Copy(self.field_place(view, ty, VIEW_FIELD));
+        let src = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(word, Ty::Ptr));
+        let msg = hooks::record_view_check(self, [vt], ty::RecordViewSource::arg(src))
+            .emit(self)
+            .place();
+        let tag = self.any_tag_of(Operand::Copy(proj(&msg, Proj::Field(1))));
+        let undef = cint(super::any::TAG_UNDEFINED as i128, Ty::U64);
+        let ok = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, undef));
+        let (fine, failed) = (self.new_block(), self.new_block());
+        self.branch(ok, fine, failed);
+        self.switch_to(failed);
+        // The view holds the `any` it took (or it was released for a live view): it goes with
+        // the view, not as the conversion's.
+        let held = (self.cast_fail.drop).take_if(|(q, _)| q == p);
+        self.drop_glue(view.clone(), ty);
+        self.cast_failed_with(msg.clone());
+        self.cast_fail.drop = held.or(self.cast_fail.drop.take());
+        self.switch_to(fine);
+        // An `undefined` given back as `any` may still hold a block of its own.
+        let any = self.cx.any_ty();
+        self.drop_glue(msg, any);
     }
 
     /// The number std's table keys the live views of the view type `ty` by. An object has a live

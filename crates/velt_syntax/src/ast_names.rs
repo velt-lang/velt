@@ -31,6 +31,11 @@ pub const SUPPRESSED_ERROR_MODULE: &str = velt_common::std_specifier!(lang_suppr
 /// under it into a module that declares one, and sema writes the function as a call of it.
 pub const NATIVE_CALL_FN: &str = "__nativeCall";
 
+/// The local name of `nativeThreads` (#2187 step 6b), imported with [`NATIVE_CALL_FN`] from
+/// [`NATIVE_CALL_MODULE`]: the most threads the library's pool runs as the manifests set it, which
+/// sema passes to `nativeCall`.
+pub const NATIVE_THREADS_FN: &str = "__nativeThreads";
+
 /// The std module that exports `nativeCall`.
 pub const NATIVE_CALL_MODULE: &str = velt_common::std_specifier!(ffi_native_call);
 
@@ -90,6 +95,41 @@ pub fn call_hold(t: &crate::ast::TypeExpr) -> Option<&'static CallHold> {
             CALL_HOLDS.iter().find(|h| h.ty == name)
         }
         _ => None,
+    }
+}
+
+/// The local name of velt/ffi's `HeldPtr<T>`, the type of a pointer parameter of an async C
+/// function's wrapper that takes handles (#4977, velt_sema `collect/c_async.rs`): the parser
+/// imports it from [`HELD_PTR_MODULE`] into a module that declares an async C function with a
+/// parameter [`held_ptr_param`] finds.
+pub const HELD_PTR_CLASS: &str = "__HeldPtr";
+
+/// The std module that exports `HeldPtr`.
+pub const HELD_PTR_MODULE: &str = velt_common::std_specifier!(ffi_held_ptr);
+
+/// The pointee of a parameter written `t`, when it is written `Ptr<T>` (`ffi.Ptr<T>`), and
+/// whether it is written `Ptr<T> | null`: the parameters an async C function's call may be given
+/// a `NativeHandle<T>` for (#4977). By the type's name, as [`call_hold`]: sema checks the type the
+/// name means.
+pub fn held_ptr_param(t: &crate::ast::TypeExpr) -> Option<(&crate::ast::TypeExpr, bool)> {
+    use crate::ast::TypeExprKind as K;
+    fn ptr(t: &crate::ast::TypeExpr) -> Option<&crate::ast::TypeExpr> {
+        match &t.kind {
+            crate::ast::TypeExprKind::Named { path, args }
+                if args.len() == 1 && path.last()?.name == "Ptr" =>
+            {
+                args.first()
+            }
+            _ => None,
+        }
+    }
+    match &t.kind {
+        K::Union(ts) if ts.len() == 2 => match (&ts[0].kind, &ts[1].kind) {
+            (_, K::Null) => ptr(&ts[0]).map(|p| (p, true)),
+            (K::Null, _) => ptr(&ts[1]).map(|p| (p, true)),
+            _ => None,
+        },
+        _ => ptr(t).map(|p| (p, false)),
     }
 }
 

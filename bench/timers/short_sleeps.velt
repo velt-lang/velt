@@ -1,0 +1,28 @@
+// A worker that sleeps often and briefly: 64 tasks each wait 1 ms 100 times, so the worker parks
+// in its reactor with a short timeout thousands of times (std/lang/hooks/sched_park.velt `park`).
+// For std A/Bs of the park path (bench/std_ab.sh, with THREADS=1 or more): instructions per park.
+import { delay } from "velt/time";
+
+const TASKS = 64;
+const SLEEPS = 100;
+
+async function sleeper(id: i64): Promise<i64> {
+  let n: i64 = 0;
+  for (let i = 0; i < SLEEPS; i++) {
+    await delay(1);
+    n += id;
+  }
+  return n;
+}
+
+async function main() {
+  const all: Promise<i64>[] = [];
+  for (let t: i64 = 0; t < TASKS; t++) {
+    all.push(sleeper(t));
+  }
+  let sum: i64 = 0;
+  for (const v of await Promise.all(all)) {
+    sum += v;
+  }
+  console.log(sum);
+}

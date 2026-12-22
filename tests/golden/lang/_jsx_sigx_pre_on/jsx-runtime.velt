@@ -1,0 +1,13 @@
+// The sigx-shaped runtime with its precompile exports (`jsxTemplate`, `jsxEscape`, `jsxAttr`,
+// `jsxSoleChild` and the constants): host elements are compiled into template strings.
+export { jsx, jsxs, Fragment } from "../_jsx_sigx_pre/impl";
+export type { VNode } from "../_jsx_sigx_pre/impl";
+export {
+  jsxTemplate,
+  jsxEscape,
+  jsxAttr,
+  jsxSoleChild,
+  jsxTextSeparator,
+  jsxSoleEmpty,
+  jsxRuntimeAttributes,
+} from "../_jsx_sigx_pre/impl";

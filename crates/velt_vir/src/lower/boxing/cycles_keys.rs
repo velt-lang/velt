@@ -114,7 +114,7 @@ impl Cx<'_> {
 
     /// Record that a table of interface `iface` was built for the concrete type `t`.
     pub(in crate::lower) fn note_iface_impl(&mut self, iface: DefId, index: u32, t: TyId) {
-        // Read by the cycle analysis on every build (`Boxing::cycles`) and, in a program with
+        // Recorded always, read by the cycle analysis (`Boxing::cycles`) and, in a program with
         // weak references, by the trace glue of interface values (glue/trace.rs).
         self.facts.iface_impls.insert((iface, index, t));
     }
@@ -123,7 +123,7 @@ impl Cx<'_> {
 impl FnLower<'_, '_> {
     /// Record that closure `def` is made here, its value of type `ty` (before substitution).
     pub(in crate::lower) fn note_closure_env(&mut self, def: DefId, ty: TyId) {
-        // Read by the cycle analysis on every build (`Boxing::cycles`) and, in a program with
+        // Recorded always, read by the cycle analysis (`Boxing::cycles`) and, in a program with
         // weak references, by the trace glue of function values (glue/trace_env.rs). Recording
         // reports nothing: a type its substitution cannot reduce (#943, an error only where code
         // needs it) files the environment with the generic closures, which every function value
