@@ -138,6 +138,20 @@ function dispatch(out: Output, model: Model, id: i64, hook: bool, w: Walk): bool
     out.line(`if (recordViewIs(${v})) { return ${call}; }`);
     return false;
   }
+  if (t.kind == "record" && t.mayBeProxy) {
+    // One of a proxy with other values: what its traps give, their errors kept.
+    const call = walkCall(out, model, id, hook, "plain", w.key, w.raw, w, w.depth);
+    out.line(`if (recordViewIs(${v})) {`);
+    out.line(`let plain = ${v};`);
+    out.line(`try {`);
+    out.line(`plain = ${v}[RECORD_JSON]();`);
+    out.line(`} catch (e) {`);
+    out.line(`jsonWalkThrew(e, false);`);
+    out.line(`}`);
+    out.line(`return ${call};`);
+    out.line(`}`);
+    return false;
+  }
   const classLike = t.kind == "object" || t.kind == "struct" || t.kind == "class";
   if (!classLike && !writesEmpty(t) && t.kind != "date" && t.kind != "opaque") {
     return false;

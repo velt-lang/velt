@@ -171,6 +171,7 @@ mod promise_copies;
 pub mod property_order;
 mod readonly;
 mod record_keys;
+pub mod record_traps;
 mod recursive_aliases;
 mod recursive_unions;
 mod replaced_holders;

@@ -49,7 +49,8 @@ export class JSON {
   /**
    * JS `JSON.stringify`: no whitespace, fields in declaration order, null optional fields omitted.
    * What JS throws for a value (a circular structure, a bigint, an error of its `toJSON` or a
-   * getter), a `catch` in the calling function takes; elsewhere it ends the program.
+   * getter), a `catch` in the calling function takes; elsewhere it ends the program. What a
+   * proxy's trap throws leaves the calling function, as from a read of the proxy.
    */
   static stringify<T>(value: T): string {
     const w = new StringBuilder();
