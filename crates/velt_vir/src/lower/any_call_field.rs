@@ -55,7 +55,8 @@ impl FnLower<'_, '_> {
         }
         let (data, desc) = self.any_parts(Operand::Copy(held.clone()), any);
         let mut args = vec![data];
-        args.extend([argv, argc, out].map(|l| Operand::Copy(Place::local(l))));
+        let n = self.awaited_count(argc, true);
+        args.extend([argv, n, out].map(|l| Operand::Copy(Place::local(l))));
         let params = vec![Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
         let st = self.any_slot(desc, SLOT_APPLY, args, params);
         let st = self.rvalue_temp(Ty::U8, Rvalue::Use(st));

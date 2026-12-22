@@ -40,6 +40,15 @@ async function main(): Promise<void> {
   };
   note("e");
   console.log("got " + (await pass(f(5))));
+  // Each body starts at its call in the callback, not once `Promise.all` waits.
+  const all = await Promise.all(
+    [6, 7].map((n): Promise<number> => {
+      const p = f(n) as Promise<number>;
+      console.log("mapped " + n);
+      return p;
+    }),
+  );
+  console.log(all.join());
   const none: any = async (): Promise<string> => "none";
   const missing: any = async (a?: number, b?: number): Promise<string> => `${a} ${b}`;
   console.log(await none(), await missing(1), await missing());

@@ -20,6 +20,13 @@ passed
 tick e
 out 5
 got 50
+in 6
+mapped 6
+in 7
+mapped 7
+out 6
+out 7
+60,70
 none 1 undefined undefined undefined
 boom
 caught Error: b

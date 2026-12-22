@@ -570,7 +570,6 @@ impl FnLower<'_, '_> {
             return self.any_record_call((data, key, argv, argc, out), ty);
         }
         let outp = self.any_out(out);
-        // A record's function values (later).
         let adt = self
             .plain_adt(ty)
             .filter(|_| self.prelude_record(ty).is_none());
@@ -578,7 +577,8 @@ impl FnLower<'_, '_> {
             self.any_drop_args(argv, 0, argc);
             return self.ret_status(ST_UNSUPPORTED);
         };
-        self.any_subclass_dispatch(Glue::AnyCall, ty, d, &[data, key, argv, argc, out]);
+        let n = self.awaited_count_to_subclass(argc, d);
+        self.any_subclass_dispatch(Glue::AnyCall, ty, d, &[data, key, argv, n, out]);
         self.any_class_call((data, key, argv, argc), (ty, d), &outp);
         let vp = self.any_value_place(data, ty);
         let fields = self.member_fields(d);
@@ -620,8 +620,8 @@ impl FnLower<'_, '_> {
                 let held = Place::local(self.copy_to_temp(v, vt));
                 let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), fty);
                 self.this_fn_method_call((&held, fty, &fd, &fdesc), (data, argv, argc, out), ty);
-                let a = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
-                let a = vec![fd, a[0].clone(), a[1].clone(), a[2].clone()];
+                let (n, mut a) = (self.awaited_count(argc, true), vec![fd]);
+                a.extend([argv, n, out].map(|l| Operand::Copy(Place::local(l))));
                 let p = vec![Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
                 let st = self.any_slot(fdesc, SLOT_APPLY, a, p);
                 self.drop_glue(held, fty);

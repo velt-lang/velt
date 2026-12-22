@@ -5,8 +5,9 @@
 //!
 //! The call site knows; the callee's slot boxes the promise. So the site sets [`AWAITED`] in the
 //! argument count it passes, and the slots of a program with an `await` of an `any` take it off
-//! first and look at it only where they box a promise. A slot that calls another (a proxy's, a
-//! field's function, a subclass's) passes the count without it: that one starts the promise.
+//! first and look at it only where they box a promise. A slot whose whole work is a call of another
+//! one (of the function an `any` field holds, of a subclass) hands it on ([`awaited_count`]); any
+//! other (a proxy's) passes the count without it, and that one starts the promise.
 
 use velt_common::std_hooks::{hook_index, HOOKS};
 use velt_sema::hir::{self, ExprKind as K, Intrinsic as I, StmtKind as S, TyId};
@@ -47,7 +48,7 @@ impl FnLower<'_, '_> {
         else {
             return false;
         };
-        let K::Await(p) = &converted(v).kind else {
+        let Some(p) = awaited(v) else {
             return false;
         };
         let K::Call {
@@ -83,6 +84,30 @@ impl FnLower<'_, '_> {
         );
     }
 
+    /// The argument count for a slot this one hands its call on to: `argc` ([`take_awaited`]
+    /// took the bit off it) with the bit it came with; `argc` itself unless `handed` on at all.
+    ///
+    /// [`take_awaited`]: Self::take_awaited
+    pub(super) fn awaited_count(&mut self, argc: vir::Local, handed: bool) -> vir::Local {
+        let Some(awaited) = self.awaited_result.clone().filter(|_| handed) else {
+            return argc;
+        };
+        let n = Place::local(self.temp(Ty::U64));
+        let count = Operand::Copy(Place::local(argc));
+        self.assign(n.clone(), Rvalue::Binary(BinOp::BitOr, count, awaited));
+        n.local
+    }
+
+    /// [`Self::awaited_count`] for the slots of `d`'s subclasses, `argc` for a class with none.
+    pub(super) fn awaited_count_to_subclass(
+        &mut self,
+        argc: vir::Local,
+        d: hir::DefId,
+    ) -> vir::Local {
+        let handed = self.cx.has_subclasses(d);
+        self.awaited_count(argc, handed)
+    }
+
     /// The promise `v` of type `t`, a call's result being boxed, is started unless the call is
     /// awaited at once (module docs); nothing for a `t` that is no promise.
     pub(super) fn start_boxed_promise(&mut self, v: &Operand, t: TyId) {
@@ -100,6 +125,26 @@ impl FnLower<'_, '_> {
         self.start_promise(v, t);
         self.goto(done);
         self.switch_to(done);
+    }
+}
+
+/// What `v` awaits, when it is an `await`: also one among the program's top-level statements, a
+/// block that marks where it waits (velt_sema `top_level_await.rs`: `{ topLevelAwaitAt(site);
+/// await p }`, or `{ …; let v = await p; topLevelAwaitAt(outer); v }`).
+fn awaited(v: &hir::Expr) -> Option<&hir::Expr> {
+    match &converted(v).kind {
+        K::Await(p) => Some(p),
+        K::Block(b) => {
+            let stmts = b.stmts.iter().filter_map(|s| match &s.kind {
+                S::Let { init: Some(e), .. } | S::Expr(e) => Some(e),
+                _ => None,
+            });
+            (stmts.chain(b.value.as_deref())).find_map(|e| match &e.kind {
+                K::Await(p) => Some(&**p),
+                _ => None,
+            })
+        }
+        _ => None,
     }
 }
 
