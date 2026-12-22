@@ -164,9 +164,15 @@ impl Printer<'_> {
                 out
             }
             TypeExprKind::Array(elem) => format!("{}[]", self.ty_operand(elem)),
-            TypeExprKind::Tuple(elems) => {
+            TypeExprKind::Tuple { elems, readonly } => {
+                // `[X, ...T[]]` is a type only as a `readonly` one (#4885).
+                let rest = |e: &TypeExpr| matches!(e.kind, TypeExprKind::TupleRest(_));
+                let ro = match *readonly && elems.iter().any(rest) {
+                    true => "readonly ",
+                    false => "",
+                };
                 let elems: Vec<String> = elems.iter().map(|e| self.ty(e)).collect();
-                format!("[{}]", elems.join(", "))
+                format!("{ro}[{}]", elems.join(", "))
             }
             TypeExprKind::Function {
                 params,

@@ -1,0 +1,12 @@
+A:6:4 B:0:1 C:4:2
+2 1
+a.. 2,4,6,20 4
+a 1.5 2 [ 2, 3 ]
+string number number number
+4 1-2-3 2
+SPREAD:24:4 9
+x 1 1
+y 0 0
+spread 3 24
+p [ 'q', 'r' ] pr
+4 true 2

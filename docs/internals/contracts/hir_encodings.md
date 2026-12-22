@@ -1437,6 +1437,18 @@ expected, #943). A part that is itself a tuple or a
 `TupleRest` is flattened when sema makes the type (`[X, ...[P, ...B]]` is `[X, P, ...B]`), so
 lowering never sees one `TupleRest` inside another as its part.
 
+At an array part (`A = T[]`) it reduces to the tuple with an array rest `readonly [X, ...T[]]`
+(#4885), which for lowering is `U[]`, `U` the union of `X` and `T`: sema erases it with the other
+read-only arrays, and reads an element by its position in concrete code as an `Index` with the
+checked assertion to the position's type. Lowering reads the generic body's `Field` the same way: an
+`Index` at the field's index, then, where the element type is wider than `X`, `UnwrapSome` and
+`UnwrapVariant` to `X`, which test the value (velt_vir lower/tuple_rest_array.rs). Sema refuses an
+instantiation whose `X` is no member of `U`. An assignment to the `Field` itself is an instance
+error (`Cx::instance_errors`); one to a part of the element reaches the caller's value.
+Two such tuples with one `U` are one type argument for lowering: a deferred type that reduces
+differently at them (`R[0]`) would need two entries in `Program::type_ops`, and sema refuses the
+program (velt_sema `array_rest/instances.rs`).
+
 `TyOp::ErrSite(n)` (no arguments) exists only while sema checks bodies: an error-set variable
 that sema solves once after every body is checked (issue #1154). It is the error type of the
 function type written without `throws` at site #n, or the rejection type of a `Promise<T>`
@@ -2136,6 +2148,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   or a view sent to another task is a plain record (field 4 zero).
   Identity: std's table of object views (rt_abi.md "Views"), keyed by the source object's
   address with bit 0 set; the view's drop removes its entry and releases the source.
+  An error that a source's trap or getter throws during a view operation is uncaught (#5424;
+  Node's `catch` takes it): the intrinsics are in std's `Record` methods, which throw nothing,
+  and lowering calls their hooks as glue. Routing it needs per-instance throws for those methods
+  in view types, so that other record types' reads stay non-throwing and no `throws` clause
+  gains an error.
 - Tuple views (#3055, velt_vir `lower/tuple_view.rs`, std/lang/hooks/tuple_view.velt;
   additive): the tuple types that `AnyTo` targets in the program's own code, and the tuple types
   among their elements, are boxed *tuple view types*. Sema writes an existing tuple used where a

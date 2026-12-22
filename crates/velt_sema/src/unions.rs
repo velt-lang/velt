@@ -202,7 +202,10 @@ impl Ctx<'_> {
             return self.flatten_member(p, out, nothing);
         }
         match self.union_members(t) {
-            Some(ms) => out.extend(ms),
+            Some(ms) => {
+                self.type_level.open_union |= ms.is_empty();
+                out.extend(ms);
+            }
             None => out.push(t),
         }
     }

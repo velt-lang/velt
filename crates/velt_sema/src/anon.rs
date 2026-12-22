@@ -179,9 +179,7 @@ impl Ctx<'_> {
         }
         let c = |cx: &mut Self, x: TyId| cx.canon_depth(x, depth + 1);
         // A read-only array stays one (its kind is its array's: `Types::readonly_array`).
-        if let (true, &TyKind::Array(e)) = (self.ty.is_readonly_array(t), self.ty.kind(t)) {
-            let e = c(self, e);
-            let out = self.ty.readonly_array(e);
+        if let Some(out) = self.map_readonly(t, &mut { c }) {
             self.memo_canon(t, out);
             return out;
         }

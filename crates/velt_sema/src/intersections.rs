@@ -254,6 +254,8 @@ impl Ctx<'_> {
                 }
                 TyKind::Adt(d, args.iter().map(|a| m(self, *a)).collect())
             }
+            // It names no type parameters (`crate::array_rest`).
+            TyKind::Array(_) if self.ty.array_rest_of(t).is_some() => return t,
             TyKind::Array(e) => TyKind::Array(m(self, e)),
             TyKind::Map(a, b) => TyKind::Map(m(self, a), m(self, b)),
             TyKind::Tuple(ts) => TyKind::Tuple(ts.iter().map(|a| m(self, *a)).collect()),

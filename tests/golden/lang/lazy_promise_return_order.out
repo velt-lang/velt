@@ -1,0 +1,65 @@
+start awaited
+end awaited
+awaited
+start twice
+end twice
+twice
+start kept
+after kept
+end kept
+start dropped
+after dropped
+end dropped
+pick a
+start a
+end a
+pick b
+start b
+end b
+a b
+pick c
+start c
+after pick
+end c
+start guarded
+finally guarded
+after guarded
+end guarded
+start m1
+start m2
+after map
+end m1
+end m2
+start res
+after resolve
+end res
+start field
+after field
+end field
+start all1
+start all2
+end all1
+end all2
+all1,all2
+start arrow
+after arrow
+end arrow
+start m
+after load
+end m
+m
+start sub m
+after load
+end sub m
+sub m
+start vf
+end vf
+vf
+start any
+after any
+end any
+start f1
+caught bad f1
+start f2
+after failing
+caught bad f2

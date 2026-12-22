@@ -1,5 +1,6 @@
 // http-server's connection read buffer (http1/parser.velt) over a real socket: it grows while
 // input fills it and goes back to its first size once the connection waits idle.
+import { byteClasses } from "../src/http1/head_parser";
 import { Parser } from "../src/http1/parser";
 import { connect, listen, TcpStream } from "velt/net";
 import { describe, expect, it } from "velt/test";
@@ -33,7 +34,7 @@ describe("a connection's read buffer", () => {
     const l = await listen("127.0.0.1:0");
     const client = await connect(`127.0.0.1:${l.port}`);
     const server = await l.accept();
-    const p = new Parser(16384, 1 << 30, 100);
+    const p = new Parser(16384, 1 << 30, 100, shared(byteClasses()));
     // The first read takes the buffer (none came yet).
     expect(p.readFrom(server)).toBe(0);
     const first = p.buf.length as i64;
@@ -62,7 +63,7 @@ describe("a connection's read buffer", () => {
     const l = await listen("127.0.0.1:0");
     const client = await connect(`127.0.0.1:${l.port}`);
     const server = await l.accept();
-    const p = new Parser(16384, 1 << 30, 100);
+    const p = new Parser(16384, 1 << 30, 100, shared(byteClasses()));
     // The first read takes the buffer (none came yet).
     expect(p.readFrom(server)).toBe(0);
     const first = p.buf.length as i64;

@@ -11,6 +11,8 @@ import { delay } from "velt/time";
 import { WebSocketKeepAlive } from "velt/net/websocket";
 import { H2Options, h2Options } from "./h2/options";
 import { connection, HEADERS_MS, IDLE_MS, Limits, REQUEST_MS } from "./http1/connection";
+import { byteClasses } from "./http1/head_parser";
+import { HeadParts } from "./http1/head_parts";
 import { HttpRequest } from "./request";
 import { HttpResponse } from "./response";
 import { HttpServeOptions, MAX_BODY } from "./serve_options";
@@ -162,6 +164,8 @@ async function serveOn<E>(
       requestMs: (opts.requestTimeout ?? REQUEST_MS) as i64,
       maxHeaders: maxHeaders,
       webSockets: webSockets,
+      parts: shared(new HeadParts()),
+      classes: shared(byteClasses()),
     } as Limits);
   if (dev != null) {
     const closing = spawn(closeWhen(stopped, listener));

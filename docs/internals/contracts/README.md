@@ -181,6 +181,12 @@ the crate. The same inputs give the same modules, diagnostics and order for ever
   initializers take an assignment expression, and in `a[i, j]` the commas separate keys. The AST
   encoding's version (`AST_FORMAT`) is `0x12` with it (variant 29). Sema lowers it to a HIR `Block`.
 
+## Read-only tuple types (AST change, #4885)
+- `TypeExprKind::Tuple { elems, readonly }` (it was `Tuple(Vec<TypeExpr>)`): `readonly` is whether
+  `readonly` is written before the `[`. Only a tuple type with an array rest (`readonly [X,
+  ...T[]]`, velt_sema `array_rest`) reads it; one of a fixed length is the same type with and
+  without it. The AST encoding's version (`AST_FORMAT`) is `0x14` with it.
+
 ## Host functions (additive AST, HIR and VIR extension, #1735)
 - Decorators (`ast.rs`, https://github.com/velt-lang/velt/issues/2203): `Decorator { expr, span }`
   on `FnSig`, `Param`, `Field`, `TypeDecl` and `EnumDecl` (`decorators`, empty without any), and
