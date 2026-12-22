@@ -474,14 +474,19 @@ impl Plan {
             Veltc::All => parts.push("package(veltc)".into()),
             Veltc::Some(binaries) => {
                 let mut kinds = vec!["kind(lib)".to_string(), "kind(bin)".to_string()];
-                // The coding standards (file sizes) are cheap and cover every crate.
-                kinds.push("binary(standards)".into());
                 kinds.extend(binaries.iter().map(|b| format!("binary({b})")));
                 parts.push(format!("(package(veltc) & ({}))", kinds.join(" | ")));
             }
         }
         if parts.is_empty() {
             return None;
+        }
+        // The tests that compare the repository's files with lists (which tests use a package,
+        // file sizes, budgets) run with any others: a file added anywhere can break one, and no
+        // changed crate says so (a new test naming a package broke a merge train of ten that
+        // way). They take under a minute. The other OSes' subset leaves them to Linux.
+        if !self.os_subset {
+            parts.extend(REPOSITORY_TESTS.iter().map(|t| t.to_string()));
         }
         Some(format!("({}) - {excluded}", parts.join(" | ")))
     }
@@ -674,6 +679,9 @@ impl Plan {
         out
     }
 }
+
+/// The tests, as nextest filters, that read files all over the repository ([`Plan::filterset`]).
+const REPOSITORY_TESTS: &[&str] = &["package(xtask)", "binary_id(veltc::standards)"];
 
 enum Effect {
     Everything,
