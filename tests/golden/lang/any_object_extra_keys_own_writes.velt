@@ -1,0 +1,58 @@
+// Where an object converted from `any` differs from Node's, in which it is the source itself
+// (#5360): a conversion copies the fields its type has, and a key its type lacks that is written
+// or deleted through the converted object is its own from then on, the source keeping its value;
+// a source's method runs on the source. An object sent to another task shares nothing with the sender's source. No Node twin:
+// Node prints the source's value in each.
+
+type P = { a: number; name?: string };
+
+function back(x: P): any {
+  return x;
+}
+
+function show(label: string, g: any): void {
+  console.log(label, g.a, g.name, g.b, "b" in g, "zz" in g);
+}
+
+// The source's and the converted object's writes.
+const src: any = { a: 1, name: "first name, on the heap", b: "an extra value on the heap" };
+const x = back(src);
+src.b = "written to the source";
+src.a = 10;
+show("source written", x);
+x.b = "written through the object";
+show("object written", x);
+show("source after", src);
+const y = back(src);
+delete y.b;
+show("object deleted", y);
+show("source after", src);
+const z = back(src);
+z.zz = 5;
+console.log("added", z.zz, "zz" in src, z.b);
+
+// A method of the source.
+const f = back({
+  a: 6,
+  n: 0,
+  twice() {
+    this.n++;
+    return this.a * 2;
+  },
+} as any);
+f.a = 7;
+console.log(f.a, f.twice(), f.twice(), f.n);
+
+// Sent to another task, which has a copy of its own.
+async function use(p: P): Promise<string> {
+  const v: any = p;
+  v.a = 100;
+  const had = v.b;
+  v.b = "changed there";
+  return `${had} ${v.b}`;
+}
+const s: any = { a: 1, b: "for a task, on the heap" };
+const sent: P = s;
+const job = spawn(use(sent));
+s.b = "changed here";
+console.log(await job, s.b, back(sent).b);

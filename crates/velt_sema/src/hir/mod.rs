@@ -332,7 +332,7 @@ pub struct Program {
     /// word, a nullable reference to std's `ExtraKeys` (std/lang/hooks/extra_keys.velt), which
     /// a conversion fills with the source's other keys and the `any` slots read. Additive.
     pub extra_keys: Vec<DefId>,
-    /// The object types the program holds as `any`, which objects of those types may be
+    /// The object and record types the program holds as `any`, which objects of those types may be
     /// converted from; empty when `extra_keys` is.
     pub extra_sources: Vec<TyId>,
     /// The impls of `extend … implements I` blocks (by index into `impls`) with the bounds on

@@ -20,7 +20,8 @@ pub(crate) struct KeySources {
     open: bool,
     /// The object and class types held, whose objects have their fields' keys.
     shapes: FxHashSet<DefId>,
-    /// The object types among them (not classes) whose fields are all their keys, sorted.
+    /// The object types among them (not classes) whose fields are all their keys, and the
+    /// record types, sorted.
     pub(crate) objects: Vec<TyId>,
     /// The keys the program writes through `any` by name.
     written: FxHashSet<String>,
@@ -158,6 +159,7 @@ impl KeySources {
                     } else if let Some(a) = cx.adt(d) {
                         if a.name == "Record" || a.name.ends_with("::Record") {
                             out.open = true;
+                            out.objects.push(t);
                             continue;
                         }
                         // Node lists no keys for std's classes, whose fields are its own.
