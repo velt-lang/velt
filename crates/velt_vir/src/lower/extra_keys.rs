@@ -211,24 +211,26 @@ impl FnLower<'_, '_> {
         e
     }
 
-    /// The address of the string std's hooks take a type's field names in, each followed by a
-    /// NUL.
-    fn own_names(&mut self, names: &[String]) -> Operand {
-        let own: String = names.iter().map(|n| format!("{n}\0")).collect();
-        let own = self.str_lit(&own);
-        self.operand_addr(own, Ty::Agg(crate::vir::STR_AGG))
-    }
-
-    /// [`Self::own_names`] of the object type `ty`, in the order its objects list them.
-    fn own_names_of(&mut self, ty: TyId) -> Operand {
+    /// The names of the fields of the object type `ty`, in the order its objects list them: a new
+    /// `string[]`, which the caller drops.
+    fn own_names(&mut self, ty: TyId) -> Place {
         let names: Vec<String> = match self.plain_adt(ty) {
             Some((d, _)) => (self.cx.adt_def(d).fields.iter())
                 .map(|f| f.name.clone())
                 .collect(),
             None => vec![],
         };
-        let listed = self.listed_names(ty, &names);
-        self.own_names(&listed)
+        let str_ = self.cx.str_ty();
+        let sa = self.cx.intern(TyKind::Array(str_));
+        let v = self.with_capacity(cint(names.len() as i128, Ty::U64), sa);
+        let vt = self.cx.ty(sa);
+        let out = Place::local(self.copy_to_temp(v, vt));
+        let arr = self.content(&out, sa);
+        for n in self.listed_names(ty, &names) {
+            let n = self.str_lit(&n);
+            self.push_value(&arr, str_, n);
+        }
+        out
     }
 
     /// Look `key` up among the extra keys of the object at `data` of type `ty`: the current
@@ -379,22 +381,23 @@ impl FnLower<'_, '_> {
         let str_ = self.cx.str_ty();
         let sa = self.cx.intern(TyKind::Array(str_));
         let vt = self.cx.ty(sa);
-        let own = self.own_names_of(ty);
-        let had = match vt {
-            Ty::Ptr => Operand::Copy(have.clone()),
-            _ => self.addr(have.clone()),
-        };
+        let own = self.own_names(ty);
+        let [names, had] = [&own, have].map(|p| match vt {
+            Ty::Ptr => Operand::Copy(p.clone()),
+            _ => self.addr(p.clone()),
+        });
         let all = Place::local(self.temp(vt));
         self.push_scope(ScopeKind::Block);
         hooks::extra_key_names(
             self,
             Construct::ExtraKeys,
             ty::ExtraKeys::arg(e),
-            ty::Str::arg(own),
+            ty::Array::<ty::Str>::arg(names),
             ty::Array::<ty::Str>::arg(had),
         )
         .emit_to(self, all.clone());
         self.pop_scope();
+        self.drop_glue(own, sa);
         self.drop_glue(have.clone(), sa);
         self.assign(have.clone(), Rvalue::Use(Operand::Copy(all)));
     }
