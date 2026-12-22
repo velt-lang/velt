@@ -28,7 +28,9 @@ use crate::hir::{Block, Callee, DefId, Expr, ExprKind as E, PassMode, TyId, TyKi
 use crate::visit::{self, VisitMut};
 
 use super::iteration::contains;
-use super::stores::{runs_methods, Stores};
+use super::reads;
+use super::runs_code::{self, CodeWritten};
+use super::stores::{primitive, runs_methods, Stores};
 use super::uses::{Access, Collector, Place, Proj, Use};
 use super::ArgUses;
 use crate::ownership::soft::make_share;
@@ -380,6 +382,129 @@ pub(super) fn share_overlapping(
         let (mut direct, mut nested) = (vec![], vec![]);
         col.direct(a, &mut direct, &mut nested);
         uses[k] = (direct, nested);
+    }
+}
+
+/// Share each argument of `args` that is one object or array with another argument, or is in it,
+/// or with what a closure argument captures, where the code that runs meanwhile may write it
+/// through that other name while it only borrows it (#5472): `b.forEach((x) => { add(b); … })`
+/// with `const add = (q) => { q.push(…); }`, and `f(xs, xs)` whose callback changes the one param
+/// while it walks the other. No mode shows such a write, so the checks of this module let the
+/// call through. `Ctx::reaches_writes` and `written` know it, by type and call graph.
+///
+/// With the share the type is counted, everywhere: an element stays alive for the call it is
+/// passed to, and std's methods look at the length again (`mayAlias`).
+pub(super) fn share_written(
+    col: &Collector<'_, '_>,
+    callee: Option<&Callee>,
+    new_of: Option<DefId>,
+    args: &mut [Expr],
+    uses: &mut ArgUses,
+    first: usize,
+    written: &CodeWritten,
+) {
+    let cx = col.cx;
+    let reaches = |d: DefId| cx.reaches_writes.contains(&d) || Stores::runs_code_fn(cx, d);
+    // The functions the call may run; none for code not known here.
+    let callees = match callee {
+        Some(Callee::Intrinsic(i)) => match args.iter().any(|a| runs_methods(cx, *i, a)) {
+            true => None,
+            false => return,
+        },
+        Some(c) => col.stores.callees(cx, c, args),
+        None => match new_of.and_then(|d| cx.adt(d)).and_then(|a| a.ctor) {
+            Some(c) => Some(vec![c]),
+            None => return,
+        },
+    };
+    if callees
+        .as_ref()
+        .is_some_and(|ds| !ds.iter().any(|d| reaches(*d)))
+    {
+        return;
+    }
+    for (i, a) in args.iter_mut().enumerate() {
+        let k = i + first;
+        let Some(inner) = inner_place(a) else {
+            continue;
+        };
+        let Some((p, mode @ (UseMode::Borrow | UseMode::BorrowMut))) = col.place_of(inner) else {
+            continue;
+        };
+        // Text or a value held in the other one (an array's element) goes when that is written.
+        let object = is_object(cx, inner.ty);
+        let held = mode == UseMode::Borrow
+            && (!primitive(cx, inner.ty) || matches!(cx.ty.kind(inner.ty), TyKind::Str));
+        if !object && !held {
+            continue;
+        }
+        let same = |j: usize, w: &Use| {
+            let inside = w.place.proj.len() < p.proj.len();
+            j != k
+                && w.access == Access::Shared
+                && contains(&w.place, &p)
+                && (object || inside)
+                && match w.capture {
+                    Some((c, outer)) => reaches(c) && !reads::only_reads(cx, col.stores, c, outer),
+                    None => inside || j < k,
+                }
+        };
+        // Each other name for it, and what may write through that one.
+        let hit = (uses.iter().enumerate())
+            .flat_map(|(j, (direct, _))| direct.iter().map(move |w| (j, w)))
+            .filter(|(j, w)| same(*j, w))
+            .any(|(_, w)| {
+                let steps = p.proj.len() - w.place.proj.len();
+                let by = |d: &DefId| match runs_code::written_by(cx, col.stores, *d) {
+                    Some(own) => written_on_the_way(cx, &own, inner, steps),
+                    None => true,
+                };
+                written_on_the_way(cx, written, inner, steps)
+                    && match (w.capture, &callees) {
+                        (Some((c, _)), _) => by(&c),
+                        (None, Some(ds)) => ds.iter().any(by),
+                        (None, None) => true,
+                    }
+            });
+        if !hit {
+            continue;
+        }
+        make_share(inner);
+        let (mut direct, mut nested) = (vec![], vec![]);
+        col.direct(a, &mut direct, &mut nested);
+        uses[k] = (direct, nested);
+    }
+}
+
+/// Is a value of type `t` one JavaScript holds by reference: an object, an array or a tuple, or
+/// one or nothing? Not a declared `struct`, which is a value.
+fn is_object(cx: &Ctx, t: TyId) -> bool {
+    match cx.ty.kind(t) {
+        TyKind::Option(x, _) => is_object(cx, *x),
+        TyKind::Tuple(_) => true,
+        _ => super::by_identity(cx, t),
+    }
+}
+
+/// May the value of place `e`, or an object it is in, `steps` steps up, be written?
+fn written_on_the_way(cx: &Ctx, written: &CodeWritten, e: &Expr, steps: usize) -> bool {
+    let (mut x, mut steps) = (e, steps);
+    loop {
+        if written.may_write(cx, x.ty) {
+            return true;
+        }
+        x = match &x.kind {
+            E::Field { base, .. } | E::Index { base, .. } if steps > 0 => {
+                steps -= 1;
+                base
+            }
+            E::UnwrapSome(base, _)
+            | E::UnwrapVariant { expr: base, .. }
+            | E::Downcast(base)
+            | E::Upcast(base) => base,
+            // A variable bound to a part of another: a step not seen.
+            _ => return steps > 0,
+        };
     }
 }
 

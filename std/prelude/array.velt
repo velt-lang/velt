@@ -157,8 +157,10 @@ extend<T> Array<T> {
     }
     let n = this.length;
     for (let i: usize = 0; i < n; i++) {
-      if (pred(this[i], i as i64) && i < this.length) {
-        return share(this[i]);
+      // The element `pred` was given, whatever it did to the array.
+      const x = share(this[i]);
+      if (pred(x, i as i64)) {
+        return x;
       }
       if (this.length < n) {
         n = this.length;
