@@ -73,7 +73,7 @@ pub struct CountedSeed {
 /// What each of [`CountedSeed::types`] decides about values of its types, for
 /// [`CountedSeed::representation_change`]; `None`: nothing live values carry (`interior` only
 /// changes which parameters are `noalias`, decided per version).
-const TYPE_SETS: [Option<&str>; 7] = [
+const TYPE_SETS: [Option<&str>; 8] = [
     Some("counted"),
     None,
     Some("held by identity as an interface"),
@@ -81,6 +81,7 @@ const TYPE_SETS: [Option<&str>; 7] = [
     Some("an array view"),
     Some("an `RwLock` value"),
     Some("counted under an `RwLock`"),
+    Some("an overload set with its function"),
 ];
 
 /// Likewise for [`CountedSeed::defs`].
@@ -95,7 +96,7 @@ const DEF_SETS: [&str; 4] = [
 const UNSEEDED_SETS: [&str; 2] = ["weak-capable", "a possible proxy"];
 
 /// How many [`CountedSeed::flags`] there are: [`FLAGS`] names each, and `with_seed` sets each.
-const FLAG_COUNT: usize = 21;
+const FLAG_COUNT: usize = 20;
 
 /// What each of [`CountedSeed::flags`] decides, program-wide, about live values or the tables
 /// they point at.
@@ -115,7 +116,6 @@ const FLAGS: [&str; FLAG_COUNT] = [
     "the `any` tables' member slots",
     "the wrappers of function values",
     "whether a function's apply slot calls one that returns a promise",
-    "whether an overload set keeps its function",
     "how `any` values compare promises of two types",
     "the `any` tables' try-write slot",
     "whether an array's drop tests for an owner of its buffer",
@@ -301,7 +301,6 @@ impl Cx<'_> {
             *any_members,
             *fn_wrappers,
             *any_applies,
-            *set_fns,
             *any_promise_types,
             *any_try_writes,
             *array_owners,
@@ -317,6 +316,7 @@ impl Cx<'_> {
                 types(&mut array_views.iter()),
                 types(&mut lock_values.iter()),
                 types(&mut lock_boxes.iter()),
+                types(&mut set_fns.iter()),
                 types(&mut record_views.iter()),
                 types(&mut frozen_arrays.iter()),
                 types(&mut tuple_views.iter()),
@@ -376,9 +376,10 @@ impl Cx<'_> {
         b.array_views.extend(t(4));
         b.lock_values.extend(t(5));
         b.lock_boxes.extend(t(6));
-        b.record_views.extend(t(7));
-        b.frozen_arrays.extend(t(8));
-        b.tuple_views.extend(t(9));
+        b.set_fns.extend(t(7));
+        b.record_views.extend(t(8));
+        b.frozen_arrays.extend(t(9));
+        b.tuple_views.extend(t(10));
         let d = |i: usize| {
             (seed.defs.get(i).into_iter().flatten()).filter_map(|n| defs.get(n).copied())
         };
@@ -402,7 +403,6 @@ impl Cx<'_> {
             &mut b.any_members,
             &mut b.fn_wrappers,
             &mut b.any_applies,
-            &mut b.set_fns,
             &mut b.any_promise_types,
             &mut b.any_try_writes,
             &mut b.array_owners,

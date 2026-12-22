@@ -16,6 +16,9 @@ use crate::body::{FnCx, Want};
 use crate::hir::{self, TyId, TyKind};
 use crate::typeof_generic::{set_field, SET_FN};
 
+/// The distance of a signature that takes fewer parameters ([`FnCx::signature_distance`]).
+const FEWER: u32 = 4;
+
 /// The local that holds an `any` converted to a set: a call's `TypeError` names it.
 const HELD_ANY: &str = "the value converted to a function type";
 
@@ -43,6 +46,10 @@ impl FnCx<'_, '_> {
         let Some(from) = self.cx.overload_set_parts(call.unwrap_or(h.ty)) else {
             return Err(h);
         };
+        if self.frameless() {
+            return self.in_frame(h, exp, cast);
+        }
+        let cast = cast || self.framed_cast;
         let span = h.span;
         let mark = crate::body::recheck::Mark::here(self.cx);
         let frames = self.trial_frames();
@@ -69,6 +76,65 @@ impl FnCx<'_, '_> {
                 Err(given)
             }
         }
+    }
+
+    /// `h` converted to `exp`, one of them a set, where no frame holds the temporaries this takes
+    /// (`frameless`: a field initializer, a module constant): in a closure called in place,
+    /// `(f => f)(h)`, whose result converts. `Err(h)`: it doesn't convert.
+    pub(super) fn in_frame(
+        &mut self,
+        h: hir::Expr,
+        exp: TyId,
+        cast: bool,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let span = h.span;
+        let mark = crate::body::recheck::Mark::here(self.cx);
+        let frames = self.trial_frames();
+        let (diags, temps) = (self.cx.diags.len(), self.call_temps.len());
+        let name = "#framed";
+        let param = ast::ArrowParam {
+            name: ast::Ident {
+                name: name.into(),
+                span,
+            },
+            pattern: None,
+            ty: None,
+            default: None,
+            optional: false,
+            rest: false,
+        };
+        let arrow = ast::ExprKind::Arrow {
+            type_params: vec![],
+            params: vec![param],
+            ret: None,
+            throws: None,
+            body: ast::ArrowBody::Expr(Box::new(ident(name, span))),
+            is_async: false,
+        };
+        let throws = self.cx.ty.never;
+        let fn_ty = self.cx.ty.intern(TyKind::FnPtr {
+            params: vec![h.ty],
+            ret: exp,
+            throws,
+            rest: false,
+        });
+        let outer = std::mem::replace(&mut self.framed_cast, cast);
+        let f = self.closure(&synth(arrow, span), Some(fn_ty), true);
+        self.framed_cast = outer;
+        if mark.own_failed(self.cx) {
+            mark.rollback(self.cx);
+            self.cx.diags.truncate(diags);
+            self.call_temps.truncate(temps);
+            self.restore_trial_frames(frames);
+            return Err(h);
+        }
+        let mut h = h;
+        crate::body::places::set_place_mode(&mut h, hir::UseMode::Move);
+        let call = hir::ExprKind::Call {
+            callee: hir::Callee::Indirect(Box::new(f)),
+            args: vec![h],
+        };
+        Ok(self.mk(call, exp, span))
     }
 
     /// The set of type `exp` (of signatures `parts`) of the set in local `l` (`name`), whose
@@ -124,7 +190,7 @@ impl FnCx<'_, '_> {
             if asserted && !cast {
                 return None;
             }
-            for &(_, k) in &order {
+            for &(far, k) in &order {
                 let mark = crate::body::recheck::Mark::here(self.cx);
                 let frames = self.trial_frames();
                 let (diags, temps) = (self.cx.diags.len(), self.call_temps.len());
@@ -140,7 +206,10 @@ impl FnCx<'_, '_> {
                     true => self.assert_value(field, part, span),
                 };
                 match v {
-                    Ok(v) if !mark.own_failed(self.cx) => return Some(v),
+                    Ok(v) if !mark.own_failed(self.cx) => {
+                        let whole = (far == FEWER).then(|| self.set_fn_as((l, set), part, span));
+                        return Some(whole.flatten().unwrap_or(v));
+                    }
                     _ => {
                         mark.rollback(self.cx);
                         self.cx.diags.truncate(diags);
@@ -153,18 +222,41 @@ impl FnCx<'_, '_> {
         None
     }
 
+    /// The function of the set in local `l` (of type `set`) as a `part`, called through `any`:
+    /// where the signature that fits takes fewer parameters, whose calls would leave out
+    /// arguments the function may read. `None`: it has no conversion through `any`.
+    fn set_fn_as(
+        &mut self,
+        (l, set): (hir::LocalId, TyId),
+        part: TyId,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let (n, _) = self.sig_shape(part)?;
+        let held = self.mk(hir::ExprKind::Local(l, hir::UseMode::Borrow), set, span);
+        let key = ast::Ident {
+            name: SET_FN.into(),
+            span: Span::new(span.file, span.lo, span.lo),
+        };
+        let whole = self.field_access(held, &key, Want::Borrow, span)?;
+        let whole = self.share_if_place(whole);
+        match self.cx.is_generic_fn(part) {
+            true => self.dynamic_as_generic(whole, part),
+            false => self.dynamic_as_fn(whole, part, n).ok(),
+        }
+    }
+
     /// How far signature type `from` is from `to` as written: 0 the same type, 1 the same
     /// parameter count, rest and bounds, 2 the same count and rest, 3 one taking more
-    /// parameters, 4 one taking fewer (whose calls would leave arguments out).
+    /// parameters, [`FEWER`] one taking fewer.
     fn signature_distance(&mut self, from: TyId, to: TyId) -> u32 {
         if self.cx.canon(from) == self.cx.canon(to) {
             return 0;
         }
         let (Some(a), Some(b)) = (self.sig_shape(from), self.sig_shape(to)) else {
-            return 4;
+            return FEWER;
         };
         if a != b {
-            return if a.1 || a.0 > b.0 { 3 } else { 4 };
+            return if a.1 || a.0 > b.0 { 3 } else { FEWER };
         }
         let bounds = |s: &mut Self, t: TyId| {
             (s.cx.generic_sig(t)).map(|g| (g.args, g.method.generics.constraints.clone()))

@@ -37,11 +37,34 @@ impl FnLower<'_, '_> {
 }
 
 impl FnLower<'_, '_> {
-    /// Is `ty` an overload set whose function nothing in the program reads (`Boxing::set_fns`)?
+    /// Is `ty` an overload set whose function the program never holds as `any`
+    /// (`Boxing::set_fns`)?
     /// Its field for it is then zero-sized (`Cx::adt_field_tys`) and a literal leaves its value
     /// out, so a set costs what its signatures' functions do.
     pub(super) fn unread_set_fn(&mut self, ty: TyId) -> bool {
         self.cx.unread_set_fn(ty)
+    }
+
+    /// The function (an `any`) of the overload set `base`, of type `t`, read: a share of it.
+    pub(super) fn set_fn_read(&mut self, base: &hir::Expr, t: TyId) -> Operand {
+        let v = self.expr(base);
+        let any = self.cx.any_ty();
+        if self.dead() {
+            let vt = self.cx.ty(any);
+            return self.zero_value(vt);
+        }
+        let p = self.place_of(v, t);
+        let f = self.set_fn_share(&p, t);
+        self.own_value(f, any)
+    }
+
+    /// The `any` value `undefined`.
+    fn undefined_any(&mut self) -> Operand {
+        let any = self.cx.any_ty();
+        let vt = self.cx.ty(any);
+        let out = Place::local(self.temp(vt));
+        self.any_nothing_into(hir::Nothing::Undefined, &out);
+        Operand::Copy(out)
     }
 
     /// The owned overload set `v` of type `t` held as an `any`: the function it was made from,
@@ -57,14 +80,11 @@ impl FnLower<'_, '_> {
 
     /// A share of the function (an `any`) the overload set at `p` of type `t` was made from.
     fn set_fn_share(&mut self, p: &Place, t: TyId) -> Operand {
-        self.cx.note_set_fn();
+        self.cx.note_set_fn(t);
         let any = self.cx.any_ty();
         // Lowered again with the function kept, as this has just noted it is read.
         if self.unread_set_fn(t) {
-            let vt = self.cx.ty(any);
-            let out = Place::local(self.temp(vt));
-            self.any_nothing_into(hir::Nothing::Undefined, &out);
-            return Operand::Copy(out);
+            return self.undefined_any();
         }
         let last = self.cx.adt_field_tys(t).len() - 1;
         let f = self.field_place(p, t, last as u32);
@@ -140,9 +160,21 @@ impl super::Cx<'_> {
         payloads.into_iter().map(|p| self.subst(p, &args)).collect()
     }
 
+    /// Is field `index` of `t` an overload set's function?
+    pub(super) fn is_set_fn(&self, t: TyId, index: u32) -> bool {
+        let TyKind::Adt(d, _) = self.raw_kind(t) else {
+            return false;
+        };
+        let fields = match self.hir.def(*d) {
+            hir::Def::Adt(a) => a.fields.len(),
+            _ => 0,
+        };
+        index as usize + 1 == fields && self.is_overload_set(t)
+    }
+
     /// [`FnLower::unread_set_fn`].
     fn unread_set_fn(&self, t: TyId) -> bool {
-        !self.boxing.set_fns && self.is_overload_set(t)
+        self.is_overload_set(t) && !self.boxing.set_fns.contains(&self.ph_rep(t))
     }
 
     /// The field types `tys` of `t` with that of a set's unread function zero-sized.

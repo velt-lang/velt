@@ -32,7 +32,7 @@ impl FnCx<'_, '_> {
         let parts = self.cx.overload_set_parts(want_ty)?;
         // Another set than `f`'s own takes its signatures where they fit (`overload_set_casts`).
         if let Some(own) = self.own_set_type(id) {
-            if own != want_ty {
+            if self.cx.canon(own) != self.cx.canon(want_ty) {
                 let h = self.overload_set_value(id, Some(own), want)?;
                 return Some(self.coerce(h, want_ty));
             }
@@ -88,6 +88,9 @@ impl FnCx<'_, '_> {
         let Some(shapes) = self.set_shapes(exp) else {
             return Err(h);
         };
+        if self.frameless() {
+            return self.in_frame(h, exp, false);
+        }
         let span = h.span;
         // A trial, as a call of an overloaded function tries its signatures (`overload_call`):
         // a signature the function doesn't fit gives the value back, for one "mismatched
@@ -132,18 +135,29 @@ impl FnCx<'_, '_> {
             _ => self.sig_shape(h.ty),
         };
         let mut stmts = vec![];
-        self.bind_temp(name, h, &mut stmts);
-        let mut props: Vec<ast::ObjectProp> = (shapes.into_iter().enumerate())
-            .map(|(k, (n, rest))| {
-                // A function of fewer parameters is called with those it takes.
-                let args = takes.map_or(n, |(m, more)| if more { n } else { n.min(m) });
-                set_prop(
-                    set_field(k),
-                    calling_arrow(name, (n, args), rest, span),
-                    span,
-                )
-            })
-            .collect();
+        let fn_ty = h.ty;
+        let l = self.bind_temp(name, h, &mut stmts);
+        let parts = self.cx.overload_set_parts(exp).unwrap_or_default();
+        let mut props = vec![];
+        for (k, ((n, rest), part)) in shapes.into_iter().zip(parts).enumerate() {
+            let (mut callee, mut args) = (name.to_string(), n);
+            if let Some((m, false)) = takes.filter(|t| t.0 < n) {
+                // A function of fewer parameters may be one of more behind its type: called
+                // through the type with the signature's others, as a conversion to it is
+                // (`crate::fn_hiding`), or through `any` for a generic signature, whose
+                // parameters have no type here.
+                let more = self.taking_more((l, fn_ty), part, span);
+                match more.or_else(|| self.fn_as_any((l, fn_ty), span)) {
+                    Some(w) => {
+                        callee = format!("{name}+{k}");
+                        self.bind_temp(&callee, w, &mut stmts);
+                    }
+                    None => args = m,
+                }
+            }
+            let arrow = calling_arrow(&callee, (n, args), rest, span);
+            props.push(set_prop(set_field(k), arrow, span));
+        }
         let whole = self.set_fn_value(ident(name, span));
         props.push(set_prop(SET_FN.into(), whole, span));
         let lit = ast::Expr {
@@ -153,6 +167,68 @@ impl FnCx<'_, '_> {
         };
         let obj = self.expr(&lit, Some(exp), Want::Move);
         self.with_temps_value(stmts, obj)
+    }
+
+    /// The function in local `l`, of type `from`, as an `any`; `None` when it has none.
+    fn fn_as_any(&mut self, (l, from): (hir::LocalId, TyId), span: Span) -> Option<hir::Expr> {
+        let any = self.any_ty()?;
+        let mark = crate::body::recheck::Mark::here(self.cx);
+        let frames = self.trial_frames();
+        let held = self.mk(hir::ExprKind::Local(l, hir::UseMode::Borrow), from, span);
+        let held = self.share_if_place(held);
+        match self.try_coerce(held, any) {
+            Ok(w) if !mark.own_failed(self.cx) => Some(w),
+            _ => {
+                mark.rollback(self.cx);
+                self.restore_trial_frames(frames);
+                None
+            }
+        }
+    }
+
+    /// The function in local `l`, of type `from`, as one that also takes the parameters signature
+    /// `part` has more, the result as it is. `None`: one of them is no plain function type, or
+    /// it doesn't convert.
+    fn taking_more(
+        &mut self,
+        (l, from): (hir::LocalId, TyId),
+        part: TyId,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let TyKind::FnPtr {
+            mut params,
+            ret,
+            throws,
+            rest: false,
+        } = self.cx.ty.kind(from).clone()
+        else {
+            return None;
+        };
+        let TyKind::FnPtr {
+            params: want, rest, ..
+        } = self.cx.ty.kind(part).clone()
+        else {
+            return None;
+        };
+        params.extend(want.into_iter().skip(params.len()));
+        let to = self.cx.ty.intern(TyKind::FnPtr {
+            params,
+            ret,
+            throws,
+            rest,
+        });
+        let mark = crate::body::recheck::Mark::here(self.cx);
+        let frames = self.trial_frames();
+        let held = self.mk(hir::ExprKind::Local(l, hir::UseMode::Borrow), from, span);
+        let held = self.share_if_place(held);
+        match self.try_coerce(held, to) {
+            Ok(w) if !mark.own_failed(self.cx) => Some(w),
+            _ => {
+                mark.rollback(self.cx);
+                self.restore_trial_frames(frames);
+                None
+            }
+        }
     }
 
     /// The number of parameters of signature type `t` (a function type, or a generic one's
