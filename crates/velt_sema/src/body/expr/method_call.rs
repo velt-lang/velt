@@ -51,6 +51,10 @@ impl FnCx<'_, '_> {
             Ok(h) => return h,
             Err(recv) => recv,
         };
+        let recv = match self.record_view_call(recv, prop, args, span) {
+            Ok(h) => return h,
+            Err(recv) => recv,
+        };
         // A branded value has its primitive's (or its class's) methods.
         let recv = self.unbrand(recv);
         // `x.valueOf()` of a primitive is the value itself, as in JS (#4025).
