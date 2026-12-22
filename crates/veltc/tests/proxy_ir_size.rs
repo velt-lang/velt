@@ -169,8 +169,11 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// 1,290 more since a builder's literal push copies short pieces in place (append_write's
 /// `writeAscii`, inlined into str_core's `strPushText` and builder_push's `pushInline` and
 /// `pushText`, about 313 lines each, and into inspect_quote's `quotedText`, 291; `writeLong`
-/// 62): 80,123 on Windows.
-const PRINTS_ANY_BUDGET: usize = 80_800;
+/// 62): 80,123 on Windows. About 870 more since `byteSlice` cuts a short piece in place (#5228):
+/// std/lang/string/byte_slice's `longPiece` (1,193 lines) and the copies `inlinedWide` (540) and
+/// `block` (276) are functions of their own, with `byteSlice` 1,146 fewer (623): 81,055 on
+/// Windows (80,189 before), 78,242 on Linux (77,376 before). A real build links them prebuilt.
+const PRINTS_ANY_BUDGET: usize = 81_800;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {
