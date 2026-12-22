@@ -5,6 +5,7 @@ use rustc_hash::FxHashSet;
 
 use super::{callers_of, carry, collect};
 use crate::ctx::Ctx;
+use crate::defs::AdtInfo;
 use crate::hir::{AdtKind, Callee, DefId, Expr, ExprKind as E, Intrinsic, Lit, TyId, TyKind};
 use velt_common::Span;
 
@@ -37,10 +38,8 @@ impl KeySources {
             || self.written.iter().any(|k| !has(k))
             || (self.shapes.iter()).any(|&s| {
                 cx.adt(s).is_none_or(|s| {
-                    // A literal's methods are its own keys, as its fields are.
-                    let literal = s.kind == AdtKind::Anon;
                     s.fields.iter().any(|f| !has(&f.name))
-                        || (literal && s.methods.keys().any(|m| !has(m)))
+                        || members(cx, s).into_iter().any(|m| !has(m))
                 })
             })
     }
@@ -88,6 +87,26 @@ impl KeySources {
             _ => None,
         });
     }
+}
+
+/// The names of the methods and accessors an object of type `a` has: a literal's own, a class's
+/// from its prototypes.
+fn members<'c>(cx: &'c Ctx, a: &'c AdtInfo) -> Vec<&'c str> {
+    let mut out = vec![];
+    let mut cur = Some(a);
+    for _ in 0..64 {
+        let Some(a) = cur else { break };
+        let own = a.methods.iter().filter(|(_, m)| !m.is_static);
+        out.extend(own.map(|(name, _)| {
+            let name = name.strip_prefix("get ").unwrap_or(name);
+            name.strip_prefix("set ").unwrap_or(name)
+        }));
+        cur = match a.base.map(|b| cx.ty.kind(b)) {
+            Some(TyKind::Adt(b, _)) => cx.adt(*b),
+            _ => None,
+        };
+    }
+    out
 }
 
 /// The keys the values held as `any` anywhere in the program may have, std's code it has
