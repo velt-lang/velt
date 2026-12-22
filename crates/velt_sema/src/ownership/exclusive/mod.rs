@@ -50,6 +50,7 @@ mod groups;
 pub(crate) mod intrinsic_code;
 mod iteration;
 mod keeps;
+mod keeps_types;
 mod let_borrow;
 mod may_dispose;
 pub(super) use may_dispose::Disposes;
