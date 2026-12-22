@@ -9,10 +9,12 @@
 //
 // The loop works in steps: a command's lengths, one literal (the last one of a command
 // together with the distance), a distance, a copy. After each it stops when the next byte to
-// load is past `safeEnd` or the output reached `limit`. The driver
-// (decoder.velt) passes a `safeEnd` 16 bytes before the end of the input, so no step (at most 117
-// bits) reads past the input; near the end it passes -1, runs one step at a time and checks
-// afterwards whether the step needed more input than there is. A step's refill loads 8 bytes
+// load is past `safeEnd` or the output reached `limit`. The longest step is a command's last
+// literal with its distance: a block switch before each (at most 54 bits: a type and a count
+// symbol of 15, and 24 extra bits), the literal (15), and the distance code with its extra bits
+// (39), 162 bits. The driver (decoder.velt) passes a `safeEnd` 24 bytes before the end of the
+// input, so no step reads past the input; near the end it passes -1, runs one step at a time and
+// checks afterwards whether the step needed more input than there is. A step's refill loads 8 bytes
 // at `pos`, which the zeros after the input (bits.velt) keep inside the buffer.
 
 import { COMMANDS } from "velt/compress/brotli/command";
