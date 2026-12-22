@@ -1,0 +1,29 @@
+// `(x as R)?.n` on an `any` `x`, where `R` is a record with a required named member: the member's
+// type, or `undefined` when `x` is `null` or `undefined`, as in JavaScript. So does `?.["n"]`.
+type R = { n: number } & Record<string, unknown>;
+type O = { n: { m: string }; s?: string; z: string | null } & Record<string, unknown>;
+const none: any = undefined;
+const nul: any = null;
+const some: any = { n: 3 };
+console.log((some as R)?.n, (none as R)?.n, (nul as R)?.n);
+console.log((some as R)?.n ?? 7, (none as R)?.n ?? 7, (nul as R)?.n ?? 8);
+console.log((some as R)?.["n"], (none as R)?.["n"]);
+const o: any = { n: { m: "deep" }, z: null };
+console.log(
+  (o as O)?.n.m,
+  (none as O)?.n?.m,
+  (o as O)?.z,
+  (none as O)?.z,
+  (o as O)?.s,
+  (nul as O)?.s ?? "d",
+);
+console.log((o as O)?.x, (none as O)?.x);
+
+function get(v: any): number {
+  const n = (v as R)?.n;
+  return n === undefined ? -1 : n + 1;
+}
+
+console.log(get(some), get(none), get(nul));
+type P = Record<string, unknown>;
+console.log((some as P)?.["n"], (none as P)?.["n"], (none as P)?.n ?? "none");
