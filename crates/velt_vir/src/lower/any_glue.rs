@@ -298,6 +298,7 @@ impl FnLower<'_, '_> {
     /// results in a scope of their own; every one is moved into a box before returning.
     pub(super) fn any_member_glue(&mut self, g: Glue, args: &[vir::Local], ty: TyId) {
         self.push_scope(super::ScopeKind::Block);
+        self.take_awaited(g, args);
         match (g, args) {
             (Glue::AnyGet, &[d, k, o]) => self.any_get_body(d, k, o, ty),
             (Glue::AnyIndex, &[d, i, o]) => self.any_index_body(d, i, o, ty),
