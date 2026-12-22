@@ -84,12 +84,19 @@ impl FnCx<'_, '_> {
             };
             s.mk(H::Block(block), unit, span)
         };
+        // The result where there is no value: `unknown | undefined` is `unknown`, which holds the
+        // dynamic one.
+        let nothing = |s: &mut Self, n: hir::Nothing| match s.cx.dynamic(ret) {
+            Some(_) => s.dynamic_nothing(n, ret, span),
+            None => s.mk(H::Lit(hir::Lit::Null), ret, span),
+        };
+        let absent = (self.cx.ty.nothing_of(sty)).unwrap_or(hir::Nothing::Undefined);
         let mut arms = vec![];
         if inner != sty {
             let body = if ret == unit {
                 unit_expr(self)
             } else {
-                self.mk(H::Lit(hir::Lit::Null), ret, span)
+                nothing(self, absent)
             };
             arms.push(hir::Arm {
                 pat: self.pat(P::None, sty, span),
@@ -149,7 +156,7 @@ impl FnCx<'_, '_> {
                     kind: hir::StmtKind::Expr(value),
                     span,
                 };
-                let null = self.mk(H::Lit(hir::Lit::Null), ret, span);
+                let null = nothing(self, hir::Nothing::Undefined);
                 let block = hir::Block {
                     stmts: vec![stmt],
                     value: Some(Box::new(null)),

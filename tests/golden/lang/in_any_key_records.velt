@@ -1,0 +1,42 @@
+// `k in r` with an `any` key (#5441) on a view of an object, a record without a prototype and a
+// number-keyed record, across an `await` and in a generic function.
+class C {
+  x = 1;
+  run() {}
+}
+
+const view = (new C() as any) as Record<string, any>;
+for (const k of ["x", "run", "zz", 1, "toString"] as any[]) {
+  console.log(k in view);
+}
+const bare: Record<string, number> = Object.create(null);
+bare.a = 1;
+for (const k of ["a", "toString", null] as any[]) {
+  console.log(k in bare);
+}
+
+async function f(k: Promise<any>, r: Record<string, number>): Promise<boolean> {
+  return (await k) in r;
+}
+
+console.log(await f(Promise.resolve("a"), { a: 1 }));
+
+async function g(k: any, r: Promise<Record<string, number>>): Promise<boolean> {
+  return k in (await r);
+}
+
+console.log(await g(7, Promise.resolve({ "7": 1 } as Record<string, number>)));
+
+function h<V>(k: any, r: Record<string, V>): boolean {
+  return k in r;
+}
+
+console.log(h("a", { a: "x" } as Record<string, string>), h(1, { a: 2 } as Record<string, number>));
+const dict: Record<number, string> = { 1: "one" };
+const n: any = 1;
+console.log(n in dict);
+let count = 0;
+while ((count as any) in dict || count < 1) {
+  count++;
+}
+console.log(count);

@@ -203,11 +203,16 @@ impl FnLower<'_, '_> {
         Some((d, self.cx.intern(TyKind::Adt(d, vec![]))))
     }
 
-    /// Can an error of type `to` hold one of class `from` ([`widen_error`](Self::widen_error)'s
-    /// conversions)?
+    /// Can an error of type `to` hold one of type `from` ([`widen_error`](Self::widen_error)'s
+    /// conversions)? One of a union, each error of it: a `set` trap that throws a `RangeError`
+    /// throws `RangeError | TypeError`, a part of a body's three classes (#5493).
     pub(super) fn takes_error(&mut self, to: TyId, from: TyId) -> bool {
         if to == from || self.cx.is_dynamic(to) {
             return true;
+        }
+        if self.cx.is_union(from) {
+            let members = self.union_members(from);
+            return members.into_iter().all(|m| self.takes_error(to, m));
         }
         if let TyKind::Option(payload, _) = self.cx.kind(to) {
             return self.takes_error(payload, from);

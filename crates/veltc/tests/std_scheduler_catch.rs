@@ -26,7 +26,12 @@ fn catches_here() -> bool {
 /// `file` built (from its folder, so a golden finds its packages) into
 /// `exe`.
 fn build_std(file: &Path, exe: &Path) {
-    let o = command(env!("CARGO_BIN_EXE_velt"))
+    build(command(env!("CARGO_BIN_EXE_velt")), file, exe);
+}
+
+/// `build_std` with the compiler command `velt`.
+fn build(mut velt: std::process::Command, file: &Path, exe: &Path) {
+    let o = velt
         .arg("build")
         .arg(file)
         .arg("-o")
@@ -495,7 +500,12 @@ async function at(i: i64): Promise<i64> {
         exe_name(dir.path(), "plain"),
         exe_name(dir.path(), "catching"),
     );
-    build_std(&plain, &plain_exe);
+    // Without std's prebuilt objects, which a build takes only once they are cached: LLVM compiled
+    // them, and its functions that C calls (a thread's entry) name libgcc's personality, which
+    // brings the unwinder into a program that never catches (#5514).
+    let mut velt = command(env!("CARGO_BIN_EXE_velt"));
+    velt.env("VELT_PREBUILT_HOOKS", "0");
+    build(velt, &plain, &plain_exe);
     build_std(&catching, &catching_exe);
     assert_eq!(run(&plain_exe, dir.path(), "1").1, "20 10\n");
     assert_eq!(run(&catching_exe, dir.path(), "1").1, "20\n");
