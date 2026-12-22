@@ -161,11 +161,15 @@ pub enum Construct {
     /// (std/lang/hooks/added_props.velt), which the `any` slots of object types read in such a
     /// program only (velt_vir `any_added_props.rs`). Sema sets it where it makes such a call.
     AddedProps,
+    /// A conversion of an `any` to an object type in the program's own code (#5360): std's
+    /// keys of an object its type lacks (std/lang/hooks/extra_keys.velt), which the objects of
+    /// the types such a conversion builds keep (velt_vir `extra_keys.rs`).
+    ExtraKeys,
 }
 
 impl Construct {
     /// Every construct, in bit order ([`ConstructSet`]).
-    pub const ALL: [Construct; 28] = [
+    pub const ALL: [Construct; 29] = [
         Construct::TextInt,
         Construct::TextUint,
         Construct::Format,
@@ -194,6 +198,7 @@ impl Construct {
         Construct::CFunction,
         Construct::FormatHidden,
         Construct::AddedProps,
+        Construct::ExtraKeys,
     ];
 
     /// The construct as the ICE names it.
@@ -231,6 +236,7 @@ impl Construct {
             Construct::CFunction => "CFunction (a function converted to a CFunction<F>)",
             Construct::FormatHidden => "FormatHidden (%o in a format string)",
             Construct::AddedProps => "AddedProps (defineProperty of a property a type lacks)",
+            Construct::ExtraKeys => "ExtraKeys (an any converted to an object type)",
         }
     }
 
