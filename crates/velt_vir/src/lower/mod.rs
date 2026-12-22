@@ -140,6 +140,7 @@ mod foreign;
 mod frame_envs;
 mod keep_pretest;
 mod lent_variant;
+mod loop_element;
 mod lower_profile;
 mod moved_args;
 mod native_threads;
@@ -545,6 +546,9 @@ struct FnLower<'c, 'h> {
     /// Objects built from members around this conversion (`any_record_fill`, `any_object_fill`):
     /// a member is filled so up to `any_record::FILL_DEPTH` deep, so a type holding itself ends.
     record_fill: u32,
+    /// The element of the innermost loop over a shared array its conversion may take
+    /// (loop_element.rs).
+    element: Option<loop_element::Element>,
     /// In `Glue::AnyUnbox`, the address of its memo's word (any_memo.velt), shared with callees.
     any_memo: Option<vir::Local>,
     /// The cleanup pads of this function (cleanup.rs).

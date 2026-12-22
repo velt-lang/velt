@@ -508,7 +508,10 @@ impl FnLower<'_, '_> {
         if let Some(v) = self.any_to_borrowed(a, ty) {
             return v;
         }
-        let v = self.consume(a);
+        let v = match self.take_element(a, ty) {
+            Some(v) => v,
+            None => self.consume(a),
+        };
         if self.dead() {
             let vt = self.cx.ty(ty);
             return self.zero_value(vt);
