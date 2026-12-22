@@ -47,7 +47,7 @@ export class ChaCha20Poly1305 implements Aead {
   /** `plaintext` encrypted under `nonce` (12 bytes), followed by the 16-byte tag over `aad` and it. */
   seal(nonce: u8[], plaintext: u8[], aad: u8[] | undefined = []): u8[] {
     const out = withRoom(plaintext, 16);
-    this.sealInPlace(nonce, aad, out, 0, plaintext.length);
+    this.sealRange(nonce, aad, out, 0, plaintext.length);
     return out;
   }
 
@@ -57,7 +57,7 @@ export class ChaCha20Poly1305 implements Aead {
    */
   open(nonce: u8[], sealed: u8[], aad: u8[] | undefined = []): u8[] | null {
     const out = sealed.slice();
-    if (!this.openInPlace(nonce, aad, out, 0, out.length)) {
+    if (!this.openRange(nonce, aad, out, 0, out.length)) {
       return null;
     }
     arrayTruncate(out, sealed.length - 16);
@@ -69,6 +69,18 @@ export class ChaCha20Poly1305 implements Aead {
    * throws `CryptoError`, before writing anything, unless `start <= end` and the tag fits in `buf`.
    */
   sealInPlace(nonce: u8[], aad: u8[], buf: u8[], start: usize, end: usize) {
+    this.sealRange(nonce, aad, buf, start, end);
+  }
+
+  // `sealInPlace`, for TLS's records: outside `Aead`, so a program's own `Aead` and its errors are
+  // no part of it (velt/net/tls/record_cipher).
+  private sealRange(
+    nonce: u8[],
+    aad: u8[],
+    buf: u8[],
+    start: usize,
+    end: usize,
+  ): void throws CryptoError {
     checkNonce(nonce);
     checkSealRange("ChaCha20-Poly1305", buf, start, end);
     chachaCheckLength((end - start) as u64);
@@ -85,6 +97,18 @@ export class ChaCha20Poly1305 implements Aead {
    * `start <= end <= buf.length`.
    */
   openInPlace(nonce: u8[], aad: u8[], buf: u8[], start: usize, end: usize): bool {
+    return this.openRange(nonce, aad, buf, start, end);
+  }
+
+  // `openInPlace`, for TLS's records: outside `Aead`, so a program's own `Aead` and its errors are
+  // no part of it (velt/net/tls/record_cipher).
+  private openRange(
+    nonce: u8[],
+    aad: u8[],
+    buf: u8[],
+    start: usize,
+    end: usize,
+  ): bool throws CryptoError {
     checkNonce(nonce);
     checkOpenRange("ChaCha20-Poly1305", buf, start, end);
     if (end < start + 16) {
