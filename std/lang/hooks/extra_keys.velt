@@ -73,12 +73,12 @@ export function extraIndex(e: ExtraKeys, key: string): i64 {
 }
 
 /**
- * `extraIndex` for a read: -1 also for a key of the source's that holds `undefined`, so that a
- * program that never asks with `in` needs none of what answers it.
+ * A share of the value of key `key` of `e`, `undefined` where it has none: a read's, which a
+ * program that never asks with `in` finds without what answers that.
  */
-export function extraFind(e: ExtraKeys, key: string): i64 {
+export function extraGet(e: ExtraKeys, key: string): any {
   const i = written(e, key);
-  return i === -2 && e.src[key] === undefined ? -1 : i;
+  return i === -1 ? undefined : extraAt(e, key, i);
 }
 
 /**
@@ -132,10 +132,17 @@ export function extraNew(key: string, value: any): ExtraKeys {
 /** `delete x.k` through `any` of key `key` of `e`, which has it. */
 export function extraDelete(e: ExtraKeys, key: string) {
   const list = e.changes();
-  const i = indexIn(list.names, key);
-  if (i >= 0) {
-    list.names.splice(i, 1);
-    list.values.splice(i, 1);
+  if (indexIn(list.names, key) >= 0) {
+    const names: string[] = [];
+    const values: any[] = [];
+    for (let i = 0; i < list.names.length; i++) {
+      if (list.names[i] !== key) {
+        names.push(list.names[i]);
+        values.push(list.values[i]);
+      }
+    }
+    list.names = names;
+    list.values = values;
   }
   if (e.src !== undefined && indexIn(list.gone, key) < 0 && indexIn(Object.keys(e.src), key) >= 0) {
     list.gone.push(key);

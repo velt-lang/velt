@@ -77,8 +77,8 @@ macro_rules! with_any_hooks {
             extra_from => lang_hooks_extra_keys, "extraFrom", sig((move any) -> ExtraKeys), lowered, constructs(ExtraKeys);
             /// `(e, key)`: that key's index among those written, -2 for one of the source's, or -1.
             extra_index => lang_hooks_extra_keys, "extraIndex", sig((&ExtraKeys, &string) -> i64), lowered, constructs(ExtraKeys);
-            /// The same for a read: a key of the source's that holds `undefined` is none.
-            extra_find => lang_hooks_extra_keys, "extraFind", sig((&ExtraKeys, &string) -> i64), lowered, constructs(ExtraKeys);
+            /// `(e, key)`: a share of that key's value, `undefined` where there is none.
+            extra_get => lang_hooks_extra_keys, "extraGet", sig((&ExtraKeys, &string) -> any), lowered, constructs(ExtraKeys);
             /// `(e, key, index)`: a share of that key's value.
             extra_at => lang_hooks_extra_keys, "extraAt", sig((&ExtraKeys, &string, i64) -> any), lowered, constructs(ExtraKeys);
             /// `(src, key)`: a share of the value of that key of the source object the object
