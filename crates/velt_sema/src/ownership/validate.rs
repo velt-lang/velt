@@ -7,6 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::{Diagnostic, Span};
 
+use crate::body::places::place_root;
 use crate::body::LocalKind;
 use crate::ctx::Ctx;
 use crate::hir::{
@@ -66,7 +67,9 @@ pub(crate) fn validate_moves(cx: &mut Ctx) {
                 }
                 let mut invalid = vec![];
                 v.check(e, &mut invalid);
-                if !invalid.is_empty() {
+                // A string taken out of a value a name refers to (`const { o = "" } = xs[0]`).
+                let refers = place_root(e).is_some_and(|l| borrowed.contains(&l));
+                if !invalid.is_empty() || refers {
                     match super::fn_values::borrowed_fn_copy(
                         v.cx,
                         d,
@@ -158,7 +161,8 @@ fn shared_captures_in(cx: &mut Ctx, b: &mut crate::hir::Block) -> FxHashMap<DefI
 }
 
 /// The names a pattern in `b` still binds by reference into the value taken apart: a string a
-/// closure captures leaves its binding so (`super::infer`, `moved_roots`).
+/// closure captures, or one taken out of the name's own parts, leaves its binding so
+/// (`super::infer`, `moved_roots`).
 fn borrowed_names(b: &crate::hir::Block) -> FxHashSet<LocalId> {
     struct Names(FxHashSet<LocalId>);
     impl crate::visit_ref::Visit for Names {

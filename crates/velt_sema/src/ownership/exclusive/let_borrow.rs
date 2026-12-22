@@ -20,7 +20,7 @@ use super::intrinsic_code::{runs_program_code, Code};
 use super::iteration::contains;
 use super::stores::{primitive, Path, Stores};
 use super::this_alias;
-use super::uses::{Access, Collector, Place, Proj, Use};
+use super::uses::{inner_aliases, Access, Collector, Place, Proj, Use};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Check every by-reference `const` in function body `body` (nested blocks included).
@@ -139,6 +139,13 @@ pub(super) fn check_let(
             (d, false)
         });
     }
+    // A write through a name the statements bind by reference (`const it = s.inner; it.name = …`)
+    // is one of what it refers to.
+    let aliases = inner_aliases(col, rest.iter());
+    let named = aliases
+        .as_ref()
+        .map(|aliases| Collector { aliases, ..*col });
+    let col = named.as_ref().unwrap_or(col);
     let mut value = value;
     col.nested_stmts(rest, value.as_deref_mut(), &mut uses);
     // The arguments that are places, read (`S(q)` gives `q` to a `q: T` it only reads), are

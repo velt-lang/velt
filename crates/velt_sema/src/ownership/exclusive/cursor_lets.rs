@@ -111,14 +111,15 @@ pub(super) fn mark(cx: &Ctx, disposes: &Disposes, f: &mut FnDef) {
 /// runs no code of the program (another reference may lead to the same place):
 /// what they point to stays where it is, so lowering needs no share of it even when the place is
 /// reached through a counted object or array, which other references could change.
-/// The same for the names a pattern binds into a module value (`const { a, b: [c] } = CFG`),
-/// strings and arrays too, where the rest of the block writes nothing they may refer to.
+/// The same for the names a pattern binds (`const { a, b: [c] } = CFG`, `for (const { a } of xs)`),
+/// strings and arrays too, where the rest of the block or the body of the loop writes nothing they
+/// may refer to.
 fn borrowed_consts(cx: &Ctx, disposes: &Disposes, f: &mut FnDef) {
     struct Consts<'a, 'm>(&'a Ctx<'m>, Vec<LocalId>, &'a Disposes);
     impl Consts<'_, '_> {
         fn scan(&mut self, b: &Block) {
             for (i, s) in b.stmts.iter().enumerate() {
-                let S::LetPat { pat, init } = &s.kind else {
+                let S::LetPat { pat, .. } = &s.kind else {
                     continue;
                 };
                 let mut names = vec![];
@@ -128,11 +129,10 @@ fn borrowed_consts(cx: &Ctx, disposes: &Disposes, f: &mut FnDef) {
                         Keeps::new(self.0, self.2, true)
                     }
                     PatKind::Binding(..) => continue,
-                    _ if in_module_value(init) => {
+                    _ => {
                         borrowed_names(pat, &mut names);
                         Keeps::places(self.0, self.2)
                     }
-                    _ => continue,
                 };
                 if names.is_empty() {
                     continue;
@@ -158,7 +158,21 @@ fn borrowed_consts(cx: &Ctx, disposes: &Disposes, f: &mut FnDef) {
                         self.scan(b);
                     }
                 }
-                S::While { body, .. } | S::ForOf { body, .. } | S::Block(body) => self.scan(body),
+                S::ForOf { binding, body, .. } => {
+                    let mut names = vec![];
+                    if !matches!(binding.kind, PatKind::Binding(..)) {
+                        borrowed_names(binding, &mut names);
+                    }
+                    if !names.is_empty() {
+                        let mut k = Keeps::places(self.0, self.2);
+                        visit_ref::block(body, &mut k);
+                        if k.ok {
+                            self.1.extend(names);
+                        }
+                    }
+                    self.scan(body);
+                }
+                S::While { body, .. } | S::Block(body) => self.scan(body),
                 S::Try {
                     body,
                     catch,
@@ -188,23 +202,6 @@ fn borrowed_consts(cx: &Ctx, disposes: &Disposes, f: &mut FnDef) {
     for l in c.1 {
         let ld = &mut f.body.locals[l.0 as usize];
         ld.cursor = !ld.boxed && !ld.weak && !ld.mutable;
-    }
-}
-
-/// Is `e` a module value or a place in one?
-fn in_module_value(e: &Expr) -> bool {
-    match &e.kind {
-        E::Global(_) => true,
-        E::Field { base, .. }
-        | E::Index { base, .. }
-        | E::UnwrapSome(base, _)
-        | E::UnwrapVariant { expr: base, .. }
-        | E::Downcast(base) => in_module_value(base),
-        E::Call {
-            callee: Callee::Intrinsic(Intrinsic::Share),
-            args,
-        } => args.iter().all(in_module_value),
-        _ => false,
     }
 }
 

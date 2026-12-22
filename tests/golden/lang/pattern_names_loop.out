@@ -1,0 +1,20 @@
+another loop one | one tag | one inner
+another loop new | new tag | new inner
+second name one | one tag
+second name two | two tag
+called one | one inner
+found one
+module top | top tag
+rows cell
+pairs 1 pair | pair tag
+boxes box
+kept kept | kept too
+generator shared | shared tag
+default of an element title | title
+default none | list
+default in a loop title
+default in a loop none
+part part | part inner
+4
+in place place tag,a,b | place tag,a,b
+await late | late tag

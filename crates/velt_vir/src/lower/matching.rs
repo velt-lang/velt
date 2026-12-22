@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use velt_sema::hir::{self, Pat, TyId, UseMode};
 
+use super::pattern::{binds_by_ref, RefBinds};
 use super::stabilize::shared_place;
 use super::{FnLower, ScopeKind};
 use crate::vir::{BlockId, Local, Operand, Place, Terminator, Ty};
@@ -291,17 +292,22 @@ impl FnLower<'_, '_> {
         // A destructuring `const` of a place (`const { a } = o`) binds by reference into it.
         // When other owners or a closure may replace parts of it while the bindings live (it is,
         // or is reached through, a counted object, or lies in a shared cell), they take shares.
-        // A place in a module state slot is one every function reaches: its bindings take shares
-        // unless no code writes what lies on the way to them.
+        // A place in a module state slot is one every function reaches, but keeps its value.
         // A share of the place (another name of the pattern is given away) is the same object.
         let at = shared_place(init).unwrap_or(init);
-        let stable = binds_by_ref(pat)
-            && match local_place(at) {
-                true => {
-                    self.cx.counted(ty) || self.through_counted(at, ty) || self.in_shared_cell(at)
-                }
-                false => self.rooted_in_slot(at) && !self.slot_parts_stay(at, pat, ty),
-            };
+        let by_ref = binds_by_ref(pat);
+        let (how, written) = if by_ref && local_place(at) {
+            let others =
+                self.cx.counted(ty) || self.through_counted(at, ty) || self.in_shared_cell(at);
+            match others {
+                true => (RefBinds::Share, true),
+                false => (RefBinds::Counted, false),
+            }
+        } else if by_ref && self.rooted_in_slot(at) {
+            (RefBinds::Slot, !self.slot_place_stays(at))
+        } else {
+            (RefBinds::Counted, false)
+        };
         self.push_scope(ScopeKind::Temps);
         // Each binding records whether it names a tuple (pattern.rs `bind_local`).
         let v = self.consume_read(init);
@@ -322,11 +328,10 @@ impl FnLower<'_, '_> {
         if whole {
             self.own_place(sp.clone(), ty);
         }
-        let outer = std::mem::replace(&mut self.stable_binds, stable);
         let outer_copy = std::mem::replace(&mut self.binds_copy, true);
-        self.bind_pat(pat, &sp, ty, true);
+        let stores = self.stores_while_bound(pat, None);
+        self.bind_declared((pat, how, written), stores, &sp, ty, true);
         self.binds_copy = outer_copy;
-        self.stable_binds = outer;
         if whole {
             self.take_temp(&sp);
         }
@@ -346,13 +351,8 @@ impl FnLower<'_, '_> {
 }
 
 impl FnLower<'_, '_> {
-    /// Does every part `pat` binds by reference of the place `init` (of type `ty`), rooted in a
-    /// module state slot, stay where it is for good: no code reassigns the slot, nor writes a
-    /// field on the way to the part? An element of an array may always be replaced.
-    fn slot_parts_stay(&mut self, init: &hir::Expr, pat: &Pat, ty: TyId) -> bool {
-        self.slot_place_stays(init) && self.bound_parts_stay(pat, ty)
-    }
-
+    /// Does the place `e`, rooted in a module state slot, stay for good: no code reassigns the
+    /// slot, nor writes a field on the way? An element of an array may always be replaced.
     fn slot_place_stays(&mut self, e: &hir::Expr) -> bool {
         use hir::ExprKind as K;
         match &e.kind {
@@ -366,31 +366,6 @@ impl FnLower<'_, '_> {
             }
             _ => false,
         }
-    }
-
-    fn bound_parts_stay(&mut self, pat: &Pat, ty: TyId) -> bool {
-        use hir::PatKind as P;
-        match &pat.kind {
-            P::Adt { fields } => fields.iter().all(|(i, p)| {
-                let part = self.cx.adt_field_tys(ty)[*i as usize];
-                !binds_by_ref(p) || !self.cx.field_written(ty, *i) && self.bound_parts_stay(p, part)
-            }),
-            P::Binding(..) => true,
-            _ => !binds_by_ref(pat),
-        }
-    }
-}
-
-/// Does `pat` bind a part of the value by reference?
-fn binds_by_ref(pat: &Pat) -> bool {
-    use hir::PatKind as P;
-    match &pat.kind {
-        P::Binding(_, mode) => matches!(mode, UseMode::Borrow | UseMode::BorrowMut),
-        P::Variant { args: ps, .. } | P::Tuple(ps) => ps.iter().any(binds_by_ref),
-        P::Adt { fields } => fields.iter().any(|(_, p)| binds_by_ref(p)),
-        P::Array { elems, .. } => elems.iter().any(binds_by_ref),
-        P::Some(p) => binds_by_ref(p),
-        _ => false,
     }
 }
 

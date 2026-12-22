@@ -12,10 +12,11 @@ use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{
-    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalDef, LocalId, PassMode, Stmt,
-    TyKind, UseMode,
+    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalDef, LocalId, PassMode, Pat,
+    PatKind, Stmt, StmtKind, TyKind, UseMode,
 };
 use crate::visit::{self, VisitMut};
+use crate::visit_ref::{self, Visit};
 
 use crate::ownership::validate::place_text;
 
@@ -115,6 +116,71 @@ pub(super) struct Collector<'a, 'm> {
     /// The declared params (`this` too) that may be the same value, each with the first of them:
     /// `w` and `q` of `f(w: A, q: A)` when it is called as `f(a, a)`.
     pub params: &'a FxHashMap<LocalId, LocalId>,
+}
+
+/// Add the names pattern `pat` binds by reference into the parts of `place` to `out`. With
+/// `flat`, every part stands for the whole (a union's payload lives in the value itself).
+pub(super) fn bind_aliases(out: &mut Aliases, pat: &Pat, place: &Place, flat: bool) {
+    let part = |step: Proj| {
+        let mut p = place.clone();
+        if !flat {
+            p.proj.push(step);
+        }
+        p
+    };
+    match &pat.kind {
+        PatKind::Binding(l, UseMode::Borrow | UseMode::BorrowMut) => {
+            out.insert(*l, place.clone());
+        }
+        PatKind::Tuple(ps) => (ps.iter().enumerate())
+            .for_each(|(i, p)| bind_aliases(out, p, &part(Proj::Field(i as u32)), flat)),
+        PatKind::Array { elems, .. } => (elems.iter().enumerate())
+            .for_each(|(i, p)| bind_aliases(out, p, &part(Proj::Elem(i as u32)), flat)),
+        PatKind::Adt { fields } => {
+            (fields.iter()).for_each(|(i, p)| bind_aliases(out, p, &part(Proj::Field(*i)), flat))
+        }
+        PatKind::Variant { args: ps, .. } | PatKind::Or(ps) => {
+            ps.iter().for_each(|p| bind_aliases(out, p, place, true))
+        }
+        PatKind::Some(p) => bind_aliases(out, p, place, flat),
+        _ => {}
+    }
+}
+
+/// The aliases of `col` and of the names the statements of `stmts` bind by reference (`const it =
+/// xs[0]`, `for (const it of xs)`), so that a write through one is seen as a write of what it
+/// refers to; `None` when they bind none.
+pub(super) fn inner_aliases<'s>(
+    col: &Collector,
+    stmts: impl Iterator<Item = &'s Stmt>,
+) -> Option<Aliases> {
+    struct Inner<'c, 'a, 'm>(&'c Collector<'a, 'm>, Aliases);
+    impl Inner<'_, '_, '_> {
+        fn bind(&mut self, pat: &Pat, value: &Expr, element: bool) {
+            let col = Collector {
+                aliases: &self.1,
+                ..*self.0
+            };
+            if let Some((mut p, _)) = col.place_of(value) {
+                if element {
+                    p.proj.push(Proj::Index);
+                }
+                bind_aliases(&mut self.1, pat, &p, false);
+            }
+        }
+    }
+    impl Visit for Inner<'_, '_, '_> {
+        fn stmt(&mut self, s: &Stmt) {
+            match &s.kind {
+                StmtKind::LetPat { pat, init } => self.bind(pat, init, false),
+                StmtKind::ForOf { binding, iter, .. } => self.bind(binding, iter, true),
+                _ => {}
+            }
+        }
+    }
+    let mut v = Inner(col, col.aliases.clone());
+    stmts.for_each(|s| visit_ref::stmt(s, &mut v));
+    (v.1.len() > col.aliases.len()).then_some(v.1)
 }
 
 impl Collector<'_, '_> {

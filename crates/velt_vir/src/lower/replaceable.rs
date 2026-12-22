@@ -141,7 +141,13 @@ impl<'h> Cx<'h> {
         base: TyId,
         index: u32,
     ) -> bool {
-        let Some(s) = callee.and_then(|c| self.stores_of(c)) else {
+        let s = callee.and_then(|c| self.stores_of(c));
+        self.stores_may_write(s.as_deref(), base, index)
+    }
+
+    /// Does `s` (`None`: anything) write field `index` of a value of type `base`?
+    pub(super) fn stores_may_write(&mut self, s: Option<&Stores>, base: TyId, index: u32) -> bool {
+        let Some(s) = s else {
             return true;
         };
         match self.kind(base) {
@@ -285,12 +291,39 @@ impl<'h> Cx<'h> {
         if s.opaque || s.keyed {
             return None;
         }
+        self.with_callees(s, Some(callee))
+    }
+
+    /// What the body of a loop writes, with what it calls directly; `None` when it runs code the
+    /// scan can't see. A value it drops may run a `dispose`, as in a callee.
+    pub(super) fn stores_of_block(&mut self, b: &hir::Block, targs: &[TyId]) -> Option<Rc<Stores>> {
+        if self.has_proxies() {
+            return None;
+        }
+        let mut s = Scan {
+            drops: true,
+            targs: targs.to_vec(),
+            ..Scan::default()
+        };
+        self.scan_block(b, &mut s);
+        if s.opaque || s.keyed {
+            return None;
+        }
+        self.with_callees(s, None).map(Rc::new)
+    }
+
+    /// What `s`, the scan of a body (`of`'s), writes with the functions it calls directly.
+    fn with_callees(&mut self, s: Scan, of: Option<CalleeId>) -> Option<Stores> {
         let mut out = Stores {
             names: s.names.into_iter().collect(),
             tuples: s.tuples,
         };
         for (d, t) in s.calls {
             let c = self.callee_id(d, &t);
+            // A call of itself writes what it writes.
+            if of == Some(c) {
+                continue;
+            }
             let inner = self.stores_of(c)?;
             out.names.extend(inner.names.iter().cloned());
             out.tuples |= inner.tuples;
