@@ -8,8 +8,8 @@
 //! (`[...gen()]`) is a `for...of` pushing its values at its position (`body/consume.rs`).
 //!
 //! Everything is evaluated in written order, as in JS (`eval_effects.rs` tells what can be
-//! moved). A spread array that is not a place is bound before the array is made (its length
-//! sizes it). When that would move it past an element with effects (`[g(), ...f()]`), or move
+//! moved). A spread array that is not a place, or one whose read runs something (`get()[0]`), is
+//! bound before the array is made (its length sizes it). When that would move it past an element with effects (`[g(), ...f()]`), or move
 //! its effects past an element that reads what they may change (`[n, ...bump()]`), those
 //! elements are bound before it, in order. After an iterable (`[...gen(), ...f()]`), which runs
 //! where it is written, and after a spread of a place that a later effect could change
@@ -23,7 +23,7 @@ use velt_syntax::ast;
 
 use super::eval_effects::Effects;
 use crate::body::consume::{Consumable, Synth};
-use crate::body::places::{is_place, set_place_mode};
+use crate::body::places::{is_place, runs_once, set_place_mode};
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{
     self, BinOp, ExprKind as H, Intrinsic, Pat, PatKind, StmtKind as S, TyId, UseMode,
@@ -132,6 +132,12 @@ impl FnCx<'_, '_> {
                         continue;
                     }
                 }
+            }
+            // A place is read again, for its length, where it is pushed and by each step of its
+            // loop: one whose read runs something (`get()[0]`, `xs[next()]`) is a value.
+            if is_place(&h) && runs_once(&h) {
+                let (ty, at) = (h.ty, h.span);
+                h = self.intrinsic(Intrinsic::Share, vec![h], ty, at);
             }
             let et = self.cx.ty.array_elem(h.ty).expect("ICE: spread array");
             // Sources of promises join (`[...rejected, ...resolved]`, `promise_array`).
