@@ -106,6 +106,12 @@ pub(crate) struct Live {
     pub(crate) finishing: bool,
     /// The constructs met in live code.
     pub(super) present: ConstructSet,
+    /// The object types (or type parameters) the program's own code converts an `any` to, and
+    /// the keys live code writes through one ([`extra_keys`]).
+    pub(super) extra_targets: Vec<TyId>,
+    pub(super) any_written: Vec<Option<String>>,
+    /// The program's own code makes a proxy: every conversion of an object to an object type is a view then.
+    pub(super) makes_proxies: bool,
     /// Definitions live from the start ([`assume`]), until they are declared.
     assumed: Vec<(DefId, String)>,
     /// What [`finish`] found too late, for the next round ([`too_late`]).
@@ -186,6 +192,8 @@ struct Walk {
     conversions: Vec<TyId>,
     /// The `(value, interface)` types of its conversions to an interface value (`ToDyn`).
     into_any: Vec<(TyId, TyId)>,
+    /// The keys it writes through `any`, `None` for one computed at run time.
+    any_written: Vec<Option<String>>,
     /// Values formatted as `console.log` prints them.
     formats: Vec<TyId>,
     /// `console.log` or `console.error` of a float.
@@ -320,6 +328,7 @@ pub(crate) fn live_defs(cx: &mut Ctx, unchecked: &FxHashSet<DefId>) -> Option<Fx
 pub(super) fn step(cx: &mut Ctx) -> Vec<TyId> {
     loop {
         walk_set(cx);
+        extra_keys::note_demand(cx);
         if !(demand_hooks(cx) | constructs::demand_gated(cx) | super::literal_method::demand(cx)) {
             return std::mem::take(&mut cx.lazy.live.texts);
         }
@@ -401,6 +410,7 @@ fn walk_set(cx: &mut Ctx) {
             }
             roots::forget_own_atomic(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);
+            extra_keys::note_dynamic(cx, d, &mut w, start.2);
             if program_code(cx, d) {
                 w.promises = w.promises
                     || cx.lazy.live.promises
@@ -739,6 +749,8 @@ mod collections;
 mod constructs;
 #[path = "live_dynamic.rs"]
 mod dynamic;
+#[path = "live_extra_keys.rs"]
+mod extra_keys;
 #[path = "live_impls.rs"]
 mod impls;
 pub(crate) use again::reach_again;
@@ -750,6 +762,7 @@ mod roots;
 pub(super) use constructs::def_name;
 use constructs::{demanded_for, evaluate, format_bit, hook_class};
 pub(crate) use constructs::{too_late, Assumed};
+pub(crate) use extra_keys::has_keyed_types;
 use impls::live_impls;
 use roots::seed;
 use roots::{kind_bit, DYNAMIC};

@@ -1240,6 +1240,65 @@ value whose type declares a field named as a key the program adds non-enumerable
 (velt_vir `any_cast_lacks.rs`, #4957) counts one of them as possibly there, as an optional
 member, and leaves the cast to the run-time conversion, which reads it through `AnyGet`.
 
+## Extra keys
+
+The keys an object has that its type lacks (#5360; velt_sema `extra_keys.rs`, velt_vir
+`lower/extra_keys.rs`). Node's object keeps every key it was given; an object a conversion from
+`any` builds (`v as T`, a typed parameter given an `any`, the `{} as D` record's) keeps the
+source's other keys too. The types whose objects do are `hir::Program::extra_keys`: the targets
+of the program's conversions of an `any` to an object type (a generic one's as each instantiation
+makes it) and their object fields' types, to the depth a fill goes, where a value the program
+holds as `any` may have a key the type lacks (an object type with another field, a record or a
+map) or the program writes another key through `any` (`any_iface_sites/key_sources.rs`); never a
+class, a function with properties or a type std declares. In a program with proxies a proxiable
+type is one only when records fill objects: its conversions make views. Each object of such a type
+has one more field after its presence flags and its order word, a pointer whose low three bits
+say what it points to (velt_vir `lower/extra_tags.rs`): 0 is a nullable reference to std's counted
+class `ExtraKeys` (std/lang/hooks/extra_keys.velt), null while the object has no source; `n` is the
+data of an `any` holding the source, an object or record of the `n`th type of
+`Program::extra_sources` with a key such a type lacks (at most seven, whose data is at a multiple
+of 8), whose table is so known. An `ExtraKeys` holds any other source as an `any`. The keys are
+read in the source, as Node's converted value is the source, one added later and the members its
+class gives it too. The first write or delete of such a key makes an `ExtraKeys`, which lists what
+is written and deleted over the source's keys.
+A literal, a copy that is no fill and a struct built in code have it null. The field's type is
+`ExtraKeys | null`: drop, clone, share, transfer, the walk of a value going to many threads and
+trace glue treat a tagged pointer as the `any` it stands for. In a program whose lock readers hold
+objects uncounted no pointer is tagged.
+
+The object and record fills compare the source's table with those of up to eight types of
+`Program::extra_sources`: the object goes into the field itself, or null does where the type has
+only the target's keys and keeps none itself (no key can be added to its objects). An object of
+any other type is kept by `extraFrom(src)`. A member such a type has as a string, a number, a
+boolean or an object of the target's very type is read from the object, not through its table
+(velt_vir `lower/any_known_source.rs`). A `for…of` over a shared array whose body does nothing with
+its element but convert it gives the object its own reference to it (velt_vir
+`lower/loop_element.rs`). Three limits follow from the source being kept: it, and all it holds,
+lives as long as the converted object, as in Node; a method kept there runs with the source as
+`this`, so it doesn't see a field of the type written on the converted object since; and only
+sources of the first seven such types of a program are kept without an allocation. The `AnyGet` slot of a type that keeps keys reads a key its
+members don't have in the source with `extraRead(src, key)`, and an `AnyCall` calls it there, with
+the source as `this`. In an `ExtraKeys`, the `AnyGet`, `AnyHas`, `AnyCall` and `AnyDelete` slots look it
+up with `extraIndex(e, key)` (-1 when absent, -2 in the source), then `extraAt(e, key, i)` (a
+share of the value) or `extraDelete(e, key)`, before the properties `Object.defineProperty`
+added ("Added properties") and `Object.prototype`; its `AnySet` slot writes such a key with
+`extraPut(e, key, value)`, or, for an object with none yet, stores `extraNew(key, value)` in
+the field, where a type that keeps none stops with the fixed shape's `TypeError` (#924). Its
+`AnyKeys` slot lists them too, in the source's order (`extraKeyNames(e, own, have)`; a field that
+was absent at the conversion comes after the source's keys). Static
+field reads and writes never read the field. The hooks are loaded where the program's own code
+converts an `any` to an object type or a type parameter (`Construct::ExtraKeys`).
+
+A number key (`x[5]`) is looked up as its text (`extraKeyText`, `any_index_key.rs`). Limits:
+
+- A `struct` that may be copied as plain bits (every field `Copy`, for some type arguments) has no
+  such field and keeps only its own: ownership lets its copies be made without a share.
+- The object refers to its source, so `const t = pass(s); s.back = t` is a cycle, which reference
+  counting doesn't free. Before the object referred to its source it was none.
+- `x as T` written on an `any` whose value goes straight back to `any` may stay the source object
+  itself, with nothing converted: a write reaches the source, and a new key on a literal's fixed
+  shape is refused (#924), where an object a typed parameter built takes it.
+
 ## Output
 Standard output and standard error are std's (std/lang/hooks/stdout.velt, #2196): lowering calls
 its hooks `writeStr(stream, s)`, `writeBool(stream, v)` and `writeByte(stream, b)` (`stream`: 1 =

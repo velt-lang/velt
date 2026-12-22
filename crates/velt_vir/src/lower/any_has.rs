@@ -296,6 +296,8 @@ impl FnLower<'_, '_> {
             self.has_names(key, b.names, HAS_YES);
             self.has_names(key, b.extra, HAS_YES);
         }
+        // A key the object has that its type lacks (extra_keys.rs).
+        self.extras_has((data, key), ty, HAS_YES);
         // A property `defineProperty` added (any_added_props.rs).
         if self.added_props() {
             self.added_has(data, key, HAS_YES);

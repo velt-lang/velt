@@ -482,6 +482,18 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "ffi_callback_publish",
             // A thunk's wait for output (`Construct::CFunction`, `NativeCallback`).
             "await_output",
+            // The keys an object has that its type lacks (extra_keys.velt): the program converts
+            // no `any` to an object type (`Construct::ExtraKeys`, #5360).
+            "extra_from",
+            "extra_index",
+            "extra_get",
+            "extra_at",
+            "extra_read",
+            "extra_put",
+            "extra_new",
+            "extra_delete",
+            "extra_key_names",
+            "extra_key_text",
             "class_object",
             "class_object_statics",
             "rw_read",

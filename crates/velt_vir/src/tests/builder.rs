@@ -581,6 +581,8 @@ impl PB {
             fresh_closures: Default::default(),
             fn_wrappers: Default::default(),
             added_keys: Default::default(),
+            extra_keys: Default::default(),
+            extra_sources: Default::default(),
         }
     }
 }

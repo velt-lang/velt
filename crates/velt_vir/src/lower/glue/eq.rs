@@ -346,6 +346,10 @@ impl FnLower<'_, '_> {
         ty: TyId,
     ) -> Vec<(Place, Place, TyId)> {
         let mut tys = self.cx.part_types(ty);
+        // The keys an object has that its type lacks come last (extra_keys.rs): not compared.
+        if self.cx.extras_slot(ty).is_some() {
+            tys.pop();
+        }
         // An object's key order (the last part, `order_slot`) is no part of its content: Node's
         // deep equality ignores the order of keys.
         if self.cx.order_slot(ty).is_some() {
