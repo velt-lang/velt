@@ -428,14 +428,20 @@ fn param_bounds(
     }
 }
 
+/// The names of the methods a conversion of an object may run.
+pub(super) fn hook_names() -> impl Iterator<Item = &'static str> {
+    (crate::hooks::NAMES.iter())
+        .chain(&["valueOf", "[Symbol.toPrimitive]"])
+        .copied()
+}
+
 /// The classes and structs that declare a hook method `m` for which `counts(m)` holds, or have
 /// a base class or a subclass that does.
 fn classes_with(cx: &Ctx, counts: impl Fn(DefId) -> bool) -> FxHashSet<DefId> {
     let hooks = |d: DefId| {
         cx.adt(d).is_some_and(|a| {
-            (crate::hooks::NAMES.iter())
-                .chain(&["valueOf", "[Symbol.toPrimitive]"])
-                .filter_map(|m| a.methods.get(*m))
+            hook_names()
+                .filter_map(|m| a.methods.get(m))
                 .any(|m| counts(m.def))
         })
     };

@@ -26,8 +26,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::ctx::Ctx;
 use crate::hir::{Block, Callee, DefId, Expr, ExprKind as E, PassMode, TyId, TyKind, UseMode};
 use crate::visit::{self, VisitMut};
+use crate::visit_ref::{self, Visit};
 
 use super::iteration::contains;
+use super::keeps;
 use super::reads;
 use super::runs_code::{self, CodeWritten};
 use super::stores::{primitive, runs_methods, Stores};
@@ -390,7 +392,8 @@ pub(super) fn share_overlapping(
 /// through that other name while it only borrows it (#5472): `b.forEach((x) => { add(b); … })`
 /// with `const add = (q) => { q.push(…); }`, and `f(xs, xs)` whose callback changes the one param
 /// while it walks the other. No mode shows such a write, so the checks of this module let the
-/// call through. `Ctx::reaches_writes` and `written` know it, by type and call graph.
+/// call through. `Ctx::reaches_writes` and `written` know it, by type and call graph. The same
+/// where the code may keep it (`kept = b`), and anything may change it by that name.
 ///
 /// With the share the type is counted, everywhere: an element stays alive for the call it is
 /// passed to, and std's methods look at the length again (`mayAlias`).
@@ -417,12 +420,11 @@ pub(super) fn share_written(
             None => return,
         },
     };
-    if callees
-        .as_ref()
-        .is_some_and(|ds| !ds.iter().any(|d| reaches(*d)))
-    {
-        return;
-    }
+    let inside = args
+        .iter()
+        .map(|a| captured_inside(col, a))
+        .collect::<Vec<_>>();
+    let reached = (callees.as_ref()).is_none_or(|ds| ds.iter().any(|d| reaches(*d)));
     for (i, a) in args.iter_mut().enumerate() {
         let k = i + first;
         let Some(inner) = inner_place(a) else {
@@ -445,26 +447,40 @@ pub(super) fn share_written(
                 && contains(&w.place, &p)
                 && (object || inside)
                 && match w.capture {
-                    Some((c, outer)) => reaches(c) && !reads::only_reads(cx, col.stores, c, outer),
+                    Some((c, outer)) => !reads::only_reads(cx, col.stores, c, outer),
                     None => inside || j < k,
                 }
         };
         // Each other name for it, and what may write through that one.
+        let inside = inside.iter().enumerate().map(|(j, ws)| (j + first, ws));
         let hit = (uses.iter().enumerate())
-            .flat_map(|(j, (direct, _))| direct.iter().map(move |w| (j, w)))
+            .map(|(j, (direct, _))| (j, direct))
+            .chain(inside)
+            .flat_map(|(j, ws)| ws.iter().map(move |w| (j, w)))
             .filter(|(j, w)| same(*j, w))
-            .any(|(_, w)| {
+            .any(|(j, w)| {
                 let steps = p.proj.len() - w.place.proj.len();
                 let by = |d: &DefId| match runs_code::written_by(cx, col.stores, *d) {
                     Some(own) => written_on_the_way(cx, &own, inner, steps),
                     None => true,
                 };
-                written_on_the_way(cx, written, inner, steps)
-                    && match (w.capture, &callees) {
-                        (Some((c, _)), _) => by(&c),
-                        (None, Some(ds)) => ds.iter().any(by),
-                        (None, None) => true,
-                    }
+                let writes = match (w.capture, &callees) {
+                    _ if !reached || !written_on_the_way(cx, written, inner, steps) => false,
+                    (Some((c, _)), _) => reaches(c) && by(&c),
+                    (None, Some(ds)) => ds.iter().any(by),
+                    (None, None) => true,
+                };
+                // The params the two are given to: a constructor's follow `this`.
+                let param = |k: usize| Some(k.checked_sub(first)? + usize::from(new_of.is_some()));
+                writes
+                    || kept(
+                        col,
+                        callees.as_deref(),
+                        w,
+                        [param(j), param(k)],
+                        inner,
+                        steps,
+                    )
             });
         if !hit {
             continue;
@@ -473,6 +489,71 @@ pub(super) fn share_written(
         let (mut direct, mut nested) = (vec![], vec![]);
         col.direct(a, &mut direct, &mut nested);
         uses[k] = (direct, nested);
+    }
+}
+
+/// What the closures inside argument `a` capture, where it is no closure itself: the compiler
+/// calls one from another where the callee's function type is not the closure's own
+/// (`flatMap((x) => { n++; … return [x]; })`: `{ let f = <closure>; (x, i) => f(x) }`).
+fn captured_inside(col: &Collector<'_, '_>, a: &Expr) -> Vec<Use> {
+    struct Closures<'c, 'a, 'm>(&'c Collector<'a, 'm>, Vec<Use>);
+    impl Visit for Closures<'_, '_, '_> {
+        fn expr(&mut self, e: &Expr) {
+            if let E::Closure(d) = e.kind {
+                self.0.captures(d, e.span, false, &mut self.1);
+            }
+        }
+    }
+    let mut v = Closures(col, vec![]);
+    if matches!(a.kind, E::Block(_)) {
+        visit_ref::expr(a, &mut v);
+    }
+    v.1
+}
+
+/// May the call keep the object of use `w`, or one on the way from it to its argument `inner`,
+/// `steps` steps down (`keeps.rs`)? `params`: what the two are given to. Of two names for one
+/// object, either may be the one kept.
+fn kept(
+    col: &Collector<'_, '_>,
+    callees: Option<&[DefId]>,
+    w: &Use,
+    params: [Option<usize>; 2],
+    inner: &Expr,
+    steps: usize,
+) -> bool {
+    let mut walk = keeps::Walk {
+        cx: col.cx,
+        stores: col.stores,
+        on_way: types_on_the_way(inner, steps),
+        seen: FxHashMap::default(),
+    };
+    match (w.capture, callees) {
+        (Some((c, outer)), _) => walk.closure_keeps(c, outer),
+        (None, Some(ds)) => (params.iter().take(if steps == 0 { 2 } else { 1 }))
+            .any(|p| p.is_some_and(|p| walk.callees(ds, p).keeps)),
+        // What it runs is not known; `written` says what it may change.
+        (None, None) => false,
+    }
+}
+
+/// The types of the place `e` and the objects it is in, `steps` steps up; `None` where a step is
+/// not seen (a variable bound to a part of another).
+fn types_on_the_way(e: &Expr, mut steps: usize) -> Option<Vec<TyId>> {
+    let (mut x, mut out) = (e, vec![e.ty]);
+    loop {
+        x = match &x.kind {
+            E::Field { base, .. } | E::Index { base, .. } if steps > 0 => {
+                steps -= 1;
+                base
+            }
+            E::UnwrapSome(base, _)
+            | E::UnwrapVariant { expr: base, .. }
+            | E::Downcast(base)
+            | E::Upcast(base) => base,
+            _ => return (steps == 0).then_some(out),
+        };
+        out.push(x.ty);
     }
 }
 
