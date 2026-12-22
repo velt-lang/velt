@@ -380,7 +380,10 @@ impl FnLower<'_, '_> {
         let sa = self.cx.intern(TyKind::Array(str_));
         let vt = self.cx.ty(sa);
         let own = self.own_names_of(ty);
-        let had = self.addr(have.clone());
+        let had = match vt {
+            Ty::Ptr => Operand::Copy(have.clone()),
+            _ => self.addr(have.clone()),
+        };
         let all = Place::local(self.temp(vt));
         self.push_scope(ScopeKind::Block);
         hooks::extra_key_names(
