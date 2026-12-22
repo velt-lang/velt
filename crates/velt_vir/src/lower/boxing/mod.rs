@@ -20,6 +20,7 @@ mod module_reach;
 mod notes;
 mod replay;
 mod seed;
+mod shapes;
 mod transfers;
 mod tuples;
 mod weak;

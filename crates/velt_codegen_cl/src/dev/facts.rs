@@ -77,7 +77,7 @@ impl Facts {
             main: FxHashSet::default(),
             module_state: None,
             tables: tables(program, &canon),
-            type_tables: type_tables(program, &canon),
+            type_tables: FxHashMap::default(),
         };
         facts.layouts = layouts(program, &canon);
         for data in &program.statics {
@@ -96,6 +96,8 @@ impl Facts {
             .address_taken
             .extend(facts.funcs.values().flat_map(|f| f.address_refs.clone()));
         facts.module_state = module_state(program, &canon);
+        let desc = facts.module_state.as_ref().map(|m| m.desc);
+        facts.type_tables = type_tables(program, &canon, desc);
         facts
     }
 
@@ -111,7 +113,7 @@ impl Facts {
             main: prev.main.clone(),
             module_state: None,
             tables: tables(program, &canon),
-            type_tables: type_tables(program, &canon),
+            type_tables: FxHashMap::default(),
         };
         for data in &program.statics {
             for (_, target) in &data.relocs {
@@ -140,6 +142,8 @@ impl Facts {
             .address_taken
             .extend(facts.funcs.values().flat_map(|f| f.address_refs.clone()));
         facts.module_state = module_state(program, &canon);
+        let desc = facts.module_state.as_ref().map(|m| m.desc);
+        facts.type_tables = type_tables(program, &canon, desc);
         facts
     }
 }
@@ -208,10 +212,15 @@ fn tables(program: &Program, canon: &Canon) -> FxHashMap<Fingerprint, usize> {
         .collect()
 }
 
-/// [`Facts::type_tables`] of `program`.
-fn type_tables(program: &Program, canon: &Canon) -> FxHashMap<String, FxHashSet<Fingerprint>> {
+/// [`Facts::type_tables`] of `program`, whose module state's descriptor `desc` is no type's table.
+fn type_tables(
+    program: &Program,
+    canon: &Canon,
+    desc: Option<StaticId>,
+) -> FxHashMap<String, FxHashSet<Fingerprint>> {
     let mut out: FxHashMap<String, FxHashSet<Fingerprint>> = FxHashMap::default();
-    for (i, s) in program.statics.iter().enumerate() {
+    let desc = desc.map(|d| d.0 as usize);
+    for (i, s) in (program.statics.iter().enumerate()).filter(|(i, _)| Some(*i) != desc) {
         let of = s.relocs.iter().find_map(|(_, target)| match target {
             Const::Func(f) => {
                 let glue = program.funcs.get(f.0 as usize)?;

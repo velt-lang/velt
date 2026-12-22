@@ -368,6 +368,7 @@ reload_goldens! {
     shared_counter
     signature_change
     struct_field
+    type_changes
     view_shapes
 }
 
