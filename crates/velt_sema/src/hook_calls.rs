@@ -62,6 +62,7 @@ pub mod ty {
         AnyTake,
         ArrayView,
         RecordViewSource,
+        ExtraKeys,
         TupleElements,
         TupleView,
         BufferView,

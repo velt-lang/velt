@@ -1,0 +1,56 @@
+// A `struct` converted from `any` (#5360): a value, copied where it is assigned, so there is no
+// Node program to compare with. One whose fields are all copied as plain bits keeps only its
+// fields: its copies hold no share of the source. One that holds a string, and so is not, keeps
+// the source's other keys in each copy.
+
+struct Bits {
+  a: number;
+}
+
+struct Inner {
+  at: Bits;
+  n: number;
+}
+
+struct Named {
+  a: number;
+  s: string;
+}
+
+struct Box<T> {
+  v: T;
+}
+
+function bits(v: any): Bits {
+  return v as Bits;
+}
+
+function named(v: any): Named {
+  return v as Named;
+}
+
+function show(label: string, x: any): void {
+  console.log(label, x.a, x.b, "b" in x);
+}
+
+const src: any = { a: 1, s: "s" + 1, b: 2 };
+
+const p = bits(src);
+const q = p;
+show("bits", p as any);
+show("copy", q as any);
+const many = [p, q, p];
+const held: Inner = { at: q, n: 3 };
+show("in an array", many[2] as any);
+show("in a struct", held.at as any);
+
+const m = named(src);
+const c = m;
+show("named", m as any);
+show("copy", c as any);
+
+const b = ({ v: 1, a: 4, b: 5 } as any) as Box<number>;
+const b2 = b;
+const t = ({ v: "x" + 1, a: 6, b: 7 } as any) as Box<string>;
+const t2 = t;
+console.log(b.v, b2.v, t.v, t2.v);
