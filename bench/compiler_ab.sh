@@ -7,6 +7,7 @@
 #   differing file with its `schedStart` calls on each side. Programs are relative to bench/.
 # Needs valgrind for the instruction rows. Only stops what it started.
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/pinned_zig.sh"
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BASE=$1 HEAD=$2 RUNS=${3:-2}
