@@ -2460,7 +2460,11 @@ value is the C function's address as a `usize`.
   sema left open), from velt_sema
   `ownership/exclusive/runs_code.rs`. Lowering marks no param of such a function read-only or
   frozen when its value is or holds inline an object of such a class (velt_vir
-  `lower/param_attrs.rs`). Empty in a program without such code.
+  `lower/param_attrs.rs`). Empty in a program without such code. A known function that changes
+  a param or capture it only borrows (a closure's, one written through an upcast) counts as such
+  code here, and so does each function that may call it: another param of the caller may be the
+  same object, and no mode tells (#5375). `Program::code_writes_values`: such code may write an
+  array or a tuple, which have no definition to be in `code_written`.
 - `Program::glue_bodies`: the library functions whose checked bodies sema writes per program,
   a dispatch over the program's classes (`String(x)`, `x + ""`, `x.constructor`,
   `Object.prototype.toString` of an `any`). They differ in every program, so a cache of checked
