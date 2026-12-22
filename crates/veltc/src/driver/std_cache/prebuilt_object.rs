@@ -34,7 +34,8 @@ use velt_common::std_hooks::{prebuilt, HOOKS};
 use velt_vir::vir::{self, Callee, Const, Linkage, Operand, Terminator, Ty};
 
 use crate::driver::heap_hooks::ObjectHeap;
-use crate::driver::{check_program, BuildOptions, CheckScope, Session};
+use crate::driver::sema_stage::check_program;
+use crate::driver::{BuildOptions, CheckScope, Session};
 
 /// A compiled object, its entry points' signatures and the std files it was compiled from.
 pub(super) struct Built {

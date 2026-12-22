@@ -168,3 +168,14 @@ fn finish_sema(
     super::all_std::settled(sess)?;
     hir.ok_or_else(|| BuildError::Ice("sema returned no program but reported no errors".into()))
 }
+
+/// Front end only: load + parse + sema → typed HIR (what `velt check` runs). Stops after the
+/// first stage with errors. Everything but `velt check` requires `main` and has no extra roots.
+pub(super) fn check_program(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    scope: &CheckScope,
+) -> Result<hir::Program, BuildError> {
+    super::load_stage(sess, opts, scope)
+        .and_then(|loaded| super::check_loaded(sess, opts, scope, loaded))
+}
