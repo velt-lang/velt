@@ -1,0 +1,56 @@
+Instructions per render:
+large-table-1k walk config=0 per-render=55968295 same-as-walk same-as-node
+large-table-1k walk config=1 per-render=65553820 same-as-walk 
+large-table-1k walk config=2 per-render=65559864 same-as-walk 
+large-table-1k walk config=3 per-render=56343310 same-as-walk 
+large-table-1k writers config=0 per-render=4689268 same-as-walk same-as-node
+large-table-1k writers config=1 per-render=4991134 same-as-walk 
+large-table-1k writers config=2 per-render=40704854 same-as-walk 
+large-table-1k writers config=3 per-render=4977200 same-as-walk 
+deep-tree walk config=0 per-render=10397463536 same-as-walk same-as-node
+deep-tree walk config=1 per-render=13050849059 same-as-walk 
+deep-tree walk config=2 per-render=13049745119 same-as-walk 
+deep-tree walk config=3 per-render=10535793506 same-as-walk 
+deep-tree writers config=0 per-render=579937526 same-as-walk same-as-node
+deep-tree writers config=1 per-render=658266064 same-as-walk 
+deep-tree writers config=2 per-render=11136476280 same-as-walk 
+deep-tree writers config=3 per-render=658162663 same-as-walk 
+
+CPU time per render:
+large-table-1k config=0 node walk: 20.45 ms (18.09-22.09)
+large-table-1k config=0 velt walk: 49.81 ms (30.70-52.38)
+large-table-1k config=0 velt writers: 1.99 ms (1.39-2.08)
+large-table-1k config=1 node walk: 24.17 ms (22.25-26.83)
+large-table-1k config=1 velt walk: 58.59 ms (51.68-65.55)
+large-table-1k config=1 velt writers: 2.14 ms (2.11-2.29)
+deep-tree config=0 node walk: 2638.79 ms (2602.00-2751.54)
+deep-tree config=0 velt walk: 6425.92 ms (5531.81-7263.54)
+deep-tree config=0 velt writers: 180.94 ms (175.79-269.55)
+deep-tree config=1 node walk: 2967.77 ms (2475.44-3299.42)
+deep-tree config=1 velt walk: 10227.65 ms (9503.68-10265.41)
+deep-tree config=1 velt writers: 209.14 ms (203.39-289.50)
+load (32.53466796875, 29.76025390625, 33.99658203125)
+
+Differential test (dt.sh 300 1 noslot):
+velt build exit=0 secs=2298
+velt run: 2 cases panicked
+node run exit=0
+mismatches 0
+claimed components that reached a writer 0
+mismatches 0
+claimed components that reached a writer 0
+mismatches 0
+claimed components that reached a writer 0
+mismatches 0
+claimed components that reached a writer 0
+mismatches 0
+claimed components that reached a writer 0
+mismatches 0
+claimed components that reached a writer 0
+mismatches 0
+claimed components that reached a writer 0
+mismatches 0
+claimed components that reached a writer 0
+config 3 hook calls 278320 278320 278320
+VELT/NODE DIFFER: 0 lines
+      7 mismatches 0
