@@ -27,6 +27,7 @@ pub(crate) mod outside;
 mod pipeline;
 mod recover;
 mod sema_stage;
+pub(crate) mod std_known;
 mod std_load;
 mod std_summary;
 mod units_key;
@@ -227,6 +228,8 @@ pub struct Session {
     pub std_file_list: Option<(PathBuf, Vec<PathBuf>)>,
     /// The last load has stubs of the std it doesn't reach (`all_std::load`).
     pub stubbed: bool,
+    /// This check, of all of std, keeps what it finds of its functions (`std_known::made`).
+    pub make_std_known: bool,
     /// The load of a check by units found no std unit on disk to serve it, and doesn't make one
     /// (`all_std::load`): the check is a whole-program check instead (`CheckScope::whole`), whose
     /// load reports again what that one did. The number of diagnostics before that load.

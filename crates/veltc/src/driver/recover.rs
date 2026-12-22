@@ -95,6 +95,7 @@ fn check_recovering_once(
         jit: scope.jit,
         std_stubs: false,
         check_only: scope.check_only,
+        make_std_known: false,
     };
     // The std modules the check demands are served as for a program that loaded cleanly
     // (`sema_stage`): the load left them to the check (#3150).
@@ -104,7 +105,7 @@ fn check_recovering_once(
             (&mut loaded.state, &loaded.modules),
             sess.generator_build,
             (opts, scope),
-            finder.as_ref(),
+            (finder.as_ref(), None),
         )
     });
     let has_more = more.is_some();
@@ -121,6 +122,7 @@ fn check_recovering_once(
         run: &serve,
         kept: &kept,
         prebuilt,
+        known: None,
     });
     // The recovered trees can hold shapes no clean parse produces: a type checker failure on
     // them costs these findings only, never the syntax errors already reported.

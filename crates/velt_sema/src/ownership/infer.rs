@@ -27,6 +27,7 @@ use crate::hir::{
 use crate::visit::{self, VisitMut};
 
 pub(crate) fn infer_modes(cx: &mut Ctx) {
+    crate::std_known::modes(cx);
     // The unit's functions (`crate::units`): a finished unit's modes are settled.
     let fns: Vec<DefId> = (cx.unit_fns().into_iter())
         .filter(|d| cx.defs[d.0 as usize].is_some())

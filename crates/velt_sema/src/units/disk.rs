@@ -57,6 +57,15 @@ pub(crate) fn shaped_by_program(
     why.is_some()
 }
 
+/// [`shaped_by_program`], for what else holds of std's own check alone (`crate::std_known`).
+pub(crate) fn shapes_std(
+    modules: &[SourceModule],
+    brands: &crate::defined_props::Brands,
+    global_namespaces: &crate::namespaces::GlobalNamespaces,
+) -> bool {
+    shaped_why(modules, brands, global_namespaces, None).is_some()
+}
+
 /// Does std's unit `cx` depend on the program's direct writes, which `brands` has? Then it is
 /// not served to this program, nor kept from its check ([`shaped_by_program`]).
 pub(crate) fn direct_writes_differ(cx: &Ctx, brands: &crate::defined_props::Brands) -> bool {
