@@ -1252,20 +1252,28 @@ holds as `any` may have a key the type lacks (an object type with another field,
 map) or the program writes another key through `any` (`any_iface_sites/key_sources.rs`); never a
 class, a function with properties or a type std declares. In a program with proxies a proxiable
 type is one only when records fill objects: its conversions make views. Each object of such a type
-has one more field after its presence flags and its order word: a nullable reference to std's
-counted class `ExtraKeys` (std/lang/hooks/extra_keys.velt), null while it has none. It holds the
-source as an `any`, where the keys are read, as Node's converted value is the source; the first
-write or delete of such a key lists the names and values in it instead and lets go of the source.
-A literal, a copy that is no fill and a struct built in code have it null; drop, clone, transfer
-and trace glue treat it as a field.
+has one more field after its presence flags and its order word, a pointer whose low three bits
+say what it points to (velt_vir `lower/extra_tags.rs`): 0 is a nullable reference to std's counted
+class `ExtraKeys` (std/lang/hooks/extra_keys.velt), null while the object has no source; `n` is the
+data of an `any` holding the source, an object or record of the `n`th type of
+`Program::extra_sources` with a key such a type lacks (at most seven, whose data is at a multiple
+of 8), whose table is so known. An `ExtraKeys` holds any other source as an `any`. The keys are
+read in the source, as Node's converted value is the source, one added later too; the first write
+or delete of such a key makes the `ExtraKeys` list the names and values and lets go of the source.
+A literal, a copy that is no fill and a struct built in code have it null. The field's type is
+`ExtraKeys | null`: drop, clone, share, transfer, the walk of a value going to many threads and
+trace glue treat a tagged pointer as the `any` it stands for. In a program whose lock readers hold
+objects uncounted no pointer is tagged.
 
-The object and record fills compare the source's table with those of the object types the program
-holds as `any` (`Program::extra_sources`, at most four) whose keys decide it: null for one with
-only the type's keys, in its order, `extraFrom(src)` for one with another required field. Any
-other source goes through `extraFill(src, own)` (`own`: the type's field names in the order its
-objects list them, each followed by a NUL), which answers null when it lists only keys of `own` in
-that order. The `AnyGet`, `AnyHas`, `AnyCall` and `AnyDelete` slots of such a type look a key its
-members don't have up with `extraIndex(e, key)` (-1 when absent), then `extraAt(e, key, i)` (a
+The object and record fills compare the source's table with those of up to eight types of
+`Program::extra_sources`: the object goes into the field itself, or null does where the type has
+only the target's keys and keeps none itself (no key can be added to its objects). An object of
+any other type is kept by `extraFrom(src)`. A member such a type has as a string, a number, a
+boolean or an object of the target's very type is read from the object, not through its table
+(velt_vir `lower/any_known_source.rs`). The `AnyGet` slot of a type that keeps keys reads a key its
+members don't have in the source with `extraRead(src, key)`, and an `AnyCall` calls it there, with
+the source as `this`. In an `ExtraKeys`, the `AnyGet`, `AnyHas`, `AnyCall` and `AnyDelete` slots look it
+up with `extraIndex(e, key)` (-1 when absent), then `extraAt(e, key, i)` (a
 share of the value) or `extraDelete(e, own, key)`, before the properties `Object.defineProperty`
 added ("Added properties") and `Object.prototype`; its `AnySet` slot writes such a key with
 `extraPut(e, own, key, value)`, or, for an object with none yet, stores `extraNew(key, value)` in
