@@ -1076,6 +1076,9 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
 - `==` / `!=` on non-primitive types are `Intrinsic::Same` (JS `===`: objects — class instances,
   arrays, object literals, interface and function values — by identity; `T | null`,
   unions and tuples part by part; a `struct` by content, see below; `!=` wraps it in `Not`).
+  Two members of a union that may hold one object (a class and its base class, a class or object
+  type and an interface, two interfaces) are equal when they hold the same one, and hash alike
+  (velt_vir `lower/glue/eq_objects.rs`), as two number members do by their numbers.
   Structural equality (`deepEqual`, `assertEq`, `velt/test`'s `toEqual`) is no intrinsic: std's
   `equalByContent` and `equalByFields` (velt/lang/equal) are generated per type by a source
   generator (design/source-generators.md). `Map` and `Set` keys compare with `Intrinsic::KeyEq`

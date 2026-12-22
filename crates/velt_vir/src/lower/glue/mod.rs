@@ -49,6 +49,7 @@ mod drop_depth;
 mod eq;
 mod eq_cycles;
 mod eq_numbers;
+mod eq_objects;
 mod format;
 mod format_array;
 mod format_inspect;
