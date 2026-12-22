@@ -7,7 +7,7 @@ use crate::any_iface_sites::KeySources;
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
 
-use super::{def_name, program_code, Walk};
+use super::{program_code, Walk};
 
 /// Notes the types the program's own code converts an `any` to (`conversions`) whose objects may
 /// keep extra keys.
@@ -40,11 +40,12 @@ pub(super) fn note_demand(cx: &mut Ctx) {
 }
 
 /// Notes what `d`, walked into `w` (its values held as `any` from `into_any` on), writes through
-/// `any`, and whether it makes a proxy: as lowering counts them (velt_vir `note_proxy_new`), those
-/// `Proxy`'s own module makes don't count.
+/// `any`, and whether it is the program's own code and makes a proxy. std's code may hold one in
+/// a program that makes none (a promise, `JSON.parse`), whose conversions make no views then.
 pub(super) fn note_dynamic(cx: &mut Ctx, d: DefId, w: &mut Walk, into_any: usize) {
+    let own = program_code(cx, d);
     let mut written = std::mem::take(&mut w.any_written);
-    if !program_code(cx, d) {
+    if !own {
         KeySources::std_writes(&mut written);
     }
     for k in written {
@@ -52,16 +53,11 @@ pub(super) fn note_dynamic(cx: &mut Ctx, d: DefId, w: &mut Walk, into_any: usize
             cx.lazy.live.any_written.push(k);
         }
     }
-    if cx.lazy.live.makes_proxies {
+    if !own || cx.lazy.live.makes_proxies {
         return;
     }
-    let Some(proxy) = cx.prelude_adt("Proxy") else {
-        return;
-    };
-    let held = w.into_any[into_any..].iter();
-    let makes = held
-        .clone()
-        .any(|(t, _)| matches!(cx.ty.kind(*t), TyKind::Adt(a, _) if *a == proxy));
-    cx.lazy.live.makes_proxies = makes
-        && !def_name(cx, d).is_some_and(|n| n.starts_with(velt_common::std_module!(lang_proxy)));
+    if let Some(proxy) = cx.prelude_adt("Proxy") {
+        let is = |t: TyId| matches!(cx.ty.kind(t), TyKind::Adt(a, _) if *a == proxy);
+        cx.lazy.live.makes_proxies = w.into_any[into_any..].iter().any(|&(t, _)| is(t));
+    }
 }
