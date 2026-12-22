@@ -44,6 +44,10 @@ impl FnCx<'_, '_> {
     }
 
     fn try_coerce_as_is(&mut self, mut h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
+        // An `any` that remembers a type (`body::any_fallback`) converts as an `any`.
+        if h.ty != exp && self.cx.ty.remember(h.ty, exp) {
+            return self.coerce_remembering(h, exp);
+        }
         // A function where a C function pointer is expected (`CFunction<F>`, #2187 step 5).
         if h.ty != exp {
             h = match self.c_function_value(h, exp) {

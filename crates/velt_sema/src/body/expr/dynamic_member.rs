@@ -67,7 +67,7 @@ impl FnCx<'_, '_> {
                 set_place_mode(&mut obj, UseMode::Borrow);
                 let any = match d {
                     Dynamic::Function => self.any_ty(),
-                    _ => Some(obj.ty),
+                    _ => Some(self.cx.ty.without_fallbacks(obj.ty, false)),
                 };
                 self.note_dyn_members();
                 Ok((obj, any))

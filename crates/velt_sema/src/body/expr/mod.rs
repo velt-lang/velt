@@ -347,7 +347,7 @@ mod written_order;
 use velt_common::Span;
 use velt_syntax::ast;
 
-use super::{FnCx, Want};
+use super::{any_fallback, FnCx, Want};
 use crate::hir::{self, TyId, TyKind};
 pub(crate) use args::deferred;
 pub(crate) use async_defaults::set_throw_srcs;
@@ -382,7 +382,11 @@ impl FnCx<'_, '_> {
     pub fn expr(&mut self, e: &ast::Expr, exp: Option<TyId>, want: Want) -> hir::Expr {
         crate::check_work::add_expr_check();
         let outer = std::mem::take(&mut self.call_temps);
+        // The standard library's own code has no such `any` (`any_fallback`).
+        let node =
+            (!self.any_uses.off).then(|| self.any_node(e.span, any_fallback::always_converted(e)));
         let h = self.expr_kind(e, exp, want);
+        let made = node.map(|node| self.any_node_end(e.span, node));
         // A value typed by error-set variables (a rejection reason): its set must be known
         // (`throws::var_known`).
         self.cx.value_typed_by_vars(h.ty);
@@ -416,7 +420,10 @@ impl FnCx<'_, '_> {
             let shown = self.shown_ty(&h);
             self.cx.rec_ty(e.span, shown);
         }
-        h
+        match made {
+            Some(made) => self.any_operand(h, e.span, want, made),
+            None => h,
+        }
     }
 
     fn expr_kind(&mut self, e: &ast::Expr, exp: Option<TyId>, want: Want) -> hir::Expr {
