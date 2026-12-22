@@ -114,7 +114,7 @@ string literal is `recordShapedNew(shape, slots)`, not a map filled one key at a
 
 A literal keeps its map when a key is computed, a symbol, an array index (Node lists those
 first), `__proto__` or written twice, when it has a spread, an accessor or a method, and when it
-has more than 8 keys (`bench/records/shape_scan.velt`). It also keeps its map when it
+has no key or more than 8 (`SHAPE_MIN`, `SHAPE_MAX`; `bench/records/shape_scan.velt`). It also keeps its map when it
 initializes a variable that the same function gives another key, deletes from, writes by a
 computed key or passes to `Object.assign` (`crates/velt_sema/src/body/record_writes.rs`, by name,
 closures included): such a record would turn into a map at once, which costs more than the map.
@@ -140,8 +140,11 @@ it has are set in the shape's order, which is the literal's, and field 4 is clea
   index, which Node lists first) or `__proto__`. Any other new key, deleted before or not, goes last
   in the record's own shape, as Node puts it last;
 - `Object.values` and `Object.entries`, JSON, `console.log`;
-- a copy, and a transfer to another thread;
-- symbol and accessor operations.
+- a copy, and a transfer to another thread.
+
+Symbol keys and accessors are in tables of their own (fields 2 and 3), so a shaped record that gets
+one stays shaped. Whatever reads a whole record must look at those tables for a shaped one too: a
+spread, a rest pattern and `Object.assign` copy its symbol keys (`lang/record_shaped_symbols`).
 
 Lowering calls `recordUnshape` where it brings a record view's mirror up to date.
 
