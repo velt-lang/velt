@@ -1,0 +1,12 @@
+0: 0/0 -0/0 0/1 -1/0 0/1.5 NaN/NaN 0/Infinity -Infinity/0 0/5e-324 -5e-324/0 0/1.7976931348623157e+308
+-0: -0/0 -0/-0 -0/1 -1/-0 -0/1.5 NaN/NaN -0/Infinity -Infinity/-0 -0/5e-324 -5e-324/-0 -0/1.7976931348623157e+308
+1: 0/1 -0/1 1/1 -1/1 1/1.5 NaN/NaN 1/Infinity -Infinity/1 5e-324/1 -5e-324/1 1/1.7976931348623157e+308
+-1: -1/0 -1/-0 -1/1 -1/-1 -1/1.5 NaN/NaN -1/Infinity -Infinity/-1 -1/5e-324 -1/-5e-324 -1/1.7976931348623157e+308
+1.5: 0/1.5 -0/1.5 1/1.5 -1/1.5 1.5/1.5 NaN/NaN 1.5/Infinity -Infinity/1.5 5e-324/1.5 -5e-324/1.5 1.5/1.7976931348623157e+308
+NaN: NaN/NaN NaN/NaN NaN/NaN NaN/NaN NaN/NaN NaN/NaN NaN/NaN NaN/NaN NaN/NaN NaN/NaN NaN/NaN
+Infinity: 0/Infinity -0/Infinity 1/Infinity -1/Infinity 1.5/Infinity NaN/NaN Infinity/Infinity -Infinity/Infinity 5e-324/Infinity -5e-324/Infinity 1.7976931348623157e+308/Infinity
+-Infinity: -Infinity/0 -Infinity/-0 -Infinity/1 -Infinity/-1 -Infinity/1.5 NaN/NaN -Infinity/Infinity -Infinity/-Infinity -Infinity/5e-324 -Infinity/-5e-324 -Infinity/1.7976931348623157e+308
+5e-324: 0/5e-324 -0/5e-324 5e-324/1 -1/5e-324 5e-324/1.5 NaN/NaN 5e-324/Infinity -Infinity/5e-324 5e-324/5e-324 -5e-324/5e-324 5e-324/1.7976931348623157e+308
+-5e-324: -5e-324/0 -5e-324/-0 -5e-324/1 -1/-5e-324 -5e-324/1.5 NaN/NaN -5e-324/Infinity -Infinity/-5e-324 -5e-324/5e-324 -5e-324/-5e-324 -5e-324/1.7976931348623157e+308
+1.7976931348623157e+308: 0/1.7976931348623157e+308 -0/1.7976931348623157e+308 1/1.7976931348623157e+308 -1/1.7976931348623157e+308 1.5/1.7976931348623157e+308 NaN/NaN 1.7976931348623157e+308/Infinity -Infinity/1.7976931348623157e+308 5e-324/1.7976931348623157e+308 -5e-324/1.7976931348623157e+308 1.7976931348623157e+308/1.7976931348623157e+308
+-524023 0 -0 NaN
