@@ -1,16 +1,11 @@
 // A failed `assert` throws an `AssertionError`, so it can't be used where nothing may throw: a
-// sort comparator, a promise executor, `toString`. There, an invariant check is
+// sort comparator, `toString`. There, an invariant check is
 // `if (!cond) panic(msg)` (https://veltlang.com/docs/reference/errors/).
 
 const xs = [3, 1, 2];
 xs.sort((a, b) => {
   assert(a != b);
   return a - b;
-});
-
-const p = new Promise<i64>((res) => {
-  assert(xs.length > 0);
-  res(1);
 });
 
 class Point {
@@ -25,4 +20,10 @@ class Point {
 xs.sort((a, b) => {
   if (a == b) panic("equal keys");
   return a - b;
+});
+
+// A promise executor may throw: the promise rejects with it (#4047).
+const p = new Promise<i64>((res) => {
+  assert(xs.length > 0);
+  res(1);
 });

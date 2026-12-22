@@ -115,7 +115,10 @@ match JavaScript.
   slot in `shared<Mutex<…>>` plus a latch; `resolve` and `reject` are heap closures over
   it, which sema lets a literal executor keep (`FnInfo::keeps_fn_params`). A promise abandoned
   unsettled never settles, and a direct `await` of it is reported with the `new Promise` site
-  (`Intrinsic::SourceLocation`). `Promise.withResolvers<T, E>()` is the prelude's
+  (`Intrinsic::SourceLocation`). Written without an error type, it rejects with what `reject`
+  is called with and what the executor throws (ignored once the promise is settled), which
+  sema adds to the promise's site (`FnCx::open_reject`, `Ctx::throws_into_promise`).
+  `Promise.withResolvers<T, E>()` is the prelude's
   `promiseWithResolvers`: the same slot, with `resolve` and `reject` returned as fields.
 
 ### `null`, `undefined` and truthiness
