@@ -24,6 +24,7 @@ import { InstanceRequest, Model, Output, Type } from "velt/generate";
 import {
   byFields,
   canHoldItself,
+  comparedAs,
   extendsClass,
   inlineable,
   mayBeLeftUnset,
@@ -191,7 +192,10 @@ function fields(
   }
 }
 
-/** The members of union `t`: the same member with equal values (number members by number). */
+/**
+ * The members of union `t`: the same member with equal values, or two number members by number,
+ * or two that may hold one object by that object.
+ */
 function union(
   w: Lines,
   out: Output,
@@ -229,6 +233,12 @@ function union(
         const y = tj.kind == "literal" ? tj.literal : b;
         const eq = numbersEqual(classes[i], x, classes[j], y);
         w.line(`if (__arm(${b}, ${j})) { return ${eq}; }`);
+      }
+    }
+    for (let j: i64 = 0; j < n; j++) {
+      const as = j == i ? -1 : comparedAs(model, t.arms[i], t.arms[j]);
+      if (as >= 0) {
+        w.line(`if (__arm(${b}, ${j})) { return ${compare(out, model, as, a, b, deep)}; }`);
       }
     }
     w.line(`return false;`);
