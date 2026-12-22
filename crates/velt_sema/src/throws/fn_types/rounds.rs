@@ -17,6 +17,7 @@ impl FnSites {
         self.grew = false;
         self.sites_grew = false;
         self.quiet.clear();
+        self.target_defs.clear();
         // What this round refuses (`FnCx::proxy_fn_refused`) is this round's.
         self.proxy_refused.clear();
         self.proxy_refused_unknown = false;
