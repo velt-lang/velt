@@ -123,11 +123,18 @@ impl FnLower<'_, '_> {
                     });
                 }
             }
+            // A pointer that may be null: an uncounted object's (a counted one is `trace_part`'s).
+            TyKind::Option(e, _) if self.cx.ty(ty) == Ty::Ptr => self.trace_part(place, e, tv),
             TyKind::Option(e, _) => {
                 let done = self.new_block();
                 let some = self.option_is_some(&place, ty);
                 self.when(some, done);
-                self.trace_part(proj(&place, Proj::Field(1)), e, tv);
+                // A nullable reference is the pointer itself, with no tag before it.
+                let held = match self.cx.ty(ty) {
+                    Ty::Ptr => place,
+                    _ => proj(&place, Proj::Field(1)),
+                };
+                self.trace_part(held, e, tv);
                 self.goto(done);
                 self.switch_to(done);
             }
@@ -171,9 +178,12 @@ impl FnLower<'_, '_> {
     /// once. One with a vtable is opaque (`Cx::traceable`). The pointer is null in an object
     /// whose constructor has not stored it yet.
     fn trace_uncounted(&mut self, place: Place, ty: TyId, tv: (vir::Local, vir::Local)) {
+        let done = self.new_block();
+        self.extras_split((&place, ty), done, |lw, src, _, any| {
+            lw.trace_part(src, any, tv)
+        });
         let obj = self.temp(Ty::Ptr);
         self.assign(Place::local(obj), Rvalue::Use(Operand::Copy(place)));
-        let done = self.new_block();
         let nn = self.non_null(Operand::Copy(Place::local(obj)));
         self.when(nn, done);
         let o = Place::local(obj);
@@ -214,8 +224,11 @@ impl FnLower<'_, '_> {
             _ => None,
         };
         if let Some(c) = target {
-            let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place)));
             let done = self.new_block();
+            self.extras_split((&place, c), done, |lw, src, _, any| {
+                lw.trace_part(src, any, tv)
+            });
+            let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place)));
             let nn = self.non_null(p.clone());
             self.when(nn, done);
             let (p, tf) = match self.cx.proxiable(c) {
