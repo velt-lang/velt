@@ -284,6 +284,12 @@ pub(crate) struct FnInfo<'m> {
     /// (a method returning `this` it changes is `Owned`): a value read out of a `shared` cannot
     /// be the receiver of such a method (`crate::ownership::patch`).
     pub modified_params: u64,
+    /// The params the body writes in their own memory (bit `k`: param `k`, `this` first), or a
+    /// callee it hands them to (`ownership::evidence`). For a param that stays `Borrow` this is all
+    /// that says so (a closure's, a function value's): a caller's own param given there is
+    /// written too, so lowering must not mark it read-only (#5375). All bits when a param past
+    /// them is written.
+    pub written_params: u64,
     /// A closure's: bit `i`, the body changes what capture `i` holds (a captured object it
     /// writes or hands to a function that may change it), which changes the enclosing
     /// variable's object (`ownership::evidence`, in a program that reads a `shared`).

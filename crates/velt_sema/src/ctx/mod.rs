@@ -174,6 +174,9 @@ pub(crate) struct Ctx<'m> {
     /// Object types `crate::replaced_holders` accepted assignments for because they are shared:
     /// lowering counts them from its first pass (`hir::Program::counted_objects`).
     pub counted_objects: Vec<TyId>,
+    /// Per method of a vtable slot: the params (bit `k`: param `k`, `this` first) that some method
+    /// of the slot writes while borrowed (`ownership::mutation` `join_writes`).
+    pub slot_writes: FxHashMap<DefId, u64>,
     pub replaced_unions: FxHashSet<DefId>, // union defs readonly erasure replaced (union_layouts)
     pub module_slots: Vec<DefId>, // module state, in initialization order (module_state.rs)
     pub lock_free_callbacks: FxHashSet<DefId>, // locked_props.rs
@@ -537,6 +540,7 @@ impl<'m> Ctx<'m> {
             replaced_unions: FxHashSet::default(),
             module_slots: Vec::new(),
             lock_free_callbacks: FxHashSet::default(),
+            slot_writes: FxHashMap::default(),
             module_scripts: Vec::new(),
             promoted_consts: FxHashSet::default(),
             asserted_rmw: FxHashSet::default(),

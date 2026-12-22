@@ -56,6 +56,12 @@ pub(super) fn apply(
             changed = true;
         }
     }
+    let writes = ev.written_params(f);
+    let info = cx.fn_info_mut(d);
+    if info.written_params | writes != info.written_params {
+        info.written_params |= writes;
+        changed = true;
+    }
     changed |= captures(cx, d, f, ev);
     if cx.frozen_reads {
         let bits = (f.captures.iter().enumerate().take(64))
@@ -257,6 +263,7 @@ impl Dispatch {
     ) {
         match &self.groups[g] {
             Group::Vtable(methods) => {
+                join_writes(cx, methods, members.unwrap_or(methods), changed);
                 let mut joined = self.joined.borrow_mut();
                 join_group(cx, methods, members, &mut joined[g], changed)
             }
@@ -349,6 +356,20 @@ fn join_group(
         for (p, j) in f.params.iter_mut().zip(it) {
             p.mode = j;
         }
+    }
+}
+
+/// The params any method of `group` writes while borrowed (`FnInfo::written_params`), kept for
+/// every one of them in `Ctx::slot_writes`: a call through the slot may run each. Pushes the
+/// whole group when `members`, those that changed, write more than it did, so that the bodies
+/// calling it are visited again.
+fn join_writes(cx: &mut Ctx, group: &[DefId], members: &[DefId], changed: &mut Vec<DefId>) {
+    let before = (group.first()).and_then(|m| cx.slot_writes.get(m)).copied();
+    let before = before.unwrap_or(0);
+    let writes = (members.iter()).fold(before, |bits, &m| bits | cx.fn_info(m).written_params);
+    if writes != before {
+        cx.slot_writes.extend(group.iter().map(|&m| (m, writes)));
+        changed.extend_from_slice(group);
     }
 }
 
