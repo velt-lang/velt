@@ -12,7 +12,7 @@
 //! and its result is checked as the method's (`crate::object_call_on`).
 
 use crate::collect::forwarders::{synth_method, Host, Target};
-use crate::collect::getters::{absent_getter, value_getter};
+use crate::collect::getters::{absent_getter, setter_def, value_getter};
 use crate::ctx::Ctx;
 use crate::defs::{IfaceMethod, ParamSig, ThrowSrc};
 use crate::hir::{
@@ -182,18 +182,99 @@ impl Ctx<'_> {
             iface_args: args.to_vec(),
             methods: defs,
         });
-        // A write through the interface stops: the literal's own setters take its own types.
         let srcs = (fields.iter())
-            .map(|f| SetterSrc::GetterOnly {
-                d,
-                self_ty: imp.ty,
-                name: f.name.clone(),
-                ty: self.subst(f.ty, &full),
+            .map(|f| {
+                let ty = self.subst(f.ty, &full);
+                self.literal_store(d, imp, &f.name, ty)
             })
             .collect();
         self.note_setters(index, srcs);
         self.note_method_sources(index, vec![None; methods.len()]);
         self.groups = None;
+    }
+
+    /// How a write of the interface's field `name` (of type `want`) reaches the literal: its
+    /// field, or its setter, the value converted through `any` where it takes another type. One
+    /// with neither stops, as Node stops at a getter without a setter.
+    fn literal_store(&mut self, d: DefId, imp: &ImplDef, name: &str, want: TyId) -> SetterSrc {
+        let i = self.iface(imp.iface).expect("ICE: iface");
+        let field = i.fields.iter().any(|f| f.name == name);
+        let set = format!("set {name}");
+        let setter = i.methods.iter().position(|m| m.name == set);
+        let setter = setter.and_then(|s| imp.methods.get(s).copied());
+        let index = (self.adt(d)).and_then(|a| a.fields.iter().position(|f| f.name == name));
+        let def = match (field.then_some(index).flatten(), setter) {
+            (Some(index), _) => {
+                let ty = self.adt(d).expect("ICE: adt").fields[index].ty;
+                if ty == want {
+                    return SetterSrc::Field {
+                        d,
+                        self_ty: imp.ty,
+                        index,
+                        ty,
+                    };
+                }
+                self.converts_via_any(want, ty)
+                    .then(|| self.convert_setter(d, imp.ty, index, ty, want))
+            }
+            (None, Some(set)) => self.literal_write(d, imp.ty, name, want, set),
+            (None, None) => None,
+        };
+        let name = name.to_string();
+        match def {
+            Some(def) => SetterSrc::Method { def, d, name },
+            None => SetterSrc::GetterOnly {
+                d,
+                self_ty: imp.ty,
+                name,
+                ty: want,
+            },
+        }
+    }
+
+    /// The setter slot of field `name` (of type `want`) calling the literal's setter `set`.
+    fn literal_write(
+        &mut self,
+        d: DefId,
+        self_ty: TyId,
+        name: &str,
+        want: TyId,
+        set: DefId,
+    ) -> Option<DefId> {
+        let f = self.fn_info(set);
+        let (takes, mode) = (f.params.first()?.ty, f.this.as_ref()?.mode);
+        if takes != want && !self.converts_via_any(want, takes) {
+            return None;
+        }
+        let (unit, copy) = (self.ty.unit, self.is_copy(want));
+        let span = self.adt(d)?.span;
+        let local = |l: u32, ty: TyId, mode: UseMode| hir::Expr {
+            kind: H::Local(LocalId(l), mode),
+            ty,
+            span,
+        };
+        let v = local(1, want, if copy { UseMode::Copy } else { UseMode::Move });
+        let v = match takes == want {
+            true => v,
+            false => self.place_via_any(v, want, takes),
+        };
+        let this = local(
+            0,
+            self_ty,
+            match mode {
+                PassMode::BorrowMut => UseMode::BorrowMut,
+                _ => UseMode::Borrow,
+            },
+        );
+        let call = H::Call {
+            callee: Callee::Def(set, vec![]),
+            args: vec![this, v],
+        };
+        let def = setter_def(self, d, self_ty, name, want, false, |_, _| {
+            Some((call, unit))
+        });
+        self.fn_info_mut(def).throw_srcs = vec![ThrowSrc::Call(set, vec![], span)];
+        Some(def)
     }
 
     /// The getter `name` of the literal's struct `d` giving what its getter `g` gives (a `from`)

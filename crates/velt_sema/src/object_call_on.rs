@@ -363,6 +363,14 @@ impl Ctx<'_> {
         })
     }
 
+    /// The value of type `from` at place `e` as a `to`: itself, or converted through `any`.
+    pub(crate) fn place_via_any(&mut self, e: hir::Expr, from: TyId, to: TyId) -> hir::Expr {
+        let copy = self.is_copy(from);
+        let via = self.via_any_parts(from, to);
+        let span = e.span;
+        via_any(set_borrow(e), copy, via, span)
+    }
+
     /// How a value of type `from` becomes a `to` through `any` ([`via_any`]).
     fn via_any_parts(&mut self, from: TyId, to: TyId) -> ViaAny {
         let defs = self.any.expect("ICE: any");
