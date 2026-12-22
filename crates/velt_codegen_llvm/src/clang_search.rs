@@ -84,6 +84,12 @@ pub fn clang_version() -> Option<String> {
     }
 }
 
+/// Whether the clang in use is of the pinned LLVM version: the pinned zig's, or a system clang that
+/// reports the same.
+pub(crate) fn clang_is_pinned() -> bool {
+    matches!(pick(), Pick::Pinned(_) | Pick::Zig(_))
+}
+
 /// When no usable clang was found but one was rejected, why (for diagnostics).
 pub fn rejected_clang() -> Option<String> {
     if let Pick::Zig(_) | Pick::Pinned(_) = pick() {

@@ -137,7 +137,9 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    the compiler's own debug builds or with `VELT_CL_VERIFY=1`; `VELT_CL_REGALLOC=single_pass`
    trades slower programs for faster builds); textual LLVM IR,
    compiled by clang (`-O3`, or `VELT_LLVM_OPT`, for release builds; unoptimized for `--backend
-   llvm`) and, for WebAssembly, by LLVM's `opt` and `llc`. Large programs are split into codegen
+   llvm`) and, for WebAssembly, by LLVM's `opt` and `llc`. On x86-64, with 16 vector registers,
+   clang orders each block to keep few values alive (`velt_codegen_llvm::scheduling`), where LLVM's
+   default keeps the order of the IR. Large programs are split into codegen
    units that clang compiles in parallel (`velt_codegen_llvm::units`), placed by content: call
    chains grouped up to a fixed size, each group in the unit a hash of its first function's
    symbol picks, so a release build after an edit recompiles the units of the functions the edit

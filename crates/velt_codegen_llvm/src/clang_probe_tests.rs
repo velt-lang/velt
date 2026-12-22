@@ -623,3 +623,26 @@ fn objects_are_keyed_by_the_clang_behind_a_link() {
         clang_id(&tmp.file("cc"))
     );
 }
+
+/// A clang that refuses the scheduling options is not given them, and is asked once per version.
+#[cfg(unix)]
+#[test]
+fn a_clang_without_the_scheduling_options_does_without() {
+    let tmp = TempDir::new("scheduling");
+    let (path, log) = (tmp.file("clang"), tmp.file("log"));
+    let refuse = format!(
+        "echo asked >> '{}'\ncat > /dev/null\ncase \"$*\" in *-pre-RA-sched*) \
+         echo 'Unknown command line argument' >&2; exit 1;; esac",
+        log.display()
+    );
+    script(&path, &refuse);
+    let clang = crate::clang_zig::Clang { path, zig: false };
+    let target = crate::target::normalize("x86_64-unknown-linux-gnu").unwrap();
+    let memo = Memo::default();
+    for (version, asked) in [("1", 1), ("1", 1), ("2", 2)] {
+        let taken = crate::scheduling::ask(&clang, Some(version), &target, Some(&memo));
+        assert!(!taken, "it refuses them");
+        let log = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(log.lines().count(), asked, "version {version}");
+    }
+}

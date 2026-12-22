@@ -505,6 +505,7 @@ mod funclets;
 mod half;
 mod inlining;
 mod placement;
+mod scheduling;
 mod static_symbols;
 mod str_hook;
 mod target_features;
