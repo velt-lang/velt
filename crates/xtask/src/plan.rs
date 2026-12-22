@@ -7,6 +7,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::bench_gate;
 use crate::c_headers;
 use crate::ct_counts;
 use crate::graph::Graph;
@@ -108,6 +109,8 @@ pub struct Plan {
     /// against head: the `pr-yardstick` job in ci.yml (crates/xtask/src/yardstick_gate.rs).
     /// `--full` knows no base to measure against, so it leaves it out; the nightly measures.
     pub yardstick: bool,
+    /// The pull request's benchmark check (`pr-bench`, crates/xtask/src/bench_gate.rs); not `--full`.
+    pub bench: bool,
     /// Why Windows and macOS check everything in a train or the queue; `None`: they check the
     /// OS-sensitive subset ([`crate::os_subset::os_layer_reason`]).
     pub os_layers: Option<String>,
@@ -151,6 +154,7 @@ impl Plan {
             c_headers: true,
             ct_counts: true,
             yardstick: false,
+            bench: false,
             os_subset: false,
             os_extra: BTreeSet::new(),
         }
@@ -192,6 +196,7 @@ impl Plan {
             c_headers: false,
             ct_counts: false,
             yardstick: false,
+            bench: false,
             os_layers: None,
             os_subset: false,
             os_extra: BTreeSet::new(),
@@ -220,15 +225,11 @@ impl Plan {
         });
         plan.vir_identity = plan.vir_identity_all;
         plan.wasm = paths.iter().any(|p| is_wasm(p));
-        plan.c_headers = paths
-            .iter()
-            .any(|p| !comment_only.contains(p) && c_headers::depends_on(p));
-        plan.ct_counts = paths
-            .iter()
-            .any(|p| !comment_only.contains(p) && ct_counts::depends_on(p));
-        plan.yardstick = paths
-            .iter()
-            .any(|p| !comment_only.contains(p) && yardstick_gate::depends_on(p));
+        let runs = |f: fn(&str) -> bool| paths.iter().any(|p| !comment_only.contains(p) && f(p));
+        plan.c_headers = runs(c_headers::depends_on);
+        plan.ct_counts = runs(ct_counts::depends_on);
+        plan.yardstick = runs(yardstick_gate::depends_on);
+        plan.bench = runs(bench_gate::depends_on);
         let mut changed_crates = BTreeSet::new();
         let mut comment_crates = BTreeSet::new();
         let code: Vec<String> = paths
@@ -255,6 +256,7 @@ impl Plan {
                         c_headers: plan.c_headers,
                         ct_counts: plan.ct_counts,
                         yardstick: plan.yardstick,
+                        bench: plan.bench,
                         os_layers: crate::os_subset::os_layer_reason(graph, &code),
                         ..everything
                     };
@@ -599,8 +601,9 @@ impl Plan {
             yes(self.ct_counts)
         ));
         out.push_str(&format!(
-            "  yardstick, base against head: {}\n",
-            yes(self.yardstick)
+            "  base against head: yardstick {}, benchmarks {}\n",
+            yes(self.yardstick),
+            yes(self.bench)
         ));
         out.push_str(&format!(
             "  parser robustness sweep: {}\n",
