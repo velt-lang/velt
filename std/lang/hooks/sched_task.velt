@@ -62,6 +62,7 @@ export const E_HEAD: usize = 16;
 export const E_TAIL: usize = 24;
 export const E_LIVE: usize = 32;
 // 40: `E_CURRENT` (worker_here.velt).
+
 export const E_TICKET: usize = 48;
 export const E_ADOPTING: usize = 56;
 export const E_VT: usize = 64;
