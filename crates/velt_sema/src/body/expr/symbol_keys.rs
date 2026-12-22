@@ -306,13 +306,24 @@ impl FnCx<'_, '_> {
                                     Some(crate::any::Dynamic::Any | crate::any::Dynamic::Unknown)
                                 )
                             });
-                            let has = match (keyed, view) {
-                                (true, true) => velt_common::std_key!(record_in_keyed),
-                                (true, false) => velt_common::std_key!(record_has_keyed),
-                                (false, true) => velt_common::std_key!(record_in_any),
-                                (false, false) => velt_common::std_key!(record_has),
+                            // So does any record a key every object inherits, asked here where
+                            // the record may be one of a proxy (`in_presence`).
+                            let inherits = super::in_keys::OBJECT_PROTOTYPE.contains(&key.name());
+                            let whole = match keyed {
+                                true => velt_common::std_key!(record_in_keyed),
+                                false => velt_common::std_key!(record_in_any),
                             };
-                            self.record_call(obj, has, &[lit], span)
+                            let entry = match keyed {
+                                true => velt_common::std_key!(record_has_keyed),
+                                false => velt_common::std_key!(record_has),
+                            };
+                            match view || inherits {
+                                true => self.record_call(obj, whole, &[lit], span),
+                                false if self.uses_proxy() => {
+                                    self.maybe_proxy_entry(obj, (whole, entry), &lit, span)
+                                }
+                                false => self.record_call(obj, entry, &[lit], span),
+                            }
                         }
                         _ => self.mk(H::Lit(hir::Lit::Bool(false)), b, span),
                     };

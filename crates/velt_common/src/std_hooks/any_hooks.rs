@@ -135,8 +135,6 @@ macro_rules! with_any_hooks {
             any_primitive_plain => lang_hooks_any_ops, "anyPrimitivePlain", sig((move any, &string, &string) -> any throws TypeError), lowered;
             /// What a `valueOf()`, `toString()` or `[Symbol.toPrimitive]` returned, checked a primitive.
             any_prim_keep => lang_hooks_any_ops, "anyPrimKeep", sig((move any, &string) -> any throws TypeError), lowered;
-            /// A method's result when it is a primitive, else the next method's (`velt_sema` `any_prim.rs`).
-            any_prim_then => lang_hooks_any_ops, "anyPrimThen", sig((move any, &Fn(() -> any)) -> any);
             /// `ToNumber` of an object an `any` holds, for `-`, `*`, `<`, `+x` (`dynamic_arith.rs`).
             any_object_number => lang_hooks_any_ops, "anyObjectNumber", sig((&any, &string) -> f64 throws TypeError);
             /// `anyObjectNumber` of one operand of a binary `-`, `*`, `/`, ... beside the other, which tells a bigint's two errors apart (`dynamic_arith.rs`).
