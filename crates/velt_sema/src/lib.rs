@@ -182,6 +182,7 @@ mod script_tdz;
 mod solved_matches;
 mod source_module;
 mod source_scans;
+pub mod std_known;
 mod std_load;
 mod struct_tuples;
 mod suggest;
@@ -505,7 +506,8 @@ fn check_renaming(
         cx.wasm32 = opts.wasm32;
         cx.lazy.jit = opts.jit;
         cx.lazy.check_only = opts.check_only;
-        cx.loads = loads;
+        let found = [null_proto, ctor_reads, record_accessors, gen_throw];
+        std_known::install(cx, loads, opts, (input, &brands, &global_ns, found));
         generating::install(cx, gen, generator.as_ref());
         cx.stack_budget = stack_budget;
         // A check that keeps itself records its bodies, for the kept check to check them again.
