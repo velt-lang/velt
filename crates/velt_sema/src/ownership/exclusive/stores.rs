@@ -23,6 +23,8 @@ pub(super) struct Stores {
     of: FxHashMap<DefId, Vec<Path>>,
     /// The methods a virtual call of each class's slot may run (the class's and its subclasses').
     virtuals: FxHashMap<(DefId, u32), Vec<DefId>>,
+    /// What each function runs, for `runs_code::written_by`.
+    pub runs: FxHashMap<DefId, Runs>,
 }
 
 /// More paths than this, or a longer path, is cut to a shorter one (which covers more).
@@ -86,6 +88,7 @@ pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
     let mut stores = Stores {
         of: FxHashMap::default(),
         virtuals: virtuals(cx),
+        runs: FxHashMap::default(),
     };
     let mut calls: FxHashMap<DefId, Vec<Call>> = FxHashMap::default();
     // What each body tells `runs_code.rs`, found by the same walk.
@@ -164,7 +167,8 @@ pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
             }
         }
     }
-    (cx.runs_code, cx.reaches_writes) = super::runs_code::runs_code(cx, runs);
+    (cx.runs_code, cx.reaches_writes) = super::runs_code::runs_code(cx, &runs);
+    stores.runs = runs.into_iter().collect();
     stores
 }
 
