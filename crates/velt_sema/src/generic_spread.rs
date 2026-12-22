@@ -282,12 +282,18 @@ impl Ctx<'_> {
     /// a value of `from` is a `to` without a copy (or, for a spread built as `to`, has its
     /// fields), else `Error`, reported at `span`.
     pub(crate) fn reduce_convert(&mut self, c: u32, args: Vec<TyId>, span: Span) -> TyId {
-        let [from, to] = args[..] else {
-            return self.ty.error;
+        // A member of an intersection's part written has its name third (`crate::part_access`).
+        let (from, to, write) = match args[..] {
+            [from, to] => (from, to, None),
+            [from, to, name] => (from, to, Some(name)),
+            _ => return self.ty.error,
         };
         // A value of a generic body converted to a dynamic type (`never_call`): at this
         // instantiation it must not hold a function with properties seen as one whose call
         // can't be made, whose box couldn't call it.
+        if let Some(part) = self.part_iface_args(to) {
+            return self.reduce_part_access(from, part, write, span);
+        }
         if self.dynamic(to).is_some() {
             return self.never_call_dynamic_instance(from, to, span);
         }

@@ -10,12 +10,14 @@
 //!   setter slots of an interface made of that part ([`Ctx::part_field`]), as `t.x` is for a
 //!   `T extends I`. Each object type such an intersection reduces to implements it
 //!   ([`Ctx::link_part_ifaces`]), so a read shares the field's value and a write changes the
-//!   object itself.
+//!   object itself. One that holds the member as another type implements it where an access
+//!   reaches it (`crate::part_access`).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::Span;
 
+use crate::anon::ShapeField;
 use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FieldInfo, Generics, IfaceInfo};
 use crate::hir::{DefId, ImplDef, TyId, TyKind, TyOp};
@@ -34,6 +36,16 @@ pub(crate) struct PartIfaces {
     /// (interface, class instance brand def) pairs implemented by the brand's class
     /// (`crate::intersection_class_parts`).
     pub(crate) linked_brands: FxHashSet<(DefId, DefId)>,
+    /// (implementation, field index) whose object can't take what the part's type allows: a
+    /// write is an error (`crate::part_access`).
+    pub(crate) unwritable: FxHashSet<(u32, usize)>,
+}
+
+impl PartIfaces {
+    /// Is `iface` made of an intersection's part?
+    pub(crate) fn holds(&self, iface: DefId) -> bool {
+        self.list.iter().any(|&(i, _)| i == iface)
+    }
 }
 
 /// A member of an intersection's object part, read through its interface's slots.
@@ -222,11 +234,19 @@ impl Ctx<'_> {
                 iface,
                 args: params.iter().map(|&n| self.ty.param(n)).collect(),
                 index,
-                ty: f.ty,
+                ty: self.read_ty(f),
                 readonly: f.readonly,
             });
         }
         None
+    }
+
+    /// The interface made of an intersection's part and its arguments, when `t` is its type.
+    pub(crate) fn part_iface_args(&self, t: TyId) -> Option<(DefId, Vec<TyId>)> {
+        match self.ty.kind(t) {
+            TyKind::Dyn(d, args) if self.part_ifaces.holds(*d) => Some((*d, args.clone())),
+            _ => None,
+        }
     }
 
     /// The interface with the fields of object type `part` (over the type parameters `part`
@@ -253,11 +273,15 @@ impl Ctx<'_> {
             .public_fields(part)
             .into_iter()
             .map(|f| {
-                let ty = renumber(self, f.ty);
+                let declared = renumber(self, f.ty);
+                let ty = self.read_ty(&ShapeField {
+                    ty: declared,
+                    ..f.clone()
+                });
                 FieldInfo {
                     name: f.name,
                     ty,
-                    declared: ty,
+                    declared,
                     span: Span::DUMMY,
                     readonly: f.readonly,
                     optional: f.optional,
@@ -337,16 +361,19 @@ impl Ctx<'_> {
             let Some(k) = have.iter().position(|g| g.name == f.name) else {
                 return;
             };
-            if !self.match_ty(f.ty, have[k].ty, &mut slots) {
+            let ty = self.read_ty(&have[k]);
+            let part = self.read_ty(f);
+            if !self.match_ty(part, ty, &mut slots) {
                 return;
             }
-            found.push((k, have[k].ty));
+            found.push((k, ty));
         }
         let Some(args) = slots.into_iter().collect::<Option<Vec<TyId>>>() else {
             return;
         };
         for (f, &(_, ty)) in want.iter().zip(&found) {
-            if self.subst(f.ty, &args) != ty {
+            let part = self.read_ty(f);
+            if self.subst(part, &args) != ty {
                 return;
             }
         }
@@ -380,6 +407,6 @@ impl Ctx<'_> {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     PartIfaces {
-        by_part, list, linked, linked_brands,
+        by_part, list, linked, linked_brands, unwritable,
     }
 }

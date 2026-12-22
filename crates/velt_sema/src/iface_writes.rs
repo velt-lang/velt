@@ -187,6 +187,11 @@ impl Ctx<'_> {
         self.iface_writes.written.contains_key(&iface)
     }
 
+    /// Is a part of field `field` of `iface` written through it?
+    pub(crate) fn part_written(&self, iface: DefId, field: usize) -> bool {
+        self.iface_writes.parts.contains_key(&(iface, field))
+    }
+
     /// The setter slot of field `field` of `iface`.
     pub(crate) fn setter_slot(&self, iface: DefId, field: usize) -> Option<u32> {
         let i = self.iface(iface)?;

@@ -91,6 +91,7 @@ impl FnCx<'_, '_> {
             // A generic value may be a typed proxy (`T extends { name: string }`, #4396).
             self.proxy_field_src(obj.ty, false, span);
         }
+        self.note_part_access(obj.ty, &f, f.ty, None, span);
         let callee = if f.on_param {
             Callee::ParamMethod {
                 iface: f.iface,

@@ -241,6 +241,11 @@ impl FnCx<'_, '_> {
             // write runs its `set` trap, as a read runs its `get` trap (`iface_field.rs`).
             self.proxy_field_src(recv_ty, true, span);
         }
+        if f.part {
+            let name = (self.cx.iface(f.iface)).map(|i| i.fields[f.index].name.clone());
+            let unit = self.cx.ty.unit;
+            self.note_part_access(recv_ty, &f, unit, name.as_deref(), span);
+        }
         let callee = if f.on_param {
             Callee::ParamMethod {
                 iface: f.iface,

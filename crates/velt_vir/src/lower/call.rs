@@ -74,7 +74,12 @@ impl FnLower<'_, '_> {
                     .first()
                     .unwrap_or_else(|| ice("method call without receiver"));
                 let recv_ty = self.sub(recv.ty);
-                if let Some(slot) = self.dyn_slot_for(*iface, *slot, recv_ty) {
+                let iargs: Vec<TyId> = iface_args.iter().map(|&t| self.sub(t)).collect();
+                let own = self.cx.dyn_own_impl(*iface, &iargs, recv_ty);
+                if let Some(slot) = (!own)
+                    .then(|| self.dyn_slot_for(*iface, *slot, recv_ty))
+                    .flatten()
+                {
                     // An interface value instantiating a type parameter bound by an
                     // interface its interface is or extends (#1368): through its table.
                     return self.call_dyn(slot, method_type_args, args, ty, transfer);
@@ -100,7 +105,6 @@ impl FnLower<'_, '_> {
                     // A typed proxy's field written, its trap's error routed.
                     return v;
                 }
-                let iargs: Vec<TyId> = iface_args.iter().map(|&t| self.sub(t)).collect();
                 let (def, mut targs) = self.resolve_param_method(*iface, &iargs, *slot, recv_ty);
                 // A generic method's own type args follow its owner's.
                 targs.extend(method_type_args.iter().map(|&t| self.sub(t)));

@@ -481,7 +481,7 @@ impl Ctx<'_> {
     }
 
     /// `t` without `undefined` (`T | undefined` → `T`).
-    fn without_undefined(&mut self, t: TyId) -> TyId {
+    pub(crate) fn without_undefined(&mut self, t: TyId) -> TyId {
         match *self.ty.kind(t) {
             TyKind::Option(p, Nothing::Undefined) => p,
             TyKind::Option(p, Nothing::Both) => self.ty.option_of(p, Nothing::Null),
