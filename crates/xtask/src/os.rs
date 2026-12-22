@@ -238,8 +238,9 @@ pub const WASM_SHARDS: &[(&str, usize)] = &[
 ];
 
 /// How many jobs run the unit and integration tests in parallel on each OS in the after-merge
-/// gate (.github/workflows/main-gate.yml, `VELT_TEST_SHARD`): each builds and runs every n-th
-/// test of each test binary (nextest's `--partition count:<i>/<n>`), and the first also lints and
+/// gate (.github/workflows/main-gate.yml, `VELT_TEST_SHARD`; the queue's are
+/// `queue_checks::TEST_SHARDS`): each builds and runs every n-th
+/// test (nextest's `--partition slice:<i>/<n>`), and the first also lints and
 /// runs the steps that aren't nextest tests (doctests, `velt fmt`, std-lint, the VS Code
 /// extension, the smoke test). On one 4-vCPU Windows runner the tests took 48 to 63 minutes
 /// (2026-11-23), after a build of 13 to 22. macOS gets two: its runners are the scarce ones, and
