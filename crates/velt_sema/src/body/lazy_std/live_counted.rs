@@ -18,7 +18,10 @@ pub(super) fn note_class(cx: &mut Ctx, d: DefId) {
     if a.fields.iter().any(|f| f.weak) {
         cx.lazy.live.present |= Construct::Weak.bit();
     }
-    if class && cx.lazy.live.present & Construct::Cycles.bit() == 0 && on_cycle(cx, d) {
+    // The collector is for lowering alone and gives no diagnostic: a check nothing lowers
+    // (`velt check`) neither loads its modules nor checks them.
+    let wanted = class && cx.lazy.live.present & Construct::Cycles.bit() == 0;
+    if wanted && crate::body::lazy_std::lowers(cx) && on_cycle(cx, d) {
         cx.lazy.live.present |= Construct::Cycles.bit();
     }
 }

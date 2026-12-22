@@ -584,6 +584,26 @@ fn a_check_nothing_lowers_leaves_lowerings_hooks_unchecked() {
     );
 }
 
+/// The cycle collector is lowering's alone: a check nothing lowers has none of it, where a build of
+/// the same program has it live.
+#[test]
+fn a_check_nothing_lowers_has_no_cycle_collector() {
+    let src = "class Node { next: Node | null = null; }\nfunction main() { console.log(new Node().next === null); }";
+    let collector = |opts: CheckOptions| {
+        let names = after_check_with(src, opts, || NAMES.with_borrow(Vec::clone));
+        (names.into_iter())
+            .filter(|n| n.starts_with("std/lang/hooks/cycles"))
+            .collect::<Vec<_>>()
+    };
+    let build = collector(CheckOptions::default());
+    assert!(!build.is_empty(), "the collector is not live in a build");
+    let check = collector(CheckOptions {
+        check_only: true,
+        ..CheckOptions::default()
+    });
+    assert_eq!(check, Vec::<String>::new(), "live in a check");
+}
+
 /// The cycle collector (`Cycles`) is demanded where live code has a class whose objects may form a
 /// cycle a collection can walk: a parent pointer, an array of its own objects, two classes that
 /// hold each other, through a struct, a union or a type argument. A program whose classes hold one
