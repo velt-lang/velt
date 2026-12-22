@@ -143,6 +143,9 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         literal_orders,
         fn_wrappers,
         added_keys,
+        extra_keys,
+        extra_sources,
+        source_members,
     } = p;
     let n = types.len() as u32;
     let kinds: Vec<_> = (0..n).map(|t| types.kind(hir::TyId(t))).collect();
@@ -201,6 +204,9 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("literal_orders", one(literal_orders)),
         ("fn_wrappers", set(fn_wrappers)),
         ("added_keys", one(added_keys)),
+        ("extra_keys", one(extra_keys)),
+        ("extra_sources", one(extra_sources)),
+        ("source_members", one(source_members)),
     ]
 }
 
@@ -239,6 +245,11 @@ fn build(
     let any_generators = cx.any_generators();
     let c_callbacks = c_callbacks(&cx);
     let code_written = crate::ownership::code_written(&cx);
+    let (extra_keys, extra_sources) = crate::extra_keys::program_types(&mut cx, &hooks_demanded);
+    let source_members = match (&dyn_members, extra_keys.is_empty()) {
+        (Some(m), false) => crate::extra_keys::source_members(&cx, m, &extra_keys),
+        _ => vec![],
+    };
     // The walks above substitute the arguments of the types they reach, which interns records
     // no code has (#4883): they get their definitions too.
     finalize::build_late_adts(&mut cx, built);
@@ -334,6 +345,9 @@ fn build(
             k.dedup();
             k
         },
+        extra_keys,
+        extra_sources,
+        source_members,
         added_keys: {
             let mut k = cx.added_hidden.clone();
             k.sort_unstable();
