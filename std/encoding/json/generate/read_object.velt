@@ -149,9 +149,8 @@ export function readTuple(out: Output, model: Model, t: Type): void {
  * the end, a class or struct without running its constructor. One `try` adds the path of the
  * field being read (`at`) to any failure. When each object of the type lists its keys in an
  * order of its own (`Type.perObject`), the object lists them in the order the text first names
- * them, as Node's does: `next` counts the keys while they come in declaration order, the word
- * `ord` gathers the field indices once they don't (velt/encoding/json/key_order), the rest follow
- * in declaration order, and `__setKeyOrder` stores the word in the object built.
+ * them, as Node's does: `keys` notes the field of each key read (velt/encoding/json/key_order),
+ * the rest follow in declaration order, and `__setKeyOrder` stores that in the object built.
  */
 export function readObject(out: Output, model: Model, t: Type): void {
   out.line(`if (!r.openObject()) { throw jsonFailed("object"); }`);
@@ -159,8 +158,7 @@ export function readObject(out: Output, model: Model, t: Type): void {
   const n = fields.length as i64;
   const own = t.perObject && n > 0;
   if (own) {
-    out.line(`let ord: u64 = 0;`);
-    out.line(`let next: i64 = 0;`);
+    out.line(`let keys = JsonKeys.none();`);
   }
   // A required field's local is empty (`null`) until its key is read; an option's starts as
   // the option's nothing, the value it keeps when the key is absent (an absent `a?: T`).
@@ -242,9 +240,7 @@ export function readObject(out: Output, model: Model, t: Type): void {
     }
     out.line(`}`);
     if (own) {
-      out.line(
-        `if (at == next) { next++; } else { ord = jsonKeyNoted(ord, next, at); next = -1; }`,
-      );
+      out.line(`keys = keys.note(at);`);
     }
   }
   out.line(`}`);
@@ -304,7 +300,7 @@ export function readObject(out: Output, model: Model, t: Type): void {
       const target = isIdentifier(f.name) ? `o.${f.name}` : `o[${out.literal(f.name)}]`;
       out.line(`if (f${i} !== undefined) { ${target} = f${i}; }`);
     }
-    out.line(`__setKeyOrder(o, jsonKeyWord(ord, next, ${n}));`);
+    out.line(`__setKeyOrder(o, keys.word(${n}));`);
     out.line(`return o;`);
   } else if (later.length == 0) {
     out.line(`return ${made};`);

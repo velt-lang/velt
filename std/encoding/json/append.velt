@@ -40,11 +40,3 @@ export function appendJsonBool(out: StringBuilder, b: bool): void {
     out.append("false");
   }
 }
-
-/** Appends `key` (a quoted key and its `:`), after a `,` when `sep` says a member came before. */
-export function appendJsonKey(out: StringBuilder, sep: bool, key: string): void {
-  if (sep) {
-    out.append(",");
-  }
-  out.append(key);
-}

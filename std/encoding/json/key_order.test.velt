@@ -1,9 +1,9 @@
 // velt/encoding/json (tests): white-box tests, run by `velt test std/`.
 //
-// The key order word's functions the generated readers call (key_order.velt): the fields in the
+// `JsonKeys`, which the generated readers call (key_order.velt): the fields in the
 // order their keys were first read, those no key named after them, in declaration order.
 import { describe, expect, it } from "velt/test";
-import { jsonKeyNoted, jsonKeyWord } from "velt/encoding/json/key_order";
+import { JsonKeys } from "velt/encoding/json/key_order";
 
 /** The word's field indices in order, as text (`2,0,1`). */
 function indices(word: u64): string {
@@ -19,17 +19,11 @@ function indices(word: u64): string {
 
 /** The word of an object of `n` fields whose keys are `keys`, as a generated reader makes it. */
 function read(keys: i64[], n: i64): u64 {
-  let ord: u64 = 0;
-  let next: i64 = 0;
+  let read = JsonKeys.none();
   for (const at of keys) {
-    if (at == next) {
-      next++;
-    } else {
-      ord = jsonKeyNoted(ord, next, at);
-      next = -1;
-    }
+    read = read.note(at);
   }
-  return jsonKeyWord(ord, next, n);
+  return read.word(n);
 }
 
 /** The order JavaScript gives: each key at its first place, then the fields left out. */

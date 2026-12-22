@@ -6,11 +6,10 @@
 // `parseJsonTop` (std/prelude/json/json.velt).
 
 import { StringBuilder } from "velt/text/string_builder";
-import { jsonKeyNoted, jsonKeyWord } from "velt/encoding/json/key_order";
+import { JsonKeys } from "velt/encoding/json/key_order";
 import { modifies } from "velt/lang/intrinsics/decorators";
 import {
   appendJsonBool,
-  appendJsonKey,
   appendJsonNumber,
   appendJsonString,
   appendJsonUint,

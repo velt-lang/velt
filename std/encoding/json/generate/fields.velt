@@ -87,8 +87,9 @@ function writeInOrder(out: Output, model: Model, t: Type, v: string, raw: bool):
       } else {
         out.line(`if (${test}) {`);
       }
-      out.line(`appendJsonKey(w, sep, ${k});`);
+      out.line(`if (sep) { w.append(","); }`);
       out.line(`sep = true;`);
+      out.line(`w.append(${k});`);
       if (wid < 0) {
         out.line(`${any}(w, ${x}, ${name});`);
       } else {
@@ -99,8 +100,9 @@ function writeInOrder(out: Output, model: Model, t: Type, v: string, raw: bool):
     }
     if (maybe) {
       const k = out.literal(key);
-      out.line(`appendJsonKey(w, sep, ${k});`);
+      out.line(`if (sep) { w.append(","); }`);
       out.line(`sep = true;`);
+      out.line(`w.append(${k});`);
     } else {
       const lit = out.literal(pending + (wrote ? "," : "") + key);
       out.line(`w.append(${lit});`);
@@ -231,7 +233,8 @@ function writeMember(
   if (bare) {
     out.line(`w.append(${k});`);
   } else {
-    out.line(`appendJsonKey(w, sep, ${k});`);
+    const after = out.literal("," + key);
+    out.line(`if (sep) { w.append(${after}); } else { w.append(${k}); }`);
     out.line(`sep = true;`);
   }
   const id = test.length == 0 ? f.type : wid;
