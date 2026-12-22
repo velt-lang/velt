@@ -619,6 +619,12 @@ impl Cx<'_> {
                     work.push(p);
                 }
             }
+            // Nothing in it to count, but an object type compared by identity may be inside
+            // (`N | null` with `N = { n: number }`): its share is a share of that object too
+            // (#5602).
+            ShareKind::Plain if !self.facts.identity.is_empty() => {
+                work.extend(self.part_types(t));
+            }
             _ => {}
         }
     }
