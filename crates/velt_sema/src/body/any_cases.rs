@@ -69,7 +69,7 @@ impl FnCx<'_, '_> {
             return h;
         }
         let (ty, span) = (h.ty, h.span);
-        let mut split = self.split_any(h.clone(), t);
+        let mut split = self.split_any(h.clone(), t, true);
         let mut values = vec![];
         branches(&mut split, &mut values);
         let typed = |v: &hir::Expr| matches!(&v.kind, H::ToDyn { expr, .. } if expr.ty == t);
@@ -167,7 +167,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `h` with each `any` its branches give in two: when it holds a `t`, that boxed, else itself.
-    pub(super) fn split_any(&mut self, mut h: hir::Expr, t: TyId) -> hir::Expr {
+    pub(super) fn split_any(&mut self, mut h: hir::Expr, t: TyId, calls: bool) -> hir::Expr {
         let mut values = vec![];
         branches(&mut h, &mut values);
         for v in values {
@@ -176,6 +176,10 @@ impl FnCx<'_, '_> {
             }
             if let Some(split) = self.split_const(v) {
                 *v = split;
+                continue;
+            }
+            let rare = |l: LocalId| self.any_uses.rare_results.contains(&l);
+            if !calls && shared_local(v).is_some_and(rare) {
                 continue;
             }
             let ty = v.ty;

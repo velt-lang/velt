@@ -22,7 +22,7 @@ use velt_syntax::ast::{self, ExprKind as E};
 use super::{FnCx, Want};
 use crate::anon::ShapeField;
 use crate::ctx::Ctx;
-use crate::hir::{self, DefId, ExprKind as H, TyId, TyKind};
+use crate::hir::{self, DefId, ExprKind as H, LocalId, TyId, TyKind};
 
 /// The methods of arrays that a call through `any` doesn't have (#924).
 const NOT_THROUGH_ANY: [&str; 11] = [
@@ -56,6 +56,13 @@ pub(crate) struct AnyUses {
     node: Node,
     /// How many uses made for each case of a value the check is in (any_branches.rs).
     pub(super) cases: u32,
+    /// The use being checked is that of the other case: a few calls, so that the code around it
+    /// stays small (a loop with it is split by the case once).
+    pub(super) rare: bool,
+    /// Variables of such uses' results, which aren't told apart again.
+    pub(super) rare_results: FxHashSet<LocalId>,
+    /// The `const`s the loops being checked are made twice for, by loop (any_loops.rs).
+    pub(super) split_loops: Vec<Vec<LocalId>>,
     /// The use being made for each case is a statement.
     pub(super) statement: bool,
     /// The diagnostics looked at already.
@@ -73,6 +80,11 @@ pub(super) struct Noted {
 }
 
 impl AnyUses {
+    /// Is the use being checked rarely run?
+    pub(super) fn is_rare(&self) -> bool {
+        self.rare
+    }
+
     pub(super) fn noted(&self) -> Noted {
         Noted {
             node: self.node.clone(),

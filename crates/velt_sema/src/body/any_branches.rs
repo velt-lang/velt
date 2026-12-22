@@ -326,10 +326,16 @@ impl FnCx<'_, '_> {
             }),
             h.span,
         );
-        let all = !plain_use(&use_of(sample, h.ty));
+        let sample = use_of(sample, h.ty);
+        let all = !plain_use(&sample);
+        // What an `any` has not is a method of its value.
+        let calls = matches!(
+            sample.kind,
+            E::Call { .. } | E::Assign { .. } | E::Update { .. }
+        );
         let mark = crate::body::recheck::Mark::here(self.cx);
         let before = self.before_use(all);
-        let split = self.split_any(h, t);
+        let split = self.split_any(h, t, calls);
         self.any_uses.cases += 1;
         let used = self.each_branch(
             split,
@@ -337,7 +343,9 @@ impl FnCx<'_, '_> {
                 let is_any = cx.is_any(v.ty);
                 let tried = crate::body::recheck::Mark::here(cx.cx);
                 let before = is_any.then(|| (v.clone(), cx.before_use(all)));
+                let rare = std::mem::replace(&mut cx.any_uses.rare, is_any);
                 let r = cx.use_value(v, use_of);
+                cx.any_uses.rare = rare;
                 match before {
                     // What takes no `any` takes the `T` it converts to.
                     Some((v, before)) if tried.own_failed(cx.cx) => {
@@ -346,6 +354,7 @@ impl FnCx<'_, '_> {
                         let v = cx.coerce(v, t);
                         Some(cx.use_value(v, use_of))
                     }
+                    _ if is_any && !all && cx.is_any(r.ty) => Some(cx.rare_result(r)),
                     _ => Some(r),
                 }
             },
@@ -368,6 +377,22 @@ impl FnCx<'_, '_> {
             return Err(whole);
         }
         used
+    }
+
+    /// The result `r` of a use of the other case, in a variable that says so.
+    fn rare_result(&mut self, r: hir::Expr) -> hir::Expr {
+        let (ty, span) = (r.ty, r.span);
+        let local = self.new_local("<rare>", ty, false, span, LocalKind::Temp);
+        self.any_uses.rare_results.insert(local);
+        let init = Some(r);
+        let kind = hir::StmtKind::Let { local, init };
+        let value = self.mk(H::Local(local, hir::UseMode::Move), ty, span);
+        let block = hir::Block {
+            stmts: vec![hir::Stmt { kind, span }],
+            value: Some(Box::new(value)),
+            span,
+        };
+        self.mk(H::Block(block), ty, span)
     }
 
     fn before_use(&self, all: bool) -> Before {

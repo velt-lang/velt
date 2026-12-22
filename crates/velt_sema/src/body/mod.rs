@@ -37,6 +37,7 @@ mod added_bodies;
 mod any_branches;
 mod any_cases;
 pub(crate) mod any_fallback;
+mod any_loops;
 mod any_take;
 mod arrow_scans;
 mod assign_ends;

@@ -284,6 +284,13 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         };
         let bool_ = self.cx.ty.bool_;
+        if self.any_uses.is_rare() {
+            let (xa, ya) = (self.side_as_any(a, span), self.side_as_any(b, span));
+            let site = self.text_site(span);
+            let call = hooks::any_add(ty::Any::of(xa), ty::Any::of(ya), ty::Str::of(site));
+            let v = self.dyn_helper_call(call, any, span);
+            return self.op_block(stmts, v, span);
+        }
         let mut test: Option<hir::Expr> = None;
         for s in [a, b] {
             if let Side::Dyn(t, d) = s {
