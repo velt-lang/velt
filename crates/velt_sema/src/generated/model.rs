@@ -280,6 +280,9 @@ impl Builder {
             TyKind::Array(e) => {
                 m.kind = "array";
                 m.args = vec![self.id(e)];
+                if cx.ty.array_rest_of(t).is_some() {
+                    m.literal = "rest".into();
+                }
             }
             TyKind::Tuple(ts) => {
                 m.kind = "tuple";

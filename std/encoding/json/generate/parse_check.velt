@@ -115,8 +115,8 @@ function shortName(t: Type): string {
 
 /**
  * What of type `t` this version cannot decode yet: a value that may be `undefined` (a
- * `T | null | undefined` reads as its `T | null`), a function with properties or a class used
- * as a value ("" when none).
+ * `T | null | undefined` reads as its `T | null`), a tuple with an array rest, a function with
+ * properties or a class used as a value ("" when none).
  */
 function notYet(model: Model, t: Type): string {
   const seen: i64[] = [];
@@ -130,6 +130,9 @@ function notYet(model: Model, t: Type): string {
     const u = model.type(id);
     if (u.kind == "option" && u.literal == "undefined") {
       return "`JSON.parse` into a type that may hold `undefined`";
+    }
+    if (u.kind == "array" && u.literal == "rest") {
+      return `\`JSON.parse\` into \`${u.display}\`, a tuple type with an array rest (#4885),`;
     }
     if ((u.kind == "function" && u.hasProperties) || u.classValue) {
       return "`JSON.parse` into a function with properties (#921)";

@@ -1,0 +1,40 @@
+// check: no leaks
+// Patterns over a tuple with an array rest: defaults, nested, parameters, assignments and
+// `for...of` (#4885). The output is Node's.
+class Animal { constructor(readonly name: string) {} }
+class Dog extends Animal { bark(): string { return this.name + "!"; } }
+const d = new Dog("rex");
+const t1: [Dog, Dog] = [d, new Dog("b")];
+const z: readonly [Dog, ...Animal[]] = [t1[0], t1[1]];
+console.log(z[0].bark(), z[1]!.name);
+const z2: readonly [Animal, ...Dog[]] = [t1[0], t1[1]];
+console.log(z2[0].name, z2[1]!.bark());
+type Row = readonly [string, ...number[]];
+const r: Row = ["a", 1, 2];
+const more: Row = [r[0] + "x", ...r.slice(1).map(Number), 9];
+console.log(more);
+const [a, ...xs] = r;
+const again: Row = [a, ...xs];
+console.log(again, again === r);
+const [n = "dflt", first = 5, second = 6, third = 7] = r;
+console.log(n, first, second, third);
+const { length: len, 0: zero } = r;
+console.log(len, zero);
+let p: string; let q: number[];
+[p, ...q] = r;
+console.log(p, q);
+const obj: { inner: Row } = { inner: ["deep", 3, 4] };
+const { inner: [iname, ...ivals] } = obj;
+console.log(iname, ivals.length);
+const f = ([k, ...vs]: Row) => k + vs.join("");
+console.log(f(r), [r, more].map(f).join());
+const cl = () => r[0] + r.length;
+console.log(cl());
+function* gen(): Generator<Row> { yield ["g", 1]; yield ["h"]; }
+for (const [k, ...v] of gen()) console.log(k, v);
+const sw: Row | null = r.length > 5 ? null : r;
+if (sw) { switch (sw[0]) { case "a": console.log("is a"); break; default: console.log("no"); } }
+console.log(typeof r, Array.isArray(r), r.includes(2), r.indexOf("a"));
+const back: readonly (string | number)[] = [...r, ...more];
+console.log(back.length);
+console.log(`${r}`, String(r));

@@ -104,6 +104,8 @@ fn with_error_params(cx: &mut Ctx, t: TyId, at: &mut Target, depth: u32) -> TyId
         TyKind::Adt(d, xs) => TyKind::Adt(d, each(cx, &xs, at)),
         TyKind::Dyn(d, xs) => TyKind::Dyn(d, each(cx, &xs, at)),
         TyKind::Tuple(xs) => TyKind::Tuple(each(cx, &xs, at)),
+        // It names no type parameters (`crate::array_rest`).
+        TyKind::Array(_) if cx.ty.array_rest_of(t).is_some() => return t,
         TyKind::Array(x) => TyKind::Array(with_error_params(cx, x, at, depth + 1)),
         TyKind::Shared(x) => TyKind::Shared(with_error_params(cx, x, at, depth + 1)),
         TyKind::Ptr(x) => TyKind::Ptr(with_error_params(cx, x, at, depth + 1)),

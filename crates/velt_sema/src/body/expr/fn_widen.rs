@@ -203,7 +203,12 @@ impl FnCx<'_, '_> {
     }
 
     /// Does a value of type `from` convert to `to` (tried on a hidden local, rolled back)?
-    fn passed_converts(&mut self, from: TyId, to: TyId, span: velt_common::Span) -> bool {
+    pub(super) fn passed_converts(
+        &mut self,
+        from: TyId,
+        to: TyId,
+        span: velt_common::Span,
+    ) -> bool {
         let mark = Mark::here(self.cx);
         let frames = self.trial_frames();
         let l = self.new_local("#trial", from, false, span, LocalKind::Let);

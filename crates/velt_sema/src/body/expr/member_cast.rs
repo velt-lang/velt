@@ -297,6 +297,12 @@ impl FnCx<'_, '_> {
                 return Ok(h);
             }
         }
+        // `as` converts to or from a tuple with an array rest as an assignment does (`array_rest.rs`).
+        let ty = &self.cx.ty;
+        if ty.mentions_array_rest(inner.ty) || ty.mentions_array_rest(target) {
+            return (self.try_coerce(inner, target))
+                .or_else(|h| self.narrowing_assertion(h, target, span));
+        }
         // A symbol as a union whose one symbol member is `typeof K`: checked to be `K`.
         let inner = match self.symbol_as_unique_member(inner, target) {
             Ok(h) => return Ok(h),

@@ -40,6 +40,25 @@ impl Ctx<'_> {
         self.relate(s, p, &mut Slots::new(0))
     }
 
+    /// [`Self::relate`] for a tuple `p` with an array rest: a tuple, with one or without, whose
+    /// elements fit by position. Any other array may have fewer elements.
+    fn relate_to_array_rest(&mut self, s: TyId, p: TyId, slots: &mut Slots) -> bool {
+        let Some(target) = self.ty.array_rest_of(p).cloned() else {
+            return false;
+        };
+        let (fixed, rest) = match (self.ty.array_rest_of(s).cloned(), self.ty.kind(s)) {
+            (Some((fixed, rest)), _) => (fixed, Some(rest)),
+            (None, TyKind::Tuple(xs)) => (xs.clone(), None),
+            _ => return false,
+        };
+        fixed.len() >= target.0.len()
+            && (fixed.iter().enumerate()).all(|(i, x)| {
+                let y = Self::array_rest_at(&target, i);
+                self.relate(*x, y, slots)
+            })
+            && rest.is_none_or(|r| self.relate(r, target.1, slots))
+    }
+
     /// Does `null` / `undefined` extend `p`?
     pub(super) fn relate_nothing(&self, n: Nothing, p: TyId) -> bool {
         if matches!(self.dynamic(p), Some(Dynamic::Any | Dynamic::Unknown)) {
@@ -152,6 +171,9 @@ impl Ctx<'_> {
                 matches!((num_value(&a), num_value(&b)), (Some(x), Some(y)) if x == y)
             }
             (TyKind::Literal(v), _) => self.lit_base(&v) == p,
+            (_, TyKind::Array(_)) if self.ty.array_rest_of(p).is_some() => {
+                self.relate_to_array_rest(s, p, slots)
+            }
             // A read-only array is no mutable one (#3061); a mutable one is a read-only one.
             (TyKind::Array(a), TyKind::Array(b)) => {
                 (!self.ty.is_readonly_array(s) || self.ty.is_readonly_array(p))

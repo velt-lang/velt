@@ -1,0 +1,9 @@
+s 1 4
+s [ 1, true, false ]
+1 3 2
+k [ 'a', 'b' ] k
+[ [ 'a', 'b' ], [ 1, 2, 9 ], [ 3 ] ] true
+true none 2
+f1 g2 f3,g3
+1 x
+null 1 2

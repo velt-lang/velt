@@ -49,6 +49,8 @@ fn readonly_types() {
     round_trips("function f(xs: readonly number[], ys: readonly (string | null)[]) {}\n");
     round_trips("type L = readonly [name: string, n: number];\n");
     round_trips("type M = (readonly number[])[] | (readonly [string])[];\n");
+    round_trips("type N = readonly [string, ...number[]];\ntype O = [string, ...number[]];\n");
+    round_trips("type P = (readonly [string, ...(() => void)[]])[];\n");
 }
 
 #[test]

@@ -166,6 +166,9 @@ impl Ctx<'_> {
             return false;
         }
         let d = depth + 1;
+        if let Some(fits) = self.array_rest_widens(from, to, out, d) {
+            return fits;
+        }
         let all = |cx: &mut Self, xs: &[TyId], ys: &[TyId], out: bool| {
             xs.len() == ys.len()
                 && xs

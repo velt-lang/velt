@@ -31,8 +31,8 @@ impl<'a> Printer<'a> {
                 cat![path.join("."), self.type_args(args)]
             }
             TypeExprKind::Array(elem) => cat![self.ty_operand(elem), "[]"],
-            TypeExprKind::Tuple(elems) => {
-                // Element labels (`[kind: string]`) and `readonly` are not in the AST.
+            TypeExprKind::Tuple { elems, readonly } => {
+                // Element labels (`[kind: string]`) are not in the AST.
                 let docs = elems
                     .iter()
                     .map(|e| {
@@ -44,7 +44,7 @@ impl<'a> Printer<'a> {
                     })
                     .collect();
                 let tuple = cat!["[", join(&text(", "), docs), "]"];
-                if is_readonly_op(slice(self.src, t.span)) {
+                if *readonly {
                     cat!["readonly ", tuple]
                 } else {
                     tuple
@@ -361,9 +361,8 @@ impl<'a> Printer<'a> {
             | TypeExprKind::GenericFunction { .. }
             | TypeExprKind::Construct { .. } => cat!["(", self.ty(t), ")"],
             // `(readonly T[])[]`
-            TypeExprKind::Named { .. } | TypeExprKind::Tuple(_)
-                if is_readonly_op(slice(self.src, t.span)) =>
-            {
+            TypeExprKind::Tuple { readonly: true, .. } => cat!["(", self.ty(t), ")"],
+            TypeExprKind::Named { .. } if is_readonly_op(slice(self.src, t.span)) => {
                 cat!["(", self.ty(t), ")"]
             }
             _ => self.ty(t),
