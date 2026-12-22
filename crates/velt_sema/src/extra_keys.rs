@@ -5,24 +5,33 @@
 //! hidden field of its own (velt_vir `extra_keys.rs`, std/lang/hooks/extra_keys.velt). The types
 //! are those the program's conversions target, a generic one's as each site instantiating it
 //! makes it, and the object types of their fields, which the same conversion fills (to the depth
-//! a fill goes, velt_vir `any_record::FILL_DEPTH`). A program with none has the slot nowhere.
+//! a fill goes, velt_vir `any_record::FILL_DEPTH`). A type is one only where a value the program holds as `any`, or
+//! writes through one, may have a key it lacks (`any_iface_sites::key_sources`). A program with
+//! none has the slot nowhere.
 
 use rustc_hash::FxHashSet;
-use velt_common::std_hooks::{Construct, ConstructSet};
 
+use crate::any_iface_sites::KeySources;
 use crate::ctx::Ctx;
 use crate::hir::{AdtKind, DefId, TyId, TyKind, TyOp};
 
 /// How deep the fields of a target are followed: velt_vir's `FILL_DEPTH`.
 const FILL_DEPTH: u32 = 4;
 
-/// What a non-std definition's conversions of an `any` (`AnyTo` targets) demand:
-/// `Construct::ExtraKeys` where one may build an object whose type keeps extra keys.
-pub(crate) fn constructs(cx: &Ctx, conversions: &[TyId]) -> ConstructSet {
-    match conversions.iter().any(|&t| may_keep(cx, t)) {
-        true => Construct::ExtraKeys.bit(),
-        false => 0,
-    }
+/// May a conversion the program's live code makes, to one of `targets`, build an object with keys
+/// its type lacks, from what live code, std's included, holds as `any` (`held`) and the keys it
+/// writes through one (`written`)?
+pub(crate) fn may_exceed(
+    cx: &mut Ctx,
+    targets: Vec<TyId>,
+    held: Vec<TyId>,
+    written: &[Option<String>],
+) -> bool {
+    let sources = KeySources::live(cx, held, written);
+    // A target known per instantiation may be a type without the keys.
+    let generic = targets.iter().any(|&t| cx.has_type_params(t));
+    (generic && sources.any_key())
+        || (targets_of(cx, targets).into_iter()).any(|d| sources.may_exceed(cx, d))
 }
 
 /// May a conversion of an `any` to `t` build an object whose type keeps extra keys: an object
@@ -84,18 +93,9 @@ fn keeps(cx: &Ctx, d: DefId) -> bool {
         && !(a.fields.iter()).any(|f| f.name.starts_with('#'))
 }
 
-/// The object types whose objects keep the keys their type lacks (module docs), sorted. Nothing
-/// in a program whose own code converts no `any` to an object type.
-pub(crate) fn program_types(
-    cx: &mut Ctx,
-    demanded: &velt_common::hook_demand::HookSet,
-) -> Vec<DefId> {
-    let fill = velt_common::std_hooks::hook_index::extra_fill;
-    if !demanded.contains(fill) || cx.any.is_none() {
-        return vec![];
-    }
-    let mut keep = |cx: &mut Ctx, t: TyId| may_keep(cx, t);
-    let targets = crate::any_iface_sites::conversion_targets(cx, &mut keep);
+/// The object types a conversion to one of `targets` builds: those that can keep extra keys
+/// ([`keeps`]) among them and their fields.
+fn targets_of(cx: &mut Ctx, targets: Vec<TyId>) -> Vec<DefId> {
     let mut out: Vec<DefId> = vec![];
     let mut seen: FxHashSet<TyId> = FxHashSet::default();
     let mut todo: Vec<(TyId, u32)> = targets.into_iter().map(|t| (t, 0)).collect();
@@ -125,6 +125,32 @@ pub(crate) fn program_types(
             }
         }
     }
-    out.sort_unstable();
     out
+}
+
+/// The object types whose objects keep the keys their type lacks (module docs), sorted, and the
+/// object types held as `any` they may be converted from. Nothing in a program whose own code
+/// converts no `any` to an object type, or holds no value as `any` that has a key such a type
+/// lacks.
+pub(crate) fn program_types(
+    cx: &mut Ctx,
+    demanded: &velt_common::hook_demand::HookSet,
+) -> (Vec<DefId>, Vec<TyId>) {
+    let fill = velt_common::std_hooks::hook_index::extra_fill;
+    if !demanded.contains(fill) || cx.any.is_none() {
+        return Default::default();
+    }
+    let mut keep = |cx: &mut Ctx, t: TyId| may_keep(cx, t);
+    let targets = crate::any_iface_sites::conversion_targets(cx, &mut keep);
+    let mut out = targets_of(cx, targets);
+    if out.is_empty() {
+        return Default::default();
+    }
+    let sources = crate::any_iface_sites::key_sources(cx);
+    out.retain(|&d| sources.may_exceed(cx, d));
+    if out.is_empty() {
+        return Default::default();
+    }
+    out.sort_unstable();
+    (out, sources.objects)
 }
