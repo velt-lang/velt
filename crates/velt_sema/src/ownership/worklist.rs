@@ -139,6 +139,10 @@ fn reads_of(cx: &mut Ctx, d: DefId) -> Vec<DefId> {
     with_body(cx, d, |cx, f| {
         visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| match &e.kind {
             E::Closure(r) | E::FnRef(r, _) => reads.push(*r),
+            // A module-level `const` holding a closure, called or handed to a call: the body's
+            // evidence takes what that closure changes (`super::evidence`), so the body is
+            // visited after it and again when it changes, whichever is checked first (#5345).
+            E::Global(g) => reads.extend(super::evidence::global_closure(cx, *g)),
             _ => call_reads(cx, e, &mut reads),
         });
         false
