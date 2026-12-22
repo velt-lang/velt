@@ -36,7 +36,12 @@ impl Cx<'_> {
                 true => self.weak_refs_exact(None, t),
                 false => vec![],
             };
+            // A proxy's target is set as it is made, so it is an older object: proxies of proxies
+            // alone close no cycle.
+            let is_proxy = matches!(self.kind(t), TyKind::Adt(d, _)
+                if Some(d) == self.boxing.proxy_class);
             (children.into_iter())
+                .filter(|&c| !(is_proxy && c == t))
                 .map(|c| {
                     *index.entry(c).or_insert_with(|| {
                         nodes.push(c);

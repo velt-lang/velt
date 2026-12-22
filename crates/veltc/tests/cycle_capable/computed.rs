@@ -117,6 +117,33 @@ fn a_class_only_on_cycles_the_collector_cannot_walk_is_not_tracked() {
     );
 }
 
+#[test]
+fn a_proxy_is_tracked_only_where_what_it_wraps_may_hold_it() {
+    // A proxy's target is older than the proxy, so proxies of proxies close no cycle
+    // (bench/proxy/proxy_view_convert.velt: 4.1% of its instructions).
+    let src = |fields: &str, link: &str| {
+        format!(
+            "class Item {{ id = 1; {fields} }}
+             function main() {{
+               const a = new Item();
+               const b = a;
+               const p = new Proxy(a, {{}}) as Item;
+               const q = p;
+               {link}
+               console.log(p.id, q.id, b.id);
+             }}"
+        )
+    };
+    let (vir, _) = vir_and_stderr(&src("", ""), &[]);
+    assert!(
+        !vir.contains("_Gcyclefree_"),
+        "a proxy of a plain object is tracked"
+    );
+    let (vir, _) = vir_and_stderr(&src("me: Item | null = null;", "a.me = p;"), &[]);
+    let frees = vir.matches("internal _Gcyclefree_").count();
+    assert_eq!(frees, 2, "the class and its proxy are tracked");
+}
+
 /// The `VELT_LOWER_PROFILE` lines of passes that say `what` about the cycle-capable set.
 fn passes(err: &str, what: &str) -> usize {
     (err.lines())
