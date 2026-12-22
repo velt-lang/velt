@@ -184,7 +184,7 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   `Promise.any(ps)` are `Call { Def(promiseAllSettled / promiseAny, [T]) }` of the prelude's
   async functions (std/prelude/promise.velt), so a directly awaited `Promise.any` throws its
   `AggregateError` like any async call. `new Promise<T, E>(arrow)` is a `Call` of the prelude's
-  `promiseNew` (or `promiseNewResolveOnly`) with two more arguments: the compiler-internal
+  `promiseNew` (an executor without a `reject` parameter too) with two more arguments: the compiler-internal
   `Intrinsic::SourceLocation` (no arguments; lowered to the `"path:line:col"` string of its
   span) and a `bool` literal, true when the `new Promise` is the direct operand of `Await`.
   `Promise.withResolvers<T, E>()` is `Call { Def(promiseWithResolvers, [T, E]) }`.
@@ -1875,7 +1875,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   throws `any` (sema counts it as a throw source of the enclosing `try` or function), except
   outside a `try` with a `catch` in a closure whose function type can take no `any` error (one written with a `throws`, a typed `sort`) and in
   the methods glue calls (`toString`, `toJSON`, `get message()`), where it is reported as
-  uncaught as in another program. A comparator of a typed array's `sort` or `toSorted` that
+  uncaught as in another program. A program that converts an `any` to a promise type is one too when a
+  value converted to `any` holds a promise that rejects; the `Promise<T>` written without an
+  error type an `any` is stored into then takes `any`'s errors (`Ctx::seed_any_promise`,
+  #5489). A comparator of a typed array's `sort` or `toSorted` that
   throws `any` through what it calls sorts through `sortDynamic` / `toSortedDynamic`
   (std/prelude/sort.velt), found by a check of the program and applied by the next one. The call
   slots then return 4 (the function threw; `*out` holds its error boxed as an `any`), which a

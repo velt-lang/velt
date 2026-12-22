@@ -153,6 +153,8 @@ pub(crate) struct FnSites {
     pub(super) var_values: FxHashSet<TyId>,
     /// A user module calls through `any` (`throws::any_calls`).
     pub(crate) any_calls: bool,
+    /// A user module converts an `any` to a promise type (`Ctx::seed_any_promise`).
+    pub(crate) any_promises: bool,
     /// A user body counted a typed proxy's field read as throwing (`FnCx::proxy_field_src`).
     pub(crate) proxy_fields: bool,
     /// The functions (by declaration span) refused as values where a function type allows no
