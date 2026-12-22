@@ -170,7 +170,10 @@ that may run on other threads.
   off-task hub's `shareOff` where no task is current;
   [rt_abi_async.md §1.2](../contracts/rt_abi_async.md)).
 - **Soft moves** (`crates/velt_sema/src/ownership/soft.rs`): a move stays a move where the
-  place is dead and becomes a share where it is used again or cannot be moved from. By-value
+  place is dead and becomes a share where it is used again or cannot be moved from. An operand
+  that keeps a borrow of the place until the call runs uses it again, before or after the moved
+  one: `g(xs, xs)`, `g(xs, () => xs.length)`; so does the array of `xs[f(xs)]`
+  (`moves/keeps.rs`). By-value
   captures of escaping closures become share captures (`Capture::share`). The receiver of an
   explicit `x[Symbol.dispose]()` in a generator and a `using` declaration stay moves; that of
   an explicit call elsewhere is soft (the hook runs at the call either way,
