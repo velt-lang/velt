@@ -154,65 +154,6 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Before element `i` of the array at `seen` (of type `arr`, elements `e`), a view's mirror of
-    /// another array, is written back into that one after a write into it: its extra keys are set
-    /// aside, so that it goes back as the type's fields alone. With them it would replace the
-    /// original's element, the object they are read in, by a copy of it. What
-    /// [`Self::extras_restore`] takes: where they were, and the field's content.
-    pub(super) fn extras_aside(
-        &mut self,
-        (seen, arr): (&Place, TyId),
-        i: &Operand,
-        e: TyId,
-    ) -> Option<(Place, Place)> {
-        // In code shared by element types nothing writes into an element, only over it.
-        if self.cx.is_ph(e) || self.cx.extras_slot(e).is_none() || self.cx.ty(e) != Ty::Ptr {
-            return None;
-        }
-        // The address of the field, `null` for no such element.
-        let at = Place::local(self.temp(Ty::Ptr));
-        let held = Place::local(self.temp(Ty::Ptr));
-        let null = || Rvalue::Use(cint(0, Ty::Ptr));
-        self.assign(at.clone(), null());
-        self.assign(held.clone(), null());
-        let content = self.content(seen, arr);
-        let len = Operand::Copy(proj(&content, Proj::Field(1)));
-        let inside = Rvalue::Binary(BinOp::Lt, i.clone(), len);
-        let inside = self.rvalue_temp(Ty::Bool, inside);
-        let (there, done) = (self.new_block(), self.new_block());
-        self.branch(inside, there, done);
-        self.switch_to(there);
-        let ep = self.elem_place(&content, i.clone(), e);
-        let p = Place::local(self.copy_to_temp(Operand::Copy(ep), Ty::Ptr));
-        if let Some(slot) = self.extras_place(&p, e) {
-            let a = self.addr(slot.clone());
-            self.assign(at.clone(), Rvalue::Use(a));
-            self.assign(held.clone(), Rvalue::Use(Operand::Copy(slot.clone())));
-            self.assign(slot, null());
-        }
-        self.goto(done);
-        self.switch_to(done);
-        Some((at, held))
-    }
-
-    /// The extra keys [`Self::extras_aside`] set aside, back where they were.
-    pub(super) fn extras_restore(&mut self, kept: Option<(Place, Place)>) {
-        let Some((at, held)) = kept.filter(|_| !self.dead()) else {
-            return;
-        };
-        let some = Rvalue::Binary(BinOp::Ne, Operand::Copy(at.clone()), cint(0, Ty::Ptr));
-        let some = self.rvalue_temp(Ty::Bool, some);
-        let (there, done) = (self.new_block(), self.new_block());
-        self.branch(some, there, done);
-        self.switch_to(there);
-        self.assign(
-            proj(&at, Proj::Deref(Ty::Ptr)),
-            Rvalue::Use(Operand::Copy(held)),
-        );
-        self.goto(done);
-        self.switch_to(done);
-    }
-
     /// The field names `names` of `ty` in the order its objects list them (key_order.rs), which
     /// [`Self::fill_extras`] compares the source's order with.
     pub(super) fn listed_names(&mut self, ty: TyId, names: &[String]) -> Vec<String> {
