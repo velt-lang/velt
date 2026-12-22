@@ -145,12 +145,11 @@ pub(super) fn note(cx: &mut Ctx) {
         true => cx.root,
         false => (cx.modules.iter().position(|m| m.file == uses.at.file)).unwrap_or(cx.root),
     };
-    let sites = cx.site_types();
     let held = Held::new(cx, held);
     let mut noted: FxHashSet<TyId> = FxHashSet::default();
     for t in stored {
         for f in cx.fn_types_in(t) {
-            if cx.has_type_params(f) || !cx.takes_any_error(&sites, f) || !noted.insert(f) {
+            if cx.has_type_params(f) || !cx.takes_any_error(f) || !noted.insert(f) {
                 continue;
             }
             // A closure calls through `any`, which may reach every function held as one: made
@@ -162,7 +161,7 @@ pub(super) fn note(cx: &mut Ctx) {
                 cx.note_fn_view(f, module, uses.at);
                 let twins: Vec<TyId> = (held.near(cx, f))
                     .filter(|&h| h != f && cx.same_but_errors(h, f))
-                    .filter(|&h| cx.takes_any_error(&sites, h))
+                    .filter(|&h| cx.takes_any_error(h))
                     .collect();
                 for h in twins {
                     cx.join_held_twin(h);
