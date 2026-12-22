@@ -374,6 +374,10 @@ impl Ctx<'_> {
     /// How a value of type `from` becomes a `to` through `any` ([`via_any`]).
     fn via_any_parts(&mut self, from: TyId, to: TyId) -> ViaAny {
         let defs = self.any.expect("ICE: any");
+        // As a conversion the program writes: an object that comes out as an interface, and one
+        // (or a function taking an interface) that goes in, may need an implementation.
+        self.note_dyn_object_source(from);
+        self.note_dyn_object_target(to);
         let option = match *self.ty.kind(from) {
             TyKind::Option(p, n) => Some((p, self.is_copy(p), self.dynamic_nothing_ty(n))),
             _ => None,

@@ -33,6 +33,7 @@ use crate::ctx::Ctx;
 use crate::defs::IfaceMethod;
 use crate::hir::{DefId, ImplDef, PassMode, TyId, TyKind};
 use crate::iface_writes::SetterSrc;
+use crate::literal_ifaces_via_any::LiteralImpls;
 
 /// The implementations made so far and the conversions through `any` (module docs).
 #[derive(Clone, Default)]
@@ -674,6 +675,7 @@ pub(crate) fn make_dynamic_object_impls(cx: &mut Ctx) {
     // converting to it stays a `TypeError`.
     let mut targets: Vec<(DefId, Vec<TyId>)> = vec![];
     let mut done: FxHashSet<(TyId, DefId, Vec<TyId>)> = FxHashSet::default();
+    let mut literals = LiteralImpls::default();
     let mut scanned = 0;
     loop {
         // Before the implementations of the extensions are made: their objects' new fields.
@@ -714,7 +716,7 @@ pub(crate) fn make_dynamic_object_impls(cx: &mut Ctx) {
                 for (iface, args) in pass.iter().cloned() {
                     if done.insert((t, iface, args.clone())) {
                         made_any = true;
-                        dynamic_object_impl(cx, t, iface, &args);
+                        dynamic_object_impl(cx, &mut literals, t, iface, &args);
                     }
                 }
             }
@@ -727,13 +729,19 @@ pub(crate) fn make_dynamic_object_impls(cx: &mut Ctx) {
 
 /// The implementation of `iface<args>` for the object type (or literal interface value) `t`
 /// held by an `any`, when it fits ([`make_dynamic_object_impls`]).
-fn dynamic_object_impl(cx: &mut Ctx, t: TyId, iface: DefId, args: &[TyId]) {
+fn dynamic_object_impl(
+    cx: &mut Ctx,
+    literals: &mut LiteralImpls,
+    t: TyId,
+    iface: DefId,
+    args: &[TyId],
+) {
     match cx.ty.kind(t).clone() {
         TyKind::Dyn(have, from) => {
             if have != iface && cx.iface_upcast((have, &from), (iface, args)) {
                 cx.generic_called.upcasts.insert((have, iface));
             } else if have != iface {
-                cx.literal_iface_via_any(have, iface, args);
+                cx.literal_iface_via_any(literals, have, iface, args);
             }
         }
         _ => {

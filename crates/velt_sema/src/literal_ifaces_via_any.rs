@@ -11,6 +11,8 @@
 //! checked as the field's type when it is read, a method's arguments go in as the types it takes
 //! and its result is checked as the method's (`crate::object_call_on`).
 
+use rustc_hash::{FxHashMap, FxHashSet};
+
 use crate::collect::forwarders::{synth_method, Host, Target};
 use crate::collect::getters::{absent_getter, setter_def, value_getter};
 use crate::ctx::Ctx;
@@ -19,6 +21,60 @@ use crate::hir::{
     self, Callee, DefId, ExprKind as H, ImplDef, LocalId, PassMode, TyId, TyKind, UseMode,
 };
 use crate::iface_writes::SetterSrc;
+
+/// What was made for the literals so far, for the time of [`make_dynamic_object_impls`]: each
+/// literal and each interface cast to may meet in an `any`, so what a pair has in common with
+/// another is made once.
+///
+/// [`make_dynamic_object_impls`]: crate::object_ifaces::make_dynamic_object_impls
+#[derive(Default)]
+pub(crate) struct LiteralImpls {
+    /// How many of `Ctx::impls` are in the two below.
+    seen: usize,
+    /// The implementations of each literal's own interface.
+    own: FxHashMap<DefId, Vec<ImplDef>>,
+    /// The implementations of literals' structs.
+    made: FxHashSet<(TyId, DefId, Vec<TyId>)>,
+    /// The functions made to fill slots: two interfaces whose members have one type share them.
+    slots: FxHashMap<Made, DefId>,
+    /// How a write of a field (by the literal's struct, the name and the interface field's type)
+    /// reaches the literal.
+    stores: FxHashMap<(TyId, String, TyId), SetterSrc>,
+}
+
+/// A function that fills a slot.
+#[derive(PartialEq, Eq, Hash)]
+enum Made {
+    /// Getter `.0`'s value as a `.1`.
+    Get(DefId, TyId),
+    /// Struct `.0` lacks field `.1`, of type `.2`.
+    Absent(DefId, String, TyId),
+    /// A method calling `callee` (the function of type `fn_ty` it gives) with its first `takes`
+    /// arguments, of the signature `params` and `ret` over the type parameters `generics`.
+    Method {
+        callee: DefId,
+        fn_ty: Option<TyId>,
+        takes: usize,
+        params: Vec<TyId>,
+        ret: TyId,
+        generics: String,
+    },
+}
+
+impl LiteralImpls {
+    /// Takes in the implementations made since the last call.
+    fn update(&mut self, cx: &Ctx) {
+        for i in &cx.impls[self.seen..] {
+            if i.generics == 0 && matches!(cx.ty.kind(i.ty), TyKind::Adt(..)) {
+                self.made.insert((i.ty, i.iface, i.iface_args.clone()));
+                if cx.literal_ifaces.contains(&i.iface) {
+                    self.own.entry(i.iface).or_default().push(i.clone());
+                }
+            }
+        }
+        self.seen = cx.impls.len();
+    }
+}
 
 /// How a member of the wanted interface is filled.
 enum Slot {
@@ -37,27 +93,43 @@ enum Slot {
 impl Ctx<'_> {
     /// Make the implementation of `iface<args>` for the literals of interface `have` (module
     /// docs), when each member fits.
-    pub(crate) fn literal_iface_via_any(&mut self, have: DefId, iface: DefId, args: &[TyId]) {
-        if self.any.is_none() || args.iter().any(|a| self.has_type_params(*a)) {
+    pub(crate) fn literal_iface_via_any(
+        &mut self,
+        made: &mut LiteralImpls,
+        have: DefId,
+        iface: DefId,
+        args: &[TyId],
+    ) {
+        if self.any.is_none()
+            || !self.has_members_of(have, iface)
+            || args.iter().any(|a| self.has_type_params(*a))
+        {
             return;
         }
-        let structs: Vec<ImplDef> = (self.impls.iter())
-            .filter(|i| i.iface == have && i.generics == 0)
-            .cloned()
-            .collect();
-        for imp in structs {
+        made.update(self);
+        for imp in made.own.get(&have).cloned().unwrap_or_default() {
             let TyKind::Adt(d, _) = *self.ty.kind(imp.ty) else {
                 continue;
             };
-            let made = (self.impls.iter())
-                .any(|i| i.iface == iface && i.ty == imp.ty && i.iface_args == args);
-            if made || self.class_of(imp.ty).is_some() {
+            let known = made.made.contains(&(imp.ty, iface, args.to_vec()));
+            if known || self.class_of(imp.ty).is_some() {
                 continue;
             }
             if let Some(slots) = self.literal_slots(d, &imp, iface, args) {
-                self.build_literal_impl(d, &imp, iface, args, slots);
+                self.build_literal_impl(made, d, &imp, iface, args, slots);
             }
         }
+    }
+
+    /// Has the literal's interface `have` a member of the name of each that `iface` requires?
+    fn has_members_of(&self, have: DefId, iface: DefId) -> bool {
+        let (Some(h), Some(i)) = (self.iface(have), self.iface(iface)) else {
+            return false;
+        };
+        let has =
+            |n: &str| h.methods.iter().any(|m| m.name == n) || h.fields.iter().any(|f| f.name == n);
+        i.methods.iter().all(|m| has(&m.name))
+            && i.fields.iter().all(|f| f.optional || has(&f.name))
     }
 
     /// The slots of `iface<args>` filled by the members of the literal implementation `imp`.
@@ -158,6 +230,7 @@ impl Ctx<'_> {
 
     fn build_literal_impl(
         &mut self,
+        made: &mut LiteralImpls,
         d: DefId,
         imp: &ImplDef,
         iface: DefId,
@@ -174,7 +247,28 @@ impl Ctx<'_> {
                 Some(f) => fields[f].name.clone(),
                 None => methods[k].name.clone(),
             };
-            defs.push(match slot {
+            // A slot of the literal's own is no function to make.
+            if let Slot::Same(def) = slot {
+                defs.push(def);
+                continue;
+            }
+            let key = match &slot {
+                Slot::Same(_) => unreachable!("ICE: handled above"),
+                Slot::Get(g, _, want) => Made::Get(*g, *want),
+                Slot::Absent(name, want) => Made::Absent(d, name.clone(), *want),
+                Slot::Call(j, def, takes) => {
+                    self.slot_method(&methods[*j], &full, (*def, None, *takes))
+                }
+                Slot::CallField(j, def, fn_ty, takes) => {
+                    self.slot_method(&methods[*j], &full, (*def, Some(*fn_ty), *takes))
+                }
+            };
+            if let Some(&def) = made.slots.get(&key) {
+                defs.push(def);
+                continue;
+            }
+            crate::check_work::add_literal_slot();
+            let def = match slot {
                 Slot::Same(def) => def,
                 Slot::Get(g, ty, want) => self.literal_read(d, imp.ty, &name, g, (ty, want)),
                 Slot::Absent(name, want) => absent_getter(self, d, imp.ty, &name, want),
@@ -191,7 +285,9 @@ impl Ctx<'_> {
                     let to = (def, Some(fn_ty), takes);
                     self.literal_method(d, imp.ty, &methods[j], &full, target, to)
                 }
-            });
+            };
+            made.slots.insert(key, def);
+            defs.push(def);
         }
         let index = self.impls.len() as u32;
         self.impls.push(ImplDef {
@@ -204,12 +300,38 @@ impl Ctx<'_> {
         let srcs = (fields.iter())
             .map(|f| {
                 let ty = self.subst(f.ty, &full);
-                self.literal_store(d, imp, &f.name, ty)
+                let key = (imp.ty, f.name.clone(), ty);
+                if let Some(src) = made.stores.get(&key) {
+                    return src.clone();
+                }
+                let src = self.literal_store(d, imp, &f.name, ty);
+                made.stores.insert(key, src.clone());
+                src
             })
             .collect();
         self.note_setters(index, srcs);
         self.note_method_sources(index, vec![None; methods.len()]);
         self.groups = None;
+    }
+
+    /// The function for method `m` of the interface (its arguments `full`) calling `callee`
+    /// ([`Self::literal_method`]).
+    fn slot_method(
+        &mut self,
+        m: &IfaceMethod,
+        full: &[TyId],
+        (callee, fn_ty, takes): (DefId, Option<TyId>, usize),
+    ) -> Made {
+        let margs = self.method_args(full, m);
+        let params = (m.params.iter()).map(|p| self.subst(p.ty, &margs));
+        Made::Method {
+            callee,
+            fn_ty,
+            takes,
+            params: params.collect(),
+            ret: self.subst(m.ret, &margs),
+            generics: format!("{:?}", m.generics),
+        }
     }
 
     /// How a write of the interface's field `name` (of type `want`) reaches the literal: its

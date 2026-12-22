@@ -99,3 +99,52 @@ fn chains_of_literals_with_accessors_are_checked_once() {
         }
     }
 }
+
+/// `n` functions that each return a literal with an accessor and `n` interfaces, each cast to
+/// once: with member names of their own (`own`), or all with the same ones, so that any of the
+/// literals may be any of the interfaces.
+fn casts(n: usize, own: bool) -> String {
+    let unit = |i: usize| {
+        let k = if own { i.to_string() } else { String::new() };
+        let callback = match own {
+            true => format!("  m{k}<R>(f: (x: number) => R): R;\n"),
+            false => String::new(),
+        };
+        format!(
+            "interface I{i} {{\n  readonly v{k}: number;\n  name{k}: string;\n  \
+             add{k}(x: number): number;\n{callback}}}\n\
+             function mk{i}(): any {{\n  const name: any = \"n{i}\";\n  \
+             return {{ get v{k}() {{ return name; }}, name{k}: name, \
+             add{k}(x: any): any {{ return x + {i}; }}, m{k}(f: any): any {{ return f({i}); }} }};\n}}\n"
+        )
+    };
+    let uses = |i: usize| {
+        let k = if own { i.to_string() } else { String::new() };
+        format!("  t += (mk{i}() as I{i}).add{k}(1);\n")
+    };
+    let units: String = (0..n).map(unit).collect();
+    let uses: String = (0..n).map(uses).collect();
+    format!("{units}function main() {{\n  let t = 0;\n{uses}  console.log(t);\n}}\n")
+}
+
+/// The functions that make a literal the interfaces it may be cast to: none for an interface
+/// whose members it lacks, and interfaces whose members have the same types share them, so
+/// there are some for each literal, not for each pair.
+#[test]
+fn literals_cast_to_many_interfaces_get_functions_once() {
+    let _serial = serial();
+    for own in [true, false] {
+        let made = |n: usize| {
+            let loaded = load_src(&casts(n, own));
+            let start = check_work().literal_slots;
+            let (program, diags) = loaded.check();
+            assert!(program.is_some(), "{}", loaded.render(&diags));
+            let made = check_work().literal_slots - start;
+            eprintln!("{n} literals, {n} interfaces, own names {own}: {made} functions made");
+            made
+        };
+        let few = made(20);
+        assert!(few > 0, "a literal becomes an interface through functions");
+        assert_eq!(made(160), 8 * few, "own names {own}");
+    }
+}
