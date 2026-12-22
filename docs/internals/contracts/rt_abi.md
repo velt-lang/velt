@@ -1288,8 +1288,8 @@ added ("Added properties") and `Object.prototype`. The `AnySet` slot writes such
 the field, where a type that keeps none stops with the fixed shape's `TypeError` (#924). The
 `AnyKeys` slot lists them too, in the source's order (`extraKeyNames(e, own, have)`; a field that
 was absent at the conversion comes after the source's keys). Static field reads and writes never
-read the field. The hooks are loaded where the program's own code
-converts an `any` to an object type or a type parameter (`Construct::ExtraKeys`).
+read the field. The hooks are loaded where the program's own code converts an `any` to a type that
+may get such a key (`Construct::ExtraKeys`).
 
 A number key (`x[5]`) is looked up as its text (`extraKeyText`, `any_index_key.rs`). Limits:
 
