@@ -87,8 +87,24 @@ export function byteSlice(s: string, start: u64, end: u64, units: u64): string {
   if (start == 0 && end == (strByteLen(s) as u64)) {
     return share(s);
   }
-  // A heap string (bit 63 clear, `w2` not 0) whose piece may be too long to be inline.
-  if ((w2 as i64) > 0 && n > INLINE_MAX_WIDE) {
+  // Most pieces: inline whatever their text, with no call.
+  if (n <= INLINE_MAX_WIDE) {
+    return inlined(s, start, end, units, units == n || (units == UNCOUNTED && ascii));
+  }
+  return longPiece(s, start, end, units, ascii);
+}
+
+/**
+ * Bytes `start..end` of `s`, a part of a string that is not static, of more than
+ * `INLINE_MAX_WIDE` bytes: a slice, an inline copy of 23 ASCII bytes or a copy in a buffer. Out of
+ * line, so that `byteSlice` saves no registers and clears no strings for its short pieces.
+ */
+@noInline
+function longPiece(s: string, start: u64, end: u64, units: u64, ascii: bool): string {
+  const n = end - start;
+  const w2 = strWord2(s);
+  // A heap string: bit 63 clear.
+  if ((w2 as i64) > 0) {
     const cap = (w2 & SLICE) != 0 ? w2 & FIELD : w2;
     if (cap < SLICE_MAX_CAP && n * SHARE_DIVISOR >= cap) {
       const u =
@@ -100,7 +116,7 @@ export function byteSlice(s: string, start: u64, end: u64, units: u64): string {
     }
   }
   const asciiPiece = units == n || (units == UNCOUNTED && ascii);
-  if (n <= INLINE_MAX_WIDE || (n == INLINE_MAX && asciiPiece)) {
+  if (n == INLINE_MAX && asciiPiece) {
     return inlined(s, start, end, units, asciiPiece);
   }
   return copied(s, start, n, units, asciiPiece);
@@ -113,10 +129,32 @@ function block(s: string, at: u64, end: u64): u8x16 {
 
 /**
  * The inline copy of bytes `start..end` of `s` (at most 22, or 23 of ASCII text), written here
- * with no call and no allocation: rt_abi.md's inline form, `0x20` of byte 23 set when the piece
- * holds a lone surrogate (`ED` followed by `A0` to `BF` in WTF-8).
+ * with no call and no allocation. `ascii`: the piece is ASCII text, or its caller's `units` say
+ * so.
  */
+@inline("always")
 function inlined(s: string, start: u64, end: u64, units: u64, ascii: bool): string {
+  if (!ascii) {
+    return inlinedWide(s, start, end, units);
+  }
+  const n = end - start;
+  const words = velt_simd_u8x16_as_u64x2(block(s, start, end));
+  const w0 = velt_simd_u64x2_lane(words, 0);
+  const w1 = velt_simd_u64x2_lane(words, 1);
+  if (n <= 16) {
+    return strAsciiWords(w0, w1, 0, n as usize);
+  }
+  const tail = velt_simd_u8x16_as_u64x2(strLoadPartialU8x16(s, start + 16, n - 16));
+  return strAsciiWords(w0, w1, velt_simd_u64x2_lane(tail, 0), n as usize);
+}
+
+/**
+ * `inlined` of at most 22 bytes of a string that isn't ASCII (the piece may be): rt_abi.md's
+ * inline form, `0x20` of byte 23 set when the piece holds a lone surrogate (`ED` followed by `A0`
+ * to `BF` in WTF-8).
+ */
+@noInline
+function inlinedWide(s: string, start: u64, end: u64, units: u64): string {
   const n = end - start;
   const head = block(s, start, end);
   const tail = n > 16 ? strLoadPartialU8x16(s, start + 16, n - 16) : velt_simd_u8x16_splat(0);
@@ -124,7 +162,7 @@ function inlined(s: string, start: u64, end: u64, units: u64, ascii: bool): stri
   const w0 = velt_simd_u64x2_lane(words, 0);
   const w1 = velt_simd_u64x2_lane(words, 1);
   const w2 = velt_simd_u64x2_lane(velt_simd_u8x16_as_u64x2(tail), 0);
-  const u = ascii ? n : units != UNCOUNTED ? units : unitsOf(head, tail, n);
+  const u = units != UNCOUNTED ? units : unitsOf(head, tail, n);
   if (u == n) {
     return strAsciiWords(w0, w1, w2, n as usize);
   }
