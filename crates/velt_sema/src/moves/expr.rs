@@ -126,6 +126,8 @@ impl Moves<'_> {
             ExprKind::Binary { lhs, rhs, .. } => {
                 self.expr(lhs, st);
                 self.expr(rhs, st);
+                // `s === f(s)`: `s` is read when both sides are evaluated.
+                self.kept_borrows(std::slice::from_ref(&**lhs), &[], st);
             }
             ExprKind::Logical { lhs, rhs, .. } => {
                 self.expr(lhs, st);

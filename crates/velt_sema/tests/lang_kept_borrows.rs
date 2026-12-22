@@ -22,7 +22,12 @@ function call(a: number[], f: () => number): number { const k: number[][] = [a];
 
 /// The shares in `main`'s body, `body`.
 fn shares(body: &str) -> usize {
-    let p = ok_src(&format!("{PRE} function main() {{ {body} }}"));
+    shares_beside("", body)
+}
+
+/// [`shares`] in a program that also has `decls`.
+fn shares_beside(decls: &str, body: &str) -> usize {
+    let p = ok_src(&format!("{PRE} {decls} function main() {{ {body} }}"));
     let share = |e: &&velt_sema::hir::Expr| {
         matches!(
             &e.kind,
@@ -70,6 +75,18 @@ fn a_value_read_before_the_call_keeps_the_move() {
     let map = "const m = new Map<string, number>(); const k = `${m.size}`;
                m.set(k, (m.get(k) ?? 0) + 1);";
     assert_eq!(shares(map), 0);
+}
+
+#[test]
+fn the_left_side_of_an_operator_shares_the_move() {
+    let eats = "function eats(s: string): string { const k: string[] = [s]; return k[0]; }";
+    for op in ["===", "!==", "<", "+"] {
+        let main = format!("const s = \"a\".repeat(30); console.log(s {op} eats(s));");
+        assert_eq!(shares_beside(eats, &main), 1, "{op}");
+    }
+    // Its length is read before the right side runs.
+    let main = "const s = \"a\".repeat(30); console.log(s.length + eats(s).length);";
+    assert_eq!(shares_beside(eats, main), 0);
 }
 
 #[test]

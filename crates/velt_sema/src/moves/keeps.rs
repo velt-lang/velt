@@ -1,5 +1,5 @@
-//! What the operands of a call keep borrowed until the call returns, and an index expression's
-//! array until the index is evaluated.
+//! What the operands of a call keep borrowed until the call returns, the left side of an operator
+//! until the right one is evaluated, and an index expression's array until the index is.
 //!
 //! `g(xs, xs)` with an owned first param and a borrowed second one hands the callee the array
 //! twice: the callee may free the first while it still reads the second (#5467). Each operand is
@@ -9,8 +9,7 @@
 //! becomes a share, any other is a use of a moved value.
 //!
 //! Only an operand that hands on the borrow itself counts. Lowering shares a borrowed place where
-//! a value of its own is made of it (an optional, a conditional, an element of an array), and
-//! copies the left side of an operator when the right side runs code.
+//! a value of its own is made of it (an optional, a conditional, an element of an array).
 
 use velt_common::Span;
 
@@ -49,8 +48,9 @@ fn borrowed_root(e: &Expr) -> Option<Kept> {
 }
 
 impl Moves<'_> {
-    /// Checks what the operands `xs` keep borrowed against the moves of the same call. `moved` are
-    /// the moves made by the call itself: the operand's index and its span.
+    /// Checks what the operands `xs` keep borrowed against the moves of the same call (or, for the
+    /// left side of an operator, of the right one). `moved` are the moves made by the call itself:
+    /// the operand's index and its span.
     pub(super) fn kept_borrows(&mut self, xs: &[Expr], moved: &[(usize, Span)], st: &mut Flow) {
         // Nothing is moved (most calls): no borrow can overlap a move.
         if !st.as_ref().is_some_and(|s| s.any_moved()) {
