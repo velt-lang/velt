@@ -205,8 +205,10 @@ impl FnLower<'_, '_> {
         // The record's keys `ty` lacks, and the order it set them in, when `ty` keeps them
         // (extra_keys.rs).
         let listed = self.listed_names(ty, &names);
-        ops.extend(self.fill_extras((&data, &desc), ty, &listed));
-        self.drop_glue(p.clone(), from);
+        match self.fill_extras((p, from), ty, &listed) {
+            Some(e) => ops.push(e),
+            None => self.drop_glue(p.clone(), from),
+        }
         let v = self.filled_object(ty, ops);
         self.assign(out.clone(), Rvalue::Use(v));
         self.goto(done);

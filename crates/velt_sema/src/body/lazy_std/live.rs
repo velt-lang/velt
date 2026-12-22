@@ -106,6 +106,12 @@ pub(crate) struct Live {
     pub(crate) finishing: bool,
     /// The constructs met in live code.
     pub(super) present: ConstructSet,
+    /// The object types (or type parameters) the program's own code converts an `any` to, and
+    /// the keys live code writes through one (`crate::extra_keys::construct`).
+    pub(super) extra_targets: Vec<TyId>,
+    pub(super) any_written: Vec<Option<String>>,
+    /// Live code makes a proxy: every conversion of an object to an object type is a view then.
+    pub(super) makes_proxies: bool,
     /// Definitions live from the start ([`assume`]), until they are declared.
     assumed: Vec<(DefId, String)>,
     /// What [`finish`] found too late, for the next round ([`too_late`]).
@@ -186,6 +192,8 @@ struct Walk {
     conversions: Vec<TyId>,
     /// The `(value, interface)` types of its conversions to an interface value (`ToDyn`).
     into_any: Vec<(TyId, TyId)>,
+    /// The keys it writes through `any`, `None` for one computed at run time.
+    any_written: Vec<Option<String>>,
     /// Values formatted as `console.log` prints them.
     formats: Vec<TyId>,
     /// `console.log` or `console.error` of a float.
@@ -320,6 +328,7 @@ pub(crate) fn live_defs(cx: &mut Ctx, unchecked: &FxHashSet<DefId>) -> Option<Fx
 pub(super) fn step(cx: &mut Ctx) -> Vec<TyId> {
     loop {
         walk_set(cx);
+        constructs::note_extra_keys(cx);
         if !(demand_hooks(cx) | constructs::demand_gated(cx) | super::literal_method::demand(cx)) {
             return std::mem::take(&mut cx.lazy.live.texts);
         }
@@ -401,6 +410,7 @@ fn walk_set(cx: &mut Ctx) {
             }
             roots::forget_own_atomic(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);
+            note_dynamic(cx, d, &mut w, start.2);
             if program_code(cx, d) {
                 w.promises = w.promises
                     || cx.lazy.live.promises
@@ -459,6 +469,33 @@ fn assumed_live(cx: &mut Ctx) {
             None => cx.lazy.live.assumed.push((d, name)),
         }
     }
+}
+
+/// Notes what `d`, walked into `w` (its values held as `any` from `into_any` on), writes through
+/// `any`, and whether it makes a proxy: as lowering counts them (velt_vir `note_proxy_new`), those
+/// `Proxy`'s own module makes don't count.
+fn note_dynamic(cx: &mut Ctx, d: DefId, w: &mut Walk, into_any: usize) {
+    let mut written = std::mem::take(&mut w.any_written);
+    if !program_code(cx, d) {
+        crate::any_iface_sites::KeySources::std_writes(&mut written);
+    }
+    for k in written {
+        if !cx.lazy.live.any_written.contains(&k) {
+            cx.lazy.live.any_written.push(k);
+        }
+    }
+    if cx.lazy.live.makes_proxies {
+        return;
+    }
+    let Some(proxy) = cx.prelude_adt("Proxy") else {
+        return;
+    };
+    let held = w.into_any[into_any..].iter();
+    let makes = held
+        .clone()
+        .any(|(t, _)| matches!(cx.ty.kind(*t), TyKind::Adt(a, _) if *a == proxy));
+    cx.lazy.live.makes_proxies = makes
+        && !def_name(cx, d).is_some_and(|n| n.starts_with(velt_common::std_module!(lang_proxy)));
 }
 
 /// Is `d` the code of a non-std module?

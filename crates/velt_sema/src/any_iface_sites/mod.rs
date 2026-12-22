@@ -31,7 +31,9 @@ use crate::visit_ref as visit;
 mod added_defines;
 pub(crate) use added_defines::added_define_values;
 mod casts;
+mod key_sources;
 pub(crate) use casts::{held_outside_casts, instantiated_casts};
+pub(crate) use key_sources::{key_sources, KeySources};
 
 /// A generic interface method called through an interface value or a bound, in unit `.0`: the
 /// interface, the slot, the interface arguments, the method's own type arguments, where.
@@ -57,6 +59,9 @@ struct Unit {
     /// `addedDefine`, `body::expr::added_props`) before their conversion to `any`, with the
     /// type of the descriptor's `value` and where ([`added_define_values`]).
     defines: Vec<(TyId, Option<TyId>, Span)>,
+    /// The keys written through `any` (`Intrinsic::AnySet`), `None` for one computed at run time
+    /// ([`key_sources`]).
+    written: Vec<Option<String>>,
 }
 
 /// The sites instantiating each definition: the unit they are in, the type arguments, where.
@@ -398,6 +403,10 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
         _ => false,
     };
     let mut scan = |at: usize, u: &mut Unit, e: &Expr| match &e.kind {
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::AnySet),
+            ..
+        } => KeySources::note_write(&mut u.written, e),
         E::Call {
             callee: Callee::Intrinsic(Intrinsic::AnyTo),
             args,

@@ -347,6 +347,26 @@ pub(super) fn demand_gated(cx: &mut Ctx) -> bool {
     marked
 }
 
+/// Notes [`Construct::ExtraKeys`] once a conversion of the program's own code may build an object
+/// with keys its type lacks (`crate::extra_keys`): only what live code holds as `any` tells.
+pub(super) fn note_extra_keys(cx: &mut Ctx) {
+    let live = &cx.lazy.live;
+    let bit = Construct::ExtraKeys.bit();
+    if live.extra_targets.is_empty() || live.present & bit != 0 {
+        return;
+    }
+    // Where conversions make views of the object, which have every key, only a record's fill
+    // builds one (velt_vir `any_view.rs`, `any_record.rs`).
+    if (live.makes_proxies || cx.nothing_slots) && !cx.objects.record_fills {
+        return;
+    }
+    let (targets, written) = (live.extra_targets.clone(), live.any_written.clone());
+    let held: Vec<TyId> = cx.lazy.dyn_held.iter().copied().collect();
+    if crate::extra_keys::may_exceed(cx, targets, held, &written) {
+        cx.lazy.live.present |= bit;
+    }
+}
+
 /// Notes what the program's own code puts into an `any` (`into_any`, `(value, any)` types): a
 /// value of a type parameter makes an `any` able to hold anything ([`may_cycle`]).
 pub(super) fn note_program_dyn(cx: &mut Ctx, into_any: &[(TyId, TyId)]) {
@@ -749,7 +769,11 @@ pub(super) fn note_program_code(
     if may_view(cx, &w.conversions[conversions..], &w.into_any[into_any..]) {
         cx.lazy.live.present |= Construct::View.bit();
     }
-    cx.lazy.live.present |= crate::extra_keys::constructs(cx, &w.conversions[conversions..]);
+    for &t in &w.conversions[conversions..] {
+        if !cx.lazy.live.extra_targets.contains(&t) && crate::extra_keys::may_keep(cx, t) {
+            cx.lazy.live.extra_targets.push(t);
+        }
+    }
     super::super::tuple_conversions::note_tuple_conversions(
         cx,
         &w.conversions[conversions..],
