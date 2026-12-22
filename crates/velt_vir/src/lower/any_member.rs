@@ -24,6 +24,7 @@
 use velt_sema::hir::{self, Nothing, TyId, TyKind};
 
 use super::any::{SLOT_NUMBER, TAG_NULL, TAG_NUMBER, TAG_STRING, TAG_UNDEFINED};
+use super::any_awaited::Awaits;
 use super::any_proxy::ProxyKey;
 use super::glue::{Glue, VtableKey};
 use super::operand::proj;
@@ -716,11 +717,6 @@ impl FnLower<'_, '_> {
         };
         let avt = self.cx.ty(ty);
         let mut list = None;
-        // An `AnyApplyThis` goes through a glue of its own, not the slot.
-        let flag = match awaited && this.is_none() {
-            true => super::any_awaited::AWAITED,
-            false => 0,
-        };
         let (argv, argc) = match spread {
             Some(at) => {
                 let v = vals
@@ -735,18 +731,23 @@ impl FnLower<'_, '_> {
                 list = Some((held, arr, at));
                 (argv, argc)
             }
-            None if vals.is_empty() => (cint(0, Ty::Ptr), cint(flag, Ty::U64)),
+            None if vals.is_empty() => (cint(0, Ty::Ptr), cint(0, Ty::U64)),
             None => {
                 let tvt = self.cx.any_args_ty(vals.len());
                 let buf = Place::local(self.temp(tvt));
                 for (k, v) in vals.into_iter().enumerate() {
                     self.assign(proj(&buf, Proj::Field(k as u32)), Rvalue::Use(v));
                 }
-                (self.addr(buf), cint(flag | args.len() as i128, Ty::U64))
+                (self.addr(buf), cint(args.len() as i128, Ty::U64))
             }
         };
         let out = self.temp(avt);
-        let st = self.any_call_status((key, ka.as_ref(), this), (data, desc), (argv, argc, out));
+        let awaits = match awaited {
+            true => Awaits::Yes,
+            false => Awaits::No,
+        };
+        let call = (argv, argc, out);
+        let st = self.any_call_status((key, ka.as_ref(), this), (data, desc), call, awaits);
         if let Some((held, arr, at)) = list {
             // The call owns the elements now: the array keeps none of them.
             self.assign(proj(&arr, Proj::Field(1)), Rvalue::Use(cint(0, Ty::U64)));

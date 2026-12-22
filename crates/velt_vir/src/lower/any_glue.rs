@@ -7,7 +7,8 @@
 
 use velt_sema::hir::{self, DefId, DynMember, DynMemberKind, Nothing, TyId, TyKind};
 
-use super::any_member::{SLOT_APPLY, ST_CLASS_CALL, ST_NOT_FN, ST_OK, ST_UNSUPPORTED};
+use super::any_awaited::Awaits;
+use super::any_member::{ST_CLASS_CALL, ST_NOT_FN, ST_OK, ST_UNSUPPORTED};
 use super::any_proxy::ProxyKey;
 use super::glue::Glue;
 use super::operand::proj;
@@ -577,7 +578,7 @@ impl FnLower<'_, '_> {
             self.any_drop_args(argv, 0, argc);
             return self.ret_status(ST_UNSUPPORTED);
         };
-        let n = self.awaited_count_to_subclass(argc, d);
+        let n = self.subclass_count(argc, d);
         self.any_subclass_dispatch(Glue::AnyCall, ty, d, &[data, key, argv, n, out]);
         self.any_class_call((data, key, argv, argc), (ty, d), &outp);
         let vp = self.any_value_place(data, ty);
@@ -620,10 +621,8 @@ impl FnLower<'_, '_> {
                 let held = Place::local(self.copy_to_temp(v, vt));
                 let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), fty);
                 self.this_fn_method_call((&held, fty, &fd, &fdesc), (data, argv, argc, out), ty);
-                let (n, mut a) = (self.awaited_count(argc, true), vec![fd]);
-                a.extend([argv, n, out].map(|l| Operand::Copy(Place::local(l))));
-                let p = vec![Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
-                let st = self.any_slot(fdesc, SLOT_APPLY, a, p);
+                let [v, c, o] = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
+                let st = self.any_call_slot((fd, fdesc, None), (v, c, o), Awaits::AsCalled);
                 self.drop_glue(held, fty);
                 self.terminate(Terminator::Return(st));
             } else if self.may_hold_fn(fty) {

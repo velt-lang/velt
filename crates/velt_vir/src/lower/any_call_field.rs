@@ -6,7 +6,8 @@
 
 use velt_sema::hir::{DefId, TyId, TyKind};
 
-use super::any_member::{SLOT_APPLY, ST_NOT_FN};
+use super::any_awaited::Awaits;
+use super::any_member::ST_NOT_FN;
 use super::FnLower;
 use crate::vir::{self, Operand, Place, Rvalue, Terminator, Ty};
 
@@ -54,11 +55,8 @@ impl FnLower<'_, '_> {
             false => self.any_into(v, fty, any, &held),
         }
         let (data, desc) = self.any_parts(Operand::Copy(held.clone()), any);
-        let mut args = vec![data];
-        let n = self.awaited_count(argc, true);
-        args.extend([argv, n, out].map(|l| Operand::Copy(Place::local(l))));
-        let params = vec![Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
-        let st = self.any_slot(desc, SLOT_APPLY, args, params);
+        let [v, c, o] = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
+        let st = self.any_call_slot((data, desc, None), (v, c, o), Awaits::AsCalled);
         let st = self.rvalue_temp(Ty::U8, Rvalue::Use(st));
         self.drop_glue(held, any);
         self.terminate(Terminator::Return(st));

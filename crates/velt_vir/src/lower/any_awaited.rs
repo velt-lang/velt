@@ -3,21 +3,34 @@
 //! (async_fn/start.rs), and the `await` runs it from its start. Any other call through `any`
 //! starts it as it boxes it (any_member.rs `any_box_declared`), since nobody may await it.
 //!
-//! The call site knows; the callee's slot boxes the promise. So the site sets [`AWAITED`] in the
-//! argument count it passes, and the slots of a program with an `await` of an `any` take it off
-//! first and look at it only where they box a promise. A slot whose whole work is a call of another
-//! one (of the function an `any` field holds, of a subclass) hands it on ([`awaited_count`]); any
-//! other (a proxy's) passes the count without it, and that one starts the promise.
+//! The call site knows; the callee's slot boxes the promise. The site tells it with [`AWAITED`] in
+//! the argument count, which must never be read as a count. So the bit is put in at the slot call
+//! itself and nowhere before ([`FnLower::any_call_slot`], the one place that makes it: the steps a
+//! call site runs instead of or after the slot, a proxy's traps among them, have the plain count),
+//! and the slots of a program with an `await` of an `any` take it off before anything else
+//! ([`FnLower::take_awaited`]). A slot whose whole work is a call of another one (of the function
+//! an `any` field holds, of a subclass) tells that one the same; any other (a proxy's) doesn't, and
+//! the one it calls starts the promise.
 
 use velt_common::std_hooks::{hook_index, HOOKS};
 use velt_sema::hir::{self, ExprKind as K, Intrinsic as I, StmtKind as S, TyId};
 
+use super::any_member::{SLOT_APPLY, SLOT_CALL};
 use super::glue::Glue;
 use super::{cint, FnLower};
-use crate::vir::{self, BinOp, Operand, Place, Rvalue, Ty};
+use crate::vir::{self, BinOp, Const, Operand, Place, Rvalue, Ty};
 
-/// The bit of an argument count that says the call's result is awaited at once.
-pub(super) const AWAITED: i128 = 1 << 62;
+/// The bit of a slot's argument count that says the call's result is awaited at once.
+const AWAITED: i128 = 1 << 62;
+
+/// Is the result of a call of a slot awaited at once (module docs)?
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Awaits {
+    No,
+    Yes,
+    /// In a slot that hands its call on: as this slot's own call is.
+    AsCalled,
+}
 
 impl FnLower<'_, '_> {
     /// Std's `awaitAny`, which an `await` of an `any` waits for, when the program has one: only
@@ -84,28 +97,55 @@ impl FnLower<'_, '_> {
         );
     }
 
-    /// The argument count for a slot this one hands its call on to: `argc` ([`take_awaited`]
-    /// took the bit off it) with the bit it came with; `argc` itself unless `handed` on at all.
-    ///
-    /// [`take_awaited`]: Self::take_awaited
-    pub(super) fn awaited_count(&mut self, argc: vir::Local, handed: bool) -> vir::Local {
-        let Some(awaited) = self.awaited_result.clone().filter(|_| handed) else {
-            return argc;
+    /// The call of slot `slot` (`AnyCall`, or `AnyApply` with no `key`) of the `any` `data`,
+    /// `desc`, with the owned arguments at `argv`, `argc` of them, its result for the address
+    /// `out`: its status. The callee is told whether the result is `awaits` (module docs).
+    pub(super) fn any_call_slot(
+        &mut self,
+        (data, desc, key): (Operand, Operand, Option<Operand>),
+        (argv, argc, out): (Operand, Operand, Operand),
+        awaits: Awaits,
+    ) -> Operand {
+        let argc = match (awaits, self.awaited_result.clone()) {
+            (Awaits::Yes, _) if self.await_any_fn().is_some() => {
+                self.with_bit(argc, cint(AWAITED, Ty::U64))
+            }
+            (Awaits::AsCalled, Some(bit)) => self.with_bit(argc, bit),
+            _ => argc,
         };
-        let n = Place::local(self.temp(Ty::U64));
-        let count = Operand::Copy(Place::local(argc));
-        self.assign(n.clone(), Rvalue::Binary(BinOp::BitOr, count, awaited));
-        n.local
+        let slot = match key {
+            Some(_) => SLOT_CALL,
+            None => SLOT_APPLY,
+        };
+        let mut args = vec![data];
+        args.extend(key);
+        args.extend([argv, argc, out]);
+        let mut params = vec![Ty::Ptr; args.len()];
+        params[args.len() - 2] = Ty::U64;
+        self.any_slot(desc, slot, args, params)
     }
 
-    /// [`Self::awaited_count`] for the slots of `d`'s subclasses, `argc` for a class with none.
-    pub(super) fn awaited_count_to_subclass(
-        &mut self,
-        argc: vir::Local,
-        d: hir::DefId,
-    ) -> vir::Local {
-        let handed = self.cx.has_subclasses(d);
-        self.awaited_count(argc, handed)
+    /// `argc` with `bit` in it.
+    fn with_bit(&mut self, argc: Operand, bit: Operand) -> Operand {
+        match (&argc, &bit) {
+            (Operand::Const(Const::Int(n), _), Operand::Const(Const::Int(b), _)) => {
+                cint(n | b, Ty::U64)
+            }
+            _ => self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitOr, argc, bit)),
+        }
+    }
+
+    /// In the `AnyCall` slot of class `d`: the argument count for the slots of its subclasses, which
+    /// it hands the call on to; `argc` itself for a class with none.
+    pub(super) fn subclass_count(&mut self, argc: vir::Local, d: hir::DefId) -> vir::Local {
+        let Some(bit) = self.awaited_result.clone() else {
+            return argc;
+        };
+        if !self.cx.has_subclasses(d) {
+            return argc;
+        }
+        let n = self.with_bit(Operand::Copy(Place::local(argc)), bit);
+        self.copy_to_temp(n, Ty::U64)
     }
 
     /// The promise `v` of type `t`, a call's result being boxed, is started unless the call is
