@@ -470,10 +470,7 @@ impl Plan {
         if parts.is_empty() {
             return None;
         }
-        // The tests that compare the repository's files with lists (which tests use a package,
-        // file sizes, budgets) run with any others: a file added anywhere can break one, and no
-        // changed crate says so (a new test naming a package broke a merge train of ten that
-        // way). They take under a minute. The other OSes' subset leaves them to Linux.
+        // They run with any others, on Linux only: a file added anywhere can break one.
         if !self.os_subset {
             parts.extend(REPOSITORY_TESTS.iter().map(|t| t.to_string()));
         }
@@ -664,9 +661,6 @@ impl Plan {
         out
     }
 }
-
-/// The tests, as nextest filters, that read files all over the repository ([`Plan::filterset`]).
-const REPOSITORY_TESTS: &[&str] = &["package(xtask)", "binary_id(veltc::standards)"];
 
 enum Effect {
     Everything,
