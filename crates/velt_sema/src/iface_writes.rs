@@ -210,6 +210,11 @@ impl Ctx<'_> {
         self.part_refusals(iface, field).is_empty()
     }
 
+    /// Does the program write a part of field `field` of `iface` through it?
+    pub(crate) fn part_written(&self, iface: DefId, field: usize) -> bool {
+        self.iface_writes.parts.contains_key(&(iface, field))
+    }
+
     /// The implementations of `iface` that cannot take a write of a part of field `field`, by
     /// where each is declared: `(span, field name, the class)`, without a class for an object
     /// literal's getter without a setter.

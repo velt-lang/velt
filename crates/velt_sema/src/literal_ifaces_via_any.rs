@@ -54,14 +54,20 @@ impl Ctx<'_> {
             if made || self.class_of(imp.ty).is_some() {
                 continue;
             }
-            if let Some(slots) = self.literal_slots(&imp, iface, args) {
+            if let Some(slots) = self.literal_slots(d, &imp, iface, args) {
                 self.build_literal_impl(d, &imp, iface, args, slots);
             }
         }
     }
 
     /// The slots of `iface<args>` filled by the members of the literal implementation `imp`.
-    fn literal_slots(&mut self, imp: &ImplDef, iface: DefId, args: &[TyId]) -> Option<Vec<Slot>> {
+    fn literal_slots(
+        &mut self,
+        d: DefId,
+        imp: &ImplDef,
+        iface: DefId,
+        args: &[TyId],
+    ) -> Option<Vec<Slot>> {
         let want = self.iface(iface)?;
         let (methods, fields) = (want.methods.clone(), want.fields.clone());
         let mut full = args.to_vec();
@@ -69,7 +75,9 @@ impl Ctx<'_> {
         let mut slots = vec![];
         for (j, m) in methods.iter().enumerate() {
             let margs = self.method_args(&full, m);
-            if m.name.starts_with("set ") {
+            // What the literal's method throws isn't known yet: not for a method that says what it
+            // may throw.
+            if m.name.starts_with("set ") || m.throws.is_some() {
                 return None;
             }
             if m.is_getter {
@@ -102,8 +110,19 @@ impl Ctx<'_> {
             };
             slots.push(slot);
         }
-        for f in &fields {
+        for (k, f) in fields.iter().enumerate() {
             let ty = self.subst(f.ty, &full);
+            // The program writes a part of the field (`c.value.k = 9`): only a field of the
+            // literal of that very type takes it. Any literal with such members gets here, cast
+            // to the interface or not, so it is no error: a cast of one stops when it runs.
+            if self.part_written(iface, k)
+                && !matches!(
+                    self.literal_store(d, imp, &f.name, ty),
+                    SetterSrc::Field { .. }
+                )
+            {
+                return None;
+            }
             let slot = match self.literal_getter(imp, &f.name, ty) {
                 Some(s) => s,
                 None if self.literal_member(imp, &f.name, true).is_some() => return None,
