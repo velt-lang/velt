@@ -1,0 +1,34 @@
+// A dispose of cyclic garbage that stores a member in a shared array the program still reaches:
+// the program stops (docs/internals/design/cycles.md "The collector").
+class N {
+  peers: N[] = [];
+  readonly keep: N[];
+
+  constructor(keep: N[]) {
+    this.keep = keep;
+  }
+
+  [Symbol.dispose](): void {
+    const all = this.keep;
+    all.push(this);
+  }
+}
+
+function pair(keep: N[]): void {
+  const a = new N(keep);
+  const b = new N(keep);
+  const ps = a.peers;
+  ps.push(b);
+  b.peers.push(a);
+}
+
+function main(): void {
+  console.log("start");
+  const keep: N[] = [];
+  for (let i = 0; i < 20000 && keep.length === 0; i++) {
+    pair(keep);
+  }
+  console.log("kept", keep.length);
+}
+
+main();
