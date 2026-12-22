@@ -406,6 +406,7 @@ impl Gate<'_> {
             if test.is_some() {
                 c.env("VELT_WASM_PREBUILT", "1");
             }
+            skip_missing_tools(&mut c);
             if let Some(filter) = &selected {
                 c.env("VELT_GOLDEN", filter);
             }
@@ -497,6 +498,7 @@ impl Gate<'_> {
             tests.env("VELT_GOLDEN", filter);
         }
         tests.envs(plan.sweep_env());
+        skip_missing_tools(&mut tests);
         if let Some(report) = &junit {
             let _ = std::fs::remove_file(report);
         }
@@ -630,6 +632,15 @@ pub(crate) fn cargo(args: &[&str]) -> Command {
     let mut c = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
     c.args(args);
     c
+}
+
+/// The gate runs the tests a change selects on machines without every tool: a test whose tool is
+/// missing is skipped (crates/veltc/tests/missing_tool), unless the caller decides.
+fn skip_missing_tools(tests: &mut Command) {
+    const VAR: &str = "VELT_MISSING_TOOLS";
+    if std::env::var_os(VAR).is_none() {
+        tests.env(VAR, "skip");
+    }
 }
 
 pub(crate) fn workspace_args() -> Vec<String> {

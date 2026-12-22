@@ -77,6 +77,10 @@ pointer, a write, a double free) or overflow aborts with `velt debug-alloc: …`
 variable's cell used by two tasks (a closure assigning it reached another task or HTTP request
 without a copy) aborts with `velt debug-cells: …` (rt_abi.md "Counted objects").
 
+The tests that run WebAssembly need its Rust targets, LLVM's `opt`/`llc`, wasmtime and node.
+Without one of them they fail; `VELT_MISSING_TOOLS=skip`, which `cargo xtask check` sets, skips
+them with a line `ignored, NOT RUN: <what is missing>`.
+
 velt_syntax's robustness test (`prefixes_never_panic_*`) cuts the goldens and parses what comes
 before and after each cut, which must never panic. It cuts the kitchen sink and the goldens in
 `VELT_ROBUSTNESS_FILES` at every character (comma-separated paths such as
