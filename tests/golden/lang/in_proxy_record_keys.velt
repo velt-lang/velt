@@ -1,0 +1,55 @@
+// `k in p` on a proxied record runs its `has` trap once, with the converted key, and no other trap
+// (#5441): keys typed `any`, `string | symbol`, `PropertyKey` and `string`, and literal ones.
+const seen: string[] = [];
+const target: Record<string, number> = { a: 1, "3": 2 };
+const p: Record<string, number> = new Proxy(target, {
+  has(t: any, k: string | symbol) {
+    seen.push(typeof k + ":" + String(k));
+    return k in t;
+  },
+});
+const sym = Symbol("s");
+for (const k of ["a", 3, 4, sym, null, [3], true] as any[]) {
+  console.log(k in p);
+}
+console.log(seen.join(" "));
+
+class C {
+  x = 1;
+  run() {}
+}
+
+const view = (new C() as any) as Record<string, any>;
+for (const k of ["x", "run", "zz", 1, sym] as any[]) {
+  console.log(k in view);
+}
+seen.length = 0;
+for (const k of ["a", "b"] as (string | symbol)[]) {
+  console.log(k in p);
+}
+console.log(seen.join(" "));
+for (const k of ["a", "b"]) {
+  console.log(k in p);
+}
+console.log(seen.join(" "));
+for (const k of ["a", 3, 4] as (string | number | symbol)[]) {
+  console.log(k in p);
+}
+console.log(seen.join(" "));
+console.log("a" in p, "b" in p);
+console.log(seen.join(" "));
+const traps: string[] = [];
+const q: Record<string, number> = new Proxy(target, {
+  has(t: any, k: string | symbol) {
+    traps.push("has " + String(k));
+    return true;
+  },
+  getOwnPropertyDescriptor(t: any, k: string | symbol) {
+    traps.push("descriptor " + String(k));
+    return undefined;
+  },
+});
+for (const k of ["zz", "a", sym] as (string | symbol)[]) {
+  console.log(k in q);
+}
+console.log("zz" in q, traps.join(", "));
