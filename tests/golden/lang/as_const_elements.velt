@@ -1,0 +1,176 @@
+// An array literal whose elements TypeScript does not widen keeps their literal types (#5562):
+// `["ltr" as const, "rtl" as const]` is a `("ltr" | "rtl")[]`. A plain literal widens it.
+type Dir = "ltr" | "rtl";
+
+interface V {
+  kind: Dir;
+  s: string;
+  n: 1 | 2;
+}
+
+const dirs = ["ltr" as const, "rtl" as const];
+const d0: Dir = dirs[0];
+
+function takes(d: Dir): string {
+  return "<" + d + ">";
+}
+
+function f(v: V, p: Dir): void {
+  for (const d of ["ltr" as const, "rtl" as const]) {
+    console.log(takes(d));
+  }
+  const a = [v.kind, p];
+  const a0: Dir[] = a;
+  console.log(a0.join());
+  const n = [1 as const, 2 as const];
+  const n0: 1 | 2 = n[1];
+  console.log(n0 + 1, n.join());
+  const m = [v.n, 2 as const];
+  const m0: (1 | 2)[] = m;
+  console.log(m0.length);
+  const nn = ["ltr" as const, null];
+  const q: Dir | null = nn[1];
+  console.log(q);
+  const un = [undefined, "rtl" as const];
+  const uq: Dir | undefined = un[1];
+  console.log(uq, un);
+  const t = [`ltr` as const, ("rtl") as const, ("rtl" as const)];
+  const t0: Dir[] = t;
+  console.log(t0);
+  const mix = ["ltr" as const, "x"];
+  mix.push("other");
+  console.log(mix.join());
+  const mix2 = ["x", "ltr" as const];
+  mix2.push("other");
+  console.log(mix2.join());
+  const mix3 = [p, v.s];
+  mix3.push("other");
+  console.log(mix3.join());
+  const sp = [...dirs, "up" as const];
+  const sp0: (Dir | "up")[] = sp;
+  console.log(sp0.join());
+  const sp2 = [...dirs, "up"];
+  sp2.push("any");
+  console.log(sp2.join());
+  const sp3 = [...dirs];
+  const sp4: Dir[] = sp3;
+  console.log(sp4.join());
+  const sp5 = [...["ltr" as const], ...["rtl" as const]];
+  const sp6: Dir[] = sp5;
+  console.log(sp6.join());
+  const sp7 = [...["ltr" as const], ...["zz"]];
+  sp7.push("k");
+  console.log(sp7.join());
+  const c = [v.s === "" ? "ltr" as const : "rtl" as const];
+  const c0: Dir = c[0];
+  console.log(c0);
+  const set = new Set(["ltr" as const, "rtl" as const]);
+  const s0: Set<Dir> = set;
+  console.log(s0.size, set.has("ltr"));
+  const map = new Map([
+    ["ltr" as const, 1],
+    ["rtl" as const, 2],
+  ]);
+  console.log(map.get("rtl"));
+  const ann: string[] = ["ltr" as const, "rtl" as const];
+  ann.push("more");
+  console.log(ann.join());
+  const o = { d: ["ltr" as const, "rtl" as const] };
+  const od: Dir = o.d[1];
+  console.log(od, o);
+  const r = ["ltr" as const, "rtl" as const].map((x) => takes(x));
+  console.log(r.join());
+  const mm = ["ltr" as const, "rtl" as const].map((x) => x);
+  const mm0: Dir[] = mm;
+  console.log(mm0.join());
+  const lit = [p === "ltr" ? p : v.kind];
+  console.log(lit.length);
+}
+
+f({ kind: "rtl", s: "s", n: 1 }, "ltr");
+
+function id<T>(x: T[]): T {
+  return x[0];
+}
+
+const g: Dir = id(["ltr" as const, "rtl" as const]);
+console.log(d0, g);
+const PLAIN = "ltr";
+const ANN: "ltr" = "ltr";
+let mode: Dir = "rtl";
+
+class K {
+  static all: Dir[] = ["ltr" as const, "rtl" as const];
+  own: Dir[] = ["rtl" as const];
+  pick(): Dir {
+    return this.own[0];
+  }
+}
+
+function made() {
+  return ["ltr" as const, "rtl" as const];
+}
+
+const both = (): Dir[] => ["ltr" as const, "rtl" as const];
+
+function first<T>(xs: T[]): T {
+  return xs[0];
+}
+
+function each<T>(xs: readonly T[], f: (x: T) => void): void {
+  for (const x of xs) {
+    f(x);
+  }
+}
+
+const take = (d: Dir): string => d.toUpperCase();
+console.log(K.all[1], new K().pick(), made()[1], both(), take(first(made())));
+each(["ltr" as const, "rtl" as const], (d) => {
+  console.log(take(d));
+});
+const plains = [PLAIN, PLAIN];
+plains.push("other");
+console.log(plains);
+const ann = [ANN, "rtl" as const];
+const a0: Dir[] = ann;
+console.log(a0);
+const byMode = [mode, mode];
+const b0: Dir[] = byMode;
+console.log(b0);
+const cond = [Math.max(1, 2) > 1 ? "ltr" : "rtl"];
+cond.push("free");
+console.log(cond);
+const words: string[] = [mode, "x"];
+words.push("y");
+console.log(words);
+const nums = [1 as const, 2];
+nums.push(7);
+console.log(nums);
+const bools = [true as const, false];
+bools.push(false);
+console.log(bools);
+const rows = [["ltr" as const, "rtl" as const], ["ltr" as const]];
+const r0: Dir[][] = rows;
+console.log(r0, rows.flat());
+const pairs: [Dir, number][] = [
+  ["ltr" as const, 1],
+  ["rtl" as const, 2],
+];
+console.log(pairs);
+const table = new Map<Dir, number>(pairs);
+console.log(table.get("ltr"));
+const rec: Record<Dir, number> = { ltr: 1, rtl: 2 };
+for (const d of ["ltr" as const, "rtl" as const]) {
+  console.log(rec[d]);
+}
+switch (made()[0]) {
+  case "ltr":
+    console.log("one");
+    break;
+  case "rtl":
+    console.log("two");
+    break;
+}
+const whole = ["ltr", "rtl"] as const;
+const w0: Dir = whole[0];
+console.log(w0, whole.length);

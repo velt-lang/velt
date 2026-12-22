@@ -4,6 +4,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::kept_elems::may_keep;
 use super::ops::untyped;
 use crate::body::narrow::nothing_word;
 use crate::body::recheck::Mark;
@@ -68,7 +69,10 @@ impl FnCx<'_, '_> {
             }
         }
         let elem = if mixed {
-            let u = self.cx.union_of(&tys, false, span);
+            let u = match self.join_kept_rows(elems, &tys, span) {
+                Some(row) => row,
+                None => self.cx.union_of(&tys, false, span),
+            };
             hs = hs.into_iter().map(|h| self.coerce(h, u)).collect();
             u
         } else {
@@ -161,15 +165,20 @@ impl FnCx<'_, '_> {
         // types no other element.
         let promises = self.promise_elems(elem);
         let mut joined = promises.then_some(elem);
+        // `[...dirs, "up" as const]` of literal types keeps the element's (`kept_elems`).
+        let literals = self.cx.widened(elem) != elem && !self.cx.kept_literals_widened(span);
+        let mut kept = false;
         for (i, e) in elems.iter().enumerate() {
             if matches!(e.kind, ast::ExprKind::Spread(_)) {
                 continue;
             }
-            let h = match promises && nothing_word(e).is_none() {
-                true if self.never_valued(elem) => self.expr(e, None, Want::Move),
-                _ => self.mixed_elem(e, elem),
+            let (h, t) = match promises && nothing_word(e).is_none() {
+                true if self.never_valued(elem) => (self.expr(e, None, Want::Move), None),
+                _ if literals && may_keep(e) => self.kept_elem(e, Some(elem)),
+                _ => (self.mixed_elem(e, elem), None),
             };
-            let t = self.cx.widened(h.ty);
+            kept |= t.is_some();
+            let t = t.unwrap_or_else(|| self.cx.widened(h.ty));
             if promises && nothing_word(e).is_none() {
                 joined = joined.and_then(|j| self.join_promises(j, t));
             }
@@ -184,7 +193,14 @@ impl FnCx<'_, '_> {
         if tys.len() == 1 {
             return elem;
         }
-        self.cx.union_of(&tys, false, span)
+        if kept {
+            tys.extend(self.cx.kept_literals_with(span));
+        }
+        let u = self.cx.union_of(&tys, false, span);
+        if kept {
+            self.cx.note_kept_literals(span, u);
+        }
+        u
     }
 
     /// Is `elem` a function type (or one that may be `null`)? Elements of such an array are

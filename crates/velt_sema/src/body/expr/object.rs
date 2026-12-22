@@ -89,12 +89,22 @@ impl FnCx<'_, '_> {
                 if let Some(t) = self.all_nothings_ty(elems) {
                     return self.nothings_array(elems, t, span);
                 }
+                // `["ltr" as const, "rtl" as const]` is a `("ltr" | "rtl")[]` (`kept_elems`).
+                let partial = raw_elem.is_some_and(|r| self.cx.union_members(r).is_some());
+                if first_hint.is_none() && !partial {
+                    if let Some(t) = self.kept_elems(elems, &mut out, span) {
+                        return self.kept_array(elems, out, t, span);
+                    }
+                }
                 let first = first_typed_elem(elems);
                 // A literal that the expected element type still being inferred has as a member
                 // of its own (`[false]` for `(T | false)[]`) is that member, so it fixes no type
                 // parameter, as in TypeScript.
                 let member = raw_elem.and_then(|r| self.literal_member(r, &elems[first]));
-                let h = self.expr(&elems[first], member.or(first_hint), Want::Move);
+                let h = match out[first].take() {
+                    Some(h) => h,
+                    None => self.expr(&elems[first], member.or(first_hint), Want::Move),
+                };
                 // `[c.kind, "x"]` is a `string[]`: literal types widen for inference.
                 let t = match member {
                     Some(m) if h.ty == m => m,

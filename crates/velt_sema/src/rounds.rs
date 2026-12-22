@@ -100,6 +100,13 @@ pub(crate) fn run<'m>(
                 // An interface an `in` took as never made was made (`crate::never_made`).
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: made interfaces", held, &seeds, last, &views);
+            } else if crate::kept_literals::grown(
+                &mut cx,
+                &mut assumed.borrow_mut().widened_literals,
+            ) {
+                // Array literals that keep literal types where the program needs the wider one.
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: widened literals", held, &seeds, last, &views);
             } else if error_count(&cx) == 0
                 && body::lazy_std::too_late(&mut cx, &mut assumed.borrow_mut())
             {

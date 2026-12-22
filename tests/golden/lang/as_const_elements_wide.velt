@@ -1,0 +1,104 @@
+// Such an array used as a `string[]`, or by a method only a `string[]` has, is one (#5562).
+function strs(xs: string[]): number {
+  xs.push("z");
+  return xs.length;
+}
+
+function log(s: string): void {
+  console.log("log " + s);
+}
+
+type D = "l" | "r";
+
+interface V {
+  k: D;
+}
+
+class H {
+  items: string[] = [];
+}
+
+const MOD = ["m" as const, "n" as const];
+
+function f(v: V): void {
+  const a = ["l" as const, "r" as const];
+  console.log(strs(a), a.join());
+  const b = [v.k, v.k];
+  console.log(strs(b));
+  const c = ["l" as const];
+  const h = new H();
+  h.items = c;
+  h.items.push("w");
+  console.log(c.join());
+  ["l" as const, "r" as const].forEach(log);
+  [v.k].forEach(log);
+  const o = { xs: ["l" as const] };
+  const p: { xs: string[] } = o;
+  console.log(p.xs.length);
+  let y = ["l" as const];
+  const z: string[] = y;
+  console.log(z.length);
+  const e: string[][] = [["l" as const], ["r" as const]];
+  console.log(e.length);
+  const n = [["l" as const], ["r" as const]];
+  const n2: string[][] = n;
+  console.log(n2.length, n[0][0]);
+  const m = new Map(a.map((x) => [x, 1] as [string, number]));
+  console.log(m.size);
+  const s: Set<string> = new Set([v.k]);
+  s.add("q");
+  console.log(s.size);
+}
+
+f({ k: "l" });
+console.log(strs(MOD), MOD.join());
+
+function g(v: V): void {
+  const a = ["r" as const, "l" as const];
+  a.sort();
+  console.log(a.join());
+  const b = [v.k, "a" as const];
+  b.sort();
+  console.log(b);
+  const n = [3 as const, 1 as const];
+  n.sort();
+  console.log(n, Math.max(...n), n[0] / 2, n.reduce((x, y) => x + y, 0));
+  console.log([3 as const, 1 as const].sort((x, y) => x - y));
+  const s = a.map((x) => x.length);
+  console.log(s, a.slice(0, 1), a.reverse(), a.includes("l"), a.at(-1));
+  const [p, q] = a;
+  console.log(p, q);
+  a.length = 1;
+  const z = a.pop();
+  console.log(a, z);
+  let acc = "";
+  for (const x of a) {
+    acc += x;
+  }
+  console.log(acc, structuredClone(b));
+  const y = b.find((x) => x === "a") ?? "none";
+  console.log(y);
+  a.unshift("l");
+  a.splice(0, 1, "r");
+  a.fill("l");
+  console.log(a);
+}
+
+g({ k: "l" });
+type Dir = "ltr" | "rtl";
+
+function dirsOf(xs: Dir[]): string {
+  return xs.join("+");
+}
+
+// only `loose` is used as a `string[]`: `strict` keeps its literals
+const strict = ["ltr" as const, "rtl" as const];
+const loose = ["ltr" as const, "rtl" as const];
+const s0: Dir = strict[1];
+console.log(strs(loose), s0, loose);
+// one literal used as an array of two
+const one = ["ltr" as const];
+console.log(dirsOf(one));
+let mode: Dir = "rtl";
+const modes = [mode];
+console.log(dirsOf(modes));

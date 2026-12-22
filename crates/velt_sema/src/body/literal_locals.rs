@@ -265,7 +265,7 @@ fn within(inner: Span, outer: Span) -> bool {
 
 impl FnCx<'_, '_> {
     /// The declaration span of local `l` (through the captures of enclosing closures).
-    fn decl_span(&self, l: LocalId) -> Span {
+    pub(super) fn decl_span(&self, l: LocalId) -> Span {
         let mut id = l;
         let mut depth = self.outer.len();
         loop {

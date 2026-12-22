@@ -1,0 +1,2 @@
+as_const_elements_push.velt:3:9: error: mismatched types
+  = note: expected "a" | "b", found "c"

@@ -1,0 +1,7 @@
+// TypeScript refuses another string in a `("a" | "b")[]` (#5562).
+const xs = ["a" as const, "b" as const];
+xs.push("c");
+console.log(xs.length);
+const ys = ["a" as const, "b"];
+ys.push("c");
+console.log(ys.length);
