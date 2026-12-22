@@ -200,6 +200,11 @@ impl FnCx<'_, '_> {
 
     /// May evaluating `e`, or using its value as `used`, run code of the program's?
     fn runs_code(&mut self, e: &ast::Expr, used: Use) -> bool {
+        // A temporary holds what ran, and is no other value than it was: bound again, a target
+        // that is assigned as rewritten would be rewritten without end.
+        if is_hoisted(strip_parens(e)) {
+            return false;
+        }
         match &strip_parens(e).kind {
             ast::ExprKind::Unary { expr, .. } => self.runs_code(expr, Use::Operand),
             ast::ExprKind::Binary { op, lhs, rhs } => {
