@@ -273,7 +273,9 @@ starts in between. Its free, and a transfer that moves it in place to another ta
 inline: the slot's first word (its object) is set to 0, and a moved object's slot word to
 `UNTRACKED`. A slot is four words: object, descriptor, a count used by collections, and the set.
 The collector finds a child's descriptor by its trace glue in the program's table
-(`cycleTableSet(at, n)`: `n` pairs `(trace, descriptor)` sorted by trace). A descriptor is four
+(`cycleTableSet(at, n)`: `n` pairs `(trace, descriptor)`, which it sorts by trace); the word 1 for a
+descriptor is a counted block of no class (a shared array, an object of an object type), which has no
+slot word and which a collection looks through. A descriptor is four
 words: trace glue, dispose glue (0: the class has no `[Symbol.dispose]()`), field drop glue, free
 glue; the last three take the object as one 64-bit word. Not tracked, so a cycle through only such
 blocks stays allocated: cycles.md "What stays allocated".

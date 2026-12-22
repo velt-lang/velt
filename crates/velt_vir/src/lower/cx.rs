@@ -146,6 +146,8 @@ pub(super) struct Cx<'h> {
     /// (glue/cycle_desc.rs), and the table `main` registers them in, filled in last.
     pub(super) cycle_descs: FxHashMap<TyId, StaticId>,
     pub(super) cycle_table: Option<StaticId>,
+    /// The counted types of no class whose trace glue is reported (`note_cycle_block`).
+    pub(super) cycle_blocks: FxHashSet<TyId>,
     /// The class id number of each `struct` type with an interface table (class_test.rs
     /// `VALUE_IDS`), in the order the tables are made.
     pub(super) value_ids: FxHashMap<TyId, u64>,

@@ -14,6 +14,7 @@ use super::super::{cint, unit, FnLower, Glue, Work};
 use crate::vir::{
     self, BinOp, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator,
 };
+use rustc_hash::FxHashSet;
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 impl FnLower<'_, '_> {
@@ -179,8 +180,34 @@ impl super::super::Cx<'_> {
         id
     }
 
+    /// Notes that trace glue reports the counted type `ty`: in a program with the collector, a
+    /// block it looks through (`cycle_table_fill`) when it is no class, whose objects have
+    /// descriptors, nor lock-set, whose objects another task may reach.
+    pub(in crate::lower) fn note_cycle_block(&mut self, ty: TyId) {
+        if self.collects_cycles() && !self.is_class(ty) && !self.lock_counted(ty) {
+            self.cycle_blocks.insert(ty);
+        }
+    }
+
+    /// Does an object of the counted type `ty` lead to one of a tracked class through what trace
+    /// glue reports?
+    fn leads_to_tracked(&mut self, ty: TyId) -> bool {
+        let mut seen = FxHashSet::default();
+        let mut work = vec![ty];
+        while let Some(t) = work.pop() {
+            if self.tracked_class(t) {
+                return true;
+            }
+            if seen.insert(t) {
+                work.extend(self.weak_refs_of(None, t));
+            }
+        }
+        false
+    }
+
     /// Fills the table `main` registers (`cycle_table`), if it made one, with every descriptor
-    /// made: in the order they were made, which std's `cycleTableSet` sorts by address.
+    /// made: in the order they were made, which std's `cycleTableSet` sorts by address. Then the
+    /// blocks to look through, each with the word 1 (std's `BLOCK`) for a descriptor.
     pub(in crate::lower) fn cycle_table_fill(&mut self) {
         let Some(table) = self.cycle_table else {
             return;
@@ -194,8 +221,18 @@ impl super::super::Cx<'_> {
             relocs.push(((8 + i * 16) as u32, Const::Func(trace)));
             relocs.push(((8 + i * 16 + 8) as u32, Const::Static(*d)));
         }
-        let mut bytes = vec![0u8; 8 + descs.len() * 16];
-        bytes[..8].copy_from_slice(&(descs.len() as u64).to_le_bytes());
+        let mut blocks: Vec<TyId> = self.cycle_blocks.iter().copied().collect();
+        blocks.sort_by_key(|t| t.0);
+        blocks.retain(|&t| self.leads_to_tracked(t));
+        let n = descs.len() + blocks.len();
+        let mut bytes = vec![0u8; 8 + n * 16];
+        bytes[..8].copy_from_slice(&(n as u64).to_le_bytes());
+        for (i, t) in blocks.into_iter().enumerate() {
+            let at = 8 + (descs.len() + i) * 16;
+            let trace = self.func(Work::Glue(Glue::Trace, t));
+            relocs.push((at as u32, Const::Func(trace)));
+            bytes[at + 8] = 1;
+        }
         let data = &mut self.statics[table.0 as usize];
         data.bytes = bytes;
         data.relocs = relocs;

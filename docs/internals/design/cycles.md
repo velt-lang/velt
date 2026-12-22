@@ -280,7 +280,7 @@ is this algorithm over one small subgraph; the collector generalizes it to a roo
 its graph code.
 
 **Built:** the collector in std (`std/lang/hooks/cycles.velt`, `cycles_collect.velt`,
-`cycles_roots.velt`, `cycles_table.velt`, `#cycles-owner`), with its tests on hand-built objects (`cycles.test.velt`,
+`cycles_blocks.velt`, `cycles_roots.velt`, `cycles_table.velt`, `#cycles-owner`), with its tests on hand-built objects (`cycles.test.velt`,
 `cycles_test_objects.velt`); the task's set word (`T_CYCLES`) and its collection at the task's end
 in the executor (`sched_cycles.velt`): the executor's object is prebuilt for every program, so it
 reads no fact of the collector and never links it. It zeroes the word at a spawn, tests it when a
@@ -415,14 +415,27 @@ class to one (`boxing/cycles_parts.rs`). On a cycle itself, its objects are then
 any other. On the way to a second cycle they are references from outside to that one, which a later
 collection frees.
 
-**What stays allocated.** A collection frees a cycle whose every link is a field, an array only
-its owner refers to, a map, record, tuple or uncounted object between objects of tracked classes.
-These cycles are not freed yet (#3119 step D):
+**Blocks.** A shared array (one alias anywhere in the program, `const ks = n.kids`, makes every array
+of that element type counted), a shared record and a shared object of an object type are counted
+blocks of their own, of no class: no slot word, in no set. A collection looks through them. Their trace
+glue has an entry in the program's table with the word 1 in place of a descriptor (`BLOCK`; lowering
+lists the types trace glue reports that lead to a tracked class, but no lock-set one). The first time
+the subtraction meets such a block it takes the block's count and traces what it holds; each reference
+to it found lowers that count, as an object's. A block with a count left is referenced from outside, so
+what it holds is live. The collection keeps these counts in a table by address
+(`cycles_blocks.velt`), made when it meets the first block and dropped before anything is freed: a
+collection that meets none, and a program that collects nothing, allocate nothing for it. A block is
+never freed by the collection itself: the garbage objects that hold it release it as their fields drop.
+
+**What stays allocated.** A collection frees a cycle whose every link is a field, an array, a map, a
+record, a tuple or an object of an object type between objects of tracked classes, once one of those
+objects was released while shared. These cycles are not freed yet (#3119 step D):
 
 | Cycle through | Why |
 |---|---|
-| an array that is shared, which one alias anywhere in the program (`const ks = n.kids`) makes every array of that element type | it is a counted block of its own, in no set: what it holds counts as referenced from outside |
-| a closure's environment (`a.f = () => a.v`) or a captured variable's cell | as above |
+| shared arrays, records or objects of object types only (`const o: Obj = { next: null }; o.next = o`), also when an object of a tracked class hangs off the cycle or holds it | they are in no set, so no collection starts from them, and one that frees their holder leaves them |
+| objects of a tracked class, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later) | as above: no member joined a set |
+| a closure's environment (`a.f = () => a.v`) or a captured variable's cell | it is a counted block whose trace glue is built only in a program with weak references |
 | a class with a table: one with a subclass, one implementing an interface that is used as a type, one whose dispose is also called explicitly or may keep `this` | not tracked |
 | an interface value, `any` or `unknown` | its trace glue reports nothing here |
 | a promise | its frame is not traced |
