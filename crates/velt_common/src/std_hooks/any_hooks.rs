@@ -75,19 +75,22 @@ macro_rules! with_any_hooks {
             extra_keys => lang_hooks_extra_keys, "ExtraKeys", class, lowered;
             /// `(src)`: the keys of the object `src` holds that its converted object's type lacks.
             extra_from => lang_hooks_extra_keys, "extraFrom", sig((move any) -> ExtraKeys), lowered, constructs(ExtraKeys);
-            /// `(e, key)`: where that key is, or -1.
+            /// `(e, key)`: that key's index among those written, -2 for one of the source's, or -1.
             extra_index => lang_hooks_extra_keys, "extraIndex", sig((&ExtraKeys, &string) -> i64), lowered, constructs(ExtraKeys);
             /// `(e, key, index)`: a share of that key's value.
             extra_at => lang_hooks_extra_keys, "extraAt", sig((&ExtraKeys, &string, i64) -> any), lowered, constructs(ExtraKeys);
             /// `(src, key)`: a share of the value of that key of the source object the object
             /// keeps itself; `undefined` where it has none.
             extra_read => lang_hooks_extra_keys, "extraRead", sig((&any, &string) -> any), lowered, constructs(ExtraKeys);
-            /// `(e, own, key, value)`: that key written through `any`, or added last.
-            extra_put => lang_hooks_extra_keys, "extraPut", sig((&mut ExtraKeys, &string, move string, move any) -> void), lowered, constructs(ExtraKeys);
+            /// `(e, key, value)`: that key written through `any`, or added last.
+            extra_put => lang_hooks_extra_keys, "extraPut", sig((&mut ExtraKeys, move string, move any) -> void), lowered, constructs(ExtraKeys);
             /// `(key, value)`: the keys of an object that had none its type lacks.
             extra_new => lang_hooks_extra_keys, "extraNew", sig((move string, move any) -> ExtraKeys), lowered, constructs(ExtraKeys);
-            /// `(e, own, key)`: that key deleted through `any`.
-            extra_delete => lang_hooks_extra_keys, "extraDelete", sig((&mut ExtraKeys, &string, &string) -> void), lowered, constructs(ExtraKeys);
+            /// `(e, key)`: that key deleted through `any`.
+            extra_delete => lang_hooks_extra_keys, "extraDelete", sig((&mut ExtraKeys, move string) -> void), lowered, constructs(ExtraKeys);
+            /// `(e, own, have)`: all the keys of the object, whose type's names are `own` (each
+            /// followed by a NUL) and which has the fields `have`.
+            extra_key_names => lang_hooks_extra_keys, "extraKeyNames", sig((&ExtraKeys, &string, &[string]) -> [string]), lowered, constructs(ExtraKeys);
             /// `(n)`: the text of a number used as a key.
             extra_key_text => lang_hooks_extra_keys, "extraKeyText", sig((f64) -> string), lowered, constructs(ExtraKeys);
             /// The source of a record view (`velt_vir` `record_view.rs`): the object an `any` held.
