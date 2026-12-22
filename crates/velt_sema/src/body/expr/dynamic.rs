@@ -65,6 +65,10 @@ impl FnCx<'_, '_> {
             let v = self.coerce_dynamic(h, symbol, checked_from_unknown)?;
             return Ok(self.checked_unique(v, d, exp));
         }
+        // The types by position of `readonly [X, ...T[]]` would not be checked (`array_rest.rs`).
+        if from.is_some() != to.is_some() && self.reject_array_rest_dynamic(&h, exp) {
+            return Ok(self.error_expr(h.span));
+        }
         // A frozen array's writes through `any` would not test its mark (`frozen_array.rs`).
         if to.is_some() && from.is_none() && self.reject_frozen_array_dynamic(&h, exp) {
             return Ok(self.error_expr(h.span));

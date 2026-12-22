@@ -126,8 +126,11 @@ impl<'a> Parser<'a> {
                 },
                 span,
             }),
-            TypeExprKind::Tuple(_) => Ok(TypeExpr {
-                kind: inner.kind,
+            TypeExprKind::Tuple { elems, .. } => Ok(TypeExpr {
+                kind: TypeExprKind::Tuple {
+                    elems,
+                    readonly: true,
+                },
                 span,
             }),
             _ => {
@@ -175,7 +178,10 @@ impl<'a> Parser<'a> {
                 let elems = self.parse_tuple_elems()?;
                 self.expect(Tok::RBracket)?;
                 Ok(TypeExpr {
-                    kind: TypeExprKind::Tuple(elems),
+                    kind: TypeExprKind::Tuple {
+                        elems,
+                        readonly: false,
+                    },
                     span: self.span_from(lo),
                 })
             }

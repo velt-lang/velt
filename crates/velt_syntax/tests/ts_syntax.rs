@@ -80,6 +80,22 @@ fn readonly_array_and_tuple_types() {
     assert_eq!(alias_ty(&m, 0), "ReadonlyArray<number>");
     assert_eq!(alias_ty(&m, 1), "[string, number]");
     assert_eq!(alias_ty(&m, 2), "ReadonlyArray<[string, V]>");
+    let m = parse_ok(
+        "type A = readonly [string, ...number[]]; type B = [string, ...number[]]; type C = readonly (readonly [V])[];",
+    );
+    let marked = |t: &TypeExpr| match &t.kind {
+        TypeExprKind::Tuple { readonly, .. } => *readonly,
+        k => panic!("not a tuple type: {k:?}"),
+    };
+    let alias = |i: usize| match &m.items[i].kind {
+        ItemKind::TypeAlias(a) => a.ty.clone(),
+        k => panic!("not an alias: {k:?}"),
+    };
+    assert!(marked(&alias(0)) && !marked(&alias(1)));
+    let TypeExprKind::Named { args, .. } = alias(2).kind else {
+        panic!("not a read-only array");
+    };
+    assert!(marked(&args[0]));
     assert_eq!(
         errors("type R = readonly string;"),
         vec!["'readonly' type modifier is only permitted on array and tuple literal types"]

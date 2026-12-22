@@ -242,6 +242,7 @@ pub(crate) fn check_definitions(cx: &mut Ctx) {
         // the analyses that ask which std code the program has take what lazy std would have
         // loaded for it, as the app's stage of `VELT_UNITS=2` does, not all of std (#5128).
         cx.both_std_end = cx.defs.len() as u32;
+        cx.both_std_checks = cx.throw_checks.len();
         cx.unit_sums.places = cx.info.iter().map(place).collect();
         cx.unit_sums.slots = slots(cx);
         cx.freeze_defs();

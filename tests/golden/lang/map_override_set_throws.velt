@@ -1,0 +1,29 @@
+// A `Map` subclass whose `set` throws, caught where the program calls it. In a check of both
+// units in one context, std's code the program never loads (std/db's generated JSON readers)
+// is not generated for, and std's own bodies keep the error types they were checked with
+// (#5321). Node prints the same.
+class Bad extends Error {
+  constructor(m: string) {
+    super(m);
+  }
+}
+
+class M extends Map<string, number> {
+  override set(k: string, v: number): this {
+    if (v < 0) {
+      throw new Bad("neg " + k);
+    }
+    return super.set(k, v);
+  }
+}
+
+const m = new M();
+m.set("a", 1);
+try {
+  m.set("b", -1);
+} catch (e) {
+  if (e instanceof Bad) {
+    console.log("caught " + e.message);
+  }
+}
+console.log(m.size, JSON.stringify([...m]));

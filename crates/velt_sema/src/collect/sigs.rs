@@ -174,6 +174,10 @@ fn params(cx: &mut Ctx, ps: &[ast::Param], env: &TyEnv) -> Vec<ParamSig> {
 /// written type). Closures' rest parameters are checked the same way.
 pub(crate) fn rest_param_type(cx: &mut Ctx, at: Span, ty: TyId) -> bool {
     match cx.ty.kind(ty) {
+        TyKind::Array(_) if cx.ty.array_rest_of(ty).is_some() => cx.err(
+            "a rest parameter typed by a tuple with an array rest (`...args: readonly [X, ...T[]]`) is not supported yet (#4885)",
+            at,
+        ),
         TyKind::Array(_) | TyKind::Error => return true,
         TyKind::Param(_) => cx.error(
             Diagnostic::error(

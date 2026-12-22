@@ -248,6 +248,7 @@ mod track_caller;
 mod transfer;
 mod transfer_map;
 mod truthy;
+mod tuple_rest_array;
 mod tuple_rest_union;
 mod tuple_view;
 mod type_kinds;
@@ -383,6 +384,9 @@ struct FnLower<'c, 'h> {
     cast_fail: any_errors::CastFail, // Where a failed conversion goes: any_errors.rs `cast_failed`.
     /// Converting a value a write through `any` stores in an integer type (any_number.rs).
     any_write: bool,
+    /// Converting the arguments of a program's own method called through `any`: an integer
+    /// parameter takes them as a write does (any_ready.rs `any_method_params`).
+    any_exact_args: bool,
     /// The view bit tests and loops lowered, for versioning (view_unswitch/mod.rs).
     view_loops: view_unswitch::ViewLoops,
     /// Where a string local's bytes are, with the number of scopes open where that was worked
@@ -432,6 +436,8 @@ struct FnLower<'c, 'h> {
     /// The next call lowered is awaited or spawned right away: its promise is not started
     /// (async_fn/start.rs).
     lazy_call: bool,
+    /// The return values of this synchronous function left unstarted (async_fn/lazy_return.rs).
+    lazy_returns: Vec<*const hir::Expr>,
     /// The next promise conversion lowered is an operand's before a later one that awaits: its
     /// wrapper awaits a view of the promise (async_fn/widen.rs, all_early.rs `converted_early`).
     view_widen: bool,

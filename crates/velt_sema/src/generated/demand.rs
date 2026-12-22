@@ -63,6 +63,15 @@ struct Calls {
 /// Every concrete instance of a generated function the checked program reaches, in the order
 /// they were found.
 pub(crate) fn compute(cx: &mut Ctx) -> Vec<Instance> {
+    // In a check of both units in one context, of std's code what the program has, as the app's
+    // stage of `VELT_UNITS=2` asks (`lazy_std::program_walk`): every std body is checked there,
+    // and a generator called by std code the program never loads (std/db's readers) would be
+    // asked for instances with the program's types in them (#5321).
+    crate::body::lazy_std::program_walk(cx, compute_walked)
+}
+
+/// [`compute`] with the walk as the check has it.
+fn compute_walked(cx: &mut Ctx) -> Vec<Instance> {
     let mut walked = std::mem::take(&mut cx.gen.binding.walked);
     let found = match &walked.found {
         Some((n, found)) if *n == cx.defs.len() => found.clone(),

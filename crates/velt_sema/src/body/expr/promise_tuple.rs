@@ -327,14 +327,15 @@ impl FnCx<'_, '_> {
             })
             .collect();
         let tuple = ast::TypeExpr {
-            kind: ast::TypeExprKind::Tuple(
-                (0..parts.len())
+            kind: ast::TypeExprKind::Tuple {
+                elems: (0..parts.len())
                     .map(|i| match settled {
                         true => settled_ty(named(&value_name(i))),
                         false => named(&value_name(i)),
                     })
                     .collect(),
-            ),
+                readonly: false,
+            },
             span,
         };
         let slot_value = match settled {

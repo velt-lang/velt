@@ -97,6 +97,9 @@ pub(crate) struct Ctx<'m> {
     /// once its bodies are checked (`crate::units::check_definitions`): the live walk takes the
     /// program to start there (`body::lazy_std::walk_base`). 0 before, and in every other check.
     pub both_std_end: u32,
+    /// With [`Ctx::both_std_end`]: how many of `throw_checks` std's bodies recorded, which come
+    /// first (`throws::checks::check_all` leaves them to std's answer, #5321).
+    pub both_std_checks: usize,
     /// An analysis whose answer is the program's, not std's own, is running in a check of both
     /// units in one context: the live walk applies to it (`body::lazy_std::walk_base`).
     pub program_walk: bool,
@@ -272,6 +275,9 @@ pub(crate) struct Ctx<'m> {
     /// The classes that declare a `valueOf()` of their own, found when there were this many
     /// definitions (body/expr/concat_sub_value_of.rs).
     pub value_of_classes: (usize, Vec<DefId>),
+    /// The classes of the program that declare a `[Symbol.toPrimitive]`, found when there were
+    /// this many definitions (body/expr/to_primitive_text.rs).
+    pub to_primitive_classes: (usize, Vec<DefId>),
     /// The functions that may run code of the program not known where they are called, and the
     /// classes whose conversion to text, a number or JSON may run a hook (`toString`, `valueOf`,
     /// `[Symbol.toPrimitive]`, `toJSON`, inspect) of theirs, a base's or a subclass's: found by

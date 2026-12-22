@@ -207,8 +207,7 @@ impl FnCx<'_, '_> {
     /// Is `t` a number literal type or a union of them, of `i64`s, `f64`s or both (`1 | 2`,
     /// `2.5`, `1 | 2.5`)?
     pub(super) fn number_literal_type(&mut self, t: TyId) -> bool {
-        let w = self.cx.widened(t);
-        (w != t && (w == self.cx.ty.f64 || w == self.cx.ty.i64)) || self.mixed_number_literal(t)
+        self.cx.number_literal_type(t)
     }
 
     /// `h`, of an integer literal type or a union of them (`5`, `0 | 1`: an `i64` underneath),
@@ -283,22 +282,9 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// Is `t` a union of unsuffixed integer and float literals, both (`0 | 1 | 2.5`)? Its
-    /// members have two base types, `i64` and `f64`, so [`Ctx::widened`] leaves it as it is,
-    /// though in TypeScript each member, and so the union, is a `number` (#3815).
+    /// [`Ctx::mixed_number_literal`](crate::ctx::Ctx::mixed_number_literal).
     pub(super) fn mixed_number_literal(&mut self, t: TyId) -> bool {
-        let Some(members) = self.cx.union_members(t) else {
-            return false;
-        };
-        let (mut int, mut float) = (false, false);
-        for m in members {
-            match self.cx.lit_value(m) {
-                Some(hir::LitValue::Int(hir::IntTy::I64, _)) => int = true,
-                Some(hir::LitValue::Float(hir::FloatTy::F64, _)) => float = true,
-                _ => return false,
-            }
-        }
-        int && float
+        self.cx.mixed_number_literal(t)
     }
 
     /// `h` as the `number` it is when it is of a union of integer and float literals

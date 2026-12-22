@@ -1,0 +1,37 @@
+// check: no leaks
+// A tuple where `readonly [X, ...T[]]` is expected (#4885) is seen through, so later writes
+// to either are one value's; a new one and a longer array rest convert too. The output is Node's.
+interface Pt { x: number }
+type Path = readonly [string, ...Pt[]];
+
+function show(p: Path): string {
+  const [n, ...pts] = p;
+  return n + "(" + pts.map((q) => q.x).join(" ") + ")" + p[0].length;
+}
+
+const t: [string, Pt, Pt] = ["tri", { x: 1 }, { x: 2 }];
+console.log(show(t), show(["lit", { x: 9 }]));
+const v: Path = t;
+t[0] = "changed";
+t[2] = { x: 7 };
+console.log(show(v), v[0], v[2]!.x);
+v[1]!.x = 40;
+console.log(t[1].x);
+
+function make(): [string, Pt] { return ["made", { x: 3 }]; }
+console.log(show(make()));
+
+const two: readonly [string, Pt, ...Pt[]] = ["two", { x: 5 }, { x: 6 }];
+console.log(show(two), two[1].x + 1);
+const wider: readonly [string, ...(Pt | undefined)[]] = two;
+console.log(wider.length, wider[1]?.x);
+
+const maybe: Path | null = Math.random() < 2 ? t : null;
+console.log(maybe === null ? "none" : show(maybe));
+console.log(maybe?.[0]);
+
+class Box { constructor(readonly path: Path) {} head(): string { return this.path[0]; } }
+console.log(new Box(t).head(), new Box(["n"]).path.length);
+
+const obj: { path: Path; n: number } = { path: ["in obj", { x: 1 }], n: 1 };
+console.log(obj.path[0], obj.path.length);
