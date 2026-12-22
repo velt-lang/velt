@@ -21,10 +21,11 @@ use crate::visit_ref::{self, Visit};
 
 use super::cursor_lets::class_like;
 use super::elems_stay::Keeps;
+use super::may_dispose::Disposes;
 
 /// The params of `f` whose every move is the initializer of a `let` shaped like a cursor (module
 /// docs).
-pub(super) fn param_moves(cx: &Ctx, f: &FnDef) -> FxHashSet<LocalId> {
+pub(super) fn param_moves(cx: &Ctx, disposes: &Disposes, f: &FnDef) -> FxHashSet<LocalId> {
     let mut out = FxHashSet::default();
     if !f.captures.is_empty() || f.is_generator || f.is_async {
         return out;
@@ -59,7 +60,7 @@ pub(super) fn param_moves(cx: &Ctx, f: &FnDef) -> FxHashSet<LocalId> {
     if !(0..n).any(ok) {
         return out;
     }
-    let mut k = Keeps::new(cx, true);
+    let mut k = Keeps::new(cx, disposes, true);
     visit_ref::block(&f.body.block, &mut k);
     if !k.ok {
         return out;
