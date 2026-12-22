@@ -258,6 +258,10 @@ impl FnLower<'_, '_> {
             tagged: !self.cx.extra_tags().is_empty(),
         };
         let (found, absent) = (self.new_block(), self.new_block());
+        // Whether the source has the key is asked with `in`, whose tables a program that never
+        // writes `in` has no other use for: there a read takes `undefined` for no key, which
+        // reads the same but for a key named as one of `Object.prototype`'s.
+        let ask_has = value.is_none() || self.cx.boxing.any_has;
         let k = |key| ty::Str::arg(Operand::Copy(Place::local(key)));
         // In the source object itself (extra_tags.rs).
         let looked = self.new_block();
@@ -277,6 +281,9 @@ impl FnLower<'_, '_> {
                 let undefined = cint(super::any::TAG_UNDEFINED as i128, Ty::U64);
                 let some = Rvalue::Binary(BinOp::Ne, tag, undefined);
                 let some = lw.rvalue_temp(Ty::Bool, some);
+                if !ask_has {
+                    return lw.branch(some, found, absent);
+                }
                 let ask = lw.new_block();
                 lw.branch(some, found, ask);
                 lw.switch_to(ask);
@@ -292,14 +299,15 @@ impl FnLower<'_, '_> {
         self.branch(some, has, absent);
         self.switch_to(has);
         self.push_scope(ScopeKind::Block);
-        let i = hooks::extra_index(
-            self,
-            Construct::ExtraKeys,
-            ty::ExtraKeys::arg(e.clone()),
-            k(key),
-        )
-        .emit(self)
-        .op();
+        let (keys, name) = (ty::ExtraKeys::arg(e.clone()), k(key));
+        let i = match ask_has {
+            true => hooks::extra_index(self, Construct::ExtraKeys, keys, name)
+                .emit(self)
+                .op(),
+            false => hooks::extra_find(self, Construct::ExtraKeys, keys, name)
+                .emit(self)
+                .op(),
+        };
         self.pop_scope();
         self.assign(at.keys.clone(), Rvalue::Use(e));
         self.assign(at.index.clone(), Rvalue::Use(i));
@@ -524,6 +532,10 @@ impl FnLower<'_, '_> {
         ),
         ty: TyId,
     ) {
+        // A program that calls nothing through `any` never runs this.
+        if self.cx.boxing.any_call_keys.is_empty() {
+            return;
+        }
         let Some((at, absent)) = self.extras_find(data, key, ty, None) else {
             return;
         };
