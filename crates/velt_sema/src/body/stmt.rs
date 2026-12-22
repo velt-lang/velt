@@ -7,7 +7,7 @@ use velt_syntax::ast;
 use super::narrow::{literal_of, Fact};
 use super::pattern::BindCtx;
 use super::stmt_shapes::{closure_def, is_empty_array, is_super_call, void_op};
-use super::{FnCx, LocalKind, Want};
+use super::{any_fallback, FnCx, LocalKind, Want};
 use crate::defs::FnKind;
 use crate::hir::{self, StmtKind as S};
 
@@ -111,7 +111,12 @@ impl FnCx<'_, '_> {
         self.f.super_ok = site && !self.f.super_called && is_super_call(s);
         self.f.stmt_depth += 1;
         let (at, checks) = (out.len(), self.f.late.checks.len());
+        let node = (!self.any_uses.off)
+            .then(|| self.any_node(s.span, any_fallback::always_converted_in(s)));
         self.stmt_inner(s, out);
+        if node.is_some_and(|node| self.any_node_end(s.span, node)) {
+            self.any_origin(s);
+        }
         if self.f.late.checks.len() > checks {
             // Reads of a `const` whose initializer may still run (`late_consts`).
             let late = self.f.late.checks.split_off(checks);
@@ -233,6 +238,9 @@ impl FnCx<'_, '_> {
     pub fn expr_stmt(&mut self, e: &ast::Expr) -> hir::Expr {
         // `a && f();`: `if (a) f();` (`expr::logical_stmt`).
         if let Some(h) = self.logical_stmt(e) {
+            return h;
+        }
+        if let Some(h) = self.per_branch_statement(e) {
             return h;
         }
         let unit = Some(self.cx.ty.unit);
@@ -696,6 +704,7 @@ impl FnCx<'_, '_> {
             self.narrow_to_assigned(local, ty, h);
         }
         self.note_checked_copy(local, v.ty.is_none(), v.init.as_ref());
+        let init = init.map(|h| self.held_in_cases(local, h, out));
         Self::push(out, S::Let { local, init }, span);
     }
 

@@ -71,6 +71,10 @@ impl FnCx<'_, '_> {
             Ok(text) => return text,
             Err(h) => h,
         };
+        let h = match self.per_branch_implicit_text(h, hint == Hint::Default) {
+            Ok(text) => return text,
+            Err(h) => h,
+        };
         let d = self.cx.dynamic(h.ty);
         if d == Some(Dynamic::Object) && hint == Hint::Default && self.writes_dynamic_text() {
             if let Some(any) = self.any_ty() {
