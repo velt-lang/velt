@@ -119,7 +119,7 @@ pub(crate) struct Live {
     /// The constructs whose hooks are demanded so far ([`demand_hooks`]).
     demanded: ConstructSet,
     /// Per type: may its text or format print an integer ([`may_print_int`])?
-    int_text: FxHashMap<TyId, bool>,
+    pub(super) int_text: FxHashMap<TyId, bool>,
     /// Live code prints a float: `console.log`'s float writer is needed (`number_text.rs`).
     pub(super) prints_float: bool,
     /// Live code prints a value that may hold containers at the top level: `console.log`'s line
