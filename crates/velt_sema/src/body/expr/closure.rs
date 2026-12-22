@@ -612,6 +612,13 @@ impl FnCx<'_, '_> {
                         self.f.ret = Some(t);
                         self.inferred_promise_return(h, t)
                     }
+                    (None, None) => match self.union_value(h.ty, h.span) {
+                        Some(t) => {
+                            self.f.ret = Some(t);
+                            self.inferred_union_return(h, t)
+                        }
+                        None => h,
+                    },
                     _ => h,
                 };
                 if self.f.ret.is_none() {
