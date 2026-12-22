@@ -32,12 +32,12 @@ pub(super) fn note_demand(cx: &mut Ctx) {
     if (live.makes_proxies || cx.nothing_slots) && !cx.objects.record_fills {
         return;
     }
-    let (mut targets, written) = (live.extra_targets.clone(), live.any_written.clone());
+    let (own, written) = (live.extra_targets.clone(), live.any_written.clone());
     let held: Vec<TyId> = cx.lazy.dyn_held.iter().copied().collect();
-    let mut taken = crate::any_iface_sites::taken::targets(cx, &held, &written);
-    taken.retain(|&t| crate::extra_keys::may_keep(cx, t));
-    targets.extend(taken);
-    if targets.is_empty() {
+    let mut targets = crate::any_iface_sites::taken::targets(cx, &held, &written);
+    (targets.types).retain(|&t| crate::extra_keys::may_keep(cx, t));
+    targets.types.extend(own);
+    if targets.is_none() {
         return;
     }
     let keyed = has_keyed_types(cx);

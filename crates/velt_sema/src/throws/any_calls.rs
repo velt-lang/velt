@@ -60,6 +60,11 @@ pub(crate) const MAX_TYPE_SIZE: usize = 1 << 12;
 /// costs a visit per distinct type, however often a part appears; a type that reaches itself
 /// (a recursive object type) counts no more through itself.
 pub(crate) fn larger_than(cx: &Ctx, t: TyId, most: usize) -> bool {
+    type_size(cx, t, most) > most
+}
+
+/// How many types `t`, written out, is made of ([`larger_than`]); `most + 1` for one of more.
+pub(crate) fn type_size(cx: &Ctx, t: TyId, most: usize) -> usize {
     fn size(cx: &Ctx, t: TyId, most: usize, memo: &mut FxHashMap<TyId, usize>) -> usize {
         if let Some(&s) = memo.get(&t) {
             return s;
@@ -83,7 +88,7 @@ pub(crate) fn larger_than(cx: &Ctx, t: TyId, most: usize) -> bool {
         memo.insert(t, s);
         s
     }
-    size(cx, t, most, &mut FxHashMap::default()) > most
+    size(cx, t, most, &mut FxHashMap::default())
 }
 
 impl FnCx<'_, '_> {

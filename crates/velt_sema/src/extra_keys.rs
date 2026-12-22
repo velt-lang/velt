@@ -11,6 +11,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::any_iface_sites::taken::Targets;
 use crate::any_iface_sites::{key_sources, KeySources};
 use crate::ctx::Ctx;
 use crate::hir::{
@@ -27,14 +28,14 @@ const FILL_DEPTH: u32 = 4;
 /// writes through one (`written`)? `keyed`: live code has a record or a map.
 pub(crate) fn may_exceed(
     cx: &mut Ctx,
-    targets: Vec<TyId>,
+    targets: Targets,
     held: Vec<TyId>,
     written: &[Option<String>],
     keyed: bool,
 ) -> bool {
     let sources = KeySources::live(cx, held, written, keyed);
     // A target known per instantiation may be a type without the keys.
-    let generic = targets.iter().any(|&t| cx.has_type_params(t));
+    let generic = targets.types.iter().any(|&t| cx.has_type_params(t));
     (generic && sources.any_key())
         || (targets_of(cx, targets).into_iter()).any(|d| sources.may_exceed(cx, d))
 }
@@ -119,11 +120,15 @@ fn keeps(cx: &Ctx, d: DefId) -> bool {
 }
 
 /// The object types a conversion to one of `targets` builds: those that can keep extra keys
-/// ([`keeps`]) among them and their fields.
-fn targets_of(cx: &mut Ctx, targets: Vec<TyId>) -> Vec<DefId> {
+/// ([`keeps`]) among them and their fields, every one of the program's where any may be.
+fn targets_of(cx: &mut Ctx, targets: Targets) -> Vec<DefId> {
+    if targets.any {
+        let defs = (0..cx.info.len() as u32).map(DefId);
+        return defs.filter(|&d| keeps(cx, d)).collect();
+    }
     let mut out: Vec<DefId> = vec![];
     let mut seen: FxHashSet<TyId> = FxHashSet::default();
-    let mut todo: Vec<(TyId, u32)> = targets.into_iter().map(|t| (t, 0)).collect();
+    let mut todo: Vec<(TyId, u32)> = targets.types.into_iter().map(|t| (t, 0)).collect();
     while let Some((t, depth)) = todo.pop() {
         if depth > FILL_DEPTH || !seen.insert(t) {
             continue;

@@ -1,15 +1,18 @@
 //! The keys the values a program holds as `any` may have, for which types' objects need room for
 //! keys their type lacks (`crate::extra_keys`, #5360).
 
+use std::collections::VecDeque;
+
 use rustc_hash::FxHashSet;
 
+use super::taken::Targets;
 use super::{callers_of, carry, collect};
 use crate::ctx::Ctx;
 use crate::defs::AdtInfo;
 use crate::hir::{AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, Lit, TyId, TyKind};
 use velt_common::Span;
 
-/// How many types are looked through before any key counts as possible.
+/// How many types are looked through before what is asked of them counts as so for any.
 const MAX_TYPES: usize = 4096;
 
 /// The keys values held as `any` may have.
@@ -182,14 +185,86 @@ pub(crate) fn payloads(cx: &Ctx, d: DefId) -> Vec<TyId> {
     }
 }
 
-/// Is `t`, `depth` steps of [`parts`] from a held type, past what is followed? A method of a
-/// generic class that returns the class at a type made of its argument (`T<X>`'s `grow(): T<[X,
-/// X]>`) gives a larger type at each step, without end (`crate::throws::any_calls`, #4906).
-pub(super) fn has_grown(cx: &Ctx, t: TyId, depth: u32) -> bool {
-    use crate::throws::any_calls::{larger_than, MAX_NESTING, MAX_TYPE_SIZE};
-    depth > MAX_NESTING
-        || (matches!(cx.ty.kind(t), TyKind::Adt(_, args) if !args.is_empty())
-            && larger_than(cx, t, MAX_TYPE_SIZE))
+/// The types the values code gets from held ones have ([`parts`]), nearest first, each once.
+///
+/// A method of a generic class that returns the class at a type made of its argument (`T<X>`'s
+/// `grow(): T<[X, X]>`) gives a larger type at each step, without end
+/// (`crate::throws::any_calls`, #4906), so how often the instantiations on the way to a type
+/// became larger is bounded, not how long the way is.
+pub(super) struct Reached {
+    todo: VecDeque<Step>,
+    seen: FxHashSet<TyId>,
+    /// Some types were left out: too many, or ones past the bound. What the walk is for holds
+    /// for any type then.
+    pub(super) cut: bool,
+}
+
+/// A type to look at, the size of the largest instantiation on the way to it, and how often a
+/// larger one came.
+struct Step {
+    ty: TyId,
+    largest: usize,
+    grown: u32,
+}
+
+impl Reached {
+    pub(super) fn new(held: impl IntoIterator<Item = TyId>) -> Reached {
+        let start = |ty| Step {
+            ty,
+            largest: 0,
+            grown: 0,
+        };
+        Reached {
+            todo: held.into_iter().map(start).collect(),
+            seen: FxHashSet::default(),
+            cut: false,
+        }
+    }
+
+    /// The next type; what it gives comes later, unless it is `closed` to the walk.
+    pub(super) fn next(
+        &mut self,
+        cx: &mut Ctx,
+        closed: impl Fn(&Ctx, TyId) -> bool,
+    ) -> Option<TyId> {
+        use crate::throws::any_calls::{type_size, MAX_NESTING, MAX_TYPE_SIZE};
+        while let Some(mut at) = self.todo.pop_front() {
+            let t = at.ty;
+            if !self.seen.insert(t) {
+                continue;
+            }
+            if self.seen.len() > MAX_TYPES {
+                self.cut = true;
+                return None;
+            }
+            if matches!(cx.ty.kind(t), TyKind::Adt(_, args) if !args.is_empty()) {
+                let size = type_size(cx, t, MAX_TYPE_SIZE);
+                if size > at.largest {
+                    (at.largest, at.grown) = (size, at.grown + 1);
+                }
+                if size > MAX_TYPE_SIZE || at.grown > MAX_NESTING {
+                    self.cut = true;
+                    continue;
+                }
+            }
+            if !closed(cx, t) {
+                let step = |ty| Step { ty, ..at };
+                self.todo.extend(parts(cx, t).into_iter().map(step));
+            }
+            return Some(t);
+        }
+        None
+    }
+}
+
+/// Is `t` a record?
+fn is_record(cx: &Ctx, t: TyId) -> bool {
+    match cx.ty.kind(t) {
+        TyKind::Adt(d, _) if cx.enum_info(*d).is_none() => {
+            (cx.adt(*d)).is_some_and(|a| a.name == "Record" || a.name.ends_with("::Record"))
+        }
+        _ => false,
+    }
 }
 
 /// The types of the values code can get from one of type `t` held as `any`: its elements,
@@ -231,14 +306,14 @@ pub(super) fn parts(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
 pub(crate) fn conversions_and_keys(
     cx: &mut Ctx,
     keep: &mut dyn FnMut(&mut Ctx, TyId) -> bool,
-) -> (Vec<TyId>, KeySources) {
+) -> (Targets, KeySources) {
     let mut out = KeySources::default();
     if crate::instantiation_cycles::has_growing_cycle(cx) {
-        return (vec![], out);
+        return (Targets::default(), out);
     }
     let units = collect(cx);
     let callers = callers_of(&units);
-    let mut convs = vec![];
+    let (mut convs, mut any) = (vec![], false);
     let any_written: Vec<_> = (units.iter())
         .flat_map(|(d, u)| {
             let std = super::std_def(cx, *d);
@@ -253,17 +328,20 @@ pub(crate) fn conversions_and_keys(
                 convs.push((*d, *t, 0, *span));
             }
         }
-        for t in super::taken::targets(cx, &u.held, &any_written) {
+        let taken = super::taken::targets(cx, &u.held, &any_written);
+        any |= taken.any;
+        for t in taken.types {
             if keep(cx, t) {
                 convs.push((*d, t, 0, Span::DUMMY));
             }
         }
     }
-    let mut targets = vec![];
-    carry(cx, &callers, convs, &mut |_, t, _, _| targets.push(t));
-    targets.sort_unstable_by_key(|t| t.0);
-    targets.dedup();
-    if targets.is_empty() {
+    let mut types = vec![];
+    carry(cx, &callers, convs, &mut |_, t, _, _| types.push(t));
+    types.sort_unstable_by_key(|t| t.0);
+    types.dedup();
+    let targets = Targets { types, any };
+    if targets.is_none() {
         return (targets, out);
     }
     let mut start = vec![];
@@ -324,18 +402,11 @@ impl KeySources {
     /// Adds the types `todo`, held as `any`, and what is read through their values.
     fn hold(&mut self, cx: &mut Ctx, held: Vec<TyId>) {
         let out = self;
-        let mut todo: Vec<(TyId, u32)> = held.into_iter().map(|t| (t, 0)).collect();
-        let mut seen: FxHashSet<TyId> = FxHashSet::default();
-        while let Some((t, depth)) = todo.pop() {
-            if !seen.insert(t) {
-                continue;
-            }
-            if seen.len() > MAX_TYPES {
+        let mut reached = Reached::new(held);
+        while let Some(t) = reached.next(cx, is_record) {
+            if is_record(cx, t) {
                 out.open = true;
-                break;
-            }
-            if has_grown(cx, t, depth) {
-                out.open = true;
+                out.objects.push(t);
                 continue;
             }
             match cx.ty.kind(t).clone() {
@@ -343,11 +414,6 @@ impl KeySources {
                 TyKind::Param(_) | TyKind::Op(..) => out.params = true,
                 TyKind::Adt(d, _) if cx.enum_info(d).is_none() => {
                     let Some(a) = cx.adt(d) else { continue };
-                    if a.name == "Record" || a.name.ends_with("::Record") {
-                        out.open = true;
-                        out.objects.push(t);
-                        continue;
-                    }
                     if a.kind != AdtKind::Class || !super::std_def(cx, d) {
                         let fields_only = a.methods.is_empty();
                         out.shapes.insert(d);
@@ -361,8 +427,8 @@ impl KeySources {
                 TyKind::Dyn(..) if cx.dynamic(t).is_none() => out.ifaces = true,
                 _ => {}
             }
-            todo.extend(parts(cx, t).into_iter().map(|p| (p, depth + 1)));
         }
+        out.open |= reached.cut;
         out.objects.sort_unstable_by_key(|t| t.0);
     }
 }
