@@ -1273,6 +1273,16 @@ the field, where a type that keeps none stops with the fixed shape's `TypeError`
 field reads and writes never read the field. The hooks are loaded where the program's own code
 converts an `any` to an object type or a type parameter (`Construct::ExtraKeys`).
 
+A number key (`x[5]`) is looked up as its text (`extraKeyText`, `any_index_key.rs`). Limits:
+
+- A `struct` that may be copied as plain bits (every field `Copy`, for some type arguments) has no
+  such field and keeps only its own: ownership lets its copies be made without a share.
+- The object refers to its source, so `const t = pass(s); s.back = t` is a cycle, which reference
+  counting doesn't free. Before the object referred to its source it was none.
+- `x as T` written on an `any` whose value goes straight back to `any` may stay the source object
+  itself, with nothing converted: a write reaches the source, and a new key on a literal's fixed
+  shape is refused (#924), where an object a typed parameter built takes it.
+
 ## Output
 Standard output and standard error are std's (std/lang/hooks/stdout.velt, #2196): lowering calls
 its hooks `writeStr(stream, s)`, `writeBool(stream, v)` and `writeByte(stream, b)` (`stream`: 1 =
