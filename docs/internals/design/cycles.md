@@ -402,6 +402,14 @@ them all. A cycle across two owners' sets (an object that joined its thread's se
 first `await`, in a cycle with one of the task's) is kept until one owner gives its objects up
 (at its task's end), and freed by the other's next collection.
 
+**What a dispose sees.** Every dispose that can reach the garbage runs in the dispose pass, while all
+of it is whole. A member's own does. An object only one owner refers to is a part of that owner, freed
+as the owner's fields drop, so its dispose would run after some of them are gone. A class with a
+`[Symbol.dispose]()` is therefore counted when it lies on a path of the ownership graph from a counted
+class on a cycle to one (`boxing/cycles_parts.rs`). On a cycle itself, its objects are then members like
+any other. On the way to a second cycle they are references from outside to that one, which a later
+collection frees.
+
 **What stays allocated.** A collection frees a cycle whose every link is a field, an array only
 its owner refers to, a map, record, tuple or uncounted object between objects of tracked classes.
 These cycles are not freed yet (#3119 step D):
@@ -413,6 +421,7 @@ These cycles are not freed yet (#3119 step D):
 | a class with a table: one with a subclass, one implementing an interface that is used as a type, one whose dispose is also called explicitly or may keep `this` | not tracked |
 | an interface value, `any` or `unknown` | its trace glue reports nothing here |
 | a promise | its frame is not traced |
+| a generator object (`a.g = gen(a)`) | not tracked |
 | a weakly held, lock-set or freezable class | its count word carries other marks |
 
 **In std.** The collector is written in std next to the weak core it generalizes

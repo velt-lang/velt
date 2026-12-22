@@ -201,13 +201,16 @@ impl Cx<'_> {
     /// It reports nothing: a type it substitutes that cannot be reduced (#943, an error only
     /// where a program's code needs that type) counts as `()` here: an edge left out, so at worst a
     /// type on a cycle only through it stays out of the set (a leak, never a wrong free).
+    ///
+    /// Last, the classes that have to be counted for it (`disposed_parts`).
     pub(in crate::lower) fn cycle_analysis(
         &mut self,
         witness: bool,
-    ) -> (CycleCapable, Vec<String>) {
+    ) -> (CycleCapable, Vec<String>, Vec<TyId>) {
         let mark = self.unreduced.len();
         let (g, comps, edges) = self.cycle_graph();
         self.unreduced.truncate(mark);
+        let disposed = self.disposed_parts(&g, &comps, &edges);
         let mut witnesses = vec![];
         for comp in comps.iter().filter(|_| witness) {
             let members: std::collections::HashSet<usize> = comp.iter().copied().collect();
@@ -248,7 +251,7 @@ impl Cx<'_> {
                 Node::Dynamics => out.dynamics = true,
             }
         }
-        (out, witnesses)
+        (out, witnesses, disposed)
     }
 
     /// The ownership graph of the program, its cyclic components (node indices) and its edges
@@ -312,7 +315,7 @@ impl Cx<'_> {
     }
 
     fn cycle_report_lines(&mut self) -> (Vec<String>, Vec<String>, Vec<String>) {
-        let (c, witnesses) = self.cycle_analysis(true);
+        let (c, witnesses, _) = self.cycle_analysis(true);
         let mut names: Vec<String> = c.roots.iter().map(|&d| self.class_name(d)).collect();
         let tys: Vec<TyId> = c.tys.iter().copied().collect();
         names.extend(tys.into_iter().map(|t| self.type_name(t)));
