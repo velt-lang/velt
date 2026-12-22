@@ -1,0 +1,21 @@
+in caught Cannot convert object to primitive value
+plus caught Cannot convert object to primitive value
+times caught Cannot convert object to primitive value
+less caught Cannot convert object to primitive value
+equal caught Cannot convert object to primitive value
+in true
+plus 71
+times 14
+less true
+equal true
+in true
+plus 8
+times 14
+less true
+equal true
+in false
+plus [object Object]1
+times NaN
+less false
+equal false
+false

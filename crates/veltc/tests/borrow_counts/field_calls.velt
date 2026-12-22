@@ -1,0 +1,47 @@
+// Calls of a function held in a field or an element: kept for the call where an argument may
+// replace it, and only there (#5475).
+class Item {
+  k: number;
+  constructor(k: number) {
+    this.k = k;
+  }
+}
+
+class Heap {
+  cmp: (a: Item, b: Item) => number;
+  constructor(cmp: (a: Item, b: Item) => number) {
+    this.cmp = cmp;
+  }
+  records(a: Item, b: Item): number {
+    return this.cmp(a, b);
+  }
+  indexed(xs: Item[], i: number): number {
+    return this.cmp(xs[i], xs[i + 1]);
+  }
+}
+
+class Hook {
+  cb: (h: Hook) => string = (h: Hook) => "none";
+  handed(): string {
+    return this.cb(this);
+  }
+}
+
+function elements(ks: ((a: number[], b: number[]) => number)[], a: number[], b: number[]): number {
+  return ks[0](a, b);
+}
+
+function main() {
+  const base = Math.random() < 2 ? 1 : 0;
+  const h = new Heap((a, b) => a.k - b.k + base);
+  console.log(h.records(new Item(3), new Item(1)));
+  console.log(h.indexed([new Item(5), new Item(1)], 0));
+  const t = new Hook();
+  const text = "kept ".repeat(6);
+  t.cb = (x: Hook) => {
+    x.cb = (y: Hook) => "new";
+    return text;
+  };
+  console.log(t.handed());
+  console.log(elements([(a, b) => a.length + b.length + base], [1], [2]));
+}

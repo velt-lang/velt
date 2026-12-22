@@ -267,6 +267,12 @@ fn resolve(
     Ok((opts, scope, same_path))
 }
 
+/// [`std_scope`] for this machine's target: what `velt cache` makes the table of std's functions
+/// from (`driver::std_known`).
+pub(crate) fn whole_std() -> Result<(driver::BuildOptions, CheckScope), BuildError> {
+    std_scope(false, None).map(|(opts, scope, _)| (opts, scope))
+}
+
 /// `velt check --std`: every file of the standard library (its tests aside), loaded as std code
 /// below an empty root, each definition checked whether or not anything reaches it.
 fn std_scope(

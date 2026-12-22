@@ -1,0 +1,19 @@
+0 TypeError A false
+0 TypeError A false
+0 inner TypeError A
+1 RangeError B true
+1 RangeError B true
+1 inner RangeError B
+2 c6
+2 c6
+2 c6
+3 Error D false
+3 Error D false
+3 inner Error D
+4 Error D false
+4 SyntaxError C false
+4 inner SyntaxError C
+5 Error D false
+5 URIError E false
+5 inner URIError E
+inner EvalError F

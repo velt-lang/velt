@@ -1,0 +1,15 @@
+// A method taking a record, called through an `any` that holds the instance of a subclass by its
+// base class (#5483).
+class Base {
+  id = 1;
+}
+
+class Sub extends Base {
+  use(o: Record<string, unknown>): boolean {
+    return o.server === false;
+  }
+}
+
+const b: Base = new Sub();
+const a: any = b;
+console.log(a.use({ server: false }));

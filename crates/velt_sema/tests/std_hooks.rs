@@ -53,7 +53,8 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
 const ITERATION: &str = "import \"velt/lang/map/iterator_helpers\";\n\
     import \"velt/lang/map/iterator_helpers_throwing\";\nimport \"velt/lang/map/iterator_slices\";\n\
     import \"velt/lang/hooks/any_walk\";\nimport \"velt/lang/hooks/any_values\";\n\
-    import \"velt/lang/hooks/any_generators\";\n";
+    import \"velt/lang/hooks/any_generators\";\n\
+    import \"velt/lang/hooks/any_generator_view\";\n";
 
 /// The prelude modules the driver's loader adds for what a program uses (a `Function` replacer
 /// of `JSON.stringify`, a `BigInt`) and this test's loader does not.
@@ -684,6 +685,7 @@ fn check_renamed(src: &str, renamed: &[(&str, &str)]) -> String {
         run: &none,
         kept: &kept,
         prebuilt: None,
+        known: None,
     };
     let opts = velt_sema::CheckOptions::default();
     let gen = Default::default();

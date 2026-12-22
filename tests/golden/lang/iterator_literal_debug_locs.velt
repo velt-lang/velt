@@ -1,0 +1,34 @@
+// An iterator object literal whose `next()` destructures `{ value, done }` of another iterator and
+// returns `{ value: undefined, done: true }` when it is done. A release build with debug info
+// (`velt build --release -g`, crates/veltc/tests/debug_info.rs) threads the `undefined` box's
+// switch into the joining test (velt_opt decided_tests.rs), whose copied statements must carry
+// their source locations: they did not, and the build stopped with a VIR verification ICE.
+const rawToReactive = new WeakMap<object, any>();
+
+function createReactiveIterator(innerIterator: IterableIterator<any>, wrapValues: boolean): IterableIterator<any> {
+  return {
+    next() {
+      const { value, done } = innerIterator.next();
+      if (done) {
+        return { value: undefined, done: true };
+      }
+      const wrappedValue = wrapValues && value && typeof value === "object"
+        ? (rawToReactive.get(value) || value)
+        : value;
+      return { value: wrappedValue, done: false };
+    },
+    [Symbol.iterator]() {
+      return this;
+    },
+  };
+}
+
+function main() {
+  const m = new Map<string, any>([["a", 1], ["b", { k: 2 }], ["c", null]]);
+  const it = createReactiveIterator(m.values(), true);
+  for (const v of it) {
+    console.log(JSON.stringify(v));
+  }
+}
+
+main();

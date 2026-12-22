@@ -123,6 +123,10 @@ pub(crate) struct Ctx<'m> {
     /// (`body::expr::checked_key`): the key's error is the site's only one.
     pub bad_key_sites: Vec<(velt_common::Span, velt_common::Span)>,
     pub extensions: Vec<Extension>,
+    /// What the check has of std's functions without their bodies, and whether it is the check
+    /// of all of std that finds it (`crate::std_known`).
+    pub(crate) std_known: crate::std_known::Applied,
+    pub(crate) make_std_known: bool,
     /// Method lookup through `extend` blocks (`extension_lookup.rs`).
     pub(crate) ext_lookup: extension_lookup::ExtensionLookup,
     pub impls: Vec<ImplDef>,
@@ -174,6 +178,8 @@ pub(crate) struct Ctx<'m> {
     /// lowering. Apart from [`Self::readonly_twins`], which other conversions take as one type
     /// in both directions: only `readonly_nested` converts between these, in one direction.
     pub array_twins: FxHashMap<DefId, DefId>,
+    /// What `crate::readonly::erase` replaced, once it ran.
+    pub erasure: Option<crate::readonly::Erasure>,
     /// The last answer of `key_order_seen::observed`, with the sizes it was computed at.
     pub(crate) key_order_seen: Option<(
         (usize, usize, usize, usize),
