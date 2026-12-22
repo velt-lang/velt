@@ -26,6 +26,8 @@ pub(super) struct Found {
     src: Place,
     /// Can it be in a source object (`Cx::extra_tags`)?
     tagged: bool,
+    /// Its value was read already, wherever it is.
+    read: bool,
 }
 
 impl Cx<'_> {
@@ -256,6 +258,7 @@ impl FnLower<'_, '_> {
             index: Place::local(self.temp(Ty::I64)),
             src: Place::local(self.temp(avt)),
             tagged: !self.cx.extra_tags().is_empty(),
+            read: false,
         };
         let (found, absent) = (self.new_block(), self.new_block());
         // Whether the source has the key is asked with `in`, whose tables a program that never
@@ -298,16 +301,30 @@ impl FnLower<'_, '_> {
         );
         self.branch(some, has, absent);
         self.switch_to(has);
+        if let (Some(out), false) = (value, ask_has) {
+            // The value itself, `undefined` for no key.
+            self.push_scope(ScopeKind::Block);
+            let keys = ty::ExtraKeys::arg(e);
+            let v = hooks::extra_get(self, Construct::ExtraKeys, keys, k(key)).emit_std(self);
+            self.pop_scope();
+            self.store(out.clone(), v);
+            let tag = self.any_tag_of(Operand::Copy(proj(out, Proj::Field(1))));
+            let undefined = cint(super::any::TAG_UNDEFINED as i128, Ty::U64);
+            let some = Rvalue::Binary(BinOp::Ne, tag, undefined);
+            let some = self.rvalue_temp(Ty::Bool, some);
+            self.branch(some, found, absent);
+            self.switch_to(found);
+            return Some((Found { read: true, ..at }, absent));
+        }
         self.push_scope(ScopeKind::Block);
-        let (keys, name) = (ty::ExtraKeys::arg(e.clone()), k(key));
-        let i = match ask_has {
-            true => hooks::extra_index(self, Construct::ExtraKeys, keys, name)
-                .emit(self)
-                .op(),
-            false => hooks::extra_find(self, Construct::ExtraKeys, keys, name)
-                .emit(self)
-                .op(),
-        };
+        let i = hooks::extra_index(
+            self,
+            Construct::ExtraKeys,
+            ty::ExtraKeys::arg(e.clone()),
+            k(key),
+        )
+        .emit(self)
+        .op();
         self.pop_scope();
         self.assign(at.keys.clone(), Rvalue::Use(e));
         self.assign(at.index.clone(), Rvalue::Use(i));
@@ -448,7 +465,9 @@ impl FnLower<'_, '_> {
         let Some((at, absent)) = self.extras_find(data, key, ty, Some(out)) else {
             return;
         };
-        self.extras_value(at, key, out);
+        if !at.read {
+            self.extras_value(at, key, out);
+        }
         self.ret_status(super::any_member::ST_OK);
         self.switch_to(absent);
     }
