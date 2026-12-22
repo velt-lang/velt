@@ -29,13 +29,14 @@ use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, TyId
 use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::changes::{changes, in_library, Memo};
+use super::module_installs::initializer;
 use super::reach::constructor;
 use super::targets::{self, Literals, Read};
 use super::worker_implicit::{
     any_member, any_targets, classes_in, hook_methods, initializers, with_bases, Member,
 };
 use super::worker_roots::{app_fn, app_slot, rooted, Returns};
-use super::worker_uses::Uses;
+use super::worker_uses::{made, Uses};
 use super::Crossing;
 
 /// Functions deeper than this in the call graph from an installed value are not followed.
@@ -320,6 +321,8 @@ pub(super) fn slot_changes(
     }
     // The roots' reads carry no use mode (a module-level variable's read has none).
     memo.modeless = r.roots.keys().copied().collect();
+    let held = |&(d, l): &(DefId, _)| Some((l, made(initializer(cx, d)?)?));
+    memo.fns = r.slots.iter().filter_map(held).collect();
     let mut found = vec![];
     changes(
         cx,

@@ -1,0 +1,21 @@
+// error: E1 (#5224): a handler that gives a module variable's object to a `then` callback changes it
+// there; `own` is each call's.
+import { installOnWorkers } from "velt/task";
+
+const named: string[] = ["a"];
+const given: string[] = ["a"];
+
+async function tick(): Promise<void> { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); }
+function fill(to: string[]): void { to[0] = "b"; }
+
+async function main() {
+  const inst = installOnWorkers(async (k: string): Promise<string> => {
+    await Promise.resolve(named).then(fill);
+    await tick().then(() => given).then((to) => { to[0] = "b"; });
+    const own = ["a"];
+    await tick().then(() => own).then(fill);
+    return own[0] + k;
+  });
+  console.log(await inst.spawnOn(0, async (f: (k: string) => Promise<string>): Promise<string> => await f("k")));
+}
+await main();

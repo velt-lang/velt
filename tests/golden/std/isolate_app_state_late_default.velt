@@ -1,0 +1,22 @@
+// error: E2 (#5224): a parameter's default value runs where the call is, not where it is written.
+import { installOnWorkers } from "velt/task";
+
+let config = "a";
+let made = "a";
+const cache: string[] = ["a"];
+
+function set(value: string = (config = "b")): void {}
+class Maker {
+  constructor(value: string = (made = "b")) {}
+}
+function fill(to: string[] = cache): void { to[0] = "b"; }
+
+async function main() {
+  set();
+  const inst = installOnWorkers((k: string): string => `${config} ${made} ${cache[0]} ${k}`);
+  set();
+  const m = new Maker();
+  fill();
+  console.log(await inst.spawnOn(0, async (f: (k: string) => string): Promise<string> => f("k")));
+}
+await main();

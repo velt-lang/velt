@@ -48,6 +48,8 @@ use super::change_messages::{report, text};
 use super::reach::{constructor, plain, reached_locals, reaches};
 use super::record::writer;
 use super::targets::{any_apply_skip, Read};
+use super::worker_callbacks::{named_fn, only_stores};
+use super::worker_uses::shared;
 
 /// Bodies deeper than this are not followed.
 const MAX_DEPTH: u32 = 48;
@@ -213,6 +215,10 @@ pub(super) struct Memo {
     /// checks that report an error do so, conservatively; the answers that change code
     /// generation (`super::record`) don't.
     pub held: bool,
+    /// Of those, the module constants that hold a function.
+    pub fns: FxHashMap<LocalId, DefId>,
+    /// How many closures the walk is in to see what they return ([`super::reach`]).
+    pub closures: u8,
     /// Every change of a root is wanted, not only the first (`super::worker_late`).
     pub every: bool,
 }
@@ -280,11 +286,44 @@ pub(super) fn changes(
                 // A closure given to a call with a reached argument may be handed what that
                 // argument holds (`users.forEach((u) => …)`), but not by one that only stores it
                 // (`hooks.push((u) => …)`).
-                let runs = !super::worker_callbacks::only_stores(cx, &callee);
+                let runs = !only_stores(cx, &callee);
                 if let (true, Some(&(_, r, _, _))) = (runs, reached.first()) {
                     for a in &args {
                         if let E::Closure(k) = a.kind {
                             passed.entry(k).or_insert(r);
+                        }
+                    }
+                }
+                // A function named there is run with what the promise or the collection holds
+                // (`p.then(fill)`), by a library: one of the program's is looked into.
+                let library = match &callee {
+                    Callee::Def(d, _) => in_library(cx, *d),
+                    Callee::Intrinsic(_) => true,
+                    _ => false,
+                };
+                if let (true, true, Some(&(_, r, _, _))) = (runs, library, reached.first()) {
+                    for a in &args {
+                        let held = match shared(a).kind {
+                            E::Local(l, _) if depth == 0 => memo.fns.get(&l).copied(),
+                            _ => None,
+                        };
+                        let Some(k) = held.or_else(|| named_fn(cx, &f.body.block, a)) else {
+                            continue;
+                        };
+                        let n = match &cx.defs[k.0 as usize] {
+                            Some(Def::Fn(kf)) => kf.params.len() - kf.captures.len(),
+                            _ => 0,
+                        };
+                        let written = (0..n)
+                            .find_map(|i| callee_changes(cx, k, i, (true, r.ty), depth + 1, memo));
+                        if written.is_some() && !has(out, r.local, span, memo) {
+                            // An arrow function by the `const` that holds it.
+                            let name = match shared(a).kind {
+                                E::FnRef(..) => callee_name(cx, k).unwrap_or_default().0,
+                                _ => text(cx, &names, shared(a)),
+                            };
+                            let via = Some(format!("{name}(…)"));
+                            out.push((r.local, span, "…".to_string(), via, None));
                         }
                     }
                 }
