@@ -44,6 +44,7 @@ mod captures;
 mod changed;
 mod conflict;
 mod cursor_lets;
+mod cursor_params;
 mod elems_stay;
 mod groups;
 mod intrinsic_code;
@@ -91,6 +92,12 @@ use uses::{Access, Aliases, Collector, Place, Proj, Use};
 
 use super::closure_names::Closures;
 use super::soft::make_share;
+
+/// The params of `f` whose only moves start cursor `let`s: mode inference leaves them borrowed
+/// (`cursor_params`).
+pub(super) fn cursor_param_moves(cx: &Ctx, f: &FnDef) -> FxHashSet<LocalId> {
+    cursor_params::param_moves(cx, f)
+}
 
 pub(crate) fn check_exclusive(cx: &mut Ctx) {
     let fns: Vec<DefId> = cx.unit_fns();
