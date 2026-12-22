@@ -1,0 +1,83 @@
+// check: no leaks
+// velt/compress: distance codes with postfix bits and direct codes (RFC 7932 section 4), which most
+// encoders leave at 0: records of 12 bytes compressed by Node's `zlib.brotliCompressSync` at
+// quality 9, decoded whole and fed one byte at a time (each refill of the bit reader then starts
+// at another bit).
+import { brotliDecompress, BrotliDecoder } from "velt/compress";
+import { hexDecode } from "velt/encoding";
+
+// BROTLI_PARAM_NPOSTFIX 1, BROTLI_PARAM_NDIRECT 6.
+const ONE_SIX =
+  "1b9f056864706ca2a24d3c1289a20d2251b48d48138f3488a2ed44e2c522110ae9243e3f8560906bb58712bc" +
+  "e0e2e8a6127d7abc3944248848293bf642ce6f83c75fc82ea34221f886643a88dba5171b4ccae1de3ff851dc" +
+  "32bb56e9e783f883265233dbaaa820e8aaed1cef1bbaef838040a548a18586a8a514002a620b6de60b3a142a" +
+  "ac011fcca9c0524c61e883a0c017108737d0848f583b381084e3478026a2c00d215a142449243a0dfa247ca8" +
+  "41f451cbf84249f1a20300bac03fda09618811e62a40b04e0a2be5881d87164713f0c289c8e2cd3bfe038590" +
+  "ea9a5010456b4084425adf9e81202fa0466e004211b5e620a8057ad4000aadec803668d0d79a8e8fe1dc1917" +
+  "22cb245fcc070c165af6028eec02294e0084dbc688eb2bc4f39fd750fee32320be0452fa42e01335f0141953" +
+  "31484a7c51a4f3465326c22f1f0a44b1989d22455309e3aa070c350fb5ada9c68a16d10550f5e697fe278881" +
+  "00462925531b2133905a5240acc4bbd5d6d1c6ca2e0238aebbaa4eb22eac841b";
+// BROTLI_PARAM_NPOSTFIX 3, BROTLI_PARAM_NDIRECT 40.
+const THREE_FORTY =
+  "1b9f05b864706ca2a24d3c1289a20d2251b48d48138f3488a2ed44e2c522110ae9243e3f8560906bb58712bc" +
+  "e0e29875d26c2205dff18c673c50080402078542e0a150387c7cfc1772fc3678fc85ec322a14826f48e641dc" +
+  "2ebd589b94c3bd7ff0a3b86576add5e783e883267c665bcd05d6d5e21cef1bbaef0320d00a293434c4961c00" +
+  "cd6ca1577c416750612d3e985281395318fa2014f89838bca5095faf1d1c0842f123401311b821f2a2204922" +
+  "d1a9f5497ca8017dd413be50155eb401d0817fb412c29011e60d20582585ad38626fa1c571025eb84c162fde" +
+  "f13f1382774d14c4bc064428a48fdb1310e43135720b84925b5310d4408f6a50682707b4c1a0af351d1f43b9" +
+  "33b69065d21773fb60a1658f39b203298e01e12e1871758578fef3daf2bf1d01f91254f485c0276a798a84a9" +
+  "182425ba28d279a329cbf8e533208a87ec144e5309e3aaed43cd432d6baab1a2457406552f7ee9ff3f06028c" +
+  "1525d3829019482d0ec44adeadb28e3656f60c70bcbaaa4eb22eac841b";
+
+// Records of a square, a multiple of 1000 and a constant.
+function records(n: number): Uint8Array {
+  const b = new Uint8Array(n * 12);
+  const view = new DataView(b.buffer);
+  let x = 1;
+  for (let i = 0; i < n; i++) {
+    x = (x * 1103515245 + 12345) % 2147483648;
+    view.setUint32(i * 12, i * i, true);
+    view.setUint32(i * 12 + 4, (Math.floor(x / 65536) % 7) * 1000, true);
+    view.setUint32(i * 12 + 8, 0x11223344, true);
+  }
+  return b;
+}
+
+function same(a: u8[], b: Uint8Array): boolean {
+  if ((a.length as number) !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < b.length; i++) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function byteByByte(input: u8[]): u8[] {
+  const d = new BrotliDecoder();
+  const parts: u8[][] = [];
+  for (const byte of input) {
+    d.feed([byte]);
+    while (true) {
+      const chunk = d.read(5);
+      if (chunk.length == 0) {
+        break;
+      }
+      parts.push(chunk);
+    }
+  }
+  d.finish();
+  return Buffer.concat(parts);
+}
+
+function main() {
+  const want = records(120);
+  for (const hex of [ONE_SIX, THREE_FORTY]) {
+    const input = hexDecode(hex);
+    const whole = brotliDecompress(input);
+    const fed = byteByByte(input);
+    console.log(whole.length, same(whole, want), fed.length, same(fed, want));
+  }
+}
