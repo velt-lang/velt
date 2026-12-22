@@ -1,0 +1,81 @@
+// The ways an overload set gets into an `any`: through generic code, a base class, containers, an
+// interface and a `catch`. Each holds the function the set was made from.
+interface S {
+  (x: number): number;
+  (x: string): string;
+}
+
+const f = ((x: any): any => x) as S;
+
+class Box<T> {
+  v: T;
+  constructor(v: T) {
+    this.v = v;
+  }
+  any(): any {
+    return this.v;
+  }
+}
+
+class SB extends Box<S> {}
+
+const b = new Box(f);
+const u = b.any();
+console.log(u(1));
+const sb = new SB(f);
+const w = sb.any();
+console.log(w("w"));
+
+function hold<T>(x: T): unknown {
+  return x;
+}
+
+const h = hold(f) as S;
+console.log(h(4));
+const it: Iterable<S> = [f, f];
+for (const g of it) {
+  console.log(g(2));
+}
+const a: any = it;
+for (const g of a) {
+  console.log(g("q"));
+}
+const m = new Map<string, S>([["k", f]]);
+const ma: any = m;
+console.log(ma.get("k")(7));
+const st = new Set<number>([1]);
+console.log([...st].map((x) => f(x)).join());
+
+interface Holder {
+  s: S;
+}
+
+const ho: Holder = { s: f };
+const ha: unknown = ho;
+console.log((ha as { s: S }).s(5));
+const tup: [S, number] = [f, 1];
+const ta: any = tup;
+console.log(ta[0]("t"));
+const arr: S[] = [f];
+const e = arr.entries();
+const ea: any = [...e];
+console.log(ea[0][1](8));
+
+interface H {
+  get(): S;
+}
+
+class A implements H {
+  get(): S {
+    return f;
+  }
+}
+
+const hh: H = new A();
+const ah: any = hh;
+console.log(ah.get()("z"));
+try {
+  throw f;
+} catch (e) {
+  console.log((e as any)(3));
+}
