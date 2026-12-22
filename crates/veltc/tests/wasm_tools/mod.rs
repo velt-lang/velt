@@ -1,6 +1,9 @@
 //! What the tests that build WebAssembly and run it need (tests/wasm_goldens.rs,
 //! tests/workers.rs): the tools, the runtime library, and paths node takes.
 
+#[path = "../missing_tool/mod.rs"]
+mod missing_tool;
+
 use std::path::{Path, PathBuf};
 
 pub fn root() -> PathBuf {
@@ -65,7 +68,8 @@ pub fn prebuilt() -> bool {
 }
 
 /// Why this flavor cannot be tested here, if it cannot. A run with prebuilt runtimes exists to
-/// run these goldens: there a missing tool fails.
+/// run these goldens: there a missing tool always fails; elsewhere tests/missing_tool
+/// decides.
 pub fn missing_tools(triple: &str, runner: &str) -> Option<String> {
     let missing = if velt_codegen_llvm::find_wasm_tools().is_none() {
         Some("LLVM's opt/llc (rustup component add llvm-tools)".into())
@@ -79,7 +83,7 @@ pub fn missing_tools(triple: &str, runner: &str) -> Option<String> {
             !prebuilt(),
             "VELT_WASM_PREBUILT=1, but {missing} is not available"
         );
-        eprintln!("NOTE: {triple} not tested: {missing} is not available");
+        missing_tool::missing_tool(&format!("{missing} (for {triple})"));
     }
     missing
 }
