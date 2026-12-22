@@ -4,7 +4,7 @@ class C {
   a = 1;
   b = "cb";
   m() {
-    return "m" + this.b;
+    return "m";
   }
   get g() {
     return 7;

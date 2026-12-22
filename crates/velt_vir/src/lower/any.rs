@@ -17,6 +17,7 @@
 //! | 14 | the await slot of a promise's table (any_await.rs), with the executor loaded |
 //! | 15 | `AnyDelete` (any_delete.rs), when the prelude deletes a property through `any` |
 //! | 18 | `AnyReflect` (any_reflect.rs), when the program reflects on `any` values (velt/reflect) |
+//! | 20 | `AnyMember` (extra_members.rs), when converted objects keep extra keys |
 //!
 //! Tables are built per concrete type and memoized, so two values of one type have the same
 //! table: a checked conversion compares one pointer.

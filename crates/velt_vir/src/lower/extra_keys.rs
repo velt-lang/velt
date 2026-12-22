@@ -10,6 +10,7 @@
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::any_known_source::Known;
+use super::extra_members::{ACCESSOR, CALL_USES_THIS, METHOD, READ_USES_THIS, ST_USES_THIS};
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::{cint, Cx, FnLower, ScopeKind};
@@ -41,6 +42,14 @@ impl Cx<'_> {
         let d = self.std_hook_if_loaded(EXTRA_KEYS)?;
         let cls = self.intern(TyKind::Adt(d, vec![]));
         Some(self.intern(TyKind::Option(cls, hir::Nothing::Null)))
+    }
+
+    /// The class `ExtraKeys`.
+    pub(super) fn extras_class(&mut self) -> Option<TyId> {
+        match self.extras_ty().map(|t| self.kind(t)) {
+            Some(TyKind::Option(cls, _)) => Some(cls),
+            _ => None,
+        }
     }
 
     /// The type of the field holding the extra keys of an object of `t`, when it has one.
@@ -143,6 +152,65 @@ impl FnLower<'_, '_> {
                 self.drop_glue(slot, t);
             }
         }
+    }
+
+    /// Before element `i` of the array at `seen` (of type `arr`, elements `e`), a view's mirror of
+    /// another array, is written back into that one after a write into it: its extra keys are set
+    /// aside, so that it goes back as the type's fields alone. With them it would replace the
+    /// original's element, the object they are read in, by a copy of it. What
+    /// [`Self::extras_restore`] takes: where they were, and the field's content.
+    pub(super) fn extras_aside(
+        &mut self,
+        (seen, arr): (&Place, TyId),
+        i: &Operand,
+        e: TyId,
+    ) -> Option<(Place, Place)> {
+        // In code shared by element types nothing writes into an element, only over it.
+        if self.cx.is_ph(e) || self.cx.extras_slot(e).is_none() || self.cx.ty(e) != Ty::Ptr {
+            return None;
+        }
+        // The address of the field, `null` for no such element.
+        let at = Place::local(self.temp(Ty::Ptr));
+        let held = Place::local(self.temp(Ty::Ptr));
+        let null = || Rvalue::Use(cint(0, Ty::Ptr));
+        self.assign(at.clone(), null());
+        self.assign(held.clone(), null());
+        let content = self.content(seen, arr);
+        let len = Operand::Copy(proj(&content, Proj::Field(1)));
+        let inside = Rvalue::Binary(BinOp::Lt, i.clone(), len);
+        let inside = self.rvalue_temp(Ty::Bool, inside);
+        let (there, done) = (self.new_block(), self.new_block());
+        self.branch(inside, there, done);
+        self.switch_to(there);
+        let ep = self.elem_place(&content, i.clone(), e);
+        let p = Place::local(self.copy_to_temp(Operand::Copy(ep), Ty::Ptr));
+        if let Some(slot) = self.extras_place(&p, e) {
+            let a = self.addr(slot.clone());
+            self.assign(at.clone(), Rvalue::Use(a));
+            self.assign(held.clone(), Rvalue::Use(Operand::Copy(slot.clone())));
+            self.assign(slot, null());
+        }
+        self.goto(done);
+        self.switch_to(done);
+        Some((at, held))
+    }
+
+    /// The extra keys [`Self::extras_aside`] set aside, back where they were.
+    pub(super) fn extras_restore(&mut self, kept: Option<(Place, Place)>) {
+        let Some((at, held)) = kept.filter(|_| !self.dead()) else {
+            return;
+        };
+        let some = Rvalue::Binary(BinOp::Ne, Operand::Copy(at.clone()), cint(0, Ty::Ptr));
+        let some = self.rvalue_temp(Ty::Bool, some);
+        let (there, done) = (self.new_block(), self.new_block());
+        self.branch(some, there, done);
+        self.switch_to(there);
+        self.assign(
+            proj(&at, Proj::Deref(Ty::Ptr)),
+            Rvalue::Use(Operand::Copy(held)),
+        );
+        self.goto(done);
+        self.switch_to(done);
     }
 
     /// The field names `names` of `ty` in the order its objects list them (key_order.rs), which
@@ -462,6 +530,10 @@ impl FnLower<'_, '_> {
         out: &Place,
         ty: TyId,
     ) {
+        if self.cx.extras_slot(ty).is_some() && !self.cx.hir.source_members.is_empty() {
+            let bits = self.extras_member((data, key), ty);
+            self.refuse_member((&bits, READ_USES_THIS), |lw| lw.ret_status(ST_USES_THIS));
+        }
         let Some((at, absent)) = self.extras_find(data, key, ty, Some(out)) else {
             return;
         };
@@ -552,22 +624,57 @@ impl FnLower<'_, '_> {
         ty: TyId,
     ) {
         // A program that calls nothing through `any` never runs this.
-        if self.cx.boxing.any_call_keys.is_empty() {
+        if self.cx.extras_slot(ty).is_none() || !self.cx.calls_members() {
             return;
         }
+        // A member of the source's: run there, unless it uses `this`.
+        let bits = self.extras_member((data, key), ty);
+        self.refuse_member((&bits, CALL_USES_THIS | READ_USES_THIS), |lw| {
+            lw.any_drop_args(argv, 0, argc);
+            lw.ret_status(ST_USES_THIS);
+        });
         let Some((at, absent)) = self.extras_find(data, key, ty, None) else {
             return;
         };
-        self.extras_call_source(&at, [key, argv, argc, out]);
         let any = self.cx.any_ty();
-        // Listed in the `ExtraKeys` from here on.
+        let vt = self.cx.ty(any);
+        let held = Place::local(self.temp(vt));
+        let (call, value) = (self.new_block(), self.new_block());
+        let code = cint(METHOD | ACCESSOR, Ty::U8);
+        let code = self.rvalue_temp(Ty::U8, Rvalue::Binary(BinOp::BitAnd, bits, code));
+        let code = Rvalue::Binary(BinOp::Ne, code, cint(0, Ty::U8));
+        let code = self.rvalue_temp(Ty::Bool, code);
+        let (member, other) = (self.new_block(), self.new_block());
+        self.branch(code, member, other);
+        self.switch_to(member);
+        self.extras_call_source(&at, [key, argv, argc, out], value);
+        // A function it holds, or one written through `any`: called with this object as `this`.
+        self.switch_to(other);
+        self.goto(value);
+        self.switch_to(value);
+        if at.tagged {
+            let none = Rvalue::Binary(BinOp::Eq, Operand::Copy(at.keys.clone()), cint(0, Ty::Ptr));
+            let none = self.rvalue_temp(Ty::Bool, none);
+            let (source, keys) = (self.new_block(), self.new_block());
+            self.branch(none, source, keys);
+            self.switch_to(source);
+            let sa = self.addr(at.src.clone());
+            let k = ty::Str::arg(Operand::Copy(Place::local(key)));
+            self.push_scope(ScopeKind::Block);
+            let v =
+                hooks::extra_read(self, Construct::ExtraKeys, ty::Any::arg(sa), k).emit_std(self);
+            self.pop_scope();
+            self.store(held.clone(), v);
+            self.goto(call);
+            self.switch_to(keys);
+        }
         let at = Found {
             tagged: false,
             ..at
         };
-        let vt = self.cx.ty(any);
-        let held = Place::local(self.temp(vt));
         self.extras_value(at, key, &held);
+        self.goto(call);
+        self.switch_to(call);
         let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), any);
         self.this_fn_method_call((&held, any, &fd, &fdesc), (data, argv, argc, out), ty);
         let a = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
@@ -579,23 +686,23 @@ impl FnLower<'_, '_> {
         self.switch_to(absent);
     }
 
-    /// [`Self::extras_call`] of a key found at `at` in the source object: called on that object,
-    /// through its own `AnyCall` slot (a literal's method takes the object it is written in, and
-    /// what it writes to `this` is there for the next call). On in a new block for a key listed
-    /// in the `ExtraKeys`, one written through `any`.
-    fn extras_call_source(&mut self, at: &Found, [key, argv, argc, out]: [crate::vir::Local; 4]) {
+    /// [`Self::extras_call`] of a member of the source object, found at `at`: run on that object
+    /// through its own `AnyCall` slot. Goes to `listed` for a key written through `any`.
+    fn extras_call_source(
+        &mut self,
+        at: &Found,
+        [key, argv, argc, out]: [crate::vir::Local; 4],
+        listed: BlockId,
+    ) {
         /// `ExtraKeys`' field holding the source.
         const SRC: u32 = 0;
         /// `extraIndex` of a key of the source's.
         const IN_SOURCE: i128 = -2;
-        let Some(t) = self.cx.extras_ty() else {
-            return;
-        };
-        let TyKind::Option(cls, _) = self.cx.kind(t) else {
-            return;
+        let Some(cls) = self.cx.extras_class() else {
+            return self.goto(listed);
         };
         let e = Operand::Copy(at.keys.clone());
-        let (call, listed) = (self.new_block(), self.new_block());
+        let call = self.new_block();
         if at.tagged {
             let keys = self.new_block();
             let is = Rvalue::Binary(BinOp::Eq, e.clone(), cint(0, Ty::Ptr));
@@ -620,7 +727,6 @@ impl FnLower<'_, '_> {
         let tys = vec![Ty::Ptr, Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
         let st = self.any_slot(part(1), super::any_member::SLOT_CALL, args, tys);
         self.terminate(crate::vir::Terminator::Return(st));
-        self.switch_to(listed);
     }
 
     /// In the `AnySet` slot body of object type `ty`, after its members: the value at `*v`
@@ -650,6 +756,21 @@ impl FnLower<'_, '_> {
             }
             self.any_set_refuse(v, super::any_set::ST_MISSING);
             self.switch_to(no);
+        }
+        if !self.cx.hir.source_members.is_empty() {
+            let bits = self.extras_member((data, key), ty);
+            self.refuse_member((&bits, ACCESSOR), |lw| {
+                let any = lw.cx.any_ty();
+                let vp = lw.any_out(v);
+                lw.drop_glue(vp, any);
+                lw.panic_with_key(
+                    "TypeError: Cannot set property ",
+                    &Operand::Copy(Place::local(key)),
+                    " of an object converted from `any`: the object it was converted from has an \
+                     accessor of that name",
+                );
+                lw.terminate(crate::vir::Terminator::Unreachable);
+            });
         }
         self.extras_boxed(&ep);
         let e = Operand::Copy(Place::local(

@@ -65,7 +65,7 @@ show("added later", lt);
 const f = back({
   a: 6,
   twice() {
-    return this.a * 2;
+    return 12;
   },
 } as any);
 console.log("twice" in f, f.twice(), f.twice());

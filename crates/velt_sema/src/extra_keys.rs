@@ -9,11 +9,15 @@
 //! writes through one, may have a key it lacks (`any_iface_sites::key_sources`). A program with
 //! none has the slot nowhere.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::any_iface_sites::KeySources;
 use crate::ctx::Ctx;
-use crate::hir::{AdtKind, DefId, TyId, TyKind, TyOp};
+use crate::hir::{
+    AdtKind, Def, DefId, DynMember, DynMemberKind, Expr, ExprKind as E, FnDef, LocalId, ThisUse,
+    TyId, TyKind, TyOp,
+};
+use crate::visit_ref;
 
 /// How deep the fields of a target are followed: velt_vir's `FILL_DEPTH`.
 const FILL_DEPTH: u32 = 4;
@@ -174,4 +178,101 @@ pub(crate) fn program_types(
     }
     out.sort_unstable();
     (out, sources.objects)
+}
+
+/// `hir::Program::source_members`, of `members` (`Program::dyn_members`) in a program whose types
+/// `keepers` keep extra keys.
+pub(crate) fn source_members(
+    cx: &Ctx,
+    members: &FxHashMap<DefId, Vec<DynMember>>,
+    keepers: &[DefId],
+) -> Vec<(DefId, ThisUse)> {
+    let mut out: Vec<(DefId, ThisUse)> = vec![];
+    for (&d, ms) in members {
+        if crate::any_iface_sites::std_def(cx, d) {
+            continue;
+        }
+        for m in ms {
+            match (m.kind, this_use(cx, m.def, keepers)) {
+                (DynMemberKind::Getter, uses) => out.push((m.def, uses)),
+                (DynMemberKind::Setter, _) => out.push((m.def, ThisUse::Yes)),
+                (DynMemberKind::Method, uses) if uses != ThisUse::No => out.push((m.def, uses)),
+                _ => {}
+            }
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// How the code of the method or accessor `f` uses its object, its first parameter.
+fn this_use(cx: &Ctx, f: DefId, keepers: &[DefId]) -> ThisUse {
+    const THIS: LocalId = LocalId(0);
+    /// `fields`: the names of its fields read or written. `seen`: how often it is named.
+    struct This<'c, 'a> {
+        cx: &'c Ctx<'a>,
+        fields: Vec<String>,
+        seen: usize,
+        captured: bool,
+    }
+    impl This<'_, '_> {
+        /// The name of the object's field that `e` is.
+        fn field(&self, e: &Expr) -> Option<String> {
+            let E::Field { base, index, .. } = &e.kind else {
+                return None;
+            };
+            if !matches!(base.kind, E::Local(THIS, _)) {
+                return None;
+            }
+            let TyKind::Adt(d, _) = self.cx.ty.kind(base.ty) else {
+                return None;
+            };
+            let f = self.cx.adt(*d)?.fields.get(*index as usize)?;
+            Some(f.name.clone())
+        }
+    }
+    impl visit_ref::Visit for This<'_, '_> {
+        fn local(&mut self, l: LocalId) {
+            self.seen += usize::from(l == THIS);
+        }
+        fn expr(&mut self, e: &Expr) {
+            if let Some(name) = self.field(e) {
+                self.fields.push(name);
+            }
+            // A closure's captures are its own: one of the object uses it.
+            if let E::Closure(c) = &e.kind {
+                self.captured |=
+                    fn_def(self.cx, *c).is_none_or(|c| c.captures.iter().any(|k| k.outer == THIS));
+            }
+        }
+    }
+    fn fn_def<'c>(cx: &'c Ctx, d: DefId) -> Option<&'c FnDef> {
+        match cx.defs.get(d.0 as usize) {
+            Some(Some(Def::Fn(f))) => Some(f),
+            _ => None,
+        }
+    }
+    let Some(f) = fn_def(cx, f) else {
+        return ThisUse::Yes;
+    };
+    let mut v = This {
+        cx,
+        fields: vec![],
+        seen: 0,
+        captured: false,
+    };
+    visit_ref::block(&f.body.block, &mut v);
+    let kept = |name: &String| {
+        (keepers.iter()).all(|&d| {
+            cx.adt(d)
+                .is_some_and(|a| a.fields.iter().all(|f| f.name != *name))
+        })
+    };
+    match v.seen {
+        _ if v.captured => ThisUse::Yes,
+        0 => ThisUse::No,
+        n if n == v.fields.len() && v.fields.iter().all(kept) => ThisUse::KeptKeys,
+        _ => ThisUse::Yes,
+    }
 }

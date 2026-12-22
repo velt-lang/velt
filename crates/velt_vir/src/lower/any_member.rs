@@ -142,6 +142,9 @@ impl Cx<'_> {
         if self.boxing.any_delete {
             slots.push((super::any_delete::SLOT_DELETE, Glue::AnyDelete));
         }
+        if self.member_slot() {
+            slots.push((super::extra_members::SLOT_MEMBER, Glue::AnyMember));
+        }
         slots
             .into_iter()
             .map(|(s, g)| (s, Const::Func(self.func(Work::Glue(g, ty)))))
@@ -591,6 +594,7 @@ impl FnLower<'_, '_> {
         } else {
             "' through `any` is not supported for this value yet (#924)"
         };
+        self.uses_this_check(&st, None, true);
         self.any_status_check(st, ("TypeError: reading '", Some(&key), tail), None, None);
         self.proxy_join(done);
     }

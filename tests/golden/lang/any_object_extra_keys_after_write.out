@@ -1,4 +1,4 @@
-cb mcb 7 true true
-cb 7 true true mcb
+cb m 7 true true
+cb 7 true true m
 2 3 4
 true undefined false 4

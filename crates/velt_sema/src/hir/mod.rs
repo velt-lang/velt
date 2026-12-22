@@ -337,6 +337,10 @@ pub struct Program {
     /// The object and record types the program holds as `any`, which objects of those types may be
     /// converted from; empty when `extra_keys` is.
     pub extra_sources: Vec<TyId>,
+    /// The members of the program's own types that matter where an object keeps its source's
+    /// keys (velt_vir `extra_members.rs`): each accessor, with how it uses `this`, and each
+    /// method that does. Sorted; empty when `extra_keys` is.
+    pub source_members: Vec<(DefId, ThisUse)>,
     /// The impls of `extend … implements I` blocks (by index into `impls`) with the bounds on
     /// their type parameters: such an impl fits a type only where they hold, and a type without
     /// an impl of its own (or a base class's) gets the most specific that fits (A over B when
@@ -437,6 +441,15 @@ pub fn declared_fn_name(full: &str) -> &str {
         true => "",
         false => last.split('#').next().unwrap_or(last),
     }
+}
+
+/// How a method or accessor uses `this` ([`Program::source_members`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ThisUse {
+    No,
+    /// Only for fields that no type of `Program::extra_keys` has.
+    KeptKeys,
+    Yes,
 }
 
 #[derive(Clone, Debug)]
