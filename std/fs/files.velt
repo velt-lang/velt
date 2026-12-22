@@ -17,7 +17,8 @@ export async function readFileBytes(path: string): Promise<u8[]> {
 /**
  * Creates or truncates the file and writes `data`: a string as UTF-8, or bytes as they are (a
  * `u8[]`, or what a typed array or `DataView` views). The bytes are copied at the call, so
- * changing them before it is done doesn't change the file.
+ * changing them before it is done doesn't change the file. A string is encoded at the call too, on
+ * the calling thread, as in Node: write a very long one in parts with `openWrite`.
  */
 export async function writeFile(
   path: string,
