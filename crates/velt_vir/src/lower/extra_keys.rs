@@ -9,14 +9,24 @@
 
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
-use super::glue::VtableKey;
+use super::any_known_source::Known;
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::{cint, Cx, FnLower, ScopeKind};
 use crate::vir::{BinOp, BlockId, Operand, Place, Proj, Rvalue, Ty};
 
 /// The hook class whose objects hold the keys.
-const EXTRA_KEYS: &str = velt_common::std_hook!(extra_keys);
+pub(super) const EXTRA_KEYS: &str = velt_common::std_hook!(extra_keys);
+
+/// Where an extra key was found ([`FnLower::extras_find`]): at `index` of the `ExtraKeys` at
+/// `keys`, or, where that is `null`, in the source object in the `any` at `src`.
+pub(super) struct Found {
+    keys: Place,
+    index: Place,
+    src: Place,
+    /// Can it be in a source object (`Cx::extra_tags`)?
+    tagged: bool,
+}
 
 impl Cx<'_> {
     /// Does each object of `d` keep the keys its type lacks (module docs)?
@@ -47,12 +57,11 @@ impl Cx<'_> {
         self.extras_ty()
     }
 
-    /// The object types the program holds as `any` whose objects always give an object of `ty`,
-    /// whose fields are `names`, extra keys (`true`) or never do
-    /// (`false`): a few of them, which a conversion tells by their table instead of listing the
-    /// object's keys. An object of any other type is asked (`extraFill`).
-    fn extra_sources(&mut self, ty: TyId, names: &[String]) -> Vec<(TyId, bool)> {
-        const MOST: usize = 4;
+    /// Types the program holds as `any` whose objects a conversion to `ty`, whose fields are
+    /// `names`, tells by their table, and whether one can have a key `ty` lacks, now or later: a
+    /// record, an object that keeps extra keys itself, or one whose type has another field.
+    pub(super) fn extra_sources(&mut self, ty: TyId, names: &[String]) -> Vec<(TyId, bool)> {
+        const MOST: usize = 8;
         let to = self.canon(ty);
         let hir = self.hir;
         let mut out: Vec<(TyId, bool)> = vec![];
@@ -61,23 +70,22 @@ impl Cx<'_> {
             if s == to || out.iter().any(|(o, _)| *o == s) {
                 continue;
             }
-            let TyKind::Adt(d, _) = self.kind(s) else {
+            let TyKind::Adt(d, args) = self.kind(s) else {
                 continue;
             };
             let hir::Def::Adt(a) = hir.def(d) else {
                 continue;
             };
             let own = |f: &hir::FieldDef| names.contains(&f.name);
-            let more = if a
-                .fields
-                .iter()
-                .any(|f| !own(f) && !f.optional && !f.presence)
-            {
+            let more = if self.is_class(s) {
+                // A record: one that is a view reads its keys elsewhere (record_view.rs).
+                let string = args.first().map(|&k| self.kind(k)) == Some(TyKind::Str);
+                if !string || self.record_view(s) {
+                    continue;
+                }
                 true
-            } else if a.fields.iter().all(own) && !self.keeps_extras(d) {
-                false
             } else {
-                continue;
+                !a.fields.iter().all(own) || self.keeps_extras(d)
             };
             out.push((s, more));
             if out.len() == MOST {
@@ -125,6 +133,16 @@ impl FnLower<'_, '_> {
         Some(cint(0, Ty::Ptr))
     }
 
+    /// Drop the extra keys of the value at `place` of type `ty`, which is dropped field by field: no
+    /// field that moves out of it takes them.
+    pub(super) fn drop_extras(&mut self, place: &Place, ty: TyId) {
+        if let Some(t) = self.cx.extras_part(ty) {
+            if let Some(slot) = self.extras_place(place, ty) {
+                self.drop_glue(slot, t);
+            }
+        }
+    }
+
     /// The field names `names` of `ty` in the order its objects list them (key_order.rs), which
     /// [`Self::fill_extras`] compares the source's order with.
     pub(super) fn listed_names(&mut self, ty: TyId, names: &[String]) -> Vec<String> {
@@ -139,56 +157,58 @@ impl FnLower<'_, '_> {
 
     /// The extra keys of an object of `ty`, whose type's fields are `names`, filled from the
     /// object or record the `any` at `p` (of type `from`, taken here) holds: the source's other
-    /// keys, `null` for none (`extraFill`). `None`, with `p` left as it is, when `ty` keeps
+    /// keys, found there; `null` where `known` says it is of a type that can have none. `None`, with `p` left as it is, when `ty` keeps
     /// none.
     pub(super) fn fill_extras(
         &mut self,
         (p, from): (&Place, TyId),
         ty: TyId,
-        names: &[String],
+        known: Option<&Known>,
     ) -> Option<Operand> {
         self.cx.extras_slot(ty)?;
-        let desc = Operand::Copy(proj(p, Proj::Field(1)));
         let out = Place::local(self.temp(Ty::Ptr));
         let done = self.new_block();
         // An object of a type whose keys are known: decided here, from its table alone.
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
-        for (s, more) in self.cx.extra_sources(ty, names) {
-            let want = self.vtable_addr(VtableKey::Impl(imp, s));
-            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));
-            let (yes, no) = (self.new_block(), self.new_block());
-            self.branch(is, yes, no);
-            self.switch_to(yes);
-            let e = match more {
-                false => {
-                    self.drop_glue(p.clone(), from);
-                    cint(0, Ty::Ptr)
-                }
-                true => {
-                    let src = ty::Any::moved(self.addr(p.clone()));
-                    self.push_scope(ScopeKind::Block);
-                    let e = hooks::extra_from(self, Construct::ExtraKeys, src)
-                        .emit(self)
-                        .op();
-                    self.pop_scope();
-                    e
-                }
-            };
-            self.assign(out.clone(), Rvalue::Use(e));
-            self.goto(done);
-            self.switch_to(no);
+        if let Some(known) = known {
+            let tags = self.cx.extra_tags();
+            let all = 0..known.types.len();
+            self.each_known(known, all, done, |lw, i| {
+                let (s, more) = known.types[i];
+                let tag = tags.iter().find(|(_, t)| *t == s).map(|&(n, _)| n);
+                let e = lw.known_extras((p, from), (more, tag));
+                lw.assign(out.clone(), Rvalue::Use(e));
+            });
         }
-        let oa = self.own_names(names);
-        let src = ty::Any::moved(self.addr(p.clone()));
-        self.push_scope(ScopeKind::Block);
-        let e = hooks::extra_fill(self, Construct::ExtraKeys, src, ty::Str::arg(oa))
-            .emit(self)
-            .op();
-        self.pop_scope();
+        let e = self.known_extras((p, from), (true, None));
         self.assign(out.clone(), Rvalue::Use(e));
         self.goto(done);
         self.switch_to(done);
         Some(Operand::Copy(out))
+    }
+
+    /// [`Self::fill_extras`] from an object of a known type: `more`, does it have keys the target
+    /// lacks? `tag`: how the field says it points to one, when it can.
+    fn known_extras(
+        &mut self,
+        (p, from): (&Place, TyId),
+        (more, tag): (bool, Option<i128>),
+    ) -> Operand {
+        if !more {
+            self.drop_glue(p.clone(), from);
+            return cint(0, Ty::Ptr);
+        }
+        if let Some(n) = tag {
+            // The object itself, moved into the field (extra_tags.rs).
+            let data = Operand::Copy(proj(p, Proj::Field(0)));
+            return self.extras_tagged(data, cint(n, Ty::U64));
+        }
+        let src = ty::Any::moved(self.addr(p.clone()));
+        self.push_scope(ScopeKind::Block);
+        let e = hooks::extra_from(self, Construct::ExtraKeys, src)
+            .emit(self)
+            .op();
+        self.pop_scope();
+        e
     }
 
     /// The address of the string std's hooks take a type's field names in, each followed by a
@@ -212,41 +232,143 @@ impl FnLower<'_, '_> {
     }
 
     /// Look `key` up among the extra keys of the object at `data` of type `ty`: the current
-    /// block becomes the one where it is there, with the `ExtraKeys` and the key's index; returns
-    /// the block where it is not (also where the object has none, or its type keeps none: then
-    /// the current block, `None`).
-    pub(super) fn extras_find(
+    /// block becomes the one where it is there, with where it is; returns the block where it is
+    /// not (also where the object has none, or its type keeps none: then the current block,
+    /// `None`). `value`: where a share of the value of a key in the source object goes
+    /// ([`Self::extras_value`] gives that of a listed one).
+    fn extras_find(
         &mut self,
         data: crate::vir::Local,
         key: crate::vir::Local,
         ty: TyId,
-    ) -> Option<((Operand, Operand), BlockId)> {
+        value: Option<&Place>,
+    ) -> Option<(Found, BlockId)> {
         self.cx.extras_slot(ty)?;
         let vp = self.any_value_place(data, ty);
         let ep = self.extras_place(&vp, ty)?;
         let e = Operand::Copy(Place::local(self.copy_to_temp(Operand::Copy(ep), Ty::Ptr)));
-        let (has, absent) = (self.new_block(), self.new_block());
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let at = Found {
+            keys: Place::local(self.temp(Ty::Ptr)),
+            index: Place::local(self.temp(Ty::I64)),
+            src: Place::local(self.temp(avt)),
+            tagged: !self.cx.extra_tags().is_empty(),
+        };
+        let (found, absent) = (self.new_block(), self.new_block());
+        let k = |key| ty::Str::arg(Operand::Copy(Place::local(key)));
+        // In the source object itself (extra_tags.rs).
+        let looked = self.new_block();
+        self.extras_source(e.clone(), looked, |lw, held, _| {
+            lw.assign(at.src.clone(), Rvalue::Use(Operand::Copy(held)));
+            lw.assign(at.keys.clone(), Rvalue::Use(cint(0, Ty::Ptr)));
+            lw.assign(at.index.clone(), Rvalue::Use(cint(0, Ty::I64)));
+            if let Some(out) = value {
+                // A value read is there; `undefined` is one the key holds, or no key.
+                let sa = lw.addr(at.src.clone());
+                lw.push_scope(ScopeKind::Block);
+                let v = hooks::extra_read(lw, Construct::ExtraKeys, ty::Any::arg(sa), k(key))
+                    .emit_std(lw);
+                lw.pop_scope();
+                lw.store(out.clone(), v);
+                let tag = lw.any_tag_of(Operand::Copy(proj(out, Proj::Field(1))));
+                let undefined = cint(super::any::TAG_UNDEFINED as i128, Ty::U64);
+                let some = Rvalue::Binary(BinOp::Ne, tag, undefined);
+                let some = lw.rvalue_temp(Ty::Bool, some);
+                let ask = lw.new_block();
+                lw.branch(some, found, ask);
+                lw.switch_to(ask);
+            }
+            let has = lw.source_has(&at.src, key);
+            lw.branch(has, found, absent);
+        });
+        let has = self.new_block();
         let some = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(BinOp::Ne, e.clone(), cint(0, Ty::Ptr)),
         );
         self.branch(some, has, absent);
         self.switch_to(has);
-        let k = ty::Str::arg(Operand::Copy(Place::local(key)));
         self.push_scope(ScopeKind::Block);
-        let i = hooks::extra_index(self, Construct::ExtraKeys, ty::ExtraKeys::arg(e.clone()), k)
+        let i = hooks::extra_index(
+            self,
+            Construct::ExtraKeys,
+            ty::ExtraKeys::arg(e.clone()),
+            k(key),
+        )
+        .emit(self)
+        .op();
+        self.pop_scope();
+        self.assign(at.keys.clone(), Rvalue::Use(e));
+        self.assign(at.index.clone(), Rvalue::Use(i));
+        // Not read from here, where the keys are not `null`.
+        for part in [0, 1] {
+            let p = proj(&at.src, Proj::Field(part));
+            self.assign(p, Rvalue::Use(cint(0, Ty::Ptr)));
+        }
+        let i = Operand::Copy(at.index.clone());
+        let there = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, i, cint(-1, Ty::I64)));
+        self.branch(there, found, absent);
+        self.switch_to(found);
+        Some((at, absent))
+    }
+
+    /// Has the object in the `any` at `src` the key `key` (`extraIndex` of an `ExtraKeys` made for
+    /// the question)?
+    fn source_has(&mut self, src: &Place, key: crate::vir::Local) -> Operand {
+        let any = self.cx.any_ty();
+        let vt = self.cx.ty(any);
+        let held = self.share_value(Operand::Copy(src.clone()), any);
+        let held = Place::local(self.copy_to_temp(held, vt));
+        let held = ty::Any::moved(self.addr(held));
+        self.push_scope(ScopeKind::Block);
+        let e = hooks::extra_from(self, Construct::ExtraKeys, held)
             .emit(self)
             .op();
         self.pop_scope();
-        let i = self.rvalue_temp(Ty::I64, Rvalue::Use(i));
-        let there = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(BinOp::Ne, i.clone(), cint(-1, Ty::I64)),
-        );
-        let found = self.new_block();
-        self.branch(there, found, absent);
-        self.switch_to(found);
-        Some(((e, i), absent))
+        let e = Place::local(self.copy_to_temp(e, Ty::Ptr));
+        self.push_scope(ScopeKind::Block);
+        let i = hooks::extra_index(
+            self,
+            Construct::ExtraKeys,
+            ty::ExtraKeys::arg(Operand::Copy(e.clone())),
+            ty::Str::arg(Operand::Copy(Place::local(key))),
+        )
+        .emit(self)
+        .op();
+        self.pop_scope();
+        let has = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, i, cint(-1, Ty::I64)));
+        if let Some(t) = self.cx.extras_ty() {
+            self.drop_glue(e, t);
+        }
+        has
+    }
+
+    /// A share of the value of the extra key `key` listed at `at` into `out`, or, where it is in
+    /// the source object, the one `extras_find` read there.
+    fn extras_value(&mut self, at: Found, key: crate::vir::Local, out: &Place) {
+        let join = self.new_block();
+        let e = Operand::Copy(at.keys);
+        if at.tagged {
+            let keys = self.new_block();
+            let is = Rvalue::Binary(BinOp::Eq, e.clone(), cint(0, Ty::Ptr));
+            let is = self.rvalue_temp(Ty::Bool, is);
+            self.branch(is, join, keys);
+            self.switch_to(keys);
+        }
+        self.push_scope(ScopeKind::Block);
+        let v = hooks::extra_at(
+            self,
+            Construct::ExtraKeys,
+            ty::ExtraKeys::arg(e),
+            ty::Str::arg(Operand::Copy(Place::local(key))),
+            ty::I64::arg(Operand::Copy(at.index)),
+        )
+        .emit_std(self);
+        self.pop_scope();
+        self.store(out.clone(), v);
+        self.goto(join);
+        self.switch_to(join);
     }
 
     /// In the `AnyGet` slot body of object type `ty`, after its members: a share of the extra
@@ -257,20 +379,10 @@ impl FnLower<'_, '_> {
         out: &Place,
         ty: TyId,
     ) {
-        let Some(((e, i), absent)) = self.extras_find(data, key, ty) else {
+        let Some((at, absent)) = self.extras_find(data, key, ty, Some(out)) else {
             return;
         };
-        self.push_scope(ScopeKind::Block);
-        let v = hooks::extra_at(
-            self,
-            Construct::ExtraKeys,
-            ty::ExtraKeys::arg(e),
-            ty::Str::arg(Operand::Copy(Place::local(key))),
-            ty::I64::arg(i),
-        )
-        .emit_std(self);
-        self.pop_scope();
-        self.store(out.clone(), v);
+        self.extras_value(at, key, out);
         self.ret_status(super::any_member::ST_OK);
         self.switch_to(absent);
     }
@@ -297,7 +409,7 @@ impl FnLower<'_, '_> {
         ty: TyId,
         yes: i128,
     ) {
-        let Some((_, absent)) = self.extras_find(data, key, ty) else {
+        let Some((_, absent)) = self.extras_find(data, key, ty, None) else {
             return;
         };
         self.ret_status(yes);
@@ -313,9 +425,17 @@ impl FnLower<'_, '_> {
         ty: TyId,
         yes: i128,
     ) {
-        let Some(((e, _), absent)) = self.extras_find(data, key, ty) else {
+        let Some((_, absent)) = self.extras_find(data, key, ty, None) else {
             return;
         };
+        let vp = self.any_value_place(data, ty);
+        let Some(ep) = self.extras_place(&vp, ty) else {
+            return;
+        };
+        let frozen = self.frozen_test(&vp, ty);
+        self.unless_frozen(&frozen, |s| s.ret_status(super::any_delete::DEL_FALSE));
+        self.extras_boxed(&ep);
+        let e = Operand::Copy(Place::local(self.copy_to_temp(Operand::Copy(ep), Ty::Ptr)));
         let own = self.own_names_of(ty);
         self.push_scope(ScopeKind::Block);
         hooks::extra_delete(
@@ -346,22 +466,19 @@ impl FnLower<'_, '_> {
         ),
         ty: TyId,
     ) {
-        let Some(((e, i), absent)) = self.extras_find(data, key, ty) else {
+        let Some((at, absent)) = self.extras_find(data, key, ty, None) else {
             return;
         };
-        self.push_scope(ScopeKind::Block);
-        let v = hooks::extra_at(
-            self,
-            Construct::ExtraKeys,
-            ty::ExtraKeys::arg(e),
-            ty::Str::arg(Operand::Copy(Place::local(key))),
-            ty::I64::arg(i),
-        )
-        .emit_std(self);
-        self.pop_scope();
+        self.extras_call_source(&at, [key, argv, argc, out]);
         let any = self.cx.any_ty();
+        // Listed in the `ExtraKeys` from here on.
+        let at = Found {
+            tagged: false,
+            ..at
+        };
         let vt = self.cx.ty(any);
-        let held = Place::local(self.copy_to_temp(v, vt));
+        let held = Place::local(self.temp(vt));
+        self.extras_value(at, key, &held);
         let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), any);
         self.this_fn_method_call((&held, any, &fd, &fdesc), (data, argv, argc, out), ty);
         let a = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
@@ -371,6 +488,49 @@ impl FnLower<'_, '_> {
         self.drop_glue(held, any);
         self.terminate(crate::vir::Terminator::Return(st));
         self.switch_to(absent);
+    }
+
+    /// [`Self::extras_call`] of a key found at `at` in the source object: called on that object,
+    /// through its own `AnyCall` slot (a literal's method takes the object it is written in, and
+    /// what it writes to `this` is there for the next call). On in a new block for a key listed
+    /// in the `ExtraKeys`, one written through `any`.
+    fn extras_call_source(&mut self, at: &Found, [key, argv, argc, out]: [crate::vir::Local; 4]) {
+        /// `ExtraKeys`' fields.
+        const SRC: u32 = 0;
+        const LIST: u32 = 1;
+        let Some(t) = self.cx.extras_ty() else {
+            return;
+        };
+        let TyKind::Option(cls, _) = self.cx.kind(t) else {
+            return;
+        };
+        let e = Operand::Copy(at.keys.clone());
+        let (call, listed) = (self.new_block(), self.new_block());
+        if at.tagged {
+            let keys = self.new_block();
+            let is = Rvalue::Binary(BinOp::Eq, e.clone(), cint(0, Ty::Ptr));
+            let is = self.rvalue_temp(Ty::Bool, is);
+            self.branch(is, call, keys);
+            self.switch_to(keys);
+        }
+        let ep = Place::local(self.copy_to_temp(e, Ty::Ptr));
+        let list = Operand::Copy(self.field_place(&ep, cls, LIST));
+        let none = Rvalue::Binary(BinOp::Eq, list, cint(0, Ty::Ptr));
+        let none = self.rvalue_temp(Ty::Bool, none);
+        let held = self.new_block();
+        self.branch(none, held, listed);
+        self.switch_to(held);
+        let src = Operand::Copy(self.field_place(&ep, cls, SRC));
+        self.assign(at.src.clone(), Rvalue::Use(src));
+        self.goto(call);
+        self.switch_to(call);
+        let part = |i| Operand::Copy(proj(&at.src, Proj::Field(i)));
+        let mut args = vec![part(0)];
+        args.extend([key, argv, argc, out].map(|l| Operand::Copy(Place::local(l))));
+        let tys = vec![Ty::Ptr, Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
+        let st = self.any_slot(part(1), super::any_member::SLOT_CALL, args, tys);
+        self.terminate(crate::vir::Terminator::Return(st));
+        self.switch_to(listed);
     }
 
     /// In the `AnySet` slot body of object type `ty`, after its members: the value at `*v`
@@ -389,6 +549,19 @@ impl FnLower<'_, '_> {
         let Some(ep) = self.extras_place(&vp, ty) else {
             return;
         };
+        // A frozen object's keys are not written, nor any added (frozen_mark.rs).
+        if let Some(frozen) = self.frozen_test(&vp, ty) {
+            let (yes, no) = (self.new_block(), self.new_block());
+            self.branch(frozen, yes, no);
+            self.switch_to(yes);
+            if let Some((_, absent)) = self.extras_find(data, key, ty, None) {
+                self.any_set_refuse(v, super::any_set::ST_FROZEN);
+                self.switch_to(absent);
+            }
+            self.any_set_refuse(v, super::any_set::ST_MISSING);
+            self.switch_to(no);
+        }
+        self.extras_boxed(&ep);
         let e = Operand::Copy(Place::local(
             self.copy_to_temp(Operand::Copy(ep.clone()), Ty::Ptr),
         ));
