@@ -71,7 +71,7 @@ const xs = [
 ];
 async function outside() {
   console.log(await plain(1), await plain(1, 1), await plain(1, 1, 1));
-  console.log(await rest(), await rest(1), await rest(1, "b"), await rest(...xs));
+  console.log(await rest(), await rest(1), await rest(1, "b"));
   console.log(await none(), await none(1), await sync(1), await sync(1, 2));
   console.log(await base.m(1), await base.m(1, 1), await base.held(), await base.held(1, 2));
   console.log(await base.plain(), await base.plain(1, 2), await derived.m(1), await derived.m(1, 1));
@@ -83,7 +83,7 @@ async function outside() {
 async function inside() {
   try {
     console.log(await plain(1), await plain(1, 1), await plain(1, 1, 1));
-    console.log(await rest(), await rest(1), await rest(1, "b"), await rest(...xs));
+    console.log(await rest(), await rest(1), await rest(1, "b"));
     console.log(await none(), await none(1), await sync(1), await sync(1, 2));
     console.log(await base.m(1), await base.m(1, 1), await base.held(), await base.held(1, 2));
     console.log(await base.plain(), await base.plain(1, 2), await derived.m(1), await derived.m(1, 1));
@@ -99,12 +99,18 @@ async function inside() {
     console.log("caught " + String(e));
   }
   try {
-    console.log(await holder.p(...xs));
+    console.log(await gx.many(1));
   } catch (e) {
     console.log("caught " + String(e));
   }
+}
+async function spreadOutside() {
+  console.log(await rest(...xs), await rest(0, ...xs));
+}
+async function spreadInside() {
   try {
-    console.log(await gx.many(1));
+    console.log(await rest(...xs), await rest(0, ...xs));
+    console.log(await holder.p(...xs));
   } catch (e) {
     console.log("caught " + String(e));
   }
@@ -112,6 +118,8 @@ async function inside() {
 async function main() {
   await outside();
   await inside();
+  await spreadOutside();
+  await spreadInside();
   try {
     console.log(await px(3), await holder.p(4), await gx.run(1));
     console.log(await px(1, 2, 3));
