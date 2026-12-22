@@ -1,0 +1,19 @@
+// A generator function that throws, written through `any` into a member returning a `Generator`
+// written without an error type, as the only throwing function the program holds as `any` (#5444).
+type Holder = { each: () => Generator<number> };
+
+function main(): void {
+  const h: Holder = { each: function* () {} };
+  const a: any = h;
+  a.each = function* (): Generator<number> {
+    yield 1;
+    throw new Error("each");
+  };
+  try {
+    for (const v of h.each()) console.log(v);
+  } catch (e) {
+    console.log("caught " + String(e));
+  }
+}
+
+main();

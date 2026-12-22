@@ -173,22 +173,18 @@ impl FnCx<'_, '_> {
                 let default: Vec<_> = vo.into_iter().chain(ts).collect();
                 // Without a `toString` of its own, `Object.prototype.toString` writes it first
                 // for `"string"`.
-                let string_chain = match inherited {
+                let s = match inherited {
                     true => {
                         let v = ty::Any::of(read.clone());
-                        hooks::any_text(v, ty::Str::of(at())).ast(span)
+                        let text = hooks::any_text(v, ty::Str::of(at())).ast(span);
+                        self.prim_value(&text, any)
                     }
-                    false => self.prim_chain(&string, false, &read, span),
+                    false => self.prim_chain(&string, false, &read, any, span),
                 };
-                let default_chain = self.prim_chain(&default, inherited, &read, span);
+                let d = self.prim_chain(&default, inherited, &read, any, span);
                 if string == default && !inherited {
-                    let h = self.expr(&default_chain, None, Want::Move);
-                    return self.coerce(h, any);
+                    return d;
                 }
-                let s = self.expr(&string_chain, None, Want::Move);
-                let s = self.coerce(s, any);
-                let d = self.expr(&default_chain, None, Want::Move);
-                let d = self.coerce(d, any);
                 let is_string = synth(
                     ast::ExprKind::Binary {
                         op: ast::BinaryOp::StrictEq,
@@ -209,39 +205,74 @@ impl FnCx<'_, '_> {
                 return self.mk(kind, any, span);
             }
         };
-        let h = self.expr(&e, None, Want::Move);
+        self.prim_value(&e, any)
+    }
+
+    /// `e` as an `any`.
+    fn prim_value(&mut self, e: &ast::Expr, any: TyId) -> hir::Expr {
+        let h = self.expr(e, None, Want::Move);
         self.coerce(h, any)
     }
 
     /// The methods `ms` tried in turn on `read` (each with whether its result type is a
-    /// primitive), then `Object.prototype.toString` when `inherited`.
+    /// primitive), then `Object.prototype.toString` when `inherited`: an `any`. All in the
+    /// hook's own body, so the `TypeError` of an object result is one the hook throws.
     fn prim_chain(
         &mut self,
         ms: &[(&str, bool)],
         inherited: bool,
         read: &ast::Expr,
+        any: TyId,
         span: Span,
-    ) -> ast::Expr {
+    ) -> hir::Expr {
+        let at = || ty::Str::of(ident("at", span));
         let Some((&(name, primitive), rest)) = ms.split_first() else {
-            let v = ty::Any::of(read.clone());
-            return hooks::any_text(v, ty::Str::of(ident("at", span))).ast(span);
+            let text = hooks::any_text(ty::Any::of(read.clone()), at()).ast(span);
+            return self.prim_value(&text, any);
         };
         let c = method0(read.clone(), name, span);
         if primitive {
-            return c;
+            return self.prim_value(&c, any);
         }
         if rest.is_empty() && !inherited {
-            return hooks::any_prim_keep(ty::Any::of(c), ty::Str::of(ident("at", span))).ast(span);
+            let keep = hooks::any_prim_keep(ty::Any::of(c), at()).ast(span);
+            return self.prim_value(&keep, any);
         }
-        let next = self.prim_chain(rest, inherited, read, span);
-        let arrow = ast::ExprKind::Arrow {
-            type_params: vec![],
-            params: vec![],
-            ret: None,
-            throws: None,
-            body: ast::ArrowBody::Expr(Box::new(next)),
-            is_async: false,
-        };
-        hooks::any_prim_then(ty::Any::of(c), ty::Func::of(synth(arrow, span))).ast(span)
+        let r = self.prim_value(&c, any);
+        self.with_temp("<result>", r, span, span, |lw, r| {
+            let object = lw.expr(&holds_object(r), None, Want::Move);
+            let next = lw.prim_chain(rest, inherited, read, any, span);
+            let kept = lw.expr(r, None, Want::Move);
+            let kind = H::If {
+                cond: Box::new(object),
+                then: Box::new(next),
+                els: Box::new(kept),
+            };
+            lw.mk(kind, any, span)
+        })
     }
+}
+
+/// `typeof r === "function" || (typeof r === "object" && r !== null)`.
+fn holds_object(r: &ast::Expr) -> ast::Expr {
+    let binary = |op, lhs, rhs| {
+        let (lhs, rhs) = (Box::new(lhs), Box::new(rhs));
+        synth(ast::ExprKind::Binary { op, lhs, rhs }, r.span)
+    };
+    let is = |tag: &str| {
+        let of = ast::ExprKind::Unary {
+            op: ast::UnaryOp::TypeOf,
+            expr: Box::new(r.clone()),
+        };
+        let tag = ast::ExprKind::Lit(ast::Lit::Str(tag.into()));
+        binary(
+            ast::BinaryOp::StrictEq,
+            synth(of, r.span),
+            synth(tag, r.span),
+        )
+    };
+    let null = synth(ast::ExprKind::Lit(ast::Lit::Null), r.span);
+    let some = binary(ast::BinaryOp::StrictNotEq, r.clone(), null);
+    let object = binary(ast::BinaryOp::And, is("object"), some);
+    binary(ast::BinaryOp::Or, is("function"), object)
 }

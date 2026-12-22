@@ -64,9 +64,9 @@ export class Bits {
 
   /**
    * The next symbol of the prefix code whose lookup table starts at `table[at]` (prefix.velt).
-   * Always inlined: the command loop's distance codes call it through fields of the decoder's
-   * state (`s.br.symbol(s.tables, …)`), and a call of it left out of line takes a reference to
-   * both for each code: it is not a quiet function, as `fill` hands its buffer field to a vector
+   * Always inlined: the block switches of the command loop (header.velt) call it through fields of
+   * the decoder's state (`s.br.symbol(s.tables, …)`), and a call of it left out of line takes a
+   * reference to both: it is not a quiet function, as `fill` hands its buffer field to a vector
    * load. `fill` stays a call: it runs at most once per 15 bits, and inlining it too costs the
    * loop more registers than it saves.
    */

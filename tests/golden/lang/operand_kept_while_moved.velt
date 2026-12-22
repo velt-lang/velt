@@ -1,0 +1,231 @@
+// An operand held while a later one gives the same value away: an indexed array, the left side of an
+// operator, a receiver (#5467).
+class C {
+  v = [1, 2, 3];
+  s: string = "s".repeat(30);
+  n = 5;
+  next: C | null = null;
+}
+
+function drop(c: C): number {
+  const k: C[] = [c];
+  k.length = 0;
+  const z = new C();
+  z.n = 9;
+  return z.n - 8;
+}
+
+function eat(a: number[]): number {
+  const k: number[][] = [a];
+  k.length = 0;
+  const z = [9, 9, 9];
+  return z.length - 2;
+}
+
+function eats(s: string): string {
+  const k: string[] = [s];
+  k.length = 0;
+  return "Q".repeat(30);
+}
+
+function fresh(c: C): C {
+  const k: C[] = [c];
+  k.length = 0;
+  return new C();
+}
+
+function freshA(c: number[]): number[] {
+  const k: number[][] = [c];
+  k.length = 0;
+  return [1, 2, 3];
+}
+
+type U = { k: "a"; c: C } | { k: "b"; n: number };
+
+function dropU(u: U): number {
+  const k: U[] = [u];
+  k.length = 0;
+  const z = new C();
+  z.n = 9;
+  return z.n;
+}
+
+function main(): void {
+  {
+    const xs = [1, 2, 3];
+    xs[eat(xs)] += 1;
+    console.log("done");
+  }
+  {
+    const xs = [1, 2, 3];
+    xs[eat(xs)] = 1;
+    console.log("done");
+  }
+  {
+    const xs = [1, 2, 3];
+    xs[0] = eat(xs);
+    console.log("done");
+  }
+  {
+    const xs = [
+      [1, 2],
+      [3, 4],
+    ];
+    const e = (a: number[][]): number => {
+      const k: number[][][] = [a];
+      k.length = 0;
+      return 1;
+    };
+    console.log(xs[e(xs)][e(xs)]);
+  }
+  {
+    const c = new C();
+    console.log(c === fresh(c));
+  }
+  {
+    const c = [1, 2, 3];
+    console.log(c === freshA(c));
+  }
+  {
+    const s = "a".repeat(30);
+    console.log(s === eats(s));
+  }
+  {
+    const s = "a".repeat(30);
+    console.log(s < eats(s));
+  }
+  {
+    const s = "a".repeat(30);
+    console.log(s + eats(s));
+  }
+  {
+    const s = "a".repeat(30);
+    console.log(`${s}-${eats(s)}`);
+  }
+  {
+    const s = "a".repeat(30);
+    console.log(s.startsWith(eats(s)));
+  }
+  {
+    const c = new C();
+    console.log(c.s + drop(c));
+  }
+  {
+    const c = new C();
+    console.log(c.v[drop(c)]);
+  }
+  {
+    const c = new C();
+    c.v[drop(c)] = 8;
+    console.log("done");
+  }
+  {
+    const c = new C();
+    console.log(c.v.length + drop(c), c.n);
+  }
+  {
+    const c = new C();
+    console.log(c.n + drop(c));
+  }
+  {
+    const c = new C();
+    console.log([c.s, drop(c)].join());
+  }
+  {
+    const c = new C();
+    console.log({ s: c.s, n: drop(c) }.s);
+  }
+  {
+    const u: U = { k: "a", c: new C() };
+    switch (u.k) {
+      case "a":
+        console.log(dropU(u) + u.c.s.length);
+        break;
+      default:
+        console.log("b");
+    }
+  }
+  {
+    const u: U = { k: "a", c: new C() };
+    if (u.k === "a") {
+      const { c } = u;
+      console.log(dropU(u), c.s);
+    }
+  }
+  {
+    const xs = ["p".repeat(30), "q".repeat(30)];
+    const e = (a: string[]): number => {
+      const k: string[][] = [a];
+      k.length = 0;
+      return 1;
+    };
+    for (const x of xs) {
+      console.log(e(xs), x);
+    }
+  }
+  {
+    const xs = ["p".repeat(30), "q".repeat(30)];
+    const e = (a: string[]): number => {
+      const k: string[][] = [a];
+      k.length = 0;
+      return 1;
+    };
+    const [x, y] = xs;
+    console.log(e(xs), x, y);
+  }
+  {
+    const c = new C();
+    const r = drop(c) > 0 && c.s.length > 0;
+    console.log(r);
+  }
+  {
+    const c = new C();
+    c.next = fresh(c);
+    console.log("done");
+  }
+  {
+    const c = new C();
+    c.n += drop(c);
+    console.log("done");
+  }
+  {
+    const c = new C();
+    c.s += drop(c);
+    console.log("done");
+  }
+  {
+    const c = new C();
+    console.log("s" in c, c instanceof C, drop(c));
+  }
+  {
+    const c = new C();
+    console.log(c.v.map((x) => x + drop(c)).join());
+  }
+  {
+    const c = new C();
+    console.log(
+      (() => {
+        const n = drop(c);
+        return c.s + n;
+      })(),
+    );
+  }
+  {
+    const c = new C();
+    console.log(((a: C, n: number) => a.s + n)(c, drop(c)));
+  }
+  {
+    const c = new C();
+    console.log(c.s.slice(drop(c), 9));
+  }
+  {
+    const c = new C();
+    console.log(c.v.indexOf(3, drop(c)));
+  }
+  {
+    const c = new C();
+    console.log((drop(c) ? c : c).s);
+  }
+}
+
+main();

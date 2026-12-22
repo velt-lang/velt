@@ -81,6 +81,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             asyncx: None,
             lazy_call: false,
             lazy_returns: vec![],
+            awaited_call: false,
+            awaited_result: None,
             view_widen: false,
             retain_hops: false,
             pending_borrows: vec![],

@@ -24,8 +24,10 @@ mod any_added_props;
 mod any_args;
 mod any_array_proto;
 mod any_await;
+mod any_awaited;
 mod any_borrowed;
 mod any_builtin;
+mod any_call_field;
 mod any_cast_lacks;
 mod any_checks;
 mod any_delete;
@@ -209,6 +211,7 @@ mod proxy_write;
 mod quiet;
 mod rc;
 mod receiver;
+mod record_routed;
 mod record_view;
 mod record_view_drop;
 mod record_view_own;
@@ -438,6 +441,10 @@ struct FnLower<'c, 'h> {
     lazy_call: bool,
     /// The return values of this synchronous function left unstarted (async_fn/lazy_return.rs).
     lazy_returns: Vec<*const hir::Expr>,
+    /// The next call through `any` lowered is awaited at once, and, in its slot, whether the call
+    /// is (any_awaited.rs).
+    awaited_call: bool,
+    awaited_result: Option<Operand>,
     /// The next promise conversion lowered is an operand's before a later one that awaits: its
     /// wrapper awaits a view of the promise (async_fn/widen.rs, all_early.rs `converted_early`).
     view_widen: bool,

@@ -1,0 +1,17 @@
+// A method taking a record, called through an `any` holding an object by an interface; the record
+// it writes to is the argument itself (#5483).
+interface U {
+  use(o: Record<string, unknown>): boolean;
+}
+
+class Im implements U {
+  use(o: Record<string, unknown>): boolean {
+    o.seen = 1;
+    return o.server === false;
+  }
+}
+
+const u: U = new Im();
+const a: any = { u };
+const arg = { server: false, seen: 0 };
+console.log(a.u.use(arg), arg.seen);

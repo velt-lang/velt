@@ -28,9 +28,9 @@
 //! value to `any` and writes it to the source. Before, only a proxy got a view there, and any
 //! other object a copy that writes through the record never reached.
 //!
-//! **Proxies.** A proxy held as a record is a view whose source is the `Proxy`, so each of these
-//! runs its traps, and a symbol key too. No view type is proxiable (proxy_typed.rs): a record is
-//! never a tagged pointer.
+//! **Proxies.** A proxy held as a record is a view whose source is the `Proxy`: each of these runs
+//! its traps, a symbol key too. What one throws here ends the process: the program's own code runs
+//! them at the operation (record_routed.rs, #5424). No view type is proxiable (proxy_typed.rs).
 //!
 //! **Identity.** An object has at most one live view per record type: std's table of views
 //! (rt_abi.md "Views") keeps it with the array views, keyed by the object's address with bit 0
@@ -403,17 +403,17 @@ impl FnLower<'_, '_> {
     }
 
     /// The `any` at `got` (owned) a view's source gave, as the `V | undefined` of type `ty`
-    /// (unsubstituted) a read is.
+    /// (unsubstituted) a read is, registered as a call's result is (else it leaked, #5303).
     fn view_value(&mut self, got: Place, ty: TyId) -> Operand {
-        // `V | undefined` at `V = any`: an option holding the `any` the hook gives (an `any`
-        // holding `undefined` reads as `undefined` too).
+        // At `V = any`, an option holding the `any` (one holding `undefined` reads as it too).
         let st = self.sub(ty);
         let any = self.cx.any_ty();
         if st == any {
-            return Operand::Copy(got);
+            return self.own_value(Operand::Copy(got), any);
         }
         if !matches!(self.cx.kind(st), TyKind::Option(v, _) if v == any) {
-            return self.any_unbox(&got, any, st);
+            let v = self.any_unbox(&got, any, st);
+            return self.own_value(v, st);
         }
         let some = Operand::Const(Const::Bool(true), Ty::Bool);
         self.build_agg(st, vec![some, Operand::Copy(got)])

@@ -83,6 +83,7 @@ fn warm_inner(
             jit: scope.jit,
             std_stubs: false,
             check_only: false,
+            make_std_known: false,
         };
         let t = Instant::now();
         match reparsed(sess, kept, cold_files, &edited, sema_opts) {
