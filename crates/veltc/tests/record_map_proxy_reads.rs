@@ -66,9 +66,26 @@ fn map_drops(vir: &str, name: &str) -> usize {
         .count()
 }
 
+/// [`SRC`] with a record two owners hold: records are counted too, as in sigx.
+fn counted_src() -> String {
+    format!("{SRC}const same = r;\nsame.k3 = 3;\nconsole.log(Object.keys(r).length, same === r);\n")
+}
+
 #[test]
 fn a_record_reads_a_proxiable_map_once_per_write_and_walk_start() {
-    let v = vir(SRC);
+    at_most_one_drop(SRC);
+}
+
+/// Where records are counted, a read of the map is one through a counted object, and the test
+/// `this.entries != null` took a share of it for its arms: a count change and a drop call more
+/// per test, though no arm reads what was tested.
+#[test]
+fn a_counted_record_tests_its_map_without_a_share() {
+    at_most_one_drop(&counted_src());
+}
+
+fn at_most_one_drop(src: &str) {
+    let v = vir(src);
     for name in [
         "Symbol_28recordSet_29_T",
         "Symbol_28recordKeyWalk_29_T",
