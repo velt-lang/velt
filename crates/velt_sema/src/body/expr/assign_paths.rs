@@ -473,6 +473,75 @@ impl crate::body::FnCx<'_, '_> {
         }
     }
 
+    /// Element target `t` of an assignment used as a value, with its array or record bound first
+    /// when an index or `value` has an effect that may put another one in its place
+    /// (`(xs[0] = swap())`): the target is read again after the assignment, in the object it
+    /// wrote into, which JavaScript fixes first.
+    pub(super) fn bind_replaceable(
+        &mut self,
+        t: ast::Expr,
+        value: &ast::Expr,
+        stmts: &mut Vec<hir::Stmt>,
+    ) -> ast::Expr {
+        if self.replaces_nothing(value) && pure_indexes(&t) {
+            return t;
+        }
+        let ast::ExprKind::Index {
+            object,
+            index,
+            more,
+            optional,
+        } = &t.kind
+        else {
+            return t;
+        };
+        if !is_plain_path(object) || is_hoisted(object) || self.never_replaced(object) {
+            return t;
+        }
+        let shared = self.peek_ty(object).is_some_and(|ty| {
+            matches!(self.cx.ty.kind(ty), TyKind::Array(_)) || self.record_args(ty).is_some()
+        });
+        if !shared {
+            return t;
+        }
+        let kind = ast::ExprKind::Index {
+            object: Box::new(self.bind_hoisted(object, stmts)),
+            index: index.clone(),
+            more: more.clone(),
+            optional: *optional,
+        };
+        ast::Expr { kind, ..t }
+    }
+
+    /// Does `value` run nothing that may assign a variable or a field: a pure value, or one
+    /// assigned to an array's elements (`a[0] = a[1] = 0`)?
+    fn replaces_nothing(&mut self, value: &ast::Expr) -> bool {
+        let ast::ExprKind::Assign { target, value, .. } = &strip_parens(value).kind else {
+            return is_pure_value(value);
+        };
+        let ast::ExprKind::Index { object, .. } = &strip_parens(target).kind else {
+            return false;
+        };
+        let ty = self.peek_ty(object).filter(|_| is_pure_place(target));
+        ty.is_some_and(|t| matches!(self.cx.ty.kind(t), TyKind::Array(_)))
+            && self.replaces_nothing(value)
+    }
+
+    /// Does path `e` name the same object whatever runs: `this`, or a `const`?
+    fn never_replaced(&mut self, e: &ast::Expr) -> bool {
+        let e = strip_parens(e);
+        if !matches!(e.kind, ast::ExprKind::Ident(_)) {
+            return matches!(e.kind, ast::ExprKind::This);
+        }
+        let mark = self.cx.diags.len();
+        let h = self.expr(e, None, Want::Borrow);
+        self.cx.diags.truncate(mark);
+        match h.kind {
+            H::Global(d) => self.cx.global(d).is_some_and(|g| !g.mutable),
+            _ => self.const_local(&h),
+        }
+    }
+
     /// [`Self::bind_effects`] of the object of a member or element: a root that is not a
     /// variable or `this` is bound itself.
     /// `p!` and `p as T` keep their form around `p` bound: they name the place `p` names, and a
@@ -538,6 +607,31 @@ pub(super) fn pure_indexes(e: &ast::Expr) -> bool {
             more,
             ..
         } => is_pure_value(index) && more.iter().all(is_pure_value) && pure_indexes(object),
+        _ => true,
+    }
+}
+
+/// Does every index of `e` read variables and literals only? One read from an object
+/// (`q[q.length]`, `a[a[0]]`) may be another one after a write into `e`.
+pub(super) fn fixed_indexes(e: &ast::Expr) -> bool {
+    fn fixed(k: &ast::Expr) -> bool {
+        match &strip_parens(k).kind {
+            ast::ExprKind::Lit(_) | ast::ExprKind::Ident(_) | ast::ExprKind::This => true,
+            ast::ExprKind::Unary { expr, .. } => fixed(expr),
+            ast::ExprKind::Binary { lhs, rhs, .. } => fixed(lhs) && fixed(rhs),
+            _ => false,
+        }
+    }
+    match &strip_parens(e).kind {
+        ast::ExprKind::Member { object, .. }
+        | ast::ExprKind::NonNull(object)
+        | ast::ExprKind::Cast { expr: object, .. } => fixed_indexes(object),
+        ast::ExprKind::Index {
+            object,
+            index,
+            more,
+            ..
+        } => fixed(index) && more.iter().all(fixed) && fixed_indexes(object),
         _ => true,
     }
 }
