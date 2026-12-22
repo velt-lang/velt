@@ -9,9 +9,55 @@ use super::{BuildError, BuildOptions, CheckScope};
 
 /// Is a check by units or the oracle's whole-std mode asked for?
 pub(crate) fn wanted() -> bool {
-    ["VELT_STD_SUMMARY_EAGER", "VELT_UNITS"]
-        .iter()
-        .any(|v| std::env::var_os(v).is_some())
+    std::env::var_os("VELT_STD_SUMMARY_EAGER").is_some() || by_units()
+}
+
+/// Is every check and build asked to go by units (`VELT_UNITS` set, but to `auto`)?
+pub(crate) fn by_units() -> bool {
+    std::env::var_os("VELT_UNITS").is_some_and(|v| v != "auto")
+}
+
+/// Is `velt check` asked to go by units where a unit of std on disk serves it
+/// (`VELT_UNITS=auto`, [`auto_units`])?
+pub(crate) fn auto() -> bool {
+    std::env::var_os("VELT_UNITS").is_some_and(|v| v == "auto")
+}
+
+/// The directories that keep std's unit, those of the units made on this machine first:
+/// `VELT_UNITS_DISK` alone when it is set; otherwise the build cache's (none with the cache off),
+/// then the toolchain's ([`SHIPPED`]).
+pub(crate) fn units_dirs() -> Vec<PathBuf> {
+    if let Some(dir) = std::env::var_os("VELT_UNITS_DISK") {
+        return vec![PathBuf::from(dir)];
+    }
+    let Some(root) = crate::build_cache::root() else {
+        return vec![];
+    };
+    let mut dirs = vec![velt_build_cache::Cache::new(&root, u64::MAX).own_dir("std-unit")];
+    let std = velt_loader::std_root().and_then(|std| std::fs::canonicalize(std).ok());
+    dirs.extend(std.and_then(|std| Some(std.parent()?.join(SHIPPED))));
+    dirs
+}
+
+/// Where a toolchain carries std's unit (`velt cache std-unit`), below its prefix.
+const SHIPPED: &str = "lib/std-unit";
+
+/// The scope of a `velt check` with [`auto`]: by units when a unit of std is on disk, which
+/// [`load`] or the check may still refuse for the whole-program check `scope` is (another std,
+/// target or compiler, a damaged file, a program that shapes std). It never makes one: `velt
+/// cache warm` does. Whichever check runs, it says the same.
+pub(crate) fn auto_units(scope: CheckScope) -> CheckScope {
+    velt_sema::units_auto(units_dirs());
+    if !velt_sema::units_kept_any() {
+        return scope;
+    }
+    CheckScope {
+        eager_std: true,
+        units: true,
+        std_stubs: true,
+        whole: Some(Box::new(scope.clone())),
+        ..scope
+    }
 }
 
 /// `scope` with every std file, each std definition checked whether or not the program reaches
@@ -67,7 +113,7 @@ pub(crate) fn for_units(
 /// whole-program check ([`CheckScope::whole`]): std's unit is made by `velt cache warm`, or ships
 /// with the toolchain.
 pub(crate) fn making() -> bool {
-    std::env::var_os("VELT_UNITS_MAKE").is_some_and(|v| v != "0")
+    !auto() && std::env::var_os("VELT_UNITS_MAKE").is_some_and(|v| v != "0")
 }
 
 /// The scope a check by units is checked with instead when std's unit can't serve it: with all of
@@ -126,7 +172,9 @@ pub(crate) fn load(
     let unserved = scope.std_stubs && !sess.stubbed && scope.whole.is_some() && !making();
     sess.units_unserved = unserved.then_some(before.0);
     if unserved {
-        eprintln!("velt-units: no std unit on disk for these std sources: checked whole-program");
+        velt_sema::units_say(format_args!(
+            "no std unit on disk for these std sources: checked whole-program"
+        ));
     }
     if sess.stubbed || !scope.std_stubs || unserved {
         return Ok(loaded);
