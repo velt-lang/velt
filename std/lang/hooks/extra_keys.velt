@@ -68,6 +68,24 @@ export function extraFrom(src: any): ExtraKeys {
  * -2 for one of the source's, -1 for none.
  */
 export function extraIndex(e: ExtraKeys, key: string): i64 {
+  const i = written(e, key);
+  return i === -2 && !(key in e.src) ? -1 : i;
+}
+
+/**
+ * `extraIndex` for a read: -1 also for a key of the source's that holds `undefined`, so that a
+ * program that never asks with `in` needs none of what answers it.
+ */
+export function extraFind(e: ExtraKeys, key: string): i64 {
+  const i = written(e, key);
+  return i === -2 && e.src[key] === undefined ? -1 : i;
+}
+
+/**
+ * The index of `key` among the keys written, -1 for one deleted or where there is no source, or
+ * -2: the source tells.
+ */
+function written(e: ExtraKeys, key: string): i64 {
   const list = e.list;
   if (list !== null) {
     const i = indexIn(list.names, key);
@@ -78,7 +96,7 @@ export function extraIndex(e: ExtraKeys, key: string): i64 {
       return -1;
     }
   }
-  return e.src !== undefined && key in e.src ? -2 : -1;
+  return e.src === undefined ? -1 : -2;
 }
 
 /** A share of the value of key `key` of `e`, at `i` (`extraIndex`). */

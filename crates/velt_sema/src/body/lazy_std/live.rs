@@ -788,6 +788,7 @@ mod roots;
 pub(super) use constructs::def_name;
 use constructs::{demanded_for, evaluate, format_bit, hook_class};
 pub(crate) use constructs::{too_late, Assumed};
+pub(crate) use extra_keys::has_keyed_types;
 use impls::live_impls;
 use roots::seed;
 use roots::{kind_bit, DYNAMIC};
