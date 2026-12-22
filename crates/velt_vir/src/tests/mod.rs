@@ -51,6 +51,7 @@ mod m2_values;
 mod m3_async;
 mod m3_state;
 mod m3_tasks;
+mod match_shares;
 mod member_slots;
 mod module_append;
 mod mutex_held;

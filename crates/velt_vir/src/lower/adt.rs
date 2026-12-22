@@ -50,7 +50,14 @@ impl FnLower<'_, '_> {
         let spread = plan.map(|p| self.spread_word(&p, fields, ty));
         // A `presence` field given `FieldAbsent` is `null` with its flag clear; any other value
         // sets the flag (the flags are stored after the fields, `Cx::presence_slot`).
-        let mut ops = self.consume_each(fields);
+        let mut ops = match self.unread_set_fn(ty) {
+            true => {
+                let mut ops = self.consume_each(&fields[..fields.len() - 1]);
+                ops.push(unit());
+                ops
+            }
+            false => self.consume_each(fields),
+        };
         for (i, f) in fields.iter().enumerate() {
             if self.cx.presence_slot(ty, i as u32).is_some() {
                 let absent = matches!(
@@ -396,6 +403,9 @@ impl FnLower<'_, '_> {
         {
             return self.undefined_array_to_dyn(v, cty, (ty, impl_index));
         }
+        if self.cx.is_any_impl(impl_index) && self.cx.is_overload_set(cty) {
+            return self.set_as_any(v, cty);
+        }
         self.value_to_dyn(v, cty, ty, impl_index)
     }
 
@@ -434,12 +444,11 @@ impl FnLower<'_, '_> {
         let data = if self.cx.is_class(cty) || self.cx.boxed(cty) {
             v
         } else {
-            let vt = self.cx.ty(cty);
-            let b = self.dyn_box_alloc(cty);
-            let bp = self.operand_place(b.clone(), Ty::Ptr);
-            self.store(proj(&bp, Proj::Deref(vt)), v);
+            let b = self.dyn_box_new(v, cty);
             if self.cx.is_any_impl(impl_index) && self.fn_props(cty) {
                 // A declared function held as `any` is one function (any_fn_props.rs).
+                let vt = self.cx.ty(cty);
+                let bp = self.operand_place(b.clone(), Ty::Ptr);
                 self.fn_identity_into(&proj(&bp, Proj::Deref(vt)));
             }
             b

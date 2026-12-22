@@ -82,6 +82,7 @@ fn fixpoint(
     // Errors found while patching, reported in definition order (not visiting order).
     let mut errors = vec![];
     let mut changed = vec![];
+    let disposes = super::exclusive::Disposes::default();
     // Bodies are revisited only after a real mode change, and modes only grow, so this ends
     // after a few visits per body; the cap only stops a runaway loop (an ICE).
     let (mut visits, cap) = (0, 64 * fns.len() + 10_000);
@@ -109,7 +110,7 @@ fn fixpoint(
             let borrowed = super::fn_values::borrowed_fn_locals(cx, d, f);
             let patched =
                 super::patch::patch_calls(cx, &mut f.body.block, &borrowed, &mut reported);
-            let inferred = infer_body(cx, d, f, &mut flipped) | patched;
+            let inferred = infer_body(cx, d, f, &disposes, &mut flipped) | patched;
             forced = super::kept_fns::force_roots(cx, d, f);
             inferred
         });
@@ -249,7 +250,13 @@ fn through_class(cx: &Ctx, e: &Expr) -> bool {
 
 /// Infers `d`'s modes from its body `f`. `flipped`: whether a borrowed binding became a move,
 /// which only the next visit's `moved_roots` sees.
-fn infer_body(cx: &mut Ctx, d: DefId, f: &mut FnDef, flipped: &mut bool) -> bool {
+fn infer_body(
+    cx: &mut Ctx,
+    d: DefId,
+    f: &mut FnDef,
+    disposes: &super::exclusive::Disposes,
+    flipped: &mut bool,
+) -> bool {
     let soft: FxHashSet<Span> = cx.fn_info(d).soft_moves.iter().copied().collect();
     let (mut moved, assigned) = moved_roots(cx, &f.body.block, &soft);
     // Parameters that must own their closure (`super::kept_fns`).
@@ -259,6 +266,8 @@ fn infer_body(cx: &mut Ctx, d: DefId, f: &mut FnDef, flipped: &mut bool) -> bool
             .map(|p| p.local)
             .filter(|l| cx.kept_fns.forced.contains(&(d, *l))),
     );
+    // A param only moved into a cursor `let` stays borrowed (`exclusive::cursor_params`).
+    let cursor_roots = super::exclusive::cursor_param_moves(cx, disposes, f);
     let mut changed = false;
     let fixed = cx.fn_info(d).fixed_modes;
     let has_this = cx.fn_info(d).this.is_some();
@@ -268,7 +277,12 @@ fn infer_body(cx: &mut Ctx, d: DefId, f: &mut FnDef, flipped: &mut bool) -> bool
     let first = f.captures.len();
     for (i, p) in f.params.iter().enumerate().skip(first) {
         let borrowed = matches!(p.mode, PassMode::Borrow | PassMode::BorrowMut);
-        if fixed || !borrowed || !moved.contains(&p.local) || (ctor && has_this && i == 0) {
+        if fixed
+            || !borrowed
+            || !moved.contains(&p.local)
+            || cursor_roots.contains(&p.local)
+            || (ctor && has_this && i == 0)
+        {
             continue;
         }
         // The HIR params keep their checked modes until `sync_params`: only a change of the

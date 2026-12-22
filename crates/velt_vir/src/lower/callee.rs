@@ -320,8 +320,10 @@ impl FnLower<'_, '_> {
             // A function value read from a holder another reference reaches (a field of a
             // counted object, an element, a shared cell): the call may replace it there
             // (`this.f = …` in the function itself), which would drop its environment while it
-            // runs. It runs on a share instead, dropped after the statement.
-            false if self.callee_replaceable(f) => {
+            // runs. It runs on a share instead, dropped after the statement. So does one whose
+            // holder nothing else reaches when an argument hands the holder on or replaces the
+            // function (`t.cb(t)`, `t.cb(swap(t))`).
+            false if self.callee_replaceable(f) || self.callee_handed(f, args) => {
                 let v = self.expr(f);
                 let s = self.share_value(v, fty);
                 self.own_value(s, fty)
@@ -408,6 +410,33 @@ impl FnLower<'_, '_> {
             }
             K::UnwrapSome(base, _) | K::UnwrapVariant { expr: base, .. } | K::Downcast(base) => {
                 self.callee_replaceable(base)
+            }
+            _ => false,
+        }
+    }
+
+    /// May the arguments `args` replace the function value `f` in the field or element it is read
+    /// from, or hand its holder to the function, which may (`t.cb(t)`, #5475)? For a holder no
+    /// other reference reaches ([`callee_replaceable`](Self::callee_replaceable) tells). An
+    /// argument that leads to the holder, or to what holds the holder, leads to the function too,
+    /// so one whose type reaches no function (`h.cmp(a, b)` of two records) hands nothing on.
+    fn callee_handed(&mut self, f: &hir::Expr, args: &[hir::Expr]) -> bool {
+        self.in_holder(f)
+            && args.iter().any(|a| {
+                let ty = self.sub(a.ty);
+                self.cx.reaches_fn(ty) || self.reaches_objects(a)
+            })
+    }
+
+    /// Is the function value `f` read from a field or an element, or through a name bound to one
+    /// (`t.cb?.(t)`)?
+    fn in_holder(&self, f: &hir::Expr) -> bool {
+        use hir::ExprKind as K;
+        match &f.kind {
+            K::Field { .. } | K::Index { .. } => true,
+            K::Local(l, _) => self.ref_bindings.contains(l),
+            K::UnwrapSome(base, _) | K::UnwrapVariant { expr: base, .. } | K::Downcast(base) => {
+                self.in_holder(base)
             }
             _ => false,
         }

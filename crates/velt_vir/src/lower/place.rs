@@ -52,6 +52,9 @@ impl FnLower<'_, '_> {
     ) -> Operand {
         let bty = self.sub(base.ty);
         let write = std::mem::take(&mut self.owner_write);
+        if self.cx.is_set_fn(bty, index) {
+            return self.set_fn_read(base, bty);
+        }
         self.cx.note_proxy_read(bty, index);
         if self.cx.proxiable(bty) {
             return match self.is_unit_field(bty, index) {
@@ -117,6 +120,11 @@ impl FnLower<'_, '_> {
             let fty = self.cx.member_ty(bty, index);
             self.own_rest(bp, bty, Rc::new(moved_field_pat(index, bty)));
             self.own_place(p.clone(), fty);
+        } else if mode == UseMode::Move && self.in_temp(&p) {
+            // Out of a part of one (`f().a.b`): the rest is dropped with the temporary.
+            let fty = self.cx.member_ty(bty, index);
+            let v = self.take_part(p, fty);
+            return self.own_value(v, fty);
         }
         Operand::Copy(p)
     }
@@ -360,6 +368,13 @@ impl FnLower<'_, '_> {
             None => {
                 if self.take_temp(p) {
                     self.own_place(payload.clone(), pty);
+                } else if self.in_temp(p) {
+                    // An option or union in a part of a temporary (`f().a!`), as one in a local.
+                    let vt = self.cx.ty(pty);
+                    let out = self.copy_to_temp(Operand::Copy(payload.clone()), vt);
+                    let ot = self.vty(inner.ty);
+                    self.zero_slot(p, ot);
+                    return Some(self.own_value(Operand::Copy(Place::local(out)), pty));
                 }
             }
         }

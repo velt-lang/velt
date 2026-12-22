@@ -6,7 +6,8 @@
 # builds for wasm32-unknown-unknown; tests/golden/std/fs_dirents.velt lists a directory with its
 # entries' types, which std reads at offsets of each target's own `struct dirent` (the only run
 # of them on x86-64 macOS). Extra arguments are more targets to build and run the same
-# way (e.g. x86_64-unknown-linux-musl).
+# way (e.g. x86_64-unknown-linux-musl); this machine's architecture's musl target also builds with
+# `--static`.
 # release.yml runs it in debian:bookworm-slim and on macOS; scripts/smoke-clean.ps1 is the
 # Windows counterpart. Needs bash (for /dev/tcp: slim images have no curl).
 #
@@ -104,4 +105,15 @@ for target in "$@"; do
     step "--target $target (debug and release)"
     run_both "$target debug" --target "$target"
     run_both "$target release" --target "$target" --release
+    # `--static` is this machine's architecture's musl target: the same executable, with no
+    # dynamic loader named in it.
+    if [ "$target" = "$(uname -m)-unknown-linux-musl" ]; then
+        step "--static (release)"
+        run_both "--static release" --static --release
+        if grep -q 'ld-linux' "$work/http"; then
+            echo "the --static build of http_hello names a dynamic loader" >&2
+            exit 1
+        fi
+        echo "ok: --static is static"
+    fi
 done

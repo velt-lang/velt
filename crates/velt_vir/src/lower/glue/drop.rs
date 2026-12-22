@@ -484,10 +484,10 @@ impl FnLower<'_, '_> {
             self.drop_glue(Place::local(data), ty);
         } else if self.cx.shared_dyn_box(ty) {
             // A shared box (any_borrowed.rs): the last reference drops and frees it. The
-            // immortal `undefined` (`Cx::undefined_box`) has no count and is never freed.
+            // immortal `undefined` or `null` (`Cx::immortal_box`) has no count and is never freed.
             let vt = self.cx.ty(ty);
             let d = Operand::Copy(Place::local(data));
-            let skip = self.unless_undefined_box(d.clone(), ty);
+            let skip = self.unless_immortal_box(d.clone(), ty);
             self.release(d.clone(), |lw| {
                 let p = lw.deref_param(data, ty);
                 lw.drop_glue(p, ty);
@@ -499,9 +499,9 @@ impl FnLower<'_, '_> {
             }
         } else {
             let vt = self.cx.ty(ty);
-            // The immortal `undefined` (`Cx::undefined_box`) is never freed.
+            // The immortal `undefined` or `null` (`Cx::immortal_box`) is never freed.
             let d = Operand::Copy(Place::local(data));
-            let skip = self.unless_undefined_box(d, ty);
+            let skip = self.unless_immortal_box(d, ty);
             let p = self.deref_param(data, ty);
             self.drop_glue(p, ty);
             self.free(Operand::Copy(Place::local(data)), vt);

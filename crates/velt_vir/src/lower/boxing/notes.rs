@@ -159,6 +159,11 @@ impl Cx<'_> {
         self.facts.any_applies = true;
     }
 
+    /// Record that the function of overload set type `t` is held as `any`.
+    pub(in crate::lower) fn note_set_fn(&mut self, t: TyId) {
+        self.facts.set_fns.insert(t);
+    }
+
     /// Do closures need an identity of their own (see [`Boxing::fn_identity`])?
     pub(in crate::lower) fn fn_identity(&self) -> bool {
         self.boxing.fn_identity

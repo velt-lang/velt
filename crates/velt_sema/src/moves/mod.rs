@@ -11,6 +11,7 @@
 
 mod elements;
 mod expr;
+mod keeps;
 mod kept;
 mod loops;
 mod per_fn;
