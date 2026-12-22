@@ -15,6 +15,14 @@ export const TARGET: HelpRow = [
     "WebAssembly",
 ];
 
+export const STATIC: HelpRow = [
+  "--static",
+  "Linux: a static executable that loads no shared library (musl; needs the target pack, `velt " +
+    "target add x86_64-unknown-linux-musl` or aarch64): names resolve from /etc/hosts and " +
+    "/etc/resolv.conf only (no NSS modules: mDNS, LDAP users), and it cannot load native " +
+    "packages' shared libraries",
+];
+
 export const CPU: HelpRow = [
   "--cpu <name>",
   "baseline | x86-64-v2 (the x86_64 default) | x86-64-v3 | x86-64-v4 | native | a CPU " +
