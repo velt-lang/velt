@@ -76,7 +76,7 @@ pub fn ty(t: &TypeExpr) -> String {
             }
         }
         TypeExprKind::Array(t) => format!("{}[]", ty(t)),
-        TypeExprKind::Tuple(ts) => {
+        TypeExprKind::Tuple { elems: ts, .. } => {
             format!("[{}]", ts.iter().map(ty).collect::<Vec<_>>().join(", "))
         }
         TypeExprKind::Function {

@@ -1,0 +1,108 @@
+// check: no leaks
+// Each element type first and as the rest, read by position from a literal and through a view
+// of a tuple, also after the tuple changed (#4885). The output is Node's.
+interface Pt {
+  n: number;
+}
+
+class Cls {
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+}
+
+{
+  const lit: readonly [number, ...string[]] = [1, "x", "y"];
+  const tuple: [number, string] = [2, "y"];
+  const view: readonly [number, ...string[]] = tuple;
+  console.log(lit[0], lit[1], lit[2], view[0], view[1]);
+  tuple[0] = 1;
+  tuple[1] = "x";
+  console.log(view[0], view[1], [...view].length);
+}
+{
+  const lit: readonly [string, ...(string | undefined)[]] = ["s", undefined, "u"];
+  const tuple: [string, string | undefined] = ["t", "u"];
+  const view: readonly [string, ...(string | undefined)[]] = tuple;
+  console.log(lit[0], lit[1], lit[2], view[0], view[1]);
+  tuple[0] = "s";
+  tuple[1] = undefined;
+  console.log(view[0], view[1], [...view].length);
+}
+{
+  const lit: readonly ["a" | "b", ...(string | null)[]] = ["a", null, "c"];
+  const tuple: ["a" | "b", string | null] = ["b", "c"];
+  const view: readonly ["a" | "b", ...(string | null)[]] = tuple;
+  console.log(lit[0], lit[1], lit[2], view[0], view[1]);
+  tuple[0] = "a";
+  tuple[1] = null;
+  console.log(view[0], view[1], [...view].length);
+}
+{
+  const lit: readonly [number | null, ...boolean[]] = [null, true, false];
+  const tuple: [number | null, boolean] = [3, false];
+  const view: readonly [number | null, ...boolean[]] = tuple;
+  console.log(lit[0], lit[1], lit[2], view[0], view[1]);
+  tuple[0] = null;
+  tuple[1] = true;
+  console.log(view[0], view[1], [...view].length);
+}
+{
+  const lit: readonly [string | null | undefined, ...Pt[]] = [undefined, { n: 1 }, { n: 2 }];
+  const tuple: [string | null | undefined, Pt] = [null, { n: 2 }];
+  const view: readonly [string | null | undefined, ...Pt[]] = tuple;
+  console.log(lit[0], lit[1], lit[2], view[0], view[1]);
+  tuple[0] = undefined;
+  tuple[1] = { n: 1 };
+  console.log(view[0], view[1], [...view].length);
+}
+{
+  const lit: readonly [Pt, ...(Pt | null | undefined)[]] = [{ n: 3 }, null, { n: 5 }];
+  const tuple: [Pt, Pt | null | undefined] = [{ n: 4 }, { n: 5 }];
+  const view: readonly [Pt, ...(Pt | null | undefined)[]] = tuple;
+  console.log(lit[0], lit[1], lit[2], view[0], view[1]);
+  tuple[0] = { n: 3 };
+  tuple[1] = null;
+  console.log(view[0], view[1], [...view].length);
+}
+{
+  const lit: readonly [Pt | number, ...number[][]] = [{ n: 6 }, [1, 2], []];
+  const tuple: [Pt | number, number[]] = [7, []];
+  const view: readonly [Pt | number, ...number[][]] = tuple;
+  console.log(lit[0], lit[1], lit[2], view[0], view[1]);
+  tuple[0] = { n: 6 };
+  tuple[1] = [1, 2];
+  console.log(view[0], view[1], [...view].length);
+}
+{
+  const lit: readonly [number[] | null, ...string[]] = [[3], "x", "y"];
+  const tuple: [number[] | null, string] = [null, "y"];
+  const view: readonly [number[] | null, ...string[]] = tuple;
+  console.log(lit[0], lit[1], lit[2], view[0], view[1]);
+  tuple[0] = [3];
+  tuple[1] = "x";
+  console.log(view[0], view[1], [...view].length);
+}
+{
+  const lit: readonly [[number, string], ...Map<string, number>[]] = [
+    [1, "t"],
+    new Map([["k", 1]]),
+    new Map(),
+  ];
+  const tuple: [[number, string], Map<string, number>] = [[2, "v"], new Map()];
+  const view: readonly [[number, string], ...Map<string, number>[]] = tuple;
+  console.log(lit[0], lit[1], lit[2], view[0], view[1]);
+  tuple[0] = [1, "t"];
+  tuple[1] = new Map([["k", 1]]);
+  console.log(view[0], view[1], [...view].length);
+}
+{
+  const lit: readonly [Cls, ...(Pt | string | null)[]] = [new Cls(1), "w", { n: 8 }];
+  const tuple: [Cls, Pt | string | null] = [new Cls(2), { n: 8 }];
+  const view: readonly [Cls, ...(Pt | string | null)[]] = tuple;
+  console.log(lit[0], lit[1], lit[2], view[0], view[1]);
+  tuple[0] = new Cls(1);
+  tuple[1] = "w";
+  console.log(view[0], view[1], [...view].length);
+}

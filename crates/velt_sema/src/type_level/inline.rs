@@ -56,9 +56,11 @@ impl Ctx<'_> {
         if let TyOp::ErrSite(_) = o {
             return "never".to_string(); // As written: it throws nothing (`throws::vars`).
         }
+        let part = |k: u32| args.get(k as usize).map(|p| self.ty.kind(*p));
         let args: Vec<String> = args.iter().map(|t| self.display_in(*t, names)).collect();
         if let TyOp::TupleRest(k) = o {
-            return crate::tuple_rest::shown(&args, k);
+            let array = matches!(part(k), Some(TyKind::Array(_)));
+            return crate::tuple_rest::shown(&args, k, array);
         }
         let TyOp::Alias(a) = o else {
             if let TyOp::Inline(i) = o {
@@ -348,7 +350,9 @@ fn closed<'t>(t: &'t ast::TypeExpr, bound: &mut Vec<&'t str>) -> bool {
             known && args.iter().all(|a| closed(a, bound))
         }
         K::Array(e) | K::KeyOf(e) => closed(e, bound),
-        K::Tuple(ts) | K::Union(ts) | K::Intersection(ts) => ts.iter().all(|x| closed(x, bound)),
+        K::Tuple { elems: ts, .. } | K::Union(ts) | K::Intersection(ts) => {
+            ts.iter().all(|x| closed(x, bound))
+        }
         K::TemplateLiteral { types, .. } => types.iter().all(|x| closed(x, bound)),
         K::Indexed { object, key } => closed(object, bound) && closed(key, bound),
         K::Object(fs) => fs.iter().all(|f| closed(&f.ty, bound)),
@@ -398,7 +402,7 @@ pub(crate) fn names_in<'t>(t: &'t ast::TypeExpr, out: &mut Vec<&'t str>) {
         | K::TupleRest(e)
         | K::TupleOptional(e)
         | K::Construct { ty: e, .. } => add(e),
-        K::Tuple(ts) | K::Union(ts) | K::Intersection(ts) => ts.iter().for_each(add),
+        K::Tuple { elems: ts, .. } | K::Union(ts) | K::Intersection(ts) => ts.iter().for_each(add),
         K::Indexed { object, key } => {
             add(object);
             add(key);

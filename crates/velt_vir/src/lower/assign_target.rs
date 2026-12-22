@@ -158,7 +158,9 @@ impl FnLower<'_, '_> {
         };
         // An element of a `[X, ...A]` at a union of tuples is reached through a pointer to the
         // member's field (tuple_rest_union.rs): a root, like a view's field.
-        if self.proxy_field_root(e) || self.tuple_rest_union(base).is_some() {
+        // At an array `A` it is an element of an array (tuple_rest_array.rs).
+        let part = self.tuple_rest_union(base).is_some() || self.tuple_rest_array(base).is_some();
+        if self.proxy_field_root(e) || part {
             return (self.place_expr_with(e, pre), Vec::new());
         }
         let bty = self.sub(base.ty);

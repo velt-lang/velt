@@ -119,6 +119,9 @@ pub(crate) fn erase(
     for (t, _) in named.iter_mut() {
         *t = erase_ty(&mut cx.ty, &twins, &mut cache, *t);
     }
+    crate::array_rest::instances::check_one_entry(cx, &mut |ty, t| {
+        erase_ty(ty, &twins, &mut cache, t)
+    });
     let Ctx {
         ty,
         defs,

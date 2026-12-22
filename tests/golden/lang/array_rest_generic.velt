@@ -1,0 +1,47 @@
+// check: no leaks
+// `[X, ...A]` at an array `A` (#4885), by explicit type arguments and inferred from a tuple
+// with an array rest. The output is Node's.
+interface Ref<T> { get(): T }
+const ref = <T>(v: T): Ref<T> => ({ get: () => v });
+
+function head<X, A extends readonly unknown[]>(t: readonly [X, ...A]): X {
+  return t[0];
+}
+function len<A extends readonly unknown[]>(t: readonly [Ref<string>, ...A]): string {
+  return t[0].get() + t.length;
+}
+function pass<A extends readonly unknown[]>(t: readonly [string, ...A]): readonly [string, ...A] {
+  return t;
+}
+
+const xs: readonly [string, ...number[]] = ["h", 1, 2];
+console.log(head(xs), head<string, number[]>(xs), head<string, number[]>(["lit", 5]));
+
+const rs: readonly [Ref<string>, ...boolean[]] = [ref("r"), true, false];
+console.log(len(rs), len<boolean[]>([ref("s")]), len<boolean[]>([ref("z"), true]));
+
+const back = pass(xs);
+const [p, ...q] = back;
+console.log(p, q, back[0].length);
+
+const ss: readonly [string, ...string[]] = ["one", "two"];
+console.log(head(ss), pass(ss)[0], pass(ss)[1]);
+
+function second<A extends readonly unknown[]>(t: readonly [string, number, ...A]): number {
+  return t[1] + 1;
+}
+const ns: readonly [string, number, ...boolean[]] = ["n", 41, true];
+console.log(second(ns), head(ns));
+
+const tup: [string, number, number] = ["tup", 3, 4];
+console.log(head<string, number[]>(tup), pass<number[]>(tup).length);
+
+// `T` of an array rest inferred from an array literal's elements after the first ones.
+function count<X, T>(t: readonly [X, ...T[]]): number {
+  return t.length;
+}
+function or<X, T>(t: readonly [X, ...T[]], d: T): T {
+  return t.length > 1 ? d : d;
+}
+console.log(count(["a", 1, 2]), count([true, "b"]), count(xs), or(["a", 1, 2], 4) + 1);
+console.log(or([1, "x", "y"], "-").length, or(["only"], 9), or(xs, 0));

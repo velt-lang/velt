@@ -1,0 +1,82 @@
+// A write into an element of a tuple with an array rest, read by its position, reaches the
+// element (#4885), as in Node. Each case has an object type of its own: a type that some code
+// shares is stored by reference everywhere, where a lost write would not show.
+// check: no leaks
+
+// The position's type is one member of the union of them all.
+const one: readonly [{ a: number }, ...{ text: string }[]] = [{ a: 1 }, { text: "x" }];
+one[0].a = 5;
+one[0].a += 2;
+one[0].a++;
+one[1]!.text += "y";
+console.log(one[0].a, one[1]!.text);
+
+// One type has the fields of the other.
+const wider: readonly [{ b: number }, ...{ b: number; more: string }[]] = [
+  { b: 1 },
+  { b: 2, more: "m" },
+];
+wider[0].b = 5;
+wider[1]!.more = "n";
+console.log(wider[0].b, wider[1]!.b, wider[1]!.more);
+
+// A view of a tuple: the tuple's element.
+const tuple: [{ c: number }, { name: string }] = [{ c: 1 }, { name: "t" }];
+const view: readonly [{ c: number }, ...{ name: string }[]] = tuple;
+view[0].c = 9;
+console.log(tuple[0].c, view[0].c);
+
+// A position that may be null: through `!`, a variable, a parameter and a test.
+const direct: readonly [{ d: number } | null, ...{ s1: string }[]] = [{ d: 1 }, { s1: "q" }];
+direct[0]!.d = 3;
+console.log(direct[0]!.d);
+
+const named: readonly [{ e: number } | null, ...{ s2: string }[]] = [{ e: 1 }, { s2: "q" }];
+const e = named[0]!;
+e.e = 4;
+console.log(named[0]!.e, e.e);
+
+const passed: readonly [{ f: number } | null, ...{ s3: string }[]] = [{ f: 1 }, { s3: "q" }];
+function set(p: { f: number }): void {
+  p.f = 5;
+}
+set(passed[0]!);
+console.log(passed[0]!.f);
+
+const tested: readonly [{ g: number } | null, ...{ s4: string }[]] = [{ g: 1 }, { s4: "q" }];
+const g = tested[0];
+if (g !== null) g.g = 6;
+console.log(tested[0]!.g);
+
+// A position that is a union itself.
+const either: readonly [{ h: number } | { i: number }, ...string[]] = [{ h: 1 }, "s"];
+const h = either[0];
+if ("h" in h) h.h = 7;
+const again = either[0];
+if ("h" in again) console.log(again.h);
+
+// The rest, and what `const [x, ...xs] = t` names.
+const rest: readonly [string, ...({ j: number } | null)[]] = ["s", { j: 1 }, null];
+rest[1]!.j = 3;
+console.log(rest[1]!.j, rest[2]);
+const [first, ...others] = rest;
+others[0]!.j = 8;
+console.log(rest[1]!.j, first);
+
+// Arrays and tuples as elements.
+const arrays: readonly [number[], ...string[]] = [[1], "s"];
+arrays[0].push(2);
+arrays[0][0] = 7;
+console.log(arrays[0].length, arrays[0][0], arrays[1]);
+const maybe: readonly [boolean[] | null, ...string[]] = [[true], "s"];
+maybe[0]!.push(false);
+const m = maybe[0];
+m?.push(true);
+console.log(maybe[0]!.length);
+const pairs: readonly [[number, string], ...boolean[]] = [[1, "a"], true];
+pairs[0][0] = 4;
+console.log(pairs[0][0], pairs[0][1], pairs[1]);
+
+// One object at each read.
+const same: readonly [{ k: number } | null, ...string[]] = [{ k: 1 }, "s"];
+console.log(same[0] === same[0]);
