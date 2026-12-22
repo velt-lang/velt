@@ -1,0 +1,33 @@
+// An async generator function that throws, written through `any` into a member returning an
+// `AsyncGenerator` written without an error type, in a program that holds no other throwing
+// function as `any` (#5444): what its body throws leaves the `for await` over it.
+type Holder = { each: () => AsyncGenerator<number>; maybe?: (s: string) => AsyncGenerator<string> };
+
+async function main(): Promise<void> {
+  const h: Holder = { each: async function* () {} };
+  const a: any = h;
+  a.each = async function* (): AsyncGenerator<number> {
+    yield 1;
+    await null;
+    throw new Error("each");
+  };
+  try {
+    for await (const v of h.each()) console.log(v);
+  } catch (e) {
+    console.log("caught " + String(e));
+  }
+  a.maybe = async function* (s: string): AsyncGenerator<string> {
+    try {
+      yield s + 1;
+      yield s + 2;
+    } finally {
+      console.log("closed");
+    }
+  };
+  for await (const v of h.maybe!("s")) {
+    console.log(v);
+    break;
+  }
+}
+
+main();

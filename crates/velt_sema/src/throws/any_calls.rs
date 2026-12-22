@@ -39,7 +39,7 @@ use crate::hir::{self, TyId, TyKind};
 
 /// How many types the search looks at, at most: a program past it counts as converting a
 /// throwing function (a call through `any` throws `any`, which is always sound).
-pub(super) const MAX_TYPES: usize = 1 << 14;
+pub(crate) const MAX_TYPES: usize = 1 << 14;
 
 /// How many generic classes and object types deep the search follows fields and methods, at
 /// most, with the type arguments of each: a method of `Box<T>` that returns a `Box<{ value: T }>` makes a
@@ -52,14 +52,14 @@ pub(super) const MAX_NESTING: u32 = 64;
 /// at each step, and the walks over a type's parts (substitution's canonical object types, which
 /// are named by their written form; `has_error`) take time in its written-out size (#4906). A
 /// program past it counts as [`MAX_TYPES`] does.
-pub(super) const MAX_TYPE_SIZE: usize = 1 << 12;
+pub(crate) const MAX_TYPE_SIZE: usize = 1 << 12;
 
 /// Is `t`, written out, made of more than `most` types? Its parts are its type arguments,
 /// elements and payloads, and an object type's fields (an object type made by substitution holds
 /// its parts there, `{ a: X; b: X }` at a deeper `X`). Each type is measured once, so the count
 /// costs a visit per distinct type, however often a part appears; a type that reaches itself
 /// (a recursive object type) counts no more through itself.
-pub(super) fn larger_than(cx: &Ctx, t: TyId, most: usize) -> bool {
+pub(crate) fn larger_than(cx: &Ctx, t: TyId, most: usize) -> bool {
     fn size(cx: &Ctx, t: TyId, most: usize, memo: &mut FxHashMap<TyId, usize>) -> usize {
         if let Some(&s) = memo.get(&t) {
             return s;
@@ -557,7 +557,7 @@ fn defaults_throw(cx: &mut Ctx, m: hir::DefId, now: bool) -> bool {
 
 /// Is `d` a class or struct of the standard library (not an object type, `AdtKind::Anon`, nor a
 /// union)?
-pub(super) fn std_class(cx: &Ctx, d: hir::DefId) -> bool {
+pub(crate) fn std_class(cx: &Ctx, d: hir::DefId) -> bool {
     let class = cx
         .adt(d)
         .is_some_and(|a| !matches!(a.kind, hir::AdtKind::Anon));

@@ -1,0 +1,49 @@
+// A function passed through `any` to a parameter of a function type that differs from its own in
+// what it throws alone (#5444): the parameter's calls throw what it throws, in a method called
+// through `any` and in a function held as `any`.
+class First extends Error {}
+class Second extends Error {}
+
+function one(n: number): number {
+  if (n > 5) throw new First("one");
+  return n;
+}
+
+function two(n: number): number {
+  if (n > 5) throw new Second("two");
+  return n * 2;
+}
+
+function runs(cb: (n: number) => number, k: number): string {
+  try {
+    return "ok " + cb(k);
+  } catch (e) {
+    return `${e instanceof First} ${e instanceof Second}`;
+  }
+}
+
+class Emitter {
+  cb: ((n: number) => number) | null = null;
+  on(f: (n: number) => number): void {
+    this.cb = f;
+  }
+}
+
+function main(): void {
+  const r: any = runs;
+  const e = new Emitter();
+  const a: any = e;
+  const fs: any[] = [one, two];
+  for (const f of fs) {
+    console.log(r(f, 1), r(f, 9));
+    a.on(f);
+    console.log(e.cb!(3));
+    try {
+      e.cb!(9);
+    } catch (x) {
+      console.log(x instanceof First, x instanceof Second);
+    }
+  }
+}
+
+main();
