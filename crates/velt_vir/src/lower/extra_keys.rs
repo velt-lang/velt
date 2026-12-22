@@ -9,6 +9,7 @@
 
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
+use super::glue::VtableKey;
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::{cint, Cx, FnLower, ScopeKind};
@@ -38,7 +39,52 @@ impl Cx<'_> {
         if self.is_class(t) || !self.keeps_extras(d) {
             return None;
         }
+        // In a program with proxies an object converted to a proxiable type is a view of it
+        // (any_view.rs), which has every key: only a record's fill (any_record.rs) builds one.
+        if self.boxing.proxies_anywhere && self.proxiable(t) && !self.hir.record_fills {
+            return None;
+        }
         self.extras_ty()
+    }
+
+    /// The object types the program holds as `any` whose objects always give an object of `ty`,
+    /// whose fields are `names`, extra keys (`true`) or never do
+    /// (`false`): a few of them, which a conversion tells by their table instead of listing the
+    /// object's keys. An object of any other type is asked (`extraFill`).
+    fn extra_sources(&mut self, ty: TyId, names: &[String]) -> Vec<(TyId, bool)> {
+        const MOST: usize = 4;
+        let to = self.canon(ty);
+        let hir = self.hir;
+        let mut out: Vec<(TyId, bool)> = vec![];
+        for &s in &hir.extra_sources {
+            let s = self.canon(s);
+            if s == to || out.iter().any(|(o, _)| *o == s) {
+                continue;
+            }
+            let TyKind::Adt(d, _) = self.kind(s) else {
+                continue;
+            };
+            let hir::Def::Adt(a) = hir.def(d) else {
+                continue;
+            };
+            let own = |f: &hir::FieldDef| names.contains(&f.name);
+            let more = if a
+                .fields
+                .iter()
+                .any(|f| !own(f) && !f.optional && !f.presence)
+            {
+                true
+            } else if a.fields.iter().all(own) && !self.keeps_extras(d) {
+                false
+            } else {
+                continue;
+            };
+            out.push((s, more));
+            if out.len() == MOST {
+                break;
+            }
+        }
+        out
     }
 
     /// The VIR field index of the extra keys of a struct / object value of `t`, when it keeps
@@ -91,37 +137,78 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// The extra keys of an object of `ty` filled from the object or record the `any` with
-    /// parts `data` and `desc` holds, whose type's fields are `names`: the source's other keys,
-    /// `null` for none (`extraFill`). `None` when `ty` keeps none.
+    /// The extra keys of an object of `ty`, whose type's fields are `names`, filled from the
+    /// object or record the `any` at `p` (of type `from`, taken here) holds: the source's other
+    /// keys, `null` for none (`extraFill`). `None`, with `p` left as it is, when `ty` keeps
+    /// none.
     pub(super) fn fill_extras(
         &mut self,
-        (data, desc): (&Operand, &Operand),
+        (p, from): (&Place, TyId),
         ty: TyId,
         names: &[String],
     ) -> Option<Operand> {
         self.cx.extras_slot(ty)?;
-        let any = self.cx.any_ty();
-        let avt = self.cx.ty(any);
-        let src = Place::local(self.temp(avt));
-        self.assign(proj(&src, Proj::Field(0)), Rvalue::Use(data.clone()));
-        self.assign(proj(&src, Proj::Field(1)), Rvalue::Use(desc.clone()));
+        let desc = Operand::Copy(proj(p, Proj::Field(1)));
+        let out = Place::local(self.temp(Ty::Ptr));
+        let done = self.new_block();
+        // An object of a type whose keys are known: decided here, from its table alone.
+        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        for (s, more) in self.cx.extra_sources(ty, names) {
+            let want = self.vtable_addr(VtableKey::Impl(imp, s));
+            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));
+            let (yes, no) = (self.new_block(), self.new_block());
+            self.branch(is, yes, no);
+            self.switch_to(yes);
+            let e = match more {
+                false => {
+                    self.drop_glue(p.clone(), from);
+                    cint(0, Ty::Ptr)
+                }
+                true => {
+                    let src = ty::Any::moved(self.addr(p.clone()));
+                    self.push_scope(ScopeKind::Block);
+                    let e = hooks::extra_from(self, Construct::ExtraKeys, src)
+                        .emit(self)
+                        .op();
+                    self.pop_scope();
+                    e
+                }
+            };
+            self.assign(out.clone(), Rvalue::Use(e));
+            self.goto(done);
+            self.switch_to(no);
+        }
+        let oa = self.own_names(names);
+        let src = ty::Any::moved(self.addr(p.clone()));
+        self.push_scope(ScopeKind::Block);
+        let e = hooks::extra_fill(self, Construct::ExtraKeys, src, ty::Str::arg(oa))
+            .emit(self)
+            .op();
+        self.pop_scope();
+        self.assign(out.clone(), Rvalue::Use(e));
+        self.goto(done);
+        self.switch_to(done);
+        Some(Operand::Copy(out))
+    }
+
+    /// The address of the string std's hooks take a type's field names in, each followed by a
+    /// NUL.
+    fn own_names(&mut self, names: &[String]) -> Operand {
         let own: String = names.iter().map(|n| format!("{n}\0")).collect();
         let own = self.str_lit(&own);
-        let oa = self.operand_addr(own, Ty::Agg(crate::vir::STR_AGG));
-        let sa = self.addr(src);
-        self.push_scope(ScopeKind::Block);
-        let e = hooks::extra_fill(
-            self,
-            Construct::ExtraKeys,
-            ty::Any::arg(sa),
-            ty::Str::arg(oa),
-        )
-        .emit(self)
-        .op();
-        self.pop_scope();
-        let l = self.copy_to_temp(e, Ty::Ptr);
-        Some(Operand::Copy(Place::local(l)))
+        self.operand_addr(own, Ty::Agg(crate::vir::STR_AGG))
+    }
+
+    /// [`Self::own_names`] of the object type `ty`, in the order its objects list them.
+    fn own_names_of(&mut self, ty: TyId) -> Operand {
+        let names: Vec<String> = match self.plain_adt(ty) {
+            Some((d, _)) => (self.cx.adt_def(d).fields.iter())
+                .map(|f| f.name.clone())
+                .collect(),
+            None => vec![],
+        };
+        let listed = self.listed_names(ty, &names);
+        self.own_names(&listed)
     }
 
     /// Look `key` up among the extra keys of the object at `data` of type `ty`: the current
@@ -178,6 +265,7 @@ impl FnLower<'_, '_> {
             self,
             Construct::ExtraKeys,
             ty::ExtraKeys::arg(e),
+            ty::Str::arg(Operand::Copy(Place::local(key))),
             ty::I64::arg(i),
         )
         .emit_std(self);
@@ -225,15 +313,17 @@ impl FnLower<'_, '_> {
         ty: TyId,
         yes: i128,
     ) {
-        let Some(((e, i), absent)) = self.extras_find(data, key, ty) else {
+        let Some(((e, _), absent)) = self.extras_find(data, key, ty) else {
             return;
         };
+        let own = self.own_names_of(ty);
         self.push_scope(ScopeKind::Block);
         hooks::extra_delete(
             self,
             Construct::ExtraKeys,
             ty::ExtraKeys::arg(e),
-            ty::I64::arg(i),
+            ty::Str::arg(own),
+            ty::Str::arg(Operand::Copy(Place::local(key))),
         )
         .emit(self);
         self.pop_scope();
@@ -264,6 +354,7 @@ impl FnLower<'_, '_> {
             self,
             Construct::ExtraKeys,
             ty::ExtraKeys::arg(e),
+            ty::Str::arg(Operand::Copy(Place::local(key))),
             ty::I64::arg(i),
         )
         .emit_std(self);
@@ -311,9 +402,11 @@ impl FnLower<'_, '_> {
         );
         self.branch(some, has, none);
         self.switch_to(has);
+        let own = ty::Str::arg(self.own_names_of(ty));
         self.push_scope(ScopeKind::Block);
         let k = ty::Str::shared(kp.clone());
-        hooks::extra_put(self, Construct::ExtraKeys, ty::ExtraKeys::arg(e), k, val()).emit(self);
+        let e = ty::ExtraKeys::arg(e);
+        hooks::extra_put(self, Construct::ExtraKeys, e, own, k, val()).emit(self);
         self.pop_scope();
         self.ret_status(super::any_member::ST_OK);
         self.switch_to(none);

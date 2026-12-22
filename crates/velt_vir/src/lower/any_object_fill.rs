@@ -208,12 +208,16 @@ impl FnLower<'_, '_> {
         ops.extend(self.fill_order_word((&data, &desc, keys_of), ty, &names));
         // The keys the object has that `ty` lacks, when it keeps them (extra_keys.rs).
         let listed = self.listed_names(ty, &names);
-        ops.extend(self.fill_extras((&data, &desc), ty, &listed));
+        self.take_run(owed.remove(0));
+        let extras = self.fill_extras((p, from), ty, &listed);
         for key in owed {
             self.take_run(key);
         }
         self.cast_fail.drop = held.or(self.cast_fail.drop.take());
-        self.drop_glue(p.clone(), from);
+        match extras {
+            Some(e) => ops.push(e),
+            None => self.drop_glue(p.clone(), from),
+        }
         let v = match made {
             Some((b, key)) => {
                 self.take_run(key);

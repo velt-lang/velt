@@ -491,7 +491,7 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "extra_put",
             "extra_new",
             "extra_delete",
-            "extra_names",
+            "extra_from",
             "class_object",
             "class_object_statics",
             "rw_read",

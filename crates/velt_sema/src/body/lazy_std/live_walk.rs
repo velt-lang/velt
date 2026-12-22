@@ -413,7 +413,10 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
                     | I::RecordViewProxy,
                 ),
             ..
-        } => w.constructs |= Construct::FnProps.bit(),
+        } => {
+            crate::any_iface_sites::KeySources::note_write(&mut w.any_written, e);
+            w.constructs |= Construct::FnProps.bit()
+        }
         E::Call {
             callee: Callee::Intrinsic(I::KeyWrite),
             args,
