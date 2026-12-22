@@ -30,7 +30,10 @@ use crate::vir::Operand;
 impl FnLower<'_, '_> {
     /// The statements of `b`, its scope open.
     pub(super) fn block_stmts(&mut self, b: &hir::Block) {
+        let awaited = self.awaits_any_call(b);
         for (i, s) in b.stmts.iter().enumerate() {
+            // `await f(x)` of an `any` `f` (any_awaited.rs).
+            self.awaited_call = awaited && i == 0;
             self.stmt(s);
             let rest = (&b.stmts[i + 1..], b.value.as_deref());
             self.note_str_data(s, rest);
