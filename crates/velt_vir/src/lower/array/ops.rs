@@ -628,9 +628,12 @@ impl FnLower<'_, '_> {
             v => v,
         };
         let len = self.rvalue_temp(Ty::U64, Rvalue::Use(Self::arr_field(arr, 1)));
+        // `len >= cap`, though a length never exceeds its capacity: told that they are equal on
+        // the path that grows, LLVM computes the sizes there from the length, and a loop that
+        // pushes then keeps a counter for each of them, added to for every element.
         let full = self.rvalue_temp(
             Ty::Bool,
-            Rvalue::Binary(BinOp::Eq, len.clone(), Self::arr_field(arr, 2)),
+            Rvalue::Binary(BinOp::Ge, len.clone(), Self::arr_field(arr, 2)),
         );
         let grow_bb = self.new_block();
         let join = self.new_block();
