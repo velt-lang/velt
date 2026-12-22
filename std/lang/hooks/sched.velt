@@ -192,8 +192,8 @@ export function schedPinned(worker: i64): void {
 }
 
 /**
- * `workerCount()`: the workers configured (fixed once the executor starts; their threads start on
- * demand, sched_workers.velt `startNext`).
+ * `workerCount()`: the workers configured (their threads start on demand, sched_workers.velt
+ * `startNext`), or those that run once a thread could not start.
  */
 export function schedWorkerCount(): u64 {
   return m.ld(m.ld(exec() + t.E_MAIN) + t.E_COUNT) as u64;

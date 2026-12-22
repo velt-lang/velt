@@ -346,7 +346,8 @@ export function helperFor(g: usize, w: usize, now: usize): usize {
   let least: usize = 0;
   for (let i: usize = 0; i < n; i++) {
     const h = t.worker(i);
-    if (h === w || stalled(h, now)) {
+    // Nor one whose thread is starting (sched_workers.velt `startOne`) or a spare retiring.
+    if (h === w || stalled(h, now) || (m.load32(h + t.E_RETIRED) & t.R_AWAY) !== 0) {
       continue;
     }
     const len = m.load(h + t.E_QUEUED);
