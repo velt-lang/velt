@@ -2280,7 +2280,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   type of another layout (velt_vir `lower/any_view.rs`): an `AnyTo` of a value at one of `casts`
   (the value's span), or in one of the interface-field getters `getters`, and a field read through
   such a view. It makes one of an object of type `s` converted to `t` for a pair `(s, t)` of
-  `pairs`, which velt_sema `view_refusal.rs` accepts. Any other conversion, and one of another
+  `pairs`, which velt_sema `view_refusal.rs` accepts; an object of class `s` held as a base class
+  of `s` is one too, told by its class id. Any other conversion, and one of another
   object, is what it is in a program without views, but that a view the program holds, converted
   to `any` and back, is that view. Where a program constructs a `Proxy` or puts a nothing in a
   slot, every conversion to a proxiable type makes a view instead (typed proxies).

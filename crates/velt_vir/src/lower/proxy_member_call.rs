@@ -217,16 +217,6 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Can an error of type `to` hold every error of type `from` (a union's members each)?
-    fn holds_errors(&mut self, to: TyId, from: TyId) -> bool {
-        if to == from || !self.cx.is_union(from) {
-            return self.takes_error(to, from);
-        }
-        let n = self.union_len(from);
-        let members: Vec<TyId> = (0..n).map(|k| self.cx.variant_tys(from, k)[0]).collect();
-        members.into_iter().all(|m| self.takes_error(to, m))
-    }
-
     /// Call the method `r` of the object `obj` (of the class type `pty`: a `Proxy`, or an
     /// `ArrayMethod`) with the owned `args` ([`proxy_direct_call`](Self::proxy_direct_call)), its
     /// errors going where a `throw` here would, to an error of type `to`: all of them when `to`
@@ -239,7 +229,7 @@ impl FnLower<'_, '_> {
         args: Vec<(Place, TyId)>,
         to: TyId,
     ) -> Operand {
-        let Some(e) = r.throws.filter(|&e| !self.holds_errors(to, e)) else {
+        let Some(e) = r.throws.filter(|&e| !self.takes_error(to, e)) else {
             return self.proxy_direct_call(r, obj, pty, args);
         };
         let vt = self.cx.ty(e);

@@ -1,0 +1,178 @@
+// One value passed twice in a call, the second time as a union, a tuple, `unknown` or part of a
+// literal (#5467).
+class C {
+  v = [1, 2, 3];
+  s: string = "s".repeat(30);
+}
+
+type W = { s: string; n: number; a: number[] };
+type N = { s: string; a: number[] };
+type S = { k: "a"; a: number[] } | { k: "b"; b: string };
+
+function fresh(): C {
+  const z = new C();
+  z.s = "z".repeat(30);
+  return z;
+}
+
+function kill<T>(a: T): void {
+  const k: T[] = [a];
+  k.length = 0;
+}
+
+function gu<A>(a: A, b: string | number[]): string {
+  kill(a);
+  const z = fresh();
+  const y = [7, 7, 7];
+  return (typeof b === "string" ? b : b.join()) + z.s.length + y.length;
+}
+
+function guc<A>(a: A, b: C | number[] | null): string {
+  kill(a);
+  const z = fresh();
+  return (b === null ? "null" : b instanceof C ? b.s : b.join()) + z.s.length;
+}
+
+function gn<A>(a: A, b: N): string {
+  kill(a);
+  const z = fresh();
+  return b.s + b.a.join() + z.s.length;
+}
+
+function gs<A>(a: A, b: S): string {
+  kill(a);
+  const z = fresh();
+  return (b.k === "a" ? b.a.join() : b.b) + z.s.length;
+}
+
+function gr<A>(a: A, ...b: number[][]): string {
+  kill(a);
+  const z = fresh();
+  return b[0].join() + z.s.length;
+}
+
+function gt<A>(a: A, b: [number[], string]): string {
+  kill(a);
+  const z = fresh();
+  return b[0].join() + b[1] + z.s.length;
+}
+
+function gk<A>(a: A, b: unknown): string {
+  kill(a);
+  const z = fresh();
+  return String(b) + z.s.length;
+}
+
+function ge<A>(a: A, b: Iterable<number>): string {
+  kill(a);
+  const z = fresh();
+  let r = "";
+  for (const x of b) {
+    r += x;
+  }
+  return r + z.s.length;
+}
+
+function gro<A>(a: A, b: readonly number[]): string {
+  kill(a);
+  const z = fresh();
+  return b.join() + z.s.length;
+}
+
+function g<A>(a: A, b: string): string {
+  kill(a);
+  const z = fresh();
+  return b + z.s.length;
+}
+
+function idx(a: number[][]): number {
+  kill(a);
+  fresh();
+  return 1;
+}
+
+function main(): void {
+  {
+    const x = [1, 2];
+    console.log(gu(x, x));
+  }
+  {
+    const x = "q".repeat(30);
+    console.log(gu(x, x));
+  }
+  {
+    const x = new C();
+    console.log(guc(x, x));
+  }
+  {
+    const x = [1, 2];
+    console.log(guc(x, x));
+  }
+  {
+    const x: C | null = new C();
+    console.log(guc(x, x));
+  }
+  {
+    const x: string | number[] = Math.random() < 2 ? [1, 2] : "a";
+    console.log(gu(x, x));
+  }
+  {
+    const x: W = { s: "q".repeat(30), n: 1, a: [1, 2] };
+    console.log(gn(x, x));
+  }
+  {
+    const x = [1, 2];
+    console.log(gn(x, { s: "k", a: x }));
+  }
+  {
+    const x = [1, 2];
+    console.log(gs(x, { k: "a", a: x }));
+  }
+  {
+    const x = [1, 2];
+    console.log(gr(x, x), gt([1], [[1], "b"]));
+  }
+  {
+    const x = [1, 2];
+    console.log(gt(x, [x, "b"]));
+  }
+  {
+    const x = [1, 2];
+    console.log(gk(x, x));
+  }
+  {
+    const x = "q".repeat(30);
+    console.log(gk(x, x));
+  }
+  {
+    const x = [1, 2];
+    console.log(ge(x, x));
+  }
+  {
+    const x = new Set([1, 2]);
+    console.log(ge(x, x));
+  }
+  {
+    const x = [1, 2];
+    console.log(gro(x, x));
+  }
+  {
+    const x = [
+      [1, 2],
+      [3, 4],
+    ];
+    console.log(x[1][idx(x)]);
+  }
+  {
+    const x: { t: string | null } = { t: "q".repeat(30) };
+    console.log(g(x, x.t ?? "no"));
+  }
+  {
+    const x: { t: string | number } = { t: "q".repeat(30) };
+    if (typeof x.t === "string") {
+      console.log(g(x, x.t));
+    }
+  }
+}
+
+main();
