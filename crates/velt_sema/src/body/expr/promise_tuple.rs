@@ -141,6 +141,73 @@ impl FnCx<'_, '_> {
         Some(h)
     }
 
+    /// `Promise.<method>(xs)` of an array whose elements may be promises among other values, or
+    /// missing (`(Promise<T> | undefined)[]`): over `xs.map((x) => Promise.resolve(x))`, as
+    /// JavaScript takes each element (a promise is itself there). `None`: another argument.
+    pub(super) fn promise_all_values(
+        &mut self,
+        method: &str,
+        args: &[ast::Expr],
+        exp: Option<TyId>,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let [arg] = args else { return None };
+        // A literal's call is tried as an array first (`promise_all_tuple`).
+        if matches!(arg.kind, ast::ExprKind::Spread(_)) || self.array_form_trial == Some(arg.span) {
+            return None;
+        }
+        let t = self.remembered_type(arg)?;
+        let elem = self.cx.ty.array_elem(t)?;
+        let core = self.present_payload(elem).unwrap_or(elem);
+        let members = self.cx.union_members(core).unwrap_or_else(|| vec![core]);
+        let promises = members
+            .iter()
+            .any(|m| self.cx.ty.promise_payload(*m).is_some());
+        if !promises || self.cx.ty.promise_payload(elem).is_some() {
+            return None;
+        }
+        let at = arg.span;
+        let syn = |kind| super::callback::synth(kind, at);
+        let ident = |name: &str| ast::Ident {
+            name: name.into(),
+            span: at,
+        };
+        let item = "<all item>";
+        let read = syn(ast::ExprKind::Ident(ident(item)));
+        let arrow = syn(ast::ExprKind::Arrow {
+            type_params: vec![],
+            params: vec![ast::ArrowParam {
+                name: ident(item),
+                pattern: None,
+                ty: None,
+                default: None,
+                optional: false,
+                rest: false,
+            }],
+            ret: None,
+            throws: None,
+            body: ast::ArrowBody::Expr(Box::new(promise_call("resolve", &read))),
+            is_async: false,
+        });
+        let map = syn(ast::ExprKind::Member {
+            object: Box::new(arg.clone()),
+            prop: ident("map"),
+            optional: false,
+        });
+        let promises = syn(ast::ExprKind::Call {
+            callee: Box::new(map),
+            type_args: vec![],
+            args: vec![arrow],
+            optional: false,
+        });
+        let call = super::callback::synth(promise_call(method, &promises).kind, span);
+        // Its argument has the span of `xs`, whose remembered type is another.
+        let outer = self.array_form_trial.replace(arg.span);
+        let h = self.expr(&call, exp, Want::Move);
+        self.array_form_trial = outer;
+        Some(h)
+    }
+
     /// The elements from `bound.len()` on, each checked into a temporary in order (as the array
     /// literal evaluates them), then the call over the temporaries: an element is checked on its
     /// own, not against the slot's type.

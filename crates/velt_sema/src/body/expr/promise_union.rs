@@ -3,7 +3,8 @@
 //! value is resolved into one. Lowered as a `match` on `x` whose arms all give the one
 //! `Promise<T, E>`: `T` from the type argument or the expected type, else the union of the
 //! promises' payloads and the other members (as for `await`, `await_union.rs`). An optional
-//! such union (`A | Promise<A>` where `A` holds `null`) resolves its nothing as a value.
+//! such union (`A | Promise<A>` where `A` holds `null`), or an optional promise, resolves its
+//! nothing as a value.
 
 use velt_common::{Diagnostic, Span};
 
@@ -35,20 +36,10 @@ impl FnCx<'_, '_> {
             return Err(h);
         };
         let target = self.cx.ty.promise_rejecting(t, e);
-        let never = self.cx.ty.never;
-        // A promise of another payload type is not converted (its value would be read as `t`).
-        let other = members.iter().find(|m| {
-            self.cx
-                .ty
-                .promise_payload(**m)
-                .is_some_and(|p| p != t && p != never)
-        });
-        if let Some(m) = other.copied() {
-            return Ok(self.unsupported_resolve(m, t, span));
-        }
         let mut failed = None;
         let r = self.map_members_in(h, target, None, &mut |s, v| {
             failed = Some(v.ty);
+            // The promise itself, its value read as a `t` (`promiseConvert`, no microtask more).
             if s.cx.ty.promise_payload(v.ty).is_some() {
                 return s.try_coerce(v, target).ok();
             }
@@ -130,7 +121,13 @@ impl FnCx<'_, '_> {
         value: Option<TyId>,
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
-        let Some(members) = self.promise_members(inner) else {
+        // `Promise<T> | undefined`: one member, no union.
+        let one = self.cx.ty.promise_payload(inner).is_some();
+        let members = match one {
+            true => Some(vec![inner]),
+            false => self.promise_members(inner),
+        };
+        let Some(members) = members else {
             return Err(h);
         };
         let Some(Item::Def(d)) = self.cx.prelude.get("promiseResolve").cloned() else {
@@ -148,7 +145,9 @@ impl FnCx<'_, '_> {
             .cx
             .ty
             .nothing_of(t)
-            .is_some_and(|n| n.join(nothing) == n);
+            .is_some_and(|n| n.join(nothing) == n)
+            || self.cx.dynamic(t).is_some()
+            || t == self.cx.ty.unit;
         if !fits {
             return Err(h);
         }
@@ -161,7 +160,12 @@ impl FnCx<'_, '_> {
         let b = self.new_local("<resolved>", inner, false, span, LocalKind::Bind);
         let bind = self.pat(P::Binding(b, mode), inner, span);
         let read = self.mk(H::Local(b, mode), inner, span);
-        let some = match self.resolve_promise_union(read, Some(t), span) {
+        // A promise is the result itself, its value read as one that may be missing.
+        let some = match one {
+            true => self.try_coerce(read, target),
+            false => self.resolve_promise_union(read, Some(t), span),
+        };
+        let some = match some {
             Ok(p) => p,
             Err(_) => return Ok(self.unsupported_resolve(inner, t, span)),
         };
@@ -175,11 +179,20 @@ impl FnCx<'_, '_> {
             n => vec![n],
         };
         for n in which {
-            let lit = self.nothing_value(n, t, span);
+            let void = t == self.cx.ty.unit;
+            let args = match self.cx.dynamic(t) {
+                _ if void => vec![],
+                Some(_) => vec![self.dynamic_nothing(n, t, span)],
+                None => vec![self.nothing_value(n, t, span)],
+            };
+            let d = match self.cx.prelude.get("promiseResolveVoid") {
+                Some(Item::Def(v)) if void => *v,
+                _ => d,
+            };
             let mut report = |s: &mut Self, _: &str, expected: TyId, found: &hir::Expr| {
                 s.report_mismatch(expected, found);
             };
-            let call = self.call_checked(d, vec![lit], span, &mut report);
+            let call = self.call_checked(d, args, span, &mut report);
             let body = match self.try_coerce(call, target) {
                 Ok(c) => c,
                 Err(_) => return Ok(self.unsupported_resolve(sty, t, span)),
