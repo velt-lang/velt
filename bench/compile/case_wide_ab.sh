@@ -12,6 +12,7 @@
 # bench/stdport/string_case_wide.velt (the head tree's copy for both sides), built with
 # `--release`. Prints `row base head change`.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 BASE=${1:?base tree}
 BASE_T=${2:?base target dir}
 HEAD=${3:?head tree}
