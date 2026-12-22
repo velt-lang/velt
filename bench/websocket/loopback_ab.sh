@@ -10,6 +10,7 @@
 # without the benchmark gets HEAD_TREE's copy. Runs alternate base and head, RUNS times each
 # (default 3), on one worker (VELT_THREADS=1); each line is one run's instructions.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 if [ $# -lt 4 ]; then
   echo "usage: bench/websocket/loopback_ab.sh VELT BASE_TREE HEAD_TREE WORK [RUNS]" >&2
   exit 2

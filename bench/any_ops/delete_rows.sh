@@ -9,6 +9,7 @@
 # Run from a clone of the repository with valgrind installed; the trees, release builds and rows
 # go to <work dir>.
 set -u
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 W=${1:?work dir}
 BASE=${2:?base ref}
 HEAD_REF=${3:?head ref}

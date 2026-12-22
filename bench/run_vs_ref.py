@@ -9,6 +9,12 @@ own target directory: a release `velt` and a release runtime library (`velt_supp
 `velt_rt` and `velt_rt_shared` before #2196), so no program links a debug runtime (a build that
 warns about one fails the row).
 
+Both sides compile with the clang of the head ref's pinned zig, as an installed velt does: named in
+`$VELT_ZIG` for a compiler that uses it, and in `$VELT_CLANG` for an older one, which would take the
+system's clang. Otherwise the two sides are compared through different LLVMs, or both through one
+no user has. A `$VELT_CLANG` already set is used for both sides instead. A build that warns "the
+pinned zig's clang can't be used" fails the row, and the table names the clang.
+
 The programs are bench/nightly.sh's (bench/*.velt, iter, json, strings_utf16, stdport,
 spread_order, fetch/loopback and the async programs it lists) that both refs have. Each is built
 `--release --backend llvm` by both compilers from one source, each compiler with its own std: the
@@ -88,6 +94,35 @@ def build(tree, target):
     return os.path.join(target, "release/velt")
 
 
+def clang_env(sides, work):
+    """The variables that give every side one clang, per side, and what that clang says it is."""
+    given = os.environ.get("VELT_CLANG")
+    if given:
+        env = {side: {"VELT_CLANG": given} for side in sides}
+        clang = [given]
+    else:
+        zigs = os.path.join(work, "zig")
+        zig = sh([os.path.join(sides["head"]["tree"], "scripts/fetch-zig.sh"), zigs],
+                 capture_output=True, text=True).stdout.strip()
+        wrapper = os.path.join(work, "clang")
+        with open(wrapper, "w") as f:
+            f.write(f'#!/bin/sh\nexec "{zig}" clang "$@"\n')
+        os.chmod(wrapper, 0o755)
+        env = {}
+        for side, s in sides.items():
+            own = os.path.exists(os.path.join(
+                s["tree"], "crates/velt_codegen_llvm/src/clang_zig.rs"))
+            env[side] = {"VELT_ZIG": zig} if own else {"VELT_CLANG": wrapper}
+        clang = [zig, "clang"]
+    banner = sh(clang + ["--version"], capture_output=True, text=True).stdout.splitlines()[0]
+    return env, banner
+
+
+def refused(text):
+    """Whether a build's output says that its program is not the one to measure."""
+    return "debug build" in text or "clang can't be used" in text
+
+
 def async_names(tree):
     """The bench/async programs the tree's bench/nightly.sh lists."""
     text = open(os.path.join(tree, "bench/nightly.sh")).read()
@@ -156,6 +191,8 @@ def main():
                            home=os.path.join(work, f"home-{side}"))
         os.makedirs(sides[side]["home"], exist_ok=True)
 
+    clangs, banner = clang_env(sides, work)
+    log(f"both sides compile with {banner}")
     names = [p for p in programs(sides["base"]["tree"])
              if p in set(programs(sides["head"]["tree"]))]
     if args.only:
@@ -174,15 +211,16 @@ def main():
             built = {}
             for side, s in sides.items():
                 exe = os.path.join(exes, f"{flat}.{origin}-src.{side}")
-                env = dict(os.environ, VELT_STD=s["std"], VELT_HOME=s["home"])
+                env = dict(os.environ, VELT_STD=s["std"], VELT_HOME=s["home"],
+                           **clangs[side])
                 r = subprocess.run([s["velt"], "build", "--release", "--backend", "llvm", src,
                                     "-o", exe], env=env, capture_output=True, text=True,
                                    timeout=args.timeout)
                 text = r.stdout + r.stderr
-                if r.returncode != 0 or "debug build" in text:
+                if r.returncode != 0 or refused(text):
                     # The first error says why; a warning before it (the toolchain's) doesn't.
                     lines = text.strip().splitlines()
-                    first = next((l for l in lines if "error" in l or "debug build" in l),
+                    first = next((l for l in lines if "error" in l or refused(l)),
                                  next((l for l in lines if not l.startswith("warning")),
                                       f"exit status {r.returncode}"))
                     why.append(f"{origin} source, {side} compiler: {first[:200]}")
@@ -248,8 +286,8 @@ def main():
     slower = []
     lines = [f"Run speed: {b['ref']} ({b['sha'][:10]}) against {h['ref']} ({h['sha'][:10]}), "
              f"each compiler's release build and release runtime, the same source "
-             f"(bench/run_vs_ref.py). Instructions: cachegrind, VELT_THREADS=1. Wall: best of "
-             f"{args.runs}, interleaved. Memory: peak RSS.", "",
+             f"(bench/run_vs_ref.py), {banner} on both sides. Instructions: cachegrind, "
+             f"VELT_THREADS=1. Wall: best of {args.runs}, interleaved. Memory: peak RSS.", "",
              f"| bench | source | {b['ref']} instr (M) | {h['ref']} instr (M) | instr | "
              f"{b['ref']} ms | {h['ref']} ms | wall | {b['ref']} MB | {h['ref']} MB | memory |",
              "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
