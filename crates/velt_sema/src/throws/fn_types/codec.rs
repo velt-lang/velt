@@ -19,6 +19,7 @@ crate::units::codec::structs! {
         sites, hints, slots, no_vars, proxy_sites, exact, closure_targets, methods,
         any_calls_throw, any_sorts, std_catches, base_reported, any_calls_off, proxy_fields_off,
         proxy_fields_off_in, no_early, tdz_stops, any_generators, origins,
+        program_from,
     }
     AnyNow {
         live, dead, held, tried, flagged, deciding, unclear,

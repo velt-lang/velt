@@ -7,6 +7,11 @@
 //! ([`drop_unreached`]); what std recorded outside a body (an initializer, a default value)
 //! stays. Whether `json`'s check looks at values is asked of the same copies
 //! ([`copies_or_freezes`]).
+//!
+//! A check of both units in one context (`VELT_UNITS=1`) checks every std body too, in the same
+//! lists as the program's: there the copies std's bodies recorded are dropped the same way, by
+//! the program's live walk (`lazy_std::program_walk`). `CustomEvent`'s options copy was refused
+//! for any program that writes a field through `any` (#5340).
 
 use rustc_hash::FxHashMap;
 use velt_common::{FileId, Span};
@@ -65,7 +70,7 @@ pub(super) fn drop_unreached(cx: &mut Ctx, c: &mut Copies) {
         return;
     };
     let keep = |s: Span| r.keeps(s);
-    let n = |k: usize| cx.unit_sums.copies_lens[k] as usize;
+    let n = |k: usize| r.std_len(cx, k);
     // The copies (each an error at std's code) and the record writes (each named as the write a
     // copy misses). Not the looks and field writes: the walk doesn't follow every hook a
     // whole-program check reaches (formatting `any` values, which prints what a program converts
@@ -89,14 +94,18 @@ pub(crate) fn copies_or_freezes(cx: &mut Ctx) -> bool {
     let Some(r) = r else {
         return !c.copies.is_empty() || !c.frozen.is_empty();
     };
-    let n = |k: usize| cx.unit_sums.copies_lens[k] as usize;
+    let n = |k: usize| r.std_len(cx, k);
     (c.copies.iter().enumerate()).any(|(i, x)| i >= n(0) || r.keeps(x.span))
         || (c.frozen.iter().enumerate()).any(|(i, x)| i >= n(7) || r.keeps(x.span))
 }
 
-/// In the app's stage of a check by units, which of std's spans are in code the program has:
-/// outside std's function bodies, or in those the units walk reaches. `None` otherwise (all are).
+/// In the app's stage of a check by units, or once std's bodies are checked in a check of both
+/// units in one context, which of std's spans are in code the program has: outside std's
+/// function bodies, or in those the units walk reaches. `None` otherwise (all are).
 fn reached(cx: &mut Ctx) -> Option<Reached> {
+    if cx.units && cx.units_stage == crate::units::Stage::Both && cx.both_std_end > 0 {
+        return Some(reached_in_one_context(cx));
+    }
     if !cx.units || cx.units_stage != crate::units::Stage::App {
         return None;
     }
@@ -114,16 +123,58 @@ fn reached(cx: &mut Ctx) -> Option<Reached> {
             .filter(|(d, _)| live.contains(d))
             .map(|&(_, s)| s),
     );
-    Some(Reached { all, reached })
+    Some(Reached {
+        all,
+        reached,
+        one_context: false,
+    })
+}
+
+/// [`reached`] in a check of both units in one context: std's definitions are those before
+/// `Ctx::both_std_end`, and the program's live walk says which it reaches.
+fn reached_in_one_context(cx: &mut Ctx) -> Reached {
+    let end = cx.both_std_end;
+    let spans: Vec<(DefId, Span)> = (body_spans(cx).into_iter())
+        .filter(|(d, _)| d.0 < end)
+        .collect();
+    let live: Vec<bool> = crate::body::lazy_std::program_walk(cx, |cx| {
+        crate::body::lazy_std::prepare_walk(cx);
+        (spans.iter())
+            .map(|&(d, _)| crate::body::lazy_std::walks(cx, d))
+            .collect()
+    });
+    let all = Merged::new(spans.iter().map(|&(_, s)| s));
+    let reached = Merged::new(
+        (spans.iter().zip(&live))
+            .filter(|(_, &l)| l)
+            .map(|(&(_, s), _)| s),
+    );
+    Reached {
+        all,
+        reached,
+        one_context: true,
+    }
 }
 
 /// The bodies of std's functions ([`body_spans`]), and those the program reaches.
 struct Reached {
     all: Merged,
     reached: Merged,
+    /// In one context, std's records and the program's share the lists: each is asked
+    /// ([`Reached::std_len`]); the program's are in no std body.
+    one_context: bool,
 }
 
 impl Reached {
+    /// How many of list `k` std's check recorded first, which [`Reached::keeps`] is asked of:
+    /// from std's unit (`units::Summaries::copies_lens`), or all of them in one context.
+    fn std_len(&self, cx: &Ctx, k: usize) -> usize {
+        match self.one_context {
+            true => usize::MAX,
+            false => cx.unit_sums.copies_lens[k] as usize,
+        }
+    }
+
     /// Is what std recorded at `s` the program's?
     fn keeps(&self, s: Span) -> bool {
         s == Span::DUMMY || !self.all.holds(s) || self.reached.holds(s)
