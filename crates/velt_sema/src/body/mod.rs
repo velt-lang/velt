@@ -34,6 +34,8 @@
 //! - **Ternary** → `ExprKind::If`. Statement `if` without braces is a one-statement block.
 
 mod added_bodies;
+mod any_branches;
+mod any_cases;
 pub(crate) mod any_fallback;
 mod any_take;
 mod arrow_scans;

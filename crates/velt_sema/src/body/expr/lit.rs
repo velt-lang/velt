@@ -532,7 +532,16 @@ impl FnCx<'_, '_> {
                 parts.push(self.str_lit(q, span));
             }
             if let Some(e) = exprs.get(i) {
-                let h = self.printed_expr(e);
+                let h = match self.printed_expr(e) {
+                    h if self.any_uses.off => h,
+                    h => match self.per_branch_template(h) {
+                        Ok(text) => {
+                            parts.push(text);
+                            continue;
+                        }
+                        Err(h) => h,
+                    },
+                };
                 if self.reject_symbol_text(&h) || self.reject_ptr_text(&h) {
                     parts.push(self.error_expr(h.span));
                     continue;
@@ -572,6 +581,10 @@ impl FnCx<'_, '_> {
     /// `h` as JS's `String(h)` writes it (a template literal part, `String(x)`; `what` names
     /// it in errors): a `string` itself, else an `Intrinsic::ToString` of it.
     pub(crate) fn js_text(&mut self, h: hir::Expr, what: &str) -> hir::Expr {
+        let h = match self.per_branch_text(h) {
+            Ok(text) => return text,
+            Err(h) => h,
+        };
         let h = self.unbrand(h);
         match self.param_text(h, what, Hint::String, false) {
             Ok(text) => text,

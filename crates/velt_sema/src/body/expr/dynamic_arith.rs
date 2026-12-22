@@ -463,7 +463,11 @@ impl FnCx<'_, '_> {
                 if self.cx.ty.is_bottom(v.ty) {
                     return Err(Some(v));
                 }
-                let r = if op == ast::BinaryOp::Add {
+                let cases = |ty| self.cx.ty.any_fallbacks.contains_key(&ty);
+                let r = if cases(cur.ty) || cases(v.ty) {
+                    let at = (cur.span, v.span);
+                    self.held_binary(op, (cur, v), at, span)
+                } else if op == ast::BinaryOp::Add {
                     self.dynamic_concat(cur, v, span)
                 } else {
                     // `x -= b` of a bigint `b`: the bigint operator, as `x = x - b` is.

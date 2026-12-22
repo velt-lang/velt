@@ -119,6 +119,7 @@ mod proxy_getters;
 mod static_call;
 mod storage_floats;
 mod to_primitive_text;
+pub(crate) use dynamic_arith::TAG_NUMBER;
 pub(crate) use env_globals::NODE_GLOBALS;
 pub(crate) use primitive_statics::primitive_this;
 pub(crate) use printable::note_printable;
@@ -452,6 +453,9 @@ impl FnCx<'_, '_> {
         }
         self.void_pushes.extend(pushes);
         if let Some(h) = self.short_circuit(e, exp, want) {
+            return h;
+        }
+        if let Some(h) = self.per_branch_expr(e, span) {
             return h;
         }
         match &e.kind {

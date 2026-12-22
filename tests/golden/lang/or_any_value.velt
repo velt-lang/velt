@@ -1,6 +1,7 @@
 // `x || a` with `x: T` and `a: any` is `a`'s value as it is (#5458), as in TypeScript, where the type is
 // `any`: also in a chain, a condition, `??`, `&&`, the assignments `||=`, `&&=` and `??=`, and as an
-// argument. A typed target converts it. Its Node twin is the `.mjs`.
+// argument. A typed target converts it, and so does an `x` of an array or object type, which stays that
+// type. Its Node twin is the `.mjs`.
 {
   const s: string = "";
   const f: string = "full";
@@ -12,19 +13,13 @@
 
 {
   const t: any = { x: 1, y: "s", n: null };
-  function f(
-    a: string | undefined,
-    b: number,
-    c: boolean,
-    d: { k: number } | null,
-    e: number | null,
-  ): void {
+  function f(a: string | undefined, b: number, c: boolean, d: Date | null, e: number | null): void {
     console.log(a || t.x, b || t.y, c || t.y, d || t.x, e || t.y);
-    console.log(a || t.nope, b || t.n, c || t.n, (d || t.n) === null, e || t.nope);
+    console.log(a || t.nope, b || t.n, c || t.n, (d || t.n) === null || d, e || t.nope);
   }
   f(undefined, 0, false, null, null);
-  f("", 0, false, { k: 5 }, 0);
-  f("a", 2, true, { k: 5 }, 3);
+  f("", 0, false, new Date(0), 0);
+  f("a", 2, true, new Date(0), 3);
 }
 
 {
@@ -119,7 +114,7 @@
 
 {
   const t: any = { x: 1, nm: "nm" };
-  const o: { k: number } | null = [null, { k: 1 }][1];
+  const o: Date | null = [null, new Date(0)][1];
   const y: number = 3;
   const s: string = "s";
   const z: string = "";
@@ -176,7 +171,7 @@
 }
 
 {
-  const t: any = { x: 1, nm: "nm", o: { k: 7, z: "zz" }, f: () => 5, n: null };
+  const t: any = { x: 1, o: { k: 7, z: "zz" }, k2: { k: 3 }, l: [1, 2], f: () => 5 };
   type K = { k: number };
   function f(
     a: K | null,
@@ -184,18 +179,18 @@
     c: number[] | null,
     e: Map<string, number> | undefined,
   ): void {
-    console.log(a || t.x, b || t.nm, c || t.o.k, e || t.f());
+    console.log((a || t.o).k, b || t.k2, c || t.l, e || t.f());
     const p = a || t.o;
-    console.log(p.k, (b || t.o).k, (a || t.o).z, (c || t.nm).length);
-    console.log(a || b || t.x, a || t.n || t.x, (a || t.n) || "end", a || t.n || b);
+    console.log(p.k, (b || t.o).k, (c || t.l).length);
+    console.log((a || b || t.o).k);
   }
   f(null, undefined, null, undefined);
   f({ k: 1 }, { k: 2 }, [3], new Map([["a", 1]]));
   const o: K = { k: 9 };
-  const q = o || t.x;
+  const q = o || t.o;
   console.log(q.k);
-  const r = o && t.x;
-  console.log(r);
+  const r = o && t.o;
+  console.log(r.k);
 }
 
 {

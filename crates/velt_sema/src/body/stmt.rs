@@ -240,6 +240,9 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.logical_stmt(e) {
             return h;
         }
+        if let Some(h) = self.per_branch_statement(e) {
+            return h;
+        }
         let unit = Some(self.cx.ty.unit);
         match &e.kind {
             ast::ExprKind::Update { .. } | ast::ExprKind::Assign { op: Some(_), .. }
@@ -701,6 +704,12 @@ impl FnCx<'_, '_> {
             self.narrow_to_assigned(local, ty, h);
         }
         self.note_checked_copy(local, v.ty.is_none(), v.init.as_ref());
+        let init = match init {
+            Some(h) if kind == LocalKind::Const && ann.is_none() => {
+                Some(self.held_in_cases(local, h, out))
+            }
+            init => init,
+        };
         Self::push(out, S::Let { local, init }, span);
     }
 

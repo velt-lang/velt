@@ -602,7 +602,7 @@ impl FnCx<'_, '_> {
             },
         };
         let d = self.expr(rhs, Some(hint), Want::Move);
-        let d = self.any_right(d, rhs);
+        let d = self.any_right(payload, d, rhs);
         self.nullish_match(s, (l, mode), payload, d, exp, span)
     }
 

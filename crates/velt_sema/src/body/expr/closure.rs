@@ -684,6 +684,7 @@ impl FnCx<'_, '_> {
                 }
             }
         }
+        self.drop_unread_wholes(&frame.typed_cases, &mut block);
         let order = local_order(&frame, &captures, &declared);
         let mut map = vec![LocalId(0); order.len()];
         for (new, old) in order.iter().enumerate() {
