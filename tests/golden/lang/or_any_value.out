@@ -1,0 +1,84 @@
+undefined 1 2 null full str
+true number string
+1 s s 1 s
+undefined null null true undefined
+1 s s { k: 5 } s
+undefined null null false undefined
+a 2 true { k: 5 } 3
+a 2 true false 3
+c 5 N undefined undefined
+end 1 nn in 1 3
+yes
+no
+2
+false true false
+2
+2
+nm
+nm,b
+nm
+1 2
+nm
+nm
+nm
+1
+1
+nm
+nm nm
+k
+2
+1
+1 nm 1   string undefined
+
+[ 1, 'v' ]
+1
+2
+nm
+2
+nm
+number
+1
+1
+nm 4  !n!m! ! NM
+ 
+n
+m
+ 
+4
+1 nm 7 5
+7 7 zz 2
+1 1 end undefined
+{ k: 1 } { k: 2 } [ 3 ] Map(1) { 'a' => 1 }
+1 2 undefined 1
+{ k: 1 } { k: 1 } { k: 1 } { k: 1 }
+9
+1
+1 undefined 1 1 1
+1 [ 1, undefined ] { a: 1 } [ 1 ]
+q1undefined
+2
+1 undefined
+1
+true true true undefined
+one
+nm
+1 {"w":1}
+nm1 -1
+5 9 4 1 nm 1 2 1
+1
+1
+5
+2
+1 1 nm
+nm 5
+{ k: 'nm' }
+{ k: 1, j: 'nm' }
+1
+1 x 2  1
+a,b,c,e,f,g,h,i,k,l
+0|z
+[ 3 ]
+4
+s
+t false
+null

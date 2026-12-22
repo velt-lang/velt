@@ -151,7 +151,7 @@ impl FnCx<'_, '_> {
 
     /// The `any` an arm `h` converts to the expected type (`AnyTo(x)` with `x` an `any`), unless
     /// the arm is written as a conversion (`a.v as string`); else `h` itself.
-    fn unconverted_any(&self, h: hir::Expr, e: &ast::Expr) -> hir::Expr {
+    pub(in crate::body) fn unconverted_any(&self, h: hir::Expr, e: &ast::Expr) -> hir::Expr {
         if matches!(
             super::object_builtins::strip_parens(e).kind,
             ast::ExprKind::Cast { .. }

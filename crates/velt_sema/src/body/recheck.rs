@@ -594,6 +594,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     cx.late_consts.retain(|s| !inside(s));
     for (def, r) in &records {
         cx.literal_types.remove(def);
+        cx.any_uses.remove(def);
         if let Some((name, count)) = &r.closures {
             match count {
                 Some(n) => cx.closure_counts.insert(name.clone(), *n),
