@@ -504,6 +504,7 @@ mod field25519;
 mod funclets;
 mod half;
 mod inlining;
+mod lea;
 mod placement;
 mod static_symbols;
 mod str_hook;

@@ -217,6 +217,22 @@ impl Target {
         }
     }
 
+    /// clang's options that keep `lea d(a,b)`, an addition of three parts, one instruction in
+    /// optimized code for an x86-64 CPU level. LLVM tunes the levels for the Intel CPUs before Ice
+    /// Lake, whose `lea` of three parts is slow, and splits it into a `lea` and an `add` wherever
+    /// no flags are in use: 15% more instructions in a loop of such additions. A CPU that `--cpu`
+    /// names keeps its own tuning. A clang whose LLVM lacks the feature ignores it with a warning.
+    pub(crate) fn tuning_args(&self) -> &'static [&'static str] {
+        let level = match self.cpu.as_deref() {
+            None | Some("baseline") => true,
+            Some(cpu) => cpu.starts_with("x86-64"),
+        };
+        match self.triple.starts_with("x86_64") && level {
+            true => &["-Xclang", "-target-feature", "-Xclang", "-slow-3ops-lea"],
+            false => &[],
+        }
+    }
+
     /// Whether `Math.floor`, `Math.ceil` and `Math.trunc` round through a conversion to `i64`
     /// (`rounding.rs`): an x86-64 CPU without SSE4.1 (`--cpu baseline`) has no rounding
     /// instruction (`roundsd`), so `llvm.floor` & co. would be calls into the C runtime. A CPU name

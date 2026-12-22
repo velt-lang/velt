@@ -34,17 +34,7 @@ pub(crate) fn compile_cached(
              use `--backend cranelift`"
         )
     };
-    let mut args: Vec<String> = vec![if optimize { opt_flag() } else { "-O0" }.into()];
-    args.extend(["-c", "-x", "ir", "-Wno-override-module"].map(String::from));
-    args.push(format!("--target={}", target.triple));
-    args.extend(target.cpu_arg());
-    args.extend(target.deployment_target_arg().map(String::from));
-    if target.pic() {
-        args.push("-fPIC".into());
-    }
-    if target.outline_atomics() {
-        args.push("-moutline-atomics".into());
-    }
+    let mut args = compile_args(target, optimize);
     args.extend(["-", "-o", "-"].map(String::from));
     let key = cache.map(|_| object_key(&clang, clang_version().as_deref(), &args, &ir));
     if let (Some(cache), Some(key)) = (cache, &key) {
@@ -65,6 +55,25 @@ pub(crate) fn compile_cached(
         cache.put(key, &obj);
     }
     Ok((obj, false))
+}
+
+/// clang's arguments to compile IR to an object file for `target`, but for the input and output.
+pub(crate) fn compile_args(target: &Target, optimize: bool) -> Vec<String> {
+    let mut args: Vec<String> = vec![if optimize { opt_flag() } else { "-O0" }.into()];
+    args.extend(["-c", "-x", "ir", "-Wno-override-module"].map(String::from));
+    args.push(format!("--target={}", target.triple));
+    args.extend(target.cpu_arg());
+    if optimize {
+        args.extend(target.tuning_args().iter().copied().map(String::from));
+    }
+    args.extend(target.deployment_target_arg().map(String::from));
+    if target.pic() {
+        args.push("-fPIC".into());
+    }
+    if target.outline_atomics() {
+        args.push("-moutline-atomics".into());
+    }
+    args
 }
 
 /// The key of the object `clang`, which says it is `version`, compiles from `ir` with `args`: this
