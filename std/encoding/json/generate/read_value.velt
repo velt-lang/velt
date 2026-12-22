@@ -61,16 +61,16 @@ export function readExpr(out: Output, model: Model, id: i64): string {
     if (repr == "f32") {
       return "readJsonF64(r) as f32";
     }
-    if (repr == "i64") {
-      return "readJsonI64(r)";
-    }
     if (repr == "u64") {
       return "readJsonU64(r)";
     }
     const [min, max] = intRange(repr);
     const from = min.length > 0 ? min : "-0x7fffffffffffffff - 1";
     const to = max.length > 0 ? max : "0x7fffffffffffffff";
-    return `readJsonInt(r, ${from}, ${to}, ${out.literal(repr)}) as ${repr}`;
+    // Every integer but a `u64` through one reader, the `i64` too: two inlined into one object's
+    // reader cost it 8% (bench/json/optional_fields.velt, `integers`).
+    const read = `readJsonInt(r, ${from}, ${to}, ${out.literal(repr)})`;
+    return repr == "i64" ? read : `${read} as ${repr}`;
   }
   if (k == "string") {
     return "readJsonString(r)";

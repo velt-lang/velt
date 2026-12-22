@@ -48,7 +48,6 @@ import {
   readJsonAbsent,
   readJsonBool,
   readJsonF64,
-  readJsonI64,
   readJsonInt,
   readJsonNull,
   readJsonString,

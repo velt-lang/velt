@@ -23,7 +23,7 @@ count() {
   valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null "$WORK/$1" "$2" 2>&1 >"$WORK/$1.out" |
     sed -n 's/.*I *refs: *\([0-9,]*\).*/\1/p' | tr -d ,
 }
-for row in write_parsed write_literal round absent reversed one_absent present; do
+for row in write_parsed write_literal round absent reversed one_absent present integers; do
   a=$(count base "$row")
   b=$(count head "$row")
   cmp "$WORK/base.out" "$WORK/head.out"

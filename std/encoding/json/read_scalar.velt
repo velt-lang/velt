@@ -37,15 +37,6 @@ export function readJsonBool(r: Reader): bool throws JsonFail {
   return r.lastI64() != 0;
 }
 
-/** An integer in `i64`'s range, or the failure "i64". */
-@inline("always")
-export function readJsonI64(r: Reader): i64 throws JsonFail {
-  if (!readerReadI64(r)) {
-    throw jsonFailed("i64");
-  }
-  return r.lastI64();
-}
-
 /** An integer in `u64`'s range, or the failure "u64". */
 @inline("always")
 export function readJsonU64(r: Reader): u64 throws JsonFail {
