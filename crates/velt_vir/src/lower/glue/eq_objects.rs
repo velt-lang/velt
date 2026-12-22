@@ -75,26 +75,38 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Does the class or object type `t`, or a class that inherits from it, implement `iface`
-    /// (at any type arguments)?
+    /// Does the class or object type `t`, a class it inherits from (whose `implements` it
+    /// inherits too) or one that inherits from it implement `iface` (at any type arguments)?
     fn may_implement(&mut self, t: TyId, iface: hir::DefId) -> bool {
         let TyKind::Adt(d, _) = self.cx.kind(t) else {
             return false;
         };
         let impls = self.cx.impls_of(iface);
         impls.iter().any(|&i| {
-            let mut cur = Some(self.cx.hir.impls[i as usize].ty);
-            while let Some(TyKind::Adt(c, _)) = cur.map(|c| self.cx.raw_kind(c).clone()) {
-                if c == d {
-                    return true;
-                }
-                cur = match self.cx.hir.def(c) {
-                    hir::Def::Adt(a) => a.base,
-                    _ => None,
-                };
+            let of = self.cx.hir.impls[i as usize].ty;
+            match *self.cx.raw_kind(of) {
+                TyKind::Adt(c, _) => self.inherits(c, d) || self.inherits(d, c),
+                _ => false,
             }
-            false
         })
+    }
+
+    /// Is `d` the class `of`, or one that inherits from it (at any type arguments)?
+    fn inherits(&self, d: hir::DefId, of: hir::DefId) -> bool {
+        let mut cur = Some(d);
+        while let Some(c) = cur {
+            if c == of {
+                return true;
+            }
+            cur = match self.cx.hir.def(c) {
+                hir::Def::Adt(a) => a.base.and_then(|b| match *self.cx.raw_kind(b) {
+                    TyKind::Adt(c, _) => Some(c),
+                    _ => None,
+                }),
+                _ => None,
+            };
+        }
+        false
     }
 
     /// Whether every member of union `ty` that may hold another's object (`shared`) keeps the
