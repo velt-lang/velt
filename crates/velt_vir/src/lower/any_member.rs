@@ -24,6 +24,7 @@
 use velt_sema::hir::{self, Nothing, TyId, TyKind};
 
 use super::any::{SLOT_NUMBER, TAG_NULL, TAG_NUMBER, TAG_STRING, TAG_UNDEFINED};
+use super::any_awaited::Awaits;
 use super::any_proxy::ProxyKey;
 use super::glue::{Glue, VtableKey};
 use super::operand::proj;
@@ -255,8 +256,10 @@ impl FnLower<'_, '_> {
     ) {
         // Kept as an `any` (a call through `any` boxes its result here): a sync-or-async
         // result's promise runs now, as at a call that keeps the union (async_fn/lazy_union.rs).
+        // So does an async function's promise, which nobody may await (`f()` as a statement).
         if !self.dead() {
             self.start_union_promises(&v, t);
+            self.start_boxed_promise(&v, t);
         }
         if self.cx.is_dynamic(t) {
             self.assign(out.clone(), Rvalue::Use(v));
@@ -671,6 +674,8 @@ impl FnLower<'_, '_> {
         ty: TyId,
     ) -> Operand {
         let ty = self.sub(ty);
+        // Not a call in the receiver or an argument.
+        let awaited = std::mem::take(&mut self.awaited_call);
         if let Some(k) = key {
             // The built-in methods the `AnyCall` slots look for (any_builtin.rs).
             match &k.kind {
@@ -742,7 +747,12 @@ impl FnLower<'_, '_> {
             }
         };
         let out = self.temp(avt);
-        let st = self.any_call_status((key, ka.as_ref(), this), (data, desc), (argv, argc, out));
+        let awaits = match awaited {
+            true => Awaits::Yes,
+            false => Awaits::No,
+        };
+        let call = (argv, argc, out);
+        let st = self.any_call_status((key, ka.as_ref(), this), (data, desc), call, awaits);
         if let Some((held, arr, at)) = list {
             // The call owns the elements now: the array keeps none of them.
             self.assign(proj(&arr, Proj::Field(1)), Rvalue::Use(cint(0, Ty::U64)));

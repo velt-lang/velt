@@ -2,8 +2,8 @@
 // uncompressed and metadata blocks, commands) as far as the input and the room for output allow,
 // and keeps the output buffer.
 //
-// Input may stop anywhere. A step that can run out of it (a header, or a command step within 16
-// bytes of the input's end) starts from a saved state: when it turns out to have needed more
+// Input may stop anywhere. A step that can run out of it (a header, or a command step within
+// `STEP_BYTES` of the input's end) starts from a saved state: when it turns out to have needed more
 // input than there is, the state is put back and the step is run again once more input came
 // (or, after the last input, the stream is truncated). Away from the end the command loop runs
 // without saving anything.
@@ -39,6 +39,8 @@ export const DONE: i64 = 2;
 
 // Room kept past the output limit: the most a step writes past it (16-byte stores).
 const SLACK: usize = 64;
+// More input than a step of the command loop reads: at most 162 bits (commands.velt).
+const STEP_BYTES: usize = 24;
 
 /** A Brotli decoder's driver over its `State`. */
 export class Decoder {
@@ -155,8 +157,8 @@ export class Decoder {
         return FULL;
       }
       let status: i64;
-      if (br.pos + 16 <= br.avail) {
-        status = decodeCommands(s, (br.avail - 16) as i64, end);
+      if (br.pos + STEP_BYTES <= br.avail) {
+        status = decodeCommands(s, (br.avail - STEP_BYTES) as i64, end);
       } else {
         this.save();
         status = decodeCommands(s, -1, end);

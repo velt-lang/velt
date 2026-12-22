@@ -188,6 +188,24 @@ impl FnCx<'_, '_> {
             .unwrap_or_else(|h| self.cast_dynamic(h, member)))
     }
 
+    /// `recv.name(args)` of a named member that holds a function (`{ f: (x: number) => number } &
+    /// Record<string, unknown>`): a call of the member as `recv.name` reads it. `Err(recv)` for
+    /// any other call.
+    pub(super) fn record_view_call(
+        &mut self,
+        recv: hir::Expr,
+        prop: &ast::Ident,
+        args: &[ast::Expr],
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let member = self.cx.record_view_member(recv.ty, &prop.name);
+        if !member.is_some_and(|m| self.callable_value(m)) {
+            return Err(recv);
+        }
+        let f = self.record_member_read(recv, prop, span);
+        Ok(self.call_value(f, args, span))
+    }
+
     /// A record of another value type where a record view is expected (`Record<string, unknown>`
     /// as `JSXProps`, a view of `Record<string, any>`; TypeScript assigns one to the other): the
     /// value as the view's record, as it converts (`unknown` values as `any` ones), then as the
