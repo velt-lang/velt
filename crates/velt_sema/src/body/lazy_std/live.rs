@@ -407,12 +407,13 @@ fn walk_set(cx: &mut Ctx) {
                 super::check_found(cx, d);
             }
             let start = w.start();
-            let thrown = w.thrown.len();
+            let (thrown, refs) = (w.thrown.len(), w.refs.len());
             let (formats, targs, prints) = (w.formats.len(), w.targs.len(), w.prints.len());
             if !walk_def(cx, d, &mut w) {
                 pending.push(d);
                 continue;
             }
+            crate::std_known::leave_out(cx, d, &mut w.refs, refs);
             roots::forget_own_atomic(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);
             let program = program_code(cx, d);

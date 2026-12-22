@@ -1,0 +1,377 @@
+//! Making the table: what a check of all of std found of its functions ([`super`]'s rules).
+
+use std::sync::Mutex;
+
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use super::file::{Record, CLOSED, SKIPS, SLOT};
+use super::{modes_text, tag, Made};
+use crate::ctx::Ctx;
+use crate::defs::{DefInfo, FnKind, ThrowSrc};
+use crate::hir::{
+    AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, Stmt, StmtKind, TyId, TyKind,
+};
+use crate::types::Types;
+use crate::visit_ref::{self, Visit};
+
+/// The module that lists the prelude's, those every program loads (std/prelude/index.velt).
+pub(super) const PRELUDE: &str = "std/prelude";
+
+/// What the last check asked for it found (`CheckOptions::make_std_known`). One such check at a
+/// time per process (the driver's).
+static MADE: Mutex<Option<Made>> = Mutex::new(None);
+
+/// What the check with `CheckOptions::make_std_known` that just ran found of std's functions.
+pub fn take_made() -> Option<Made> {
+    MADE.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// What a function's check shows of it.
+#[derive(Default)]
+struct Seen {
+    /// The functions it runs: those it calls and its closures.
+    runs: Vec<DefId>,
+    /// The classes whose methods it calls.
+    classes: Vec<DefId>,
+    /// Code of the program can be in what it runs.
+    open: bool,
+    /// Its body matters to a program whatever it throws: something it is given holds code.
+    looks: bool,
+    /// The same, in what it calls too: it starts a task, or calls through an `any`.
+    starts: bool,
+}
+
+/// Keeps what the check of all of std `cx` found of the functions `fns`, once their errors are
+/// inferred: the last round's stands.
+pub(crate) fn make(cx: &mut Ctx, fns: &[DefId]) {
+    let mut seen: FxHashMap<DefId, Seen> = FxHashMap::default();
+    let mut holds = HoldsCode::default();
+    for &d in fns {
+        let s = look(cx, d, &mut holds);
+        seen.insert(d, s);
+    }
+    outside_imports(cx, &mut seen);
+    spread(cx, fns, &mut seen);
+    let mut made = Made::default();
+    let mut of_module: FxHashMap<usize, Vec<Record>> = FxHashMap::default();
+    for &d in fns {
+        if cx.fn_info(d).kind == FnKind::Closure {
+            continue;
+        }
+        if let Some((module, r)) = function(cx, d, &seen, &mut made) {
+            of_module.entry(module).or_default().push(r);
+        }
+    }
+    for i in 0..cx.info.len() {
+        slots(cx, DefId(i as u32), &mut made, &mut of_module);
+    }
+    for (i, m) in cx.modules.iter().enumerate().filter(|(_, m)| m.is_std) {
+        let records = of_module.remove(&i).unwrap_or_default();
+        made.modules.push((m.path.clone(), m.file, records));
+    }
+    *MADE.lock().unwrap_or_else(|e| e.into_inner()) = Some(made);
+}
+
+/// What the check of `d` alone shows.
+fn look(cx: &mut Ctx, d: DefId, holds: &mut HoldsCode) -> Seen {
+    let mut s = Seen {
+        open: cx.throw_groups().group_of(d).is_some(),
+        ..Seen::default()
+    };
+    let mut todo = cx.fn_info(d).throw_srcs.clone();
+    let mut expanded: FxHashSet<DefId> = FxHashSet::default();
+    while let Some(src) = todo.pop() {
+        match src {
+            // An error that is no plain class (one of a type parameter's) depends on the call.
+            ThrowSrc::Direct(t, _) => s.open |= class_names(cx, Some(t)).is_none(),
+            ThrowSrc::Call(g, ..) => s.runs.push(g),
+            ThrowSrc::Defaults(c, args, at) => {
+                if expanded.insert(c) {
+                    todo.extend(crate::throws::defaults_srcs(cx, c, &args, at));
+                }
+            }
+            ThrowSrc::Slot { .. } | ThrowSrc::Indirect(..) | ThrowSrc::AnyCall(_) => s.open = true,
+        }
+    }
+    if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
+        let mut body = Body {
+            s: &mut s,
+            ty: &cx.ty,
+        };
+        visit_ref::block(&f.body.block, &mut body);
+    }
+    for &g in &s.runs {
+        let owner = cx.try_fn(g).filter(|f| f.kind == FnKind::Method);
+        s.classes.extend(owner.and_then(|f| f.owner));
+    }
+    let f = cx.fn_info(d);
+    s.classes
+        .extend(f.owner.filter(|_| f.kind == FnKind::Method));
+    s.classes
+        .retain(|&c| cx.adt(c).is_some_and(|a| a.kind == AdtKind::Class));
+    let mut given: Vec<TyId> = f.params.iter().map(|p| p.ty).collect();
+    given.extend(f.this.as_ref().map(|t| t.ty));
+    s.looks = given.into_iter().any(|t| holds.code(cx, t));
+    s
+}
+
+/// The walk of a body for what its throw sources don't say.
+struct Body<'a> {
+    s: &'a mut Seen,
+    ty: &'a Types,
+}
+
+impl Visit for Body<'_> {
+    fn stmt(&mut self, s: &Stmt) {
+        if let StmtKind::ForOf { iter, .. } = &s.kind {
+            // Anything else is walked by its iterator, which may be the program's.
+            let own = matches!(
+                self.ty.kind(iter.ty),
+                TyKind::Array(_) | TyKind::Str | TyKind::Map(..)
+            );
+            self.s.open |= !own;
+        }
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        match &e.kind {
+            E::Call { callee, .. } => match callee {
+                Callee::Def(g, _) => self.s.runs.push(*g),
+                Callee::Intrinsic(i) => {
+                    use Intrinsic as I;
+                    // A task, or whatever function an `any` holds (what that throws is a
+                    // source of its own where it counts, `throws::any_calls`).
+                    self.s.starts |= matches!(
+                        i,
+                        I::Transfer
+                            | I::Spawn
+                            | I::SpawnHandled
+                            | I::AnyCall
+                            | I::AnyApply
+                            | I::AnyApplyThis
+                    );
+                }
+                _ => self.s.open = true,
+            },
+            E::Closure(g) => self.s.runs.push(*g),
+            // A promise made elsewhere may be the program's.
+            E::Await(x) => {
+                let direct = matches!(
+                    &x.kind,
+                    E::Call {
+                        callee: Callee::Def(..),
+                        ..
+                    }
+                );
+                self.s.open |= !direct;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A function that runs one of a module that neither its own module's imports lead to nor those
+/// of the prelude's index, which every program loads (a hook of the language, a prelude module
+/// loaded on use), is open and looked at: a check that has the function may not have that module,
+/// and couldn't tell that it is another.
+fn outside_imports(cx: &Ctx, seen: &mut FxHashMap<DefId, Seen>) {
+    let mut reach: FxHashMap<usize, FxHashSet<usize>> = FxHashMap::default();
+    let prelude = cx.modules.iter().position(|m| m.path == PRELUDE);
+    for (d, s) in seen.iter_mut() {
+        let from = cx.fn_info(*d).module;
+        let reached = reach.entry(from).or_insert_with(|| {
+            let (mut out, mut todo) = (FxHashSet::default(), vec![from]);
+            todo.extend(prelude);
+            while let Some(m) = todo.pop() {
+                if out.insert(m) {
+                    todo.extend(cx.import_targets[m].values().copied());
+                }
+            }
+            out
+        });
+        let outside = |g: &DefId| cx.try_fn(*g).is_none_or(|f| !reached.contains(&f.module));
+        if s.runs.iter().any(outside) {
+            (s.open, s.starts) = (true, true);
+        }
+    }
+}
+
+/// Spread along the calls what holds for a function when it holds for one it runs, and gather
+/// the classes whose methods the calls reach.
+fn spread(cx: &Ctx, fns: &[DefId], seen: &mut FxHashMap<DefId, Seen>) {
+    loop {
+        let mut grew = false;
+        for d in fns {
+            // A `throws` clause of the callee's says what it throws, whatever it runs.
+            let says = |g: &DefId| cx.try_fn(*g).is_some_and(|f| f.declared_throws.is_some());
+            let runs = seen[d].runs.clone();
+            let open = |g: &DefId| !says(g) && seen.get(g).is_some_and(|s| s.open);
+            let (open, starts) = (
+                runs.iter().any(open),
+                runs.iter().any(|g| seen.get(g).is_some_and(|s| s.starts)),
+            );
+            let mut classes: Vec<DefId> = (runs.iter().filter(|g| *g != d))
+                .filter_map(|g| seen.get(g))
+                .flat_map(|s| s.classes.iter().copied())
+                .filter(|c| !seen[d].classes.contains(c))
+                .collect();
+            classes.sort_by_key(|c| c.0);
+            classes.dedup();
+            let Some(s) = seen.get_mut(d) else {
+                continue;
+            };
+            grew |= open && !s.open || starts && !s.starts || !classes.is_empty();
+            s.open |= open;
+            s.starts |= starts;
+            s.classes.extend(classes);
+        }
+        if !grew {
+            return;
+        }
+    }
+}
+
+/// The record of `d`, and its module; `None` when its errors have no names.
+fn function(
+    cx: &mut Ctx,
+    d: DefId,
+    seen: &FxHashMap<DefId, Seen>,
+    made: &mut Made,
+) -> Option<(usize, Record)> {
+    let throws = cx.fn_throws(d);
+    let throws = made.set(class_names(cx, throws)?)?;
+    let s = seen.get(&d)?;
+    let classes = match s.open {
+        true => vec![],
+        false => (s.classes.iter())
+            .filter_map(|&c| qualified(cx, c))
+            .collect(),
+    };
+    let classes = made.set(classes)?;
+    let f = cx.fn_info(d);
+    let modes = u16::try_from(made.names.id(modes_text(f))).ok()?;
+    let mut flags = 0;
+    if !s.open {
+        flags |= CLOSED;
+        if !s.looks && !s.starts {
+            flags |= SKIPS;
+        }
+    }
+    let record = Record {
+        position: f.name_span.lo,
+        tag: tag(&f.name),
+        throws,
+        classes,
+        modes,
+        flags,
+    };
+    Some((f.module, record))
+}
+
+/// The records of the slots of interface `d` that throw: first guesses for a call through one.
+fn slots(cx: &mut Ctx, d: DefId, made: &mut Made, of_module: &mut FxHashMap<usize, Vec<Record>>) {
+    let DefInfo::Iface(i) = &cx.info[d.0 as usize] else {
+        return;
+    };
+    let (module, position, n) = (i.module, i.span.lo, i.methods.len() as u32);
+    for slot in 0..n {
+        let throws = crate::throws::slot_throws(cx, d, slot);
+        let names = class_names(cx, throws).filter(|n| !n.is_empty());
+        let (Some(throws), Some(classes)) = (names.and_then(|n| made.set(n)), made.set(vec![]))
+        else {
+            continue;
+        };
+        of_module.entry(module).or_default().push(Record {
+            position,
+            tag: slot,
+            throws,
+            classes,
+            modes: 0,
+            flags: SLOT,
+        });
+    }
+}
+
+/// The qualified names of the classes in error type `t`; `None` when a member is no class of
+/// std's without type arguments.
+fn class_names(cx: &mut Ctx, t: Option<TyId>) -> Option<Vec<String>> {
+    let members = t.map(|t| cx.error_members(t)).unwrap_or_default();
+    (members.into_iter())
+        .map(|m| match cx.ty.kind(m) {
+            TyKind::Adt(d, args) if args.is_empty() => qualified(cx, *d),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The name a check finds std class `d` by (`Ctx::std_def`).
+fn qualified(cx: &Ctx, d: DefId) -> Option<String> {
+    let a = cx.adt(d)?;
+    let name = a.qual_name.clone();
+    let found = cx.std_def(&name);
+    matches!(found, Some(crate::ctx::Item::Def(x)) if x == d).then_some(name)
+}
+
+/// Which types' values can hold code or a promise of the program: a function value, a value of
+/// an interface, a type parameter's or an `any`, a promise.
+#[derive(Default)]
+struct HoldsCode {
+    known: FxHashMap<TyId, bool>,
+}
+
+impl HoldsCode {
+    fn code(&mut self, cx: &Ctx, t: TyId) -> bool {
+        if let Some(&known) = self.known.get(&t) {
+            return known;
+        }
+        let (mut seen, mut todo) = (FxHashSet::default(), vec![t]);
+        let mut found = false;
+        while let Some(t) = todo.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            match self.known.get(&t) {
+                Some(true) => found = true,
+                Some(false) => continue,
+                None => found |= !parts(cx, t, &mut todo),
+            }
+            if found {
+                self.known.insert(t, true);
+                break;
+            }
+        }
+        // Nothing reached holds any, so none of what was reached does.
+        if !found {
+            self.known.extend(seen.into_iter().map(|t| (t, false)));
+        }
+        self.known.insert(t, found);
+        found
+    }
+}
+
+/// Adds the types a value of type `t` is made of to `out`; false when it can be code itself.
+fn parts(cx: &Ctx, t: TyId, out: &mut Vec<TyId>) -> bool {
+    match cx.ty.kind(t) {
+        TyKind::Param(_)
+        | TyKind::Dyn(..)
+        | TyKind::FnPtr { .. }
+        | TyKind::Closure(_)
+        | TyKind::Promise(..)
+        | TyKind::Op(..) => return false,
+        TyKind::Array(x) | TyKind::Option(x, _) | TyKind::Shared(x) | TyKind::Ptr(x) => {
+            out.push(*x)
+        }
+        TyKind::Map(a, b) | TyKind::Result(a, b) => out.extend([*a, *b]),
+        TyKind::Tuple(xs) => out.extend(xs),
+        TyKind::Adt(d, args) => {
+            out.extend(args);
+            match &cx.info[d.0 as usize] {
+                DefInfo::Adt(a) => out.extend(a.fields.iter().map(|f| f.ty)),
+                DefInfo::Enum(e) => out.extend(e.variants.iter().flat_map(|v| &v.payload)),
+                _ => return false,
+            }
+        }
+        _ => {}
+    }
+    true
+}
