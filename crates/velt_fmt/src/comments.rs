@@ -73,6 +73,12 @@ impl Comments {
         self.list[start..self.next].to_vec()
     }
 
+    /// Is byte `at` part of a comment?
+    pub(crate) fn covers(&self, at: u32) -> bool {
+        let i = self.list.partition_point(|c| c.hi <= at);
+        self.list.get(i).is_some_and(|c| c.lo <= at)
+    }
+
     /// Some not-yet-printed comment starts in `lo..hi`.
     pub(crate) fn any_within(&self, lo: u32, hi: u32) -> bool {
         self.list[self.next..]

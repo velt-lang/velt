@@ -34,7 +34,8 @@ use std::collections::HashSet;
 use velt_syntax::ast::Module;
 
 use crate::comments::{Comment, Comments};
-use crate::doc::{cat, concat, hardline, nil, text, Doc};
+use crate::doc::{cat, concat, fresh_line, hardline, keep_end, keep_start, nil, text, Doc};
+use crate::safety::KeptLine;
 
 /// Builds the document for one source file.
 pub(crate) struct Printer<'a> {
@@ -50,16 +51,19 @@ pub(crate) struct Printer<'a> {
     /// Name offsets of the `readonly` abstract properties of the class being printed (getters
     /// without a setter, `decls::abstract_property`).
     readonly_properties: HashSet<u32>,
+    /// The lines below safety comments that must not break before their last `unsafe`.
+    kept_lines: Vec<KeptLine>,
 }
 
 impl<'a> Printer<'a> {
-    pub(crate) fn new(src: &'a str) -> Self {
+    pub(crate) fn new(src: &'a str, kept_lines: Vec<KeptLine>) -> Self {
         Printer {
             src,
             comments: Comments::new(src),
             broken_jsx_bodies: HashSet::new(),
             var_ends: HashSet::new(),
             readonly_properties: HashSet::new(),
+            kept_lines,
         }
     }
 
@@ -86,7 +90,13 @@ impl<'a> Printer<'a> {
     /// Comments printed before a node: each followed by a newline (line comments and comments
     /// that ended their line in the source) or a space.
     fn leading_doc(&self, comments: &[Comment]) -> Doc {
-        let parts = comments
+        let start = self.keep_after(comments.last());
+        // The rule wants the comment on lines of its own.
+        let fresh = match comments.first() {
+            Some(c) if !start.is_nil() && self.starts_line(c.lo) => fresh_line(),
+            _ => nil(),
+        };
+        let parts: Vec<Doc> = comments
             .iter()
             .map(|c| {
                 let after = if c.needs_newline() {
@@ -97,7 +107,47 @@ impl<'a> Printer<'a> {
                 cat![text(c.text.clone()), after]
             })
             .collect();
-        concat(parts)
+        cat![fresh, concat(parts), start]
+    }
+
+    /// Nothing but whitespace before `at` on its line?
+    fn starts_line(&self, at: u32) -> bool {
+        let before = self.src.get(..at as usize).unwrap_or("");
+        let line = before.rsplit('\n').next().unwrap_or("");
+        line.trim_start().is_empty()
+    }
+
+    /// The start of a kept line, if `comment`, printed just before, is the end of the safety
+    /// comment above one.
+    fn keep_after(&self, comment: Option<&Comment>) -> Doc {
+        let above = |c: &Comment, l: &KeptLine| {
+            let gap = self.src.get(c.hi as usize..l.start as usize);
+            gap.is_some_and(|gap| gap.trim().is_empty())
+        };
+        match comment {
+            Some(c) if self.kept_lines.iter().any(|l| above(c, l)) => keep_start(),
+            _ => nil(),
+        }
+    }
+
+    /// The end of a kept line, if its last unsafe code is within `lo..hi`, printed next.
+    fn keep_until(&self, lo: u32, hi: u32) -> Doc {
+        match self.kept_lines.iter().any(|l| (lo..hi).contains(&l.last)) {
+            true => keep_end(),
+            false => nil(),
+        }
+    }
+
+    /// Is `at` on a kept line, up to its last unsafe code?
+    fn on_kept_line(&self, at: u32) -> bool {
+        self.kept_lines
+            .iter()
+            .any(|l| (l.start..=l.last).contains(&at))
+    }
+
+    /// Does the expression at `lo` start a kept line, with the safety comment printed before it?
+    fn starts_kept_line(&self, lo: u32) -> bool {
+        self.on_kept_line(lo) && self.starts_line(lo)
     }
 
     /// Flushes the comments before `pos` and prefixes them to `doc`.

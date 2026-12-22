@@ -80,6 +80,7 @@ impl<'a> Printer<'a> {
                 out.comment(src, c, forced && k == 0);
             }
             out.separate((forced && leading.is_empty()) || blank_line_before(src, lo));
+            out.parts.push(self.keep_after(leading.last()));
             out.parts.push(print(self, entry));
             let next_lo = entries.get(i + 1).map_or(end, |n| range(n).0);
             let mut trailing = self.comments.take_before(hi);
