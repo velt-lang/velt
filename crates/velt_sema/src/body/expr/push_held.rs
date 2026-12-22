@@ -12,7 +12,7 @@ use crate::effects::writes_place;
 use crate::hir::{
     self, Callee, ExprKind as H, Intrinsic, LocalId, StmtKind as S, TyId, TyKind, UseMode,
 };
-use crate::ownership::exclusive::intrinsic_code::{runs_program_code, Code};
+use crate::ownership::exclusive::intrinsic_code::{moves_elements, runs_program_code, Code};
 use crate::visit_ref::{self, Visit};
 
 impl FnCx<'_, '_> {
@@ -47,12 +47,19 @@ impl FnCx<'_, '_> {
             H::Local(l, _) => {
                 self.is_temp(l)
                     || self.const_local(recv)
-                    || self.f.kinds.get(l.0 as usize) != Some(&LocalKind::Capture)
+                    || self.own_variable(l)
                         && self.closure_assignment(l).is_none()
                         && !items.iter().any(|s| assigns(s, l))
             }
             _ => false,
         }
+    }
+
+    /// Is `l` a variable or parameter of this function, not a captured one, which code outside it
+    /// may assign? A name bound by a pattern too: held, the pushes would no longer go through the
+    /// name, which makes it own its array; it would borrow one that an item frees (#5547).
+    fn own_variable(&self, l: LocalId) -> bool {
+        self.f.kinds.get(l.0 as usize) != Some(&LocalKind::Capture)
     }
 
     /// Is `l` a temporary of the compiler's?
@@ -106,6 +113,8 @@ impl FnCx<'_, '_> {
             // A class's own `clone` method.
             Code::None if i == Intrinsic::Clone => args.iter().any(held),
             Code::None if i == Intrinsic::Share => false,
+            // Whatever names the array: `(o ?? spare).pop()` takes from a value, no place.
+            Code::None if moves_elements(i) => true,
             Code::None => args.iter().any(|a| {
                 let own = place_root(a).is_some_and(|l| self.is_temp(l));
                 self.may_run(a.ty) || held(a) && writes_place(a) && !own

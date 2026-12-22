@@ -24,6 +24,23 @@ pub(crate) enum Code {
     None,
 }
 
+/// Does intrinsic `i` take elements out of its array, or put them at another index: is an
+/// element read again by its index afterwards maybe another one, or gone?
+pub(crate) fn moves_elements(i: I) -> bool {
+    matches!(
+        i,
+        I::ArrayPop
+            | I::ArrayRemove
+            | I::ArrayTruncate
+            | I::ArraySetLen
+            | I::ArraySwap
+            | I::ArraySwapNested
+            | I::ArrayMove
+            | I::ArrayRotateLeft
+            | I::ArrayRotateRight
+    )
+}
+
 /// What code of the program intrinsic `i` itself may run on or through its arguments.
 pub(crate) fn runs_program_code(i: I) -> Code {
     match i {
