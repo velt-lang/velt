@@ -10,6 +10,10 @@ function log(r) {
   console.log(r);
 }
 
+function text(r) {
+  return `${String(r)} ${r} ${Object.keys(r).length}`;
+}
+
 function reflect(x) {
   return `${JSON.stringify(x)} ${Object.keys(x).length} ${JSON.stringify(Object.entries(x))}`;
 }
@@ -31,8 +35,10 @@ function main() {
   const r = {};
   console.log(show(r));
   log(r);
+  console.log(text(r));
   console.log(reflect(r));
   r[`k${1}`] = 1;
+  console.log(text(r));
   console.log(show(r), "k1" in r, reflect(r));
   log(r);
   const e = {};
