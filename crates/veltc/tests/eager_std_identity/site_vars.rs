@@ -233,6 +233,13 @@ const KNOWN: &[(&str, Kind)] = &[
             "Result<Promise<f64, dyn std/prelude/dynamic::any>, dyn std/prelude/dynamic::any>::Ok",
         ),
     ),
+    // Promises held as `any` that a program stores as a `Promise<number>` where no site is known
+    // (#5489): without variables a promise that rejects with `unknown` is made too, so there are
+    // more layouts (#2602; every rejection is caught, the output is the same).
+    (
+        "golden/lang/any_promise_typed_places.velt",
+        Kind::Vir("cx"),
+    ),
 ];
 
 /// Where the VIR starts in what [`vir`] returns for a program that builds.
