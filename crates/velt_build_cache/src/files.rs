@@ -39,21 +39,33 @@ pub(crate) fn get(dir: &Path, key: &Key) -> Option<Vec<u8>> {
     Some(value)
 }
 
-/// Store `value` under `key`, replacing a file that fails its check.
-pub(crate) fn put(dir: &Path, key: &Key, value: &[u8]) -> bool {
+/// Store `value` under `key`, replacing a file that fails its check: what that takes on disk (0
+/// when it was there), `None` if it could not be stored.
+pub(crate) fn put(dir: &Path, key: &Key, value: &[u8]) -> Option<u64> {
     let path = path(dir, key);
-    let whole = fs::read(&path).ok().and_then(checked).is_some();
-    whole || write_atomically(&path, &with_header(value)).is_ok()
+    if fs::read(&path).ok().and_then(checked).is_some() {
+        return Some(0);
+    }
+    write_atomically(&path, &with_header(value)).ok()?;
+    Some(blocks(HEADER + value.len()))
 }
 
-/// Store `value` under `key` in place of the file there (unless it already holds `value`).
-pub(crate) fn replace(dir: &Path, key: &Key, value: &[u8]) -> bool {
+/// Store `value` under `key` in place of the file there (unless it already holds `value`), as
+/// [`put`].
+pub(crate) fn replace(dir: &Path, key: &Key, value: &[u8]) -> Option<u64> {
     let path = path(dir, key);
     let same = fs::read(&path)
         .ok()
         .and_then(checked)
         .is_some_and(|v| v == value);
-    same || write_atomically(&path, &with_header(value)).is_ok()
+    if !same {
+        write_atomically(&path, &with_header(value)).ok()?;
+    }
+    Some(if same {
+        0
+    } else {
+        blocks(HEADER + value.len())
+    })
 }
 
 /// Remove `key`'s entry, if any.
@@ -66,20 +78,16 @@ pub(crate) fn remove(dir: &Path, key: &Key) {
 /// itself keeps its size and time for as long as it is cached, so a build that names it as an
 /// input (a stamp, a link stamp) sees the same file. Stores, and the removal of an entry that
 /// fails its check, happen under the kind's lock (`<kind>/files.lock`), so a reader never
-/// removes an entry a writer is half-way through.
-pub(crate) fn put_file(dir: &Path, key: &Key, src: &Path) -> bool {
+/// removes an entry a writer is half-way through. Gives what [`put`] does.
+pub(crate) fn put_file(dir: &Path, key: &Key, src: &Path) -> Option<u64> {
     let path = path(dir, key);
     if check_file(&path) {
-        return true;
+        return Some(0);
     }
-    let Ok(value) = fs::read(src) else {
-        return false;
-    };
-    let Ok(_lock) = lock(dir) else {
-        return false;
-    };
+    let value = fs::read(src).ok()?;
+    let _lock = lock(dir).ok()?;
     if check_file(&path) {
-        return true;
+        return Some(0);
     }
     let mut header = Vec::with_capacity(HEADER);
     header.extend_from_slice(&(value.len() as u64).to_le_bytes());
@@ -88,7 +96,7 @@ pub(crate) fn put_file(dir: &Path, key: &Key, src: &Path) -> bool {
     let _ = fs::remove_file(sidecar(&path));
     let stored = write_atomically(&path, &value).is_ok()
         && write_atomically(&sidecar(&path), &header).is_ok();
-    stored && check_file(&path)
+    (stored && check_file(&path)).then(|| blocks(value.len()) + blocks(HEADER))
 }
 
 /// The path of `key`'s file entry when it passes its check (marking it used), else `None`. One
@@ -236,6 +244,14 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     renamed
 }
 
+/// What the files under `dir` take on disk.
+pub(crate) fn disk_bytes(dir: &Path) -> u64 {
+    let sizes = files_under(dir)
+        .into_iter()
+        .filter_map(|p| fs::metadata(p).ok());
+    sizes.map(|m| disk_size(&m)).sum()
+}
+
 /// Every file under `dir`, recursively.
 pub(crate) fn files_under(dir: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
@@ -268,6 +284,11 @@ pub(crate) fn files_in(dir: &Path) -> Vec<PathBuf> {
 
 pub(crate) fn is_temp(path: &Path) -> bool {
     path.extension().is_some_and(|e| e == "tmp")
+}
+
+/// What a file of `len` bytes takes on most disks.
+fn blocks(len: usize) -> u64 {
+    (len as u64).div_ceil(4096) * 4096
 }
 
 /// What a file takes on disk: its allocated blocks (whole blocks, so a 300-byte file takes 4 KiB
