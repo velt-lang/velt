@@ -82,6 +82,106 @@ function failed(which) {
         return `${e}`;
     }
 }
+function long(sep, or) {
+    const w = "w";
+    return [
+        [
+            "a",
+            "b",
+            "c",
+            "d",
+            "e",
+            "f",
+            "g",
+            "h",
+            "i",
+            "j",
+            "k",
+            "l",
+            "m",
+            "n",
+            "",
+            on && "x",
+            1
+        ].filter(Boolean).join(sep),
+        [
+            "a",
+            "b",
+            "",
+            w,
+            "e",
+            "f",
+            "g",
+            "h",
+            "i",
+            "j",
+            "k",
+            "l",
+            "m",
+            "n",
+            "o",
+            w,
+            ""
+        ].filter(Boolean).join(or),
+        [
+            "a",
+            "b",
+            "",
+            w,
+            "e",
+            "f",
+            "g",
+            "h",
+            "i",
+            "j",
+            "k",
+            "l",
+            "m",
+            "n",
+            "o",
+            w,
+            ""
+        ].join(sep),
+        [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            tick("t").length
+        ].join(or),
+        [
+            "a",
+            v,
+            1,
+            "b",
+            v,
+            0,
+            "c",
+            v,
+            3,
+            "",
+            v,
+            4,
+            "e",
+            v,
+            5,
+            "f",
+            nothing
+        ].join(undefined)
+    ].join(" ");
+}
 async function main() {
     console.log([
         "x",
@@ -294,5 +394,12 @@ async function main() {
         off,
         on && "z"
     ].filter((x)=>x).join(" "));
+    console.log(long(undefined, ";"), long("-"), long(0, ""), long({
+        toString: ()=>"<o>"
+    }));
+    console.log([
+        on ? "y" : 3,
+        on && "act"
+    ].join(undefined));
 }
 main();

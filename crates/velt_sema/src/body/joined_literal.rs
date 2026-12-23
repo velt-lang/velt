@@ -25,6 +25,9 @@ enum Part {
     Held(String, TyId),
 }
 
+/// An array literal, its elements and the function its `filter` is given.
+type Literal<'e> = (&'e Expr, &'e [Expr], Option<&'e Expr>);
+
 /// The names and nodes of one such join.
 struct Joined {
     syn: Synth,
@@ -119,7 +122,8 @@ impl FnCx<'_, '_> {
         if prop.name != "join" || args.len() > 1 || self.cx.scopes[self.module].is_std {
             return None;
         }
-        let (elems, filtered) = self.joined_elems(object)?;
+        let (literal, elems, filter) = self.joined_elems(object)?;
+        let filtered = filter.is_some();
         let one_type = self.joinable(elems)?;
         if !args.iter().all(|a| self.separates(a)) {
             return None;
@@ -127,8 +131,15 @@ impl FnCx<'_, '_> {
         let n = self.f.locals.len();
         let syn = Synth::new(span, n);
         if elems.len() > MANY {
-            let array = (!one_type).then(|| as_any_array(object, &syn))?;
-            return Some(self.member_call(&array, prop, false, &[], args, None, span));
+            let typed = one_type && args.iter().all(|a| self.is_text(a));
+            if typed && filter.is_none_or(|f| !matches!(f.kind, E::Ident(_))) {
+                return None;
+            }
+            let literal = match one_type {
+                true => literal.clone(),
+                false => as_any_array(literal, &syn),
+            };
+            return Some(self.joined_array(&syn, &literal, (filter, args.first()), prop, span));
         }
         let mut stmts = vec![];
         self.push_scope();
@@ -169,6 +180,36 @@ impl FnCx<'_, '_> {
         self.pop_scope();
         let value = self.mk(H::Local(out, UseMode::Move), str_, span);
         Some(self.with_lets(stmts, value))
+    }
+
+    /// The long `literal` joined as an array, held in a hidden variable, as the separator is: so
+    /// both may be what they may be for a short one. `Boolean` is written as `(x) => x`.
+    fn joined_array(
+        &mut self,
+        syn: &Synth,
+        literal: &Expr,
+        (filter, sep): (Option<&Expr>, Option<&Expr>),
+        prop: &ast::Ident,
+        span: Span,
+    ) -> hir::Expr {
+        let n = self.f.locals.len();
+        let mut stmts = vec![];
+        self.push_scope();
+        let array = format!("<parts#{n}>");
+        let h = self.expr(literal, None, Want::Move);
+        self.hidden_local(syn.ident(&array), h, false, &mut stmts);
+        let sep = self.joined_separator(syn, sep, n, &mut stmts);
+        let mut object = syn.name(&array);
+        if let Some(f) = filter {
+            let f = match f.kind {
+                E::Arrow { .. } => f.clone(),
+                _ => itself(syn),
+            };
+            object = syn.method(object, "filter", vec![f]);
+        }
+        let value = self.member_call(&object, prop, false, &[], &[sep], None, span);
+        self.pop_scope();
+        self.with_lets(stmts, value)
     }
 
     /// The statements that append each of `parts`, the separator before all but the first.
@@ -248,8 +289,9 @@ impl FnCx<'_, '_> {
         stmts: &mut Vec<hir::Stmt>,
     ) -> Expr {
         let text = |s: String| syn.expr(E::Lit(ast::Lit::Str(s)));
-        let Some(arg) = arg else {
-            return text(",".into());
+        let arg = match arg {
+            Some(a) if !matches!(a.kind, E::Lit(ast::Lit::Undefined)) => a,
+            _ => return text(",".into()),
         };
         if let Some(t) = constant(arg) {
             return text(t);
@@ -277,7 +319,7 @@ impl FnCx<'_, '_> {
 
     /// Can `a` separate the elements here: a `string`, one that may be `undefined`, or an `any`?
     fn separates(&mut self, a: &Expr) -> bool {
-        if constant(a).is_some() {
+        if constant(a).is_some() || matches!(a.kind, E::Lit(ast::Lit::Undefined)) {
             return true;
         }
         let Some(t) = self.remembered_type(a) else {
@@ -286,6 +328,11 @@ impl FnCx<'_, '_> {
         let undefined = !matches!(self.cx.ty.nothing_of(t), Some(n) if n != Nothing::Undefined);
         let core = self.cx.ty.core(t).unwrap_or(t);
         self.is_any(t) || undefined && self.cx.widened(core) == self.cx.ty.str_
+    }
+
+    /// Is `e` a `string`?
+    fn is_text(&mut self, e: &Expr) -> bool {
+        constant(e).is_some() || self.remembered_type(e) == Some(self.cx.ty.str_)
     }
 
     /// Whether `elems`, each with a text of its own (`has_text`), all have one type; `None`: some
@@ -328,14 +375,14 @@ impl FnCx<'_, '_> {
         )
     }
 
-    /// The elements of a literal `[…]`, or of `[…].filter((x) => x)` / `[…].filter(Boolean)`
-    /// (`true`).
-    fn joined_elems<'e>(&self, e: &'e Expr) -> Option<(&'e [Expr], bool)> {
+    /// The literal `[…]` that `e` is, or that `[…].filter((x) => x)` or `[…].filter(Boolean)`
+    /// filters: it, its elements and the function given to `filter`.
+    fn joined_elems<'e>(&self, e: &'e Expr) -> Option<Literal<'e>> {
         match &e.kind {
             E::Paren(x) => self.joined_elems(x),
             E::Array(xs) => {
                 let plain = !xs.is_empty() && !xs.iter().any(|x| matches!(x.kind, E::Spread(_)));
-                plain.then_some((xs.as_slice(), false))
+                plain.then_some((e, xs.as_slice(), None))
             }
             E::Call {
                 callee,
@@ -358,7 +405,7 @@ impl FnCx<'_, '_> {
                     return None;
                 }
                 match self.joined_elems(object)? {
-                    (xs, false) => Some((xs, true)),
+                    (literal, xs, None) => Some((literal, xs, Some(f))),
                     _ => None,
                 }
             }
@@ -392,25 +439,34 @@ impl FnCx<'_, '_> {
     }
 }
 
-/// `object` (`joined_elems`) with its literal as an `any[]`: `([…] as any[]).filter(f)`.
-fn as_any_array(object: &Expr, syn: &Synth) -> Expr {
-    let mut out = object.clone();
-    match &mut out.kind {
-        E::Paren(x) => **x = as_any_array(x, syn),
-        E::Call { callee, .. } => **callee = as_any_array(callee, syn),
-        E::Member { object, .. } => **object = as_any_array(object, syn),
-        _ => {
-            let any = ast::TypeExprKind::Array(Box::new(syn.named_type("any")));
-            return syn.expr(E::Cast {
-                expr: Box::new(out),
-                ty: ast::TypeExpr {
-                    kind: any,
-                    span: syn.at,
-                },
-            });
-        }
-    }
-    out
+/// `literal as any[]`
+fn as_any_array(literal: &Expr, syn: &Synth) -> Expr {
+    syn.expr(E::Cast {
+        expr: Box::new(literal.clone()),
+        ty: ast::TypeExpr {
+            kind: ast::TypeExprKind::Array(Box::new(syn.named_type("any"))),
+            span: syn.at,
+        },
+    })
+}
+
+/// `(x) => x`
+fn itself(syn: &Synth) -> Expr {
+    syn.expr(E::Arrow {
+        type_params: vec![],
+        params: vec![ast::ArrowParam {
+            name: syn.ident("x"),
+            pattern: None,
+            ty: None,
+            default: None,
+            optional: false,
+            rest: false,
+        }],
+        ret: None,
+        throws: None,
+        body: ast::ArrowBody::Expr(Box::new(syn.name("x"))),
+        is_async: false,
+    })
 }
 
 /// The text of a string literal.
