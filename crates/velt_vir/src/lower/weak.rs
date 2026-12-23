@@ -271,9 +271,9 @@ impl FnLower<'_, '_> {
             WordKind::Boxed => {
                 let r = cfunc(self.cx.func(Work::Glue(Glue::WeakRetain, vty)));
                 let d = cfunc(self.cx.func(Work::Glue(Glue::WeakRelease, vty)));
-                let t = match self.cx.weak_refs_inline(None, vty).is_empty() {
-                    true => null,
-                    false => cfunc(self.cx.func(Work::Glue(Glue::WeakBoxTrace, vty))),
+                let t = match self.cx.refers(vty) {
+                    true => cfunc(self.cx.func(Work::Glue(Glue::WeakBoxTrace, vty))),
+                    false => null,
                 };
                 (r, d, t)
             }
