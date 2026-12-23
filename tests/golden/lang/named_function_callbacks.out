@@ -15,6 +15,8 @@ s
 [ 2 ] 1
 [ false, true ]
 Uint8Array(2) [ 1, 2 ] Float64Array(2) [ 1, 2.5 ]
+[ 1, 2.5, 4 ]
+[ { a: 9, b: { c: 3 } } ] true
 4
 [ 1, 2 ] [ 1, 2.5 ]
 1

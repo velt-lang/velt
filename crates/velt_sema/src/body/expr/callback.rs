@@ -46,6 +46,7 @@ use super::callback_wrap::{plan, wrapper, Arg, Plan, Shape};
 use crate::body::places::is_place;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::collect::ret_infer::stmt_returns_value;
+use crate::ctx::Item;
 use crate::hir::{self, DefId, ExprKind as H, StmtKind as S, TyId, TyKind};
 
 /// What a callee does with a callback argument (`FnCx::std_callback_arg`).
@@ -146,9 +147,17 @@ impl FnCx<'_, '_> {
             inner != want_ret || self.cx.union_def(inner).is_some()
         };
         let sig = self.named_fn_sig(arg, to_void || widening || task)?;
-        // A generic function that fits as it is, with the index the integer that is passed
+        // A generic function is wrapped where the call drops an argument or converts the index:
+        // the wrapper calls it by name, which infers its type parameters.
+        let drops = !want.rest && !sig.rest && want.fixed > sig.params.len();
+        let index = self.takes_index(&sig.params);
+        if sig.generic && !drops && !index {
+            return None;
+        }
+        // One that fits as it is, with the index the integer that is passed
         // (`const ps: [string, i64][] = xs.map(pair)`).
-        if sig.generic && !self.cx.ty.has_error(want_ret) && self.fits_unwrapped(arg, exp) {
+        let known = index && !self.cx.ty.has_error(want_ret);
+        if sig.generic && known && self.fits_unwrapped(arg, exp) {
             return None;
         }
         let ret_known = sig
@@ -174,7 +183,7 @@ impl FnCx<'_, '_> {
             _ => false,
         };
         if sig.shape() == want
-            && !self.takes_index(&sig.params)
+            && !index
             && !drops_result
             && !widens_result
             && !becomes_task
@@ -294,7 +303,14 @@ impl FnCx<'_, '_> {
         }
         if let ast::ExprKind::Ident(id) = &arg.kind {
             if !self.is_local_name(&id.name) {
-                return Callee::Named(arg.clone());
+                // A module variable's function is read once, as a local's.
+                let item = self.cx.lookup_item_at(self.module, &id.name, id.span);
+                let global = matches!(item, Some(Item::Def(d)) if self.cx.global(d).is_some());
+                if !global {
+                    return Callee::Named(arg.clone());
+                }
+                let v = self.expr(arg, None, Want::Borrow);
+                return Callee::Value(self.share_if_place(v), None);
             }
             let closure = self.local_closure_const(&id.name);
             return Callee::Value(self.callback_value(arg), closure);

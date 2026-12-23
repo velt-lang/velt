@@ -228,17 +228,8 @@ impl FnCx<'_, '_> {
             });
         }
         match self.cx.lookup_item_at(self.module, &id.name, id.span)? {
-            Item::Def(d)
-                if matches!(self.cx.info[d.0 as usize], DefInfo::Fn(_))
-                    && self.cx.fn_info(d).generics.len() == 0 =>
-            {
-                Some(self.def_sig(d, id.span, with_ret))
-            }
-            // A generic function that gets an index of a standard callback: the wrapper calls it
-            // with a `number`, which its type parameter then is.
             Item::Def(d) if matches!(self.cx.info[d.0 as usize], DefInfo::Fn(_)) => {
-                let sig = self.def_sig(d, id.span, with_ret);
-                self.takes_index(&sig.params).then_some(sig)
+                Some(self.def_sig(d, id.span, with_ret))
             }
             // A module variable holding a function.
             Item::Def(d) => {

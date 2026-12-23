@@ -89,3 +89,16 @@ function dbl(x, i) {
     return x + i / 2;
 }
 console.log(u.map(dbl), new Float64Array([1, 2]).map(dbl));
+// A module variable's function is read once, before the calls.
+let current = (x, i) => x + i / 2;
+const change = (x, i) => {
+    current = (a, b) => -1;
+    return x + i / 2;
+};
+current = change;
+console.log([1, 2, 3].map(current));
+// What a generic function returns is the object it was given.
+const objects = [{ a: 1, b: { c: 2 } }];
+objects.map(id)[0].b.c = 3;
+Array.from(objects, id)[0].a = 9;
+console.log(objects, objects.map(id)[0] === objects[0]);
