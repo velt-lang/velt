@@ -32,3 +32,7 @@ d1 d2
 true
 2 [{"id":9,"name":"x"},{"id":2}] {"u":["q"],"sorted":[3,1]}
 2 first second true
+l49 l7 get 49, get 7
+set 50=last, set 51=more, set 52=still
+true true 53
+last l0 53

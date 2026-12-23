@@ -176,3 +176,16 @@ const frozen = new Proxy([], {
     }
 });
 console.log(frozen.length, frozen[0], frozen[1], calls > 0);
+const letters = [];
+for(let i = 0; i < 50; i++){
+    letters.push(`l${i}`);
+}
+log.length = 0;
+const names = traced(letters);
+console.log(names[49], names[7], log.filter((l)=>l !== "get length").join(", "));
+log.length = 0;
+names.push("last");
+names.push("more", "still");
+console.log(log.filter((l)=>l.startsWith("set") && !l.startsWith("set length")).join(", "));
+console.log(log.includes("set length=51"), log.includes("set length=53"), letters.length);
+console.log(names[50], names[0], names.length);

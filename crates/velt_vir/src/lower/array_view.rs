@@ -25,7 +25,7 @@
 //! | deep copy, transfer | the elements | a plain array of the mirror's elements (no longer in the table) |
 //!
 //! So a loop over a view costs a plain loop plus a conversion of each element it reaches,
-//! and a view converts only the elements a read reaches (and those before them).
+//! and a view reads and converts only the elements a read reaches.
 //!
 //! **Identity.** An array has at most one live view of each view type: std keeps a
 //! table from (the original's data pointer, the view type) to the view's box (rt_abi.md
