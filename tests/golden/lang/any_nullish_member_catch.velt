@@ -78,7 +78,7 @@ later(null).then((v) => console.log(v));
 later({ v: 2 }).then((v) => console.log(v));
 
 // A read by a key alone in its `try`.
-function byKey(v: any, k: string, i: number): string {
+function byKey(v: any, k: string, i: number): unknown {
   try {
     if (i === 0) {
       const t = v[k];
