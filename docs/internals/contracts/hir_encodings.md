@@ -209,8 +209,9 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   `Def::Fn`s whose `self_ty` is the extended (possibly builtin) type.
 - `Intrinsic::HoldsNull` (`holdsNull(probe)`, std only) is a constant per
   instantiation: whether the probe's type is an option once substituted, so that a generic
-  `T | null` is `T` itself. `Intrinsic::NullAs` (`nullAs<T>()`, no arguments, type
-  `T`) is that `T`'s `null`; std calls it only where `HoldsNull` is true (lowering of any other `T`
+  `T | null` is `T` itself, or a type whose values may be a view of a nothing ("A nothing in a
+  slot"; velt_vir `FnLower::holds_nothing`), as a `T | null` holds that nothing as its own. `Intrinsic::NullAs` (`nullAs<T>()`, no arguments, type `T`) is that `T`'s `null` (a view of
+  it for the second); std calls it only where `HoldsNull` is true (lowering of any other `T`
   is a run-time internal error). Lowering evaluates a condition built from `HoldsNull` with `!`,
   `&&` and `||` itself (`const_cond`): an `if` lowers only the branch taken and `&&` / `||` only
   the operand that decides, so the code of an instantiation for which the test is false is the

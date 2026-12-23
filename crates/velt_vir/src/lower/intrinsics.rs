@@ -500,13 +500,16 @@ impl FnLower<'_, '_> {
             (I::IsExactClass, [a]) => self.exact_class_test(a),
             (I::HoldsNull, [a]) => {
                 let t = self.sub(a.ty);
-                let holds = matches!(self.cx.kind(t), hir::TyKind::Option(..));
-                Operand::Const(crate::vir::Const::Bool(holds), Ty::Bool)
+                Operand::Const(crate::vir::Const::Bool(self.holds_nothing(t)), Ty::Bool)
             }
             (I::NullAs, []) => {
                 let t = self.sub(ty);
                 if matches!(self.cx.kind(t), hir::TyKind::Option(..)) {
                     return self.none_value(t);
+                }
+                if self.holds_nothing(t) {
+                    let view = self.null_view();
+                    return self.own_value(view, t);
                 }
                 // Behind a `HoldsNull` test that is false here: never runs.
                 self.panic_msg("ICE: null as a type without null");
