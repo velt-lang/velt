@@ -57,6 +57,7 @@ impl Cx<'_> {
         let d = self
             .boxing
             .proxy_class
+            .get()
             .unwrap_or_else(|| super::ice("a typed proxy without the `Proxy` class"));
         self.intern(TyKind::Adt(d, vec![]))
     }
@@ -99,7 +100,7 @@ impl Cx<'_> {
         let roots = self
             .boxing
             .proxy_roots
-            .iter()
+            .all()
             .map(|d| match self.hir.def(*d) {
                 hir::Def::Adt(a) => format!("class {} (and its subclasses)", a.name),
                 _ => "?".into(),
@@ -107,7 +108,7 @@ impl Cx<'_> {
         let types = self
             .boxing
             .proxy_types
-            .iter()
+            .all()
             .map(|&t| match self.raw_kind(t) {
                 TyKind::Adt(d, _) => match self.hir.def(*d) {
                     hir::Def::Adt(a) => a.name.clone(),
@@ -472,7 +473,7 @@ impl FnLower<'_, '_> {
     ) -> Operand {
         let id = self.temp(match word {
             super::class_test::ClassWord::Id => Ty::U64,
-            super::class_test::ClassWord::Display => Ty::Ptr,
+            _ => Ty::Ptr,
         });
         self.proxy_split(
             obj,

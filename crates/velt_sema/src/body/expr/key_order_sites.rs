@@ -41,7 +41,10 @@ impl FnCx<'_, '_> {
                 callee: hir::Callee::Intrinsic(Intrinsic::Share),
                 args,
             } if args.len() == 1 => &args[0],
-            _ => h,
+            _ => match missing_source_read(h) {
+                Some(read) => return self.source_field(read),
+                None => h,
+            },
         };
         let H::Field { base, index, .. } = &h.kind else {
             return None;
@@ -61,7 +64,7 @@ impl FnCx<'_, '_> {
 
     /// Where the place `e` is ([`SourceAt`]).
     fn source_at(&self, e: &hir::Expr) -> SourceAt {
-        use crate::key_order::STEP_INDEX;
+        use crate::key_order::{STEP_INDEX, STEP_SOME};
         let mut path = vec![];
         let mut e = e;
         loop {
@@ -84,6 +87,10 @@ impl FnCx<'_, '_> {
                     }
                     _ => break,
                 },
+                H::UnwrapSome(x, _) => {
+                    path.push([STEP_SOME, 0]);
+                    e = x;
+                }
                 _ => break,
             }
         }
@@ -150,22 +157,41 @@ impl FnCx<'_, '_> {
     /// is each object's own when a source's is), and the same for the literal at `span`, from
     /// which lowering builds the word of an object that carries its own. A key an earlier source
     /// may lack and a later part adds goes where it is first present: the type's objects then
-    /// each carry their own order (an `OPTIONAL_WRITE` entry).
-    pub(super) fn note_spread_plan(&mut self, ty: TyId, plan: &[PlanItem], span: Span) {
-        use crate::key_order::{OPTIONAL_WRITE, PLAN_SOURCE, SPREAD_PLAN};
+    /// each carry their own order (an `OPTIONAL_WRITE` entry). Returns the variables the plan
+    /// reads, which it names by their index: the literal keeps them (`SpreadLit::sources`).
+    pub(super) fn note_spread_plan(
+        &mut self,
+        ty: TyId,
+        plan: &[PlanItem],
+        span: Span,
+    ) -> Vec<hir::LocalId> {
+        use crate::key_order::{NO_LOCAL, OPTIONAL_WRITE, PLAN_SOURCE, SPREAD_PLAN};
+        use crate::key_order::{STEP_INDEX, STEP_SOME};
+        let mut sources: Vec<hir::LocalId> = vec![];
         if self.in_generated_code() {
-            return;
+            return sources;
         }
         let TyKind::Adt(r, _) = self.cx.ty.kind(ty) else {
-            return;
+            return sources;
         };
         let r = *r;
         let Some(fields) = self.cx.adt(r).map(|a| a.fields.clone()) else {
-            return;
+            return sources;
         };
         if fields.len() < 2 || self.cx.adt(r).is_some_and(|a| a.kind == AdtKind::Class) {
-            return;
+            return sources;
         }
+        let mut source = |local: u32| -> u32 {
+            if local == NO_LOCAL {
+                return NO_LOCAL;
+            }
+            let l = hir::LocalId(local);
+            let i = sources.iter().position(|s| *s == l).unwrap_or_else(|| {
+                sources.push(l);
+                sources.len() - 1
+            });
+            i as u32
+        };
         let at = |name: &str| fields.iter().position(|f| f.name == name).map(|i| i as u32);
         let mut out = vec![SPREAD_PLAN];
         // The keys added so far, and those an earlier source may lack.
@@ -183,6 +209,7 @@ impl FnCx<'_, '_> {
                         .filter_map(|(n, j)| Some([at(n)?, *j]))
                         .flatten()
                         .collect();
+                    let missing = src.path.iter().any(|s| s[0] == STEP_SOME);
                     for (n, j) in keys {
                         varies |= maybe.contains(&n.as_str());
                         // A class's field is a key from the start unless the class only
@@ -192,14 +219,16 @@ impl FnCx<'_, '_> {
                             (a.fields.get(*j as usize))
                                 .is_some_and(|f| f.optional && (!class || f.declared_only))
                         });
-                        if optional && !added.contains(&n.as_str()) {
+                        if (optional || missing) && !added.contains(&n.as_str()) {
                             maybe.push(n);
                         }
                         added.push(n);
                     }
                     if !pairs.is_empty() {
-                        out.extend([PLAN_SOURCE, d.0, src.local, src.path.len() as u32]);
-                        out.extend(src.path.iter().flatten());
+                        out.extend([PLAN_SOURCE, d.0, source(src.local), src.path.len() as u32]);
+                        for &[t, i] in &src.path {
+                            out.extend([t, if t == STEP_INDEX { source(i) } else { i }]);
+                        }
                         out.extend([pairs.len() as u32 / 2]);
                         out.extend(pairs);
                     }
@@ -211,6 +240,31 @@ impl FnCx<'_, '_> {
         if varies {
             self.cx.key_orders.push((r, OPTIONAL_WRITE.to_vec()));
         }
+        sources
+    }
+
+    /// The object at `source` (a variable or a field of one) made one of type `exp` with the
+    /// same fields, or some of them: its keys come in the order `source` lists them, as in
+    /// JavaScript, where it is the same object. Noted for the type as for `{ ...source }`, and
+    /// what the literal building it says (`SpreadLit::copied`).
+    pub(super) fn copied_order(
+        &mut self,
+        source: &hir::Expr,
+        exp: TyId,
+    ) -> Option<Box<hir::spread_lit::SpreadLit>> {
+        if self.in_generated_code() {
+            return None;
+        }
+        let at = self.source_at(source);
+        if at.local == crate::key_order::NO_LOCAL {
+            return None;
+        }
+        self.cx.note_parts_order(&[source.ty], exp);
+        Some(Box::new(hir::spread_lit::SpreadLit {
+            sources: vec![hir::LocalId(at.local)],
+            finished_later: false,
+            copied: Some(at.path.iter().map(|&[d, i]| (DefId(d), i)).collect()),
+        }))
     }
 
     /// An assignment of an optional field of a struct or object type (`b.p = 2`, a `delete`):
@@ -265,5 +319,29 @@ impl FnCx<'_, '_> {
     /// Is this body a generated module's (module docs)?
     fn in_generated_code(&self) -> bool {
         self.cx.is_generated_module(self.module)
+    }
+}
+
+/// The read of its field that `h` makes when it is what a spread source that may be missing gives
+/// a key (`optional_source`: `there ? src.f : undefined`), the source's payload read from its
+/// variable.
+fn missing_source_read(h: &hir::Expr) -> Option<&hir::Expr> {
+    let H::If { then, els, .. } = &h.kind else {
+        return None;
+    };
+    if !matches!(els.kind, H::Lit(hir::Lit::Null)) {
+        return None;
+    }
+    let mut read = &**then;
+    loop {
+        read = match &read.kind {
+            H::WrapSome(x) => x,
+            H::Call {
+                callee: hir::Callee::Intrinsic(Intrinsic::Share),
+                args,
+            } if args.len() == 1 => &args[0],
+            H::Field { base, .. } if matches!(base.kind, H::UnwrapSome(..)) => return Some(read),
+            _ => return None,
+        };
     }
 }

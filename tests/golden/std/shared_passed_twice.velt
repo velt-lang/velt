@@ -1,0 +1,42 @@
+// A `shared` handle passed to a call that also borrows the value it holds: the callee may drop the
+// handle first (#5467).
+class C {
+  v = [1, 2, 3];
+  s: string = "s".repeat(30);
+}
+
+function kill<T>(a: T): void {
+  const k: T[] = [a];
+  k.length = 0;
+}
+
+function g<A>(a: A, b: C): string {
+  kill(a);
+  const z = new C();
+  z.s = "z";
+  return b.s + z.s;
+}
+
+function gs<A>(a: A, b: string): string {
+  kill(a);
+  const z = new C();
+  z.s = "z";
+  return b + z.s;
+}
+
+function main(): void {
+  {
+    const x = shared(new C());
+    console.log(g(x, x));
+  }
+  {
+    const x = shared(new C());
+    console.log(gs(x, x.s));
+  }
+  {
+    const x = shared("q".repeat(30));
+    console.log(gs(x, x));
+  }
+}
+
+main();

@@ -129,6 +129,46 @@ impl Cx<'_> {
         self.drop_runs_no_code_in(t, &mut vec![])
     }
 
+    /// May a drop of a value of `t` run a `[Symbol.dispose]` of the program's, or one of the
+    /// standard library's that calls a function it holds (a `DisposableStack`'s), or a `finally` of
+    /// a generator of the program's, which a drop closes? Such code may read or change the
+    /// container the value is dropped from.
+    pub(super) fn drop_may_dispose(&mut self, t: TyId) -> bool {
+        if !self.needs_drop(t) {
+            return false;
+        }
+        let any = match self.program_disposes {
+            Some(any) => any,
+            None => {
+                let any = self.program_has_dispose();
+                self.program_disposes = Some(any);
+                any
+            }
+        };
+        any && !self.drop_runs_no_code(t)
+    }
+
+    /// Has the program a class or struct whose drop runs such code, or a generator?
+    fn program_has_dispose(&mut self) -> bool {
+        let hir = self.hir;
+        let is_std = |f: &hir::FnDef| (self.locs.as_ref()).is_some_and(|l| l.is_std(f.span));
+        hir.defs.iter().any(|d| {
+            let a = match d {
+                hir::Def::Adt(a) => a,
+                hir::Def::Fn(f) if f.is_generator => return !is_std(f),
+                _ => return false,
+            };
+            let Some(m) = a.dispose.filter(|_| !a.absent) else {
+                return false;
+            };
+            let std = match hir.def(m) {
+                hir::Def::Fn(f) => is_std(f),
+                _ => false,
+            };
+            !std || a.name.ends_with("DisposableStack")
+        })
+    }
+
     fn drop_runs_no_code_in(&mut self, t: TyId, seen: &mut Vec<TyId>) -> bool {
         let t = self.ph_rep(t);
         if !self.needs_drop(t) || seen.contains(&t) {
@@ -308,14 +348,28 @@ impl FnLower<'_, '_> {
         hooks::tuple_view_new(self, hooks::Construct::TupleView, ty::Any::moved(arg))
             .emit_to(self, Place::local(r));
         let v = Operand::Copy(Place::local(r));
+        // Until the view is built, an element's failure drops what the conversion holds on its
+        // way out: the view object, which has taken the `any`, and the elements converted so far
+        // (#5300). As a fill of an object does (any_object_fill.rs): a site and a scope of its own.
+        self.push_scope(super::ScopeKind::Block);
+        let site = (self.cast_fail.site).replace((self.scopes.len() - 1, None, None));
+        let held = (self.cast_fail.drop).take_if(|(q, _)| q == p);
+        let class = self.tuple_view_class();
+        let mut owed = vec![self.owe_drop(Place::local(r), class)];
         let mut parts = vec![self.proxy_tag(v.clone())];
         for (i, e) in self.tuple_elems(ty).into_iter().enumerate() {
             let cur = self.tuple_view_at(&v, i);
             let x = self.any_unbox(&cur, any, e);
             if !self.cx.is_unit(e) {
-                parts.push(x);
+                parts.push(self.owe_value(x, e, &mut owed));
             }
         }
+        for key in owed {
+            self.take_run(key);
+        }
+        self.pop_scope();
+        self.cast_fail.drop = held.or(self.cast_fail.drop.take());
+        self.cast_fail.site = site;
         let Ty::Agg(a) = self.cx.payload_ty(ty) else {
             ice("a tuple view's payload is no aggregate")
         };

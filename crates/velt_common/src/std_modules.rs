@@ -95,6 +95,7 @@ table! {
     lang_hooks => "lang/hooks",
     lang_hooks_adapt => "lang/hooks/adapt",
     lang_hooks_any_array_methods => "lang/hooks/any_array_methods",
+    lang_hooks_any_generator_view => "lang/hooks/any_generator_view",
     lang_hooks_any_generators => "lang/hooks/any_generators",
     lang_hooks_any_memo => "lang/hooks/any_memo",
     lang_hooks_any_methods => "lang/hooks/any_methods",
@@ -102,6 +103,7 @@ table! {
     lang_hooks_any_ops => "lang/hooks/any_ops",
     lang_hooks_any_promise => "lang/hooks/any_promise",
     lang_hooks_any_record => "lang/hooks/any_record",
+    lang_hooks_any_string_patterns => "lang/hooks/any_string_patterns",
     lang_hooks_any_text => "lang/hooks/any_text",
     lang_hooks_any_values => "lang/hooks/any_values",
     lang_hooks_any_walk => "lang/hooks/any_walk",
@@ -116,6 +118,7 @@ table! {
     lang_hooks_error => "lang/hooks/error",
     lang_hooks_fn_props => "lang/hooks/fn_props",
     lang_hooks_added_props => "lang/hooks/added_props",
+    lang_hooks_extra_keys => "lang/hooks/extra_keys",
     lang_hooks_clock => "lang/hooks/clock",
     lang_hooks_date_zone_name => "lang/hooks/date_zone_name",
     lang_hooks_mutex => "lang/hooks/mutex",
@@ -163,7 +166,10 @@ table! {
     lang_hooks_proxy => "lang/hooks/proxy",
     lang_hooks_proxy_delete => "lang/hooks/proxy_delete",
     lang_hooks_proxy_equal => "lang/hooks/proxy_equal",
+    lang_hooks_proxy_json => "lang/hooks/proxy_json",
+    lang_hooks_proxy_record => "lang/hooks/proxy_record",
     lang_hooks_record => "lang/hooks/record",
+    lang_hooks_record_shaped => "lang/hooks/record_shaped",
     lang_hooks_sched => "lang/hooks/sched",
     lang_hooks_sched_all => "lang/hooks/sched_all",
     lang_hooks_sched_blocking => "lang/hooks/sched_blocking",
@@ -217,6 +223,7 @@ table! {
     lang_math_fma_check => "lang/math/fma_check",
     lang_record => "lang/record",
     lang_record_reflect => "lang/record/reflect",
+    lang_record_symbol_in => "lang/record/symbol_in",
     lang_record_spread => "lang/record/spread",
     lang_record_spread_defined => "lang/record/spread_defined",
     lang_sort => "lang/sort",
@@ -285,6 +292,9 @@ table! {
     ffi_owned_lease => "ffi/owned_lease",
     ffi_held_lease => "ffi/held_lease",
     ffi_held_ptr => "ffi/held_ptr",
+    /// `velt/gpu`: `@gpu`, `gpuCode` and what a call of it compiles to (docs/internals/design/gpu.md).
+    gpu_gpu => "gpu/gpu",
+    gpu_code => "gpu/code",
     /// `velt/host`: `HostRef`, the handle to a JS value host functions pass (https://veltlang.com/docs/reference/host-functions/).
     host => "host",
     host_host_ref => "host/host_ref",
@@ -408,16 +418,17 @@ pub const PROXY_FN_KEYS: [&str; 3] = ["call", "apply", "bind"];
 /// (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, an object literal's method read as a value
 /// (`literalMethod`), `Reflect.set`'s write, which runs a setter, a
 /// helper's `toArray()` for a spread of an `any`, a generator's `next()` and `return()` for a
-/// spread or an array pattern of one, the callback or comparator of an array method run on a
+/// spread or an array pattern of one, or for one a typed function returns, the callback or comparator of an array method run on a
 /// proxy):
 /// their calls through `any` throw as a user module's do (sema `throws/any_calls.rs`, lowering's
 /// `any_threw.rs`), so the function's error reaches the caller.
-pub const ANY_CALL_MODULES: [&str; 7] = [
+pub const ANY_CALL_MODULES: [&str; 8] = [
     "std/lang/this_fn",
     "std/lang/this_fn/literal_method",
     "std/lang/proxy/reflect",
     "std/lang/hooks/any_values",
     "std/lang/hooks/any_generators",
+    "std/lang/hooks/any_generator_view",
     "std/lang/proxy/array_visit",
     "std/lang/proxy/array_order",
 ];

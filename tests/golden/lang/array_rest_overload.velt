@@ -1,0 +1,29 @@
+// check: no leaks
+// The shape of sigx's `useData` (#4885): an overload taking a getter of a tuple with an array
+// rest, or nothing. The output is Node's.
+type Falsy = null | undefined | false | "";
+type KeyJson = string | number | boolean | null | readonly KeyJson[];
+type KeyTuple = readonly KeyJson[];
+interface Ref { __key: string; }
+function isRef(v: unknown): v is Ref {
+  return typeof v === "object" && v !== null && typeof (v as { __key?: unknown }).__key === "string";
+}
+function useData(fn: Ref): string;
+function useData(key: () => readonly [KeyJson, ...KeyTuple] | Falsy): string;
+function useData(key: string): string;
+function useData(keyArg: string | (() => readonly [KeyJson, ...KeyTuple] | Falsy) | Ref): string {
+  if (isRef(keyArg)) return "ref " + keyArg.__key;
+  if (typeof keyArg === "string") return "str " + keyArg;
+  const k = keyArg();
+  if (!k) return "getter falsy";
+  const [id, ...args] = k;
+  return "getter " + k.length + " " + String(id) + " " + args.length;
+}
+const two = (): readonly [KeyJson, ...KeyTuple] => ["byId", 7];
+const list = (): readonly [KeyJson, ...KeyTuple] => ["list", 1, [2, "x"], null];
+const none = (): readonly [KeyJson, ...KeyTuple] | Falsy => false;
+console.log(useData({ __key: "votes" }));
+console.log(useData("plain"));
+console.log(useData(two));
+console.log(useData(list));
+console.log(useData(none));

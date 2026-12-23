@@ -19,6 +19,7 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
+        let soft = self.soft_cond.take() == Some(span) && exp.is_some();
         let (when_true, when_false) = self.narrowing(cond);
         let c = self.cond(cond);
         let exp = exp.or_else(|| self.nothings_conditional_ty(then, els));
@@ -36,6 +37,11 @@ impl FnCx<'_, '_> {
                 kind: ast::ExprKind::Lit(ast::Lit::Str(t.to_string())),
                 ..e.clone()
             });
+            // Only the other branch's type is expected of a conditional in this one.
+            let inner = super::object_builtins::strip_parens(e);
+            let from_branch = soft || (outer.is_none() && hint.is_some());
+            let nested = from_branch && matches!(inner.kind, ast::ExprKind::Cond { .. });
+            s.soft_cond = nested.then_some(inner.span);
             let dead = known.is_some_and(|k| std::ptr::eq(e, if k { els } else { then }));
             let h = s.dead_if(dead, |s| {
                 s.expr(lit.as_ref().unwrap_or(e), hint, Want::Move)
@@ -57,8 +63,13 @@ impl FnCx<'_, '_> {
             s.pop_scope();
             h
         };
+        let open = exp.is_none_or(|t| self.cx.ty.has_error(t));
         let late = |e: &ast::Expr| {
-            untyped(e) || only_nothings(e) || super::nothing_slot::is_asserted_nothing(e)
+            untyped(e)
+                || only_nothings(e)
+                || super::nothing_slot::is_asserted_nothing(e)
+                // `[]` says nothing of its elements either: `c ? [] : [1]` is `c ? [1] : []`.
+                || open && only_empty_arrays(e)
         };
         // `c ? ("a" as const) : ("b" as const)`, or `c ? "a" : "b"` initializing a `const`:
         // each arm its own literal (below).
@@ -103,6 +114,8 @@ impl FnCx<'_, '_> {
         let kept = const_arms
             && self.string_literals(t.ty).is_some()
             && self.string_literals(f.ty).is_some();
+        // `a ? n : b ? s : 0`: the inner one is a `string | number`, though `n` is a number.
+        let exp = exp.filter(|&e| !soft || (self.arm_converts(&t, e) && self.arm_converts(&f, e)));
         let (t, f) = match exp {
             None => self.number_branches(t, f, then, els),
             Some(_) => (t, f),
@@ -121,6 +134,11 @@ impl FnCx<'_, '_> {
             els: Box::new(f),
         };
         self.mk(kind, ty, span)
+    }
+
+    /// Does `h` convert to `t`?
+    fn arm_converts(&mut self, h: &hir::Expr, t: TyId) -> bool {
+        h.ty == t || self.try_coerce(h.clone(), t).is_ok()
     }
 
     /// A conditional with an `any` arm is an `any`, as TypeScript types it (`string | any`),
@@ -151,7 +169,7 @@ impl FnCx<'_, '_> {
 
     /// The `any` an arm `h` converts to the expected type (`AnyTo(x)` with `x` an `any`), unless
     /// the arm is written as a conversion (`a.v as string`); else `h` itself.
-    fn unconverted_any(&self, h: hir::Expr, e: &ast::Expr) -> hir::Expr {
+    pub(in crate::body) fn unconverted_any(&self, h: hir::Expr, e: &ast::Expr) -> hir::Expr {
         if matches!(
             super::object_builtins::strip_parens(e).kind,
             ast::ExprKind::Cast { .. }
@@ -369,6 +387,16 @@ impl FnCx<'_, '_> {
         }
         let span = t.span.to(f.span);
         self.union_join(t, f, span)
+    }
+}
+
+/// Is `e` the literal `[]`, an array literal of such ones (`[[], []]`), or a conditional of such
+/// arms (`c ? [] : []`)?
+fn only_empty_arrays(e: &ast::Expr) -> bool {
+    match &super::object_builtins::strip_parens(e).kind {
+        ast::ExprKind::Cond { then, els, .. } => only_empty_arrays(then) && only_empty_arrays(els),
+        ast::ExprKind::Array(xs) => xs.iter().all(only_empty_arrays),
+        _ => false,
     }
 }
 

@@ -6,7 +6,8 @@
 //!
 //! - An entry is a std file as a load read it: its path below the std root, its size and
 //!   modification time then, the hash of its contents ([`vpm::probe::content_hash`], what a
-//!   build stamp notes of a file read), its source, its parse ([`velt_syntax::encode_module`]), the parse's skeleton
+//!   build stamp notes of a file read), its source, its parse ([`encode_parse`]: the function bodies a
+//!   check decodes only when it reaches them apart from the rest), the parse's skeleton
 //!   ([`crate::std_skeleton`], what a check that has std's unit on disk reads instead)
 //!   and whether its real path is the std root's real path joined with that path (no link on the
 //!   way, so the loader's file key needs no `realpath`).
@@ -50,6 +51,7 @@ use crate::paths::FileKeys;
 use crate::std_ast::NO_FILE;
 use crate::std_skeleton::skeleton;
 use crate::{LoadOptions, Loader, StdAstCache};
+use velt_sema::lazy_bodies::{keep_lazy, LazyBodies};
 
 /// The maps of entries by path below the std root: built and read at every load's start, so with
 /// a fast hash (std's SipHash cost a warm `check` about 2M instructions).
@@ -101,7 +103,7 @@ const KIND: &str = "std-snapshot";
 /// A toolchain's snapshot of all of std, beside its std root (`<prefix>/std`), written when it
 /// is packaged ([`write_shipped`]) for the compiler's version ([`StdAstCache::version`]).
 const SHIPPED: &str = "lib/std-snapshot/std.snapshot";
-const MAGIC: &[u8; 8] = b"VELTSNP3";
+const MAGIC: &[u8; 8] = b"VELTSNP4";
 
 /// One file of the snapshot.
 #[derive(Clone)]
@@ -143,10 +145,27 @@ impl Data {
     fn added(src: String, module: &ast::Module, file: FileId) -> Data {
         Data::Added {
             skel: velt_syntax::encode_module(&skeleton(module), file),
-            ast: velt_syntax::encode_module(module, file),
+            ast: encode_parse(module, file),
             src,
         }
     }
+}
+
+/// A std file's parse as an entry keeps it: the function bodies nothing before the type check
+/// reads ([`keep_lazy`]), each encoded on its own, then the module without them. A check takes
+/// those bodies as they are and decodes the ones it reaches.
+fn encode_parse(module: &ast::Module, file: FileId) -> Vec<u8> {
+    let mut module = module.clone();
+    let mut out = keep_lazy(&mut module, file).to_bytes();
+    out.extend_from_slice(&velt_syntax::encode_module(&module, file));
+    out
+}
+
+/// The module [`encode_parse`] encoded, with its spans in `file`, and its bodies kept apart.
+fn decode_parse(bytes: Vec<u8>, file: FileId) -> Option<(ast::Module, LazyBodies)> {
+    let (bodies, bytes, at) = LazyBodies::from_bytes(bytes)?;
+    let module = velt_syntax::decode_module(&bytes[at..], file)?;
+    Some((module, bodies))
 }
 
 /// What of an entry is read with its source: its parse, or its skeleton.
@@ -233,6 +252,7 @@ impl StdSnapshot {
         }
         let own = Source::Cache(snap.shipped_id);
         if let Some((file, size, _, entries)) = open_index(&snap.path, &cache.compiler, own) {
+            cache.cache.used_own(&snap.path);
             snap.entries = entries;
             (snap.file, snap.file_size) = (Some(Arc::new(file)), size);
         } else {
@@ -621,20 +641,35 @@ impl Loader<'_, '_> {
 
     /// The parse of std file `path` (file `file` of the source map; `on_disk`: not an editor's
     /// unsaved buffer): the snapshot's when it served the file, else a parse through the cache
-    /// ([`crate::std_ast`]), kept in the snapshot.
+    /// ([`crate::std_ast`]), kept in the snapshot. With the function bodies the check decodes when
+    /// it reaches them apart ([`keep_lazy`]), unless the load wants them whole.
     pub(crate) fn parse_std(
         &mut self,
         path: &Path,
         file: FileId,
         plain_ts: bool,
         on_disk: bool,
-    ) -> ast::Module {
+    ) -> (ast::Module, LazyBodies) {
+        let lazy = !self.opts.full_std_bodies && crate::lazy_std_bodies();
         let served = (self.snapshot.as_ref().filter(|_| on_disk)).and_then(|s| s.take_parse(path));
-        if let Some(module) = served.and_then(|bytes| velt_syntax::decode_module(&bytes, file)) {
-            return module;
+        let skeletons = self.opts.std_skeletons;
+        let decoded = served.and_then(|bytes| match skeletons {
+            true => Some((
+                velt_syntax::decode_module(&bytes, file)?,
+                Default::default(),
+            )),
+            false => decode_parse(bytes, file),
+        });
+        match decoded {
+            Some((mut module, bodies)) if !lazy => {
+                bodies.put_back(&mut module, file);
+                return (module, Default::default());
+            }
+            Some(both) => return both,
+            None => {}
         }
         let src = self.sm.get(file).text();
-        let (module, diags) = self.std_parser.parse(file, src, plain_ts, on_disk);
+        let (mut module, diags) = self.std_parser.parse(file, src, plain_ts, on_disk);
         if let Some(snap) = self
             .snapshot
             .as_mut()
@@ -651,15 +686,23 @@ impl Loader<'_, '_> {
             }
         }
         self.diags.extend(diags);
-        module
+        let bodies = match lazy {
+            true => keep_lazy(&mut module, file),
+            false => Default::default(),
+        };
+        (module, bodies)
     }
 
     /// The parse of std file `path`, read as `src`, for a look whose spans nobody reads (a global
-    /// module's names, [`crate::globals`]): the snapshot's when it served the file, else a parse
-    /// through the cache, kept in the snapshot.
+    /// module's names, [`crate::globals`]): the snapshot's when it served the file (the bodies it
+    /// keeps apart left empty), else a parse through the cache, kept in the snapshot.
     pub(crate) fn parse_std_unplaced(&mut self, path: &Path, src: &str) -> ast::Module {
         let served = self.snapshot.as_ref().and_then(|s| s.take_parse(path));
-        if let Some(module) = served.and_then(|bytes| velt_syntax::decode_module(&bytes, NO_FILE)) {
+        let decoded = served.and_then(|bytes| match self.opts.std_skeletons {
+            true => velt_syntax::decode_module(&bytes, NO_FILE),
+            false => Some(decode_parse(bytes, NO_FILE)?.0),
+        });
+        if let Some(module) = decoded {
             return module;
         }
         let (module, diags) = self.std_parser.parse(NO_FILE, src, false, true);

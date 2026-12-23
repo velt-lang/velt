@@ -1,0 +1,91 @@
+// The key order of objects `JSON.parse` reads, as Node keeps it: every text of up to four keys of
+// a type with two required and two optional fields, repeated keys (the last value, at the first
+// place) and left out ones included, and a type of fifteen fields read forwards, backwards and
+// from the middle (#5249).
+interface Small {
+  a: number;
+  b: string;
+  c?: boolean;
+  d?: number | null;
+}
+
+interface Wide {
+  f0: number;
+  f1: number;
+  f2: number;
+  f3: number;
+  f4: number;
+  f5: number;
+  f6: number;
+  f7: number;
+  f8: number;
+  f9: number;
+  f10: number;
+  f11: number;
+  f12: number;
+  f13: number;
+  f14: number;
+}
+
+const names = ["a", "b", "c", "d"];
+
+function member(key: number, at: number): string {
+  if (key == 0) {
+    return `"a":${at}.5`;
+  }
+  if (key == 1) {
+    return `"b":"s${at}"`;
+  }
+  return key == 2 ? `"c":${at % 2 == 0}` : `"d":${at % 2 == 0 ? "null" : `${at}`}`;
+}
+
+function small(): void {
+  let read = 0;
+  let sum = 0;
+  for (let text = 0; text < 625; text++) {
+    const members: string[] = [];
+    const keys: number[] = [];
+    let rest = text;
+    while (members.length < 4 && rest % 5 != 4) {
+      members.push(member(rest % 5, members.length));
+      keys.push(rest % 5);
+      rest = Math.floor(rest / 5);
+    }
+    if (!keys.includes(0) || !keys.includes(1)) {
+      continue;
+    }
+    const doc = `{${members.join(",")}}`;
+    const v = JSON.parse(doc) as Small;
+    const back = JSON.stringify(v);
+    const listed = Object.keys(v).join("");
+    read++;
+    for (let i = 0; i < back.length; i++) {
+      sum = (sum * 31 + back.charCodeAt(i)) % 1000003;
+    }
+    for (let i = 0; i < listed.length; i++) {
+      sum = (sum * 31 + listed.charCodeAt(i)) % 1000003;
+    }
+    if (text % 41 == 0) {
+      console.log(doc, back, listed);
+    }
+  }
+  console.log(names.length, read, sum);
+}
+
+function wide(first: number, step: number): void {
+  const members: string[] = [];
+  for (let i = 0; i < 15; i++) {
+    const f = (first + i * step) % 15;
+    members.push(`"f${f}":${f}`);
+  }
+  members.push(`"f7":77`);
+  const v = JSON.parse(`{${members.join(",")}}`) as Wide;
+  console.log(JSON.stringify(v));
+}
+
+small();
+wide(0, 1);
+wide(14, 14);
+wide(7, 1);
+wide(3, 4);
+// check: no leaks

@@ -127,13 +127,7 @@ impl Ctx<'_> {
         let core = match members.len() {
             0 if nothing == Some(Nothing::Null) => return self.ty.null_alone(),
             0 if nothing == Some(Nothing::Undefined) => return self.ty.undefined(),
-            0 if nothing.is_some() => {
-                self.err(
-                    "`null | undefined` alone as a type is not supported yet",
-                    span,
-                );
-                return self.ty.error;
-            }
+            0 if nothing.is_some() => return self.ty.option_of(never, Nothing::Both),
             0 => return never,
             1 => members[0],
             _ => {
@@ -202,7 +196,10 @@ impl Ctx<'_> {
             return self.flatten_member(p, out, nothing);
         }
         match self.union_members(t) {
-            Some(ms) => out.extend(ms),
+            Some(ms) => {
+                self.type_level.open_union |= ms.is_empty();
+                out.extend(ms);
+            }
             None => out.push(t),
         }
     }

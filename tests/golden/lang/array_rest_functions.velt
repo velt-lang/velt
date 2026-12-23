@@ -1,0 +1,107 @@
+// Function types written out at more than one position of a tuple with an array rest (#4885):
+// they are one type, whose functions may throw what any of them throws.
+// check: no leaks
+function attempt(what: string, f: () => void): void {
+  try {
+    f();
+    console.log(what, "ok");
+  } catch (e) {
+    console.log(what, e instanceof Error ? e.message : e);
+  }
+}
+
+const hooks: readonly [() => void, ...(() => void)[]] = [
+  () => {},
+  () => {
+    throw new Error("second");
+  },
+];
+hooks[0]();
+attempt("by position", hooks[1]!);
+for (const h of hooks) {
+  try {
+    h();
+    console.log("ok");
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}
+
+// The first one throws, and each another error.
+const both: readonly [() => void, ...(() => void)[]] = [
+  () => {
+    throw new TypeError("first");
+  },
+  () => {
+    throw new RangeError("second");
+  },
+];
+both.forEach((f, i) => attempt(`both ${i}`, f));
+
+// A parameter.
+function run(first: () => void, all: readonly [() => void, ...(() => void)[]]): void {
+  first();
+  attempt("run 0", all[0]);
+  attempt("run 1", all[1]!);
+}
+run(() => {}, [
+  () => console.log("a"),
+  () => {
+    throw new Error("q");
+  },
+]);
+
+// One position through an alias.
+type Step = (n: number) => number;
+const steps: readonly [(n: number) => number, ...Step[]] = [
+  (n) => n,
+  (n) => {
+    if (n > 2) throw new Error("too big");
+    return n + 1;
+  },
+];
+console.log(steps[0](5), steps[1]!(1));
+attempt("steps", () => {
+  steps[1]!(3);
+});
+
+// A nullable one, one after another type, and arrays of them.
+const maybe: readonly [(() => void) | null, ...(() => void)[]] = [
+  null,
+  () => {
+    throw new Error("m");
+  },
+];
+console.log(maybe[0] === null);
+attempt("maybe", maybe[1]!);
+
+const mixed: readonly [string, () => void, ...(() => void)[]] = [
+  "n",
+  () => {},
+  () => {
+    throw new Error("x");
+  },
+];
+mixed[1]();
+for (const f of mixed) if (typeof f === "function") attempt(mixed[0], f);
+
+const lists: readonly [(() => void)[], ...(() => void)[][]] = [
+  [() => {}],
+  [
+    () => {
+      throw new Error("in a list");
+    },
+  ],
+];
+for (const list of lists) for (const f of list) attempt("lists", f);
+lists[0][0]!();
+
+// `[...t]` of a tuple of them.
+const pair: [() => void, () => void] = [
+  () => {},
+  () => {
+    throw new Error("copied");
+  },
+];
+const copy = [...pair];
+for (const f of copy) attempt("copy", f);

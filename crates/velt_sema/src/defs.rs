@@ -305,6 +305,13 @@ pub(crate) struct FnInfo<'m> {
     /// writes or hands to a function that may change it), which changes the enclosing
     /// variable's object (`ownership::evidence`).
     pub modified_captures: u64,
+    /// The bits of `modified_params` that hold whatever a function value given the parameter
+    /// itself does: what the body or a known callee writes, or gives a function value a part of
+    /// (`ownership::evidence`, `Evidence::written`). What function values write counts on its
+    /// own (`ownership::exclusive::runs_code`).
+    pub written_params: u64,
+    /// As `written_params`, of `modified_captures`.
+    pub written_captures: u64,
     /// Bit `i`: parameter `i` is a function value lent to the body (std's `@lent`): called only
     /// with values the body makes, never with its other arguments or what they hold, and never
     /// kept. The callback rule (`crate::ownership::patch`, `evidence`) passes it by at its

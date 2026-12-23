@@ -150,7 +150,7 @@ impl FnCx<'_, '_> {
                 };
                 // An element of a frozen array (`frozen_array.rs`).
                 self.frozen_array_write_check(object, obj.ty, Some(index), target.span);
-                let place = self.index_of(obj, index, Want::BorrowMut, target.span);
+                let place = self.written_element(obj, index, target.span);
                 if self.cx.ty.is_bottom(place.ty) || self.temp_tuple_write(&place, target.span) {
                     return None;
                 }
@@ -208,11 +208,7 @@ impl FnCx<'_, '_> {
         wanted: bool,
         span: Span,
     ) -> hir::Expr {
-        // A path through a narrowed value is not read back either: the value may clear it.
-        if wanted
-            && (!is_plain_path(target)
-                || (self.has_breakable_narrowing() && self.through_narrowed(target)))
-        {
+        if wanted && self.not_read_back(target, value) {
             if let Some(h) = self.element_assign_value(op, target, value, span) {
                 return h;
             }

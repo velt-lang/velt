@@ -29,15 +29,26 @@ let quickStarts: number[] = [];
 /** The quick tasks that started before the slow poll of their turn ended. */
 let early = 0;
 
-/** A task's poll that computes for 200 ms, far past the monitor's ticks. */
-async function slow(): Promise<void> {
+/** The quick tasks that have started, in all turns. */
+const STARTED = new Atomic<i64>(0);
+
+/**
+ * A task's poll that computes for 200 ms, far past the monitor's ticks, and goes on until the
+ * `quick` tasks of the turns so far have started: on a loaded machine the other worker may come
+ * to them later.
+ */
+async function slow(quicks: i64): Promise<void> {
   compute(200);
+  // timing: a bound for tasks that never move, which then start after this poll and aren't early.
+  const t0 = performance.now();
+  while (STARTED.load() < quicks && performance.now() - t0 < 10000) {}
   slowEnd = performance.now();
 }
 
 /** A quick task: when it started (read before any module state, which it may wait for). */
 async function quick(): Promise<void> {
   const at = performance.now();
+  STARTED.add(1);
   quickStarts.push(at);
 }
 
@@ -72,7 +83,7 @@ function runLoop(): string {
     );
     // The timer is due before the next turn, which polls the slow task first.
     compute(5);
-    spawn(slow());
+    spawn(slow((3 * i) as i64));
     for (let j = 0; j < 3; j++) {
       spawn(quick());
     }

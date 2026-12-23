@@ -1,0 +1,9 @@
+320 object:null undefined:undefine
+600000 300000
+null/null/true
+1/true/false
+null/null/true
+3/true/false
+2 30000 30000
+true null null null
+consumer on another worker: true

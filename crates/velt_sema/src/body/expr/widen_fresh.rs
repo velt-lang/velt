@@ -333,9 +333,21 @@ impl FnCx<'_, '_> {
         values
     }
 
-    /// `{ let src = h; let out = with_capacity(src.length); for (e of src) out.push(<e>); out }`
-    /// (a consuming loop unless the elements are Copy; no loop for a `never[]`).
     fn widen_array(&mut self, h: hir::Expr, exp: TyId, to_elem: TyId) -> hir::Expr {
+        self.converted_array(h, exp, None, &mut |cx, e| cx.convert_owned(e, to_elem))
+    }
+
+    /// `{ let src = h; let out = with_capacity(src.length); for (e of src) out.push(<e>); out }`
+    /// (a consuming loop unless the elements are Copy; no loop for a `never[]`), each element
+    /// made one of the array type `exp`'s by `convert`. With `lead`, an array of type `exp`, the
+    /// elements go after its own.
+    pub(super) fn converted_array(
+        &mut self,
+        h: hir::Expr,
+        exp: TyId,
+        lead: Option<hir::Expr>,
+        convert: &mut dyn FnMut(&mut Self, hir::Expr) -> hir::Expr,
+    ) -> hir::Expr {
         let span = h.span;
         let from_elem = self
             .cx
@@ -343,12 +355,16 @@ impl FnCx<'_, '_> {
             .array_elem(h.ty)
             .expect("ICE: widen_array of a non-array");
         let mut lets = vec![];
+        // Evaluated first, as it is written first.
+        let lead = lead.map(|l| self.let_temp("<widened>", l, true, &mut lets));
         let src = self.let_temp("<widen>", h, true, &mut lets);
-        let usize_ = self.cx.ty.usize;
-        let src_read = self.mk(H::Local(src, UseMode::Borrow), self.local_ty(src), span);
-        let len = self.intrinsic(Intrinsic::ArrayLen, vec![src_read], usize_, span);
-        let init = self.intrinsic(Intrinsic::ArrayWithCapacity, vec![len], exp, span);
-        let out = self.let_temp("<widened>", init, true, &mut lets);
+        let out = lead.unwrap_or_else(|| {
+            let usize_ = self.cx.ty.usize;
+            let src_read = self.mk(H::Local(src, UseMode::Borrow), self.local_ty(src), span);
+            let len = self.intrinsic(Intrinsic::ArrayLen, vec![src_read], usize_, span);
+            let init = self.intrinsic(Intrinsic::ArrayWithCapacity, vec![len], exp, span);
+            self.let_temp("<widened>", init, true, &mut lets)
+        });
         if self.cx.ty.is_bottom(from_elem) {
             // A `never[]` (`[]` where nothing gave it a type, `xs ?? []`) has no elements: the
             // new array stays empty, without a loop converting a `never` (which lowering would
@@ -360,7 +376,7 @@ impl FnCx<'_, '_> {
         let mode = if copy { UseMode::Copy } else { UseMode::Move };
         let e = self.new_local("<elem>", from_elem, false, span, LocalKind::Bind);
         let read = self.mk(H::Local(e, mode), from_elem, span);
-        let value = self.convert_owned(read, to_elem);
+        let value = convert(self, read);
         let target = self.mk(H::Local(out, UseMode::BorrowMut), exp, span);
         let unit = self.cx.ty.unit;
         let push = self.intrinsic(Intrinsic::ArrayPush, vec![target, value], unit, span);
@@ -419,11 +435,13 @@ impl FnCx<'_, '_> {
             }
             values.push(self.coerce(v, to));
         }
+        let source = self.mk(H::Local(src, UseMode::Borrow), src_ty, span);
         let lit = H::AdtLit {
             def,
             type_args,
             fields: values,
             converted: hir::Conversion::No,
+            spread: self.copied_order(&source, exp),
         };
         let lit = self.mk(lit, exp, span);
         self.with_lets(lets, lit)

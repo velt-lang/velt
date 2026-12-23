@@ -1,0 +1,68 @@
+// check: no leaks
+// Tuples with an array rest of classes, functions and nullable parts, in objects, parameters,
+// promises and conditional types (#4885). The output is Node's.
+type Conc<T> = T extends readonly [string, ...number[]] ? "yes" : "no";
+const c1: Conc<readonly [string, ...number[]]> = "yes";
+const c2: Conc<readonly [string, ...boolean[]]> = "no";
+const c3: Conc<[string, number]> = "yes";
+const c4: Conc<readonly (string | number)[]> = "no";
+console.log(c1, c2, c3, c4);
+
+type Row = readonly [string, ...number[]];
+type First = Row[0];
+type Any = Row[number];
+const fst: First = "f";
+const any: Any = 3;
+console.log(fst.length, any);
+
+class Animal { constructor(readonly name: string) {} }
+class Dog extends Animal { bark(): string { return this.name + "!"; } }
+const zoo: readonly [Dog, ...Animal[]] = [new Dog("rex"), new Animal("cat"), new Dog("fido")];
+console.log(zoo[0].bark(), zoo[1].name, zoo.length);
+
+type Handler = readonly [string, ...((n: number) => number)[]];
+const hs: Handler = ["h", (n) => n + 1, (n) => n * 2];
+const [hn, ...fns] = hs;
+console.log(hn, fns.reduce((x, fn) => fn(x), 5), hs[1]!(1));
+
+function make(n: number): Row {
+  const xs: number[] = [];
+  for (let i = 0; i < n; i++) xs.push(i * i);
+  return ["sq", ...xs];
+}
+console.log(make(0), make(4));
+
+const store: { rows: Row[]; by: Map<string, Row> } = { rows: [make(1)], by: new Map() };
+store.rows.push(["p", 5, 6]);
+store.by.set("k", make(2));
+console.log(store.rows.length, store.rows[1]![2], store.by.get("k")?.length, store.by.get("k")?.[0]);
+
+function param([n, ...xs]: Row, pick: (r: Row) => number): string {
+  return n + xs.length + pick(["q", 1, 2]);
+}
+console.log(param(["z", 1, 2, 3], (r) => r.length), param(make(2), ([, ...v]) => v.length * 10));
+
+const nested: readonly [Row, ...Row[]] = [["in", 1], ["b", 2, 3], make(1)];
+console.log(nested[0][0], nested[1]![2], nested.map((r) => r[0]).join());
+
+const u: readonly [string | number, ...boolean[]] = [5, true];
+const u0 = u[0];
+console.log(typeof u0 === "number" ? u0 + 1 : u0.length, u[1]);
+
+const same: readonly [number, ...number[]] = [1, 2, 3];
+console.log(Math.max(...same), same.reduce((s, x) => s + x, 0));
+
+let r: Row = ["re", 1];
+const keep = r;
+r = ["assigned", ...keep.slice(1).map(Number)];
+console.log(r, keep);
+
+async function later(): Promise<Row> { return ["async", 7]; }
+const [an, ...av] = await later();
+console.log(an, av);
+
+const lit: readonly ["add" | "del", ...number[]] = ["add", 1, 2];
+console.log(lit[0] === "add" ? "adding" : "deleting", lit.length);
+const alias: readonly unknown[] = keep;
+console.log(alias.length);
+export {};

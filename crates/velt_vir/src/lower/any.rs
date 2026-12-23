@@ -17,6 +17,7 @@
 //! | 14 | the await slot of a promise's table (any_await.rs), with the executor loaded |
 //! | 15 | `AnyDelete` (any_delete.rs), when the prelude deletes a property through `any` |
 //! | 18 | `AnyReflect` (any_reflect.rs), when the program reflects on `any` values (velt/reflect) |
+//! | 20 | `AnyMember` (extra_members.rs), when converted objects keep extra keys |
 //!
 //! Tables are built per concrete type and memoized, so two values of one type have the same
 //! table: a checked conversion compares one pointer.
@@ -110,11 +111,16 @@ impl Cx<'_> {
     }
 
     /// [`Self::holds_dynamic`], or a class instance (`Intrinsic::HoldsDynamicOrClass`). A union
-    /// (`"x" | "y"`, an `Adt` of an enum definition) is neither.
+    /// (`"x" | "y"`, an `Adt` of an enum definition) is neither. A class instance inside `null` /
+    /// `undefined` (`C | null`) is one too: as an `any`, the nothing is written as such (#5385).
     pub(super) fn holds_dynamic_or_class(&mut self, t: TyId) -> bool {
         let class = |d: &hir::Def| matches!(d, hir::Def::Adt(a) if a.kind == hir::AdtKind::Class);
+        let mut core = t;
+        while let TyKind::Option(e, _) = self.raw_kind(core) {
+            core = *e;
+        }
         self.holds_dynamic(t)
-            || matches!(self.raw_kind(t), TyKind::Adt(d, _) if class(self.hir.def(*d)))
+            || matches!(self.raw_kind(core), TyKind::Adt(d, _) if class(self.hir.def(*d)))
     }
 
     /// Is `t` `object` or `Function` (issue #926)?
@@ -187,7 +193,7 @@ impl Cx<'_> {
         // `SLOT_NUMBER` (any_exact.rs, `any_numeric_body`, `any_key_number`, `===` of two
         // numbers) call it only on a value tagged as a number. Booleans' and numbers' entries
         // are a few instructions.
-        if self.boxing.any_number
+        if self.boxing.any_number.get()
             || matches!(
                 self.raw_kind(ty),
                 TyKind::Bool | TyKind::Int(_) | TyKind::Float(_)
@@ -199,15 +205,15 @@ impl Cx<'_> {
             ));
         }
         e.extend(self.any_member_entries(ty));
-        if self.boxing.any_keys {
+        if self.boxing.any_keys.get() {
             let f = Const::Func(self.func(Work::Glue(Glue::AnyKeys, ty)));
             e.push((super::any_keys::SLOT_KEYS, f));
         }
-        if self.boxing.any_try_writes {
+        if self.boxing.any_try_writes.get() {
             let f = Const::Func(self.func(Work::Glue(Glue::AnyTrySet, ty)));
             e.push((super::any_try_set::SLOT_TRY_SET, f));
         }
-        if self.boxing.any_reflect {
+        if self.boxing.any_reflect.get() {
             let f = Const::Func(self.func(Work::Glue(Glue::AnyReflect, ty)));
             e.push((super::any_reflect::SLOT_REFLECT, f));
         }
@@ -523,7 +529,10 @@ impl FnLower<'_, '_> {
         if let Some(v) = self.any_to_borrowed(a, ty) {
             return v;
         }
-        let v = self.consume(a);
+        let v = match self.take_element(a, ty) {
+            Some(v) => v,
+            None => self.consume(a),
+        };
         if self.dead() {
             let vt = self.cx.ty(ty);
             return self.zero_value(vt);
@@ -548,6 +557,10 @@ impl FnLower<'_, '_> {
         }
         let fvt = self.cx.ty(from);
         let p = Place::local(self.copy_to_temp(v, fvt));
+        // `args[k] as T` of `push` and its like (std/lang/hooks/any_array_methods.velt).
+        if !self.user_body && matches!(self.cx.raw_kind(written), TyKind::Param(_)) {
+            self.stop_unless_nothing(&p, from, ty);
+        }
         let r = match self.cx.view_site(a.span) {
             true => self.any_unbox_view(&p, from, ty),
             false => self.any_unbox(&p, from, ty),
@@ -685,11 +698,7 @@ impl FnLower<'_, '_> {
         let data = if self.cx.is_class(t) || self.cx.boxed(t) {
             v
         } else {
-            let vt = self.cx.ty(t);
-            let b = self.dyn_box_alloc(t);
-            let bp = self.operand_place(b.clone(), Ty::Ptr);
-            self.store(proj(&bp, Proj::Deref(vt)), v);
-            b
+            self.dyn_box_new(v, t)
         };
         let imp = self.cx.hir.any_impl.unwrap_or(0);
         let table = self.vtable_addr(VtableKey::Impl(imp, t));

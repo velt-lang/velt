@@ -1,0 +1,4 @@
+action: start
+get /: look 1 new text 2 true true pair 1 2 2 true 2 stringfunction true {"a":1,"b":"pair"}
+jit background: /slow
+jit stdout: waiting

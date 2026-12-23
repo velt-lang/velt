@@ -4,7 +4,7 @@
 //! `any[]` a slot receives (`any_params`).
 
 use rustc_hash::FxHashMap;
-use velt_sema::hir::{DefId, DynMember, Nothing, PassMode, TyId, TyKind};
+use velt_sema::hir::{DefId, DynMember, LitValue, Nothing, PassMode, TyId, TyKind};
 
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty};
@@ -24,6 +24,14 @@ const MAX_GLUE_SIZE: usize = 128;
 /// How far [`FnLower::type_size`] counts: far enough past [`MAX_GLUE_SIZE`] that one call's
 /// result still compares with its receiver, however much it multiplies.
 const SIZE_CAP: usize = 64 * MAX_GLUE_SIZE;
+
+/// std's collections found in by a key ([`FnLower::any_lookup`]).
+const KEYED: [&str; 4] = [
+    "std/prelude/map::Map",
+    "std/collections/set::Set",
+    "std/collections/sorted_map::SortedMap",
+    "std/collections/btree_map::BTreeMap",
+];
 
 /// A method or getter ready to call (only a `Proxy` method throws: proxy_throws.rs).
 pub(super) struct Ready {
@@ -53,9 +61,9 @@ impl FnLower<'_, '_> {
         if f.generics as usize != targs.len() || f.is_generator {
             return None;
         }
-        // An async method takes `this` owned (its promise keeps it): glue passes a share of a
+        // A method whose promise or closure keeps `this` takes it owned: glue passes a share of a
         // class object (`invoke_ready`). Another owned `this` is not called from glue.
-        let owned_class = f.is_async && self.cx.is_class(owner);
+        let owned_class = self.cx.is_class(owner);
         if f.params
             .first()
             .is_none_or(|p| p.mode == PassMode::Owned && !owned_class)
@@ -220,8 +228,9 @@ impl FnLower<'_, '_> {
     /// [`any_invoke`](Self::any_invoke)'s boxing of `r`'s result `v` into `out`.
     pub(super) fn any_box_result(&mut self, v: Operand, r: &Ready, out: &Place) {
         let f = self.cx.fn_def(r.def);
-        let std_result = (f.name).starts_with(velt_common::std_modules::CANONICAL_PREFIX);
-        self.any_box_declared(v, r.ret, out, std_result, Some((f.ret, &r.targs)));
+        // An absent `T | null` is `null` and an absent `T | undefined` is `undefined`, std's too:
+        // `RegExp.exec` and `Headers.get` give `null`, `Map.get` and `find` `undefined`.
+        self.any_box_declared(v, r.ret, out, false, Some((f.ret, &r.targs)));
     }
 
     /// Call `r` with `this` and the owned argument values `args`: its result, owned (of type
@@ -237,7 +246,7 @@ impl FnLower<'_, '_> {
         let owned_this = f
             .params
             .first()
-            .filter(|p| f.is_async && p.mode == PassMode::Owned)
+            .filter(|p| p.mode == PassMode::Owned && self.cx.is_class(p.ty))
             .map(|p| p.ty);
         // Glue has no source location: a standard-library method it calls (a proxy's `__keys`)
         // reports none either, rather than its own line in the prelude.
@@ -249,8 +258,8 @@ impl FnLower<'_, '_> {
             )),
             _ => self.cx.func_for(r.def, r.targs.clone()),
         };
-        // An async method's owned `this` (`ready_with`): a share of the class object the `any`
-        // holds, which the method's promise keeps.
+        // An owned `this` (`ready_with`): a share of the class object the `any` holds, which the
+        // method's promise or closure keeps.
         let this = match owned_this {
             Some(t) => {
                 let t = self.cx.subst(t, &r.targs);
@@ -295,24 +304,137 @@ impl FnLower<'_, '_> {
 
     /// The arguments converted to `params` (owned temporaries): argument `k` checked as by
     /// `AnyTo`, a missing one `undefined` (`null` for a nullable parameter, a `TypeError` for
-    /// another); extra arguments are dropped.
+    /// another); extra arguments are dropped. `exact`: as for `any_fixed_params`.
     pub(super) fn any_params(
         &mut self,
         argv: vir::Local,
         argc: vir::Local,
         params: &[TyId],
+        exact: &[bool],
     ) -> Vec<(Place, TyId)> {
-        let out = self.any_fixed_params(argv, argc, params);
+        let out = self.any_fixed_params(argv, argc, params, exact);
         self.any_drop_args(argv, params.len() as u64, argc);
         out
     }
 
-    /// [`Self::any_params`] without dropping the arguments past `params`.
+    /// The arguments of the method `def` (or of a function value: `None`) called through `any`,
+    /// converted to `params` (the last one a rest parameter when `rest`: it gets the arguments
+    /// past the fixed ones, packed). A number passed to an integer parameter of the program's own
+    /// method, or of a function value, converts as a write through `any` does: kept, or a
+    /// `TypeError` (`x.set(1.5)` on a `set(v: i32)`, #2533). A std method truncates it for a
+    /// parameter it declares an integer, as JS's own `charAt(1.5)` does, and keeps it for one of a
+    /// type parameter's type, a value it stores or looks for (`set(key: K, value: V)`, #5563).
+    pub(super) fn any_method_params(
+        &mut self,
+        def: Option<DefId>,
+        rest: bool,
+        (argv, argc): (vir::Local, vir::Local),
+        params: &[TyId],
+    ) -> Vec<(Place, TyId)> {
+        let std = velt_common::std_modules::CANONICAL_PREFIX;
+        let std = def.filter(|d| self.cx.fn_def(*d).name.starts_with(std));
+        let exact: Vec<bool> = match std {
+            None => vec![true; params.len()],
+            // The first parameter is `this`.
+            Some(d) => (self.cx.fn_def(d).params[1..].iter())
+                .map(|p| self.takes_type_param(p.ty))
+                .collect(),
+        };
+        match (rest, params.split_last()) {
+            (true, Some((&last, fixed))) => {
+                let mut args = self.any_fixed_params(argv, argc, fixed, &exact);
+                self.any_exact_args = exact[fixed.len()];
+                args.push(self.any_rest_arg(argv, argc, fixed.len() as u64, last));
+                self.any_exact_args = false;
+                args
+            }
+            _ => self.any_params(argv, argc, params, &exact),
+        }
+    }
+
+    /// Is `t`, a parameter's declared type, a type parameter (`K`, `T | null`, a rest `...T[]`)?
+    fn takes_type_param(&self, t: TyId) -> bool {
+        match self.cx.raw_kind(t) {
+            TyKind::Param(_) => true,
+            TyKind::Option(x, _) | TyKind::Array(x) => self.takes_type_param(*x),
+            _ => false,
+        }
+    }
+
+    /// Is the method `def`, with the parameters `params`, a lookup of a key in one of std's keyed
+    /// collections ([`KEYED`])? A key the collection's type can't hold is not in it, so a call
+    /// through `any` answers so, as JavaScript does (`has(2.5)` on a `Map<i32, …>`, a string
+    /// looked for in a `Set<number>`), with no `TypeError` (#5563). From here to
+    /// [`Self::any_lookup_missed`] the conversion of such a key goes to the block returned.
+    pub(super) fn any_lookup(&mut self, def: DefId, params: &[TyId]) -> Option<vir::BlockId> {
+        let (owner, method) = self.cx.fn_def(def).name.rsplit_once('.')?;
+        if !KEYED.contains(&owner) || !matches!(method, "has" | "get" | "delete") {
+            return None;
+        }
+        let &[key] = params else {
+            return None;
+        };
+        if self.cx.is_dynamic(key) || !self.converts_all_held(key) {
+            return None;
+        }
+        let miss = self.new_block();
+        self.cast_fail.miss = Some((self.scopes.len(), miss));
+        Some(miss)
+    }
+
+    /// Is an argument not passed for a parameter of type `t` its nothing? `null` too for a
+    /// `T | null`, but a lookup's missing key is `undefined`, which `null` is not.
+    fn takes_missing(&self, t: TyId) -> bool {
+        match self.cx.kind(t) {
+            TyKind::Option(_, n) => n != Nothing::Null || self.cast_fail.miss.is_none(),
+            _ => false,
+        }
+    }
+
+    /// Does every value of `t` held as `any` convert to `t` in glue? A number literal type and a
+    /// union's enum member don't yet (`any_unbox_union`): a value refused may then be one of `t`.
+    fn converts_all_held(&mut self, t: TyId) -> bool {
+        match self.cx.kind(t) {
+            TyKind::Option(x, _) => self.converts_all_held(x),
+            TyKind::Literal(v) => matches!(v, LitValue::Str(_) | LitValue::Bool(_)),
+            TyKind::Adt(d, _) if self.cx.is_union(t) => {
+                let n = self.cx.enum_def(d).variants.len() as u32;
+                (0..n).all(|v| match self.cx.variant_tys(t, v)[..] {
+                    [pt] => self.any_unboxes_enum(pt).is_none() && self.converts_all_held(pt),
+                    _ => false,
+                })
+            }
+            _ => true,
+        }
+    }
+
+    /// The block `miss` of the lookup `def` ([`Self::any_lookup`]), whose key was dropped: the
+    /// arguments after it go, and `out` is what a key that is not there gives.
+    pub(super) fn any_lookup_missed(
+        &mut self,
+        miss: vir::BlockId,
+        def: DefId,
+        (argv, argc): (vir::Local, vir::Local),
+        out: &Place,
+    ) {
+        self.switch_to(miss);
+        self.any_drop_args(argv, 1, argc);
+        if self.cx.fn_def(def).name.ends_with(".get") {
+            return self.any_nothing_into(Nothing::Undefined, out);
+        }
+        let b = self.cx.intern(TyKind::Bool);
+        let no = Operand::Const(vir::Const::Bool(false), Ty::Bool);
+        self.any_box_into(no, b, out);
+    }
+
+    /// [`Self::any_params`] without dropping the arguments past `params`. A number for the
+    /// integer parameter `k` is kept or stops where `exact[k]` (`any_method_params`).
     pub(super) fn any_fixed_params(
         &mut self,
         argv: vir::Local,
         argc: vir::Local,
         params: &[TyId],
+        exact: &[bool],
     ) -> Vec<(Place, TyId)> {
         let any = self.cx.any_ty();
         let mut out = vec![];
@@ -335,7 +457,11 @@ impl FnLower<'_, '_> {
             let ap = self.any_arg_place(argv, cint(k as i128, Ty::U64));
             let avt = self.cx.ty(any);
             let ap = Place::local(self.copy_to_temp(Operand::Copy(ap), avt));
+            self.any_exact_args = exact.get(k) == Some(&true);
+            self.any_write = self.any_exact_args && self.integer_number(p);
             let v = self.any_unbox(&ap, any, p);
+            self.any_write = false;
+            self.any_exact_args = false;
             if !unit {
                 self.store(slot.clone(), v);
             }
@@ -344,9 +470,12 @@ impl FnLower<'_, '_> {
             if unit {
             } else if self.cx.is_dynamic(p) {
                 self.any_nothing_into(Nothing::Undefined, &slot);
-            } else if matches!(self.cx.kind(p), TyKind::Option(..)) {
+            } else if self.takes_missing(p) {
                 let none = self.none_value(p);
                 self.store(slot.clone(), none);
+            } else if self.cast_missed() {
+                let dead = self.new_block();
+                self.switch_to(dead);
             } else {
                 let want = self.any_target_name(p);
                 let an = super::any_errors::article_of(&want);

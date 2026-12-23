@@ -1,0 +1,16 @@
+rex! b
+rex b!
+[ 'ax', 1, 2, 9 ]
+[ 'a', 1, 2 ] false
+a 1 2 7
+3 a
+a [ 1, 2 ]
+deep 2
+a12 a12,ax129
+a3
+g [ 1 ]
+h []
+is a
+object true true 0
+7
+a,1,2 a,1,2

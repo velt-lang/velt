@@ -27,6 +27,7 @@ pub(crate) mod outside;
 mod pipeline;
 mod recover;
 mod sema_stage;
+pub(crate) mod std_known;
 mod std_load;
 mod std_summary;
 mod units_key;
@@ -227,6 +228,8 @@ pub struct Session {
     pub std_file_list: Option<(PathBuf, Vec<PathBuf>)>,
     /// The last load has stubs of the std it doesn't reach (`all_std::load`).
     pub stubbed: bool,
+    /// This check, of all of std, keeps what it finds of its functions (`std_known::made`).
+    pub make_std_known: bool,
     /// The load of a check by units found no std unit on disk to serve it, and doesn't make one
     /// (`all_std::load`): the check is a whole-program check instead (`CheckScope::whole`), whose
     /// load reports again what that one did. The number of diagnostics before that load.
@@ -533,6 +536,7 @@ fn lower_checked(
     // Lowering reads the source map and the counted types while the session lends its kept
     // lowering.
     let sm = std::mem::take(&mut sess.sm);
+    let located = pipeline::Located(&sm);
     let seed_in = sess.counted_seed.take();
     let native_threads = sess.native_threads.clone();
     let lower_opts = velt_vir::LowerOptions {
@@ -595,6 +599,7 @@ fn lower_checked(
         Ok(lowered)
     };
     let lowered = units_lowering::lower(refused.is_some(), lower);
+    drop(located);
     sess.sm = sm;
     let lowered = units_lowering::refused(lowered, refused)?;
     // A lowering that gives no counted types (a splice) keeps them.
@@ -689,7 +694,7 @@ fn lower_checked(
 
 /// Full build per `opts.emit`, run on a large-stack thread.
 pub fn build(sess: &mut Session, opts: &BuildOptions) -> Result<Artifact, BuildError> {
-    on_pipeline_thread(|| {
+    on_pipeline_thread(sess, |sess| {
         let built = build_on_current_thread(sess, opts);
         // `velt run` goes on to the program, which holds up no build.
         sess.turn = None;
@@ -700,7 +705,7 @@ pub fn build(sess: &mut Session, opts: &BuildOptions) -> Result<Artifact, BuildE
 /// Source → optimized VIR (no codegen), on a large-stack thread: for the JIT host, and for
 /// `velt dev` to check a new version before replacing the running one.
 pub fn compile(sess: &mut Session, opts: &BuildOptions) -> Result<vir::Program, BuildError> {
-    on_pipeline_thread(|| compile_to_vir(sess, opts))
+    on_pipeline_thread(sess, |sess| compile_to_vir(sess, opts))
 }
 
 /// [`compile`] for the dev JIT, which runs the program in this process: what differs is how it
@@ -709,7 +714,7 @@ pub fn compile_for_jit(
     sess: &mut Session,
     opts: &BuildOptions,
 ) -> Result<vir::Program, BuildError> {
-    on_pipeline_thread(|| compile_to_vir_linking(sess, opts, VirFor::Jit))
+    on_pipeline_thread(sess, |sess| compile_to_vir_linking(sess, opts, VirFor::Jit))
 }
 
 /// [`compile_for_jit`] with what module resolution looked at, as a stamped build notes it: the
@@ -719,7 +724,7 @@ pub fn compile_for_jit_noted(
     opts: &BuildOptions,
 ) -> (Result<vir::Program, BuildError>, vpm::probe::Seen) {
     let mut seen = vpm::probe::Seen::default();
-    let program = on_pipeline_thread(|| {
+    let program = on_pipeline_thread(sess, |sess| {
         let (program, noted) = vpm::probe::record(|| {
             stamp::note_project(opts);
             compile_to_vir_linking(sess, opts, VirFor::Jit)
@@ -743,7 +748,7 @@ pub fn check_with(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Result<(), BuildError> {
-    on_pipeline_thread(|| recover::check_recovering(sess, opts, scope))
+    on_pipeline_thread(sess, |sess| recover::check_recovering(sess, opts, scope))
 }
 
 /// [`check_with`] that also returns the loaded modules, for a lint of them (`velt check
@@ -753,7 +758,9 @@ pub fn check_with_modules(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Result<(loader::Loaded, Result<(), BuildError>), BuildError> {
-    on_pipeline_thread(|| recover::check_recovering_loaded(sess, opts, scope))
+    on_pipeline_thread(sess, |sess| {
+        recover::check_recovering_loaded(sess, opts, scope)
+    })
 }
 
 /// [`check_with`] for a lint of the checked modules (`velt check --ts-compat`): the loaded
@@ -764,7 +771,7 @@ pub fn check_for_lint(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Result<(loader::Loaded, Result<(), BuildError>), BuildError> {
-    on_pipeline_thread(|| {
+    on_pipeline_thread(sess, |sess| {
         let mut loaded = load_stage(sess, opts, scope)?;
         let checked = sema_stage(sess, opts, scope, &mut loaded).map(drop);
         Ok((loaded, checked))

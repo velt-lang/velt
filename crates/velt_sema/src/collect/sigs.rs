@@ -174,6 +174,10 @@ fn params(cx: &mut Ctx, ps: &[ast::Param], env: &TyEnv) -> Vec<ParamSig> {
 /// written type). Closures' rest parameters are checked the same way.
 pub(crate) fn rest_param_type(cx: &mut Ctx, at: Span, ty: TyId) -> bool {
     match cx.ty.kind(ty) {
+        TyKind::Array(_) if cx.ty.array_rest_of(ty).is_some() => cx.err(
+            "a rest parameter typed by a tuple with an array rest (`...args: readonly [X, ...T[]]`) is not supported yet (#4885)",
+            at,
+        ),
         TyKind::Array(_) | TyKind::Error => return true,
         TyKind::Param(_) => cx.error(
             Diagnostic::error(
@@ -441,7 +445,12 @@ fn adt_methods(cx: &mut Ctx, d: DefId) {
     let own = crate::decorators::own::inherited(cx, d);
     for m in &decl.methods {
         let name = &m.decl.sig.name;
-        let key = if m.is_static && instance.contains(&name.name.as_str()) {
+        // A static method is a property of the class, apart from the instances' field or method of
+        // that name, as in JavaScript.
+        let field = |a: &crate::defs::AdtInfo| a.fields.iter().any(|f| f.name == name.name);
+        let beside_instance =
+            instance.contains(&name.name.as_str()) || cx.adt(d).is_some_and(field);
+        let key = if m.is_static && beside_instance {
             static_key(&name.name)
         } else {
             cx.check_method_key(module, name);
@@ -463,8 +472,9 @@ fn adt_methods(cx: &mut Ctx, d: DefId) {
         // `get message()` of a class extending `Error` is `Error`'s accessor (`error_message`).
         let renamed = key == crate::error_message::KEY && name.name != key;
         if !renamed
-            && cx.adt(d).is_some_and(|a| {
-                a.fields.iter().any(|f| f.name == name.name) || a.statics.contains_key(&name.name)
+            && cx.adt(d).is_some_and(|a| match m.is_static {
+                true => a.statics.contains_key(&name.name),
+                false => field(a),
             })
             && !crate::error_message::refuse_setter(cx, d, m)
         {

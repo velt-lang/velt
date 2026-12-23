@@ -1,0 +1,70 @@
+// Overload sets whose signatures take optional and rest parameters, and casts between them (#5461).
+function sig(t: number): number;
+function sig(t: string): string;
+function sig(t: any): any {
+  return t;
+}
+
+interface Fn {
+  (i: number, name: string): number;
+  (i: string, name: string): string;
+  (i: number): number;
+  (i: string): string;
+}
+
+const f =
+  function (i: any, name?: string): any {
+    return i;
+  } as Fn;
+
+interface R {
+  (h: string, ...r: number[]): string;
+  (h: number, ...r: string[]): number;
+}
+
+const r =
+  ((h: any, ...r: any[]): any => typeof h === "string" ? h + r.join("-") : h + r.length) as R;
+
+interface R1 {
+  (h: number, ...r: string[]): number;
+  (h: string, ...r: number[]): string;
+}
+
+const s = r as R1;
+console.log(s("a", 1, 2), s(5, "x", "y"), s("b"));
+const t = r as unknown as R1;
+console.log(t("a", 1, 2), t(5, "x", "y"), t("b"));
+const ua: any = r;
+const v = ua as R1;
+console.log(v("a", 1, 2), v(5, "x", "y"), v("b"));
+
+interface F1 {
+  (h: string): string;
+  (h: number, k: string): number;
+}
+
+const w = r as F1;
+console.log(w("a"), w(1, "k"));
+
+function sg(t: number, o?: string): number;
+function sg(t: string, ...r: number[]): string;
+function sg(t: any, ...r: any[]): any {
+  return typeof t === "number" ? t : t + r.length;
+}
+
+const g0: typeof sg = sg;
+console.log(g0(6), g0("x", 1, 2), g0(6, "o"));
+
+interface O {
+  (t: number, o?: string): number;
+  (t: string, ...r: number[]): string;
+}
+
+const h0: O = sg;
+console.log(h0(6), h0("x", 1, 2), h0(6, "o"));
+const f9: (t: number, o?: string) => number = (t: number, o?: string): number =>
+  t + (o ?? "").length;
+console.log(f9(1), f9(1, "ab"));
+type One = { (t: number, o?: string): number };
+const one9 = f9 as One;
+console.log(one9(1), one9(1, "ab"));

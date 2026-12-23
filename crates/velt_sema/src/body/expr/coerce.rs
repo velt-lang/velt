@@ -34,7 +34,8 @@ impl FnCx<'_, '_> {
     /// Like [`coerce`](Self::coerce) without reporting; `Err` gives the expression back.
     pub fn try_coerce(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
         match self
-            .try_coerce_as_is(h, exp)
+            .coerce_remembering(h, exp)
+            .unwrap_or_else(|h| self.try_coerce_as_is(h, exp))
             .or_else(|h| self.literal_to(h, exp))
         {
             Ok(h) => Ok(h),
@@ -53,6 +54,11 @@ impl FnCx<'_, '_> {
         }
         // One function where a set of call signatures is expected.
         h = match self.function_as_overload_set(h, exp) {
+            Ok(s) => return Ok(s),
+            Err(h) => h,
+        };
+        // A set of call signatures as another, or as one function type.
+        h = match self.set_as_fns(h, exp, false) {
             Ok(s) => return Ok(s),
             Err(h) => h,
         };
@@ -417,16 +423,17 @@ impl FnCx<'_, '_> {
         // `undefined` alone (an option of `never`): always its nothing, which is `exp`'s.
         if let (Some(n), Some(_)) = (self.cx.ty.nothing_of(h.ty), self.cx.ty.nothing_of(exp)) {
             if self.cx.ty.core(h.ty) == Some(self.cx.ty.never) {
+                if n == Nothing::Both {
+                    return Ok(self.nothings_as(h, exp));
+                }
                 let span = h.span;
                 let value = self.nothing_value(n, exp, span);
                 if matches!(h.kind, H::Lit(_)) {
                     return Ok(value);
                 }
+                let kind = hir::StmtKind::Expr(h);
                 let block = hir::Block {
-                    stmts: vec![hir::Stmt {
-                        kind: hir::StmtKind::Expr(h),
-                        span,
-                    }],
+                    stmts: vec![hir::Stmt { kind, span }],
                     value: Some(Box::new(value)),
                     span,
                 };

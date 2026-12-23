@@ -169,11 +169,12 @@ impl FnCx<'_, '_> {
             }
         }
         self.order_written(parts, &mut entries, target.as_ref(), &mut lets);
-        let lit = match target {
+        let mut lit = match target {
             Some((d, slots)) => self.spread_struct(d, slots, entries, exp, span, &mut lets),
             None => self.spread_anon(entries, span, &mut lets),
         };
-        self.note_spread_plan(lit.ty, &plan, span);
+        let sources = self.note_spread_plan(lit.ty, &plan, span);
+        set_sources(&mut lit, &mut lets, sources);
         self.cx.object_copies.spread_into(&looks, lit.ty);
         self.cx.object_copies.written_after(&writes);
         self.with_lets(lets, lit)
@@ -415,11 +416,15 @@ impl FnCx<'_, '_> {
         lets: &mut Vec<hir::Stmt>,
     ) -> Result<hir::Expr, hir::Expr> {
         let fields = self.optional_source(h, span, lets)?;
+        let plan = self.plan_sources(&fields);
         let entries = fields
             .into_iter()
             .map(|(n, h, src)| (n, Value::Read(h, src)))
             .collect();
-        Ok(self.spread_anon(entries, span, lets))
+        let mut part = self.spread_anon(entries, span, lets);
+        let sources = self.note_spread_plan(part.ty, &plan, span);
+        set_sources(&mut part, lets, sources);
+        Ok(part)
     }
 
     fn spread_anon(
@@ -464,6 +469,7 @@ impl FnCx<'_, '_> {
             type_args,
             fields: hs,
             converted: hir::Conversion::No,
+            spread: None,
         };
         let lit = self.mk(kind, ty, span);
         self.apply_posts(lit, posts, span, lets)
@@ -717,5 +723,27 @@ fn last_read_ty(v: &Value) -> Option<TyId> {
     match v {
         Value::Read(h, _) | Value::Over(h, _, _) => Some(h.ty),
         Value::Prop(..) | Value::Held(..) => None,
+    }
+}
+
+/// Gives the spread literal `lit` (or the one in the last of `lets`, when fields are set after
+/// it) the variables its plan reads (`SpreadLit::sources`).
+fn set_sources(lit: &mut hir::Expr, lets: &mut [hir::Stmt], of_plan: Vec<hir::LocalId>) {
+    if of_plan.is_empty() {
+        return;
+    }
+    let span = lit.span;
+    let made = lets.iter_mut().rev().filter_map(|s| match &mut s.kind {
+        hir::StmtKind::Let { init, .. } => init.as_mut(),
+        _ => None,
+    });
+    let literal = std::iter::once(lit)
+        .chain(made)
+        .find_map(|e| match &mut e.kind {
+            H::AdtLit { spread, .. } if e.span == span => Some(spread),
+            _ => None,
+        });
+    if let Some(spread) = literal {
+        spread.get_or_insert_default().sources = of_plan;
     }
 }

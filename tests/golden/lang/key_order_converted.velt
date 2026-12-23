@@ -1,0 +1,94 @@
+// An object used as a type of another layout (a union's member, one with more optional fields)
+// lists its keys in its own order (#5592): the new object Velt builds took its type's.
+// Node twin: key_order_converted.mjs.
+type A = { k: "a"; x?: number };
+type B = { k: "b" };
+type U = A | B;
+const a: A = { x: 1, k: "a" };
+
+function f(u: U): U {
+  return u.k === "a" ? { ...u, x: 9 } : u;
+}
+
+function g(): A {
+  const l: A = { x: 1, k: "a" };
+  return { ...l, x: 3 };
+}
+
+console.log(JSON.stringify(f(a)), JSON.stringify(g()));
+
+function f2(u: U) {
+  if (u.k === "a") {
+    const r = { ...u, x: 9 };
+    return JSON.stringify(r) + Object.keys(u).join();
+  }
+  return "";
+}
+
+console.log("local", f2(a));
+
+function f3(u: U): U {
+  if (u.k !== "a") {
+    return u;
+  }
+  return { ...u, x: 9 };
+}
+
+console.log("return", JSON.stringify(f3(a)));
+const u: U = a;
+console.log("asis", JSON.stringify(u), Object.keys(u).join(), u);
+const us: U[] = [a, { k: "b" }, { x: 4, k: "a" }, { k: "a", x: 5 }];
+console.log("arr", JSON.stringify(us), JSON.stringify(us.map(f)));
+
+function sw(u: U): U {
+  switch (u.k) {
+    case "a":
+      return { ...u, x: 2 };
+    case "b":
+      return { ...u };
+  }
+}
+
+console.log("switch", JSON.stringify(us.map(sw)));
+type C = { p?: string; q?: number } | string;
+
+function h(c: C): string {
+  return typeof c === "string" ? c : JSON.stringify({ ...c, p: "n" });
+}
+
+const q1: C = { q: 1 };
+const q2: C = { q: 1, p: "z" };
+console.log("typeof", h(q1), h(q2), h("s"));
+
+function n(o: A | null): string {
+  return o ? JSON.stringify({ ...o, x: 7 }) : "null";
+}
+
+console.log("null", n(a), n(null));
+
+class H {
+  u: U;
+  constructor(u: U) {
+    this.u = u;
+  }
+  go(): U {
+    return this.u.k === "a" ? { ...this.u, x: 3 } : this.u;
+  }
+}
+
+console.log("field", JSON.stringify(new H(a).go()));
+
+async function as(u: U): Promise<U> {
+  await Promise.resolve();
+  return u.k === "a" ? { ...u, x: 9 } : u;
+}
+
+console.log("async", JSON.stringify(await as(a)));
+const cl = (u: U): U => u.k === "a" ? { ...u, x: 11 } : u;
+console.log("arrow", JSON.stringify(cl(a)));
+
+function red(s: U, ev: { type: "set"; v: number } | { type: "no" }): U {
+  return ev.type === "set" && s.k === "a" ? { ...s, x: ev.v } : s;
+}
+
+console.log("reduce", JSON.stringify(red(a, { type: "set", v: 5 })));

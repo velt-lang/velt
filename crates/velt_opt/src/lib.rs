@@ -106,6 +106,8 @@
 //! - `null_exits`: after it, a call of a function that returns at once when a pointer it is
 //!   passed points at null (every drop glue) first tests that pointer, so a null field or a
 //!   value moved out costs no call, and none where the value is known.
+//! - `return_slots`: right before it, a call whose result the function only returns writes it to
+//!   the function's own return slot instead of a temporary, so LLVM can make the call a jump.
 //!
 //! Every pass keeps `Function::locs` aligned with the statements it edits (`srclocs`).
 //!
@@ -157,6 +159,7 @@ mod null_exits;
 mod numrep;
 mod parallel;
 mod range_versions;
+mod return_slots;
 mod scc;
 mod simplify_cfg;
 mod srclocs;
@@ -210,10 +213,13 @@ pub(crate) fn debug_passes(
         .collect();
     let aggs = &program.aggs;
     let per_thread = parallel::for_each(&mut bodies, PassTimings::new, |t, func| {
-        t.time("simplify_cfg", || simplify_cfg::run(func));
-        if t.time("numrep", || numrep::run(&env, func)) {
-            numrep_cleanup(aggs, func, t);
-        }
+        let narrow = |func: &mut &mut vir::Function| {
+            t.time("simplify_cfg", || simplify_cfg::run(func));
+            if t.time("numrep", || numrep::run(&env, func)) {
+                numrep_cleanup(aggs, func, t);
+            }
+        };
+        velt_common::ice::noting(func, narrow, |f| velt_vir::working_on("optimizing", f));
     });
     per_thread.iter().for_each(|thread| t.add(thread));
 }
@@ -573,10 +579,14 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 }
             }
             let no_return = cold_calls::NoReturn::find(program);
+            let aggs = &program.aggs;
             let funcs = program.funcs.iter_mut().filter(|f| served.optimizes(f));
             each_function(funcs, t, |t, func| {
                 if t.time("cold_calls", || cold_calls::run(&no_return, func)) {
                     t.time("simplify_cfg", || simplify_cfg::run(func));
+                }
+                if t.time("return_slots", || return_slots::run(func)) {
+                    t.time("dce", || dce::run(aggs, func));
                 }
                 false
             });
@@ -603,7 +613,13 @@ fn each_function<'f>(
     let per_thread = parallel::for_each(
         &mut funcs,
         || (PassTimings::new(), false),
-        |(t, changed), func| *changed |= work(t, func),
+        |(t, changed), func| {
+            *changed |= velt_common::ice::noting(
+                func,
+                |f| work(t, f),
+                |f| velt_vir::working_on("optimizing", f),
+            );
+        },
     );
     let mut changed = false;
     for (thread, c) in &per_thread {

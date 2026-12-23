@@ -72,7 +72,8 @@
 //!
 //! Filter with `VELT_GOLDEN=<substring>` (several separated by `,`: a file matching any of them
 //! runs), or `VELT_GOLDEN_FILE=<file>` (one substring per line). `VELT_GOLDEN_SHARD=<i>/<n>` checks only the i-th of n interleaved shards (1-based), so
-//! CI can spread the goldens over several machines. A program running longer than
+//! CI can spread the goldens over several machines. The goldens `VELT_CHANGED_TESTS` lists are checked
+//! first, and a failure among them ends the run (`golden_first`). A program running longer than
 //! `VELT_GOLDEN_TIMEOUT` seconds (default 120) is killed, with every process it started, and
 //! fails. Builds go to `target/golden-work` (or `VELT_GOLDEN_WORK`); each program's outputs are
 //! deleted after it runs. Programs are checked on `VELT_GOLDEN_JOBS` worker threads (default:
@@ -97,6 +98,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod golden_checks;
+mod golden_first;
 mod golden_sample;
 mod golden_skip;
 mod rc_stats;
@@ -193,7 +195,29 @@ fn golden() {
     }
     let known = known_failing::known_failing();
     let skip = golden_skip::Skip::from_env(&root, Path::new(velt));
-    let results = run_parallel(velt, &runnable, &work, skip.as_ref());
+    let changed = golden_first::move_changed_to_front(&mut runnable);
+    let (first, rest) = runnable.split_at(changed);
+    let mut results = run_parallel(velt, first, &work, skip.as_ref());
+    if changed > 0 {
+        let failures: Vec<&str> = (first.iter().zip(&results))
+            .filter(|((f, rel), _)| {
+                let known = known.contains_key(rel.replace('\\', "/").as_str());
+                strict || !known && !is_pending(f, &root)
+            })
+            .flat_map(|(_, (checked, _))| checked.errs.iter().map(String::as_str))
+            .collect();
+        println!(
+            "golden: the change's own {changed} goldens first: {} failures",
+            failures.len()
+        );
+        assert!(
+            failures.is_empty(),
+            "\n{}\n\nThe change's own goldens fail: the shard's other {} were not checked.\n",
+            failures.join("\n\n"),
+            rest.len()
+        );
+    }
+    results.extend(run_parallel(velt, rest, &work, skip.as_ref()));
     report_slowest(&runnable, &results);
     let mut passed_keys = std::collections::BTreeSet::new();
     let mut by_identity = vec![];
@@ -241,6 +265,8 @@ fn golden() {
         pending_failures,
         known_failures
     );
+    // Each failure starts `<rel>: `, `<rel> [mode]: ` or `<rel> passes: ` on a line of its own:
+    // scripts/golden-units-failures.py (the nightly's issues per golden) finds them by that.
     if !failures.is_empty() {
         panic!(
             "
