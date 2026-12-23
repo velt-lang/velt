@@ -1,0 +1,42 @@
+// The shape of sigx's `useData` on the server: a provider function in an object's field, called
+// through `any` with a fetcher of another function type and options with a default.
+type Ctx = { signal: AbortSignal };
+type Opts = { server?: boolean } & Record<string, unknown>;
+const PENDING = Object.freeze({ state: "pending", value: undefined, loading: true });
+const jobs: Promise<unknown>[] = [];
+function serverUseAsync(this: any, key: string | null, fetcher: (fctx: { signal: AbortSignal }) => Promise<unknown>, options: { server?: boolean } & Record<string, unknown> = {}) {
+  if (key === null || options.server === false) return PENDING;
+  const cache = this.__ssrCtx;
+  let value: unknown = undefined;
+  let loading = true;
+  const ac = new AbortController();
+  jobs.push(fetcher({ signal: ac.signal }).then((v) => { value = v; loading = false; cache.done.push(key); }));
+  return {
+    get state() { return loading ? "pending" : "ready"; },
+    get value() { return value; },
+    get hasValue() { return !loading; },
+    get loading() { return loading; },
+    get error() { return null; },
+    refresh: () => Promise.resolve(),
+  };
+}
+const ctx = { done: [] as string[] };
+const init = { el: null as any, __ssrCtx: ctx, __ssrId: 1, _useAsync: serverUseAsync, tag: undefined as string | undefined };
+interface Setup { el: any }
+let instance: Setup = init as unknown as Setup;
+interface AsyncState<T> { readonly state: string; readonly value: T | undefined; readonly loading: boolean }
+function useData<T>(key: string, fetcher: (raw: string, c: Ctx) => Promise<T>, options?: Opts): AsyncState<T> {
+  if ((instance as any)._useAsync) {
+    return (instance as any)._useAsync(key, (c: Ctx) => fetcher(key, c), options ?? {}) as AsyncState<T>;
+  }
+  throw new Error("no provider");
+}
+async function main() {
+  const a = useData("n", async (raw, c) => { await null; return { id: 7, raw, aborted: c.signal.aborted }; });
+  const b = useData("s", async () => "text");
+  const c = useData("off", async () => 1, { server: false });
+  console.log(a.state, a.value, b.loading, c.state, c.value);
+  await Promise.all(jobs);
+  console.log(a.state, a.value?.id, a.value?.raw, a.value?.aborted, b.value, ctx.done.join());
+}
+main();

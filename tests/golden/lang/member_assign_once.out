@@ -1,0 +1,22 @@
+= 8 ob | 0: 8 x null 1 1, 1: 1 x null 1 1, 2: 1 x null 1 1 0
++= 10 ob | 0: 10 x null 1 1, 1: 1 x null 1 1, 2: 1 x null 1 1 0
+|= 11 ob | 0: 11 x null 1 1, 1: 1 x null 1 1, 2: 1 x null 1 1 0
+&&= 7 ob | 0: 7 x null 1 1, 1: 1 x null 1 1, 2: 1 x null 1 1 0
+||= 7 ob | 0: 7 x null 1 1, 1: 1 x null 1 1, 2: 1 x null 1 1 0
+??= 5 ob | 0: 7 x 5 1 1, 1: 1 x null 1 1, 2: 1 x null 1 1 0
+s = a ob | 0: 7 a 5 1 1, 1: 1 x null 1 1, 2: 1 x null 1 1 0
+s += ab ob | 0: 7 ab 5 1 1, 1: 1 x null 1 1, 2: 1 x null 1 1 0
+any = 5 ob,next | 0: 7 ab 5 5 1, 1: 1 x null 1 1, 2: 1 x null 1 1 2
+any += 6 ob | 0: 7 ab 5 6 1, 1: 1 x null 1 1, 2: 1 x null 1 1 0
+n++ 7 ob | 0: 8 ab 5 6 1, 1: 1 x null 1 1, 2: 1 x null 1 1 0
+--n 7 ob | 0: 7 ab 5 6 1, 1: 1 x null 1 1, 2: 1 x null 1 1 0
+key += 4 ob | 0: 7 ab 5 6 4, 1: 1 x null 1 1, 2: 1 x null 1 1 0
+chain 4 ob | 0: 4 ab 5 6 4, 1: 4 x null 1 1, 2: 1 x null 1 1 0
+field = 5 next | 0: 5 ab 5 6 4, 1: 4 x null 1 1, 2: 1 x null 1 1 2
+field += 10 next | 0: 10 ab 5 6 4, 1: 4 x null 1 1, 2: 1 x null 1 1 2
+field &&= 5 next | 0: 5 ab 5 6 4, 1: 4 x null 1 1, 2: 1 x null 1 1 2
+field s ab5 next | 0: 5 ab5 5 6 4, 1: 4 x null 1 1, 2: 1 x null 1 1 2
+5 10 9: 10 x null 1 1
+members 0 ob,ob,next,ob | 0: 1 ab5 5 6 4, 1: 9 x null 1 1, 2: 1 x null 1 1 2
+keys 0 ob,ob,ob | 0: 1 ab5 5 6 5, 1: 9 x null 1 9, 2: 1 x null 1 2 0
+computed keys 0 key,key,key | 0: 1 ab5 5 6 6, 1: 9 x null 1 11, 2: 1 x null 1 2 0
