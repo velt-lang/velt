@@ -4,7 +4,7 @@
     velt run bench/gpu/random.velt > jobs.txt && python card.py jobs.txt
 
 Declarations, assignments, `if`, all loops, `switch`, nested expressions, and helpers that write to a
-buffer in the middle of one. Whole numbers must be the same on both sides, whatever is done to them."""
+buffer in the middle of one, and conditions as arguments. Whole numbers must be the same on both sides, whatever is done to them."""
 import random
 import sys
 
@@ -15,6 +15,7 @@ const LESS: i32 = -7;
 function write_u(xs: u32[], i: u32, v: u32): u32 { xs[i] = xs[i] * 3 + v; return xs[i] ^ v; }
 function write_i(xs: i32[], i: u32, v: i32): i32 { const old = xs[i]; xs[i] = v - old; return old; }
 function pure_u(a: u32, b: u32): u32 { return a > b ? a - b : a ^ b; }
+function pure_b(a: boolean, b: boolean): boolean { return a !== b; }
 function pure_i(a: i32, b: i32): i32 { if (a < b) { return a + 1; } return b * 3; }
 let seed: u32 = 7;
 function next(): u32 { seed = seed * 1664525 + 1013904223; return seed ^ (seed >> 15); }
@@ -71,13 +72,17 @@ class Function:
             return self.expr(t, depth - 1)
 
         t = self.rng.choice("ui")
-        forms = ["compare", "and", "or", "not"] + ([] if self.bufferless else ["length"])
+        forms = ["compare", "compare", "and", "or", "not", "choose", "pure"] + ([] if self.bufferless else ["length"])
         form = self.rng.choice(forms)
         if form == "compare":
             op = self.rng.choice(["<", "<=", ">", ">=", "===", "!=="])
             return f"({part(t)} {op} {part(t)})"
         if form == "length":
             return f"({part('u')} < U.length)" if t == "u" else f"({part('i')} >= I.length)"
+        if form == "choose":
+            return f"({part('b')} ? {part('b')} : {part('b')})"
+        if form == "pure":
+            return f"pure_b({part('b')}, {part('b')})"
         if form == "not":
             return f"!{part('b')}"
         return f"({part('b')} {'&&' if form == 'and' else '||'} {part('b')})"

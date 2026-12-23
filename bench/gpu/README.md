@@ -17,3 +17,8 @@ loops, `switch`, nested expressions, and helpers that write to a buffer in the m
 
     python programs.py 1 20 > bench/gpu/random.velt
     velt run bench/gpu/random.velt > jobs.txt && python card.py jobs.txt
+
+`tint.mjs` compiles the same texts, or those of the goldens, with Chromium's WebGPU, whose compiler is
+stricter than naga, which the tests use:
+
+    node tint.mjs jobs.txt ../../tests/golden/std/gpu_*.out

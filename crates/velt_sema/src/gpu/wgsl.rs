@@ -404,9 +404,23 @@ impl Printer<'_> {
         }
     }
 
-    fn list(&self, xs: &[Expr]) -> String {
-        let xs: Vec<String> = xs.iter().map(|x| self.expr(x)).collect();
-        xs.join(", ")
+    /// The parts of a list in brackets. A `<` in one and a `>` in a later one read as a template's
+    /// (`f(a < b, c > d)` begins with `a<b, c>`), so a `<` before the last part has its own brackets.
+    fn list<'e>(&self, xs: impl IntoIterator<Item = &'e Expr>) -> String {
+        let mut out = String::new();
+        let mut xs = xs.into_iter().peekable();
+        while let Some(x) = xs.next() {
+            let text = self.expr(x);
+            let last = xs.peek().is_none();
+            match matches!(x, Expr::Binary(BinOp::Lt, ..)) && !last {
+                true => out.push_str(&format!("({text})")),
+                false => out.push_str(&text),
+            }
+            if !last {
+                out.push_str(", ");
+            }
+        }
+        out
     }
 
     fn expr(&self, e: &Expr) -> String {
@@ -437,8 +451,7 @@ impl Printer<'_> {
             Expr::Bits(t, x) => format!("bitcast<{}>({})", ty(*t), self.expr(x)),
             Expr::Select(xs) => {
                 let [cond, then, els] = &**xs;
-                let (then, els) = (self.expr(then), self.expr(els));
-                format!("select({els}, {then}, {})", self.expr(cond))
+                format!("select({})", self.list([els, then, cond]))
             }
             Expr::Call(f, xs) => format!("{}({})", self.names.item(Item::Func(*f)), self.list(xs)),
         }
