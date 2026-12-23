@@ -686,10 +686,7 @@ impl FnCx<'_, '_> {
         if self.cx.dynamic(place.ty) == Some(crate::any::Dynamic::Any) {
             return self.dynamic_place_rmw(place, DynRmw::Update(op, prefix), as_value, span);
         }
-        let error = (self.untyped_update(&place, span)).then(|| self.error_expr(span));
-        let ops = (op, prefix);
-        if let Some(h) = error.or_else(|| self.narrowed_update(&place, ops, target, as_value, span))
-        {
+        if let Some(h) = self.narrowed_update(&place, (op, prefix), target, as_value, span) {
             return h;
         }
         let place = match self.place_update_operator(place, op, prefix, as_value, span) {
