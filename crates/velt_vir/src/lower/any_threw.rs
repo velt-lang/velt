@@ -26,7 +26,7 @@ impl FnLower<'_, '_> {
     /// In a slot: the error type of a function it calls that throws `throws`, when the slot
     /// carries that error back (module docs).
     pub(super) fn slot_catches(&self, throws: Option<TyId>) -> Option<TyId> {
-        throws.filter(|_| self.cx.hir.any_calls_throw)
+        throws.filter(|_| self.cx.hir.any_calls_throw())
     }
 
     /// In a slot writing its result to the `any` at `out`: `call` (a call that throws `throws`)
@@ -89,7 +89,7 @@ impl FnLower<'_, '_> {
     /// sema counted it (`routed`: a call through `any`, in a body that routes them), or reported as
     /// uncaught. Continues in the block for another status.
     pub(super) fn any_threw_check(&mut self, st: &Operand, out: &Place, routed: bool) {
-        if !self.cx.hir.any_calls_throw || self.dead() {
+        if !self.cx.hir.any_calls_throw() || self.dead() {
             return;
         }
         let threw = self.rvalue_temp(

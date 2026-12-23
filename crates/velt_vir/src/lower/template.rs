@@ -579,10 +579,7 @@ impl FnLower<'_, '_> {
             return;
         }
         if let Some(tag) = self.object_tag(ty) {
-            if self.push_sub_to_string(buf, place, ty, |lw| lw.push_text(buf, tag)) {
-                return;
-            }
-            return self.push_text(buf, tag);
+            return self.push_tagged(buf, place, ty, tag);
         }
         match self.cx.kind(ty) {
             TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool => {
@@ -618,6 +615,14 @@ impl FnLower<'_, '_> {
                 });
             }
             _ => self.push_js_string(buf, place, ty),
+        }
+    }
+
+    /// An array element at `place` whose type `ty` JS writes as `tag` ([`Self::object_tag`]), or
+    /// through the `toString()` of the subclass it is of.
+    pub(super) fn push_tagged(&mut self, buf: &Operand, place: &Place, ty: TyId, tag: &str) {
+        if !self.push_sub_to_string(buf, place, ty, |lw| lw.push_text(buf, tag)) {
+            self.push_text(buf, tag);
         }
     }
 

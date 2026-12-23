@@ -327,7 +327,7 @@ impl FnLower<'_, '_> {
             Ty::Ptr,
             Rvalue::Use(Operand::Copy(proj(&target, Proj::Field(1)))),
         );
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let done = self.new_block();
         if walked {
             let has_table = self.rvalue_temp(

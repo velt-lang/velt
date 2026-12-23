@@ -302,14 +302,27 @@ fn an_argument_may_change_the_inside_of_an_array_another_one_passes() {
          function h(g: i64[][], n: i64): i64 { return g[1].length as i64 + n; }
          function main() { const g: i64[][] = [[1], [2]]; console.log(h(g, grow(g[1]))); }",
     );
-    // A change through the passed value itself, or replacing it, is still a conflict.
-    let r = err_src(
-        "class B { items: i64[] = [1]; }
+    // So does a function given the class instance itself, or a method of it (#5924).
+    ok_src(
+        "class B { items: i64[] = [1]; put(n: i64): this { this.items.push(n); return this; } }
          function setFirst(b: B): i64 { b.items[0] = 8; return 0; }
          function show(b: B, n: i64): i64 { return b.items[0] + n; }
-         function main() { const b = new B(); console.log(show(b, setFirst(b))); }",
+         function main() { const b = new B(); console.log(show(b, setFirst(b)), b === b.put(1)); }",
+    );
+    // Replacing the passed value, or a change of what holds it, is still a conflict.
+    let r = err_src(
+        "class B { items: i64[] = [1]; }
+         function show(b: B, n: i64): i64 { return b.items[0] + n; }
+         function main() { let b = new B(); console.log(show(b, (b = new B()).items[0])); }",
     );
     assert!(r.contains("`b`"), "{r}");
+    let r = err_src(
+        "class B { items: i64[] = [1]; }
+         class H { b: B = new B(); clear(): i64 { this.b = new B(); return 0; } }
+         function show(b: B, n: i64): i64 { return b.items[0] + n; }
+         function main() { const h = new H(); console.log(show(h.b, h.clear())); }",
+    );
+    assert!(r.contains("`h.b`"), "{r}");
     let r = err_main("const b = new Box(); fill(b.items, [(b.items = []).length as i64]);");
     assert!(r.contains("b.items"), "{r}");
 }

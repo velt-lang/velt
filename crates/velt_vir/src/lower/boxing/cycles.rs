@@ -108,7 +108,7 @@ impl Cx<'_> {
     /// release it had before the collector, and a cycle stays allocated.
     pub(in crate::lower) fn collects_cycles(&self) -> bool {
         let index = velt_common::std_hooks::hook_index::cycle_adopt;
-        self.hir.hooks_demanded.contains(index)
+        self.hir.hooks_demanded().contains(index)
     }
 
     /// Is `ty` a cycle-capable class the collector tracks from its allocation (std's cycles.velt):
@@ -520,7 +520,7 @@ impl Cx<'_> {
     /// its arguments, bound by matching the implementation's type against `t` or a base of it
     /// (callee.rs `impl_method`).
     fn impl_iface_ty(&mut self, index: u32, t: TyId) -> TyId {
-        let imp = &self.hir.impls[index as usize];
+        let imp = self.hir.imp(index);
         let (iface, pattern, generics) = (imp.iface, imp.ty, imp.generics);
         let iface_args = imp.iface_args.clone();
         let mut binds = vec![None; generics as usize];
