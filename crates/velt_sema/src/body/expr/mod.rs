@@ -159,6 +159,7 @@ mod generic_conversions;
 mod generic_member;
 mod generic_spread;
 mod generic_values;
+mod guard_callback;
 mod hand_back;
 mod hidden_nothings;
 mod hoist;
@@ -190,6 +191,7 @@ mod index_keys;
 mod indexers;
 mod int32;
 mod intrinsics;
+mod joined_nothings;
 mod js_list;
 mod json_callbacks;
 mod json_layout;
@@ -232,6 +234,7 @@ mod narrowing_casts;
 mod never_fns;
 mod never_null;
 mod never_operand;
+mod nothing_casts;
 mod nothing_slot;
 mod num_array;
 mod number_records;
@@ -248,6 +251,7 @@ pub(crate) mod object_keys;
 mod object_method;
 mod object_own;
 mod object_prototypes;
+mod object_test;
 mod object_text;
 mod object_view_cast;
 mod operator_assign;
@@ -549,7 +553,7 @@ impl FnCx<'_, '_> {
                 type_args,
                 args,
                 optional,
-            } if self.this_fn_call_site(callee, type_args, *optional) => {
+            } if self.this_fn_call_site(callee, type_args, args, *optional) => {
                 // `o?.a.m?.(x)`: a `?.` link below the callee's object short-circuits the whole
                 // call (chain.rs); the callee's own (`o?.m?.(x)`) is this_fn_call.rs's.
                 if *optional {
@@ -598,7 +602,13 @@ impl FnCx<'_, '_> {
                 optional,
             } => {
                 let outer = std::mem::take(&mut self.fresh_call);
-                let call = self.call(callee, type_args, args, *optional, exp, span);
+                let called = self.generic_guard_called(callee, args, span);
+                let given = called.as_ref().map_or(&args[..], std::slice::from_ref);
+                let call = self.call(callee, type_args, given, *optional, exp, span);
+                let call = match *optional {
+                    true => call,
+                    false => self.narrowed_by_guard(callee, args, exp, call, span),
+                };
                 let inferred = std::mem::replace(&mut self.fresh_call, outer);
                 self.note_widening_call(e, callee, inferred && type_args.is_empty());
                 self.predicate_checked(call, span)
