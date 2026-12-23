@@ -29,13 +29,14 @@
 //
 // Only objects of this task's set are counted or freed: a child of another set (its slot's set
 // word) is a reference from outside the graph (it keeps nothing alive that is not). An object
-// made during a transfer, or sent away, is in no set (`UNTRACKED`) until a release or a
+// made during a transfer, or sent away, is in no set until a release or a
 // collection adds it.
 
 import { fnAddress, noInline } from "velt/lang/intrinsics";
 import { ld, st } from "./weak_mem";
 import { collect, collectCompacted } from "./cycles_collect";
 import * as ts from "./cycles_roots";
+import { numberOf, setWord } from "./cycles_slots";
 import { setTable } from "./cycles_table";
 import { DUE, STATE } from "./cycles_due";
 import { xferActive } from "./transfer";
@@ -44,14 +45,18 @@ import { ownerSet, setTaskEnd, takeTaskSet, taskSet } from "#cycles-owner";
 export { cycleCollections, cycleFreed } from "./cycles_collect";
 export { cycleHold, cycleSafepoint, cycleUnhold } from "./cycles_due";
 
-/** Sets the program's table of cycle-capable types: `n` pairs `(trace, descriptor)` at `src`. */
-export function cycleTableSet(src: usize, n: usize): void {
+/**
+ * Sets the program's table of cycle-capable types: `n` pairs `(trace, descriptor)` at `src`.
+ * `slots`: the program's word for the slots' address (cycles_slots.velt `setWord`).
+ */
+export function cycleTableSet(src: usize, n: usize, slots: usize): void {
+  setWord(slots);
   setTable(src, n);
 }
 
 /** A tracked object `obj` is freed or sent to another task: its slot is emptied. */
 export function cycleUntrack(obj: usize): void {
-  if (ld(obj - ts.TRACKED_AT) !== ts.UNTRACKED) {
+  if (numberOf(obj) !== 0) {
     ts.leave(obj);
   }
 }
@@ -79,7 +84,9 @@ export function cycleAdopt(obj: usize, desc: usize): void {
     return;
   }
   const set = ownSet();
-  ts.add(set, obj, desc);
+  if (ts.add(set, obj, desc) === 0) {
+    return;
+  }
   const n = ld(set + ts.TS_NEW) + 1;
   st(set + ts.TS_NEW, n);
   if (n >= ld(set + ts.TS_THRESHOLD)) {

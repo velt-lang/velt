@@ -13,7 +13,7 @@ import {
   cycleUnhold,
   cycleUntrack,
 } from "velt/lang/hooks/cycles";
-import { RC_FROZEN, RC_IMMORTAL, ld, ld64, st64 } from "velt/lang/hooks/weak_mem";
+import { ld } from "velt/lang/hooks/weak_mem";
 import {
   FIRST_THRESHOLD,
   SLOT,
@@ -361,40 +361,6 @@ describe("the cycle collector", () => {
     expect(live() - before).toBe(1_000_000);
     cycleCollect();
     expect(live() - before).toBe(0);
-  });
-
-  it("takes an immortal count as referenced from outside: never counted down or freed", () => {
-    setUp();
-    const before = live();
-    const imm = newObj(0, 0, 0);
-    st64(imm - 8, RC_IMMORTAL);
-    const [a, b] = pair();
-    setField(a, 1, imm);
-    release(a);
-    release(b);
-    const freed = cycleFreed();
-    cycleCollect();
-    expect(cycleFreed() - freed).toBe(2);
-    expect(live() - before).toBe(1);
-    // The collection itself never writes it; the garbage's field drop releases its reference
-    // with the plain sequence, as lowering's does.
-    expect(ld64(imm - 8)).toBe(RC_IMMORTAL - 1);
-    freeObj(imm as u64);
-  });
-
-  it("takes a block with a mark in its count word as referenced from outside", () => {
-    setUp();
-    const before = live();
-    const [a, b] = pair();
-    release(a);
-    release(b);
-    st64(b - 8, ld64(b - 8) | RC_FROZEN);
-    const word = ld64(b - 8);
-    cycleCollect();
-    expect(live() - before).toBe(2);
-    expect(field(a, 0)).toBe(b);
-    expect(ld64(b - 8)).toBe(word);
-    freeKept([a, b]);
   });
 
   it("frees a cycle whose dispose clears a field pointing into that cycle", () => {

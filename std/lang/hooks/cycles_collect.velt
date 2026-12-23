@@ -83,13 +83,15 @@ function visit(ctx: u64, child: u64, t: u64): void {
   const c = ctx as usize;
   const o = child as usize;
   const set = ld(c + C_SET);
-  const s = ld(o - ts.TRACKED_AT);
-  if (s === ts.UNTRACKED) {
+  const s = ts.slotOfObject(o);
+  if (s === 0) {
     if (ld(c + C_MODE) === SUBTRACT) {
-      ts.add(set, o, d);
-      st(c + C_ADDED, ld(c + C_ADDED) + 1);
-      const k = ts.countOf(o);
-      st(ld(o - ts.TRACKED_AT) + ts.S_REFS, k === ts.OUTSIDE || k === 0 ? k : k - 1);
+      const joined = ts.add(set, o, d);
+      if (joined !== 0) {
+        st(c + C_ADDED, ld(c + C_ADDED) + 1);
+        const k = ts.countOf(o);
+        st(joined + ts.S_REFS, k === 0 ? 0 : k - 1);
+      }
     }
     return;
   }
@@ -98,7 +100,7 @@ function visit(ctx: u64, child: u64, t: u64): void {
   }
   const r = ld(s + ts.S_REFS);
   if (ld(c + C_MODE) === SUBTRACT) {
-    if (r !== ts.OUTSIDE && r !== 0) {
+    if (r !== 0) {
       st(s + ts.S_REFS, r - 1);
     }
   } else if (r !== LIVE) {
@@ -293,21 +295,18 @@ function recount(c: usize, set: usize, dead: usize): void {
   st(c + C_ADDED, 0);
   const n = vlen(dead) / 2;
   for (let j: usize = 0; j < n; j++) {
-    const s = ld(vat(dead, j * 2) - ts.TRACKED_AT);
-    if (s === ts.UNTRACKED || ld(s + ts.S_SET) !== set) {
+    const s = ts.slotOfObject(vat(dead, j * 2));
+    if (s === 0 || ld(s + ts.S_SET) !== set) {
       resurrected();
     }
-    const r = ld(s + ts.S_REFS);
-    if (r !== ts.OUTSIDE) {
-      st(s + ts.S_REFS, r - 1);
-    }
+    st(s + ts.S_REFS, ld(s + ts.S_REFS) - 1);
   }
   findLive(c, set);
   st(c + C_HELD, held + ld(c + C_ADDED));
   let left: usize = 0;
   for (let j: usize = 0; j < n; j++) {
     const o = vat(dead, j * 2);
-    const s = ld(o - ts.TRACKED_AT);
+    const s = ts.slotOfObject(o);
     if (ld(s + ts.S_REFS) !== LIVE) {
       st(s + ts.S_REFS, DEAD);
       vset(dead, left * 2, o);
@@ -364,8 +363,8 @@ function visitInBlock(ctx: u64, child: u64, t: u64): void {
     st(c + C_BLOCK, 1);
     return;
   }
-  const s = ld((child as usize) - ts.TRACKED_AT);
-  if (s !== ts.UNTRACKED && ld(s + ts.S_SET) === ld(c + C_SET)) {
+  const s = ts.slotOfObject(child as usize);
+  if (s !== 0 && ld(s + ts.S_SET) === ld(c + C_SET)) {
     st(c + C_BLOCK, 1);
   }
 }
