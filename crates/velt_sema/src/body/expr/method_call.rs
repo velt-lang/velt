@@ -27,6 +27,10 @@ impl FnCx<'_, '_> {
             Ok(h) => return h,
             Err(recv) => recv,
         };
+        // A `Record` method the compiler calls (std's symbols name it): a proxy's traps' errors.
+        if prop.name.starts_with('\u{FFFF}') {
+            self.record_trap_src(recv.ty, &prop.name, span);
+        }
         // `xs.reduce(f)` without an initial value: TypeScript's other overload, std's
         // `[ARRAY_REDUCE_FIRST]` (array_nested.velt), and the same for `reduceRight`.
         let first = match prop.name.as_str() {
@@ -114,6 +118,10 @@ impl FnCx<'_, '_> {
         self.literal_use_number(&recv);
         // `s.replace(/a/g, "b")`: std/regex's method for a regex argument (`regex_args`).
         if recv.ty == self.cx.ty.str_ {
+            // `s.replace(p, …)` with a `p` that may be a string or a `RegExp` at run time.
+            if self.any_pattern(prop, args) {
+                return self.any_pattern_call(recv, prop, args, span);
+            }
             // `s.replace("a", (m, offset) => …)`: a function as the replacement of a string
             // pattern is std's hook too, called with the same arguments.
             let regex = self.regex_string_call(prop, args);

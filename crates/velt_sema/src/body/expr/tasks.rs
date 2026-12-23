@@ -404,6 +404,9 @@ impl FnCx<'_, '_> {
             // function of its own, which lowering faults in (velt_vir `fault_call`).
             let json = velt_common::std_hooks::is_json_fault(&f.name);
             self.f.json_calls += u32::from(json && !self.cx.scopes[self.module].is_std);
+            if json {
+                self.json_trap_src(targs, span);
+            }
             self.note_any_call();
             return;
         }

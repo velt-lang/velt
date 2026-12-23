@@ -1,0 +1,92 @@
+// check: no leaks
+// A closure passed as a generic function type that returns `K | null` or `K | undefined`, and
+// kept after the function that made it returned: a returned closure, a method, a class field and
+// an async function keep it (#5596).
+function keep<K>(key: () => K | null): () => void {
+  return () => {
+    console.log(key() === null);
+  };
+}
+
+function keepUndefined<K>(key: () => K | undefined): () => K | undefined {
+  return () => key();
+}
+
+function keepOther<K>(key: () => K | null, other: K): () => K {
+  return () => key() ?? other;
+}
+
+class Source<K> {
+  all: (() => K | null)[] = [];
+  constructor(private first: () => K | null) {}
+  add(key: () => K | null): void {
+    this.all.push(key);
+  }
+  values(): (K | null)[] {
+    return [this.first(), ...this.all.map((k) => k())];
+  }
+}
+
+function resource<K, T>(key: () => K | null, load: (k: K) => Promise<T>): () => Promise<T | null> {
+  return async () => {
+    const k = key();
+    if (k === null) {
+      return null;
+    }
+    return await load(k);
+  };
+}
+
+function delayed<K>(key: () => Promise<K | null>): () => Promise<K | null> {
+  return () => key();
+}
+
+function setup(n: number[]): () => void {
+  return keep(() => ["item", `${n[0]}`]);
+}
+
+function setupUndefined(n: string[]): () => string | undefined {
+  return keepUndefined(() => n[0]);
+}
+
+function setupNumber(n: number[]): () => number {
+  return keepOther(() => n[1], -1);
+}
+
+function setupClass(n: string[]): Source<string[]> {
+  const s = new Source<string[]>(() => [n[0], "first"]);
+  s.add(() => [n[1]]);
+  s.add(() => null);
+  s.add((): string[] => [n[0], n[1]]);
+  return s;
+}
+
+function setupAsync(n: number[]): () => Promise<string | null> {
+  return resource(() => ["item", `${n[0]}`], async (k) => `${k.join("/")} of ${n.length}`);
+}
+
+function setupDelayed(n: number[]): () => Promise<number | null> {
+  return delayed(async () => n[0]);
+}
+
+function overwrite(depth: number): number {
+  const a = [depth, depth + 1, depth + 2, depth + 3];
+  return depth === 0 ? a[0] : overwrite(depth - 1) + a[3];
+}
+
+async function main() {
+  const f = setup([1]);
+  const u = setupUndefined(["u"]);
+  const g = setupNumber([4, 5]);
+  const s = setupClass(["a", "b"]);
+  const r = setupAsync([7, 8]);
+  const d = setupDelayed([9]);
+  overwrite(50);
+  f();
+  console.log(u(), g());
+  console.log(s.values());
+  console.log(await r());
+  console.log(await d());
+}
+
+await main();

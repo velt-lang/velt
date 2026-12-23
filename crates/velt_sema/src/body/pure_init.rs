@@ -135,6 +135,18 @@ pub(crate) fn has_call(e: &Expr) -> bool {
     }
 }
 
+/// Does initializer `e` make an object the program can change and put it into a dynamic value
+/// (`const ctx: any = { m: null }`, `const xs: any[] = [{ n: 1 }]`)?
+pub(crate) fn boxes_object(cx: &Ctx, e: &Expr) -> bool {
+    let mut found = false;
+    crate::visit_ref::exprs_in(e, &mut |x: &Expr| {
+        if let H::ToDyn { expr, .. } = &x.kind {
+            found |= cx.dynamic(x.ty).is_some() && mutable_identity(cx, expr.ty);
+        }
+    });
+    found
+}
+
 /// Is module constant `d` a table (an array literal stored once as read-only data)? Not once it
 /// is module state (`crate::kept_consts::keep`).
 pub(crate) fn is_table(cx: &Ctx, d: DefId) -> bool {
