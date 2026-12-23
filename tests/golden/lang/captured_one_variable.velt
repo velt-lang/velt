@@ -31,6 +31,12 @@ function step(): string {
   for (let own = 0; own < 2; own++) {
     keep.push(() => own);
   }
+  for (let [a, b] = [0, 5]; a < 2; a++, b--) {
+    keep.push(() => a * 10 + b);
+  }
+  for (let { n } = { n: 7 }; n < 9; n++) {
+    keep.push(() => n);
+  }
   return `${seen.join()} ${q} ${k}`;
 }
 
