@@ -783,7 +783,7 @@ pub(crate) use units_walk::{
     forget_walk, prepare_walk, program_walk, std_then_program, units_live_set, walk_base,
     walk_throws, walks, UnitsWalked,
 };
-use walk::{defaults, walk_def, walk_expr};
+use walk::{defaults, walk_def};
 #[path = "live_counted.rs"]
 mod counted;
 

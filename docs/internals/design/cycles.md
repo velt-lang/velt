@@ -430,13 +430,22 @@ class to one (`boxing/cycles_parts.rs`). On a cycle itself, its objects are then
 any other. On the way to a second cycle they are references from outside to that one, which a later
 collection frees.
 
+**Arrays.** One alias of an array anywhere in the program (`const ks = n.kids`) makes every array of
+that type a counted block, a map's or a shaped record's own too. Trace glue that meets such an array
+reads its count: at 1 the reference that led there is the only one, and the elements are visited as
+the owner's (`Cx::traced_in_place`). An array with more references is visited itself, and as it is in
+no set, what it holds counts as referenced from outside. A program with weak references visits every
+counted array itself: the weak core walks the same glue and marks the blocks on the way to a key.
+
 **What stays allocated.** A collection frees a cycle whose every link is a field, an array only
 its owner refers to, a map, record, tuple or uncounted object between objects of tracked classes.
 These cycles are not freed yet (#3119 step D):
 
 | Cycle through | Why |
 |---|---|
-| an array that is shared, which one alias anywhere in the program (`const ks = n.kids`) makes every array of that element type; and any array of a `struct` that holds objects | it is a counted block of its own, in no set: what it holds counts as referenced from outside |
+| an array that two references lead to, or in a program with weak references, any array of a type the program shares | it is a counted block of its own, in no set: what it holds counts as referenced from outside |
+| objects of a tracked class, when only an array of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later) | no member joined a set |
+| an object of an object type that is shared, one a conversion from `any` made that keeps the object it was made from included | as above |
 | a closure's environment (`a.f = () => a.v`) or a captured variable's cell | as above |
 | a class with a table: one with a subclass, one implementing an interface that is used as a type, one whose dispose is also called explicitly or may keep `this` | not tracked |
 | an interface value, `any` or `unknown` | its trace glue reports nothing here |

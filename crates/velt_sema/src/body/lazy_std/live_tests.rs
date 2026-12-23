@@ -464,7 +464,7 @@ fn the_function_of_fn_address_is_live_without_its_type() {
     let walk = |es: &[&Expr]| {
         let mut w = super::Walk::default();
         for e in es {
-            crate::visit_ref::exprs_in(e, &mut |e| super::walk_expr(&ty, e, &mut w));
+            crate::visit_ref::exprs_in(e, &mut |e| super::walk::walk_expr(&ty, e, &mut w));
         }
         (w.refs, w.types)
     };
