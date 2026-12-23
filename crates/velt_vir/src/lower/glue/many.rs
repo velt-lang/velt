@@ -324,7 +324,7 @@ impl FnLower<'_, '_> {
     /// Does the walk being generated count (module docs): the plain walk of a program that does,
     /// at an object whose type can lead back to itself (`reenters`)?
     fn walk_counts(&self, reenters: bool) -> bool {
-        !self.many_strict && !self.many_scoped && reenters && self.cx.boxing.cycle_walks
+        !self.many_strict && !self.many_scoped && reenters && self.cx.boxing.cycle_walks.get()
     }
 
     /// Where [`walk_counts`](Self::walk_counts): enter an object (one visit, one level deeper),
@@ -404,7 +404,7 @@ impl FnLower<'_, '_> {
     /// Does the walk being generated walk a list's own field in a loop (`walk_tail`): the plain
     /// walk of a program that counts?
     pub(super) fn walk_loops(&self) -> bool {
-        !self.many_strict && !self.many_scoped && self.cx.boxing.cycle_walks
+        !self.many_strict && !self.many_scoped && self.cx.boxing.cycle_walks.get()
     }
 
     /// The plain walk's check of the object `o` of class `ty` and of the chain through its own
@@ -548,7 +548,10 @@ impl FnLower<'_, '_> {
         // The other walks' tags leave the low bit clear, so the plain walk's entry tests no more
         // than a transfer's did.
         self.switch_to(other);
-        let (strict, scoped) = (self.cx.boxing.shared_fns, self.cx.boxing.cycle_walks);
+        let (strict, scoped) = (
+            self.cx.boxing.shared_fns.get(),
+            self.cx.boxing.cycle_walks.get(),
+        );
         if !strict && !scoped {
             self.goto(no);
             self.switch_to(no);
@@ -614,7 +617,7 @@ impl FnLower<'_, '_> {
         }
         // Every walk leaves the count at 0 (a walk that panics may not: the next one may then take
         // the scoped walk sooner, which checks the same).
-        let budget = budget && self.cx.boxing.cycle_walks;
+        let budget = budget && self.cx.boxing.cycle_walks.get();
         self.many_strict = strict;
         if strict {
             self.cx.note_shared_fn();
