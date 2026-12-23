@@ -52,7 +52,8 @@ pub(super) const OP_HOOK: i128 = 4;
 pub(super) const OP_OPTIONAL: i128 = 5;
 
 /// From this index on, `OP_NAME` and `OP_OPTIONAL` are asked of an object's members with those that
-/// hold functions, which its entries leave out (std/prelude/json/this_walk.velt).
+/// hold functions, which its entries leave out; the name before is how many there are, `""` for an
+/// object without any (std/prelude/json/walk_parts.velt).
 const ALL_MEMBERS: i128 = 1 << 32;
 
 /// The key `OP_HOOK` answers a `Map`'s or `Record`'s live entries' count for (no `toJSON` call

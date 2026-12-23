@@ -105,13 +105,6 @@ impl FnLower<'_, '_> {
                 n => n,
             },
         };
-        let entries = match kind {
-            "object" | "class" | "struct" => self.reflect_entries(ty),
-            _ => Entries::None,
-        };
-        if let Some((_, all)) = self.reflect_all_fields(ty, &entries) {
-            repr = format!("+{}", all.len());
-        }
         // A `toString` or `[Symbol.toPrimitive]` no JavaScript built-in declares, which `%s` of an
         // `any` writes by `String(x)` (std's `consoleString`): a fifth field, `own`, which
         // velt/reflect's `typeOf` does not read.
@@ -214,9 +207,9 @@ impl FnLower<'_, '_> {
         (all.len() > fields.len()).then_some((*d, all))
     }
 
-    /// `OP_NAME` (into `text`) or `OP_OPTIONAL` for an index past `ALL_MEMBERS`: of an object's
+    /// `OP_NAME` (into `text`) or `OP_OPTIONAL` for an index from `ALL_MEMBERS` on: of an object's
     /// members with those that hold functions, for a type that has any (`JSON.stringify` gives them
-    /// to a replacer declared with `any`).
+    /// to a replacer declared with `any`). The name before the first is how many there are.
     pub(super) fn reflect_all_members(
         &mut self,
         (data, index): (vir::Local, vir::Local),
@@ -228,6 +221,17 @@ impl FnLower<'_, '_> {
             return;
         };
         let i = Operand::Copy(Place::local(index));
+        if let Some(text) = text {
+            let counted = cint(ALL_MEMBERS - 1, Ty::U64);
+            let counted = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, i.clone(), counted));
+            let (yes, no) = (self.new_block(), self.new_block());
+            self.branch(counted, yes, no);
+            self.switch_to(yes);
+            let n = self.str_lit(&all.len().to_string());
+            self.assign(text.clone(), Rvalue::Use(n));
+            self.ret_u64(0);
+            self.switch_to(no);
+        }
         let from = cint(ALL_MEMBERS, Ty::U64);
         let past = Rvalue::Binary(BinOp::Ge, i.clone(), from.clone());
         let past = self.rvalue_temp(Ty::Bool, past);

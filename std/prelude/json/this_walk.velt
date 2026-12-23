@@ -18,7 +18,7 @@
 
 import { JsonValue } from "velt/prelude/json/json_value";
 import { StringBuilder } from "velt/text/string_builder";
-import { appendJsonNumber, appendJsonString, appendJsonUint } from "velt/encoding/json/append";
+import { appendJsonString } from "velt/encoding/json/append";
 import {
   holdsJsonValue,
   jsonHookResult,
@@ -33,7 +33,7 @@ import {
   jsonReplacerDepthNow,
   jsonReplacerDepthRestore,
 } from "velt/encoding/json/replace_ops";
-import { dynamicOf, entryCount, entryName, identity, typeOf } from "velt/reflect";
+import { dynamicOf, entryCount, entryName, typeOf } from "velt/reflect";
 import { checkJsonStringify } from "velt/encoding/json/generated";
 import { entryOptional, resumeVisits, suspendVisits } from "velt/reflect/reflect";
 import { anyIsPromise, noInline, stdUsed } from "velt/lang/intrinsics";
@@ -41,6 +41,7 @@ import { lent } from "velt/lang/intrinsics/decorators";
 import { jsonFaulted, jsonStopIfFaulted } from "velt/lang/hooks/json_fault";
 import { callOn } from "velt/lang/this_fn";
 import { relayout } from "velt/encoding/json/relayout";
+import { ALL_MEMBERS, enter, jsonLive, leave, writeNumber } from "velt/prelude/json/walk_parts";
 
 /**
  * `jsonStringifyThis` laid out with `space` (std/prelude/json/layout.velt's
@@ -55,10 +56,6 @@ function jsonStringifyThisSpaced(
   const text = jsonStringifyThis(value, f);
   return space[1] && !jsonFaulted() ? relayout(text, null, true, space[0]) : text;
 }
-
-// From this index on, an object's entry names are those of all its members, with those that hold
-// functions (velt_vir any_reflect.rs `ALL_MEMBERS`): 2^32.
-const ALL_MEMBERS: i64 = 4294967296;
 
 /** How the walk calls the replacer: with the object holding the member, its key and its value. */
 type JsonLiveCall = (holder: any, key: string, value: any) => any;
@@ -213,10 +210,15 @@ function serializeValue(
     // No enumerable own properties, as in Node: a `Date` here is one the replacer returned, or
     // one a `toJSON` returned, whose own `toJSON` isn't called.
     w.append("{}");
-  } else if (t.repr.startsWith("+")) {
-    serializeAllMembers(w, v, Number(t.repr.slice(1)) as i64, call, seen, depth);
-  } else if (kind == "object" || kind == "class" || kind == "struct" || kind == "record") {
-    serializeMembers(w, v, kind == "record" ? recordOrder(v) : null, call, seen, depth);
+  } else if (kind == "object" || kind == "class" || kind == "struct") {
+    const all = entryName(v, ALL_MEMBERS - 1);
+    if (all == "") {
+      serializeMembers(w, v, null, call, seen, depth);
+    } else {
+      serializeAllMembers(w, v, Number(all) as i64, call, seen, depth);
+    }
+  } else if (kind == "record") {
+    serializeMembers(w, v, recordOrder(v), call, seen, depth);
   } else if (anyIsPromise(v)) {
     w.append("{}");
   } else {
@@ -409,55 +411,4 @@ function serializeJson(
     w.append("}");
   }
   leave(id, seen);
-}
-
-// A member of JSON data as the replacer gets it: a string, a number, a boolean or `null` as
-// itself, an array or an object as the `JsonValue` it is.
-function jsonLive(m: JsonValue): any {
-  if (m.isNull()) {
-    return null;
-  }
-  if (m.isString()) {
-    return m.asString()!;
-  }
-  if (m.isNumber()) {
-    return m.asNumber()!;
-  }
-  if (m.isBool()) {
-    return m.asBool()!;
-  }
-  return m;
-}
-
-// A number as its type writes it: an integer exactly, a float as JavaScript does (`null` when
-// not finite).
-function writeNumber(w: StringBuilder, v: any, repr: string): void {
-  if (repr == "f64" || repr == "f32" || repr == "f16" || repr == "bf16") {
-    appendJsonNumber(w, v as f64);
-  } else if (repr.startsWith("u")) {
-    appendJsonUint(w, v as u64);
-  } else {
-    w.appendInt(v as i64);
-  }
-}
-
-// Starts walking the members of `v`: Node's circular-structure `TypeError` when it is being
-// walked already. The walk keeps its own stack of the values it is in, not the visit stack of
-// velt/reflect, so a `JSON.stringify(this)` the replacer makes writes the holder as Node does.
-function enter(v: any, seen: u64[]): u64 throws TypeError {
-  const id = identity(v);
-  if (id != 0) {
-    if (seen.includes(id)) {
-      throw new TypeError("Converting circular structure to JSON");
-    }
-    seen.push(id);
-  }
-  return id;
-}
-
-// Ends what `enter` started for the value with identity `id`.
-function leave(id: u64, seen: u64[]): void {
-  if (id != 0) {
-    seen.pop();
-  }
 }
