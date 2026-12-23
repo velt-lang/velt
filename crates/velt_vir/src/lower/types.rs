@@ -472,7 +472,7 @@ impl<'h> Cx<'h> {
     /// an option of such a type to `Bool`.
     pub(super) fn ty(&mut self, t: TyId) -> Ty {
         let t = self.ph_rep(t);
-        if let Some(plain) = plain_ty(self.types.kind(t)) {
+        if let Some(plain) = plain_ty(self.raw_kind(t)) {
             return plain;
         }
         match self.kind(t) {
