@@ -753,11 +753,15 @@ impl Ctx<'_> {
         let m = a.methods.get("clone").filter(|m| !m.is_static)?;
         let f = self.try_fn(m.def)?;
         let returns_self = matches!(self.ty.kind(f.ret), TyKind::Adt(r, _) if *r == d);
-        // As the app's passes raised it, for a finished unit's (`units::raised`).
-        let throws = f.declared_throws.is_some()
-            || self
-                .fn_throws(m.def)
-                .is_some_and(|e| !matches!(self.ty.kind(e), TyKind::Never));
+        // The type counts, not that there is a clause: `throws never` throws nothing, and a check
+        // that knows std's functions without their bodies writes what each throws there, `never`
+        // too (`std_known`). Without one, as the app's passes raised it, for a finished unit's
+        // (`units::raised`).
+        let throws = match f.declared_throws {
+            Some(clause) => clause.ty,
+            None => self.fn_throws(m.def),
+        };
+        let throws = throws.is_some_and(|e| !matches!(self.ty.kind(e), TyKind::Never));
         (f.owner == Some(d) && f.params.is_empty() && !f.is_async && !throws && returns_self)
             .then_some(m.def)
     }
