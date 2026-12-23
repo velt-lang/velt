@@ -115,7 +115,10 @@ match JavaScript.
   slot in `shared<Mutex<…>>` plus a latch; `resolve` and `reject` are heap closures over
   it, which sema lets a literal executor keep (`FnInfo::keeps_fn_params`). A promise abandoned
   unsettled never settles, and a direct `await` of it is reported with the `new Promise` site
-  (`Intrinsic::SourceLocation`). `Promise.withResolvers<T, E>()` is the prelude's
+  (`Intrinsic::SourceLocation`). Written without an error type, it rejects with what `reject`
+  is called with and what the executor throws (ignored once the promise is settled), which
+  sema adds to the promise's site (`FnCx::open_reject`, `Ctx::throws_into_promise`).
+  `Promise.withResolvers<T, E>()` is the prelude's
   `promiseWithResolvers`: the same slot, with `resolve` and `reject` returned as fields.
 
 ### `null`, `undefined` and truthiness
@@ -207,7 +210,7 @@ passes, so type ids stay valid). A program without shares lowers once. `ShareKin
 | class instance | count + 1 | the class hierarchy (by root class) gets a count in front of every object |
 | `T[]` | count + 1 | **boxed**: values become a pointer to the `{ data, len, cap }` header in a counted heap block |
 | object literal type that is assigned somewhere (`Program::assigned_objects`), has `[Symbol.dispose]` or holds a `Mutex` | count + 1 | boxed like arrays (a pointer to the fields) |
-| other object literal types, `T \| null`, unions, tuples | part-wise share (`Glue::Share`) | parts as needed; an object type compared by identity is boxed instead |
+| other object literal types, `T \| null`, unions, tuples | part-wise share (`Glue::Share`) | parts as needed; an object type compared by identity is boxed instead, also one of only numbers inside a value that is otherwise a bitwise copy (`N \| null`, #5602) |
 | function value | environment count + 1 (heap environments are always counted; a frame environment is copied to the heap) | — |
 | interface value | the data's share entry in the vtable (`SLOT_SHARE`): count + 1 of a counted object, or of the heap box holding a primitive or a value that is never changed in place (`lower/any_borrowed.rs`) | — |
 | `shared<T>` | its own atomic count | — |
