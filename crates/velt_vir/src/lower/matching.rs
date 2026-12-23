@@ -277,6 +277,9 @@ impl FnLower<'_, '_> {
             let shared = shared && !held || !frozen && hazard.is_some() && !self.stays_put(init);
             if let (true, hir::PatKind::Binding(l, _)) = (shared || held, &pat.kind) {
                 self.info[l.0 as usize].held = true;
+                if held && !shared {
+                    self.mark_lent(*l);
+                }
             }
             let v = self.expr(init);
             if !self.dead() {

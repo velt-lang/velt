@@ -76,6 +76,14 @@ impl FnLower<'_, '_> {
             self.assign(Place::local(l), Rvalue::Use(v));
         }
         self.mark_init(local);
+        self.mark_lent(local);
+    }
+
+    /// Tells the optimizer that `local` holds no count (vir.rs invariant 15).
+    pub(super) fn mark_lent(&mut self, local: LocalId) {
+        if let Some(l) = self.info[local.0 as usize].vir {
+            self.locals[l.0 as usize].lent = true;
+        }
     }
 
     /// Does the by-reference `const` `pat` of `place` need no count (module docs)?
