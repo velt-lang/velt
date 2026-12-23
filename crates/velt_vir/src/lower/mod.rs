@@ -216,6 +216,7 @@ mod pattern;
 mod place;
 mod program;
 mod proxy_apply;
+mod proxy_array;
 mod proxy_call;
 mod proxy_close;
 mod proxy_member_call;
