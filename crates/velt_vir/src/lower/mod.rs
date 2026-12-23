@@ -288,6 +288,7 @@ mod weak_fields;
 mod weak_globals;
 mod weak_object;
 mod weak_view;
+mod whole;
 mod widen;
 mod work;
 mod write_effects;
@@ -300,6 +301,7 @@ use cx::Cx;
 pub(super) use kinds::LkMode;
 use kinds::ThunkKind;
 use velt_sema::hir::{self, DefId, LocalId, TyId, TyTable};
+use whole::Whole;
 use work::Work;
 
 use crate::vir::{

@@ -63,9 +63,9 @@ impl Cx<'_> {
     pub(in crate::lower) fn any_ty(&mut self) -> TyId {
         let i = self
             .hir
-            .any_impl
+            .any_impl()
             .unwrap_or_else(|| ice("`any` without its implementation"));
-        let iface = self.hir.impls[i as usize].iface;
+        let iface = self.hir.imp(i).iface;
         self.intern(TyKind::Dyn(iface, vec![]))
     }
 
@@ -81,7 +81,7 @@ impl Cx<'_> {
     /// or held as a value (velt/lang/proxy/array's `ArrayMethod`), which only a read can make, so
     /// a `call`, `apply` or `bind` of one comes with `array_methods_open`.
     pub(super) fn any_method_called(&self, name: &str) -> bool {
-        self.hir.array_methods_open || self.any_called(name)
+        self.hir.array_methods_open() || self.any_called(name)
     }
 
     /// `e`, when it is a call of `Intrinsic::AnyMethodCalled` or `StdUsed`: its value.
@@ -123,7 +123,7 @@ impl Cx<'_> {
 
     /// The member slots of the `any` table of `ty` (module docs), when the program has them.
     pub(super) fn any_member_entries(&mut self, ty: TyId) -> Vec<(i128, Const)> {
-        if self.hir.dyn_members.is_none() && !self.boxing.any_members.get() {
+        if self.hir.dyn_members().is_none() && !self.boxing.any_members.get() {
             return vec![];
         }
         let mut slots = vec![
@@ -351,7 +351,7 @@ impl FnLower<'_, '_> {
             Nothing::Undefined => self.cx.undefined_box(),
             _ => self.cx.null_box(),
         };
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let data = Operand::Const(Const::Static(s), Ty::Ptr);
         let desc = self.vtable_addr(VtableKey::Impl(imp, t));
         let any = self.cx.any_ty();
@@ -386,7 +386,7 @@ impl FnLower<'_, '_> {
         } else {
             self.dyn_box_new(v, t)
         };
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let table = self.vtable_addr(VtableKey::Impl(imp, t));
         let own = table.clone();
         let (data, table) = match self.cx.proxiable(t) {
@@ -423,7 +423,7 @@ impl FnLower<'_, '_> {
         args: Vec<Operand>,
         params: Vec<Ty>,
     ) -> Operand {
-        if is_member_slot(slot) && self.cx.hir.dyn_members.is_none() {
+        if is_member_slot(slot) && self.cx.hir.dyn_members().is_none() {
             self.cx.note_any_member_call();
         }
         if slot == SLOT_APPLY {

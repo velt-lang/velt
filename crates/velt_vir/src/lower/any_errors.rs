@@ -38,7 +38,7 @@ impl FnLower<'_, '_> {
     /// written, so a type reaching itself through its fields is written `...` there, as tsc
     /// cuts a type it cannot write out.
     fn ts_name(&mut self, ty: TyId, open: &mut Vec<DefId>) -> String {
-        if let Some(n) = self.cx.hir.type_names.get(&ty) {
+        if let Some(n) = self.cx.hir.type_names().get(&ty) {
             return n.clone();
         }
         let list = |lw: &mut Self, ts: &[TyId], open: &mut Vec<DefId>| {
@@ -181,7 +181,7 @@ impl FnLower<'_, '_> {
         let imp = self
             .cx
             .hir
-            .impls
+            .all_impls()
             .iter()
             .find(|m| m.iface == d && m.generics == 0);
         let defs = imp.map(|m| m.methods.clone()).unwrap_or_default();

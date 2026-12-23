@@ -552,7 +552,7 @@ impl super::super::Cx<'_> {
     pub(in crate::lower) fn tla_mark(&mut self) -> Option<DefId> {
         let hir = self.hir;
         *self.tla_mark.get_or_insert_with(|| {
-            (0..hir.defs.len() as u32)
+            (0..hir.all_defs().len() as u32)
                 .map(DefId)
                 .find(|&d| matches!(hir.def(d), hir::Def::Fn(f) if f.name == TLA_MARK))
         })

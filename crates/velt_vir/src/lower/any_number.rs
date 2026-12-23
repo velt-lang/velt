@@ -205,7 +205,7 @@ impl FnLower<'_, '_> {
             ))),
         }
         self.switch_to(conv);
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         // Only the numeric types `any` values hold have a descriptor to compare with (naming
         // another's would make its table and glue): the glue is built last, and again when
         // more appear (`Cx::late_glue`).

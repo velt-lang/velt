@@ -79,7 +79,7 @@ impl FnLower<'_, '_> {
             return;
         }
         let mut subs = vec![];
-        for i in 0..self.cx.hir.defs.len() {
+        for i in 0..self.cx.hir.all_defs().len() {
             let s = DefId(i as u32);
             if let hir::Def::Adt(a) = self.cx.hir.def(s) {
                 // A `declare c type` has no class id and no subclasses (#4125).
@@ -136,8 +136,7 @@ impl FnLower<'_, '_> {
     pub(super) fn dyn_members_of(&self, d: DefId) -> Vec<DynMember> {
         self.cx
             .hir
-            .dyn_members
-            .as_ref()
+            .dyn_members()
             .and_then(|m| m.get(&d).cloned())
             .unwrap_or_default()
     }
@@ -148,7 +147,7 @@ impl FnLower<'_, '_> {
     /// call names (`std/lang/hooks/any_walk.velt`'s `[MAP_CURSOR]()` of a `Map`'s iterator). No
     /// program can name those keys (std-layout.md §10b), and the methods are live with their class.
     fn call_members_of(&mut self, d: DefId) -> Vec<DynMember> {
-        if self.cx.hir.dyn_members.is_some() {
+        if self.cx.hir.dyn_members().is_some() {
             return self.dyn_members_of(d);
         }
         let (class, generics) = {
@@ -169,7 +168,7 @@ impl FnLower<'_, '_> {
         let mut out = vec![];
         for key in keys {
             let full = format!("{class}.{key}");
-            let found = self.cx.hir.defs.iter().position(|f| match f {
+            let found = self.cx.hir.all_defs().iter().position(|f| match f {
                 hir::Def::Fn(f) => f.name == full && f.self_ty.is_some(),
                 _ => false,
             });

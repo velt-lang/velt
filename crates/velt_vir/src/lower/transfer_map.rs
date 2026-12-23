@@ -29,7 +29,7 @@ impl FnLower<'_, '_> {
     /// loaded module lacks is an internal error (`std_hook_if_loaded`), not transfers left out.
     pub(in crate::lower) fn has_xfer(&mut self) -> bool {
         let begin = velt_common::std_hook!(xfer_begin);
-        (self.cx.hir.hooks_demanded).contains(hook_index::xfer_begin)
+        (self.cx.hir.hooks_demanded()).contains(hook_index::xfer_begin)
             && self.cx.std_hook_if_loaded(begin).is_some()
     }
 

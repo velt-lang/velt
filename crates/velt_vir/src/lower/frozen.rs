@@ -32,6 +32,7 @@ use velt_sema::hir::{
 };
 
 use super::operand::proj;
+use super::whole::Whole;
 use super::{cfunc, FnLower, Work};
 use crate::vir::{Operand, Place, Proj, Rvalue, Ty};
 
@@ -591,7 +592,7 @@ fn simple_bindings(pat: &Pat, out: &mut Vec<LocalId>) -> bool {
 /// The locals of `body` that some code may change or change something through: assigned (or
 /// the root of an assigned place), used mutably (`BorrowMut`, also as the root of a projection
 /// used so), or captured mutably by a closure.
-pub(super) fn changed_locals(hir: &hir::Program, body: &hir::Block) -> FxHashSet<LocalId> {
+pub(super) fn changed_locals(hir: Whole<'_>, body: &hir::Block) -> FxHashSet<LocalId> {
     let mut c = Changed {
         hir,
         out: FxHashSet::default(),
@@ -601,7 +602,7 @@ pub(super) fn changed_locals(hir: &hir::Program, body: &hir::Block) -> FxHashSet
 }
 
 struct Changed<'h> {
-    hir: &'h hir::Program,
+    hir: Whole<'h>,
     out: FxHashSet<LocalId>,
 }
 

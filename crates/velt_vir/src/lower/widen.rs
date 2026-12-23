@@ -47,7 +47,7 @@ impl FnLower<'_, '_> {
         // conversion to `any` is (`throw(e: any)` of a generator, a `try` that throws an
         // `AppErr` and an `any`).
         if self.cx.is_dynamic(to) && !self.cx.is_dynamic(from) {
-            if let Some(i) = self.cx.hir.any_impl {
+            if let Some(i) = self.cx.hir.any_impl() {
                 // Owned by the caller: not a temporary of the statement. An error sema would
                 // unpack on its way into `any` (the `LoadError | null` of a promise one
                 // `reject(null)` also rejects) is its payload or its `null`, as an `any` assigned
@@ -243,7 +243,7 @@ impl FnLower<'_, '_> {
         self.error_classes(to, &mut classes);
         // What a proxy's trap throws may be any value (`throw "text"`): as the member of its type.
         let mut values = vec![];
-        if self.cx.hir.proxy_field_errors {
+        if self.cx.hir.proxy_field_errors() {
             self.error_values(to, &mut values);
         }
         if classes.is_empty() && values.is_empty() {

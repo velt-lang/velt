@@ -220,7 +220,7 @@ impl FnLower<'_, '_> {
         let cx = &*self.cx;
         let classes = cx.to_primitive_classes.get_or_init(|| {
             let mut out = FxHashSet::default();
-            for def in &cx.hir.defs {
+            for def in cx.hir.all_defs() {
                 let hir::Def::Fn(f) = def else { continue };
                 if !f.name.ends_with(".[Symbol.toPrimitive]") {
                     continue;

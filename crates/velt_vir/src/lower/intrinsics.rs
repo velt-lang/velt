@@ -170,7 +170,7 @@ impl FnLower<'_, '_> {
                 // Outside a literal (which keeps the flag clear, adt.rs) it is just `null`; an
                 // absent `a?: any` holds the dynamic `undefined`.
                 let t = self.sub(ty);
-                match self.cx.hir.any_impl.filter(|_| self.cx.is_dynamic(t)) {
+                match self.cx.hir.any_impl().filter(|_| self.cx.is_dynamic(t)) {
                     Some(any) => self.dynamic_undefined(any, t),
                     None => self.none_value(t),
                 }

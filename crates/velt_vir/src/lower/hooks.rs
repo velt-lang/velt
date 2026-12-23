@@ -252,7 +252,7 @@ impl super::Cx<'_> {
     /// (`SLOT_TO_STRING`).
     fn text_bases(&mut self) -> (FxHashSet<DefId>, FxHashSet<DefId>) {
         let (mut to_string, mut value_of) = (FxHashSet::default(), FxHashSet::default());
-        for i in 0..self.hir.defs.len() {
+        for i in 0..self.hir.all_defs().len() {
             let c = DefId(i as u32);
             let hir::Def::Adt(a) = self.hir.def(c) else {
                 continue;
@@ -289,7 +289,7 @@ impl super::Cx<'_> {
     fn value_of_fns(&mut self) -> &FxHashMap<DefId, DefId> {
         if self.lay.value_of_fns.is_none() {
             let mut fns = FxHashMap::default();
-            for i in 0..self.hir.defs.len() {
+            for i in 0..self.hir.all_defs().len() {
                 let m = DefId(i as u32);
                 let hir::Def::Fn(f) = self.hir.def(m) else {
                     continue;

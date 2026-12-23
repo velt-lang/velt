@@ -197,7 +197,7 @@ impl FnLower<'_, '_> {
             Entries::Set => (Some("Set"), "[Set]"),
         };
         let parts = (map, map_ty, kt, vt, entries);
-        if entries == Entries::Record && self.cx.hir.null_proto_records {
+        if entries == Entries::Record && self.cx.hir.null_proto_records() {
             // A record made by `Object.create(null)` (its map is marked): Node's
             // `[Object: null prototype] { ... }`, and `[Object: null prototype]` past the depth
             // limit.
