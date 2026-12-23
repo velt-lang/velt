@@ -14,7 +14,7 @@ use super::written_order::Part;
 use crate::body::assigned::{assigned_in_expr, Assigned};
 use crate::body::places::set_place_mode;
 use crate::body::{FnCx, LocalKind};
-use crate::hir::{self, ExprKind as H, LocalId, UseMode};
+use crate::hir::{self, ExprKind as H, LocalId, TyId, TyKind, UseMode};
 use crate::key_order::{HELD_SOURCE, NO_LOCAL, STEP_SOME};
 
 /// A spread's source in a literal's plan: the part and the property it is, its item in the plan,
@@ -72,7 +72,7 @@ impl FnCx<'_, '_> {
             let Some(PlanItem::Source(_, at, _)) = plan.get_mut(s.item) else {
                 continue;
             };
-            if !self.may_be_replaced(at, &props[s.prop + 1..]) {
+            if self.keys_alike(s.base.ty) || !self.may_be_replaced(at, &props[s.prop + 1..]) {
                 continue;
             }
             let mut place = s.base;
@@ -93,6 +93,14 @@ impl FnCx<'_, '_> {
                 p.at += 1;
             }
         }
+    }
+
+    /// Do all values of type `t` list the same keys in the same order: is it one declared with
+    /// `struct`, without optional fields?
+    fn keys_alike(&self, t: TyId) -> bool {
+        self.cx.declared_struct(t)
+            && matches!(self.cx.ty.kind(t), TyKind::Adt(d, _)
+                if self.cx.adt(*d).is_some_and(|a| a.fields.iter().all(|f| !f.optional)))
     }
 
     /// May the code of `later` put another object where the source `at` is read from?
