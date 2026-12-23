@@ -1,0 +1,105 @@
+// An arrow whose only error is a call through `any`'s, passed to a function whose type parameter
+// the arrow's result decides (`run<T>(body: () => T)`), or whose parameter returns a
+// `T | Promise<T>`: the `catch` around the call takes the error (#5792).
+const lib: any = {
+  load(x: string): number {
+    if (x === "bad") {
+      throw new RangeError("load " + x);
+    }
+    return x.length;
+  },
+};
+
+function now<T>(body: () => T): T {
+  return body();
+}
+
+async function awaited<T>(body: () => Promise<T>): Promise<T> {
+  return await body();
+}
+
+function passed<T>(body: () => Promise<T>): Promise<T> {
+  return body();
+}
+
+async function either<T>(body: () => T | Promise<T>): Promise<T> {
+  return await body();
+}
+
+async function numbers(body: () => number | Promise<number>): Promise<number> {
+  return await body();
+}
+
+async function retry<T>(times: number, body: (n: number) => Promise<T>): Promise<T> {
+  for (let n = 1;; n++) {
+    try {
+      return await body(n);
+    } catch (e) {
+      console.log("  try", n, (e as Error).message);
+      if (n === times) {
+        throw e;
+      }
+    }
+  }
+}
+
+class Queue<K> {
+  names: K[] = [];
+  async add<T>(name: K, job: (name: K) => Promise<T>): Promise<T> {
+    this.names.push(name);
+    return await job(name);
+  }
+}
+
+async function attempt(name: string, f: () => Promise<unknown>): Promise<void> {
+  try {
+    console.log(name, await f());
+  } catch (e) {
+    console.log(name, "caught", (e as Error).message);
+  }
+}
+
+async function main(): Promise<void> {
+  const queue = new Queue<string>();
+  for (const key of ["fine", "bad"]) {
+    try {
+      console.log("now", now(() => lib.load(key) as number));
+    } catch (e) {
+      console.log("now caught", (e as Error).message);
+    }
+    try {
+      now(() => {
+        lib.load(key);
+      });
+      console.log("statement");
+    } catch (e) {
+      console.log("statement caught", (e as Error).message);
+    }
+    await attempt("awaited", async () => await awaited(async () => lib.load(key) as number));
+    await attempt("typed", async () => await awaited(async (): Promise<number> => lib.load(key)));
+    await attempt("passed", async () => await passed(async () => lib.load(key) as number));
+    await attempt(
+      "plain",
+      async () => await passed(() => Promise.resolve(lib.load(key) as number)),
+    );
+    await attempt("either", async () => await either(async () => lib.load(key) as number));
+    await attempt("either now", async () => await either(() => lib.load(key) as number));
+    await attempt("either typed", async () => await either<number>(() => lib.load(key) as number));
+    await attempt("numbers", async () => await numbers(async () => lib.load(key) as number));
+    await attempt("retry", async () => await retry(2, async (n) => (lib.load(key) as number) + n));
+    await attempt("queue", async () => await queue.add(key, async (k) => lib.load(k) as number));
+  }
+  // Caught in the arrow, or never thrown: as before.
+  console.log(
+    now(() => {
+      try {
+        return lib.load("bad") as number;
+      } catch (e) {
+        return -1;
+      }
+    }),
+  );
+  console.log(await either(() => "text"), queue.names);
+}
+
+main();
