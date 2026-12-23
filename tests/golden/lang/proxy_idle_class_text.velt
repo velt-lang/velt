@@ -1,0 +1,60 @@
+// The text of a class instance in a program where a `Proxy` may stand for one: a subclass's own
+// `toString()` and `valueOf()` are called, as without the proxy, which is never made (#5909).
+class A {
+  n = 1;
+}
+class B extends A {
+  toString(): string {
+    return "B!";
+  }
+}
+class V extends A {
+  valueOf(): number {
+    return 42;
+  }
+  toString(): string {
+    return "V!";
+  }
+}
+class W extends V {
+  override valueOf(): number {
+    return 7;
+  }
+}
+class G<T> {
+  t: T;
+  constructor(t: T) {
+    this.t = t;
+  }
+}
+class H extends G<string> {
+  toString(): string {
+    return `H(${this.t})`;
+  }
+}
+
+function wrap<T extends object>(t: T): T {
+  return new Proxy(t as any, { get: (o: any, k: any) => o[k] }) as T;
+}
+export function never(x: any): void {
+  wrap(x as A);
+  wrap(x as H);
+}
+if (performance.now() < 0) {
+  never(null);
+}
+
+function show(a: A, o: A | null): void {
+  console.log(`${a}`, String(a), a + "", "" + a, [a].join(), `${[a, a]}`, "<" + o, `${o}`);
+}
+function generic<T>(x: T): string {
+  return `${x}|${"" + x}|${[x]}`;
+}
+for (const a of [new A(), new B(), new V(), new W()]) {
+  show(a, a);
+}
+show(new B(), null);
+const held: A[] = [new A(), new B(), new V(), new W()];
+console.log(held.join("|"), generic(held[1]), generic(held[2]));
+const g: G<string> = new H("x");
+console.log(`${g}`, "" + g, [g].join());

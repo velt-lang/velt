@@ -34,8 +34,9 @@ impl FnLower<'_, '_> {
         for (i, s) in b.stmts.iter().enumerate() {
             // `await f(x)` of an `any` `f` (any_awaited.rs).
             self.awaited_call = awaited && i == 0;
-            self.stmt(s);
             let rest = (&b.stmts[i + 1..], b.value.as_deref());
+            self.note_spread_reads(s, rest);
+            self.stmt(s);
             self.note_str_data(s, rest);
         }
     }

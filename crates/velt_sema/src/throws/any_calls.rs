@@ -92,6 +92,20 @@ pub(crate) fn type_size(cx: &Ctx, t: TyId, most: usize) -> usize {
 }
 
 impl FnCx<'_, '_> {
+    /// Is `h` a promise that rejects with the `any` of calls through `any`, where a promise of the
+    /// same value is expected that rejects with less (`(key) => load(key)` as a `(key: string) =>
+    /// Promise<T, Error>`)? Never a compile error, as where such an error leaves a function
+    /// ([`Ctx::any_call_report`]): lowering sends it on where the promise settles (velt_vir
+    /// `async_fn/widen.rs`), or reports it as uncaught.
+    pub(crate) fn rejects_any_call(&mut self, h: &hir::Expr, exp: TyId) -> bool {
+        let ty = &self.cx.ty;
+        let (&TyKind::Promise(v, e), &TyKind::Promise(w, f)) = (ty.kind(h.ty), ty.kind(exp)) else {
+            return false;
+        };
+        let less = v == w && e != f && !ty.is_bottom(f);
+        less && self.cx.any_type() == Some(e) && self.cx.any_call_report(h.span, e, Some(f))
+    }
+
     /// Call `i` through an `any` (`AnyApply`, `AnyApplyThis` or `AnyCall`): in a user module of a program that
     /// converts a throwing function to `any` (module docs), it throws `any`; so does one in a
     /// standard library module that calls through `any` on its caller's behalf
