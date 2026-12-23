@@ -16,6 +16,10 @@ use crate::body::{FnCx, LocalKind};
 use crate::hir::{self, DefId, ExprKind as H, StmtKind as S, TyId, TyKind, UseMode};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
+/// The temporary a record literal is built in: no other value holds the record while its keys are
+/// written, so no view of it does (`record_call.rs` `note_view_write`).
+pub(super) const FRESH_RECORD: &str = "<record literal>";
+
 impl FnCx<'_, '_> {
     /// Reports why an object literal cannot build a `Record<k, ...>`, if it cannot: a bad key, an
     /// enum key, or a type-parameter key without a spread (which would bring every key).
@@ -185,7 +189,7 @@ impl FnCx<'_, '_> {
             ty,
             span,
         );
-        let t = self.new_local("<record>", ty, false, span, LocalKind::Temp);
+        let t = self.new_local(FRESH_RECORD, ty, false, span, LocalKind::Temp);
         let mut stmts = vec![hir::Stmt {
             kind: S::Let {
                 local: t,

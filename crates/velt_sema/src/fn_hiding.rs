@@ -51,6 +51,10 @@
 //! argument: the hides of optional parameters and ones with defaults, except those of async arrows,
 //! rest parameters, parameter patterns and generic functions.
 //!
+//! So does the closure that a write or a call through `any` stores as a function type
+//! (`self.k = f` into a `Record<string, () => void>`, `body/expr/dynamic_fn_views.rs`), where the
+//! program widens a value of that type (#5946).
+//!
 //! A hide that stays where it is made matches no widening (`stays`): a function passed to a
 //! parameter of a function called by name, whose body only calls that parameter (`run(tick)`
 //! with `function run(f: () => void) { f(); }`). The hidden function goes nowhere else.
@@ -176,8 +180,9 @@ impl Ctx<'_> {
         }
     }
 
-    /// A dynamic value converted to function type `ty` at `span` (module docs).
-    pub(crate) fn note_dynamic_fn(&mut self, ty: TyId, span: Span) {
+    /// A dynamic value converted to function type `ty` at `span` (module docs), by a closure with a
+    /// rest entry when `entered` (`body/expr/hidden_entry.rs` `dynamic_entry`).
+    pub(crate) fn note_dynamic_fn(&mut self, ty: TyId, span: Span, entered: bool) {
         if arity(self, ty).is_some() {
             (self.fn_hiding).push(Event::Hide {
                 ty,
@@ -185,7 +190,10 @@ impl Ctx<'_> {
                 closure: None,
                 dynamic: true,
                 rest: true,
-                unwrap: Unwrap::No,
+                unwrap: match entered {
+                    true => Unwrap::Cast,
+                    false => Unwrap::No,
+                },
                 within: self.checking.last().copied(),
             });
         }
@@ -238,6 +246,19 @@ fn fixed_params(cx: &Ctx, t: TyId) -> Option<usize> {
     arity(cx, t).filter(|(_, rest)| !rest).map(|(n, _)| n)
 }
 
+impl Ctx<'_> {
+    /// Does a body checked so far widen a value that may be of function type `t`?
+    pub(crate) fn widens_fn(&mut self, t: TyId) -> bool {
+        let from: rustc_hash::FxHashSet<TyId> = (self.fn_hiding.iter())
+            .filter_map(|e| match e {
+                Event::Widen { from, .. } => Some(*from),
+                Event::Hide { .. } => None,
+            })
+            .collect();
+        from.into_iter().any(|f| may_be_same(self, f, t, 0))
+    }
+}
+
 /// Report the widenings of a type a function was hidden into.
 pub(crate) fn check(cx: &mut Ctx) {
     let events = std::mem::take(&mut cx.fn_hiding);
@@ -264,7 +285,18 @@ pub(crate) fn check(cx: &mut Ctx) {
         })
         .collect();
     // A derived rest wrapper is made only where the program casts a rest function to one.
-    let casts = hides.iter().any(|h| h.unwrap == Unwrap::Cast);
+    // One made of a dynamic value (`note_dynamic_fn`) is a hide only where such a value may hold
+    // a function taking more parameters.
+    let derives = hides.iter().any(|h| h.unwrap == Unwrap::Derived);
+    let mut boxed = None;
+    let casts = derives
+        && (hides.iter().filter(|h| h.unwrap == Unwrap::Cast)).any(|h| {
+            !h.dynamic || {
+                let fns: &Vec<TyId> = boxed.get_or_insert_with(|| boxed_fns(cx));
+                let open = instances::has_param(cx, h.ty);
+                open || fns.iter().any(|&f| may_hide(cx, f, h.ty, false))
+            }
+        });
     let hides: Vec<Hidden> = (hides.into_iter())
         .filter(|h| casts || h.unwrap != Unwrap::Derived)
         .collect();

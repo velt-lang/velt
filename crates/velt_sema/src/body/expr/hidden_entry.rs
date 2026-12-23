@@ -259,6 +259,30 @@ impl FnCx<'_, '_> {
         Ok(self.let_then(held, v, pick, span))
     }
 
+    /// The rest entry of closure `w`, which calls `held`, a local holding an `any`, with the
+    /// arguments its type lists: `(...#args) => held(...#args)`, so a widening passes every
+    /// argument on to the function held, as Node does. Made for the conversions lowering makes
+    /// inside others (`dynamic_fn_views`), where `dyn_fn.entry` asks for it; `None` elsewhere.
+    pub(super) fn dynamic_entry(&mut self, held: &ast::Ident, w: &hir::Expr) -> Option<DefId> {
+        let hir::ExprKind::Closure(wd) = w.kind else {
+            return None;
+        };
+        if !std::mem::take(&mut self.dyn_fn.entry) || !self.settled(w.ty) {
+            return None;
+        }
+        let callee = synth(ast::ExprKind::Ident(held.clone()), w.span);
+        let spread = Shape::of(1, true);
+        let arrow = wrapper(callee, spread, &spread.same(), false, w.span);
+        let entry_ty = self.entry_type(w.ty);
+        let outer = std::mem::replace(&mut self.dyn_fn.forwarding, true);
+        let entry = self.trial_entry(&arrow, entry_ty, wd, None, true);
+        self.dyn_fn.forwarding = outer;
+        // It throws what the closure does.
+        self.cx.dynamic_fn_closures.extend(entry);
+        self.dyn_fn.entered = entry.is_some();
+        entry
+    }
+
     /// `(...args: unknown[]) => R`, of function type `t`'s result and error set.
     fn entry_type(&mut self, t: TyId) -> TyId {
         let (TyKind::FnPtr { ret, throws, .. }, Some(defs)) =

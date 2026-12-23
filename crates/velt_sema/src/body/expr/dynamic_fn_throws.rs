@@ -12,6 +12,10 @@ use crate::hir::{self, DefId, ExprKind as H, TyId, TyKind};
 #[derive(Default)]
 pub(crate) struct DynFnState {
     pub forwarding: bool,
+    /// The closure being made gets a rest entry (`hidden_entry.rs` `dynamic_entry`), and once it
+    /// has one, `entered`.
+    pub entry: bool,
+    pub entered: bool,
 }
 
 impl FnCx<'_, '_> {
