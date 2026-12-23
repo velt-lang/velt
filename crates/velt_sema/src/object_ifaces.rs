@@ -22,6 +22,8 @@
 //! of its own interface (`body/expr/literal_iface.rs`): it converts as that interface does
 //! (`crate::synth_ifaces` upcasts), so its methods get the object as `this`.
 
+mod slots;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::any::Dynamic;

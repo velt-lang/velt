@@ -156,7 +156,6 @@ mod nested_closures;
 mod object_assigns;
 mod object_call_on;
 mod object_copies;
-mod object_iface_slots;
 mod object_ifaces;
 mod object_view_demand;
 mod object_views;
