@@ -33,7 +33,7 @@ impl FnLower<'_, '_> {
         any_elems
             && self.cx.boxed(ty)
             && self.cx.hir.any_impl().is_some()
-            && self.cx.facts.dyn_types.contains(&ty)
+            && self.cx.held_as_any(ty)
             && !self.cx.lock_counted(ty)
             && !self.cx.freezable(ty)
             && !self.cx.weak_capable(ty)

@@ -404,6 +404,10 @@ impl<'h> Cx<'h> {
 
     /// Does a value of this type own resources that must be released (drop glue)?
     pub(super) fn needs_drop(&mut self, t: TyId) -> bool {
+        crate::lower::record::answer("needs_drop", t, || self.find_needs_drop(t))
+    }
+
+    fn find_needs_drop(&mut self, t: TyId) -> bool {
         let t = self.ph_rep(t);
         if let Some(&b) = self.lay.drop_memo.get(&t) {
             return b;

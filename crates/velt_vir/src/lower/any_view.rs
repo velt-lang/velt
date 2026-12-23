@@ -623,6 +623,10 @@ impl FnLower<'_, '_> {
 impl super::Cx<'_> {
     /// The prelude's `Proxy[PROXY_VIEW]`, in a program that has loaded `Proxy`.
     pub(super) fn view_fn(&mut self) -> Option<DefId> {
+        crate::lower::record::answer("view_fn", (), || self.find_view_fn())
+    }
+
+    fn find_view_fn(&mut self) -> Option<DefId> {
         if let Some(f) = self.view_fn {
             return f;
         }
