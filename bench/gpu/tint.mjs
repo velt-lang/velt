@@ -6,7 +6,7 @@
 import { chromium } from "playwright";
 import { readFileSync } from "node:fs";
 
-/** A job of job.velt or a value of `_gpu_shown.velt`, with its buffers declared. */
+/** A job of _job.velt or a value of `_gpu_shown.velt`, with its buffers declared. */
 function moduleOf(code) {
   const text = code.text ?? code.items.map((item) => item.text).join("\n");
   const buffers = code.params

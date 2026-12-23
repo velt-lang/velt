@@ -9,7 +9,7 @@ import random
 import sys
 
 HEAD = """import { gpu, gpuCode, index } from "velt/gpu";
-import { job, words, ints } from "./job";
+import { job, words, ints } from "./_job";
 const TABLE: readonly u32[] = [1, 4294967295, 77, 31];
 const LESS: i32 = -7;
 function write_u(xs: u32[], i: u32, v: u32): u32 { xs[i] = xs[i] * 3 + v; return xs[i] ^ v; }
