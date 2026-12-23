@@ -217,6 +217,19 @@ impl FnCx<'_, '_> {
             .collect()
     }
 
+    /// The logical assignments to the constructor's fields, also those in a closure it creates (its
+    /// frame is an outer one there).
+    fn ctor_logical_targets(&self) -> impl Iterator<Item = &(velt_common::Span, String, bool)> {
+        std::iter::once(&self.f)
+            .chain(self.outer.iter())
+            .flat_map(|f| f.logical_targets.iter())
+    }
+
+    /// Is the target at `span` one of the constructor's `this.f ??= v` / `||=` / `&&=`?
+    pub(super) fn ctor_target(&self, span: velt_common::Span) -> bool {
+        self.ctor_logical_targets().any(|(s, ..)| *s == span)
+    }
+
     /// A constructor's `this.f ??= v` / `this.f ||= v` (`ctor_first_write`): the first write of
     /// `f` is `this.f = v`; on a class instance, `Map` or function field, any other one is
     /// `if (FieldUnset(this.f)) this.f = v`, which is JavaScript's on the `undefined` such a slot
@@ -241,10 +254,7 @@ impl FnCx<'_, '_> {
         if !and && self.f.first_writes.contains(&target.span) {
             return Some(self.assign_as(None, target, value, as_value, span));
         }
-        // Also one in a closure the constructor creates (its frame is an outer one there).
-        let name = std::iter::once(&self.f)
-            .chain(self.outer.iter())
-            .flat_map(|f| f.logical_targets.iter())
+        let name = (self.ctor_logical_targets())
             .find(|(s, _, a)| *s == target.span && *a == and)
             .map(|(_, f, _)| f.clone())?;
         // The field's type as the target reads here (also in a closure, through its `this`).
