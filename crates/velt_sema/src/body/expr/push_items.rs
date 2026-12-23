@@ -16,6 +16,9 @@
 //! appended element by element, without an intermediate array, up to the length it had when
 //! evaluated, before the first push: the receiver itself, under its own name (`xs.push(...xs)`,
 //! copied first) or another (`const alias = xs; xs.push(...alias)`), is spread as it was.
+//!
+//! JS reads the receiver before the arguments: where one of them may put another array in its
+//! place (`h.list.push(swap(), b)`), the array is held first (push_held.rs).
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -50,6 +53,7 @@ impl FnCx<'_, '_> {
         self.use_mutably(&mut recv, "call a mutating method on");
         let mut stmts = vec![];
         self.hoist_object(&mut recv, &mut stmts);
+        let at = stmts.len();
         // A later item with effects (a getter read is a call) may change what this one reads.
         let mut later_pure = vec![true; args.len()];
         for k in (0..args.len().saturating_sub(1)).rev() {
@@ -66,6 +70,7 @@ impl FnCx<'_, '_> {
             };
             items.extend(item);
         }
+        self.hold_receiver(&mut recv, at, &mut stmts);
         for item in items {
             let stmt = match item {
                 Item::One(v) => self.push_onto(recv.clone(), v),

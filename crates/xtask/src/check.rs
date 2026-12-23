@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
+use crate::changed_first::write_nextest_config;
 use crate::doctests;
 use crate::golden_archive::{self, Manifest, MANIFEST};
 use crate::graph::Graph;
@@ -23,6 +24,8 @@ mod shard;
 /// queue and the nightly run them in parallel shards of their own) and `identity` (the VIR
 /// identity alone, which a pull request comparing every golden runs in shards of its own, beside
 /// the goldens': `golden` then runs with `VELT_VIR_IDENTITY=skip`). `all` is the first three.
+/// `test` is `nextest` (the unit and integration tests) and `steps` (its other steps), which the
+/// merge queue runs in jobs of their own ([`crate::queue_checks`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Parts {
     lint: bool,
@@ -30,12 +33,17 @@ pub struct Parts {
     golden: bool,
     wasm: bool,
     identity: bool,
+    steps: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Part {
     Lint,
+    /// The unit and integration tests.
     Test,
+    /// What `--part test` runs besides them: doctests, the unit tests of the crates outside the
+    /// workspace, the VS Code extension, `velt fmt --check`, std-lint and the smoke test.
+    Steps,
     Golden,
     Wasm,
     Identity,
@@ -50,6 +58,7 @@ impl Parts {
                 golden: true,
                 wasm: false,
                 identity: false,
+                steps: true,
             });
         }
         let mut parts = Parts {
@@ -58,11 +67,14 @@ impl Parts {
             golden: false,
             wasm: false,
             identity: false,
+            steps: false,
         };
         for name in s.split(',').map(str::trim) {
             match name {
                 "lint" => parts.lint = true,
-                "test" => parts.test = true,
+                "test" => (parts.test, parts.steps) = (true, true),
+                "nextest" => parts.test = true,
+                "steps" => parts.steps = true,
                 "golden" => parts.golden = true,
                 "wasm" => parts.wasm = true,
                 "identity" => parts.identity = true,
@@ -81,13 +93,14 @@ impl Parts {
     /// Only `golden`, `wasm` and `identity`, at least one of them: the parts `--pack` and
     /// `--archive` take.
     pub fn only_goldens(self) -> bool {
-        !self.lint && !self.test && (self.golden || self.wasm || self.identity)
+        !self.lint && !self.test && !self.steps && (self.golden || self.wasm || self.identity)
     }
 
     fn has(self, part: Part) -> bool {
         match part {
             Part::Lint => self.lint,
             Part::Test => self.test,
+            Part::Steps => self.steps,
             Part::Golden => self.golden,
             Part::Wasm => self.wasm,
             Part::Identity => self.identity,
@@ -131,12 +144,12 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
     let mut build_ws = ws.clone();
     build_ws.extend(["--exclude".into(), "xtask".into()]);
     let part = opts.parts;
-    // `VELT_TEST_SHARD`: one of the after-merge gate's test shards (check/shard.rs).
+    // `VELT_TEST_SHARD`: one of the queue's or the after-merge gate's test shards (check/shard.rs).
     let test_shard = match part.has(Part::Test) {
         true => shard::from_env()?,
         false => None,
     };
-    let others = shard::runs_the_other_steps(test_shard);
+    let steps = part.has(Part::Steps) && shard::runs_the_other_steps(test_shard);
     if part.has(Part::Lint) {
         gate.step(
             "cargo fmt --check",
@@ -151,7 +164,7 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
         crate::zig::provide(root, plan, part.has(Part::Test), goldens)?;
     }
     let build = opts.archive.is_none()
-        && ((part.has(Part::Test) && plan.needs_build()) || goldens || wasm || identity);
+        && (((part.has(Part::Test) || steps) && plan.needs_build()) || goldens || wasm || identity);
     if build {
         // Every later step reuses this build: the same packages and targets resolve the same
         // features, so nothing compiles twice below. Any test target makes
@@ -164,7 +177,7 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
         } else {
             b.args(["--lib", "--bins"]);
             let tests = [
-                (goldens, "golden"),
+                (goldens || steps, "golden"),
                 (wasm, "wasm_goldens"),
                 (identity, IDENTITY_TEST),
             ];
@@ -189,9 +202,10 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
         }
     }
     if part.has(Part::Test) {
-        gate.tests(plan, graph, &ws, test_shard)?;
+        gate.tests(plan, &ws, test_shard)?;
     }
-    if part.has(Part::Test) && others {
+    if steps {
+        gate.doctests(plan, graph)?;
         for dir in &plan.own_crates {
             let mut tests = cargo(&["test"]);
             tests.arg("--manifest-path").arg(own_manifest(root, dir));
@@ -258,10 +272,10 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
             gate.step(&name, &mut identity)?;
         }
     }
-    if part.has(Part::Test) && plan.vscode && others {
+    if steps && plan.vscode {
         gate.vscode()?;
     }
-    if part.has(Part::Test) && plan.velt_fmt && others {
+    if steps && plan.velt_fmt {
         let velt = target_dir(root).join("debug").join(exe("velt"));
         let mut fmt = Command::new(&velt);
         fmt.args(["fmt", "--check", "std", "examples", "packages"]);
@@ -276,12 +290,7 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
         }
         gate.step("std-lint", &mut lint)?;
     }
-    if part.has(Part::Test)
-        && (plan.full || plan.os_subset)
-        && opts.smoke
-        && !cfg!(windows)
-        && others
-    {
+    if steps && (plan.full || plan.os_subset) && opts.smoke && !cfg!(windows) {
         let velt = target_dir(root).join("debug/velt");
         let mut smoke = Command::new("sh");
         smoke.arg("scripts/smoke.sh").arg(velt);
@@ -406,6 +415,7 @@ impl Gate<'_> {
             if test.is_some() {
                 c.env("VELT_WASM_PREBUILT", "1");
             }
+            skip_missing_tools(&mut c);
             if let Some(filter) = &selected {
                 c.env("VELT_GOLDEN", filter);
             }
@@ -454,7 +464,6 @@ impl Gate<'_> {
     fn tests(
         &mut self,
         plan: &Plan,
-        graph: &Graph,
         ws: &[String],
         test_shard: Option<(usize, usize)>,
     ) -> Result<(), String> {
@@ -479,6 +488,10 @@ impl Gate<'_> {
             if std::env::var_os("CI").is_some() {
                 let profile = junit::ci_profile(std::env::var("VELT_NEXTEST_PROFILE").ok())?;
                 c.args(["--profile", profile]);
+                let target = target_dir(self.root);
+                if let Some(file) = write_nextest_config(self.root, &target, profile)? {
+                    c.args(["--config-file", &file]);
+                }
                 junit = Some(target_dir(self.root).join(format!("nextest/{profile}/junit.xml")));
             }
             c
@@ -497,6 +510,7 @@ impl Gate<'_> {
             tests.env("VELT_GOLDEN", filter);
         }
         tests.envs(plan.sweep_env());
+        skip_missing_tools(&mut tests);
         if let Some(report) = &junit {
             let _ = std::fs::remove_file(report);
         }
@@ -508,22 +522,26 @@ impl Gate<'_> {
         if let (Err(_), Some(report)) = (&result, &junit) {
             junit::summarize_failed_tests(report);
         }
-        result?;
-        if plan.rust && shard::runs_the_other_steps(test_shard) {
-            let crates = doctests::crates_with_doctests(self.root, &graph.dirs);
-            let selected: Vec<&String> = crates
-                .iter()
-                .filter(|c| plan.all_tests || plan.packages.contains(*c))
-                .collect();
-            if !selected.is_empty() {
-                let mut doc = cargo(&["test", "--doc"]);
-                for c in selected {
-                    doc.args(["-p", c]);
-                }
-                self.step("doctests", &mut doc)?;
-            }
+        result
+    }
+
+    fn doctests(&mut self, plan: &Plan, graph: &Graph) -> Result<(), String> {
+        if !plan.rust || plan.filterset().is_none() {
+            return Ok(());
         }
-        Ok(())
+        let crates = doctests::crates_with_doctests(self.root, &graph.dirs);
+        let selected: Vec<&String> = crates
+            .iter()
+            .filter(|c| plan.all_tests || plan.packages.contains(*c))
+            .collect();
+        if selected.is_empty() {
+            return Ok(());
+        }
+        let mut doc = cargo(&["test", "--doc"]);
+        for c in selected {
+            doc.args(["-p", c]);
+        }
+        self.step("doctests", &mut doc)
     }
 
     /// The timing lint (crates/xtask/src/timing_lint.rs) on every test file and golden it
@@ -630,6 +648,15 @@ pub(crate) fn cargo(args: &[&str]) -> Command {
     let mut c = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
     c.args(args);
     c
+}
+
+/// The gate runs the tests a change selects on machines without every tool: a test whose tool is
+/// missing is skipped (crates/veltc/tests/missing_tool), unless the caller decides.
+fn skip_missing_tools(tests: &mut Command) {
+    const VAR: &str = "VELT_MISSING_TOOLS";
+    if std::env::var_os(VAR).is_none() {
+        tests.env(VAR, "skip");
+    }
 }
 
 pub(crate) fn workspace_args() -> Vec<String> {

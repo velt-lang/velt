@@ -17,7 +17,7 @@ mod cells;
 mod closure_names;
 mod derived;
 mod evidence;
-mod exclusive;
+pub(crate) mod exclusive;
 pub(crate) use exclusive::code_written;
 mod finish;
 mod fn_values;

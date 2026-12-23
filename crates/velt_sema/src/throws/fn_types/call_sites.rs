@@ -22,6 +22,59 @@ impl Ctx<'_> {
         self.fn_sites.sites.iter().any(|&(_, g)| g == t)
     }
 
+    /// Can the function type `t` take whatever a function stored into it throws: is it one of the
+    /// program's written without `throws`, or an instance of one (its errors are inferred), and
+    /// not also written with a `throws`?
+    pub(crate) fn takes_any_error(&self, t: TyId) -> bool {
+        !self.written_throws_fns.contains(&t)
+            && (self.fn_sites.site_types.contains(&t)
+                || (self.fn_sites.generic_sites.iter()).any(|&g| self.instance_with_errors(g, t)))
+    }
+
+    /// Is function type `t` an instance of site type `g`, with `g`'s errors? One that only looks
+    /// like it, `(f: () => void) => void` beside `(x: T) => void`, has its own: errors stored into
+    /// `g` never reach it.
+    pub(in crate::throws) fn instance_with_errors(&self, g: TyId, t: TyId) -> bool {
+        let (TyKind::FnPtr { throws: a, .. }, TyKind::FnPtr { throws: b, .. }) =
+            (self.ty.kind(g), self.ty.kind(t))
+        else {
+            return self.site_matches(g, t, 0);
+        };
+        (a == b || self.has_type_params(*a)) && self.site_matches(g, t, 0)
+    }
+
+    /// Does the function type `t` (or `t | null`) a closure is checked against take the `any` of the closure's
+    /// calls through `any` (`throws::any_calls`, #5451)? As [`Self::takes_any_error`], in the
+    /// checks after the first, whose sets can still grow: in the last one a report of an `any`
+    /// its set lacks would have nowhere to go.
+    pub(crate) fn infers_any_error(&self, t: TyId) -> bool {
+        // (An optional member's type, `f?: F`, is an option.)
+        let f = self.ty.core(t).unwrap_or(t);
+        self.sites_may_grow() && self.takes_any_error(f)
+    }
+
+    /// May the sets of the program's sites still grow: is this not its last check?
+    pub(crate) fn sites_may_grow(&self) -> bool {
+        !self.fn_sites.is_last()
+    }
+
+    /// A function of type `h`, a site's, held as `any` may be stored as the function type `f`,
+    /// another site's (`body/expr/dynamic_write_views.rs`), which takes whatever a call through
+    /// `any` throws. `h`, the same type but for its errors, takes it as well: from the next check
+    /// on the two are one type, so the function is stored as it is, with no closure around it.
+    pub(crate) fn join_held_twin(&mut self, h: TyId) {
+        let Some(any) = self.any_type().filter(|_| self.any_calls_flagged()) else {
+            return;
+        };
+        self.seed_fn_sites(h, any, None, None);
+    }
+
+    /// Are the function types `a` and `b`, without type parameters, one type but for what they
+    /// throw?
+    pub(crate) fn same_but_errors(&self, a: TyId, b: TyId) -> bool {
+        self.site_matches(a, b, 0) && self.site_matches(b, a, 0)
+    }
+
     /// What a closure of type `used_as`, returning a promise or a generator, throws when called
     /// (`err`), stored where no site is known: the call sites of the sites `used_as` matches
     /// ([`call_site`]), as [`Self::seed_fn_sites`] stores into their own.
@@ -88,7 +141,8 @@ impl Ctx<'_> {
     /// A value held as `any` called as function type `exp` (`dynamic_as_fn`), whose result is a
     /// `Promise<T>` written without an error type: the promise its call returns may reject
     /// with anything, so that site takes `any`'s error, as a call through `any` throws it
-    /// (#4871). Seeded at each check, as the wrapper is made in each.
+    /// (#4871), and so does the site of an `AsyncGenerator<T>`, and of a `Generator<T>` in a
+    /// program whose calls through `any` throw. Seeded at each check, as the wrapper is made in each.
     pub(crate) fn seed_dynamic_rejection(&mut self, exp: TyId) {
         let Some(any) = self.any_type() else {
             return;
@@ -96,9 +150,16 @@ impl Ctx<'_> {
         let TyKind::FnPtr { ret, .. } = *self.ty.kind(exp) else {
             return;
         };
-        let Some(e) = self.ty.promise_error(ret) else {
+        let Some(e) = self.rejection_error(ret) else {
             return;
         };
+        // A sync generator's errors leave its `next()` as a call's do. An async one's reject the
+        // promise of its `next()`, which no throwing call through `any` tells of.
+        let sync =
+            matches!(self.ty.kind(ret), TyKind::Adt(d, _) if Some(*d) == self.generator_class());
+        if sync && !self.any_calls_flagged() {
+            return;
+        }
         if self.error_outside(Some(e), Some(any)).is_none() {
             return;
         }

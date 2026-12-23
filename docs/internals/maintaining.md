@@ -169,8 +169,8 @@ not a reason for another round.
   pinned in `tests/tscompat-oracle`), a Worker under workerd with its start-up and CPU budgets
   (`crates/veltc/tests/workerd.rs` with `VELT_WORKERD_TIMINGS=1`, the Miniflare pinned in
   `tests/workerd`), and the benchmark guard
-  (`bench/nightly.sh`: the instructions each benchmark executes, counted with valgrind, against
-  the last run that passed, `compile/check_all_std` per code line of `std/`; more than 3% more
+  (`bench/nightly.sh`: the instructions each benchmark executes, built with the pinned zig's
+  clang and counted with valgrind, against the last run that passed, `compile/check_all_std` per code line of `std/`; more than 3% more
   fails and opens, or comments on, the issue "nightly benchmarks regressed" with the benchmarks
   over the limit and the commits since the baseline; a second table in the job summary marks the
   benchmarks that take longer than their Node version, by wall time, which doesn't fail the
@@ -213,6 +213,12 @@ not a reason for another round.
   steps of `.github/actions/setup`, shows up in the scheduled run after the merge, not in the
   queue. Fix it there first, as any red `main`; when a file turns out to differ on macOS, add it
   to the list.
+- The queue and the trains lint in one job per OS (`check (<os>) lint`, which also runs the
+  doctests, `velt fmt`, std-lint and the smoke test) and run the tests in shards
+  (`check (<os>) tests <i>/<n>`), each building for itself and running every n-th test. The counts
+  (`TEST_SHARDS` in `crates/xtask/src/queue_checks.rs`) make them end about when the golden shards
+  do. Each test and golden shard runs the goldens and tests the change adds or edits first
+  (`VELT_CHANGED_TESTS`, `crates/xtask/src/changed_first.rs`), and stops when one fails.
 - `ci.yml`'s scheduled run checks the whole gate on Windows and macOS once a day (without the
   WebAssembly goldens, which the nightly's `wasm-goldens` runs there), and opens or updates the
   issue "main fails on <OS>" when that fails or doesn't finish in its jobs' time limits, with the
@@ -239,10 +245,10 @@ not a reason for another round.
 
   Pull request and merge queue runs restore the cache but never save their own.
 - Clang's objects (`velt-clang-objects-<os>-<arch>-<run id>`, Linux) are a cache of their own. The
-  golden shards and the `check` job restore the newest entry; a day-old entry makes shards about
+  golden shards and the `check` jobs restore the newest entry; a day-old entry makes shards about
   twice as slow as a fresh one, and a `check` job 190-360 s slower. The nightly gate saves one from
   an empty cache, which drops what no program uses any more. A queue entry saves no cache: its
-  shards and `check` job upload what they added as artifacts (`clang-objects.sh`, kept a day), and
+  shards and `check` jobs upload what they added as artifacts (`clang-objects.sh`, kept a day), and
   the push to `main` from that entry (or of a merge train's last PR, from the train's dispatched
   run, which uploads them too) adds them to the newest entry and saves it (the `clang-objects`
   job). That job takes only files named as objects, and only adds them. So what ran in a queue entry

@@ -137,6 +137,7 @@ impl FnLower<'_, '_> {
             self.any_threw_check(&st, out, routed);
         }
         if let Some((text, thrown)) = not_fn {
+            self.uses_this_check(&st, Some(text), thrown);
             let nf = self.rvalue_temp(
                 Ty::Bool,
                 Rvalue::Binary(BinOp::Eq, st.clone(), super::cint(ST_NOT_FN, Ty::U8)),

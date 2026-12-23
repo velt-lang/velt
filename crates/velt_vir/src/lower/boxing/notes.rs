@@ -194,10 +194,23 @@ impl Cx<'_> {
         }
     }
 
+    /// Is what is being built thrown away? The pass met a shared type that isn't counted yet, so
+    /// another pass follows, and the functions built from here on only tell their facts: a body is
+    /// its calls alone, which `close_boxing` follows (tuples.rs), and a poll function's state holds
+    /// its inputs alone (async_fn/spill).
+    pub(in crate::lower) fn sketches(&self) -> bool {
+        self.may_sketch && self.facts.unmet
+    }
+
     /// Record a borrow of a `value`-typed place reached through a `container`-typed value.
     pub(in crate::lower) fn note_projection(&mut self, container: TyId, value: TyId) {
         self.facts.projections.insert((container, value));
         self.note_share_site(value);
+    }
+
+    /// Record that a part of type `value` is moved out of a value of type `container`.
+    pub(in crate::lower) fn note_part_out(&mut self, container: TyId, value: TyId) {
+        self.facts.parts_out.insert((container, value));
     }
 
     /// Does a value of `t` carry a reference count?

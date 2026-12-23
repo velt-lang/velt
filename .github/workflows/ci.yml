@@ -16,9 +16,9 @@
 # all (on Linux, Windows and macOS). The checks after merging leave them to it.
 #
 # The merge queue checks everything against the pull request merged with the latest main: per OS
-# one job lints and tests, and the goldens (debug and release mode) are built once and checked in
+# one job lints, others run the tests in shards (crates/xtask/src/queue_checks.rs), and the goldens (debug and release mode) are built once and checked in
 # parallel shards (queue-goldens.yml), as are the WebAssembly goldens when the change touches
-# WebAssembly code (shards of their own from the same build; the `check` job leaves them out).
+# WebAssembly code (shards of their own from the same build; the `check` jobs leave them out).
 # Linux always; Windows when the change touches OS-specific code; macOS only when it touches code
 # that really can differ there, because a macOS job can wait for a runner that never comes and
 # fail the entry with no test failing (crates/xtask/src/os.rs). The single required check is `ci`, which summarizes whichever jobs
@@ -326,6 +326,8 @@ jobs:
       ct_counts: ${{ steps.plan.outputs.ct_counts }}
       # The golden shards and the WebAssembly goldens' shards of each OS (crates/xtask/src/os.rs).
       golden_shards: ${{ steps.plan.outputs.golden_shards || '{}' }}
+      # The `check` jobs of every OS: test shards and lint (crates/xtask/src/queue_checks.rs).
+      check_jobs: ${{ steps.plan.outputs.check_jobs || '[]' }}
       wasm_shards: ${{ steps.plan.outputs.wasm_shards || '{}' }}
       # What Windows and macOS check: `full`, or `subset` when the change touches no OS layer
       # (`VELT_OS_SCOPE`, crates/xtask/src/os_subset.rs; the golden shards above are sized for
@@ -333,6 +335,9 @@ jobs:
       os_scope: ${{ steps.plan.outputs.os_scope || 'full' }}
       # The goldens and tests the change adds or edits, which the subset runs too (`VELT_OS_EXTRA`).
       os_extra: ${{ steps.plan.outputs.os_extra }}
+      # The goldens and tests the change adds or edits, which run first in their shards
+      # (`VELT_CHANGED_TESTS`, crates/xtask/src/changed_first.rs).
+      changed_tests: ${{ steps.plan.outputs.changed_tests }}
     steps:
       # A queue entry that drops out (fails, is removed, or another one moves ahead of it) makes
       # the queue test the entries behind it again, under new branches, and deletes the old
@@ -376,18 +381,38 @@ jobs:
           else
             cargo xtask affected --full --github
           fi
+      # Fails closed: a missing or partial list (an OS without an entry in queue_checks.rs) fails
+      # the run instead of skipping tests. Every OS needs one job with the lint and the other
+      # steps, and the test shards 1/n to n/n, each once.
+      - name: the check jobs cover every test on every OS
+        if: steps.live.outputs.os != '[]'
+        env:
+          OSES: ${{ steps.plan.outputs.os }}
+          JOBS: ${{ steps.plan.outputs.check_jobs }}
+        run: |
+          covers='type == "array" and ($oses | length > 0)
+              and (map(.os) | unique) == ($oses | unique)
+              and (group_by(.os) | all(.[];
+                (map(select(.part != "nextest") | .part) == ["lint,steps"])
+                and (map(select(.part == "nextest") | .shard | split("/") | map(tonumber)) | sort
+                  | length as $n | $n > 0 and . == [range(1; $n + 1) | [., $n]])))'
+          if ! jq -e --argjson oses "$OSES" "$covers" <<< "$JOBS" > /dev/null 2>&1; then
+            echo "::error::the check jobs don't cover $OSES (got: $JOBS); see crates/xtask/src/queue_checks.rs"
+            exit 1
+          fi
 
   queue:
     needs: queue-plan
     if: needs.queue-plan.outputs.os != '[]'
-    name: check (${{ matrix.os }})
+    name: check (${{ matrix.os }}) ${{ matrix.name }}
     strategy:
       # One failed job drops the pull request from the queue: cancel the others at once, so
       # their runners go to the next queue entries instead of finishing a result nobody uses
       # (and `fail-fast` below for the jobs outside this matrix).
       fail-fast: true
       matrix:
-        os: ${{ fromJSON(needs.queue-plan.outputs.os) }}
+        # Per OS `tests 1/n` to `tests n/n` and `lint` (`os`, `name`, `part`, `shard`).
+        include: ${{ fromJSON(needs.queue-plan.outputs.check_jobs) }}
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -405,12 +430,11 @@ jobs:
       # Windows and macOS: the OS-sensitive subset when no OS layer changed (`--full` reads it).
       VELT_OS_SCOPE: ${{ !startsWith(matrix.os, 'ubuntu') && needs.queue-plan.outputs.os_scope || 'full' }}
       VELT_OS_EXTRA: ${{ needs.queue-plan.outputs.os_extra }}
-    # The slowest job (Windows) took 58 to 74 minutes on 2026-11-07, and 75 on a slower runner;
-    # on 2026-11-16 it reached 101 minutes (tests 38 of them) and was cancelled in its doctests
-    # with every test passing. A runner that hangs still fails the queue entry within
-    # three hours. On 2026-12-10 a change that selects every test on Windows was cancelled at
-    # 130 minutes with 530 short tests left and none failing.
-    timeout-minutes: 170
+      VELT_CHANGED_TESTS: ${{ needs.queue-plan.outputs.changed_tests }}
+    # In one job per OS (until 2026-12) the slowest, Windows, took up to 160 minutes: a build of 15
+    # to 24 and 72 to 129 of tests. A fifth of the tests after the same build is about 55, a macOS
+    # half about 65; a slow runner takes half as long again.
+    timeout-minutes: 110
     steps:
       # With its parent: std-lint compares the allow lists with the change's base (`HEAD^1`).
       - uses: actions/checkout@v4
@@ -421,23 +445,25 @@ jobs:
       # build packages/sqlite's C sources: the plan selects zig for every such run
       # (crates/xtask/src/zig.rs).
       - uses: ./.github/actions/zig
+        if: matrix.part == 'nextest'
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
       # The pinned Miniflare and workerd, so the Worker test (crates/veltc/tests/workerd.rs) runs
       # under workerd here (VELT_WORKERD below); its timings run nightly.
       - name: npm ci (tests/workerd, Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.part == 'nextest'
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}/tests/workerd
         # No install scripts: workerd's would fetch its binary outside the lockfile's hashes; the
         # lockfile's platform package has it.
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: cargo xtask check --full --part lint,test
+      - name: cargo xtask check --full --part ${{ matrix.part }}
         shell: bash
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         env:
           # The Worker test fails instead of skipping when the packages are missing (Linux).
           VELT_WORKERD: ${{ runner.os == 'Linux' && '1' || '' }}
-        run: cargo xtask check --full --part lint,test --base HEAD^1
+          VELT_TEST_SHARD: ${{ matrix.shard }}
+        run: cargo xtask check --full --part ${{ matrix.part }} --base HEAD^1
       # For the push to main that follows (`clang-objects`): a failure here must not fail the entry.
       - name: the objects clang compiled (Linux)
         if: runner.os == 'Linux'
@@ -449,7 +475,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 5
         with:
-          name: clang-objects-check
+          name: clang-objects-check-${{ strategy.job-index }}
           path: clang-objects.tar
           compression-level: 1
           retention-days: 1
@@ -458,7 +484,7 @@ jobs:
       - if: failure()
         uses: ./.github/actions/fail-fast
         with:
-          job: check (${{ matrix.os }})
+          job: check (${{ matrix.os }}) ${{ matrix.name }}
 
   # The goldens: per OS a build, then shards (queue-goldens.yml); the WebAssembly goldens too,
   # on the OSes the plan gives them (`wasm_os`: Linux for a change to WebAssembly code).
@@ -486,6 +512,7 @@ jobs:
       vir_identity: ${{ needs.queue-plan.outputs.vir_identity }}
       scope: ${{ !startsWith(matrix.os, 'ubuntu') && needs.queue-plan.outputs.os_scope || 'full' }}
       extra: ${{ needs.queue-plan.outputs.os_extra }}
+      changed: ${{ needs.queue-plan.outputs.changed_tests }}
       wasm_shards: >-
         ${{ contains(fromJSON(needs.queue-plan.outputs.wasm_os), matrix.os)
         && toJSON(fromJSON(needs.queue-plan.outputs.wasm_shards)[matrix.os]) || '[]' }}

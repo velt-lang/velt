@@ -17,6 +17,7 @@ impl FnSites {
         self.grew = false;
         self.sites_grew = false;
         self.quiet.clear();
+        self.target_defs.clear();
         // What this round refuses (`FnCx::proxy_fn_refused`) is this round's.
         self.proxy_refused.clear();
         self.proxy_refused_unknown = false;
@@ -35,6 +36,13 @@ impl FnTypeSeeds {
     /// (`Ctx::without_any_calls`), keeping where `now` (the current seeds) turns a typed proxy's
     /// field errors off.
     pub(in crate::throws) fn without_any_calls(now: &FnTypeSeeds) -> Self {
+        // First only without what sites took by their type alone.
+        if now.any_loose {
+            return FnTypeSeeds {
+                any_loose_off: true,
+                ..Self::proxy_fields_of(now)
+            };
+        }
         FnTypeSeeds {
             any_calls_off: true,
             ..Self::proxy_fields_of(now)
@@ -71,6 +79,7 @@ impl FnTypeSeeds {
     /// Fresh seeds that keep only where `now` turns a typed proxy's field errors off.
     fn proxy_fields_of(now: &FnTypeSeeds) -> Self {
         FnTypeSeeds {
+            any_loose_off: now.any_loose_off,
             proxy_fields_off: now.proxy_fields_off,
             proxy_fields_off_in: now.proxy_fields_off_in.clone(),
             ..Default::default()

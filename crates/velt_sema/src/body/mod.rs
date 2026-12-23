@@ -66,6 +66,7 @@ mod for_in_record;
 mod for_iter;
 mod for_map;
 mod for_map_held;
+mod for_start;
 mod forward_consts;
 mod forward_trials;
 mod frame;
@@ -76,6 +77,7 @@ mod global_narrow;
 mod index_keys;
 mod inline_markers;
 pub(crate) mod iter_helpers;
+pub(crate) mod kept_literals;
 mod key_narrow;
 mod late_consts;
 pub(crate) mod lazy_std;
@@ -116,6 +118,8 @@ pub(crate) mod pure_identity;
 pub(crate) mod pure_init;
 mod readonly_arrays;
 pub(crate) mod recheck;
+mod recheck_parts;
+mod record_writes;
 pub(crate) mod recursion;
 pub(crate) mod returns;
 mod stmt;
@@ -201,6 +205,8 @@ pub(crate) struct LoopCx {
     /// For a `switch`: the narrowing state at each `break` that leaves it, folded into the
     /// scopes open at the `switch` (`switch::case_bodies` joins them).
     pub break_states: Vec<locals::NarrowState>,
+    /// What is known at each `continue` of the loop, where that is asked (`for_start`).
+    pub continue_states: Option<Vec<locals::NarrowState>>,
 }
 
 impl LoopCx {
@@ -350,6 +356,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The span of the callback arrow of a timer call (`setTimeout(() => …, ms)`) that is not
     /// `async`: it is checked as an async arrow (`expr/timer_task.rs`).
     pub void_task: Option<Span>,
+    /// The executor of the `new Promise` being checked, when what it throws adds to the errors
+    /// the promise rejects with (`expr/promise_new.rs`).
+    pub open_executor: Option<Span>,
     /// An arrow whose rest parameter is checked as an ordinary last parameter holding the
     /// packed arguments (`expr/rest_shapes.rs`).
     pub packed_rest: Option<Span>,
@@ -463,6 +472,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// A variable read that a null or truthiness test makes (`if (x)`, `x == null`): it reads
     /// the variable as it is, without the check `checked_narrowed_read` adds.
     pub raw_read: Option<Span>,
+    /// The `for` loops whose start value tells nothing of their variables (`for_start`).
+    pub widened_loops: rustc_hash::FxHashSet<Span>,
     /// The optional chain being checked may give `undefined` for a view of a nothing in a slot
     /// whose type has none (`nothing_slot.rs`): its value is expected where `undefined` fits.
     pub chain_nothing: bool,
@@ -521,6 +532,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// That declaration is a `const`: arms that are plain string literals keep them too
     /// (`const m = c ? "a" : "b"` is `"a" | "b"`; a `let` widens to `string`, as in TypeScript).
     pub kept_plain_arms: bool,
+    /// A conditional in a branch of another, whose expected type is only what the other branch is:
+    /// it may have another (`expr/ternary.rs`).
+    pub soft_cond: Option<Span>,
     /// Checking code under a condition that is `false` while compiling (`false && e`, `true ||
     /// e`, a branch of `false ? a : b` or `if (false)`; a package's `define`, `__DEV__: "false"`,
     /// makes one): it never runs, so what only its compiled code would refuse ("cannot tell")
@@ -628,6 +642,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             open_promise_cast: false,
             kept_arms: None,
             kept_plain_arms: false,
+            soft_cond: None,
             dead: 0,
             in_as_const: false,
             fresh_call: false,
@@ -653,6 +668,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             held_recheck: Vec::new(),
             callee_effects: None,
             void_task: None,
+            open_executor: None,
             packed_rest: None,
             rest_entry: None,
             wrap_entry: None,
@@ -695,6 +711,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             optional_slots: vec![],
             refused_reads: vec![],
             raw_read: None,
+            widened_loops: Default::default(),
             chain_nothing: false,
             test_span: None,
             chain_span: None,

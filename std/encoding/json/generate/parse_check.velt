@@ -150,8 +150,12 @@ function notYet(model: Model, t: Type): string {
   return "";
 }
 
-/** The first part of type `id` that `JSON.parse` cannot decode (`stack`: the types being looked at), or -1. */
-function undecodable(model: Model, id: i64, stack: i64[]): i64 {
+/**
+ * The first part of type `id` that `JSON.parse` cannot decode (`seen`: the types looked at), or -1.
+ * A type is looked at once, however many types refer to it: one seen before was fine or holds this
+ * one, and the search ends at the first that isn't (#5617).
+ */
+function undecodable(model: Model, id: i64, seen: i64[]): i64 {
   const t = model.type(id);
   const k = t.kind;
   if (k == "number" || k == "boolean" || k == "string" || k == "literal" || k == "enum") {
@@ -161,27 +165,27 @@ function undecodable(model: Model, id: i64, stack: i64[]): i64 {
     return -1;
   }
   if (k == "array" || k == "option") {
-    return undecodable(model, t.args[0], stack);
+    return undecodable(model, t.args[0], seen);
   }
-  if (stack.includes(id)) {
+  if (seen.includes(id)) {
     return -1;
   }
-  stack.push(id);
+  seen.push(id);
   let bad: i64 = -1;
   if (k == "tuple") {
-    bad = first(model, t.args, stack);
+    bad = first(model, t.args, seen);
   } else if (k == "record") {
-    bad = undecodable(model, t.args[1], stack);
+    bad = undecodable(model, t.args[1], seen);
   } else if (k == "map") {
-    bad = model.type(t.args[0]).kind == "string" ? undecodable(model, t.args[1], stack) : id;
+    bad = model.type(t.args[0]).kind == "string" ? undecodable(model, t.args[1], seen) : id;
   } else if (k == "union") {
-    bad = unionProblem(model, t).length > 0 ? id : first(model, t.arms, stack);
+    bad = unionProblem(model, t).length > 0 ? id : first(model, t.arms, seen);
   } else if ((k == "object" || k == "struct" || k == "class") && !t.dynamic) {
     if (t.ctorAccess.length > 0 || t.fields.some((f) => f.isPrivate)) {
       bad = id;
     } else {
       for (const f of t.fields) {
-        bad = undecodable(model, f.type, stack);
+        bad = undecodable(model, f.type, seen);
         if (bad >= 0) {
           break;
         }
@@ -190,13 +194,12 @@ function undecodable(model: Model, id: i64, stack: i64[]): i64 {
   } else {
     bad = id;
   }
-  stack.pop();
   return bad;
 }
 
-function first(model: Model, ids: i64[], stack: i64[]): i64 {
+function first(model: Model, ids: i64[], seen: i64[]): i64 {
   for (const a of ids) {
-    const bad = undecodable(model, a, stack);
+    const bad = undecodable(model, a, seen);
     if (bad >= 0) {
       return bad;
     }

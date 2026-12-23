@@ -1,0 +1,2 @@
+as_const_elements_errors.velt:11:19: error: mismatched types
+  = note: expected f64, found string

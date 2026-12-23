@@ -3,7 +3,7 @@
 
 use velt_sema::hir::{AdtKind, Def, DefId, LitValue, TyId, TyKind};
 
-use super::any::{FOUND, TAG_OBJECT};
+use super::any::{FOUND, TAG_FUNCTION, TAG_OBJECT};
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Rvalue, Terminator, Ty};
 
@@ -53,6 +53,11 @@ impl FnLower<'_, '_> {
                     false => format!("{e}[]"),
                 }
             }
+            // `undefined` or `null` alone.
+            TyKind::Option(x, n) if matches!(self.cx.kind(x), TyKind::Never) => match n {
+                velt_sema::hir::Nothing::Both => "null | undefined".to_string(),
+                n => n.word().to_string(),
+            },
             TyKind::Option(x, n) => {
                 let x = self.ts_name(x, open);
                 match x.contains("=>") {
@@ -284,11 +289,26 @@ impl FnLower<'_, '_> {
                 self.any_context_words(),
                 FOUND[k]
             );
+            if let (true, Some(e)) = (k == TAG_FUNCTION as usize, self.fn_errors_name(ty)) {
+                // The two may differ in what they throw alone, which neither name says.
+                msg = format!(
+                    "{}the value is not {an} {want} throws {e} (it is a function of other parameter or result types, or one that throws something else)",
+                    self.any_context_words(),
+                );
+            }
             if k == TAG_OBJECT as usize && self.prelude_record(ty).is_some() {
                 // Node reads any object as a record; Velt's objects of a fixed shape are not one.
                 msg.push_str(": only a Record converts to a Record (an object of a fixed shape does not yet, #1219)");
             }
             self.cast_failed(&msg);
+        }
+    }
+
+    /// What the function type `ty` throws, as its `throws` clause names it (`never`: nothing).
+    fn fn_errors_name(&mut self, ty: TyId) -> Option<String> {
+        match self.cx.kind(ty) {
+            TyKind::FnPtr { throws, .. } => Some(self.any_target_name(throws)),
+            _ => None,
         }
     }
 

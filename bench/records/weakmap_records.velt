@@ -1,0 +1,32 @@
+// Weak map entries whose values are record literals (#379): one that refers back to its key, so
+// that each last release of a key walks the record's values, and one of plain strings.
+//
+//   velt build --release bench/records/weakmap_records.velt -o /tmp/w && /tmp/w
+class Item {
+  constructor(public id: number) {}
+}
+
+function link(refs: WeakMap<Item, Record<string, Item>>, i: number): number {
+  const a = new Item(i);
+  refs.set(a, { self: a, next: new Item(i + 1), prev: new Item(i - 1) });
+  const r = refs.get(a)!;
+  return r["self"].id + r["next"].id - r["prev"].id;
+}
+
+function label(names: WeakMap<Item, Record<string, string>>, i: number): number {
+  const a = new Item(i);
+  names.set(a, { first: "a", second: "bc", third: "def" });
+  return names.get(a)!["second"].length;
+}
+
+function main(): void {
+  const refs = new WeakMap<Item, Record<string, Item>>();
+  const names = new WeakMap<Item, Record<string, string>>();
+  let s = 0;
+  for (let i = 0; i < 100000; i++) {
+    s += link(refs, i) + label(names, i);
+  }
+  console.log(s);
+}
+
+main();

@@ -13,12 +13,15 @@ mod cycles_keys;
 mod cycles_lint;
 mod cycles_scc;
 mod cycles_sites;
+mod dyn_to_any;
 mod kinds;
 mod locks;
 mod module_reach;
 mod notes;
+pub(in crate::lower) mod refs;
 mod replay;
 mod seed;
+mod shapes;
 mod transfers;
 mod tuples;
 mod weak;
@@ -193,6 +196,9 @@ pub(super) struct Boxing {
     /// Record views (#379, record_view.rs): the record types whose values may be views of an
     /// object an `any` held. Empty in a program that converts no `any` to such a record type.
     pub(super) record_views: FxHashSet<TyId>,
+    /// Shaped records (#379, record_shaped.rs): the record types a record literal of the
+    /// program's code builds with a shape. Empty in a program without such literals.
+    pub(super) record_shaped: FxHashSet<TyId>,
     /// Tuple views (#3055, tuple_view.rs): the boxed tuple types whose box may hold a
     /// `TupleView` after the elements. Empty in a program that converts no `any` (nor a
     /// tuple of other element types) to a tuple type.
@@ -214,7 +220,7 @@ pub(super) struct Boxing {
 
 impl Boxing {
     /// The sets of types (not of class hierarchies) the counted types are made of (shape/).
-    pub(super) fn ty_sets(&self) -> [&FxHashSet<TyId>; 14] {
+    pub(super) fn ty_sets(&self) -> [&FxHashSet<TyId>; 15] {
         [
             &self.boxes,
             &self.interior,
@@ -225,6 +231,7 @@ impl Boxing {
             &self.proxy_types,
             &self.array_views,
             &self.record_views,
+            &self.record_shaped,
             &self.tuple_views,
             &self.frozen_arrays,
             &self.lock_values,
@@ -336,6 +343,10 @@ pub(super) struct Facts {
     shares: FxHashSet<TyId>,
     /// `(container, value)`: a borrowed place of type `value` reached through a `container`.
     projections: FxHashSet<(TyId, TyId)>,
+    /// `(container, value)`: a part of type `value` moved out of a `container` that was not
+    /// counted when this pass lowered the move. Out of a counted one, whose other owners still
+    /// see the part, it is a share.
+    parts_out: FxHashSet<(TyId, TyId)>,
     /// Object types compared by identity (`==`, same.rs).
     identity: FxHashSet<TyId>,
     /// `any` values compared by identity (`Boxing::any_identity`).
@@ -442,6 +453,8 @@ pub(super) struct Facts {
     /// Record types an `any` is converted to with `any` values in the program's own code
     /// (record_view.rs).
     pub(super) record_view_targets: FxHashSet<TyId>,
+    /// Record types `recordShapedPut` was lowered for (record_shaped.rs).
+    pub(super) record_shaped_targets: FxHashSet<TyId>,
     /// Tuple types an `any` is converted to in the program's own code (tuple_view.rs).
     pub(super) tuple_view_targets: FxHashSet<TyId>,
     /// Tuple types of the values converted to `any` and then to a view type (tuple_view.rs).
@@ -510,6 +523,7 @@ impl Cx<'_> {
             .extend(self.facts.any_call_keys.iter().cloned());
         next.dyn_to_any
             .extend(self.facts.dyn_to_any.iter().copied());
+        self.close_dyn_to_any(&mut next);
         let dyns = self.facts.identity.iter().copied();
         let dyns: Vec<TyId> = dyns
             .filter(|t| matches!(self.kind(*t), TyKind::Dyn(..)))
@@ -533,6 +547,7 @@ impl Cx<'_> {
         self.close_tuples(&mut next);
         // Before the proxies: a record view's type is not proxiable (`proxiable_in`).
         self.close_record_views(&mut next);
+        self.close_record_shaped(&mut next);
         self.close_proxies(&mut next);
         self.close_array_views(&mut next);
         self.close_tuple_views(&mut next);
@@ -575,6 +590,17 @@ impl Cx<'_> {
                     }
                 }
             }
+            // So does a part moved out of a container this pass counts: found here and not by the
+            // next pass, which would find one level of a chain of kept objects at a time (#5602).
+            // Only where an object type is compared: other programs need no part of theirs
+            // counted for it.
+            if !self.facts.identity.is_empty() {
+                let parts: Vec<(TyId, TyId)> = self.facts.parts_out.iter().copied().collect();
+                let out = parts
+                    .into_iter()
+                    .filter(|(c, _)| self.counted_in(&next, *c));
+                work.extend(out.map(|(_, v)| v).filter(|v| !seen.contains(v)));
+            }
             if work.is_empty() {
                 self.close_transfers(&mut next);
                 self.close_weak(&mut next);
@@ -616,6 +642,12 @@ impl Cx<'_> {
                     self.share_from.entry(p).or_insert(from);
                     work.push(p);
                 }
+            }
+            // Nothing in it to count, but an object type compared by identity may be inside
+            // (`N | null` with `N = { n: number }`): its share is a share of that object too
+            // (#5602).
+            ShareKind::Plain if !self.facts.identity.is_empty() => {
+                work.extend(self.part_types(t));
             }
             _ => {}
         }
@@ -711,6 +743,7 @@ impl Boxing {
             proxy_traced,
             array_views,
             record_views,
+            record_shaped,
             tuple_views,
             frozen_arrays,
             lock_values,

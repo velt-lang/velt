@@ -1,0 +1,30 @@
+// A generic method puts an object of its type parameter in an `any`, in a program whose
+// conversions keep extra keys: not every type such an object has here is one code runs with
+// (#5360).
+type Inner<T> = T extends string ? { s: T } : { v: T };
+
+interface Tagger {
+  tag<T>(x: T): string;
+}
+
+class Holder<P> implements Tagger {
+  p: P;
+  constructor(p: P) {
+    this.p = p;
+  }
+  tag<T>(x: T): string {
+    const w = (typeof x === "string" ? { s: x } : { v: x }) as unknown as Inner<T>;
+    return JSON.stringify(w);
+  }
+}
+
+function make<X>(x: X): Tagger {
+  return new Holder<X[]>([x]);
+}
+
+const u = make("q");
+console.log(u.tag(4), u.tag("w"));
+
+const read = (s: { d?: number }): any => (s as any).head;
+const source: any = { d: 1, head: 2 };
+console.log(read(source));

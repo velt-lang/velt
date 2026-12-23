@@ -198,6 +198,10 @@ impl FnCx<'_, '_> {
         if let (Some(keys), false) = (&keys, complete) {
             self.record_missing_keys(k, keys, &seen, span);
         }
+        // Keys written as names: the literal keeps them in a static shape (record_shaped.rs).
+        if let Some(shaped) = self.shaped_record_literal(k, ty, props, &mut stmts, span) {
+            return shaped;
+        }
         let value = self.mk(H::Local(t, UseMode::Move), ty, span);
         let block = hir::Block {
             stmts,
@@ -237,7 +241,7 @@ impl FnCx<'_, '_> {
         // Where std lacks the hook (a check without a loader), the literal copies as before.
         self.cx
             .hook_fn(&velt_common::std_hooks::HOOKS[index], span)?;
-        let r = ty::Record::of(e.clone());
+        let r = ty::Record::of(self.record_trap_spread(e));
         Some(match defined {
             true => hooks::record_from_spread_defined(vec![], r).check_exp(self, Some(ty), span),
             false => hooks::record_from_spread(vec![], r).check_exp(self, Some(ty), span),
@@ -296,7 +300,11 @@ impl FnCx<'_, '_> {
                     // Only `record_extend` notes its write (`record_call`).
                     own = !nullable && !spread.is_some_and(|t| self.spreads_other_values(t, ty));
                     if spread.is_some_and(|t| self.spreads_other_values(t, ty)) {
-                        let args = [e.clone(), identity_arrow(e.span), identity_arrow(e.span)];
+                        let x = match nullable {
+                            true => self.record_trap_spread_maybe(e, stmts),
+                            false => self.record_trap_spread(e),
+                        };
+                        let args = [x, identity_arrow(e.span), identity_arrow(e.span)];
                         self.record_call(
                             recv,
                             velt_common::std_key!(record_extend_from),
@@ -309,7 +317,11 @@ impl FnCx<'_, '_> {
                         } else {
                             velt_common::std_key!(record_extend)
                         };
-                        self.record_call(recv, m, std::slice::from_ref(e), e.span)
+                        let x = match nullable {
+                            true => self.record_trap_spread_maybe(e, stmts),
+                            false => self.record_trap_spread(e),
+                        };
+                        self.record_call(recv, m, std::slice::from_ref(&x), e.span)
                     }
                 }
                 ast::ObjectProp::KeyValue(name, _) | ast::ObjectProp::Shorthand(name) => {

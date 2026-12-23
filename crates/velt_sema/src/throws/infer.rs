@@ -68,6 +68,9 @@ fn infer_fns(cx: &mut Ctx, fns: &[DefId]) {
     }
     cx.note_any_generators();
     cx.record_recursion_hints(fns);
+    if cx.make_std_known {
+        crate::std_known::make(cx, fns);
+    }
 }
 
 /// The error types of `fns` as a fixpoint; the dispatch groups they were found with.
@@ -462,7 +465,7 @@ fn src_final_in(cx: &mut Ctx, s: &ThrowSrc, visited: &mut InitsSeen) -> Option<T
 
 /// What a call through slot `slot` of `iface`, written without a `throws` clause, throws (in
 /// the interface's terms): its group's error type.
-pub(super) fn slot_group_final(cx: &mut Ctx, iface: DefId, slot: u32) -> Option<TyId> {
+pub(crate) fn slot_group_final(cx: &mut Ctx, iface: DefId, slot: u32) -> Option<TyId> {
     let groups = cx.throw_groups();
     let member = groups
         .slot_group(iface, slot)

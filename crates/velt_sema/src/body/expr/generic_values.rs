@@ -465,6 +465,7 @@ impl FnCx<'_, '_> {
         if let Some((_, g)) = values.iter().find(|(k, _)| *k == key) {
             return Some(*g);
         }
+        let once = crate::body::recheck::Once::start(self.cx);
         let info = GlobalInfo {
             weak: false,
             name: format!("{name}#value"),
@@ -505,6 +506,7 @@ impl FnCx<'_, '_> {
             info.init = Some(init);
             info.state = BodyState::Done;
         }
+        once.done(self.cx);
         Some(g)
     }
 

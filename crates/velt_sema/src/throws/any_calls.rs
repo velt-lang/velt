@@ -39,27 +39,32 @@ use crate::hir::{self, TyId, TyKind};
 
 /// How many types the search looks at, at most: a program past it counts as converting a
 /// throwing function (a call through `any` throws `any`, which is always sound).
-pub(super) const MAX_TYPES: usize = 1 << 14;
+pub(crate) const MAX_TYPES: usize = 1 << 14;
 
 /// How many generic classes and object types deep the search follows fields and methods, at
 /// most, with the type arguments of each: a method of `Box<T>` that returns a `Box<{ value: T }>` makes a
 /// deeper type at each step, and each costs more to make (#4883). A program past it counts as
 /// [`MAX_TYPES`] does.
-pub(super) const MAX_NESTING: u32 = 64;
+pub(crate) const MAX_NESTING: u32 = 64;
 
 /// How large, written out, a type the search reaches may be ([`larger_than`]): a method of
 /// `T<X>` that returns a `T<[X, X]>`, `T<[X, X, X]>` or `T<{ a: X; b: X }>` multiplies its type
 /// at each step, and the walks over a type's parts (substitution's canonical object types, which
 /// are named by their written form; `has_error`) take time in its written-out size (#4906). A
 /// program past it counts as [`MAX_TYPES`] does.
-pub(super) const MAX_TYPE_SIZE: usize = 1 << 12;
+pub(crate) const MAX_TYPE_SIZE: usize = 1 << 12;
 
 /// Is `t`, written out, made of more than `most` types? Its parts are its type arguments,
 /// elements and payloads, and an object type's fields (an object type made by substitution holds
 /// its parts there, `{ a: X; b: X }` at a deeper `X`). Each type is measured once, so the count
 /// costs a visit per distinct type, however often a part appears; a type that reaches itself
 /// (a recursive object type) counts no more through itself.
-pub(super) fn larger_than(cx: &Ctx, t: TyId, most: usize) -> bool {
+pub(crate) fn larger_than(cx: &Ctx, t: TyId, most: usize) -> bool {
+    type_size(cx, t, most) > most
+}
+
+/// How many types `t`, written out, is made of ([`larger_than`]); `most + 1` for one of more.
+pub(crate) fn type_size(cx: &Ctx, t: TyId, most: usize) -> usize {
     fn size(cx: &Ctx, t: TyId, most: usize, memo: &mut FxHashMap<TyId, usize>) -> usize {
         if let Some(&s) = memo.get(&t) {
             return s;
@@ -83,7 +88,7 @@ pub(super) fn larger_than(cx: &Ctx, t: TyId, most: usize) -> bool {
         memo.insert(t, s);
         s
     }
-    size(cx, t, most, &mut FxHashMap::default()) > most
+    size(cx, t, most, &mut FxHashMap::default())
 }
 
 impl FnCx<'_, '_> {
@@ -120,7 +125,7 @@ impl FnCx<'_, '_> {
             if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
                 self.cx.glue_bodies.insert(d);
             }
-            // In a closure whose function type allows no `any` error, the error leaves only to
+            // In a closure whose function type can take no `any` error, the error leaves only to
             // a `catch` in it; else it is reported as uncaught where it is thrown, as in a
             // program that converts no throwing function (`any_threw_check`): such a closure
             // compiles as it does there.
@@ -140,7 +145,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Does the error type `t` a closure is checked against leave out `any` (a function type
-    /// written without `throws`, whose inferred errors can't include it, or one whose `throws`
+    /// written without `throws`, before its inferred errors include it, or one whose `throws`
     /// names other types)?
     pub(crate) fn allows_no_any(&mut self, t: TyId) -> bool {
         let Some(any) = self.cx.any_type() else {
@@ -151,6 +156,14 @@ impl FnCx<'_, '_> {
             return false;
         }
         self.cx.error_outside(Some(t), Some(any)).is_some()
+    }
+}
+
+impl super::FnSites {
+    /// Does user code call through `any`, or take a promise out of one, whose `await` then
+    /// throws what the promise rejects with?
+    fn uses_any(&self) -> bool {
+        self.any_calls || self.any_promises
     }
 }
 
@@ -180,7 +193,7 @@ impl Ctx<'_> {
         // code calls through `any`, no call throws: a program that never does is not flagged.
         let looking = s.any_now.deciding;
         let new = s.any_now.held.len() > s.any_now.tried;
-        if !looking && !s.seeds.no_early && s.any_calls && new {
+        if !looking && !s.seeds.no_early && s.uses_any() && new {
             let new = s.any_now.held[s.any_now.tried..].to_vec();
             self.fn_sites.any_now.tried = self.fn_sites.any_now.held.len();
             self.fn_sites.any_now.deciding = true;
@@ -312,7 +325,7 @@ impl Ctx<'_> {
         if again {
             crate::timings::mark("mark: any_calls started over without the flag");
         }
-        again.then(|| super::FnTypeSeeds::without_any_calls(&sites.seeds))
+        again.then(|| super::FnTypeSeeds::without_any_calls(&sites.found))
     }
 }
 
@@ -333,7 +346,7 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
         return false;
     }
     // A program whose own code calls nothing through `any` is not flagged, whatever it converts.
-    let throwing = sites.any_calls && {
+    let throwing = sites.uses_any() && {
         let held = crate::any_iface_sites::held_types(cx);
         holds_throwing(cx, &held, false)
     };
@@ -413,7 +426,7 @@ impl Before {
     pub(super) fn save(cx: &Ctx) -> Option<Before> {
         let s = &cx.fn_sites;
         let plain = !s.seeds.any_calls_off && !s.seeds.any_calls_throw && !s.any_now.flagged;
-        if !plain || !s.any_calls || s.any_now.dead || s.grew || cx.units {
+        if !plain || !s.uses_any() || s.any_now.dead || s.grew || cx.units {
             return None;
         }
         Some(Before {
@@ -472,6 +485,13 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
                     return true;
                 }
                 todo.push(cx.fn_info(*d).ret);
+            }
+            // A promise that rejects, in a program that takes one out of an `any`: awaiting it
+            // throws there (`Ctx::seed_any_promise`).
+            &TyKind::Promise(_, e) if cx.fn_sites.any_promises => {
+                if known_throwing(cx, Some(e), now) {
+                    return true;
+                }
             }
             // A generator runs the program's body: held as `any`, it throws only when the program
             // can reach its methods through `any` and one of them may throw (`generator_throws`).
@@ -557,7 +577,7 @@ fn defaults_throw(cx: &mut Ctx, m: hir::DefId, now: bool) -> bool {
 
 /// Is `d` a class or struct of the standard library (not an object type, `AdtKind::Anon`, nor a
 /// union)?
-pub(super) fn std_class(cx: &Ctx, d: hir::DefId) -> bool {
+pub(crate) fn std_class(cx: &Ctx, d: hir::DefId) -> bool {
     let class = cx
         .adt(d)
         .is_some_and(|a| !matches!(a.kind, hir::AdtKind::Anon));

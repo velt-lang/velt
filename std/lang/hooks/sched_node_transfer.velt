@@ -21,7 +21,9 @@ import * as shh from "./sched_share_hand";
 import * as so from "./sched_share_off";
 import * as lf from "./sched_share_leaf";
 import * as ls from "./sched_share_listed";
+import * as t from "./sched_task";
 import * as lt from "./sched_task_lost";
+import * as wk from "./sched_wake";
 
 /** A node's flag: its owner handed it to another task, which claims its result. */
 export const HANDED_OVER: u32 = 2048;
@@ -154,9 +156,18 @@ export function finished(n: usize, task: usize): void {
   }
 }
 
-/** `finished` for node `n` (flags `fl`) that was handed over. */
+/**
+ * `finished` for node `n` (flags `fl`) that was handed over. What this thread printed is published
+ * first, as before a wake (sched_wake.velt `schedule`): the other task may find the promise
+ * settled without a wake, on another worker while this poll still runs, and what it prints then
+ * comes after (#5575).
+ */
 @noInline
 function finishedRare(n: usize, fl: u32): void {
+  const w = t.here();
+  if (w !== 0 && m.ld32(w + t.E_SOLO) === 0) {
+    wk.publishPrinted(w);
+  }
   if ((fl & (HANDED_OVER | nd.PANICKED | nd.DETACHED)) === HANDED_OVER) {
     transferResult(n);
   }

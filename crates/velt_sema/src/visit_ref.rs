@@ -127,11 +127,15 @@ pub(crate) fn expr<V: Visit + ?Sized>(e: &Expr, v: &mut V) {
             expr(els, v);
         }
         E::Block(b) => block(b, v),
-        E::AdtLit { fields: xs, .. }
-        | E::Variant { args: xs, .. }
-        | E::ArrayLit(xs)
-        | E::Tuple(xs)
-        | E::New { args: xs, .. } => xs.iter().for_each(|a| expr(a, v)),
+        E::AdtLit { fields, spread, .. } => {
+            fields.iter().for_each(|a| expr(a, v));
+            if let Some(s) = spread {
+                s.sources.iter().for_each(|l| v.local(*l));
+            }
+        }
+        E::Variant { args: xs, .. } | E::ArrayLit(xs) | E::Tuple(xs) | E::New { args: xs, .. } => {
+            xs.iter().for_each(|a| expr(a, v))
+        }
         E::Match { scrutinee, arms } => {
             expr(scrutinee, v);
             for a in arms {

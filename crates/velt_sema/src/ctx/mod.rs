@@ -123,6 +123,10 @@ pub(crate) struct Ctx<'m> {
     /// (`body::expr::checked_key`): the key's error is the site's only one.
     pub bad_key_sites: Vec<(velt_common::Span, velt_common::Span)>,
     pub extensions: Vec<Extension>,
+    /// What the check has of std's functions without their bodies, and whether it is the check
+    /// of all of std that finds it (`crate::std_known`).
+    pub(crate) std_known: crate::std_known::Applied,
+    pub(crate) make_std_known: bool,
     /// Method lookup through `extend` blocks (`extension_lookup.rs`).
     pub(crate) ext_lookup: extension_lookup::ExtensionLookup,
     pub impls: Vec<ImplDef>,
@@ -174,6 +178,10 @@ pub(crate) struct Ctx<'m> {
     /// lowering. Apart from [`Self::readonly_twins`], which other conversions take as one type
     /// in both directions: only `readonly_nested` converts between these, in one direction.
     pub array_twins: FxHashMap<DefId, DefId>,
+    /// What `crate::readonly::erase` replaced, once it ran.
+    pub erasure: Option<crate::readonly::Erasure>,
+    /// The entries of generic methods called through `any` (`crate::any_defaults::method_calls`).
+    pub any_generic_entries: FxHashMap<DefId, DefId>,
     /// The last answer of `key_order_seen::observed`, with the sizes it was computed at.
     pub(crate) key_order_seen: Option<(
         (usize, usize, usize, usize),
@@ -280,6 +288,10 @@ pub(crate) struct Ctx<'m> {
     /// `[Symbol.toPrimitive]`, `toJSON`, inspect) of theirs, a base's or a subclass's: found by
     /// `ownership::exclusive` (runs_code.rs) for it and for lowering.
     pub runs_code: FxHashSet<DefId>,
+    /// `runs_code`, and the functions that may run a known one changing a param it only borrows,
+    /// which another param of its caller may be too: `hir::Program::runs_code`, for lowering only
+    /// (no check refuses a program for them).
+    pub reaches_writes: FxHashSet<DefId>,
     pub hooked_classes: FxHashSet<DefId>,
     pub glue_bodies: FxHashSet<DefId>, // `hir::Program::glue_bodies` (body/expr/object_own.rs)
     pub replaced_unions: FxHashSet<DefId>, // union defs readonly erasure replaced (union_layouts)

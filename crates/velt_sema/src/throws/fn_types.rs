@@ -88,6 +88,10 @@ pub(crate) struct FnTypeSeeds {
     /// A check that found the flag while bodies were checked, and the program converting no
     /// throwing function after all: this one finds it after inference only (`Ctx::any_calls_now`).
     pub(super) no_early: bool,
+    /// Sites took `any`'s errors by their type alone (`Ctx::seed_loose_promises`).
+    pub(super) any_loose: bool,
+    /// No site does: a check in which some did has errors (`Ctx::without_any_calls`).
+    pub(super) any_loose_off: bool,
     /// A value the program converts to `any` may hold a generator (`Ctx::any_generators`): an
     /// array pattern on an `any` takes a generator's values one at a time through std's
     /// `AnyTake` (`body/any_take.rs`). Without it, one known only after inference, the pattern
@@ -136,6 +140,9 @@ pub(crate) struct FnSites {
     /// Every site resolved, with its type (in its own generic context).
     pub(super) sites: Vec<(Span, TyId)>,
     seen: FxHashSet<(Span, TyId)>,
+    /// The types of `sites`, and those of them written with type parameters.
+    site_types: FxHashSet<TyId>,
+    generic_sites: Vec<TyId>,
     /// The sites resolved while a written union's member is (`Ctx::join_site_twins`).
     pub(super) resolving: Option<Vec<Span>>,
     /// `sites` by file, as indices into it.
@@ -150,6 +157,14 @@ pub(crate) struct FnSites {
     pub(super) var_values: FxHashSet<TyId>,
     /// A user module calls through `any` (`throws::any_calls`).
     pub(crate) any_calls: bool,
+    /// A user module converts an `any` to a promise type (`Ctx::seed_any_promise`).
+    pub(crate) any_promises: bool,
+    /// The promise types an `any` was converted to where no site is known, with the closure
+    /// whose `return` it was, if one (`Ctx::seed_loose_promises`).
+    pub(super) any_loose: Vec<(Option<Span>, TyId)>,
+    /// The closures whose rejections reached the site they were stored into
+    /// (`Ctx::bind_stored_fn`).
+    pub(super) any_bound: FxHashSet<Span>,
     /// A user body counted a typed proxy's field read as throwing (`FnCx::proxy_field_src`).
     pub(crate) proxy_fields: bool,
     /// The functions (by declaration span) refused as values where a function type allows no
@@ -238,6 +253,11 @@ pub(crate) struct FnSites {
     /// The site each closure was created for by the variable of the function type it was
     /// checked against: exact where spans are shared (a signature's adapters, #3033).
     pub(super) closure_defs: FxHashMap<DefId, Span>,
+    /// The closures behind each of `found.closure_targets`, by the closures' span and the site:
+    /// a target whose closures were all made by checks that are undone goes with them.
+    pub(super) target_defs: FxHashMap<(Span, Span), FxHashSet<DefId>>,
+    /// The closures that also stand for those made at other spans (`Ctx::note_shared_closure`).
+    pub(super) shared_closures: FxHashMap<Span, Vec<Span>>,
     /// The closures that end in a rest parameter (`(...args) => …`): their function types do.
     pub rest_closures: FxHashSet<DefId>,
     /// Where the values of each site are stored (an argument read from a parameter), so what
@@ -564,6 +584,9 @@ impl Ctx<'_> {
         if self.fn_sites.seen.insert((span, t)) {
             let i = self.fn_sites.sites.len();
             self.fn_sites.sites.push((span, t));
+            if self.fn_sites.site_types.insert(t) && self.has_type_params(t) {
+                self.fn_sites.generic_sites.push(t);
+            }
             self.fn_sites.by_file.entry(span.file).or_default().push(i);
         }
     }

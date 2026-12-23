@@ -337,9 +337,14 @@ impl Loader<'_, '_> {
         let is_std = matches!(origin, Origin::Std(_));
         self.warn_old_extension(file, path, &origin);
         let plain_ts = vpm::sources::is_plain_ts(path);
+        // A std function body nothing before the type check reads is kept encoded until the
+        // check reaches it (#5249).
+        let mut lazy_bodies = Default::default();
         let mut ast = if is_std {
             let on_disk = !self.overlay.contains_key(&key);
-            self.parse_std(path, file, plain_ts, on_disk)
+            let (ast, lazy) = self.parse_std(path, file, plain_ts, on_disk);
+            lazy_bodies = lazy;
+            ast
         } else {
             self.ambient.read_declarations(self.sm, path);
             let opts = velt_syntax::ParseOptions {
@@ -361,12 +366,6 @@ impl Loader<'_, '_> {
         if is_std {
             import_meta::no_suppressed_error(&mut ast);
         }
-        // A std function body nothing before the type check reads is kept encoded until the
-        // check reaches it (#5249).
-        let lazy_bodies = match is_std && !self.opts.full_std_bodies && lazy_std_bodies() {
-            true => velt_sema::lazy_bodies::keep_lazy(&mut ast, file),
-            false => Default::default(),
-        };
         let index = self.modules.len();
         self.by_file.insert(key, index);
         self.modules.push(SourceModule {
