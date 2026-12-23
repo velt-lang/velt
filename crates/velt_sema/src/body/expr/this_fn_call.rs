@@ -48,6 +48,12 @@ impl FnCx<'_, '_> {
         {
             return false;
         }
+        // `o["m"](x)` of an `any` is `o.m(x)` (`FnCx::call`), whose slot passes the object.
+        if let (ast::ExprKind::Index { object, index, .. }, false) = (&callee.kind, optional) {
+            if self.literal_dynamic_key(object, index).is_some() {
+                return false;
+            }
+        }
         self.this_fn_member(callee, optional).is_some()
     }
 

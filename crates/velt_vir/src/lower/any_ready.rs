@@ -53,9 +53,9 @@ impl FnLower<'_, '_> {
         if f.generics as usize != targs.len() || f.is_generator {
             return None;
         }
-        // An async method takes `this` owned (its promise keeps it): glue passes a share of a
+        // A method whose promise or closure keeps `this` takes it owned: glue passes a share of a
         // class object (`invoke_ready`). Another owned `this` is not called from glue.
-        let owned_class = f.is_async && self.cx.is_class(owner);
+        let owned_class = self.cx.is_class(owner);
         if f.params
             .first()
             .is_none_or(|p| p.mode == PassMode::Owned && !owned_class)
@@ -238,7 +238,7 @@ impl FnLower<'_, '_> {
         let owned_this = f
             .params
             .first()
-            .filter(|p| f.is_async && p.mode == PassMode::Owned)
+            .filter(|p| p.mode == PassMode::Owned && self.cx.is_class(p.ty))
             .map(|p| p.ty);
         // Glue has no source location: a standard-library method it calls (a proxy's `__keys`)
         // reports none either, rather than its own line in the prelude.
@@ -250,8 +250,8 @@ impl FnLower<'_, '_> {
             )),
             _ => self.cx.func_for(r.def, r.targs.clone()),
         };
-        // An async method's owned `this` (`ready_with`): a share of the class object the `any`
-        // holds, which the method's promise keeps.
+        // An owned `this` (`ready_with`): a share of the class object the `any` holds, which the
+        // method's promise or closure keeps.
         let this = match owned_this {
             Some(t) => {
                 let t = self.cx.subst(t, &r.targs);

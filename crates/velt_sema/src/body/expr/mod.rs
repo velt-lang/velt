@@ -244,6 +244,7 @@ pub(crate) mod object_keys;
 mod object_method;
 mod object_own;
 mod object_prototypes;
+mod object_test;
 mod object_text;
 mod object_view_cast;
 mod operator_assign;

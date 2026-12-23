@@ -168,6 +168,19 @@ impl FnCx<'_, '_> {
                 };
                 self.member_call(object, &prop, *optional, type_args, args, exp, span)
             }
+            // `x["m"](…)` of a dynamic `x`: the member call `x.m(…)`.
+            ast::ExprKind::Index {
+                object,
+                index,
+                more,
+                optional,
+            } if more.is_empty() && self.literal_dynamic_key(object, index).is_some() => {
+                let prop = ast::Ident {
+                    name: self.literal_dynamic_key(object, index).unwrap_or_default(),
+                    span: index.span,
+                };
+                self.member_call(object, &prop, *optional, type_args, args, exp, span)
+            }
             _ => {
                 let f = match &callee.kind {
                     ast::ExprKind::Paren(inner) => self.immediate_closure(inner),
@@ -178,6 +191,20 @@ impl FnCx<'_, '_> {
                 self.call_value_with(f, type_args, args, exp, span)
             }
         }
+    }
+
+    /// The string literal `index` as the key of `object`, a variable or a path of fields of type
+    /// `any`.
+    pub(super) fn literal_dynamic_key(
+        &mut self,
+        object: &ast::Expr,
+        index: &ast::Expr,
+    ) -> Option<String> {
+        let ast::ExprKind::Lit(ast::Lit::Str(key)) = &index.kind else {
+            return None;
+        };
+        let t = self.peek_ty(object)?;
+        (self.cx.dynamic(t) == Some(crate::any::Dynamic::Any)).then(|| key.clone())
     }
 
     /// Is this `it.return(v)` with one argument on a generator or an iterator of the prelude:

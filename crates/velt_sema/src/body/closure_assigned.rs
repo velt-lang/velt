@@ -17,6 +17,7 @@ use velt_syntax::ast;
 
 use super::narrow::Fact;
 use super::FnCx;
+use crate::any::Dynamic;
 use crate::hir::LocalId;
 
 /// A fact not assumed because a closure assigns its variable: the note for errors at the reads
@@ -353,7 +354,7 @@ fn copy_name(hint: &str, name: &str) -> String {
 
 impl FnCx<'_, '_> {
     /// Is `let name: T;` (`ann`, without an initializer) a variable a closure assigns, whose
-    /// type does not hold `undefined`? JavaScript reads `undefined` from it until it is
+    /// type does not hold `undefined` (as `any` and `unknown` do)? JavaScript reads `undefined` from it until it is
     /// assigned, and TypeScript does not check reads in closures (nor `x!`) for that; Velt holds
     /// it as a `T | undefined` that starts `undefined` and checks each read
     /// ([`Self::late_let_read`]).
@@ -370,6 +371,7 @@ impl FnCx<'_, '_> {
             && !self.cx.ty.is_bottom(t)
             && t != self.cx.ty.unit
             && !self.cx.ty.nothing_of(t).is_some_and(|n| n.has_undefined())
+            && !matches!(self.cx.dynamic(t), Some(Dynamic::Any | Dynamic::Unknown))
             && self.f.closure_assigned.contains_key(&name.name)
     }
 

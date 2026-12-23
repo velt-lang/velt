@@ -410,7 +410,16 @@ impl FnCx<'_, '_> {
             let pred = |cx: &crate::ctx::Ctx, t: TyId| cx.ty.promise_payload(t).is_some();
             return self.split_facts(l, nullable, u, &pred, false);
         }
+        if self.is_function_ctor(ty) {
+            return self.typeof_facts(e, "function");
+        }
         match self.instanceof_class_quiet(ty) {
+            Some(class) if self.cx.is_object_class(class) => {
+                let Some((l, nullable, u)) = self.local_with_members(e) else {
+                    return (vec![], vec![]);
+                };
+                self.split_facts(l, nullable, u, &|cx, t| cx.is_object_ty(t), false)
+            }
             Some(class) => self.class_facts(e, class),
             None => self.dom_or_ctor_facts(e, ty),
         }

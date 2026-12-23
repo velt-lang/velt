@@ -68,6 +68,7 @@ impl FnCx<'_, '_> {
                 return h;
             }
             // Read (and cleared) by `type_assertion` before it checks `expr`.
+            let target = self.open_element_errors(expr, ty, target);
             self.open_promise_cast = super::any_promise_cast::rejects_anything(ty);
             return self.type_assertion(expr, target, want, span);
         }
