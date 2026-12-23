@@ -34,7 +34,9 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use super::accessor_rmw::{block, stmt, RECEIVER};
-use super::assign_paths::{is_hoisted, is_literal, is_plain_path, is_pure_value, pure_indexes};
+use super::assign_paths::{
+    fixed_indexes, is_hoisted, is_literal, is_plain_path, is_pure_value, pure_indexes,
+};
 use super::member_keys::member_view;
 use super::setters::synth;
 use crate::body::{FnCx, LocalKind, Want};
@@ -516,13 +518,15 @@ impl FnCx<'_, '_> {
         let mut stmts = vec![];
         self.push_scope();
         // The target is read again after the assignment: it reads the slot written only when
-        // no right-hand side or other index changed a variable index meanwhile.
+        // no right-hand side or other index changed a variable index meanwhile, nor the write
+        // itself an index that is read from an object (`q[q.length] = v`).
         let h = Hoist {
             strict: true,
-            all: !is_pure_value(value) || !pure_indexes(t),
+            all: !is_pure_value(value) || !pure_indexes(t) || !fixed_indexes(t),
             own: true,
         };
         let t = self.bind_narrowed_object(t.clone(), value, &mut stmts);
+        let t = self.bind_replaceable(t, value, &mut stmts);
         let t = self.hoist(&t, true, h, &mut stmts);
         let (a, valued) = self.assign_as(op, &t, value, true, span);
         let (unit, ty) = (self.cx.ty.unit, a.ty);
@@ -693,7 +697,8 @@ impl FnCx<'_, '_> {
     /// `let <iface hoisted k> = e` (appended to `stmts`), named by the result.
     pub(super) fn bind_hoisted(&mut self, e: &ast::Expr, stmts: &mut Vec<hir::Stmt>) -> ast::Expr {
         let h = self.expr(e, None, Want::Move);
-        let name = format!("<iface hoisted {}>", stmts.len());
+        // Apart from every other in the function: a target bound twice, by nested calls, names both.
+        let name = format!("<iface hoisted {}>", self.f.locals.len());
         let (ty, span) = (h.ty, h.span);
         let l = self.new_local(&name, ty, true, span, LocalKind::Temp);
         let scope = self.f.scopes.last_mut().expect("ICE: no scope");
