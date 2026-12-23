@@ -63,6 +63,7 @@ mod callback_sig;
 mod callback_wrap;
 mod cast_errors;
 mod cast_member;
+mod cast_member_held;
 mod cast_null;
 mod chain;
 mod class_bound;
@@ -112,6 +113,7 @@ mod dynamic_narrow;
 mod dynamic_optional;
 mod dynamic_relational;
 mod dynamic_rmw;
+mod dynamic_same_fn;
 mod dynamic_whole;
 mod dynamic_write;
 mod dynamic_write_views;
@@ -132,6 +134,7 @@ mod storage_floats;
 mod to_primitive_text;
 pub(crate) use dynamic_arith::TAG_NUMBER;
 pub(crate) use env_globals::NODE_GLOBALS;
+pub(crate) use overload_any::OverloadAny;
 pub(crate) use primitive_statics::primitive_this;
 pub(crate) use printable::note_printable;
 mod array_view_cast;
@@ -148,6 +151,7 @@ mod eval_effects;
 mod fn_array;
 mod fn_bind;
 mod fn_casts;
+mod fn_refs;
 mod fn_shape;
 mod fn_union_call;
 mod fn_widen;
@@ -267,8 +271,10 @@ mod ops;
 mod optional_chain;
 mod optional_fn_call;
 mod ordering;
+mod overload_any;
 mod overload_arg;
 mod overload_call;
+mod overload_parts;
 mod param_member;
 mod per_use;
 mod primitive_statics;
@@ -323,6 +329,7 @@ mod spread_cond;
 mod spread_optional;
 mod spread_param;
 mod spread_posts;
+mod spread_proxy;
 mod spread_reads;
 pub(crate) mod static_copy;
 mod struct_lit_removed;
@@ -403,6 +410,18 @@ impl FnCx<'_, '_> {
             Some(h) => h,
             None => self.expr(e, Some(exp), want),
         };
+        self.coerce(h, exp)
+    }
+
+    /// [`Self::expr_coerce`] of the first value of a variable of type `exp`, which narrows it.
+    pub(crate) fn initial_value(&mut self, e: &ast::Expr, exp: TyId) -> hir::Expr {
+        // (`adapted_fn_value` and `or_cast_null` have no call of an overloaded function.)
+        let call = matches!(e.kind, ast::ExprKind::Call { .. } | ast::ExprKind::Await(_));
+        if !call || !self.narrows_when_stored(exp) {
+            return self.expr_coerce(e, exp, Want::Move);
+        }
+        let h = self.expr(e, Some(exp), Want::Move);
+        let h = self.stored_overload(h, exp);
         self.coerce(h, exp)
     }
 

@@ -174,7 +174,7 @@ impl FnLower<'_, '_> {
         desc: &Operand,
         access: impl FnOnce(&mut Self, vir::Local, TyId),
     ) {
-        let (Some(pty), Some(imp)) = (self.cx.prelude_proxy_ty(), self.cx.hir.any_impl) else {
+        let (Some(pty), Some(imp)) = (self.cx.prelude_proxy_ty(), self.cx.hir.any_impl()) else {
             return self.key_any_stop(SYM_PLAIN);
         };
         if self.dead() {

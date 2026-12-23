@@ -48,7 +48,7 @@ impl Cx<'_> {
         if let Some(b) = self.lay.adapters {
             return b;
         }
-        let b = self.hir.impls.iter().any(|i| self.is_adapter(i.ty));
+        let b = self.hir.all_impls().iter().any(|i| self.is_adapter(i.ty));
         self.lay.adapters = Some(b);
         b
     }
@@ -58,7 +58,7 @@ impl Cx<'_> {
     fn note_wrapped_identity(&mut self) {
         let wrapped: Vec<TyId> = self
             .hir
-            .impls
+            .all_impls()
             .iter()
             .filter(|i| self.is_adapter(i.ty))
             .filter_map(|i| match self.kind(i.ty) {
