@@ -120,7 +120,7 @@ fn collect_sources(f: DefId, e: &Expr, copies: &[(Span, TyId)], out: &mut Vec<St
 }
 
 /// The locals a pattern binds.
-fn bindings(p: &Pat, out: &mut Vec<LocalId>) {
+pub(crate) fn bindings(p: &Pat, out: &mut Vec<LocalId>) {
     match &p.kind {
         PatKind::Binding(l, _) => out.push(*l),
         PatKind::Variant { args: ps, .. } | PatKind::Tuple(ps) | PatKind::Or(ps) => {

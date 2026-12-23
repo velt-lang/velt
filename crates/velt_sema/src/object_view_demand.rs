@@ -11,12 +11,15 @@
 //! `crate::rounds`). A program none is accepted in is never checked so: it stays the program it
 //! is without views, down to the std modules it loads.
 
+use rustc_hash::FxHashSet;
+
 use velt_common::std_hooks::{hook_index, HOOKS};
 use velt_common::Span;
 
 use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::hir::{self, Callee, DefId, ExprKind as H, Intrinsic, TyId, TyKind, TyOp};
+use crate::object_copies::{holds_by, related};
 
 /// The global module that declares `Proxy`.
 pub(crate) const PROXY_GLOBAL: &str = "std/prelude/global/proxy";
@@ -27,9 +30,12 @@ pub(crate) struct Views {
     /// The object types dynamic values are cast to (`FnCx::note_view_cast`).
     pub targets: Vec<TyId>,
     /// The object types the elements of an array, a tuple or a record are converted to. Reading
-    /// one through a view costs more than its copy, so a pair is a view only where the program
-    /// writes a field of either (`Ctx::element_pairs`).
+    /// one through a view costs more than its copy, so a pair is a view only where a write may
+    /// reach such an element (`Ctx::element_pairs`).
     pub elements: Vec<TyId>,
+    /// The type and the field's name, as in `writes`, of those writes
+    /// (`crate::element_flow::element_writes`).
+    pub element_writes: Vec<(Option<TyId>, String)>,
     /// A cast's type, or its value's, mentions type parameters (`u as Box<T>`, `a as A & B`,
     /// `v as Holder` of a `v: T`): what it becomes is found where its function is instantiated.
     pub generic: bool,
@@ -91,7 +97,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, elements, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
+    Views { targets, elements, element_writes, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -164,31 +170,19 @@ impl Ctx<'_> {
         }
     }
 
-    /// The pairs of `sources` and the types elements are converted to (`Views::elements`) of
-    /// which the program writes a field both have, of an object of either type, through an
-    /// interface or through `any`: only then can it tell the object from a copy by its fields.
+    /// The pairs of `sources` and the types elements are converted to (`Views::elements`) that a
+    /// write to an element, or to an object within one, tells from copies: only then is a view
+    /// made.
     pub(crate) fn element_pairs(&mut self, sources: &[TyId]) -> Vec<(TyId, TyId)> {
         let views = &self.object_impls.views;
-        let (elements, writes) = (views.elements.clone(), views.writes.clone());
+        let (elements, writes) = (views.elements.clone(), views.element_writes.clone());
         let mut out = vec![];
         for t in elements {
             if self.declared_by_std(t) {
                 continue;
             }
-            let names = self.field_names(t);
-            let hits: Vec<_> = (writes.iter())
-                .filter(|(_, name, _)| name.is_empty() || names.contains(name))
-                .collect();
-            if hits.is_empty() {
-                continue;
-            }
             for &s in sources {
-                let written = hits.iter().any(|(at, ..)| {
-                    at.is_none_or(|a| {
-                        crate::object_copies::related(self, a, t)
-                            || crate::object_copies::related(self, a, s)
-                    })
-                });
+                let written = [t, s].into_iter().any(|x| self.holds_written(x, &writes));
                 if written {
                     out.push((s, t));
                 }
@@ -197,14 +191,16 @@ impl Ctx<'_> {
         out
     }
 
-    /// The names of the fields of object type `t`.
-    fn field_names(&self, t: TyId) -> Vec<String> {
-        match *self.ty.kind(t) {
-            TyKind::Adt(d, _) => (self.adt(d).into_iter())
-                .flat_map(|a| a.fields.iter().map(|f| f.name.clone()))
-                .collect(),
-            _ => vec![],
-        }
+    /// Does an object of type `t`, or one within it, have a field one of `writes` names, of an
+    /// object of its type, through an interface or through `any`?
+    fn holds_written(&mut self, t: TyId, writes: &[(Option<TyId>, String)]) -> bool {
+        let mut is = |cx: &mut Ctx, x: TyId| {
+            writes.iter().any(|(at, name)| match at {
+                Some(a) => related(cx, *a, x),
+                None => cx.is_object_type(x) && (name.is_empty() || cx.has_field(x, name)),
+            })
+        };
+        !writes.is_empty() && holds_by(self, t, &mut is, &mut FxHashSet::default())
     }
 
     /// Is `t` a type a view can be made at: an object type (an anonymous one or a field-only
