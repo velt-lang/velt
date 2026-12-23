@@ -57,6 +57,9 @@ pub(super) fn check_fn(t: &Tables, input: &FnInput) -> FnChecked {
         escaping: t.escaping,
         held: input.held.clone(),
         in_step: false,
+        per_iteration: (0..f.body.locals.len())
+            .map(|l| t.per_iteration.contains(&(def, LocalId(l as u32))))
+            .collect(),
         holder: None,
         open: vec![],
         never: t.never,

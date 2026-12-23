@@ -562,6 +562,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.cast_routes = in_module(&velt_common::std_modules::CAST_CATCH_MODULES);
         // Outermost scope: owned params, dropped on every return.
         self.push_scope(ScopeKind::Block);
+        // What a state that has not started owns are its inputs, not the cells made of them here.
+        if self.asyncx.is_some() {
+            self.cancel_before_start(f);
+        }
         for p in &f.params[f.captures.len()..] {
             self.box_param(f, p);
         }
@@ -570,9 +574,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 self.mark_init(p.local);
                 self.register_local_drop(p.local);
             }
-        }
-        if self.asyncx.is_some() {
-            self.cancel_before_start(f);
         }
         self.push_scope(ScopeKind::Block);
         self.enter_span(f.span);
