@@ -12,6 +12,8 @@
 mod accessor_chains;
 #[path = "scaling/alias_mentions.rs"]
 mod alias_mentions;
+#[path = "scaling/asked_guards.rs"]
+mod asked_guards;
 mod common;
 #[path = "scaling/concat_operands.rs"]
 mod concat_operands;
