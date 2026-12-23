@@ -289,11 +289,7 @@ impl FnCx<'_, '_> {
         // callable object type at other type arguments, #379) can still take it.
         if self.cx.is_callable_object(h.ty) && matches!(self.cx.ty.kind(exp), TyKind::FnPtr { .. })
         {
-            if self.frameless() && !self.tested_properties(h.ty).is_empty() {
-                return self.in_frame(h, exp, false);
-            }
-            let f = self.callable_as_plain_fn(h.clone());
-            return self.try_coerce(f, exp).map_err(|_| h);
+            return self.callable_coerced(h, exp);
         }
         // A function with properties as an object type with no call signature (`const o: O =
         // f` for `interface O { a: number }`): Velt would copy the properties into an object,

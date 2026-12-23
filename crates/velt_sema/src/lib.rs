@@ -448,7 +448,7 @@ fn check_renaming(
         ctor_reads,
         record_accessors,
         gen_throw,
-        void_members_kept,
+        void_members_kept: voids,
         in_keys,
     } = timings::pass("source scans", || source_scans::program(modules));
     // What a kept check's reload compares with the edited program's (`kept::probe`), which
@@ -462,7 +462,7 @@ fn check_renaming(
             &null_proto,
             &ctor_reads,
             &record_accessors,
-            &(gen_throw, void_members_kept, &in_keys),
+            &(gen_throw, voids, &in_keys),
             &merge_diags,
             &global_ns,
             &ns_private,
@@ -488,13 +488,7 @@ fn check_renaming(
     let stage = std::cell::Cell::new(units::Stage::Both);
     // std's modules first, which std's unit is checked over alone, then the app's.
     let mut order = (opts.units && units::stage2()).then(|| units::Order::of(modules, root));
-    let found = [
-        null_proto,
-        record_accessors,
-        ctor_reads,
-        gen_throw,
-        void_members_kept,
-    ];
+    let found = [null_proto, record_accessors, ctor_reads, gen_throw, voids];
     // Where std's unit is kept on disk (`units::disk`), unless the program shapes std's stage.
     let disk = (order.as_ref())
         .and_then(|_| units::disk::path(opts, found))
@@ -529,7 +523,7 @@ fn check_renaming(
         cx.ns_private = ns_private.clone();
         cx.global_namespaces = global_ns.clone();
         cx.gen_throw = gen_throw;
-        (cx.void_members_kept, cx.in_keys) = (void_members_kept, in_keys.clone());
+        (cx.void_members_kept, cx.in_keys) = (voids, in_keys.clone());
         cx.alias_blocked = alias_blocked.clone();
         if let Some(l) = &lifted {
             cx.generic_arrow_fns = l.local_fns.clone();

@@ -37,6 +37,19 @@ impl FnCx<'_, '_> {
         fields
     }
 
+    /// A callable object `h` where the function type `exp` is expected.
+    pub(super) fn callable_coerced(
+        &mut self,
+        h: hir::Expr,
+        exp: TyId,
+    ) -> Result<hir::Expr, hir::Expr> {
+        if self.frameless() && !self.tested_properties(h.ty).is_empty() {
+            return self.in_frame(h, exp, false);
+        }
+        let f = self.callable_as_plain_fn(h.clone());
+        self.try_coerce(f, exp).map_err(|_| h)
+    }
+
     /// A callable object `h` as its plain function type, with the properties the program tests
     /// functions for (`tested_properties`).
     pub(super) fn callable_as_plain_fn(&mut self, h: hir::Expr) -> hir::Expr {
