@@ -311,7 +311,10 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let h = self.copy_init(e, name, Want::Move);
         match v.kind {
-            ast::VarKind::Let => self.widened_ref(e, h),
+            ast::VarKind::Let => {
+                let h = self.widened_ref(e, h);
+                self.let_of_any(h, Some(&name.name))
+            }
             _ => h,
         }
     }
@@ -327,7 +330,10 @@ impl FnCx<'_, '_> {
         let h = self.void_global(h);
         (self.kept_arms, self.kept_plain_arms) = (outer, plain);
         match mutable {
-            true => self.widened_ref(e, h),
+            true => {
+                let h = self.widened_ref(e, h);
+                self.let_of_any(h, None)
+            }
             false => h,
         }
     }
