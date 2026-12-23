@@ -143,6 +143,17 @@ pub(crate) fn run<'m>(
             (cx, entry) = new_cx("round: without any_calls", held, &seeds, false, &views);
             continue 'check;
         }
+        // A view of a union made from an `any` has uses that don't compile: without them the object
+        // is refused where it converts (`union_views`), and the program compiles.
+        if error_count(&cx) > 0 {
+            if let Some(v) = cx.without_views_from_any() {
+                (seeds, views) = (Default::default(), v);
+                (view_rounds, rounds, held) = (0, 0, true);
+                (first, kept_first) = (None, false);
+                (cx, entry) = new_cx("round: no views from any", held, &seeds, false, &views);
+                continue 'check;
+            }
+        }
         if let Some((f, e)) = first.take().filter(|(f, _)| throws::adds_errors(f, &cx)) {
             (cx, entry, kept_first) = (f, e, true);
         } else if let Some(s) = cx.checked_again(doubt(&cx) && !kept_first) {

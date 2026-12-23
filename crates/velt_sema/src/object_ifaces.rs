@@ -22,6 +22,7 @@
 //! of its own interface (`body/expr/literal_iface.rs`): it converts as that interface does
 //! (`crate::synth_ifaces` upcasts), so its methods get the object as `this`.
 
+mod fits;
 pub(crate) mod literal_values;
 mod promise_slots;
 mod slots;
@@ -121,6 +122,8 @@ enum Fill {
     Convert(usize, TyId, TyId),
     /// A field (named `.0`) the object lacks, of the optional type `.1`: `undefined`.
     Absent(String, TyId),
+    /// [`Fill::Absent`] of a type `.1` that may have no `undefined`: a `TypeError` when read.
+    Lacks(String, TyId),
     /// `set f(v)` writing field `.0` (of type `.1`; `.2`: the parameter is borrowed).
     Setter(usize, TyId, bool),
     /// Added field `.0`, held out of line, of value type `.1` (`object_widen`).
@@ -258,6 +261,7 @@ impl Ctx<'_> {
     /// One written with type parameters is carried to its instantiations once every body is
     /// checked ([`make_dynamic_object_impls`]).
     pub(crate) fn note_dyn_object_target(&mut self, t: TyId) {
+        self.union_views_from_any(t);
         let mut t = self.ty.opt_payload(t).unwrap_or(t);
         if let TyKind::Array(e) = *self.ty.kind(t) {
             t = self.ty.opt_payload(e).unwrap_or(e);
@@ -312,17 +316,6 @@ impl Ctx<'_> {
         (self.object_impls.sources.iter()).any(|s| match self.ty.kind(*s) {
             TyKind::Adt(d, _) => self.may_fill(*d, *iface),
             _ => true,
-        })
-    }
-
-    /// May an object literal the program converts to `any` be an `iface`, by its members' names?
-    pub(crate) fn any_source_may_fill(&self, iface: DefId) -> bool {
-        (self.object_impls.sources.iter()).any(|s| match *self.ty.kind(*s) {
-            TyKind::Adt(d, _) => self.may_fill(d, iface),
-            TyKind::Dyn(have, _) => {
-                self.literal_ifaces.contains(&have) && self.has_members_of(have, iface)
-            }
-            _ => false,
         })
     }
 
@@ -391,17 +384,6 @@ impl Ctx<'_> {
         }
         self.object_impls.made.insert(key, made);
         made
-    }
-
-    /// Has object type `d` a field for each member of `iface` (but optional fields)? The
-    /// test by name, before the types.
-    fn may_fill(&self, d: DefId, iface: DefId) -> bool {
-        let (Some(i), Some(a)) = (self.iface(iface), self.adt(d)) else {
-            return false;
-        };
-        let has = |n: &str| a.fields.iter().any(|f| f.name == n);
-        (i.methods.iter()).all(|m| has(m.name.strip_prefix("set ").unwrap_or(&m.name)))
-            && i.fields.iter().all(|f| f.optional || has(&f.name))
     }
 
     /// The slots of the implementation of `iface<args>` for object type `d`, and how it stores
@@ -508,6 +490,12 @@ impl Ctx<'_> {
                     setters.push(Store::Absent(f.name.clone(), want));
                     Fill::Absent(f.name.clone(), want)
                 }
+                // A field of another member of the union this is the view of
+                // (`crate::union_views`): `undefined`, which its type may refuse as it is read.
+                None if dynamic && self.holds_as_view(iface, |_| true).is_some() => {
+                    setters.push(Store::Absent(f.name.clone(), want));
+                    Fill::Lacks(f.name.clone(), want)
+                }
                 // One a plain assignment converts both ways by making another value (an object of
                 // another layout, `{ v, deep: { w } }` for `Inner` with `deep: Deep`): read and
                 // written as that assignment converts it, its copies under the copy-write check
@@ -605,6 +593,7 @@ impl Ctx<'_> {
             defs.push(match fill {
                 Fill::Field(i, ty, None) => field_getter(self, d, self_ty, i, ty),
                 Fill::Field(i, ty, Some(want)) => field_getter_some(self, d, self_ty, i, ty, want),
+                Fill::Lacks(name, want) => self.absent_dynamic_getter(d, self_ty, &name, want),
                 Fill::Absent(name, want) if self.dynamic(want).is_some() => {
                     self.absent_dynamic_getter(d, self_ty, &name, want)
                 }

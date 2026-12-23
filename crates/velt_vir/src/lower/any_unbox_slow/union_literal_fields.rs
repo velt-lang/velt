@@ -61,6 +61,7 @@ impl FnLower<'_, '_> {
         if members.len() < 2 && !(members.len() == 1 && record) {
             return;
         }
+        let told = members.len() > 1;
         for (i, (_, _, fs)) in members.iter().enumerate() {
             if fs.is_empty() {
                 return;
@@ -129,6 +130,12 @@ impl FnLower<'_, '_> {
             let (yes, no) = (self.new_block(), self.new_block());
             self.branch(cond, yes, no);
             self.switch_to(yes);
+            if told && self.method_iface(pt) {
+                self.told_iface(p, (ty, v, n), out, done);
+                self.goto(no);
+                self.switch_to(no);
+                continue;
+            }
             let val = self.any_unbox(p, from, pt);
             let view = self.cx.view(ty, v);
             let vp = proj(out, Proj::Cast(view));
@@ -215,6 +222,40 @@ impl FnLower<'_, '_> {
             }
         }
         Some(out)
+    }
+
+    /// Has variant `v` of the union `ty` a literal field that tells it from others?
+    pub(in crate::lower) fn told_by_literals(&mut self, ty: TyId, v: u32) -> bool {
+        let [pt] = self.cx.variant_tys(ty, v)[..] else {
+            return false;
+        };
+        self.literal_fields_of(pt).is_some_and(|fs| !fs.is_empty())
+    }
+
+    /// Does an object of type `t` hold the literals of the interface `ty` for good: none of its own
+    /// fields of those names is of another type (`state: string`, `"a" | "b"`)?
+    pub(in crate::lower) fn keeps_literals(&mut self, t: TyId, ty: TyId) -> bool {
+        let TyKind::Adt(d, _) = self.cx.kind(t) else {
+            return true;
+        };
+        let wanted = self.literal_fields_of(ty).unwrap_or_default();
+        let names: Vec<String> = (self.cx.adt_def(d).fields.iter())
+            .map(|f| f.name.clone())
+            .collect();
+        let tys = self.cx.adt_field_tys(t);
+        let mut own: Vec<(String, TyId)> = names.into_iter().zip(tys).collect();
+        // A getter's, as the interface the literal was made with has it.
+        for imp in &self.cx.hir.impls {
+            if self.cx.kind(imp.ty) != self.cx.kind(t) {
+                continue;
+            }
+            if let Def::Interface(i) = self.cx.hir.def(imp.iface) {
+                own.extend(i.fields.iter().map(|f| (f.name.clone(), f.ty)));
+            }
+        }
+        own.iter().all(|(n, t)| {
+            !wanted.iter().any(|(w, _)| w == n) || matches!(self.cx.kind(*t), TyKind::Literal(_))
+        })
     }
 
     /// Does the `any` at `fp` (borrowed) hold the string, boolean or number `l`? A number of any

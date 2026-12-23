@@ -81,21 +81,18 @@ impl FnCx<'_, '_> {
         let x = self.mk(H::Local(tmp, UseMode::Borrow), dty, span);
         let share = self.intrinsic(Intrinsic::Share, vec![x], dty, span);
         // Converted as `x as M` converts it (an object of another object type is filled or
-        // viewed, an interface value converts through its implementation).
-        // The union's view first, where it has one: the object whose fields may change.
-        let value = match self.view_from_any(u) {
-            true => self.intrinsic(Intrinsic::AnyTo, vec![share], u, span),
+        // viewed). An interface with methods through the union: an object whose fields may change
+        // is its view, or no value of it, never one member for good (velt_vir any_iface.rs
+        // `union_iface`).
+        self.cx.note_dyn_object_target(u);
+        let value = match self.cx.is_method_iface(m) {
+            true => {
+                self.cx.note_dyn_object_target(m);
+                self.intrinsic(Intrinsic::AnyTo, vec![share], u, span)
+            }
             false => self.cast_dynamic(share, m),
         };
         Some((test, value))
-    }
-
-    /// Converting an `any` to the union `u`: may what it holds be `u`'s view
-    /// (`crate::union_views`)? Known from the round after the one that found so.
-    fn view_from_any(&mut self, u: TyId) -> bool {
-        self.cx.union_view_from_any(u);
-        self.cx.note_dyn_object_target(u);
-        self.cx.union_view(u).is_some()
     }
 
     /// The reads the tests share (`FieldReads`): `typeof x === "object" && x !== null`, then

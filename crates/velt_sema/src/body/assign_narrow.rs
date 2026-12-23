@@ -105,7 +105,7 @@ impl FnCx<'_, '_> {
             // in the round that first makes one, before its family is assumed.
             if self
                 .cx
-                .union_view_new(union)
+                .view_at(union)
                 .is_some_and(|(_, v, _)| v == *variant)
             {
                 return;
