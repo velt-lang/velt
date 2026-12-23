@@ -107,7 +107,7 @@ impl Cx<'_> {
 
     /// Has the program a class or struct whose drop runs such code, or a generator?
     fn program_has_dispose(&self) -> bool {
-        (self.hir.defs.iter().enumerate()).any(|(i, d)| match d {
+        (self.hir.all_defs().iter().enumerate()).any(|(i, d)| match d {
             hir::Def::Adt(_) => self.disposes(hir::DefId(i as u32)),
             hir::Def::Fn(f) => f.is_generator && !self.in_std(f),
             _ => false,

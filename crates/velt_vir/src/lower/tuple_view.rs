@@ -116,7 +116,7 @@ impl Cx<'_> {
         // a conversion in its code (velt_sema `tuple_conversions.rs`); else std's, which doesn't
         // count.
         let glue_for_std = self.cur_def.is_none()
-            && !(self.hir.hooks_demanded)
+            && !(self.hir.hooks_demanded())
                 .contains(velt_common::std_hooks::hook_index::tuple_view_new);
         !std && !glue_for_std && matches!(self.raw_kind(t), TyKind::Tuple(_))
     }
@@ -129,8 +129,8 @@ impl Cx<'_> {
         }
         // Sema demands the hooks where the program's code may make a view (velt_sema
         // `tuple_conversions.rs`); a view type it missed would be a copy, never a view.
-        let demanded =
-            (self.hir.hooks_demanded).contains(velt_common::std_hooks::hook_index::tuple_view_new);
+        let demanded = (self.hir.hooks_demanded())
+            .contains(velt_common::std_hooks::hook_index::tuple_view_new);
         if !demanded {
             ice("a tuple view type in a program sema demanded no tuple view hooks for");
         }
