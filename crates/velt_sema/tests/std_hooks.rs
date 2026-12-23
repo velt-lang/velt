@@ -25,7 +25,7 @@ use velt_sema::hir::{Def, DefId, FloatTy, IntTy, Nothing, PassMode, Program, TyI
 /// as every program that calls an iterator helper does ([`ITERATION`]): without one, std's helper
 /// modules checked up front fail the exclusive-access check (#4399).
 const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_fn/declared\";\n\
-    import \"velt/lang/record/reflect\";\nimport \"velt/lang/record/spread\";\n\
+    import \"velt/lang/record/reflect\";\nimport \"velt/lang/record/symbol_in\";\nimport \"velt/lang/record/spread\";\n\
     import \"velt/lang/record/spread_takes\";\nimport \"velt/lang/record/spread_defined\";\n\
     import \"velt/lang/hooks/any_record\";\nimport \"velt/lang/hooks/number_text\";\n\
     import \"velt/lang/hooks/proxy_record\";\n\

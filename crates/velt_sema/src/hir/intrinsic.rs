@@ -689,7 +689,9 @@ pub enum Intrinsic {
     AnySetIndex,
     /// `(x: borrow any, key: borrow string | any) -> bool`: `key in x` (an `any` key holding a
     /// number: as its string): whether the held value has it (a proxy's `has` trap); a `TypeError`
-    /// for `null` / `undefined` or values not supported yet. Sets `Program::dyn_members`.
+    /// for `null` / `undefined` or values not supported yet. Sets `Program::dyn_members`. A third
+    /// argument `true`: a string key names no symbol's member; a symbol: `key` is the name of its
+    /// member (hir_encodings.md).
     AnyHas,
     /// std only: `(x: borrow any, key: borrow string) -> bool`, `delete x[key]` of a value that is
     /// not a proxy (std/lang/proxy/index.velt, `Reflect.deleteProperty`): a record's entry is

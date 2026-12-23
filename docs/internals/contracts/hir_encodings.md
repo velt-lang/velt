@@ -1942,8 +1942,14 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   names an element by its string), of type `bool`; `x` is borrowed. Lowering evaluates `key`
   before `x`, as JavaScript does, although `x` is the first argument. It runs user code (a
   proxy's `has` trap): in `effects::runs_user_code` and `replaced_holders::glue_args`.
-  The `any` tables get slot 11 `AnyHas (data, key) -> u8` (velt_vir `lower/any_has.rs`; 0 no,
-  1 yes, 2 not supported yet) only when the program has such a test.
+  A third argument, the literal `true` (additive), says that a string key is a string: it finds no
+  member kept under a well-known symbol's name (`"[Symbol.iterator]" in x`). Without it the key
+  may be that name (std's own tests). A third argument of type `symbol` is the well-known symbol
+  whose member `key` names (`Symbol.iterator in x`): a record looks for it among its symbol keys.
+  The `any` tables get slot 11 `AnyHas (data, key, symbol) -> u8` (`symbol` null for any other
+  key; velt_vir `lower/any_has.rs`; 0 no,
+  1 yes, 2 not supported yet, 3 a member a well-known symbol names) only when the program has such
+  a test.
 - `Intrinsic::AnyDelete(x, key)` (std only, `anyDelete`) is `delete x[key]` with a
   `string` key on an `any` `x` that is not a proxy (borrowed), of type `bool`: a record's entry
   is removed (its `[RECORD_DELETE]`), an optional field made absent, a key the value does not have
