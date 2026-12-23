@@ -28,7 +28,7 @@ pub(crate) struct KeySources {
     /// The object and class types held, whose objects have their fields' keys.
     shapes: FxHashSet<DefId>,
     /// The object types among them (not classes) whose fields are all their keys, and the
-    /// record types, sorted.
+    /// record types, sorted by name.
     pub(crate) objects: Vec<TyId>,
     /// The keys the program writes through `any` by name.
     written: FxHashSet<String>,
@@ -429,6 +429,16 @@ impl KeySources {
             }
         }
         out.open |= reached.cut;
-        out.objects.sort_unstable_by_key(|t| t.0);
+        // By name: ids follow the order the check made the types in, which code that isn't in the
+        // program changes (a view it was refused), and the order is that of the tests lowering
+        // writes.
+        (out.objects).sort_by_cached_key(|&t| {
+            // Two modules' types may show the same name.
+            let full = match cx.ty.kind(t) {
+                TyKind::Adt(d, _) => cx.adt(*d).map(|a| a.name.clone()),
+                _ => None,
+            };
+            (cx.display(t), full, t.0)
+        });
     }
 }
