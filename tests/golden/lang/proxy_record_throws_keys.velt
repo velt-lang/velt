@@ -1,0 +1,129 @@
+// What a proxy's traps throw during a keyed operation on a typed record reaches the `catch`
+// around it (#5424), with string, literal, symbol and `string | symbol` keys, in the reading
+// function or one that calls it.
+type Rec = Record<string, number>;
+
+const sym = Symbol("s");
+
+const p: any = new Proxy({ a: 1 } as Rec, {
+  get(t: any, k: string | symbol): any {
+    if (k === "ok") {
+      return 7;
+    }
+    throw new Error("get " + String(k));
+  },
+  set(t: any, k: string | symbol, v: any): boolean {
+    if (k === "no" || k === sym) {
+      return false;
+    }
+    throw new Error("set " + String(k) + v);
+  },
+  has(t: any, k: string | symbol): boolean {
+    throw new Error("has " + String(k));
+  },
+  deleteProperty(t: any, k: string | symbol): boolean {
+    if (k === "no") {
+      return false;
+    }
+    throw new Error("delete " + String(k));
+  },
+  getOwnPropertyDescriptor(t: any, k: string | symbol): any {
+    throw new Error("descriptor " + String(k));
+  },
+});
+const r = p as Rec;
+const plain: Rec = { a: 1 };
+
+function read(x: Rec, k: string): number | undefined {
+  return x[k];
+}
+
+function strings(x: Rec, k: string): void {
+  try {
+    console.log(read(x, k));
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  try {
+    console.log(x.a);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  try {
+    x[k] = 5;
+    console.log("written");
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  try {
+    x.a += 1;
+    console.log("added");
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  try {
+    console.log(k in x);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  try {
+    console.log("a" in x);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  try {
+    console.log(Object.hasOwn(x, k));
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  try {
+    console.log(Object.getOwnPropertyDescriptor(x, k)?.enumerable);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  try {
+    delete x[k];
+    console.log("deleted");
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+
+function symbols(x: Record<string | symbol, number>, k: string | symbol): void {
+  try {
+    console.log(x[k]);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  try {
+    x[k] = 5;
+    console.log("written");
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  try {
+    console.log(k in x);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  try {
+    console.log(Object.hasOwn(x, k));
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  try {
+    delete x[k];
+    console.log("deleted");
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+
+strings(r, "x");
+strings(r, "ok");
+strings(r, "no");
+strings(plain, "x");
+symbols(p as Record<string | symbol, number>, sym);
+symbols(p as Record<string | symbol, number>, "q");
+symbols({ a: 1 }, sym);
+symbols({ a: 1 }, "a");

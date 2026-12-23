@@ -77,6 +77,7 @@ pub mod effects;
 mod enum_keys;
 mod error_message;
 mod expansive_types;
+mod extra_keys;
 mod ffi_ptr;
 mod finalize;
 mod flow;
@@ -165,11 +166,13 @@ mod overloads;
 mod ownership;
 mod par;
 mod param_copies;
+mod part_access;
 mod program;
 mod promise_copies;
 pub mod property_order;
 mod readonly;
 mod record_keys;
+pub mod record_traps;
 mod recursive_aliases;
 mod recursive_unions;
 mod replaced_holders;
@@ -243,6 +246,8 @@ pub use throws::closure_site_defs;
 pub use timings::check_rounds;
 pub use units::{set_program_load, take_stubs_refused, units_kept_any, units_std_modules};
 pub use visit::rebase_detached_locals;
+
+pub(crate) use rounds::FN_SITE_ROUNDS;
 
 mod sema_stack;
 pub(crate) use sema_stack::{
@@ -660,6 +665,7 @@ fn check_renaming(
         freezable::assume(&mut cx, &assumed.borrow().frozen);
         let a = assumed.borrow();
         never_made::assume(&mut cx, &a.made_ifaces, a.made_off);
+        body::kept_literals::assume(&mut cx, &a.kept_literals);
         drop(a);
         if let (true, Some(o), units::Stage::Std) = (fresh, &order, stage.get()) {
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));
@@ -772,20 +778,6 @@ fn check_renaming(
         Default::default(),
     )
 }
-
-/// How many times at most a program is checked again for the error types of function types
-/// written without `throws`. The sets are propagated within one check's inference, so one more
-/// check is usually enough (a `catch` that rethrows its variable throws what its `try` body's
-/// sources throw in that inference, `body::expr::errors`, so a chain of such closures needs no
-/// check per closure); another one is needed when the sets change what a check infers from them
-/// before inference (an async function's rejection type, a `catch` variable narrowed by its
-/// type).
-pub(crate) const FN_SITE_ROUNDS: usize = 8;
-
-/// Rounds of checking that add families of union views (`union_views`): one per family a
-/// view is first made of in a `<view>` arm (converting a view to a wider union) at most; after
-/// the last, a use without an arm is an error.
-pub(crate) const VIEW_ROUNDS: usize = 4;
 
 pub(crate) use analysis::{
     analyze, analyze_after_phase, analyze_bodies, demanded, error_count, retry_sharing,

@@ -44,8 +44,10 @@ mod any_glue;
 mod any_has;
 mod any_has_builtin;
 mod any_iface;
+mod any_index_key;
 mod any_index_match;
 mod any_keys;
+mod any_known_source;
 mod any_length;
 mod any_member;
 mod any_not_fn;
@@ -143,6 +145,7 @@ mod foreign;
 mod frame_envs;
 mod keep_pretest;
 mod lent_variant;
+mod loop_element;
 mod lower_profile;
 mod moved_args;
 mod native_threads;
@@ -157,6 +160,9 @@ use state::{DropEntry, LInfo, LState, Scope, ScopeKind};
 mod arg_moves;
 mod compound_assign;
 mod extern_args;
+mod extra_keys;
+mod extra_members;
+mod extra_tags;
 mod fn_rest_tuple;
 mod fn_shapes;
 mod fresh_fns;
@@ -211,6 +217,7 @@ mod proxy_write;
 mod quiet;
 mod rc;
 mod receiver;
+mod record_routed;
 mod record_view;
 mod record_view_drop;
 mod record_view_own;
@@ -256,6 +263,7 @@ mod tuple_view;
 mod type_kinds;
 #[cfg(test)]
 pub(crate) use type_kinds::keeps_queries;
+mod type_spelling;
 mod type_tests;
 mod types;
 mod undefined_array;
@@ -556,6 +564,9 @@ struct FnLower<'c, 'h> {
     /// Objects built from members around this conversion (`any_record_fill`, `any_object_fill`):
     /// a member is filled so up to `any_record::FILL_DEPTH` deep, so a type holding itself ends.
     record_fill: u32,
+    /// The element of the innermost loop over a shared array its conversion may take
+    /// (loop_element.rs).
+    element: Option<loop_element::Element>,
     /// In `Glue::AnyUnbox`, the address of its memo's word (any_memo.velt), shared with callees.
     any_memo: Option<vir::Local>,
     /// The cleanup pads of this function (cleanup.rs).

@@ -10,13 +10,14 @@ use crate::vir::{Const, Operand, Place, Proj, Rvalue, Stmt, Ty};
 
 impl FnLower<'_, '_> {
     /// `at`: the literal's span, which `hir::Program::literal_orders` gives the order it writes
-    /// its keys in by (key_order_word.rs).
+    /// its keys in by (key_order_word.rs), and its `SpreadLit::sources`, which a spread's plan reads.
     pub(super) fn adt_lit(
         &mut self,
         ty: TyId,
         fields: &[hir::Expr],
-        at: Option<velt_common::Span>,
+        at: Option<(velt_common::Span, &[hir::LocalId])>,
     ) -> Operand {
+        let (at, sources) = at.map_or((None, &[][..]), |(at, s)| (Some(at), s));
         let ty = self.sub(ty);
         if self.cx.is_class(ty) {
             let obj = self.alloc_object(ty);
@@ -47,7 +48,7 @@ impl FnLower<'_, '_> {
         let plan = at
             .and_then(|at| self.cx.spread_plan(at))
             .filter(|_| self.cx.order_slot(ty).is_some());
-        let spread = plan.map(|p| self.spread_word(&p, fields, ty));
+        let spread = plan.map(|p| self.spread_word((&p, sources), fields, ty));
         // A `presence` field given `FieldAbsent` is `null` with its flag clear; any other value
         // sets the flag (the flags are stored after the fields, `Cx::presence_slot`).
         let mut ops = match self.unread_set_fn(ty) {
@@ -75,6 +76,8 @@ impl FnLower<'_, '_> {
         if let Some(w) = spread.or_else(|| self.order_operand(ty, written.as_deref())) {
             ops.push(w);
         }
+        // A literal has no keys its type lacks (extra_keys.rs).
+        ops.extend(self.no_extras(ty));
         self.build_agg(ty, ops)
     }
 
@@ -99,9 +102,16 @@ impl FnLower<'_, '_> {
         // (a spread): its keys in declaration order (key_order_word.rs). The fills from an
         // `any` build theirs with [`Self::filled_object`].
         let mut ops = ops;
-        if self.cx.order_slot(ty).is_some() && ops.len() + 1 == self.cx.part_types(ty).len() {
+        let parts = self.cx.part_types(ty).len();
+        let extras = self.cx.extras_slot(ty).is_some();
+        let before_extras = parts - usize::from(extras);
+        if self.cx.order_slot(ty).is_some() && ops.len() + 1 == before_extras {
             let w = self.order_operand(ty, None).unwrap_or_else(unit);
             ops.push(w);
+        }
+        // Nor the keys its type lacks (extra_keys.rs).
+        if extras && ops.len() == before_extras {
+            ops.extend(self.no_extras(ty));
         }
         let ops = self.stored_fields(ty, ops);
         let t = self.temp(Ty::Agg(a));
@@ -126,8 +136,13 @@ impl FnLower<'_, '_> {
             ice("an object type that is no aggregate")
         };
         if let Some(slot) = self.cx.order_slot(ty) {
-            if ops.len() != slot as usize + 1 {
+            if ops.len() < slot as usize + 1 {
                 ice("an object of a type with per-object key order filled without its word")
+            }
+        }
+        if let Some(slot) = self.cx.extras_slot(ty) {
+            if ops.len() != slot as usize + 1 {
+                ice("an object of a type that keeps extra keys filled without them")
             }
         }
         let t = self.temp(Ty::Agg(a));
