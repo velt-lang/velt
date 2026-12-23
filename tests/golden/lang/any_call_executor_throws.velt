@@ -1,7 +1,6 @@
-// A Promise executor whose call through `any` throws, in a program that converts a throwing
-// function to `any`: it compiles (#3916), and the error ends the program as uncaught where it
-// leaves the executor, as before the program's calls through `any` could throw. Node rejects
-// the promise there, which the `catch` takes (`caught neg -4`).
+// A `new Promise` executor whose call through `any` throws, in a program that converts a throwing
+// function to `any`: the error rejects the promise (#4047), as in Node, also where the call is in
+// a function the executor is given.
 function check(x: number): number {
   if (x < 0) throw new RangeError("neg " + x);
   return x;
@@ -17,6 +16,21 @@ async function main(): Promise<void> {
     console.log(v);
   } catch (e) {
     console.log("caught", (e as Error).message);
+  }
+  try {
+    await new Promise<number>((res, rej) => {
+      table.check(-5);
+      res(1);
+    });
+  } catch (e) {
+    console.log("direct", (e as Error).message);
+  }
+  const run = (f: () => number): Promise<number> => new Promise((res) => res(f()));
+  try {
+    console.log(await run(() => table.check(6)));
+    console.log(await run(() => table.check(-6)));
+  } catch (e) {
+    console.log("given", (e as Error).message);
   }
 }
 

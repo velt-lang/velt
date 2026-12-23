@@ -64,10 +64,47 @@ impl FnLower<'_, '_> {
             let source = self.source_local(sources, 0, &path)?;
             let place = self.place_expr(&source);
             let st = self.sub(source.ty);
-            return (!self.dead()).then(|| self.parts_word(&[(place, st)], ty));
+            if self.dead() {
+                return None;
+            }
+            if !self.cx.proxiable(st) || self.cx.ty(st) != Ty::Ptr {
+                return Some(self.converted_word(place, st, ty));
+            }
+            // A proxy or a view has no word to read: the keys as declared.
+            let n = self.cx.adt_field_tys(ty).len().min(15) as u64;
+            let declared = (0..n).fold(n, |w, i| w | i << (4 + 4 * i));
+            let ptr = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
+            let out = self.temp(Ty::U64);
+            self.proxy_split(
+                &ptr,
+                |lw, _| {
+                    let w = cint(declared.into(), Ty::U64);
+                    lw.assign(Place::local(out), Rvalue::Use(w));
+                },
+                |lw| {
+                    let w = lw.converted_word(place, st, ty);
+                    lw.assign(Place::local(out), Rvalue::Use(w));
+                },
+            );
+            return Some(Operand::Copy(Place::local(out)));
         }
         let plan = self.cx.spread_plan(at)?;
         Some(self.spread_word((&plan, sources), fields, ty))
+    }
+
+    /// The word of an object of `ty` made from the one at `place`, of type `st`: the object's own
+    /// where both types have the same keys in the same places (`Partial<P>` of a `P`), with the
+    /// keys it lacks where they are, as nothing lists those; else gathered from it.
+    fn converted_word(&mut self, place: Place, st: TyId, ty: TyId) -> Operand {
+        let (TyKind::Adt(sd, _), TyKind::Adt(d, _)) = (self.cx.kind(st), self.cx.kind(ty)) else {
+            return self.parts_word(&[(place, st)], ty);
+        };
+        let (from, to) = (&self.cx.adt_def(sd).fields, &self.cx.adt_def(d).fields);
+        let same = from.len() == to.len() && from.iter().zip(to).all(|(f, g)| f.name == g.name);
+        match self.order_place(&place, st).filter(|_| same) {
+            Some(word) => self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(word))),
+            None => self.parts_word(&[(place, st)], ty),
+        }
     }
 
     /// The word of an object of `ty` the spread literal with plan `plan` (after the marker)
