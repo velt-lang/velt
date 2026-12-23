@@ -2,7 +2,8 @@
 //! as that function; a string, number, boolean or interface bound (#2788), an array-type bound,
 //! and a union bound (#379), through an `any`, checked at run time (an array bound only of one
 //! primitive element type where it may be written, #3062; a union bound whose arrays are
-//! read-only and whose records have `string` keys, seen as views of the instantiation's value).
+//! read-only and whose records have `string` keys, seen as views of the instantiation's value);
+//! and `keyof M`, a nullable bound and another type parameter, where every value passes the test.
 
 use crate::body::FnCx;
 use crate::hir::{self, ExprKind as H, TyId, TyKind};
@@ -318,6 +319,71 @@ impl FnCx<'_, '_> {
         let boxed = self.generic_as_any(h)?;
         let bound = self.cast_dynamic(boxed, b);
         self.try_coerce(bound, exp)
+    }
+
+    /// A value of a type parameter (`k: K`) where its bound is expected and none of the
+    /// conversions above has it: `K extends keyof M` as `keyof M`, `K extends string | null`, `K
+    /// extends T` as a `T` that is bounded by one of these, and a bound further up
+    /// (`K extends J`, `J extends keyof M`), also where the bound is part of what is expected
+    /// (`(keyof M) | undefined`). The value goes through an `any`, whose conversion tests for
+    /// what the bound is at each instantiation. Only where that test takes every value
+    /// (`exact_bound`): a wider object than `{ id: number }` would have to be copied, and a
+    /// function sees its caller's object. `Err(h)` for any other value.
+    pub(super) fn exact_bound_value(
+        &mut self,
+        h: hir::Expr,
+        exp: TyId,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let want = self.flat_members(exp);
+        let fits = |s: &mut Self, b: TyId| {
+            let nothing = match (s.cx.ty.nothing_of(b), s.cx.ty.nothing_of(exp)) {
+                (Some(n), Some(m)) => n.within(m),
+                (n, _) => n.is_none(),
+            };
+            let holds =
+                |cx: &mut crate::ctx::Ctx, m| want.contains(&m) || want.contains(&cx.widened(m));
+            let members = s.flat_members(b);
+            b == exp || (nothing && members.into_iter().all(|m| holds(s.cx, m)))
+        };
+        let bounds = self.bounds_up(h.ty);
+        let Some(b) = bounds.into_iter().find(|&b| fits(self, b)) else {
+            return Err(h);
+        };
+        if !self.exact_bound(b) {
+            return Err(h);
+        }
+        let boxed = self.generic_as_any(h)?;
+        let bound = self.cast_dynamic(boxed, b);
+        match b == exp {
+            true => Ok(bound),
+            false => self.try_coerce(bound, exp),
+        }
+    }
+
+    /// The bounds of type parameter `t`, its own first, then that one's while it is a parameter
+    /// itself. Up to one with an interface bound (or a circle), and none for any other type.
+    fn bounds_up(&mut self, t: TyId) -> Vec<TyId> {
+        let (mut out, mut at) = (vec![], t);
+        while let TyKind::Param(p) = *self.cx.ty.kind(at) {
+            if self.bounds.get(p as usize).is_some_and(|b| !b.is_empty()) {
+                break;
+            }
+            match self.cx.constraint_of(p) {
+                Some(b) if b != t && !out.contains(&b) => out.push(b),
+                _ => break,
+            }
+            at = out[out.len() - 1];
+        }
+        out
+    }
+
+    /// Does converting an `any` to `b` take every value of a type `b` bounds, at each
+    /// instantiation: an `exact_test`, the keys of an object type, or a type parameter bounded
+    /// by one of these?
+    fn exact_bound(&mut self, b: TyId) -> bool {
+        let last = self.bounds_up(b).last().copied().unwrap_or(b);
+        !matches!(self.cx.ty.kind(last), TyKind::Param(_))
+            && (self.exact_test(last, 0) || self.cx.is_keyof_form(last))
     }
 
     /// Is every value of `t` exactly tested (`exact_test`) or a read-only array a narrower array

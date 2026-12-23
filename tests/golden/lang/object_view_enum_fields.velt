@@ -1,0 +1,50 @@
+// Enum fields of a view: numbers, strings, with `null` and in unions (#4709, #5653).
+enum E {
+  A = 1,
+  B = 2,
+}
+
+enum S {
+  X = "x",
+  Y = "y",
+}
+
+class A {
+  g = 1;
+  e: E = E.A;
+  s: S = S.X;
+  o?: E;
+  n: E | null = null;
+}
+
+const a = new A();
+const v = a as unknown as { g: number; e: E; s: S; n: E | null };
+v.g = 2;
+v.e = E.B;
+v.s = S.Y;
+v.n = E.A;
+console.log(a.g, a.e, v.e, a.s, v.s === S.Y, a.n, v.e === E.B);
+const o = { f: E.A as (E | string), g: 1, h: 0, e: E.B as E };
+const w = o as unknown as { f: E | string; g: number; e: E };
+console.log(w.g, w.f, w.e);
+o.f = "t";
+console.log(w.f);
+w.e = E.A;
+w.f = E.B;
+console.log(o.e, o.f, w.f === E.B);
+switch (w.e) {
+  case E.A:
+    console.log("A");
+    break;
+  case E.B:
+    console.log("B");
+    break;
+}
+console.log(w.e, JSON.stringify(w));
+
+function f(x: { e: E }): E {
+  x.e = E.B;
+  return x.e;
+}
+
+console.log(f(o as unknown as { e: E }), o.e);

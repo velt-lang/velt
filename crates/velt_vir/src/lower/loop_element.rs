@@ -73,7 +73,7 @@ impl FnLower<'_, '_> {
         body: &hir::Block,
     ) -> Option<Element> {
         // Most programs have no type whose objects keep extra keys.
-        if self.cx.hir.extra_keys.is_empty() {
+        if self.cx.hir.extra_keys().is_empty() {
             return None;
         }
         let PatKind::Binding(var, _) = binding.kind else {

@@ -89,16 +89,17 @@ pub(super) fn chosen(cx: &Ctx, guards: &GuardCalls) -> Vec<Span> {
     }
     calls.sort_by_key(order);
     let mut finder = flow.finder(&calls);
+    let tested = flow.uses_of(|id| tests.contains_key(&id));
     let mut out: Vec<Span> = vec![];
     for d in cx.diags.iter().filter(|d| d.is_error()) {
         let Some(at) = d.labels.first().map(|l| l.span) else {
             continue;
         };
         // The variables a condition before it narrows, in the value or the nearest expression
-        // around it that uses one (`a + 1`, refused at the `1`).
-        for part in flow.around(at) {
+        // around it, in its function, that uses one (`a + 1`, refused at the `1`).
+        for part in flow.around_in_function(at) {
             let known = out.len();
-            for v in flow.used_in(part) {
+            for v in tested.used_in(part) {
                 if let Some(calls) = tests.get_mut(&v) {
                     let before = calls.extract_if(.., |c| c.file == at.file && c.hi <= at.lo);
                     out.extend(before);

@@ -83,7 +83,7 @@ impl FnLower<'_, '_> {
         };
         let impls = self.cx.impls_of(iface);
         impls.iter().any(|&i| {
-            let of = self.cx.hir.impls[i as usize].ty;
+            let of = self.cx.hir.imp(i).ty;
             match *self.cx.raw_kind(of) {
                 TyKind::Adt(c, _) => self.inherits(c, d) || self.inherits(d, c),
                 _ => false,

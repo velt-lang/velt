@@ -1,4 +1,4 @@
-//! Statement checking: blocks, declarations (incl. destructuring), `return`, `if` (with null
+//! Statement checking: blocks, declarations (incl. destructuring), `if` (with null
 //! narrowing), `throw`, `try`.
 
 use velt_common::{Diagnostic, Span};
@@ -6,7 +6,7 @@ use velt_syntax::ast;
 
 use super::narrow::{literal_of, Fact};
 use super::pattern::BindCtx;
-use super::stmt_shapes::{closure_def, is_empty_array, is_super_call, void_op};
+use super::stmt_shapes::{closure_def, is_empty_array, is_super_call};
 use super::{FnCx, LocalKind, Want};
 use crate::defs::FnKind;
 use crate::hir::{self, StmtKind as S};
@@ -709,92 +709,5 @@ impl FnCx<'_, '_> {
         self.note_checked_copy(local, v.ty.is_none(), v.init.as_ref());
         let init = init.map(|h| self.held_in_cases(local, h, out));
         Self::push(out, S::Let { local, init }, span);
-    }
-
-    fn return_stmt(&mut self, e: Option<&ast::Expr>, span: Span, out: &mut Vec<hir::Stmt>) {
-        if self.f.before_super {
-            self.cx.error(
-                Diagnostic::error(
-                    "a constructor cannot `return` before it calls `super(...)`",
-                    span,
-                )
-                .with_note("a derived class's constructor calls `super(...)` on every path"),
-            );
-        }
-        if let (Some(e), Some(_)) = (e, self.f.yield_ty) {
-            self.cx.error(
-                Diagnostic::error("a generator cannot return a value", e.span).with_note(
-                    "TypeScript allows this (the value becomes the `value` of the result with `done: true`); Velt doesn't because a finished `IteratorResult` carries no value; write `yield value;` before `return;` to produce a last value",
-                ),
-            );
-            self.expr(e, None, Want::Move);
-            Self::push(out, S::Return(None), span);
-            return;
-        }
-        let Some(ret) = self.f.ret else {
-            let h = self.infer_return(e, span);
-            Self::push(out, S::Return(h), span);
-            return;
-        };
-        match e {
-            // `return;` in a function whose result may be `undefined` returns it (issue #930).
-            None if self
-                .cx
-                .ty
-                .nothing_of(ret)
-                .is_some_and(|n| n.has_undefined()) =>
-            {
-                let value = self.mk(hir::ExprKind::Lit(hir::Lit::Null), ret, span);
-                Self::push(out, S::Return(Some(value)), span);
-            }
-            // `return;` in a `never` function is an error too, as in TypeScript (TS2322): its
-            // callers take it as never returning.
-            None => {
-                if ret != self.cx.ty.unit && ret != self.cx.ty.error {
-                    let rn = self.cx.display(ret);
-                    self.cx.error(
-                        Diagnostic::error("mismatched types", span)
-                            .with_note(format!("expected {rn}, found void")),
-                    );
-                }
-                Self::push(out, S::Return(None), span);
-            }
-            // `return undefined;` in a `void` function is `return;`, as in TypeScript.
-            Some(e)
-                if ret == self.cx.ty.unit
-                    && crate::body::narrow::nothing_word(e) == Some("undefined") =>
-            {
-                Self::push(out, S::Return(None), span);
-            }
-            // `return void e;` (also an arrow body `(): void => void e`) in a `void` function
-            // is `e;` then `return;`, as in TypeScript.
-            Some(e) if ret == self.cx.ty.unit && void_op(e).is_some() => {
-                let h = self.expr_stmt(void_op(e).unwrap_or(e));
-                Self::push(out, S::Expr(h), span);
-                Self::push(out, S::Return(None), span);
-            }
-            // `return value;` in an arrow whose `void` result comes from its expected type.
-            Some(e) if self.f.discards_value => {
-                let h = self.expr_stmt(e);
-                self.note_dropped(h.ty);
-                Self::push(out, S::Expr(h), span);
-                Self::push(out, S::Return(None), span);
-            }
-            // A TypeScript-form overload signature returning its implementation's result.
-            Some(e) if self.signature_body().is_some() => {
-                let h = self.signature_result(e, ret);
-                Self::push(out, S::Return(Some(h)), span);
-            }
-            Some(e) => {
-                let h = self.returned_checked(e, ret);
-                if std::mem::take(&mut self.f.adopt_stmt) {
-                    // A promise to adopt: stored, then the scopes are left (`async_returned`).
-                    Self::push(out, S::Expr(h), span);
-                    return;
-                }
-                self.check_this_return(&h, ret, e.span);
-                Self::push(out, S::Return(Some(h)), span);
-            }
-        }
     }
 }
