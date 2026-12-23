@@ -58,8 +58,8 @@ macro_rules! with_decorator_hooks {
             /// `@index` on a `u32` parameter of a `@gpu` function: the number of the run.
             decorator_gpu_index => gpu_gpu, "index", decorator;
             /// What sema makes of a call `gpuCode(f)`: `GpuCode` from the printed text and the
-            /// place of each of its lines.
-            gpu_code_of => gpu_code, "gpuCodeOf", sig(<A>(&string, &[string]) -> GpuCode(A));
+            /// place of each of its lines, and the function.
+            gpu_code_of => gpu_code, "gpuCodeOf", sig(<A>(&string, &[string], move A) -> GpuCode(A));
         }
     };
 }

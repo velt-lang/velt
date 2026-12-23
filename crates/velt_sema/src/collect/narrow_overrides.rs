@@ -1,0 +1,89 @@
+//! An override whose result is narrower than the one of the method it overrides (#5885), as
+//! TypeScript allows: `get(): Dog` for `get(): Animal`, `find(): string` for
+//! `find(): string | null`. What converts is what converts for an implementing method
+//! (`super::covariant`).
+//!
+//! As a shorter override (`super::short_overrides`), it gets a vtable slot of its own, which
+//! calls through its class or a subclass use, and the inherited slot gets a method of the class
+//! that calls the new slot and converts the result.
+
+use super::covariant::{conversion, entry, Conv, Imp, Pending};
+use super::lookup::Found;
+use super::shapes::self_type;
+use super::short_overrides::{forwarding, plain};
+use crate::ctx::Ctx;
+use crate::hir::{DefId, TyId, TyKind};
+
+/// How the result of an override converts to the overridden method's.
+pub(super) struct Narrower {
+    conv: Conv,
+    /// The override's own result.
+    ret: TyId,
+    /// How many of the overridden method's parameters it takes.
+    take: usize,
+}
+
+impl Narrower {
+    pub(super) fn taking(self, take: usize) -> Self {
+        Self { take, ..self }
+    }
+}
+
+/// Does method `m` of class `d` give a narrower result than `want`, that of the method `base`
+/// it overrides (in `d`'s terms)? Not for methods with type parameters of their own, generators
+/// and those returning `this`, nor while either result is still inferred.
+pub(super) fn narrower(
+    cx: &mut Ctx,
+    (d, m): (DefId, DefId),
+    base: DefId,
+    want: TyId,
+) -> Option<Narrower> {
+    let this = cx.fn_info(m).returns_this() || cx.fn_info(base).returns_this();
+    // A getter for a getter converts as any method does.
+    let getters = cx.fn_info(m).is_getter && cx.fn_info(base).is_getter;
+    let plain = getters || (plain(cx, m) && plain(cx, base));
+    if this || !plain || super::ret_infer::is_pending(cx, base) {
+        return None;
+    }
+    let n = cx.adt(d)?.generics.len();
+    let self_ty = self_type(cx, d, n);
+    let TyKind::Adt(_, owner_args) = cx.ty.kind(self_ty).clone() else {
+        return None;
+    };
+    let ret = cx.fn_info(m).ret;
+    let imp = Imp {
+        def: m,
+        owner_args: &owner_args,
+        self_ty,
+    };
+    let conv = conversion(cx, imp, want)?;
+    Some(Narrower { conv, ret, take: 0 })
+}
+
+/// What class `d` puts into the inherited slot of the method `base` that its method `m`
+/// overrides with a narrower result, `m` having slot `slot`.
+pub(super) fn adapter(
+    cx: &mut Ctx,
+    d: DefId,
+    m: DefId,
+    base: &Found,
+    (slot, n): (u32, Narrower),
+    pending: &mut Vec<Pending>,
+) -> DefId {
+    let call = forwarding(cx, d, m, base, (slot, n.take), n.ret);
+    let count = cx.adt(d).map_or(0, |a| a.generics.len());
+    let self_ty = self_type(cx, d, count);
+    let owner_args = match cx.ty.kind(self_ty) {
+        TyKind::Adt(_, args) => args.clone(),
+        _ => vec![],
+    };
+    let imp = Imp {
+        def: call,
+        owner_args: &owner_args,
+        self_ty,
+    };
+    let info = cx.fn_info(base.def());
+    let name = info.name.rsplit('.').next().unwrap_or("").to_string();
+    let of = (info.owner.and_then(|o| cx.adt(o))).map_or(String::new(), |a| a.name.clone());
+    entry(cx, (d, imp), (&of, &name), call, n.conv, pending)
+}
