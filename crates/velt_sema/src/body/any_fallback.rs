@@ -479,6 +479,17 @@ impl FnCx<'_, '_> {
     /// `h` as `exp`, as an `any` converts, in its branches when it is written with them
     /// (any_branches.rs).
     fn any_as(&mut self, mut h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
+        // An overloaded function's result where another object type than the first signature's
+        // result is expected, which that converts to (one with fewer of its fields): by way of it.
+        if let Some(first) = self.cx.ty.overload_first(h.ty) {
+            if exp != first && self.cx.is_object_type(exp) {
+                if let Ok(typed) = self.any_as(h.clone(), first) {
+                    if let Ok(h) = self.try_coerce(typed, exp) {
+                        return Ok(h);
+                    }
+                }
+            }
+        }
         let remembers = self.cx.ty.any_fallbacks.contains_key(&h.ty);
         if remembers && self.cx.dynamic(exp).is_none() {
             h = match self.any_branches(h, exp) {

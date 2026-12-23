@@ -81,7 +81,7 @@ impl FnCx<'_, '_> {
         span: Span,
         part: impl FnOnce(ast::Expr) -> ast::ExprKind,
     ) -> Option<TyId> {
-        let t = self.overload_first(whole)?;
+        let t = self.cx.ty.overload_first(whole.ty)?;
         self.note_overload_value(span);
         let name = ast::Ident {
             name: "<whole>".into(),

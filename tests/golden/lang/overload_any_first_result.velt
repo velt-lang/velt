@@ -45,7 +45,9 @@ v = "other";
 console.log(v.length);
 const m = new Map<string, number>();
 m.set(one(s), 1);
-console.log(m.get("str"), { a: one(n), b: [one(n), one(s)] });
+console.log(m.get("str"), { a: one(s), b: [one(n), one(s)] });
+const loose: any = { a: one(n), ...{ b: one(n) } };
+console.log(loose, { a: one(n) as any });
 
 async function later(t: string): Promise<string>;
 async function later(t: number): Promise<number>;

@@ -44,11 +44,20 @@ console.log(v.length);
 const m = new Map();
 m.set(one(s), 1);
 console.log(m.get("str"), {
-    a: one(n),
+    a: one(s),
     b: [
         one(n),
         one(s)
     ]
+});
+const loose = {
+    a: one(n),
+    ...{
+        b: one(n)
+    }
+};
+console.log(loose, {
+    a: one(n)
 });
 async function later(t) {
     return t;

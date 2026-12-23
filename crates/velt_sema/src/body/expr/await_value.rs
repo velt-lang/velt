@@ -38,7 +38,7 @@ impl FnCx<'_, '_> {
         };
         // The result of an overloaded function's call remembers what awaiting its first signature's
         // gives.
-        let first = self.overload_first(&h);
+        let first = self.cx.ty.overload_first(h.ty);
         let first = first.map(|t| self.cx.ty.promise_payload(t).unwrap_or(t));
         let overloaded = self.is_overload_any(&h, span);
         let unknown = self.cx.ty.intern(TyKind::Dyn(defs.unknown, vec![]));

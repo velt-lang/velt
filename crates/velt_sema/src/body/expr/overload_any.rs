@@ -37,12 +37,6 @@ pub(crate) struct OverloadAny {
     /// The `any`s that are the result of a call of an overload set, or come from one: the
     /// expressions, and the names of the variables and parameters that hold them.
     pub values: FxHashSet<Span>,
-    /// What the fields of a variable's object literal hold of them: the first signature's result, by
-    /// the variable's place and the field's name. (The literal's type has an `any` there, shared
-    /// with other literals of its shape.)
-    fields: FxHashMap<(Span, String), TyId>,
-    /// The types of `values` that are fields of an object literal.
-    field_values: FxHashMap<Span, TyId>,
     /// The arguments being checked are of a call of a method of one of `values`.
     pub callbacks: bool,
 }
@@ -109,23 +103,10 @@ impl FnCx<'_, '_> {
         let Some(to) = first.and_then(|t| self.shared_result(set, k, t, call)) else {
             return Ok((k, None));
         };
-        // Another object type is expected (one with fewer fields), which the first signature's result,
-        // made by the call, converts to by a copy: that call, as an `any` gives no such copy.
-        if self.cx.dynamic(to).is_some() && self.copied_for(set.exp, first) {
-            return Ok((k, None));
-        }
         let whole = self.pick_signature(set.name, 1, |s, _| {
             s.implementation_call(set.name, to, span, call)
         });
         Ok((k, whole.is_ok().then_some(to)))
-    }
-
-    /// Is `exp` an object type other than `first`?
-    fn copied_for(&self, exp: Option<TyId>, first: Option<TyId>) -> bool {
-        let (Some(exp), Some(first)) = (exp, first) else {
-            return false;
-        };
-        exp != first && self.cx.is_object_type(exp)
     }
 
     /// The call of the implementation of `name`, its result as a `to`.
@@ -210,10 +191,32 @@ impl FnCx<'_, '_> {
             && (passed.iter()).any(|a| is_arg(a.span) && self.cx.dynamic(a.ty).is_some())
     }
 
-    /// Notes that `h`, written at `at`, is a field of an object literal.
-    pub(super) fn note_overload_field(&mut self, h: &hir::Expr, at: Span) {
-        if let Some(t) = self.overload_first(h) {
-            self.overload_any.field_values.insert(at, t);
+    /// `h`, the value of an object literal's field or of a spread, where no `any` is expected: an
+    /// overloaded function's result as the first signature's. Object types of one shape share their
+    /// definition, so a field can't say what its `any` remembers.
+    pub(super) fn held_to_first(&mut self, h: hir::Expr) -> hir::Expr {
+        match self.cx.ty.overload_first(h.ty) {
+            Some(first) => self.coerce(h, first),
+            None => h,
+        }
+    }
+
+    /// The type argument `t` of slot `k` in a call giving a `ret`: as [`Self::held_to_first`] where the
+    /// result is, or has in it, an object type with a field of that parameter (`{ x: T }`).
+    pub(super) fn slot_held_to_first(&mut self, ret: TyId, k: usize, t: TyId) -> TyId {
+        let Some(first) = self.cx.ty.overload_first(t) else {
+            return t;
+        };
+        let mut found = false;
+        self.cx.ty.visit(ret, &mut |kind| {
+            if let TyKind::Adt(d, args) = kind {
+                let object = (self.cx.adt(*d)).is_some_and(|a| a.kind == hir::AdtKind::Anon);
+                found |= object && args.iter().any(|&a| self.slot_param(a) == Some(k));
+            }
+        });
+        match found {
+            true => first,
+            false => t,
         }
     }
 
@@ -228,30 +231,10 @@ impl FnCx<'_, '_> {
             && (self.cx.ty.opt_payload(t).is_some() || self.cx.union_members(t).is_some())
     }
 
-    /// The first signature's result, when `h` is the `any` an overloaded function's call gave: its
-    /// type says so, or it is read from a field of an object literal's variable.
-    pub(super) fn overload_first(&self, h: &hir::Expr) -> Option<TyId> {
-        let known = self.cx.ty.overload_first(h.ty);
-        known.or_else(|| {
-            let H::Field { base, index, .. } = &h.kind else {
-                return None;
-            };
-            let (H::Local(l, _), TyKind::Adt(d, _)) = (&base.kind, self.cx.ty.kind(base.ty)) else {
-                return None;
-            };
-            let name = &self.cx.adt(*d)?.fields.get(*index as usize)?.name;
-            let declared = self.f.locals[l.0 as usize].span;
-            self.overload_any
-                .fields
-                .get(&(declared, name.clone()))
-                .copied()
-        })
-    }
-
     /// `v`, stored in a place of type `to`: the result of an overloaded function's call as the first
     /// signature's result, where TypeScript narrows the place to that.
     pub(super) fn stored_overload(&mut self, v: hir::Expr, to: TyId) -> hir::Expr {
-        let Some(first) = self.overload_first(&v) else {
+        let Some(first) = self.cx.ty.overload_first(v.ty) else {
             return v;
         };
         match self.narrows_when_stored(to) {
@@ -305,15 +288,6 @@ impl FnCx<'_, '_> {
             return;
         }
         use ast::ExprKind as A;
-        if let Some(A::Object(props)) = v.init.as_ref().map(|e| &e.kind) {
-            for (field, value) in self.props(props) {
-                let at = value.map_or(field.span, |e| e.span);
-                if let Some(&t) = self.overload_any.field_values.get(&at) {
-                    let key = (name.span, field.name.clone());
-                    self.overload_any.fields.insert(key, t);
-                }
-            }
-        }
         let mut at = v.init.as_ref();
         while let Some(e) = at {
             let known = match &e.kind {
