@@ -1,0 +1,16 @@
+true true
+a field TypeError
+an element TypeError
+a type parameter TypeError
+a conditional TypeError
+the right of ?? TypeError
+the value of && TypeError
+a pattern's default TypeError
+an array pattern's default TypeError
+a parameter pattern TypeError
+a default stops
+a default, in a conditional stops
+an optional parameter stops
+a function value stops
+switch TypeError
+narrowed TypeError
