@@ -415,7 +415,8 @@ and prints as the graphics card's own function: `abs`, `sign`, `min`, `max`, `fl
 | `Math.round(x)` | `floor(x)`, and 1 more from a half on. WGSL's `round` takes a half to the even number, and `floor(x + 0.5)` rounds its sum |
 | `Math.pow(x, 2.0)` | `x * x` |
 | `Math.pow(x, 3.0)` | `pow(abs(x), 3.0)` with the sign of `x`: WGSL's `pow` is for a base above 0 only |
-| `Math.pow(x, y)` | the same, with the sign where `y` is odd, and 1 where it is 0. For a base below 0 and a fraction, which is `NaN` in Velt, it gives the power of `abs(x)` |
+| `Math.pow(x, 0.5)`, a fraction written out | `pow(x, 0.5)`. For a base below 0, where Velt gives `NaN`, it may be any value |
+| `Math.pow(x, y)` | `pow(abs(x), y)`, with the sign where `y` is odd, and 1 where it is 0. For a base below 0 and a fraction, which is `NaN` in Velt, it gives the power of `abs(x)` |
 | `Math.hypot(x, y)` | `sqrt(x * x + y * y)`, which may overflow where Velt's doesn't |
 
 `cbrt`, `expm1`, `log1p`, `log10`, `random` and the functions on integers are errors. `min` and
