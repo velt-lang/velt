@@ -74,6 +74,52 @@ impl FnCx<'_, '_> {
     }
 }
 
+/// The traps that answer whether the operation was done, or whether the key is there.
+const ANSWERING: [&str; 4] = ["set", "has", "deleteProperty", "defineProperty"];
+
+impl FnCx<'_, '_> {
+    /// The value `e` a trap answers, of type `ret` (`boolean`).
+    pub(in crate::body) fn trap_answer(&mut self, e: &ast::Expr, ret: TyId) -> crate::hir::Expr {
+        let h = self.expr(e, Some(ret), crate::body::Want::Move);
+        match self.cx.dynamic(h.ty).is_some() {
+            true => self.truthy(h),
+            false => self.coerce(h, ret),
+        }
+    }
+
+    /// `value` (or the variable `name`) is property `name` of a literal, of type `exp`: a trap of a
+    /// `ProxyHandler` whose answer JavaScript tests for truthiness. One typed `any` converts so
+    /// (`returned`), an `undefined` of a trap that reaches its end refusing the write.
+    pub(super) fn note_answer(
+        &mut self,
+        name: &ast::Ident,
+        value: Option<&ast::Expr>,
+        exp: Option<TyId>,
+    ) {
+        if !ANSWERING.contains(&name.name.as_str()) {
+            return;
+        }
+        let Some(exp) = exp.map(|t| self.cx.ty.core(t).unwrap_or(t)) else {
+            return;
+        };
+        // Of the handler's own type: `(target: any, p: string | symbol, …) => boolean`.
+        let trap = match self.cx.ty.kind(exp) {
+            TyKind::FnPtr { params, ret, .. } => {
+                *ret == self.cx.ty.bool_
+                    && params
+                        .first()
+                        .is_some_and(|p| self.cx.dynamic(*p).is_some())
+                    && (params.get(1)).is_some_and(|p| self.cx.dynamic(*p).is_none())
+            }
+            _ => false,
+        };
+        if trap {
+            let span = value.map_or(name.span, |v| v.span);
+            self.trap_answers.insert(span);
+        }
+    }
+}
+
 /// May the trap `trap` of handler `e`, one that `may_trap` finds, answer something else than `true`?
 /// Not when it is a function written in the literal and each `return` of its body is `true`.
 pub(super) fn may_refuse(
@@ -126,19 +172,47 @@ fn is_true(e: &ast::Expr) -> bool {
     }
 }
 
-/// Is every `return` of `b`, those of functions in it aside, `return true;`?
+/// Does function body `b` answer nothing but `true`: each `return` in it, those of functions in it
+/// aside, is `return true;`, and it doesn't reach its end, which answers `undefined`?
 fn returns_true(b: &ast::Block) -> bool {
+    b.stmts.iter().all(only_true) && ends(b)
+}
+
+fn all_true(b: &ast::Block) -> bool {
     b.stmts.iter().all(only_true)
+}
+
+/// Does `b` surely return or throw, as far as its statements' shapes tell?
+fn ends(b: &ast::Block) -> bool {
+    b.stmts.iter().any(stmt_ends)
+}
+
+fn stmt_ends(s: &ast::Stmt) -> bool {
+    use ast::StmtKind as S;
+    match &s.kind {
+        S::Return(_) | S::Throw(_) => true,
+        S::If { then, els, .. } => ends(then) && els.as_ref().is_some_and(|e| stmt_ends(e)),
+        S::Block(b) | S::Unsafe(b) => ends(b),
+        S::Try {
+            body,
+            catch,
+            finally,
+        } => {
+            finally.as_ref().is_some_and(ends)
+                || (ends(body) && catch.as_ref().is_none_or(|(_, b)| ends(b)))
+        }
+        _ => false,
+    }
 }
 
 fn only_true(s: &ast::Stmt) -> bool {
     use ast::StmtKind as S;
     match &s.kind {
         S::Return(e) => e.as_ref().is_some_and(is_true),
-        S::If { then, els, .. } => returns_true(then) && els.iter().all(|e| only_true(e)),
-        S::While { body, .. } | S::DoWhile { body, .. } => returns_true(body),
-        S::For { body, .. } | S::ForOf { body, .. } => returns_true(body),
-        S::Block(b) | S::Unsafe(b) => returns_true(b),
+        S::If { then, els, .. } => all_true(then) && els.iter().all(|e| only_true(e)),
+        S::While { body, .. } | S::DoWhile { body, .. } => all_true(body),
+        S::For { body, .. } | S::ForOf { body, .. } => all_true(body),
+        S::Block(b) | S::Unsafe(b) => all_true(b),
         S::Switch { cases, .. } => cases.iter().all(|c| c.body.iter().all(only_true)),
         S::Labeled { body, .. } => only_true(body),
         S::Try {
@@ -146,8 +220,8 @@ fn only_true(s: &ast::Stmt) -> bool {
             catch,
             finally,
         } => {
-            let catch = catch.as_ref().is_none_or(|(_, b)| returns_true(b));
-            returns_true(body) && catch && finally.as_ref().is_none_or(returns_true)
+            let catch = catch.as_ref().is_none_or(|(_, b)| all_true(b));
+            all_true(body) && catch && finally.as_ref().is_none_or(all_true)
         }
         S::Var(_) | S::Expr(_) | S::Throw(_) => true,
         S::Break(_) | S::Continue(_) | S::Item(_) | S::Empty => true,

@@ -313,6 +313,9 @@ pub(crate) struct Frame {
     /// A predicate of the JS API (`filter`, `find`, `some`, ...) without a declared result
     /// type: what it returns is tested for truthiness, as JS does (`returns::returned`).
     pub truthy_returns: bool,
+    /// A proxy's trap (or the wrapper of one) whose result typed `any` is tested for truthiness
+    /// (`expr/proxy_refusals.rs` `note_answer`).
+    pub truthy_any: bool,
     /// `const k = "a"` without a type: the literal each such local holds, which a `case k:`
     /// selects like the literal itself (TypeScript gives the constant the literal type).
     pub const_lits: FxHashMap<LocalId, velt_syntax::ast::SignedLit>,
@@ -473,6 +476,7 @@ impl Frame {
             int_returns_number: false,
             checked_predicates: FxHashMap::default(),
             truthy_returns: false,
+            truthy_any: false,
             const_lits: FxHashMap::default(),
             widening_consts: Default::default(),
             widening_result: 0,

@@ -10,7 +10,7 @@
 //! throws (velt_sema `proxy_refusals.rs`, #5474), and the variant is called there too.
 
 /// Each function's full name, and its variant's (a hook's).
-pub const FAULT_VARIANTS: [(&str, &str); 11] = [
+pub const FAULT_VARIANTS: [(&str, &str); 12] = [
     (
         "std/lang/hooks/proxy_delete::anyDeleteProxy",
         "std/lang/hooks/proxy_delete::anyDeleteProxyOrThrow",
@@ -18,6 +18,10 @@ pub const FAULT_VARIANTS: [(&str, &str); 11] = [
     (
         "std/lang/hooks/proxy::anyDeleteSym",
         "std/lang/hooks/proxy::anyDeleteSymOrThrow",
+    ),
+    (
+        "std/lang/hooks/proxy::anySetKey",
+        "std/lang/hooks/proxy::anySetKeyOrThrow",
     ),
     (
         "std/lang/hooks/proxy::anySetSym",
@@ -82,7 +86,7 @@ pub fn refused_trap(name: &str) -> Option<&'static str> {
         return None;
     }
     match f {
-        "anySetSym" | "recordAssignProxy" | "recordSetKeyProxy" => Some("set"),
+        "anySetKey" | "anySetSym" | "recordAssignProxy" | "recordSetKeyProxy" => Some("set"),
         "anyDeleteProxy" | "anyDeleteSym" | "recordDeleteKeyProxy" => Some("deleteProperty"),
         _ => None,
     }

@@ -81,6 +81,7 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         plain: bool,
     ) -> hir::Expr {
+        self.note_answer(name, value, exp);
         if let Some(h) = self.adapted_prop_fn(name, value, exp) {
             return h;
         }

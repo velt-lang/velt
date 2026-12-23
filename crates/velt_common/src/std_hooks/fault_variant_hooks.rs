@@ -14,6 +14,8 @@ macro_rules! with_fault_variant_hooks {
             any_delete_proxy_or_throw => lang_hooks_proxy_delete, "anyDeleteProxyOrThrow", sig((&any, move any) -> bool throws TypeError), lowered;
             /// `any_delete_sym`'s.
             any_delete_sym_or_throw => lang_hooks_proxy, "anyDeleteSymOrThrow", sig((&any, move string, symbol) -> bool throws TypeError), lowered;
+            /// `any_set_key`, throwing the `TypeError` of a refused write.
+            any_set_key_or_throw => lang_hooks_proxy, "anySetKeyOrThrow", sig((move any, &any, move any) -> void throws TypeError), lowered;
             /// `any_set_sym`'s.
             any_set_sym_or_throw => lang_hooks_proxy, "anySetSymOrThrow", sig((move any, &string, symbol, move any) -> void throws TypeError), lowered;
             /// `proxy_new_any`'s.

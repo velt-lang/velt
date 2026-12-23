@@ -127,7 +127,7 @@ impl FnLower<'_, '_> {
 
     /// Does the `TypeError` of a write a proxy's trap refuses reach a `catch` here, of this
     /// function or, leaving it, of a caller?
-    fn routes_refusal(&mut self) -> bool {
+    pub(super) fn routes_refusal(&mut self) -> bool {
         let saved = std::mem::replace(&mut self.refusing, true);
         let routes = self.routes_type_error();
         self.refusing = saved;
