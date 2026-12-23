@@ -103,3 +103,12 @@ for (const x of xs) {
     console.log("has b", x.b);
   }
 }
+
+// Arrays of them, as elements.
+const grid = [[{ a: 1 }], [{ a: 2, b: 3 }]];
+console.log(grid, grid[1][0].a);
+console.log(JSON.stringify([[[{ a: 1 }]], [[{ a: 2, b: [3] }], []]]));
+for (const row of [[{ n: 1 }], [{ n: 2, m: "x" }]]) {
+  const r = row[0];
+  console.log(r.n, "m" in r ? r.m : "none");
+}

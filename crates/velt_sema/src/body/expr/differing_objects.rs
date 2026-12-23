@@ -4,7 +4,12 @@
 //! object type: every field of any of them, optional where one leaves it out, of the union of the
 //! types its values have (`{ id: number; name?: string }`). An absent field reads as `undefined`, is
 //! no key of the object and isn't written by `JSON.stringify`, as in JavaScript. Objects and arrays
-//! written in the same field are joined the same way.
+//! written in the same field are joined the same way, and so are arrays that are the elements
+//! (`[[{ a: 1 }], [{ a: 2, b: 3 }]]`).
+//!
+//! The objects list their keys in the order each was written, but for a type of more than
+//! `key_order::MAX_PER_OBJECT_KEYS` keys whose literals disagree about the order: they list them in
+//! the type's.
 //!
 //! `c ? { a: 1 } : { a: 1, b: 2 }` has the same type. The literals a function without a written
 //! result type returns stay a union, whose members a test tells apart (`"b" in r`), and a field that
@@ -82,10 +87,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Option<hir::Expr> {
         let mut leaves = vec![];
-        let mut only = true;
-        for e in elems {
-            only &= object_leaves(e, &mut leaves);
-        }
+        let only = elem_leaves(&elems.iter().collect::<Vec<_>>(), &mut leaves);
         if leaves.len() < 2 {
             return None;
         }
@@ -253,7 +255,7 @@ impl FnCx<'_, '_> {
             tys.push(self.cx.ty.array(elem));
         }
         for w in rest {
-            let t = self.scoped(&w.facts, |s| s.trial_type(&w.e))?;
+            let t = self.scoped(&w.facts, |s| s.remembered_type(&w.e))?;
             tys.push(self.cx.widened(t));
         }
         let t = match tys[..] {
@@ -322,7 +324,7 @@ impl FnCx<'_, '_> {
                 }
             } else {
                 // With a spread or a computed key: the fields of its own type.
-                let t = self.scoped(&w.facts, |s| s.trial_type(&w.e))?;
+                let t = self.scoped(&w.facts, |s| s.remembered_type(&w.e))?;
                 let TyKind::Adt(d, args) = self.cx.ty.kind(t).clone() else {
                     return None;
                 };
@@ -407,6 +409,30 @@ fn object_leaves<'e>(e: &'e ast::Expr, out: &mut Vec<&'e ast::Expr>) -> bool {
         }
         _ => all &= nothing_word(b).is_some(),
     });
+    all
+}
+
+/// [`object_leaves`] of the elements `es` of an array literal, or of the elements of those when each
+/// is an array literal itself (`[[{ a: 1 }], [{ a: 2, b: 3 }]]`).
+fn elem_leaves<'e>(es: &[&'e ast::Expr], out: &mut Vec<&'e ast::Expr>) -> bool {
+    let mut items = vec![];
+    let mut arrays = !es.is_empty();
+    for e in es {
+        branches(e, &mut |b| match &b.kind {
+            ast::ExprKind::Array(xs) if plain_array(b) => items.extend(xs),
+            _ => arrays &= nothing_word(b).is_some(),
+        });
+        if !arrays {
+            break;
+        }
+    }
+    if arrays && !items.is_empty() {
+        return elem_leaves(&items, out);
+    }
+    let mut all = true;
+    for e in es {
+        all &= object_leaves(e, out);
+    }
     all
 }
 
