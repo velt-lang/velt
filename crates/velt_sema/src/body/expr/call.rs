@@ -6,6 +6,7 @@ use velt_syntax::ast;
 
 use super::args::Callable;
 use super::error_slots::error_only;
+use super::eval_effects::Effects;
 use crate::body::places::set_place_mode;
 use crate::body::{FnCx, Want};
 use crate::ctx::Item;
@@ -26,10 +27,9 @@ impl FnCx<'_, '_> {
         // A property called as a method gets the object as `this` in Node
         // (`crate::iface_method_values`); a class's own method is no literal's property.
         let names = self.method_call_names(callee);
-        let outer = (self.f.in_call, self.f.passed_never);
-        (self.f.in_call, self.f.passed_never) = (true, false);
+        let outer = self.note_never_args(args);
         let h = self.call_unnoted(callee, type_args, args, optional, exp, span);
-        (self.f.in_call, self.f.passed_never) = outer;
+        self.f.never_args = outer;
         self.note_method_call(names, &h);
         h
     }
@@ -44,17 +44,8 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
-        if self.is_never_param(callee) {
-            self.cx.err(
-                "this expression is not callable (it has type `never`)",
-                callee.span,
-            );
-            return self.error_expr(span);
-        }
-        if let ast::ExprKind::Member { object, prop, .. } = &callee.kind {
-            if self.is_never_param(object) {
-                return self.never_member(&prop.name, prop.span);
-            }
+        if let Some(h) = self.never_callee(callee, span) {
+            return h;
         }
         if optional {
             if let Some(h) = self.promise_member_optional_call(callee, args, span) {
@@ -189,9 +180,11 @@ impl FnCx<'_, '_> {
                 index,
                 more,
                 optional,
-            } if more.is_empty() && self.literal_dynamic_key(object, index).is_some() => {
+            } if more.is_empty() && self.literal_dynamic_key(object, index, args).is_some() => {
                 let prop = ast::Ident {
-                    name: self.literal_dynamic_key(object, index).unwrap_or_default(),
+                    name: self
+                        .literal_dynamic_key(object, index, args)
+                        .unwrap_or_default(),
                     span: index.span,
                 };
                 self.member_call(object, &prop, *optional, type_args, args, exp, span)
@@ -209,11 +202,15 @@ impl FnCx<'_, '_> {
     }
 
     /// The string literal `index` as the member of `object`, a variable or a path of fields of type
-    /// `any`. Not an array index (`fs["1"](…)`), which reads an element.
+    /// `any`, for a call with `args`. Not an array index (`fs["1"](…)`), which reads an element,
+    /// and not where an argument has an effect or reads what one could change: JavaScript reads
+    /// the member first, and a getter, a `get` trap or an assignment to the member shows the order,
+    /// where the member call evaluates its arguments first.
     pub(super) fn literal_dynamic_key(
         &mut self,
         object: &ast::Expr,
         index: &ast::Expr,
+        args: &[ast::Expr],
     ) -> Option<String> {
         let ast::ExprKind::Lit(ast::Lit::Str(key)) = &index.kind else {
             return None;
@@ -222,7 +219,8 @@ impl FnCx<'_, '_> {
             return None;
         }
         let t = self.peek_ty(object)?;
-        (self.cx.dynamic(t) == Some(crate::any::Dynamic::Any)).then(|| key.clone())
+        let any = self.cx.dynamic(t) == Some(crate::any::Dynamic::Any);
+        (any && args.iter().all(|a| self.effects(a) == Effects::Constant)).then(|| key.clone())
     }
 
     /// Is this `it.return(v)` with one argument on a generator or an iterator of the prelude:
@@ -716,7 +714,7 @@ impl FnCx<'_, '_> {
     }
 
     #[allow(clippy::too_many_arguments)] // mirrors `obj.prop<T>(args)` plus the checking context
-    pub(super) fn member_call(
+    pub(in crate::body) fn member_call(
         &mut self,
         object: &ast::Expr,
         prop: &ast::Ident,
@@ -738,6 +736,11 @@ impl FnCx<'_, '_> {
         }
         if let Some(h) = self.array_fill_new(object, prop, args, exp, span) {
             return h;
+        }
+        if !optional {
+            if let Some(h) = self.joined_literal(object, prop, args, span) {
+                return h;
+            }
         }
         if prop.name == "concat" && !optional {
             if let Some(h) = self.concat_as_plus(object, args, exp, span) {

@@ -20,6 +20,9 @@ use super::operand::proj;
 use super::{Cx, FnLower, ScopeKind, VtableKey, Work};
 use crate::vir::{self, BinOp, Callee, Const, Operand, Place, Rvalue, Terminator, Ty};
 
+/// The most types converting without an adapter that each get code of their own.
+const SHARED_FROM: usize = 8;
+
 /// How a value of one concrete type converts to the target: its implementation and the type
 /// (it or a base class) the implementation is for, and the adapter to the target's arguments
 /// (its implementation, its instance, the wrapped interface type).
@@ -399,15 +402,33 @@ impl FnLower<'_, '_> {
             // A generic closure's table is per instance: `any_to_generic_fn` finds it.
             .filter(|s| !matches!(self.cx.kind(s.imp_ty), TyKind::Closure(_)))
             .collect();
-        if self.cx.boxing.proxies_anywhere || self.cx.facts.proxy_new {
+        if self.cx.boxing.proxies_anywhere.get() || self.cx.facts.proxy_new {
             self.proxy_to_iface(data, desc, &dest, ty, &sources);
         }
+        // Many types that differ only in their tables share the code that takes one: with a copy
+        // for each, `n` literals cast to `n` interfaces cost `n * n` of them.
+        let plain = sources.iter().filter(|s| s.adapter.is_none()).count();
+        let shared =
+            (plain > SHARED_FROM).then(|| (Place::local(self.temp(Ty::Ptr)), self.new_block()));
         for s in &sources {
             let d = Operand::Copy(Place::local(desc));
             let data = Operand::Copy(Place::local(data));
-            self.iface_source_test((data.clone(), d), s, |lw| {
-                lw.iface_from_source(data, s, &dest, ty)
+            self.iface_source_test((data.clone(), d), s, |lw| match &shared {
+                Some((table, take)) if s.adapter.is_none() => {
+                    let own = lw.vtable_addr(VtableKey::Impl(s.imp, s.imp_ty));
+                    lw.assign(table.clone(), Rvalue::Use(own));
+                    lw.goto(*take);
+                }
+                _ => lw.iface_from_source(data, s, &dest, ty),
             });
+        }
+        if let Some((table, take)) = shared {
+            let no = self.new_block();
+            self.goto(no);
+            self.switch_to(take);
+            let data = Operand::Copy(Place::local(data));
+            self.iface_from_table(data, Operand::Copy(table), None, &dest, ty);
+            self.switch_to(no);
         }
         self.terminate(Terminator::Return(Operand::Const(
             Const::Bool(false),
@@ -443,12 +464,25 @@ impl FnLower<'_, '_> {
     /// The data `data` of a value of the source `s`'s type as the interface type `ty` into
     /// `dest`, and `true` returned.
     fn iface_from_source(&mut self, data: Operand, s: &Source, dest: &Place, ty: TyId) {
-        self.push_scope(ScopeKind::Temps);
-        let mid = s.adapter.map_or(ty, |a| a.2);
         let table = self.vtable_addr(VtableKey::Impl(s.imp, s.imp_ty));
+        self.iface_from_table(data, table, s.adapter, dest, ty);
+    }
+
+    /// [`Self::iface_from_source`] with the type's `table` for the interface (that `adapter`
+    /// wraps).
+    fn iface_from_table(
+        &mut self,
+        data: Operand,
+        table: Operand,
+        adapter: Option<(u32, TyId, TyId)>,
+        dest: &Place,
+        ty: TyId,
+    ) {
+        self.push_scope(ScopeKind::Temps);
+        let mid = adapter.map_or(ty, |a| a.2);
         let v = self.build_agg(mid, vec![data, table]);
         let mut v = self.take_owned(v);
-        if let Some((k, aty, wrapped)) = s.adapter {
+        if let Some((k, aty, wrapped)) = adapter {
             // Values of the wrapped type are compared by identity (adapters.rs).
             self.cx.note_identity(wrapped);
             let w = self.build_agg(aty, vec![v]);

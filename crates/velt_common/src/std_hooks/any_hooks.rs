@@ -117,6 +117,8 @@ macro_rules! with_any_hooks {
             record_view_in_one => lang_hooks_any_record, "recordViewInOne", sig((&RecordViewSource, &string) -> bool), lowered;
             /// A value written to a view's source under one key.
             record_view_set_one => lang_hooks_any_record, "recordViewSetOne", sig((&RecordViewSource, &string, move any) -> void), lowered;
+            /// The elements of the array, or the values of the object, a view's write is given.
+            record_view_items => lang_hooks_any_record, "recordViewItems", sig((&any) -> [any]), lowered;
             /// A key deleted from a view's source (a field of a fixed shape: Node's `TypeError`, #4472).
             record_view_delete_one => lang_hooks_any_record, "recordViewDeleteOne", sig((&mut RecordViewSource, move string) -> void), lowered;
             /// A view's mirror rebuilt from its source before a read of the whole record.
@@ -184,7 +186,7 @@ macro_rules! with_any_hooks {
             // never_args.velt: loaded with a function that declares a `never` parameter it uses.
             /// The argument a call through `any` kept for a `never` parameter (`velt_sema` `never_params.rs`).
             never_arg => lang_hooks_never_args, "neverArg", sig(() -> any);
-            /// Keeps an argument for a `never` parameter (`velt_vir` `any_ready.rs`, `velt_sema` `never_params.rs`).
+            /// Keeps an argument for a `never` parameter (`velt_vir` `never_args.rs`, `velt_sema` `never_params.rs`).
             never_pass => lang_hooks_never_args, "neverPass", sig((move any, bool) -> void), lowered;
             // json_fault.velt: loaded with `JSON.stringify`.
             /// What the program's code called by `JSON.stringify` threw, kept (`velt_vir` `any_threw.rs`).

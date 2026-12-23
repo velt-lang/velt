@@ -611,7 +611,7 @@ impl FnCx<'_, '_> {
 
     /// The test that the dynamic value `x` holds a `m`, and `owned` (the same value, owned) as
     /// `m`.
-    pub(super) fn member_test_on(
+    pub(in crate::body) fn member_test_on(
         &mut self,
         x: hir::Expr,
         owned: hir::Expr,

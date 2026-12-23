@@ -97,7 +97,10 @@ pub(crate) fn field_defaults(cx: &mut Ctx, d: DefId) {
     let saved = std::mem::replace(&mut cx.display_params, names.clone());
     for (i, f) in fields.iter().enumerate() {
         let Some(ast_field) = decl.fields.iter().find(|af| {
-            af.name.name == f.name || cx.resolve_key(module, &af.name).ok() == Some(f.name.clone())
+            // A static field may have an instance field's name.
+            !af.is_static
+                && (af.name.name == f.name
+                    || cx.resolve_key(module, &af.name).ok() == Some(f.name.clone()))
         }) else {
             continue;
         };
@@ -133,7 +136,7 @@ pub(crate) fn field_defaults(cx: &mut Ctx, d: DefId) {
         let Some(e) = decl
             .fields
             .iter()
-            .find(|af| af.name.name == r.name)
+            .find(|af| !af.is_static && af.name.name == r.name)
             .and_then(|af| af.default.as_ref())
         else {
             continue;
@@ -215,9 +218,11 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     cx.literal_hosts.in_constants += 1;
     let depth = std::mem::take(&mut cx.fn_value_depth);
     let saved = std::mem::take(&mut cx.display_params);
+    let mark = recheck::Mark::here(cx);
     let mut fcx = detached(cx, module, &[]);
     fcx.fn_name = qual;
     fcx.owner = owner;
+    fcx.any_uses.decided = fcx.cx.any_uses.get(&d).cloned().unwrap_or_default();
     // Where its type is written, for the sites in it (`throws::promise_sites`).
     let written = ann.or(init_expr.and_then(crate::throws::written_init_type));
     if let (Some(w), DefInfo::Global(g)) = (written, &fcx.cx.info[d.0 as usize]) {
@@ -277,7 +282,20 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
             None
         }
     };
+    let any_found = std::mem::take(&mut fcx.any_uses.found);
     cx.fn_value_depth = depth;
+    // Checked again with the uses of an `any` it found that take another type (`any_fallback`).
+    if !any_found.is_empty() {
+        cx.any_uses_found.insert(d, any_found);
+        let failed = mark.own_errors(cx);
+        if super::any_fallback::decide(cx, d, failed) {
+            mark.rollback(cx);
+            cx.display_params = saved;
+            cx.literal_hosts.in_constants -= 1;
+            set_global_state(cx, d, BodyState::Unchecked);
+            return ensure_global(cx, d);
+        }
+    }
     let ty = ann.or(init.as_ref().map(|i| i.ty)).unwrap_or(cx.ty.error);
     // Kept as well when a function value in the initializer reads the constant.
     let mut stored = mutable || kept || cx.global(d).is_some_and(|g| g.stored);
@@ -483,8 +501,11 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
     }
     // Locals declared from literals that the body uses as one integer type: checked again
     // with that type (`literal_locals`); each check may decide more of them.
-    for _ in 0..LITERAL_PASSES {
-        if !literal_locals::decide(cx, def) {
+    for pass in 0..super::any_fallback::PASSES {
+        let literals = pass < LITERAL_PASSES && literal_locals::decide(cx, def);
+        // And the uses of an `any` that take the type it remembers (`any_fallback`).
+        let failed = mark.own_errors(cx);
+        if !super::any_fallback::decide(cx, def, failed) && !literals {
             break;
         }
         mark.rollback_own(cx);
@@ -536,7 +557,15 @@ fn check_body(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     let in_return = std::mem::take(&mut cx.rec.in_return);
     let names = cx.fn_info(def).generics.names.clone();
     let saved = std::mem::replace(&mut cx.display_params, names);
-    let fndef = check_fn(cx, def, src);
+    let fndef = velt_common::ice::noting(
+        cx,
+        |cx| check_fn(cx, def, src),
+        |cx| velt_common::ice::Place {
+            doing: "checking",
+            name: cx.fn_info(def).name.clone(),
+            span: cx.fn_info(def).name_span,
+        },
+    );
     cx.display_params = saved;
     cx.rec.in_return = in_return;
     cx.checking.pop();
@@ -614,6 +643,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     let decided = cx.literal_types.get(&def).cloned().unwrap_or_default();
     let mut fcx = FnCx::new(cx, f.module, env, frame);
     fcx.literal.decided = decided;
+    fcx.any_uses.decided = fcx.cx.any_uses.get(&def).cloned().unwrap_or_default();
     fcx.bounds = f.generics.bounds.clone();
     fcx.constraints = f.generics.constraints.clone();
     fcx.fn_name = f.name.clone();
@@ -634,6 +664,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     }
     let diags_before = fcx.cx.diags.len();
     let sig_params = &crate::body::defaults::fn_sig_ast(src).params;
+    fcx.fn_never_prologue(sig_params, &f, &mut stmts);
     if !f.is_generator {
         fcx.default_prologue(
             sig_params
@@ -643,10 +674,6 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
             &mut stmts,
         );
     }
-    fcx.never_prologue(
-        (sig_params.iter().zip(&f.params)).map(|(p, q)| (&p.name, Some(&p.ty), q.ty)),
-        &mut stmts,
-    );
     fcx.destructure_params(
         sig_params
             .iter()
@@ -676,6 +703,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
         fcx.hand_back_returns(&mut block);
     }
     fcx.wrap_adopted(&mut block);
+    fcx.drop_unread_wholes(&fcx.f.typed_cases, &mut block);
     super::stored_all::inline_stored_joins(fcx.cx, f.is_async, &mut block);
     // The body lives through lowering: no room beyond its statements (#5249).
     block.stmts.shrink_to_fit();
@@ -683,9 +711,13 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     fcx.finish_using_shares();
     fcx.note_refused_facts(diags_before);
     let frame = std::mem::replace(&mut fcx.f, Frame::new(f.kind, None));
+    let any_found = std::mem::take(&mut fcx.any_uses.found);
     let found = fcx.literal_take();
     let asked_proxy = fcx.asked_proxy.get();
     cx.literal_found.insert(def, found);
+    if !any_found.is_empty() {
+        cx.any_uses_found.insert(def, any_found);
+    }
     if asked_proxy && cx.units_stage == crate::units::Stage::Std {
         cx.unit_sums.proxy_bodies.insert(def);
     }

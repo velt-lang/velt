@@ -374,11 +374,14 @@ fn forward_body(
         } else {
             UseMode::Borrow
         };
-        args.push(hir::Expr {
-            kind: H::Local(LocalId(i as u32 + 1), mode),
-            ty: p.ty,
-            span,
-        });
+        args.push(crate::body::never_params::forwarded(
+            cx,
+            hir::Expr {
+                kind: H::Local(LocalId(i as u32 + 1), mode),
+                ty: p.ty,
+                span,
+            },
+        ));
     }
     let mut call = hir::Expr {
         kind: H::Call { callee, args },

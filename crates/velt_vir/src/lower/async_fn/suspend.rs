@@ -204,7 +204,12 @@ impl FnLower<'_, '_> {
         // Owned arguments moving a part of a local a later one reads (#4779, arg_moves.rs).
         let parts = self.part_moves_read_later(args);
         let mut deferred = vec![];
+        let mut never = vec![];
         for (i, ((a, mode), later)) in args.iter().zip(modes).zip(later).enumerate() {
+            if self.never_arg(a, &mut never) {
+                out.push(None);
+                continue;
+            }
             let later = later.or(after);
             let how = match (mode, parts[i]) {
                 (PassMode::Owned, Some(l)) => self.part_arg(args, i, l, later, false),
@@ -222,6 +227,7 @@ impl FnLower<'_, '_> {
         for i in deferred {
             out[i] = self.async_arg(&args[i], modes[i], &[], after, false, pending);
         }
+        self.keep_never(never);
         out
     }
 

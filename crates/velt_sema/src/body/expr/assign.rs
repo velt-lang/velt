@@ -264,10 +264,8 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> (hir::Expr, bool) {
-        // A parameter declared `never` takes no value (never_params.rs).
-        if op.is_none() && self.is_never_param(target) {
-            let never = self.cx.ty.never;
-            return (self.expr_coerce(value, never, Want::Move), false);
+        if let Some(h) = self.write_never_param(op.is_none(), target, value) {
+            return (h, false);
         }
         if let Some(r) = self.logical_prelude(op, target, value, as_value, span) {
             return r;

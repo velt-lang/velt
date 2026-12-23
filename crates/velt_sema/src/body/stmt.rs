@@ -104,6 +104,7 @@ impl FnCx<'_, '_> {
     }
 
     pub fn stmt(&mut self, s: &ast::Stmt, out: &mut Vec<hir::Stmt>) {
+        let _here = velt_common::ice::at(s.span);
         // `super(args)` only where it runs exactly once on every path (`ctor::super_sites`): a
         // statement of the constructor's body itself, or one per branch of an `if` / `else`;
         // never in a loop, `try` or a branch the other path skips.
@@ -111,7 +112,7 @@ impl FnCx<'_, '_> {
         self.f.super_ok = site && !self.f.super_called && is_super_call(s);
         self.f.stmt_depth += 1;
         let (at, checks) = (out.len(), self.f.late.checks.len());
-        self.stmt_inner(s, out);
+        self.stmt_noting_any(s, out);
         if self.f.late.checks.len() > checks {
             // Reads of a `const` whose initializer may still run (`late_consts`).
             let late = self.f.late.checks.split_off(checks);
@@ -122,7 +123,7 @@ impl FnCx<'_, '_> {
         self.f.super_ok = false;
     }
 
-    fn stmt_inner(&mut self, s: &ast::Stmt, out: &mut Vec<hir::Stmt>) {
+    pub(super) fn stmt_inner(&mut self, s: &ast::Stmt, out: &mut Vec<hir::Stmt>) {
         use ast::StmtKind as A;
         let span = s.span;
         match &s.kind {
@@ -241,7 +242,7 @@ impl FnCx<'_, '_> {
     /// Expression in statement position (value discarded).
     pub fn expr_stmt(&mut self, e: &ast::Expr) -> hir::Expr {
         // `a && f();`: `if (a) f();` (`expr::logical_stmt`).
-        if let Some(h) = self.logical_stmt(e) {
+        if let Some(h) = (self.logical_stmt(e)).or_else(|| self.per_branch_statement(e)) {
             return h;
         }
         let unit = Some(self.cx.ty.unit);
@@ -513,9 +514,9 @@ impl FnCx<'_, '_> {
         span: Span,
         out: &mut Vec<hir::Stmt>,
     ) {
-        if ann.is_none()
-            && v.kind == ast::VarKind::Const
-            && self.group_member_decl(v, name, span, out)
+        let constant = ann.is_none() && v.kind == ast::VarKind::Const;
+        if (constant && self.group_member_decl(v, name, span, out))
+            || self.cast_null_let(v, name, ann, span, out)
         {
             return;
         }
@@ -638,9 +639,7 @@ impl FnCx<'_, '_> {
             }
         }
         let local = self.declare_local(name, ty, kind);
-        if late {
-            self.f.late_lets.insert(local);
-        }
+        self.f.late_lets.extend(late.then_some(local));
         self.f.never_params.extend(never_param.then_some(local));
         self.note_trusted_local(local, ann, init.as_ref());
         self.note_this_alias((local, name.span), kind, v.ty.as_ref(), init.as_ref());
@@ -708,6 +707,7 @@ impl FnCx<'_, '_> {
             self.narrow_to_assigned(local, ty, h);
         }
         self.note_checked_copy(local, v.ty.is_none(), v.init.as_ref());
+        let init = init.map(|h| self.held_in_cases(local, h, out));
         Self::push(out, S::Let { local, init }, span);
     }
 

@@ -34,6 +34,10 @@
 //! - **Ternary** → `ExprKind::If`. Statement `if` without braces is a one-statement block.
 
 mod added_bodies;
+mod any_branches;
+mod any_cases;
+pub(crate) mod any_fallback;
+mod any_loops;
 mod any_take;
 mod arrow_scans;
 mod assign_ends;
@@ -77,6 +81,7 @@ mod global_narrow;
 mod index_keys;
 mod inline_markers;
 pub(crate) mod iter_helpers;
+mod joined_literal;
 pub(crate) mod kept_literals;
 mod key_narrow;
 mod late_consts;
@@ -104,7 +109,7 @@ mod narrow_falsy;
 mod narrow_generic;
 mod narrow_join;
 mod nested_pattern;
-mod never_params;
+pub(crate) mod never_params;
 mod object_rest;
 mod param_patterns;
 mod pattern;
@@ -386,6 +391,16 @@ pub(crate) struct FnCx<'a, 'm> {
     /// How many remembered trials (`expr/trial_memo.rs`) are running, what each answered, and the
     /// types of the arrows checked inside them.
     pub memo_trials: u32,
+    /// The variables whose hidden one the assignment being checked sets (`expr/cast_null.rs`).
+    null_set: Vec<String>,
+    /// Has a variable of this function (or one it is in) a hidden one?
+    null_flags: bool,
+    /// The casts and names, by span, that give `undefined` for a `null` (`expr/cast_null.rs`).
+    null_ok: Vec<Span>,
+    /// The operand tested next is the left one of a `&&` whose value is used.
+    null_kept_by_and: bool,
+    /// The value being checked is not a cast's `null` (`expr/cast_null.rs`).
+    null_flag_read: bool,
     pub trial_answers: FxHashMap<(Span, TyId, Vec<NamedLocal>), Option<TyId>>,
     pub trial_closures: FxHashMap<(Span, Option<TyId>, Vec<NamedLocal>), TyId>,
     pub arrow_trials: FxHashMap<(Span, Vec<NamedLocal>), TyId>,
@@ -563,6 +578,8 @@ pub(crate) struct FnCx<'a, 'm> {
     pub forward: forward_trials::Trials,
     /// Locals declared from integer literals and their uses (`literal_locals`).
     pub literal: literal_locals::LiteralLocals,
+    /// The uses of an `any` that remembers a type (`any_fallback`).
+    pub any_uses: any_fallback::AnyUses,
     /// The span of the JSX element whose template may be its string (`expr/jsx/list_fold.rs`),
     /// and whether it was.
     pub jsx_list_fold: Option<Span>,
@@ -618,6 +635,7 @@ pub(crate) struct FnCx<'a, 'm> {
 
 impl<'a, 'm> FnCx<'a, 'm> {
     pub fn new(cx: &'a mut Ctx<'m>, module: usize, env: TyEnv, frame: Frame) -> Self {
+        let any_uses = any_fallback::AnyUses::of(cx, module);
         FnCx {
             cx,
             module,
@@ -679,6 +697,11 @@ impl<'a, 'm> FnCx<'a, 'm> {
             member_choices: FxHashMap::default(),
             dropped_promise: None,
             memo_trials: 0,
+            null_set: vec![],
+            null_flags: false,
+            null_ok: vec![],
+            null_kept_by_and: false,
+            null_flag_read: false,
             trial_answers: FxHashMap::default(),
             trial_closures: FxHashMap::default(),
             arrow_trials: FxHashMap::default(),
@@ -726,6 +749,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             field_retag: false,
             view_receiver: false,
             literal: Default::default(),
+            any_uses,
             jsx_list_fold: None,
             jsx_list_folded: false,
             jsx_list_trial: false,

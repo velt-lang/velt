@@ -24,6 +24,9 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> Option<(hir::Expr, bool)> {
+        if let Some(r) = self.cast_null_assign(op, target, value, as_value, span) {
+            return Some(r);
+        }
         self.hoisted_logical(op, target, value, as_value, span)
             .or_else(|| self.ctor_logical(op, target, value, as_value, span))
     }

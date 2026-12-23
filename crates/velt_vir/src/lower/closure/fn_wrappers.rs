@@ -128,7 +128,7 @@ impl Cx<'_> {
             FnWrapped::HiddenLocal(_, e) | FnWrapped::HiddenFn(_, _, e) => *e,
             _ => return None,
         };
-        if !self.boxing.rest_wrappers || self.fn_wrapper(def).is_none() {
+        if !self.boxing.rest_wrappers.get() || self.fn_wrapper(def).is_none() {
             return None;
         }
         self.same_entry_captures(def, e);
@@ -155,9 +155,9 @@ impl Cx<'_> {
     /// wrapper, a hidden arrow or a wrapper with a rest entry in one that tests for them
     /// (`Boxing::rest_wrappers`; a hidden arrow in no other).
     pub(in crate::lower) fn marked_wrapper(&self, def: DefId) -> Option<Wrapper> {
-        let rest = self.boxing.rest_wrappers;
+        let rest = self.boxing.rest_wrappers.get();
         let w = self.fn_wrapper(def)?;
-        let marked = match (self.boxing.fn_wrappers, rest) {
+        let marked = match (self.boxing.fn_wrappers.get(), rest) {
             (true, _) => rest || !matches!(w, Wrapper::Hidden(_)),
             (false, true) => {
                 matches!(w, Wrapper::Rest | Wrapper::Hidden(_)) || self.wrapper_entry(def).is_some()
@@ -178,7 +178,7 @@ impl Cx<'_> {
 
     /// Do some function values carry the wrapper bit (`marked_wrapper`)?
     pub(in crate::lower) fn tags_envs(&self) -> bool {
-        self.boxing.fn_wrappers || self.boxing.rest_wrappers
+        self.boxing.fn_wrappers.get() || self.boxing.rest_wrappers.get()
     }
 
     /// The header fields of closure `def`'s environment in front of its captures: drop, clone
@@ -246,7 +246,7 @@ impl Cx<'_> {
     /// its identity and any other object by its address (record_view.rs `record_view_key`).
     pub(in crate::lower) fn fn_value_id(&self, ty: TyId) -> Option<u64> {
         let f = matches!(self.kind(ty), TyKind::FnPtr { .. } | TyKind::Closure(_));
-        let marked = self.boxing.fn_wrappers || !self.boxing.record_views.is_empty();
+        let marked = self.boxing.fn_wrappers.get() || !self.boxing.record_views.is_empty();
         (marked && f).then_some(FN_VALUE_ID)
     }
 }
@@ -393,7 +393,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         b: &Place,
         same: Operand,
     ) -> Operand {
-        if !self.cx.boxing.fn_wrappers {
+        if !self.cx.boxing.fn_wrappers.get() {
             return same;
         }
         let _ = same;
@@ -484,7 +484,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// The function value at `place`, or, when it has the wrapper bit, the function it leads
     /// to (out of line): what a key's hash sees, the words of any value that is no wrapper.
     pub(in crate::lower) fn fn_root_out_of_line(&mut self, place: &Place) -> Place {
-        if !self.cx.boxing.fn_wrappers {
+        if !self.cx.boxing.fn_wrappers.get() {
             return place.clone();
         }
         let ca = self.cx.closure_agg();
@@ -569,7 +569,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// stand for (module docs): what `===` and a key's hash see. Its environment never has the
     /// wrapper bit.
     pub(in crate::lower) fn fn_root(&mut self, place: &Place) -> Place {
-        if !self.cx.boxing.fn_wrappers {
+        if !self.cx.boxing.fn_wrappers.get() {
             return place.clone();
         }
         let ca = self.cx.closure_agg();

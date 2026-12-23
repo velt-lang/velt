@@ -292,6 +292,9 @@ pub(crate) struct Frame {
     /// Untyped locals initialized from a narrowed module variable or field path: nullable,
     /// with a null check fact whose reads are checked (`checked_copies`).
     pub checked_copies: rustc_hash::FxHashSet<LocalId>,
+    /// Variables a cast to `T | undefined` initialized that a test told apart from `undefined`,
+    /// which a `null` passes (`expr::cast_null`).
+    pub null_kept: rustc_hash::FxHashSet<LocalId>,
     /// Where this function's own code last assigns each variable (`assign_ends`): closures
     /// created before that do not see the variable's narrowing.
     pub assign_ends: FxHashMap<String, u32>,
@@ -336,10 +339,11 @@ pub(crate) struct Frame {
     pub late_lets: rustc_hash::FxHashSet<LocalId>,
     /// The parameters declared `never`, held as `any` (`never_params`).
     pub never_params: rustc_hash::FxHashSet<LocalId>,
-    /// The arguments of a call are being checked, and one was kept for a `never` parameter of the
-    /// function called (`never_params`).
-    pub in_call: bool,
-    pub passed_never: bool,
+    /// Where the arguments of the call being checked read one of them (`never_params`).
+    pub never_args: Vec<velt_common::Span>,
+    /// For a `const` of an `x || a` (`x: T`, `a: any`), the local holding its value as a `T`,
+    /// `null` when it is none, and the one holding that other value (any_cases.rs).
+    pub typed_cases: rustc_hash::FxHashMap<LocalId, (LocalId, LocalId)>,
     /// `const { value, done } = r` of a union discriminated by the `bool` field `done`
     /// (`IteratorResult<T>`): per `done` binding, the other bindings of the pattern that are not
     /// null when `done` holds the given value (`property_pattern.rs`, issue #1114).
@@ -463,6 +467,7 @@ impl Frame {
             record_writes: FxHashMap::default(),
             literal_binding: None,
             checked_copies: Default::default(),
+            null_kept: Default::default(),
             assign_ends: FxHashMap::default(),
             assigned_but_this: None,
             destructured_only: Default::default(),
@@ -480,8 +485,8 @@ impl Frame {
             untyped_lets: FxHashMap::default(),
             late_lets: Default::default(),
             never_params: Default::default(),
-            in_call: false,
-            passed_never: false,
+            never_args: vec![],
+            typed_cases: Default::default(),
             destructured_discriminants: FxHashMap::default(),
             groups: Default::default(),
             late: Default::default(),
