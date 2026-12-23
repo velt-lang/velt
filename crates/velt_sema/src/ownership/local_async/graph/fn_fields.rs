@@ -1,0 +1,495 @@
+//! Fields of a function type in the flow graph (#6013): what the program stores in one has a node
+//! ([`Node::FnField`]), so that an object that crosses takes the closures stored in its own
+//! fields, and not every closure of that type the program keeps somewhere.
+//!
+//! A field is *open* when a value the graph can't trace may be in it (one read from an array, one
+//! an unknown caller passes): what crosses with it is then told by its type, as for an array of
+//! functions. A field read from another such field is traced: it holds what that one does.
+//! Fields whose type mentions a type parameter, and std's own, are always told by type.
+
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use velt_common::Span;
+
+use crate::ctx::Ctx;
+use crate::defs::{DefInfo, FnKind};
+use crate::hir::{
+    AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, Pat, PatKind, TyId, TyKind,
+};
+use crate::ownership::local_closures::walk::{self, Visit};
+
+use super::super::{call_sites, types};
+use super::{field_key, FieldKey, Graph, Node, Walk, Why, STORED};
+
+/// What the graph knows of the fields of a function type.
+#[derive(Default)]
+pub(in crate::ownership::local_async) struct FnFields {
+    /// The [`Node::FnField`] of each field the program stores in or reads.
+    nodes: FxHashMap<FieldKey, usize>,
+    /// Per node: the fields whose values are read into it.
+    reads: FxHashMap<usize, Vec<FieldKey>>,
+    /// The nodes that get a value the graph can't trace, and those that get one that holds no
+    /// closure (`null`, a named function) or that a call through a function value returns, whose
+    /// closures are found where the node crosses (`call_sites::crossing_results`).
+    loose: FxHashSet<usize>,
+    plain: FxHashSet<usize>,
+    /// Per node: may it hold a function the graph can't trace? Once the graph is built.
+    open: Vec<bool>,
+    /// The fields that may hold one, whatever the nodes say: those of an object made from a
+    /// dynamic value, and those an initializer outside every function body stores in.
+    open_keys: FxHashSet<FieldKey>,
+    /// The program stores functions where the graph can't tell the field (`o[k] = f` in a generic
+    /// function): every field is open.
+    all_open: bool,
+    /// An object of a class is seen as one of an object type, or the other way round, without
+    /// being made anew: their fields of a name are taken as one.
+    classes_seen: bool,
+    /// The types dynamic values are taken as, with the function doing so.
+    pub(super) converted: Vec<(DefId, TyId)>,
+}
+
+/// The [`FieldKey`] of field `index` of class or object type `def`, if what is stored in it has a
+/// node: one of the program's (or a package's) of a function type (or one that may be null).
+pub(in crate::ownership::local_async) fn fn_field_key(
+    cx: &Ctx,
+    def: DefId,
+    index: u32,
+) -> Option<FieldKey> {
+    let DefInfo::Adt(a) = &cx.info[def.0 as usize] else {
+        return None;
+    };
+    let f = a.fields.get(index as usize)?;
+    // A number names an element, which `o[0] = f` on an `any` stores without a name.
+    let named = !f.name.starts_with(|c: char| c.is_ascii_digit());
+    if !named || !types::fn_like(cx, f.ty) || types::mentions_param(cx, f.ty) {
+        return None;
+    }
+    if cx.scopes[a.module].is_std {
+        return None;
+    }
+    field_key(cx, def, index)
+}
+
+/// Does `e` hold no closure of the program's, whatever its type: `null`, or a named function?
+fn plain(e: &Expr) -> bool {
+    match &e.kind {
+        E::Lit(_) | E::ConstArray(_) | E::FnRef(..) => true,
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::FieldAbsent),
+            ..
+        } => true,
+        E::WrapSome(x) | E::Cast(x) => plain(x),
+        _ => false,
+    }
+}
+
+impl FnFields {
+    /// The nodes of what a value whose field has key `key` holds there: a class's field holds what
+    /// is stored through the class or an object type; an object type's, what is stored under that
+    /// name through any type.
+    pub(in crate::ownership::local_async) fn nodes_of(&self, key: &FieldKey) -> Vec<usize> {
+        let mut out: Vec<usize> = match key {
+            _ if !self.classes_seen => self.nodes.get(key).copied().into_iter().collect(),
+            FieldKey::Class(_, name) => [key, &FieldKey::Name(name.clone())]
+                .into_iter()
+                .filter_map(|k| self.nodes.get(k).copied())
+                .collect(),
+            FieldKey::Name(name) => (self.nodes.iter())
+                .filter(|(k, _)| k.name() == name)
+                .map(|(_, &n)| n)
+                .collect(),
+        };
+        out.sort_unstable();
+        out
+    }
+
+    /// May the field hold a function the graph can't trace?
+    pub(in crate::ownership::local_async) fn is_open(&self, key: &FieldKey) -> bool {
+        self.all_open
+            || self.is_open_key(key)
+            || self.nodes_of(key).iter().any(|&n| self.open_node(n))
+    }
+
+    /// Is the field open whatever its nodes say ([`Self::open_keys`])?
+    fn is_open_key(&self, key: &FieldKey) -> bool {
+        (self.open_keys.iter()).any(|k| match (k, key) {
+            (FieldKey::Class(..), FieldKey::Class(..)) => k == key,
+            _ if self.classes_seen => k.name() == key.name(),
+            _ => k == key,
+        })
+    }
+
+    /// May node `n` hold a function the graph can't trace?
+    pub(in crate::ownership::local_async) fn open_node(&self, n: usize) -> bool {
+        self.all_open || self.open.get(n).copied().unwrap_or(true)
+    }
+
+    /// The fields whose values are read into node `n`.
+    pub(in crate::ownership::local_async) fn read_into(&self, n: usize) -> &[FieldKey] {
+        self.reads.get(&n).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// Node `n` gets a value the graph can't trace.
+    pub(super) fn loosen(&mut self, n: usize) {
+        self.loose.insert(n);
+    }
+}
+
+impl Walk<'_, '_> {
+    /// The node of field `index` of class or object type `def`, if it has one ([`fn_field_key`]).
+    pub(super) fn fn_field(&mut self, def: DefId, index: u32) -> Option<usize> {
+        let key = fn_field_key(self.cx, def, index)?;
+        if let Some(&n) = self.g.fn_fields.nodes.get(&key) {
+            return Some(n);
+        }
+        let DefInfo::Adt(a) = &self.cx.info[def.0 as usize] else {
+            return None;
+        };
+        let ty = a.fields[index as usize].ty;
+        let k = self.g.fn_fields.nodes.len() as u32;
+        let n = self.g.node(Node::FnField(k), ty);
+        self.g.seeds.push((n, STORED, None));
+        self.g.fn_fields.nodes.insert(key, n);
+        Some(n)
+    }
+
+    /// The class or object type, and the index, of the field `place` is.
+    fn field_of(&self, place: &Expr) -> Option<(DefId, u32)> {
+        let E::Field { base, index, .. } = &place.kind else {
+            return None;
+        };
+        let mut t = base.ty;
+        loop {
+            match self.cx.ty.kind(t) {
+                TyKind::Option(x, _) | TyKind::Shared(x) => t = *x,
+                TyKind::Adt(d, _) => return Some((*d, *index)),
+                _ => return None,
+            }
+        }
+    }
+
+    /// The node `value` stored in `place`, no local, goes to, if the place is a field of a
+    /// function type.
+    pub(super) fn fn_store(&mut self, place: &Expr, value: &Expr) -> Option<usize> {
+        match self.field_of(place) {
+            Some((d, i)) => self.fn_field(d, i),
+            None => {
+                let element = |t| matches!(self.cx.ty.kind(t), TyKind::Tuple(_));
+                if let E::Field { base, .. } = &place.kind {
+                    if !element(base.ty) && !plain(value) && types::carries_fn(self.cx, value.ty) {
+                        self.g.fn_fields.all_open = true;
+                    }
+                }
+                None
+            }
+        }
+    }
+
+    /// The value of `e`, of unknown origin, flows into node `m`: where from, as far as functions
+    /// are concerned.
+    pub(super) fn trace_fn(&mut self, e: &Expr, m: usize) {
+        if plain(e) || !types::carries_fn(self.cx, e.ty) {
+            self.g.fn_fields.plain.insert(m);
+            return;
+        }
+        // What the function called returns crosses with the result.
+        if let E::Call {
+            callee: Callee::Indirect(f),
+            ..
+        } = &e.kind
+        {
+            let kept = call_sites::keeps_result(&self.g.nodes[m]);
+            if kept && call_sites::follows_result(self.cx, self.library, f.ty) {
+                self.g.fn_fields.plain.insert(m);
+                return;
+            }
+        }
+        let key = self
+            .field_of(e)
+            .and_then(|(d, i)| Some((fn_field_key(self.cx, d, i)?, self.fn_field(d, i)?)));
+        match key {
+            Some((key, _)) => self.read_fn(m, key),
+            None => self.g.fn_fields.loosen(m),
+        }
+    }
+
+    fn read_fn(&mut self, m: usize, key: FieldKey) {
+        let reads = self.g.fn_fields.reads.entry(m).or_default();
+        if !reads.contains(&key) {
+            reads.push(key);
+        }
+    }
+
+    /// The pattern `p`, already bound, takes field `index` of a `def`: a local bound to a field of a
+    /// function type holds what the field does. `was_loose`: did the local get another value the
+    /// graph can't trace?
+    pub(super) fn bound_fn(&mut self, l: usize, was_loose: bool, def: DefId, index: u32) {
+        let Some(key) = fn_field_key(self.cx, def, index) else {
+            return;
+        };
+        if self.fn_field(def, index).is_none() {
+            return;
+        }
+        if !was_loose {
+            self.g.fn_fields.loose.remove(&l);
+        }
+        self.read_fn(l, key);
+    }
+
+    /// The node of the local that `p` binds the whole value to, and whether it gets a value the
+    /// graph can't trace.
+    pub(super) fn binds(&mut self, p: &Pat) -> Option<(usize, bool)> {
+        match &p.kind {
+            PatKind::Binding(l, _) => {
+                let n = self.local(*l);
+                Some((n, self.g.fn_fields.loose.contains(&n)))
+            }
+            PatKind::Some(p) => self.binds(p),
+            _ => None,
+        }
+    }
+
+    /// `x` is seen as a value of type `to`, the same value.
+    pub(super) fn seen_as(&mut self, x: &Expr, to: TyId) {
+        if x.ty == to || self.g.fn_fields.classes_seen {
+            return;
+        }
+        let class = |t: TyId| {
+            let (mut class, mut object) = (false, false);
+            self.cx.ty.visit(t, &mut |k| {
+                if let TyKind::Adt(d, _) = k {
+                    if let DefInfo::Adt(a) = &self.cx.info[d.0 as usize] {
+                        let is = a.kind == AdtKind::Class;
+                        class |= is;
+                        object |= !is && !self.cx.scopes[a.module].is_std;
+                    }
+                }
+            });
+            (class, object)
+        };
+        let (from, into) = (class(x.ty), class(to));
+        if (from.0 && into.1 && !from.1) || (from.1 && into.0 && !into.1) {
+            self.g.fn_fields.classes_seen = true;
+        }
+    }
+
+    /// `o[k] = v` in a generic function (`Intrinsic::KeyWrite`): any field may take it.
+    pub(super) fn key_write(&mut self, args: &[Expr]) {
+        if let Some(v) = args.last() {
+            if !plain(v) && types::carries_fn(self.cx, v.ty) {
+                self.g.fn_fields.all_open = true;
+            }
+        }
+    }
+}
+
+/// Which fields and nodes may hold a function the graph can't trace, once the graph is built.
+pub(in crate::ownership::local_async) fn finish(
+    cx: &mut Ctx,
+    g: &mut Graph,
+    below: &FxHashMap<DefId, Vec<DefId>>,
+) {
+    if g.fn_fields.nodes.is_empty() || g.fn_fields.all_open {
+        g.fn_fields.all_open = true;
+        return;
+    }
+    outside_bodies(cx, g);
+    made_from_dynamic(cx, g, below);
+    if g.fn_fields.all_open {
+        return;
+    }
+    // What is stored in a member of an `any` may be stored in each field of that name.
+    let keys: Vec<(FieldKey, usize)> = (g.fn_fields.nodes.iter())
+        .map(|(k, &n)| (k.clone(), n))
+        .collect();
+    for (key, n) in keys {
+        let stores = g.any_stores_in(key.name());
+        g.srcs[n].extend(stores.into_iter().map(|s| (s, None)));
+    }
+    g.fn_fields.open = open_nodes(cx, g);
+}
+
+/// Per node: may it hold a function the graph can't trace? One that gets such a value, a parameter
+/// that calls the graph doesn't show pass, and whatever these flow into.
+fn open_nodes(cx: &Ctx, g: &Graph) -> Vec<bool> {
+    let f = &g.fn_fields;
+    // The edges forward: along `srcs`, and from a field to what it is read into.
+    let mut next: Vec<Vec<usize>> = vec![vec![]; g.nodes.len()];
+    for (m, srcs) in g.srcs.iter().enumerate() {
+        for &(s, _) in srcs {
+            next[s].push(m);
+        }
+    }
+    let mut by_key: FxHashMap<&FieldKey, Vec<usize>> = FxHashMap::default();
+    for (&m, keys) in &f.reads {
+        for k in keys {
+            by_key.entry(k).or_default().push(m);
+        }
+    }
+    let mut work = vec![];
+    for (k, into) in by_key {
+        if f.is_open_key(k) {
+            work.extend(&into);
+        }
+        for n in f.nodes_of(k) {
+            next[n].extend(&into);
+        }
+    }
+    for (i, node) in g.nodes.iter().enumerate() {
+        if matches!(node, Node::Lit(_)) {
+            continue;
+        }
+        // A field nothing is stored in, and a local that only gets `null`, hold nothing.
+        let known = matches!(node, Node::FnField(_))
+            || f.plain.contains(&i)
+            || f.reads.contains_key(&i)
+            || !g.srcs[i].is_empty()
+            || never_called(cx, g, node);
+        if f.loose.contains(&i) || !known || super::dynamic::called_unseen(cx, g, i) {
+            work.push(i);
+        }
+    }
+    let mut open = vec![false; g.nodes.len()];
+    while let Some(m) = work.pop() {
+        if !std::mem::replace(&mut open[m], true) {
+            work.extend(&next[m]);
+        }
+    }
+    open
+}
+
+/// Is `node` a parameter of a function (no method, no closure) that nothing calls or uses as a value?
+fn never_called(cx: &Ctx, g: &Graph, node: &Node) -> bool {
+    let Node::Local(d, l) = node else {
+        return false;
+    };
+    let free = cx.try_fn(*d).is_some_and(|i| i.kind != FnKind::Closure);
+    free && !g.held.direct.contains_key(d)
+        && !g.held.referenced.contains(d)
+        && matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f))
+            if f.self_ty.is_none() && f.params.iter().any(|p| p.local == *l))
+}
+
+/// An object made from a dynamic value (`x as Options`, with `x: any`) holds what that value did:
+/// the fields it has, and those of the objects in it, are open.
+fn made_from_dynamic(cx: &mut Ctx, g: &mut Graph, below: &FxHashMap<DefId, Vec<DefId>>) {
+    let converted = std::mem::take(&mut g.fn_fields.converted);
+    let mut roots = vec![];
+    for (d, ty) in converted {
+        for t in super::super::instances(cx, g, d, ty) {
+            if types::mentions_param(cx, t) {
+                g.fn_fields.all_open = true;
+                return;
+            }
+            roots.push((t, Why::at(Span::default())));
+        }
+    }
+    let (mut seen, mut fns) = (FxHashMap::default(), FxHashMap::default());
+    let mut held = types::Dynamic::with_fn_fields();
+    types::crossing_fns(cx, &roots, below, &mut seen, &mut fns, &mut held);
+    for (key, ..) in held.fn_fields {
+        g.fn_fields.open_keys.insert(key);
+    }
+}
+
+/// The initializers of module constants and of class fields, which the graph does not walk: a
+/// field that one stores a function of unknown origin in is open, and so is a parameter one
+/// passes such a function to. A closure written there is no closure of a function body.
+fn outside_bodies(cx: &Ctx, g: &mut Graph) {
+    let mut out = Outside { cx, g };
+    for i in crate::body::lazy_std::walked(cx, cx.info.len()) {
+        match &cx.info[i] {
+            DefInfo::Global(gi) => gi.init.iter().for_each(|e| walk::expr(e, &mut out)),
+            DefInfo::Adt(a) if !cx.scopes[a.module].is_std => {
+                let own = (a.fields.iter().enumerate())
+                    .filter_map(|(k, f)| Some((k, f.default.as_ref()?)));
+                let redefined =
+                    (a.redefined.iter()).filter_map(|r| Some((r.field, r.init.as_ref()?)));
+                for (k, e) in own.chain(redefined) {
+                    out.stored(DefId(i as u32), k as u32, e);
+                    walk::expr(e, &mut out);
+                }
+            }
+            _ => {}
+        }
+    }
+    for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+        if let Some(Def::Global(gd)) = &cx.defs[i] {
+            walk::expr(&gd.init, &mut out);
+        }
+    }
+}
+
+struct Outside<'a, 'm> {
+    cx: &'a Ctx<'m>,
+    g: &'a mut Graph,
+}
+
+impl Outside<'_, '_> {
+    /// `e` is stored in field `index` of a `def`.
+    fn stored(&mut self, def: DefId, index: u32, e: &Expr) {
+        if !known(e) {
+            if let Some(key) = fn_field_key(self.cx, def, index) {
+                self.g.fn_fields.open_keys.insert(key);
+            }
+        }
+    }
+
+    /// `args` are passed to `callee` (none: not known).
+    fn passed(&mut self, callee: Option<DefId>, args: &[Expr]) {
+        let gives = |a: &&Expr| {
+            let dynamic = types::is_dynamic(self.cx, a.ty);
+            !known(a) && (dynamic || types::fn_like(self.cx, a.ty))
+        };
+        if !args.iter().any(|a| gives(&a)) {
+            return;
+        }
+        let Some((d, f)) = callee.and_then(|d| match &self.cx.defs[d.0 as usize] {
+            Some(Def::Fn(f)) => Some((d, f)),
+            _ => None,
+        }) else {
+            self.g.fn_fields.all_open = true;
+            return;
+        };
+        for p in &f.params {
+            if let Some(&n) = self.g.ids.get(&Node::Local(d, p.local)) {
+                self.g.fn_fields.loose.insert(n);
+            }
+        }
+    }
+}
+
+/// Is `e` a function the graph needs no trace of: a closure written there, or [`plain`]?
+fn known(e: &Expr) -> bool {
+    match &e.kind {
+        E::Closure(_) => true,
+        E::WrapSome(x) | E::Cast(x) | E::ToDyn { expr: x, .. } => known(x),
+        _ => plain(e),
+    }
+}
+
+impl Visit for Outside<'_, '_> {
+    fn expr(&mut self, e: &Expr) {
+        match &e.kind {
+            E::AdtLit { def, fields, .. } => {
+                (fields.iter().enumerate()).for_each(|(i, x)| self.stored(*def, i as u32, x))
+            }
+            E::Assign { place, value } if !known(value) && types::fn_like(self.cx, value.ty) => {
+                if !matches!(place.kind, E::Local(..)) {
+                    self.g.fn_fields.all_open = true;
+                }
+            }
+            E::New { def, args, .. } => {
+                let ctor = self.cx.adt(*def).and_then(|a| a.ctor);
+                // With no constructor there are no arguments.
+                self.passed(ctor, args);
+            }
+            E::Call { callee, args } => match callee {
+                Callee::Def(d, _) => self.passed(Some(*d), args),
+                Callee::Intrinsic(_) => {}
+                _ => self.passed(None, args),
+            },
+            _ => {}
+        }
+    }
+}
