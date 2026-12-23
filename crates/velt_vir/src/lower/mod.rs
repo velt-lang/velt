@@ -358,6 +358,9 @@ struct FnLower<'c, 'h> {
     div_zero_bbs: Vec<(Option<SrcLoc>, BlockId)>,
     /// Locals bound by reference in patterns (they hold a pointer to the matched part).
     ref_bindings: FxHashSet<LocalId>,
+    /// The temporaries holding a share of the function value a call runs, each with the local of
+    /// its counted environment (callee.rs `held_fn`).
+    held_fns: FxHashMap<vir::Local, vir::Local>,
     /// Locals that borrow a value other threads read at the same time: frozen params and the
     /// bindings by reference into them (frozen.rs).
     frozen: FxHashSet<LocalId>,
