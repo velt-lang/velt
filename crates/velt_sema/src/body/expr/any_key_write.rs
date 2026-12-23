@@ -34,7 +34,8 @@ impl FnCx<'_, '_> {
     ) -> Option<TyId> {
         let runs = match checked {
             Some(v) => !runs_nothing(v),
-            None => rest.iter().any(|v| !is_pure_value(v)),
+            // `r[k] + 1` of `r[k] += 1` converts the key to read the entry.
+            None => (rest.iter()).any(|v| !is_pure_value(v) || reads_element(v)),
         };
         let (key, v) = self.record_args(obj.ty)?;
         let write = method == velt_common::std_key!(record_set) && key == self.cx.ty.str_;
@@ -160,10 +161,10 @@ impl FnCx<'_, '_> {
         Ok(self.mk(H::Block(block(stmts, Some(value), span)), v, span))
     }
 
-    /// The call of `Record`'s `method` on `obj` under the `any` `key` (checked, and as written):
-    /// one call with the string it holds, the common key, read in place, else one with the
-    /// property key it names, which may be a symbol. `value`: the value written, as written or
-    /// checked, which runs nothing.
+    /// The call of `Record`'s `method` on `obj` under the `any` `key` (checked, and as written),
+    /// the string it holds read in place. In a program whose records take symbols, one call with
+    /// that string and one with any other property key, which may be a symbol. `value`: the value
+    /// written, as written or checked, which runs nothing.
     pub(super) fn any_key_split(
         &mut self,
         obj: hir::Expr,
@@ -186,6 +187,15 @@ impl FnCx<'_, '_> {
                 self.mk(H::Local(l, UseMode::Borrow), ty, span)
             }
         };
+        if !self.has_record_method(velt_common::std_key!(record_in_keyed)) {
+            let text = self.any_property_key(key);
+            let (rest, checked) = value;
+            let text = (written, Some(text));
+            let call = self.record_call_text(obj, method, text, rest, checked, span);
+            self.pop_scope();
+            let ty = call.ty;
+            return self.mk(H::Block(block(stmts, Some(call), span)), ty, span);
+        }
         let test = self.holds_string(&key);
         let str_ = self.cx.ty.str_;
         let mut place = key.clone();
@@ -260,18 +270,26 @@ fn named(name: &str, span: Span) -> ast::Expr {
     synth(ast::ExprKind::Ident(ast::Ident { name, span }), span)
 }
 
+/// Does `e` read an element or an entry (`xs[i]`, `r[k]`)?
+fn reads_element(e: &ast::Expr) -> bool {
+    holds(e, |e| matches!(e, ast::ExprKind::Index { .. }))
+}
+
 /// Does `e` assign no variable (nor a nested function in it, which may run in it)?
 fn assigns_nothing(e: &ast::Expr) -> bool {
-    struct Assigns(bool);
-    impl<'a> velt_syntax::visit::Visit<'a> for Assigns {
+    use ast::ExprKind as E;
+    !holds(e, |e| matches!(e, E::Assign { .. } | E::Update { .. }))
+}
+
+/// Is `e` or an expression in it one `is` takes?
+fn holds(e: &ast::Expr, is: fn(&ast::ExprKind) -> bool) -> bool {
+    struct Holds(fn(&ast::ExprKind) -> bool, bool);
+    impl<'a> velt_syntax::visit::Visit<'a> for Holds {
         fn expr(&mut self, e: &'a ast::Expr) {
-            self.0 |= matches!(
-                e.kind,
-                ast::ExprKind::Assign { .. } | ast::ExprKind::Update { .. }
-            );
+            self.1 |= (self.0)(&e.kind);
         }
     }
-    let mut found = Assigns(false);
+    let mut found = Holds(is, false);
     velt_syntax::visit::walk_expr(e, &mut found);
-    !found.0
+    found.1
 }
