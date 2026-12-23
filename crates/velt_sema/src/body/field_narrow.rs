@@ -520,6 +520,21 @@ impl FnCx<'_, '_> {
         })
     }
 
+    /// The union that field path `e` is declared as, when a test narrowed it to some of the
+    /// members.
+    pub(super) fn narrowed_union_path(&mut self, e: &ast::Expr) -> Option<TyId> {
+        let path = matches!(
+            e.kind,
+            ast::ExprKind::Member { .. } | ast::ExprKind::Index { .. }
+        );
+        let (root, path) = path.then(|| self.field_path(e, false))??;
+        let token = self.find_token(root, &path)?;
+        let left = self.allowed_members(token)?;
+        let (_, nullable, u, _) = self.field_with_members(e)?;
+        let all = self.cx.union_members(u)?.len();
+        (!nullable && left.len() < all).then_some(u)
+    }
+
     /// `Array.isArray(e)` on a field path (`Array.isArray(g.codec) ? g.codec.slice() : []`).
     pub(super) fn field_is_array_facts(
         &mut self,
