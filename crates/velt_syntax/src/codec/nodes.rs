@@ -129,7 +129,7 @@ enums! {
     TypeExprKind {
         0 => Named { path, args },
         1 => Array(a),
-        2 => Tuple(a),
+        2 => Tuple { elems, readonly },
         3 => TupleRest(a),
         4 => TupleOptional(a),
         5 => Function { params, ret, throws, rest },

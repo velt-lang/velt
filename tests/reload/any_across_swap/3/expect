@@ -1,0 +1,4 @@
+action: swap
+get /: look 3 new text 4 true true pair 3 2 4 true 6 stringfunction true {"a":3,"b":"pair"}
+jit get /release: released
+jit await /slow: look 3 old text 3 true true pair 2 2 4 true 4 stringfunction true {"a":2,"b":"pair"} / text pair true 4

@@ -1,0 +1,68 @@
+// A program's own `Aead` throws an error of its own type, which a caller through the interface
+// catches as it is (#5249).
+import { Aead, AesGcm } from "velt/crypto";
+
+class KeyExpired extends Error {}
+
+class Expiring implements Aead {
+  inner: Aead;
+  left: number;
+
+  constructor(inner: Aead, left: number) {
+    this.inner = inner;
+    this.left = left;
+  }
+
+  check(): void {
+    if (this.left-- <= 0) {
+      throw new KeyExpired("used up");
+    }
+  }
+
+  seal(nonce: u8[], plaintext: u8[], aad?: u8[]): u8[] {
+    this.check();
+    return this.inner.seal(nonce, plaintext, aad);
+  }
+
+  open(nonce: u8[], sealed: u8[], aad?: u8[]): u8[] | null {
+    return this.inner.open(nonce, sealed, aad);
+  }
+
+  sealInPlace(nonce: u8[], aad: u8[], buf: u8[], start: usize, end: usize): void {
+    this.check();
+    this.inner.sealInPlace(nonce, aad, buf, start, end);
+  }
+
+  openInPlace(nonce: u8[], aad: u8[], buf: u8[], start: usize, end: usize): bool {
+    this.check();
+    return this.inner.openInPlace(nonce, aad, buf, start, end);
+  }
+}
+
+function use(): void {
+  const key: u8[] = [];
+  for (let i = 0; i < 16; i++) {
+    key.push(i as u8);
+  }
+  const nonce: u8[] = key.slice(0, 12);
+  const a: Aead = new Expiring(new AesGcm(key), 2);
+  console.log(a.seal(nonce, [1, 2, 3]).length);
+  const buf: u8[] = [1, 2, 3];
+  for (let i = 0; i < 16; i++) {
+    buf.push(0);
+  }
+  a.sealInPlace(nonce, [], buf, 0, 3);
+  for (const again of [
+    () => a.seal(nonce, [1]).length,
+    () => (a.openInPlace(nonce, [], buf, 0, 19) ? 1 : 0),
+  ]) {
+    try {
+      console.log(again());
+    } catch (e) {
+      console.log(e instanceof KeyExpired, e.message);
+    }
+  }
+}
+
+use();
+// check: no leaks

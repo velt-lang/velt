@@ -192,7 +192,7 @@ impl Cx<'_> {
         let n = match tag {
             // A function's, in a program holding generic closures as `unknown`: as long as a
             // generic closure's (`VtableKey::ClosureAny`).
-            Some(super::super::any::TAG_FUNCTION) if self.boxing.generic_any => {
+            Some(super::super::any::TAG_FUNCTION) if self.boxing.generic_any.get() => {
                 n.max(SLOT_GENERIC_TYPE + HIDDEN + 1)
             }
             Some(_) => n.max(super::super::any::SLOT_TAG + HIDDEN + 1),
@@ -314,7 +314,7 @@ impl Cx<'_> {
             let f = self.func(Work::Glue(Glue::ObjToString, cls));
             entries.push((SLOT_TO_STRING, f));
         }
-        if self.has_weak() && !self.weak_refs_exact(None, cls).is_empty() {
+        if self.has_weak() && self.exact_refers(cls) {
             entries.push((SLOT_TRACE, self.func(Work::Glue(Glue::ObjTrace, cls))));
         }
         let name = self.type_name(cls);

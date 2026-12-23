@@ -37,6 +37,7 @@ mod gen_trace;
 pub(in crate::lower) use gen_trace::TABLE_TRACE;
 mod generator;
 mod kept;
+mod lazy_return;
 mod lazy_union;
 mod spawn;
 mod spill;
@@ -177,6 +178,7 @@ impl Cx<'_> {
     /// Build `f$poll` and record the state layout in `asyncs`.
     fn poll_fn(&mut self, def: DefId, targs: &[TyId]) -> vir::Function {
         let f = self.fn_def(def);
+        let mut sketched = None;
         let (mut func, inputs, result, ctx, awaited) = {
             let mut lw = FnLower::bare(self, targs.to_vec());
             let inputs = lw.lower_poll_body(def, f);
@@ -184,6 +186,9 @@ impl Cx<'_> {
             let ctx = lw.asyncx.as_ref().and_then(|a| a.ctx).map(|c| c.frame);
             let awaited = lw.asyncx.as_mut().map(|a| std::mem::take(&mut a.awaited));
             let sym = format!("{}$poll", lw.cx.instance_symbol(&f.name, targs));
+            if lw.cx.sketches() {
+                sketched = Some(lw.locals.iter().map(|l| l.ty).collect::<Vec<_>>());
+            }
             (
                 lw.finish(sym, vec![Ty::Ptr, Ty::Ptr], Ty::U32),
                 inputs,
@@ -194,7 +199,10 @@ impl Cx<'_> {
         };
         let mut stored: Vec<Local> = inputs.iter().flatten().copied().collect();
         stored.extend(ctx);
-        let (state, fields) = spill::spill(self, &mut func, result, &f.name, &stored, &awaited);
+        let (state, fields) = match &sketched {
+            Some(locals) => spill::sketch(self, locals, result, &f.name, &stored),
+            None => spill::spill(self, &mut func, result, &f.name, &stored, &awaited),
+        };
         func.is_poll = true;
         func.param_attrs = self.poll_param_attrs(state);
         let inputs = inputs
@@ -310,7 +318,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 Ty::Agg(_) if by_ref => (Some(self.new_local(Ty::Ptr, Some(name))), true),
                 t => (Some(self.new_local(t, Some(name))), false),
             };
-            let droppable = mode == PassMode::Owned && vir.is_some() && self.cx.needs_drop(ty);
+            // A copy with a counted tuple in it holds a share (ctor.rs `capture_copy`).
+            let droppable = !by_ref && vir.is_some() && self.cx.needs_drop(ty);
             let mut li = LInfo::new(vir, ty, indirect, droppable, LState::Init);
             li.weak = weak;
             info[p.local.0 as usize] = Some(li);

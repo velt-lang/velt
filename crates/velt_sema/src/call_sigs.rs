@@ -11,7 +11,7 @@
 //! - A module-level interface with signatures is rewritten before collection, after interface
 //!   merging, into the type alias of that type ([`rewrite`]); its bases are parts of the
 //!   intersection and its methods fields of function type.
-//! - [`check`] reports what is not supported in a signature, once per signature.
+//! - [`check`] reports what a signature can't have, once per signature.
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -35,21 +35,23 @@ fn callable_type(sigs: &[ast::CallSig], rest: Vec<ast::TypeExpr>, span: Span) ->
     // Only call signatures, two or more: the overload set type `typeof f` gives an overloaded
     // function (`crate::typeof_generic`), one field per signature.
     if rest.is_empty() && sigs.len() > 1 && sigs.iter().all(|s| !s.construct) {
-        let fields = (sigs.iter().enumerate())
-            .map(|(k, s)| ast::ObjectTypeField {
-                name: ast::Ident {
-                    name: crate::typeof_generic::set_field(k),
-                    span: s.span,
-                },
-                ty: sig_type(s),
-                optional: false,
-                readonly: true,
-                span: s.span,
-                accessors: vec![],
-            })
-            .collect();
+        return set_type(sigs, span);
+    }
+    // Several call signatures with other members: a function with properties
+    // (`crate::callables`) whose function is the overload set.
+    if sigs.len() > 1 && sigs.iter().all(|s| !s.construct) {
+        let call = set_field(
+            crate::callables::CALL_FIELD.into(),
+            set_type(sigs, span),
+            span,
+        );
+        let mut parts = vec![ast::TypeExpr {
+            kind: ast::TypeExprKind::Object(vec![call]),
+            span,
+        }];
+        parts.extend(rest);
         return ast::TypeExpr {
-            kind: ast::TypeExprKind::Object(fields),
+            kind: ast::TypeExprKind::Intersection(parts),
             span,
         };
     }
@@ -60,6 +62,40 @@ fn callable_type(sigs: &[ast::CallSig], rest: Vec<ast::TypeExpr>, span: Span) ->
     }
     ast::TypeExpr {
         kind: ast::TypeExprKind::Intersection(parts),
+        span,
+    }
+}
+
+/// The read-only field `name: ty` (at `span`) of a type written by [`callable_type`].
+fn set_field(name: String, ty: ast::TypeExpr, span: Span) -> ast::ObjectTypeField {
+    ast::ObjectTypeField {
+        name: ast::Ident { name, span },
+        ty,
+        optional: false,
+        readonly: true,
+        span,
+        accessors: vec![],
+    }
+}
+
+/// The overload set type of call signatures `sigs` (`crate::typeof_generic`).
+fn set_type(sigs: &[ast::CallSig], span: Span) -> ast::TypeExpr {
+    let mut fields: Vec<ast::ObjectTypeField> = (sigs.iter().enumerate())
+        .map(|(k, s)| set_field(crate::typeof_generic::set_field(k), sig_type(s), s.span))
+        .collect();
+    let any = ast::TypeExpr {
+        kind: ast::TypeExprKind::Named {
+            path: vec![ast::Ident {
+                name: "any".into(),
+                span,
+            }],
+            args: vec![],
+        },
+        span,
+    };
+    fields.push(set_field(crate::typeof_generic::SET_FN.into(), any, span));
+    ast::TypeExpr {
+        kind: ast::TypeExprKind::Object(fields),
         span,
     }
 }
@@ -339,27 +375,15 @@ fn or_undefined(ty: ast::TypeExpr) -> ast::TypeExpr {
     }
 }
 
-/// What the signatures of the user's modules use that is not supported: optional parameters
-/// (not supported yet) and parameter initializers (TypeScript's TS2371), in call signatures, and
-/// initializers in signatures without a body (interface methods without one, abstract methods,
-/// `declare`d functions).
+/// What the signatures of the user's modules can't have: parameter initializers (TypeScript's
+/// TS2371), in call signatures and in signatures without a body (interface methods without one,
+/// abstract methods, `declare`d functions).
 pub(crate) fn check(modules: &[SourceModule]) -> Vec<Diagnostic> {
     struct Sigs(Vec<Diagnostic>);
     impl Sigs {
         fn sig(&mut self, s: &ast::CallSig) {
             for p in &s.sig.params {
-                if p.optional {
-                    self.0.push(
-                        Diagnostic::error(
-                            "optional parameters in call signatures are not supported yet",
-                            p.span,
-                        )
-                        .with_note(format!(
-                            "declare `{0}: T | undefined` and pass it at every call, or write a function type for each arity",
-                            p.name.name
-                        )),
-                    );
-                } else if p.default.is_some() && !p.rest {
+                if p.default.is_some() && !p.optional && !p.rest {
                     self.0.push(Diagnostic::error(
                         "a parameter initializer is only allowed in a function or constructor implementation",
                         p.span,

@@ -311,6 +311,7 @@ impl FnCx<'_, '_> {
         }
         let abs = self.cx.is_abstract_ctor(target);
         let lit = self.class_value_lit(&name, &name, (f, abs), span)?;
+        let once = crate::body::recheck::Once::start(self.cx);
         let info = GlobalInfo {
             weak: false,
             name: format!("{name}#value"),
@@ -347,6 +348,7 @@ impl FnCx<'_, '_> {
             info.init = Some(init);
             info.state = BodyState::Done;
         }
+        once.done(self.cx);
         Some(g)
     }
 
@@ -421,7 +423,7 @@ impl FnCx<'_, '_> {
     /// `X` after `new` or `instanceof` naming a variable or module constant of a construct
     /// signature type, or a member of a value (`new reg.ctor(x)`, `new Reg.DEF(x)` of a static
     /// field: a value can't name a class): that value as an expression.
-    fn ctor_value_named(&mut self, ty: &ast::TypeExpr) -> Option<ast::Expr> {
+    pub(super) fn ctor_value_named(&mut self, ty: &ast::TypeExpr) -> Option<ast::Expr> {
         if let Some((e, _)) = self.ctor_value_sig(ty) {
             return Some(e);
         }

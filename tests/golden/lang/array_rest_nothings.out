@@ -1,0 +1,17 @@
+1 null undefined
+a 1 [ null, undefined ]
+a undefined 1 -1
+a null 0 -1
+a { n: 1 } 0 1
+undefined null k
+6 6
+null
+undefined 2
+10 10 10 w null undefined
+1
+s b true 1
+undefined a undefined true
+1 null undefined
+null 2
+8 true true null undefined
+9 true x

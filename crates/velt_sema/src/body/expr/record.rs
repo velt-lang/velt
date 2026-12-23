@@ -183,22 +183,8 @@ impl FnCx<'_, '_> {
         let value = match op {
             None => value.clone(),
             Some(op) => {
-                if let (true, false, RecordKey::Index(e)) =
-                    (side_effect_free(object), key.side_effect_free(), &key)
-                {
-                    // `r[f()] += 1`: the key once, into a temporary.
-                    let mut stmts = vec![];
-                    let id = self.bind_hoisted(e, &mut stmts);
-                    let kind = ast::ExprKind::Index {
-                        object: Box::new(object.clone()),
-                        index: Box::new(id.clone()),
-                        more: vec![],
-                        optional: false,
-                    };
-                    let t = synth(kind, target.span);
-                    let key = RecordKey::Index(&id);
-                    let h = self.record_assign(obj, object, key, Some(op), &t, value, span);
-                    return self.with_temps_value(stmts, h);
+                if let Some(h) = self.record_compound_once(op, target, value, span) {
+                    return h;
                 }
                 if !side_effect_free(object) || !key.side_effect_free() {
                     self.cx.err(

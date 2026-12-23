@@ -1,0 +1,24 @@
+// Row for #379 records part 1a (a 2-key literal given a new key by a function it is passed to,
+// every time, and a 3-key one every second time). Count instructions (cachegrind), base and head
+// compiler with their std.
+type R = Record<string, number>;
+
+function grow(r: R, i: number) {
+  r.extra = i;
+}
+
+function main() {
+  let t = 0;
+  for (let i = 0; i < 100000; i++) {
+    const two: R = { a: i, b: 2 };
+    grow(two, i);
+    const three: R = { a: i, b: 2, c: 3 };
+    if (i % 2 == 0) {
+      grow(three, i);
+    }
+    t += (two.a ?? 0) + (three.a ?? 0) + Object.keys(two).length + Object.keys(three).length;
+  }
+  console.log(t);
+}
+
+main();

@@ -91,6 +91,11 @@ impl State {
             + self.captured.len()
     }
 
+    /// Is any part of any local moved?
+    pub fn any_moved(&self) -> bool {
+        !self.moved.is_empty() || !self.partial.is_empty()
+    }
+
     /// Is any part of `path` of local `i` moved?
     pub fn overlaps(&self, i: usize, path: &[u32]) -> bool {
         self.moved.contains(&i)
@@ -146,6 +151,13 @@ impl State {
                 self.partial.remove(&i);
             }
         }
+    }
+
+    /// Local `i` left its block: nothing reads it again (its `let` sets it anew), so what is
+    /// known of it isn't carried through every branch after the block.
+    pub fn forget(&mut self, i: usize) {
+        self.clear(i);
+        self.uninit.remove(&i);
     }
 
     /// Local `holder` left its block: captures by the closure it held no longer count.

@@ -1,98 +1,104 @@
 //! `await x` where `x` is a union with promise members (`Resp | Promise<Resp, E>`, the result of
-//! a sync-or-async callback): as in JS a promise member is awaited and any other value is the
-//! result as it is. The result type is the union of the promises' payloads and the other
-//! members (`void` payloads and `null` together give `void`). Lowered as a `match` on `x`.
+//! a sync-or-async callback) or a promise that may be missing: as in JS a promise is awaited and
+//! any other value is the result as it is, after one step. The result type is the union of the
+//! promises' payloads and the other members, with the nothings of `x`: a `Promise<void> | null`
+//! gives `null | undefined`. Lowered as a `match` on `x`.
 
 use velt_common::Span;
 
 use super::super::LocalKind;
 use crate::body::FnCx;
-use crate::hir::{self, ExprKind as H, PatKind as P, UseMode};
+use crate::hir::{self, DefId, ExprKind as H, Nothing, PatKind as P, TyId, UseMode};
 
 impl FnCx<'_, '_> {
-    /// The awaited value of `h`, or `Err(h)` when `h` is not a union with a promise member;
-    /// `on_promise` gives the value of an arm whose member is a promise (`read`, settling with
-    /// the payload type given): `Await(read)`, or a never-typed expression for a promise an async
-    /// function adopts (`tasks.rs`).
-    pub(super) fn await_union_with(
+    /// What `await` gives for a value of type `sty`, a union with a promise member or a promise
+    /// that may be missing; `None` for another type.
+    pub(crate) fn awaited_union(&mut self, sty: TyId, span: Span) -> Option<TyId> {
+        self.awaited_members(sty, span).map(|(.., ret)| ret)
+    }
+
+    /// [`Self::awaited_union`] with the union (`None`: one promise that may be missing) and its
+    /// members.
+    fn awaited_members(
         &mut self,
-        h: hir::Expr,
+        sty: TyId,
         span: Span,
-        on_promise: &mut dyn FnMut(&mut Self, hir::Expr, hir::TyId) -> hir::Expr,
-    ) -> Result<hir::Expr, hir::Expr> {
-        let sty = h.ty;
-        if self.is_three_state(sty) {
-            return Err(h);
-        }
+    ) -> Option<(Option<DefId>, Vec<TyId>, TyId)> {
         let inner = self.cx.ty.core(sty).unwrap_or(sty);
         // `Promise<T> | null` is an optional promise, not a union: one member, no variant.
         let (def, members) = match self.cx.union_def(inner) {
-            Some((def, _)) => match self.cx.union_members(inner) {
-                Some(ms) => (Some(def), ms),
-                None => return Err(h),
-            },
+            Some((def, _)) => (Some(def), self.cx.union_members(inner)?),
             None if inner != sty && self.cx.ty.promise_payload(inner).is_some() => {
                 (None, vec![inner])
             }
-            None => return Err(h),
+            None => return None,
         };
         if !members
             .iter()
             .any(|m| self.cx.ty.promise_payload(*m).is_some())
         {
-            return Err(h);
+            return None;
         }
-        let unit = self.cx.ty.unit;
-        let never = self.cx.ty.never;
-        let mut nullable = inner != sty;
-        // The result's nothing: `undefined` for an optional promise read as `undefined` (a
-        // `Record` or `Map` lookup) and for a `void` payload, as in Node.
-        let mut has_null = self.cx.ty.nothing_of(sty).is_some_and(|n| n.has_null());
+        let (unit, never) = (self.cx.ty.unit, self.cx.ty.never);
+        // The nothings of `x`, and the `undefined` a `void` promise gives.
+        let mut nothing = self.cx.ty.nothing_of(sty);
         let mut values = vec![];
         for m in &members {
             let v = self.cx.ty.promise_payload(*m).unwrap_or(*m);
-            if self.cx.ty.nothing_of(v).is_some_and(|n| n.has_null()) {
-                has_null = true;
-            }
             if v == unit {
-                nullable = true;
+                nothing = Some(nothing.map_or(Nothing::Undefined, |n| n.join(Nothing::Undefined)));
             } else if v != never {
                 values.push(v);
             }
-            if let Some(e) = self.cx.ty.promise_error(*m) {
-                if e != never {
-                    self.throw_src(crate::defs::ThrowSrc::Direct(e, span));
-                }
+        }
+        let ret = match (values.is_empty(), nothing) {
+            (true, None | Some(Nothing::Undefined)) => unit,
+            (true, Some(n)) => self.type_or_nothing(never, n),
+            (false, _) => {
+                let t = self.cx.union_of(&values, false, span);
+                nothing.map_or(t, |n| self.type_or_nothing(t, n))
+            }
+        };
+        Some((def, members, ret))
+    }
+
+    /// `await h` where `h` is a union with a promise member or a promise that may be missing;
+    /// another value as it is.
+    pub(crate) fn await_maybe_promise(&mut self, h: hir::Expr) -> hir::Expr {
+        let span = h.span;
+        self.await_union_with(h, true, span, &mut |s, read, p| s.awaiting(read, p, span))
+            .unwrap_or_else(|h| h)
+    }
+
+    /// The awaited value of `h`, or `Err(h)` when `h` is not a union with a promise member;
+    /// `on_promise` gives the value of an arm whose member is a promise (`read`, settling with
+    /// the payload type given): `Await(read)`, or a never-typed expression for a promise an async
+    /// function adopts (`tasks.rs`). `step`: another value takes a step first, as `await 5` does
+    /// (not a value returned: `return 5` takes none).
+    pub(super) fn await_union_with(
+        &mut self,
+        h: hir::Expr,
+        step: bool,
+        span: Span,
+        on_promise: &mut dyn FnMut(&mut Self, hir::Expr, hir::TyId) -> hir::Expr,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let sty = h.ty;
+        let Some((def, members, ret)) = self.awaited_members(sty, span) else {
+            return Err(h);
+        };
+        let inner = self.cx.ty.core(sty).unwrap_or(sty);
+        let (unit, never) = (self.cx.ty.unit, self.cx.ty.never);
+        for m in &members {
+            if let Some(e) = self.cx.ty.promise_error(*m).filter(|e| *e != never) {
+                self.throw_src(crate::defs::ThrowSrc::Direct(e, span));
             }
         }
-        let ret = if values.is_empty() {
-            unit
-        } else {
-            let t = self.cx.union_of(&values, nullable, span);
-            match *self.cx.ty.kind(t) {
-                hir::TyKind::Option(p, hir::Nothing::Null) if !has_null => {
-                    self.cx.ty.option_of(p, hir::Nothing::Undefined)
-                }
-                _ => t,
-            }
-        };
-        let unit_expr = |s: &mut Self| {
-            let block = hir::Block {
-                stmts: vec![],
-                value: None,
-                span,
-            };
-            s.mk(H::Block(block), unit, span)
-        };
         let mut arms = vec![];
-        if inner != sty {
-            let body = if ret == unit {
-                unit_expr(self)
-            } else {
-                self.mk(H::Lit(hir::Lit::Null), ret, span)
-            };
+        for n in (self.cx.ty.nothing_of(sty).into_iter()).flat_map(Nothing::each) {
+            let body = self.nothing_beside(n, ret, span);
+            let body = self.after_step(step, body, span);
             arms.push(hir::Arm {
-                pat: self.pat(P::None, sty, span),
+                pat: self.one_nothing_pat(n, sty, span),
                 guard: None,
                 body,
             });
@@ -118,7 +124,7 @@ impl FnCx<'_, '_> {
                 None => bind,
             };
             if inner != sty {
-                pat = self.pat(P::Some(Box::new(pat)), sty, span);
+                pat = self.present_pat(pat, sty, span);
             }
             let read = self.mk(H::Local(b, mode), *m, span);
             let (value, vty) = match self.cx.ty.promise_payload(*m) {
@@ -144,21 +150,11 @@ impl FnCx<'_, '_> {
                     };
                     self.mk(H::Block(block), unit, span)
                 }
-            } else if vty == unit {
-                let stmt = hir::Stmt {
-                    kind: hir::StmtKind::Expr(value),
-                    span,
-                };
-                let null = self.mk(H::Lit(hir::Lit::Null), ret, span);
-                let block = hir::Block {
-                    stmts: vec![stmt],
-                    value: Some(Box::new(null)),
-                    span,
-                };
-                self.mk(H::Block(block), ret, span)
             } else {
-                self.coerce(value, ret)
+                self.beside_nothing(value, ret)
             };
+            let step = step && self.cx.ty.promise_payload(*m).is_none();
+            let body = self.after_step(step, body, span);
             arms.push(hir::Arm {
                 pat,
                 guard: None,
@@ -170,5 +166,23 @@ impl FnCx<'_, '_> {
             arms,
         };
         Ok(self.mk(kind, ret, span))
+    }
+
+    /// `{ await Promise.resolve(); body }` where `step`.
+    fn after_step(&mut self, step: bool, body: hir::Expr, span: Span) -> hir::Expr {
+        if !step {
+            return body;
+        }
+        let ty = body.ty;
+        let stmt = hir::Stmt {
+            kind: hir::StmtKind::Expr(self.await_step(span)),
+            span,
+        };
+        let block = hir::Block {
+            stmts: vec![stmt],
+            value: Some(Box::new(body)),
+            span,
+        };
+        self.mk(H::Block(block), ty, span)
     }
 }

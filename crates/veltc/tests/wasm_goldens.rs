@@ -8,11 +8,11 @@
 //! glue under node, in the turns it drives.
 //!
 //! Needs the rustup targets (`rustup target add wasm32-wasip1 wasm32-unknown-unknown`), LLVM's
-//! `opt`/`llc` (`rustup component add llvm-tools`), wasmtime and node; each part is skipped with
-//! a note when its tools are missing. Filter with `VELT_GOLDEN=<substring>` (several separated
-//! by `,`). With `VELT_WASM_PREBUILT=1` (CI's shards, which run this test from an archive of
-//! another job's build: crates/xtask/src/golden_archive.rs) the runtime libraries are already
-//! built, and a missing tool fails the test instead of skipping it.
+//! `opt`/`llc` (`rustup component add llvm-tools`), wasmtime and node; without them a test fails,
+//! or is skipped if asked for (tests/missing_tool). Filter with `VELT_GOLDEN=<substring>`
+//! (several separated by `,`). With `VELT_WASM_PREBUILT=1` (CI's shards,
+//! which run this test from an archive of another job's build: crates/xtask/src/golden_archive.rs)
+//! the runtime libraries are already built, and a missing tool always fails the test.
 //!
 //! The wasm32-wasip1 goldens are split into [`SHARDS`] test functions (every `SHARDS`-th file of
 //! the sorted list), spread by the test runner over its threads with everything else; in each,

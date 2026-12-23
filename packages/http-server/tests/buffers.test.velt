@@ -1,14 +1,19 @@
 // http-server's connection read buffer (http1/parser.velt) over a real socket: it grows while
-// input fills it and goes back to its first size once the connection waits idle.
+// input fills it, and a connection that waits idle keeps at most `IDLE_MOST` bytes, whatever came
+// before. What it keeps under that depends on how the last bytes arrived (#5513).
+import { byteClasses } from "../src/http1/head_parser";
 import { Parser } from "../src/http1/parser";
 import { connect, listen, TcpStream } from "velt/net";
 import { describe, expect, it } from "velt/test";
 
+/// The largest buffer an idle connection keeps: `SHRINK_ABOVE` and the slack behind the input
+/// (http1/parser.velt).
+const IDLE_MOST: i64 = 16384 + 16;
+
 /// Reads everything `conn` sends until `total` bytes came, taking each read at once (as a body
-/// reader does); returns the largest buffer the parser had.
-async function drain(p: Parser, conn: TcpStream, total: i64): Promise<i64> {
+/// reader does).
+async function drain(p: Parser, conn: TcpStream, total: i64): Promise<void> {
   let got: i64 = 0;
-  let largest: i64 = p.buf.length as i64;
   while (got < total) {
     const n = p.readFrom(conn);
     if (n == null) {
@@ -20,36 +25,57 @@ async function drain(p: Parser, conn: TcpStream, total: i64): Promise<i64> {
     }
     got += n as i64;
     p.pos = p.end;
-    if ((p.buf.length as i64) > largest) {
-      largest = p.buf.length as i64;
-    }
   }
   expect(got).toBe(total);
-  return largest;
+}
+
+/// Sends exactly the room the next read has and reads it, so the read fills the buffer `p` has
+/// then (which doubles first after a read that filled it).
+async function fill(p: Parser, client: TcpStream, server: TcpStream, room: i64): Promise<void> {
+  await client.write("u".repeat(room as number));
+  await server.readableWithin(5000);
+  expect(p.readFrom(server)).toBe(room as number);
+  p.pos = p.end;
 }
 
 describe("a connection's read buffer", () => {
-  it("grows during a 1 MB upload and is small again once the connection is idle", async () => {
+  it("is small once the connection is idle, after any number of uploads", async () => {
     const l = await listen("127.0.0.1:0");
     const client = await connect(`127.0.0.1:${l.port}`);
     const server = await l.accept();
-    const p = new Parser(16384, 1 << 30, 100);
-    // The first read takes the buffer (none came yet).
-    expect(p.readFrom(server)).toBe(0);
-    const first = p.buf.length as i64;
+    const p = new Parser(16384, 1 << 30, 100, shared(byteClasses()));
     const total: i64 = 1 << 20;
-    const sent = client.write("u".repeat(total as number));
-    const largest = await drain(p, server, total);
-    await sent;
-    // The upload's reads filled their room: the buffer grew past the size it shrinks from.
-    expect(largest > 16384).toBe(true);
-    // Nothing more comes: the read that finds nothing leaves the idle connection a small buffer.
-    expect(p.readFrom(server)).toBe(0);
-    expect(p.buf.length as i64).toBe(first);
+    for (let i = 0; i < 4; i++) {
+      const sent = client.write("u".repeat(total as number));
+      await drain(p, server, total);
+      await sent;
+      // Nothing more comes: the read that finds nothing leaves the idle connection a small buffer.
+      expect(p.readFrom(server)).toBe(0);
+      expect(p.buf.length as i64).toBeLessThanOrEqual(IDLE_MOST);
+    }
     // And it still reads what comes next.
     await client.write("GET / HTTP/1.1\r\n");
     await server.readableWithin(5000);
     expect(p.readFrom(server)).toBe(16);
+    client.close();
+    server.close();
+  });
+
+  it("may stay grown below the limit, and does not grow while the connection is idle", async () => {
+    // Two reads that fill their room, as at the end of an upload after a short read.
+    const l = await listen("127.0.0.1:0");
+    const client = await connect(`127.0.0.1:${l.port}`);
+    const server = await l.accept();
+    const p = new Parser(16384, 1 << 30, 100, shared(byteClasses()));
+    expect(p.readFrom(server)).toBe(0);
+    const first = p.buf.length as i64;
+    await fill(p, client, server, first - 16);
+    await fill(p, client, server, 2 * first - 16);
+    expect(p.readFrom(server)).toBe(0);
+    const idle = p.buf.length as i64;
+    expect(idle).toBeLessThanOrEqual(IDLE_MOST);
+    expect(p.readFrom(server)).toBe(0);
+    expect(p.buf.length as i64).toBe(idle);
     client.close();
     server.close();
   });
@@ -62,7 +88,7 @@ describe("a connection's read buffer", () => {
     const l = await listen("127.0.0.1:0");
     const client = await connect(`127.0.0.1:${l.port}`);
     const server = await l.accept();
-    const p = new Parser(16384, 1 << 30, 100);
+    const p = new Parser(16384, 1 << 30, 100, shared(byteClasses()));
     // The first read takes the buffer (none came yet).
     expect(p.readFrom(server)).toBe(0);
     const first = p.buf.length as i64;
@@ -70,11 +96,8 @@ describe("a connection's read buffer", () => {
     // filled its room, the buffer doubles first (while it is under 64 KB).
     let room = first - 16;
     while (true) {
-      await client.write("u".repeat(room as number));
-      await server.readableWithin(5000);
-      expect(p.readFrom(server)).toBe(room as number);
-      p.pos = p.end;
-      if ((p.buf.length as i64) > 16400) {
+      await fill(p, client, server, room);
+      if ((p.buf.length as i64) > IDLE_MOST) {
         break;
       }
       room = 2 * (p.buf.length as i64) - 16;

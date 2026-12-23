@@ -66,8 +66,9 @@ pub(crate) struct Batch {
     calls_throw: bool,
 }
 
-/// Is `path` (a canonical std module path) a module of the iterator helpers or of loops and
-/// spreads through `any` (docs/internals/design/iteration.md), which a check demands as a program
+/// Is `path` (a canonical std module path) a module of the iterator helpers, of loops and
+/// spreads through `any` (docs/internals/design/iteration.md) or of a generator held as `any`
+/// (`body/expr/dynamic_generator.rs`), which a check demands as a program
 /// needs it, and which a caller with std up front (`VELT_EAGER_STD`) still serves on demand, as
 /// without it?
 pub fn iteration_module(path: &str) -> bool {
@@ -80,6 +81,7 @@ pub fn iteration_module(path: &str) -> bool {
         for_any::MODULE,
         for_any::VALUES,
         for_any::GENERATORS,
+        velt_common::std_module!(lang_hooks_any_generator_view),
     ]
     .contains(&path)
 }
@@ -179,6 +181,9 @@ pub struct Loads<'a> {
     pub kept: &'a StdLoads,
     /// Which prebuilt hooks the build calls in their objects (`None`: none).
     pub prebuilt: Option<&'a PrebuiltFn<'a>>,
+    /// What std's functions throw, found once for every program (`crate::std_known`), when each
+    /// std module of this check, those `run` gives too, is the one the table was made from.
+    pub known: Option<&'a crate::std_known::StdKnown>,
 }
 
 impl<'a> Loads<'a> {
@@ -382,6 +387,7 @@ impl<'m> Ctx<'m> {
         let ms: Vec<usize> = (first..self.modules.len()).collect();
         let from = crate::collect::collect_added(self, &ms);
         crate::decorators::check(self, from.defs);
+        crate::std_known::refuse_proxy(self);
         crate::body::lazy_std::plan_added(self, &ms, from.defs);
         crate::body::check_added(self, from);
     }
@@ -408,6 +414,7 @@ fn add_up_to<C>(
 /// What the rewrites of the added modules left to report once a `Ctx` is checked, as `check_timed`
 /// does for the program's own.
 pub(crate) fn report_added(cx: &mut Ctx) {
+    cx.report_missing_hooks();
     let Some(loads) = cx.loads else {
         return;
     };

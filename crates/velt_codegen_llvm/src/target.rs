@@ -168,11 +168,6 @@ impl Target {
         })
     }
 
-    /// Whether the target's C library is musl (`*-linux-musl`, `*-musleabi…`).
-    pub fn is_musl(&self) -> bool {
-        self.os == Os::Linux && self.triple.contains("-musl")
-    }
-
     /// Whether code for this target must be position independent (PIE executables).
     pub fn pic(&self) -> bool {
         !matches!(self.os, Os::Windows | Os::Wasi | Os::WasmBrowser)
@@ -232,6 +227,13 @@ impl Target {
     /// every CPU. Apple arm64 always has LSE and gets the instructions inline.
     pub fn outline_atomics(&self) -> bool {
         self.os == Os::Linux && self.has_neon()
+    }
+
+    /// Whether an optimized object gets a section per function (clang's `-ffunction-sections`):
+    /// on Linux, where the release link puts the functions a program runs to start and idle first
+    /// (velt_link `startup_order`), which it can do only with a section of each function's own.
+    pub fn function_sections(&self) -> bool {
+        self.os == Os::Linux
     }
 
     /// Whether every CPU code for this target runs on has Arm's dot-product instructions

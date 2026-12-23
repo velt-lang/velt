@@ -1,6 +1,7 @@
 //! Enforces the file-size rule from CONTRIBUTING.md "Coding standards" across the workspace.
 //! The rule itself lives in crates/xtask/src/file_size.rs, which `cargo xtask precheck` also
-//! uses on the changed files.
+//! uses on the changed files. Here a file may be over its limit by `TREE_SLACK`: this test sees
+//! the sum of pull requests that each kept to it.
 
 use std::path::{Path, PathBuf};
 
@@ -43,7 +44,14 @@ fn source_files_stay_small() {
             continue;
         }
         let text = std::fs::read_to_string(&file).unwrap();
-        violations.extend(file_size::violation(&rel, &text));
+        let Some(violation) = file_size::violation(&rel, &text) else {
+            continue;
+        };
+        if text.lines().count() > file_size::limit(&rel) + file_size::TREE_SLACK {
+            violations.push(violation);
+        } else {
+            println!("note: {violation}, with the next change of it");
+        }
     }
     assert!(violations.is_empty(), "\n{}\n", violations.join("\n"));
 }

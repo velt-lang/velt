@@ -1,0 +1,8 @@
+closed
+true ECONNRESET write from 0: reset
+closed
+true EPROTO TLS: Error: write from 0 broke
+closed
+true ECONNRESET read of true: reset
+closed
+true EPROTO TLS: Error: read of true broke

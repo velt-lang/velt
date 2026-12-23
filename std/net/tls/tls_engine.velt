@@ -328,7 +328,7 @@ export class TlsEngine {
   }
 
   /** Sends close_notify (once) and half-closes the transport: reading stays open (§6.1). */
-  async shutdown(): Promise<void> {
+  async shutdown(): Promise<void, IoError> {
     await this.out.shutdown();
   }
 

@@ -6,6 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::uses::Proj;
 use crate::ctx::Ctx;
+use crate::defs::FnKind;
 use crate::hir::{
     Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, StmtKind as S, TyKind,
     UseMode,
@@ -23,6 +24,15 @@ pub(super) struct Stores {
     of: FxHashMap<DefId, Vec<Path>>,
     /// The methods a virtual call of each class's slot may run (the class's and its subclasses').
     virtuals: FxHashMap<(DefId, u32), Vec<DefId>>,
+    /// What each function runs, for `runs_code::written_by`.
+    pub runs: FxHashMap<DefId, Runs>,
+    /// The program's function values: its closures, and the functions used as one. A call through
+    /// a function value not known here runs one of them (`keeps.rs`).
+    pub values: Vec<DefId>,
+    /// The closures among them that are only passed to calls (`FnInfo::escaping`), so none is
+    /// ever read from where it was stored. Only bodies of functions say so: one in a module
+    /// constant's initializer (`const o = mk((q) => …)`) may be stored without being marked.
+    pub passed: FxHashSet<DefId>,
 }
 
 /// More paths than this, or a longer path, is cut to a shorter one (which covers more).
@@ -86,8 +96,13 @@ pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
     let mut stores = Stores {
         of: FxHashMap::default(),
         virtuals: virtuals(cx),
+        runs: FxHashMap::default(),
+        values: cx.fn_values.iter().map(|v| v.0).collect(),
+        passed: FxHashSet::default(),
     };
     let mut calls: FxHashMap<DefId, Vec<Call>> = FxHashMap::default();
+    // What each body tells `runs_code.rs`, found by the same walk.
+    let mut runs: Vec<(DefId, Runs)> = vec![];
     // In a check by units, std's code the program has (`lazy_std::walks`): no other std
     // function is called, and one not here may replace anything.
     crate::body::lazy_std::prepare_walk(cx);
@@ -101,8 +116,13 @@ pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
         let Some(Def::Fn(f)) = cx.defs.lift(i) else {
             continue;
         };
-        let found = scan(cx, &stores, &f);
+        let (found, r, closures) = scan(cx, &stores, &f);
         cx.defs.give_back(i, Def::Fn(f));
+        runs.push((DefId(i as u32), r));
+        (stores.passed).extend(closures.into_iter().filter(|c| !cx.fn_info(*c).escaping));
+        if cx.fn_info(DefId(i as u32)).kind == FnKind::Closure {
+            stores.values.push(DefId(i as u32));
+        }
         if let Some((own, cs)) = found {
             stores.of.insert(DefId(i as u32), own);
             calls.insert(DefId(i as u32), cs);
@@ -161,8 +181,19 @@ pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
             }
         }
     }
-    cx.runs_code = super::runs_code::runs_code(cx, &stores);
+    (cx.runs_code, cx.reaches_writes) = super::runs_code::runs_code(cx, &runs);
+    stores.runs = runs.into_iter().collect();
+    stores.values.sort_unstable();
+    stores.values.dedup();
     stores
+}
+
+/// What a body says about running code not known where it is called (`runs_code.rs`): it does
+/// itself (`runs`), or through one of `callees` (the functions it calls, constructs, or makes a
+/// value of, which what it gives them to may call).
+pub(super) struct Runs {
+    pub runs: bool,
+    pub callees: Vec<DefId>,
 }
 
 /// A call in a body: the functions it may run, and where its arguments (and a called closure's
@@ -271,9 +302,13 @@ enum Root {
     Unknown,
 }
 
+/// What a body replaces and its calls ([`scan`]); `None` when it may replace anything.
+type Own = Option<(Vec<Path>, Vec<Call>)>;
+
 /// What `f`'s own body replaces, and its calls; `None` when it may replace anything (it awaits,
-/// constructs, or calls a function not known where the call is written).
-fn scan(cx: &mut Ctx, stores: &Stores, f: &FnDef) -> Option<(Vec<Path>, Vec<Call>)> {
+/// constructs, or calls a function not known where the call is written). And, from the same
+/// walk, what the body tells `runs_code.rs` ([`Runs`]), and the closures it makes.
+fn scan(cx: &mut Ctx, stores: &Stores, f: &FnDef) -> (Own, Runs, Vec<DefId>) {
     struct Scan<'a, 'm> {
         cx: &'a mut Ctx<'m>,
         stores: &'a Stores,
@@ -286,8 +321,32 @@ fn scan(cx: &mut Ctx, stores: &Stores, f: &FnDef) -> Option<(Vec<Path>, Vec<Call
         paths: Vec<Path>,
         calls: Vec<Call>,
         known: bool,
+        /// `runs_code.rs`'s answer, recorded at every node until it is known to run code.
+        runs: Runs,
+        closures: Vec<DefId>,
     }
     impl Scan<'_, '_> {
+        /// `runs_code.rs`'s look at `e`: code run here, or the functions it may run.
+        fn note_runs(&mut self, e: &Expr) {
+            match &e.kind {
+                E::Await(_) => self.runs.runs = true,
+                // A closure or function made a value here may be called by what it is given to.
+                E::Closure(d) | E::FnRef(d, _) => self.runs.callees.push(*d),
+                E::New { def, .. } => {
+                    let ctor = self.cx.adt(*def).and_then(|a| a.ctor);
+                    self.runs.callees.extend(ctor);
+                }
+                E::Call {
+                    callee: Callee::Intrinsic(i),
+                    args,
+                } => self.runs.runs = args.iter().any(|a| runs_methods(self.cx, *i, a)),
+                E::Call { callee, args } => match self.stores.callees(self.cx, callee, args) {
+                    Some(cs) => self.runs.callees.extend(cs),
+                    None => self.runs.runs = true,
+                },
+                _ => {}
+            }
+        }
         fn root(&self, e: &Expr) -> Root {
             match &e.kind {
                 E::Local(l, _) if self.params.contains(l) => Root::Param(vec![]),
@@ -373,6 +432,12 @@ fn scan(cx: &mut Ctx, stores: &Stores, f: &FnDef) -> Option<(Vec<Path>, Vec<Call
         }
 
         fn expr(&mut self, e: &Expr) {
+            if let E::Closure(d) = e.kind {
+                self.closures.push(d);
+            }
+            if !self.runs.runs {
+                self.note_runs(e);
+            }
             if !self.known || self.skip.contains(&(e as *const Expr)) {
                 return;
             }
@@ -488,7 +553,13 @@ fn scan(cx: &mut Ctx, stores: &Stores, f: &FnDef) -> Option<(Vec<Path>, Vec<Call
         paths: vec![],
         calls: vec![],
         known: true,
+        runs: Runs {
+            runs: false,
+            callees: vec![],
+        },
+        closures: vec![],
     };
     visit_ref::block(&f.body.block, &mut s);
-    s.known.then_some((s.paths, s.calls))
+    let own = s.known.then_some((s.paths, s.calls));
+    (own, s.runs, s.closures)
 }

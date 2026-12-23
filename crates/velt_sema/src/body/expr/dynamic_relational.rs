@@ -139,7 +139,10 @@ impl FnCx<'_, '_> {
         let (x, y) = (ty::Any::of(x), ty::Any::of(y));
         let call = hooks::any_relational(x, y, ty::I64::of(code), ty::Str::of(site));
         let slow = self.dyn_helper_call(call, bool_, span);
-        self.rel_choose(test, slow, result, bool_, span)
+        match self.any_uses.is_rare() {
+            true => slow,
+            false => self.rel_choose(test, slow, result, bool_, span),
+        }
     }
 
     /// Binds the operand `h` to a temporary (operands are evaluated left to right, once).

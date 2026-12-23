@@ -41,6 +41,9 @@ impl FnLower<'_, '_> {
         if let Some(v) = self.tuple_rest_union_field(base, index, mode) {
             return v;
         }
+        if let Some(v) = self.tuple_rest_array_field(base, index, mode) {
+            return v;
+        }
         let bty = self.sub(base.ty);
         let tested = self.unset_read_tested(base, bty, index);
         // The message before this read's use of its base, and the base's own reads' uses, are
@@ -404,6 +407,7 @@ impl FnLower<'_, '_> {
             I::ArraySwap
             | I::ArrayRemove
             | I::ArrayTruncate
+            | I::ArrayClearPair
             | I::ArrayMove
             | I::ArraySetLen
             | I::ArrayReserve

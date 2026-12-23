@@ -1,0 +1,19 @@
+// check: no leaks
+// What a std method gives through `any` where there is nothing: `null` where JavaScript's gives
+// `null` (`exec`, `match`, `Headers.get`), `undefined` where it gives that (`Map.get`, `find`).
+// Before, all gave `undefined`.
+const z: any = "abc";
+const g: any = /x/g;
+const s = "abc";
+console.log(z.match(/x/g), z.match(/x/g) === null, s.match(g), z.match(/b/g), z.match(/x/));
+const re: any = /x(y)?/;
+console.log(re.exec("q"), re.exec("q") === null, re.exec("x")[1]);
+const h: any = new Headers();
+const u: any = new URLSearchParams("a=1");
+console.log(h.get("x"), u.get("x"), u.get("a"));
+const e: any = new Event("x");
+const d: any = new Date(NaN);
+console.log(e.target, d.toJSON());
+const a: any = [1, 2];
+const m: any = new Map<string, number | null>([["a", null]]);
+console.log(a.find((x: any) => x > 5), a.at(9), m.get("a"), m.get("b"));

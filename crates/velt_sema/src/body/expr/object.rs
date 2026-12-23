@@ -47,6 +47,9 @@ impl FnCx<'_, '_> {
         if let Some(TyKind::Tuple(ts)) = exp.map(|t| self.cx.ty.kind(t).clone()) {
             return self.tuple_lit(elems, &ts, exp.expect("ICE: tuple"), span);
         }
+        if let Some(h) = exp.and_then(|t| self.array_rest_lit(elems, t, span)) {
+            return h;
+        }
         match exp.and_then(|t| self.tuple_rest_elems(t, elems, span)) {
             Some(Ok(ts)) => {
                 let ty = self.cx.ty.intern(TyKind::Tuple(ts.clone()));
@@ -86,12 +89,19 @@ impl FnCx<'_, '_> {
                 if let Some(t) = self.all_nothings_ty(elems) {
                     return self.nothings_array(elems, t, span);
                 }
+                // `["ltr" as const, "rtl" as const]` as a `("ltr" | "rtl")[]` (`kept_elems`).
+                if let Some(t) = self.kept_elems(elems, &mut out, span) {
+                    return self.kept_array(elems, out, t, span);
+                }
                 let first = first_typed_elem(elems);
                 // A literal that the expected element type still being inferred has as a member
                 // of its own (`[false]` for `(T | false)[]`) is that member, so it fixes no type
                 // parameter, as in TypeScript.
                 let member = raw_elem.and_then(|r| self.literal_member(r, &elems[first]));
-                let h = self.expr(&elems[first], member.or(first_hint), Want::Move);
+                let h = match out[first].take() {
+                    Some(h) => h,
+                    None => self.expr(&elems[first], member.or(first_hint), Want::Move),
+                };
                 // `[c.kind, "x"]` is a `string[]`: literal types widen for inference.
                 let t = match member {
                     Some(m) if h.ty == m => m,
@@ -147,6 +157,7 @@ impl FnCx<'_, '_> {
         // code), none of which a literal has. The editor's analysis takes the general path.
         let literals = matches!(self.cx.ty.kind(elem), TyKind::Int(_) | TyKind::Float(_))
             && !self.cx.recording();
+        self.note_kept_expected(elems, elem, span);
         let mut hs = vec![];
         for (i, e) in elems.iter().enumerate() {
             let h = match out[i].take() {
@@ -277,7 +288,11 @@ impl FnCx<'_, '_> {
                 let h = self.object_lit(props, None, span);
                 return self.coerce(h, d);
             }
-            Ok(m) => m.or(exp),
+            Ok(Some(m)) => Some(m),
+            Ok(None) => {
+                self.note_union_context(props, exp);
+                exp
+            }
             Err(()) => return self.error_expr(span),
         };
         if let Some(target) = self.literal_iface(exp) {
@@ -377,6 +392,7 @@ impl FnCx<'_, '_> {
             type_args,
             fields: hs,
             converted: hir::Conversion::No,
+            spread: None,
         };
         self.mk(kind, ty, span)
     }
@@ -637,6 +653,7 @@ impl FnCx<'_, '_> {
             type_args,
             fields: hs,
             converted: hir::Conversion::No,
+            spread: None,
         };
         self.mk(kind, ty, span)
     }
