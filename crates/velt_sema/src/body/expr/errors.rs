@@ -56,14 +56,18 @@ impl FnCx<'_, '_> {
         if catch.is_some() {
             self.open_try_kept(outer, before.clone());
         }
-        let try_off = self.f.any_try_off;
+        let (try_off, off_seen) = (self.f.any_try_off, self.f.any_off_seen);
         if catch.is_some() {
             let off = &self.cx.fn_sites.seeds.any_calls_off_in;
             self.f.any_try_off = off.contains(&body.span);
+            self.f.any_off_seen = false;
         }
         let b = self.block(body);
         self.f.any_try_off = try_off;
         if catch.is_some() {
+            if std::mem::replace(&mut self.f.any_off_seen, off_seen) {
+                self.cx.any_off_catches.insert(span);
+            }
             self.close_try_kept();
         }
         // A member read may meet a view of a nothing (`null!` in a `Foo` slot), whose
@@ -140,6 +144,9 @@ impl FnCx<'_, '_> {
         if let (crate::units::Stage::Std, Some(d)) = (self.cx.units_stage, self.body_def) {
             let caught = &mut self.cx.unit_sums.caught;
             caught.entry(d).or_default().extend(srcs.iter().cloned());
+        }
+        if !self.cx.scopes[self.module].is_std {
+            self.cx.catch_spans.insert(span);
         }
         let thrown = self.catch_type(srcs.clone(), span);
         let calls = (calls_any, widens, json);
