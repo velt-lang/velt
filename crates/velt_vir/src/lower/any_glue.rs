@@ -574,8 +574,10 @@ impl FnLower<'_, '_> {
             }
             self.generator_return_value(&m.name, (ty, d), (data, argv, argc), &outp);
             self.generator_next_value(&m.name, (ty, d), (data, argv, argc), &outp);
-            let throwing = m.kind == DynMemberKind::Method;
-            match (m.kind, self.ready_with(ty, &m, throwing)) {
+            match (m.kind, self.ready_with(ty, &m, true)) {
+                (DynMemberKind::Getter, Some(r)) => {
+                    self.any_call_getter(&r, ty, (data, argv, argc, out));
+                }
                 (DynMemberKind::Method, Some(r)) => {
                     let f = self.cx.fn_def(r.def);
                     let params: Vec<TyId> = f.params[1..]
