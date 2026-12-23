@@ -86,6 +86,10 @@ impl<'e> FnCx<'_, '_> {
         let Some(last) = parts.iter().rposition(|p| p.effects == Effects::Writes) else {
             return;
         };
+        // The sources spread before it are looked at again when the literal is built.
+        if let Some(before) = last.checked_sub(1).map(|i| parts[i].at) {
+            self.hold_sources(&mut lets[..before]);
+        }
         let fields = target.and_then(|(d, _)| self.cx.adt(*d).map(|a| (a.fields.clone(), a.kind)));
         let ranks: Vec<Option<Rank>> = (0..entries.len())
             .map(|e| self.entry_rank(entries, e, fields.as_ref()))

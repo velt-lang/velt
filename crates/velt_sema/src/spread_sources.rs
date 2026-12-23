@@ -2,7 +2,9 @@
 //! reads it (velt_vir `spread_source.rs`): `const <source> = <proxy> ? <fields> as T : x`, where
 //! `<fields>` is a list of each of `T`'s fields' key and value (std's `proxySpreadFields`). The
 //! variable holds `x` itself, not counted, or an object made of the list. That object has only
-//! what the spread reads of it ([`reads`]).
+//! what the spread reads of it ([`reads`]). Where a later part of the literal runs code, which may
+//! take `x` out of where it was, the variable holds a reference of its own (`Share` of `x`): the
+//! literal's key order is read when it is built, after its parts.
 
 use rustc_hash::FxHashSet;
 
@@ -22,6 +24,8 @@ pub struct Source<'e> {
     pub ty: crate::hir::TyId,
     /// `x`, a place.
     pub plain: &'e Expr,
+    /// The variable holds a reference of its own.
+    pub held: bool,
 }
 
 /// The source `init` is, if it is one: `fields` must also have an array type (every other `AnyTo`
@@ -38,12 +42,22 @@ pub fn source(init: &Expr) -> Option<Source<'_>> {
         H::Call {
             callee: Callee::Intrinsic(Intrinsic::AnyTo),
             args,
-        } if args.len() == 1 => Some(Source {
-            proxy: cond,
-            fields: &args[0],
-            ty: copy.ty,
-            plain: els,
-        }),
+        } if args.len() == 1 => {
+            let (plain, held) = match &els.kind {
+                H::Call {
+                    callee: Callee::Intrinsic(Intrinsic::Share),
+                    args,
+                } if args.len() == 1 => (&args[0], true),
+                _ => (&**els, false),
+            };
+            Some(Source {
+                proxy: cond,
+                fields: &args[0],
+                ty: copy.ty,
+                plain,
+                held,
+            })
+        }
         _ => None,
     }
 }

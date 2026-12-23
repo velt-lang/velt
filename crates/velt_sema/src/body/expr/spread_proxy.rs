@@ -121,6 +121,28 @@ impl FnCx<'_, '_> {
         Some(ProxyRead::Object(source, order))
     }
 
+    /// Give the sources `lets` declares a reference of their own (`crate::spread_sources`).
+    pub(super) fn hold_sources(&mut self, lets: &mut [hir::Stmt]) {
+        for s in lets {
+            let hir::StmtKind::Let {
+                init: Some(init), ..
+            } = &mut s.kind
+            else {
+                continue;
+            };
+            let list = crate::spread_sources::source(init)
+                .is_some_and(|s| matches!(self.cx.ty.kind(s.fields.ty), hir::TyKind::Array(_)));
+            if let (true, H::If { els, .. }) = (list, &mut init.kind) {
+                let (ty, span) = (els.ty, els.span);
+                let x = std::mem::replace(&mut **els, self.error_expr(span));
+                **els = match x.kind {
+                    H::Call { .. } => x,
+                    _ => self.intrinsic(Intrinsic::Share, vec![x], ty, span),
+                };
+            }
+        }
+    }
+
     /// Whether `source` ([`ProxyRead::Object`]) has its field `index`, of type `fty`, which its type
     /// requires: a proxy may lack it.
     pub(super) fn source_gives(

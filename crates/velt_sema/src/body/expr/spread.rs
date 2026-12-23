@@ -28,7 +28,7 @@ pub(super) fn has_spread(props: &[ast::ObjectProp]) -> bool {
 }
 
 /// Where a spread field's value comes from.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct Src {
     /// The source field is optional (`a?: T`): it may be absent.
     pub(super) optional: bool,
@@ -152,18 +152,9 @@ impl FnCx<'_, '_> {
                 }
                 match entries.iter_mut().find(|(n, _)| *n == name) {
                     Some(slot) => {
-                        let none = Src {
-                            optional: false,
-                            presence: false,
-                            own: false,
-                            place: None,
-                            guard: None,
-                            given: None,
-                            proxy: None,
-                        };
                         let prev = std::mem::replace(
                             &mut slot.1,
-                            Value::Read(self.error_expr(span), none),
+                            Value::Read(self.error_expr(span), Src::default()),
                         );
                         slot.1 = match v {
                             Value::Read(h, src) if src.optional || src.given.is_some() => {
@@ -258,8 +249,10 @@ impl FnCx<'_, '_> {
         e: &ast::Expr,
         lets: &mut Vec<hir::Stmt>,
     ) -> Vec<(String, hir::Expr, bool)> {
-        self.spread_fields(e, None, lets, true)
-            .into_iter()
+        let fields = self.spread_fields(e, None, lets, true);
+        // What runs before the caller reads them is not known here.
+        self.hold_sources(lets);
+        (fields.into_iter())
             .map(|(n, h, src)| {
                 let optional = src.optional && !(src.presence && self.is_three_state(h.ty));
                 (n, h, optional)

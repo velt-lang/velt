@@ -1,7 +1,8 @@
 //! The source of a spread that may be a typed proxy or a view (velt_sema `spread_sources`, #4711):
 //! `const <source> = <proxy> ? <fields> as T : x`. The variable holds the pointer `x` holds, not
 //! counted, or where `x` is a proxy a new object of its entries, dropped with the variable's scope
-//! under a flag. So a spread of a plain object is one test of a bit and the reads of the fields
+//! under a flag (where a later part of the literal runs code, either is counted and dropped so). So a
+//! spread of a plain object is one test of a bit and the reads of the fields
 //! themselves, and what a proxy needs is one branch: the calls that read its entries, then
 //! `Glue::SpreadCopy`, one function per type, which makes the object. Nothing the hot path keeps in
 //! a register has its address taken there.
@@ -85,6 +86,7 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return true;
         }
+        let whole = self.sub(init.ty);
         let out = self.local_place(local);
         let var = self.info[local.0 as usize].vir;
         let (mut lacks, mut is_made, mut order) = (vec![], None, None);
@@ -112,7 +114,6 @@ impl FnLower<'_, '_> {
             self.spread_copy((s.fields, &reads), t, made, (word, &lacks));
             if !self.dead() {
                 self.set_made(flag, true);
-                let whole = self.sub(init.ty);
                 let v = Operand::Copy(Place::local(made));
                 let v = match self.cx.ty(whole) {
                     Ty::Agg(a) => Rvalue::Aggregate(a, vec![FnLower::ctrue(), v]),
@@ -129,12 +130,19 @@ impl FnLower<'_, '_> {
             for l in std::iter::once(word).chain(lacks.iter().map(|l| l.1)) {
                 self.assign(Place::local(l), Rvalue::Use(cint(0, Ty::U64)));
             }
-            self.assign(out, Rvalue::Use(Operand::Copy(plain)));
+            let v = self.source_value(plain, whole, s.held);
+            self.assign(out.clone(), Rvalue::Use(v));
             self.goto(join);
             self.switch_to(join);
-            self.own_flagged(Place::local(made), t, flag);
+            if !s.held {
+                self.own_flagged(Place::local(made), t, flag);
+            }
         } else {
-            self.assign(out, Rvalue::Use(Operand::Copy(plain)));
+            let v = self.source_value(plain, whole, s.held);
+            self.assign(out.clone(), Rvalue::Use(v));
+        }
+        if s.held {
+            self.own_place(out, whole);
         }
         self.spread_vars.push(SourceVar {
             local,
@@ -144,6 +152,15 @@ impl FnLower<'_, '_> {
             lacks,
         });
         true
+    }
+
+    /// The plain source at `place`, of type `t`: another reference to it where the variable is
+    /// `held`.
+    fn source_value(&mut self, place: Place, t: TyId, held: bool) -> Operand {
+        match held {
+            true => self.share_value(Operand::Copy(place), t),
+            false => Operand::Copy(place),
+        }
     }
 
     /// Does `SourceVar::lacks` say whether field `index` of a `t` is there?
