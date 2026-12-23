@@ -195,6 +195,13 @@ fn a_loop_is_split_only_in_the_function_that_is_run() {
 }
 
 #[test]
+fn a_loop_with_a_type_error_is_told_once() {
+    let got = err("@gpu\nfunction f(y: f32[], n: i32): void { for (let i: u32 = 0; i < n; i++) { y[i] = 1; } }");
+    assert!(got.contains("mismatched types"), "{got}");
+    assert_eq!(got.matches("error:").count(), 1, "{got}");
+}
+
+#[test]
 fn gpu_code_takes_a_marked_function_by_name() {
     let marked =
         "@gpu\nfunction f(a: f32): f32 { return a; }\nfunction p(a: f32): f32 { return a; }\n";

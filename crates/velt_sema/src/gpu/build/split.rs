@@ -6,7 +6,7 @@
 //! it is an error: a variable from outside the loop that is changed in it, `break` and `return`, and
 //! anything after the loop, all told here; and elements that aren't the run's own ([`super::own`]).
 
-use velt_common::Span;
+use velt_common::{Diagnostic, Span};
 
 use super::{Builder, Reported, Slot, Target, Val, R};
 use crate::gpu::ir::{Expr, Stmt, StmtKind, Ty, VarId};
@@ -205,6 +205,13 @@ impl Builder<'_, '_> {
     }
 
     fn other_loop(&mut self, span: Span) -> Reported {
+        // `i < n` of two types that can't be compared was told, and is no comparison any more.
+        let inside = |x: Span| x.file == span.file && span.lo <= x.lo && x.hi <= span.hi;
+        let told =
+            |d: &Diagnostic| d.is_error() && d.labels.first().is_some_and(|l| inside(l.span));
+        if self.cx.diags.iter().any(told) {
+            return Reported;
+        }
         self.refuse_with("has a loop that can't be split into runs", span, |d| {
             d.with_note(FORM)
                 .with_note("or number the runs yourself, with a parameter `@index i: u32`")
