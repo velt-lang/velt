@@ -252,6 +252,7 @@ mod static_atomic;
 mod std_defs;
 mod stdout;
 mod stmt;
+mod str_box;
 mod str_data;
 mod strbuf;
 mod stringify;
