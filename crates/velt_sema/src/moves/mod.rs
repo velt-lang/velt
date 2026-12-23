@@ -9,6 +9,7 @@
 //! overlapping a moved path is an error. Escaping closures move the variables they capture by
 //! value. A `using` local is never moved: it is disposed at the end of its block.
 
+mod again;
 mod elements;
 mod expr;
 mod keeps;
@@ -83,6 +84,9 @@ struct Moves<'a> {
     /// The capture locals of this function (when it is a closure that shares them with its
     /// creator: not an async closure that may run on another thread, which copies them).
     own_captures: FxHashSet<LocalId>,
+    /// What silent walks of the loops and `try … finally`s inside others did, by statement
+    /// ([`again`]).
+    walked: FxHashMap<usize, Vec<again::Walked>>,
     /// The open `try` bodies and handlers (innermost last), see [`tries`].
     tries: Vec<tries::TryFrame>,
     /// Per local: a `const` that closures in its initializer capture before it is assigned
@@ -681,12 +685,22 @@ impl Moves<'_> {
                 }
                 *st = join(st.take(), other);
             }
-            StmtKind::While { .. } | StmtKind::ForOf { .. } => self.loop_stmt(s, st),
+            StmtKind::While { .. } | StmtKind::ForOf { .. } => {
+                self.walked_once(s, st, |m, st| m.loop_stmt(s, st));
+            }
             StmtKind::Try {
                 body,
                 catch,
                 finally,
-            } => self.try_stmt(body, catch.as_ref(), finally.as_ref(), st),
+            } => {
+                let walk = |m: &mut Self, st: &mut Flow| {
+                    m.try_stmt(body, catch.as_ref(), finally.as_ref(), st);
+                };
+                match finally {
+                    Some(_) => self.walked_once(s, st, walk),
+                    None => walk(self, st),
+                }
+            }
             StmtKind::Break(label) => self.jump(label.as_deref(), true, st),
             StmtKind::Continue(label) => self.jump(label.as_deref(), false, st),
             StmtKind::Block(b) => self.block(b, st),

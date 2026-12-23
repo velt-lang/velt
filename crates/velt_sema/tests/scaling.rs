@@ -17,6 +17,8 @@ mod concat_operands;
 mod locked_generators;
 #[path = "scaling/many_loops.rs"]
 mod many_loops;
+#[path = "scaling/nested_loops.rs"]
+mod nested_loops;
 #[path = "scaling/or_any.rs"]
 mod or_any;
 #[path = "scaling/part_access.rs"]
