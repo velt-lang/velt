@@ -104,13 +104,16 @@ impl FnCx<'_, '_> {
         let name = s.local.map(|l| self.f.locals[l.0 as usize].name.clone());
         // The state where the previous body fell through into this one.
         let mut fell: Option<super::locals::NarrowState> = None;
+        let mut literals = super::narrow::literal_facts::CaseLiterals::default();
         // The state at each `break` is exact unless a `finally` runs between it and the exit.
         let exact = !cases.iter().any(|c| c.body.iter().any(has_finally));
         for (i, (c, (sel, _))) in cases.iter().zip(sels).enumerate() {
             self.restore_narrowing(&before);
             // Reached from the `switch` or by falling through: what holds on both ways in
             // (`case 1: x = null;` falling into `case 2:` undoes the narrowing of `x` there).
-            if let Some(st) = fell.take() {
+            let came = fell.take();
+            let known = literals.enter(c.test.as_ref(), came.is_some());
+            if let Some(st) = came {
                 self.meet_narrowing(&st);
             }
             let mut reach: Vec<usize> = match &sel {
@@ -123,9 +126,11 @@ impl FnCx<'_, '_> {
             let entered = fell_in.is_none();
             reach.extend(fell_in.unwrap_or_default());
             self.push_scope_until(c.span.hi);
-            for f in self.slot_facts(s, &reach) {
+            let known = self.case_literal_fact(&s.expr, known);
+            for f in self.slot_facts(s, &reach).into_iter().chain(known) {
                 self.narrow(&f);
             }
+            literals.leave(&c.body);
             if entered {
                 self.typeof_case_view(s, c.test.as_ref());
             }
