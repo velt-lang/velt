@@ -705,7 +705,7 @@ impl FnCx<'_, '_> {
 
     /// The function type of named function `d` used as a value, with what it is known to throw
     /// (an async function's promise rejects with it).
-    pub(crate) fn fn_value_type(
+    pub(super) fn fn_value_type(
         &mut self,
         d: DefId,
         params: Vec<TyId>,

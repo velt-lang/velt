@@ -76,7 +76,6 @@ export function gpuText(codes: readonly (readonly GpuItem[])[]): string;
 /** Where each of `params` lies in one uniform block, in their order. */
 export function gpuBlock(params: readonly GpuParam[]): GpuBlock;
 
-/** `F` is the function's type. No field uses it: it is for a library's own signatures. */
 export struct GpuCode<F> {
   target: GpuTarget;
   /** The function's name in Velt, and in the text. */
@@ -88,6 +87,8 @@ export struct GpuCode<F> {
   result: GpuType | null;
   /** The constants and helpers it uses, each before what uses it, and last the function itself. */
   items: GpuItem[];
+  /** The function, to be called on the processor: a library runs either with the same arguments. */
+  call: F;
   /** `gpuText([this.items])`. */
   get text(): string;
 }
@@ -461,7 +462,13 @@ All of it is in `crates/velt_sema/src/gpu/`.
 4. **The printer** of a target (`target.rs`) writes constants and functions of that form; WGSL's is
    `wgsl.rs`. It gives a place in Velt for each line.
 5. **`gpuCode(f)`** becomes a call of velt/gpu's `gpuCodeOf`, a function that makes a `GpuCode` from
-   a constant text, which is put in when the program is finished (`encode.rs`).
+   a constant text, which is put in when the program is finished (`encode.rs`), and from `f`.
+
+`GpuCode.call` makes `f` a function value: it may be called from anywhere, with one array for two of
+its parameters. The ownership check takes the parameters of a function value for possibly one value
+and refuses `copy(a, b)` in it, unless `copy` allows for that as well. So before that check, each
+function of the program that `f` calls, at any depth, with two array parameters or more is counted
+as a function value too (`site.rs`, `share_params`).
 
 The goldens `tests/golden/std/gpu_*` hold printed texts, `crates/velt_gpu_check` runs them through
 naga, and `bench/gpu/` compares the graphics card with the processor.
@@ -469,7 +476,9 @@ naga, and `bench/gpu/` compares the graphics card with the processor.
 ## Runtime cost
 
 `gpuCode(f)` makes its value from a constant of the program: call it once and keep it. The marked
-function compiles as it does without the mark. A program that doesn't import `velt/gpu` doesn't load
+function compiles as it does without the mark. A program that calls `gpuCode(f)` holds `f` for the
+processor too, compiled as a function value is: nothing in it relies on two of its arrays being
+different ones. A program that doesn't import `velt/gpu` doesn't load
 it, and the check starts from the decorator's uses, so it does nothing there.
 
 ## Alternatives considered

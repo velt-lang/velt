@@ -289,10 +289,11 @@ fn an_optional_parameter_is_told_once() {
 }
 
 #[test]
-fn a_function_gpu_code_takes_is_no_value() {
-    // As a value it could be called with one array for both, and `copy(a, b)` would be refused.
+fn a_code_holds_its_function() {
+    // It can be called with one array for both, which `copy` has to allow for, however deep.
     let src = "function copy(to: f32[], from: readonly f32[], i: u32): void { to[i] = from[i]; }\n\
-        @gpu\nfunction f(a: f32[], b: f32[], i: u32): void { copy(a, b, i); }\n\
-        function main() { const c = gpuCode(f); }\n";
+        function deep(to: f32[], from: readonly f32[], i: u32): void { copy(to, from, i); }\n\
+        @gpu\nfunction f(a: f32[], b: f32[], i: u32): void { deep(a, b, i); }\n\
+        function main() { const x: f32[] = [1]; const c = gpuCode(f); c.call(x, x, 0); }\n";
     assert_eq!(printed(&ok_src(&format!("{HEAD}{src}"))).len(), 1);
 }
