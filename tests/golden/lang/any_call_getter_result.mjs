@@ -1,19 +1,93 @@
-// A function whose result is an interface value, as an object literal with a getter is, called
-// through `any`: the result is the object itself (#5483).
-function serve(k) { return { get st() { return k; } }; }
-const c = { use: serve };
-const r = c.use('k');
-console.log(r.st);
-class A { n = 1; go() { return this.n; } }
-const inst = new A();
-const e = { mk: () => inst, m: inst, lit: () => ({ n: 2, go() { return this.n + 1; } }), opt: (b) => b ? inst : null, arr: () => [inst] };
-console.log(e.mk().go(), e.mk() === inst, e.m.go(), e.lit().go(), e.opt(true).n, e.opt(false), e.arr()[0].go());
-e.mk().n = 5; console.log(inst.n, e.mk() instanceof A);
-function serve2(k) { let v = 0; return { get st() { return k; }, get value() { return v; }, set value(x) { v = x; }, bump() { v++; }, plain: 4 }; }
-const c2 = { use: serve2 };
-const r2 = c2.use('k');
-r2.bump(); console.log(r2.st, r2.value, r2.plain); r2.value = 9; console.log(r2.value, 'st' in r2, Object.keys(r2).join());
-class P { mk(k) { return { get st() { return k + '!'; } }; } async am(k) { return { get st() { return k; } }; } }
-const p = new P(); console.log(p.mk('z').st);
-async function main() { const q = await p.am('y'); console.log(q.st); }
+const log = [];
+class C {
+    n = 2;
+    get plain() {
+        log.push("get");
+        return 5;
+    }
+    get g() {
+        log.push("g");
+        return (x)=>x * this.n;
+    }
+    get dyn() {
+        return (a, ...rest)=>[
+                a,
+                rest.length
+            ];
+    }
+    get maybe() {
+        return this.n > 2 ? (x)=>x + "?" : undefined;
+    }
+    get asy() {
+        return async (x)=>{
+            if (x > 3) {
+                throw new Error("big " + x);
+            }
+            return x + this.n;
+        };
+    }
+    get thrower() {
+        return ()=>{
+            throw new RangeError("inner");
+        };
+    }
+    get bad() {
+        throw new RangeError("getter");
+    }
+}
+class D extends C {
+    v;
+    constructor(v){
+        super(), this.v = v;
+    }
+    get both() {
+        return (y)=>[
+                this.v,
+                y
+            ];
+    }
+}
+const c = new C();
+const d = new D("s");
+console.log(c.g(6), d.g(7), c.dyn(1, 2, 3), d.both("t"));
+function kinds(i) {
+    try {
+        if (i === 0) {
+            c.plain();
+        }
+        if (i === 1) {
+            return c.maybe("x");
+        }
+        if (i === 2) {
+            return c.thrower();
+        }
+        if (i === 3) {
+            return c.bad();
+        }
+        c.n = 3;
+        return c.maybe("x");
+    } catch (e) {
+        return e.name + " " + e.message;
+    }
+}
+for(let i = 0; i < 5; i++){
+    console.log(kinds(i));
+}
+const o = {
+    k: 3,
+    get h () {
+        return (s)=>s + this.k;
+    }
+};
+console.log(o.h("a"), o["h"]("b"));
+const key = "g";
+console.log(c[key](2), log.join());
+async function main() {
+    console.log(await c.asy(1));
+    try {
+        await c.asy(9);
+    } catch (e) {
+        console.log(e.message);
+    }
+}
 main();
