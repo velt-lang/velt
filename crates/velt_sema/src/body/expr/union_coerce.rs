@@ -409,6 +409,12 @@ impl FnCx<'_, '_> {
     /// The variants a (narrowed) union local read `h` can hold, if narrowed.
     pub(super) fn narrowed_variants(&self, h: &hir::Expr) -> Option<Vec<u32>> {
         match &h.kind {
+            // A checked copy read as the whole union (`global_narrow::member_receiver`).
+            H::Local(l, _)
+                if self.is_checked_copy(*l) && self.shared_receivers.contains(&h.span) =>
+            {
+                None
+            }
             H::Local(l, _) => self.allowed_members(*l),
             H::UnwrapSome(base, _) => self.narrowed_variants(base),
             _ => None,

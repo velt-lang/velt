@@ -101,7 +101,10 @@ impl FnCx<'_, '_> {
         let mut out = vec![];
         let last = cases.len().saturating_sub(1);
         let mut incoming: Option<Vec<usize>> = None;
-        let name = s.local.map(|l| self.f.locals[l.0 as usize].name.clone());
+        let name = s.local.map(|l| match self.token_global_name(l) {
+            Some(n) => n.to_string(),
+            None => self.f.locals[l.0 as usize].name.clone(),
+        });
         // The state where the previous body fell through into this one.
         let mut fell: Option<super::locals::NarrowState> = None;
         let mut literals = super::narrow::literal_facts::CaseLiterals::default();
@@ -211,7 +214,7 @@ impl FnCx<'_, '_> {
         let Some(vs) = self.allowed_members(l) else {
             return;
         };
-        let ty = self.local_ty(l);
+        let ty = self.narrowable_ty(l);
         let u = self.cx.ty.core(ty).unwrap_or(ty);
         if let Some(f) = self.typeof_view(l, u, &vs, tag) {
             self.narrow(&f);
@@ -265,7 +268,7 @@ impl FnCx<'_, '_> {
             return vec![];
         }
         let mut facts = vec![];
-        let local_ty = self.local_ty(l);
+        let local_ty = self.narrowable_ty(l);
         let inner = self.cx.ty.core(local_ty).unwrap_or(local_ty);
         if inner != local_ty && reach.iter().all(|&k| s.slots[k].member.is_some()) {
             facts.push(Fact::NonNull(l));
