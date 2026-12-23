@@ -426,8 +426,8 @@ impl FnCx<'_, '_> {
     /// `e as const`. An array literal of string literals with no expected type keeps their
     /// literal types (TypeScript's `readonly ["a", "b"]`): it is an array of their union (of
     /// the one literal type, `"a"[]`, for `["a"] as const`), so iterating or indexing it gives
-    /// `"a" | "b"`. Anything else is typed as `e` alone: Velt arrays and literals need no
-    /// annotation for it.
+    /// `"a" | "b"`. A literal is of its base type, unless the program needs its literal type
+    /// (`kept_literal`). Anything else is typed as `e` alone.
     pub(super) fn as_const(
         &mut self,
         e: &ast::Expr,
@@ -436,7 +436,10 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let exp = match exp {
             Some(t) => Some(t),
-            None => self.as_const_array_ty(e),
+            None => match self.as_const_array_ty(e) {
+                Some(t) => Some(t),
+                None => self.kept_literal(e),
+            },
         };
         let outer = std::mem::replace(&mut self.in_as_const, true);
         let h = self.expr(e, exp, want);
