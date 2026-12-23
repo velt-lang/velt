@@ -75,6 +75,10 @@ mod tests {
         assert_eq!(has("nextest"), (true, false));
         assert_eq!(has("lint,steps"), (false, true));
         assert_eq!(has("lint"), (false, false));
-        assert!(!Parts::parse("golden,steps").unwrap().only_goldens());
+        let packable = |parts: &str| Parts::parse(parts).unwrap().packable();
+        assert!(packable("nextest") && packable("golden,wasm") && packable("identity"));
+        for not in ["golden,steps", "nextest,golden", "test", "lint", "all"] {
+            assert!(!packable(not), "{not}");
+        }
     }
 }
