@@ -1,6 +1,6 @@
 // velt/lang/hooks (internal): the counted blocks a collection of the cycle collector looks through
 // (cycles_collect.velt; docs/internals/design/cycles.md "Blocks"): shared arrays and objects of
-// object types. They are of no tracked class: no slot word, no set, no descriptor, only an entry
+// object types. They are of no tracked class: no slot, no set, no descriptor, only an entry
 // in the program's table that says so (`BLOCK`, cycles_table.velt). Trace glue reports each with
 // its own trace glue, which is all a collection needs to count what it holds.
 //

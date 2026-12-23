@@ -30,7 +30,7 @@ import {
   vset,
   vtruncate,
 } from "./weak_mem";
-import { BLOCK, D_DISPOSE, D_DROP, D_FREE, D_HIDES, D_TRACE, descOf } from "./cycles_table";
+import { BLOCK, D_DISPOSE, D_DROP, D_FREE, D_HIDES, D_TRACE, descOf, sortTable } from "./cycles_table";
 import {
   OUTSIDE,
   blockAdd,
@@ -200,6 +200,7 @@ function run(set: usize, compacted: usize): usize {
     return 0;
   }
   st(set + ts.TS_BUSY, 1);
+  sortTable();
   // The set compacted, each object's count in its slot.
   const n = compacted === NOT_COMPACTED ? ts.compact(set) : compacted;
   const c = alloc(C);

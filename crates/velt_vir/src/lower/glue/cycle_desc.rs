@@ -2,8 +2,8 @@
 //! "Cycle collector") needs of a cycle-capable class: its descriptor, five words of static data
 //! (its trace glue, dispose glue, field drop glue and free glue, each taking the object as one
 //! word, and whether it may hold what trace glue does not report), the glue behind the last three,
-//! and the program's table of `(trace glue, descriptor)` pairs that std's `cycleTableSet` copies
-//! and sorts at the start (`entry.rs`).
+//! and the program's table of `(trace glue, descriptor)` pairs that std's `cycleTableSet`
+//! is given at the start (`entry.rs`), and the first collection copies and sorts.
 //! The collector finds a type by its trace glue's address, so no link may fold identical functions
 //! into one (velt_codegen_llvm `Target::function_sections`).
 //!
@@ -283,7 +283,7 @@ impl super::super::Cx<'_> {
     }
 
     /// Fills the table `main` registers (`cycle_table`), if it made one, with every descriptor
-    /// made: in the order they were made, which std's `cycleTableSet` sorts by address. Then the
+    /// made: in the order they were made, which the first collection sorts by address. Then the
     /// blocks to look through, each with the word 1 (std's `BLOCK`) for a descriptor.
     pub(in crate::lower) fn cycle_table_fill(&mut self) {
         let Some(table) = self.cycle_table else {
