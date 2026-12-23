@@ -1,15 +1,15 @@
 //! Semantic analysis scales linearly with program size. Programs are generated from
-//! `bench/compile/unit.tmpl` (the compile-time benchmark's units: two classes, one overriding
-//! the other's method, a struct implementing a shared interface, a function that modifies its
-//! array param and one that calls down a chain of such functions), so every pass sees many
-//! definitions, impls of one interface, vtables and call chains that modification inference
-//! must propagate through. The fast test runs in CI; `cargo test -p velt_sema --release --test
-//! scaling -- --ignored --nocapture` runs the N = 100 / 1000 / 5000 sizes. The instantiation
-//! checks (record keys, JSON, promise copies, struct tuples), the type searches, the checks of arrows and of
-//! expressions and the resolution of exports count their work (`check_work`), which these tests
+//! `bench/compile/unit.tmpl` (classes, a struct, functions that modify an array param down a call
+//! chain), so every pass sees many definitions, impls of one interface, vtables and call chains
+//! that modification inference must propagate through. `cargo test -p velt_sema --release --test
+//! scaling -- --ignored --nocapture` runs the N = 100 / 1000 / 5000 sizes. The instantiation checks
+//! (record keys, JSON, promise copies, struct tuples), the type searches, the checks of arrows and
+//! of expressions and the resolution of exports count their work (`check_work`), which these tests
 //! compare between sizes exactly instead of by CPU time, which load on the machine tilts (#1502).
-//! Only `sema_time_grows_linearly`, which guards every pass at once, measures CPU time.
+//! Only `sema_time_grows_linearly` (every pass at once) measures CPU time.
 
+#[path = "scaling/accessor_chains.rs"]
+mod accessor_chains;
 mod common;
 #[path = "scaling/concat_operands.rs"]
 mod concat_operands;

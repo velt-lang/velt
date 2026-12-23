@@ -166,7 +166,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let (Some(l), ty) = (info.vir, info.ty) else {
             return;
         };
-        if !self.cx.boxing.weak_envs || self.cx.weak_refs_inline(None, ty).is_empty() {
+        if !self.cx.boxing.weak_envs || !self.cx.refers(ty) {
             return;
         }
         let glue = cfunc(self.cx.func(Work::Glue(Glue::WeakBoxTrace, ty)));
@@ -183,10 +183,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         tv: (vir::Local, vir::Local),
     ) {
         let holds = (self.cx.boxing.gen_types.get(&gty).cloned()).unwrap_or_default();
-        if !holds
-            .iter()
-            .any(|&t| !self.cx.weak_refs_inline(None, t).is_empty())
-        {
+        if !holds.iter().any(|&t| self.cx.refers(t)) {
             return;
         }
         let obj = Operand::Copy(o.clone());

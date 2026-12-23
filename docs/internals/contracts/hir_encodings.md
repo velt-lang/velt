@@ -1897,7 +1897,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   in a user body counts as throwing what its trap throws (#4396) only in a program whose own code
   makes a proxy with a handler other than an empty object literal; `Program::proxy_field_errors`
   is set when a body counted one, and velt_vir then routes those reads' and writes' errors
-  (`lower/proxy_routed.rs`). Without it they run through the glue, as before.
+  (`lower/proxy_routed.rs`). Without it they run through the glue, as before. An operation on a
+  record that may be a view of a proxy counts the same way ("Record views", below). A function
+  whose written `throws` clause doesn't allow such an error loses those of its own reads only
+  (`throws/proxy_field_fns.rs`).
 - Member writes: `x.f = v` / `x["f"] = v` / `x[k] = v` with a `string` or
   `any` key is `AnySet(x, key, v)`, with a number key `AnySetIndex(x, i as f64, v)`, of type
   `void`; `x` is borrowed and `v` boxed and moved in. Used as a value, the assignment is a block
@@ -2160,13 +2163,23 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `false`) and the others no code at all. The glue that
   reads field 0 directly (formatting, `AnyReflect`, deep copy) syncs a view first, and a deep copy
   or a view sent to another task is a plain record (field 4 zero).
+  std's `Record` methods throw nothing, so in a program whose proxies may have the trap an
+  operation runs, the program's own code runs it at the operation (#5424, velt_sema
+  `body/expr/proxy_record_errors.rs`), and the body throws what the trap throws. A keyed read,
+  write or test with a string key, and `Object.keys`, stay calls of the `Record` method, before
+  which velt_vir tests for a view of a proxy and calls the `Proxy` method
+  (`lower/record_routed.rs`), where that throws. Any other operation (a delete, `in` and a
+  symbol key, `Object.values` and `entries`, a spread, `Object.assign`, own keys and
+  descriptors, a `for...in` step) calls the hook of std/lang/hooks/proxy_record.velt that stands
+  for the method. `JSON.stringify` reads a view of a proxy, or a proxy held as `any`, as
+  it writes it, keeps the first error a trap throws and runs no trap after it
+  (std/encoding/json/generate/entries.velt, std/lang/hooks/proxy_json.velt); the calling function
+  throws that error, as any other operation's (`json_trap_src`). Node's own `TypeError`s, for a
+  `set` or `deleteProperty` trap that answers `false` too, stay faults: only a `catch` of the
+  function that holds the operation takes one. In glue and in std's code given a record (printing one, say) a trap's error still
+  ends the process, as does what a getter of a source that is no proxy throws in any view operation.
   Identity: std's table of object views (rt_abi.md "Views"), keyed by the source object's
   address with bit 0 set; the view's drop removes its entry and releases the source.
-  An error that a source's trap or getter throws during a view operation is uncaught (#5424;
-  Node's `catch` takes it): the intrinsics are in std's `Record` methods, which throw nothing,
-  and lowering calls their hooks as glue. Routing it needs per-instance throws for those methods
-  in view types, so that other record types' reads stay non-throwing and no `throws` clause
-  gains an error.
 - Tuple views (#3055, velt_vir `lower/tuple_view.rs`, std/lang/hooks/tuple_view.velt;
   additive): the tuple types that `AnyTo` targets in the program's own code, and the tuple types
   among their elements, are boxed *tuple view types*. Sema writes an existing tuple used where a
@@ -2478,7 +2491,11 @@ value is the C function's address as a `usize`.
   sema left open), from velt_sema
   `ownership/exclusive/runs_code.rs`. Lowering marks no param of such a function read-only or
   frozen when its value is or holds inline an object of such a class (velt_vir
-  `lower/param_attrs.rs`). Empty in a program without such code.
+  `lower/param_attrs.rs`). Empty in a program without such code. A known function that changes
+  a param or capture it only borrows (a closure's, one written through an upcast) counts as such
+  code here, and so does each function that may call it: another param of the caller may be the
+  same object, and no mode tells (#5375). `Program::code_writes_values`: such code may write an
+  array or a tuple, which have no definition to be in `code_written`.
 - `Program::glue_bodies`: the library functions whose checked bodies sema writes per program,
   a dispatch over the program's classes (`String(x)`, `x + ""`, `x.constructor`,
   `Object.prototype.toString` of an `any`). They differ in every program, so a cache of checked
