@@ -12,7 +12,7 @@ use velt_sema::record_traps::record_trap_method;
 use super::any_proxy::ProxyKey;
 use super::operand::proj;
 use super::record_view::VIEW_FIELD;
-use super::FnLower;
+use super::{FnLower, ScopeKind};
 use crate::vir::{BinOp, BlockId, Const, Operand, Place, Proj, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
@@ -65,6 +65,9 @@ impl FnLower<'_, '_> {
         let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, table));
         self.branch(is, yes, no);
         self.switch_to(yes);
+        // What the arm makes is dropped in the arm: the scope around it ends on the path of
+        // std's call too, which makes none of it.
+        self.push_scope(ScopeKind::Block);
         let obj = self.copy_to_temp(Operand::Copy(proj(&target, Proj::Field(0))), Ty::Ptr);
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
@@ -121,9 +124,13 @@ impl FnLower<'_, '_> {
             let kp = self.deref_param(k, str_ty);
             self.drop_glue(kp, str_ty);
         }
+        if let Operand::Copy(p) = &got {
+            self.take_temp(&p.clone());
+        }
         if let Some(out) = &out {
             self.assign(out.clone(), Rvalue::Use(got));
         }
+        self.pop_scope();
         self.goto(join);
         self.switch_to(no);
         Some((join, out))
