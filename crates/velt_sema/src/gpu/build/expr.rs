@@ -6,6 +6,7 @@ use velt_common::{Diagnostic, Span};
 
 use super::constant::{plain_op, un_op, Value};
 use super::{Builder, Reported, Slot, Val, R};
+use crate::ctx::Item;
 use crate::gpu::ir::{Array, BinOp, Expr, Lit, Place, StmtKind, Ty, UnOp};
 use crate::hir::{self, Callee, ExprKind as H, FloatTy, Intrinsic, LogicOp, TyKind};
 
@@ -52,6 +53,7 @@ impl Builder<'_, '_> {
                 let array = self.array(base)?;
                 let index = self.index(array, index)?;
                 let ty = self.ty(e.ty, "reads an element that", span)?;
+                self.touch(array, &index.e, false, span);
                 // A table's element at a constant index is a constant there, too.
                 let known = match (array, index.known.and_then(|n| Value::Lit(n).whole())) {
                     (Array::Const(c), Some(n)) => {
@@ -73,6 +75,7 @@ impl Builder<'_, '_> {
 
     fn local(&mut self, l: hir::LocalId, e: &hir::Expr) -> R<Val> {
         match self.f.slots.get(&l) {
+            Some(Slot::Var(_)) if self.is_wide_run(l) => Err(self.refuse_value(e)),
             Some(Slot::Var(v)) => {
                 let var = &self.f.vars[v.0];
                 Ok(Val {
@@ -99,6 +102,13 @@ impl Builder<'_, '_> {
         let mut v = Locals(&self.f.slots, false);
         crate::visit_ref::expr(e, &mut v);
         v.1
+    }
+
+    fn is_number(&self, t: hir::TyId) -> bool {
+        matches!(
+            self.cx.ty.kind(t),
+            TyKind::Float(FloatTy::F64) | TyKind::Int(_)
+        )
     }
 
     fn whole_array(&mut self, span: Span) -> Reported {
@@ -175,8 +185,11 @@ impl Builder<'_, '_> {
     }
 
     /// `e`, of a type the graphics card lacks, when it is only a wider form of a whole number it
-    /// has: `i as number`, `xs.length`.
-    fn whole(&mut self, e: &hir::Expr) -> R<Val> {
+    /// has: `i as number`, `xs.length`, the variable of the loop the runs are made of.
+    pub(super) fn whole(&mut self, e: &hir::Expr) -> R<Val> {
+        if let Some(v) = self.wide_run(e) {
+            return Ok(v);
+        }
         match &e.kind {
             H::Cast(x) => match self.plain_ty(x.ty) {
                 Some(t) if t.is_int() => self.expr(x),
@@ -221,6 +234,9 @@ impl Builder<'_, '_> {
                 if let Some(v) = self.math_cast(x, e.span) {
                     return v;
                 }
+            }
+            if let Some(n) = self.wide_run(x) {
+                return self.convert(ty, n, e.span);
             }
             // `xs.length as u32`. No other: a wider number may have more bits than it keeps.
             let mut inner = x;
@@ -332,6 +348,16 @@ impl Builder<'_, '_> {
 
     /// The index `e` into `array`.
     pub(super) fn index(&mut self, array: Array, e: &hir::Expr) -> R<Val> {
+        // A `number` as an index goes through std's check that it is whole.
+        if let H::Call {
+            callee: Callee::Def(d, _),
+            args,
+        } = &e.kind
+        {
+            if let ([x], true) = (&args[..], self.is_float_index(*d)) {
+                return self.index(array, x);
+            }
+        }
         let v = match self.value(e).and_then(Value::whole) {
             Some(n) => return self.known_index(array, n, e.span),
             None => match self.plain_ty(e.ty) {
@@ -346,6 +372,10 @@ impl Builder<'_, '_> {
             return self.known_index(array, n, e.span);
         }
         Ok(v)
+    }
+
+    fn is_float_index(&self, d: hir::DefId) -> bool {
+        matches!(self.cx.std_def(velt_common::std_hook!(float_index)), Some(Item::Def(f)) if f == d)
     }
 
     /// The index `n`, which is an error where `array` has no such element.
@@ -403,6 +433,7 @@ impl Builder<'_, '_> {
                     d.with_note("which array a line reads must be known while compiling: choose between the elements")
                 })
             }
+            _ if self.is_number(t) && self.uses_wide_run(e) => return self.wide_run_used(e),
             _ if is_f64 && reads_length(e) => {
                 return self.refuse_with("calculates with an array's `length`, a `number`", e.span, |d| {
                     d.with_note("write `xs.length as u32`")

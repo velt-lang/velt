@@ -117,6 +117,7 @@ impl Builder<'_, '_> {
             }
         };
         let args: Vec<Expr> = vals.into_iter().map(|v| v.e).collect();
+        self.touch_call(func, &args, e.span);
         let f = &self.program.funcs[func.0];
         Ok(match (f.writes, f.ret) {
             (false, Some(ty)) => Made::Value(Val {

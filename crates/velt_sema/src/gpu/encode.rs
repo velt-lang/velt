@@ -59,6 +59,15 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
         f.ret.map_or("", ty_name).into(),
         params.len().to_string(),
     ];
+    // The loop the runs are made of: its variable, and the parameter that counts them.
+    match root.split {
+        Some((run, count)) => parts.extend([
+            f.vars[run.0].name.clone(),
+            vars[run.0].clone(),
+            count.to_string(),
+        ]),
+        None => parts.extend([String::new(), String::new(), String::new()]),
+    }
     for (param, p) in (0u32..).zip(params) {
         parts.push(p.name.clone());
         if matches!(cx.ty.kind(p.ty), TyKind::Array(_)) {
@@ -66,7 +75,13 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
                 root: root.def,
                 param,
             };
-            let mode = if written.contains(&b) { "w" } else { "" };
+            let own = root.per_run.contains(&param);
+            let mode = match (written.contains(&b), own) {
+                (true, true) => "wr",
+                (true, false) => "w",
+                (false, true) => "r",
+                (false, false) => "",
+            };
             let ty = super::build::buffer_ty(cx, b);
             parts.extend([names.buffer(b), "buffer".into(), mode.into()]);
             parts.push(ty_name(ty).into());

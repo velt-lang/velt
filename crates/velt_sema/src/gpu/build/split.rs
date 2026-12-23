@@ -1,0 +1,442 @@
+//! A marked function with an ordinary loop, `for (let i = 0; i < ys.length; i++) { ys[i] = … }`,
+//! and no `@index`: the graphics card runs the loop's body once for each `i`, in no order. The loop
+//! variable becomes the function's last parameter, the number of the run, and `continue` ends one.
+//!
+//! It means what the loop means only where nobody can tell in which order the turns ran. What shows
+//! it is an error: a variable from outside the loop that is changed in it, `break` and `return`, and
+//! anything after the loop, all told here; and elements that aren't the run's own ([`super::own`]).
+
+use velt_common::Span;
+
+use super::{Builder, Reported, Slot, Target, Val, R};
+use crate::gpu::ir::{Expr, Stmt, StmtKind, Ty, VarId};
+use crate::hir::{self, ExprKind as H, LocalId, StmtKind as S, TyKind};
+
+/// The loop that is split, while the function is checked.
+#[derive(Clone, Debug)]
+pub(super) struct Split {
+    /// The number of the run, a parameter.
+    pub run: VarId,
+    /// The loop variable of the program and, when it is an `i32`, the variable made of the run.
+    local: LocalId,
+    var: VarId,
+    /// Of a type no graphics card has: `let i = 0`.
+    pub wide: bool,
+    /// The variables before this one are declared outside the loop.
+    outside: usize,
+    pub name: String,
+    /// The parameter that gives the number of runs.
+    pub count: u32,
+}
+
+const FORM: &str = "the loop the runs are made of is written `for (let i = 0; i < xs.length; i++)`, or with `i < n` for a parameter `n`";
+
+/// Is `s` a loop, or a block with one?
+fn has_loop(s: &hir::Stmt, locals: &[hir::LocalDef]) -> bool {
+    match &s.kind {
+        S::While { label, body, .. } => match (label, body.stmts.split_last()) {
+            (Some(l), Some((last, dispatch))) => !super::stmt::is_switch(l, last, dispatch, locals),
+            _ => true,
+        },
+        S::ForOf { .. } => true,
+        S::Block(b) => b.stmts.iter().any(|s| has_loop(s, locals)),
+        _ => false,
+    }
+}
+
+/// The parts of `for (let i = …, n = …; cond; step) body`.
+struct For<'h> {
+    lets: &'h [hir::Stmt],
+    label: Option<&'h String>,
+    cond: &'h hir::Expr,
+    body: &'h hir::Block,
+    /// The variable the step adds 1 to.
+    local: LocalId,
+}
+
+fn for_parts(s: &hir::Stmt) -> Option<For<'_>> {
+    let S::Block(b) = &s.kind else {
+        return None;
+    };
+    let (last, lets) = b.stmts.split_last()?;
+    let S::While {
+        label,
+        cond,
+        body,
+        step: Some(step),
+    } = &last.kind
+    else {
+        return None;
+    };
+    let local = counted(step)?;
+    Some(For {
+        lets,
+        label: label.as_ref(),
+        cond,
+        body,
+        local,
+    })
+}
+
+/// `e` without the conversions around it.
+fn bare(e: &hir::Expr) -> &hir::Expr {
+    match &e.kind {
+        H::Cast(x) => bare(x),
+        _ => e,
+    }
+}
+
+fn is_number(e: &hir::Expr, want: i128) -> bool {
+    match &bare(e).kind {
+        H::Lit(hir::Lit::Int(n)) => *n as i128 == want,
+        H::Lit(hir::Lit::Float(x)) => *x == want as f64,
+        _ => false,
+    }
+}
+
+fn is_local(e: &hir::Expr, l: LocalId) -> bool {
+    matches!(&bare(e).kind, H::Local(x, _) if *x == l)
+}
+
+/// The variable `step` adds 1 to and does nothing else.
+fn counted(step: &hir::Expr) -> Option<LocalId> {
+    let of = |place: &hir::Expr| match &place.kind {
+        H::Local(l, _) => Some(*l),
+        _ => None,
+    };
+    match &step.kind {
+        H::CompoundAssign {
+            op: hir::BinOp::Add,
+            place,
+            value,
+        } if is_number(value, 1) => of(place),
+        H::Assign { place, value } => match &value.kind {
+            H::Binary {
+                op: hir::BinOp::Add,
+                lhs,
+                rhs,
+            } if is_number(rhs, 1) => of(place).filter(|l| is_local(lhs, *l)),
+            _ => None,
+        },
+        H::Block(b) => match (&b.stmts[..], &b.value) {
+            ([one], None) => match &one.kind {
+                S::Expr(e) => counted(e),
+                _ => None,
+            },
+            ([], Some(e)) => counted(e),
+            // `i++` whose value is dropped.
+            ([one], Some(v)) if matches!(v.kind, H::Lit(hir::Lit::Unit)) => match &one.kind {
+                S::Expr(e) => counted(e),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+impl Builder<'_, '_> {
+    /// Is the marked function `def` split at its loop? One that takes an `@index`, gives a value or
+    /// has no array to write to isn't, and neither is a function called by a marked one.
+    pub(super) fn is_split(&self, def: &hir::FnDef) -> bool {
+        let [root] = &self.frames[..] else {
+            return false;
+        };
+        !(self.cx.gpu.indices.iter()).any(|(d, _)| *d == root.def)
+            && matches!(self.cx.ty.kind(def.ret), TyKind::Unit)
+            && def.params.iter().any(|p| self.is_array(p.ty))
+            && (def.body.block.stmts.iter()).any(|s| has_loop(s, &def.body.locals))
+    }
+
+    /// The parameter for the number of the run, named as the loop variable.
+    pub(super) fn run_param(&mut self, def: &hir::FnDef) -> VarId {
+        let mut stmts = def.body.block.stmts.iter();
+        let found = stmts.find(|s| has_loop(s, &def.body.locals));
+        let name = match found.and_then(for_parts) {
+            Some(f) => def.body.locals[f.local.0 as usize].name.clone(),
+            None => "i".into(),
+        };
+        self.var(&name, Ty::U32, false, None)
+    }
+
+    /// The body of a function that is split: what one run does.
+    pub(super) fn split_body(&mut self, def: &hir::FnDef, run: VarId) -> R<Vec<Stmt>> {
+        let (made, done) = self.apart(|s| {
+            let mut done = Ok(());
+            let mut looped = false;
+            for st in &def.body.block.stmts {
+                let is_loop = has_loop(st, &def.body.locals);
+                let one = match (looped, is_loop) {
+                    (false, true) => s.split_loop(def, st, run),
+                    (false, false) => s.before_loop(st),
+                    (true, true) => Err(s.refuse_with(
+                        "has a second loop beside the one the runs are made of",
+                        st.span,
+                        |d| d.with_note("write one loop, or a `@gpu` function for each"),
+                    )),
+                    (true, false) => s.after_loop(st),
+                };
+                looped |= is_loop;
+                done = done.and(one);
+            }
+            Ok(done)
+        })?;
+        done.map(|()| made)
+    }
+
+    fn before_loop(&mut self, s: &hir::Stmt) -> R<()> {
+        match &s.kind {
+            S::Let { .. } | S::LetPat { .. } => self.stmt(s),
+            _ => Err(
+                self.refuse_with("does more than declare variables before its loop", s.span, |d| {
+                    d.with_note("each run would do it again: do it in the loop, or where the function is called")
+                }),
+            ),
+        }
+    }
+
+    fn after_loop(&mut self, s: &hir::Stmt) -> R<()> {
+        if matches!(s.kind, S::Return(None)) {
+            return Ok(());
+        }
+        Err(self.refuse_with("goes on after its loop", s.span, |d| {
+            d.with_note("the runs are the loop's turns, and nothing comes after them: do it where the function is called")
+        }))
+    }
+
+    fn other_loop(&mut self, span: Span) -> Reported {
+        self.refuse_with("has a loop that can't be split into runs", span, |d| {
+            d.with_note(FORM)
+                .with_note("or number the runs yourself, with a parameter `@index i: u32`")
+        })
+    }
+
+    fn split_loop(&mut self, def: &hir::FnDef, s: &hir::Stmt, run: VarId) -> R<()> {
+        let Some(f) = for_parts(s) else {
+            return Err(self.other_loop(s.span));
+        };
+        let name = def.body.locals[f.local.0 as usize].name.clone();
+        let mut found = None;
+        for l in f.lets {
+            match &l.kind {
+                S::Let {
+                    local,
+                    init: Some(init),
+                } if *local == f.local => found = Some(self.run_variable(*local, init, run)?),
+                S::Let { .. } | S::LetPat { .. } => self.stmt(l)?,
+                _ => return Err(self.other_loop(l.span)),
+            }
+        }
+        let Some((var, wide)) = found else {
+            return Err(self.other_loop(s.span));
+        };
+        self.f.split = Some(Split {
+            run,
+            local: f.local,
+            var,
+            wide,
+            outside: self.f.vars.len(),
+            name,
+            count: 0,
+        });
+        let count = self.count(def, &f)?;
+        if let Some(s) = &mut self.f.split {
+            s.count = count;
+        }
+        self.f.targets.push(Target {
+            label: f.label.cloned(),
+            is_loop: true,
+            broken: false,
+            split: true,
+        });
+        let body = self.block(f.body);
+        self.f.targets.pop();
+        self.f.out.extend(body?);
+        Ok(())
+    }
+
+    /// Declares the loop variable: the run's number, which an `i32` is made of.
+    fn run_variable(&mut self, l: LocalId, init: &hir::Expr, run: VarId) -> R<(VarId, bool)> {
+        let local = self.f.locals[l.0 as usize].clone();
+        self.f.slots.insert(l, Slot::Bad);
+        if self.value(init).and_then(super::constant::Value::whole) != Some(0) {
+            return Err(self.refuse_with(
+                "starts its loop at another number than 0",
+                init.span,
+                |d| d.with_note("the runs are numbered from 0: add the start where it is used"),
+            ));
+        }
+        let t = self.sub(local.ty);
+        let (var, wide) = match self.plain_ty(t) {
+            Some(Ty::U32) => (run, false),
+            Some(Ty::I32) => {
+                let v = self.var(&local.name, Ty::I32, false, None);
+                self.f.same[v.0] = run;
+                let e = Expr::Convert(Ty::I32, Box::new(Expr::Var(run)));
+                self.emit(StmtKind::Let(v, Some(e)));
+                (v, false)
+            }
+            None if matches!(self.cx.ty.kind(t), TyKind::Float(_) | TyKind::Int(_)) => (run, true),
+            None if matches!(self.cx.ty.kind(t), TyKind::Error) => return Err(Reported),
+            _ => return Err(self.other_loop(local.span)),
+        };
+        self.f.slots.insert(l, Slot::Var(var));
+        Ok((var, wide))
+    }
+
+    /// The parameter that gives the number of runs: `i < xs.length` or `i < n`.
+    fn count(&mut self, def: &hir::FnDef, f: &For<'_>) -> R<u32> {
+        let H::Binary {
+            op: hir::BinOp::Lt,
+            lhs,
+            rhs,
+        } = &f.cond.kind
+        else {
+            return Err(self.other_loop(f.cond.span));
+        };
+        if !is_local(lhs, f.local) {
+            return Err(self.other_loop(f.cond.span));
+        }
+        let v = match self.plain_ty(rhs.ty) {
+            Some(_) => self.expr(rhs)?,
+            None => match self.value(rhs) {
+                Some(_) => return Err(self.other_loop(f.cond.span)),
+                None => self.whole(rhs)?,
+            },
+        };
+        let mut e = v.e;
+        loop {
+            e = match e {
+                Expr::Len(b) => return Ok(b.param),
+                // The length of an array fits an `i32`; a number that is converted may not.
+                Expr::Convert(_, x) if matches!(*x, Expr::Len(_)) => *x,
+                Expr::Var(v) => {
+                    let run = self.f.split.as_ref().map_or(0, |s| s.run.0);
+                    if v.0 < run {
+                        let values = (0u32..).zip(&def.params);
+                        let mut values = values.filter(|(_, p)| !self.is_array(p.ty));
+                        if let Some((k, _)) = values.nth(v.0) {
+                            return Ok(k);
+                        }
+                    }
+                    // `const n = xs.length`.
+                    let init = self.f.out.iter().find_map(|s| match &s.kind {
+                        StmtKind::Let(x, Some(e)) if *x == v => Some(e.clone()),
+                        _ => None,
+                    });
+                    match init.filter(|_| !self.f.vars[v.0].mutable) {
+                        Some(e) => e,
+                        None => return Err(self.other_loop(f.cond.span)),
+                    }
+                }
+                _ => return Err(self.other_loop(f.cond.span)),
+            }
+        }
+    }
+
+    /// Is `l` the variable of the loop that is split, of a type no graphics card has?
+    pub(super) fn is_wide_run(&self, l: LocalId) -> bool {
+        (self.f.split.as_ref()).is_some_and(|s| s.wide && s.local == l)
+    }
+
+    /// `i` or `i + 1` for such a variable: a whole number from 0, which a `u32` holds as well, as no
+    /// array has 2^31 elements there.
+    pub(super) fn wide_run(&mut self, e: &hir::Expr) -> Option<Val> {
+        let of = |s: &Self, e: &hir::Expr| match &bare(e).kind {
+            H::Local(l, _) if s.is_wide_run(*l) => s.f.split.as_ref().map(|s| Val {
+                e: Expr::Var(s.run),
+                ty: Ty::U32,
+                known: None,
+            }),
+            _ => None,
+        };
+        let e = bare(e);
+        if let Some(v) = of(self, e) {
+            return Some(v);
+        }
+        let H::Binary {
+            op: hir::BinOp::Add,
+            lhs,
+            rhs,
+        } = &e.kind
+        else {
+            return None;
+        };
+        let (run, by, first) = match of(self, lhs) {
+            Some(run) => (run, rhs, true),
+            None => (of(self, rhs)?, lhs, false),
+        };
+        let by = self
+            .value(by)?
+            .whole()
+            .filter(|n| (0..1 << 31).contains(n))?;
+        let by = Val {
+            e: Expr::Lit(crate::gpu::ir::Lit::U32(by as u32)),
+            ty: Ty::U32,
+            known: None,
+        };
+        let (a, b) = if first { (run, by) } else { (by, run) };
+        Some(Val {
+            e: Expr::Binary(crate::gpu::ir::BinOp::Add, Box::new(a.e), Box::new(b.e)),
+            ty: Ty::U32,
+            known: None,
+        })
+    }
+
+    /// An error when `v`, assigned at `span`, is declared outside the loop that is split.
+    pub(super) fn assigned_in_run(&mut self, v: VarId, span: Span) -> R<()> {
+        let Some(s) = self.f.split.as_ref().filter(|s| v.0 < s.outside) else {
+            return Ok(());
+        };
+        if v == s.var || v == s.run {
+            let does = format!("changes `{}`, which counts its runs", s.name);
+            return Err(self.refuse_with(&does, span, |d| {
+                d.with_note("use `continue` to leave out a turn, or another variable")
+            }));
+        }
+        let name = self.f.vars[v.0].name.clone();
+        let does = format!("changes `{name}`, declared outside its loop");
+        Err(self.refuse_with(&does, span, |d| {
+            d.with_note(format!(
+                "the loop's turns run there at once, so none can go on with what another left in `{name}`: declare it in the loop"
+            ))
+        }))
+    }
+
+    pub(super) fn leaves_split(&mut self, how: &str, span: Span) -> Reported {
+        let does = format!("leaves its loop with `{how}`");
+        self.refuse_with(&does, span, |d| {
+            d.with_note("the loop's turns run there at once, so none can keep the later ones from running; `continue` ends one turn")
+        })
+    }
+
+    /// Is the loop variable, of a type no graphics card has, part of `e`?
+    pub(super) fn uses_wide_run(&self, e: &hir::Expr) -> bool {
+        struct Uses(LocalId, bool);
+        impl crate::visit_ref::Visit for Uses {
+            fn local(&mut self, l: LocalId) {
+                self.1 |= self.0 == l;
+            }
+        }
+        let Some(s) = self.f.split.as_ref().filter(|s| s.wide) else {
+            return false;
+        };
+        let mut uses = Uses(s.local, false);
+        crate::visit_ref::expr(e, &mut uses);
+        uses.1
+    }
+
+    /// The error for `e`, which calculates with it: what to write instead.
+    pub(super) fn wide_run_used(&mut self, e: &hir::Expr) -> Reported {
+        let Some((name, l)) = self.f.split.as_ref().map(|s| (s.name.clone(), s.local)) else {
+            return Reported;
+        };
+        let ty = self.cx.display(self.f.locals[l.0 as usize].ty);
+        let does = format!("uses `{name}` as the `{ty}` it is");
+        self.refuse_with(&does, e.span, |d| {
+            d.with_note(format!(
+                "write `{name} as f32` or `{name} as u32` here, or `let {name}: u32 = 0` in the loop"
+            ))
+        })
+    }
+}

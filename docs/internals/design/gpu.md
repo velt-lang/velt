@@ -87,6 +87,8 @@ export struct GpuCode<F> {
   result: GpuType | null;
   /** The constants and helpers it uses, each before what uses it, and last the function itself. */
   items: GpuItem[];
+  /** The loop whose turns are the runs, for a function that has one and no `@index`. */
+  loop: GpuLoop | null;
   /** The function, to be called on the processor: a library runs either with the same arguments. */
   call: F;
   /** `gpuText([this.items])`. */
@@ -105,6 +107,15 @@ export struct GpuItem {
   lines: u32[];
 }
 
+/** The runs are the turns of a loop: their number is the last parameter, behind `params`. */
+export struct GpuLoop {
+  /** The loop variable's name in Velt, and the parameter's in the text, a `u32`. */
+  name: string;
+  symbol: string;
+  /** The place in `params` of what counts them: a buffer its elements, a value itself. */
+  count: u32;
+}
+
 export struct GpuParam {
   /** Its name in Velt, for messages. */
   name: string;
@@ -114,6 +125,8 @@ export struct GpuParam {
   kind: "buffer" | "value";
   /** The function, or one it calls, writes to the buffer: `read_write`; otherwise `read`. */
   written: bool;
+  /** A buffer that is read or written at the number of the run: it needs an element for each. */
+  perRun: bool;
   /** Marked `@index`. */
   index: bool;
   /** A value's type; for a buffer, that of its elements. */
@@ -186,7 +199,13 @@ multiple of the largest. For the numbers of this step each field has size and al
 0, which the graphics card gives. The compiler can't tell it from another `u32`, and a library that
 took the last one would run `total(a, n)` with the wrong `n` and say nothing. The library leaves it
 out of the block and passes the builtin. On the processor it is an ordinary parameter. A function
-without one is a library's to refuse, or to run once.
+without one has a loop (below), or is a library's to refuse, or to run once.
+
+**A buffer that is too short.** On the processor an index outside an array stops the program; there
+it reads or writes something else and says nothing. So `GpuParam.perRun` tells which buffers are
+read or written at the number of the run, by the function or one it calls: the library compares
+their lengths with the number of runs before it starts. A buffer read at other places only is a
+table, which may have any length.
 
 **`bool`** can't lie in a buffer in WGSL. A `bool` parameter is a `u32` in the block, 0 or 1
 (`stored`), and the entry point passes `gpu_block.on != 0u`. A `bool[]` parameter is an error that
@@ -195,6 +214,61 @@ suggests `u32[]`: in Velt's memory a `bool` is one byte, so the two would never 
 **The number of buffers.** WebGPU promises 8 storage buffers for a stage, and a device may offer
 more when the library asks. The compiler sets no limit; the library compares the buffers in
 `params` with the limit of the device it opened.
+
+### A loop
+
+A marked function may have an ordinary loop instead of an `@index`:
+
+```ts
+import { gpu } from "velt/gpu";
+
+@gpu
+function rise(y: f32[], speed: readonly f32[], dt: f32): void {
+  for (let i = 0; i < y.length; i++) {
+    y[i] = y[i] + speed[i] * dt;
+  }
+}
+```
+
+```wgsl
+fn rise_73b5aa(dt: f32, i: u32) {
+  rise_73b5aa_y[i] = rise_73b5aa_y[i] + rise_73b5aa_speed[i] * dt;
+}
+```
+
+Called by its name it is a function like any other. For the graphics card the loop is split: a run
+is one turn, the loop variable is the last parameter, `continue` is `return`, and `GpuCode.loop`
+says which parameter counts the runs. `@index` stays for what isn't a loop over an array: a function
+that is called for each pixel, or one that writes several elements.
+
+**When.** The function returns nothing, takes an array, has no `@index` and has a loop among its
+own statements. Called by another marked function it is an ordinary function with a loop.
+
+**It means what it means without the mark**, so the loop is split only where nobody can tell in
+which order its turns ran. These are errors, each at its line with what to write instead:
+
+- a write to another element than the turn's own, `y[i]`, also in a function the loop calls with
+  `y`. `const k = i` and `put(y, i)` are followed;
+- a read of another element of an array that is written: the processor sees what an earlier turn
+  wrote there;
+- a change of a variable declared outside the loop, a sum among them, or of `i` itself;
+- `break` and `return` in it. Loops inside it have theirs;
+- a statement before the loop that isn't a declaration, a second loop beside it, and anything after
+  it. What is declared before it, each run works out for itself;
+- a loop that doesn't count from 0, by one, to an array's length or a parameter: `i < y.length`,
+  `i < n`, or a `const` made of either.
+
+**`let i = 0` is a `number`**, an `f64`, and the run's number is a `u32`. They mean the same as an
+index (`y[i]`, and `x[i + 1]` with a whole number added), beside a whole number in a comparison, and
+in `i as u32`, `i as i32` and `i as f32`, so nothing has to be written there: no buffer has 2^31
+elements. Any other use (`x[i - 1]`, `i % 2`, `i * 0.1`) asks for one of these conversions or for
+`let i: u32 = 0`.
+
+**One array for two parameters.** `rise(a, a, dt)` is fine where the elements are the same one, but
+two views of an array may overlap. The compiler doesn't see what a library is called with: it has
+`written` for each buffer, and WebGPU refuses a buffer that is bound twice and written.
+
+**Later:** sums and other reductions, other starts and steps, a loop in a loop over rows.
 
 ### Names
 
@@ -449,15 +523,15 @@ All of it is in `crates/velt_sema/src/gpu/`.
 
 1. **The decorator** is found by its role in `velt_common::std_hooks` (`decorator_gpu`), as
    `@export` of velt/ffi is, and `gpuCode` by its definition in velt/gpu. The parser knows neither.
-   `mark.rs` checks where the mark stands. `site.rs` checks a call of `gpuCode`: the function is
-   named there and not used as a value, which could be called from anywhere, with one array for two
-   parameters.
+   `mark.rs` checks where the mark stands. `site.rs` checks a call of `gpuCode`, whose
+   argument has to be the function's name.
 2. **The check** (`build/`) walks the checked HIR of each marked function and of all it calls, with
    type arguments put in and each array followed to a parameter of the marked function. HIR still
    has `if`, loops and names; VIR is basic blocks, and WGSL has no jumps. The walk tells what is not
    allowed, and makes the rest into a small form of its own (`ir.rs`), in which an expression has no
    effect: a call that writes is a statement before it. It knows by itself what is allowed and
-   doesn't lean on a validator of the target.
+   doesn't lean on a validator of the target. `split.rs` takes the loop of a function
+   apart, and `own.rs` finds which elements are the run's own, through every call.
 3. **The names** (`names.rs`) are made from the printed texts without tags.
 4. **The printer** of a target (`target.rs`) writes constants and functions of that form; WGSL's is
    `wgsl.rs`. It gives a place in Velt for each line.

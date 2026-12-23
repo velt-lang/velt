@@ -1,5 +1,5 @@
 import { gpu, gpuCode, index } from "velt/gpu";
-import { job, floats, ints, words } from "./job";
+import { job, floats, ints, words } from "./_job";
 
 const LOW: i32 = -2147483648;
 const BIG: u32 = 4294967295;

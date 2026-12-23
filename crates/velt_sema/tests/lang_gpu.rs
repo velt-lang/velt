@@ -151,13 +151,47 @@ fn the_index_is_a_marked_u32() {
          function main() {{ const c = gpuCode(f); }}\n"
     )));
     let parts: Vec<&str> = codes[0].split('\u{1}').collect();
-    let marks: Vec<&str> = (0..4).map(|k| parts[5 + 5 * k + 3]).collect();
-    assert_eq!(marks, ["", "i", "w", ""]);
+    let marks: Vec<&str> = (0..4).map(|k| parts[8 + 5 * k + 3]).collect();
+    assert_eq!(marks, ["", "i", "wr", ""]);
     let of = "`@index` applies to a parameter of a function marked `@gpu`";
     let got = err("function f(@g.index i: u32): void {}");
     assert!(got.contains(of), "{got}");
     let got = err("@gpu\nfunction f(@g.index i: i32): void {}");
     assert!(got.contains("`@index` applies to a `u32`"), "{got}");
+}
+
+/// The loop's name, symbol and count, and the marks of the `n` parameters of a printed function.
+fn runs(code: &str, n: usize) -> (Vec<&str>, Vec<&str>) {
+    let parts: Vec<&str> = code.split('\u{1}').collect();
+    let marks = (0..n).map(|k| parts[8 + 5 * k + 3]).collect();
+    (parts[5..8].to_vec(), marks)
+}
+
+#[test]
+fn an_array_used_at_the_run_is_told_apart_from_a_table() {
+    let src = "function get(xs: readonly f32[], at: u32): f32 { const k = at as i32; return xs[k]; }\n\
+        @gpu\nfunction f(n: i32, y: f32[], a: readonly f32[], t: readonly f32[], none: readonly f32[]): void {\n\
+        for (let k = 0; k < n; k++) { let j = k as u32; j += 1; y[k] = get(a, k as u32) + get(t, j) + t[k + 1]; } }\n\
+        function main() { const c = gpuCode(f); }\n";
+    let codes = printed(&ok_src(&format!("{HEAD}{src}")));
+    let (of, marks) = runs(&codes[0], 5);
+    assert_eq!(of, ["k", "k", "0"]);
+    assert_eq!(marks, ["", "wr", "r", "", ""]);
+}
+
+#[test]
+fn a_loop_is_split_only_in_the_function_that_is_run() {
+    // Called by another, `fill` is the whole loop, and so is one that has nothing to write to.
+    let src = "@gpu\nfunction fill(y: f32[]): void { for (let i: u32 = 0; i < y.length; i++) { y[i] = 1; } }\n\
+        @gpu\nfunction wait(n: u32): void { for (let i: u32 = 0; i < n; i++) { } }\n\
+        @gpu\nfunction both(z: f32[], n: u32): void { fill(z); wait(n); }\n\
+        function main() { const a = gpuCode(fill); const b = gpuCode(wait); const c = gpuCode(both); }\n";
+    let codes = printed(&ok_src(&format!("{HEAD}{src}")));
+    assert_eq!(runs(&codes[0], 1), (vec!["i", "i", "0"], vec!["wr"]));
+    assert!(!codes[0].contains("for ("), "{}", codes[0]);
+    assert_eq!(runs(&codes[1], 1).0, ["", "", ""]);
+    assert_eq!(runs(&codes[2], 2), (vec!["", "", ""], vec!["w", ""]));
+    assert_eq!(codes[2].matches("for (").count(), 2, "{}", codes[2]);
 }
 
 #[test]
