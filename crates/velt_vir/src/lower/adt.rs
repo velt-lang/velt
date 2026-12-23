@@ -263,11 +263,11 @@ impl FnLower<'_, '_> {
     pub(super) fn variant(&mut self, hir_ty: TyId, variant: u32, args: &[hir::Expr]) -> Operand {
         let ty = self.sub(hir_ty);
         let variant = match self.variant_at(hir_ty, variant, ty) {
-            super::types::VariantAt::Index(v) => v,
+            super::instance_unions::VariantAt::Index(v) => v,
             // The union collapsed to this member (`A | B` at `A = B`): the value itself.
             // Owned by a temporary, as a built union is: consumed, the consumer takes it; read
             // in place, it is dropped after the statement.
-            super::types::VariantAt::Whole => {
+            super::instance_unions::VariantAt::Whole => {
                 let v = self.consume(&args[0]);
                 if self.dead() || !self.cx.needs_drop(ty) {
                     return v;
@@ -278,14 +278,14 @@ impl FnLower<'_, '_> {
                 return Operand::Copy(Place::local(t));
             }
             // A union with a `void` member is an option: the `void`, run for what it does.
-            super::types::VariantAt::Nothing => {
+            super::instance_unions::VariantAt::Nothing => {
                 self.consume(&args[0]);
                 return match self.dead() {
                     true => unit(),
                     false => self.none_value(ty),
                 };
             }
-            super::types::VariantAt::Present(i) => {
+            super::instance_unions::VariantAt::Present(i) => {
                 let TyKind::Option(inner, _) = self.cx.kind(ty) else {
                     ice("a present variant of a non-option type")
                 };

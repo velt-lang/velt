@@ -41,6 +41,7 @@ mod reserved;
 pub(crate) use reserved::{reserved_key, reserved_key_message, reserved_prefixes};
 mod alias_expand;
 mod anon;
+mod anon_unions;
 mod any;
 mod any_defaults;
 mod any_iface_sites;
@@ -456,13 +457,11 @@ fn check_renaming(
             .as_ref()
             .map(|l| (&l.local_fns, &l.all_fns, &l.unsafe_fns));
         let closures = closures.as_ref().map(|c| (&c.diags, &c.kept, &c.groups));
-        let rest: [&dyn std::fmt::Debug; 18] = [
+        let rest: [&dyn std::fmt::Debug; 16] = [
             &null_proto,
             &ctor_reads,
             &record_accessors,
-            &gen_throw,
-            &void_members_kept,
-            &in_keys,
+            &(gen_throw, void_members_kept, &in_keys),
             &merge_diags,
             &global_ns,
             &ns_private,
@@ -495,8 +494,7 @@ fn check_renaming(
         gen_throw,
         void_members_kept,
     ];
-    // Where std's unit is kept on disk, when it is (`units::disk`): not for a program that
-    // changes what std's stage makes of std.
+    // Where std's unit is kept on disk (`units::disk`), unless the program shapes std's stage.
     let disk = (order.as_ref())
         .and_then(|_| units::disk::path(opts, found))
         .filter(|_| {
@@ -530,8 +528,7 @@ fn check_renaming(
         cx.ns_private = ns_private.clone();
         cx.global_namespaces = global_ns.clone();
         cx.gen_throw = gen_throw;
-        cx.void_members_kept = void_members_kept;
-        cx.in_keys = in_keys.clone();
+        (cx.void_members_kept, cx.in_keys) = (void_members_kept, in_keys.clone());
         cx.alias_blocked = alias_blocked.clone();
         if let Some(l) = &lifted {
             cx.generic_arrow_fns = l.local_fns.clone();

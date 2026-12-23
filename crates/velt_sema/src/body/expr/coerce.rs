@@ -288,7 +288,6 @@ impl FnCx<'_, '_> {
         // callable object type at other type arguments, #379) can still take it.
         if self.cx.is_callable_object(h.ty) && matches!(self.cx.ty.kind(exp), TyKind::FnPtr { .. })
         {
-            // A module constant or a field initializer has no frame for the function it keeps.
             if self.frameless() && !self.tested_properties(h.ty).is_empty() {
                 return self.in_frame(h, exp, false);
             }

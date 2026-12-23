@@ -8,8 +8,8 @@ use std::rc::Rc;
 use velt_sema::hir::{self, LocalId, Pat, PatKind, TyId, TyKind, UseMode};
 
 use super::async_fn::BoxHold;
+use super::instance_unions::VariantAt;
 use super::operand::proj;
-use super::types::VariantAt;
 use super::{ice, unit, FnLower};
 use crate::vir::{Operand, Place, Proj, Ty};
 

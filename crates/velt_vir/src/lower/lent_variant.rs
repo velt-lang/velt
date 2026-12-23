@@ -7,9 +7,9 @@
 
 use velt_sema::hir::{self, TyKind};
 
+use super::instance_unions::VariantAt;
 use super::operand::proj;
 use super::sequence::Later;
-use super::types::VariantAt;
 use super::{cint, FnLower};
 use crate::vir::{Const, Operand, Place, Proj, Rvalue, Ty};
 

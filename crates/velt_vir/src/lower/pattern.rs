@@ -8,8 +8,8 @@ use std::rc::Rc;
 use velt_sema::hir::{self, Lit, Pat, PatKind, TyId, TyKind, UseMode};
 
 use super::callee_stores::Stores;
+use super::instance_unions::VariantAt;
 use super::operand::proj;
-use super::types::VariantAt;
 use super::{cint, ice, FnLower};
 use crate::vir::{BinOp, BlockId, Operand, Place, Proj, Rvalue, Ty};
 

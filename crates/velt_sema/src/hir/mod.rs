@@ -67,7 +67,7 @@ pub use numeric::{
     arch_check, cpu_check, cpu_check_call, CpuTarget, CpuTargets, FloatTy, IntTy, SimdTy,
 };
 pub use object_views::ObjectViews;
-pub use ops::{BinOp, Lit, LogicOp, UnOp};
+pub use ops::{BinOp, Lit, LitValue, LogicOp, UnOp};
 pub use pattern::{Arm, Pat, PatKind};
 pub use stmt::{Block, Stmt, StmtKind};
 pub use table::TyTable;
@@ -144,16 +144,6 @@ pub enum TyKind {
     /// definitions: once its arguments are concrete, sema reduces it, and lowering replaces it by
     /// its entry in `Program::type_ops`.
     Op(TyOp, Vec<TyId>),
-}
-
-/// The value of a literal type.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum LitValue {
-    Str(String),
-    Int(IntTy, i128),
-    /// `f64::to_bits` of the value (converted to `FloatTy` when printed).
-    Float(FloatTy, u64),
-    Bool(bool),
 }
 
 // ─────────────────────────── Program & defs ───────────────────────────
@@ -243,10 +233,8 @@ pub struct Program {
     /// The program calls `Object.create(null)`: a record may have no prototype (its map is
     /// marked, std/prelude/map.velt `[RECORD_MARK_NULL_PROTO]`), which printing and cloning look at.
     pub null_proto_records: bool,
-    /// A union with a `void` member made by a type argument (`R | Promise<R>` at `R = void`) stays
-    /// one: the program writes such a union beside `null` (`R | Promise<R> | null`). Elsewhere it
-    /// is the written `void | Promise<void>`, an option of its other members (velt_sema `anon.rs`
-    /// `canon_union`, which lowering follows).
+    /// `R | Promise<R>` at `R = void` stays a union with a `void` member: the program writes one
+    /// beside `null`. Else it is an option of the others (velt_sema `anon_unions.rs`).
     pub void_members_kept: bool,
     /// The program builds an object type known per instantiation with `{} as D` (a record of
     /// `any` values, hir_encodings.md "Spreads and conversions in generic bodies"): lowering's

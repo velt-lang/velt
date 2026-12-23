@@ -735,23 +735,12 @@ impl FnCx<'_, '_> {
             return;
         };
         match e {
-            // `return;` in a function whose result may be `undefined` returns it (issue #930).
-            None if self
-                .cx
-                .ty
-                .nothing_of(ret)
-                .is_some_and(|n| n.has_undefined()) =>
-            {
-                let value = self.mk(hir::ExprKind::Lit(hir::Lit::Null), ret, span);
-                Self::push(out, S::Return(Some(value)), span);
-            }
-            None if self.member_allows_undefined(ret) => {
-                let value = self.undefined_as(ret, span);
-                Self::push(out, S::Return(Some(value)), span);
-            }
             // `return;` in a `never` function is an error too, as in TypeScript (TS2322): its
             // callers take it as never returning.
             None => {
+                if let Some(value) = self.bare_return_value(ret, span) {
+                    return Self::push(out, S::Return(Some(value)), span);
+                }
                 if ret != self.cx.ty.unit && ret != self.cx.ty.error {
                     let rn = self.cx.display(ret);
                     self.cx.error(
