@@ -100,6 +100,10 @@ pub(crate) struct FnTypeSeeds {
     /// A check that found the flag while bodies were checked, and the program converting no
     /// throwing function after all: this one finds it after inference only (`Ctx::any_calls_now`).
     pub(super) no_early: bool,
+    /// Sites took `any`'s errors by their type alone (`Ctx::seed_loose_promises`).
+    pub(super) any_loose: bool,
+    /// No site does: a check in which some did has errors (`Ctx::without_any_calls`).
+    pub(super) any_loose_off: bool,
     /// A value the program converts to `any` may hold a generator (`Ctx::any_generators`): an
     /// array pattern on an `any` takes a generator's values one at a time through std's
     /// `AnyTake` (`body/any_take.rs`). Without it, one known only after inference, the pattern
@@ -165,6 +169,14 @@ pub(crate) struct FnSites {
     pub(super) var_values: FxHashSet<TyId>,
     /// A user module calls through `any` (`throws::any_calls`).
     pub(crate) any_calls: bool,
+    /// A user module converts an `any` to a promise type (`Ctx::seed_any_promise`).
+    pub(crate) any_promises: bool,
+    /// The promise types an `any` was converted to where no site is known, with the closure
+    /// whose `return` it was, if one (`Ctx::seed_loose_promises`).
+    pub(super) any_loose: Vec<(Option<Span>, TyId)>,
+    /// The closures whose rejections reached the site they were stored into
+    /// (`Ctx::bind_stored_fn`).
+    pub(super) any_bound: FxHashSet<Span>,
     /// A user body counted a typed proxy's field read as throwing (`FnCx::proxy_field_src`).
     pub(crate) proxy_fields: bool,
     /// The functions (by declaration span) refused as values where a function type allows no

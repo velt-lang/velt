@@ -48,6 +48,14 @@ impl FnTypeSeeds {
         }
     }
 
+    /// The seeds of a check that starts over without what sites took by their type alone.
+    pub(in crate::throws) fn without_any_loose(now: &FnTypeSeeds) -> Self {
+        FnTypeSeeds {
+            any_loose_off: true,
+            ..Self::kept_of(now)
+        }
+    }
+
     /// The seeds of a check that starts over with the calls through `any` throwing nothing in
     /// `off_in` only (`throws::any_call_fns`).
     pub(in crate::throws) fn any_calls_off_in(
@@ -95,6 +103,7 @@ impl FnTypeSeeds {
     /// calls through `any` off.
     fn kept_of(now: &FnTypeSeeds) -> Self {
         FnTypeSeeds {
+            any_loose_off: now.any_loose_off,
             proxy_fields_off: now.proxy_fields_off,
             proxy_fields_off_in: now.proxy_fields_off_in.clone(),
             any_calls_off_in: now.any_calls_off_in.clone(),

@@ -51,6 +51,37 @@ pub(super) fn spill(
     (agg, fields)
 }
 
+/// The state of a poll function whose body is thrown away (`Cx::sketches`): the result region, the
+/// tag and the `inputs`, whose types are in `locals`. Which locals a suspension keeps is most of
+/// the work of a poll function, and only the program's code depends on it.
+pub(super) fn sketch(
+    cx: &mut Cx,
+    locals: &[Ty],
+    result: Ty,
+    name: &str,
+    inputs: &[Local],
+) -> (AggId, FxHashMap<Local, u32>) {
+    let (size, align) = cx.size_align(result);
+    let tag = size.next_multiple_of(4);
+    let (mut fields, mut map) = (vec![(Ty::U32, tag)], FxHashMap::default());
+    let (mut end, mut align) = (tag + 4, align.max(4));
+    for l in inputs {
+        let ty = locals[l.0 as usize];
+        let (s, a) = cx.size_align(ty);
+        let at = end.next_multiple_of(a);
+        map.insert(*l, fields.len() as u32);
+        fields.push((ty, at));
+        (end, align) = (at + s, align.max(a));
+    }
+    let agg = cx.push_agg(AggLayout {
+        name: format!("{name} state"),
+        size: end.next_multiple_of(align),
+        align,
+        fields,
+    });
+    (agg, map)
+}
+
 /// Steps 1 and 2 and the interference of step 3: the locals to spill, and which of them may
 /// not share bytes.
 fn analyse(f: &Function, inputs: &[Local], starts: &[Local]) -> (Bits, Interference) {

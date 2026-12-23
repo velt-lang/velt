@@ -3,7 +3,8 @@
 //! that takes an error by its type may not take an `any`: a `catch` body written for the errors the
 //! `try` throws itself, a generator held as an `Iterator<T>`, a function given to a function type
 //! whose `throws` names other errors. The errors of calls through `any` are never a compile error,
-//! so a check that reports errors, or an `any` lowering can't send on, is followed by:
+//! so a check that reports errors, or an `any` lowering can't send on, is followed by (after one
+//! without what sites took by their type alone, `FnTypeSeeds::any_loose_off`, when some did):
 //!
 //! 1. One in which no call through `any` throws, as in a program that converts no throwing
 //!    function. Its errors are the program's.
@@ -88,6 +89,11 @@ impl Ctx<'_> {
         }
         if !self.any_calls_flagged() || !(sites.found.any_calls_off || errors) {
             return None;
+        }
+        // First only without what sites took by their type alone (`promise_sites`).
+        if sites.found.any_loose {
+            crate::timings::mark("mark: any_calls started over without loose sites");
+            return Some(FnTypeSeeds::without_any_loose(seeds));
         }
         let at: Vec<Span> = (self.diags.iter())
             .filter(|d| d.is_error())
