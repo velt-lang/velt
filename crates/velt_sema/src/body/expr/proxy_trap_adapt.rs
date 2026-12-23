@@ -80,7 +80,10 @@ impl FnCx<'_, '_> {
     /// `(a, b) => byRank(a, b)` passed as a comparator. Typed by what its body throws instead,
     /// so that its conversion to the expected type goes through the adapter
     /// ([`Self::adapt_trap_uncaught`]). Any other closure keeps the expected type's, and so does
-    /// one checked against a type `exp` written without `throws`, which takes the errors.
+    /// one checked against a type `exp` written without `throws`, which takes the errors, and one
+    /// that throws the `any` of a call through `any`: lowering ends the process with it where it
+    /// is thrown (`throws::any_calls`), and a wrapper would hide the closure from the checks of
+    /// what it does under a lock (`Mutex.with`) and make it own what it only borrows.
     pub(super) fn trap_only_closure(
         &mut self,
         declared: Option<TyId>,
@@ -91,6 +94,7 @@ impl FnCx<'_, '_> {
             return false;
         }
         match self.body_error_now(frame) {
+            Some(e) if self.cx.any_calls_flagged() && self.cx.any_type() == Some(e) => false,
             Some(e) if e != self.cx.ty.never => self.only_trap_errors(e),
             _ => false,
         }

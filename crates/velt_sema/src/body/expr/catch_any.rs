@@ -133,6 +133,7 @@ impl FnCx<'_, '_> {
             velt_common::std_hook!(frozen_define_error),
             velt_common::std_hook!(frozen_add_error),
             velt_common::std_hook!(frozen_define_add_error),
+            velt_common::std_hook!(frozen_delete_error),
             velt_common::std_hook!(frozen_array_write),
             velt_common::std_hook!(frozen_array_fail),
         ]
