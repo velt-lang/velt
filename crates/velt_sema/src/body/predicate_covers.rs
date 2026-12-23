@@ -22,7 +22,7 @@ const DEPTH: u32 = 8;
 
 impl FnCx<'_, '_> {
     /// Is every value of member type `m` a value of predicate type `target` (module docs)?
-    pub(super) fn predicate_covers(&mut self, m: TyId, target: TyId) -> bool {
+    pub(in crate::body) fn predicate_covers(&mut self, m: TyId, target: TyId) -> bool {
         self.assignable(m, target, 0)
     }
 

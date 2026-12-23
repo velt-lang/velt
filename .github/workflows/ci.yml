@@ -1,14 +1,17 @@
 # Pull requests run the checks their changes need (`cargo xtask check`, rules in
 # crates/xtask/src/plan.rs) on Linux, as three parallel jobs: lint (fmt, clippy), test (build,
 # unit and integration tests) and golden (end-to-end in debug mode, the WebAssembly goldens and
-# the VIR identity when the change selects them). When it selects every golden, `pr-golden` runs
+# the VIR identity when the change selects them). When it selects every test of `veltc` (a change to
+# a compiler crate or std), `pr-tests` runs the tests in shards from one build, as the queue does
+# (queue-tests.yml), and a `steps` job what isn't one of them; in one job they took 57 to 109
+# minutes. When it selects every golden, `pr-golden` runs
 # them instead, in the merge queue's Linux shards from one build (queue-goldens.yml, with the VIR
 # identity's own shards when it compares every golden): in one job they ran past its time limit
 # (#4672). A change to OS-specific code
 # (crates/xtask/src/os.rs) is also linted on Windows, where `cfg(windows)` code compiles
 # differently, and on macOS when it can really differ there: clippy's findings there otherwise
 # surface only in the merge queue. The test files a pull request adds or edits run 50 times at once under load
-# (`cargo xtask repeat`) in the `test` job, and its Rust integration test files on Windows too
+# (`cargo xtask repeat`) in the `test` (or `steps`) job, and its Rust integration test files on Windows too
 # (`pr-windows`): a test ordering events by timing fails there, not in the queue. The label `ci:full` makes them check
 # everything, the parser's robustness test cutting every golden at every character too (add it
 # before pushing, or close and reopen the pull request). The WebAssembly goldens run only when
@@ -79,12 +82,13 @@ jobs:
         # ahead's. Only approved pull requests run CI (the maintainer cancels the rest), so this
         # costs an approved pull request about 45 minutes of one Linux runner. `pr-windows` runs
         # only for a changed Rust test file: the queue covers the rest of Windows.
-        # lint, test and golden; without golden when every golden is selected: `pr-golden` runs
-        # them in shards (`pr_parts`, crates/xtask/src/pr_golden.rs).
+        # lint, test and golden; without golden when every golden is selected (`pr-golden` runs
+        # them in shards), and with `steps` instead of test when every test of `veltc` is
+        # (`pr-tests` runs the tests in shards): `pr_parts`, crates/xtask/src/pr_shards.rs.
         part: ${{ fromJSON(needs.pr-plan.outputs.pr_parts) }}
     runs-on: ubuntu-latest
-    # A change to velt_common or sema selects the whole suite: its test part alone runs about
-    # 70 minutes on a hosted runner, and the changed tests then repeat under load (#2652 hit 90).
+    # The changed tests repeat under load after the test part (#2652 hit 90 when it ran the
+    # whole suite, which has shards now).
     # The golden part gets 210: a change that selects every test (WebAssembly, the runtime, std's
     # hooks) runs every golden, the WebAssembly goldens and the VIR identity there, and two such
     # pull requests reached 150 minutes on 2026-12-07 (#4546, #4573).
@@ -110,7 +114,7 @@ jobs:
           fi
       - uses: ./.github/actions/zig
         if: >-
-          (matrix.part == 'test' && steps.plan.outputs.zig_tests == 'true')
+          ((matrix.part == 'test' || matrix.part == 'steps') && steps.plan.outputs.zig_tests == 'true')
           || (matrix.part == 'golden' && steps.plan.outputs.zig_goldens == 'true')
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
@@ -150,7 +154,7 @@ jobs:
       # packages/gui and the apps using it open windows; `-noreset`, or a program connecting while the
       # server resets after another's last client left fails to open the display.
       - name: cargo xtask repeat (the changed tests, under load)
-        if: matrix.part == 'test'
+        if: matrix.part == 'test' || matrix.part == 'steps'
         run: >-
           xvfb-run -a -s "-screen 0 1024x768x24 -noreset"
           cargo xtask repeat --base HEAD^1 --times 50
@@ -178,9 +182,11 @@ jobs:
       # `true` when the change touches the compiler's front end, lowering, optimizer or std
       # (`pr-yardstick`).
       yardstick: ${{ steps.plan.outputs.yardstick }}
-      # The parts of the `pr` matrix, and when every golden is selected the shards `pr-golden`
-      # runs instead of its `golden` part (crates/xtask/src/pr_golden.rs; `[]`: none).
+      # The parts of the `pr` matrix; when every test of `veltc` is selected the shards `pr-tests`
+      # runs, and when every golden is those `pr-golden` runs, instead of its `test` and `golden`
+      # parts (crates/xtask/src/pr_shards.rs; `[]`: none).
       pr_parts: ${{ steps.plan.outputs.pr_parts }}
+      pr_test_shards: ${{ steps.plan.outputs.pr_test_shards }}
       pr_golden_shards: ${{ steps.plan.outputs.pr_golden_shards }}
       pr_wasm_shards: ${{ steps.plan.outputs.pr_wasm_shards }}
       pr_identity_shards: ${{ steps.plan.outputs.pr_identity_shards }}
@@ -192,6 +198,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
+      # The whole-tree test (crates/veltc/tests/standards.rs) has a slack; a changed file has none.
+      - name: file sizes of the changed files
+        run: bash scripts/tree-check.sh --changed HEAD^1
       - id: plan
         env:
           RUSTUP_TOOLCHAIN: stable
@@ -216,6 +225,26 @@ jobs:
             echo "the change touches the error-set code: pr-site-vars compares every program"
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
+
+  # The unit and integration tests, when the change selects every one of `veltc`'s: one build, then
+  # shards (queue-tests.yml); the `steps` job of `pr` runs the rest of the `test` part. Every job
+  # plans from the same merge commit, so the shards run what a single `test` job would, each test
+  # once. A failed shard leaves the others running: the author sees every failure.
+  pr-tests:
+    needs: pr-plan
+    if: needs.pr-plan.outputs.pr_test_shards != '[]' && needs.pr-plan.outputs.pr_test_shards != ''
+    name: tests
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/queue-tests.yml
+    with:
+      os: ubuntu-latest
+      shards: ${{ needs.pr-plan.outputs.pr_test_shards }}
+      select: --base HEAD^1${{ contains(github.event.pull_request.labels.*.name, 'ci:full') && ' --full' || '' }}
+      # `--full` knows no changes, so it leaves the robustness sweep to the environment.
+      sweeps: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') && '{"robustness":"full"}' || '{}' }}
+      fail-fast: false
 
   # Every golden, when the change selects them all (#4672: in the `golden` job of `pr`, the
   # goldens, the WebAssembly goldens and the comparison of every golden's VIR ran past its
@@ -360,6 +389,13 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # What pull requests that pass alone can break together, in the first minute. Before the plan:
+      # its outputs would start the jobs that run on `always()`.
+      - name: file sizes and FORMAT numbers of the merged tree
+        if: steps.live.outputs.os != '[]'
+        run: |
+          git fetch --quiet origin main
+          bash scripts/tree-check.sh "$(git merge-base HEAD origin/main)"
       - id: plan
         if: steps.live.outputs.os != '[]'
         env:
@@ -912,12 +948,13 @@ jobs:
   ci:
     # Not for a run started by another label: its result would replace the real run's.
     if: always() && !(github.event.action == 'labeled' && github.event.label.name != 'ci:approved' && github.event.label.name != 'ci:full')
-    needs: [pr, pr-plan, pr-golden, pr-lint-os, pr-windows, queue-plan, queue, queue-tests, queue-golden, c-headers, c-struct-abi, ct-counts, pr-site-vars, pr-yardstick]
+    needs: [pr, pr-plan, pr-tests, pr-golden, pr-lint-os, pr-windows, queue-plan, queue, queue-tests, queue-golden, c-headers, c-struct-abi, ct-counts, pr-site-vars, pr-yardstick]
     runs-on: ubuntu-latest
     steps:
       - name: every gate that ran passed
         run: |
-          for r in "${{ needs.pr.result }}" "${{ needs.pr-plan.result }}" "${{ needs.pr-golden.result }}" "${{ needs.pr-lint-os.result }}" \
+          for r in "${{ needs.pr.result }}" "${{ needs.pr-plan.result }}" "${{ needs.pr-tests.result }}" \
+            "${{ needs.pr-golden.result }}" "${{ needs.pr-lint-os.result }}" \
             "${{ needs.pr-windows.result }}" "${{ needs.queue-plan.result }}" "${{ needs.queue.result }}" \
             "${{ needs.queue-tests.result }}" "${{ needs.queue-golden.result }}" \
             "${{ needs.c-headers.result }}" "${{ needs.c-struct-abi.result }}" "${{ needs.ct-counts.result }}" \
@@ -926,14 +963,18 @@ jobs:
             case "$r" in success|skipped) ;; *) echo "a gate failed: $r"; exit 1 ;; esac
           done
       # Fail closed before approval: a pull request whose checks were skipped (no `ci:approved`
-      # label, or a label other than it or `ci:full` added) has not been checked. When every
-      # golden is selected, their shards (`pr-golden`) must have run too.
+      # label, or a label other than it or `ci:full` added) has not been checked. When the tests
+      # or the goldens were planned in shards (`pr-tests`, `pr-golden`), those must have run too.
       - name: the pull request's checks ran
         if: github.event_name == 'pull_request'
         run: |
-          echo "pr: ${{ needs.pr.result }}, pr-golden: ${{ needs.pr-golden.result }}"
+          echo "pr: ${{ needs.pr.result }}, pr-tests: ${{ needs.pr-tests.result }}, pr-golden: ${{ needs.pr-golden.result }}"
           if [ "${{ needs.pr.result }}" = skipped ]; then
             echo "waiting for approval: the label ci:approved starts the checks"; exit 1
+          fi
+          if [ "${{ needs.pr-plan.outputs.pr_test_shards }}" != '[]' ] \
+            && [ "${{ needs.pr-tests.result }}" != success ]; then
+            echo "the tests were planned in shards, but those did not pass"; exit 1
           fi
           if [ "${{ needs.pr-plan.outputs.pr_golden_shards }}" != '[]' ] \
             && [ "${{ needs.pr-golden.result }}" != success ]; then

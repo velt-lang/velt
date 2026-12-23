@@ -1,0 +1,27 @@
+// check: no leaks
+// `x["m"](…)` of an `any` reads the member before the arguments are evaluated (#5478).
+function log(what: string, v: number): number {
+  console.log(what);
+  return v;
+}
+class C {
+  get up(): any {
+    console.log("get up");
+    return (n: number): number => n + 2;
+  }
+}
+let count = 0;
+const g: any = {
+  get m(): any {
+    count++;
+    console.log("get m");
+    return (n: number): number => n * 10;
+  },
+};
+console.log(g["m"](log("argument", 1)));
+console.log(g["m"](count), g["m"](3));
+const c: any = new C();
+console.log(c["up"](log("argument", 1)), c["up"](4));
+const o: any = { m: (n: number): string => "old " + n };
+const other = (n: number): string => "new " + n;
+console.log(o["m"](((o.m = other), 1)), o["m"](2));

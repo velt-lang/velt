@@ -50,6 +50,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("stdUsed", Op(I::StdUsed)),
     // array.velt
     ("arrayByteLength", Op(I::ArrayByteLength)),
+    ("arrayClearPair", Op(I::ArrayClearPair)),
     ("arrayCopyBytes", Op(I::ArrayCopyBytes)),
     ("arrayDataAddress", Op(I::ArrayDataAddress)),
     ("arrayReadAddress", Op(I::ArrayReadAddress)),
@@ -207,6 +208,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("mayAlias", Op(I::MayAlias)),
     ("isUnique", Op(I::IsUnique)),
     ("needsDrop", Op(I::NeedsDrop)),
+    ("dropMayDispose", Op(I::DropMayDispose)),
     ("needsTransfer", Op(I::NeedsTransfer)),
     ("nullAs", Op(I::NullAs)),
     // record_view.velt
