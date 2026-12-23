@@ -28,12 +28,8 @@ impl FnCx<'_, '_> {
                 }
                 let text = cx.any_key_text(k);
                 cx.with_temp("<name>", text, k.span, span, |cx, key| {
-                    let (key, r) = (ty::Str::of(key.clone()), ty::Record::of(r.clone()));
-                    let test = match cx.cx.objects.null_proto_records {
-                        true => hooks::record_in_maybe_null_proto(vec![], key, r),
-                        false => hooks::record_in(vec![], key, r),
-                    };
-                    test.check(cx, span)
+                    let test = cx.record_in_call(key.clone(), r, span);
+                    cx.expr(&test, None, Want::Move)
                 })
             })
         })

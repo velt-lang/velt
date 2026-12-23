@@ -643,9 +643,17 @@ enums! {
         253 => IsRestWrapper,
         254 => RestOf,
         255 => RecordViewProxy,
+        256 => RecordShapeOf,
+        257 => RecordShapeLen,
+        258 => RecordShapeKey,
+        259 => RecordShapedIs,
+        260 => RecordShapedOf,
+        261 => RecordShapedPut,
+        262 => RecordShapedClear,
         263 => NativeThreads,
-        // Free: 175 and 256-262 (claimed by the record shapes, #379); the next new one is 264 (a
-        // tag is a `u16`, #4702).
+        264 => RecordShapeTag,
+        265 => RecordShapeKeyStr,
+        // Free: 175; the next new one is 266 (a tag is a `u16`, #4702).
     }
 }
 

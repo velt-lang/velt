@@ -139,7 +139,7 @@ impl FnCx<'_, '_> {
 
     /// The body throws what the `Proxy` method `name` throws, unless the list it goes to has it
     /// already. Returns whether it was added.
-    fn proxy_src_named(&mut self, name: &'static str, span: Span) -> bool {
+    pub(super) fn proxy_src_named(&mut self, name: &'static str, span: Span) -> bool {
         if !self.uses_proxy() {
             return false;
         }
