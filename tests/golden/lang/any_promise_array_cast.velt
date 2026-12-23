@@ -1,0 +1,43 @@
+// check: no leaks
+// `[f(9)] as Promise<number>[]` of an `f: any`: each promise may reject (#5478).
+const f: any = async (x: number): Promise<number> => {
+  if (x > 5) {
+    throw new Error("big " + x);
+  }
+  return x;
+};
+
+async function g(): Promise<number> {
+  return 40;
+}
+
+async function all(ps: Promise<number>[]): Promise<number> {
+  const xs = await Promise.all(ps);
+  return xs.reduce((a, b) => a + b, 0);
+}
+
+async function main() {
+  const r = await Promise.allSettled([f(9), f(1)] as Promise<number>[]);
+  for (const x of r) {
+    console.log(x.status === "fulfilled" ? x.value : (x.reason as Error).message);
+  }
+  const ok: Promise<number>[] = [f(1), f(2)] as Promise<number>[];
+  console.log(await all(ok), await all([f(3), g()] as Promise<number>[]));
+  try {
+    console.log(await all([f(3), f(8)] as Promise<number>[]));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  try {
+    const v = await Promise.race([f(7), g()] as Array<Promise<number>>);
+    console.log(v);
+  } catch (e) {
+    console.log("race", (e as Error).message);
+  }
+  const typed = [g(), g()] as Promise<number>[];
+  console.log((await Promise.all(typed)).join());
+  const first = ([f(4)] as Promise<number>[])[0];
+  console.log(await first);
+}
+
+main();

@@ -44,11 +44,11 @@ impl super::Cx<'_> {
         if self.frozen_array(t) {
             return true;
         }
-        if self.hir.freezable.is_empty() {
+        if self.hir.freezable().is_empty() {
             return false;
         }
         let t = self.ph_rep(t);
-        matches!(self.raw_kind(t), TyKind::Adt(d, _) if self.hir.freezable.contains(d))
+        matches!(self.raw_kind(t), TyKind::Adt(d, _) if self.hir.freezable().contains(d))
             && self.boxed(t)
     }
 
@@ -174,7 +174,7 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return self.own_value(v, t);
         }
-        let impls: Vec<TyId> = (self.cx.hir.impls.iter())
+        let impls: Vec<TyId> = (self.cx.hir.all_impls().iter())
             .filter(|m| m.iface == i && !matches!(self.cx.kind(m.ty), TyKind::Dyn(..)))
             .map(|m| m.ty)
             .collect();
@@ -359,7 +359,7 @@ impl FnLower<'_, '_> {
     /// (a freezable counted type, told by its table), else `false`.
     fn iface_is_frozen(&mut self, a: &hir::Expr, i: hir::DefId, t: TyId) -> Operand {
         let no = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
-        let marked: Vec<(u32, TyId)> = (self.cx.hir.impls.iter().enumerate())
+        let marked: Vec<(u32, TyId)> = (self.cx.hir.all_impls().iter().enumerate())
             .filter(|(_, m)| m.iface == i && !matches!(self.cx.kind(m.ty), TyKind::Dyn(..)))
             .map(|(k, m)| (k as u32, m.ty))
             .collect::<Vec<_>>()
@@ -447,7 +447,7 @@ impl FnLower<'_, '_> {
     /// Node's `TypeError: <before><key><after>`, the key the string at address `key`, as a
     /// runtime fault as `frozen_key_fault`'s. Ends the block.
     pub(super) fn type_error_key_fault(&mut self, before: &str, key: &Operand, after: &str) {
-        if self.dead() || self.throw_type_error_key(before, key, after) {
+        if self.dead() || self.throw_type_error_key(before, (key, None), after) {
             return;
         }
         self.record_throw_loc();
@@ -522,11 +522,11 @@ impl FnLower<'_, '_> {
     /// its error type does (velt_sema `json_trap_src`, #5424); any other error is as above
     /// (`any_error_into`).
     pub(super) fn json_fault(&mut self, call: impl FnOnce(&mut Self) -> Operand) -> Operand {
-        if self.user_body && self.cx.hir.proxy_field_errors && self.error_leaves() {
+        if self.user_body && self.cx.hir.proxy_field_errors() && self.error_leaves() {
             return call(self);
         }
         let hir = self.cx.hir;
-        let user_throws = hir.defs.iter().any(|d| match d {
+        let user_throws = hir.all_defs().iter().any(|d| match d {
             hir::Def::Fn(f) if !f.name.starts_with("std/") => {
                 f.throws.is_some_and(|t| !self.std_errors_only(t))
             }

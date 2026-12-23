@@ -11,6 +11,12 @@ use super::FnLower;
 use crate::vir::{BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
+    /// `Intrinsic::HoldsNull` of `t`: is `t` a `T | null`, or a type whose values may be a view
+    /// of a nothing (`null!`), which a `T | null` holds as its own?
+    pub(super) fn holds_nothing(&mut self, t: TyId) -> bool {
+        matches!(self.cx.kind(t), TyKind::Option(..)) || self.holds_view(t)
+    }
+
     /// Is `t` a pointer type that may hold a view, whose options this file keeps view-free?
     fn view_option_payload(&mut self, t: TyId) -> bool {
         self.holds_view(t) && self.cx.ty(t) == Ty::Ptr
@@ -43,32 +49,49 @@ impl FnLower<'_, '_> {
 
     /// The payload `p` (of type `pty`) an `UnwrapSome` of the option type `oty` reads: a null
     /// pointer (the option's nothing, where a narrowing assumed a value) becomes a view of
-    /// `null`, owned by a slot of the frame's temporaries, so what follows sees `null`.
-    pub(super) fn unwrapped_view(&mut self, p: Operand, pty: TyId, oty: TyId) -> Operand {
+    /// `null`, so what follows sees `null`. One moved out (`taken`: of a variable; or an owned
+    /// temporary, `f()!`) is the result's own, as the view then is; the view for one read in place
+    /// is owned by a slot of the frame's temporaries.
+    pub(super) fn unwrapped_view(
+        &mut self,
+        p: Operand,
+        pty: TyId,
+        oty: TyId,
+        taken: bool,
+    ) -> Operand {
         if self.dead() || pty == oty || !self.view_option_payload(pty) {
             return p;
         }
         if self.cx.view_fn().is_none() {
             return p;
         }
+        let owned = matches!(&p, Operand::Copy(at) if self.take_temp(at)) || taken;
         let pv = self.rvalue_temp(Ty::Ptr, Rvalue::Use(p));
         let zero = super::cint(0, Ty::Ptr);
         let zero = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, pv.clone(), zero));
         // The view's owner: a `T | null` slot, whose drop releases it and skips its nothing.
-        let opt = self.cx.intern(TyKind::Option(pty, Nothing::Null));
-        let slot = self.temp(Ty::Ptr);
-        self.assign(Place::local(slot), Rvalue::Use(super::cint(0, Ty::Ptr)));
-        self.own_temp(slot, opt);
+        let slot = (!owned).then(|| {
+            let opt = self.cx.intern(TyKind::Option(pty, Nothing::Null));
+            let slot = self.temp(Ty::Ptr);
+            self.assign(Place::local(slot), Rvalue::Use(super::cint(0, Ty::Ptr)));
+            self.own_temp(slot, opt);
+            slot
+        });
         let out = Place::local(self.temp(Ty::Ptr));
         self.assign(out.clone(), Rvalue::Use(pv));
         let (yes, join) = (self.new_block(), self.new_block());
         self.branch(zero, yes, join);
         self.switch_to(yes);
         let view = self.null_view();
-        self.assign(Place::local(slot), Rvalue::Use(view.clone()));
+        if let Some(slot) = slot {
+            self.assign(Place::local(slot), Rvalue::Use(view.clone()));
+        }
         self.assign(out.clone(), Rvalue::Use(view));
         self.goto(join);
         self.switch_to(join);
+        if owned {
+            self.own_place(out.clone(), pty);
+        }
         Operand::Copy(out)
     }
 
@@ -114,20 +137,21 @@ impl FnLower<'_, '_> {
             return false;
         }
         let t = self.sub(arg.ty);
-        // A class instance or an object type (sema's `may_hold_nothing`), never a union, whose
-        // members may hold a nothing of their own.
+        // A class instance, an object type or an interface (sema's `may_hold_nothing`), never a
+        // union, whose members may hold a nothing of their own.
         let plain = match self.cx.kind(t) {
             TyKind::Adt(d, _) => matches!(
                 self.cx.hir.def(d),
                 hir::Def::Adt(a) if matches!(a.kind, hir::AdtKind::Class | hir::AdtKind::Anon)
             ),
+            TyKind::Dyn(..) => true,
             _ => false,
         };
-        plain && !self.cx.is_dynamic(t) && !self.holds_view(t)
+        plain && !self.cx.is_dynamic(t) && !self.holds_view(t) && !self.iface_holds_view(t)
     }
 
     /// A new view of `null`, tagged (any_view.rs `any_nothing_view`).
-    fn null_view(&mut self) -> Operand {
+    pub(super) fn null_view(&mut self) -> Operand {
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let p = Place::local(self.temp(avt));

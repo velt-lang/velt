@@ -9,7 +9,8 @@
 //! of the `any`'s descriptor per type converting to `I<B>`, each with that type's own
 //! implementation and arguments. A value of another type converts through none of them (the
 //! caller then reports a `TypeError`). The types are those the program's `any` values may hold
-//! (`facts.dyn_types`), which are known only once everything else is lowered: the glue is
+//! (`facts.dyn_types`), and, for a class that doesn't implement the interface, its subclasses that
+//! do, whose objects it may be holding (told by their own table, any_subclass.rs, #5673). They are known only once everything else is lowered: the glue is
 //! built last and again whenever more such types appeared ([`Cx::build_iface_glues`]).
 
 use velt_sema::hir::{DefId, TyId, TyKind};
@@ -27,6 +28,8 @@ const SHARED_FROM: usize = 8;
 /// (its implementation, its instance, the wrapped interface type).
 struct Source {
     desc_ty: TyId,
+    /// The subclass of `desc_ty` the object must be of, where `desc_ty` itself doesn't convert.
+    object: Option<TyId>,
     imp: u32,
     imp_ty: TyId,
     adapter: Option<(u32, TyId, TyId)>,
@@ -47,13 +50,13 @@ impl Cx<'_> {
         if let Some(found) = self.own_iface_impl_of(t, iface, to) {
             return Some(found);
         }
-        if self.hir.extension_impls.is_empty() {
+        if self.hir.extension_impls().is_empty() {
             return None;
         }
         let fit = self.ext_impl_for(iface, None, t)?;
         let unknown = self.intern(TyKind::Error);
         let xs: Vec<TyId> = fit.binds.iter().map(|b| b.unwrap_or(unknown)).collect();
-        let args = self.hir.impls[fit.index as usize].iface_args.clone();
+        let args = self.hir.all_impls()[fit.index as usize].iface_args.clone();
         let from: Vec<TyId> = args.iter().map(|a| self.subst(*a, &xs)).collect();
         from.iter()
             .all(|a| self.closed(*a, 0))
@@ -74,11 +77,11 @@ impl Cx<'_> {
         let mut first = None;
         for _ in 0..64 {
             for &j in impls.iter() {
-                if self.hir.extension_impls.contains_key(&j) {
+                if self.hir.extension_impls().contains_key(&j) {
                     continue;
                 }
                 let j = j as usize;
-                let imp = &self.hir.impls[j];
+                let imp = &self.hir.all_impls()[j];
                 if imp.iface != iface || self.is_adapter(imp.ty) || self.is_dynamic(imp.ty) {
                     continue;
                 }
@@ -152,7 +155,7 @@ impl Cx<'_> {
 
     /// The generic adapter sema made to `iface<to>`: its implementation and its struct.
     fn dynamic_adapter(&self, iface: DefId, to: &[TyId]) -> Option<(u32, DefId)> {
-        (self.hir.impls.iter().enumerate()).find_map(|(k, a)| {
+        (self.hir.all_impls().iter().enumerate()).find_map(|(k, a)| {
             if a.iface != iface || a.generics == 0 || a.iface_args != to || !self.is_adapter(a.ty) {
                 return None;
             }
@@ -168,7 +171,7 @@ impl Cx<'_> {
     /// `None` when the arguments differ elsewhere or one is a type the adapter's slots cannot
     /// box (a promise, `void`, `never`).
     fn adapter_instance(&mut self, (k, d): (u32, DefId), from: &[TyId]) -> Option<(TyId, TyId)> {
-        let imp = &self.hir.impls[k as usize];
+        let imp = &self.hir.imp(k);
         let (iface, to) = (imp.iface, imp.iface_args.clone());
         let inner = self.adt_def(d).fields[0].ty;
         let TyKind::Dyn(_, pattern) = self.kind(inner) else {
@@ -245,7 +248,7 @@ impl Cx<'_> {
         // of the comparisons (and of the layouts they lower first) is in the VIR. Types that spell
         // the same (object literals with the same fields and other methods) go in the order of
         // their descriptors, which lowering made as it met their values.
-        let any_imp = self.hir.any_impl.unwrap_or(0);
+        let any_imp = self.hir.any_impl().unwrap_or(0);
         held.sort_by_cached_key(|t| {
             let desc = self.lay.vtables.get(&VtableKey::Impl(any_imp, *t));
             (self.type_key(*t), desc.map_or(u32::MAX, |s| s.0))
@@ -256,23 +259,31 @@ impl Cx<'_> {
             if self.is_adapter(t) || self.is_dynamic(t) || !self.closed(t, 0) {
                 continue;
             }
-            let Some((imp, imp_ty, from)) = self.iface_impl_of(t, iface, &to) else {
-                continue;
-            };
-            let adapter = match (from == to, adapter) {
-                (true, _) => None,
-                (false, Some(a)) => match self.adapter_instance(a, &from) {
-                    Some((aty, wrapped)) => Some((a.0, aty, wrapped)),
-                    None => continue,
-                },
-                (false, None) => continue,
-            };
-            out.push(Source {
-                desc_ty: t,
-                imp,
-                imp_ty,
-                adapter,
-            });
+            let mut objects = vec![(None, t)];
+            if self.iface_impl_of(t, iface, &to).is_none() {
+                let subs = self.subclass_types(t);
+                objects = subs.into_iter().map(|s| (Some(s), s)).collect();
+            }
+            for (object, c) in objects {
+                let Some((imp, imp_ty, from)) = self.iface_impl_of(c, iface, &to) else {
+                    continue;
+                };
+                let adapter = match (from == to, adapter) {
+                    (true, _) => None,
+                    (false, Some(a)) => match self.adapter_instance(a, &from) {
+                        Some((aty, wrapped)) => Some((a.0, aty, wrapped)),
+                        None => continue,
+                    },
+                    (false, None) => continue,
+                };
+                out.push(Source {
+                    desc_ty: t,
+                    object,
+                    imp,
+                    imp_ty,
+                    adapter,
+                });
+            }
         }
         out
     }
@@ -402,7 +413,7 @@ impl FnLower<'_, '_> {
         for s in &sources {
             let d = Operand::Copy(Place::local(desc));
             let data = Operand::Copy(Place::local(data));
-            self.iface_source_test(d, s, |lw| match &shared {
+            self.iface_source_test((data.clone(), d), s, |lw| match &shared {
                 Some((table, take)) if s.adapter.is_none() => {
                     let own = lw.vtable_addr(VtableKey::Impl(s.imp, s.imp_ty));
                     lw.assign(table.clone(), Rvalue::Use(own));
@@ -425,15 +436,27 @@ impl FnLower<'_, '_> {
         )));
     }
 
-    /// When the `any`'s descriptor `desc` is the table of the source `s`'s type: `hit` (which
-    /// returns from the glue); otherwise on in the current block.
-    fn iface_source_test(&mut self, desc: Operand, s: &Source, hit: impl FnOnce(&mut Self)) {
-        let any_imp = self.cx.hir.any_impl.unwrap_or(0);
+    /// When the `any` of data `data` and descriptor `desc` holds a value of the source `s`'s type:
+    /// `hit` (which returns from the glue); otherwise on in the current block.
+    fn iface_source_test(
+        &mut self,
+        (data, desc): (Operand, Operand),
+        s: &Source,
+        hit: impl FnOnce(&mut Self),
+    ) {
+        let any_imp = self.cx.hir.any_impl().unwrap_or(0);
         let own = self.vtable_addr(VtableKey::Impl(any_imp, s.desc_ty));
         let hit_now = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, own));
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(hit_now, yes, no);
         self.switch_to(yes);
+        if let Some(object) = s.object {
+            let vt = self.obj_vtable(data, s.desc_ty);
+            let is = self.table_of_class(vt, object);
+            let own = self.new_block();
+            self.branch(is, own, no);
+            self.switch_to(own);
+        }
         hit(self);
         self.switch_to(no);
     }
@@ -524,7 +547,9 @@ impl FnLower<'_, '_> {
         self.switch_to(found);
         let target = self.proxy_hot_place(&Operand::Copy(cur), pty, 0);
         for s in sources {
-            let td = Operand::Copy(proj(&target, vir::Proj::Field(1)));
+            let td = [0, 1]
+                .map(|k| Operand::Copy(proj(&target, vir::Proj::Field(k))))
+                .into();
             if self.cx.method_fields(s.desc_ty) {
                 // Its methods are function values read through the proxy, which can't be called
                 // as the interface's methods yet: a `TypeError` naming that, not a later one.

@@ -1,0 +1,120 @@
+// A write through an `any` or a record view to a field whose type holds itself, through an array,
+// a record or another type: the value fits as its innermost element says (#5823).
+type Json = string | { [k: string]: Json };
+type List = string | List[];
+type Both = null | boolean | number | string | Both[] | { [k: string]: Both };
+type A = { name: string; bs?: B[] };
+type B = { n: number; by: string | A[] | Record<string, A[]> };
+type Tree<T> = T | Tree<T>[];
+type Pair = string | [string, number] | Pair[];
+
+class Box {
+  v: Json = "a";
+  list: List = "a";
+  both: Both = null;
+  a: string | A[] = "a";
+  b: number | B[] | Record<string, B[]> = 0;
+  tree: Tree<number> = 0;
+  pair: Pair = "p";
+  maybe?: List;
+}
+
+function show(what: string, x: unknown) {
+  console.log(what, JSON.stringify(x));
+}
+
+// Through an `any`.
+const box = new Box();
+const r: any = box;
+r.v = "b";
+show("string", box.v);
+r.v = { x: { y: "deep" }, z: "w" };
+show("record", box.v);
+r.list = ["c", ["d", ["e", []]]];
+show("list", box.list);
+r.both = [1, "two", [true, null, { k: [3, { m: "n" }] }]];
+show("both", box.both);
+const as: A[] = [{ name: "a1", bs: [{ n: 1, by: "none" }] }, { name: "a2" }];
+r.a = as;
+show("a", box.a);
+const bs: Record<string, B[]> = {
+  k: [
+    { n: 2, by: [{ name: "a3" }] },
+    { n: 3, by: { l: [{ name: "a4" }] } },
+  ],
+};
+r.b = bs;
+show("b", box.b);
+r.b = {
+  k: [
+    { n: 4, by: "x" },
+    { n: 5, by: "y" },
+  ],
+};
+show("b", box.b);
+r.b = [{ n: 6, by: [{ name: "a6" }] }];
+show("b", box.b);
+r.tree = [1, [2, [3]]];
+show("tree", box.tree);
+r.pair = ["a", ["b", ["c"]]];
+show("pair", box.pair);
+r.maybe = [["m"]];
+show("maybe", box.maybe);
+r.maybe = undefined;
+show("maybe", box);
+
+// Through a record view: the object itself is written.
+const o: { v: List; w: Json; x: Both; n: number } = { v: "a", w: "a", x: 1, n: 1 };
+const view = o as Record<string, any>;
+view["v"] = ["c"];
+view["w"] = { k: { l: "m" } };
+view["x"] = { k: [1, { l: [false] }] };
+view["n"] = 2;
+show("view", o);
+view["v"] = [["d", ["e"]], "f"];
+view["x"] = [[[[["deep"]]]]];
+show("view", o);
+
+// A value whose innermost element does not fit is still what the view reads.
+const p: { v: List } = { v: "a" };
+const pv = p as Record<string, any>;
+pv["v"] = ["c", ["d", [5]]];
+show("other", pv["v"]);
+
+// A class that holds itself, in arrays and records.
+class Node2 {
+  name: string;
+  kids: Node2[] = [];
+  by: Record<string, Node2> = {};
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+const root = new Node2("root");
+const kid = new Node2("kid");
+const rr: any = root;
+rr.kids = [kid, new Node2("other")];
+rr.by = { kid };
+show("class", root);
+console.log(root.kids[0] === kid, root.by["kid"] === kid);
+
+// A value that holds itself.
+const loop: any[] = ["l"];
+loop.push(loop);
+r.list = loop;
+const got: any = r.list;
+console.log(got.length, got[0], got[1][1][0]);
+const ring: any = { name: "ring" };
+ring.self = ring;
+r.v = ring;
+console.log(r.v.self.self.name);
+
+// In a generic function.
+function put<T>(target: { v: T }, v: any): T {
+  (target as Record<string, any>)["v"] = v;
+  return target.v;
+}
+
+show("generic", put<List>({ v: "a" }, ["g", ["h"]]));
+show("generic", put<Both>({ v: 1 }, { g: [null, "h"] }));
