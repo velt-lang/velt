@@ -513,13 +513,10 @@ impl FnCx<'_, '_> {
         span: Span,
         out: &mut Vec<hir::Stmt>,
     ) {
-        if ann.is_none()
-            && v.kind == ast::VarKind::Const
-            && self.group_member_decl(v, name, span, out)
+        let constant = ann.is_none() && v.kind == ast::VarKind::Const;
+        if (constant && self.group_member_decl(v, name, span, out))
+            || self.cast_null_let(v, name, ann, span, out)
         {
-            return;
-        }
-        if self.cast_null_let(v, name, ann, span, out) {
             return;
         }
         // Declared from a literal and used as one integer type: that type (`literal_locals`).
