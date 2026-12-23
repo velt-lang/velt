@@ -201,11 +201,12 @@ impl FnCx<'_, '_> {
     /// `e`, taken apart by the pattern `p` of a declaration without a type: the payload of a
     /// narrowed value (`checked_copies`), and an open record's read as its `V`, checked with
     /// Node's `Cannot destructure property 'a' of 'e' as it is undefined.` (an array pattern:
-    /// `undefined is not iterable …`).
+    /// `undefined is not iterable …`). A conditional of array literals is a tuple
+    /// (`pattern_tuples`).
     pub(crate) fn pattern_init(&mut self, e: &ast::Expr, p: &ast::Pattern) -> hir::Expr {
         let init = self.payload_expr(e, None, crate::body::Want::Borrow);
         if self.trusted_value(&init).is_none() {
-            return init;
+            return self.branches_as_tuple(init, p);
         }
         let text = node_text(e);
         let msg = match &p.kind {
