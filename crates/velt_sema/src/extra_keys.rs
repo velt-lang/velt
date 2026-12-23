@@ -40,6 +40,21 @@ pub(crate) fn may_exceed(
         || (targets_of(cx, targets).into_iter()).any(|d| sources.may_exceed(cx, d))
 }
 
+/// The types of [`may_exceed`]'s `targets` whose objects may have such keys: with one known per
+/// instantiation, every type of the program's that can keep them.
+pub(crate) fn keepers(
+    cx: &mut Ctx,
+    mut targets: Targets,
+    held: Vec<TyId>,
+    written: &[Option<String>],
+    keyed: bool,
+) -> FxHashSet<DefId> {
+    let sources = KeySources::live(cx, held, written, keyed);
+    targets.any |= targets.types.iter().any(|&t| cx.has_type_params(t));
+    let all = targets_of(cx, targets).into_iter();
+    all.filter(|&d| sources.may_exceed(cx, d)).collect()
+}
+
 /// May a conversion of an `any` to `t` build an object whose type keeps extra keys: an object
 /// type, a type known per instantiation, or one holding either (an option, an array, a union)?
 pub(crate) fn may_keep(cx: &Ctx, t: TyId) -> bool {

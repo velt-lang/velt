@@ -170,6 +170,7 @@ mod arg_moves;
 mod compound_assign;
 mod extern_args;
 mod extra_keys;
+mod extra_lists;
 mod extra_members;
 mod extra_tags;
 mod fn_rest_tuple;

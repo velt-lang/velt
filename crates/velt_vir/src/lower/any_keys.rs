@@ -285,7 +285,7 @@ impl FnLower<'_, '_> {
 
     /// The keys of the value at `vp` of type `ty` (def `d`) from field `std_prefix` on, in the
     /// order they are listed ([`Self::listed_keys`]): a new `string[]`.
-    fn field_keys(
+    pub(super) fn field_keys(
         &mut self,
         data: Option<vir::Local>,
         vp: &Place,

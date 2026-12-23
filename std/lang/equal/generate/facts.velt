@@ -248,3 +248,12 @@ export function comparedAs(model: Model, x: i64, y: i64): i64 {
   }
   return b.kind == "interface" && (a.kind == "class" || a.kind == "object") ? y : -1;
 }
+
+/**
+ * The comparison of two objects of which one has keys its type lacks: as the `any` they convert to,
+ * which lists them.
+ */
+export function keptKeysEqual(a: string, b: string, deep: bool): string {
+  const any = `equalDynamic(dynamicOf(${a}), dynamicOf(${b}), ${deep ? "true" : "false"})`;
+  return `if (keepsKeys(${a}) || keepsKeys(${b})) { return ${any}; }`;
+}

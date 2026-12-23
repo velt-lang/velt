@@ -11,6 +11,8 @@
 // has from `Object.prototype`. Loaded when the program's own code converts an `any` to an object
 // type (velt_common `Construct::ExtraKeys`), so that other programs don't load these hooks.
 
+import { hookCall, inspectNested } from "velt/lang/intrinsics";
+
 /**
  * The index of `key` in `names`, or -1. A loop of its own: this module's code is checked in every
  * program that keeps such keys, and `includes`, `sort` or a string's `indexOf` would bring in
@@ -188,6 +190,19 @@ function indexesFirst(keys: string[]): string[] {
 function arrayIndex(key: string): f64 {
   const n = Number(key);
   return n >= 0 && n < 4294967295 && `${n}` === key && n % 1 === 0 ? n : -1;
+}
+
+/** `console.log` of the object `x`, which keeps such keys: its members, each at depth `depth`. */
+export function extraInspect(buf: string, x: any, depth: u32): void {
+  let open = "{ ";
+  for (const k of Object.keys(x)) {
+    hookCall("str_append", buf, open);
+    open = ", ";
+    hookCall("inspect_key", buf, k);
+    hookCall("str_append", buf, ": ");
+    inspectNested(buf, x[k], depth);
+  }
+  hookCall("str_append", buf, open === ", " ? " }" : "{}");
 }
 
 /** The text of the number `n` used as a key: `x[5]` is `x["5"]`. */

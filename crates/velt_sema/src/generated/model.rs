@@ -3,7 +3,7 @@
 //! to each other by index so that recursive types are a graph. `velt/generate` (std/generate)
 //! declares the same model as Velt classes; the driver sends it to the generator host.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use super::fnv::Fnv128;
@@ -77,6 +77,8 @@ pub struct ModelType {
     /// Whether a value of the type may be a typed `Proxy` standing for it: a class or object
     /// type in a program that uses `Proxy` (velt_vir's `proxiable` decides which exactly).
     pub may_be_proxy: bool,
+    /// Whether an object of the type may have keys its type lacks (`crate::extra_keys`).
+    pub keeps_keys: bool,
     /// A `function` with properties (`Object.assign(f, { … })`).
     pub has_properties: bool,
     /// A class used as a value (`typeof C`: its constructor and statics).
@@ -144,6 +146,8 @@ pub(crate) struct Builder {
     /// Has an object of the program a member `toJSON` that may be a function
     /// ([`Self::hook_member`]), once asked, with how many definitions there were.
     to_json: Option<(usize, bool)>,
+    /// The types whose objects may have keys their type lacks.
+    pub(super) keepers: Option<FxHashSet<DefId>>,
 }
 
 impl Builder {
@@ -155,6 +159,7 @@ impl Builder {
             queue: vec![],
             key_orders: None,
             to_json: None,
+            keepers: None,
         }
     }
 
@@ -454,6 +459,7 @@ impl Builder {
                     }
                 }
                 m.at = Some(self.span(span));
+                m.keeps_keys = kind != AdtKind::Class && self.keeps_keys(cx, d);
                 m.may_be_proxy = (kind != AdtKind::Struct || fields_only) && cx.loads_adt("Proxy");
                 m.args = args.iter().map(|t| self.id(*t)).collect();
                 if let Some(b) = base {
@@ -670,7 +676,7 @@ impl Model {
             h.str(&t.qualified_name);
             h.str(&t.repr);
             h.str(&t.literal);
-            h.u32(u32::from(t.may_be_proxy));
+            h.u32(u32::from(t.may_be_proxy) | u32::from(t.keeps_keys) << 1);
             let flags = [t.has_properties, t.class_value, t.dynamic];
             h.u32(flags.iter().fold(0, |acc, &b| acc << 1 | u32::from(b)));
             h.str(&t.private_field);

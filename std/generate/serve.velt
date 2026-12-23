@@ -69,6 +69,7 @@ function readType(id: i64, v: JsonValue): Type {
   t.subclasses = nums(v.get("subclasses"));
   t.literal = str(v.get("literal"));
   t.mayBeProxy = bool(v.get("mayBeProxy"));
+  t.keepsKeys = bool(v.get("keepsKeys"));
   t.hasProperties = bool(v.get("hasProperties"));
   t.classValue = bool(v.get("classValue"));
   t.dynamic = bool(v.get("dynamic"));

@@ -1301,6 +1301,17 @@ was absent at the conversion comes after the source's keys). Static field reads 
 read the field. The hooks are loaded where the program's own code converts an `any` to a type that
 may get such a key (`Construct::ExtraKeys`).
 
+What writes all the members of such an object goes by those keys too (velt_vir
+`lower/extra_lists.rs`). Reflection's entries of one that has kept keys are all its keys
+(`AnyReflect`'s count, names and values), so std's JSON and deep equality of an `any` see them. The
+generated writers and comparisons of a type whose objects may have some (the model's
+`Type.keepsKeys`) ask `Intrinsic::KeepsKeys(x)` first, a test of the field for null, `false` for a
+type without it, and go on with the `any` the object converts to; an object without kept keys
+keeps the generated path. `console.log` calls `extraInspect(buf, x, depth)` for its members, inside
+the depth limit and the cycle check every object has. Two things are the type's and not the
+source's: `console.log` shows no class name or `[Object: null prototype]`, and deep equality of two
+converted objects doesn't compare their prototypes.
+
 The converted object is not the source (`t === src` is `false`, `true` in Node): a field of the
 type written on one is not seen on the other. So a member of the source's that uses `this` could
 run on neither, and stops with a catchable `TypeError` that says why: calling such a method,
