@@ -505,6 +505,8 @@ struct FnLower<'c, 'h> {
     init_stack: Vec<TyId>,
     /// Closures of this body only ever called here: their envs live in the frame (frame_envs.rs).
     frame_closures: FxHashSet<DefId>,
+    /// The variables the closures made so far may assign outside a cell (assign_target.rs).
+    closure_written: FxHashSet<LocalId>,
     /// `Intrinsic::ClosureSibling` locals only ever called: calls go straight to the member
     /// (frame_envs.rs).
     direct_siblings: FxHashMap<LocalId, DefId>,

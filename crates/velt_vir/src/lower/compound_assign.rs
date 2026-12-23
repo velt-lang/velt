@@ -26,10 +26,7 @@ impl FnLower<'_, '_> {
                 return self.proxy_compound(op, place, (base, *index), value);
             }
         }
-        if self.writes_replaced(place, value) {
-            self.expr_stmt(value);
-            return unit();
-        }
+        self.note_replaced_owner(place, value);
         if op == hir::BinOp::Add {
             if let Some(done) = self.str_append_compound(place, value) {
                 return done;

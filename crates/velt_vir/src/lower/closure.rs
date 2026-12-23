@@ -168,6 +168,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.note_wrapper_made(def);
         self.note_closure_env(def, ty);
         let f = self.cx.fn_def(def);
+        let set = self.closure_sets(def);
+        self.closure_written.extend(set);
         let targs = self.targs.clone();
         let ca = self.cx.closure_agg();
         let in_frame = self.frame_closures.contains(&def);

@@ -20,9 +20,9 @@
 
 use std::collections::VecDeque;
 
-use velt_sema::hir::{self, TyId, TyKind};
+use velt_sema::hir::{self, PassMode, TyId, TyKind};
 
-use super::module_state::walk_expr_writes;
+use super::module_state::{walk_block_all, walk_expr_all};
 use super::sequence::{root_local, Later};
 use super::{ice, FnLower};
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
@@ -40,17 +40,15 @@ pub(super) struct Pinned {
     owner: Option<(crate::vir::Local, usize)>,
 }
 
-/// Does `e` itself, not a closure it makes, assign variable `l` as a whole?
+/// Is `e` itself an assignment of the whole of variable `l`?
 fn sets(e: &hir::Expr, l: hir::LocalId) -> bool {
-    let mut found = false;
-    walk_expr_writes(e, &mut |w| {
-        if let hir::ExprKind::Assign { place, .. } | hir::ExprKind::CompoundAssign { place, .. } =
-            &w.kind
-        {
-            found |= matches!(place.kind, hir::ExprKind::Local(x, _) if x == l);
+    use hir::ExprKind as K;
+    match &e.kind {
+        K::Assign { place, .. } | K::CompoundAssign { place, .. } => {
+            matches!(place.kind, K::Local(x, _) if x == l)
         }
-    });
-    found
+        _ => false,
+    }
 }
 
 impl FnLower<'_, '_> {
@@ -69,8 +67,8 @@ impl FnLower<'_, '_> {
         // The objects (class or boxed) above the target's: `hops` (the target's own pointer is `bp`).
         let (bp, hops) = self.class_path(base, &mut pre.clone());
         // A variable that is not in a cell changes only by an assignment in the right-hand side
-        // itself (`t.next = t = new N()`, `o.v = (o = p).v`).
-        if bp.proj.is_empty() && !root_local(base).is_some_and(|l| rhs.iter().any(|e| sets(e, l))) {
+        // itself (`t.next = t = new N()`, `o.v = (o = p).v`) or in a closure it may run.
+        if bp.proj.is_empty() && !root_local(base).is_some_and(|l| self.may_set(l, rhs, later)) {
             return None;
         }
         self.test_pinned(place, base, &bp);
@@ -105,25 +103,90 @@ impl FnLower<'_, '_> {
         })
     }
 
-    /// Does the assignment of `value` to field `place` write to an object literal stored inline in
-    /// a variable that `value` replaces (`o.v = (o = { … }).v`)? Nothing else refers to the
-    /// old object (another name would make it a counted box), so the write can't be observed.
-    pub(super) fn writes_replaced(&mut self, place: &hir::Expr, value: &hir::Expr) -> bool {
+    /// May evaluating `rhs` (with the effects `later`) assign variable `l`, which is in no cell, as
+    /// a whole: in an assignment of its own, or in a closure ([`closure_may_set`])?
+    ///
+    /// [`closure_may_set`]: Self::closure_may_set
+    fn may_set(&self, l: hir::LocalId, rhs: &[&hir::Expr], later: Later) -> bool {
+        let mut found = self.closure_may_set(l, rhs, later);
+        for e in rhs {
+            walk_expr_all(e, &mut |x| found |= sets(x, l));
+        }
+        found
+    }
+
+    /// The same in a closure `rhs` makes, or in one made before that a call in it may run.
+    pub(super) fn closure_may_set(
+        &self,
+        l: hir::LocalId,
+        rhs: &[&hir::Expr],
+        later: Later,
+    ) -> bool {
+        if self.closure_written.contains(&l) && later.may_write(l) {
+            return true;
+        }
+        let mut found = false;
+        for e in rhs {
+            walk_expr_all(e, &mut |x| {
+                if let hir::ExprKind::Closure(d) = x.kind {
+                    found = found || self.closure_sets(d).contains(&l);
+                }
+            });
+        }
+        found
+    }
+
+    /// The variables of its creator closure `def` assigns as a whole, itself or in a closure it
+    /// makes: the ones it borrows and the ones in cells.
+    pub(super) fn closure_sets(&self, def: hir::DefId) -> Vec<hir::LocalId> {
+        let f = self.cx.fn_def(def);
+        let mut set = vec![];
+        walk_block_all(&f.body.block, &mut |x| match &x.kind {
+            hir::ExprKind::Closure(d) => set.extend(self.closure_sets(*d)),
+            hir::ExprKind::Assign { place, .. } | hir::ExprKind::CompoundAssign { place, .. } => {
+                if let hir::ExprKind::Local(l, _) = place.kind {
+                    set.push(l);
+                }
+            }
+            _ => {}
+        });
+        f.captures
+            .iter()
+            .filter(|c| c.mode == PassMode::BorrowMut || f.body.locals[c.inner.0 as usize].boxed)
+            .filter(|c| set.contains(&c.inner))
+            .map(|c| c.outer)
+            .collect()
+    }
+
+    /// Before `value` is assigned to field `place` (or its text is appended): an object literal
+    /// stored inline in a variable (also a module's) that `value` may replace (`o.v = c ? (o = { … }).v : 5`) is a
+    /// counted object of its own from the next pass on, so that the one to write to can be kept.
+    pub(super) fn note_replaced_owner(&mut self, place: &hir::Expr, value: &hir::Expr) {
         let mut e = place;
+        let mut owner = None;
         while let hir::ExprKind::Field { base, .. } = &e.kind {
             let bty = self.sub(base.ty);
             if self.holder(bty) || !matches!(self.cx.kind(bty), TyKind::Adt(..)) {
-                return false;
+                return;
             }
+            owner = Some(bty);
             e = base;
         }
-        match e.kind {
-            hir::ExprKind::Local(l, _) => {
-                !matches!(place.kind, hir::ExprKind::Local(..))
-                    && !self.info[l.0 as usize].in_cell
-                    && sets(value, l)
-            }
-            _ => false,
+        let Some(owner) = owner else {
+            return;
+        };
+        let later = self.later_of(value);
+        let replaced = later.any()
+            && match e.kind {
+                hir::ExprKind::Local(l, _) if self.info[l.0 as usize].in_cell => {
+                    self.closure_written.contains(&l) || self.may_set(l, &[value], later)
+                }
+                hir::ExprKind::Local(l, _) => self.may_set(l, &[value], later),
+                hir::ExprKind::Global(d) => self.slot_reassigned(d),
+                _ => false,
+            };
+        if replaced {
+            self.cx.note_share(owner);
         }
     }
 

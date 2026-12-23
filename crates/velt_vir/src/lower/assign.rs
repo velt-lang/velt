@@ -34,10 +34,7 @@ impl FnLower<'_, '_> {
         if let Some(done) = self.weak_local_assign(place, value) {
             return done;
         }
-        if self.writes_replaced(place, value) {
-            self.expr_stmt(value);
-            return unit();
-        }
+        self.note_replaced_owner(place, value);
         if let Some(done) = self.str_append(place, value) {
             return done;
         }
