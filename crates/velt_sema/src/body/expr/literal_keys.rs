@@ -418,6 +418,7 @@ impl FnCx<'_, '_> {
                 return Some(self.with_temp("<key>", h, at, span, redo));
             }
             // As the ordinary rules report it (`o[s]` with `s: string`).
+            self.cx.ask_some_literal(at);
             let tn = self.cx.display(t);
             let mut d =
                 Diagnostic::error(format!("cannot index a value of type `{tn}`"), object.span);

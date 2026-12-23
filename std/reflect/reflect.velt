@@ -36,10 +36,17 @@ const VISIT_SLOTS: u64 = 4;
 
 /** What `v` holds at run time. */
 export function typeOf(v: any): RuntimeType {
+  // `kind|repr|name|hooks`, and more after it for a class. The name of a type without one of its
+  // own may hold a `|` (`(f64 | string)[]`); such a type has no hooks, and nothing after them.
   const info = anyReflectInfo(v);
   const parts = info.split("|");
+  const kind = parts[0];
+  if (kind == "array" || kind == "tuple" || kind == "function" || kind == "shared") {
+    const start = info.indexOf("|", info.indexOf("|") + 1) + 1;
+    return new RuntimeType(kind, parts[1], info.slice(start, info.lastIndexOf("|")), []);
+  }
   const hooks: string[] = parts[3].length == 0 ? [] : parts[3].split(",");
-  return new RuntimeType(parts[0], parts[1], parts[2], hooks);
+  return new RuntimeType(kind, parts[1], parts[2], hooks);
 }
 
 /** The kind of what `v` holds (`typeOf(v).kind`), without the rest. */

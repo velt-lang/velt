@@ -203,7 +203,9 @@ impl FnLower<'_, '_> {
         let Some(e) = init else {
             super::ice("a `let` without an initializer in a global's initializer")
         };
-        self.declare_init_binding(local, e.ty, false);
+        // A spread literal finished in it is told by its name (key_order_word.rs).
+        let name = (e.finished_later()).then_some(velt_sema::key_order::SPREAD_RESULT);
+        self.declare_init(local, e.ty, false, name);
     }
 
     /// A local a pattern binds in a global's initializer (`init_locals`: the `??`, `!` and
@@ -216,13 +218,24 @@ impl FnLower<'_, '_> {
         ty: hir::TyId,
         by_ref: bool,
     ) {
+        self.declare_init(local, ty, by_ref, None);
+    }
+
+    fn declare_init(
+        &mut self,
+        local: hir::LocalId,
+        ty: hir::TyId,
+        by_ref: bool,
+        name: Option<&str>,
+    ) {
         let i = local.0 as usize;
         let ty = self.sub(ty);
         let (t, indirect) = match self.cx.ty(ty) {
             Ty::Agg(_) if by_ref => (Ty::Ptr, true),
             t => (t, false),
         };
-        let vir = (t != Ty::Unit).then(|| self.new_local(t, Some(format!("init.{i}"))));
+        let name = name.map_or_else(|| format!("init.{i}"), str::to_string);
+        let vir = (t != Ty::Unit).then(|| self.new_local(t, Some(name)));
         let droppable = vir.is_some() && !by_ref && self.cx.needs_drop(ty);
         let li = super::LInfo::new(vir, ty, indirect, droppable, super::LState::Uninit);
         if self.info.len() <= i {

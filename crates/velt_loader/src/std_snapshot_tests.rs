@@ -54,6 +54,17 @@ fn by_bytes() -> u32 {
 
 /// [`load`] by a compiler of version `version` ([`StdAstCache::version`]).
 fn load_as(std: &Path, cache: &Path, compiler: u8, version: u8) -> (Loaded, SourceMap, u32) {
+    load_with(std, cache, compiler, version, false)
+}
+
+/// [`load_as`], std's function bodies all parsed whole when `full` (`full_std_bodies`).
+fn load_with(
+    std: &Path,
+    cache: &Path,
+    compiler: u8,
+    version: u8,
+    full: bool,
+) -> (Loaded, SourceMap, u32) {
     let cache = Cache::new(cache, u64::MAX);
     let opts = LoadOptions {
         std_root: Some(std.to_path_buf()),
@@ -63,6 +74,7 @@ fn load_as(std: &Path, cache: &Path, compiler: u8, version: u8) -> (Loaded, Sour
             compiler: Key([compiler; 32]),
             version: Key([version; 32]),
         }),
+        full_std_bodies: full,
         ..Default::default()
     };
     let (mut sm, mut diags) = (SourceMap::default(), vec![]);
@@ -112,6 +124,31 @@ fn a_later_load_reads_std_from_the_snapshot() {
     assert_eq!(hits, 2, "core and the global module from the snapshot");
     assert_eq!(core(&l, &sm).0, cold);
     assert_eq!(cold, A);
+}
+
+/// The function bodies a check decodes only when it reaches them are apart in the snapshot: a
+/// load from it hands on the ones a parse keeps, as it keeps them, or puts them back for a load
+/// that wants whole bodies.
+#[test]
+fn the_snapshot_keeps_the_bodies_a_check_decodes_on_demand_apart() {
+    let src = "export function core(): i64 { return 1; }\n\
+               export function later() { return 2; }\n\
+               export function text(n: i64): string { return `${n + 1}`; }\n";
+    let (std, cache) = (std_root(src), tempfile::tempdir().unwrap());
+    let at = |full: bool, served: u32| {
+        let (l, sm, hits) = load_with(std.path(), cache.path(), 1, 1, full);
+        assert_eq!(hits, served);
+        core(&l, &sm);
+        let m = l.modules.iter().find(|m| m.path == "std/prelude/core");
+        let m = m.expect("core loaded");
+        (velt_syntax::dump(&m.ast), m.lazy_bodies.len())
+    };
+    let parsed = at(false, 0);
+    assert_eq!(parsed.1, 2, "`later` has no written result type");
+    assert_eq!(at(false, 2), parsed);
+    let whole = at(true, 2);
+    assert_eq!(whole.1, 0);
+    assert_ne!(whole.0, parsed.0);
 }
 
 /// An edited std file is read again, with its time changed whether or not its size did, and its
