@@ -86,8 +86,9 @@ impl Ctx<'_> {
             return None;
         };
         // The `null` / `undefined` written among the members, or by an alias that is one; when the
-        // resolved body allows more (a type argument that allows it), it is resolved again with those. The diagnostics of the first pass
-        // stay (what it cached is not resolved again), the second pass's go.
+        // resolved body allows more (a type argument that allows it), it is resolved again with
+        // those. The diagnostics of the first pass stay (what it cached is not resolved again),
+        // the second pass's go.
         let mut nothing = self.nothing_written(members, self.aliases[a as usize].module, 0);
         let mut again = None;
         let mut first = None;
@@ -100,8 +101,10 @@ impl Ctx<'_> {
             }
             self.remember_recursive(a, &args, own);
             self.open_alias(d);
+            self.type_level.expanded.recursions += 1;
             self.know_members(a, &args, d, members);
             let body = self.alias_body(a, args.clone(), span);
+            self.type_level.expanded.recursions -= 1;
             if again.is_some() {
                 break (d, core, body);
             }
