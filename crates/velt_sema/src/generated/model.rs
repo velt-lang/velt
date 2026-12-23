@@ -303,6 +303,7 @@ impl Builder {
                     });
                 }
             }
+            TyKind::Adt(d, args) if cx.cut_growing(d, &args) => m.kind = "opaque",
             TyKind::Adt(d, args) => self.adt(cx, d, &args, &mut m),
             TyKind::Shared(x) => {
                 m.kind = "shared";
