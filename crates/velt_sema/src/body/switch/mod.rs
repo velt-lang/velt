@@ -129,6 +129,9 @@ impl FnCx<'_, '_> {
             if entered {
                 self.typeof_case_view(s, c.test.as_ref());
             }
+            if let Some(f) = self.unknown_case_fact(s, &cases[..=i], &out) {
+                self.narrow(&f);
+            }
             let mut stmts = vec![];
             self.stmts_into(&c.body, &mut stmts);
             let end_facts = self.scope_end_facts();
@@ -208,6 +211,44 @@ impl FnCx<'_, '_> {
         if let Some(f) = self.typeof_view(l, u, &vs, tag) {
             self.narrow(&f);
         }
+    }
+
+    /// `case "a":` on a variable `x` of type `unknown`, or `case "string":` on `typeof x`, the last
+    /// of `cases`: in its body `x` reads as that value, or as one of the type the tag names; as one
+    /// of those of the cases without a body before it, too. Nothing when one is no value of a
+    /// primitive type, is `default`, or a body before (`done`) falls into it.
+    fn unknown_case_fact(
+        &mut self,
+        s: &Scrut,
+        cases: &[ast::SwitchCase],
+        done: &[Case],
+    ) -> Option<Fact> {
+        let l = s.local?;
+        if self.cx.dynamic(self.local_ty(l)) != Some(crate::any::Dynamic::Unknown) {
+            return None;
+        }
+        let of = |f: &mut Self, c: &ast::SwitchCase| {
+            let test = c.test.as_ref()?;
+            match s.kind {
+                ScrutKind::Plain => f.eq_value_type(test),
+                ScrutKind::TypeOf => f.typeof_value_type(test),
+                _ => None,
+            }
+        };
+        let mut t = of(self, cases.last()?)?;
+        for (c, before) in cases.iter().zip(done).rev() {
+            if !before.falls {
+                break;
+            }
+            if !c.body.is_empty() {
+                return None;
+            }
+            let u = of(self, c)?;
+            if t != u {
+                t = self.unknown_values_join(l, t, u)?;
+            }
+        }
+        Some(Fact::Class(l, t))
     }
 
     /// Narrowing of the scrutinee local in a body reached by the values of `reach` (slots).
