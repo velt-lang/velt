@@ -127,13 +127,7 @@ impl Ctx<'_> {
         let core = match members.len() {
             0 if nothing == Some(Nothing::Null) => return self.ty.null_alone(),
             0 if nothing == Some(Nothing::Undefined) => return self.ty.undefined(),
-            0 if nothing.is_some() => {
-                self.err(
-                    "`null | undefined` alone as a type is not supported yet",
-                    span,
-                );
-                return self.ty.error;
-            }
+            0 if nothing.is_some() => return self.ty.option_of(never, Nothing::Both),
             0 => return never,
             1 => members[0],
             _ => {
