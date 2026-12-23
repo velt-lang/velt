@@ -534,11 +534,14 @@ jobs:
   #   Linux's cache and clang's objects still refresh, as on every push. A concurrency group that
   #   cancels the older run would be simpler, but it would cancel those mid-save too, and report
   #   the cancelled gate as "main fails".
+  # - `trains`: the heads of the trains that passed lately. The first PR of a landing train may
+  #   still be main's tip here; the plan then waits up to 5 minutes for the next one
+  #   (crates/xtask/src/train_steps.rs) and runs the gate if none lands.
   # Any lookup that fails counts as not tested and not superseded: the gate runs.
   main-plan:
     if: github.event_name == 'push' || github.event_name == 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       actions: read
       contents: read
@@ -567,16 +570,17 @@ jobs:
         run: |
           api() { for _ in 1 2 3; do gh api "$@" && return 0; sleep 10; done; return 1; }
           runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
-          tested=no run='' base=''
+          tested=no run='' base='' trains=''
           if found=$(api "$runs?head_sha=$SHA&event=merge_group&status=success" \
               --jq '.workflow_runs[0].id // ""') && [ -n "$found" ]; then
             tested=queue run=$found base=HEAD^1
           else
             tree=$(git rev-parse "$SHA^{tree}")
-            train=$(api "$runs?event=workflow_dispatch&status=success&per_page=100" |
-              jq -r --arg tree "$tree" '[.workflow_runs[]
-                | select((.head_branch // "" | startswith("train-")) and .head_commit.tree_id == $tree)]
-                | first // empty | "\(.id) \(.head_sha) \(.head_branch)"') || train=
+            passed=$(api "$runs?event=workflow_dispatch&status=success&per_page=100" |
+              jq '[.workflow_runs[] | select(.head_branch // "" | startswith("train-"))]') || passed='[]'
+            train=$(jq -r --arg tree "$tree" 'map(select(.head_commit.tree_id == $tree))
+              | first // empty | "\(.id) \(.head_sha) \(.head_branch)"' <<< "$passed") || train=
+            trains=$(jq -r '[.[:5][].head_sha] | join(" ")' <<< "$passed") || trains=
             if [ -n "$train" ]; then
               read -r run head branch <<< "$train"
               tested=train
@@ -588,16 +592,17 @@ jobs:
           superseded=false
           [ -n "$tip" ] && [ "$tip" != "$SHA" ] && superseded=true
           echo "tested: $tested ${run:+(run $run)}; main's tip: ${tip:-unknown}"
-          { echo "tested=$tested"; echo "run=$run"; echo "base=$base"; echo "superseded=$superseded"; } >> "$GITHUB_OUTPUT"
+          { echo "tested=$tested"; echo "run=$run"; echo "base=$base"; echo "superseded=$superseded"; echo "trains=$trains"; } >> "$GITHUB_OUTPUT"
       - id: plan
         env:
           RUSTUP_TOOLCHAIN: stable
           TESTED: ${{ steps.tested.outputs.tested || 'no' }}
           BASE: ${{ steps.tested.outputs.base }}
           SUPERSEDED: ${{ steps.tested.outputs.superseded || 'false' }}
+          TRAINS: ${{ steps.tested.outputs.trains }}
         run: >-
           cargo xtask main-plan --event "$GITHUB_EVENT_NAME" --tested "$TESTED"
-          --base "$BASE" --superseded "$SUPERSEDED" --github
+          --base "$BASE" --superseded "$SUPERSEDED" --trains "$TRAINS" --github
 
   # What clang compiled in the queue run that tested this commit (or the merge train run that
   # tested its tree), added to the newest entry and
