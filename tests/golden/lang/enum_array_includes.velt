@@ -1,0 +1,51 @@
+// `includes` on an array of enum members: it looked for a `NaN` in them as in a union's members,
+// which stopped the compiler (#5953).
+
+enum Num {
+  A,
+  B = 5,
+  C,
+}
+
+enum Str {
+  On = "on",
+  Off = "off",
+}
+
+function has<T>(l: readonly T[], x: T): boolean {
+  return l.includes(x);
+}
+
+class Rights {
+  constructor(private readonly allowed: Num[]) {}
+  may(n: Num): boolean {
+    return this.allowed.includes(n);
+  }
+}
+
+function main() {
+  const x: Num = Num.B;
+  const r1 = new Rights([Num.B]);
+  console.log([Num.A, Num.B].includes(x), [Num.A, Num.C].includes(x));
+  const l: Str[] = [Str.On];
+  console.log(l.includes(Str.On), l.includes(Str.Off));
+  console.log([Num.A, Num.B, Num.A].includes(Num.A, 1), [Num.A, Num.B].includes(Num.A, 1), [Num.B].includes(Num.B, -1));
+  console.log(has([Num.C], Num.C), has([Num.C], Num.A), has<Str>([], Str.On));
+
+  // Beside `undefined` and `null`, and in a union with a number, whose `NaN` is found still.
+  const opt: (Num | undefined)[] = [Num.A, undefined];
+  console.log(opt.includes(undefined), opt.includes(Num.A), opt.includes(Num.C));
+  const nul: (Str | null)[] = [Str.Off, null];
+  console.log(nul.includes(null), nul.includes(Str.Off), nul.includes(Str.On));
+  const nums: (number | string)[] = [NaN, "a"];
+  console.log(nums.includes(NaN), nums.includes("a"), nums.includes(1));
+
+  // Classes and objects, which are no enums.
+  const all = [r1, new Rights([])];
+  console.log(all.includes(r1), all.includes(new Rights([])), has([{ n: 1 }], { n: 1 }));
+
+  const r = new Rights([Num.A, Num.C]);
+  console.log(r.may(Num.A), r.may(Num.B), r.may(Num.C));
+}
+
+main();

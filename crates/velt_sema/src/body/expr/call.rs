@@ -32,6 +32,7 @@ impl FnCx<'_, '_> {
         let h = self.call_unnoted(callee, type_args, args, optional, exp, span);
         self.as_is_spans.truncate(mark);
         self.note_method_call(names, &h);
+        self.unnarrow_moved_elements(callee);
         h
     }
 

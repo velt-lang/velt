@@ -431,7 +431,7 @@ impl FnCx<'_, '_> {
             .filter(|(_, m)| !m.is_static)
             .map(|(k, m)| (k.clone(), m.def))
             .collect();
-        let overridden = (0..self.cx.info.len() as u32).map(DefId).any(|d| {
+        let overridden = (self.cx.adt_defs().iter().copied()).any(|d| {
             d != class
                 && self.cx.class_extends(d, class)
                 && self.cx.adt(d).is_some_and(|s| {
@@ -476,8 +476,7 @@ impl FnCx<'_, '_> {
 
     /// Does class `class` or one of its subclasses implement interface `iface`?
     pub(super) fn class_tree_implements(&mut self, class: DefId, iface: DefId) -> bool {
-        let classes: Vec<DefId> = (0..self.cx.info.len() as u32)
-            .map(DefId)
+        let classes: Vec<DefId> = (self.cx.adt_defs().iter().copied())
             .filter(|&d| {
                 self.cx
                     .adt(d)
