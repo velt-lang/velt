@@ -468,6 +468,7 @@ impl FnLower<'_, '_> {
                 None => self.drop_glue(fp, fty),
             }
         }
+        self.drop_extras(&place, ty);
         if self.cx.is_class(ty) {
             self.object_free(Operand::Copy(place), ty);
         }
