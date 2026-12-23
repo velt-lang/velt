@@ -1,0 +1,143 @@
+// A function passed through `any` to a function or method that takes a function of another type
+// (`() => number` for a `() => unknown`), as TypeScript and Node take it: a method, an object's
+// function, a function held as `any`. What it throws reaches the caller's `catch`.
+class P {
+  a(f: () => unknown) {
+    return f();
+  }
+  b(f: (x: number) => string) {
+    return f(3);
+  }
+  async c(f: () => Promise<unknown>) {
+    return await f();
+  }
+  d(f?: () => string) {
+    return f ? f() : "none";
+  }
+  e(f: (() => number) | null, g: () => string = () => "dg") {
+    return (f ? f() : -1) + g();
+  }
+  f(o: { cb: () => unknown; n: number }) {
+    return [o.cb(), o.n].join();
+  }
+  static s(f: () => unknown) {
+    return f();
+  }
+}
+
+const p: any = new P();
+console.log(p.a(() => 42), p.b((x: number) => "v" + x), p.b(() => "none"), p.d(() => "d"), p.d());
+console.log(p.e(null), p.e(() => 1), p.e(() => 2, () => "g"), p.f({ cb: () => 7, n: 8 }));
+const o: any = {
+  a(f: () => unknown) {
+    return f();
+  },
+  g: (f: (x: number) => string) => f(4),
+};
+console.log(o.a(() => 42), o.g((x: number) => "n" + x));
+
+function run(f: () => unknown) {
+  return f();
+}
+
+const g: any = run;
+const h: unknown = run;
+console.log(g(() => 42), (h as (f: () => string) => unknown)(() => "h"));
+const fs: any[] = [run, (f: (a: string, b: string) => boolean) => f("x", "y")];
+console.log(fs[0](() => [1].length), fs[1]((a: string) => a === "x"));
+let n = 0;
+const bump = () => {
+  n++;
+};
+p.a(bump);
+g(bump);
+console.log(n);
+try {
+  p.a(() => {
+    throw new Error("cb");
+  });
+} catch (e) {
+  console.log((e as Error).message);
+}
+
+async function first() {
+  console.log(await p.c(async () => 42), await p.c(() => Promise.resolve("r")));
+}
+
+async function two(
+  f: () => Promise<unknown>,
+  g: () => string,
+  h?: (n: number) => number,
+): Promise<string> {
+  let out = "";
+  try {
+    await f();
+  } catch (e) {
+    out += (e as Error).message;
+  }
+  try {
+    out += g();
+  } catch (e) {
+    out += (e as Error).message;
+  }
+  try {
+    if (h) {
+      out += h(1);
+    }
+  } catch (e) {
+    out += (e as Error).message;
+  }
+  return out;
+}
+
+const both: any = two;
+const pair: any = {
+  two: (f: () => string, g: () => number) => {
+    try {
+      return f() + g();
+    } catch (e) {
+      return "c " + (e as Error).message;
+    }
+  },
+};
+
+async function second() {
+  console.log(
+    await both(
+      async () => {
+        throw new Error("a");
+      },
+      () => {
+        throw new Error("b");
+      },
+      () => {
+        throw new Error("c");
+      },
+    ),
+  );
+  console.log(
+    await both(
+      () => {
+        throw new Error("s");
+      },
+      () => "g",
+    ),
+  );
+  console.log(
+    pair.two(() => "x", () => 1),
+    pair.two(
+      () => {
+        throw new Error("t");
+      },
+      () => 1,
+    ),
+    pair.two(
+      () => "x",
+      () => {
+        throw new Error("u");
+      },
+    ),
+  );
+}
+
+first().then(second);

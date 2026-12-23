@@ -1,0 +1,113 @@
+// A spread of a module's constant in an arrow function, a default value or a field initializer,
+// where the constant is read into a variable of its own first: the object lists its keys in the
+// order JavaScript adds them, whatever number that variable gets (#5565: the first line was a
+// compiler crash, the defaults listed their keys in another order).
+import { exported } from "./_spread_module_const/base";
+
+type Options = { width?: number; bar?: "a" | "b" };
+
+const base: Options = { width: 1 };
+const f = (bar: "a" | "b"): Options => ({ ...base, bar });
+
+type P = { a?: number; b?: number; c?: number };
+
+const show = (x: P) => JSON.stringify(x);
+const ba: P = { b: 1, a: 2 };
+const cb: P = { c: 3, b: 4 };
+const abc: P = { a: 5, b: 6, c: 7 };
+const cba: P = { c: 1, b: 2, a: 3 };
+
+interface Row {
+  id: number;
+  tag?: "x" | "y" | null;
+  on?: boolean | null;
+  level?: 1 | 2 | 3;
+}
+
+const row: Row = { tag: "x", id: 1 };
+
+class Point {
+  x = 1;
+  y = 2;
+}
+
+const point = new Point();
+
+const record: Record<string, number> = { z: 1, y: 2 };
+
+function declared(q: P): P {
+  return { ...cba, ...q };
+}
+
+const arrow = (q: P): P => ({ ...cba, ...q });
+const block = (q: P, b: number): P => {
+  const twice = b * 2;
+  return { ...cba, b: twice };
+};
+const both = (q: P, r: P): P => ({ ...cba, ...abc, b: 9 });
+const after = (b: number): P => ({ b, ...cb });
+const between = (a: number, q: P): P => ({ ...cb, a, ...q });
+const over = (width: number): Options => ({ bar: "b", ...base, width });
+const nested = (q: P) => (c: number) => (): P => ({ ...cba, ...q, c });
+const later = async (q: P, c: number): Promise<P> => {
+  await Promise.resolve();
+  return { ...ba, ...q, c };
+};
+const tagged = (tag: "x" | "y" | null): Row => ({ ...row, tag });
+const switched = (on: boolean | null, level: 1 | 2 | 3): Row => ({ ...row, on, level });
+const untagged = (id: number): Row => ({ ...row, id });
+const moved = (x: number, name: "p" | "q") => ({ ...point, name, x });
+const counted = (y: number): Record<string, number> => ({ ...record, y, w: 0 });
+const outside = (c: number, mode: "on" | "off") => ({ ...exported, mode, c });
+const captured = (q: P) => {
+  const own: P = { c: 8, a: 9 };
+  const run = (b: number): P => ({ ...own, ...ba, ...q, b });
+  return run(0);
+};
+
+class Holder {
+  field: P = { ...cba, ...abc };
+  method(q: P): P {
+    return { ...cba, ...q };
+  }
+  defaulted(q: P, o: P = { ...cba, a: 1 }): P {
+    return o;
+  }
+  readonly handler: (bar: "a" | "b") => Options = (bar) => ({ ...base, bar });
+}
+
+function defaulted(z: P, y: P = { ...cba, b: 1 }): P {
+  return y;
+}
+
+function twice(z: P = { ...cba, ...abc }, y: P = { ...ba, ...cb }): string {
+  return show(z) + show(y);
+}
+
+const arrowDefault = (n: number, y: P = { ...cba, ...abc }): P => y;
+
+async function main() {
+  console.log(f("a").bar ?? "none", JSON.stringify(f("b")));
+  console.log("declared", show(declared(abc)));
+  console.log("arrow", show(arrow(abc)), show(arrow(ba)));
+  console.log("block", show(block(abc, 4)));
+  console.log("both", show(both(ba, cb)));
+  console.log("after", show(after(7)));
+  console.log("between", show(between(1, abc)));
+  console.log("over", JSON.stringify(over(5)));
+  console.log("nested", show(nested(abc)(0)()));
+  console.log("later", show(await later(cb, 0)));
+  console.log("tagged", JSON.stringify(tagged("y")), JSON.stringify(tagged(null)));
+  console.log("switched", JSON.stringify(switched(true, 2)), JSON.stringify(switched(null, 3)));
+  console.log("untagged", JSON.stringify(untagged(4)));
+  console.log("moved", JSON.stringify(moved(5, "q")));
+  console.log("counted", JSON.stringify(counted(5)));
+  console.log("outside", JSON.stringify(outside(3, "off")));
+  console.log("captured", show(captured(cb)));
+  const h = new Holder();
+  console.log("class", show(h.field), show(h.method(abc)), show(h.defaulted(ba)));
+  console.log("handler", JSON.stringify(h.handler("a")));
+  console.log("default", show(defaulted(abc)), twice(), show(arrowDefault(1)));
+}
+
+main();

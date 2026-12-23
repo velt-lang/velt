@@ -385,6 +385,7 @@ impl FnCx<'_, '_> {
             if let Some(t) = v.ty.as_ref().or(init_ty) {
                 self.cx.note_written_type(name.span, t.span);
             }
+            self.f.literal_binding = v.init.as_ref().map(|e| (name.name.clone(), e.span));
             self.decl_keeping_arms(v, name, ann, span, out);
             if v.init.is_none() {
                 if let Some(l) = self.declared_local(&name.name) {

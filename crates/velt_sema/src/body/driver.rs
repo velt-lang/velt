@@ -290,6 +290,14 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
             stored = true;
         }
     }
+    // An object, array or map an `any` in the constant holds is changed through the `any`, which
+    // no use of the constant shows (`ctx.m = v`, `const o = ctx.inner; o.x = 1`): evaluated at
+    // each use, the change would go to an object of its own.
+    if let (Some(i), false) = (&init, stored) {
+        if !cx.modules[module].is_std && super::pure_init::boxes_object(cx, i) {
+            stored = true;
+        }
+    }
     // A constant holding an `Atomic` is one word the program changes in place (atomics.md):
     // evaluated at each use, every use would change a new one. `new Atomic<T>(literal)` is
     // that word in the program's data instead, with no module state (a static atomic).
@@ -602,6 +610,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     }
     let assigned = super::assigned::assigned_by_closures(&body.stmts, defaults);
     frame.closure_assigned = super::closure_assigned::owned(assigned);
+    frame.record_writes = super::record_writes::record_writes(&body.stmts);
     let decided = cx.literal_types.get(&def).cloned().unwrap_or_default();
     let mut fcx = FnCx::new(cx, f.module, env, frame);
     fcx.literal.decided = decided;

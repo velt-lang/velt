@@ -200,6 +200,11 @@ impl Cx<'_> {
         self.note_share_site(value);
     }
 
+    /// Record that a part of type `value` is moved out of a value of type `container`.
+    pub(in crate::lower) fn note_part_out(&mut self, container: TyId, value: TyId) {
+        self.facts.parts_out.insert((container, value));
+    }
+
     /// Does a value of `t` carry a reference count?
     pub(in crate::lower) fn counted(&self, t: TyId) -> bool {
         self.counted_in(&self.boxing, t)

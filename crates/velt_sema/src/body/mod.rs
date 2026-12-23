@@ -78,6 +78,7 @@ mod index_keys;
 mod inline_markers;
 pub(crate) mod iter_helpers;
 mod joined_literal;
+pub(crate) mod kept_literals;
 mod key_narrow;
 mod late_consts;
 pub(crate) mod lazy_std;
@@ -119,6 +120,7 @@ pub(crate) mod pure_init;
 mod readonly_arrays;
 pub(crate) mod recheck;
 mod recheck_parts;
+mod record_writes;
 pub(crate) mod recursion;
 pub(crate) mod returns;
 mod stmt;
@@ -528,6 +530,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// That declaration is a `const`: arms that are plain string literals keep them too
     /// (`const m = c ? "a" : "b"` is `"a" | "b"`; a `let` widens to `string`, as in TypeScript).
     pub kept_plain_arms: bool,
+    /// A conditional in a branch of another, whose expected type is only what the other branch is:
+    /// it may have another (`expr/ternary.rs`).
+    pub soft_cond: Option<Span>,
     /// Checking code under a condition that is `false` while compiling (`false && e`, `true ||
     /// e`, a branch of `false ? a : b` or `if (false)`; a package's `define`, `__DEV__: "false"`,
     /// makes one): it never runs, so what only its compiled code would refuse ("cannot tell")
@@ -635,6 +640,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             open_promise_cast: false,
             kept_arms: None,
             kept_plain_arms: false,
+            soft_cond: None,
             dead: 0,
             in_as_const: false,
             fresh_call: false,

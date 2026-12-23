@@ -98,6 +98,7 @@ impl FnLower<'_, '_> {
             }
         }
         self.trace_proxy_target(o, ty, tv);
+        self.record_shaped_trace(o, ty, tv);
         if self.cx.is_generator_obj(ty) {
             self.trace_gen_state(o, ty, tv);
         }
@@ -195,6 +196,7 @@ impl FnLower<'_, '_> {
                     self.trace_part(fp, t, tv);
                 }
             }
+            self.record_shaped_trace(&o, ty, tv);
         } else {
             // One with a vtable may be any class of its hierarchy (trace_dyn.rs).
             self.trace_by_table(Operand::Copy(o), ty, tv);
