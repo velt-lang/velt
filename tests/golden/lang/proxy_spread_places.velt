@@ -1,0 +1,97 @@
+// Spreads of typed proxies in other places (#4711): classes, async functions, generators,
+// destructuring, defaults, sources that may be missing; each trap runs once per spread.
+interface P {
+  readonly a: number;
+  b: string;
+  c?: boolean | null;
+  f: () => number;
+}
+
+const raw: P = { a: 1, b: "x", f: () => 7 };
+const hideB: P = new Proxy(raw, {
+  ownKeys(o) {
+    return ["c", "f", "a"];
+  },
+  getOwnPropertyDescriptor(o, k) {
+    return { value: 1, enumerable: true, configurable: true };
+  },
+  get(o, k, r) {
+    return k === "c" ? null : Reflect.get(o, k, r);
+  },
+});
+const p: P = new Proxy(raw, {});
+const hb = { b: "dd", ...hideB };
+console.log({ ...p }.f(), hb.b, hb.c, hb.a, Object.keys(hb).join());
+const part: Partial<P> = p;
+console.log({ b: "p", ...part }.b);
+const { a, ...rest } = p;
+console.log(a, rest.b, Object.keys(rest).join());
+const arr = [p, raw].map((x) => ({ ...x, i: 1 })).map((x) => x.a + x.i);
+console.log(arr);
+
+class K {
+  #s = 3;
+  v = 1;
+  opt?: string;
+  get g(): number {
+    return this.v * 2;
+  }
+  m(): number {
+    return this.#s;
+  }
+}
+
+const k: K = new Proxy(new K(), {});
+const ks = { ...k };
+console.log(Object.keys(ks).join(), ks.v);
+
+function d(o: P = { ...p }): string {
+  return o.b;
+}
+
+console.log(d());
+
+class Holder {
+  o: P;
+  constructor(x: P) {
+    this.o = { ...x };
+  }
+  set(x: P): void {
+    this.o = { ...this.o, ...x, b: this.o.b + "!" };
+  }
+}
+
+const hh = new Holder(p);
+hh.set(p);
+console.log(hh.o.b, hh.o.a);
+
+async function as(x: Promise<P>): Promise<string> {
+  const c = { ...(await x), b: "as" };
+  return c.b + c.a;
+}
+
+as(Promise.resolve(p)).then((s) => console.log(s));
+
+function* gen(x: P): Generator<P> {
+  yield { ...x };
+  yield { ...x, b: "g" };
+}
+
+for (const q of gen(p)) {
+  console.log(q.b);
+}
+const nested = { outer: { ...p, inner: { ...hideB, b: "hid" } } };
+console.log(nested.outer.inner.b, nested.outer.inner.a);
+let n = 0;
+const cnt: P = new Proxy(raw, {
+  get(o, kk, r) {
+    n++;
+    return Reflect.get(o, kk, r);
+  },
+});
+const c1 = { ...cnt, ...cnt };
+console.log(n, c1.a);
+const ternary = { ...(n > 0 ? cnt : raw), z: 1 };
+console.log(n, ternary.z);
+const q: P | null = n > 0 ? p : null;
+console.log({ ...q }.b, { ...(q ?? raw) }.a);
