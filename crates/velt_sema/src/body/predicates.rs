@@ -54,7 +54,7 @@ impl FnCx<'_, '_> {
             return facts;
         }
         let Some(found) = self.predicate_facts_of(callee, args) else {
-            return (vec![], vec![]);
+            return self.field_predicate_facts(callee, args).unwrap_or_default();
         };
         let out = (found.when_true.clone(), found.when_false.clone());
         self.f.checked_predicates.insert((span.lo, span.hi), found);
@@ -69,6 +69,22 @@ impl FnCx<'_, '_> {
     ) -> Option<(Vec<Fact>, Vec<Fact>)> {
         let (target, index) = self.predicate_of(callee, false)?;
         self.dynamic_predicate_facts(args.get(index)?, target?)
+    }
+
+    /// Facts of a predicate call `isA(o.f)` on a field path, whose type is no class: each read
+    /// of the field checks the narrowing where it happens (`field_narrow`), so the call does not.
+    fn field_predicate_facts(
+        &mut self,
+        callee: &ast::Expr,
+        args: &[ast::Expr],
+    ) -> Option<(Vec<Fact>, Vec<Fact>)> {
+        let (target, index) = self.predicate_of(callee, false)?;
+        let (target, arg) = (target?, args.get(index)?);
+        if self.cx.class_of(target).is_some() {
+            return None;
+        }
+        let (token, nullable, u, _) = self.field_with_members(arg)?;
+        self.predicate_type_facts(token, nullable, u, target)
     }
 
     fn predicate_facts_of(
@@ -523,8 +539,10 @@ impl FnCx<'_, '_> {
         r.is_static.then_some(r.def)
     }
 
-    /// Notes the type predicate of the arrow `init` that `const` local `l` holds.
+    /// Notes the type predicate of the arrow `init` that `const` local `l` holds, or the strings
+    /// it is known to be.
     pub(super) fn note_predicate_const(&mut self, l: LocalId, init: &ast::Expr) {
+        self.note_const_strings(l, init);
         let Some((ret, params)) = arrow_result(init) else {
             return;
         };

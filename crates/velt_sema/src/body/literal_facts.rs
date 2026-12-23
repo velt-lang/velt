@@ -12,7 +12,7 @@ use std::rc::Rc;
 use velt_syntax::ast;
 
 use super::narrow::{literal_of, Fact};
-use super::{FnCx, Scope};
+use super::{FnCx, Scope, Want};
 use crate::hir::{self, ExprKind as H, LocalId, TyId};
 
 /// What a scope knows of a class, interface or `string` local (`Scope::classes`).
@@ -83,10 +83,12 @@ impl CaseLiterals {
 }
 
 impl FnCx<'_, '_> {
-    /// Facts of `other === "s"` for a `string` (or nullable `string`) local when true. One a
+    /// Facts of `other === "s"` for a `string` (or nullable) local or field path when true. One a
     /// predicate narrowed already keeps that.
     pub(super) fn string_literal_facts(&mut self, other: &ast::Expr, s: &str) -> Vec<Fact> {
-        let Some((l, nullable, t)) = self.local_with_members(other) else {
+        let found = (self.local_with_members(other))
+            .or_else(|| (self.field_with_members(other)).map(|(l, n, t, _)| (l, n, t)));
+        let Some((l, nullable, t)) = found else {
             return vec![];
         };
         if t != self.cx.ty.str_ || self.narrowed_class(l).is_some() {
@@ -114,21 +116,14 @@ impl FnCx<'_, '_> {
         Some(Fact::Literals(l, values?))
     }
 
-    /// The strings local `l` is known to be one of.
-    pub(super) fn known_literals(&self, l: LocalId) -> Option<Rc<[String]>> {
-        match scope_known(&self.f.scopes, l)? {
-            Known::Literals(vs) => Some(vs.clone()),
-            Known::As(_) => None,
-        }
-    }
-
     /// `h`, a read of `string` local `l`, where `exp` is expected: when that is a type of
     /// string literals with all that `l` is known to be, the literal.
     pub(super) fn literal_read(&mut self, l: LocalId, h: hir::Expr, exp: TyId) -> hir::Expr {
         if h.ty != self.cx.ty.str_ {
             return h;
         }
-        let Some(known) = self.known_literals(l) else {
+        let known = scope_known(&self.f.scopes, l).cloned();
+        let Some(known) = known.and_then(|k| self.known_strings(k)) else {
             return h;
         };
         let target = self.cx.ty.core(exp).unwrap_or(exp);
@@ -142,12 +137,60 @@ impl FnCx<'_, '_> {
             .unwrap_or_else(|h| h)
     }
 
-    /// `h`, the key `e` of `o[e]`: the literal, for a `string` local known to be some.
-    pub(super) fn literal_index(&mut self, e: &ast::Expr, h: hir::Expr) -> hir::Expr {
-        let ast::ExprKind::Ident(id) = &e.kind else {
-            return h;
+    /// `h`, a read of the `string` field with token `t`: the literal, where one is expected that
+    /// a predicate or comparisons narrowed it to. Elsewhere it is read as it is: a call since
+    /// the test may have changed the field, and Node goes on with what it holds.
+    pub(super) fn string_field_read(
+        &mut self,
+        t: LocalId,
+        h: hir::Expr,
+        exp: Option<TyId>,
+        want: Want,
+    ) -> hir::Expr {
+        let test = self.field_test == Some(h.span) || self.raw_read == Some(h.span);
+        match exp {
+            Some(x) if want != Want::BorrowMut && !test => self.literal_read(t, h, x),
+            _ => h,
+        }
+    }
+
+    /// The strings that `e`, a variable or a field path, is known to be one of.
+    pub(super) fn strings_of(&mut self, e: &ast::Expr) -> Option<Rc<[String]>> {
+        let known = match &e.kind {
+            ast::ExprKind::Paren(x) => return self.strings_of(x),
+            ast::ExprKind::Ident(id) => self.peek_known(&id.name),
+            ast::ExprKind::Member { .. } => {
+                let t = self.path_token(e)?;
+                scope_known(&self.f.scopes, t).cloned()
+            }
+            _ => None,
         };
-        let Some(Known::Literals(vs)) = self.peek_known(&id.name) else {
+        self.known_strings(known?)
+    }
+
+    fn known_strings(&mut self, known: Known) -> Option<Rc<[String]>> {
+        match known {
+            Known::Literals(vs) => Some(vs),
+            Known::As(t) => self.string_literals(t).map(Into::into),
+        }
+    }
+
+    /// `const l = init`: `l` is one of the strings that `init` is known to be.
+    pub(super) fn note_const_strings(&mut self, l: LocalId, init: &ast::Expr) {
+        if self.local_ty(l) != self.cx.ty.str_ {
+            return;
+        }
+        if let Some(vs) = self.strings_of(init) {
+            self.narrow(&Fact::Literals(l, vs));
+        }
+    }
+
+    /// `h`, the key `e` of `o[e]`: the literal, for a `string` known to be some.
+    pub(super) fn literal_index(&mut self, e: &ast::Expr, h: hir::Expr) -> hir::Expr {
+        if h.ty != self.cx.ty.str_ {
+            return h;
+        }
+        let Some(vs) = self.strings_of(e) else {
             return h;
         };
         let lits: Vec<TyId> = (vs.iter())

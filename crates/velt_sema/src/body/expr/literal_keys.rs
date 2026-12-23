@@ -8,7 +8,6 @@ use velt_syntax::ast;
 
 use super::member::literal_key;
 use super::method_value::{is_path, strip_parens};
-use crate::body::literal_facts::Known;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{self, ExprKind as H, LitValue, TyId, TyKind};
 
@@ -110,21 +109,6 @@ impl FnCx<'_, '_> {
                 self.string_literals(t)
             }
             _ => None,
-        }
-    }
-
-    /// Is `e` a `string` that a predicate (`k is keyof T`) or comparisons (`literal_facts`)
-    /// narrowed to string literals? Each read of it is checked (`downcast_narrowed`), so an
-    /// index is read once.
-    fn narrowed_string(&mut self, e: &ast::Expr) -> bool {
-        match &e.kind {
-            ast::ExprKind::Paren(x) => self.narrowed_string(x),
-            ast::ExprKind::Ident(id) => match self.peek_known(&id.name) {
-                Some(Known::As(t)) => self.string_literals(t).is_some(),
-                Some(Known::Literals(_)) => true,
-                None => false,
-            },
-            _ => false,
         }
     }
 
@@ -402,7 +386,8 @@ impl FnCx<'_, '_> {
         if self.record_args(t).is_some() || self.cx.dynamic(t).is_some() {
             return None;
         }
-        if repeatable(index) && !self.narrowed_string(index) {
+        // A `string` known to be some keys is one read, converted (`literal_facts`).
+        if repeatable(index) && self.strings_of(index).is_none() {
             let keys = self.literal_keys(index).filter(|k| k.len() > 1)?;
             if !keys.iter().all(|k| self.field_ty(t, k).is_some()) {
                 return None;
@@ -422,7 +407,7 @@ impl FnCx<'_, '_> {
             return None;
         }
         let h = self.expr(index, None, Want::Move);
-        let h = self.literal_index(strip_parens(index), h);
+        let h = self.literal_index(index, h);
         if self.cx.ty.has_error(h.ty) {
             return Some(self.error_expr(span));
         }
