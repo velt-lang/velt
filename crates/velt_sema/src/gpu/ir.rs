@@ -1,5 +1,5 @@
 //! What a `@gpu` function is once it is checked: a small typed form that holds nothing a graphics
-//! card lacks, which a printer of its language reads. Expressions have no effects: a call
+//! card lacks, which every printer ([`super::target`]) reads. Expressions have no effects: a call
 //! that writes to a buffer, or a part evaluated only sometimes that holds a call, is a statement
 //! before them ([`super::build`]), so a printer never has to think of the order of evaluation.
 
@@ -244,4 +244,70 @@ pub(crate) struct Func {
 pub(crate) struct Program {
     pub consts: Vec<Const>,
     pub funcs: Vec<Func>,
+}
+
+/// Something printed: a constant or a function.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum Item {
+    Const(ConstId),
+    Func(FuncId),
+}
+
+/// Reads every expression and statement of a body, what is inside a node after the node.
+pub(crate) trait Visit {
+    fn expr(&mut self, _e: &Expr) {}
+    fn stmt(&mut self, _s: &Stmt) {}
+}
+
+pub(crate) fn visit_expr(e: &Expr, v: &mut dyn Visit) {
+    v.expr(e);
+    match e {
+        Expr::Lit(_) | Expr::Const(_) | Expr::Var(_) | Expr::Len(_) => {}
+        Expr::Elem(_, x) | Expr::Unary(_, x) | Expr::Convert(_, x) | Expr::Bits(_, x) => {
+            visit_expr(x, v)
+        }
+        Expr::Binary(_, a, b) => {
+            visit_expr(a, v);
+            visit_expr(b, v);
+        }
+        Expr::Select(xs) => xs.iter().for_each(|x| visit_expr(x, v)),
+        Expr::Call(_, xs) => xs.iter().for_each(|x| visit_expr(x, v)),
+    }
+}
+
+pub(crate) fn visit_stmts(stmts: &[Stmt], v: &mut dyn Visit) {
+    for s in stmts {
+        v.stmt(s);
+        match &s.kind {
+            StmtKind::Let(_, e) | StmtKind::Return(e) => {
+                e.iter().for_each(|e| visit_expr(e, v));
+            }
+            StmtKind::Assign(p, _, e) => {
+                if let Place::Elem(_, i) = p {
+                    visit_expr(i, v);
+                }
+                visit_expr(e, v);
+            }
+            StmtKind::Call(_, xs) => xs.iter().for_each(|x| visit_expr(x, v)),
+            StmtKind::If(c, a, b) => {
+                visit_expr(c, v);
+                visit_stmts(a, v);
+                visit_stmts(b, v);
+            }
+            StmtKind::Loop(l) => {
+                visit_stmts(l.init.as_slice(), v);
+                visit_stmts(&l.before, v);
+                l.cond.iter().for_each(|e| visit_expr(e, v));
+                visit_stmts(&l.body, v);
+                visit_stmts(&l.step, v);
+                l.again.iter().for_each(|e| visit_expr(e, v));
+            }
+            StmtKind::Switch(x, cases, other) => {
+                visit_expr(x, v);
+                cases.iter().for_each(|c| visit_stmts(&c.body, v));
+                visit_stmts(other, v);
+            }
+            StmtKind::Break | StmtKind::Continue => {}
+        }
+    }
 }

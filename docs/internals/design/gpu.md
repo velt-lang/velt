@@ -280,10 +280,12 @@ written is refused as everywhere in Velt, and WebGPU refuses such a binding, too
   (`const PRIMES: readonly u32[] = [2, 3, 5]`). An array prints as `const …: array<u32, 3>`. A
   constant or expression that is `NaN` or infinite is an error: WGSL can't write either.
 
-A marked function is top-level, not generic, and not `async` or a generator. Everything else is an
-error at its line: a string, a class, a closure or a captured variable, `await`, `throw`, recursion,
-an allocation (an array made in the function, `push`), `f64`, 64-bit and small integers, a `let` of
-the module, an extern function. In a helper it names the path from the marked function.
+A marked function is top-level, not generic, and not `async` or a generator. Its parameters have no
+default values, which whoever runs it there wouldn't know, and one at most is the `@index`.
+Everything else is an error at its line: a string, a class, a closure or a captured variable,
+`await`, `throw`, recursion, an allocation (an array made in the function, `push`), `f64`, 64-bit
+and small integers, a `let` of the module, an extern function. In a helper it names the path from
+the marked function.
 
 A number keeps its ordinary type: `const k = 0.5` is a `number`, which is `f64`, and is refused with
 the fix `const k: f32 = 0.5`.
@@ -470,8 +472,6 @@ it, and the check starts from the decorator's uses, so it does nothing there.
 
 ## Not yet implemented
 
-- **`gpuCode`**, `gpuText`, `gpuBlock`, the names and the printer: the check is there, and what it
-  accepts isn't printed yet.
 - **`Math` on `f32`** ([#3375](https://github.com/velt-lang/velt/issues/3375)): it prints as the
   graphics card's own functions, and where one means something else (`pow` of a number below 0,
   `round`) as what Velt means.

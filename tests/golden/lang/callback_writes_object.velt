@@ -1,0 +1,27 @@
+// A callback replaces the array in an object type that the callee reads (#5472). A program of its own: an array of a type that another
+// reference may change protects every array of that type.
+type E = { s: string };
+type H = { q: E[] };
+
+const put = (h: H): void => {
+  h.q = [{ s: "new, long enough for the heap" }];
+};
+
+function each(h: H, g: (x: E) => void): string {
+  const x = h.q[0];
+  g(x);
+  return x.s + h.q[0].s;
+}
+
+function f(h: H): string {
+  return each(h, (x) => {
+    put(h);
+  });
+}
+
+function main(): void {
+  const h: H = { q: [{ s: "first, long enough for the heap" }] };
+  console.log(f(h), h.q.length);
+}
+
+main();

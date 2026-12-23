@@ -191,18 +191,25 @@ impl Moves<'_> {
 
     /// Operands of one call / construction, evaluated left to right. A place moved as a whole
     /// operand is moved when the call happens, after every operand is evaluated (two-phase),
-    /// so `m.set(k, m.get(k) + 1)` and `P { a: s, n: s.length }` may still read it.
+    /// so `m.set(k, m.get(k) + 1)` and `P { a: s, n: s.length }` may still read it. Lowering has
+    /// taken it by then, so to a `catch` that a later operand throws to, it is moved
+    /// ([`tries`](super::tries), #5762).
     fn operands(&mut self, xs: &[Expr], st: &mut Flow) {
         let mut deferred = vec![];
+        let taken = self.taken.len();
         for (i, x) in xs.iter().enumerate() {
             match moved_place(x) {
                 Some((l, path, span)) => {
                     self.use_path(l, &path, UseMode::Borrow, span, st, false);
+                    if !self.tries.is_empty() {
+                        self.taken.push((self.tries.len(), l, path.clone(), span));
+                    }
                     deferred.push((i, l, path, span));
                 }
                 None => self.expr(x, st),
             }
         }
+        self.taken.truncate(taken);
         for (_, l, path, span) in &deferred {
             self.use_path(*l, path, UseMode::Move, *span, st, false);
         }

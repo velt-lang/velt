@@ -1,12 +1,14 @@
-//! `@gpu` (docs/internals/design/gpu.md): that a mistake
-//! is told once and with the way from the marked function. The refusals are in the goldens
-//! `tests/golden/std/gpu_refused*`.
+//! `@gpu` and `gpuCode` (docs/internals/design/gpu.md): that a mistake
+//! is told once and with the way from the marked function, and the names in the printed text, which
+//! nothing else in a program changes. The refusals and the printed texts are in the goldens
+//! `tests/golden/std/gpu_*`.
 
 mod common;
 
 use common::programs::{err_src, ok_src};
+use velt_sema::hir::{Callee, Def, Expr, ExprKind, Lit, Program, StmtKind};
 
-const HEAD: &str = "import * as g from \"velt/gpu\";\nimport { gpu } from \"velt/gpu\";\n";
+const HEAD: &str = "import * as g from \"velt/gpu\";\nimport { gpu, gpuCode } from \"velt/gpu\";\n";
 
 fn err(rest: &str) -> String {
     err_src(&format!("{HEAD}{rest}\nfunction main() {{}}\n"))
@@ -141,9 +143,129 @@ fn the_mark_goes_on_a_plain_top_level_function() {
     }
 }
 
-/// What the goldens of the printed text will show: these programs have no errors.
 #[test]
-fn what_a_graphics_card_has_is_accepted() {
-    let body = include_str!("gpu/accepted.velt");
-    ok_src(body);
+fn the_index_is_a_marked_u32() {
+    let codes = printed(&ok_src(&format!(
+        "{HEAD}import {{ index }} from \"velt/gpu\";\n@gpu\n\
+         function f(n: u32, @index i: u32, xs: u32[], j: u32): void {{ xs[i] = n + j; }}\n\
+         function main() {{ const c = gpuCode(f); }}\n"
+    )));
+    let parts: Vec<&str> = codes[0].split('\u{1}').collect();
+    let marks: Vec<&str> = (0..4).map(|k| parts[5 + 5 * k + 3]).collect();
+    assert_eq!(marks, ["", "i", "w", ""]);
+    let of = "`@index` applies to a parameter of a function marked `@gpu`";
+    let got = err("function f(@g.index i: u32): void {}");
+    assert!(got.contains(of), "{got}");
+    let got = err("@gpu\nfunction f(@g.index i: i32): void {}");
+    assert!(got.contains("`@index` applies to a `u32`"), "{got}");
+}
+
+#[test]
+fn gpu_code_takes_a_marked_function_by_name() {
+    let marked =
+        "@gpu\nfunction f(a: f32): f32 { return a; }\nfunction p(a: f32): f32 { return a; }\n";
+    for (call, want) in [
+        ("gpuCode(p)", "`p` isn't marked `@gpu`"),
+        (
+            "gpuCode((a: f32): f32 => a)",
+            "takes the name of a function marked `@gpu`",
+        ),
+        (
+            "gpuCode()",
+            "takes the name of a `@gpu` function and the target's name",
+        ),
+        ("gpuCode(f, \"metal\")", "target is written `\"wgsl\"`"),
+        ("gpuCode<number>(f)", "leave the type argument out"),
+        ("gpuCode", "`gpuCode` can't be used as a value"),
+    ] {
+        let got = err(&format!("{marked}const c = {call};"));
+        assert!(got.contains(want), "{call}: {got}");
+    }
+    let got = err(&format!(
+        "{marked}function o(): void {{ const f = 1; gpuCode(f); }}"
+    ));
+    assert!(
+        got.contains("takes the name of a function marked `@gpu`"),
+        "{got}"
+    );
+}
+
+/// What each call of `gpuCode` in `p` gives, as velt/gpu's `gpuCodeOf` takes it, in the order of
+/// the functions they stand in.
+fn printed(p: &Program) -> Vec<String> {
+    fn walk(e: &Expr, p: &Program, out: &mut Vec<String>) {
+        if let ExprKind::Call { callee, args } = &e.kind {
+            if let (Callee::Def(d, _), Some(a)) = (callee, args.first()) {
+                let made = matches!(p.def(*d), Def::Fn(f) if f.name == "std/gpu/code::gpuCodeOf");
+                if let (true, ExprKind::Lit(Lit::Str(s))) = (made, &a.kind) {
+                    out.push(s.clone());
+                }
+            }
+            args.iter().for_each(|a| walk(a, p, out));
+        }
+        if let ExprKind::Field { base, .. } = &e.kind {
+            walk(base, p, out);
+        }
+    }
+    let mut out = vec![];
+    for d in &p.defs {
+        let Def::Fn(f) = d else { continue };
+        for s in &f.body.block.stmts {
+            match &s.kind {
+                StmtKind::Let { init: Some(e), .. } | StmtKind::Expr(e) => walk(e, p, &mut out),
+                StmtKind::Return(Some(e)) => walk(e, p, &mut out),
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+const BOUNCE: &str = "const LOSS: f32 = 0.5;\n\
+    function bounce(a: f32): f32 { return a < 0.0 ? -a * LOSS : a; }\n\
+    @gpu\nfunction step(x: f32[], i: u32): void { x[i] = bounce(x[i]); }\n\
+    function stepCode(): string { const c = gpuCode(step); return c.name; }\n";
+
+/// Another `bounce` in the program, a `gpuCode` before and one behind, and lines moved:
+/// the text of `step` stays the same to the byte.
+#[test]
+fn nothing_else_in_a_program_changes_a_text() {
+    let main = "function main() {}\n";
+    let alone = printed(&ok_src(&format!("{HEAD}{BOUNCE}{main}")));
+    let other = "class Other {\n  static bounce(a: f32): f32 { return a * 0.25; }\n\
+        \x20 static twice(a: f32): f32 { return Other.bounce(Other.bounce(a)); }\n}\n\
+        @gpu\nfunction early(x: f32[], i: u32): void { x[i] = Other.twice(x[i]); }\n\
+        function earlyCode(): string { const c = gpuCode(early); return c.name; }\n";
+    let late = "@gpu\nfunction late(y: f32[], i: u32): void { y[i] = bounce(y[i]) + LOSS; }\n\
+        function lateCode(): string { const c = gpuCode(late); return c.name; }\n";
+    let among = printed(&ok_src(&format!("{HEAD}{other}{BOUNCE}{late}{main}")));
+    assert_eq!((alone.len(), among.len()), (1, 3));
+    assert_eq!(alone[0], among[1]);
+    // One helper has one name wherever it is used; the other `bounce` has another.
+    let name = |text: &str| {
+        let at = text.find("fn bounce_").expect("the helper") + 3;
+        text[at..].split('(').next().expect("a name").to_string()
+    };
+    assert_eq!(name(&among[1]), name(&among[2]));
+    assert_ne!(name(&among[0]), name(&among[1]));
+}
+
+#[test]
+fn a_changed_helper_changes_the_names_that_use_it() {
+    let name = |src: &str| {
+        let got = printed(&ok_src(&format!("{HEAD}{src}function main() {{}}\n")));
+        got[0].split('\u{1}').nth(2).expect("a symbol").to_string()
+    };
+    let (now, then) = (name(BOUNCE), name(&BOUNCE.replace("0.5", "0.75")));
+    assert!(now.starts_with("step_") && now.len() == 11, "{now}");
+    assert_ne!(now, then);
+}
+
+#[test]
+fn a_function_gpu_code_takes_is_no_value() {
+    // As a value it could be called with one array for both, and `copy(a, b)` would be refused.
+    let src = "function copy(to: f32[], from: readonly f32[], i: u32): void { to[i] = from[i]; }\n\
+        @gpu\nfunction f(a: f32[], b: f32[], i: u32): void { copy(a, b, i); }\n\
+        function main() { const c = gpuCode(f); }\n";
+    assert_eq!(printed(&ok_src(&format!("{HEAD}{src}"))).len(), 1);
 }
