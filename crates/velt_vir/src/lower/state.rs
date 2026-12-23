@@ -59,8 +59,6 @@ pub(super) struct LInfo {
     /// A binding by reference whose object lives to the end of its scope: held by a count of its
     /// own, or by what it was read from (lent_read.rs `held_place`).
     pub(super) held: bool,
-    /// It holds no count of the object it refers to (lent_read.rs).
-    pub(super) uncounted: bool,
 }
 
 /// A pending drop obligation.

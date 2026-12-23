@@ -711,7 +711,6 @@ impl LInfo {
             steady: false,
             parted: false,
             held: false,
-            uncounted: false,
         }
     }
 }

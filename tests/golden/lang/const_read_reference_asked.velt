@@ -18,9 +18,19 @@ function churn(): number {
   return t;
 }
 
+function fill(b: Box, from: number, n: number): void {
+  const xs = b.items;
+  for (let i = 0; i < n; i++) xs.push(item(from + i));
+}
+
 function empty(b: Box): void {
   const xs = b.items;
   xs.length = 0;
+}
+
+function refill(b: Bag, i: number): void {
+  const xs = b.items;
+  xs.push(item(i));
 }
 
 function drain(b: Bag): void {
@@ -51,6 +61,48 @@ function fromClass(o: Bag): string {
   return `${r} ${xs.length}`;
 }
 
+// The name goes on to a function, which lends an element of it.
+function first(xs: Item[], run: () => void): string {
+  return after(xs[0], run);
+}
+
+function passedOn(o: Box): string {
+  const xs = o.items;
+  return `${first(xs, () => empty(box2))} ${xs.length}`;
+}
+
+function passedOnClass(o: Bag): string {
+  const xs = o.items;
+  return `${first(xs, () => drain(bag2))} ${xs.length}`;
+}
+
+class Reader {
+  read(xs: Item[], run: () => void): string {
+    return after(xs[0], run);
+  }
+}
+
+function byMethod(o: Box, r: Reader): string {
+  const xs = o.items;
+  return `${r.read(xs, () => empty(box2))} ${xs.length}`;
+}
+
+function byClosure(o: Box): string {
+  const xs = o.items;
+  const read = (ys: Item[], run: () => void) => after(ys[0], run);
+  return `${read(xs, () => empty(box2))} ${xs.length}`;
+}
+
+function byReduce(o: Box): string {
+  const xs = o.items;
+  const all = xs.reduce((s, x, i) => {
+    if (i === 0) empty(box2);
+    churn();
+    return `${s}${x.a} ${x.b};`;
+  }, "");
+  return `${all} ${xs.length}`;
+}
+
 function spread(h: Holder): string {
   const m = h.m;
   const copy = { ...m };
@@ -64,6 +116,16 @@ function main() {
   console.log(box === box2, bag === bag2, box.items === box2.items);
   console.log(fromObject(box));
   console.log(fromClass(bag));
+  fill(box, 3, 1);
+  console.log(passedOn(box));
+  refill(bag, 4);
+  console.log(passedOnClass(bag));
+  fill(box, 5, 1);
+  console.log(byMethod(box, new Reader()));
+  fill(box, 6, 1);
+  console.log(byClosure(box));
+  fill(box, 7, 2);
+  console.log(byReduce(box));
   const h: Holder = { m: { x: 1 }, n: 1 };
   const h2 = h;
   console.log(h === h2, spread(h));

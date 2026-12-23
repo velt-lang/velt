@@ -15,9 +15,12 @@
 //!   (replaceable.rs). So not in a constructor, nor in a function that suspends: one started
 //!   with an unfinished `this` goes on after the constructor did.
 //!
-//! The object's count then leaves `p` out. Code that asks for it must not take `p`'s object for
-//! one nothing else reaches: a function that asks for a variable's (`isUnique`, a `using`) reads
-//! that one with a count, and an element lent out of `p` is shared (`unique_array_elem`).
+//! The object's count then leaves `p` out, so `p` must be nothing whose count is asked for. An
+//! array's is: 1 means that no other name of it exists, and an element is then lent to a call
+//! without a count (`unique_array_elem`), here or in a function `p` is passed to. So an array is
+//! always counted. An object's is asked for by `isUnique` and the cleanup of a `using`, of a
+//! variable, which then counts (`flags.rs`), or of a value the asking code owns, which has a
+//! count of its own.
 //!
 //! What the read tells the boxing pass stays the same: the object still has two names, so its
 //! type is counted when they are compared, and a part taken out of `p` is a share.
@@ -66,7 +69,6 @@ impl FnLower<'_, '_> {
             _ => self.expr(place),
         };
         self.info[local.0 as usize].droppable = false;
-        self.info[local.0 as usize].uncounted = true;
         if self.dead() {
             return;
         }
@@ -102,14 +104,14 @@ impl FnLower<'_, '_> {
         object && whole && own && !bound && !self.frozen_root(place) && self.never_reassigned(place)
     }
 
-    /// Is `ty` an object, an array or one of them or null, held as one pointer? One an `RwLock`
-    /// guards keeps the counts of read mode (rc.rs).
+    /// Is `ty` an object, or an object or null, held as one pointer? Not an array (module docs),
+    /// nor what an `RwLock` guards, which keeps the counts of read mode (rc.rs).
     fn lendable(&mut self, ty: TyId) -> bool {
         let object = match self.cx.kind(ty) {
             TyKind::Option(inner, _) => inner,
             _ => ty,
         };
-        let kind = matches!(self.cx.kind(object), TyKind::Adt(..) | TyKind::Array(_));
+        let kind = matches!(self.cx.kind(object), TyKind::Adt(..));
         kind && self.cx.ty(ty) == Ty::Ptr && !self.cx.lock_counted(object)
     }
 

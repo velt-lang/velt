@@ -312,7 +312,6 @@ impl FnLower<'_, '_> {
         if !self.cx.boxed(aty)
             || self.cx.lock_counted(aty)
             || self.info[l.0 as usize].in_cell
-            || self.info[l.0 as usize].uncounted
             || !matches!(vt, Ty::Agg(_))
             || self.cx.share_kind(ty) == ShareKind::Plain
         {
