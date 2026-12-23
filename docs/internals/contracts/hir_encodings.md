@@ -317,9 +317,17 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   class instance (`LetPat` binding by `UseMode::Borrow`, `const cur = queue[head]`) is marked
   too when the rest of its block writes no field or element of a non-scalar type and runs no
   code of the program, in a function without closures: lowering then takes no share of it even
-  through a counted object or array. The check reads the whole function (a `let`) or the rest
-  of the block (a `const`): one call anywhere in it, a `console.log` included, leaves every
-  variable counted.
+  through a counted object or array. So are the names a pattern of a `const` or of a `for...of`
+  binds by `UseMode::Borrow` (`const { name, list } = CFG`), of any type, when the rest of the block
+  or the body also writes no string and grows no array of non-scalars; otherwise lowering gives each
+  name a share of its own, unless it can prove that nothing writes a field on the way to its part:
+  no code of the program does once others may see the object, or neither the function (the body of
+  the loop) nor what it calls does; code it can't see through may write anything (`velt_vir`
+  `lower/replaceable.rs`, `ctor_writes.rs`). A binding by `UseMode::BorrowMut` is one whose part of
+  the value the rest of its block may change through the value itself (`const { name } = o; o.name =
+  v`, `ownership/exclusive/pattern_borrow.rs`): it refers to a share of its own. The check reads the
+  whole function (a `let`) or the rest of the block (a `const`): one call anywhere in it, a
+  `console.log` included, leaves every variable counted.
 - `for...of` over an iterable (a type with `[Symbol.iterator]()`, docs/internals/design/
   iteration.md) has no HIR form of its own: sema emits a `Block` with `let <iterator@N> =
   src[Symbol.iterator]()`, a `<open@N>` flag and a `Try { finally }` around a `While` that calls

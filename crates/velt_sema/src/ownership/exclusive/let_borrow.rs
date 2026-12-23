@@ -20,7 +20,7 @@ use super::intrinsic_code::{runs_program_code, Code};
 use super::iteration::contains;
 use super::stores::{primitive, Path, Stores};
 use super::this_alias;
-use super::uses::{Access, Collector, Place, Proj, Use};
+use super::uses::{inner_aliases, Access, Collector, Place, Proj, Use};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Check every by-reference `const` in function body `body` (nested blocks included).
@@ -54,7 +54,16 @@ impl Lets<'_, '_, '_> {
     fn scan(&mut self, b: &mut Block) {
         for i in 0..b.stmts.len() {
             let (head, rest) = b.stmts.split_at_mut(i + 1);
-            let value = b.value.as_deref_mut();
+            let mut value = b.value.as_deref_mut();
+            super::pattern_borrow::mark_changed(
+                self.col,
+                self.locals,
+                self.shared,
+                &mut head[i],
+                rest,
+                value.as_deref_mut(),
+                self.out,
+            );
             if let Some((d, by_value)) = check_let(self.col, self.locals, &mut head[i], rest, value)
             {
                 match share_binding(&mut head[i], self.shared, by_value) {
@@ -102,7 +111,7 @@ impl VisitMut for Lets<'_, '_, '_> {
 
 /// The first change of the place `s` (a by-reference `const`) borrows, in the statements after it,
 /// and whether only a function value can make it (`changed_by_function_value`).
-fn check_let(
+pub(super) fn check_let(
     col: &Collector,
     locals: &[LocalDef],
     s: &mut Stmt,
@@ -130,6 +139,15 @@ fn check_let(
             (d, false)
         });
     }
+    // A write through a name the statements bind by reference (`const it = s.inner; it.name = …`)
+    // is one of what it refers to.
+    let aliases = inner_aliases(col, rest.iter());
+    let named = aliases.as_ref().map(|aliases| Collector {
+        aliases,
+        names: true,
+        ..*col
+    });
+    let col = named.as_ref().unwrap_or(col);
     let mut value = value;
     col.nested_stmts(rest, value.as_deref_mut(), &mut uses);
     // The arguments that are places, read (`S(q)` gives `q` to a `q: T` it only reads), are
@@ -187,7 +205,11 @@ fn check_let(
             && place.proj.starts_with(&u.place.proj)
             && place.proj.last() == Some(&Proj::Index)
     };
+    // What is done to another name of the place (`const v = xs[0]; const w = xs[1]; f(w)`) leaves
+    // the value in it: only something above the place can replace that.
+    let other_name = |u: &Use| u.named && u.place.proj.len() >= place.proj.len();
     let changes = |u: &Use| match u.access {
+        _ if other_name(u) => false,
         Access::Shared => read_replaced(u),
         _ if pushed_beside(u) => false,
         _ => contains(&u.place, &place) || beside(u),
@@ -270,6 +292,7 @@ fn call_arg_stores(
                     capture: None,
                     identity: false,
                     inside: false,
+                    named: self.0.is_name(x),
                     grows: false,
                 });
             }
@@ -618,6 +641,7 @@ impl ValueCalls<'_, '_, '_> {
                 capture: None,
                 identity: false,
                 inside: false,
+                named: false,
                 grows: false,
             });
         }
