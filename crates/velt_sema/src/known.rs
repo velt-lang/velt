@@ -199,7 +199,9 @@ impl Ctx<'_> {
     /// the program would do something else than it says (#5593).
     pub(crate) fn report_missing_hooks(&mut self) {
         for name in self.missing_hooks.clone() {
-            let hook = velt_common::std_hooks::HOOKS.iter().find(|h| h.name == name);
+            let hook = velt_common::std_hooks::HOOKS
+                .iter()
+                .find(|h| h.name == name);
             let Some(msg) = hook.map(missing_hook) else {
                 continue;
             };

@@ -24,6 +24,26 @@ use std::sync::Mutex;
 /// the test checks: the side that builds, the first function or layout whose VIR differs, the
 /// first diagnostic message that differs (nothing that depends on the OS).
 const KNOWN: &[(&str, Kind)] = &[
+    // A function given to a `() => Promise<string>` parameter through `any` may reject with
+    // anything (`Ctx::seed_dynamic_rejection`). A check without variables does not see it when
+    // no function of the program throws, so it has the narrower promise type and no wrapper
+    // that gives a promise the other error type: #5593.
+    (
+        "golden/lang/any_call_defaults_shapes.velt",
+        Kind::Vir("fn wrapper env"),
+    ),
+    // The same VIR, found a round later: #5593.
+    ("golden/lang/any_call_in_typed_closure.velt", Kind::Rounds),
+    // The two object types whose `next` is read through `any` are met in the other order, so
+    // the arms of that read are too. The same types, tests and output (#2602).
+    (
+        "golden/lang/any_literal_chain.velt",
+        Kind::Vir("_Ganyget_116_7b_20next_3a_20dyn_20std_2fprelude_2fdynamic_3a_3aany_3b_20step_3a_20fn_28_29_20_3d_3e_20f64_20throws_20never_20_7d"),
+    ),
+    (
+        "golden/lang/any_method_named_record.velt",
+        Kind::Vir("fn wrapper env"),
+    ),
     (
         "golden/lang/ctor_value_identity.velt",
         Kind::Vir(" new (f64) => A }"),
@@ -86,9 +106,12 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/errors/http_server/http_handler_code_on_write.velt",
         Kind::Rounds,
     ),
+    // The promise `run` makes can't reject: with variables that is known, so the handler given to
+    // its `catch` stays as it is; without them the handler gets a wrapper that takes any error,
+    // and the code to print one comes along. It never runs (the output is the same).
     (
         "golden/lang/fewer_param_hiding_generic_cast.velt",
-        Kind::Vir("_V4read_T3f64"),
+        Kind::Vir("option"),
     ),
     (
         "golden/lang/generator_default_typed_value.velt",
@@ -120,14 +143,10 @@ const KNOWN: &[(&str, Kind)] = &[
     // variable, so `seed_generic_sites` checks the program again with the solved sets written in
     // (`FnSites::fallback`); without them the set is known in the first round (#4831, #4836).
     ("golden/lang/fn_type_decided_rest.velt", Kind::Rounds),
-    // The hints a check keeps for the next one (what a function in a recursion throws, what a
-    // slot of an interface throws: `throws::hints`) are keyed by `DefId`, checked against the
-    // def's span. With variables, the second check interns one more error union (`never |
-    // TypeError`, a variable's) before the program's closures are made, so their `DefId`s move
-    // by one, the hints of the first check are not found, and are added again: a third check.
-    // The VIR is the same (#4932).
+    // With variables the set of a function type written without `throws` grows after the first
+    // check, so there is a second one (#2602). The VIR is the same.
     (
-        "golden/std/http_server/handler_known_gap_store_by_key.velt",
+        "golden/lang/overload_tried_closure_reused.velt",
         Kind::Rounds,
     ),
     ("golden/lang/generic_fn_values_instances.velt", Kind::Rounds),
