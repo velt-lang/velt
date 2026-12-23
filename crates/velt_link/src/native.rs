@@ -60,6 +60,13 @@ pub(crate) fn static_objects(native: &[NativeLink]) -> impl Iterator<Item = OsSt
         .map(OsString::from)
 }
 
+/// Whether an ELF program records all its C libraries, needed or not: a shared library of
+/// `native` doesn't name the system libraries it calls itself (`links` in a manifest), and the
+/// linker, asked for the needed ones only, looks at the program's own calls.
+pub(crate) fn records_all(native: &[NativeLink]) -> bool {
+    native.iter().any(|n| n.static_obj.is_none())
+}
+
 /// The C libraries of `declare c` functions (`c_libs`) beyond `covered`, each once.
 pub(crate) fn c_lib_args(c_libs: &[String], covered: &[&str]) -> Vec<OsString> {
     let covered = lib_units(covered.iter().copied());
@@ -149,6 +156,33 @@ mod tests {
         // package's library is linked whether or not it looks needed.
         assert!(a.contains(&"-lgcc_s".to_string()) && !a.contains(&"-static-libgcc".to_string()));
         assert!(pos("-lvelt_c_b__y") < pos("-Wl,--as-needed"));
+
+        // The system libraries that shared library calls are recorded, whether or not the
+        // program calls them; with static ones only, just the needed.
+        let c_libs = ["-lz".to_string(), "-ldl".to_string()];
+        let linux = |native: &[NativeLink]| -> Vec<String> {
+            let req = LinkRequest {
+                target: req.target,
+                objects: &objs,
+                runtime_lib: req.runtime_lib,
+                output: req.output,
+                release: false,
+                native,
+                c_libs: &c_libs,
+            };
+            let args = unix_args(&req, TargetOs::Linux);
+            args.iter()
+                .map(|s| s.to_string_lossy().into_owned())
+                .collect()
+        };
+        let first = |a: &[String], s: &str| a.iter().position(|x| x == s).unwrap();
+        let a = linux(&native);
+        for lib in ["-lz", "-ldl"] {
+            assert!(first(&a, "-Wl,--no-as-needed") < first(&a, lib));
+            assert!(first(&a, lib) < first(&a, "-Wl,--as-needed"));
+        }
+        let a = linux(&native[..1]);
+        assert!(first(&a, "-Wl,--as-needed") < first(&a, "-lz"));
 
         let dll = [NativeLink {
             shared: PathBuf::from("C:/c/b/b.dll"),

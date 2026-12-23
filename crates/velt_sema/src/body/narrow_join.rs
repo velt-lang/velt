@@ -1,7 +1,7 @@
 //! Joining narrowing facts (`narrow.rs`): what holds where either of two conditions does, for
 //! `||`'s true branch and `&&`'s false branch.
 
-use super::literal_facts::join_literals;
+use super::narrow::literal_facts::join_literals;
 use super::narrow::Fact;
 use super::FnCx;
 use crate::hir::{LocalId, TyId};

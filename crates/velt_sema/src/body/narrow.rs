@@ -13,6 +13,9 @@ use velt_syntax::ast;
 use super::FnCx;
 use crate::hir::{DefId, LocalId, Nothing, TyId};
 
+#[path = "literal_facts.rs"]
+pub(crate) mod literal_facts;
+
 /// What a condition establishes about a local.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Fact {
@@ -416,7 +419,16 @@ impl FnCx<'_, '_> {
             let pred = |cx: &crate::ctx::Ctx, t: TyId| cx.ty.promise_payload(t).is_some();
             return self.split_facts(l, nullable, u, &pred, false);
         }
+        if self.is_function_ctor(ty) {
+            return self.typeof_facts(e, "function");
+        }
         match self.instanceof_class_quiet(ty) {
+            Some(class) if self.cx.is_object_class(class) => {
+                let Some((l, nullable, u)) = self.local_with_members(e) else {
+                    return (vec![], vec![]);
+                };
+                self.split_facts(l, nullable, u, &|cx, t| cx.is_object_ty(t), false)
+            }
             Some(class) => self.class_facts(e, class),
             None => self.dom_or_ctor_facts(e, ty),
         }
@@ -438,8 +450,11 @@ impl FnCx<'_, '_> {
             if let Some(token) = self.nullable_instance_field(e, class) {
                 return (vec![Fact::NonNull(token)], vec![]);
             }
-            self.note_mutable_test(e);
-            return (vec![], vec![]);
+            let facts = self.union_instance_field(e, class);
+            if !facts.as_ref().is_some_and(|(_, whole)| *whole) {
+                self.note_mutable_test(e);
+            }
+            return facts.map(|(f, _)| f).unwrap_or_default();
         };
         let members = self.cx.union_members(u);
         let parts = members.clone().unwrap_or_else(|| vec![u]);

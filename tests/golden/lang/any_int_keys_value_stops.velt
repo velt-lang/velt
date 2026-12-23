@@ -1,0 +1,5 @@
+// `set` through `any` of a value that is not an integer on a `Map` of `i32` values stops instead of
+// storing it as `2` (#5563; JavaScript keeps `2.5`).
+const m: any = new Map<string, i32>();
+m.set("k", 2.5);
+console.log(m.get("k"));
