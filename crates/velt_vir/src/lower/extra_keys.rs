@@ -62,7 +62,7 @@ impl Cx<'_> {
         }
         // In a program with proxies an object converted to a proxiable type is a view of it
         // (any_view.rs), which has every key: only a record's fill (any_record.rs) builds one.
-        if self.boxing.proxies_anywhere && self.proxiable(t) && !self.hir.record_fills {
+        if self.boxing.proxies_anywhere.get() && self.proxiable(t) && !self.hir.record_fills {
             return None;
         }
         self.extras_ty()
@@ -273,7 +273,7 @@ impl FnLower<'_, '_> {
         // Whether the source has the key is asked with `in`, whose tables a program that never
         // writes `in` has no other use for: there a read takes `undefined` for no key, which
         // reads the same but for a key named as one of `Object.prototype`'s.
-        let ask_has = value.is_none() || self.cx.boxing.any_has;
+        let ask_has = value.is_none() || self.cx.boxing.any_has.get();
         let k = |key| ty::Str::arg(Operand::Copy(Place::local(key)));
         // In the source object itself (extra_tags.rs).
         let looked = self.new_block();

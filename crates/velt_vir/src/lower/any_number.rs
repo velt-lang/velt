@@ -326,26 +326,26 @@ impl FnLower<'_, '_> {
         self.terminate(Terminator::Return(r));
     }
 
+    /// Is `kept`, the `f64` number `f` as the integer type `ty`, `f`? (`-0` is `0`.) Past the top a
+    /// 64-bit integer saturates to a value that reads back as `f`.
+    pub(super) fn float_kept(&mut self, f: &Operand, kept: &Operand, ty: TyId) -> Operand {
+        let back = self.rvalue_temp(Ty::F64, Rvalue::Cast(kept.clone(), Ty::F64));
+        let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, back, f.clone()));
+        let top = match self.cx.ty(ty) {
+            Ty::I64 => 9_223_372_036_854_775_808.0,
+            Ty::U64 => 18_446_744_073_709_551_616.0,
+            _ => return same,
+        };
+        let top = Operand::Const(Const::Float(top), Ty::F64);
+        let under = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, f.clone(), top));
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, same, under))
+    }
+
     /// Stops unless `kept`, the `f64` number `f` as the integer type `ty`, is `f`. Past the top
     /// a 64-bit integer saturates to a value that reads back as `f`, and an integer has no `-0`
     /// (an argument's `-0` is `0` when `neg_zero`).
     fn any_write_keeps_float(&mut self, f: &Operand, kept: &Operand, ty: TyId, neg_zero: bool) {
-        let vt = self.cx.ty(ty);
-        let back = self.rvalue_temp(Ty::F64, Rvalue::Cast(kept.clone(), Ty::F64));
-        let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, back, f.clone()));
-        let limit = match vt {
-            Ty::I64 => Some(9_223_372_036_854_775_808.0),
-            Ty::U64 => Some(18_446_744_073_709_551_616.0),
-            _ => None,
-        };
-        let ok = match limit {
-            Some(top) => {
-                let top = Operand::Const(Const::Float(top), Ty::F64);
-                let under = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, f.clone(), top));
-                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, same, under))
-            }
-            None => same,
-        };
+        let ok = self.float_kept(f, kept, ty);
         if neg_zero {
             return self.any_write_fits(ok, ty);
         }
