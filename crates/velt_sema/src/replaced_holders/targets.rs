@@ -7,6 +7,10 @@
 //! program writes and names twice is (velt_vir `boxing`): lowering holds the tuple or object the
 //! target named, writes into it and gives it back. Of a type with type parameters, lowering counts
 //! each instance it makes.
+//!
+//! A class object is held by its pointer, which stays good while its array moves it, but one that
+//! nothing else names is dropped with an element taken out (`xs[1].s = xs.pop()!.s`, #5688). Its
+//! class is counted where the value may move an element the target is reached through.
 
 use velt_common::Span;
 
@@ -14,7 +18,7 @@ use super::effects_of;
 use super::{adt_kind, contains_itself, field_keys, field_name, has_params, is_class, text};
 use super::{Candidate, Layer, Scan};
 use crate::ctx::Ctx;
-use crate::hir::{AdtKind, Callee, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
+use crate::hir::{AdtKind, Callee, Expr, ExprKind as E, Intrinsic, TyKind};
 
 /// The assignment `place op= value` as a [`Candidate`], when its target lies in an object
 /// literal read as a field of another value and the right-hand side may run code.
@@ -58,12 +62,16 @@ pub(super) fn candidate(
     })
 }
 
-/// Is `t` a tuple or an object literal's type, and may evaluating `value`, assigned to a part of
-/// one, run code or assign a variable?
-pub(super) fn may_be_counted(cx: &Ctx, t: TyId, value: &Expr) -> bool {
-    let inline = match cx.ty.kind(t) {
+/// Is `base` a tuple, an object literal or a class object reached through an element, and may
+/// evaluating `value`, assigned to a part of it, run code or assign a variable?
+pub(super) fn may_be_counted(cx: &Ctx, base: &Expr, value: &Expr) -> bool {
+    let inline = match cx.ty.kind(base.ty) {
         TyKind::Tuple(_) => true,
-        TyKind::Adt(d, _) => adt_kind(cx, *d) == Some(AdtKind::Anon),
+        TyKind::Adt(d, _) => match adt_kind(cx, *d) {
+            Some(AdtKind::Anon) => true,
+            Some(AdtKind::Class) => !elements(cx, base).is_empty(),
+            _ => false,
+        },
         _ => false,
     };
     let mut runs = false;
@@ -74,6 +82,7 @@ pub(super) fn may_be_counted(cx: &Ctx, t: TyId, value: &Expr) -> bool {
                     Callee::Intrinsic(i) => {
                         matches!(i, Intrinsic::Yield | Intrinsic::YieldDelegate)
                             || crate::effects::runs_user_code(*i)
+                            || super::effects::moves_elements(*i)
                     }
                     _ => true,
                 },
@@ -96,10 +105,11 @@ pub(super) fn counted_candidate(
     let E::Field { base, .. } = &place.kind else {
         return None;
     };
-    if !may_be_counted(scan.cx, base.ty, value) {
+    if !may_be_counted(scan.cx, base, value) {
         return None;
     }
-    if let TyKind::Adt(d, _) = scan.cx.ty.kind(base.ty) {
+    let class = is_class(scan.cx, base.ty);
+    if let (TyKind::Adt(d, _), false) = (scan.cx.ty.kind(base.ty), class) {
         // One held in a field is an error or pinned ([`candidate`]).
         if contains_itself(scan.cx, *d) || matches!(unnarrowed(base).kind, E::Field { .. }) {
             return None;
@@ -120,7 +130,10 @@ pub(super) fn counted_candidate(
         return None;
     }
     let mut path = Vec::new();
-    holders(scan, base, &mut path, true);
+    match class {
+        true => path = elements(scan.cx, base),
+        false => holders(scan, base, &mut path, true),
+    }
     path.iter_mut().for_each(|l| l.counted = true);
     Some(Candidate {
         span,
@@ -132,6 +145,30 @@ pub(super) fn counted_candidate(
         target_text: String::new(),
         counted: Some(base.ty),
     })
+}
+
+/// The array elements `e` is reached through, of which only a move matters: one assigned over
+/// drops the old object, which nothing can look at again.
+fn elements(cx: &Ctx, mut e: &Expr) -> Vec<Layer> {
+    let mut out = Vec::new();
+    loop {
+        match &unnarrowed(e).kind {
+            E::Field { base, .. } => e = base,
+            E::Index { base, .. } => {
+                let ty = unnarrowed(e).ty;
+                out.push(Layer {
+                    ty,
+                    field: None,
+                    generic: has_params(cx, ty),
+                    local: None,
+                    counted: false,
+                    moved_only: true,
+                });
+                e = base;
+            }
+            _ => return out,
+        }
+    }
 }
 
 /// The places `e` is stored in, into `path`: its own and the holders above, up to a class object
@@ -183,6 +220,7 @@ fn peel<'e>(cx: &Ctx, mut e: &'e Expr, path: &mut Vec<Layer>) -> &'e Expr {
             generic: has_params(cx, e.ty),
             local: None,
             counted: false,
+            moved_only: false,
         });
         match &e.kind {
             E::UnwrapSome(x, _) | E::Downcast(x) | E::UnwrapVariant { expr: x, .. } => e = x,

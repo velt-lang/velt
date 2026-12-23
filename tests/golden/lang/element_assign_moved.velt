@@ -1,0 +1,200 @@
+// The value of an assignment into an array's element takes that element out of the array or moves
+// it (`shift`, `splice`, `reverse`, …): the write goes to the tuple or object the target named, as
+// in JavaScript, not to the one that is in its place afterwards (#5688).
+// Node twin: element_assign_moved.mjs.
+type Row = [number, string];
+type Obj = { n: number; s: string };
+
+function rows(): Row[] {
+  return [
+    [1, "a"],
+    [2, "b"],
+  ];
+}
+
+function objs(): Obj[] {
+  return [
+    { n: 1, s: "a" },
+    { n: 2, s: "b" },
+  ];
+}
+
+const xs = rows();
+const f = (): string => {
+  xs.shift();
+  return "q";
+};
+xs[0][1] = f();
+console.log(xs);
+
+const kept = rows();
+const first = kept[0];
+const g = (): string => {
+  kept.reverse();
+  return "q";
+};
+kept[0][1] = g();
+console.log(kept, first);
+
+const spliced = rows();
+spliced[0][0] = spliced.splice(0, 1).length + 10;
+console.log(spliced);
+
+const popped = rows();
+popped[1][1] = popped.pop()![1] + "!";
+console.log(popped);
+
+const emptied = rows();
+const h = (): number => {
+  emptied.length = 0;
+  emptied.push([7, "new"]);
+  return 5;
+};
+emptied[0][0] += h();
+console.log(emptied);
+
+const os = objs();
+const shiftObj = (): string => {
+  os.shift();
+  return "q";
+};
+os[0].s = shiftObj();
+console.log(os);
+const sorted = objs();
+const sort = (): number => {
+  sorted.sort((a, b) => b.n - a.n);
+  return 9;
+};
+sorted[0].n = sort();
+console.log(sorted);
+const filled = objs();
+const fill = (): number => {
+  filled.fill({ n: 3, s: "f" });
+  return 9;
+};
+filled[1].n = fill();
+console.log(filled[0], filled[1]);
+
+const deep: [Row, number][] = [
+  [[1, "a"], 1],
+  [[2, "b"], 2],
+];
+const shiftDeep = (): string => {
+  deep.shift();
+  return "q";
+};
+deep[0][0][1] = shiftDeep();
+console.log(deep);
+
+function moved<T>(ys: [T, number][], change: (zs: [T, number][]) => void): [T, number][] {
+  const v = (): number => {
+    change(ys);
+    return 8;
+  };
+  ys[0][1] = v();
+  return ys;
+}
+
+console.log(
+  moved(
+    [
+      ["a", 1],
+      ["b", 2],
+    ],
+    (zs) => {
+      zs.shift();
+    },
+  ),
+);
+console.log(
+  moved(
+    [
+      [1, 1],
+      [2, 2],
+    ],
+    (zs) => {
+      zs.reverse();
+    },
+  ),
+);
+
+class Queue {
+  items: Row[] = rows();
+  take(): string {
+    this.items.shift();
+    return "taken";
+  }
+  run(): Row[] {
+    this.items[0][1] = this.take();
+    return this.items;
+  }
+}
+
+console.log(new Queue().run());
+
+// Nothing is moved: the element itself is written.
+const plain = rows();
+const count = (): number => plain.length;
+plain[1][0] = count();
+console.log(plain);
+
+// Class objects that nothing else refers to.
+class Item {
+  s: string;
+  n = 0;
+  pos: Pos = new Pos();
+  constructor(s: string) {
+    this.s = s;
+  }
+}
+
+class Pos {
+  x = 1;
+}
+
+const items = (): Item[] => [new Item("a"), new Item("b"), new Item("c")];
+const text = (xs: Item[]) => xs.map((x) => `${x.s}${x.n}${x.pos.x}`).join(" ");
+
+const left = items();
+left[2].s = left.pop()!.s + "!";
+console.log(text(left));
+const mirrored = items();
+mirrored[0].s = (mirrored.reverse(), "v");
+console.log(text(mirrored));
+const queue = items();
+const drop = (): number => {
+  queue.shift();
+  return 7;
+};
+queue[0].n = drop();
+queue[1].n += drop();
+queue[0].s += `${drop()}`;
+console.log(text(queue));
+const places = items();
+places[2].pos.x = (places.pop(), 5);
+places[0].pos.x = (places.reverse(), 6);
+console.log(text(places));
+const table: Item[][] = [items(), [new Item("z")]];
+table[0][0].s = (table.reverse(), "g");
+table[1][1].s = (table.pop(), "gone");
+console.log(table.map(text).join(" | "));
+const links: [number, Item][] = [
+  [1, new Item("p")],
+  [2, new Item("q")],
+];
+links[0][1].s = (links.reverse(), "r");
+console.log(links.map(([k, x]) => k + x.s).join(" "));
+
+class Shop {
+  list: Item[] = items();
+  sell(): string {
+    return this.list.splice(0, 1)[0].s;
+  }
+  run(): string {
+    this.list[0].s = this.sell() + "2";
+    this.list[1].s = this.sell() + "3";
+    return text(this.list);
+  }
+}
+
+console.log(new Shop().run());

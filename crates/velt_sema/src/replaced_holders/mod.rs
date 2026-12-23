@@ -95,6 +95,8 @@ struct Layer {
     local: Option<LocalId>,
     /// Of a [`Candidate::counted`].
     counted: bool,
+    /// Only moving it in its array, or taking it out, matters (targets.rs `elements`).
+    moved_only: bool,
 }
 
 /// One assignment whose target lies in an inline object literal.
@@ -110,7 +112,8 @@ struct Candidate {
     holder_text: String,
     parent_text: String,
     target_text: String,
-    /// The target lies in a tuple or an object of this type, which is counted instead of reported.
+    /// The target lies in a tuple, an object literal or a class object of this type, which is
+    /// counted instead of reported.
     counted: Option<TyId>,
 }
 
@@ -136,6 +139,9 @@ struct Effects {
     loose: FxHashSet<LooseKey>,
     /// Types of the fields it assigns whose type mentions a type parameter.
     generic: Vec<TyId>,
+    /// Types of the array elements it moves or takes out (`shift`, `reverse`, #5688), or assigns
+    /// where the type mentions a type parameter (`fill`): asked of a [`Layer::counted`] only.
+    moved: Vec<TyId>,
     /// Functions it calls directly (`new` calls the constructor, an interface call each
     /// implementation), the callbacks written in the arguments of its calls and the functions
     /// its constants hold, called or passed.
@@ -393,7 +399,7 @@ fn any_candidate(cx: &mut Ctx) -> bool {
         visit::exprs(&f.body.block, &mut |e: &Expr| {
             if let E::Assign { place, value } | E::CompoundAssign { place, value, .. } = &e.kind {
                 if let E::Field { base, .. } = &place.kind {
-                    found |= !std && may_be_counted(cx, base.ty, value);
+                    found |= !std && may_be_counted(cx, base, value);
                     found |= matches!(cx.ty.kind(base.ty), &TyKind::Adt(d, _)
                         if adt_kind(cx, d) == Some(AdtKind::Anon))
                         && matches!(unnarrowed(base).kind, E::Field { .. });
