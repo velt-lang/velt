@@ -1,6 +1,7 @@
 // The elements of a cast array, record or tuple are the objects themselves where a write may
 // reach one (#5879), by whatever way: a result, a parameter, a module variable, a closure, a
-// field, a `Map`, a pattern, an `any`; and an object within one.
+// field, a `Map`, a pattern, a generator, an
+// `any`; and an object within one.
 interface User {
   name: string;
   age: number;
@@ -57,6 +58,7 @@ q.age += 1;
 console.log(rows.map((r) => r.age).join());
 
 type Row = { o: { k: number }; n: number };
+
 const src: any = [
   { o: { k: 1, z: 2 }, n: 1, x: "q" },
   { o: { k: 3, z: 4 }, n: 2, x: "r" },
@@ -90,3 +92,27 @@ const pair: any = [{ n: 1, o: { k: 1 }, x: 2 }, "s"];
 const [head] = pair as [Row, string];
 head.n = 8;
 console.log(record.a.n, pair[0].n);
+
+// Through a generator, and after an array of other objects took one in.
+function* each(): Generator<Row> {
+  yield (src as Row[])[0];
+}
+
+for (const r of each()) {
+  r.n = 50;
+}
+const mixed: Row[] = [{ n: 0, o: { k: 0 } }];
+const alias = mixed;
+alias.push((src as Row[])[1]);
+mixed[1].n = 60;
+
+class Held {
+  rows: Row[] = [];
+  last: Row | null = null;
+}
+
+const held = new Held();
+held.rows = src as Row[];
+held.last = held.rows[0];
+held.last.o.k = 5;
+console.log(JSON.stringify(src), mixed[0].n);

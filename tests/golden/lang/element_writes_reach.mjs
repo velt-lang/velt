@@ -114,3 +114,29 @@ const pair = [
 const [head] = pair;
 head.n = 8;
 console.log(record.a.n, pair[0].n);
+function* each() {
+    yield src[0];
+}
+for (const r of each()){
+    r.n = 50;
+}
+const mixed = [
+    {
+        n: 0,
+        o: {
+            k: 0
+        }
+    }
+];
+const alias = mixed;
+alias.push(src[1]);
+mixed[1].n = 60;
+class Held {
+    rows = [];
+    last = null;
+}
+const held = new Held();
+held.rows = src;
+held.last = held.rows[0];
+held.last.o.k = 5;
+console.log(JSON.stringify(src), mixed[0].n);

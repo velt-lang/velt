@@ -218,13 +218,20 @@ fn plain_objects_beside_a_view_are_written_without_any() {
     );
 }
 
-/// Reads the elements of cast arrays and writes other objects of their type: a parameter's, a
-/// class's own and a module variable's.
+/// Reads the elements of cast arrays, also through fields and callbacks, and writes other objects
+/// of their type: a parameter's, those a class, an object, an array and a `Map` hold beside them,
+/// and a callback's.
 const READS: &str = r#"interface User { name: string; age: number }
 class Store {
   list: User[] = [];
+  users: User[] = [];
+  me: User = { name: "me", age: 0 };
   bump(): void {
     for (const u of this.list) u.age += 1;
+    this.me.age += 1;
+  }
+  load(from: any): void {
+    this.users = from.rows as User[];
   }
 }
 const rows: { name: string; age: number; id: number }[] = [{ name: "a", age: 41, id: 1 }];
@@ -244,6 +251,20 @@ const store = new Store();
 store.list.push(me);
 store.bump();
 rows[0].age = 42;
+store.load(db);
+const state = { users: db.rows as User[], me };
+state.me.age = 7;
+const mine: User[] = [{ name: "m", age: 1 }];
+mine[0].age = 5;
+mine.push({ name: "n", age: 2 });
+mine.forEach((m) => {
+  m.age++;
+});
+const byName = new Map<string, User>();
+byName.set("a", mine[0]);
+byName.get("a")!.age = 9;
+const total = (us: User[]) => us.map((u) => u.age).reduce((a, b) => a + b, 0);
+console.log(total(store.users) + total(state.users) + total(mine));
 console.log(older(db.rows as User[]), (db.rows as User[])[0].age, me.age);
 "#;
 
