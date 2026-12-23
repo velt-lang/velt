@@ -8,6 +8,7 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use super::accessor_rmw::binary;
+use super::method_value::is_path;
 use super::ops::hir_binop;
 use super::setters::synth;
 use crate::body::{FnCx, Want};
@@ -25,14 +26,20 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Option<hir::Expr> {
         hir_binop(op)?;
-        let (token, cur) = self.narrowed_target(place, target)?;
+        let (token, cur) = match self.narrowed_target(place, target) {
+            Some((token, cur)) => (Some(token), cur.ty),
+            None if op == ast::BinaryOp::Add && self.missing_text(place, target) => {
+                (self.target_token(place, target), self.cx.ty.str_)
+            }
+            None => return None,
+        };
         let lty = place.ty;
         // `n += v` of a `T | null` gives a `T`, of a union any member.
         let hint = (self
             .cx
             .union_def(self.cx.ty.core(lty).unwrap_or(lty))
             .is_none())
-        .then_some(cur.ty);
+        .then_some(cur);
         let sum = binary(op, target.clone(), value.clone(), span);
         let r = self.expr(&sum, hint, Want::Move);
         if self.cx.ty.is_bottom(r.ty) {
@@ -44,7 +51,9 @@ impl FnCx<'_, '_> {
             self.check_capture_assign(l, target.span);
             self.unnarrow(l);
         }
-        self.narrow_to_assigned(token, lty, &r);
+        if let Some(token) = token {
+            self.narrow_to_assigned(token, lty, &r);
+        }
         let kind = H::Assign {
             place: Box::new(place.clone()),
             value: Box::new(self.held_rechecked(r)),
@@ -80,7 +89,7 @@ impl FnCx<'_, '_> {
             return Some(assign);
         }
         let read = match prefix {
-            true => self.expr(target, None, Want::Borrow),
+            true => self.payload_expr(target, None, Want::Borrow),
             false => old,
         };
         Some(self.update_value(assign, read, prefix, span))
@@ -98,11 +107,7 @@ impl FnCx<'_, '_> {
         if !unknown && self.cx.ty.core(lty).is_none() && self.cx.union_def(lty).is_none() {
             return None;
         }
-        let token = match place.kind {
-            H::Local(l, _) => l,
-            H::Field { .. } => self.existing_field_token(target)?,
-            _ => return None,
-        };
+        let token = self.target_token(place, target)?;
         let known = (self.f.scopes.iter()).any(|s| {
             s.narrowed.contains(&token)
                 || s.members.iter().any(|(x, _)| *x == token)
@@ -113,5 +118,25 @@ impl FnCx<'_, '_> {
         }
         let cur = self.payload_expr(target, None, Want::Borrow);
         (cur.ty != lty && !self.cx.ty.is_bottom(cur.ty)).then_some((token, cur))
+    }
+
+    /// The token of `target` (`place`): the variable itself, or that of a field path or a module
+    /// variable some test or assignment in this function made.
+    fn target_token(&mut self, place: &hir::Expr, target: &ast::Expr) -> Option<LocalId> {
+        match place.kind {
+            H::Local(l, _) => Some(l),
+            H::Field { .. } => self.existing_field_token(target),
+            H::Global(_) => self.existing_global_token(target),
+            _ => None,
+        }
+    }
+
+    /// Is `target`, to which `+=` appends, a variable or field path of type `string | null` or
+    /// `string | undefined`? A string appended to `null` gives `"nullz"`; `x + v` says whether `v`
+    /// can be.
+    fn missing_text(&mut self, place: &hir::Expr, target: &ast::Expr) -> bool {
+        matches!(place.kind, H::Local(..) | H::Global(_) | H::Field { .. })
+            && is_path(target)
+            && self.cx.ty.core(place.ty) == Some(self.cx.ty.str_)
     }
 }
