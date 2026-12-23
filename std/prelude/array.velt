@@ -391,7 +391,7 @@ extend<T> Array<T> {
   }
 
   /** New array with this array's elements followed by `other`'s. */
-  concat(other: T[]): T[] {
+  concat(other: readonly T[]): T[] {
     const out: T[] = arrayWithCapacity(this.length + other.length);
     for (let i: usize = 0; i < this.length; i++) {
       out.push(share(this[i]));
