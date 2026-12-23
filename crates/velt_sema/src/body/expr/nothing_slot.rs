@@ -78,7 +78,15 @@ impl FnCx<'_, '_> {
     /// type `T | undefined`.
     pub(super) fn with_arm_nothings(&mut self, e: &ast::Expr, target: TyId) -> TyId {
         let target = self.arms_base_class(e, target).unwrap_or(target);
-        let Some(n) = arm_nothings(e) else {
+        let written = target;
+        let target = self.with_falsy_operands(e, target);
+        let lit = arm_nothings(e);
+        if lit.is_none() && target == written {
+            return target;
+        }
+        // An arm whose own type has a nothing (`(c && m.get(k)) as T`) keeps it too.
+        let own = self.nothings_of_arms(e);
+        let Some(n) = lit.map_or(own, |n| Some(own.map_or(n, |o| n.join(o)))) else {
             return target;
         };
         // `(c ? undefined : undefined) as void`: a `void` is an `undefined`, nothing to rule out
@@ -97,6 +105,71 @@ impl FnCx<'_, '_> {
             (Some(m), Some(p)) => self.cx.ty.option_of(p, m.join(n)),
             _ => self.cx.ty.option_of(target, n),
         }
+    }
+
+    /// The nothings the types of `e`'s arms have, for a ternary, `??`, `||` or `&&` (whose left
+    /// side is its value only when falsy).
+    fn nothings_of_arms(&mut self, e: &ast::Expr) -> Option<Nothing> {
+        let (a, b) = match &e.kind {
+            ast::ExprKind::Paren(x) => return self.nothings_of_arms(x),
+            ast::ExprKind::Binary {
+                op: ast::BinaryOp::Nullish | ast::BinaryOp::Or,
+                rhs,
+                ..
+            } => return self.nothings_of_arm(rhs),
+            ast::ExprKind::Binary {
+                op: ast::BinaryOp::And,
+                lhs,
+                rhs,
+            } => (lhs, rhs),
+            ast::ExprKind::Cond { then, els, .. } => (then, els),
+            _ => return None,
+        };
+        match (self.nothings_of_arm(a), self.nothings_of_arm(b)) {
+            (Some(a), Some(b)) => Some(a.join(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    fn nothings_of_arm(&mut self, e: &ast::Expr) -> Option<Nothing> {
+        use ast::{BinaryOp as B, ExprKind as E};
+        match &super::object_builtins::strip_parens(e).kind {
+            E::Cond { .. }
+            | E::Binary {
+                op: B::Nullish | B::Or | B::And,
+                ..
+            } => self.nothings_of_arms(e),
+            _ => {
+                let t = self.remembered_type(e)?;
+                self.cx.ty.nothing_of(t)
+            }
+        }
+    }
+
+    /// The type to check `e` at in `e as target`: with the type of each left side of an `&&` that
+    /// `e` may give when it is falsy (the `false` of `(c && x) as T`), which the cast then rules
+    /// out (#6016).
+    fn with_falsy_operands(&mut self, e: &ast::Expr, target: TyId) -> TyId {
+        let mut operands = vec![];
+        falsy_operands(e, &mut operands);
+        let mut hint = target;
+        for x in operands {
+            if self.cx.dynamic(hint).is_some() || self.cx.ty.has_error(hint) {
+                return target;
+            }
+            let Some(t) = self.remembered_type(x) else {
+                continue;
+            };
+            // `"a" | ""` as the `string` it is.
+            let t = match self.string_literals(t) {
+                Some(_) => self.cx.ty.str_,
+                None => t,
+            };
+            if t == self.cx.ty.bool_ || t == self.cx.ty.str_ || self.cx.ty.is_numeric(t) {
+                hint = self.cx.union_of(&[hint, t], false, e.span);
+            }
+        }
+        hint
     }
 
     /// The base class an arm of `e` has in `e as Sub` (`(c ? base : undefined) as Sub`), which
@@ -384,6 +457,31 @@ impl FnCx<'_, '_> {
             return false;
         }
         matches!(self.cx.ty.kind(t), TyKind::FnPtr { .. } | TyKind::Array(_))
+    }
+}
+
+/// The left sides of the `&&`s whose value `e` may give: they are its value when falsy.
+fn falsy_operands<'e>(e: &'e ast::Expr, out: &mut Vec<&'e ast::Expr>) {
+    match &e.kind {
+        ast::ExprKind::Paren(x) => falsy_operands(x, out),
+        ast::ExprKind::Binary {
+            op: ast::BinaryOp::And,
+            lhs,
+            rhs,
+        } => {
+            out.push(lhs);
+            falsy_operands(rhs, out);
+        }
+        ast::ExprKind::Binary {
+            op: ast::BinaryOp::Nullish | ast::BinaryOp::Or,
+            rhs,
+            ..
+        } => falsy_operands(rhs, out),
+        ast::ExprKind::Cond { then, els, .. } => {
+            falsy_operands(then, out);
+            falsy_operands(els, out);
+        }
+        _ => {}
     }
 }
 
