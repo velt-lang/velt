@@ -530,12 +530,16 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   Their time of use is the sidecar's: the file keeps its size and time while it is cached. Limit
   `$VELT_BUILD_CACHE_SIZE` (`parse_size`: `500M`, `2G`, bytes; default 2 GiB) on the disk space
   the files take (allocated blocks), enforced when a command that compiled or checked and stored
-  entries ends: each adds what it stored to the count in `size` (bytes, under that file's lock), and
-  one that finds it past the limit, or the last collection (`gc-stamp`) more than an hour ago,
-  collects, under `gc.lock`: entries used least recently, and the files a kind keeps itself
-  (`<kind>/own/`, std's snapshots) by their modification time, go until 3/4 of it, packs with a
-  quarter unreferenced are rewritten, and other layout directories are removed. The count is then
-  what the collection found. The limit holds between builds: one that runs may go past it. The
+  entries ends: each adds what it stored to the count in `size` (bytes, and what the last collection
+  left, under that file's lock), and one that finds it past the limit, or the last collection
+  (`gc-stamp`) more than an hour ago, collects, under `gc.lock`: entries used least recently, and the
+  files a kind keeps itself (`<kind>/own/`, std's snapshots) by their modification time, which reading
+  them renews, go until 3/4 of it, packs with a quarter unreferenced are rewritten, and other layout
+  directories are removed. A file entry whose path was handed out in the last hour stays, as a build
+  may still link it; if such files alone are past the limit, the next collection is when the cache has
+  grown by a quarter of the limit, or an hour later. The count is then what the collection left; where
+  it can't be written, only the hourly look remains. The limit holds between builds: one that runs may
+  go past it. The
   directory must be writable only
   by trusted users: entries are used as they are. A hit refreshes its time of use
   when that is over an hour old. `-v` appends

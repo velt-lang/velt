@@ -10,12 +10,15 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
-use crate::{checksum, Key, TOUCH_EVERY};
+use crate::{checksum, Key, HANDED_OUT, TOUCH_EVERY};
 
 /// Bytes before the value: its length (8, little-endian), then its checksum (8).
 pub(crate) const HEADER: usize = 16;
+/// A path handed out marks its entry used when that is older than this: a small part of
+/// [`HANDED_OUT`], so a build gets nearly all of that time.
+const MARK_EVERY: Duration = Duration::from_secs(60);
 
 /// The file of `key` under `dir`.
 pub(crate) fn path(dir: &Path, key: &Key) -> PathBuf {
@@ -114,9 +117,38 @@ pub(crate) fn path_of(dir: &Path, key: &Key) -> Option<PathBuf> {
             return None;
         }
     }
+    // Its user reads the file only later (a linker, at the end of the build), so from here on it
+    // stays for [`HANDED_OUT`]. Marked under the lock a collection removes it under: gone by now,
+    // it is a miss. (No lock: a cache that can't be written, which nothing is collected from.)
     let side = sidecar(&path);
-    touch_if_old(&side, &fs::metadata(&side).ok()?);
+    if older_than(&fs::metadata(&side).ok()?, MARK_EVERY) {
+        let _lock = lock(dir);
+        if !path.is_file() {
+            return None;
+        }
+        mark_used(&side);
+    }
     Some(path)
+}
+
+/// Whether the file entry whose file is `path` may be in the hands of a build that was given its
+/// path, by its time of use.
+pub(crate) fn in_use(used: SystemTime) -> bool {
+    let away = used.elapsed().unwrap_or_else(|future| future.duration());
+    away < HANDED_OUT
+}
+
+/// For a collection: remove the file entry in `dir` whose file is `path`, unless it was handed out
+/// since the collection looked at it.
+pub(crate) fn collect_file(dir: &Path, path: &Path) {
+    let Ok(_lock) = lock(dir) else {
+        return;
+    };
+    let side = sidecar(path);
+    let handed_out = (fs::metadata(&side).and_then(|m| m.modified())).is_ok_and(in_use);
+    if !handed_out && fs::remove_file(path).is_ok() {
+        let _ = fs::remove_file(side);
+    }
 }
 
 /// Remove `key`'s file entry, under the lock (a store in progress finishes first): whether there
@@ -139,12 +171,7 @@ pub(crate) fn remove_file(dir: &Path, key: &Key) -> bool {
 
 /// Mark `key`'s file entry used now (an object a link used, say): its sidecar's time.
 pub(crate) fn touch(dir: &Path, key: &Key) {
-    if let Ok(f) = fs::OpenOptions::new()
-        .write(true)
-        .open(sidecar(&path(dir, key)))
-    {
-        let _ = f.set_modified(SystemTime::now());
-    }
+    mark_used(&sidecar(&path(dir, key)));
 }
 
 /// When the entry whose file is `path` was last used: its sidecar's time for a file entry, the
@@ -212,16 +239,20 @@ fn checked(mut bytes: Vec<u8>) -> Option<Vec<u8>> {
 }
 
 /// Mark an entry used now when its time of use is older than [`TOUCH_EVERY`].
-fn touch_if_old(path: &Path, meta: &fs::Metadata) {
-    let old = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.elapsed().ok())
-        .is_some_and(|age| age > TOUCH_EVERY);
-    if old {
-        if let Ok(f) = fs::OpenOptions::new().write(true).open(path) {
-            let _ = f.set_modified(SystemTime::now());
-        }
+pub(crate) fn touch_if_old(path: &Path, meta: &fs::Metadata) {
+    if older_than(meta, TOUCH_EVERY) {
+        mark_used(path);
+    }
+}
+
+fn older_than(meta: &fs::Metadata, age: Duration) -> bool {
+    let time = meta.modified().ok().and_then(|t| t.elapsed().ok());
+    time.is_some_and(|t| t > age)
+}
+
+fn mark_used(path: &Path) {
+    if let Ok(f) = fs::OpenOptions::new().write(true).open(path) {
+        let _ = f.set_modified(SystemTime::now());
     }
 }
 

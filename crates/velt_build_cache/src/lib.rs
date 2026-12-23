@@ -56,6 +56,9 @@ pub const LARGE: usize = 16 << 10;
 pub const DEFAULT_LIMIT: u64 = 2 << 30;
 /// A hit refreshes its entry's time of use when that is older than this.
 pub const TOUCH_EVERY: Duration = Duration::from_secs(60 * 60);
+/// A file entry whose path was handed out ([`Cache::path_of`]) this recently is not collected: the
+/// build that asked may still have to link it.
+pub const HANDED_OUT: Duration = Duration::from_secs(60 * 60);
 /// How often [`Cache::collect_garbage_if_due`] looks at the cache's size.
 const GC_EVERY: Duration = Duration::from_secs(60 * 60);
 /// What `gc-stamp` holds; its time is the last collection's. Not empty: on Windows, writing
@@ -354,7 +357,7 @@ impl Cache {
     /// The directory of `kind`'s own files: files their user keeps itself (one it rewrites
     /// whole and reads in parts, std's snapshot), under the cache's layout, so `clear` removes
     /// them with the rest. Garbage collection counts them and removes one as it does an entry, by
-    /// its modification time (there is one for each std a machine has had, so for each checkout of
+    /// its modification time ([`Self::used_own`]; there is one for each std a machine has had, so for each checkout of
     /// it). Not created: [`Self::own_dir_for_write`] does that.
     pub fn own_dir(&self, kind: &str) -> PathBuf {
         let dir = self.own_path(kind);
@@ -363,6 +366,14 @@ impl Cache {
             own.insert(kind.to_string(), files::disk_bytes(&dir));
         }
         dir
+    }
+
+    /// Mark `path`, one of a kind's own files, used now (at most once per [`TOUCH_EVERY`]): its user
+    /// calls it when it reads the file, or a collection takes one in daily use for an old one.
+    pub fn used_own(&self, path: &Path) {
+        if let Ok(meta) = fs::metadata(path) {
+            files::touch_if_old(path, &meta);
+        }
     }
 
     fn own_path(&self, kind: &str) -> PathBuf {
@@ -394,8 +405,9 @@ impl Cache {
     }
 
     /// The path of `key`'s file entry of `kind`, once it passes its check (one that fails is
-    /// removed), marking it used. The file stays until garbage collection finds it unused for
-    /// longest; a link that uses it for long should [`Self::touch`] it. Its size and time do
+    /// removed), marking it used. The file stays for [`HANDED_OUT`] at least, then until garbage
+    /// collection finds it unused for longest; a link that uses it for long should
+    /// [`Self::touch`] it. Its size and time do
     /// not change while it is cached (the time of use is kept beside it), so a stamp that names
     /// it as an input stays valid.
     pub fn path_of(&self, kind: &str, key: &Key) -> Option<PathBuf> {
@@ -435,7 +447,8 @@ impl Cache {
 
     /// [`Self::collect_garbage`] when this process stored anything and the cache is over its limit,
     /// as the processes sharing it count together, or the last collection was more than an hour
-    /// ago. A collection another process has started is waited for, then looked at again.
+    /// ago. A collection another process has started is waited for, then looked at again. Where the
+    /// count can't be kept, only the hourly look is left.
     pub fn collect_garbage_if_due(&self) -> Option<(Usage, Usage)> {
         let grown = self.grown.swap(0, Ordering::Relaxed) + self.own_grown();
         if grown == 0 && self.written() == 0 {
@@ -450,27 +463,31 @@ impl Cache {
             }
             let _ = fs::write(&stamp, STAMP);
         }
-        let due = |count: Option<u64>| {
-            count.is_none_or(|bytes| bytes > self.limit)
+        let due = |size: &Option<limit::Size>| {
+            size.is_some_and(|size| size.is_over(self.limit))
                 || collected().is_some_and(|t| t.elapsed().unwrap_or_default() > GC_EVERY)
         };
-        if !due(limit::add(&self.dir, grown)) {
+        let size = limit::add(&self.dir, grown);
+        // A cache without a count is measured, once: by the process that could start one.
+        let measure = size.is_none() && limit::start(&self.dir);
+        if !measure && !due(&size) {
             return None;
         }
         let _collecting = limit::collecting(&self.dir);
-        let count = limit::count(&self.dir);
-        if !due(count) {
+        let size = limit::read(&self.dir);
+        if !measure && !due(&size) {
             return None;
         }
         let _ = fs::write(&stamp, STAMP);
         let (before, after) = self.collect_garbage(self.limit);
-        limit::settle(&self.dir, count, after.bytes);
+        limit::settle(&self.dir, size, after.bytes);
         Some((before, after))
     }
 
     /// Remove other layout versions and leftover temporary files; then, if the cache takes more
     /// than `limit` bytes, the entries used least recently until it takes at most three quarters
-    /// of it. Packs that hold much unreferenced data are rewritten. Returns the usage before and
+    /// of it, but for the files handed out in the last hour ([`HANDED_OUT`]). Packs that hold much
+    /// unreferenced data are rewritten. Returns the usage before and
     /// after.
     pub fn collect_garbage(&self, limit: u64) -> (Usage, Usage) {
         if !self.is_cache() {
@@ -536,11 +553,15 @@ impl Cache {
             for n in 0..pack::SHARDS {
                 let _ = packs.compact(n, cutoff);
             }
+            let handed_out = self.files_dir(&kind);
             for path in self.entry_files(&kind) {
                 let used = fs::metadata(&path).map(|m| files::used(&path, &m));
-                if !files::is_sidecar(&path) && used.is_ok_and(|t| minutes(t) < cutoff) {
-                    let _ = fs::remove_file(&path);
-                    let _ = fs::remove_file(files::sidecar(&path));
+                if files::is_sidecar(&path) || !used.is_ok_and(|t| minutes(t) < cutoff) {
+                    continue;
+                }
+                match path.starts_with(&handed_out) {
+                    true => files::collect_file(&handed_out, &path),
+                    false => drop(fs::remove_file(&path)),
                 }
             }
         }

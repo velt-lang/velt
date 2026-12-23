@@ -140,3 +140,95 @@ fn own_files_count_and_go_when_old() {
     assert!(after.bytes <= 3 << 19, "{after:?}");
     assert!(!dir.join("old").exists() && dir.join("new").exists());
 }
+
+/// The file entry of `key`, last used `ago`.
+fn used_ago(cache: &Cache, key: &Key, ago: Duration) {
+    let side = files::sidecar(&files::path(&cache.files_dir("std"), key));
+    let file = std::fs::File::options().write(true).open(side).unwrap();
+    file.set_modified(SystemTime::now() - ago).unwrap();
+}
+
+/// A build that was given a file's path links it later: until then no collection of another build
+/// removes it, though the file was stored, and used before that, long ago.
+#[test]
+fn a_file_handed_out_is_not_collected() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = Cache::new(&tmp.path().join("cache"), DEFAULT_LIMIT);
+    let src = tmp.path().join("std.o");
+    std::fs::write(&src, block(0)).unwrap();
+    let (used, unused) = (Key([1; 32]), Key([2; 32]));
+    for key in [&used, &unused] {
+        assert!(cache.put_file("std", key, &src));
+        // Not yet an hour: what a time of use taken once an hour leaves as it is.
+        used_ago(&cache, key, Duration::from_secs(59 * 60));
+    }
+    let path = cache.path_of("std", &used).unwrap();
+    used_ago(&cache, &unused, Duration::from_secs(61 * 60));
+    let side = std::fs::metadata(files::sidecar(&path)).unwrap();
+    let since = side.modified().unwrap().elapsed().unwrap_or_default();
+    assert!(since < Duration::from_secs(60 * 30), "marked: {since:?}");
+    Cache::new(cache.root.as_path(), 0).collect_garbage(0);
+    assert!(path.exists(), "a build has its path");
+    assert_eq!(cache.path_of("std", &unused), None);
+    used_ago(&cache, &used, Duration::from_secs(61 * 60));
+    cache.collect_garbage(0);
+    assert!(!path.exists(), "an hour later");
+}
+
+/// What builds may be using can take the cache past its limit: the collection that had to leave it
+/// is not repeated by every build after it.
+#[test]
+fn files_in_use_past_the_limit_are_not_looked_at_by_each_build() {
+    let tmp = tempfile::tempdir().unwrap();
+    let limit = 256 << 10;
+    let cache = Cache::new(&tmp.path().join("cache"), limit);
+    let src = tmp.path().join("std.o");
+    std::fs::write(&src, vec![7; 1 << 20]).unwrap();
+    assert!(cache.put_file("std", &Key([1; 32]), &src));
+    let (_, after) = cache.collect_garbage_if_due().expect("over the limit");
+    assert!(after.bytes > limit);
+    cache.put("k", b"a", b"1");
+    assert_eq!(cache.collect_garbage_if_due(), None);
+    cache.put("llvm", b"b", &block(1));
+    cache.put("llvm", b"c", &block(2));
+    assert!(cache.collect_garbage_if_due().is_some(), "a quarter more");
+}
+
+/// Where the count can't be kept, builds don't each look at the whole cache for want of it: the
+/// hourly look stays.
+#[test]
+fn a_count_that_cannot_be_written_leaves_the_hourly_look() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = Cache::new(tmp.path(), DEFAULT_LIMIT);
+    cache.put("k", b"a", b"1");
+    let dir = tmp.path().join(LAYOUT);
+    std::fs::remove_file(dir.join("size")).unwrap();
+    std::fs::create_dir(dir.join("size")).unwrap();
+    assert_eq!(cache.collect_garbage_if_due(), None);
+    cache.put("k", b"b", b"2");
+    assert_eq!(cache.collect_garbage_if_due(), None);
+    let stamp = std::fs::File::options()
+        .write(true)
+        .open(dir.join("gc-stamp"));
+    let time = SystemTime::now() - GC_EVERY - Duration::from_secs(60);
+    stamp.unwrap().set_modified(time).unwrap();
+    cache.put("k", b"c", b"3");
+    assert!(cache.collect_garbage_if_due().is_some());
+}
+
+/// A file its kind keeps itself that is read each day outlives one written later and never read.
+#[test]
+fn own_files_in_use_stay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = Cache::new(tmp.path(), DEFAULT_LIMIT);
+    let dir = cache.own_dir_for_write("std-snapshot").unwrap();
+    for (name, hours) in [("daily", 200), ("left", 48)] {
+        std::fs::write(dir.join(name), vec![0; 1 << 20]).unwrap();
+        let file = std::fs::File::options().write(true).open(dir.join(name));
+        let time = SystemTime::now() - Duration::from_secs(hours * 3600);
+        file.unwrap().set_modified(time).unwrap();
+    }
+    cache.used_own(&dir.join("daily"));
+    cache.collect_garbage(3 << 19);
+    assert!(dir.join("daily").exists() && !dir.join("left").exists());
+}
