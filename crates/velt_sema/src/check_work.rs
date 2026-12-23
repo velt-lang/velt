@@ -5,8 +5,9 @@
 //! per operator), the resolution of exports (`collect::exports`, barrels walked again per
 //! imported name), the check of stores by key (`ownership::local_async::keyed`) and the walk of a
 //! module's scopes for its decorators (`decorators::scope`) and the walks of a function's body for
-//! the closures it holds in a `const` (`ownership::local_closures`), and the states the move check
-//! carries through loops (`moves`). The scaling tests compare these counts
+//! the closures it holds in a `const` (`ownership::local_closures`), the states the move check
+//! carries through loops (`moves`), and the bodies of type aliases (`alias_expand`). The scaling
+//! tests compare these counts
 //! between program sizes, which unlike CPU time doesn't depend on the load of the machine (#1502).
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -24,6 +25,7 @@ static MEMO_TRIALS: AtomicU64 = AtomicU64::new(0);
 static DECORATOR_SCOPE_STEPS: AtomicU64 = AtomicU64::new(0);
 static LOCAL_CLOSURE_STEPS: AtomicU64 = AtomicU64::new(0);
 static MOVE_LOOP_STATE: AtomicU64 = AtomicU64::new(0);
+static ALIAS_BODIES: AtomicU64 = AtomicU64::new(0);
 static MOVE_BRANCH_STATE: AtomicU64 = AtomicU64::new(0);
 static TRIAL_LOCALS: AtomicU64 = AtomicU64::new(0);
 static PART_IMPL_STEPS: AtomicU64 = AtomicU64::new(0);
@@ -89,6 +91,11 @@ pub(crate) fn add_move_loop_state(n: u64) {
     add(&MOVE_LOOP_STATE, n);
 }
 
+/// Counts one resolution of a type alias's body (`alias_expand`).
+pub(crate) fn add_alias_body() {
+    add(&ALIAS_BODIES, 1);
+}
+
 /// Adds `n` entries of the move check's state copied for a branch (`moves`).
 pub(crate) fn add_move_branch_state(n: u64) {
     add(&MOVE_BRANCH_STATE, n);
@@ -146,6 +153,8 @@ pub struct CheckWork {
     pub local_closure_steps: u64,
     /// Entries of the move check's state that its passes over loops started from (`moves`).
     pub move_loop_state: u64,
+    /// Bodies of type aliases resolved, once more for each other use (`alias_expand`).
+    pub alias_bodies: u64,
     /// Entries of the move check's state copied for the branches of an `if` or a `match`.
     pub move_branch_state: u64,
     /// Locals of a function copied to undo a trial (`FnCx::trial_frames`).
@@ -173,6 +182,7 @@ pub fn check_work() -> CheckWork {
         decorator_scope_steps: DECORATOR_SCOPE_STEPS.load(Ordering::Relaxed),
         local_closure_steps: LOCAL_CLOSURE_STEPS.load(Ordering::Relaxed),
         move_loop_state: MOVE_LOOP_STATE.load(Ordering::Relaxed),
+        alias_bodies: ALIAS_BODIES.load(Ordering::Relaxed),
         move_branch_state: MOVE_BRANCH_STATE.load(Ordering::Relaxed),
         trial_locals: TRIAL_LOCALS.load(Ordering::Relaxed),
         part_impl_steps: PART_IMPL_STEPS.load(Ordering::Relaxed),
