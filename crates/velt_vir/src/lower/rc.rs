@@ -628,8 +628,8 @@ impl FnLower<'_, '_> {
 
     /// The slot whose number is in the count word `word`: std's cycles_slots.velt `slotAt`. Its
     /// upper bits are its segment's index in the table at the program's `Cx::cycle_slots_word`,
-    /// which std sets before it hands out a number, and never changes; the lower ones are its
-    /// index in the segment.
+    /// which std sets before it hands out a number (a larger table is a copy); the lower ones are
+    /// its index in the segment.
     fn tracked_slot(&mut self, word: Operand) -> Operand {
         let op = |lw: &mut Self, op, a, b| {
             let r = Rvalue::Binary(op, a, cint(b, Ty::U64));

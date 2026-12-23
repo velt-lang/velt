@@ -13,8 +13,16 @@ import {
   cycleUnhold,
   cycleUntrack,
 } from "velt/lang/hooks/cycles";
-import { ld } from "velt/lang/hooks/weak_mem";
-import { numberOf, slotAt } from "velt/lang/hooks/cycles_slots";
+import { alloc, free, ld, ld64, st64 } from "velt/lang/hooks/weak_mem";
+import {
+  CH_BIAS,
+  CH_SLOTS,
+  giveChunk,
+  numberOf,
+  putNumber,
+  slotAt,
+  takeChunk,
+} from "velt/lang/hooks/cycles_slots";
 import {
   FIRST_THRESHOLD,
   SLOT,
@@ -165,6 +173,36 @@ describe("the cycle collector", () => {
       dropSet(set);
     }
     setOwnerSet(own);
+  });
+
+  it("finds each slot by its number once the table of segments has grown", () => {
+    setUp();
+    const o = newObj(0, 0, 0);
+    retain(o);
+    release(o);
+    const at = trackedAt(o);
+    // More chunks than the first table's 64 segments of 32,768 slots have.
+    const chunks: usize[] = [];
+    for (let i = 0; i < 4200; i++) {
+      chunks.push(takeChunk(false));
+    }
+    const word = alloc(8);
+    let wrong = 0;
+    for (const ch of chunks) {
+      st64(word, 1);
+      putNumber(word + 8, ch + CH_SLOTS, ld64(ch + CH_BIAS));
+      if (slotAt(numberOf(word + 8)) !== ch + CH_SLOTS || numberOf(word + 8) < 128) {
+        wrong++;
+      }
+    }
+    expect(wrong).toBe(0);
+    expect(trackedAt(o)).toBe(at);
+    expect(ld(at + S_OBJ)).toBe(o);
+    free(word);
+    for (const ch of chunks) {
+      giveChunk(ch);
+    }
+    release(o);
   });
 
   it("empties a freed object's slot, and a collection moves the objects after it down", () => {

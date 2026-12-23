@@ -14,8 +14,8 @@
 // chunk a set gives back is kept for the next one: this thread's pool first, then the process's
 // list. All blocks are the C library's (weak_mem.velt `alloc`), outside the leak counters.
 
-import { alloc, free, ld, ld64, lock, st, st64, unlock } from "./weak_mem";
-import { inline, noInline } from "velt/lang/intrinsics";
+import { alloc, copy, free, ld, ld64, lock, st, st64, unlock } from "./weak_mem";
+import { addressAtomicStore, inline, noInline } from "velt/lang/intrinsics";
 
 /** The count's bits in a tracked object's count word (2^35 references are 256 GB of pointers). */
 const COUNT_BITS: u64 = 35;
@@ -25,9 +25,9 @@ export const SLOT: usize = 32;
 /** From a slot's address to its number's place in a count word: `COUNT_BITS` less `SLOT`'s 5. */
 const TO_NUMBER: u64 = 30;
 
-/** A segment's slots (1 MiB of them), and the segments there can be. */
+/** A segment's slots (1 MiB of them), and the segments the first table has room for. */
 const SEGMENT: usize = 0x8000;
-const SEGMENTS: usize = 0x4000;
+const FIRST_SEGMENTS: usize = 64;
 /** The slot numbers end here (29 bits): past them, an object stays in no set. */
 const NUMBERS: usize = 0x2000_0000;
 
@@ -46,17 +46,25 @@ const FIRST_CHUNK: usize = 128;
 /** Those of every later one (16 KiB). */
 const CHUNK: usize = 512;
 
-/** The process's slots: the segments' addresses (0: not made yet), then a lock, */
-const G_LOCK: usize = SEGMENTS * 8;
+/** What the process's threads share to hand out chunks: a lock, */
+const G_LOCK: usize = 0;
 /** the first number not handed out (0: none was), */
-const G_NEXT: usize = SEGMENTS * 8 + 8;
-/** and the chunks given back, linked by `CH_NEXT`. */
-const G_FREE: usize = SEGMENTS * 8 + 16;
-const G: usize = SEGMENTS * 8 + 24;
+const G_NEXT: usize = 8;
+/** the chunks given back, linked by `CH_NEXT`, */
+const G_FREE: usize = 16;
+/** and the segments the table has room for. */
+const G_CAP: usize = 24;
+const G: usize = 32;
 
-/** The process's slots (`G_*`), made with the first chunk; 0 before. */
+/** That block, made with the first chunk; 0 before. */
+const SHARED = new Atomic<u64>(0);
+/**
+ * The table of the segments' addresses (0 before the first chunk). One that is full is replaced
+ * by a copy twice its size, and stays allocated for the threads that may still read it: a thread
+ * finds the segment of any number it was given in the table it sees, the same in each copy.
+ */
 const SLOTS = new Atomic<u64>(0);
-/** The program's word for that address (0: none given). */
+/** The program's word for the table's address (0: none given). */
 const WORD = new Atomic<u64>(0);
 
 /** The program's word that `untrack`'s inline code finds the slots by, set before any is used. */
@@ -100,19 +108,43 @@ export function slotOfObject(o: usize): usize {
   return n === 0 ? 0 : slotAt(n);
 }
 
-/** The process's slots, made when there are none. */
-function slots(): usize {
-  const g = SLOTS.load();
+/** What the threads share (`G_*`), made when there is none. */
+function shared(): usize {
+  const g = SHARED.load();
   if (g !== 0) {
     return g as usize;
   }
   const made = alloc(G);
-  const was = SLOTS.compareExchange(0, made as u64, "acqrel", "acquire");
+  const was = SHARED.compareExchange(0, made as u64, "acqrel", "acquire");
   if (was !== 0) {
     free(made);
     return was as usize;
   }
   return made;
+}
+
+/** The table, with room for segment `k`. Under the lock. */
+function tableFor(g: usize, k: usize): usize {
+  const old = SLOTS.load() as usize;
+  const cap = ld(g + G_CAP);
+  if (k < cap) {
+    return old;
+  }
+  const more = cap === 0 ? FIRST_SEGMENTS : cap * 2;
+  const at = alloc(more * 8);
+  if (cap !== 0) {
+    copy(at, old, cap * 8);
+  }
+  st(g + G_CAP, more);
+  SLOTS.store(at as u64);
+  const w = WORD.load() as usize;
+  if (w !== 0) {
+    // SAFETY: the program's own word, 8 bytes, which its inline code reads atomically.
+    unsafe {
+      addressAtomicStore<u64>(w, at as u64, "release");
+    }
+  }
+  return at;
 }
 
 /** A chunk of `n` slots with new numbers; 0: none are left. Under the lock. */
@@ -130,7 +162,7 @@ function carve(g: usize, n: usize): usize {
     return 0;
   }
   st(g + G_NEXT, at + n);
-  const seg = g + (at / SEGMENT) * 8;
+  const seg = tableFor(g, at / SEGMENT) + (at / SEGMENT) * 8;
   if (ld(seg) === 0) {
     st(seg, alloc(SEGMENT * SLOT));
   }
@@ -156,12 +188,7 @@ export function takeChunk(first: bool): usize {
     POOL.set(ld(ch + CH_NEXT) as u64);
     POOLED.set(POOLED.get() - 1);
   } else {
-    const g = slots();
-    // Each thread that hands out numbers sees to it that the program can find their slots.
-    const w = WORD.load() as usize;
-    if (w !== 0 && ld(w) === 0) {
-      st(w, g);
-    }
+    const g = shared();
     lock(g + G_LOCK);
     ch = ld(g + G_FREE);
     if (ch !== 0) {
@@ -186,7 +213,7 @@ export function giveChunk(ch: usize): void {
     POOLED.set(n + 1);
     return;
   }
-  const g = slots();
+  const g = shared();
   lock(g + G_LOCK);
   st(ch + CH_NEXT, ld(g + G_FREE));
   st(g + G_FREE, ch);
