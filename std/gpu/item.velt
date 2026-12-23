@@ -2,8 +2,11 @@
 
 /** One function or constant of the printed text. */
 export struct GpuItem {
-  /** Its name in the text, which no other function or constant has. */
+  /** Its name in Velt. */
   name: string;
+  /** Its name in the text, which no other function or constant has. */
+  symbol: string;
+  /** Whole lines, the last one ended too. */
   text: string;
   /** The Velt file it stands in, as a panic names it. */
   file: string;
@@ -13,15 +16,15 @@ export struct GpuItem {
 
 /**
  * The items of several codes as one module (`gpuText([vertex.items, pixel.items])`): each once,
- * where it first appears.
+ * where it first appears, with an empty line between two.
  */
 export function gpuText(codes: readonly (readonly GpuItem[])[]): string {
   const seen: string[] = [];
   const parts: string[] = [];
   for (const items of codes) {
     for (const item of items) {
-      if (!seen.includes(item.name)) {
-        seen.push(item.name);
+      if (!seen.includes(item.symbol)) {
+        seen.push(item.symbol);
         parts.push(item.text);
       }
     }

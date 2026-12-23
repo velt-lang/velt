@@ -1,6 +1,6 @@
 # Functions that run on the graphics card
 
-Status: proposed. Issues: [#5800](https://github.com/velt-lang/velt/issues/5800), [#1866](https://github.com/velt-lang/velt/issues/1866).
+Status: partly implemented. Issues: [#5800](https://github.com/velt-lang/velt/issues/5800), [#1866](https://github.com/velt-lang/velt/issues/1866).
 
 ## Summary
 
@@ -24,10 +24,10 @@ for groups and bindings that must fit by hand, and mistakes that show only when 
 ### An example
 
 ```ts ignore
-import { gpu, gpuCode } from "velt/gpu";
+import { gpu, gpuCode, index } from "velt/gpu";
 
 @gpu
-function scale(xs: f32[], by: f32, i: u32): void {
+function scale(xs: f32[], by: f32, @index i: u32): void {
   xs[i] = xs[i] * by;
 }
 
@@ -61,6 +61,9 @@ fn gpu_main(@builtin(global_invocation_id) gpu_id: vec3<u32>) {
 /** On a top-level function: it can run on the graphics card. */
 export declare decorator function gpu(): FunctionDecorator;
 
+/** On a `u32` parameter of a `@gpu` function: the number of the run, which the card gives. */
+export declare decorator function index(): ParamDecorator;
+
 /** The languages `gpuCode` prints. */
 export type GpuTarget = "wgsl";
 
@@ -76,13 +79,14 @@ export function gpuBlock(params: readonly GpuParam[]): GpuBlock;
 /** `F` is the function's type. No field uses it: it is for a library's own signatures. */
 export struct GpuCode<F> {
   target: GpuTarget;
-  /** What the function is called in the text. */
+  /** The function's name in Velt, and in the text. */
   name: string;
+  symbol: string;
   /** In the order they are declared. */
   params: GpuParam[];
   /** What it returns, `null` for `void`. */
   result: GpuType | null;
-  /** The function, the helpers and the constants it uses, one each. */
+  /** The constants and helpers it uses, each before what uses it, and last the function itself. */
   items: GpuItem[];
   /** `gpuText([this.items])`. */
   get text(): string;
@@ -90,7 +94,10 @@ export struct GpuCode<F> {
 
 /** One function or constant of the text. */
 export struct GpuItem {
+  /** Its name in Velt, and in the text. */
   name: string;
+  symbol: string;
+  /** Whole lines: the last one ends with a newline, too. */
   text: string;
   /** Where it stands in Velt: the file as a panic names it, and the line of each line of `text`. */
   file: string;
@@ -106,6 +113,8 @@ export struct GpuParam {
   kind: "buffer" | "value";
   /** The function, or one it calls, writes to the buffer: `read_write`; otherwise `read`. */
   written: bool;
+  /** Marked `@index`. */
+  index: bool;
   /** A value's type; for a buffer, that of its elements. */
   type: GpuType;
 }
@@ -172,9 +181,11 @@ itself lays out a struct with these fields: each at the next multiple of its `al
 multiple of the largest. For the numbers of this step each field has size and alignment 4, so
 `(by: f32, count: u32, on: bool)` lies at 0, 4 and 8 and the block has 12 bytes.
 
-**The index** is a `u32` parameter like any other. Nothing in its description sets it apart: the
-caller tells the library which parameter is the index, and the library leaves it out of the block
-and passes the builtin. So a function may have two indices, or none.
+**The index** is a `u32` parameter marked `@index` (`GpuParam.index`): the number of the run, from
+0, which the graphics card gives. The compiler can't tell it from another `u32`, and a library that
+took the last one would run `total(a, n)` with the wrong `n` and say nothing. The library leaves it
+out of the block and passes the builtin. On the processor it is an ordinary parameter. A function
+without one is a library's to refuse, or to run once.
 
 **`bool`** can't lie in a buffer in WGSL. A `bool` parameter is a `u32` in the block, 0 or 1
 (`stored`), and the entry point passes `gpu_block.on != 0u`. A `bool[]` parameter is an error that
@@ -190,21 +201,21 @@ more when the library asks. The compiler sets no limit; the library compares the
   The tag is a hash of the printed text and of all the text it uses. So **a name says what it stands
   for, in every program**: one function has the same name and text wherever it is printed, two that
   differ have different names, and nothing elsewhere in a program changes the text of a function.
-  Texts can be joined: `gpuText([a.items, b.items])` writes each name once, in the order they first
-  appear, which is what a vertex and a pixel function in one module need, and a line of the joined
-  text is found again by counting the items' lines.
+  Texts can be joined: `gpuText([a.items, b.items])` writes each symbol once, in the order they
+  first appear, which is what a vertex and a pixel function in one module need, with an empty line
+  between two items, so a line of the joined text is found again by counting the items' lines.
 - A buffer is called `<function>_<parameter>`, the function's name with its tag: `scale_1m0c8p_xs`.
 - Parameters and local variables keep their names. One that WGSL reserves (`from`, `self`) or
   the text uses (`min`, `select`) gets a `_` behind it, and a `$` is a `_`. Messages keep Velt's
   names.
 - **Names beginning with `gpu_` belong to the library.** The text declares none, so whatever the
   library adds under such names meets nothing. Names beginning with `velt_` belong to the compiler,
-  for functions a printer may need. A function or variable of the program with such a name gets `_`
+  for functions a printer may need. A function or variable of the program with such a name gets `v_`
   in front of it.
 - No local variable has the name of a function, constant or buffer of the text, and none is declared
   twice in a function: WGSL forbids a local with a parameter's name in the same scope.
 
-The library uses `name` and `symbol`, never a name it guesses.
+The library uses `symbol`, never a name it guesses; `name` is Velt's, for messages.
 
 ### Helpers
 
@@ -258,12 +269,11 @@ written is refused as everywhere in Velt, and WebGPU refuses such a binding, too
 ### What may be written
 
 - `f32`, `i32`, `u32` and `bool`; `T[]` of the first three, as a parameter only.
-- `const` and `let`, assignments, `if`, `?:`, `while`, `do`, `for`, `break`, `continue`, `return`,
-  `switch` over whole numbers (a `case` that runs on into the next is an error), the operators,
-  conversions with `as` between these types, and calls of functions that keep to the same rules,
-  generic ones included.
-- `Math`'s functions on `f32`, printed as WGSL's own (`abs`, `min`, `max`, `floor`, `ceil`, `sqrt`,
-  `sin`, `cos`, `pow`, `exp`, …) where one means the same.
+- `const` and `let`, assignments, `if`, `?:`, `while`, `do`, `for`, `break` and `continue` of the
+  innermost loop, `return`, `switch` over whole numbers (a `case` that runs on into the next is an
+  error), the operators, conversions with `as` between these types, and calls of functions that keep
+  to the same rules, generic ones included.
+- `x.toBits()` and `f32.fromBits(n)`.
 - `let [a, b]: [u32, u32] = [n, 0]` is two variables; a tuple that is kept, passed or returned is an
   error.
 - Constants of the module that are a number, a `bool`, or an array of them written out
@@ -292,8 +302,7 @@ The text means what the function means on the processor, except where WGSL can't
 | `f32` to an integer | towards 0; too large or small gives the largest or smallest | the same, but the largest `f32` that fits: 2147483520 for `i32` |
 | `NaN` to an integer | 0 | any value |
 | `+`, `-`, `*`, `/` of `f32` | rounded to the nearest | rounded up or down, `/` less exact; `a * b + c` may be rounded once |
-| `Math.sin`, `cos`, `exp`, `pow` and their like | accurate to the last bit or nearly | less exact, by how much depends on the device |
-| `Math.min`, `max` with a `NaN` | `NaN` | either |
+| `%` of `f32` | exact | `a - b * trunc(a / b)`, rounded at each step |
 | `NaN`, infinity | as in JavaScript | may be taken not to occur; the sign of a zero may be lost |
 | An index outside the array | stops the program | some other element, or nothing, is read or written |
 | The order of the runs | the caller's | none |
@@ -319,7 +328,7 @@ the text.
 const LIMIT: f32 = 100.0;
 
 @gpu
-function add(a: f32[], b: readonly f32[], by: f32, twice: bool, i: u32): void {
+function add(a: f32[], b: readonly f32[], by: f32, twice: bool, @index i: u32): void {
   let sum = a[i] + b[i] * by;
   if (twice && sum < LIMIT) {
     sum = sum * 2.0;
@@ -354,7 +363,7 @@ Its `params` are
 | `twice` | `twice` | `value` | `false` | `bool` | `u32` |
 | `i` | `i` | `value` | `false` | `u32` | `u32` |
 
-and with `i` as the index the library adds
+`i` alone has `index`, and the library adds
 
 ```wgsl
 struct gpu_Block { by: f32, twice: u32 }
@@ -385,7 +394,7 @@ function halvings(n: u32): u32 {
 }
 
 @gpu
-function move(from: readonly u32[], to: u32[], i: u32): void {
+function move(from: readonly u32[], to: u32[], @index i: u32): void {
   to[i] = halvings(from[i]);
 }
 ```
@@ -409,20 +418,32 @@ fn move_7hn2ba(i: u32) {
 }
 ```
 
-Here `code.name` is `move_7hn2ba`. A value parameter's `symbol` is what it is called in the text,
+Here `code.symbol` is `move_7hn2ba`. A value parameter's `symbol` is what it is called in the text,
 `n_in` for one that is assigned. The last `return` is never reached; validators ask for it.
 
 ## Compilation
 
-1. **The decorator** is found by its role in `velt_common::std_hooks`, as `@export` of velt/ffi is
-   (`crates/velt_sema/src/decorators/export.rs`), and so is `gpuCode`. The parser knows neither.
-2. **The check** walks the checked HIR of each marked function and of all it calls, with type
-   arguments put in. HIR still has `if`, loops and names; VIR is basic blocks, and WGSL has no
-   jumps. The check knows by itself what is allowed and doesn't lean on a validator of the target.
-3. **The printer** writes types, expressions, statements and layouts of the checked functions. WGSL
-   is the first behind that interface.
-4. **`gpuCode(f)`** becomes a call of a function of `velt/gpu` that makes a `GpuCode` from a
-   constant text.
+All of it is in `crates/velt_sema/src/gpu/`.
+
+1. **The decorator** is found by its role in `velt_common::std_hooks` (`decorator_gpu`), as
+   `@export` of velt/ffi is, and `gpuCode` by its definition in velt/gpu. The parser knows neither.
+   `mark.rs` checks where the mark stands. `site.rs` checks a call of `gpuCode`: the function is
+   named there and not used as a value, which could be called from anywhere, with one array for two
+   parameters.
+2. **The check** (`build/`) walks the checked HIR of each marked function and of all it calls, with
+   type arguments put in and each array followed to a parameter of the marked function. HIR still
+   has `if`, loops and names; VIR is basic blocks, and WGSL has no jumps. The walk tells what is not
+   allowed, and makes the rest into a small form of its own (`ir.rs`), in which an expression has no
+   effect: a call that writes is a statement before it. It knows by itself what is allowed and
+   doesn't lean on a validator of the target.
+3. **The names** (`names.rs`) are made from the printed texts without tags.
+4. **The printer** of a target (`target.rs`) writes constants and functions of that form; WGSL's is
+   `wgsl.rs`. It gives a place in Velt for each line.
+5. **`gpuCode(f)`** becomes a call of velt/gpu's `gpuCodeOf`, a function that makes a `GpuCode` from
+   a constant text, which is put in when the program is finished (`encode.rs`).
+
+The goldens `tests/golden/std/gpu_*` hold printed texts, `crates/velt_gpu_check` runs them through
+naga, and `bench/gpu/` compares the graphics card with the processor.
 
 ## Runtime cost
 
@@ -449,11 +470,16 @@ it, and the check starts from the decorator's uses, so it does nothing there.
 
 ## Not yet implemented
 
-All of the above. Later steps extend it without changing it:
+These extend the design without changing it:
 
+- **`Math` on `f32`** ([#3375](https://github.com/velt-lang/velt/issues/3375)): `abs`, `min`, `max`,
+  `floor`, `sqrt`, `sin`, `pow` and the others print as WGSL's own functions where one means the
+  same. WGSL's `sin`, `cos`, `exp` and `pow` are less exact than the processor's, by how much
+  depends on the device, and `min` and `max` may give either value where one is a `NaN`.
 - **Vectors, matrices and structs.** `fields` is filled, `items` holds the structs, a struct in the
   block is aligned to 16, and `sameInMemory` says whether an array can be copied as it is.
-- **Constants of an object** (`Kind.Spark`), printed as their value.
+- **Constants of an object** (`Kind.Spark`) and members of an enum, printed as their value.
+- **Leaving an outer loop** from an inner one or a `switch`.
 - **Textures and samplers** as further kinds of parameters, and what a pixel function returns.
 - **Atomics, workgroup memory and barriers.**
 - **Indices checked in debug builds:** the text notes the first bad index and its line in a small

@@ -1,5 +1,5 @@
 // `gpuCode` (velt/gpu): the printed text and description, and the function run on the processor.
-import { gpu, gpuCode } from "velt/gpu";
+import { gpu, gpuCode, index } from "velt/gpu";
 import { show } from "./_gpu_shown";
 
 /** The primes below 64: a table in a module constant. */
@@ -49,7 +49,7 @@ function bits(n: u32): u32 {
 }
 
 @gpu
-function count(primes: u32[], falls: u32[], mixed: i32[], i: u32): void {
+function count(primes: u32[], falls: u32[], mixed: i32[], @index i: u32): void {
   const n = i + 1;
   primes[i] = different(n);
   falls[i] = steps(n, 200);

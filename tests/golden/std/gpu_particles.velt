@@ -1,6 +1,6 @@
 // `gpuCode` (velt/gpu): the printed text and description, and the function run on the processor.
 //
-import { gpu, gpuCode } from "velt/gpu";
+import { gpu, gpuCode, index } from "velt/gpu";
 import { show } from "./_gpu_shown";
 
 const DT: f32 = 0.015625; // 1 / 64, which f32 holds exactly
@@ -39,7 +39,7 @@ function move(
   vz: f32[],
   left: u32[], // steps it still lives: a whole number, so that none ends a step sooner on one side by a rounding
   step: u32,
-  i: u32,
+  @index i: u32,
 ): void {
   if (left[i] === 0) {
     const h = random(i, step);

@@ -12,6 +12,8 @@ export struct GpuParam {
   kind: "buffer" | "value";
   /** The function, or one it calls, writes to the buffer: `read_write`; otherwise `read`. */
   written: bool;
+  /** Marked `@index`: the graphics card gives it, not the caller. */
+  index: bool;
   /** A value's type; for a buffer, that of its elements. */
   type: GpuType;
 }

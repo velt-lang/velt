@@ -191,6 +191,7 @@ const USED: &[&str] = &[
     "i32",
     "u32",
     "bool",
+    "bitcast",
     "array",
     "arrayLength",
     "select",
@@ -415,6 +416,7 @@ impl Printer<'_> {
                 format!("{a} {} {b}", op_text(*op))
             }
             Expr::Convert(t, x) => format!("{}({})", ty(*t), self.expr(x)),
+            Expr::Bits(t, x) => format!("bitcast<{}>({})", ty(*t), self.expr(x)),
             Expr::Select(xs) => {
                 let [cond, then, els] = &**xs;
                 let (then, els) = (self.expr(then), self.expr(els));

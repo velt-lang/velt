@@ -1,6 +1,6 @@
 // `gpuCode` (velt/gpu): the printed text and description, and the function run on the processor.
 //
-import { gpu, gpuCode } from "velt/gpu";
+import { gpu, gpuCode, index } from "velt/gpu";
 import { show } from "./_gpu_shown";
 
 const PACE: f32 = 0.25; // the square of how far it goes in a step; above 0.5 it blows up
@@ -20,7 +20,7 @@ function spread(
   last: readonly f32[],
   wide: i32,
   high: i32,
-  i: u32,
+  @index i: u32,
 ): void {
   const x = (i as i32) % wide;
   const y = (i as i32) / wide;

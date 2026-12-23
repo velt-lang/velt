@@ -1,5 +1,5 @@
 // velt/gpu: names, several codes in one text, the uniform block, and helpers with arrays.
-import { gpu, gpuBlock, gpuCode, gpuText } from "velt/gpu";
+import { gpu, gpuBlock, gpuCode, gpuText, index } from "velt/gpu";
 import type { GpuCode } from "velt/gpu";
 import { bounce as softer } from "./_gpu_bounce";
 import { show } from "./_gpu_shown";
@@ -38,7 +38,7 @@ function move(
   select: boolean,
   gpu_id: u32,
   velt_x: i32,
-  i: u32,
+  @index i: u32,
 ): void {
   const $a = softer(from[i]) + bounce(min);
   i = i + gpu_id;
@@ -73,12 +73,12 @@ show(two);
 show(three);
 const together = gpuText([two.items, three.items, one.items, two.items]);
 console.log(together.split("fn ").length - 1, together.split("const LIMIT").length - 1);
-const block = gpuBlock(two.params.filter((p) => p.kind == "value" && p.name != "i"));
+const block = gpuBlock(two.params.filter((p) => p.kind == "value" && !p.index));
 console.log(
   block.size,
   block.fields.map((f) => `${f.param.symbol} ${f.param.type.stored} ${f.offset}`),
 );
-console.log(gpuCode(first).text == one.text, pipeline(one).run([1.0], [2.0], 3));
+console.log(gpuCode(first).text == one.text, one.symbol, pipeline(one).run([1.0], [2.0], 3));
 
 const a: f32[] = [1.0, -2.0, 3.0];
 const b: f32[] = [4.0, 5.0, -6.0];

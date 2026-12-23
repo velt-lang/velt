@@ -16,8 +16,10 @@ export type GpuTarget = "wgsl";
  */
 export struct GpuCode<F> {
   target: GpuTarget;
-  /** What the function is called in the text. */
+  /** The function's name in Velt. */
   name: string;
+  /** Its name in the text. */
+  symbol: string;
   /** In the order they are declared. */
   params: GpuParam[];
   /** What it returns, `null` for `void`. */
@@ -45,15 +47,16 @@ const PART = "\u0001";
 
 /**
  * What a call of `gpuCode` compiles to (`std_hooks` `gpu_code_of`). `parts` holds the target, the
- * function's name, its result's type (empty for `void`), the number of parameters, five parts for
- * each (name, symbol, kind, `w` if written, type), and for each item its name and text. `places`
+ * function's name and symbol, its result's type (empty for `void`), the number of parameters, five
+ * parts for each (name, symbol, kind, `w` if written or `i` for the index, type), and for each item
+ * its name, symbol and text. `places`
  * has the place in Velt, `file:line:column`, of each line of the items' texts, in order.
  */
 export function gpuCodeOf<F>(parts: string, places: string[]): GpuCode<F> {
   const all = parts.split(PART);
-  const count = Number(all[3]);
+  const count = Number(all[4]);
   const params: GpuParam[] = [];
-  let at = 4;
+  let at = 5;
   for (let k = 0; k < count; k++) {
     const buffer = all[at + 2] == "buffer";
     params.push({
@@ -61,14 +64,15 @@ export function gpuCodeOf<F>(parts: string, places: string[]): GpuCode<F> {
       symbol: all[at + 1],
       kind: buffer ? "buffer" : "value",
       written: all[at + 3] == "w",
+      index: all[at + 3] == "i",
       type: numberType(all[at + 4]),
     });
     at += 5;
   }
   const items: GpuItem[] = [];
   let line = 0;
-  while (at + 1 < all.length) {
-    const text = all[at + 1];
+  while (at + 2 < all.length) {
+    const text = all[at + 2];
     const lines: u32[] = [];
     let file = "";
     for (let left = text.split("\n").length - 1; left > 0; left--) {
@@ -77,11 +81,11 @@ export function gpuCodeOf<F>(parts: string, places: string[]): GpuCode<F> {
       lines.push(place.line);
       line++;
     }
-    items.push({ name: all[at], text, file, lines });
-    at += 2;
+    items.push({ name: all[at], symbol: all[at + 1], text, file, lines });
+    at += 3;
   }
-  const result = all[2] == "" ? null : numberType(all[2]);
-  return { target: "wgsl", name: all[1], params, result, items };
+  const result = all[3] == "" ? null : numberType(all[3]);
+  return { target: "wgsl", name: all[1], symbol: all[2], params, result, items };
 }
 
 struct Place {

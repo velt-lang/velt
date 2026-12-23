@@ -11,7 +11,7 @@ use crate::hir;
 impl Builder<'_, '_> {
     /// `made`, whose operands' values make `folded`: as it is written where the other side
     /// evaluates it to the same.
-    fn folded(&mut self, made: Expr, folded: Folded, span: Span) -> R<Val> {
+    pub(super) fn folded(&mut self, made: Expr, folded: Folded, span: Span) -> R<Val> {
         // Reports a value that can't be written.
         let lit = self.lit(folded.value, span)?;
         Ok(match folded.same {
@@ -141,7 +141,7 @@ impl Builder<'_, '_> {
                 true => Ty::Bool,
                 false => self.expr_ty(a),
             },
-            Expr::Convert(ty, _) => *ty,
+            Expr::Convert(ty, _) | Expr::Bits(ty, _) => *ty,
             Expr::Select(xs) => self.expr_ty(&xs[1]),
             Expr::Builtin(..) => Ty::F32,
             Expr::Call(f, _) => self.program.funcs[f.0].ret.unwrap_or(Ty::Bool),

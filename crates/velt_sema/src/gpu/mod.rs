@@ -28,13 +28,15 @@ use crate::ctx::Ctx;
 use crate::hir::DefId;
 
 pub(crate) use encode::fill;
-pub(crate) use mark::{check as check_mark, code_role, role as mark_role};
+pub(crate) use mark::{check as check_mark, code_role, roles as mark_roles};
 
 /// What the check of a program knows of its `@gpu` functions; empty without velt/gpu.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Gpu {
     /// The functions marked `@gpu`, in the order of their definitions.
     pub marked: Vec<DefId>,
+    /// Their parameters marked `@index`: function and place.
+    pub indices: Vec<(DefId, u32)>,
     /// velt/gpu's `gpuCode`, when the program loads it.
     pub code: Option<DefId>,
     /// The marked function of each call of `gpuCode`; the call has its place here as its number.

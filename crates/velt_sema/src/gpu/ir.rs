@@ -127,6 +127,8 @@ pub(crate) enum Expr {
     /// `value` as another type: numbers of 32 bits keep their bits, an `F32` is cut off towards 0
     /// and kept in range, a `Bool` is 0 or 1.
     Convert(Ty, Box<Expr>),
+    /// The bits of `value` as another type: an `F32`'s as a `U32`, and back.
+    Bits(Ty, Box<Expr>),
     /// `cond ? then : els`, neither holding a call: both may be evaluated.
     Select(Box<[Expr; 3]>),
     Builtin(Builtin, Vec<Expr>),
@@ -140,7 +142,9 @@ impl Expr {
     pub(crate) fn has_call(&self) -> bool {
         match self {
             Expr::Lit(_) | Expr::Const(_) | Expr::Var(_) | Expr::Len(_) => false,
-            Expr::Elem(_, x) | Expr::Unary(_, x) | Expr::Convert(_, x) => x.has_call(),
+            Expr::Elem(_, x) | Expr::Unary(_, x) | Expr::Convert(_, x) | Expr::Bits(_, x) => {
+                x.has_call()
+            }
             Expr::Binary(_, a, b) => a.has_call() || b.has_call(),
             Expr::Select(xs) => xs.iter().any(Expr::has_call),
             Expr::Builtin(_, xs) => xs.iter().any(Expr::has_call),
@@ -271,7 +275,9 @@ pub(crate) fn visit_expr(e: &Expr, v: &mut dyn Visit) {
     v.expr(e);
     match e {
         Expr::Lit(_) | Expr::Const(_) | Expr::Var(_) | Expr::Len(_) => {}
-        Expr::Elem(_, x) | Expr::Unary(_, x) | Expr::Convert(_, x) => visit_expr(x, v),
+        Expr::Elem(_, x) | Expr::Unary(_, x) | Expr::Convert(_, x) | Expr::Bits(_, x) => {
+            visit_expr(x, v)
+        }
         Expr::Binary(_, a, b) => {
             visit_expr(a, v);
             visit_expr(b, v);

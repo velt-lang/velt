@@ -3,7 +3,6 @@
 
 use velt_common::{Applicability, Diagnostic, Fix, Span};
 
-use super::constant::Value;
 use super::{Builder, Reported, Slot, Target, Val, R};
 use crate::gpu::ir::{self, Array, BinOp, Case, Expr, Lit, Loop, Place, Stmt, StmtKind, Ty, UnOp};
 use crate::hir::{self, ExprKind as H, FloatTy, PatKind, StmtKind as S, TyKind};
@@ -182,12 +181,17 @@ impl Builder<'_, '_> {
             (TyKind::Float(FloatTy::F64), init) if !made_up => {
                 let name = &local.name;
                 let word = if local.mutable { "let" } else { "const" };
-                let note = format!("write `{word} {name}: f32 = …`");
                 let does = format!("has a `number` in `{name}`, which is an `f64`");
                 // Without a type of its own: `const k = 0.5`.
                 let gap = init.map_or(0, |i| i.span.lo.saturating_sub(local.span.hi));
-                let literal = init.is_some_and(|i| matches!(self.value(i), Some(Value::F64(_))));
-                let fix = (gap == 3 && literal).then(|| {
+                let value = init.and_then(|i| self.value(i));
+                // A whole number may be meant as a count or an index.
+                let whole = value.is_some_and(|v| v.whole().is_some());
+                let note = match whole {
+                    true => format!("write `{word} {name}: u32 = …`, or `i32` or `f32`"),
+                    false => format!("write `{word} {name}: f32 = …`"),
+                };
+                let fix = (gap == 3 && value.is_some() && !whole).then(|| {
                     let at = Span::new(local.span.file, local.span.hi, local.span.hi);
                     let title = format!("make `{name}` an `f32`");
                     Fix::replace(title, at, ": f32", Applicability::Review)

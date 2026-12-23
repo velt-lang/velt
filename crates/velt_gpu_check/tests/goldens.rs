@@ -43,7 +43,7 @@ fn module(code: &Value) -> String {
         out += &format!("struct gpu_Block {{ {fields} }}\n");
         out += &format!("@group(0) @binding({binding}) var<uniform> gpu_block: gpu_Block;\n");
     }
-    let (name, args) = (text(&code["name"]), args.join(", "));
+    let (name, args) = (text(&code["symbol"]), args.join(", "));
     let keep = if code["result"].is_null() { "" } else { "_ = " };
     out + &format!("@compute @workgroup_size(64) fn gpu_main() {{ {keep}{name}({args}); }}\n")
 }

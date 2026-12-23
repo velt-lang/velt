@@ -180,7 +180,7 @@ impl<'c, 'm> Builder<'c, 'm> {
         let params = self.f.vars.len();
         let ret = match self.sub(def.ret) {
             t if matches!(self.cx.ty.kind(t), TyKind::Unit | TyKind::Never) => Ok(None),
-            t => self.ty(t, "returns", def.span).map(Some),
+            t => self.ty(t, "returns something that", def.span).map(Some),
         };
         let body = self.block(&def.body.block);
         let (ret, body) = (ret?, body?);
@@ -267,7 +267,7 @@ impl<'c, 'm> Builder<'c, 'm> {
         })
     }
 
-    /// [`Self::plain_ty`], or an error at `span` that the function `does` (`returns`) one there is
+    /// [`Self::plain_ty`], or an error at `span` that the function `does` (`reads an element that`) one there is
     /// none of.
     fn ty(&mut self, t: TyId, does: &str, span: Span) -> R<Ty> {
         match self.plain_ty(t) {

@@ -116,7 +116,7 @@ pub(crate) fn check<'m>(cx: &mut Ctx<'m>, from: u32) {
     let mut properties = AbstractProperties::default();
     let roles = known::Roles::find(cx);
     let export_role = export::role(cx);
-    let gpu_role = crate::gpu::mark_role(cx);
+    let gpu_roles = crate::gpu::mark_roles(cx);
     cx.gpu.code = crate::gpu::code_role(cx);
     for i in from as usize..cx.info.len() {
         let d = DefId(i as u32);
@@ -141,7 +141,7 @@ pub(crate) fn check<'m>(cx: &mut Ctx<'m>, from: u32) {
                     known::variant(cx, roles, d, sig);
                     own::check(cx, d);
                     export::check(cx, export_role, d, sig);
-                    crate::gpu::check_mark(cx, gpu_role, d, sig);
+                    crate::gpu::check_mark(cx, gpu_roles, d, sig);
                 }
             }
             DefInfo::Adt(a) => {

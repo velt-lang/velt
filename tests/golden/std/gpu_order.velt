@@ -2,12 +2,13 @@
 // not: calls that write inside expressions, the forms of loops, `switch`, shifts, overflow, numbers of
 // different signs compared. The checksums are the processor's; run on a graphics card with the same
 // input the whole numbers are the same.
-import { gpu, gpuCode } from "velt/gpu";
+import { gpu, gpuCode, index } from "velt/gpu";
 import { show } from "./_gpu_shown";
 
 const LOW: i32 = -2147483648;
 const BIG: u32 = 4294967295;
 const NEG: readonly i32[] = [-2147483648, -1, 0, 7];
+const TABLE: readonly i32[] = [-2147483648, -1];
 const HALF: f32 = 1.0 / 2.0;
 
 /** Writes, and gives what it wrote. */
@@ -31,7 +32,7 @@ function pure(a: u32): u32 {
 }
 
 @gpu
-function order(o: u32[], a: u32[], i: u32): void {
+function order(o: u32[], a: u32[], @index i: u32): void {
   const k = i * 4;
   // The target's index, then the value; the old value before the other operand.
   o[k + (bump(a, k, 1) & 1)] = bump(a, k, 3);
@@ -52,7 +53,7 @@ function order(o: u32[], a: u32[], i: u32): void {
 }
 
 @gpu
-function loops(o: u32[], a: readonly u32[], i: u32): void {
+function loops(o: u32[], a: readonly u32[], @index i: u32): void {
   let n = a[i] & 255;
   let s: u32 = 0;
   do {
@@ -99,7 +100,7 @@ function loops(o: u32[], a: readonly u32[], i: u32): void {
 }
 
 @gpu
-function cases(o: i32[], a: readonly i32[], i: u32): void {
+function cases(o: i32[], a: readonly i32[], @index i: u32): void {
   const x = a[i];
   let r: i32 = 0;
   for (let k: i32 = 0; k < 6; k++) {
@@ -157,7 +158,7 @@ function pick(x: i32): i32 {
 }
 
 @gpu
-function bits(o: i32[], u: u32[], a: readonly i32[], b: readonly u32[], i: u32): void {
+function bits(o: i32[], u: u32[], a: readonly i32[], b: readonly u32[], @index i: u32): void {
   const x = a[i];
   const n = b[i];
   const k = i * 8;
@@ -185,7 +186,7 @@ function bits(o: i32[], u: u32[], a: readonly i32[], b: readonly u32[], i: u32):
 }
 
 @gpu
-function numbers(o: f32[], w: i32[], a: readonly f32[], by: f32, on: boolean, i: u32): void {
+function numbers(o: f32[], w: i32[], a: readonly f32[], by: f32, on: boolean, @index i: u32): void {
   const x = a[i];
   const min: f32 = -0.0;
   o[i * 4] = -x * -by - -(x - by) - (x - (by - 1.0)) / (HALF + 1.0);
@@ -196,6 +197,8 @@ function numbers(o: f32[], w: i32[], a: readonly f32[], by: f32, on: boolean, i:
   w[i * 4] = (x * 1000.0) as i32;
   w[i * 4 + 1] = (x * 1000.0) as u32 as i32;
   w[i * 4 + 2] = x > 0.0 && !on ? 1 : 2;
+  o[i * 4 + 1] += f32.fromBits((x.toBits() & 0x807fffff) | (127 << 23));
+  w[i * 4 + 1] += TABLE[1] + TABLE[0] + (Math.PI as i32);
   if (i) {
     w[i * 4 + 3] = 3;
   } else {

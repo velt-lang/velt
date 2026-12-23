@@ -52,10 +52,18 @@ impl Builder<'_, '_> {
                 let array = self.array(base)?;
                 let index = self.index(array, index)?;
                 let ty = self.ty(e.ty, "reads an element that", span)?;
+                // A table's element at a constant index is a constant there, too.
+                let known = match (array, index.known.and_then(|n| Value::Lit(n).whole())) {
+                    (Array::Const(c), Some(n)) => {
+                        let values = &self.program.consts[c.0].values;
+                        usize::try_from(n).ok().and_then(|n| values.get(n).copied())
+                    }
+                    _ => None,
+                };
                 Ok(Val {
                     e: Expr::Elem(array, Box::new(index.e)),
                     ty,
-                    known: None,
+                    known,
                 })
             }
             H::Call { callee, args } => self.call(callee, args, e),
@@ -269,10 +277,14 @@ impl Builder<'_, '_> {
         let (made_a, a) = self.apart(|s| s.expr(then))?;
         let (made_b, b) = self.apart(|s| s.expr(els))?;
         if made_a.is_empty() && made_b.is_empty() && !a.e.has_call() && !b.e.has_call() {
+            let known = match cond.known {
+                Some(Lit::Bool(c)) => (a.known.zip(b.known)).map(|(a, b)| if c { a } else { b }),
+                _ => None,
+            };
             return Ok(Val {
                 e: Expr::Select(Box::new([cond.e, a.e, b.e])),
                 ty,
-                known: None,
+                known,
             });
         }
         let t = self.var("", ty, true, None);
@@ -309,12 +321,6 @@ impl Builder<'_, '_> {
                 callee: Callee::Intrinsic(Intrinsic::Share),
                 args,
             } if args.len() == 1 => self.array(&args[0]),
-            H::If { .. } => {
-                let d = |d: Diagnostic| {
-                    d.with_note("which array a line reads must be known while compiling: choose between the elements")
-                };
-                Err(self.refuse_with("chooses between arrays", e.span, d))
-            }
             _ => Err(self.refuse_value(e)),
         }
     }
@@ -322,24 +328,7 @@ impl Builder<'_, '_> {
     /// The index `e` into `array`.
     pub(super) fn index(&mut self, array: Array, e: &hir::Expr) -> R<Val> {
         let v = match self.value(e).and_then(Value::whole) {
-            Some(n) => {
-                let len = match array {
-                    Array::Const(c) => self.program.consts[c.0].values.len() as i128,
-                    // An index of 32 bits reaches no further.
-                    Array::Buffer(_) => 1 << 32,
-                };
-                if n < 0 || n >= len {
-                    let msg = match array {
-                        Array::Const(c) => format!(
-                            "index {n} is outside `{}`, which has {len} elements",
-                            self.program.consts[c.0].name
-                        ),
-                        Array::Buffer(_) => format!("no array has an index {n}"),
-                    };
-                    return Err(self.tell(Diagnostic::error(msg, e.span)));
-                }
-                self.lit(Lit::U32(n as u32), e.span)?
-            }
+            Some(n) => return self.known_index(array, n, e.span),
             None => match self.plain_ty(e.ty) {
                 Some(_) => self.expr(e)?,
                 None => self.whole(e)?,
@@ -348,7 +337,30 @@ impl Builder<'_, '_> {
         if !v.ty.is_int() {
             return Err(self.refuse("indexes an array with no whole number", e.span));
         }
+        if let Some(n) = v.known.and_then(|l| Value::Lit(l).whole()) {
+            return self.known_index(array, n, e.span);
+        }
         Ok(v)
+    }
+
+    /// The index `n`, which is an error where `array` has no such element.
+    fn known_index(&mut self, array: Array, n: i128, span: Span) -> R<Val> {
+        let len = match array {
+            Array::Const(c) => self.program.consts[c.0].values.len() as i128,
+            // An index of 32 bits reaches no further.
+            Array::Buffer(_) => 1 << 32,
+        };
+        if n < 0 || n >= len {
+            let msg = match array {
+                Array::Const(c) => format!(
+                    "index {n} is outside `{}`, which has {len} elements",
+                    self.program.consts[c.0].name
+                ),
+                Array::Buffer(_) => format!("no array has an index {n}"),
+            };
+            return Err(self.tell(Diagnostic::error(msg, span)));
+        }
+        self.lit(Lit::U32(n as u32), span)
     }
 
     /// `e` has no value a graphics card knows: the error says what it does.
@@ -381,14 +393,17 @@ impl Builder<'_, '_> {
             H::AdtLit { .. } | H::New { .. } => "makes an object",
             H::Field { .. } => "reads a property of an object",
             H::Match { .. } => "uses a `match` as a value",
+            H::If { .. } if self.is_array(t) => {
+                return self.refuse_with("chooses between arrays", e.span, |d| {
+                    d.with_note("which array a line reads must be known while compiling: choose between the elements")
+                })
+            }
+            _ if is_f64 && reads_length(e) => {
+                return self.refuse_with("calculates with an array's `length`, a `number`", e.span, |d| {
+                    d.with_note("write `xs.length as u32`")
+                })
+            }
             H::Call { callee, .. } => match callee {
-                Callee::Intrinsic(Intrinsic::ArrayLen) => {
-                    return self.refuse_with(
-                        "calculates with an array's `length`, a `number`",
-                        e.span,
-                        |d| d.with_note("write `xs.length as u32`"),
-                    )
-                }
                 _ if matches!(self.cx.ty.kind(t), TyKind::Str) => "makes a string",
                 _ if is_f64 => "uses an `f64`",
                 _ => "calls something only the processor has",
@@ -410,4 +425,23 @@ impl Builder<'_, '_> {
         };
         self.refuse(does, e.span)
     }
+}
+
+/// Is an array's `length` part of `e`?
+fn reads_length(e: &hir::Expr) -> bool {
+    struct Length(bool);
+    impl crate::visit_ref::Visit for Length {
+        fn expr(&mut self, e: &hir::Expr) {
+            self.0 |= matches!(
+                &e.kind,
+                H::Call {
+                    callee: Callee::Intrinsic(Intrinsic::ArrayLen),
+                    ..
+                }
+            );
+        }
+    }
+    let mut v = Length(false);
+    crate::visit_ref::expr(e, &mut v);
+    v.0
 }

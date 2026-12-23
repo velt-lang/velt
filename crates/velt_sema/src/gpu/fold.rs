@@ -3,7 +3,7 @@
 //! by 32 (docs/internals/design/gpu.md "What it means there"). So they are evaluated here, as Velt
 //! does, and one that the other side would refuse is written as its value.
 
-use super::ir::{BinOp, Lit, Ty, UnOp};
+use super::ir::{BinOp, Builtin, Lit, Ty, UnOp};
 
 /// A constant expression's value.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -145,6 +145,21 @@ fn unsigned(op: BinOp, a: u32, b: u32) -> Option<Folded> {
         value: Lit::U32(value),
         same: !over,
     })
+}
+
+/// A builtin of a constant; none is refused there but one without a result.
+pub(crate) fn builtin(f: Builtin, x: f32) -> Folded {
+    let value = match f {
+        Builtin::Abs => x.abs(),
+        Builtin::Ceil => x.ceil(),
+        Builtin::Floor => x.floor(),
+        Builtin::Sqrt => x.sqrt(),
+        Builtin::Trunc => x.trunc(),
+    };
+    Folded {
+        value: Lit::F32(value),
+        same: value.is_finite(),
+    }
 }
 
 /// `x as ty`, as Velt converts.

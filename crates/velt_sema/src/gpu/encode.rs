@@ -54,6 +54,7 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
     let params = &cx.fn_info(root.def).params;
     let mut parts: Vec<String> = vec![
         "wgsl".into(),
+        f.name.clone(),
         names.item(item),
         f.ret.map_or("", ty_name).into(),
         params.len().to_string(),
@@ -74,14 +75,20 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
                 true => names::param_symbol(name),
                 false => name.clone(),
             };
-            parts.extend([symbol, "value".into(), String::new()]);
+            let index = cx.gpu.indices.contains(&(root.def, param));
+            let mode = if index { "i" } else { "" };
+            parts.extend([symbol, "value".into(), mode.into()]);
             parts.push(ty_name(v.ty).into());
         }
     }
     let mut places = vec![];
     for i in names::used(program, item) {
         let text = names::print(program, &Wgsl, i, names);
-        parts.extend([names.item(i), text.text]);
+        let name = match i {
+            Item::Const(c) => &program.consts[c.0].name,
+            Item::Func(f) => &program.funcs[f.0].name,
+        };
+        parts.extend([name.clone(), names.item(i), text.text]);
         places.extend(text.lines);
     }
     Printed {

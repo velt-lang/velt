@@ -1,19 +1,29 @@
 //! `@gpu` where it is written: a top-level function with a body, not generic, async or a
-//! generator. What the function does is checked after every body is ([`super::check`]).
+//! generator; and `@index` on a `u32` parameter of one. What the function does is checked after every body is ([`super::check`]).
 
-use velt_common::{std_hook, std_item};
+use velt_common::{std_hook, std_item, Span};
 use velt_syntax::ast;
 
 use crate::ctx::{Ctx, Item};
 use crate::defs::FnKind;
-use crate::hir::{DecoratorTarget, DefId};
+use crate::hir::{DecoratorTarget, DefId, IntTy, TyKind};
 
-/// The `gpu` decorator's definition, when velt/gpu's module declaring it is loaded.
-pub(crate) fn role(cx: &Ctx) -> Option<DefId> {
-    match cx.std_def(std_hook!(decorator_gpu)) {
+/// The definitions of velt/gpu's decorators, when their module is loaded.
+#[derive(Clone, Copy)]
+pub(crate) struct Roles {
+    gpu: DefId,
+    index: DefId,
+}
+
+pub(crate) fn roles(cx: &Ctx) -> Option<Roles> {
+    let role = |name: &str| match cx.std_def(name) {
         Some(Item::Def(d)) => Some(d),
         _ => None,
-    }
+    };
+    Some(Roles {
+        gpu: role(std_hook!(decorator_gpu))?,
+        index: role(std_hook!(decorator_gpu_index))?,
+    })
 }
 
 /// velt/gpu's `gpuCode`, when it is loaded.
@@ -24,14 +34,25 @@ pub(crate) fn code_role(cx: &Ctx) -> Option<DefId> {
     }
 }
 
-/// Checks `@gpu` on function `d` (signature `sig`), if it has one, and notes it in
-/// `Ctx::gpu`.
-pub(crate) fn check(cx: &mut Ctx, role: Option<DefId>, d: DefId, sig: &ast::FnSig) {
-    let Some(role) = role else {
+/// Where decorator `role` stands on `target`.
+fn mark(cx: &Ctx, role: DefId, target: DecoratorTarget) -> Option<Span> {
+    let uses = cx.decorator_uses.get(&target)?;
+    uses.iter().find(|u| u.def == role).map(|u| u.span)
+}
+
+/// Checks `@gpu` on function `d` (signature `sig`) and `@index` on its parameters, if it has them,
+/// and notes them in `Ctx::gpu`.
+pub(crate) fn check(cx: &mut Ctx, roles: Option<Roles>, d: DefId, sig: &ast::FnSig) {
+    let Some(roles) = roles else {
         return;
     };
-    let uses = cx.decorator_uses.get(&DecoratorTarget::Def(d));
-    let Some(span) = uses.and_then(|u| u.iter().find(|u| u.def == role).map(|u| u.span)) else {
+    let marked = mark(cx, roles.gpu, DecoratorTarget::Def(d));
+    for i in 0..sig.params.len() as u32 {
+        if let Some(at) = mark(cx, roles.index, DecoratorTarget::Param(d, i)) {
+            check_index(cx, marked.is_some(), (d, i), at);
+        }
+    }
+    let Some(span) = marked else {
         return;
     };
     let f = cx.fn_info(d);
@@ -53,5 +74,20 @@ pub(crate) fn check(cx: &mut Ctx, role: Option<DefId>, d: DefId, sig: &ast::FnSi
     match why {
         Some(why) => cx.err(format!("`@gpu` applies to {why}"), span),
         None => cx.gpu.marked.push(d),
+    }
+}
+
+/// `@index` at `at`, on parameter `param` of a function that is `marked` `@gpu` or not.
+fn check_index(cx: &mut Ctx, marked: bool, param: (DefId, u32), at: Span) {
+    let ty = (cx.fn_info(param.0).params.get(param.1 as usize)).map(|p| cx.ty.kind(p.ty));
+    if !marked {
+        cx.err(
+            "`@index` applies to a parameter of a function marked `@gpu`",
+            at,
+        );
+    } else if !matches!(ty, Some(TyKind::Int(IntTy::U32))) {
+        cx.err("`@index` applies to a `u32`, the number of the run", at);
+    } else {
+        cx.gpu.indices.push(param);
     }
 }

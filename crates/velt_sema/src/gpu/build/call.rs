@@ -5,6 +5,7 @@ use velt_common::{Diagnostic, Span};
 
 use super::constant::Value;
 use super::{Builder, Reported, Val, R};
+use crate::gpu::fold;
 use crate::gpu::ir::{BinOp, Builtin, Expr, FuncId, Lit, StmtKind, Ty};
 use crate::hir::{self, Callee, Def, DefId, Intrinsic, TyId};
 
@@ -79,7 +80,7 @@ impl Builder<'_, '_> {
                 f.params.iter().map(|p| p.ty).collect::<Vec<_>>(),
                 hir::declared_fn_name(&f.name).to_string(),
             ),
-            _ => return Err(self.refuse("calls native code", e.span)),
+            _ => return self.native(d, args, e).map(Made::Value),
         };
         if let Some(k) = self.frames.iter().position(|f| f.def == d) {
             return Err(self.recursion(k, e.span));
@@ -125,6 +126,34 @@ impl Builder<'_, '_> {
                 Made::Effect(func, args)
             }
         })
+    }
+
+    /// A call of `d`, which has no body: `x.toBits()` and `f32.fromBits(n)` are, in std, calls of
+    /// operations the compiler has.
+    fn native(&mut self, d: DefId, args: &[hir::Expr], e: &hir::Expr) -> R<Val> {
+        let to = match self.cx.try_fn(d).map(|f| f.name.as_str()) {
+            Some("velt_math_f32_bits") => Ty::U32,
+            Some("velt_math_bits_f32") => Ty::F32,
+            _ => return Err(self.refuse("calls native code", e.span)),
+        };
+        let [x] = args else {
+            return Err(Reported);
+        };
+        let x = self.expr(x)?;
+        let value = match x.known {
+            Some(Lit::F32(x)) => Some(Lit::U32(x.to_bits())),
+            Some(Lit::U32(n)) => Some(Lit::F32(f32::from_bits(n))),
+            _ => None,
+        };
+        let made = Expr::Bits(to, Box::new(x.e));
+        match value {
+            Some(value) => self.folded(made, fold::Folded { value, same: true }, e.span),
+            None => Ok(Val {
+                e: made,
+                ty: to,
+                known: None,
+            }),
+        }
     }
 
     fn called_std(&self, d: DefId) -> bool {
@@ -225,7 +254,10 @@ impl Builder<'_, '_> {
                 });
             }
         };
-        let _ = span;
+        if let Some(Lit::F32(k)) = x.known {
+            let made = Expr::Builtin(builtin, vec![x.e]);
+            return self.folded(made, fold::builtin(builtin, k), span);
+        }
         Ok(Val {
             e: Expr::Builtin(builtin, vec![x.e]),
             ty: Ty::F32,
