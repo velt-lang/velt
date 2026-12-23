@@ -151,14 +151,23 @@ impl FnCx<'_, '_> {
         if !nested {
             return self.expr(e, Some(elem), Want::Move);
         }
-        let mark = Mark::here(self.cx);
-        let frames = self.trial_frames();
-        let h = self.expr(e, Some(elem), Want::Move);
-        if !mark.own_failed(self.cx) {
-            return h;
+        // Where a `boolean` is expected, `on && "y"` is a condition, whose value would be `true`.
+        let condition =
+            is_conditional(e) && self.cx.ty.core(elem).unwrap_or(elem) == self.cx.ty.bool_;
+        // One that did not fit before doesn't now, when a literal around it is checked again:
+        // each level would double the time.
+        let alone = condition || self.checked_alone.contains(&(e.span, elem));
+        if !alone {
+            let mark = Mark::here(self.cx);
+            let frames = self.trial_frames();
+            let h = self.expr(e, Some(elem), Want::Move);
+            if !mark.own_failed(self.cx) {
+                return h;
+            }
+            mark.rollback(self.cx);
+            self.restore_trial_frames(frames);
+            self.checked_alone.insert((e.span, elem));
         }
-        mark.rollback(self.cx);
-        self.restore_trial_frames(frames);
         self.expr(e, None, Want::Move)
     }
 
