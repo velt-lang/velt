@@ -58,16 +58,21 @@ impl Setup<'_> {
     fn check(&self, src: &str, args: &[&str]) -> (bool, bool, String) {
         let dir = test_dir::TestDir::new();
         std::fs::write(dir.path().join("main.velt"), src).unwrap();
-        let args = [&["check", "main.velt"], args].concat();
+        self.check_in(dir.path(), "main.velt", args)
+    }
+
+    /// [`Setup::check`] of program `file` in directory `dir`.
+    fn check_in(&self, dir: &Path, file: &str, args: &[&str]) -> (bool, bool, String) {
+        let args = [&["check", file], args].concat();
         let run = |env: &[(&str, &str)]| {
-            let mut cmd = self.command(&args, dir.path());
+            let mut cmd = self.command(&args, dir);
             let out = cmd.envs(env.iter().copied()).output().unwrap();
             let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
             (out.status.code(), text(&out.stdout), text(&out.stderr))
         };
         let whole = run(&[]);
         let auto = run(&[("VELT_UNITS", "auto")]);
-        assert_eq!(whole, auto, "{src}");
+        assert_eq!(whole, auto, "{file}");
         let (_, _, said) = run(&[("VELT_UNITS", "auto"), ("VELT_UNITS_SAY", "1")]);
         let served = said.contains("std's unit loaded from disk") && !said.contains("can't serve");
         (served, whole.0 == Some(0), whole.2)
@@ -132,6 +137,13 @@ fn a_unit_of_the_same_std_target_and_compiler_serves_a_check_and_no_other_does()
     let (served, ok, said) = on.check(WRONG, &[]);
     assert!(served && !ok, "{said}");
     assert!(said.matches("error").count() >= 5, "{said}");
+
+    // The summaries of the `with` checks are also asked for the functions std gives as values
+    // (`fnAddress(neverPolled)`, in the code for http servers), which the program doesn't name.
+    let goldens = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden");
+    let http = goldens.join("lang/errors/http_server");
+    let (served, _, said) = on.check_in(&http, "std_handle_forge.velt", &[]);
+    assert!(served, "{said}");
 
     // A build doesn't go by units.
     let dir = test_dir::TestDir::new();
@@ -271,6 +283,24 @@ fn the_warm_up_makes_the_unit_in_the_build_cache() {
     let units = files(&kept, "unit");
     assert_eq!((units.len(), files(&kept, "tmp").len()), (1, 0));
     assert!(check(&cache));
+
+    // What killed warm-ups left is removed by the next, but not what one is writing now.
+    let left = [kept.join("a.1.tmp"), kept.join("warm-1")];
+    std::fs::create_dir(&left[1]).unwrap();
+    std::fs::write(&left[0], "").unwrap();
+    let writing = kept.join("b.2.tmp");
+    std::fs::write(&writing, "").unwrap();
+    // (A directory's time is set through a handle only on Unix.)
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+    let file = std::fs::File::options().write(true).open(&left[0]).unwrap();
+    file.set_modified(old).unwrap();
+    drop(file);
+    #[cfg(unix)]
+    (std::fs::File::open(&left[1]).unwrap().set_modified(old)).unwrap();
+    velt(&["cache", "warm"], &cache).output().unwrap();
+    assert!(!left[0].exists() && writing.exists());
+    assert_eq!(left[1].exists(), cfg!(not(unix)));
+    std::fs::remove_file(&writing).unwrap();
 
     // Half a unit under the name it is written under, and no whole one.
     let whole = std::fs::read(&units[0]).unwrap();
