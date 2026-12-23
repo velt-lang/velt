@@ -1,0 +1,107 @@
+// `Promise.all`, `allSettled`, `race` and `any` of a tuple that is no literal (#5526): the values
+// are a tuple, and its expression and elements are read once.
+async function issue(): Promise<void> {
+  const pair: [Promise<string>, number] = [Promise.resolve("a"), 2];
+  const r = await Promise.all(pair);
+  console.log(r[0], r[1]);
+}
+
+async function f(n: number): Promise<number> {
+  return n;
+}
+
+async function g(n: number): Promise<number> {
+  if (n < 0) {
+    throw new Error("neg");
+  }
+  return n;
+}
+
+let made = 0;
+
+function mk(): [Promise<number>, string] {
+  made++;
+  return [f(1), "s"];
+}
+
+class H {
+  pair: [Promise<number>, Promise<string>, number | undefined] = [
+    f(5),
+    Promise.resolve("h"),
+    undefined,
+  ];
+  get g(): [string, Promise<number>] {
+    made += 10;
+    return ["g", f(2)];
+  }
+}
+
+async function main() {
+  const r = await Promise.all(mk());
+  console.log(r[0] + 1, r[1].length, made);
+  const h = new H();
+  console.log(await Promise.all(h.pair));
+  console.log(await Promise.all(h.g), made);
+  console.log(await Promise.race(mk()), await Promise.any(mk()));
+  const s = await Promise.allSettled(mk());
+  console.log(s[0].status, s);
+  const bad: [Promise<number>, number] = [g(-1), 3];
+  try {
+    await Promise.all(bad);
+  } catch (e) {
+    console.log(String(e));
+  }
+  console.log((await Promise.allSettled(bad)).map((x) => x.status));
+  const v: [Promise<void>, Promise<number>] = [Promise.resolve(), f(3)];
+  console.log(await Promise.all(v));
+  const q = Promise.all(mk()).then(([n, t]) => n + t);
+  console.log(await q);
+  const c = made > 0;
+  console.log(await Promise.all(c ? mk() : mk()));
+}
+
+async function same() {
+  const p: [Promise<string>, Promise<string>] = [Promise.resolve("a"), Promise.resolve("b")];
+  const [x, y] = await Promise.all(p);
+  console.log(x, y);
+  const r: [string, string] = await Promise.all(p);
+  console.log(r);
+}
+
+async function nothings() {
+  const p: [Promise<string>, number, Promise<boolean>, null] = [
+    Promise.resolve("a"),
+    2,
+    Promise.resolve(true),
+    null,
+  ];
+  const [a, b, c, d] = await Promise.all(p);
+  console.log(a.length, b + 1, c, d);
+}
+
+async function alone() {
+  const p: [null, number, undefined, Promise<null>] = [
+    null,
+    1,
+    undefined,
+    Promise.resolve<null>(null),
+  ];
+  console.log(await Promise.all(p));
+  const s = await Promise.allSettled(p);
+  console.log(s.length, s[0].status);
+}
+
+function all<A, B>(t: [Promise<A>, B]): Promise<[A, B]> {
+  return Promise.all(t);
+}
+
+async function generic() {
+  console.log(await all<number, string>([Promise.resolve(1), "z"]));
+  const one: [Promise<number>] = [Promise.resolve(4)];
+  console.log(await Promise.all(one));
+  const t: readonly [Promise<number>, string] = [Promise.resolve(8), "ro"];
+  const [x, y] = await Promise.all(t);
+  console.log(x, y);
+}
+
+issue().then(main).then(same).then(nothings).then(alone).then(generic);

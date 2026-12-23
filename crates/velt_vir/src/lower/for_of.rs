@@ -4,7 +4,7 @@
 //! - Borrowing loop: the binding borrows (or copies) element `k` of the iterated place. When
 //!   the body may replace or remove that element (`ForOf { share_elems: true }`, `xs[i] = …`),
 //!   each borrowing binding takes a share of what it binds instead, owned by the iteration
-//!   (`stable_binds`), so the old element lives as long as the binding, as in JS.
+//!   (`RefBinds::Share`), so the old element lives as long as the binding, as in JS.
 //! - Consuming loop (`ForOf { consume: true }`, an owned temporary array): element `k` is
 //!   moved into the (owned) binding. The array is owned by a scope entry
 //!   ([`DropEntry::ConsumedArray`]) that drops the elements `k..len` not reached yet — none after
@@ -16,6 +16,7 @@ use velt_sema::hir::{self, Pat, TyId};
 
 use super::for_of_shared::ArrayHeld;
 use super::operand::proj;
+use super::pattern::RefBinds;
 use super::stabilize::shared_place;
 use super::{cint, ice, DropEntry, FnLower, ScopeKind};
 use crate::vir::{BinOp, Local, Operand, Place, Proj, Rvalue, Ty};
@@ -65,7 +66,7 @@ impl FnLower<'_, '_> {
                     place,
                     body,
                     ArrayHeld::Frame,
-                    elems_stay,
+                    (share_elems, elems_stay),
                 );
             }
         }
@@ -74,7 +75,7 @@ impl FnLower<'_, '_> {
                 true => ArrayHeld::Consumed,
                 false => ArrayHeld::Shared,
             };
-            return self.for_of_shared(label, binding, iter, body, held, elems_stay);
+            return self.for_of_shared(label, binding, iter, body, held, (share_elems, elems_stay));
         }
         self.push_scope(ScopeKind::Temps);
         let aty = self.sub(iter.ty);
@@ -140,7 +141,9 @@ impl FnLower<'_, '_> {
         if consume {
             // Element `k - 1` now belongs to the binding (what it does not move is dropped
             // with the iteration's scope).
-            self.bind_pat(binding, &ep, elem, true);
+            let how = (binding, RefBinds::Proven, false);
+            let stores = self.stores_while_bound(binding, Some(body));
+            self.bind_declared(how, stores, &ep, elem, true);
             self.own_rest(ep, elem, Rc::new(binding.clone()));
         } else if frozen {
             // Bindings into a counted element would take shares (pattern.rs): not here.
@@ -148,9 +151,13 @@ impl FnLower<'_, '_> {
             self.bind_pat(binding, &ep, elem, false);
             self.frozen_binds = outer;
         } else {
-            let outer = std::mem::replace(&mut self.stable_binds, share_elems);
-            self.bind_pat(binding, &ep, elem, false);
-            self.stable_binds = outer;
+            // The parts of an element may be written through another reference to it.
+            let how = match share_elems {
+                true => RefBinds::Share,
+                false => RefBinds::Proven,
+            };
+            let stores = self.stores_while_bound(binding, Some(body));
+            self.bind_declared((binding, how, share_elems), stores, &ep, elem, false);
         }
         self.block(body);
         self.pop_scope();

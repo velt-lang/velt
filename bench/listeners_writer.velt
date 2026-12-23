@@ -1,0 +1,35 @@
+// The listeners of listeners.velt beside one that may empty the list it is called from: each call
+// keeps a share of its function, since the function may be dropped while it runs.
+class Emitter {
+  ls: ((e: Emitter) => number)[] = [];
+  clear(): void {
+    this.ls = [];
+  }
+  fire(): number {
+    let sum = 0;
+    for (let i = 0; i < this.ls.length; i++) {
+      sum += this.ls[i](this);
+    }
+    return sum;
+  }
+}
+
+function main(): void {
+  const e = new Emitter();
+  for (let i = 0; i < 7; i++) {
+    e.ls.push((x) => x.ls.length + i);
+  }
+  e.ls.push((x) => {
+    if (x.ls.length > 100) {
+      x.clear();
+    }
+    return 1;
+  });
+  let total = 0;
+  for (let k = 0; k < 2500000; k++) {
+    total += e.fire();
+  }
+  console.log(total);
+}
+
+main();

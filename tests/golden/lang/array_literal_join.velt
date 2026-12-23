@@ -1,0 +1,130 @@
+// check: no leaks
+// `join` of an array literal written in place, also filtered by truth: the elements may have
+// different types and may be `any` (#4427), and `null` and `undefined` are empty text.
+const v: any = "p";
+const five: any = 5;
+const nothing: any = null;
+const none: any = undefined;
+const list: any = [1, [2, null], "k"];
+const object: any = { a: 1 };
+const on: boolean = v === "p";
+const off = !on;
+const maybe: string | null = on ? null : "q";
+const count: number | undefined = on ? undefined : 2;
+
+class Money {
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+  toString(): string {
+    return `$${this.n}`;
+  }
+}
+
+// Neither has a text: `String` throws a `TypeError` for both.
+const symbol: any = Symbol("s");
+const broken: any = { toString: () => ({}), valueOf: () => ({}) };
+
+const log: string[] = [];
+
+function tick(s: string): string {
+  log.push(s);
+  return s + log.length;
+}
+
+async function later(s: string): Promise<any> {
+  await Promise.resolve();
+  return tick(s);
+}
+
+function classes(kind: any, active: boolean): string {
+  return ["b", kind, active && "active"].filter((x) => x).join(" ");
+}
+
+function separated(sep: any, or?: string): string {
+  return ["a", five, "c"].join(sep) + " " + [v, "d"].join(or);
+}
+
+function failed(which: number): string {
+  try {
+    if (which === 0) {
+      return ["a", symbol].join();
+    }
+    if (which === 1) {
+      return ["a", v].join(symbol);
+    }
+    return which === 2 ? ["a", broken].join() : [broken, "a"].filter((x) => x).join();
+  } catch (e) {
+    return `${e}`;
+  }
+}
+
+// 17 elements: what a shorter literal may have, one of these may too.
+function long(sep: any, or?: string): string {
+  const w = "w";
+  return [
+    ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "", on && "x", 1]
+      .filter(Boolean)
+      .join(sep),
+    ["a", "b", "", w, "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", w, ""]
+      .filter(Boolean)
+      .join(or),
+    ["a", "b", "", w, "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", w, ""].join(sep),
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, tick("t").length].join(or),
+    ["a", v, 1, "b", v, 0, "c", v, 3, "", v, 4, "e", v, 5, "f", nothing].join(undefined),
+  ].join(" ");
+}
+
+async function main() {
+  console.log(["x", v, "y"].join(" "), [v].join(), ["a"].join(), ["a", "b"].join("-"));
+  console.log([five, nothing, none, list, object].join("|"), ["x", [1, 2], "y"].join("|"));
+  console.log(["x", new Money(3) as any, 1].join(), [new Money(4), new Money(5)].join());
+  console.log(["btn", v, on && "act", off && "no", nothing, "", five].filter((x) => x).join(" "));
+  console.log([off && "no", nothing, v, "z"].filter(Boolean).join(", "));
+  console.log(
+    [nothing, off, ""].filter(Boolean).join("+") === "",
+    ["", "a"].filter((s) => s).join("+"),
+  );
+  console.log([1, 2.5, -0, NaN, 1e21, true].join("/"), [-0 as any, NaN as any, "n"].join("/"));
+  console.log([maybe, count, "e"].join("~"), ["a", on ? "b" : null, off ? 1 : undefined].join());
+  console.log(classes("k", true), classes(null, false), classes(0, true), classes("", true));
+
+  // The elements first, in order, each once; then the separator; then their texts.
+  console.log([tick("a"), tick("b"), five].join(tick("-")), log.join());
+  let n = 1;
+  const bump = (): number => ++n;
+  console.log([n, bump(), n, "x"].join(), [await later("w"), "m", await later("z")].join(" "));
+  let text = "old";
+  const inside: any = { toString: () => text };
+  const change = (): string => {
+    text = "new";
+    return "changed";
+  };
+  console.log([inside, change()].join(" "));
+
+  console.log(separated("+", ";"), separated(undefined), separated(0, ""), separated(null));
+  console.log(failed(0), failed(1));
+  console.log(failed(2), failed(3));
+
+  // Joined as the array it is: a spread, a hole left by one, a literal that is kept.
+  const rest = ["r", "s"];
+  const kept = ["k", "l"];
+  console.log(["x", ...rest].join(), ["x", ...rest, "y"].filter((s) => s !== "r").join());
+  console.log(kept.join(), kept.length, ["x", "y"].length, ["x", "yy"].map((s) => s.length).join());
+  console.log(["", 0, "u", 1].map((x) => x).join(), [["a", "b"], ["c"]].join(";"));
+  // Long ones: of one type, and of several.
+  console.log([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18].join(""));
+  console.log(
+    ["a", v, 1, "b", v, 2, "c", v, 3, "d", v, 4, "e", v, 5, "f", v, nothing, on].join(" "),
+  );
+  console.log(
+    ["a", v, 1, "b", v, 0, "c", v, 3, "", v, 4, "e", v, 5, "f", v, nothing, off, on && "z"]
+      .filter((x) => x)
+      .join(" "),
+  );
+  console.log(long(undefined, ";"), long("-"), long(0, ""), long({ toString: () => "<o>" }));
+  console.log([on ? "y" : 3, on && "act"].join(undefined));
+}
+
+main();

@@ -29,3 +29,11 @@ export class JsonFail {
 export function jsonFailed(expected: string): JsonFail {
   return new JsonFail(expected, "");
 }
+
+/**
+ * A decoder's failure at an object that lacks a required field: `missing[i]` says whether the
+ * `i`-th was left out, and the first one's `names[i]` is what the decoder expected.
+ */
+export function jsonMissing(missing: bool[], names: string[]): JsonFail {
+  return jsonFailed(names[missing.indexOf(true)]);
+}

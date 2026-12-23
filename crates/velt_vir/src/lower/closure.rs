@@ -558,7 +558,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             lw.drop_weak_captures(&base, def);
             lw.counted_free(Operand::Copy(Place::local(env)), Ty::Agg(ea));
         };
-        let weak = lw.cx.boxing.weak_envs;
+        let weak = lw.cx.boxing.weak_envs.get();
         lw.release_as(Operand::Copy(Place::local(env)), weak, |lw| match glue {
             Some(glue) => lw.bracket_object(Operand::Copy(Place::local(env)), glue, drop),
             None => drop(lw),
@@ -617,6 +617,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             .cx
             .boxing
             .shared_fns
+            .get()
             .then(|| lw.return_env_copy(Operand::Copy(Place::local(env))));
         let new = lw.counted_alloc(Ty::Agg(ea));
         if let Some(found) = found {
