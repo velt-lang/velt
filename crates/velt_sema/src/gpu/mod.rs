@@ -30,6 +30,7 @@ use crate::hir::DefId;
 
 pub(crate) use encode::fill;
 pub(crate) use mark::{check as check_mark, code_role, roles as mark_roles};
+pub(crate) use site::share_params;
 
 /// What the check of a program knows of its `@gpu` functions; empty without velt/gpu.
 #[derive(Clone, Debug, Default)]

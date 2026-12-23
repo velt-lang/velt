@@ -1,0 +1,39 @@
+// check: no leaks
+// A generic function with a branch behind a primitive type predicate and a written `throws`,
+// called in such a branch of another one: the caller throws what the clause says (#5844). (No
+// Node twin: `throws` is Velt's.)
+type Primitive = string | number | boolean | symbol | bigint | null | undefined;
+
+function isPrimitive(value: unknown): value is Primitive {
+  return value === null || (typeof value !== "object" && typeof value !== "function");
+}
+
+class Fail<T> extends Error {
+  v: T;
+  constructor(v: T) {
+    super("fail");
+    this.v = v;
+  }
+}
+
+function checked<T>(t: T, depth: number): string throws Fail<T> {
+  if (isPrimitive(t)) {
+    if (depth > 0) throw new Fail(t);
+  }
+  return "checked";
+}
+
+function caller<T>(t: T, depth: number): string {
+  if (isPrimitive(t)) return checked(t, depth) + "!";
+  return "object";
+}
+
+function run<T>(t: T, depth: number): string {
+  try {
+    return caller(t, depth);
+  } catch (e) {
+    return e instanceof Fail ? `Fail ${e.v}` : "other";
+  }
+}
+
+console.log(run(5, 0), run("s", 1), run({ a: 1 }, 1));

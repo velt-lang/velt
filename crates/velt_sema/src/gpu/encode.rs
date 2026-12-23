@@ -136,7 +136,7 @@ impl VisitMut for Fill<'_> {
         else {
             return;
         };
-        let [parts, places] = &mut args[..] else {
+        let [parts, places, _] = &mut args[..] else {
             return;
         };
         let H::Lit(hir::Lit::Str(text)) = &mut parts.kind else {
