@@ -17,7 +17,7 @@ use velt_syntax::ast::{self, ExprKind as E};
 
 use super::method_value::{is_path, strip_parens};
 use crate::body::FnCx;
-use crate::hir::{TyId, TyKind};
+use crate::hir::{self, TyId, TyKind};
 
 /// The string methods that take a regex in place of their first argument.
 const METHODS: &[&str] = &[
@@ -110,6 +110,57 @@ impl FnCx<'_, '_> {
             return None;
         };
         self.is_function_valued(f).then_some(hook)
+    }
+
+    /// Is `s.<prop>(p, …)` a string method called with a pattern that may be a string or a
+    /// `RegExp` at run time: an `any`, or a `string | RegExp`? Not in the standard library, whose own patterns are strings.
+    pub(super) fn any_pattern(&mut self, prop: &ast::Ident, args: &[ast::Expr]) -> bool {
+        METHODS.contains(&prop.name.as_str())
+            && !self.cx.scopes[self.module].is_std
+            && (args.first()).is_some_and(|a| {
+                let ty = match &strip_parens(a).kind {
+                    E::Cast { ty, .. } => {
+                        let mark = self.cx.diags.len();
+                        let t = self.resolve(ty);
+                        self.cx.diags.truncate(mark);
+                        Some(t)
+                    }
+                    _ => self.peek_ty(a),
+                };
+                ty.is_some_and(|t| self.is_any(t) || self.is_string_or_regexp(t))
+            })
+    }
+
+    /// Is `t` a union with `RegExp` as a member (`string | RegExp`)?
+    fn is_string_or_regexp(&mut self, t: TyId) -> bool {
+        let regexp = velt_common::std_item!(text_regex_regexp, "RegExp");
+        (self.cx.union_members(t))
+            .is_some_and(|ms| ms.iter().any(|m| self.is_std_class(*m, regexp)))
+    }
+
+    /// [`Self::any_pattern`]'s call, made through `any` (std/lang/hooks/any_string_patterns.velt),
+    /// its result as the method's: `match` and `matchAll` give an `any`, which holds the matches.
+    pub(super) fn any_pattern_call(
+        &mut self,
+        recv: hir::Expr,
+        prop: &ast::Ident,
+        args: &[ast::Expr],
+        span: Span,
+    ) -> hir::Expr {
+        let Some(any) = self.any_ty() else {
+            return self.error_expr(span);
+        };
+        let recv = self.coerce(recv, any);
+        let h = match self.dynamic_method_call(recv, prop, args, span) {
+            Ok(h) | Err(h) => h,
+        };
+        let ret = match prop.name.as_str() {
+            "replace" | "replaceAll" => self.cx.ty.str_,
+            "split" => self.cx.ty.array(self.cx.ty.str_),
+            "search" => self.cx.ty.f64,
+            _ => return h,
+        };
+        self.coerce(h, ret)
     }
 
     /// Is `e` a function, as far as its type can be told without checking it (it is checked

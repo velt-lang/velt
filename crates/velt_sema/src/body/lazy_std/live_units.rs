@@ -601,6 +601,7 @@ pub(crate) fn units_loaded_modules(cx: &Ctx) -> Vec<bool> {
         velt_common::std_module!(lang_hooks_heap),
         velt_common::std_module!(lang_hooks_any_methods),
         velt_common::std_module!(lang_hooks_any_array_methods),
+        velt_common::std_module!(lang_hooks_any_string_patterns),
     ]
     .into_iter()
     .chain(proxy)
