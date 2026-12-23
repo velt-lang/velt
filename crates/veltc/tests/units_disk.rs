@@ -173,18 +173,62 @@ fn a_check_from_std_s_unit_on_disk_decodes_only_the_std_code_the_program_has() {
     let (ok, said) = check_on_disk(&disk, src, Some("count"));
     assert!(ok, "{said}");
     assert!(said.contains("std's unit loaded from disk"), "{said}");
-    let (decoded, held): (usize, usize) = (said.lines())
-        .find_map(|l| l.strip_prefix("velt-decode: total "))
-        .and_then(|l| l.split_once(" of "))
-        .and_then(|(n, of)| Some((n.trim().parse().ok()?, of.trim().parse().ok()?)))
-        .unwrap_or_else(|| panic!("no decode count: {said}"));
+    let (decoded, held) = decoded_of(&said);
     assert!(
         decoded * 8 < held * DECODED_AT_MOST_EIGHTHS,
         "{decoded} of {held} entries decoded: {said}"
     );
 }
 
-/// The bound for the test above, in eighths of the entries the unit's tables hold: this program
+/// How many of the entries std's unit holds a check decoded, and how many there are, as
+/// `VELT_UNITS_DECODE_TRACE=count` says.
+fn decoded_of(said: &str) -> (usize, usize) {
+    (said.lines())
+        .find_map(|l| l.strip_prefix("velt-decode: total "))
+        .and_then(|l| l.split_once(" of "))
+        .and_then(|(n, of)| Some((n.trim().parse().ok()?, of.trim().parse().ok()?)))
+        .unwrap_or_else(|| panic!("no decode count: {said}"))
+}
+
+/// What a program does with a lock, a task and a class test reads no more of std's unit than the
+/// program has either: the checks of `with`'s callbacks and of what crosses to another task look
+/// through the functions and closures the program has, `instanceof` and an object's key order
+/// through the classes, told by the unit's summary. Before, each read every definition.
+#[test]
+fn the_checks_of_locks_tasks_and_classes_read_only_the_std_code_the_program_has() {
+    let shapes = "interface Sized {\n  size(): number;\n}\nclass Shape {\n  name = \"s\";\n}\n\
+                  class Square extends Shape implements Sized {\n  side = 2;\n  size(): number {\n    return this.side;\n  }\n}\n\
+                  async function later(n: number): Promise<number> {\n  return n;\n}\n\
+                  function big(x: Sized): boolean {\n  return LOOK;\n}\n\
+                  async function main() {\n  const t = new Mutex([1]);\n  LOCK\n  \
+                  console.log(big(new Square()), await later(2));\n}\n";
+    let plain = shapes
+        .replace("LOOK", "x.size() > 1")
+        .replace("LOCK", "console.log(typeof t);");
+    let looks = shapes.replace("LOOK", "x instanceof Shape").replace(
+        "LOCK",
+        "t.with((v) => {\n    v.push(1);\n  });\n  const f = () => t.with((v) => v.length);\n  spawn(async () => console.log(f()));",
+    );
+    let dir = test_dir::TestDir::new();
+    let disk = dir.path().join("units");
+    let (ok, said) = check_on_disk(&disk, &plain, None);
+    assert!(ok, "{said}");
+    let read = |src: &str| {
+        let (ok, said) = check_on_disk(&disk, src, Some("count"));
+        assert!(ok && said.contains("std's unit loaded from disk"), "{said}");
+        decoded_of(&said).0
+    };
+    let (plain, looks) = (read(&plain), read(&looks));
+    assert!(
+        looks < plain + MORE_FOR_THE_CHECKS,
+        "{looks} entries decoded, {plain} without the lock, the closure and the class test"
+    );
+}
+
+/// The bound for the test above.
+const MORE_FOR_THE_CHECKS: usize = 3_000;
+
+/// The bound for the first test above, in eighths of the entries the unit's tables hold: this program
 /// decodes 58.5% of them (32,374 of 55,341), mostly the prelude's and the executor's definitions
 /// and their implementations; with every pass reading every definition again it decodes 67.4%
 /// (37,280; bodies the program doesn't have stay unread either way).

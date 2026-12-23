@@ -1,0 +1,11 @@
+readonly_array_signatures.velt:40:12: error: method `m` does not have the same signature as the base class method it overrides
+readonly_array_signatures.velt:43:12: error: method `take` does not have the same signature as the base class method it overrides
+readonly_array_signatures.velt:44:12: error: method `add` does not have the same signature as the base class method it overrides
+  = note: this method takes `Base[]` where `readonly Base[]` is passed, and could write to an array its caller only lent for reading; TypeScript allows this for methods, Velt doesn't: declare the parameter as `readonly Base[]`
+readonly_array_signatures.velt:13:3: error: method `all` has a different signature than required by `Repo`
+readonly_array_signatures.velt:16:9: error: method `later` has a different signature than required by `Repo`
+readonly_array_signatures.velt:19:3: error: method `nested` has a different signature than required by `Repo`
+readonly_array_signatures.velt:22:3: error: method `some` has a different signature than required by `Repo`
+readonly_array_signatures.velt:25:3: error: method `other` has a different signature than required by `Repo`
+readonly_array_signatures.velt:28:3: error: method `sort` has a different signature than required by `Repo`
+  = note: this method takes `f64[]` where `readonly f64[]` is passed, and could write to an array its caller only lent for reading; TypeScript allows this for methods, Velt doesn't: declare the parameter as `readonly f64[]`

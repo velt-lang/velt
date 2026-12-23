@@ -1,0 +1,48 @@
+// `%` of numbers with a sign takes the sign of the first one. WGSL's own is wrong for numbers below 0
+// on some graphics cards, so it is written out, each operand evaluated once.
+import { gpu, gpuCode, index } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+const LOW: i32 = -2147483648;
+const FIVE: i32 = 5;
+
+function next(xs: i32[], i: u32): i32 {
+  xs[i] += 3;
+  return xs[i];
+}
+
+@gpu
+function rest(to: i32[], a: i32[], by: readonly i32[], u: u32, @index i: u32): void {
+  const [x, y] = [a[i], by[i]];
+  to[i * 8] = x % y;
+  to[i * 8 + 1] = x % 5 + (LOW % FIVE);
+  to[i * 8 + 2] = (x + 1) % (y * 2);
+  to[i * 8 + 3] = next(a, i) % -4;
+  to[i * 8 + 4] = a[i];
+  to[i * 8 + 4] %= y;
+  to[i * 8 + 5] = y != 7 && (x - 1) % y < 0 ? ((x % 100) % 9) % 4 : (u % 7) as i32;
+  let n = 0 as i32;
+  for (let k: i32 = 1; k != 0; k = (k * 3 + 1) % 10) {
+    n += k;
+    if (n > 40) {
+      break;
+    }
+  }
+  while ((n * 2) % 7 != 0) {
+    n++;
+  }
+  to[i * 8 + 6] = n;
+  to[i * 8 + 7] = LOW % y;
+}
+
+const a: i32[] = [-2, -7, 7, -2147483648, 2147483647, -13];
+const by: i32[] = [5, 5, -5, -1, 7, 4];
+const to: i32[] = [];
+for (let i = 0; i < 48; i++) {
+  to.push(0);
+}
+for (let i: u32 = 0; i < 6; i++) {
+  rest(to, a, by, 4294967295, i);
+}
+console.log(to.join(" "));
+show(gpuCode(rest));

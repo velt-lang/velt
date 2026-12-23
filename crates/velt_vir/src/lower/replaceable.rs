@@ -138,7 +138,7 @@ impl<'h> Cx<'h> {
                 let hir::Def::Adt(a) = self.hir.def(d) else {
                     return true;
                 };
-                if w.keyed && self.hir.assigned_objects.contains(&d) {
+                if w.keyed && self.hir.assigned_objects().contains(&d) {
                     return true;
                 }
                 let Some((root, name)) = self.field_root(d, index) else {
@@ -197,7 +197,9 @@ impl<'h> Cx<'h> {
     /// (`velt_sema::value_params`).
     pub(super) fn value_param_bits(&mut self, callee: CalleeId, args: usize) -> u64 {
         if self.value_params.is_none() {
-            self.value_params = Some(Rc::new(velt_sema::value_params::of_program(self.hir)));
+            self.value_params = Some(Rc::new(velt_sema::value_params::of_program(
+                self.hir.program(),
+            )));
         }
         let def = self.callees[callee.0 as usize].0;
         self.value_params
@@ -241,7 +243,7 @@ impl<'h> Cx<'h> {
     pub(super) fn scan_field_writes(&mut self) -> FieldWrites {
         let mut out = FieldWrites::default();
         let hir = self.hir;
-        for (i, def) in hir.defs.iter().enumerate() {
+        for (i, def) in hir.all_defs().iter().enumerate() {
             let mut s = Scan::default();
             match def {
                 hir::Def::Adt(a) => {
