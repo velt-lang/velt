@@ -384,7 +384,9 @@ pub(super) fn value_ok(cx: &mut Ctx, from: TyId, to: TyId, param: bool, m: &mut 
         // (`iface_field`).
         // An array of any other type as an `any[]` or `unknown[]`: a view of it, as elsewhere
         // (`dynamic_array_view`).
-        (TyKind::Array(a), TyKind::Array(b)) if !param && !m.in_fn && viewed_array(cx, a, b) => {
+        (TyKind::Array(a), TyKind::Array(b))
+            if !param && !m.in_fn && viewed_array(cx, a, b, m.generic) =>
+        {
             true
         }
         (TyKind::Array(a), TyKind::Array(b)) if !param => {
@@ -405,10 +407,13 @@ pub(super) fn value_ok(cx: &mut Ctx, from: TyId, to: TyId, param: bool, m: &mut 
     }
 }
 
-/// Is an `a[]` a view as a `b[]` inside an adapter: is `b` `any` or `unknown`, and `a` a type of its
-/// own?
-fn viewed_array(cx: &mut Ctx, a: TyId, b: TyId) -> bool {
-    is_dynamic_arg(cx, b) && cx.dynamic(a).is_none() && !has_params(cx, a) && !cx.holds_lock(a)
+/// Is an `a[]` a view as a `b[]` inside an adapter: is `b` `any`, `unknown` or a union with
+/// `a` in it, and `a` a type of its own (in a generic adapter also a type parameter: a view at each instance)?
+fn viewed_array(cx: &mut Ctx, a: TyId, b: TyId, generic: bool) -> bool {
+    (is_dynamic_arg(cx, b) || has_member(cx, b, a))
+        && cx.dynamic(a).is_none()
+        && (generic || !has_params(cx, a))
+        && !cx.holds_lock(a)
 }
 
 /// Is adapter `a` usable? A check rolled back after making it (`recheck::Mark::rollback`)
@@ -643,9 +648,12 @@ impl FnCx<'_, '_> {
         else {
             return Err(h);
         };
-        if viewed_array(self.cx, a, b) {
-            let span = h.span;
-            return self.array_view_cast(h, exp, span);
+        if viewed_array(self.cx, a, b, true) {
+            let Some(any) = self.any_ty() else {
+                return Err(h);
+            };
+            let boxed = self.try_coerce(h, any)?;
+            return self.coerce_dynamic(boxed, exp, true);
         }
         let (TyKind::Dyn(i, _), TyKind::Dyn(j, _)) = (self.cx.ty.kind(a), self.cx.ty.kind(b))
         else {

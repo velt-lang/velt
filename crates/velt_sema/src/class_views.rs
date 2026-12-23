@@ -13,7 +13,8 @@
 //! checked again with an interface beside the class that has its public members, which the class
 //! implements ([`with_views`]), and a written `Base<any>` is that interface ([`Ctx::view_type`]).
 //! The second check counts only when it finds no error: else the first one's errors stand. A
-//! program that checks at once is never checked with views.
+//! program that checks at once is not checked with views, unless it reads such an object as a
+//! constraint's `Base<any>` ([`wanted`]).
 
 use rustc_hash::FxHashMap;
 use velt_common::Span;
@@ -21,6 +22,7 @@ use velt_syntax::ast::{self, TypeExprKind as K};
 
 use crate::any::Dynamic;
 use crate::ctx::{Ctx, Item};
+use crate::defs::DefInfo;
 use crate::hir::{DefId, Nothing, TyId, TyKind};
 use crate::script_locals::Refused;
 use crate::SourceModule;
@@ -39,8 +41,33 @@ pub(crate) struct Wider {
 
 /// The classes the failed check `cx` asks for ([`Ctx::note_wider_base`]).
 pub(crate) fn wider(cx: &Ctx) -> Vec<Wider> {
-    let found = cx.wider_bases.iter().filter_map(|&d| cx.adt(d));
-    found
+    described(cx, cx.wider_bases.iter().copied())
+}
+
+/// The classes a check without errors asks for: those whose object a value of a type parameter is
+/// read as (`s[k]` with `S extends { [k: string]: Base<any> }`), when the program has a subclass at
+/// other type arguments, whose object is refused there at run time.
+pub(crate) fn wanted(cx: &Ctx) -> Refused {
+    let extended = |d: &DefId| {
+        cx.info.iter().any(|i| {
+            let base = match i {
+                DefInfo::Adt(a) => a.base,
+                _ => None,
+            };
+            matches!(base.map(|b| cx.ty.kind(b)), Some(TyKind::Adt(b, args))
+                if b == d && args.iter().all(|t| cx.dynamic(*t).is_none()))
+        })
+    };
+    let found = cx.read_bases.iter().copied().filter(extended);
+    Refused {
+        wider: described(cx, found),
+        ..Refused::default()
+    }
+}
+
+fn described(cx: &Ctx, classes: impl Iterator<Item = DefId>) -> Vec<Wider> {
+    classes
+        .filter_map(|d| cx.adt(d))
         .filter_map(|a| {
             let decl = a.decl.get()?;
             let inferred = decl.methods.iter().filter(|m| m.decl.sig.ret.is_none());
@@ -279,6 +306,11 @@ impl Ctx<'_> {
             || self.union_members(t).is_some()
     }
 
+    /// Is interface `d` a class's view?
+    pub(crate) fn is_view(&self, d: DefId) -> bool {
+        self.iface(d).is_some_and(|i| i.name.ends_with(VIEW))
+    }
+
     /// The class type a view stands for, where only a class will do (`extends Base<any>`).
     pub(crate) fn viewed_class(&mut self, t: TyId) -> TyId {
         let TyKind::Dyn(view, args) = self.ty.kind(t).clone() else {
@@ -294,6 +326,22 @@ impl Ctx<'_> {
         }
     }
 
+    /// Notes that a value of a type parameter is read as a `t`.
+    pub(crate) fn note_read_base(&mut self, t: TyId) {
+        let t = self.ty.opt_payload(t).unwrap_or(t);
+        let TyKind::Adt(class, args) = self.ty.kind(t).clone() else {
+            return;
+        };
+        if args.iter().any(|t| self.takes_more(*t)) && self.is_program_class(class) {
+            self.read_bases.insert(class);
+        }
+    }
+
+    fn is_program_class(&self, d: DefId) -> bool {
+        self.adt(d)
+            .is_some_and(|a| !self.scopes[a.module].is_std && a.decl.is_some())
+    }
+
     /// Notes that an object of type `from`, a subclass of one of `to`'s class at other type
     /// arguments, was to be a `to`.
     pub(crate) fn note_wider_base(&mut self, base: TyId, to: TyId) {
@@ -304,7 +352,7 @@ impl Ctx<'_> {
         if !same || !args.iter().any(|t| self.takes_more(*t)) {
             return;
         }
-        if (self.adt(class)).is_some_and(|a| !self.scopes[a.module].is_std && a.decl.is_some()) {
+        if self.is_program_class(class) {
             self.wider_bases.insert(class);
         }
     }

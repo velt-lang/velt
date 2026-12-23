@@ -462,6 +462,9 @@ impl FnCx<'_, '_> {
                 None => {}
             }
         }
+        if self.adapting && super::iface_adapt::has_member(self.cx, h.ty, exp) {
+            return self.union_as_member(h, exp);
+        }
         if let Some(inner) = self.cx.ty.opt_payload(exp) {
             if self.cx.ty.opt_payload(h.ty).is_some()
                 && (self.cx.union_def(inner).is_some() || !self.cx.same_layout(h.ty, exp))
@@ -523,9 +526,6 @@ impl FnCx<'_, '_> {
         {
             let span = h.span;
             return Ok(self.mk(H::Cast(Box::new(h)), exp, span));
-        }
-        if self.adapting && super::iface_adapt::has_member(self.cx, h.ty, exp) {
-            return self.union_as_member(h, exp);
         }
         if self.adapting
             && matches!(self.cx.ty.kind(h.ty), TyKind::FnPtr { .. })

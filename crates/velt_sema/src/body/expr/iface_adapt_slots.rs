@@ -167,7 +167,7 @@ pub(super) fn adapter_method(
     // (`adapt_array`).
     let array = cx.ty.opt_payload(ret).unwrap_or(ret);
     let copied = match *cx.ty.kind(array) {
-        TyKind::Array(e) => !is_dynamic_arg(cx, e),
+        TyKind::Array(e) => matches!(cx.ty.kind(e), TyKind::Dyn(..)) && !is_dynamic_arg(cx, e),
         _ => false,
     };
     if !setter && ret != ret_from && copied {
