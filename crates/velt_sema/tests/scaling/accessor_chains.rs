@@ -1,0 +1,101 @@
+//! Functions that each return an object literal with an accessor whose methods call the next
+//! function (#5545). Such a literal tries each member for its type before checking it, and the
+//! try needs the next function's body (what it throws). Undoing the try unchecked that body too,
+//! so every function checked the rest of the chain twice: 14 links took over 12 s. The bodies a
+//! try had checked stay checked, so each function's body is checked once.
+
+use super::common::programs::load_src;
+use super::{check_work, serial};
+
+/// `n` functions, each literal naming the next function (the last one the first): calls in
+/// methods written `any`, an arrow property, a method given a callback, and a generic method of
+/// an interface the first literal is cast to.
+fn shapes(n: usize) -> [(&'static str, String); 4] {
+    let chain = |unit: &dyn Fn(usize, usize) -> String, end: &str| {
+        let units: String = (0..n).map(|i| unit(i, (i + 1) % n)).collect();
+        format!("{units}function main() {{\n  const a = mk0();\n  {end}\n}}\n")
+    };
+    let literal = |i: usize, members: &str| {
+        format!(
+            "function mk{i}(): any {{\n  return {{ get v() {{ return {i}; }}, {members} }};\n}}\n"
+        )
+    };
+    let read = "console.log(a.next().next().v);";
+    [
+        (
+            "method",
+            chain(
+                &|i, j| literal(i, &format!("next(): any {{ return mk{j}(); }}")),
+                read,
+            ),
+        ),
+        (
+            "arrow",
+            chain(&|i, j| literal(i, &format!("next: () => mk{j}()")), read),
+        ),
+        (
+            "callback",
+            chain(
+                &|i, j| {
+                    let next = format!("next(): any {{ return mk{j}(); }}");
+                    literal(
+                        i,
+                        &format!("{next}, m(f: any): any {{ return f(mk{j}()); }}"),
+                    )
+                },
+                "console.log(a.next().v, a.m((x: any) => x.v));",
+            ),
+        ),
+        (
+            "interface",
+            chain(
+                &|i, j| {
+                    let next = format!("next(): any {{ return mk{j}(); }}");
+                    let made = literal(
+                        i,
+                        &format!("{next}, m(f: any): any {{ return f(mk{j}()); }}"),
+                    );
+                    format!(
+                        "interface I{i} {{\n  readonly v: number;\n  next(): I{j};\n  \
+                         m(f: (x: I{j}) => number): number;\n}}\n{made}"
+                    )
+                },
+                "const b = a as I0;\n  console.log(b.next().next().v, b.m((x) => x.v));",
+            ),
+        ),
+    ]
+}
+
+/// The expressions checked per function stay the same from one length to the next: a doubling
+/// per function fails at the first step instead of running for minutes.
+#[test]
+fn chains_of_literals_with_accessors_are_checked_once() {
+    let sizes = [3, 6, 12, 24];
+    let _serial = serial();
+    for shape in 0..shapes(1).len() {
+        let mut checks: Vec<u64> = vec![];
+        for (i, &n) in sizes.iter().enumerate() {
+            let (name, src) = &shapes(n)[shape];
+            let loaded = load_src(src);
+            let start = check_work().expr_checks;
+            let (program, diags) = loaded.check();
+            checks.push(check_work().expr_checks - start);
+            assert!(program.is_some(), "{name}: {}", loaded.render(&diags));
+            eprintln!(
+                "{name}, {n:>2} functions: {} expressions checked",
+                checks[i]
+            );
+            if i < 2 {
+                continue;
+            }
+            let slope =
+                |b: usize| (checks[b] - checks[b - 1]) as f64 / (sizes[b] - sizes[b - 1]) as f64;
+            let (before, now) = (slope(i - 1), slope(i));
+            assert!(
+                now <= 1.2 * before,
+                "{name}: expressions checked per function grew from {before:.0} to {now:.0} at \
+                 {n} functions"
+            );
+        }
+    }
+}
