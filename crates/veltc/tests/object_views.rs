@@ -99,8 +99,6 @@ fn a_refused_program_is_the_program_without_views() {
         "object_view_refused_any_delete",
         "object_view_refused_any_held",
         "object_view_refused_class_delete",
-        "object_view_refused_class_enum",
-        "object_view_refused_class_literal",
         "object_view_refused_class_throws",
         "object_view_refused_delete",
         "object_view_refused_fn",

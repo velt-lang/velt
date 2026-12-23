@@ -14,6 +14,9 @@ pub(super) struct CastFail {
     pub drop: Option<(Place, TyId)>,
     /// In `Glue::AnyUnboxTry`: where its message goes (any_unbox_slow.rs).
     pub msg: Option<Place>,
+    /// While the key of a lookup is converted (any_ready.rs `any_lookup`): the depth of its
+    /// scopes and the block a key that doesn't convert goes to, with no error.
+    pub miss: Option<(usize, vir::BlockId)>,
     /// The function's one `any` local a failed conversion's message is put in, and the block
     /// throwing it at each `try` (its scope's depth and handler): one throw per `try`, not one
     /// per conversion site (`throw_cast_error`).
@@ -38,7 +41,7 @@ impl FnLower<'_, '_> {
     /// written, so a type reaching itself through its fields is written `...` there, as tsc
     /// cuts a type it cannot write out.
     fn ts_name(&mut self, ty: TyId, open: &mut Vec<DefId>) -> String {
-        if let Some(n) = self.cx.hir.type_names.get(&ty) {
+        if let Some(n) = self.cx.hir.type_names().get(&ty) {
             return n.clone();
         }
         let list = |lw: &mut Self, ts: &[TyId], open: &mut Vec<DefId>| {
@@ -181,7 +184,7 @@ impl FnLower<'_, '_> {
         let imp = self
             .cx
             .hir
-            .impls
+            .all_impls()
             .iter()
             .find(|m| m.iface == d && m.generics == 0);
         let defs = imp.map(|m| m.methods.clone()).unwrap_or_default();
@@ -240,6 +243,9 @@ impl FnLower<'_, '_> {
     /// Stop with `TypeError: the value is not <ty> (it is <found>)`, after the `AnyTo` text
     /// being lowered when there is one.
     pub(super) fn any_type_error(&mut self, desc: Operand, ty: TyId) {
+        if self.cast_missed() {
+            return;
+        }
         let want = self.any_target_name(ty);
         let an = article_of(&want);
         // A value of the expected generic class (or an array) with other type arguments is
@@ -315,13 +321,34 @@ impl FnLower<'_, '_> {
     /// Does a conversion's `TypeError` here go somewhere other than the program's end: a `catch`
     /// of this function, or (in `Glue::AnyUnboxTry`) the caller, which throws it to its own?
     pub(super) fn cast_error_caught(&mut self) -> bool {
-        self.cast_fail.msg.is_some() || self.routes_type_error()
+        self.cast_fail.miss.is_some() || self.cast_fail.msg.is_some() || self.routes_type_error()
+    }
+
+    /// A failed conversion of a lookup's key (`cast_fail.miss`): what the conversion owes goes,
+    /// then on to the block of a key that isn't there. Returns whether this is one; it then ends
+    /// the block.
+    pub(super) fn cast_missed(&mut self) -> bool {
+        let Some((depth, miss)) = self.cast_fail.miss else {
+            return false;
+        };
+        if let Some((p, t)) = self.cast_fail.drop.clone() {
+            self.drop_glue(p, t);
+        }
+        self.emit_drops_from(depth);
+        self.goto(miss);
+        true
     }
 
     /// [`cast_failed`](Self::cast_failed) where [`cast_error_caught`](Self::cast_error_caught),
     /// with a message made at run time, held as a string in the `any` at `msg` (owned, moved
     /// here): given back by `Glue::AnyUnboxTry`, or thrown to the `catch`. Ends the block.
     pub(super) fn cast_failed_with(&mut self, msg: Place) {
+        if self.cast_fail.miss.is_some() {
+            let any = self.cx.any_ty();
+            self.drop_glue(msg, any);
+            self.cast_missed();
+            return;
+        }
         if let Some((p, t)) = self.cast_fail.drop.clone() {
             self.drop_glue(p, t);
         }
@@ -341,19 +368,12 @@ impl FnLower<'_, '_> {
     /// function that takes it (any_not_fn.rs `throw_type_error`; sema counts the conversion as a
     /// fault of its `try`, #4712), else the program stops with it as before. Ends the block.
     pub(super) fn cast_failed(&mut self, msg: &str) {
+        if self.cast_missed() {
+            return;
+        }
         // `Glue::AnyUnboxTry`: the message goes to the caller, which throws it.
         if let Some(out) = self.cast_fail.msg.clone() {
-            if let Some((p, t)) = self.cast_fail.drop.clone() {
-                self.drop_glue(p, t);
-            }
-            let lit = self.str_lit(msg);
-            let str_ty = self.cx.intern(TyKind::Str);
-            self.any_box_into(lit, str_ty, &out);
-            self.emit_return(Some(Operand::Const(
-                crate::vir::Const::Bool(false),
-                Ty::Bool,
-            )));
-            return;
+            return self.cast_failed_shared(msg, out, None);
         }
         if !self.routes_type_error() {
             self.panic_msg(&format!("TypeError: {msg}"));
@@ -361,7 +381,7 @@ impl FnLower<'_, '_> {
             return;
         }
         if let Some((slot, at)) = self.cast_error_slot() {
-            return self.cast_failed_shared(msg, slot, at);
+            return self.cast_failed_shared(msg, slot, Some(at));
         }
         // The `any` the conversion took goes before the error leaves.
         if let Some((p, t)) = self.cast_fail.drop.clone() {
@@ -370,10 +390,11 @@ impl FnLower<'_, '_> {
         self.throw_type_error(msg);
     }
 
-    /// `cast_failed` where the throw is shared (`cast_error_slot`): the message is set here, and
-    /// the conversion's one failure block drops its `any`, boxes the message and goes on to the
-    /// `try`'s throw. Ends the block.
-    fn cast_failed_shared(&mut self, msg: &str, slot: Place, at: (usize, vir::BlockId)) {
+    /// `cast_failed` where its end is shared: the message is set here, and the conversion's one
+    /// failure block drops its `any`, boxes the message at `slot` and goes on to the throw of the
+    /// `try` at `at` (`cast_error_slot`), or in `Glue::AnyUnboxTry` (no `at`) back to the caller:
+    /// one such end per conversion, not one per kind of value it refuses. Ends the block.
+    fn cast_failed_shared(&mut self, msg: &str, slot: Place, at: Option<(usize, vir::BlockId)>) {
         let str_ty = self.cx.intern(TyKind::Str);
         let text = match self.cast_fail.text {
             Some(l) => l,
@@ -391,7 +412,10 @@ impl FnLower<'_, '_> {
                 lw.drop_glue(p, t);
             }
             lw.any_box_into(Operand::Copy(Place::local(text)), str_ty, &slot);
-            lw.cast_failed_boxed(slot.clone(), at);
+            match at {
+                Some(at) => lw.cast_failed_boxed(slot.clone(), at),
+                None => lw.emit_return(Some(Operand::Const(vir::Const::Bool(false), Ty::Bool))),
+            }
         };
         let Some((base, known, boxed)) = self.cast_fail.site else {
             return fail(self);

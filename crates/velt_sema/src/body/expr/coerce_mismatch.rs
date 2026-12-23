@@ -182,6 +182,7 @@ impl FnCx<'_, '_> {
                 }
             }
         }
+        d = self.gpu_number_note(expected, found, d);
         if self.numbers_for_bytes(expected, found.ty) {
             d = d.with_note(
                 "a `number[]` is not a byte array (`u8[]`): `Uint8Array.from(xs)` converts its numbers to bytes as JavaScript does (256 is 0, -1 is 255), or declare the array `u8[]`",
@@ -231,6 +232,9 @@ impl FnCx<'_, '_> {
             d = d.with_note(format!(
                 "`{e}` is a branded `{b}`: {from} does not convert to it; brand a value with `x as {e}`"
             ));
+        }
+        if let Some(note) = self.cx.wider_base_note(expected, found.ty) {
+            d = d.with_note(note);
         }
         if let Some(note) = self.class_to_data_note(expected, found) {
             d = d.with_note(format!("`{e}` has only fields, so it is a data type, like `type {e} = {{ … }}`: a class instance is shared by reference and is not one"))

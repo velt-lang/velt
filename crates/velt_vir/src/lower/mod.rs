@@ -50,8 +50,10 @@ mod any_index_match;
 mod any_keys;
 mod any_known_source;
 mod any_length;
+mod any_literal;
 mod any_member;
 mod any_not_fn;
+mod any_nullish;
 mod any_number;
 mod any_object_fill;
 mod any_own;
@@ -63,6 +65,7 @@ mod any_reflect;
 mod any_rest;
 mod any_set;
 mod any_set_site;
+mod any_subclass;
 mod any_threw;
 mod any_to_record;
 mod any_try_set;
@@ -182,6 +185,7 @@ mod hooks;
 mod host;
 mod impl_lookup;
 mod index_order;
+mod intrinsic_parts;
 mod intrinsics;
 mod job;
 mod js_string;
@@ -212,6 +216,7 @@ mod pattern;
 mod place;
 mod program;
 mod proxy_apply;
+mod proxy_array;
 mod proxy_call;
 mod proxy_close;
 mod proxy_member_call;
@@ -244,6 +249,7 @@ mod shape;
 mod share;
 mod simd;
 mod spread_object;
+mod spread_source;
 mod spread_update;
 mod spread_word;
 mod srcloc;
@@ -273,6 +279,7 @@ mod tuple_view;
 mod type_kinds;
 #[cfg(test)]
 pub(crate) use type_kinds::keeps_queries;
+mod ty_memo;
 mod type_spelling;
 mod type_tests;
 mod types;
@@ -288,6 +295,7 @@ mod weak_fields;
 mod weak_globals;
 mod weak_object;
 mod weak_view;
+mod whole;
 mod widen;
 mod work;
 mod write_effects;
@@ -300,6 +308,7 @@ use cx::Cx;
 pub(super) use kinds::LkMode;
 use kinds::ThunkKind;
 use velt_sema::hir::{self, DefId, LocalId, TyId, TyTable};
+use whole::Whole;
 use work::Work;
 
 use crate::vir::{
@@ -564,6 +573,10 @@ struct FnLower<'c, 'h> {
     /// The body of a function of a user module or of std/proxy: its operations on `any` throw
     /// what a proxy's trap throws, as velt_sema counts them (proxy_throws.rs).
     proxy_routes: bool,
+    /// How the spread source the next statement declares is read (spread_source.rs).
+    spread_reads: Option<velt_sema::spread_sources::Reads>,
+    /// The spreads' source variables declared so far.
+    spread_vars: Vec<spread_source::SourceVar>,
     /// The body of a function of a user module or of a standard library module that calls
     /// through `any` on its caller's behalf (`ANY_CALL_MODULES`): its calls through `any` throw
     /// what the callee throws, as velt_sema counts them (any_threw.rs).
@@ -582,6 +595,9 @@ struct FnLower<'c, 'h> {
     /// The held bases of the assignment target being formed, by the address of their HIR
     /// expression (index_order.rs `target_base`).
     held_targets: Vec<(usize, Operand)>,
+    /// The object the target being formed again lies in, read before the right-hand side, by the
+    /// address of its HIR expression (assign_target.rs `place_after`).
+    pinned_base: Option<(usize, Place)>,
     /// The body of a function of a user module (not the standard library's).
     user_body: bool,
     /// How an uncaught error is reported (frozen_mark.rs `UncaughtVia`).
@@ -589,11 +605,16 @@ struct FnLower<'c, 'h> {
     /// Objects built from members around this conversion (`any_record_fill`, `any_object_fill`):
     /// a member is filled so up to `any_record::FILL_DEPTH` deep, so a type holding itself ends.
     record_fill: u32,
+    /// Converting the members of an object copied into another layout (`any_object_fill`): no
+    /// value is a union of number literals' (`any_holds_literal_member`).
+    copied_members: bool,
     /// The element of the innermost loop over a shared array its conversion may take
     /// (loop_element.rs).
     element: Option<loop_element::Element>,
     /// In `Glue::AnyUnbox`, the address of its memo's word (any_memo.velt), shared with callees.
     any_memo: Option<vir::Local>,
+    /// In `Glue::AnyItemsFit`, the address of its note of the value it looks into (any_fits.rs).
+    items_up: Option<vir::Local>,
     /// The cleanup pads of this function (cleanup.rs).
     pads: cleanup::Pads,
     /// The operands of the expressions being lowered that are known not to diverge, by the

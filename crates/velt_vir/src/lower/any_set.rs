@@ -25,7 +25,7 @@
 //! `Record<string, V>` (added when missing, as in Node), and elements of an array inside its
 //! length or just past it (the array grows by one), and an array's `length` made shorter.
 
-use velt_sema::hir::{DynMember, DynMemberKind, LitValue, TyId, TyKind};
+use velt_sema::hir::{DynMember, DynMemberKind, TyId, TyKind};
 
 use super::any_fits::Fits;
 use super::any_glue::OBJECT_PROTO;
@@ -154,11 +154,13 @@ impl FnLower<'_, '_> {
         Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(op, tag, own)))
     }
 
-    /// Is `t` an integer type, or that or-null?
-    pub(super) fn integer_number(&self, t: TyId) -> bool {
+    /// Is `t` an integer type, that or-null, or a union a number becomes an integer in
+    /// (`i32 | string`; not `i32 | number`)?
+    pub(super) fn integer_number(&mut self, t: TyId) -> bool {
         match self.cx.kind(t) {
             TyKind::Int(_) => true,
             TyKind::Option(x, _) => self.integer_number(x),
+            _ if self.cx.is_union(t) => self.union_integer(t).is_some(),
             _ => false,
         }
     }
@@ -191,7 +193,10 @@ impl FnLower<'_, '_> {
             let next = self.on_key(key, "length");
             self.any_set_array_length(data, v, ty, elem);
             self.switch_to(next);
-            return self.any_set_refuse(v, ST_UNSUPPORTED);
+            return self.any_set_index_text(data, key, v, ty);
+        }
+        if matches!(self.cx.kind(ty), TyKind::Tuple(_)) {
+            return self.any_set_index_text(data, key, v, ty);
         }
         let Some((d, _)) = self.plain_adt(ty) else {
             return self.any_set_refuse(v, ST_UNSUPPORTED);
@@ -282,8 +287,7 @@ impl FnLower<'_, '_> {
                                 true => self.any_set_value(v, pt),
                                 false => self.any_set_fit(v, pt),
                             };
-                            let vt = self.cx.ty(pt);
-                            let slot = Place::local(self.temp(vt));
+                            let slot = self.param_slot(pt);
                             self.store(slot.clone(), val);
                             let this = self.any_this(data, ty);
                             let any = self.cx.any_ty();
@@ -432,8 +436,7 @@ impl FnLower<'_, '_> {
         };
         self.refuse_kept_nothing(v, val, keep);
         let x = self.any_set_value(v, val);
-        let vt = self.cx.ty(val);
-        let slot = Place::local(self.temp(vt));
+        let slot = self.param_slot(val);
         self.store(slot.clone(), x);
         let kvt = self.cx.ty(k);
         let kp = self.deref_param(key, k);
@@ -484,6 +487,20 @@ impl FnLower<'_, '_> {
         self.terminate(Terminator::Unreachable);
         self.switch_to(holes);
         self.ret_status(ST_UNSUPPORTED);
+    }
+
+    /// `a[key] = v` of the array or tuple `ty` with an index as a string, as a proxy's `set` trap and
+    /// `for (const k in a)` have it: what the number does. Any other key is refused.
+    fn any_set_index_text(&mut self, data: vir::Local, key: vir::Local, v: vir::Local, ty: TyId) {
+        let at = |lw: &mut Self, idx: Operand, _| {
+            let i = lw.rvalue_temp(Ty::F64, Rvalue::Cast(idx, Ty::F64));
+            let arg = |l: vir::Local| Operand::Copy(Place::local(l));
+            let st = lw.direct_glue(Glue::AnySetIndex, ty, vec![arg(data), i, arg(v)]);
+            lw.terminate(Terminator::Return(st));
+        };
+        let no_index = |lw: &mut Self| lw.any_set_refuse(v, ST_UNSUPPORTED);
+        self.on_index_key(key, super::any_get_builtin::ARRAY_INDEX_MAX, at, no_index);
+        self.any_set_refuse(v, ST_UNSUPPORTED);
     }
 
     fn any_set_index_body(&mut self, data: vir::Local, i: vir::Local, v: vir::Local, ty: TyId) {
@@ -581,7 +598,7 @@ impl FnLower<'_, '_> {
         });
         for (k, (&elem, b)) in elems.iter().zip(blocks).enumerate() {
             self.switch_to(b);
-            if self.cx.is_unit(elem) || !self.cx.any_unboxable(elem) {
+            if !self.cx.any_unboxable(elem) {
                 self.any_set_refuse(v, ST_UNSUPPORTED);
                 continue;
             }
@@ -602,8 +619,8 @@ impl FnLower<'_, '_> {
 }
 
 impl super::Cx<'_> {
-    /// Can glue convert an `any` to a value of `t` (`any_unbox`)? Unions, literal and enum
-    /// types (which sema converts member by member) and interface values are not reached yet.
+    /// Can glue convert an `any` to a value of `t` (`any_unbox`)? The types it boxes
+    /// (`any_boxable`), other than `void`.
     pub(super) fn any_unboxable(&self, t: TyId) -> bool {
         !matches!(self.raw_kind(t), TyKind::Unit) && self.any_boxable(t)
     }
@@ -616,6 +633,8 @@ impl FnLower<'_, '_> {
     pub(super) fn any_unbox_union(&mut self, p: &Place, from: TyId, ty: TyId) -> Operand {
         // A record member views an object of another type (union_record_view.rs).
         self.cx.note_inner_records(ty);
+        // Kept or refused, a number is (any_number.rs): its members' own conversions aren't.
+        let exact = std::mem::take(&mut self.any_write);
         let vt = self.cx.ty(ty);
         let out = Place::local(self.temp(vt));
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
@@ -628,16 +647,17 @@ impl FnLower<'_, '_> {
         // `string | "a" | "b"`, not its `string` one (#5045).
         let literal = |lw: &mut Self, v: u32| matches!(lw.cx.variant_tys(ty, v)[..], [pt] if matches!(lw.cx.kind(pt), TyKind::Literal(_)));
         let mut order: Vec<u32> = (0..n).filter(|&v| literal(self, v)).collect();
-        order.extend((0..n).filter(|&v| !literal(self, v)));
+        // An enum's after them: a number is the `number` member of `Mode | number`.
+        let named = |lw: &mut Self, v: u32| matches!(lw.cx.variant_tys(ty, v)[..], [pt] if lw.any_unboxes_enum(pt).is_some());
+        order.extend((0..n).filter(|&v| !literal(self, v) && !named(self, v)));
+        order.extend((0..n).filter(|&v| named(self, v)));
         for v in order {
             let [pt] = self.cx.variant_tys(ty, v)[..] else {
                 continue;
             };
-            // An enum's members have no descriptor of the enum (sema converts them one by one).
-            if self.any_unboxes_enum(pt).is_some() {
-                continue;
-            }
             let ok = match self.cx.kind(pt) {
+                // An enum's members have no descriptor of the enum: the number or string of one.
+                _ if self.any_unboxes_enum(pt).is_some() => self.any_holds_member(p, pt),
                 TyKind::Adt(class, args) if self.cx.is_class(pt) && args.is_empty() => {
                     let tag = self.any_tag_of(desc.clone());
                     let obj = super::cint(super::any::TAG_OBJECT as i128, Ty::U64);
@@ -658,62 +678,11 @@ impl FnLower<'_, '_> {
                     self.switch_to(join);
                     Operand::Copy(r)
                 }
-                // A string literal member (`"a" | "b"`, a key type known per instantiation):
-                // the value held is a string with that content.
-                TyKind::Literal(LitValue::Str(lit)) => {
-                    let imp = self.cx.hir.any_impl.unwrap_or(0);
-                    let str_ty = self.cx.str_ty();
-                    let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, str_ty));
-                    let is_str =
-                        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));
-                    let r = Place::local(self.temp(Ty::Bool));
-                    let (test, no, join) = (self.new_block(), self.new_block(), self.new_block());
-                    self.branch(is_str, test, no);
-                    self.switch_to(test);
-                    let s = self.str_lit(&lit);
-                    let sa = self.operand_addr(s, Ty::Agg(vir::STR_AGG));
-                    let data = Operand::Copy(proj(p, Proj::Field(0)));
-                    let eq = self.str_eq(data, sa);
-                    self.assign(r.clone(), Rvalue::Use(eq));
-                    self.goto(join);
-                    self.switch_to(no);
-                    self.assign(
-                        r.clone(),
-                        Rvalue::Use(Operand::Const(vir::Const::Bool(false), Ty::Bool)),
-                    );
-                    self.goto(join);
-                    self.switch_to(join);
-                    Operand::Copy(r)
-                }
-                // A `true` / `false` member: the value held is that boolean.
-                TyKind::Literal(LitValue::Bool(b)) => {
-                    let imp = self.cx.hir.any_impl.unwrap_or(0);
-                    let bool_ty = self.cx.intern(TyKind::Bool);
-                    let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, bool_ty));
-                    let is_bool =
-                        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));
-                    let r = Place::local(self.temp(Ty::Bool));
-                    let (test, no, join) = (self.new_block(), self.new_block(), self.new_block());
-                    self.branch(is_bool, test, no);
-                    self.switch_to(test);
-                    let data = Operand::Copy(proj(p, Proj::Field(0)));
-                    let dp = self.operand_place(data, Ty::Ptr);
-                    let held = Operand::Copy(proj(&dp, Proj::Deref(Ty::Bool)));
-                    let want = Operand::Const(vir::Const::Bool(b), Ty::Bool);
-                    let eq = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, held, want));
-                    self.assign(r.clone(), Rvalue::Use(eq));
-                    self.goto(join);
-                    self.switch_to(no);
-                    self.assign(
-                        r.clone(),
-                        Rvalue::Use(Operand::Const(vir::Const::Bool(false), Ty::Bool)),
-                    );
-                    self.goto(join);
-                    self.switch_to(join);
-                    Operand::Copy(r)
-                }
+                // A literal member (`"a" | "b"`, a key type known per instantiation): the value
+                // held is that one.
+                TyKind::Literal(l) => self.any_holds_literal_member(p, &l),
                 _ => {
-                    let imp = self.cx.hir.any_impl.unwrap_or(0);
+                    let imp = self.cx.hir.any_impl().unwrap_or(0);
                     let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, pt));
                     self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want))
                 }
@@ -741,10 +710,14 @@ impl FnLower<'_, '_> {
             self.goto(done);
             self.switch_to(next);
         }
+        if exact {
+            self.union_number_exact(p, from, ty, &out, done);
+        }
         // An object or array of another type: a view of it as the union's member, or the
         // `TypeError` (any_unbox_slow.rs).
         self.any_unbox_rest(p, from, ty, &out, done);
         self.switch_to(done);
+        self.any_write = exact;
         Operand::Copy(out)
     }
 }

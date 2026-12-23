@@ -37,6 +37,7 @@ impl FnCx<'_, '_> {
             .coerce_remembering(h, exp)
             .unwrap_or_else(|h| self.try_coerce_as_is(h, exp))
             .or_else(|h| self.literal_to(h, exp))
+            .or_else(|h| self.by_mutable_form(h, exp))
         {
             Ok(h) => Ok(h),
             // An integer literal type, or a union of them, is a `number` too (#3747).
@@ -335,7 +336,7 @@ impl FnCx<'_, '_> {
             h.ty = exp;
             return Ok(h);
         }
-        if self.widens_promise(h.ty, exp) {
+        if self.widens_promise(h.ty, exp) || self.rejects_any_call(&h, exp) {
             let span = h.span;
             let call = H::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::PromiseWiden),
@@ -423,16 +424,17 @@ impl FnCx<'_, '_> {
         // `undefined` alone (an option of `never`): always its nothing, which is `exp`'s.
         if let (Some(n), Some(_)) = (self.cx.ty.nothing_of(h.ty), self.cx.ty.nothing_of(exp)) {
             if self.cx.ty.core(h.ty) == Some(self.cx.ty.never) {
+                if n == Nothing::Both {
+                    return Ok(self.nothings_as(h, exp));
+                }
                 let span = h.span;
                 let value = self.nothing_value(n, exp, span);
                 if matches!(h.kind, H::Lit(_)) {
                     return Ok(value);
                 }
+                let kind = hir::StmtKind::Expr(h);
                 let block = hir::Block {
-                    stmts: vec![hir::Stmt {
-                        kind: hir::StmtKind::Expr(h),
-                        span,
-                    }],
+                    stmts: vec![hir::Stmt { kind, span }],
                     value: Some(Box::new(value)),
                     span,
                 };
@@ -461,6 +463,9 @@ impl FnCx<'_, '_> {
                 }
                 None => {}
             }
+        }
+        if self.adapting && super::iface_adapt::has_member(self.cx, h.ty, exp) {
+            return self.union_as_member(h, exp);
         }
         if let Some(inner) = self.cx.ty.opt_payload(exp) {
             if self.cx.ty.opt_payload(h.ty).is_some()
@@ -621,21 +626,6 @@ impl FnCx<'_, '_> {
         // value, so it is a promise of any value type, as in TypeScript (#3644).
         let value = x == y || self.cx.ty.is_bottom(x);
         value && (e != f || x != y) && self.cx.error_outside(Some(f), Some(e)).is_none()
-    }
-
-    fn upcast(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
-        let mut cur = h.ty;
-        for _ in 0..64 {
-            match self.cx.base_of(cur) {
-                Some(b) if b == exp => {
-                    let span = h.span;
-                    return Ok(self.mk(H::Upcast(Box::new(h)), exp, span));
-                }
-                Some(b) => cur = b,
-                None => break,
-            }
-        }
-        Err(h)
     }
 
     fn dyn_value(
