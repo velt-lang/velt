@@ -161,9 +161,10 @@ impl FnCx<'_, '_> {
     /// as an `any`'s member does, so a caller's `catch` takes a trap's error as in JavaScript
     /// (#4396). Nothing in a program that makes no proxy, or whose traps throw nothing.
     ///
-    /// What a closure throws must fit the function type it is checked against, which a
-    /// callback's (a `then` handler, a `sort` comparator) doesn't allow: in one, the read throws
-    /// only to a `catch` of its body (`Frame::proxy_kept`), as a call through `any` does.
+    /// What a closure throws must fit the function type it is checked against. One written
+    /// without `throws` takes the error (#5474); one that can't (a `sort` comparator, a type whose
+    /// `throws` names others) leaves it to a `catch` of the body (`Frame::proxy_kept`), as it does
+    /// one of a call through `any`.
     /// Elsewhere the trap's error ends the process as uncaught, as before (velt_vir
     /// `trap_error_goes` keeps the glue). Neither in code a generator wrote (a JSON writer of the
     /// type), whose declaration lists what it throws.
