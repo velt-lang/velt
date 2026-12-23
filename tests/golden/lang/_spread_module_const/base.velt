@@ -1,0 +1,2 @@
+/** A constant spread by another module (`../spread_module_const.velt`). */
+export const exported: { c?: number; a: number; mode?: "on" | "off" } = { a: 1 };

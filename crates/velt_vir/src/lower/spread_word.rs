@@ -51,7 +51,13 @@ impl FnLower<'_, '_> {
 
     /// The word of an object of `ty` the spread literal with plan `plan` (after the marker)
     /// builds from `fields` (module docs), computed before the fields are consumed.
-    pub(super) fn spread_word(&mut self, plan: &[u32], fields: &[hir::Expr], ty: TyId) -> Operand {
+    /// `sources`: the variables the plan names by index (`SpreadLit::sources`).
+    pub(super) fn spread_word(
+        &mut self,
+        (plan, sources): (&[u32], &[hir::LocalId]),
+        fields: &[hir::Expr],
+        ty: TyId,
+    ) -> Operand {
         let n = self.cx.adt_field_tys(ty).len() as u32;
         let mut parts = plan_parts(plan).peekable();
         // A first source that gives every key, each in its own place and none optional
@@ -64,7 +70,7 @@ impl FnLower<'_, '_> {
             pairs,
         }) = parts.peek()
         {
-            first = self.source_base((*def, *local, path), pairs, fields, n);
+            first = self.source_base((*def, *local, path), sources, pairs, fields, n);
             if let Some(w) = first.as_ref().and_then(|f| self.whole_word(f, n)) {
                 return w;
             }
@@ -82,7 +88,7 @@ impl FnLower<'_, '_> {
                 } => {
                     let base = match first.take() {
                         Some(f) => Some(f),
-                        None => self.source_base((def, local, path), pairs, fields, n),
+                        None => self.source_base((def, local, path), sources, pairs, fields, n),
                     };
                     match base {
                         Some((bp, st, pairs)) => self.place_source(words, &bp, st, &pairs),
@@ -107,12 +113,13 @@ impl FnLower<'_, '_> {
     fn source_base(
         &mut self,
         (def, local, path): (DefId, u32, &[[u32; 2]]),
+        sources: &[hir::LocalId],
         pairs: &[[u32; 2]],
         fields: &[hir::Expr],
         n: u32,
     ) -> Option<(Place, TyId, Vec<[u32; 2]>)> {
         let pairs: Vec<[u32; 2]> = pairs.iter().copied().filter(|p| p[0] < n).collect();
-        let var = match self.source_local(local, path) {
+        let var = match self.source_local(sources, local, path) {
             Some(e) if self.same_fields(e.ty, def) => Some(e),
             _ => None,
         };
@@ -363,14 +370,19 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// The source at variable `local` (`key_order::NO_LOCAL` when it is none) and the steps
+    /// The source at variable `sources[local]` (`key_order::NO_LOCAL` when it is none) and the steps
     /// `path` takes from it (sema's `SourceAt`): a
     /// field as sema saw it, found here by name, or an array element at the index in a variable.
     /// Two sources of one type (`{ ...p1, ...p2 }`, `{ ...xs[0], ...xs[1] }`) are told apart by
     /// it, as the literal's fields read only the last one's keys.
-    fn source_local(&mut self, local: u32, path: &[[u32; 2]]) -> Option<hir::Expr> {
+    fn source_local(
+        &mut self,
+        sources: &[hir::LocalId],
+        local: u32,
+        path: &[[u32; 2]],
+    ) -> Option<hir::Expr> {
         use velt_sema::key_order::STEP_INDEX;
-        let mut e = self.local_read(local)?;
+        let mut e = self.local_read(*sources.get(local as usize)?)?;
         for &[d, j] in path {
             let bt = self.sub(e.ty);
             let (kind, ty) = match d {
@@ -378,7 +390,7 @@ impl FnLower<'_, '_> {
                     let TyKind::Array(elem) = self.cx.kind(bt) else {
                         return None;
                     };
-                    let index = Box::new(self.local_read(j)?);
+                    let index = Box::new(self.local_read(*sources.get(j as usize)?)?);
                     let base = Box::new(e);
                     let mode = hir::UseMode::Borrow;
                     (H::Index { base, index, mode }, elem)
@@ -410,11 +422,11 @@ impl FnLower<'_, '_> {
     }
 
     /// A read of variable `local`, when it has storage.
-    fn local_read(&mut self, local: u32) -> Option<hir::Expr> {
-        let info = self.info.get(local as usize)?;
+    fn local_read(&mut self, local: hir::LocalId) -> Option<hir::Expr> {
+        let info = self.info.get(local.0 as usize)?;
         info.vir?;
         let ty = info.ty;
-        let kind = H::Local(hir::LocalId(local), hir::UseMode::Borrow);
+        let kind = H::Local(local, hir::UseMode::Borrow);
         Some(self.synthetic(kind, ty))
     }
 
