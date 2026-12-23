@@ -208,8 +208,7 @@ pub(crate) struct LoopCx {
     pub synth_label: String,
     /// The number of scopes open where the entry starts.
     pub depth: usize,
-    /// The narrowing state at each `break` that leaves a `switch`, folded into the scopes open
-    /// at the `switch` (`switch::case_bodies` joins them), or a loop that `continue_states` asks.
+    /// What is known at each `break` out of a `switch` (`case_bodies`) or a loop that is asked.
     pub break_states: Vec<locals::NarrowState>,
     /// What is known at each `continue` of the loop, where that is asked (`loop_facts`).
     pub continue_states: Option<Vec<locals::NarrowState>>,
@@ -490,8 +489,7 @@ pub(crate) struct FnCx<'a, 'm> {
     pub raw_read: Option<Span>,
     /// The `for` loops whose start value tells nothing of their variables (`for_start`).
     pub widened_loops: rustc_hash::FxHashSet<Span>,
-    /// The next loop entered records what is known at its `continue`s and `break`s
-    /// (`loop_facts`), left in `loop_exits` when it ends.
+    /// The next loop entered leaves what its `continue`s and `break`s know in `loop_exits`.
     pub asks_exits: bool,
     pub loop_exits: Option<loop_facts::LoopExits>,
     /// The optional chain being checked may give `undefined` for a view of a nothing in a slot
