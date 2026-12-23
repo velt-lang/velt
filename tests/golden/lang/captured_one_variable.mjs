@@ -1,7 +1,3 @@
-// check: no leaks
-// A function and every closure in it see one variable: whichever of them assigns it, in a loop's
-// step, in an async function or a generator, and when several closures hold it (#5723, #5724).
-
 const keep = [];
 const all = ()=>keep.splice(0).map((k)=>String(k())).join(" ");
 function run(f) {
@@ -26,6 +22,17 @@ function step() {
     }
     for(let own = 0; own < 2; own++){
         keep.push(()=>own);
+    }
+    for(let [a, b] = [
+        0,
+        5
+    ]; a < 2; a++, b--){
+        keep.push(()=>a * 10 + b);
+    }
+    for(let { n } = {
+        n: 7
+    }; n < 9; n++){
+        keep.push(()=>n);
     }
     return `${seen.join()} ${q} ${k}`;
 }
