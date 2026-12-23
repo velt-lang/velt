@@ -577,6 +577,7 @@ impl FnCx<'_, '_> {
                 self.param_key_read(obj, index, span)
             }
             _ => {
+                self.cx.ask_some_literal(index.span);
                 self.cannot_index(&obj);
                 self.expr(index, None, Want::Borrow);
                 self.error_expr(span)

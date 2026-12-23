@@ -31,7 +31,7 @@ import {
   writesEmpty,
 } from "velt/encoding/json/generate/facts";
 import { stringifyProblem } from "velt/encoding/json/generate/check";
-import { writeEntries } from "velt/encoding/json/generate/entries";
+import { writeEntries, writeViewEntries } from "velt/encoding/json/generate/entries";
 import { writeFields } from "velt/encoding/json/generate/fields";
 import { runsCode, writerOf, writeValue } from "velt/encoding/json/generate/values";
 
@@ -149,6 +149,14 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
     if (isDynamic(model.type(t.args[1]))) {
       const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
       out.line(`if (recordViewIs(${v})) { ${any}(w, dynamicOf(${v}), ${key}); return; }`);
+    } else if (t.mayBeProxy) {
+      // One of a proxy with other values: what its traps give, read as it is written.
+      out.line(`if (recordViewIs(${v})) {`);
+      enterGuard(out, "true", v, raw);
+      writeViewEntries(out, model, t.args[1], v, raw);
+      leaveGuard(out, "true", v, raw);
+      out.line(`return;`);
+      out.line(`}`);
     }
     const recursive = isRecursive(model, t);
     if (recursive) {
