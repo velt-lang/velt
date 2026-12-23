@@ -15,6 +15,7 @@ mod keeps;
 mod kept;
 mod loops;
 mod per_fn;
+mod scopes;
 mod state;
 mod tries;
 
@@ -25,8 +26,7 @@ use velt_common::{Diagnostic, Span};
 use crate::body::LocalKind;
 use crate::ctx::Ctx;
 use crate::hir::{
-    Block, Capture, Def, DefId, LocalDef, LocalId, Pat, PatKind, Stmt, StmtKind, TyId, TyKind,
-    UseMode,
+    Capture, Def, DefId, LocalDef, LocalId, Pat, PatKind, Stmt, StmtKind, TyId, TyKind, UseMode,
 };
 use loops::LoopFlow;
 use per_fn::{check_fn, FnInput, Tables};
@@ -44,7 +44,7 @@ struct Moves<'a> {
     held: FxHashMap<LocalId, DefId>,
     /// The local a `let` being checked binds (the holder of a closure literal initializer).
     holder: Option<LocalId>,
-    /// The `let` locals of each block being checked (innermost last).
+    /// The locals each scope being checked declares (innermost last), see [`scopes`].
     open: Vec<Vec<usize>>,
     /// Inside a `for` loop's step (`i++`): each iteration has its own binding of a variable the
     /// loop's head declares (`per_iteration`) in JS, so a closure's copy of one is what JS sees
@@ -680,31 +680,6 @@ impl Moves<'_> {
             PatKind::Adt { fields } => fields.iter().for_each(|(_, x)| Self::init_pat(x, st)),
             PatKind::Some(x) => Self::init_pat(x, st),
             PatKind::Wildcard | PatKind::Lit(_) | PatKind::None | PatKind::InstanceOf(_) => {}
-        }
-    }
-
-    fn block(&mut self, b: &Block, st: &mut Flow) {
-        let lets: Vec<usize> = b
-            .stmts
-            .iter()
-            .filter_map(|s| match s.kind {
-                StmtKind::Let { local, .. } => Some(local.0 as usize),
-                _ => None,
-            })
-            .collect();
-        self.open.push(lets);
-        for s in &b.stmts {
-            self.stmt(s, st);
-        }
-        if let Some(v) = &b.value {
-            self.expr(v, st);
-        }
-        let lets = self.open.pop().unwrap_or_default();
-        if let Some(s) = st {
-            for l in lets {
-                s.drop_holder(l);
-                s.forget(l);
-            }
         }
     }
 

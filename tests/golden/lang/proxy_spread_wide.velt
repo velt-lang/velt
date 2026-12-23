@@ -1,0 +1,24 @@
+// Fourteen fields, odd names, nested proxies and classes held in fields.
+type W = { f0: number; f1: number; f2: number; f3: number; f4: number; f5: number; g3: string; g4: string; g5: string; g6?: string; "h-0": number; "å:1": string; "": number; "日本": boolean };
+const w: W = { f0: 0, f1: 1, f2: 2, f3: 3, f4: 4, f5: 5, g3: "d", g4: "e", g5: "f", "h-0": 1, "å:1": "colon", "": 3, "日本": true };
+const pw: W = new Proxy<W>(w, { ownKeys: (t) => Reflect.ownKeys(t).filter((k) => k !== "f3" && k !== "g5") });
+console.log({ f3: -3, g5: "dflt", ...pw });
+console.log({ ...pw, f3: 33, g5: "x", g6: "y" });
+class C { n = 1; get twice(): number { return this.n * 2; } }
+type H = { c: C; d: Date; m: Map<string, number>; u: number | string; n: null | number; arr: { q: number }[]; tup: [number, string]; fn: (x: number) => number };
+const h: H = { c: new C(), d: new Date(0), m: new Map([["k", 1]]), u: "s", n: null, arr: [{ q: 1 }], tup: [1, "t"], fn: (x) => x + 1 };
+const ph: H = new Proxy<H>(h, {});
+const r = { ...ph, n: 4 };
+console.log(r.c === h.c, r.c.twice, r.d.getTime(), r.m, r.u, r.n, r.arr === h.arr, r.tup, r.fn(1));
+const { c, m, ...others } = ph;
+console.log(c.n, m.size, Object.keys(others).join());
+type In = { q: number; w: string };
+type Out = { inn: In; k: number };
+const inner = new Proxy<In>({ q: 1, w: "w" }, { get: (t, k) => k === "q" ? 42 : Reflect.get(t, k) });
+const outer = new Proxy<Out>({ inn: inner, k: 1 }, {});
+const o2 = { ...outer };
+console.log({ ...o2.inn }, o2.inn.q, { ...outer.inn, w: "over" });
+function opt(p: In | undefined, n: In | null): string { return JSON.stringify([{ ...p }, { w: "d", ...n }, { ...p, ...n }]); }
+console.log(opt(inner, null), opt(undefined, inner), opt(inner, inner));
+const bad = new Proxy<In>({ q: 1, w: "w" }, { get: (t, k) => k === "w" ? undefined : Reflect.get(t, k) });
+console.log({ ...bad, w: "fine" });
