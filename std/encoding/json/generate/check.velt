@@ -163,6 +163,10 @@ function notYet(model: Model, t: Type): string {
 function unwritable(model: Model, id: i64, seen: i64[]): i64 {
   const t = model.type(id);
   const k = t.kind;
+  // The `toJSON` an interface declares may be a literal's own, which isn't called yet (#5873).
+  if (k == "interface" && toJsonMethod(t) >= 0) {
+    return id;
+  }
   if (
     k == "number" ||
     k == "boolean" ||
@@ -222,7 +226,11 @@ function unwritable(model: Model, id: i64, seen: i64[]): i64 {
         if (f.isEsPrivate || f.via >= 0 || collectionState(model, t, f)) {
           continue;
         }
-        bad = unwritable(model, f.type, seen);
+        // JavaScript calls a function member `toJSON`, which writing one doesn't yet (#5873): refused,
+        // not left out as another function is.
+        const ft = model.type(f.type);
+        const hook = f.name == "toJSON" && maybeUnwritten(model, ft);
+        bad = hook ? firstUnwritten(model, ft) : unwritable(model, f.type, seen);
         if (bad >= 0) {
           break;
         }

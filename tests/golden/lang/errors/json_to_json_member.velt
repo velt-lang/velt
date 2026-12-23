@@ -1,0 +1,27 @@
+// JavaScript calls a member `toJSON` that is a function, which Velt does only for a class's method
+// yet (#5873): `JSON.stringify` of such a value is refused, where another function member is left out.
+const b = { v: 1, toJSON(): string { return "B"; } };
+console.log(JSON.stringify(b));
+console.log(JSON.stringify({ b }));
+console.log(JSON.stringify(b, (k: string, v: any): any => v));
+
+const c = { v: 1, toJSON: (k: string) => "C" + k };
+console.log(JSON.stringify([c], null, 2));
+
+type Optional = { v: number; toJSON?: () => string };
+const t: Optional = { v: 1, toJSON: () => "T" };
+console.log(JSON.stringify(t));
+
+interface Named {
+  v: number;
+  toJSON(): string;
+}
+const i: Named = { v: 1, toJSON() { return "I"; } };
+console.log(JSON.stringify(i));
+console.log(JSON.stringify({ i }));
+
+class P {
+  v = 1;
+  toJSON: () => string = () => "P";
+}
+console.log(JSON.stringify(new P()));

@@ -71,7 +71,7 @@ pub struct ModelType {
     /// also its JSON text. For an `option`: what it holds when empty (`null`, `undefined` or
     /// `null | undefined`).
     pub literal: String,
-    /// The methods of a class that std's operations call by name (`toJSON`, `toString`,
+    /// The methods of a class (an interface: `toJSON`) that std's operations call by name (`toJSON`, `toString`,
     /// `[INSPECT]`), with their parameter count and result type, when callable as such.
     pub methods: Vec<ModelMethod>,
     /// Whether a value of the type may be a typed `Proxy` standing for it: a class or object
@@ -266,6 +266,21 @@ impl Builder {
                     m.at = Some(self.span(s));
                 }
                 m.args = args.iter().map(|t| self.id(*t)).collect();
+                // JavaScript calls a `toJSON` the value has.
+                let hook = (cx.iface(d))
+                    .and_then(|i| i.methods.iter().find(|m| m.name == hooks::TO_JSON))
+                    .map(|h| (h.params.len() as u32, h.ret));
+                if let Some((params, ret)) = hook {
+                    // The interface's own type parameters, then the implementor.
+                    let mut to = args.to_vec();
+                    to.push(t);
+                    let ret = cx.subst(ret, &to);
+                    m.methods.push(ModelMethod {
+                        name: hooks::TO_JSON.to_string(),
+                        params,
+                        ret: self.id(ret),
+                    });
+                }
             }
             TyKind::Adt(d, args) => self.adt(cx, d, &args, &mut m),
             TyKind::Shared(x) => {
