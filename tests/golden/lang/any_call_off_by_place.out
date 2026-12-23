@@ -4,6 +4,7 @@ object 11
 array 2 12
 listed 2,4,6
 B
+callback 2,3,4
 sum 3
 last caught neg -1
 later caught neg -2

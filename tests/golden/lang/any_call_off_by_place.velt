@@ -66,11 +66,37 @@ function listedOr(x: number): number {
   return table.boom(x) as number;
 }
 
+// A callback without a parameter type in the `catch` block: what the parameter is, the caught
+// value says.
+function countedOr(x: number): number {
+  if (x > 10) {
+    throw new Listed("counted");
+  }
+  return table.boom(x) as number;
+}
+
+function callback(): void {
+  try {
+    countedOr(12);
+  } catch (e) {
+    console.log("callback", e.items.map((i) => i + 1).join());
+  }
+}
+
 // A generator that calls through `any`, held as an `Iterable`.
 function* counted(n: number): Generator<number> {
   for (let i = 0; i < n; i++) {
     yield table.boom(i) as number;
   }
+}
+
+function summed(): void {
+  const all: Iterable<number> = counted(3);
+  let sum = 0;
+  for (const x of all) {
+    sum += x;
+  }
+  console.log("sum", sum);
 }
 
 async function main(): Promise<void> {
@@ -103,12 +129,8 @@ async function main(): Promise<void> {
         break;
     }
   }
-  const all: Iterable<number> = counted(3);
-  let sum = 0;
-  for (const x of all) {
-    sum += x;
-  }
-  console.log("sum", sum);
+  callback();
+  summed();
   unrelated("last");
   await later("later");
 }

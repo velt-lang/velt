@@ -7,10 +7,12 @@
 //! errors at all, and no `catch` of the whole program took one.
 //!
 //! Now the calls the error comes from lose theirs, read off the program's syntax: those of the
-//! function the error is in, or, for an error in a `catch` block, those of its `try`, each with
-//! every function named there, transitively. Such a call's error ends the process as uncaught
-//! where it is thrown, and the rest of the program catches its own. When the check has errors
-//! again, the calls lose their errors everywhere, as before.
+//! function the error is in, or, for an error in a `catch` block, those of its `try` (and of a
+//! callback in the block that the error is in), each with every function named there,
+//! transitively. Such a call's error ends the process as uncaught where it is thrown, and the
+//! rest of the program catches its own. A function named near such a place loses its errors for
+//! every caller, those elsewhere too. When the check has errors again, the calls lose their
+//! errors everywhere, as before.
 
 use rustc_hash::FxHashSet;
 use velt_common::Span;
@@ -182,21 +184,25 @@ impl Ctx<'_> {
             let of_fn = (places.fns.iter())
                 .filter(|f| holds(f.at, p))
                 .min_by_key(|f| size(f.at));
-            let of_try = (places.tries.iter())
-                .filter(|t| holds(t.handler, p))
-                .min_by_key(|t| size(t.handler));
-            match (of_fn, of_try) {
-                // The function is written in the `catch` block: its own calls.
-                (Some(f), t) if t.is_none_or(|t| holds(t.handler, f.at)) => {
+            // Every `catch` block it is in: a callback in one may use its variable too.
+            let handled = places.tries.iter().filter(|t| holds(t.handler, p));
+            let mut innermost: Option<Span> = None;
+            for t in handled {
+                off.tries.insert(t.body);
+                named.extend(&t.names);
+                if innermost.is_none_or(|h| size(t.handler) < size(h)) {
+                    innermost = Some(t.handler);
+                }
+            }
+            match of_fn {
+                // Its own calls, unless the `catch` block is in it.
+                Some(f) if innermost.is_none_or(|h| holds(h, f.at)) => {
                     off.fns.insert(f.at);
                     named.extend(&f.names);
                 }
-                (_, Some(t)) => {
-                    off.tries.insert(t.body);
-                    named.extend(&t.names);
-                }
                 // At the top of a module, in no function.
-                _ => return None,
+                None if innermost.is_none() => return None,
+                _ => {}
             }
         }
         let mut seen: FxHashSet<&str> = FxHashSet::default();

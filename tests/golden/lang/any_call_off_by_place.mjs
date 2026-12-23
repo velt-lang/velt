@@ -60,10 +60,31 @@ function listedOr(x) {
     }
     return table.boom(x);
 }
+function countedOr(x) {
+    if (x > 10) {
+        throw new Listed("counted");
+    }
+    return table.boom(x);
+}
+function callback() {
+    try {
+        countedOr(12);
+    } catch (e) {
+        console.log("callback", e.items.map((i)=>i + 1).join());
+    }
+}
 function* counted(n) {
     for(let i = 0; i < n; i++){
         yield table.boom(i);
     }
+}
+function summed() {
+    const all = counted(3);
+    let sum = 0;
+    for (const x of all){
+        sum += x;
+    }
+    console.log("sum", sum);
 }
 async function main() {
     unrelated("first");
@@ -95,12 +116,8 @@ async function main() {
                 break;
         }
     }
-    const all = counted(3);
-    let sum = 0;
-    for (const x of all){
-        sum += x;
-    }
-    console.log("sum", sum);
+    callback();
+    summed();
     unrelated("last");
     await later("later");
 }
