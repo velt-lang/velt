@@ -196,8 +196,10 @@ impl FnLower<'_, '_> {
         names: &hir::Expr,
     ) -> Operand {
         // The type as lowering sees it: a field-only interface's object type is its twin
-        // (velt_sema `readonly`), whose fields `x` holds.
-        let d = match self.cx.kind(x.ty) {
+        // (velt_sema `readonly`), whose fields `x` holds, and an instance of a generic object
+        // type the definition of its shape.
+        let ty = self.sub(x.ty);
+        let d = match self.cx.kind(ty) {
             TyKind::Adt(t, _) => t,
             _ => d,
         };
@@ -214,7 +216,7 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return super::unit();
         }
-        Operand::Copy(self.field_keys(None, &xp, x.ty, d, 0))
+        Operand::Copy(self.field_keys(None, &xp, ty, d, 0))
     }
 
     /// `names` (an array literal of `d`'s keys in declaration order) in the order `d`'s keys are

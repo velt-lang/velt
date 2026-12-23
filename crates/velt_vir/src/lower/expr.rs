@@ -253,13 +253,15 @@ impl FnLower<'_, '_> {
             K::AdtLit {
                 fields,
                 converted: c @ (hir::Conversion::Copy | hir::Conversion::ProxyOnly),
+                spread,
                 ..
-            } => self.converted_lit(e.ty, fields, *c == hir::Conversion::ProxyOnly),
-            K::AdtLit { fields, spread, .. } => self.adt_lit(
-                e.ty,
-                fields,
-                Some((e.span, spread.as_ref().map_or(&[][..], |s| &s.sources))),
-            ),
+            } => {
+                let lit = (&fields[..], (e.span, spread.as_deref()));
+                self.converted_lit(e.ty, lit, *c == hir::Conversion::ProxyOnly)
+            }
+            K::AdtLit { fields, spread, .. } => {
+                self.adt_lit(e.ty, fields, (e.span, spread.as_deref()))
+            }
             K::Variant { variant, args, .. } => self.variant(e.ty, *variant, args),
             K::ArrayLit(es) => self.array_lit(es, e.ty),
             // Evaluated as the `ArrayLit` it stands for (a module constant read where it is not

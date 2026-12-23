@@ -112,13 +112,19 @@ impl FnCx<'_, '_> {
             type_args,
             fields: values,
             converted: hir::Conversion::Copy,
-            spread: None,
+            spread: self.copied_order(&base, exp),
         };
         let lit = self.mk(lit, exp, span);
         if posts.is_empty() {
             return Ok(self.with_lets(lets, lit));
         }
-        let tmp = self.new_local("<copy>", exp, true, span, crate::body::LocalKind::Temp);
+        let mut lit = lit;
+        if let H::AdtLit { spread, .. } = &mut lit.kind {
+            spread.get_or_insert_default().finished_later = true;
+        }
+        // Its writes keep the key order the literal takes from its source.
+        let name = crate::key_order::SPREAD_RESULT;
+        let tmp = self.new_local(name, exp, true, span, crate::body::LocalKind::Temp);
         lets.push(hir::Stmt {
             kind: hir::StmtKind::Let {
                 local: tmp,

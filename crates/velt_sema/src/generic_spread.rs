@@ -128,6 +128,7 @@ impl Ctx<'_> {
                     .collect(),
             })
             .collect();
+        self.note_parts_order(&parts, into);
         for (i, &p) in parts.iter().enumerate() {
             let after: Vec<String> = names[i + 1..].iter().flatten().cloned().collect();
             self.object_copies.type_spreads.push((p, span, into, after));
@@ -309,6 +310,7 @@ impl Ctx<'_> {
             return to;
         }
         if self.type_level.spread_into.contains(&c) && self.spread_fits(a, b) {
+            self.note_parts_order(&[a], b);
             return to;
         }
         // An object type with the target's fields and more (`T & { $set }` as `T`, or as its
