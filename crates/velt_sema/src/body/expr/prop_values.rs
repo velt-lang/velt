@@ -46,6 +46,11 @@ impl FnCx<'_, '_> {
             true => self.any_ty(),
             false => any,
         };
+        // `{ t: "b" } as const`.
+        let any = match (any, value) {
+            (None, Some(v)) if self.in_as_const => self.kept_literal(v),
+            _ => any,
+        };
         // `{ m: a }` (or `{ a }`) of a value of widening literals: a `string` field, unless
         // under `as const`.
         let h = self.prop_value(name, value, any, true);

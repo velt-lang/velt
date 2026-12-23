@@ -1,0 +1,17 @@
+// A literal under an `as const` stays a `string` where the program only needs one: its object still
+// converts to one with a `string` field, which TypeScript allows, and is the same object there.
+// Stays a string where the program only needs one.
+const w = { t: "b" as const, n: 2 };
+
+function g(p: { t: string; n: number }): string {
+  p.n++;
+  return p.t + p.n;
+}
+
+console.log(g(w), w.n);
+const names = { a: "x", b: "y" } as const;
+const list: string[] = [names.a, names.b];
+list.push("z");
+console.log(list);
+const q = { t: "b" as const };
+console.log(q, JSON.stringify(q));
