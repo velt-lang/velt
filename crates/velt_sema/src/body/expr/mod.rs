@@ -25,6 +25,7 @@ mod assertion_overlaps;
 mod assertion_shares;
 mod assign;
 mod assign_checks;
+mod assign_effects;
 mod assign_local;
 pub(crate) mod assign_paths;
 mod assign_pattern;
