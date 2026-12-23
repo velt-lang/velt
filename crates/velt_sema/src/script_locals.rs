@@ -306,7 +306,11 @@ mod tests {
                 .filter(|n| refused.iter().any(|r| n.starts_with(r)))
                 .map(String::from)
                 .collect();
-            (locals, Refused { vars })
+            let refused = Refused {
+                vars,
+                ..Refused::default()
+            };
+            (locals, refused)
         });
         (count, moved)
     }
