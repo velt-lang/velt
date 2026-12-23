@@ -437,11 +437,6 @@ jobs:
         with:
           fetch-depth: 2
       - uses: ./.github/actions/setup
-      # Every job of an OS compiles the same crates at the same time: one of them saves them.
-      - name: only the first test shard saves to sccache
-        if: ${{ !startsWith(matrix.shard, '1/') }}
-        shell: bash
-        run: echo "SCCACHE_GHA_RW_MODE=READ_ONLY" >> "$GITHUB_ENV"
       # `--full` runs every package's tests, the example apps' and the benchmarks', and those
       # build packages/sqlite's C sources: the plan selects zig for every such run
       # (crates/xtask/src/zig.rs).
