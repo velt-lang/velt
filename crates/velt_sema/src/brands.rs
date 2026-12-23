@@ -8,11 +8,12 @@
 //! a use as the primitive retypes the expression ([`FnCx::unbrand`]), and before lowering every
 //! brand is replaced by its primitive (`crate::readonly::erase`), so nothing after sema sees it.
 
+use rustc_hash::FxHashMap;
 use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::defs::{AdtInfo, DefInfo, Generics};
-use crate::hir::{self, AdtKind, TyId, TyKind};
+use crate::hir::{self, AdtKind, DefId, TyId, TyKind};
 
 impl Ctx<'_> {
     /// The primitive of brand `t`, if `t` is a brand.
@@ -38,9 +39,10 @@ impl Ctx<'_> {
             .map(|((_, tag), _)| *tag)
     }
 
-    /// `t` with each brand whose object part mentions type parameters branded again by that
-    /// part substituted with `args` (`symbol & { __t?: T }` at `T = number`).
-    pub(crate) fn subst_brands(&mut self, t: TyId, args: &[Option<TyId>]) -> TyId {
+    /// What each brand in `t` whose object part mentions type parameters is at `args`: branded
+    /// again by that part substituted (`symbol & { __t?: T }` at `T = number`). Asked for `t`
+    /// before its parameters are replaced: a brand inside `args` has parameters of its own.
+    pub(crate) fn brands_at(&mut self, t: TyId, args: &[Option<TyId>]) -> FxHashMap<DefId, TyId> {
         let mut found = vec![];
         self.ty.visit(t, &mut |k| {
             if let TyKind::Adt(d, a) = k {
@@ -50,10 +52,7 @@ impl Ctx<'_> {
             }
         });
         found.retain(|d| self.generic_brands.contains(d));
-        if found.is_empty() {
-            return t;
-        }
-        let mut to = rustc_hash::FxHashMap::default();
+        let mut to = FxHashMap::default();
         for d in found {
             let from = self.ty.intern(TyKind::Adt(d, vec![]));
             let (Some(base), Some(tag)) = (self.brand_base(from), self.brand_tag(from)) else {
@@ -62,12 +61,14 @@ impl Ctx<'_> {
             let tag = self.subst_known(tag, args);
             let module = self.adt(d).map_or(0, |a| a.module);
             let span = self.adt(d).map_or(Span::DUMMY, |a| a.span);
-            to.insert(d, self.brand_type(base, tag, module, span));
+            // A record viewed with its named members' types (`crate::index_signatures`).
+            let again = match self.record_views.contains_key(&d) {
+                true => self.record_view_type(base, tag, module, span),
+                false => self.brand_type(base, tag, module, span),
+            };
+            to.insert(d, again);
         }
-        self.ty.map(t, &mut |k| match k {
-            TyKind::Adt(d, a) if a.is_empty() => to.get(d).copied(),
-            _ => None,
-        })
+        to
     }
 
     /// Can `t` be branded (a string, number, boolean or symbol type)?

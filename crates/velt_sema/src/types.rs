@@ -2,7 +2,7 @@
 //! pattern matching of generic signatures against concrete types (type-argument inference).
 
 use crate::array_rest::ArrayRest;
-use crate::hir::{FloatTy, IntTy, Nothing, TyId, TyKind, TyTable};
+use crate::hir::{DefId, FloatTy, IntTy, Nothing, TyId, TyKind, TyTable};
 
 #[derive(Clone)]
 pub(crate) struct Types {
@@ -423,6 +423,25 @@ impl Types {
         let error = self.error;
         self.map(t, &mut |k| match k {
             TyKind::Param(i) => slots.get(*i as usize).map(|s| s.unwrap_or(error)),
+            _ => None,
+        })
+    }
+
+    /// [`Types::subst_known`], with each brand in `brands` made what it is there
+    /// (`Ctx::brands_at`).
+    pub(crate) fn subst_branded(
+        &mut self,
+        t: TyId,
+        slots: &[Option<TyId>],
+        brands: &rustc_hash::FxHashMap<DefId, TyId>,
+    ) -> TyId {
+        if brands.is_empty() {
+            return self.subst_known(t, slots);
+        }
+        let error = self.error;
+        self.map(t, &mut |k| match k {
+            TyKind::Param(i) => slots.get(*i as usize).map(|s| s.unwrap_or(error)),
+            TyKind::Adt(d, a) if a.is_empty() => brands.get(d).copied(),
             _ => None,
         })
     }

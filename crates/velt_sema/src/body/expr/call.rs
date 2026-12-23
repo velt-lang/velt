@@ -28,6 +28,7 @@ impl FnCx<'_, '_> {
         let names = self.method_call_names(callee);
         let h = self.call_unnoted(callee, type_args, args, optional, exp, span);
         self.note_method_call(names, &h);
+        self.unnarrow_moved_elements(callee);
         h
     }
 
