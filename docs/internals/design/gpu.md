@@ -376,12 +376,13 @@ The text means what the function means on the processor, except where WGSL can't
 | `+`, `-`, `*` of `i32` and `u32` | wrap, in debug builds as well | the same |
 | `/` and `%` of integers | towards 0; the smallest `i32` divided by -1 is itself | the same |
 | Integer `/` and `%` by zero | stops the program | gives the first operand, and 0 |
+| `%` of `i32` | takes the sign of the first operand | the same, printed as `a - b * (a / b)`: WGSL's `%` is wrong for numbers below 0 on some cards |
 | `<<`, `>>`, `>>>` | the count modulo 32 | the same |
 | `i32` ↔ `u32` | the same bits | the same |
 | `f32` to an integer | towards 0; too large or small gives the largest or smallest | the same, but the largest `f32` that fits: 2147483520 for `i32` |
 | `NaN` to an integer | 0 | any value |
 | `+`, `-`, `*`, `/` of `f32` | rounded to the nearest | rounded up or down, `/` less exact; `a * b + c` may be rounded once |
-| `%` of `f32` | exact | `a - b * trunc(a / b)`, rounded at each step |
+| `%` of `f32` | exact | `a - b * trunc(a / b)`, rounded at each step: far off where `a / b` is large (`-2147483648.0 % 3.0` gives 64) |
 | `NaN`, infinity | as in JavaScript | may be taken not to occur; the sign of a zero may be lost |
 | An index outside the array | stops the program | some other element, or nothing, is read or written |
 | The order of the runs | the caller's | none |

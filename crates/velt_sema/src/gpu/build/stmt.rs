@@ -177,6 +177,12 @@ impl Builder<'_, '_> {
                 }),
             );
         }
+        // Its array, held while an index that calls something is evaluated.
+        if let ("<object>", Some(e), true) = (local.name.as_str(), init, self.is_array(local.ty)) {
+            let array = self.array(e)?;
+            self.f.slots.insert(l, Slot::Array(array));
+            return Ok(());
+        }
         // An index evaluated once for a place that is read and written: `ns[f(k)] <<= 1`.
         if let ("<index>", Some(e)) = (local.name.as_str(), init) {
             let i = self.index_value(e)?;
