@@ -217,6 +217,13 @@ function cuts(): void {
     console.log("back", w, b.map((r) => r.n).join());
     when = -1;
     b.length = 0;
+    const d = mk();
+    cut = 0;
+    when = w;
+    d.copyWithin(5, 0, 3);
+    console.log("apart", w, d.map((r) => r.n).join());
+    when = -1;
+    d.length = 0;
     const c = mk();
     const x = new R(c, 9);
     cut = 0;

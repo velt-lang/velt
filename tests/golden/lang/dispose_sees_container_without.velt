@@ -4,6 +4,7 @@
 // `clear`, `delete`, an element, entry or field replaced), with a dispose that looks at every
 // container, empties them all, takes itself out, adds to them or replaces them.
 let log: string[] = [];
+let replaced = false;
 
 class Reg {
   items: Item[] = [];
@@ -71,6 +72,10 @@ function run(name: string, back: (r: Reg, i: Item) => void, act: (r: Reg) => voi
   log = [];
   act(r);
   r.back = null;
+  // A container the dispose replaced goes when its last use has: earlier in a release build.
+  if (replaced) {
+    log.sort();
+  }
   console.log(name, log.join(","), look(r));
   r.items = [];
   r.map = new Map<string, Item>();
@@ -195,6 +200,7 @@ all("adds others", (r, i) => {
     r.keys.set(new Item(r, "w"), 2);
   }
 });
+replaced = true;
 all("replaces the containers", (r, i) => {
   r.back = null;
   r.items = [];

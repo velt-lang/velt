@@ -96,8 +96,10 @@ extend<T> Array<T> {
       }
       return this;
     }
+    // The one of the two positions further on.
+    const ahead = from < to ? to : from;
     for (let i: usize = 0; i < count; i++) {
-      if (shrinks && from + i >= this.length) {
+      if (shrinks && ahead + i >= this.length) {
         break;
       }
       this[to + i] = share(this[from + i]);
