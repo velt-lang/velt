@@ -4,7 +4,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
-use crate::hir::DefId;
+use crate::hir::{DefId, TyId};
 
 use super::containers::{followed, Containers};
 use super::graph::{
@@ -27,7 +27,7 @@ impl Propagation {
             let key = w.field.and_then(|(d, i)| field_key(cx, d, i));
             (key.unwrap_or(FieldKey::Name(name)), w)
         });
-        for (key, w) in by_name(cx, keyed.collect()) {
+        for (key, w) in by_name(cx, keyed) {
             for n in g.field_nodes(&key) {
                 changed |= self.cross_stored(cx, g, n, w);
             }
@@ -68,6 +68,48 @@ impl Propagation {
             }
         }
         self.containers = Some(held);
+        changed
+    }
+
+    /// The functions the program stores in the fields of a function type of crossing objects
+    /// cross with them (#6013); an open field's are told by its type, which goes to `fns`. Whether a
+    /// flag changed.
+    pub(super) fn cross_fn_fields(
+        &mut self,
+        cx: &Ctx,
+        g: &Graph,
+        fns: &mut FxHashMap<TyId, Why>,
+        dynamic: &mut types::Dynamic,
+    ) -> bool {
+        let mut changed = false;
+        let found = std::mem::take(&mut dynamic.fn_fields);
+        for ((key, ty), w) in by_name(cx, found.into_iter().map(|(k, t, w)| ((k, t.0), w))) {
+            if !g.fn_fields.is_open(&key) {
+                changed |= self.cross_fn_field(g, &key, w);
+                continue;
+            }
+            if fns.get(&TyId(ty)).is_none_or(|old| w.before(old, cx)) {
+                fns.insert(TyId(ty), w);
+            }
+        }
+        changed
+    }
+
+    /// Node `n` crosses: the functions of the fields read into it do.
+    pub(super) fn cross_read_fields(&mut self, g: &Graph, n: usize, w: Why) {
+        for key in g.fn_fields.read_into(n) {
+            self.cross_fn_field(g, key, w);
+        }
+    }
+
+    fn cross_fn_field(&mut self, g: &Graph, key: &FieldKey, w: Why) -> bool {
+        let mut changed = false;
+        for n in g.fn_fields.nodes_of(key) {
+            if self.flags[n] & CROSSES == 0 {
+                self.set(n, CROSSES, Some(w));
+                changed = true;
+            }
+        }
         changed
     }
 
@@ -155,7 +197,10 @@ impl Propagation {
 }
 
 /// The first reason for each name (or field key), in their order.
-fn by_name<K: Ord + std::hash::Hash>(cx: &Ctx, all: Vec<(K, Why)>) -> Vec<(K, Why)> {
+fn by_name<K: Ord + std::hash::Hash>(
+    cx: &Ctx,
+    all: impl IntoIterator<Item = (K, Why)>,
+) -> Vec<(K, Why)> {
     let mut best: FxHashMap<K, Why> = FxHashMap::default();
     for (name, w) in all {
         let old = best.entry(name).or_insert(w);
