@@ -216,6 +216,7 @@ impl FnLower<'_, '_> {
         let throws = self.cx.error_ty(throws);
         let view_sort = self.view_sort_branch(def, &targs, &argv);
         let routed = self.record_routed(def, &modes, args, &argv, ret);
+        let routed = self.record_view_caught(routed, def, &modes, args, &argv, ret);
         let callee = vir::Callee::Func(fid);
         // A frozen write's error, `ToString`'s or `JSON.stringify`'s, outside typed throw sets
         // (frozen_mark.rs): the call's own, not its arguments'.
