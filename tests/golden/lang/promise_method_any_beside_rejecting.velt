@@ -1,0 +1,110 @@
+// A method that isn't async and returns a promise held as any stands beside one that rejects.
+const a: any = {
+  h: async (n: number): Promise<number> => n,
+  s: async (n: number): Promise<string> => "s" + n,
+};
+
+class Net extends Error {}
+
+interface Api {
+  get(n: number): Promise<number>;
+}
+
+class I implements Api {
+  get(n: number): Promise<number> {
+    return a.h(n);
+  }
+}
+
+class J implements Api {
+  async get(n: number): Promise<number> {
+    if (n > 5) {
+      throw new Net("net");
+    }
+    return n;
+  }
+}
+
+async function main() {
+  for (const x of [new I(), new J()] as Api[]) {
+    try {
+      console.log(await x.get(9));
+    } catch (e) {
+      console.log("c " + String(e));
+    }
+  }
+}
+
+main().then(() => rest());
+
+abstract class Base {
+  get(n: number): Promise<number> {
+    return a.h(n);
+  }
+}
+
+class Over extends Base {
+  override async get(n: number): Promise<number> {
+    if (n > 5) {
+      throw new Net("over");
+    }
+    return n;
+  }
+}
+
+class Kept extends Base {}
+
+interface Svc {
+  run(n: number): Promise<void>;
+  name(n: number): Promise<string>;
+}
+
+class X implements Svc {
+  run(n: number): Promise<void> {
+    return Promise.resolve();
+  }
+  name(n: number): Promise<string> {
+    if (n === 0) {
+      return Promise.resolve("zero");
+    }
+    return n > 5 ? a.s(n) : a.s(n + 1);
+  }
+}
+
+class Y implements Svc {
+  async run(n: number): Promise<void> {
+    if (n > 1) {
+      throw new Net("run");
+    }
+  }
+  async name(n: number): Promise<string> {
+    if (n === 0) {
+      throw new Net("name");
+    }
+    return "y";
+  }
+}
+
+async function rest() {
+  for (const x of [new Kept(), new Over()] as Base[]) {
+    try {
+      console.log(await x.get(9));
+    } catch (e) {
+      console.log("c " + String(e));
+    }
+  }
+  const xs: Svc[] = [new X(), new Y()];
+  for (const s of xs) {
+    for (const n of [0, 1, 9]) {
+      try {
+        console.log(await s.name(n));
+        await s.run(n);
+        console.log("ran", n);
+      } catch (e) {
+        console.log(String(e), n);
+      }
+    }
+  }
+  const rs = await Promise.allSettled(xs.map((s) => s.run(3)));
+  console.log(rs.map((r) => r.status));
+}
