@@ -96,3 +96,6 @@ mod tests {
         assert!(!github_line(&["other"], false).contains("nextest"));
     }
 }
+
+#[cfg(all(test, unix))]
+mod tree_check_tests;

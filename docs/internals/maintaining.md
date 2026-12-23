@@ -359,7 +359,11 @@ scheduled run that passed on that OS, which is where to bisect. The scripts are 
   has no passing `ci` check of its own (label it `ci:approved` at approval and wait for the run):
   on 2026-12-07 five trains failed on breaks that the PRs' own checks select (lang goldens,
   velt_rt's documented ABI test), because none of those PRs had run them. `--no-pr-ci` skips
-  that check, for emergencies only. Its record (branch,
+  that check, for emergencies only. Before it pushes, the merged tree must pass
+  `scripts/tree-check.sh`: what PRs that pass alone can break together, which `queue-plan` checks
+  again in the run's first minute. That is the size of every Rust file (50 lines over the limit
+  are allowed here, and named), and a `FORMAT` number (the version of what a cache keeps) that two
+  PRs raised to the same value. Its record (branch,
   base, each PR's head, the run id) goes in `$VELT_TRAINS_DIR` (default `~/.velt-trains`). Set
   `VELT_TRAIN_SSH` to build the merge on another machine where checking out the tree is slow.
 - `train-land.sh <train>` lands a green train: it squash-merges the PRs in order (admin: the full
