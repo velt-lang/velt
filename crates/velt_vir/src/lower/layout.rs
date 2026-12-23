@@ -394,7 +394,7 @@ impl Cx<'_> {
     /// (scanning them per hierarchy was quadratic in the number of classes).
     fn hierarchy_headers(&self) -> FxHashSet<DefId> {
         let mut roots = FxHashSet::default();
-        for i in 0..self.hir.defs.len() {
+        for i in 0..self.hir.all_defs().len() {
             let id = DefId(i as u32);
             if let hir::Def::Adt(a) = self.hir.def(id) {
                 // A class whose dispose hook may keep `this` switches its object's table when it
@@ -433,7 +433,7 @@ impl Cx<'_> {
 
     fn extended_classes(&self) -> FxHashMap<DefId, Vec<DefId>> {
         let mut extended: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-        for (i, def) in self.hir.defs.iter().enumerate() {
+        for (i, def) in self.hir.all_defs().iter().enumerate() {
             let hir::Def::Adt(a) = def else { continue };
             let mut base = a.base;
             while let Some(TyKind::Adt(b, _)) = base.map(|b| self.raw_kind(b)) {

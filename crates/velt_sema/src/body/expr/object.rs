@@ -82,6 +82,24 @@ impl FnCx<'_, '_> {
             let ty = self.cx.ty.array(e);
             return self.mk(H::ArrayLit(vec![]), ty, span);
         }
+        let expected = (raw_elem, tuple_shape, first_hint);
+        if exp_elem.is_none() {
+            if let Some(h) = self.differing_objects(elems, exp, expected, span) {
+                return h;
+            }
+        }
+        self.array_lit_typed(elems, expected, span)
+    }
+
+    /// An array literal without spreads, that isn't empty, against the element type expected (in
+    /// part), the tuple it says each element is, and the type it gives the first one.
+    pub(super) fn array_lit_typed(
+        &mut self,
+        elems: &[ast::Expr],
+        (raw_elem, tuple_shape, first_hint): (Option<TyId>, Option<TyId>, Option<TyId>),
+        span: Span,
+    ) -> hir::Expr {
+        let exp_elem = raw_elem.filter(|t| !self.cx.ty.has_error(*t));
         let mut out: Vec<Option<hir::Expr>> = elems.iter().map(|_| None).collect();
         let elem = match exp_elem {
             Some(e) => e,
@@ -288,7 +306,11 @@ impl FnCx<'_, '_> {
                 let h = self.object_lit(props, None, span);
                 return self.coerce(h, d);
             }
-            Ok(m) => m.or(exp),
+            Ok(Some(m)) => Some(m),
+            Ok(None) => {
+                self.note_union_context(props, exp);
+                exp
+            }
             Err(()) => return self.error_expr(span),
         };
         if let Some(target) = self.literal_iface(exp) {

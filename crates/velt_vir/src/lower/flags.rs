@@ -7,13 +7,14 @@
 //! - collects pattern bindings that bind by reference (`UseMode::Borrow`/`BorrowMut`): they hold a
 //!   pointer to the matched part instead of a copy.
 
+use super::whole::Whole;
 use velt_sema::hir::{self, LocalId, PassMode, UseMode};
 
 /// Decides an `if`'s condition when it is fixed per instantiation (see `FlagScan::pick`).
 pub(super) type Pick<'a> = dyn FnMut(&hir::Expr) -> Option<bool> + 'a;
 
 pub(super) struct FlagScan<'h, 'p> {
-    hir: &'h hir::Program,
+    hir: Whole<'h>,
     /// Which branch lowering takes of an `if` on a condition fixed per instantiation (expr.rs
     /// `const_cond`: `HoldsDynamic`, `stdUsed`, a CPU check): `Some(true)` for the `then`, `None`
     /// for a condition decided when the program runs. Without it both branches count as
@@ -30,6 +31,7 @@ pub(super) struct FlagScan<'h, 'p> {
     /// A field moved out of the local inside a conditional region.
     cond_part: Vec<bool>,
     ref_bindings: Vec<LocalId>,
+    assigned: Vec<bool>,
     awaits: bool,
     /// An async generator's `yield` (`Intrinsic::Yield`) seen.
     yields: bool,
@@ -44,6 +46,9 @@ pub(super) struct Scan {
     /// statically (it has a drop flag, or a field is moved in a conditional region)? See
     /// `LInfo::zero_parts`.
     pub zero_parts: Vec<bool>,
+    /// Per HIR local: may it be given another value (`l = …`) after its declaration, also by a
+    /// closure that borrows it?
+    pub assigned: Vec<bool>,
     /// The body has an `await` (one lowering takes): an async function without one never
     /// suspends (async_fn/context.rs).
     pub awaits: bool,
@@ -53,7 +58,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
     /// Scans `body`, only the branch lowering takes of an `if` on a condition fixed per
     /// instantiation (`pick`): the code of that branch is straight-line code of its block.
     pub(super) fn run_picking(
-        hir: &'h hir::Program,
+        hir: Whole<'h>,
         body: &hir::Body,
         pick: Option<&'p mut Pick<'p>>,
     ) -> Scan {
@@ -70,6 +75,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             part_moved: vec![false; n],
             cond_part: vec![false; n],
             ref_bindings: vec![],
+            assigned: vec![false; n],
             awaits: false,
             yields: false,
         };
@@ -82,6 +88,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             flagged,
             ref_bindings: s.ref_bindings,
             zero_parts,
+            assigned: s.assigned,
             awaits: s.awaits,
         }
     }
@@ -218,7 +225,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
     /// What can suspend the function while it evaluates `e`, an expression of a body with
     /// `locals` locals: does it hold an `await`, and does it hold a `yield` (not in a closure, a
     /// function of its own)?
-    pub(super) fn suspends(hir: &'h hir::Program, e: &hir::Expr, locals: usize) -> (bool, bool) {
+    pub(super) fn suspends(hir: Whole<'h>, e: &hir::Expr, locals: usize) -> (bool, bool) {
         let mut s = FlagScan {
             hir,
             pick: None,
@@ -231,6 +238,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             part_moved: vec![false; locals],
             cond_part: vec![false; locals],
             ref_bindings: vec![],
+            assigned: vec![false; locals],
             awaits: false,
             yields: false,
         };
@@ -293,6 +301,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
                     K::Local(id, _) => {
                         let i = id.0 as usize;
                         self.cond_assign[i] |= self.depth > self.decl[i];
+                        self.assigned[i] = true;
                     }
                     _ => self.expr(place),
                 }
@@ -368,12 +377,16 @@ impl<'h, 'p> FlagScan<'h, 'p> {
         }
     }
 
-    /// Owned captures move the captured local into the closure environment.
+    /// Owned captures move the captured local into the closure environment; one captured by a
+    /// mutable reference may be assigned.
     fn closure(&mut self, def: hir::DefId) {
         if let hir::Def::Fn(f) = self.hir.def(def) {
             for c in &f.captures {
-                if c.mode == PassMode::Owned {
-                    self.move_local(c.outer);
+                match c.mode {
+                    PassMode::Owned => self.move_local(c.outer),
+                    // One that stays in the frame writes through to the variable.
+                    PassMode::BorrowMut => self.assigned[c.outer.0 as usize] = true,
+                    PassMode::Borrow | PassMode::Copy => {}
                 }
             }
         }
