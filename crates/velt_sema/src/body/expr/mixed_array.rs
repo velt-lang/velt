@@ -4,6 +4,7 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::object_builtins::strip_parens;
 use super::ops::untyped;
 use crate::body::narrow::nothing_word;
 use crate::body::recheck::Mark;
@@ -27,6 +28,16 @@ fn literal_nothings(elems: &[ast::Expr]) -> Option<Nothing> {
         _ => Nothing::Undefined,
     };
     (elems.iter().filter_map(nothing_word).map(word)).reduce(Nothing::join)
+}
+
+/// Is `e` one of `c ? a : b`, `a && b`, `a || b` and `a ?? b`, whose type its operands give?
+fn is_conditional(e: &ast::Expr) -> bool {
+    use ast::BinaryOp as B;
+    match &strip_parens(e).kind {
+        ast::ExprKind::Cond { .. } => true,
+        ast::ExprKind::Binary { op, .. } => matches!(op, B::And | B::Or | B::Nullish),
+        _ => false,
+    }
 }
 
 impl FnCx<'_, '_> {
@@ -125,12 +136,13 @@ impl FnCx<'_, '_> {
     }
 
     /// An element of an array literal with no type from context, checked against the type
-    /// `elem` the first one gave. A nested array literal that does not fit it is checked
-    /// alone, so that it keeps its own type for the union (`[[1], ["a"]]` is a
-    /// `(number[] | string[])[]`).
+    /// `elem` the first one gave. A nested array literal, or a conditional, that does not fit it
+    /// is checked alone, so that it keeps its own type for the union (`[[1], ["a"]]` is a
+    /// `(number[] | string[])[]`, `["x", on && "y"]` a `(string | boolean)[]`, #5619).
     pub(super) fn mixed_elem(&mut self, e: &ast::Expr, elem: TyId) -> hir::Expr {
         let nested = matches!(&e.kind, ast::ExprKind::Array(xs) if !xs.is_empty())
-            || matches!(e.kind, ast::ExprKind::NumArray(_));
+            || matches!(e.kind, ast::ExprKind::NumArray(_))
+            || is_conditional(e);
         // `elem` is only what the first element suggests: a narrowed module variable or field
         // that a call may have cleared is read as it is (`checked_copies`).
         if !nested && self.as_is_source(e) {

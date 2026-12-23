@@ -5,8 +5,9 @@
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::ctor_objects::{arrow_param, call_ident, ident_expr};
 use crate::body::{FnCx, Want};
-use crate::hir::{self, Callee, DefId, ExprKind as H};
+use crate::hir::{self, Callee, DefId, ExprKind as H, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// `String(x)`: the text of `x`, as `${x}` writes it (`String()` is `""`).
@@ -109,6 +110,34 @@ impl FnCx<'_, '_> {
         };
         let h = self.expr(a, None, Want::Borrow);
         self.truthy(h)
+    }
+
+    /// `Boolean` named where a function type is expected (`xs.filter(Boolean)`, #5619): the
+    /// arrow `(x) => Boolean(x)` of that type. `None` for another name or type.
+    pub(super) fn boolean_value(
+        &mut self,
+        id: &ast::Ident,
+        exp: Option<TyId>,
+    ) -> Option<hir::Expr> {
+        if crate::global_this::global_spelling(&id.name) != "Boolean" {
+            return None;
+        }
+        let exp = exp?;
+        let f = self.cx.ty.core(exp).unwrap_or(exp);
+        if !matches!(self.cx.ty.kind(f), TyKind::FnPtr { params, .. } if !params.is_empty()) {
+            return None;
+        }
+        let body = call_ident(&id.name, vec![ident_expr("#a0", id.span)], id.span);
+        let arrow = ast::ExprKind::Arrow {
+            type_params: vec![],
+            params: vec![arrow_param("#a0", false, id.span)],
+            ret: None,
+            throws: None,
+            body: ast::ArrowBody::Expr(Box::new(body)),
+            is_async: false,
+        };
+        let arrow = super::setters::synth(arrow, id.span);
+        Some(self.expr(&arrow, Some(exp), Want::Move))
     }
 
     /// At most one argument, as TypeScript requires (the others are reported and checked).

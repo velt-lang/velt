@@ -336,6 +336,9 @@ impl FnCx<'_, '_> {
             );
             return self.error_expr(id.span);
         }
+        if let Some(f) = self.boolean_value(id, exp) {
+            return f;
+        }
         match crate::global_this::global_spelling(&id.name) {
             "console" | "process" | "panic" | "Math" | "spawn" | "sleep" | "yieldNow"
             | "Promise" | "performance" | "Date" => {
