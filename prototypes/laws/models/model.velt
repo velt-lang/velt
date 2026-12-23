@@ -1,0 +1,53 @@
+/** A system described by its start states, what can happen in each, and what must always hold. */
+export interface Model<S, A> {
+  init: S[];
+  actions: (s: S) => A[];
+  /** The next state; `null` when `a` can't happen in `s`. */
+  step: (s: S, a: A) => S | null;
+  /** The rule that `s` breaks, or `null`. */
+  check: (s: S) => string | null;
+}
+export type Verdict<A> =
+  | { kind: "proved"; states: number; steps: number }
+  | { kind: "stopped"; states: number }
+  | { kind: "violated"; rule: string; trace: A[]; states: number };
+
+/** Visits every state that can be reached, nearest first, so a violation has a shortest trace. */
+export function explore<S, A>(m: Model<S, A>, most: number = 1000000): Verdict<A> {
+  const seen = new Map<string, number>();
+  const states: S[] = [];
+  const from: number[] = [];
+  const by: (A | null)[] = [];
+  let steps = 0;
+  const trace = (i: number): A[] => {
+    const out: A[] = [];
+    let at = i;
+    while (from[at] >= 0) {
+      const a = by[at];
+      if (a !== null) out.push(a);
+      at = from[at];
+    }
+    return out.reverse();
+  };
+  const add = (s: S, parent: number, a: A | null): void => {
+    const key = JSON.stringify(s);
+    if (seen.has(key)) return;
+    seen.set(key, states.length);
+    states.push(s);
+    from.push(parent);
+    by.push(a);
+  };
+  for (const s of m.init) add(s, -1, null);
+  for (let i = 0; i < states.length; i++) {
+    const s = states[i];
+    const rule = m.check(s);
+    if (rule !== null) return { kind: "violated", rule, trace: trace(i), states: states.length };
+    for (const a of m.actions(s)) {
+      const next = m.step(s, a);
+      steps++;
+      if (next !== null) add(next, i, a);
+    }
+    if (states.length > most) return { kind: "stopped", states: states.length };
+  }
+  return { kind: "proved", states: states.length, steps };
+}

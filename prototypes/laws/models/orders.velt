@@ -1,0 +1,75 @@
+/** Where a test's async code waits: the test chooses which wait ends next. */
+export class Orders {
+  private waiting: { name: string; go: () => void }[] = [];
+  readonly made: number[] = [];
+  readonly limits: number[] = [];
+  readonly names: string[] = [];
+  private readonly given: number[];
+  constructor(given: number[]) {
+    this.given = given;
+  }
+  /** Stands for any wait whose end isn't in the program's hands: a timer, a reply, a file. */
+  wait(name: string): Promise<void> {
+    return new Promise<void>((resolve) => {
+      this.waiting.push({ name, go: () => resolve() });
+    });
+  }
+  count(): number {
+    return this.waiting.length;
+  }
+  /** Ends one wait. */
+  next(): void {
+    const n = this.waiting.length;
+    const at = this.made.length;
+    const pick = at < this.given.length ? this.given[at] : 0;
+    this.made.push(pick);
+    this.limits.push(n - 1);
+    const w = this.waiting[pick];
+    this.waiting = this.waiting.filter((x, i) => i !== pick);
+    this.names.push(w.name);
+    w.go();
+  }
+}
+
+export type OrdersVerdict =
+  | { kind: "proved"; orders: number }
+  | { kind: "stopped"; orders: number }
+  | { kind: "violated"; error: string; order: string[]; orders: number };
+
+/** Runs `body` once for every order in which its waits can end. */
+export async function everyOrder(body: (o: Orders) => Promise<void>, most: number = 10000): Promise<OrdersVerdict> {
+  let given: number[] = [];
+  for (let run = 1; run <= most; run++) {
+    const o = new Orders(given);
+    let done = false;
+    let error: string | null = null;
+    body(o).then(
+      () => {
+        done = true;
+      },
+      (e: unknown) => {
+        done = true;
+        error = String(e);
+      },
+    );
+    while (!done) {
+      // Everything that can run without a wait ending runs first, as in Node.
+      await new Promise<void>((r) => {
+        setImmediate(() => r());
+      });
+      if (done) break;
+      if (o.count() === 0) {
+        error = "nothing can go on: every task waits";
+        break;
+      }
+      o.next();
+    }
+    if (error !== null) return { kind: "violated", error, order: o.names, orders: run };
+    let at = o.made.length;
+    while (at > 0 && o.made[at - 1] === o.limits[at - 1]) at--;
+    if (at === 0) return { kind: "proved", orders: run };
+    given = o.made.slice(0, at);
+    given[at - 1]++;
+  }
+  return { kind: "stopped", orders: most };
+}

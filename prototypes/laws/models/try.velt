@@ -1,0 +1,72 @@
+import { explore, Model } from "./model";
+import { everyOrder, Orders } from "./orders";
+
+type Door = "open inner" | "close inner" | "open outer" | "close outer";
+interface Lock {
+  inner: boolean;
+  outer: boolean;
+}
+const airlock = (interlock: boolean): Model<Lock, Door> => ({
+  init: [{ inner: false, outer: false }],
+  actions: (s) => [s.inner ? "close inner" : "open inner", s.outer ? "close outer" : "open outer"],
+  step: (s, a) => {
+    if (a === "open inner") return interlock && s.outer ? null : { inner: true, outer: s.outer };
+    if (a === "open outer") return interlock && s.inner ? null : { inner: s.inner, outer: true };
+    return a === "close inner" ? { inner: false, outer: s.outer } : { inner: s.inner, outer: false };
+  },
+  check: (s) => (s.inner && s.outer ? "both doors open" : null),
+});
+console.log(JSON.stringify(explore(airlock(true))));
+console.log(JSON.stringify(explore(airlock(false))));
+
+/** Counters up to `n`: how fast states go by, and the stop. */
+const counters = (n: number): Model<number[], number> => ({
+  init: [[0, 0, 0]],
+  actions: (s) => [0, 1, 2],
+  step: (s, a) => (s[a] >= n ? null : s.map((v, i) => (i === a ? v + 1 : v))),
+  check: (s) => null,
+});
+let t = performance.now();
+console.log(JSON.stringify(explore(counters(46))));
+console.error("ms", Math.round(performance.now() - t));
+console.log(JSON.stringify(explore(counters(1000), 1000)));
+
+/** Two deposits to one account behind a slow store. */
+async function deposits(o: Orders, safe: boolean, tasks: number): Promise<void> {
+  let balance = 0;
+  let last: Promise<void> = Promise.resolve();
+  const deposit = async (name: string): Promise<void> => {
+    await o.wait(`${name} reads`);
+    const seen = balance;
+    await o.wait(`${name} writes`);
+    balance = seen + 10;
+  };
+  const all: Promise<void>[] = [];
+  for (let i = 0; i < tasks; i++) {
+    if (safe) {
+      last = last.then(() => deposit(`t${i}`));
+      all.push(last);
+    } else all.push(deposit(`t${i}`));
+  }
+  await Promise.all(all);
+  if (balance !== 10 * tasks) throw new Error(`balance ${balance}`);
+}
+async function main() {
+  t = performance.now();
+  console.log(JSON.stringify(await everyOrder((o) => deposits(o, true, 2))));
+  console.log(JSON.stringify(await everyOrder((o) => deposits(o, false, 2))));
+  // Three independent tasks of two waits: 6! / 2^3 orders.
+  console.log(
+    JSON.stringify(
+      await everyOrder(async (o) => {
+        const one = async (n: string): Promise<void> => {
+          await o.wait(n + "1");
+          await o.wait(n + "2");
+        };
+        await Promise.all([one("a"), one("b"), one("c")]);
+      }),
+    ),
+  );
+  console.error("ms", Math.round(performance.now() - t));
+}
+main();
