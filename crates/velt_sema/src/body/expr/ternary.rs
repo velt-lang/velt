@@ -155,6 +155,13 @@ impl FnCx<'_, '_> {
             (_, true) => f.ty,
             _ => return (t, f, None),
         };
+        // An overloaded function's result, which remembers its type, beside a value of another.
+        let any = match self.cx.ty.overload_first(any) {
+            Some(first) if ![t.ty, f.ty].iter().all(|&a| a == any || a == first) => {
+                self.cx.ty.without_fallbacks(any, false)
+            }
+            _ => any,
+        };
         if t.ty == f.ty {
             return (t, f, Some(any));
         }

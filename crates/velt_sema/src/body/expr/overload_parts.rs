@@ -73,17 +73,16 @@ impl FnCx<'_, '_> {
     }
 
     /// The type of a part of `whole` (`part` of a name for it: a member, an element, what a method
-    /// gives), when that is one of `OverloadAny::values`: what it is of the first signature's result.
+    /// gives), when that is the result of an overloaded function's call: what it is of the first
+    /// signature's.
     pub(super) fn overload_part(
         &mut self,
         whole: &hir::Expr,
         span: Span,
         part: impl FnOnce(ast::Expr) -> ast::ExprKind,
     ) -> Option<TyId> {
-        let &(_, t) = self.cx.ty.any_fallbacks.get(&whole.ty)?;
-        if !self.is_overload_any(whole, span) {
-            return None;
-        }
+        let t = self.overload_first(whole)?;
+        self.note_overload_value(span);
         let name = ast::Ident {
             name: "<whole>".into(),
             span: whole.span,
@@ -102,7 +101,7 @@ impl FnCx<'_, '_> {
     /// The `any` `h` as one that remembers `part` ([`Self::overload_part`]).
     pub(super) fn as_overload_part(&mut self, mut h: hir::Expr, part: Option<TyId>) -> hir::Expr {
         if let Some(t) = part.filter(|_| self.is_plain_any(h.ty)) {
-            h.ty = self.any_or(h.ty, t);
+            h.ty = self.any_or_first(h.ty, t);
         }
         h
     }

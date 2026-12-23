@@ -373,6 +373,7 @@ impl FnCx<'_, '_> {
         let dynamic = self.hint(exp).is_some_and(|t| self.cx.dynamic(t).is_some());
         for (name, value) in &ps {
             let h = self.prop_value_site(name, *value, dynamic, (fields.len(), &mut ms));
+            self.note_overload_field(&h, value.map_or(name.span, |e| e.span));
             fields.push((name.name.clone(), h.ty));
             hs.push(h);
         }

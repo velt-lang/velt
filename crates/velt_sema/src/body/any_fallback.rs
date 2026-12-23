@@ -496,14 +496,33 @@ impl FnCx<'_, '_> {
     /// The type of `x || a` with an `any` `a`: an `any` that remembers `left`, the type of `x`.
     /// The standard library's own code converts `a` as it always did.
     pub(super) fn any_or(&mut self, any: TyId, left: TyId) -> TyId {
+        match self.remembered_type_of(left) {
+            Some(left) if !self.cx.maybe_dynamic(left) => {
+                let any = self.cx.ty.without_fallbacks(any, false);
+                self.cx.ty.any_or(any, left)
+            }
+            _ => any,
+        }
+    }
+
+    /// [`Self::any_or`] of what a call of an overloaded function gives (`expr/overload_any.rs`),
+    /// whose first signature gives a `first`.
+    pub(super) fn any_or_first(&mut self, any: TyId, first: TyId) -> TyId {
+        match self.remembered_type_of(first) {
+            Some(first) if !self.cx.maybe_dynamic(first) => {
+                let any = self.cx.ty.without_fallbacks(any, false);
+                self.cx.ty.overload_any(any, first)
+            }
+            _ => any,
+        }
+    }
+
+    /// `left` as an `any` remembers it; `None` when it says nothing.
+    fn remembered_type_of(&mut self, left: TyId) -> Option<TyId> {
         let left = self.cx.widened(left);
         let left = self.cx.ty.without_fallbacks(left, true);
         let nothing = self.cx.ty.is_bottom(left) || left == self.cx.ty.unit;
-        if nothing || self.cx.maybe_dynamic(left) {
-            return any;
-        }
-        let any = self.cx.ty.without_fallbacks(any, false);
-        self.cx.ty.any_or(any, left)
+        (!nothing).then_some(left)
     }
 }
 
