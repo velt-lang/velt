@@ -281,6 +281,9 @@ impl FnLower<'_, '_> {
         if self.any_unboxes_enum(t).is_some() {
             return self.any_holds_member(vp, t);
         }
+        if let TyKind::Literal(l) = self.cx.kind(t) {
+            return self.any_holds_literal(vp, &l);
+        }
         if self.holds_as_is(t) {
             return self.any_holds_own(vp, any, t);
         }

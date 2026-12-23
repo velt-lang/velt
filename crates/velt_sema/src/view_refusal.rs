@@ -12,8 +12,8 @@
 //!   `x: T`);
 //! - an optional field the object lacks, which no write names (at least one isn't).
 //!
-//! A field of the object's type that a view can't write (`Ctx::view_writes`: one of a union of
-//! literals, say) is one no write names either. A write to a getter without a setter is a `TypeError`: none may name one either, nor a
+//! A field of the object's type that a view can't write (`Ctx::view_writes`: one of an interface,
+//! say) is one no write names either. A write to a getter without a setter is a `TypeError`: none may name one either, nor a
 //! class's `readonly` field. A view of a class instance or of a literal with accessors goes
 //! through `any`, which doesn't delete such an object's properties yet, and whose accessor calls
 //! end the process on an error: no delete may name a field of one, and no accessor of one in the
@@ -336,7 +336,7 @@ impl Ctx<'_> {
     }
 
     /// Can a view write a field of type `t` (velt_vir's `any_unboxable`)? Not one of an
-    /// interface, or a union with a literal or one.
+    /// interface, or a union with one.
     fn view_writes(&mut self, t: TyId) -> bool {
         let core = self.view_core(t);
         if let Some(members) = self.union_members(core) {
@@ -357,6 +357,7 @@ impl Ctx<'_> {
             | TyKind::FnPtr { .. }
             | TyKind::Promise(..)
             | TyKind::Never
+            | TyKind::Literal(_)
             | TyKind::Unit => true,
             _ => false,
         }

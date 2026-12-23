@@ -25,7 +25,7 @@
 //! `Record<string, V>` (added when missing, as in Node), and elements of an array inside its
 //! length or just past it (the array grows by one), and an array's `length` made shorter.
 
-use velt_sema::hir::{DynMember, DynMemberKind, LitValue, TyId, TyKind};
+use velt_sema::hir::{DynMember, DynMemberKind, TyId, TyKind};
 
 use super::any_glue::OBJECT_PROTO;
 use super::any_member::{ST_OK, ST_UNSUPPORTED};
@@ -563,7 +563,7 @@ impl FnLower<'_, '_> {
         });
         for (k, (&elem, b)) in elems.iter().zip(blocks).enumerate() {
             self.switch_to(b);
-            if self.cx.is_unit(elem) || !self.cx.any_unboxable(elem) {
+            if !self.cx.any_unboxable(elem) {
                 self.any_set_refuse(v, ST_UNSUPPORTED);
                 continue;
             }
@@ -641,60 +641,9 @@ impl FnLower<'_, '_> {
                     self.switch_to(join);
                     Operand::Copy(r)
                 }
-                // A string literal member (`"a" | "b"`, a key type known per instantiation):
-                // the value held is a string with that content.
-                TyKind::Literal(LitValue::Str(lit)) => {
-                    let imp = self.cx.hir.any_impl.unwrap_or(0);
-                    let str_ty = self.cx.str_ty();
-                    let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, str_ty));
-                    let is_str =
-                        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));
-                    let r = Place::local(self.temp(Ty::Bool));
-                    let (test, no, join) = (self.new_block(), self.new_block(), self.new_block());
-                    self.branch(is_str, test, no);
-                    self.switch_to(test);
-                    let s = self.str_lit(&lit);
-                    let sa = self.operand_addr(s, Ty::Agg(vir::STR_AGG));
-                    let data = Operand::Copy(proj(p, Proj::Field(0)));
-                    let eq = self.str_eq(data, sa);
-                    self.assign(r.clone(), Rvalue::Use(eq));
-                    self.goto(join);
-                    self.switch_to(no);
-                    self.assign(
-                        r.clone(),
-                        Rvalue::Use(Operand::Const(vir::Const::Bool(false), Ty::Bool)),
-                    );
-                    self.goto(join);
-                    self.switch_to(join);
-                    Operand::Copy(r)
-                }
-                // A `true` / `false` member: the value held is that boolean.
-                TyKind::Literal(LitValue::Bool(b)) => {
-                    let imp = self.cx.hir.any_impl.unwrap_or(0);
-                    let bool_ty = self.cx.intern(TyKind::Bool);
-                    let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, bool_ty));
-                    let is_bool =
-                        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));
-                    let r = Place::local(self.temp(Ty::Bool));
-                    let (test, no, join) = (self.new_block(), self.new_block(), self.new_block());
-                    self.branch(is_bool, test, no);
-                    self.switch_to(test);
-                    let data = Operand::Copy(proj(p, Proj::Field(0)));
-                    let dp = self.operand_place(data, Ty::Ptr);
-                    let held = Operand::Copy(proj(&dp, Proj::Deref(Ty::Bool)));
-                    let want = Operand::Const(vir::Const::Bool(b), Ty::Bool);
-                    let eq = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, held, want));
-                    self.assign(r.clone(), Rvalue::Use(eq));
-                    self.goto(join);
-                    self.switch_to(no);
-                    self.assign(
-                        r.clone(),
-                        Rvalue::Use(Operand::Const(vir::Const::Bool(false), Ty::Bool)),
-                    );
-                    self.goto(join);
-                    self.switch_to(join);
-                    Operand::Copy(r)
-                }
+                // A literal member (`"a" | "b"`, a key type known per instantiation): the value
+                // held is that one.
+                TyKind::Literal(l) => self.any_holds_literal(p, &l),
                 _ => {
                     let imp = self.cx.hir.any_impl.unwrap_or(0);
                     let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, pt));

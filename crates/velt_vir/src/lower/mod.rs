@@ -49,6 +49,7 @@ mod any_index_match;
 mod any_keys;
 mod any_known_source;
 mod any_length;
+mod any_literal;
 mod any_member;
 mod any_not_fn;
 mod any_number;
