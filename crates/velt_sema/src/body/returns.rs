@@ -51,6 +51,8 @@ struct Value {
     /// Widened type of the returned value (`"a"` → `string`).
     ty: TyId,
     span: Span,
+    /// It is an object literal (`expr::differing_objects`).
+    literal: bool,
 }
 
 /// Has inferring result types used up its stack budget (`Ctx::stack_budget`)? Each body checked
@@ -491,6 +493,7 @@ impl FnCx<'_, '_> {
         self.f.returns.values.push(Value {
             ty: wide,
             span: h.span,
+            literal: super::expr::is_object_literal(e),
         });
         Some(h)
     }
@@ -612,6 +615,9 @@ impl FnCx<'_, '_> {
         let span = r.nulls.first().or(r.values.first().map(|v| &v.span));
         let span = span.copied().unwrap_or(block.span);
         let core = self.common_type(&tys, span);
+        if r.values.iter().all(|v| v.literal || v.ty == never) {
+            self.cx.literal_unions.insert(core);
+        }
         if r.nulls.is_empty() || core == error {
             return core;
         }
@@ -677,37 +683,6 @@ impl FnCx<'_, '_> {
             }
         }
         false
-    }
-
-    /// A function declared to return `never` must not reach its end, as in TypeScript
-    /// (TS2534): its callers take it as never returning, so a reachable end would return where
-    /// nothing follows. Reports it; whether it did.
-    pub(super) fn never_end_reachable(
-        &mut self,
-        name: &str,
-        ret: TyId,
-        span: Span,
-        block: &hir::Block,
-    ) -> bool {
-        // An `async` one too (`Promise<never>`, `ret` its value type): awaited, it is taken as
-        // never settling, so code after the `await` is unreachable (#4357). As in TypeScript, an
-        // `await` of another never-settling promise doesn't end the body (#4382).
-        let reachable = ret == self.cx.ty.never
-            && self.f.yield_ty.is_none()
-            && !crate::flow::block_ends_tsc(block, &self.cx.ty, &self.f.locals);
-        if reachable {
-            let short = name.rsplit("::").next().unwrap_or(name);
-            self.cx.error(
-                Diagnostic::error(
-                    format!(
-                        "function `{short}` returns `never`, so it cannot have a reachable end point"
-                    ),
-                    span,
-                )
-                .with_note("throw, loop forever or call a `never` function on every path"),
-            );
-        }
-        reachable
     }
 }
 

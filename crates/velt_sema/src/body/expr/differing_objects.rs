@@ -6,7 +6,10 @@
 //! no key of the object and isn't written by `JSON.stringify`, as in JavaScript. Objects and arrays
 //! written in the same field are joined the same way.
 //!
-//! `c ? { a: 1 } : { a: 1, b: 2 }` has the same type.
+//! `c ? { a: 1 } : { a: 1, b: 2 }` has the same type. The literals a function without a written
+//! result type returns stay a union, whose members a test tells apart (`"b" in r`), and a field that
+//! one of them leaves out reads as `undefined` there (`union_field`, `Ctx::literal_unions`,
+//! #5896).
 //!
 //! Only literals join: an element that is a variable or a call keeps its own type, beside which they
 //! are one more in the array's union. An array whose first element's type fits the others has that
@@ -396,6 +399,12 @@ fn object_leaves<'e>(e: &'e ast::Expr, out: &mut Vec<&'e ast::Expr>) -> bool {
 
 fn empty_array(e: &ast::Expr) -> bool {
     matches!(&e.kind, ast::ExprKind::Array(xs) if xs.is_empty())
+}
+
+/// Is `e` an object literal, or a conditional of them?
+pub(crate) fn is_object_literal(e: &ast::Expr) -> bool {
+    let mut leaves = vec![];
+    object_leaves(e, &mut leaves) && !leaves.is_empty()
 }
 
 /// Is `e` an array literal without a spread?

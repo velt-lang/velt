@@ -18,7 +18,7 @@ impl FnCx<'_, '_> {
     /// field reads as its constant, a non-Copy field as a copy — `.clone()`; narrow the value to
     /// borrow it instead). `Err(obj)` when a member has no such field, except for `value` on an
     /// `IteratorResult<T>`, which reads as `T | undefined` (`undefined` when done), as in
-    /// TypeScript (`g().next().value`).
+    /// TypeScript (`g().next().value`), and for a field of the literals a function returns.
     pub(crate) fn union_field(
         &mut self,
         obj: hir::Expr,
@@ -56,6 +56,9 @@ impl FnCx<'_, '_> {
             && prop.name == "value"
             && fields.iter().all(|f| f.3 != self.cx.ty.unit)
             && self.cx.is_iterator_result(obj.ty);
+        // The object literals a function returns (`differing_objects.rs`).
+        let literals = self.cx.literal_unions.contains(&obj.ty) && !fields.is_empty();
+        let value_or_undefined = value_or_undefined || (literals && !without.is_empty());
         if !without.is_empty() && !value_or_undefined {
             return Err(obj);
         }
