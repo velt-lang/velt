@@ -13,51 +13,43 @@ use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::cycles::{Graph, Node};
 use super::cycles_scc::cyclic_components;
-use super::refs::RefsWalk;
+use super::refs::Node as RefNode;
 use crate::lower::Cx;
 
 impl Cx<'_> {
     /// The class hierarchies of `roots` (the cycle-capable ones, their types in `g`) with a class
     /// on a cycle of the references its objects' trace glue reports.
     pub(super) fn walked_roots(&mut self, g: &Graph, roots: &FxHashSet<DefId>) -> FxHashSet<DefId> {
-        let mut nodes: Vec<TyId> = vec![];
-        let mut index: FxHashMap<TyId, usize> = FxHashMap::default();
+        let mut starts: Vec<TyId> = vec![];
         for n in &g.nodes {
             if let Node::Ty(t) = *n {
                 if self.counted(t) && self.root_in(t, roots).is_some() {
-                    index.insert(t, nodes.len());
-                    nodes.push(t);
+                    starts.push(t);
                 }
             }
         }
+        let links = self.ref_links(starts, Self::walks);
+        let mut nodes: Vec<RefNode> = vec![];
+        let mut index: FxHashMap<RefNode, usize> = FxHashMap::default();
+        let mut edges: Vec<Vec<usize>> = vec![];
+        let mut number = |n: RefNode, edges: &mut Vec<Vec<usize>>| {
+            *index.entry(n).or_insert_with(|| {
+                nodes.push(n);
+                edges.push(vec![]);
+                nodes.len() - 1
+            })
+        };
+        for (from, to) in links {
+            let (from, to) = (number(from, &mut edges), number(to, &mut edges));
+            edges[from].push(to);
+        }
         let starts: Vec<usize> = (0..nodes.len()).collect();
-        let (comps, _) = cyclic_components(&starts, &mut |v| {
-            let t = nodes[v];
-            let children = match self.walks(t) {
-                // A walk of its own: the memo answers from the pass before.
-                true => {
-                    let mut w = RefsWalk::default();
-                    self.walk_object_refs(None, t, &mut w);
-                    w.found
-                }
-                false => vec![],
-            };
-            // A proxy's target is set as it is made, so it is an older object: proxies of proxies
-            // alone close no cycle.
-            let is_proxy = matches!(self.kind(t), TyKind::Adt(d, _)
-                if Some(d) == self.boxing.proxy_class);
-            (children.into_iter())
-                .filter(|&c| !(is_proxy && c == t))
-                .map(|c| {
-                    *index.entry(c).or_insert_with(|| {
-                        nodes.push(c);
-                        nodes.len() - 1
-                    })
-                })
-                .collect()
-        });
+        let (comps, _) = cyclic_components(&starts, &mut |v| std::mem::take(&mut edges[v]));
         (comps.into_iter().flatten())
-            .filter_map(|i| self.root_in(nodes[i], roots))
+            .filter_map(|i| match nodes[i] {
+                RefNode::Ty(t) if self.counted(t) => self.root_in(t, roots),
+                _ => None,
+            })
             .collect()
     }
 
