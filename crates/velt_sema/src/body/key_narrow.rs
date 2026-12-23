@@ -7,17 +7,14 @@
 //! is checked again where it happens (`UnwrapSome` of a value that is not a local), as for
 //! fields: a call in between may have deleted the key.
 //!
-//! So is an element with a literal index (`if (os[0].f !== null) os[0].f(7)`, #5604), `\0#` and the
-//! index. A method that moves or removes elements (`os.shift()`), and an assignment to an element
-//! whose index is no literal, drop it too: TypeScript goes on with what it tested, but the
-//! program may read another element then, whose `null` it prints or passes on as Node does.
+//! So is an element with a literal index (`if (os[0].f !== null) os[0].f(7)`, #5604). After a method
+//! that moves or removes elements (`os.shift()`), or an assignment to an element whose index is no
+//! literal, it may be another element, and TypeScript goes on with what it tested: the element is
+//! read as it is then, and checked where the narrowed type is needed (`cast_narrowed`).
 
 use velt_syntax::ast;
 
 use super::FnCx;
-
-/// What the path element of a literal index starts with.
-pub(super) const ELEMENT: &str = "\0#";
 
 /// The methods of an array that put other elements at its indexes.
 const MOVES_ELEMENTS: &[&str] = &[
@@ -76,14 +73,6 @@ impl FnCx<'_, '_> {
         while let ast::ExprKind::Paren(x) = &inner.kind {
             inner = x;
         }
-        if let ast::ExprKind::Lit(ast::Lit::Int {
-            value,
-            suffix: None,
-        }) = &inner.kind
-        {
-            let (name, span) = (format!("{ELEMENT}{value}"), index.span);
-            return Some(ast::Ident { name, span });
-        }
         if !matches!(inner.kind, ast::ExprKind::Ident(_)) {
             return None;
         }
@@ -97,15 +86,14 @@ impl FnCx<'_, '_> {
         })
     }
 
-    /// After a call of `callee`: a method that moves the elements of its array drops what is known
-    /// of the elements read by literal indexes.
-    pub(crate) fn unnarrow_moved_elements(&mut self, callee: &ast::Expr) {
+    /// After a call of `callee`: a method that moves the elements of its array.
+    pub(crate) fn note_moved_elements(&mut self, callee: &ast::Expr) {
         if self.f.field_tokens.is_empty() {
             return;
         }
         if let ast::ExprKind::Member { object, prop, .. } = &callee.kind {
             if MOVES_ELEMENTS.contains(&prop.name.as_str()) {
-                self.unnarrow_elements(object);
+                self.elements_moved(object);
             }
         }
     }

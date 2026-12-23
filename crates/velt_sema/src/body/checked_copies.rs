@@ -490,7 +490,7 @@ impl FnCx<'_, '_> {
         }
         let token = self.existing_field_token(inner)?;
         let (root, path) = self.token_path(token)?;
-        let keyed = path.iter().any(|p| p.starts_with('\0'));
+        let keyed = path.iter().any(|p| p.starts_with('\0')) || self.element_moved(token);
         let module = keyed || self.token_global_ty(root).is_some();
         let vs = self.allowed_members(token)?;
         (module && vs.len() == 1).then_some(vs)

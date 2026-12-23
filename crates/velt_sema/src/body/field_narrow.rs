@@ -550,19 +550,19 @@ impl FnCx<'_, '_> {
         for t in self.tokens_from(e) {
             self.unnarrow(t);
         }
+        // `xs[i] = v` may be any of its elements.
+        if let ast::ExprKind::Index { object, index, .. } = &e.kind {
+            if self.path_key(index).is_none() {
+                self.elements_moved(object);
+            }
+        }
     }
 
     /// The tokens of field path `e` (or of a module variable `e`) and of every path below it.
     fn tokens_from(&mut self, e: &ast::Expr) -> Vec<LocalId> {
         let Some((root, path)) = self.field_path(e, false) else {
             // Assigning a module variable drops its narrowing and its field paths'.
-            let global = self.existing_global_token(e);
-            let mut tokens: Vec<LocalId> = global.into_iter().collect();
-            // `xs[i] = v` may be any of its elements.
-            if let ast::ExprKind::Index { object, .. } = &e.kind {
-                tokens.extend(self.element_tokens(object));
-            }
-            return tokens;
+            return self.existing_global_token(e).into_iter().collect();
         };
         let tokens = self.f.field_tokens.iter();
         tokens
@@ -571,16 +571,9 @@ impl FnCx<'_, '_> {
             .collect()
     }
 
-    /// Drops the narrowing of the elements of `array` read by literal indexes (`key_narrow`), and
-    /// of every path below them.
-    pub(super) fn unnarrow_elements(&mut self, array: &ast::Expr) {
-        for t in self.element_tokens(array) {
-            self.unnarrow(t);
-        }
-    }
-
-    /// The tokens of the elements of `array` read by literal indexes, and of every path below them.
-    fn element_tokens(&mut self, array: &ast::Expr) -> Vec<LocalId> {
+    /// The elements of `array` read by literal indexes, and every path below them, may be others
+    /// than those a test saw (`key_narrow`).
+    pub(super) fn elements_moved(&mut self, array: &ast::Expr) {
         let at = match self.named_local(array) {
             Some(l) => Some((l, vec![])),
             None => match self.existing_global_token(array) {
@@ -589,17 +582,18 @@ impl FnCx<'_, '_> {
             },
         };
         let Some((root, path)) = at else {
-            return vec![];
+            return;
         };
         let element = |t: &&FieldToken| {
             t.root == root
                 && t.path.starts_with(&path)
                 && t.path
                     .get(path.len())
-                    .is_some_and(|p| p.starts_with(super::key_narrow::ELEMENT))
+                    .is_some_and(|p| p.parse::<usize>().is_ok())
         };
         let tokens = self.f.field_tokens.iter();
-        tokens.filter(element).map(|t| t.token).collect()
+        let moved: Vec<LocalId> = tokens.filter(element).map(|t| t.token).collect();
+        self.f.moved_elements.extend(moved);
     }
 
     /// A loop may run its body again after it writes a field path (`o.v = 5`, `delete r[k]`):
@@ -617,6 +611,13 @@ impl FnCx<'_, '_> {
         }
         let mut paths = vec![];
         super::assigned::written_paths(s, &mut paths);
+        for p in &paths {
+            if let ast::ExprKind::Index { object, index, .. } = &p.kind {
+                if self.path_key(index).is_none() {
+                    self.elements_moved(object);
+                }
+            }
+        }
         paths
             .into_iter()
             .flat_map(|p| self.tokens_from(p))

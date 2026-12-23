@@ -303,6 +303,9 @@ pub(crate) struct Frame {
     /// Untyped locals initialized from a narrowed module variable or field path: nullable,
     /// with a null check fact whose reads are checked (`checked_copies`).
     pub checked_copies: rustc_hash::FxHashSet<LocalId>,
+    /// The tokens of array elements that were tested and may be other elements now
+    /// (`FnCx::elements_moved`).
+    pub moved_elements: rustc_hash::FxHashSet<LocalId>,
     /// Variables a cast to `T | undefined` initialized that a test told apart from `undefined`,
     /// which a `null` passes (`expr::cast_null`).
     pub null_kept: rustc_hash::FxHashSet<LocalId>,
@@ -480,6 +483,7 @@ impl Frame {
             record_writes: FxHashMap::default(),
             literal_binding: None,
             checked_copies: Default::default(),
+            moved_elements: Default::default(),
             null_kept: Default::default(),
             assign_ends: FxHashMap::default(),
             assigned_but_this: None,
