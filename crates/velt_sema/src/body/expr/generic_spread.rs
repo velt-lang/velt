@@ -219,6 +219,7 @@ impl FnCx<'_, '_> {
             type_args,
             fields: run.into_iter().map(|(_, h)| h).collect(),
             converted: hir::Conversion::No,
+            spread: None,
         };
         let lit = self.mk(lit, ty, span);
         let mut part = self.temp("<props>", lit, lets);
