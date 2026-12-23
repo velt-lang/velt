@@ -23,6 +23,8 @@ impl FnCx<'_, '_> {
         let (when_true, when_false) = self.narrowing(cond);
         let c = self.cond(cond);
         let exp = exp.or_else(|| self.nothings_conditional_ty(then, els));
+        let exp =
+            exp.or_else(|| self.differing_branches(then, els, [&when_true, &when_false], span));
         let outer = exp;
         // The branch a condition constant while compiling never takes (`dead_code.rs`).
         let known = crate::body::dead_code::const_bool(cond);
