@@ -37,8 +37,8 @@ const code = gpuCode(scale);
 `code.text` is
 
 ```wgsl
-fn scale(by: f32, i: u32) {
-  scale_xs[i] = scale_xs[i] * by;
+fn scale_1m0c8p(by: f32, i: u32) {
+  scale_1m0c8p_xs[i] = scale_1m0c8p_xs[i] * by;
 }
 ```
 
@@ -46,12 +46,12 @@ and the library puts in front of it, or behind it, what makes it a program:
 
 ```wgsl
 struct gpu_Block { by: f32 }
-@group(0) @binding(0) var<storage, read_write> scale_xs: array<f32>;
+@group(0) @binding(0) var<storage, read_write> scale_1m0c8p_xs: array<f32>;
 @group(0) @binding(1) var<uniform> gpu_block: gpu_Block;
 
 @compute @workgroup_size(64)
 fn gpu_main(@builtin(global_invocation_id) gpu_id: vec3<u32>) {
-  scale(gpu_block.by, gpu_id.x);
+  scale_1m0c8p(gpu_block.by, gpu_id.x);
 }
 ```
 
@@ -65,15 +65,16 @@ export declare decorator function gpu(): FunctionDecorator;
 export type GpuTarget = "wgsl";
 
 /** The code of the `@gpu` function `f` for `target`, a constant of the program. */
-export function gpuCode(f: /* a function marked @gpu */, target: GpuTarget = "wgsl"): GpuCode;
+export function gpuCode<F>(f: F, target: GpuTarget = "wgsl"): GpuCode<F>;
 
-/** The text of several codes as one module: what they share is in it once. */
-export function gpuText(codes: readonly GpuCode[]): string;
+/** The items of several codes as one module: each once, where it first appears. */
+export function gpuText(codes: readonly (readonly GpuItem[])[]): string;
 
 /** Where each of `params` lies in one uniform block, in their order. */
 export function gpuBlock(params: readonly GpuParam[]): GpuBlock;
 
-export struct GpuCode {
+/** `F` is the function's type. No field uses it: it is for a library's own signatures. */
+export struct GpuCode<F> {
   target: GpuTarget;
   /** What the function is called in the text. */
   name: string;
@@ -83,7 +84,7 @@ export struct GpuCode {
   result: GpuType | null;
   /** The function, the helpers and the constants it uses, one each. */
   items: GpuItem[];
-  /** `gpuText([this])`. */
+  /** `gpuText([this.items])`. */
   get text(): string;
 }
 
@@ -144,6 +145,12 @@ further target is one more member of `GpuTarget`, printed from the same checked 
 `gpuCode(f, "metal")` asks for it. The types stay as they are; `stored`, `size`, `align`, `stride`
 and `offset` are the target's.
 
+`F` lets a library check a call's arguments against the function's parameters:
+
+```ts ignore
+function pipeline<A extends unknown[]>(code: GpuCode<(...args: A) => void>): Pipeline<A>;
+```
+
 ### Who writes what
 
 | | |
@@ -179,17 +186,21 @@ more when the library asks. The compiler sets no limit; the library compares the
 
 ### Names
 
-- A name in the text is the name in Velt where WGSL allows it. A word WGSL reserves (`move`,
-  `from`, `self`, `get`) and a name it predeclares (`min`, `vec3f`) get a `_` behind them. Characters
-  other than ASCII letters, digits and `_` are written as their code. Messages keep Velt's names.
-- A buffer is called `<function>_<parameter>`, with both names as they are in the text.
-- **Names are unique in the program, not in one text.** One function has the same name and the same
-  text in every `gpuCode`, and two functions of different modules with one name get different ones
-  (`bounce`, `bounce_1`). So texts can be joined: `gpuText([a, b])` writes each item once, by its
-  name, which is what a vertex and a pixel function in one module need.
+- A function or constant is called by its name in Velt and a tag of six characters: `scale_1m0c8p`.
+  The tag is a hash of the printed text and of all the text it uses. So **a name says what it stands
+  for, in every program**: one function has the same name and text wherever it is printed, two that
+  differ have different names, and nothing elsewhere in a program changes the text of a function.
+  Texts can be joined: `gpuText([a.items, b.items])` writes each name once, in the order they first
+  appear, which is what a vertex and a pixel function in one module need, and a line of the joined
+  text is found again by counting the items' lines.
+- A buffer is called `<function>_<parameter>`, the function's name with its tag: `scale_1m0c8p_xs`.
+- Parameters and local variables keep their names. One that WGSL reserves (`from`, `self`) or
+  predeclares (`min`, `vec3f`) gets a `_` behind it. Characters other than ASCII letters, digits and
+  `_` are written as their code. Messages keep Velt's names.
 - **Names beginning with `gpu_` belong to the library.** The text declares none, so whatever the
   library adds under such names meets nothing. Names beginning with `velt_` belong to the compiler,
-  for functions a printer may need. A function of the program with such a name is renamed.
+  for functions a printer may need. A function or variable of the program with such a name gets `_`
+  in front of it.
 - No local variable has the name of a function, constant or buffer of the text, and none is declared
   twice in a function: WGSL forbids a local with a parameter's name in the same scope.
 
@@ -201,8 +212,7 @@ A helper needs no mark and is printed because a marked function calls it. A mark
 checked by itself, whether or not something calls it.
 
 A helper that takes a `T[]` names a variable of the module, too, so it is printed once for each
-buffer, or combination of buffers, it is called with. The copies are called
-`<helper>_<buffer>`:
+buffer, or combination of buffers, it is called with. Each copy has a tag of its own:
 
 ```ts ignore
 function total(xs: readonly f32[], n: u32): f32 {
@@ -220,24 +230,24 @@ function totals(out: f32[], a: readonly f32[], b: readonly f32[], n: u32): void 
 ```
 
 ```wgsl
-fn total_totals_a(n: u32) -> f32 {
+fn total_5yk7fd(n: u32) -> f32 {
   var sum: f32 = 0.0f;
   for (var k: u32 = 0u; k < n; k += 1u) {
-    sum += totals_a[k];
+    sum += totals_r5ddk2_a[k];
   }
   return sum;
 }
 
-fn total_totals_b(n: u32) -> f32 {
+fn total_z2e6mq(n: u32) -> f32 {
   var sum: f32 = 0.0f;
   for (var k: u32 = 0u; k < n; k += 1u) {
-    sum += totals_b[k];
+    sum += totals_r5ddk2_b[k];
   }
   return sum;
 }
 
-fn totals(n: u32) {
-  totals_out[0u] = total_totals_a(n) - total_totals_b(n);
+fn totals_r5ddk2(n: u32) {
+  totals_r5ddk2_out[0u] = total_5yk7fd(n) - total_z2e6mq(n);
 }
 ```
 
@@ -249,12 +259,16 @@ written is refused as everywhere in Velt, and WebGPU refuses such a binding, too
 
 - `f32`, `i32`, `u32` and `bool`; `T[]` of the first three, as a parameter only.
 - `const` and `let`, assignments, `if`, `?:`, `while`, `do`, `for`, `break`, `continue`, `return`,
-  the operators, conversions with `as` between these types, and calls of functions that keep to the
-  same rules, generic ones included.
+  `switch` over whole numbers (a `case` that runs on into the next is an error), the operators,
+  conversions with `as` between these types, and calls of functions that keep to the same rules,
+  generic ones included.
+- `Math`'s functions on `f32`, printed as WGSL's own (`abs`, `min`, `max`, `floor`, `ceil`, `sqrt`,
+  `sin`, `cos`, `pow`, `exp`, …) where one means the same.
 - `let [a, b]: [u32, u32] = [n, 0]` is two variables; a tuple that is kept, passed or returned is an
   error.
 - Constants of the module that are a number, a `bool`, or an array of them written out
-  (`const PRIMES: readonly u32[] = [2, 3, 5]`). An array prints as `const PRIMES: array<u32, 3>`.
+  (`const PRIMES: readonly u32[] = [2, 3, 5]`). An array prints as `const …: array<u32, 3>`. A
+  constant or expression that is `NaN` or infinite is an error: WGSL can't write either.
 
 A marked function is top-level, not generic, and not `async` or a generator. Everything else is an
 error at its line: a string, a class, a closure or a captured variable, `await`, `throw`, recursion,
@@ -278,6 +292,8 @@ The text means what the function means on the processor, except where WGSL can't
 | `f32` to an integer | towards 0; too large or small gives the largest or smallest | the same, but the largest `f32` that fits: 2147483520 for `i32` |
 | `NaN` to an integer | 0 | any value |
 | `+`, `-`, `*`, `/` of `f32` | rounded to the nearest | rounded up or down, `/` less exact; `a * b + c` may be rounded once |
+| `Math.sin`, `cos`, `exp`, `pow` and their like | accurate to the last bit or nearly | less exact, by how much depends on the device |
+| `Math.min`, `max` with a `NaN` | `NaN` | either |
 | `NaN`, infinity | as in JavaScript | may be taken not to occur; the sign of a zero may be lost |
 | An index outside the array | stops the program | some other element, or nothing, is read or written |
 | The order of the runs | the caller's | none |
@@ -289,7 +305,13 @@ elements that took the other one.
 
 WGSL evaluates an expression of constants while it makes the program, and there an overflow, a
 division by zero or a shift by 32 is an error. Such an expression prints as its value in Velt, and
-an integer division by a constant 0 is an error of the check.
+an integer division by a constant 0 is an error of the check. The smallest `i32` prints as
+`(-2147483647i - 1i)`, since WGSL reads the number without its sign.
+
+WGSL's order inside a statement is Velt's: the target of an assignment, then the value, operands and
+arguments from the left. A call that writes to a buffer is still printed as a statement of its own,
+with what was read before it kept in a `let`, so the order doesn't depend on what a driver makes of
+the text.
 
 ### Two more examples
 
@@ -309,16 +331,16 @@ function add(a: f32[], b: readonly f32[], by: f32, twice: bool, i: u32): void {
 ```
 
 ```wgsl
-const LIMIT: f32 = 100.0f;
+const LIMIT_g8w1ju: f32 = 100.0f;
 
-fn add(by: f32, twice: bool, i: u32) {
-  var sum: f32 = add_a[i] + add_b[i] * by;
-  if (twice && (sum < LIMIT)) {
+fn add_9qv3xe(by: f32, twice: bool, i: u32) {
+  var sum: f32 = add_9qv3xe_a[i] + add_9qv3xe_b[i] * by;
+  if (twice && (sum < LIMIT_g8w1ju)) {
     sum = sum * 2.0f;
-  } else if (sum >= LIMIT) {
-    sum = LIMIT;
+  } else if (sum >= LIMIT_g8w1ju) {
+    sum = LIMIT_g8w1ju;
   }
-  add_a[i] = sum;
+  add_9qv3xe_a[i] = sum;
 }
 ```
 
@@ -326,8 +348,8 @@ Its `params` are
 
 | `name` | `symbol` | `kind` | `written` | `type.name` | `type.stored` |
 |---|---|---|---|---|---|
-| `a` | `add_a` | `buffer` | `true` | `f32` | `f32` |
-| `b` | `add_b` | `buffer` | `false` | `f32` | `f32` |
+| `a` | `add_9qv3xe_a` | `buffer` | `true` | `f32` | `f32` |
+| `b` | `add_9qv3xe_b` | `buffer` | `false` | `f32` | `f32` |
 | `by` | `by` | `value` | `false` | `f32` | `f32` |
 | `twice` | `twice` | `value` | `false` | `bool` | `u32` |
 | `i` | `i` | `value` | `false` | `u32` | `u32` |
@@ -336,19 +358,19 @@ and with `i` as the index the library adds
 
 ```wgsl
 struct gpu_Block { by: f32, twice: u32 }
-@group(0) @binding(0) var<storage, read_write> add_a: array<f32>;
-@group(0) @binding(1) var<storage, read> add_b: array<f32>;
+@group(0) @binding(0) var<storage, read_write> add_9qv3xe_a: array<f32>;
+@group(0) @binding(1) var<storage, read> add_9qv3xe_b: array<f32>;
 @group(0) @binding(2) var<uniform> gpu_block: gpu_Block;
 
 @compute @workgroup_size(64)
 fn gpu_main(@builtin(global_invocation_id) gpu_id: vec3<u32>) {
-  if (gpu_id.x < arrayLength(&add_a)) {
-    add(gpu_block.by, gpu_block.twice != 0u, gpu_id.x);
+  if (gpu_id.x < arrayLength(&add_9qv3xe_a)) {
+    add_9qv3xe(gpu_block.by, gpu_block.twice != 0u, gpu_id.x);
   }
 }
 ```
 
-A reserved name, a parameter that is assigned (WGSL's can't be), and a helper that returns early:
+A parameter that is assigned (WGSL's can't be) and a helper that returns early:
 
 ```ts ignore
 function halvings(n: u32): u32 {
@@ -369,7 +391,7 @@ function move(from: readonly u32[], to: u32[], i: u32): void {
 ```
 
 ```wgsl
-fn halvings(n_in: u32) -> u32 {
+fn halvings_c04tzs(n_in: u32) -> u32 {
   var n: u32 = n_in;
   var count: u32 = 0u;
   loop {
@@ -382,43 +404,45 @@ fn halvings(n_in: u32) -> u32 {
   return 0u;
 }
 
-fn move_(i: u32) {
-  move_to[i] = halvings(move_from[i]);
+fn move_7hn2ba(i: u32) {
+  move_7hn2ba_to[i] = halvings_c04tzs(move_7hn2ba_from[i]);
 }
 ```
 
-Here `code.name` is `move_`. A value parameter's `symbol` is what it is called in the text, `n_in`
-for one that is assigned. The last `return` is never reached; validators ask for it.
+Here `code.name` is `move_7hn2ba`. A value parameter's `symbol` is what it is called in the text,
+`n_in` for one that is assigned. The last `return` is never reached; validators ask for it.
 
 ## Compilation
 
 1. **The decorator** is found by its role in `velt_common::std_hooks`, as `@export` of velt/ffi is
    (`crates/velt_sema/src/decorators/export.rs`), and so is `gpuCode`. The parser knows neither.
 2. **The check** walks the checked HIR of each marked function and of all it calls, with type
-   arguments put in. HIR still has `if`, loops and names; VIR is basic blocks, and WGSL has no jumps.
-   The check knows by itself what is allowed and doesn't lean on a validator of the target.
+   arguments put in. HIR still has `if`, loops and names; VIR is basic blocks, and WGSL has no
+   jumps. The check knows by itself what is allowed and doesn't lean on a validator of the target.
 3. **The printer** writes types, expressions, statements and layouts of the checked functions. WGSL
    is the first behind that interface.
-4. **`gpuCode(f)`** becomes a literal of `GpuCode`. Names are given once for all calls of `gpuCode` in
-   the program, in source order, so this happens after the whole program is checked.
+4. **`gpuCode(f)`** becomes a call of a function of `velt/gpu` that makes a `GpuCode` from a
+   constant text.
 
 ## Runtime cost
 
-None at run time: `gpuCode` is a constant, and the marked function compiles as it does without the
-mark. A program that doesn't import `velt/gpu` doesn't load it, and the check starts from the
-decorator's uses, so it does nothing there.
+`gpuCode(f)` makes its value from a constant of the program: call it once and keep it. The marked
+function compiles as it does without the mark. A program that doesn't import `velt/gpu` doesn't load
+it, and the check starts from the decorator's uses, so it does nothing there.
 
 ## Alternatives considered
 
-- **One name space for each text.** `gpuCode` could name things without looking at the rest of the
-  program, but two texts then couldn't be joined without renaming inside them, which a library can't
-  do safely.
-- **`gpuCode([vertex, pixel])` instead of `gpuText`.** It joins only what is written in one place. An
-  engine gets a material's function from a program and joins it with its own.
+- **Names without a tag, numbered where two meet.** They read better, but then a function added
+  elsewhere changes the text of one nobody touched, and stored pipelines with it; or two texts
+  can't be joined without renaming inside them, which a library can't do safely.
+- **A tag from the module's path.** The path depends on the file the program starts with, so a test
+  and the program would see different texts.
+- **`gpuCode([vertex, pixel])` instead of `gpuText`.** It joins only what is written in one place.
+  An engine gets a material's function from a program and joins it with its own.
 - **The compiler lays out the uniform block.** It would have to know which parameter is the index,
   and libraries that pass values another way would undo it.
-- **`array<T>` pointers as parameters of helpers.** They need `unrestricted_pointer_parameters`, which
-  not every WebGPU implementation has.
+- **`array<T>` pointers as parameters of helpers.** They need `unrestricted_pointer_parameters`,
+  which not every WebGPU implementation has.
 - **An error of the compiler for a ninth buffer.** It would refuse programs that run on most desktop
   devices, whose limits are higher.
 - **`bool[]` as `array<u32>`.** Every upload would convert the array, unseen.
@@ -429,6 +453,7 @@ All of the above. Later steps extend it without changing it:
 
 - **Vectors, matrices and structs.** `fields` is filled, `items` holds the structs, a struct in the
   block is aligned to 16, and `sameInMemory` says whether an array can be copied as it is.
+- **Constants of an object** (`Kind.Spark`), printed as their value.
 - **Textures and samplers** as further kinds of parameters, and what a pixel function returns.
 - **Atomics, workgroup memory and barriers.**
 - **Indices checked in debug builds:** the text notes the first bad index and its line in a small
