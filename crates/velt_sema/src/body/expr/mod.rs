@@ -145,6 +145,7 @@ mod eval_effects;
 mod fn_array;
 mod fn_bind;
 mod fn_casts;
+mod fn_refs;
 mod fn_shape;
 mod fn_union_call;
 mod fn_widen;
