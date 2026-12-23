@@ -71,6 +71,7 @@ impl FnCx<'_, '_> {
                 return h;
             }
             // Read (and cleared) by `type_assertion` before it checks `expr`.
+            let target = self.open_element_errors(expr, ty, target);
             self.open_promise_cast = super::any_promise_cast::rejects_anything(ty);
             return self.type_assertion(expr, (target, ty), want, span);
         }
@@ -81,7 +82,7 @@ impl FnCx<'_, '_> {
         // `u as number` of a union holding a `number` (`string | number`), which TypeScript
         // allows: the member, checked at run time as the other members' assertions are.
         // A `string | number | undefined`'s present value first, as `x!` reads it.
-        let core = self.cx.ty.opt_payload(inner.ty).unwrap_or(inner.ty);
+        let core = self.cx.ty.core(inner.ty).unwrap_or(inner.ty);
         let inner = match self.cx.union_members(core) {
             Some(ms) if ms.contains(&target) => {
                 let inner = match core == inner.ty {
@@ -116,7 +117,7 @@ impl FnCx<'_, '_> {
         }
         let scalar =
             |t: &crate::types::Types, p| t.is_numeric(p) || t.is_storage_float(p) || p == t.bool_;
-        let inner = match self.cx.ty.opt_payload(inner.ty) {
+        let inner = match self.cx.ty.core(inner.ty) {
             Some(p) if scalar(&self.cx.ty, p) && !self.cx.ty.has_error(inner.ty) => {
                 self.asserted_present(inner, span)
             }
@@ -346,6 +347,7 @@ impl FnCx<'_, '_> {
             .or_else(|h| self.generic_assertion(h, target))
             .or_else(|h| self.comparable_cast(h, target, span))
             .or_else(|h| self.generic_fixed_assertion(h, target))
+            .or_else(|h| self.nothing_assertion(h, target, span))
     }
 
     /// `x as UserId`: brands a value of the brand's primitive `base` (or one that converts to
