@@ -349,6 +349,9 @@ with_outside_hooks! {
     /// the counters on (`VELT_RC_STATS=1`) and a code of 0, what the static atomics hold goes
     /// first (the table's release); then the `rc stats:` report, and the quarantine's check.
     heap_end => lang_hooks_heap, "heapEnd", sig((i32, usize) -> void), lowered;
+    /// In such a build, after a block that stays to the program's end is made (a static string
+    /// box, velt_vir `str_box.rs`): the counters take it as freed.
+    heap_kept => lang_hooks_heap, "heapKept", sig(() -> void), lowered;
     /// `endProcess`'s calls in such a build (velt_opt `heap_calls`): the report and the check of
     /// `heapEnd`, then the exit.
     heap_exit => lang_hooks_heap, "heapExit", sig((i32) -> never), lowered;
