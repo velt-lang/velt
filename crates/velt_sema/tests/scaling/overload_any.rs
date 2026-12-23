@@ -24,16 +24,21 @@ fn nested(n: usize, arg: &str) -> String {
 fn nested_overloaded_calls_do_not_multiply_the_work() {
     let _serial = serial();
     for arg in ["s", "\"q\""] {
-        let checks = [1, 2, 4, 8].map(|n| {
+        let mut before = None;
+        for n in [1, 2, 4, 8] {
             let loaded = load_src(&nested(n, arg));
             let start = check_work().expr_checks;
             let (_, diags) = loaded.check();
             let work = check_work().expr_checks - start;
             assert!(diags.iter().all(|d| !d.is_error()), "{diags:?}");
-            work
-        });
-        // Twice the depth is at most four times the work: before, 16 times from 1 to 2 already.
-        let grows = checks.windows(2).all(|w| w[1] <= 4 * w[0]);
-        assert!(grows, "expressions checked around {arg}: {checks:?}");
+            // Twice the depth is at most four times the work; stops at the first depth that isn't.
+            if let Some(b) = before {
+                assert!(
+                    work <= 4 * b,
+                    "{n} levels around {arg}: {work} checks, {b} at half"
+                );
+            }
+            before = Some(work);
+        }
     }
 }
