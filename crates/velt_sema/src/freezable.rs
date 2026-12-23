@@ -28,11 +28,20 @@
 //! interface value, whose objects only the interface and `any` write
 //! (`object_views::check_frozen`): `Object.freeze` sets the mark through the interface value
 //! (velt_vir `frozen_mark.rs`).
+//!
+//! In a program that makes proxies, `Object.freeze` of a typed proxy or a view marks the object
+//! behind it, of whatever type ([`frozen_peers`], #4730): the types it may be of keep the mark
+//! too, and those it is seen as test it. They are keyed apart ([`PEER`]): a write of one that
+//! can't be tested goes on untested, as in a program that doesn't freeze them.
 
 use rustc_hash::FxHashSet;
 
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
+
+/// Starts the key (`Assumed::frozen`) of a type that keeps the mark only for the proxies and
+/// views of it, or it is one of (module docs).
+const PEER: &str = "~";
 
 impl Ctx<'_> {
     /// The key of object type `d` that stays the same from round to round (a `DefId` of an
@@ -69,6 +78,26 @@ impl Ctx<'_> {
         self.objects.frozen_keys.contains(&key)
     }
 
+    /// `Object.freeze`, `Object.isFrozen` or a write's test of a freezable `t` that may be a typed
+    /// proxy or a view asks the object behind it (velt_vir `frozen_mark.rs`): the hook that finds
+    /// it.
+    pub(crate) fn frozen_through_proxy(&mut self, span: velt_common::Span) {
+        use velt_common::std_hooks::{hook_index, HOOKS};
+        if self.program_constructs_proxies() {
+            self.hook_fn(&HOOKS[hook_index::proxy_innermost], span);
+        }
+    }
+
+    /// Does the freezable type `t` keep the mark only for proxies and views (module docs)?
+    pub(crate) fn frozen_peer(&mut self, t: TyId) -> bool {
+        let t = self.ty.opt_payload(t).unwrap_or(t);
+        let TyKind::Adt(d, _) = *self.ty.kind(t) else {
+            return false;
+        };
+        (self.frozen_key(d))
+            .is_some_and(|k| self.objects.frozen_keys.contains(&format!("{PEER}{k}")))
+    }
+
     /// Is `t` the hidden struct of an object literal with methods, without type parameters
     /// (`Ctx::literal_struct`), that stays a struct (no method uses `this`, which makes it a
     /// class): its objects can keep a mark when its interface value is frozen (module docs).
@@ -93,6 +122,49 @@ impl Ctx<'_> {
         };
         if let Some(key) = self.frozen_key(d) {
             self.objects.frozen_found.insert(key);
+        }
+    }
+}
+
+/// The object types whose objects a value of the frozen type `t` may be a proxy or a view of, or
+/// that see an object of `t` so: those of values converted to `any` (`dynamic`) and those dynamic
+/// values are cast to, that share a field with `t` (module docs).
+pub(crate) fn frozen_peers(cx: &mut Ctx, t: TyId, dynamic: &[TyId]) -> Vec<TyId> {
+    let names = |cx: &Ctx, t: TyId| -> Vec<String> {
+        match *cx.ty.kind(t) {
+            TyKind::Adt(d, _) => (cx.adt(d).into_iter())
+                .flat_map(|a| a.fields.iter().map(|f| f.name.clone()))
+                .collect(),
+            _ => vec![],
+        }
+    };
+    let own = names(cx, t);
+    let mut out: Vec<TyId> = vec![];
+    let casts = cx.object_impls.views.targets.clone();
+    for &x in dynamic.iter().chain(&casts) {
+        let x = cx.ty.opt_payload(x).unwrap_or(x);
+        if x != t
+            && !out.contains(&x)
+            && cx.may_be_freezable(x)
+            && !cx.has_type_params(x)
+            && !cx.declared_by_std(x)
+            && names(cx, x).iter().any(|n| own.contains(n))
+        {
+            out.push(x);
+        }
+    }
+    out
+}
+
+/// Record `peers` as freezable for the next round, apart from the types the program itself
+/// freezes (module docs).
+pub(crate) fn found_peers(cx: &mut Ctx, peers: &[TyId]) {
+    for &t in peers {
+        let TyKind::Adt(d, _) = *cx.ty.kind(t) else {
+            continue;
+        };
+        if let Some(key) = cx.frozen_key(d) {
+            cx.objects.frozen_found.insert(format!("{PEER}{key}"));
         }
     }
 }
@@ -208,4 +280,13 @@ pub(crate) fn grown(cx: &mut Ctx, assumed: &mut Vec<String>) -> bool {
 /// Start a round with the freezable types the rounds before found (`Assumed::frozen`).
 pub(crate) fn assume(cx: &mut Ctx, assumed: &[String]) {
     cx.objects.frozen_keys = assumed.iter().cloned().collect::<FxHashSet<_>>();
+    for k in assumed {
+        // Kept with its mark too, unless the program freezes the type itself.
+        if let Some(key) = k.strip_prefix(PEER) {
+            if assumed.iter().any(|a| a == key) {
+                cx.objects.frozen_keys.remove(k);
+            }
+            cx.objects.frozen_keys.insert(key.to_string());
+        }
+    }
 }
