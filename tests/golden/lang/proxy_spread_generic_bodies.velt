@@ -1,0 +1,84 @@
+// Generic spreads of typed proxies: a source changed after the spread, trap errors, classes with a
+// type parameter (#4711).
+class P {
+  x = 1;
+  y = "s";
+  o?: number;
+  hi() {
+    return 1;
+  }
+}
+
+const log: string[] = [];
+const wrap = <T extends object>(o: T): T => new Proxy(o, {
+  get(t, k, r) {
+    log.push(String(k));
+    return Reflect.get(t, k, r);
+  },
+});
+
+function ext<T extends object>(v: T) {
+  return { ...v, e: 1 };
+}
+
+type T = { a: number; b: string; c?: number };
+const p: T = wrap({ a: 1, b: "x" } as T);
+
+function maybe<V extends object>(v: V | undefined, d: V): V {
+  return (v === undefined ? { ...d } : { ...d, ...v }) as V;
+}
+
+console.log(maybe(p, { a: 0, b: "d", c: 5 }), maybe(undefined, p), log.splice(0).join());
+
+function bump<V extends T>(v: V, t: T): V {
+  return { ...v, a: touch(t) };
+}
+
+function touch(t: T): number {
+  t.b = "touched";
+  return 7;
+}
+
+const pl: T = { a: 3, b: "q" };
+console.log(bump(p, p), bump(pl, pl), p.b, pl.b);
+log.splice(0);
+
+class Repo<T extends { a: number }> {
+  constructor(private items: T[]) {}
+  all(f: Partial<T>): T[] {
+    return this.items.map((i) => ({ ...i, ...f }));
+  }
+  get first(): T {
+    const f = this.items[0];
+    return { ...f };
+  }
+}
+
+const r = new Repo<T>([p, { a: 2, b: "z", c: 1 }]);
+console.log(r.all({ b: "f" }), r.first, log.splice(0).join());
+const bad: T = new Proxy({ a: 1, b: "x" } as T, {
+  ownKeys() {
+    throw new Error("ok");
+  },
+});
+try {
+  ext(bad);
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+const badg: T = new Proxy({ a: 1, b: "x" } as T, {
+  get(t, k) {
+    if (k === "b") {
+      throw new RangeError("g");
+    }
+    return Reflect.get(t, k);
+  },
+});
+try {
+  new Repo<T>([badg]).all({});
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+const nestd = wrap({ inner: wrap({ z: 1 }), l: [1, 2] as number[] });
+const ne = ext(nestd);
+console.log(ne.inner.z, ne.e, log.splice(0).join());

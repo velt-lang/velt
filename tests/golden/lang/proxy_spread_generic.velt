@@ -1,0 +1,58 @@
+// `{ ...v }` of a typed proxy or a view in a generic function (#4711).
+interface In {
+  x: number;
+  y: string;
+  k?: string | null;
+  o?: { v: number };
+}
+
+const raw: In = { y: "y", x: 1, o: { v: 2 } };
+const log: string[] = [];
+const p: In = new Proxy(raw, {
+  get(o, k, r) {
+    log.push(String(k));
+    if (k === "x" && raw.x === 100) {
+      throw new Error("get x");
+    }
+    return Reflect.get(o, k, r);
+  },
+});
+
+function gen<T extends object>(v: T) {
+  return { ...v, extra: 1 };
+}
+
+function two<T extends object, U extends object>(v: T, u: U) {
+  return { ...v, ...u };
+}
+
+for (const q of [p, raw]) {
+  const g = gen(q);
+  console.log(g.x, g.y, g.extra, g.o?.v, g.k === undefined, "k" in g);
+  const h = two(q, { x: "s", z: 1 });
+  console.log(h.x, h.y, h.z);
+  const i = two({ a: 1 }, q);
+  console.log(i.a, i.x, i.o === raw.o);
+}
+console.log(log.length > 0);
+raw.x = 100;
+try {
+  console.log(gen(p).x);
+} catch (e) {
+  console.log((e as Error).message);
+}
+
+interface W {
+  h: { v: number; w?: string };
+  s: string;
+}
+
+const src = { s: "s", h: { z: 1, v: 3 } };
+const u: unknown = src;
+const view = u as W;
+const gv = gen(view);
+console.log(gv.s, gv.h.v, gv.extra);
+const gh = gen(view.h);
+console.log(gh.v, gh.extra, gh.w);
+src.h.v = 8;
+console.log(gv.h.v, gh.v);

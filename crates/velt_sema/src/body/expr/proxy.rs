@@ -178,7 +178,7 @@ impl FnCx<'_, '_> {
         // A type parameter's value whose field is read (`T extends { name: string }`) may be one
         // in any program that makes proxies.
         let may = match self.cx.ty.kind(t) {
-            hir::TyKind::Param(_) => self.program_makes_proxies(),
+            hir::TyKind::Param(_) | hir::TyKind::Op(..) => self.program_makes_proxies(),
             _ => self.may_be_typed_proxy(t),
         };
         if !may {

@@ -1,0 +1,6 @@
+{ a: 1, b: 'x', c: true } keys,a,b
+{ a: 4, b: 'x', c: false } keys,a,b,keys,a,b,c
+{ a: 1, b: 'x', c: false, z: 1 }
+{ a: 1, c: undefined } 12
+{ a: 1, b: 'x', c: false }
+{ a: 1, b: 'w' }

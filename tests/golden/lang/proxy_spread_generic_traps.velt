@@ -1,0 +1,60 @@
+// The traps `{ ...v }` of a typed proxy runs in a generic function or class: those of a plain spread,
+// each once (#4711).
+type Todo = { id: number; title: string; done: boolean; note?: string };
+
+const log: string[] = [];
+
+function traced<T extends object>(o: T): T {
+  return new Proxy(o, {
+    get(t, k, r) {
+      log.push(`g:${String(k)}`);
+      return Reflect.get(t, k, r);
+    },
+    ownKeys(t) {
+      log.push("keys");
+      return Reflect.ownKeys(t);
+    },
+    getOwnPropertyDescriptor(t, k) {
+      log.push(`d:${String(k)}`);
+      return Reflect.getOwnPropertyDescriptor(t, k);
+    },
+  });
+}
+
+const p = traced<Todo>({ id: 1, title: "a", done: false });
+
+function mark<T extends object>(v: T) {
+  return { ...v, extra: 1 };
+}
+
+const m = mark(p);
+console.log(log.splice(0).join(), Object.keys(m).join(), m.title, m.extra, "note" in m);
+
+function merge<A extends object, B extends object>(a: A, b: B): A & B {
+  return { ...a, ...b };
+}
+
+const n = merge({ z: 1 }, p);
+console.log(log.splice(0).join(), Object.keys(n).join(), n.id);
+const n2 = merge(p, { title: "over" });
+console.log(log.splice(0).join(), Object.keys(n2).join(), n2.title);
+
+function copy<T extends object>(v: T): T {
+  return { ...v };
+}
+
+const c = copy(p);
+console.log(log.splice(0).join(), Object.keys(c).join(), c.id);
+console.log(mark<Todo>({ id: 4, title: "q", done: true }));
+
+class Store<T extends { id: number }> {
+  items: T[] = [];
+  update(id: number, patch: Partial<T>): void {
+    this.items = this.items.map((i) => i.id === id ? { ...i, ...patch } : i);
+  }
+}
+
+const st = new Store<Todo>();
+st.items.push(p, { id: 2, title: "b", done: false });
+st.update(1, { done: true });
+console.log(st.items[0], st.items[1]);

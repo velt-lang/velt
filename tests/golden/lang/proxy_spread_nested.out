@@ -27,4 +27,5 @@ a,b,c
 { x: 1, y: 'y' }
 { x: 1, y: 'y' } { x: 1, y: 'y' } { inner: { x: 1, y: 'y' }, list: [ { x: 1, y: 'y' } ] }
 1 { y: 'y' }
+{ x: 1, y: 'y', extra: 1 } { x: 1, y: 'y', extra: 1 }
 1 50

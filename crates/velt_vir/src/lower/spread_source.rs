@@ -82,9 +82,26 @@ impl FnLower<'_, '_> {
         };
         let t = self.sub(s.ty);
         let plain = self.place_expr(s.plain);
-        if self.dead() {
+        let whole = self.sub(init.ty);
+        if self.dead() || self.cx.ty(whole) == Ty::Unit {
             return true;
         }
+        // A generic body's, of a class here: no object of one can be made of entries, so a proxy
+        // stops where its fields are read.
+        if self.cx.is_class(t) {
+            let out = self.local_place(local);
+            self.assign(out, Rvalue::Use(Operand::Copy(plain)));
+            return true;
+        }
+        let generic = (t != s.ty).then(|| {
+            let fields = match self.plain_adt(t) {
+                Some((d, _)) => &self.cx.adt_def(d).fields[..],
+                None => &[],
+            };
+            let names: Vec<String> = fields.iter().map(|f| f.name.clone()).collect();
+            spread_sources::with_names(s.fields, &names)
+        });
+        let fields = generic.as_ref().unwrap_or(s.fields);
         let out = self.local_place(local);
         let var = self.info[local.0 as usize].vir;
         let (mut lacks, mut is_made, mut order) = (vec![], None, None);
@@ -109,10 +126,9 @@ impl FnLower<'_, '_> {
             self.branch(cond, cold, hot);
             self.switch_to(cold);
             self.push_scope(ScopeKind::Temps);
-            self.spread_copy((s.fields, &reads), t, made, (word, &lacks));
+            self.spread_copy((fields, &reads), t, made, (word, &lacks));
             if !self.dead() {
                 self.set_made(flag, true);
-                let whole = self.sub(init.ty);
                 let v = Operand::Copy(Place::local(made));
                 let v = match self.cx.ty(whole) {
                     Ty::Agg(a) => Rvalue::Aggregate(a, vec![FnLower::ctrue(), v]),
@@ -194,7 +210,7 @@ impl FnLower<'_, '_> {
         let uses: String = (0..self.cx.adt_field_tys(t).len() as u32)
             .map(|i| {
                 let asked = reads.asked.contains(&i) && self.lack_said(t, i);
-                char::from(match reads.read.contains(&i) {
+                char::from(match reads.whole || reads.read.contains(&i) {
                     false => UNREAD,
                     true if asked => ASKED,
                     true => READ,

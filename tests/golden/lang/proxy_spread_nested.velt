@@ -62,6 +62,12 @@ const h = { inner: plain, list: [plain] };
 console.log({ ...h.inner }, { ...h.list[0] }, { ...h });
 const { x, ...rest } = plain;
 console.log(x, rest);
+
+function gen<T extends object>(v: T) {
+  return { ...v, extra: 1 };
+}
+
+console.log(gen(plain), gen(raw.in));
 const clone: In = { ...plain };
 clone.x = 50;
 console.log(raw.in.x, clone.x);

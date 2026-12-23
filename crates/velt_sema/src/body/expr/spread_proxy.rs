@@ -121,6 +121,28 @@ impl FnCx<'_, '_> {
         Some(ProxyRead::Object(source, order))
     }
 
+    /// The part `h`, a place, of a generic body's spread (`generic_spread.rs`): where its type is
+    /// known only per instance and may be a proxy's there, the variable that holds it or an object
+    /// of its entries, as [`Self::proxy_object`]'s. Lowering puts the names of the instance's fields
+    /// in the call (velt_vir `spread_source.rs`).
+    pub(super) fn proxy_part(
+        &mut self,
+        h: hir::Expr,
+        span: Span,
+        lets: &mut Vec<hir::Stmt>,
+    ) -> hir::Expr {
+        if !self.cx.has_type_params(h.ty) || !self.program_makes_proxies() {
+            return h;
+        }
+        let Some(fields) = self.read_entries(&h, Some(&[]), span) else {
+            return h;
+        };
+        let proxy = self.is_proxy(&h, None, span);
+        let copy = self.intrinsic(Intrinsic::AnyTo, vec![fields], h.ty, span);
+        let source = self.spread_if(proxy, copy, h, span);
+        self.temp(crate::spread_sources::NAME, source, lets)
+    }
+
     /// Whether `source` ([`ProxyRead::Object`]) has its field `index`, of type `fty`, which its type
     /// requires: a proxy may lack it.
     pub(super) fn source_gives(
@@ -226,11 +248,9 @@ impl FnCx<'_, '_> {
         })
     }
 
-    /// `keys` as one string, which std's hooks take apart (`keyList`): each with its length
-    /// before it.
+    /// `keys` as std's hooks take them (`spread_sources::key_list`).
     fn keys_lit(&mut self, keys: &[String], span: Span) -> hir::Expr {
-        let one = |k: &String| format!("{}:{k}", k.encode_utf16().count());
-        self.str_lit(&keys.iter().map(one).collect::<String>(), span)
+        self.str_lit(&crate::spread_sources::key_list(keys), span)
     }
 
     /// Field `f` of a spread source, `plain` where it is no proxy, and in `src` whether it is

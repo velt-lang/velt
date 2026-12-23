@@ -110,6 +110,7 @@ impl FnCx<'_, '_> {
                         let seen = crate::object_copies::Seen::Spread(None);
                         self.cx.object_copies.observe(h.ty, e.span, seen);
                     }
+                    self.proxy_field_src(h.ty, false, e.span);
                     // A source that may be `undefined` or `null` (`...v`, `v: V | undefined`):
                     // the object of its fields, each absent while it is missing.
                     let h = match self.cx.has_type_params(h.ty) {
@@ -132,6 +133,12 @@ impl FnCx<'_, '_> {
                         }
                     };
                     set_place_mode(&mut base, UseMode::Borrow);
+                    if op == TyOp::Spread {
+                        base = self.proxy_part(base, e.span, &mut lets);
+                        if let Some(p) = places.last_mut().filter(|p| p.0 == parts.len()) {
+                            p.1 = lets.len();
+                        }
+                    }
                     parts.push(base);
                     continue;
                 }

@@ -1,0 +1,6 @@
+{ a: 1, b: 'x', c: 5 } { a: 1, b: 'x' } a,b,a,b
+{ a: 7, b: 'x' } { a: 7, b: 'q' } touched touched
+[ { a: 1, b: 'f' }, { a: 2, b: 'f', c: 1 } ] { a: 1, b: 'touched' } a,b,a,b
+caught ok
+caught g
+1 1 inner,l,z

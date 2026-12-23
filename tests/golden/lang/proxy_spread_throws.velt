@@ -1,4 +1,4 @@
-// A trap that throws while a typed proxy is spread or walked reaches the `catch`,
+// A trap that throws while a typed proxy is spread, assigned from or walked reaches the `catch`,
 // as in Node (#4711).
 interface P {
   a: number;
@@ -37,6 +37,11 @@ for (const p of [g, k, d, t]) {
     console.log(s);
   } catch (e) {
     console.log((e as Error).message);
+  }
+  try {
+    console.log(Object.assign({ q: 1, a: 5, b: "", c: true }, p));
+  } catch (e) {
+    console.log("assign", (e as Error).message);
   }
   try {
     for (const x in p) {

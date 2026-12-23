@@ -45,3 +45,4 @@ function param({ x = 3, ...o }: A = p) {
 }
 
 console.log(param(), param(q));
+console.log(Object.assign({ x: 9, y: "t" } as A, p));

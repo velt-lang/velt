@@ -55,6 +55,9 @@ pub struct Reads {
     pub read: FxHashSet<u32>,
     /// Those also asked for (`FieldPresent`): not read where the object lacks them.
     pub asked: FxHashSet<u32>,
+    /// The object itself is read, in a generic body's spread (`Intrinsic::SpreadObject`): any
+    /// field.
+    pub whole: bool,
 }
 
 /// The reads of the fields of the source `local` in the `stmts` and the `value` after its `let`.
@@ -73,6 +76,13 @@ pub fn reads(local: LocalId, stmts: &[Stmt], value: Option<&Expr>) -> Reads {
             } = &e.kind
             {
                 self.named.extend(args.iter().map(std::ptr::from_ref));
+            }
+            if let H::Call {
+                callee: Callee::Intrinsic(Intrinsic::SpreadObject),
+                args,
+            } = &e.kind
+            {
+                self.out.whole |= args.iter().any(|a| is_source(a, self.local));
             }
             if let H::Field { base, index, .. } = &e.kind {
                 if is_source(base, self.local) {
@@ -96,6 +106,24 @@ pub fn reads(local: LocalId, stmts: &[Stmt], value: Option<&Expr>) -> Reads {
         visit_ref::expr(e, &mut w);
     }
     w.out
+}
+
+/// `fields` with the call's names (its second argument, empty in a generic body) replaced by
+/// those of the instance's `keys`.
+pub fn with_names(fields: &Expr, keys: &[String]) -> Expr {
+    let mut e = fields.clone();
+    if let H::Call { args, .. } = &mut e.kind {
+        if let Some(names) = args.get_mut(1) {
+            names.kind = H::Lit(crate::hir::Lit::Str(key_list(keys)));
+        }
+    }
+    e
+}
+
+/// `keys` as one string, which std's hooks take apart (`keyList`): each with its length before it.
+pub fn key_list(keys: &[String]) -> String {
+    let one = |k: &String| format!("{}:{k}", k.encode_utf16().count());
+    keys.iter().map(one).collect()
 }
 
 /// Is the place `e` the object in the variable `local`?

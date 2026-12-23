@@ -1,0 +1,6 @@
+keys,d:id,g:id,d:title,g:title,d:done,g:done id,title,done,extra a 1 false
+keys,d:id,g:id,d:title,g:title,d:done,g:done z,id,title,done 1
+keys,d:id,g:id,d:title,g:title,d:done,g:done id,title,done over
+keys,d:id,g:id,d:title,g:title,d:done,g:done id,title,done 1
+{ id: 4, title: 'q', done: true, extra: 1 }
+{ id: 1, title: 'a', done: true } { id: 2, title: 'b', done: false }
