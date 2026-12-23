@@ -4,7 +4,7 @@
 // trap's error reaches the `catch`, and the literal is read as the record it is.
 type R = Record<string, any>;
 
-const bad: any = new Proxy({ a: 1 } as any, {
+const bad: any = new Proxy({ a: 1 } as Record<string, any>, {
   get(t: any, k: any): any {
     if (k === "bad") throw new Error("get " + k);
     return t[k];
