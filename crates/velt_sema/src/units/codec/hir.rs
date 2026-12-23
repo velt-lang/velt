@@ -18,7 +18,7 @@ structs! {
     }
     Param { local, ty, mode }
     Capture { outer, inner, mode, share }
-    SpreadLit { sources, finished_later }
+    SpreadLit { sources, finished_later, copied }
     Body { locals, block }
     LocalDef { name, ty, mutable, boxed, weak, cursor, span }
     ExternFnDef { name, symbol, params, ret, is_async, host, c, is_decorator, span }

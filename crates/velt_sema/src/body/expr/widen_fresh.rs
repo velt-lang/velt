@@ -435,12 +435,13 @@ impl FnCx<'_, '_> {
             }
             values.push(self.coerce(v, to));
         }
+        let source = self.mk(H::Local(src, UseMode::Borrow), src_ty, span);
         let lit = H::AdtLit {
             def,
             type_args,
             fields: values,
             converted: hir::Conversion::No,
-            spread: None,
+            spread: self.copied_order(&source, exp),
         };
         let lit = self.mk(lit, exp, span);
         self.with_lets(lets, lit)

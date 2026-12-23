@@ -1,0 +1,128 @@
+// Generic object types' key orders, more forms (key_order_generic.velt): writes and `delete`,
+// recursive types, class sources, evaluation order, nested generic closures, async.
+// Node twin: key_order_generic_forms.mjs.
+type P<T> = { v?: T; n?: number; z?: string };
+
+function put<T>(p: P<T>, v: T): P<T> {
+  const q: P<T> = { ...p };
+  q.v = v;
+  return q;
+}
+
+console.log(put<number>({ n: 1 }, 2), put<string>({ z: "z", n: 1 }, "s"));
+
+function ent<T>(p: P<T>): string {
+  return Object.keys(p).join();
+}
+
+console.log(ent<number>({ z: "a", n: 1 }), ent<string>({ n: 1, v: "x" }));
+
+class Reg<K, V> {
+  m: { k?: K; v?: V; at?: number }[] = [];
+  add(at: number, k: K, v: V): this {
+    const base: { k?: K; v?: V; at?: number } = { at };
+    this.m.push({ ...base, v, k });
+    return this;
+  }
+  show(): string {
+    return JSON.stringify(this.m);
+  }
+}
+
+console.log(
+  new Reg<string, number>().add(1, "a", 2).show(),
+  new Reg<number, number>().add(1, 7, 2).show(),
+);
+
+function opt<T>(t: T, f: boolean): { a: number; t?: T; b: number } {
+  const r: { a: number; t?: T; b: number } = { b: 1, a: 2 };
+  if (f) {
+    r.t = t;
+  }
+  return r;
+}
+
+console.log(opt(1, true), opt("s", false), opt({ q: 1 }, true));
+
+function del<T>(o: { t?: T; w?: number }, t: T): string {
+  delete o.t;
+  o.t = t;
+  return JSON.stringify(o);
+}
+
+console.log(del<number>({ t: 1, w: 2 }, 3), del<string>({ w: 2 }, "x"));
+const h = { a: 1, b: 2 } as { a?: number; b?: number };
+
+function gext<T extends { a?: number; b?: number }>(o: T): { o: T; keys: string } {
+  const c = { ...o };
+  return { o: c, keys: JSON.stringify(c) };
+}
+
+console.log(
+  gext({ b: 1, a: 2 }).keys,
+  JSON.stringify(gext(h).o),
+  gext({ b: 3 } as { a?: number; b?: number }).keys,
+);
+
+async function agen<T>(xs: T[]): Promise<string> {
+  let s: { last?: T; n?: number } = { n: 0 };
+  for (const x of xs) {
+    await null;
+    s = { ...s, last: x };
+  }
+  return JSON.stringify(s);
+}
+
+console.log(await agen([1, 2]), await agen(["a"]));
+
+function outer<T>(t: T) {
+  const inner = <U>(u: U) => ({ u, ...{ w: 1, t } });
+  return inner;
+}
+
+console.log(outer(1)("x"), outer("a")(true), JSON.stringify(outer(1)(2)));
+type Tree<T> = { l?: Tree<T>; r?: Tree<T>; v: T };
+
+function ins<T>(t: Tree<T>, x: Tree<T>, left: boolean): Tree<T> {
+  return left ? { ...t, l: x } : { ...t, r: x };
+}
+
+console.log(JSON.stringify(ins(ins<number>({ v: 1 }, { v: 2 }, false), { v: 3 }, true)));
+
+interface Req {
+  id: number;
+}
+
+function wrap<T extends Req>(r: T) {
+  return { ok: true, ...r, id: 9 };
+}
+
+console.log(JSON.stringify(wrap({ tag: "x", id: 1 })), JSON.stringify(wrap({ extra: 1, id: 1 })));
+
+class Cn<T> {
+  a?: T;
+  b = 1;
+  constructor(a?: T) {
+    if (a !== undefined) {
+      this.a = a;
+    }
+  }
+}
+
+function cs<T>(c: Cn<T>, a: T) {
+  return { z: 0, ...c, a };
+}
+
+console.log(JSON.stringify(cs(new Cn<number>(), 5)), JSON.stringify(cs(new Cn("p"), "q")));
+let ev = "";
+
+function e1<T>(t: T): T {
+  ev += String(t);
+  return t;
+}
+
+function eo<T>(o: { t?: T; w?: T }, x: T, y: T) {
+  return { ...o, w: e1(x), t: e1(y) };
+}
+
+console.log(eo<number>({ w: 0 }, 1, 2), eo<number>({}, 3, 4), ev);
