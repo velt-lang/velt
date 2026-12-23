@@ -270,7 +270,7 @@ impl FnLower<'_, '_> {
         let desc = self.cx.module_desc();
         if self.cx.module_sched() && self.cx.isolates && !process {
             // A worker's own copy in its isolate (sched_isolate.velt), else the shared block.
-            let (d, c) = (self.desc_arg(desc), self.copy_arg());
+            let (d, c) = (self.desc_arg(desc), self.copy_glue_arg());
             let b = hooks::sched_module_state_iso(
                 self,
                 ty::USize::arg(d),
@@ -425,7 +425,7 @@ impl FnLower<'_, '_> {
 
     /// The address of the module state's copy glue (`Work::ModuleCopy`), as a hook's `usize`
     /// argument: the isolates' hooks copy the block with it (sched_isolate.velt).
-    fn copy_arg(&mut self) -> Operand {
+    fn copy_glue_arg(&mut self) -> Operand {
         let f = self.cx.func(Work::ModuleCopy);
         let p = Operand::Const(Const::Func(f), Ty::Ptr);
         self.rvalue_temp(Ty::U64, Rvalue::Cast(p, Ty::U64))
@@ -445,7 +445,7 @@ impl FnLower<'_, '_> {
     fn block_through(&mut self) -> Operand {
         let desc = self.cx.module_desc();
         if self.cx.module_sched() && self.cx.isolates {
-            let (d, c) = (self.desc_arg(desc), self.copy_arg());
+            let (d, c) = (self.desc_arg(desc), self.copy_glue_arg());
             let b = hooks::sched_module_block_iso(self, ty::USize::arg(d), ty::USize::arg(c));
             let b = b.emit(self).op();
             return self.rvalue_temp(Ty::Ptr, Rvalue::Cast(b, Ty::Ptr));

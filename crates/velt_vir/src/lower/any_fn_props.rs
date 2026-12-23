@@ -302,10 +302,10 @@ impl FnLower<'_, '_> {
         });
         self.ret_status(yes);
         self.switch_to(absent);
-        self.has_names(key, FN_PROTO_NAMES, yes);
+        self.has_known(key, FN_PROTO_NAMES);
         // A declared function's own `prototype` or an arrow's none: not known here.
         self.has_names(key, FN_OWN_UNKNOWN, super::any_has::HAS_UNSUPPORTED);
-        self.has_names(key, &OBJECT_PROTO, yes);
+        self.has_known(key, &OBJECT_PROTO);
         self.ret_status(no);
     }
 

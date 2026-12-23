@@ -26,7 +26,7 @@ impl FnLower<'_, '_> {
         let live = self.cx.std_hook_live(velt_common::std_hook!(fn_prop_owned));
         let demanded = (self.cx.hir.hooks_demanded)
             .contains(velt_common::std_hooks::hook_index::fn_prop_owned);
-        if !self.cx.boxing.any_writes || !demanded || live.is_none() {
+        if !self.cx.boxing.any_writes.get() || !demanded || live.is_none() {
             return;
         }
         for f in self.cx.app_fn_values.clone() {
@@ -45,7 +45,7 @@ impl FnLower<'_, '_> {
     /// After a read or a call of the property at address `key` answered `st`: the `TypeError` for
     /// [`ST_FN_CHANGED`], thrown to a `catch` of this function that takes it.
     pub(super) fn fn_changed_check(&mut self, st: &Operand, key: &Operand) {
-        if !self.installs_values() || !self.cx.boxing.any_writes {
+        if !self.installs_values() || !self.cx.boxing.any_writes.get() {
             return;
         }
         let changed = cint(ST_FN_CHANGED, Ty::U8);

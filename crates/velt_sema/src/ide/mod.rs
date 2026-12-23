@@ -134,7 +134,7 @@ fn analyze(
     let closures = crate::nested_closures::rewrite(modules);
     let modules = closures.as_ref().map_or(modules, |c| &c.modules[..]);
     // The array literals that keep their literal types (`crate::body::kept_literals`).
-    let kept = std::cell::RefCell::new(vec![]);
+    let kept = std::cell::RefCell::new(crate::body::kept_literals::Kept::default());
     let new_cx = |held_borrows: bool, seeds: &crate::throws::FnTypeSeeds, last: bool| {
         let mut cx = crate::ctx::Ctx::new(modules, root.min(modules.len().saturating_sub(1)));
         cx.fn_sites = crate::throws::FnSites::new(seeds.clone(), last);
