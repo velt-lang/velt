@@ -65,6 +65,8 @@ pub(crate) struct AnyUses {
     pub(super) split_loops: Vec<Vec<LocalId>>,
     /// The use being made for each case is a statement.
     pub(super) statement: bool,
+    /// The body returns an object with such an `any` in a field ([`FnCx::any_returned`]).
+    returned: bool,
     /// The diagnostics looked at already.
     seen: usize,
     /// The declarations whose initializer has such an `any` in it, by the variable's place.
@@ -83,6 +85,11 @@ impl AnyUses {
     /// Is the use being checked rarely run?
     pub(super) fn is_rare(&self) -> bool {
         self.rare
+    }
+
+    /// The uses this check noted, and whether the body is checked again for them without an error.
+    pub(super) fn take_found(&mut self) -> (Vec<Span>, bool) {
+        (std::mem::take(&mut self.found), self.returned)
     }
 
     pub(super) fn noted(&self) -> Noted {
@@ -133,8 +140,8 @@ impl AnyUses {
 /// Whether the last check of `def`'s body, which reported errors when `failed`, noted a use that
 /// was not noted before (the body is checked again).
 pub(crate) fn decide(cx: &mut Ctx, def: DefId, failed: bool) -> bool {
-    let found = cx.any_uses_found.remove(&def).unwrap_or_default();
-    if !failed || found.is_empty() {
+    let (found, returned) = cx.any_uses_found.remove(&def).unwrap_or_default();
+    if !(failed || returned) || found.is_empty() {
         return false;
     }
     let decided = cx.any_uses.entry(def).or_default();
@@ -234,6 +241,51 @@ impl FnCx<'_, '_> {
         if let Some(id) = rest {
             self.any_uses.origins.insert(id.span, from);
         }
+    }
+
+    /// The value `h` of a `return e` whose function has no written result type. An object with a
+    /// field that remembers a type (`{ args: ["x", a] }`) has that type in the field instead:
+    /// callers, whose bodies can't decide how it is made, pass it on as an object with a
+    /// `string[]`, which one with an `any[]` doesn't convert to.
+    pub(super) fn any_returned(&mut self, h: &hir::Expr, e: &ast::Expr) {
+        if self.cx.any_fields.is_empty() || !self.fields_remember(h.ty) {
+            return;
+        }
+        let uses = &mut self.any_uses;
+        let known = uses.found.len();
+        match h.kind {
+            H::Local(l, _) => {
+                let decl = self.f.locals.get(l.0 as usize).map(|l| l.span);
+                uses.found
+                    .extend(decl.and_then(|d| uses.origins.get(&d).copied()));
+            }
+            _ => object_spans(e, &mut uses.found),
+        }
+        uses.returned |= uses.found.len() > known;
+    }
+
+    /// Is an object type with a field that remembers a type in `t`, or in a field of an object
+    /// type in it?
+    fn fields_remember(&self, t: TyId) -> bool {
+        let mut todo = vec![t];
+        let mut seen: FxHashSet<DefId> = FxHashSet::default();
+        while let Some(t) = todo.pop() {
+            let mut found = false;
+            self.cx.ty.visit(t, &mut |k| {
+                let TyKind::Adt(d, _) = k else {
+                    return;
+                };
+                found |= self.cx.any_fields.keys().any(|(f, _)| f == d);
+                let anon = (self.cx.adt(*d)).filter(|a| a.kind == hir::AdtKind::Anon);
+                if let Some(a) = anon.filter(|_| seen.insert(*d)) {
+                    todo.extend(a.fields.iter().map(|f| f.ty));
+                }
+            });
+            if found {
+                return true;
+            }
+        }
+        false
     }
 
     /// Marks the node being checked when an error was reported since the last look.
@@ -494,6 +546,27 @@ impl FnCx<'_, '_> {
         }
         let any = self.cx.ty.without_fallbacks(any, false);
         self.cx.ty.any_or(any, left)
+    }
+}
+
+/// The places of the object literals that make up the value of `e`.
+fn object_spans(e: &ast::Expr, out: &mut Vec<Span>) {
+    match &e.kind {
+        E::Object(props) => {
+            out.push(e.span);
+            for p in props {
+                if let ast::ObjectProp::KeyValue(_, v) = p {
+                    object_spans(v, out);
+                }
+            }
+        }
+        E::Paren(x) => object_spans(x, out),
+        E::Cond { then, els, .. } => {
+            object_spans(then, out);
+            object_spans(els, out);
+        }
+        E::Array(xs) => xs.iter().for_each(|x| object_spans(x, out)),
+        _ => {}
     }
 }
 

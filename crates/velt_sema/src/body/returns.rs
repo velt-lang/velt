@@ -448,6 +448,7 @@ impl FnCx<'_, '_> {
         let h = self.expr(e, hint, Want::Move);
         self.payload_spans.truncate(mark);
         self.cx.rec.in_return = outer;
+        self.any_returned(&h, e);
         let (ty, promise) = match self.promise_value(h.ty) {
             Some(t) => {
                 self.f.returns.promises = true;
@@ -600,7 +601,11 @@ impl FnCx<'_, '_> {
     /// The type of `tys` that every other converts to, else their union.
     pub(super) fn common_type(&mut self, tys: &[TyId], span: Span) -> TyId {
         for &c in tys {
-            let all = tys.iter().all(|&t| self.converts(t, c));
+            // An array of `any`s that remember `T` (`return ["y", a]`) takes a `T[]`.
+            let typed = self.cx.ty.without_fallbacks(c, true);
+            let all = tys
+                .iter()
+                .all(|&t| self.converts(t, c) || (typed != c && t == typed));
             if all {
                 return c;
             }

@@ -275,10 +275,10 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
             None
         }
     };
-    let any_found = std::mem::take(&mut fcx.any_uses.found);
+    let any_found = fcx.any_uses.take_found();
     cx.fn_value_depth = depth;
     // Checked again with the uses of an `any` it found that take another type (`any_fallback`).
-    if !any_found.is_empty() {
+    if !any_found.0.is_empty() {
         cx.any_uses_found.insert(d, any_found);
         let failed = mark.own_errors(cx);
         if super::any_fallback::decide(cx, d, failed) {
@@ -685,11 +685,11 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     fcx.finish_using_shares();
     fcx.note_refused_facts(diags_before);
     let frame = std::mem::replace(&mut fcx.f, Frame::new(f.kind, None));
-    let any_found = std::mem::take(&mut fcx.any_uses.found);
+    let any_found = fcx.any_uses.take_found();
     let found = fcx.literal_take();
     let asked_proxy = fcx.asked_proxy.get();
     cx.literal_found.insert(def, found);
-    if !any_found.is_empty() {
+    if !any_found.0.is_empty() {
         cx.any_uses_found.insert(def, any_found);
     }
     if asked_proxy && cx.units_stage == crate::units::Stage::Std {

@@ -606,6 +606,7 @@ impl FnCx<'_, '_> {
                         // `(s) => log.push(s)` gives nothing: no function's type comes from `push`.
                         self.inferred_result(e);
                         let h = self.expr(e, self.f.ret_shape, Want::Move);
+                        self.any_returned(&h, e);
                         self.f.widening_result = self.fresh_depth(e);
                         h
                     }

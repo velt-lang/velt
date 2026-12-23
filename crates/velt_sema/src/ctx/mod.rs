@@ -645,7 +645,7 @@ pub(crate) struct Ctx<'m> {
     /// The expressions and statements of a function whose operands convert to what their `any`
     /// remembers, and those its last check found.
     pub any_uses: FxHashMap<DefId, FxHashSet<Span>>,
-    pub any_uses_found: FxHashMap<DefId, Vec<Span>>,
+    pub any_uses_found: FxHashMap<DefId, (Vec<Span>, bool)>,
     /// Modules whose parse reported errors (`velt check` goes on with the recovered syntax
     /// trees, [`crate::check_recovered`]), with the words of their source: a name missing from
     /// one may be a declaration the parser dropped (`collect::exports::maybe_dropped`).
