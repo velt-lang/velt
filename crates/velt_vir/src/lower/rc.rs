@@ -14,7 +14,7 @@ use super::rt::Rt;
 use super::rw_calls::LockCall;
 use super::{cfunc, cint, ice, FnLower, Glue, LkMode, Work};
 use crate::atomic::{AtomicCall, Order};
-use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
 use velt_sema::hir::TyId;
 
 /// Size of the count word in front of a counted object (also the block alignment).
@@ -624,8 +624,7 @@ impl FnLower<'_, '_> {
     fn tracked_slot(&mut self, word: Operand) -> Operand {
         let op = |lw: &mut Self, op, a, b| lw.rvalue_temp(Ty::U64, Rvalue::Binary(op, a, b));
         let n = op(self, BinOp::Shr, word, cint(i128::from(SLOT_SHIFT), Ty::U64));
-        let clz = vir::Intrinsic::Math(crate::math::MathOp::Clz64);
-        let z = self.rvalue_temp(Ty::U64, Rvalue::Intrinsic(clz, vec![n.clone()]));
+        let z = self.math_op(crate::math::MathOp::Clz64, vec![n.clone()]);
         let k = op(self, BinOp::Sub, cint(63, Ty::U64), z);
         let k = op(self, BinOp::Shl, k, cint(3, Ty::U64));
         let table = Operand::Const(Const::Static(self.cx.cycle_slots_word()), Ty::Ptr);
