@@ -55,6 +55,10 @@ impl FnCx<'_, '_> {
             // An `any` or `unknown` element may hold a promise (#924): each one is awaited, the
             // array kept (its elements are shared, not moved out).
             Some(e) if self.cx.dynamic(e).is_some() => self.for_await_promises(it, p, false, out),
+            // A promise that may be missing, or one among other values (`Promise<T> | null`).
+            Some(e) if self.awaited_union(e, p.iter_span).is_some() => {
+                self.for_await_promises(it, p, true, out)
+            }
             _ => self.for_of(it, p, out),
         }
     }
