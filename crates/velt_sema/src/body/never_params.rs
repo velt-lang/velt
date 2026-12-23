@@ -17,7 +17,7 @@ use velt_syntax::ast;
 
 use super::{FnCx, LocalKind, Want};
 use crate::ctx::Ctx;
-use crate::defs::FnInfo;
+use crate::defs::{FnInfo, FnSource};
 use crate::hir::{self, DefId, ExprKind as H, LocalId, StmtKind as S, TyId, UseMode};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
@@ -62,15 +62,13 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// [`never_prologue`](Self::never_prologue) of the function `f` declared with `params`.
-    pub(crate) fn fn_never_prologue(
-        &mut self,
-        params: &[ast::Param],
-        f: &FnInfo,
-        out: &mut Vec<hir::Stmt>,
-    ) {
+    /// [`never_prologue`](Self::never_prologue) of the function `f` of source `src`.
+    pub(crate) fn fn_never_prologue(&mut self, src: FnSource, f: &FnInfo) -> Vec<hir::Stmt> {
+        let mut out = vec![];
+        let params = &crate::body::defaults::fn_sig_ast(src).params;
         let params = params.iter().zip(&f.params);
-        self.never_prologue(params.map(|(p, q)| (&p.name, Some(&p.ty), q.ty)), out);
+        self.never_prologue(params.map(|(p, q)| (&p.name, Some(&p.ty), q.ty)), &mut out);
+        out
     }
 
     /// [`never_prologue`](Self::never_prologue) of a closure with `params` of the types `tys`.

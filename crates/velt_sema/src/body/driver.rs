@@ -659,13 +659,12 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     fcx.enclosing_locals = enclosing_locals;
     fcx.generic_arrow = fcx.cx.generic_arrow_fns.contains(&f.name_span);
     let params = fcx.declare_params(&f);
-    let mut stmts = vec![];
+    let mut stmts = fcx.fn_never_prologue(src, &f);
     if let (FnKind::Ctor, FnSource::Decl(d)) = (f.kind, src) {
         fcx.ctor_begin(&f, d);
     }
     let diags_before = fcx.cx.diags.len();
     let sig_params = &crate::body::defaults::fn_sig_ast(src).params;
-    fcx.fn_never_prologue(sig_params, &f, &mut stmts);
     if !f.is_generator {
         fcx.default_prologue(
             sig_params
