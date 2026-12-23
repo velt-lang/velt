@@ -396,6 +396,18 @@ impl FnCx<'_, '_> {
         self.coerce(h, exp)
     }
 
+    /// [`Self::expr_coerce`] of the first value of a variable of type `exp`, which narrows it.
+    pub(crate) fn initial_value(&mut self, e: &ast::Expr, exp: TyId) -> hir::Expr {
+        // (`adapted_fn_value` and `or_cast_null` have no call of an overloaded function.)
+        let call = matches!(e.kind, ast::ExprKind::Call { .. } | ast::ExprKind::Await(_));
+        if !call || !self.narrows_when_stored(exp) {
+            return self.expr_coerce(e, exp, Want::Move);
+        }
+        let h = self.expr(e, Some(exp), Want::Move);
+        let h = self.stored_overload(h, exp);
+        self.coerce(h, exp)
+    }
+
     fn unsupported_expr(&mut self, what: &str, span: Span) -> hir::Expr {
         self.cx.err(format!("{what} are not supported yet"), span);
         self.error_expr(span)

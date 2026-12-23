@@ -3,22 +3,33 @@
 //! the implementation alone. A signature's function would hold the value to its own parameter's type,
 //! so where another signature takes the call too, the implementation is called with the value as it is,
 //! and what it returns is the call's: of the signatures' result type when they all have the same, else
-//! an `any`.
+//! an `any` that remembers the first signature's (`any_fallback`): a use that takes no `any`
+//! converts the value to that.
 //!
 //! TypeScript has a type for such an `any`, the first signature's result, and with it for the
 //! parameters of a callback passed to its methods (`f(x).then((v) => …)`). They need no types here
 //! either: `OverloadAny::values`.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::overload_call::Misfits;
+use super::trial_memo::NamedLocal;
 use crate::body::FnCx;
 use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyId};
+
+/// What a call of an overload set depends on: where it is, what it is called on, its expected type,
+/// and what its arguments name.
+type CallKey = (Span, Option<TyId>, Option<TyId>, Vec<NamedLocal>);
 
 /// What the calls keep (module docs).
 #[derive(Default)]
 pub(crate) struct OverloadAny {
+    /// The signature each call takes, and the type its implementation's result has when that is
+    /// called. A call that is an argument of others is checked in each of their tries: choosing
+    /// again there, by more tries, would multiply the work at each level.
+    chosen: FxHashMap<CallKey, (usize, Option<TyId>)>,
     /// Where an `any` was converted to a type.
     pub unboxed: Vec<Span>,
     /// The overloaded method whose next call is of its implementation.
@@ -38,6 +49,9 @@ pub(super) struct Set<'a> {
     pub args: &'a [ast::Expr],
     /// The call has type arguments.
     pub typed: bool,
+    /// The type of what the method is called on.
+    pub recv: Option<TyId>,
+    pub exp: Option<TyId>,
 }
 
 impl FnCx<'_, '_> {
@@ -49,43 +63,75 @@ impl FnCx<'_, '_> {
         span: Span,
         mut call: impl FnMut(&mut Self, Option<usize>) -> hir::Expr,
     ) -> hir::Expr {
+        let named = set.args.iter().flat_map(|a| self.named_local_types(a));
+        let key = (span, set.recv, set.exp, named.collect());
+        let known = self.overload_any.chosen.get(&key).copied();
+        let (k, whole) = match known {
+            Some(choice) => choice,
+            None => match self.choose(&set, span, &mut call) {
+                Ok(choice) => {
+                    self.overload_any.chosen.insert(key, choice);
+                    choice
+                }
+                Err(misfits) => return self.no_overload(set.name, misfits, set.args, span),
+            },
+        };
+        match whole {
+            Some(to) => self.implementation_call(set.name, to, span, &mut call),
+            None => call(self, Some(k)),
+        }
+    }
+
+    /// The first signature that accepts the call, and the type of the implementation's result when
+    /// that is called.
+    fn choose(
+        &mut self,
+        set: &Set<'_>,
+        span: Span,
+        call: &mut impl FnMut(&mut Self, Option<usize>) -> hir::Expr,
+    ) -> Result<(usize, Option<TyId>), Misfits> {
         let mut held = vec![None; set.sigs];
-        let picked = self.pick_signature(set.name, set.sigs, |s, k| {
+        let k = self.pick_signature(set.name, set.sigs, |s, k| {
             let before = s.overload_any.unboxed.len();
             let h = call(s, Some(k));
             held[k] = s.any_held(&h, set.args, before).then_some(h.ty);
             s.overload_any.unboxed.truncate(before);
             h
-        });
-        let k = match picked {
-            Ok(k) => k,
-            Err(misfits) => return self.no_overload(set.name, misfits, set.args, span),
-        };
+        })?;
         // Type arguments say which signature is meant.
         let first = held[k].filter(|_| !set.typed);
-        if let Some(to) = first.and_then(|t| self.shared_result(&set, k, t, &mut call)) {
-            let mut whole = |s: &mut Self| {
-                s.overload_any.whole_call = Some(set.name.to_string());
-                let h = call(s, None);
-                s.overload_any.whole_call = None;
-                match s.cx.dynamic(to) {
-                    _ if s.cx.ty.has_error(h.ty) => h,
-                    Some(_) => {
-                        s.overload_any.values.insert(span);
-                        s.coerce(h, to)
-                    }
-                    None => s.signature_conversion(h, to, None),
-                }
-            };
-            if self.pick_signature(set.name, 1, |s, _| whole(s)).is_ok() {
-                return whole(self);
+        let Some(to) = first.and_then(|t| self.shared_result(set, k, t, call)) else {
+            return Ok((k, None));
+        };
+        let whole = self.pick_signature(set.name, 1, |s, _| {
+            s.implementation_call(set.name, to, span, call)
+        });
+        Ok((k, whole.is_ok().then_some(to)))
+    }
+
+    /// The call of the implementation of `name`, its result as a `to`.
+    fn implementation_call(
+        &mut self,
+        name: &str,
+        to: TyId,
+        span: Span,
+        call: &mut impl FnMut(&mut Self, Option<usize>) -> hir::Expr,
+    ) -> hir::Expr {
+        self.overload_any.whole_call = Some(name.to_string());
+        let h = call(self, None);
+        self.overload_any.whole_call = None;
+        match self.cx.dynamic(to) {
+            _ if self.cx.ty.has_error(h.ty) => h,
+            Some(_) => {
+                self.overload_any.values.insert(span);
+                self.coerce(h, to)
             }
+            None => self.signature_conversion(h, to, None),
         }
-        call(self, Some(k))
     }
 
     /// The type of a call that signatures from `k` on accept, whose first one's result is a `first`:
-    /// that when the others' is the same, else `any`. `None` when no other signature accepts it.
+    /// that when the others' is the same, else an `any` that remembers it. `None` when no other signature accepts it.
     fn shared_result(
         &mut self,
         set: &Set<'_>,
@@ -108,7 +154,7 @@ impl FnCx<'_, '_> {
         match results.iter().all(|&t| t == first) {
             _ if results.is_empty() => None,
             true => Some(first),
-            false => self.any_ty(),
+            false => self.any_ty().map(|any| self.any_or(any, first)),
         }
     }
 
@@ -126,7 +172,7 @@ impl FnCx<'_, '_> {
     /// parameter's (among the conversions from `before` on), or as the type argument of a type
     /// parameter with a constraint, which an `any` always meets?
     fn any_held(&self, h: &hir::Expr, args: &[ast::Expr], before: usize) -> bool {
-        let is_arg = |span: Span| args.iter().any(|a| a.span == span);
+        let is_arg = |span: Span| args.iter().any(|a| is_value_of(a, span));
         if self.overload_any.unboxed[before..]
             .iter()
             .any(|&s| is_arg(s))
@@ -143,6 +189,30 @@ impl FnCx<'_, '_> {
         let f = self.cx.try_fn(*d);
         f.is_some_and(|f| f.generics.constraints.iter().any(Option::is_some))
             && (passed.iter()).any(|a| is_arg(a.span) && self.cx.dynamic(a.ty).is_some())
+    }
+
+    /// The value at `span` is one of [`OverloadAny::values`].
+    pub(super) fn note_overload_value(&mut self, span: Span) {
+        self.overload_any.values.insert(span);
+    }
+
+    /// Does a value stored in a variable of type `t` narrow it: is that a union, or nullable?
+    pub(super) fn narrows_when_stored(&mut self, t: TyId) -> bool {
+        self.cx.dynamic(t).is_none()
+            && (self.cx.ty.opt_payload(t).is_some() || self.cx.union_members(t).is_some())
+    }
+
+    /// `v`, stored in a place of type `to`: one of `OverloadAny::values` as the first signature's
+    /// result, where TypeScript narrows the place to that.
+    pub(super) fn stored_overload(&mut self, v: hir::Expr, to: TyId) -> hir::Expr {
+        let first = self.cx.ty.any_fallbacks.get(&v.ty).map(|&(_, t)| t);
+        let Some(first) = first.filter(|_| self.is_overload_any(&v, v.span)) else {
+            return v;
+        };
+        match self.narrows_when_stored(to) {
+            true => self.coerce(v, first),
+            false => v,
+        }
     }
 
     /// Is the `any` `recv`, whose method the call at `span` calls, one of `OverloadAny::values`? What
@@ -209,4 +279,14 @@ impl FnCx<'_, '_> {
             };
         }
     }
+}
+
+/// Is `span` that of `e`, or of the value in it that a cast (`x as any`) or parentheses only type?
+fn is_value_of(e: &ast::Expr, span: Span) -> bool {
+    use ast::ExprKind as A;
+    e.span == span
+        || match &e.kind {
+            A::Cast { expr: x, .. } | A::Paren(x) | A::NonNull(x) => is_value_of(x, span),
+            _ => false,
+        }
 }

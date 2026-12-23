@@ -18,7 +18,7 @@ use crate::hir::{self, ExprKind as H, PatKind as P, TyId, TyKind, UseMode};
 use crate::overloads::{sig_name, sig_of};
 
 /// Why each signature rejected a call (its first error, and where), in order.
-type Misfits = Vec<(String, Span)>;
+pub(super) type Misfits = Vec<(String, Span)>;
 
 impl FnCx<'_, '_> {
     /// Is the body being checked signature `name#k` of an overload set, whose calls of `name`
@@ -74,6 +74,8 @@ impl FnCx<'_, '_> {
             sigs: sigs.len(),
             args,
             typed: !type_args.is_empty(),
+            recv: None,
+            exp,
         };
         let h = self.set_call(set, span, |s, k| match k {
             Some(k) => s.named_call(&sigs[k], type_args, args, exp, span),
@@ -214,6 +216,8 @@ impl FnCx<'_, '_> {
             sigs: sigs.len(),
             args,
             typed: !type_args.is_empty(),
+            recv: Some(recv.ty),
+            exp,
         };
         Ok(self.set_call(set, span, |s, k| {
             let (name, exp) = k.map_or((prop, None), |k| (&sigs[k], exp));
@@ -258,6 +262,8 @@ impl FnCx<'_, '_> {
             sigs: sigs.len(),
             args,
             typed: !type_args.is_empty(),
+            recv: None,
+            exp,
         };
         Some(self.set_call(set, span, |s, k| {
             let (name, exp) = k.map_or((prop, None), |k| (&sigs[k], exp));
@@ -389,6 +395,19 @@ impl FnCx<'_, '_> {
         self.flow_into(&h, site);
         if self.cx.dynamic(h.ty).is_some() && self.cx.dynamic(ret).is_none() {
             return self.cast_dynamic(h, ret);
+        }
+        // A promise of an `any` as one of a type: the same promise, whose value is checked when it
+        // comes. Awaiting it would settle the call later than Node does.
+        let promised = |s: &Self, t| {
+            s.cx.ty
+                .promise_payload(t)
+                .map(|v| s.cx.dynamic(v).is_some())
+        };
+        if promised(self, h.ty) == Some(true) && promised(self, ret) == Some(false) {
+            if let Some(any) = self.any_ty() {
+                let h = self.coerce(h, any);
+                return self.cast_dynamic(h, ret);
+            }
         }
         match self.try_coerce_clean(h, ret) {
             Ok(h) => h,

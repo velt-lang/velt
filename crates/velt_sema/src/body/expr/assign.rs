@@ -455,6 +455,7 @@ impl FnCx<'_, '_> {
                     };
                     let v = s.expr(value, Some(s.store_hint(&place, None, value)), want);
                     let v = s.void_store(&place, v);
+                    let v = s.stored_overload(v, lty);
                     // A local declared from a literal takes the type of what it is assigned
                     // (`literal_locals`); other places are a typed position.
                     if s.literal_assign(&place, &v) {

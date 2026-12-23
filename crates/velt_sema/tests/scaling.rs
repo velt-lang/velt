@@ -19,6 +19,8 @@ mod locked_generators;
 mod many_loops;
 #[path = "scaling/or_any.rs"]
 mod or_any;
+#[path = "scaling/overload_any.rs"]
+mod overload_any;
 #[path = "scaling/part_access.rs"]
 mod part_access;
 #[path = "scaling/promise_tuples.rs"]

@@ -109,6 +109,9 @@ pub(crate) struct Node {
     walked: Vec<Span>,
     /// Those passed on: a standard library class or a promise converts.
     passed: Vec<Span>,
+    /// Calls in an array literal passed to a method of `Promise`, for that literal's `passed`: a
+    /// promise held in an `any` is not waited for yet (#3425).
+    promises: Vec<Span>,
     /// The receiver of a method in [`NOT_THROUGH_ANY`]: an array converts.
     receiver: Option<Span>,
     /// It has an operand of such a type.
@@ -181,6 +184,13 @@ impl FnCx<'_, '_> {
         self.any_uses.seen = self.any_uses.seen.min(self.cx.diags.len());
         self.any_errors();
         let decided = &self.any_uses.decided;
+        let mut always = always;
+        let promises = &self.any_uses.node.promises;
+        always.passed.extend(
+            promises
+                .iter()
+                .filter(|p| span.file == p.file && span.lo <= p.lo && p.hi <= span.hi),
+        );
         let node = Node {
             converts: !decided.is_empty() && decided.contains(&span),
             ..always
@@ -508,6 +518,9 @@ pub(super) fn always_converted(e: &ast::Expr) -> Node {
             match &callee.kind {
                 E::Member { object, prop, .. } => {
                     let name = prop.name.as_str();
+                    if matches!(&object.kind, E::Ident(id) if id.name == "Promise") {
+                        node.promises = listed_calls(args);
+                    }
                     node.receiver = (NOT_THROUGH_ANY.contains(&name)).then_some(object.span);
                 }
                 // A function of the program's takes an `any` where it says so.
@@ -517,6 +530,16 @@ pub(super) fn always_converted(e: &ast::Expr) -> Node {
         _ => {}
     }
     node
+}
+
+/// The calls that are elements of the array literals in `args`.
+fn listed_calls(args: &[ast::Expr]) -> Vec<Span> {
+    let lists = args.iter().filter_map(|a| match &a.kind {
+        E::Array(es) => Some(es),
+        _ => None,
+    });
+    let calls = lists.flatten().filter(|e| matches!(e.kind, E::Call { .. }));
+    calls.map(|e| e.span).collect()
 }
 
 impl Node {

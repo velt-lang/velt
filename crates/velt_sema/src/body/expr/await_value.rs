@@ -36,6 +36,10 @@ impl FnCx<'_, '_> {
         let Some(defs) = self.cx.any else {
             return h;
         };
+        // One that remembers a type gives an `any` that remembers what that one's `await` does.
+        let known = self.cx.ty.any_fallbacks.get(&h.ty).map(|&(_, t)| t);
+        let known = known.map(|t| self.cx.ty.promise_payload(t).unwrap_or(t));
+        let overloaded = known.is_some() && self.is_overload_any(&h, span);
         let unknown = self.cx.ty.intern(TyKind::Dyn(defs.unknown, vec![]));
         let x = match self.coerce_dynamic(h, unknown, false) {
             Ok(x) | Err(x) => x,
@@ -56,6 +60,16 @@ impl FnCx<'_, '_> {
             }
             _ => v,
         };
+        let v = match known {
+            Some(t) if d == Dynamic::Any => {
+                let ty = self.any_or(v.ty, t);
+                hir::Expr { ty, ..v }
+            }
+            _ => v,
+        };
+        if overloaded {
+            self.note_overload_value(v.span);
+        }
         let vty = v.ty;
         let stmts = vec![
             hir::Stmt {
