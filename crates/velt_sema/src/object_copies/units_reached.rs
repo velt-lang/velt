@@ -92,16 +92,20 @@ pub(super) fn drop_unreached(cx: &mut Ctx, c: &mut Copies) {
 pub(crate) fn copies_or_freezes(cx: &mut Ctx) -> bool {
     let r = reached(cx);
     let c = &cx.object_copies;
-    let loses = |v: &super::ViewCast| v.lost.as_ref().is_some_and(|l| !l.is_empty());
-    let Some(r) = r else {
-        return !c.copies.is_empty() || !c.frozen.is_empty() || c.view_casts.iter().any(loses);
+    // What std recorded where the program doesn't reach is not the program's.
+    let mine = |k: usize, i: usize, s: Span| {
+        (r.as_ref()).is_none_or(|r| i >= r.std_len(cx, k) || r.keeps(s))
     };
-    let n = |k: usize| r.std_len(cx, k);
-    if (c.view_casts.iter().enumerate()).any(|(i, v)| loses(v) && (i >= n(6) || r.keeps(v.span))) {
+    if (c.copies.iter().enumerate()).any(|(i, x)| mine(0, i, x.span))
+        || (c.frozen.iter().enumerate()).any(|(i, x)| mine(7, i, x.span))
+    {
         return true;
     }
-    (c.copies.iter().enumerate()).any(|(i, x)| i >= n(0) || r.keeps(x.span))
-        || (c.frozen.iter().enumerate()).any(|(i, x)| i >= n(7) || r.keeps(x.span))
+    let casts: Vec<super::ViewCast> = (c.view_casts.iter().enumerate())
+        .filter(|(i, v)| mine(6, *i, v.span))
+        .map(|(_, v)| v.clone())
+        .collect();
+    casts.iter().any(|v| super::view_spreads::loses(cx, v))
 }
 
 /// In the app's stage of a check by units, or once std's bodies are checked in a check of both

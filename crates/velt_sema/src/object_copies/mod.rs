@@ -380,7 +380,9 @@ pub(crate) fn check(cx: &mut Ctx) {
         true => CopyFlow::new(cx, &spans),
         false => CopyFlow::none(),
     };
-    let (spread_into, derived, spread_over) = derived::derived_targets(cx, &copies, &spreads);
+    let lost = derived::lost_of(cx, &copies);
+    let (spread_into, derived, spread_over) =
+        derived::derived_targets(cx, &copies, &lost, &spreads);
     let looks = Dynamic {
         seen: &seen,
         derived,
@@ -454,6 +456,25 @@ pub(crate) fn check(cx: &mut Ctx) {
             }
         }
     }
+    view_spreads::copies_seen_through_views(
+        cx,
+        (&copies, &mut flagged),
+        &view_casts,
+        &mut viewed,
+        (&generic, &views),
+    );
+    if !viewed.is_empty() {
+        let done = crate::object_views::convert_to_views(cx, &viewed);
+        view_casts.extend(view_spreads::made(cx, &viewed, &done));
+        // A conversion left a copy (no literal found for it) stays the error it was.
+        for (c, why) in (viewed.iter()).filter(|(c, _)| !done.contains(&(c.span, c.to))) {
+            match *why {
+                Why::Write(w) => report_write(cx, c, w),
+                Why::Seen(t, span, how) => report_seen(cx, c, t, span, how, &in_keys),
+                Why::Viewed => view_spreads::stays_copy(&copies, &mut flagged, c),
+            }
+        }
+    }
     // The object literals copies were spread into, where the program looks at one.
     // A spread whose literal declares a field the copy left out (read there, it shows the copy).
     for (ci, c) in copies.iter().enumerate() {
@@ -463,27 +484,6 @@ pub(crate) fn check(cx: &mut Ctx) {
         }
     }
     derived::report_looks(cx, &copies, &flagged, &spread_into, &seen, &in_keys, &looks);
-    if !viewed.is_empty() {
-        let done = crate::object_views::convert_to_views(cx, &viewed);
-        for (c, _) in viewed.iter().filter(|v| done.contains(&(v.0.span, v.0.to))) {
-            view_casts.push(ViewCast {
-                span: c.span,
-                from: c.from,
-                to: c.to,
-                lost: Some(derived::lost_fields(cx, c)),
-            });
-        }
-        // A conversion left a copy (no literal found for it) stays the error it was.
-        for (c, why) in viewed
-            .iter()
-            .filter(|(c, _)| !done.contains(&(c.span, c.to)))
-        {
-            match *why {
-                Why::Write(w) => report_write(cx, c, w),
-                Why::Seen(t, span, how) => report_seen(cx, c, t, span, how, &in_keys),
-            }
-        }
-    }
     crate::object_views::check_frozen_dynamic(cx, &seen, &frozen_writes, &view_casts);
     crate::object_views::check_frozen(cx, &frozen, &seen, &frozen_writes, &defines);
     crate::object_views::check_record_sources(cx, &copies, &view_casts);
@@ -491,7 +491,13 @@ pub(crate) fn check(cx: &mut Ctx) {
         into: &spreads,
         generic: &generic,
     };
-    view_spreads::check(cx, view_casts, &spread, (&seen, &in_keys), &looks);
+    view_spreads::check(
+        cx,
+        (view_casts, &copies),
+        &spread,
+        (&seen, &in_keys),
+        &looks,
+    );
     if !strict.is_empty() {
         mark_proxy_only(cx, &strict);
     }

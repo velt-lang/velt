@@ -17,6 +17,8 @@ use crate::visit::{self, VisitMut};
 pub(crate) enum Why<'w> {
     Write(&'w Write),
     Seen(TyId, Span, Seen),
+    /// Its objects are seen as another type through a view (`object_copies::view_spreads`).
+    Viewed,
 }
 
 /// Make the conversions `viewed` conversions through `any`, each of the object its fields were
