@@ -157,6 +157,10 @@ function pick(x: i32): i32 {
   }
 }
 
+function either(a: boolean, b: boolean, c: boolean): boolean {
+  return a !== b || c;
+}
+
 @gpu
 function bits(o: i32[], u: u32[], a: readonly i32[], b: readonly u32[], @index i: u32): void {
   const x = a[i];
@@ -169,7 +173,9 @@ function bits(o: i32[], u: u32[], a: readonly i32[], b: readonly u32[], @index i
   o[k + 4] = -x + (LOW - 1) + (x < 0 ? -LOW : NEG[n & 3]);
   o[k + 5] = (n as i32) * -3 - -7;
   o[k + 6] = (x === LOW || !(x > 5)) !== (n > 9) ? 1 : 0;
-  o[k + 7] = NEG[0] + NEG[3];
+  // A `<` and a later `>` in one list, which WGSL would read as `a<b, c>`.
+  o[k + 7] = (either(x < 3, n > 9, x < 5) ? 16 : 0) + ((x > 1 ? n < 7 : x > -5) as i32) * 32;
+  o[k + 7] += NEG[0] + NEG[3];
   o[k + 7] += (LOW < b.length ? 1 : 0) + (-1 as i32 >= b.length ? 2 : 0) + (3 > a.length ? 4 : 0);
   u[k] = (n << n) | (n >> 35);
   u[k + 1] = n >>> 1 ^ (n >>> n);
