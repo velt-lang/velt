@@ -380,6 +380,7 @@ impl FnCx<'_, '_> {
             type_args,
             fields: hs,
             converted: hir::Conversion::No,
+            spread: None,
         };
         self.mk(kind, ty, span)
     }
@@ -640,6 +641,7 @@ impl FnCx<'_, '_> {
             type_args,
             fields: hs,
             converted: hir::Conversion::No,
+            spread: None,
         };
         self.mk(kind, ty, span)
     }
