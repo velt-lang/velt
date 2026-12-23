@@ -6,6 +6,10 @@
 //! methods a call through a slot may pick, and the program's function values a call through a
 //! function value may run (`targets`); what each returns is found once per check, a recursive
 //! call returning nothing more.
+//!
+//! A function the app declares is a root too where its value is taken (`tag as any`): a property
+//! the program gives one (`(tag as any).hits = 1`) is kept for the function, once for the
+//! process in Node, and by each worker for its own copies (#5423).
 
 use std::rc::Rc;
 
@@ -14,7 +18,7 @@ use rustc_hash::FxHashMap;
 use crate::ctx::Ctx;
 use crate::hir::{
     Block, Callee, Def, DefId, Expr, ExprKind as E, FnDef, LocalDef, LocalId, Stmt, StmtKind as S,
-    TyKind, UseMode,
+    TyId, TyKind, UseMode,
 };
 use crate::visit::VisitMut;
 use crate::WorkerClass;
@@ -46,6 +50,28 @@ pub(super) fn app_slot(cx: &Ctx, d: DefId) -> bool {
             && g.name != velt_syntax::ast::IMPORT_META
             && (cx.modules.get(g.module)).is_some_and(|m| m.worker_class == WorkerClass::App)
     })
+}
+
+/// Is `d` a declared function whose properties are the app's state? One of the app's or of a
+/// `workers.process` module, whose variables alone every worker shares.
+pub(crate) fn app_props(cx: &Ctx, d: DefId) -> bool {
+    let class = cx.try_fn(d).map(|i| cx.modules[i.module].worker_class);
+    matches!(class, Some(WorkerClass::App | WorkerClass::Process))
+}
+
+/// The name, type and declaration of root `d` (a variable, or a function's value).
+fn root_of(cx: &mut Ctx, d: DefId) -> Option<(String, TyId, velt_common::Span)> {
+    if let Some(g) = cx.global(d) {
+        return Some((g.name.clone(), g.ty, g.src.span));
+    }
+    let i = cx.try_fn(d)?;
+    let name = i.name.rsplit("::").next().unwrap_or(&i.name).to_string();
+    let span = i.name_span;
+    let params = match &cx.defs[d.0 as usize] {
+        Some(Def::Fn(f)) => f.params.iter().map(|p| p.ty).collect(),
+        _ => vec![],
+    };
+    Some((name, super::call_sites::fn_value_type(cx, d, params), span))
 }
 
 /// Is `d` a function of the app's code (its module of class `App`: the program's, or of a
@@ -99,19 +125,21 @@ pub(super) fn rooted(cx: &mut Ctx, f: &FnDef, lits: &Rc<Literals>, rets: &mut Re
         roots: FxHashMap::default(),
     };
     for (d, direct) in slots {
-        let Some(g) = cx.global(d) else { continue };
+        let Some((name, ty, span)) = root_of(cx, d) else {
+            continue;
+        };
         let local = LocalId(out.copy.body.locals.len() as u32);
         out.copy.body.locals.push(LocalDef {
-            name: g.name.clone(),
-            ty: g.ty,
+            name,
+            ty,
             mutable: true,
             boxed: false,
             weak: false,
             cursor: false,
-            span: g.src.span,
+            span,
         });
         out.slots.push((d, local));
-        out.roots.insert(local, (Root { local, ty: g.ty }, direct));
+        out.roots.insert(local, (Root { local, ty }, direct));
     }
     out
 }
@@ -193,6 +221,9 @@ impl VisitMut for AsRoots<'_, '_> {
             E::Global(d) if app_slot(self.cx, *d) => {
                 e.kind = E::Local(self.local((*d, true)), UseMode::Borrow);
             }
+            E::FnRef(d, _) if app_props(self.cx, *d) => {
+                e.kind = E::Local(self.local((*d, true)), UseMode::Borrow);
+            }
             E::Call { callee, args } => {
                 let mut fns = call_targets(self.cx, self.lits, callee, args);
                 // `p.then(f)` is a promise of what `f` returns.
@@ -207,7 +238,7 @@ impl VisitMut for AsRoots<'_, '_> {
                     .into_iter()
                     .find_map(|g| returned(self.cx, g, self.lits, self.rets).first().copied());
                 let Some(slot) = slot else { return };
-                let Some(ty) = self.cx.global(slot.0).map(|g| g.ty) else {
+                let Some((_, ty, _)) = root_of(self.cx, slot.0) else {
                     return;
                 };
                 let local = self.local(slot);

@@ -154,8 +154,15 @@ pub(super) fn check_crossing_callbacks(cx: &mut Ctx, g: &Graph, flags: &[u8]) ->
         .filter(|(c, ..)| matches!(&cx.defs[c.0 as usize], Some(Def::Fn(f)) if f.is_async))
         .map(|(c, ..)| *c)
         .collect();
+    // An async closure an installed value reaches stays on its task (`Boundary::Install` is no
+    // crossing for what the value holds), so [`super`] reports nothing for it.
+    let kept: FxHashSet<DefId> = (reached.iter())
+        .filter(|(c, _, w)| w.boundary == Boundary::Install && requests.contains(c))
+        .map(|(c, ..)| *c)
+        .filter(|c| (g.ids.get(&Node::Lit(*c))).is_some_and(|&n| flags[n] & CROSSES == 0))
+        .collect();
     // What a task's own async closure assigns is reported as its capture by [`super`].
-    let by_tasks: FxHashSet<(velt_common::FileId, u32)> = (requests.iter())
+    let by_tasks: FxHashSet<(velt_common::FileId, u32)> = (requests.difference(&kept))
         .flat_map(|c| cx.fn_info(*c).mutated_captures.iter())
         .map(|(_, at)| (at.file, at.lo))
         .collect();
@@ -169,7 +176,8 @@ pub(super) fn check_crossing_callbacks(cx: &mut Ctx, g: &Graph, flags: &[u8]) ->
         }
         // A task's closure (and a crossing one) assigning what it captured is reported by
         // [`super`]; one it makes doing so is reported here.
-        let nested_only = f.is_async || f.is_generator || crossing.contains(&c);
+        let nested_only =
+            ((f.is_async || f.is_generator) && !kept.contains(&c)) || crossing.contains(&c);
         for (cap, at) in assigned_captures(cx, f, nested_only) {
             // A variable of the request's own closure (or of a closure it makes) is the
             // request's own.
@@ -189,11 +197,13 @@ pub(super) fn check_crossing_callbacks(cx: &mut Ctx, g: &Graph, flags: &[u8]) ->
     // Only what a standard-library function runs on other threads (out of sight), or what a channel
     // hands to another task; a closure the program spawns itself runs on its own copy
     // (https://veltlang.com/docs/reference/async/), and a promise it settles may be awaited here.
-    // A channel hands it to another task as well (#2772).
+    // A channel hands it to another task as well (#2772). Each worker runs its own copy of what is
+    // installed on the workers (#5224).
     found.retain(|x| {
-        (x.2.in_library && x.2.boundary == Boundary::Spawn) || x.2.boundary == Boundary::Channel
+        (x.2.in_library && x.2.boundary == Boundary::Spawn)
+            || matches!(x.2.boundary, Boundary::Channel | Boundary::Install)
     });
-    let reported: FxHashSet<DefId> = found.iter().map(|x| x.0).collect();
+    let mut reported: FxHashSet<DefId> = FxHashSet::default();
     for (c, ty, w, cap, name, cap_ty, at) in found {
         // The closure making the assigning one runs on the other thread itself: no call to show.
         let call = if requests.contains(&c) || crossing.contains(&c) {
@@ -204,6 +214,12 @@ pub(super) fn check_crossing_callbacks(cx: &mut Ctx, g: &Graph, flags: &[u8]) ->
         // A call the compiler made (a callback adapter's hidden `#callback1`) is not the user's:
         // the function itself is reported.
         let call = call.filter(|(callee, _)| !callee.starts_with('#'));
+        // An installed value only holds it: whether the workers' code may call it is known once
+        // the functions that code runs are (`super::worker_held`).
+        if call.is_none() && w.boundary == Boundary::Install {
+            continue;
+        }
+        reported.insert(c);
         let init = declaration(cx, g, c, cap);
         report(cx, &name, cap_ty, at, call, init, w);
     }
@@ -251,7 +267,7 @@ fn in_library(cx: &Ctx, d: DefId) -> bool {
 /// May a closure literal of type `lit` be a function value of type `f`? As
 /// [`types::may_be`], and in the direction values flow: a closure returning nothing is never
 /// called where a value is expected (`() => void` is not a `() => string`; the reverse is, #776).
-fn fits(cx: &Ctx, lit: TyId, f: TyId) -> bool {
+pub(super) fn fits(cx: &Ctx, lit: TyId, f: TyId) -> bool {
     let unit = |t: TyId| matches!(cx.ty.kind(t), TyKind::FnPtr { ret, .. } if cx.ty.kind(*ret) == &TyKind::Unit);
     types::may_be(cx, lit, f) && (!unit(lit) || unit(f))
 }

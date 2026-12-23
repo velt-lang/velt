@@ -1,0 +1,59 @@
+// check: no leaks
+// check: also with VELT_THREADS=4
+// What installed code does to a declared function's properties where the compiler doesn't see
+// which function it is (#5423): a write, a delete or a definition in a worker is a `TypeError`, and
+// so is reading one the program changed after the install. One it set before is read as it was.
+import { installOnWorkers } from "velt/task";
+
+function tag() {}
+
+function kept() {}
+
+class Holder {
+  f: () => void = tag;
+  k: () => void = kept;
+}
+
+(tag as any).old = 1;
+(kept as any).title = "kept";
+
+async function main() {
+  const inst = installOnWorkers(async (): Promise<string[]> => {
+    const h = new Holder();
+    const f = h.f as any;
+    const out: string[] = [];
+    try {
+      f.hits = 2;
+      out.push("wrote");
+    } catch (e) {
+      out.push(`${e}`);
+    }
+    try {
+      delete f.old;
+      out.push("deleted");
+    } catch (e) {
+      out.push(`${e}`);
+    }
+    try {
+      out.push(`read ${f.late}`);
+    } catch (e) {
+      out.push(`${e}`);
+    }
+    try {
+      f.late();
+      out.push("called");
+    } catch (e) {
+      out.push(`${e}`);
+    }
+    out.push(`${f.old} ${(h.k as any).title} ${Object.keys(h.k as any).join()}`);
+    return out;
+  });
+  (new Holder().f as any).late = 5;
+  const lines = await inst.spawnOn(0, async (g: () => Promise<string[]>) => await g());
+  for (const line of lines) {
+    console.log(line);
+  }
+  console.log((tag as any).hits, (tag as any).old, (tag as any).late);
+}
+
+await main();

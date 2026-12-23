@@ -385,7 +385,28 @@ reaches it through one of the places above, never through a runtime hook of its 
 - **Changes lost to a copy are errors.** A sync closure that changes what it captured and is sent
   to another task on a channel would run on a copy, so it is an error, as for an async closure,
   and a library's spawn is checked the same way. A closure the program spawns itself runs on its
-  own copy and may change it.
+  own copy and may change it. What is installed on the workers is checked further (#5224,
+  #5423): a function value that code calls may be any function of its type the program keeps in
+  a field, an array, a map or a module variable, so one of those that changes what it captured
+  is an error too (`ownership/local_async/worker_held.rs`). A call in a library's code runs only
+  the program's functions that got to the library: a function type one fits is held by the type
+  of what the workers' code gives a library or returns, of a library's module variable that code
+  reads (`main` may have left it there before the install), or of an installed value; `any` and
+  `unknown` hold every function (`library_holds.rs`); inside std's own types, and captured by a
+  library's closure, one holds what the program or a package converts to it somewhere, a type
+  parameter the type arguments they name, and a promise's `unknown` error what they throw. It also
+  takes some code of the program, `main` included, that gives a library something that can hold
+  the function. A function that changes what it captured and that nothing on the workers can call
+  is no error. A method of an installed object that changes a module variable is an error like a
+  function's.
+- **Properties of the app's functions** (`(tag as any).hits = 1`) are one per process in Node, and
+  one copy per worker here (#5423). A change by code on the workers, or by the program after the
+  install when that code reads the function as a dynamic value, is an error, as a change of a
+  module variable is (`worker_roots.rs`). Where sema sees no function (one held as `any` that it
+  can't follow), the worker stops: a write there throws a `TypeError` that names the property, and
+  so does a read of one the program changed after the install
+  (`std/lang/hooks/fn_props_late.velt`). Functions of packages and of `workers.perWorker` modules
+  are left alone.
 - **Async closures** that may reach another thread copy what they capture per call (deep copies
   of shared captures), since an HTTP handler runs them concurrently. A capture owning a resource
   without `clone()` is shared with the call instead; such a capture still referenced by the

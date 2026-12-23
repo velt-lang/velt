@@ -141,6 +141,7 @@ function snapshot(desc: usize, copy: usize, p: usize): void {
     addressCall3(copy, s, p, n as usize);
   }
   fi.copyIdentities(processIdsField(), atomicAddress(ib.SNAP_IDS), propsField());
+  fi.snapshotTaken();
   hookCall("xfer_end");
   ib.SNAP_DESC.store(desc as u64, "relaxed");
   ib.SNAP_COPY.store(copy as u64, "relaxed");

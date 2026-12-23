@@ -14,15 +14,21 @@ use crate::hir::{Block, Callee, Def, DefId, Expr, ExprKind as E, LocalId, Stmt, 
 use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::graph::{Boundary, Graph, Node, To};
+use super::library_holds::given;
 use super::why::Why;
-use super::{Crossing, Propagation, CROSSES};
+use super::{Crossing, Propagation, ValueInstall, CROSSES};
 
-/// The program's functions installed so.
-pub(super) fn named_installs(cx: &Ctx, g: &Graph, p: &Propagation) -> Vec<Crossing> {
+/// The program's functions installed so, and the calls that install a value.
+pub(super) fn named_installs(
+    cx: &Ctx,
+    g: &Graph,
+    p: &Propagation,
+) -> (Vec<Crossing>, Vec<ValueInstall>) {
     let install = |w: &Option<Why>| w.is_some_and(|w| w.boundary == Boundary::Install);
     if !p.why.iter().any(install) {
-        return vec![];
+        return (vec![], vec![]);
     }
+    let mut calls: Vec<ValueInstall> = vec![];
     let mut out: Vec<Crossing> = vec![];
     let mut add = |closure: DefId, at: Span| {
         let mut known = cx.crossing_callbacks.iter().chain(&out);
@@ -33,6 +39,7 @@ pub(super) fn named_installs(cx: &Ctx, g: &Graph, p: &Propagation) -> Vec<Crossi
                 label: "is installed on the workers here".to_string(),
                 made_dyn: None,
                 installed: true,
+                held: None,
             });
         }
     };
@@ -60,19 +67,28 @@ pub(super) fn named_installs(cx: &Ctx, g: &Graph, p: &Propagation) -> Vec<Crossi
         let Some(init) = initializer(cx, d) else {
             continue;
         };
-        installs(cx, g, p, |v| walk::expr(init, v), None, &mut add);
+        let at = installs(cx, g, p, |v| walk::expr(init, v), None, &mut add);
+        calls.extend(at);
     }
     for d in cx.unit_fns() {
         if let (false, Some(Def::Fn(f))) = (library(d), &cx.defs[d.0 as usize]) {
             let b = &f.body.block;
-            installs(cx, g, p, |v| walk::block(b, v), Some(b), &mut add);
+            let at = installs(cx, g, p, |v| walk::block(b, v), Some(b), &mut add);
+            calls.extend(at);
         }
     }
-    out
+    let known: FxHashSet<Span> = (cx.crossing_callbacks.iter().chain(&out))
+        .filter(|x| x.installed)
+        .map(|x| x.at)
+        .collect();
+    calls
+        .iter_mut()
+        .for_each(|c| c.object = !known.contains(&c.at));
+    (out, calls)
 }
 
 /// Adds the functions given to the installing calls that `code` walks over, in function body `body`
-/// (none: in an initializer), with where they are installed.
+/// (none: in an initializer), with where they are installed; the calls.
 fn installs(
     cx: &Ctx,
     g: &Graph,
@@ -80,7 +96,7 @@ fn installs(
     code: impl FnOnce(&mut Calls),
     body: Option<&Block>,
     add: &mut impl FnMut(DefId, Span),
-) {
+) -> Vec<ValueInstall> {
     let mut calls = Calls {
         cx,
         g,
@@ -88,6 +104,16 @@ fn installs(
         at: vec![],
     };
     code(&mut calls);
+    let value = |(at, args): &(Span, Vec<Expr>)| {
+        let mut types = vec![];
+        args.iter().for_each(|a| given(a, &mut types));
+        ValueInstall {
+            at: *at,
+            types,
+            object: true,
+        }
+    };
+    let made = calls.at.iter().map(value).collect();
     for (at, args) in calls.at {
         let mut fns = Fns {
             cx,
@@ -97,6 +123,7 @@ fn installs(
         fns.values(&args, body);
         fns.out.into_iter().for_each(|f| add(f, at));
     }
+    made
 }
 
 /// The initializer of module variable or constant `d`.

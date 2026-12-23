@@ -7,8 +7,8 @@ use super::any::{TAG_NUMBER, TAG_STRING};
 use super::any_member::{NullKey, ST_OK};
 use super::any_proxy::ProxyKey;
 use super::any_set::{
-    SLOT_SET, SLOT_SET_INDEX, ST_FN_GETTER_ONLY, ST_FN_READ_ONLY, ST_FN_REDEFINE, ST_FROZEN,
-    ST_MISSING,
+    SLOT_SET, SLOT_SET_INDEX, ST_FN_GETTER_ONLY, ST_FN_IN_WORKER, ST_FN_READ_ONLY, ST_FN_REDEFINE,
+    ST_FROZEN, ST_MISSING,
 };
 use super::operand::proj;
 use super::{cint, FnLower};
@@ -183,8 +183,9 @@ impl FnLower<'_, '_> {
             self.frozen_key_fault(k);
             self.switch_to(rest);
         }
-        // A function's property `Object.defineProperty` made refused the write (any_fn_props.rs).
-        if let (Some(k), true) = (k, self.added_props()) {
+        // A function's property refused the write: one `Object.defineProperty` made, or one of the
+        // app's in a worker (any_fn_props.rs).
+        if let (Some(k), true) = (k, self.added_props() || self.installs_values()) {
             self.fn_prop_refused(&st, k);
         }
         let missing = self.rvalue_temp(
@@ -233,8 +234,23 @@ impl FnLower<'_, '_> {
                 " of function which has only a getter",
             ),
             (ST_FN_REDEFINE, "Cannot redefine property: ", ""),
+            (
+                ST_FN_IN_WORKER,
+                "Cannot set property '",
+                "' of a function in a worker: each worker has its own copy of it",
+            ),
         ];
+        // The last is of a program that installs values on the workers, the others of one that
+        // defines properties.
+        let (defines, installs) = (self.added_props(), self.installs_values());
         for (status, before, after) in refusals {
+            let wanted = match status {
+                ST_FN_IN_WORKER => installs,
+                _ => defines,
+            };
+            if !wanted {
+                continue;
+            }
             let is = self.rvalue_temp(
                 Ty::Bool,
                 Rvalue::Binary(BinOp::Eq, st.clone(), cint(status, Ty::U8)),

@@ -139,7 +139,7 @@ impl FnLower<'_, '_> {
         if let Some((text, thrown)) = not_fn {
             let nf = self.rvalue_temp(
                 Ty::Bool,
-                Rvalue::Binary(BinOp::Eq, st, super::cint(ST_NOT_FN, Ty::U8)),
+                Rvalue::Binary(BinOp::Eq, st.clone(), super::cint(ST_NOT_FN, Ty::U8)),
             );
             let (yes, no) = (self.new_block(), self.new_block());
             self.branch(nf, yes, no);
@@ -154,6 +154,9 @@ impl FnLower<'_, '_> {
             self.switch_to(no);
         }
         let (before, key, after) = unsupported;
+        if let Some(k) = key {
+            self.fn_changed_check(&st, k);
+        }
         match key {
             Some(k) => self.panic_with_key(before, k, after),
             None => self.panic_msg(&format!("{before}{after}")),

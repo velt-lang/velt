@@ -225,6 +225,7 @@ impl<'m> Ctx<'m> {
             reported_mutations: vec![],
             in_shared: vec![],
             crossing_callbacks: vec![],
+            value_installs: vec![],
             ide: None,
             recovered: FxHashMap::default(),
             poisoned: FxHashSet::default(),
