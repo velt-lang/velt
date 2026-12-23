@@ -5,6 +5,7 @@
 use velt_common::Diagnostic;
 use velt_syntax::ast;
 
+use super::arrow_constants::{self, Cycle};
 use super::{literal_locals, recheck, recursion, FnCx, Frame, LocalKind, Want};
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind, FnSource, RetSource};
@@ -174,6 +175,11 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
                 }
                 return;
             }
+            // An arrow says its type, or that of a constant on the way (`arrow_constants`).
+            if cx.fn_value_depth > 0 && arrow_constants::typed_cycle(cx, d) {
+                return;
+            }
+            let Some(g) = cx.global(d) else { return };
             let span = g.span;
             // The function bodies being checked lead from the initializer back to the constant.
             let chain: Vec<String> = (cx.checking.iter())
@@ -186,13 +192,13 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
             // Also through the functions a closure calls (`closure_error`): they run with it (#3310).
             if cx.fn_value_depth > 0 {
                 let (name, how) = (g.name.clone(), if chain.is_empty() { "" } else { &through });
-                cx.error(
-                    Diagnostic::error(
-                        format!("type annotation needed for `{name}`: a closure in its initializer uses it{how}"),
-                        span,
-                    )
-                    .with_note(format!("write its type, e.g. `const {name}: T = …`")),
-                );
+                let err = Diagnostic::error(
+                    format!("type annotation needed for `{name}`: a closure in its initializer uses it{how}"),
+                    span,
+                )
+                .with_note(format!("write its type, e.g. `const {name}: T = …`"));
+                (cx.const_cycles.entry(d)).or_insert_with(|| Cycle::Untyped(err.clone()));
+                cx.error(err);
                 cx.global_cycles += 1;
                 return;
             }
@@ -208,16 +214,22 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
             cx.global_cycles += 1;
             return;
         }
+        BodyState::Unchecked if arrow_constants::known_unchecked(cx, d) => return,
         BodyState::Unchecked => {}
     }
     let (module, qual, owner, mutable) = (g.module, g.qual_name.clone(), g.src.owner, g.mutable);
     // A `const` kept in module state from the start (`module_chunks`), like a `let`.
     let kept = g.stored;
     let (ann, init_expr, decl_span) = (g.src.ann, g.src.init, g.src.span);
+    // Checked again with the type its arrow says (`arrow_constants`).
+    let of_arrow = matches!(cx.const_cycles.get(&d), Some(Cycle::Typed));
+    let of_arrow = (init_expr.filter(|_| of_arrow)).and_then(arrow_constants::written_type);
+    let ann = ann.or(of_arrow.as_ref());
     set_global_state(cx, d, BodyState::InProgress);
     cx.literal_hosts.in_constants += 1;
     let depth = std::mem::take(&mut cx.fn_value_depth);
     let saved = std::mem::take(&mut cx.display_params);
+    cx.const_chain.push(d);
     let mark = recheck::Mark::here(cx);
     let mut fcx = detached(cx, module, &[]);
     fcx.fn_name = qual;
@@ -284,6 +296,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     };
     let any_found = std::mem::take(&mut fcx.any_uses.found);
     cx.fn_value_depth = depth;
+    cx.const_chain.pop();
     // Checked again with the uses of an `any` it found that take another type (`any_fallback`).
     if !any_found.is_empty() {
         cx.any_uses_found.insert(d, any_found);
@@ -294,6 +307,30 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
             cx.literal_hosts.in_constants -= 1;
             set_global_state(cx, d, BodyState::Unchecked);
             return ensure_global(cx, d);
+        }
+    }
+    let again = match cx.const_cycles.get(&d) {
+        Some(Cycle::Typed) => ann.is_none(),
+        Some(Cycle::Again) => true,
+        _ => false,
+    };
+    if again {
+        if matches!(cx.const_cycles.get(&d), Some(Cycle::Again)) {
+            cx.const_cycles.remove(&d);
+        }
+        mark.rollback(cx);
+        cx.display_params = saved;
+        cx.literal_hosts.in_constants -= 1;
+        set_global_state(cx, d, BodyState::Unchecked);
+        return ensure_global(cx, d);
+    }
+    if let Some(Cycle::Untyped(err)) = cx.const_cycles.remove(&d) {
+        // The check that found it may have been one on trial.
+        if !cx.diags[mark.lens().diags()..]
+            .iter()
+            .any(|x| x.message == err.message)
+        {
+            cx.error(err);
         }
     }
     let ty = ann.or(init.as_ref().map(|i| i.ty)).unwrap_or(cx.ty.error);

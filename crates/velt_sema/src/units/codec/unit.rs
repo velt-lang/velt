@@ -146,7 +146,7 @@ unit_fields! {
         narrowed_fields, query_locals, checking_unused_aliases, shaping,
         assigned_objects, unset_fields, ctor_this_calls, replaced_unions, module_slots, global_cycles,
         fn_value_depth,
-        typing_globals, display_params, dropped_closures, frozen_elems,
+        typing_globals, const_chain, const_cycles, display_params, dropped_closures, frozen_elems,
         literal_hosts, literal_display,
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
         in_shared, crossing_callbacks, matching_context, checking, ret_checks, overridden,

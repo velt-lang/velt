@@ -39,6 +39,7 @@ mod any_cases;
 pub(crate) mod any_fallback;
 mod any_loops;
 mod any_take;
+pub(crate) mod arrow_constants;
 mod arrow_scans;
 mod assign_ends;
 mod assign_narrow;

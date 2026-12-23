@@ -145,6 +145,8 @@ impl<'m> Ctx<'m> {
             fn_value_depth: 0,
             thread_local_uses: Vec::new(),
             typing_globals: Vec::new(),
+            const_chain: Vec::new(),
+            const_cycles: FxHashMap::default(),
             unions: FxHashMap::default(),
             union_written: FxHashMap::default(),
             decl_spelling: 0,

@@ -317,6 +317,10 @@ pub(crate) struct Ctx<'m> {
     /// Module constants whose initializer is being checked on trial for its type, while it
     /// reads the constant inside a function value (`body::driver::ensure_global`).
     pub typing_globals: Vec<DefId>,
+    pub const_chain: Vec<DefId>, // the module constants being checked, innermost last
+    /// Module constants being checked that other constants read before their type was known
+    /// (`body::arrow_constants`).
+    pub const_cycles: FxHashMap<DefId, crate::body::arrow_constants::Cycle>,
     pub unions: FxHashMap<Vec<TyId>, DefId>, // union enums by canonical member list (unions.rs)
     /// A union enum without type parameters: its members in the order its declaration first in
     /// source order (module path, offset) writes them, or with no declaration, its first
