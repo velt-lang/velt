@@ -26,7 +26,10 @@ impl FnCx<'_, '_> {
         // A property called as a method gets the object as `this` in Node
         // (`crate::iface_method_values`); a class's own method is no literal's property.
         let names = self.method_call_names(callee);
+        let outer = (self.f.in_call, self.f.passed_never);
+        (self.f.in_call, self.f.passed_never) = (true, false);
         let h = self.call_unnoted(callee, type_args, args, optional, exp, span);
+        (self.f.in_call, self.f.passed_never) = outer;
         self.note_method_call(names, &h);
         h
     }
@@ -41,6 +44,18 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
+        if self.is_never_param(callee) {
+            self.cx.err(
+                "this expression is not callable (it has type `never`)",
+                callee.span,
+            );
+            return self.error_expr(span);
+        }
+        if let ast::ExprKind::Member { object, prop, .. } = &callee.kind {
+            if self.is_never_param(object) {
+                return self.never_member(&prop.name, prop.span);
+            }
+        }
         if optional {
             if let Some(h) = self.promise_member_optional_call(callee, args, span) {
                 return h;

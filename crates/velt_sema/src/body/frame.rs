@@ -334,6 +334,12 @@ pub(crate) struct Frame {
     /// a `T | undefined` that starts `undefined`, and read through a check
     /// ([`FnCx::late_let_read`]).
     pub late_lets: rustc_hash::FxHashSet<LocalId>,
+    /// The parameters declared `never`, held as `any` (`never_params`).
+    pub never_params: rustc_hash::FxHashSet<LocalId>,
+    /// The arguments of a call are being checked, and one was kept for a `never` parameter of the
+    /// function called (`never_params`).
+    pub in_call: bool,
+    pub passed_never: bool,
     /// `const { value, done } = r` of a union discriminated by the `bool` field `done`
     /// (`IteratorResult<T>`): per `done` binding, the other bindings of the pattern that are not
     /// null when `done` holds the given value (`property_pattern.rs`, issue #1114).
@@ -473,6 +479,9 @@ impl Frame {
             new_consts: FxHashMap::default(),
             untyped_lets: FxHashMap::default(),
             late_lets: Default::default(),
+            never_params: Default::default(),
+            in_call: false,
+            passed_never: false,
             destructured_discriminants: FxHashMap::default(),
             groups: Default::default(),
             late: Default::default(),

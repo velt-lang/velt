@@ -116,6 +116,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/share_off",
     // The weak core (#3145), demanded by a weak collection's intrinsic (`Construct::Weak`).
     "std/lang/hooks/weak",
+    // The arguments kept for parameters declared `never` (#5414), demanded by a function with one.
+    "std/lang/hooks/never_args",
     // The table of function properties (#2196), demanded by a write through `any`
     // (`Construct::FnProps`).
     "std/lang/hooks/fn_props",

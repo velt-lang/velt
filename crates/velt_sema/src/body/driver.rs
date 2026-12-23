@@ -643,6 +643,10 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
             &mut stmts,
         );
     }
+    fcx.never_prologue(
+        (sig_params.iter().zip(&f.params)).map(|(p, q)| (&p.name, Some(&p.ty), q.ty)),
+        &mut stmts,
+    );
     fcx.destructure_params(
         sig_params
             .iter()

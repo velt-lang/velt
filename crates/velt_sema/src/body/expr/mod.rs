@@ -573,6 +573,14 @@ impl FnCx<'_, '_> {
                     false => h,
                 }
             }
+            A::Member { object, prop, .. } if self.is_never_param(object) => {
+                self.never_member(&prop.name, prop.span)
+            }
+            A::Index { object, index, .. } if self.is_never_param(object) => {
+                self.cx
+                    .err("a value of type `never` has no elements", index.span);
+                self.error_expr(span)
+            }
             A::Member {
                 object,
                 prop,

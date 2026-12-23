@@ -373,6 +373,10 @@ impl FnCx<'_, '_> {
                 .map(|(p, ty)| (&p.name, p.default.as_ref(), p.optional, *ty)),
             &mut locals,
         );
+        self.never_prologue(
+            (params.iter().zip(&ptys)).map(|(p, ty)| (&p.name, p.ty.as_ref(), *ty)),
+            &mut locals,
+        );
         self.destructure_params(
             params
                 .iter()

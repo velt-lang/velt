@@ -335,6 +335,38 @@ impl FnLower<'_, '_> {
         args
     }
 
+    /// Keep argument `k` of `argv`, for a parameter of type `never`, where the function takes it
+    /// from (std/lang/hooks/never_args.velt), the call's `first` such one. `false`, with nothing
+    /// emitted, in a program whose functions take none.
+    fn pass_never(
+        &mut self,
+        (argv, argc, k): (vir::Local, vir::Local, usize),
+        first: bool,
+    ) -> bool {
+        let hook = velt_common::std_hook!(never_pass);
+        let Some(hook) = self.cx.std_hook_if_loaded(hook) else {
+            return false;
+        };
+        let any = self.cx.any_ty();
+        let vt = self.cx.ty(any);
+        let v = Place::local(self.temp(vt));
+        self.any_nothing_into(Nothing::Undefined, &v);
+        let (at, n) = (cint(k as i128, Ty::U64), Operand::Copy(Place::local(argc)));
+        let has = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, at.clone(), n));
+        let (yes, done) = (self.new_block(), self.new_block());
+        self.branch(has, yes, done);
+        self.switch_to(yes);
+        let arg = self.any_arg_place(argv, at);
+        self.assign(v.clone(), Rvalue::Use(Operand::Copy(arg)));
+        self.goto(done);
+        self.switch_to(done);
+        let f = self.cx.func_for(hook, vec![]);
+        let va = self.addr(v);
+        let first = Operand::Const(vir::Const::Bool(first), Ty::Bool);
+        self.call(Callee::Func(f), vec![va, first], None, false);
+        true
+    }
+
     /// [`Self::any_params`] without dropping the arguments past `params`.
     pub(super) fn any_fixed_params(
         &mut self,
@@ -344,8 +376,13 @@ impl FnLower<'_, '_> {
     ) -> Vec<(Place, TyId)> {
         let any = self.cx.any_ty();
         let mut out = vec![];
+        let mut first = true;
         for (k, &p) in params.iter().enumerate() {
             let vt = self.cx.ty(p);
+            if matches!(self.cx.kind(p), TyKind::Never) && self.pass_never((argv, argc, k), first) {
+                first = false;
+                continue;
+            }
             // A `void` parameter (no argument passed): a stand-in place; a missing one is fine.
             let unit = vt == Ty::Unit;
             let slot = Place::local(self.temp(if unit { Ty::U8 } else { vt }));

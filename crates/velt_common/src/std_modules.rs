@@ -142,6 +142,7 @@ table! {
     lang_hooks_inspect_layout_text => "lang/hooks/inspect_layout_text",
     lang_hooks_inspect_quote => "lang/hooks/inspect_quote",
     lang_hooks_module_blocks => "lang/hooks/module_blocks",
+    lang_hooks_never_args => "lang/hooks/never_args",
     lang_hooks_number => "lang/hooks/number",
     lang_hooks_int_store => "lang/hooks/int_store",
     lang_hooks_number_digits => "lang/hooks/number_digits",

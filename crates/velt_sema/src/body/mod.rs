@@ -104,6 +104,7 @@ mod narrow_falsy;
 mod narrow_generic;
 mod narrow_join;
 mod nested_pattern;
+mod never_params;
 mod object_rest;
 mod param_patterns;
 mod pattern;
