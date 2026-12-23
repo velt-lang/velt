@@ -829,8 +829,9 @@ function onRow(n: i32, row: Ptr<u8> | null): i32 { … }
 - **Panics never unwind into C**: one that reaches the export ends the process. The function is
   `vir::Function::stops_unwind`. In LLVM every call in it is an `invoke` whose landing pad
   aborts, as clang does for `noexcept` and Rust for `extern "C"` (`landingpad … cleanup` with
-  the C library's `__gcc_personality_v0` against glibc and macOS, and against musl, whose kit has no
-  libgcc, with one the module defines, `velt_eh_stop_unwind`; a `cleanuppad` under
+  the C library's `__gcc_personality_v0` on macOS, and on Linux with one the module defines,
+  `velt_eh_stop_unwind`, as the musl kit has no libgcc and glibc's brings in the unwinder; a
+  `cleanuppad` under
   `__C_specific_handler` on Windows); an `invoke` is never a tail call, so the frame always exists to stop at. Cranelift on
   Linux and macOS emits no unwind information for it, so the unwinder cannot pass it; Cranelift
   on Windows x64 names a language handler (`velt_eh_stop`, `crates/velt_codegen_cl/src/eh_seh.rs`)
@@ -1138,6 +1139,9 @@ Every library is a logical name in `native.c`, with one source per target:
 - **Linking**: debug builds link the shared library (with an rpath), release builds the static
   archive, and musl programs always the static one. Windows links the DLL in both modes: zig's
   Windows objects are MinGW's, and a DLL brings its own C runtime behind its import library.
+  A shared library built on Linux doesn't record the system libraries it calls (`links`): the
+  program that links it records them, though it calls none of them itself (`records_all` in
+  velt_link).
   `velt dev` loads the shared library with `RTLD_GLOBAL`; a change under `native/` restarts the
   host.
 - **`c`, the C library**, is predefined: libc, libSystem, or the UCRT on Windows; WASI's libc on

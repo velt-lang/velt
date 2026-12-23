@@ -23,7 +23,9 @@ pub mod handles;
 pub mod key_order_word;
 pub mod member;
 pub mod model;
+mod model_key_order;
 pub(crate) mod phase;
+mod quote;
 pub mod spell;
 
 use velt_common::{FileId, Span};
@@ -508,7 +510,7 @@ impl Ctx<'_> {
     ) -> crate::hir::TyId {
         use velt_syntax::ast::TypeExprKind;
         let members = match args.first().map(|a| &a.kind) {
-            Some(TypeExprKind::Tuple(ms)) => ms.clone(),
+            Some(TypeExprKind::Tuple { elems: ms, .. }) => ms.clone(),
             _ => {
                 self.err(
                     format!("`{UNION}` takes the members as a tuple type, then the type arguments"),

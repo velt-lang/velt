@@ -1,0 +1,10 @@
+a_b_c a_b-c a-[b]-c
+a|b|c 3 1
+a+b+c a+b+c 1 [ 'a', 'b' ]
+a-1b-3c a--b-c
+[ '-', '-' ] null b
+a.b-c3a--b-c .-b-.3aa-b-cc
+a+b+c |a||b|c 0
+a.b.c 3
+a.b-c 3
+a-b-. 2

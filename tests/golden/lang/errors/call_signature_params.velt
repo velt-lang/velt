@@ -1,5 +1,5 @@
-// Call signatures: optional parameters are not supported yet, and a parameter initializer is
-// only allowed in an implementation (TypeScript's TS2371).
+// Call signatures: a parameter initializer is only allowed in an implementation (TypeScript's
+// TS2371); an optional parameter is fine.
 interface F {
   (x?: number): string;
 }

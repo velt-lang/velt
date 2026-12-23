@@ -24,7 +24,7 @@ impl FnCx<'_, '_> {
     /// [`block_narrowed`](Self::block_narrowed), and the facts that still hold at the end of
     /// the block: those assumed at its start that its statements did not undo, and those its
     /// own statements established (`y = "filled";`, `if (y == null) return;`).
-    fn block_narrowed_ending(
+    pub(super) fn block_narrowed_ending(
         &mut self,
         b: &ast::Block,
         narrow: &[Fact],
@@ -104,6 +104,7 @@ impl FnCx<'_, '_> {
     }
 
     pub fn stmt(&mut self, s: &ast::Stmt, out: &mut Vec<hir::Stmt>) {
+        let _here = velt_common::ice::at(s.span);
         // `super(args)` only where it runs exactly once on every path (`ctor::super_sites`): a
         // statement of the constructor's body itself, or one per branch of an `if` / `else`;
         // never in a loop, `try` or a branch the other path skips.
@@ -111,7 +112,7 @@ impl FnCx<'_, '_> {
         self.f.super_ok = site && !self.f.super_called && is_super_call(s);
         self.f.stmt_depth += 1;
         let (at, checks) = (out.len(), self.f.late.checks.len());
-        self.stmt_inner(s, out);
+        self.stmt_noting_any(s, out);
         if self.f.late.checks.len() > checks {
             // Reads of a `const` whose initializer may still run (`late_consts`).
             let late = self.f.late.checks.split_off(checks);
@@ -122,7 +123,7 @@ impl FnCx<'_, '_> {
         self.f.super_ok = false;
     }
 
-    fn stmt_inner(&mut self, s: &ast::Stmt, out: &mut Vec<hir::Stmt>) {
+    pub(super) fn stmt_inner(&mut self, s: &ast::Stmt, out: &mut Vec<hir::Stmt>) {
         use ast::StmtKind as A;
         let span = s.span;
         match &s.kind {
@@ -158,6 +159,15 @@ impl FnCx<'_, '_> {
                     let crosses_switch = i + 1 < self.f.loops.len();
                     let lp = &mut self.f.loops[i];
                     lp.has_continue = true;
+                    let depth = lp.depth;
+                    if lp.continue_states.is_some() {
+                        let st = self.narrow_state_at(depth);
+                        self.f.loops[i]
+                            .continue_states
+                            .iter_mut()
+                            .for_each(|c| c.push(st.clone()));
+                    }
+                    let lp = &mut self.f.loops[i];
                     lp.needs_label |= crosses_switch;
                     let target = match label {
                         Some(l) => Some(l.name.clone()),
@@ -232,7 +242,7 @@ impl FnCx<'_, '_> {
     /// Expression in statement position (value discarded).
     pub fn expr_stmt(&mut self, e: &ast::Expr) -> hir::Expr {
         // `a && f();`: `if (a) f();` (`expr::logical_stmt`).
-        if let Some(h) = self.logical_stmt(e) {
+        if let Some(h) = (self.logical_stmt(e)).or_else(|| self.per_branch_statement(e)) {
             return h;
         }
         let unit = Some(self.cx.ty.unit);
@@ -376,6 +386,7 @@ impl FnCx<'_, '_> {
             if let Some(t) = v.ty.as_ref().or(init_ty) {
                 self.cx.note_written_type(name.span, t.span);
             }
+            self.f.literal_binding = v.init.as_ref().map(|e| (name.name.clone(), e.span));
             self.decl_keeping_arms(v, name, ann, span, out);
             if v.init.is_none() {
                 if let Some(l) = self.declared_local(&name.name) {
@@ -435,8 +446,10 @@ impl FnCx<'_, '_> {
             // What is taken apart is the payload of a narrowed value (`checked_copies`).
             None => self.pattern_init(e, &v.pattern),
         };
+        // `const [x, ...ts] = t` of a `readonly [X, ...T[]]`: by position (`array_rest.rs`).
+        let array_rest = self.cx.ty.array_rest_of(init.ty).is_some();
         // `const [a, b] = v` of an `any`: read through it (`literal_patterns`).
-        if self.cx.dynamic(init.ty).is_some()
+        if (self.cx.dynamic(init.ty).is_some() || array_rest)
             && matches!(
                 v.pattern.kind,
                 ast::PatternKind::Array { .. } | ast::PatternKind::Object { .. }
@@ -448,6 +461,9 @@ impl FnCx<'_, '_> {
             };
             self.hidden_local(name.clone(), init, false, out);
             let tmp = super::pattern_defaults::mk(ast::ExprKind::Ident(name), span);
+            if array_rest {
+                return self.decl_with_defaults(v.kind, &v.pattern, tmp, out);
+            }
             return self.any_pattern_decls(v.kind, &v.pattern, &tmp, out);
         }
         if let ast::PatternKind::Object { fields, rest: None } = &v.pattern.kind {
@@ -498,9 +514,9 @@ impl FnCx<'_, '_> {
         span: Span,
         out: &mut Vec<hir::Stmt>,
     ) {
-        if ann.is_none()
-            && v.kind == ast::VarKind::Const
-            && self.group_member_decl(v, name, span, out)
+        let constant = ann.is_none() && v.kind == ast::VarKind::Const;
+        if (constant && self.group_member_decl(v, name, span, out))
+            || self.cast_null_let(v, name, ann, span, out)
         {
             return;
         }
@@ -628,6 +644,7 @@ impl FnCx<'_, '_> {
         self.note_trusted_local(local, ann, init.as_ref());
         self.note_this_alias((local, name.span), kind, v.ty.as_ref(), init.as_ref());
         self.note_marks(local, v.ty.as_ref(), v.init.as_ref());
+        self.note_guard_const(local, kind, v);
         if let (None, Some(e), Some(h)) = (&v.ty, &v.init, &init) {
             self.note_readonly_init(local, e, h);
         }
@@ -691,6 +708,7 @@ impl FnCx<'_, '_> {
             self.narrow_to_assigned(local, ty, h);
         }
         self.note_checked_copy(local, v.ty.is_none(), v.init.as_ref());
+        let init = init.map(|h| self.held_in_cases(local, h, out));
         Self::push(out, S::Let { local, init }, span);
     }
 

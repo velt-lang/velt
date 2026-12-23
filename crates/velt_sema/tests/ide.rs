@@ -482,3 +482,42 @@ function main() { const f = () => 1; console.log(f.run(2)); }";
     let run = a.def_at(file, at(src, "run<E>", 0, 0)).expect("run");
     assert_eq!(run.detail, "(method) run<R, E>(x: E): R throws E1");
 }
+
+/// An array literal of `as const` elements is a `string[]`, and keeps their literal types where
+/// the program needs them (`kept_literals`): the editor checks it again as `velt check` does.
+#[test]
+fn as_const_elements_have_the_type_the_program_needs() {
+    let used = "function add(xs: string[]): void { xs.push(\"up\"); }\nfunction main() {\n  const dirs = [\"ltr\" as const, \"rtl\" as const];\n  add(dirs);\n}\n";
+    let (a, file) = analyze(used);
+    assert!(a.diagnostics().is_empty(), "{:?}", a.diagnostics());
+    let t = a.type_at(file, at(used, "dirs", 0, 1)).expect("type");
+    assert_eq!(t, "string[]");
+    let needed = "function main() {\n  const dirs = [\"ltr\" as const, \"rtl\" as const];\n  const d: \"ltr\" | \"rtl\" = dirs[0];\n  console.log(d);\n}\n";
+    let (a, file) = analyze(needed);
+    assert!(a.diagnostics().is_empty(), "{:?}", a.diagnostics());
+    let t = a.type_at(file, at(needed, "dirs", 0, 1)).expect("type");
+    assert!(t.contains("\"ltr\"") && t.contains("\"rtl\""), "{t}");
+    // Another error is reported alone, the one the literal types solve is not.
+    let wrong = needed.replace(
+        "console.log(d)",
+        "const n: number = \"x\"; console.log(d, n)",
+    );
+    let (a, _) = analyze(&wrong);
+    assert_eq!(a.diagnostics().len(), 1, "{:?}", a.diagnostics());
+}
+
+/// `filter` with a type guard gives the narrowed type where the program needs it
+/// (`asked_guards`), in the editor as in `velt check`.
+#[test]
+fn a_filter_with_a_guard_has_the_type_the_program_needs() {
+    let plain = "function main() {\n  const ns: (number | null)[] = [1, null];\n  const known = ns.filter((n) => n !== null);\n  console.log(known.length);\n}\n";
+    let (a, file) = analyze(plain);
+    assert!(a.diagnostics().is_empty(), "{:?}", a.diagnostics());
+    let t = a.type_at(file, at(plain, "known", 0, 1)).expect("type");
+    assert!(t.contains("null"), "{t}");
+    let needed = plain.replace("known.length", "known.map((k) => k + 1).length");
+    let (a, file) = analyze(&needed);
+    assert!(a.diagnostics().is_empty(), "{:?}", a.diagnostics());
+    let t = a.type_at(file, at(&needed, "known", 0, 1)).expect("type");
+    assert!(!t.contains("null"), "{t}");
+}

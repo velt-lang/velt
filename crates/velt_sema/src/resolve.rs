@@ -80,7 +80,9 @@ impl Ctx<'_> {
                 let e = self.resolve_type(e, env);
                 self.ty.array(e)
             }
-            ast::TypeExprKind::Tuple(ts) => self.resolve_tuple(ts, env),
+            ast::TypeExprKind::Tuple { elems, readonly } => {
+                self.resolve_tuple(elems, *readonly, env)
+            }
             ast::TypeExprKind::Function { .. } => self.resolve_function_type(t, env),
             ast::TypeExprKind::TupleRest(_) => {
                 self.error(
@@ -225,7 +227,8 @@ impl Ctx<'_> {
         }
         self.join_site_twins(&members, sites);
         let u = self.union_with(&members, nothing, t.span);
-        match void && !members.is_empty() {
+        // (`undefined | void` is `undefined`.)
+        match void && !(members.is_empty() && nothing == Some(Nothing::Undefined)) {
             true => self.ty.void_union(u),
             false => u,
         }

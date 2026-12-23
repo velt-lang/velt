@@ -91,7 +91,9 @@ and the test tiers, see [CONTRIBUTING.md](../../CONTRIBUTING.md).
    argument, but the merged call instruction carries the first site's debug location, so a
    debugger or a backtrace shows that line for every merged check); `null_exits` (a call of a
    function that returns at once when a pointer it is passed points at null, as every drop
-   glue does, tests that pointer first, so dropping a null field costs no call); `heap_calls`
+   glue does, tests that pointer first, so dropping a null field costs no call); `return_slots`
+   (a call whose result the function only returns writes it to the function's own return slot,
+   not to a temporary that is copied, so LLVM can make the call a jump); `heap_calls`
    (allocations of a constant size call std's allocator hooks, `std/lang/hooks/heap.velt`, when
    lowering included them: release builds for native targets); and
    `dead_funcs` again at the end. Five change how objects and numbers are
@@ -183,6 +185,7 @@ thread, and link velt_support's archive (LLVM's compiler-rt helpers) and wasi-li
 | `vpm` | what the compiler reads of packages: manifests, the lockfile, npm packages, C libraries, the graph an install recorded |
 | `velt_toolchain` | what it shares with `velt`: the pinned zig, the `velt` requirement, asking `velt` for an install |
 | `veltc` | the compiler's program: driver, dev supervisor and host, test runner |
+| `velt_gpu_check` | tests only: the WGSL in the goldens of velt/gpu through naga |
 | `xtask` | repository tooling: the quality gate and its check selection (`cargo xtask`) |
 
 The rest of the toolchain is written in Velt:
@@ -260,6 +263,8 @@ whether it is implemented, partly implemented, accepted or proposed.
 - [Intrinsics](design/intrinsics.md): SIMD, CPU features and the math operations std builds on.
 - [Packages that compile to hardware](design/package-machine-code.md): inlining decorators,
   CPU gating, vendor instructions and layout decorators for packages; `@intrinsic` stays std's.
+- [Functions that run on the graphics card](design/gpu.md): `@gpu` and `gpuCode`, checked by the
+  compiler and printed as WGSL.
 - [Atomics](design/atomics.md): atomic values, `shared` references, epochs and `ConcurrentMap`.
 - [Generic instances shared by shape](design/shape-sharing.md).
 - [Native code through `declare c` and `unsafe`](design/c-ffi.md): calling C and the platform's

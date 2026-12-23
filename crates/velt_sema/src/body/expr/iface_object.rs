@@ -404,8 +404,12 @@ impl FnCx<'_, '_> {
             }
             if *optional {
                 let index = values.len() as u32;
-                let null = self.mk(H::Lit(hir::Lit::Null), *ty, span);
-                values.push((name.clone(), null));
+                // `b?: unknown` left out: the dynamic `undefined`, as in any object literal.
+                let nothing = match self.cx.dynamic(*ty) {
+                    Some(_) => self.dynamic_nothing(hir::Nothing::Undefined, *ty, span),
+                    None => self.mk(H::Lit(hir::Lit::Null), *ty, span),
+                };
+                values.push((name.clone(), nothing));
                 this_values.push(false);
                 slots[n_methods + fi] = Some(Slot::Value(index));
             } else if ok {
@@ -665,6 +669,7 @@ impl FnCx<'_, '_> {
                 type_args,
                 fields,
                 converted: hir::Conversion::No,
+                spread: None,
             },
             ty,
             span,

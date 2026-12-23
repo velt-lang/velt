@@ -184,7 +184,7 @@ impl FnLower<'_, '_> {
     /// The object types whose objects may be a view at `ty` (`Program::object_views`); none
     /// where every conversion makes views.
     fn view_sources(&mut self, ty: TyId) -> Vec<TyId> {
-        if self.cx.boxing.proxies_anywhere || !self.cx.proxiable(ty) {
+        if self.cx.boxing.proxies_anywhere.get() || !self.cx.proxiable(ty) {
             return vec![];
         }
         let mut pairs = self.cx.object_view_pairs();
@@ -207,11 +207,39 @@ impl FnLower<'_, '_> {
             self.branch(is, hit, next);
             self.switch_to(next);
         }
+        for &s in sources {
+            self.view_source_as_base(p, imp, s, hit);
+        }
         self.goto(no);
         self.switch_to(hit);
         yes(self);
         self.goto(no);
         self.switch_to(no);
+    }
+
+    /// Where the `any` at `p` was made of an object of class `s` held as one of its base classes
+    /// (#5492): on to `hit`. Its descriptor is the base class's, so the object's own class id
+    /// tells; the glue of that descriptor goes by it too (`any_subclass_dispatch`).
+    fn view_source_as_base(&mut self, p: &Place, imp: u32, s: TyId, hit: vir::BlockId) {
+        let d = match self.cx.kind(s) {
+            TyKind::Adt(d, _) if self.cx.is_class(s) && self.cx.has_header(d) => d,
+            _ => return,
+        };
+        let id = self.cx.class_id(d);
+        for base in self.cx.self_and_bases(s).into_iter().skip(1) {
+            let desc = Operand::Copy(proj(p, Proj::Field(1)));
+            let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, base));
+            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want));
+            let (held, next) = (self.new_block(), self.new_block());
+            self.branch(is, held, next);
+            self.switch_to(held);
+            let vt = self.obj_vtable(Operand::Copy(proj(p, Proj::Field(0))), base);
+            let own = self.vtable_class_id(vt);
+            let id = cint(id as i128, Ty::U64);
+            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, own, id));
+            self.branch(is, hit, next);
+            self.switch_to(next);
+        }
     }
 
     /// In `AnyTo` to a proxiable type: when the `any` at `p` (owned) holds `null` or `undefined`,
@@ -324,6 +352,24 @@ impl FnLower<'_, '_> {
         Operand::Copy(out)
     }
 
+    /// The hash of the object at `p` (of type `ty`), given `h`, its identity's: a view of a
+    /// nothing hashes as every other view of one, as `same_nothing` compares them.
+    pub(super) fn nothing_hash(&mut self, p: &Place, ty: TyId, h: Operand) -> Operand {
+        if !self.holds_view(ty) {
+            return h;
+        }
+        let out = Place::local(self.temp(Ty::U64));
+        self.assign(out.clone(), Rvalue::Use(h));
+        let nil = self.view_nothing(Operand::Copy(p.clone()), true);
+        let (yes, join) = (self.new_block(), self.new_block());
+        self.branch(nil, yes, join);
+        self.switch_to(yes);
+        self.assign(out.clone(), Rvalue::Use(cint(0, Ty::U64)));
+        self.goto(join);
+        self.switch_to(join);
+        Operand::Copy(out)
+    }
+
     /// Does the option at `p` (of type `ty`) hold a value, as a pattern and `=== null` see it.
     /// An option never holds a view of a nothing (view_options.rs): it is the option's own test.
     pub(super) fn option_present(&mut self, p: &Place, ty: TyId) -> Operand {
@@ -392,7 +438,9 @@ impl FnLower<'_, '_> {
     /// drop: a view of a `Proxy`, in a program with views, leaves std's table of live views
     /// (view_table.rs), keyed by what the fields themselves hold (`#view`, `#target`).
     pub(in crate::lower) fn proxy_unview(&mut self, this: Operand, d: DefId) {
-        if self.cx.boxing.proxy_class != Some(d) || self.cx.view_fn().is_none() || !self.views_on()
+        if self.cx.boxing.proxy_class.get() != Some(d)
+            || self.cx.view_fn().is_none()
+            || !self.views_on()
         {
             return;
         }
@@ -415,7 +463,9 @@ impl FnLower<'_, '_> {
     /// `#target` is still the sender's object), since it may replace `#target` by a copy: the
     /// sender's next conversion of its object then makes a view of its own.
     pub(in crate::lower) fn proxy_review(&mut self, this: Operand, d: DefId) {
-        if self.cx.boxing.proxy_class != Some(d) || self.cx.view_fn().is_none() || !self.views_on()
+        if self.cx.boxing.proxy_class.get() != Some(d)
+            || self.cx.view_fn().is_none()
+            || !self.views_on()
         {
             return;
         }

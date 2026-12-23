@@ -1,0 +1,64 @@
+// A plain server with a listener per worker (`reusePortSpreads()`, Linux) listens on the first
+// worker alone until its first connection, so an idle server runs that worker and the
+// scheduler's monitor only; the first connection starts the other workers and their listeners.
+// Linux only: it counts the program's threads in /proc/self/status. (A file of its own: no
+// other test may have started the workers first.)
+import { HttpRequest, HttpResponse, serveHttp } from "../src/lib";
+import { readFileSync } from "velt/fs";
+import { connect, reusePortSpreads, spreadsConnections, TcpStream } from "velt/net";
+import { workerCount } from "velt/task";
+import { describe, expect, it } from "velt/test";
+import { delay } from "velt/time";
+
+function threads(): i64 {
+  for (const line of readFileSync("/proc/self/status").split("\n")) {
+    if (line.startsWith("Threads:")) {
+      return parseInt(line.substring(8).trim()) as i64;
+    }
+  }
+  return -1;
+}
+
+async function hello(req: HttpRequest, res: HttpResponse) {
+  res.send("hi");
+}
+
+// The answer to a `GET /` on a connection of its own.
+async function get(port: number): Promise<string> {
+  const c = await connect(`127.0.0.1:${port}`);
+  await c.write("GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+  let all = "";
+  while (true) {
+    const text = await c.readString();
+    if (text == "") {
+      break;
+    }
+    all += text;
+  }
+  c.close();
+  return all;
+}
+
+describe("an idle server on several workers", () => {
+  it("runs one worker until its first connection", async () => {
+    if (!(reusePortSpreads() && spreadsConnections() && workerCount() > 1)) {
+      return;
+    }
+    const server = await serveHttp({ port: 0 }, hello);
+    try {
+      // Worker 0 and the monitor.
+      expect(threads()).toBe(2);
+      expect((await get(server.port)).endsWith("hi")).toBe(true);
+      // Every worker, once its listener is bound: within a few seconds at most.
+      for (let i = 0; i < 300 && threads() < (workerCount() as i64) + 1; i++) {
+        await delay(10); // timing: polls the thread count, which no event reports
+      }
+      expect(threads()).toBe((workerCount() as i64) + 1);
+      for (let i = 0; i < 16; i++) {
+        expect((await get(server.port)).endsWith("hi")).toBe(true);
+      }
+    } finally {
+      await server.shutdown();
+    }
+  });
+});

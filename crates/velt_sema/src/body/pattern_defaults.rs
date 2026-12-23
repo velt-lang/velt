@@ -109,10 +109,16 @@ impl FnCx<'_, '_> {
                     self.decl_with_defaults(kind, value.0, value.1, out);
                 }
                 if let Some(r) = rest {
+                    let ty = self.temp_ty(&tmp);
                     let slice = call(
                         member(&tmp, ident("slice", r.span)),
                         vec![int(elems.len(), r.span)],
                     );
+                    if ty.is_some_and(|t| self.cx.ty.array_rest_of(t).is_some()) {
+                        let ty = ty.expect("ICE: an array rest");
+                        let tail = self.array_rest_tail(ty, elems.len(), &slice);
+                        return self.declare_tail(kind, r, tail, out);
+                    }
                     let p = pat(P::Ident(r.clone()), r.span);
                     self.decl_with_defaults(kind, &p, slice, out);
                 }
@@ -160,6 +166,9 @@ impl FnCx<'_, '_> {
                     inner,
                     cond_expr(is_undefined(&field), as_any(d), field.clone()),
                 ),
+                Some((inner, Applies::UnlessPresent(d))) => {
+                    (inner, cond_expr(is_undefined(&field), d, field.clone()))
+                }
                 Some((inner, Applies::Always(d))) => (inner, d),
                 Some((inner, Applies::Never)) => (inner, field),
                 None => (sub, field),
@@ -268,7 +277,17 @@ impl FnCx<'_, '_> {
             },
             // A `Record` (or index signature) key reads `V | undefined`.
             None if self.record_args(ty).is_some() => Applies::WhenNothing(default()),
-            None => Applies::Never,
+            // A field read through a getter slot (`P & { a?: T }`, a bound's or an interface's).
+            None => match self.iface_field_of(ty, &key.name).map(|f| f.ty) {
+                Some(t) if t == self.cx.ty.unit => Applies::Always(default()),
+                Some(t) if self.cx.dynamic(t).is_some() => Applies::WhenUndefined(default()),
+                Some(t) => match self.cx.ty.nothing_of(t) {
+                    Some(hir::Nothing::Undefined) => Applies::WhenNothing(default()),
+                    Some(hir::Nothing::Both) => Applies::UnlessPresent(default()),
+                    _ => Applies::Never,
+                },
+                None => Applies::Never,
+            },
         };
         Some((pattern, applies))
     }
@@ -386,11 +405,23 @@ impl FnCx<'_, '_> {
             .ty
             .intern(hir::TyKind::Tuple(elem_tys[from..].to_vec()));
         let value = self.expr(&mk(E::Array(others), r.span), Some(ty), super::Want::Move);
+        self.declare_tail(kind, r, Some(value), out);
+    }
+
+    /// `kind r = value;` (`None`: it was reported).
+    fn declare_tail(
+        &mut self,
+        kind: VarKind,
+        r: &ast::Ident,
+        value: Option<hir::Expr>,
+        out: &mut Vec<hir::Stmt>,
+    ) {
+        let value = value.unwrap_or_else(|| self.error_expr(r.span));
         let local_kind = match kind {
             VarKind::Let => super::LocalKind::Let,
             _ => super::LocalKind::Const,
         };
-        let local = self.declare_local(r, ty, local_kind);
+        let local = self.declare_local(r, value.ty, local_kind);
         let init = Some(value);
         out.push(hir::Stmt {
             kind: hir::StmtKind::Let { local, init },
@@ -453,6 +484,8 @@ enum Applies {
     WhenAbsent(Expr),
     /// When the `any` field holds `undefined`: `field === undefined ? default : field`.
     WhenUndefined(Expr),
+    /// When a `T | null | undefined` field is `undefined`: `field === undefined ? default : field`.
+    UnlessPresent(Expr),
     /// Always: the field is `void`, `undefined` every time.
     Always(Expr),
 }

@@ -339,6 +339,7 @@ impl FnCx<'_, '_> {
         let a = self.cx.adt(owner)?;
         let (module, qual, decl) = (a.module, a.qual_name.clone(), a.span);
         let n = self.cx.objects.class_values.len();
+        let once = crate::body::recheck::Once::start(self.cx);
         let init = {
             let mut fcx = crate::body::driver::detached(self.cx, module, &[]);
             fcx.fn_name = format!("{qual}#ctor{n}");
@@ -375,6 +376,7 @@ impl FnCx<'_, '_> {
             .cx
             .alloc_def(Span::DUMMY, DefInfo::Global(Box::new(info)));
         self.cx.objects.class_values.push((key, g));
+        once.done(self.cx);
         Some(self.global_read(g, want, span))
     }
 }
@@ -390,7 +392,7 @@ fn class_object_args(printed: &str, msg: String, name: &str, span: Span) -> (Str
 
 type Str = crate::hook_calls::Arg<ty::Str, ast::Expr>;
 
-fn ident_expr(name: &str, span: Span) -> ast::Expr {
+pub(super) fn ident_expr(name: &str, span: Span) -> ast::Expr {
     synth(
         ast::ExprKind::Ident(ast::Ident {
             name: name.into(),
@@ -400,7 +402,7 @@ fn ident_expr(name: &str, span: Span) -> ast::Expr {
     )
 }
 
-fn arrow_param(name: &str, rest: bool, span: Span) -> ast::ArrowParam {
+pub(super) fn arrow_param(name: &str, rest: bool, span: Span) -> ast::ArrowParam {
     ast::ArrowParam {
         name: ast::Ident {
             name: name.into(),
@@ -414,7 +416,7 @@ fn arrow_param(name: &str, rest: bool, span: Span) -> ast::ArrowParam {
     }
 }
 
-fn call_ident(f: &str, args: Vec<ast::Expr>, span: Span) -> ast::Expr {
+pub(super) fn call_ident(f: &str, args: Vec<ast::Expr>, span: Span) -> ast::Expr {
     synth(
         ast::ExprKind::Call {
             callee: Box::new(ident_expr(f, span)),

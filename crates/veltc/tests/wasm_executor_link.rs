@@ -1,7 +1,7 @@
 //! An async program's WebAssembly module, under WASI and on a JS host, links no Rust of the runtime
 //! library's: its start calls the program's `velt_main` itself, its blocks are wasi-libc's
 //! `malloc`'s (#2196), and its tasks run on std's executor (#3905). Read in the `--release` module's
-//! name section. Each part is skipped with a note when its tools are missing.
+//! name section. Without its tools: tests/missing_tool.
 
 mod no_window;
 #[allow(dead_code)]

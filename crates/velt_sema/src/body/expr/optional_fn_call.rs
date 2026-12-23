@@ -101,8 +101,12 @@ impl FnCx<'_, '_> {
         }
         let field = match self.field_of(t, name) {
             Some((_, fty)) => Some(fty),
-            // A field of an interface value (read through its slot).
-            None => self.iface_field_of(t, name).map(|f| f.ty),
+            // A field of an interface value (read through its slot), or a named member of a
+            // type that is also a record.
+            None => match self.iface_field_of(t, name) {
+                Some(f) => Some(f.ty),
+                None => self.cx.record_view_member(t, name),
+            },
         };
         let Some(fty) = field else {
             return false;
@@ -120,6 +124,7 @@ impl FnCx<'_, '_> {
         // such a field.
         matches!(self.cx.ty.kind(p), TyKind::FnPtr { .. })
             || self.cx.generic_sig(p).is_some()
+            || self.cx.is_overload_set(p)
             || matches!(
                 self.cx.dynamic(p),
                 Some(crate::any::Dynamic::Function | crate::any::Dynamic::Any)
@@ -127,6 +132,6 @@ impl FnCx<'_, '_> {
     }
 
     fn callable_member(&self, m: hir::TyId) -> bool {
-        matches!(self.cx.ty.kind(m), TyKind::FnPtr { .. })
+        matches!(self.cx.ty.kind(m), TyKind::FnPtr { .. }) || self.cx.is_overload_set(m)
     }
 }

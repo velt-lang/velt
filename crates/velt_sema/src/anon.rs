@@ -60,6 +60,8 @@ pub(crate) struct ObjectState {
     pub frozen_found: FxHashSet<String>,
     /// The interfaces the program never makes a value of (`crate::never_made`).
     pub never_made: crate::never_made::NeverMade,
+    /// Array literals that keep their elements' literal types (`crate::body::kept_literals`).
+    pub kept_literals: crate::body::kept_literals::KeptLiterals,
     /// The types of the values given to `Object.isFrozen` (`freezable` module docs).
     pub is_frozen_types: Vec<TyId>,
     /// `Partial<I>` types of interfaces `I` with methods, to `I`'s value type (`utility_partial`).
@@ -174,14 +176,12 @@ impl Ctx<'_> {
         // Instances of object types that reach themselves are left as they are
         // (`reaches_itself`), so this only guards against an ICE elsewhere. Should it fire, the
         // callers memoize a form that is canonical only above this depth; nothing reaches it.
-        if depth > 64 {
+        if depth > 64 || self.ty.any_fallbacks.contains_key(&t) {
             return t;
         }
         let c = |cx: &mut Self, x: TyId| cx.canon_depth(x, depth + 1);
         // A read-only array stays one (its kind is its array's: `Types::readonly_array`).
-        if let (true, &TyKind::Array(e)) = (self.ty.is_readonly_array(t), self.ty.kind(t)) {
-            let e = c(self, e);
-            let out = self.ty.readonly_array(e);
+        if let Some(out) = self.map_readonly(t, &mut { c }) {
             self.memo_canon(t, out);
             return out;
         }
@@ -424,16 +424,6 @@ impl Ctx<'_> {
         self.canon(ea) == self.canon(eb) || self.family_layout(a, b)
     }
 
-    /// Are `a` and `b` anonymous defs with the same field names, in order?
-    pub(crate) fn same_anon_shape(&self, a: DefId, b: DefId) -> bool {
-        let names = |d: DefId| {
-            self.adt(d)
-                .filter(|x| x.kind == AdtKind::Anon)
-                .map(|x| x.fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>())
-        };
-        a != b && names(a).is_some_and(|n| Some(n) == names(b))
-    }
-
     /// Field types of anonymous def `d`, over its own parameters.
     pub(crate) fn anon_field_tys(&self, d: DefId) -> Vec<TyId> {
         self.adt(d)
@@ -473,6 +463,9 @@ impl Ctx<'_> {
     /// The anonymous object def of this shape (declared types and flags) and its type
     /// arguments.
     pub fn anon_def_with(&mut self, fields: &[ShapeField], module: usize) -> (DefId, Vec<TyId>) {
+        if let Some(plain) = self.anon_def_of_any(fields, module) {
+            return plain;
+        }
         let mut params: Vec<u32> = vec![];
         for f in fields {
             crate::types::collect_params(&self.ty, f.ty, &mut params);
@@ -791,7 +784,7 @@ pub(crate) fn absent_is_null(ty: &crate::types::Types, kind: AdtKind, f: &FieldI
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     ObjectState {
-        frozen, frozen_defs, freezable, frozen_keys, frozen_found, never_made, is_frozen_types, partial_types, null_proto_records, record_accessors, ctor_reads, record_fills,
+        frozen, frozen_defs, freezable, frozen_keys, frozen_found, never_made, kept_literals, is_frozen_types, partial_types, null_proto_records, record_accessors, ctor_reads, record_fills,
         brands, hidden, layouts, class_values, expansive_cut,
     }
     ShapeField {

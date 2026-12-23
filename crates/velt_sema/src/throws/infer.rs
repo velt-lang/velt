@@ -68,6 +68,9 @@ fn infer_fns(cx: &mut Ctx, fns: &[DefId]) {
     }
     cx.note_any_generators();
     cx.record_recursion_hints(fns);
+    if cx.make_std_known {
+        crate::std_known::make(cx, fns);
+    }
 }
 
 /// The error types of `fns` as a fixpoint; the dispatch groups they were found with.
@@ -144,6 +147,10 @@ fn fixpoint(cx: &mut Ctx, fns: &[DefId], std_fns: &[DefId], groups: &super::grou
                 let t = member_final(cx, m);
                 let t = cx.kept_errors(m, t);
                 acc = cx.join_errors(acc, t);
+                if g.promise {
+                    let t = returned_rejection(cx, m);
+                    acc = cx.join_errors(acc, t);
+                }
             }
             for &m in &g.members {
                 if set_throws(cx, m, acc) {
@@ -394,6 +401,18 @@ pub(super) fn member_final(cx: &mut Ctx, d: DefId) -> Option<TyId> {
     }
 }
 
+/// What the promise that synchronous member `d` of a promise group returns rejects with: its
+/// `Promise<T>` holds it (`promise_sites`), its body doesn't throw it. The `async` members beside it
+/// reject with it too, as their callers read one type (`Group::promise`).
+pub(super) fn returned_rejection(cx: &mut Ctx, d: DefId) -> Option<TyId> {
+    let f = cx.fn_info(d);
+    if f.is_async || f.is_getter || !f.source.is_some() {
+        return None;
+    }
+    let (e, never) = (cx.ty.promise_error(f.ret)?, cx.ty.never);
+    (e != never && !cx.mentions_params(e)).then_some(e)
+}
+
 /// What `d`'s body throws, with the current error types of its callees.
 pub(super) fn own_final(cx: &mut Ctx, d: DefId) -> Option<TyId> {
     let srcs = cx.fn_info(d).throw_srcs.clone();
@@ -462,7 +481,7 @@ fn src_final_in(cx: &mut Ctx, s: &ThrowSrc, visited: &mut InitsSeen) -> Option<T
 
 /// What a call through slot `slot` of `iface`, written without a `throws` clause, throws (in
 /// the interface's terms): its group's error type.
-pub(super) fn slot_group_final(cx: &mut Ctx, iface: DefId, slot: u32) -> Option<TyId> {
+pub(crate) fn slot_group_final(cx: &mut Ctx, iface: DefId, slot: u32) -> Option<TyId> {
     let groups = cx.throw_groups();
     let member = groups
         .slot_group(iface, slot)

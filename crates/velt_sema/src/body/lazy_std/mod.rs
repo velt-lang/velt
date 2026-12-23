@@ -70,9 +70,10 @@ pub(crate) use units_defs::{
 };
 
 pub(crate) use live::{
-    assume, demanded as hooks_demanded, finish as finish_live, forget_walk, live_defs,
-    methods_by_owner, prepare_walk, program_walk, reach_again, std_then_program, too_late,
-    units_live_set, walk_base, walk_throws, walks, Assumed, UnitsWalked,
+    assume, demanded as hooks_demanded, finish as finish_live, forget_walk, has_keyed_types,
+    live_defs, mark_hook, methods_by_owner, prepare_walk, program_walk, reach_again,
+    std_then_program, too_late, units_live_set, walk_base, walk_throws, walks, Assumed,
+    UnitsWalked,
 };
 
 /// Is `d` live (for the passes after [`finish_live`])? Lowering builds only live definitions (a
@@ -440,6 +441,7 @@ pub(crate) fn plan_added(cx: &mut Ctx, ms: &[usize], from: u32) {
 
 /// What [`plan`] works out per definition, for those from `from` on.
 fn plan_defs(cx: &mut Ctx, from: u32) {
+    crate::std_known::plan(cx, from);
     for i in from as usize..cx.info.len() {
         if let DefInfo::Adt(a) = &cx.info[i] {
             if let Some(TyKind::Adt(base, _)) = a.base.map(|b| cx.ty.kind(b)) {

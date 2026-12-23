@@ -204,6 +204,10 @@ fn compute(cx: &mut Ctx, instances: &[(DefId, Vec<TyId>)]) -> Observed {
     reach(cx, roots, &mut out);
     out.extend(direct);
     with_twins(cx, &mut out);
+    // An instance of a generic object type is another definition (key_order_shapes.rs).
+    let shapes = crate::key_order_shapes::Shapes::new(cx);
+    let instances: Vec<DefId> = out.iter().flat_map(|&d| shapes.related(d)).collect();
+    out.extend(instances);
     Observed::Some(out)
 }
 

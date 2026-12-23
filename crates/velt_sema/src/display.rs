@@ -61,6 +61,10 @@ impl Ctx<'_> {
         if let Some(n) = self.alias_names.get(&t) {
             return crate::namespaces::written(n).into_owned();
         }
+        if let Some((fixed, rest)) = self.ty.array_rest_of(t) {
+            let rest = self.array_text(*rest, names);
+            return format!("readonly [{}, ...{rest}]", list(self, fixed));
+        }
         // A read-only array is its array's kind (#3061): shown as written, `readonly T[]`.
         if let (true, TyKind::Array(e)) = (self.ty.is_readonly_array(t), self.ty.kind(t)) {
             return format!("readonly {}", self.array_text(*e, names));
@@ -151,11 +155,8 @@ impl Ctx<'_> {
                         args.iter().map(|t| self.display_in(*t, names)).collect();
                     // An overloaded function's signatures (`crate::typeof_generic`): their
                     // intersection, as TypeScript reads several call signatures.
-                    let set = !a.fields.is_empty()
-                        && (a.fields.iter().enumerate())
-                            .all(|(k, f)| f.name == crate::typeof_generic::set_field(k));
-                    if set {
-                        let parts: Vec<String> = (a.fields.iter())
+                    if let Some(n) = crate::typeof_generic::set_len(a) {
+                        let parts: Vec<String> = (a.fields[..n].iter())
                             .map(|f| format!("({})", self.display_in(f.ty, &bound)))
                             .collect();
                         return parts.join(" & ");
@@ -167,6 +168,9 @@ impl Ctx<'_> {
                         .map(|(i, f)| {
                             // A function with properties shows its call signature (#921).
                             if f.name == crate::callables::CALL_FIELD {
+                                if self.is_overload_set(f.ty) {
+                                    return self.display_in(f.ty, &bound);
+                                }
                                 if let TyKind::FnPtr { params, ret, .. } = self.ty.kind(f.ty) {
                                     let ps: Vec<String> = params
                                         .iter()

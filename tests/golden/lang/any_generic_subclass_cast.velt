@@ -1,0 +1,22 @@
+// check: no leaks
+// A generic class's object held as its base class and cast through `any` to an object type is the
+// one object (#5504).
+interface HasV {
+  v: number;
+}
+
+class A {
+  k = 1;
+}
+
+class E<T> extends A {
+  constructor(public v: T) {
+    super();
+  }
+}
+
+const e = new E<number>(2);
+const held: A = e;
+const view = held as any as HasV;
+view.v = 5;
+console.log(e.v, view.v, (view as any) === (held as any));

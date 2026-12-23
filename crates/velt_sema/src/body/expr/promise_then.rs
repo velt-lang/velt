@@ -405,6 +405,8 @@ impl FnCx<'_, '_> {
                         false => self.cx.ty.option(t),
                     }
                 }
+                // `p.then(() => null)`: a `Promise<null>`.
+                (_, Some(arrow)) if nothing_body(arrow) == Some(true) => self.cx.ty.null_alone(),
                 _ => error,
             };
             let hint = self.cx.ty.intern(TyKind::FnPtr {
@@ -449,6 +451,11 @@ impl FnCx<'_, '_> {
             };
             let returns_promise = self.cx.ty.promise_payload(ret).is_some();
             callbacks.push((h, returns_promise));
+        }
+        // One that may give a promise or not (`() => Promise<T> | undefined`).
+        if (callbacks.iter()).any(|(h, _)| self.gives_promise_or_value(h.ty, h.span)) {
+            let fs = callbacks.into_iter().map(|c| c.0).collect();
+            return self.then_promise_or_value(method, recv, fs, (t, reason), span);
         }
         let all_async = callbacks.iter().all(|c| c.1);
         if callbacks.len() == 2 && callbacks[0].1 != callbacks[1].1 {

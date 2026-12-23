@@ -95,6 +95,7 @@ fn check_definitions(cx: &mut ctx::Ctx) {
 
 /// What follows the bodies' check: generated code, ownership and throws inferred, moves checked.
 fn analyze_after_bodies(cx: &mut ctx::Ctx) {
+    crate::any_defaults::method_calls::generic_entries(cx);
     generated_phase(cx);
     analyze_after_phase(cx);
 }
@@ -188,6 +189,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     cx.copies_checked = true;
     timings::pass("fn_hiding::check", || crate::fn_hiding::check(cx));
     timings::pass("replaced_holders::check", || replaced_holders::check(cx));
+    timings::pass("gpu::check", || crate::gpu::check(cx));
     cx.module_slots = module_state::order(cx);
     // Over the std code the program has, in one context too (`lazy_std::program_walk`, #5128).
     timings::pass("module_state::check_locked_access", || {
