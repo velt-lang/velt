@@ -1,0 +1,58 @@
+// Functions that call each other, one of them through `any` with nothing of its own thrown: the
+// `catch` between them takes the error each time, and so does one outside, also when it stands in
+// a function handed to another (#5681).
+function fails(): void {
+  throw new Error("no");
+}
+
+const f: any = fails;
+
+const go: (n: number) => void = (n) => {
+  if (n > 0) {
+    start(n - 1);
+  }
+  f();
+};
+
+function start(n: number): void {
+  try {
+    go(n);
+  } catch (e) {
+    console.log("start", n, (e as Error).message);
+  }
+}
+
+function within(fn: () => void): void {
+  fn();
+}
+
+const goIn: (n: number) => void = (n) => {
+  if (n > 0) {
+    startIn(n - 1);
+  }
+  f();
+};
+
+function startIn(n: number): void {
+  within(() => {
+    try {
+      goIn(n);
+    } catch (e) {
+      console.log("startIn", n, (e as Error).message);
+    }
+  });
+}
+
+start(1);
+startIn(2);
+try {
+  go(0);
+} catch (e) {
+  console.log("outside", (e as Error).message);
+}
+try {
+  f();
+} catch (e) {
+  console.log("direct", (e as Error).message);
+}
+console.log("goes on");
