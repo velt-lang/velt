@@ -201,7 +201,7 @@ impl FnLower<'_, '_> {
     /// traps throw, where it is part of what a function throws (velt_sema `proxy_refusals.rs`,
     /// #5474). No other fault is.
     pub(super) fn leaves_with_faults(&self) -> Option<TyId> {
-        self.throws.filter(|_| self.cx.hir.proxy_field_errors)
+        self.throws.filter(|_| self.cx.hir.proxy_field_errors())
     }
 
     /// The prelude's `TypeError` class and its type (looked up once per program).
