@@ -8,7 +8,8 @@ use velt_common::Span;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, LocalId};
 
 use super::super::call_sites::Indirect;
-use super::{Node, To, Walk, STORE, STORED};
+use super::super::unknown_callees;
+use super::{Dispatched, Node, To, Walk, STORE, STORED};
 
 impl Walk<'_, '_> {
     /// Is `f` a read of a variable holding an accessor that `Object.defineProperty` replaces
@@ -116,11 +117,14 @@ impl Walk<'_, '_> {
                 {
                     (self.g.dyn_calls).bounded(*iface, self.d, *slot, method_type_args);
                 }
-                let targets =
-                    super::super::unknown_callees::dispatch_targets(self.cx, callee, args);
-                self.g
-                    .dispatched_calls
-                    .push((targets, nodes, e.span, self.library));
+                let slot = unknown_callees::slot(self.cx, callee, args);
+                self.g.dispatched_calls.push(Dispatched {
+                    slot,
+                    methods: unknown_callees::targets(self.cx, slot),
+                    args: nodes,
+                    span: e.span,
+                    library: self.library,
+                });
                 self.unknown(e, to);
             }
             Callee::Intrinsic(i) => self.intrinsic(e, *i, args, to),

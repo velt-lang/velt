@@ -96,7 +96,7 @@ pub(super) fn instances(cx: &mut Ctx, g: &Graph, c: DefId, ty: TyId) -> Vec<TyId
         // are not). Never a method or a closure: a method may be called through dispatch, and a
         // generic closure through its generic function type (the wrapper behind `relay#value`
         // where `const mk = relay; mk<Job>(…)`), which name no type arguments here.
-        let library = cx.try_fn(f).is_some_and(|i| cx.scopes[i.module].is_library);
+        let library = cx.fn_module(f).is_some_and(|m| cx.scopes[m].is_library);
         // Only where `f` has type parameters of its own: a closure literal placed at several
         // sites (a struct field's default) may have its type from a generic one and `f` from
         // another, which names no type parameters.

@@ -11,10 +11,11 @@ use std::borrow::Cow;
 use crate::any_iface_sites::Code;
 use crate::body::lazy_std::Walk;
 use crate::ctx::{Ctx, DefTable};
-use crate::hir::{DefId, TyId};
+use crate::defs::FnKind;
+use crate::hir::{Def, DefId, LocalId, TyId};
 use crate::inst_sites::Sites;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct StdCode {
     /// What the live walk finds (`lazy_std::live::kept`), where it is the same in every program.
     pub(crate) walk: Option<Walk>,
@@ -32,6 +33,10 @@ pub(crate) struct StdCode {
     pub(crate) nothings: Option<crate::undefined_args::Keeps>,
     /// The function values and dynamic values it makes (`local_async::targets`).
     pub(crate) literals: Option<crate::ownership::Scanned>,
+    /// What its body adds to the graph of values (`local_async::graph`).
+    pub(crate) graph: Option<crate::ownership::KeptGraph>,
+    /// Its params, for a function with a body ([`Ctx::param_locals`]).
+    sig: Option<Sig>,
     /// The type of the errors it throws (`Ctx::fn_throws`).
     pub(crate) throws: Option<TyId>,
     /// What it replaces and runs (`exclusive::stores`).
@@ -75,6 +80,8 @@ pub(super) fn keep(cx: &mut Ctx) -> DefTable<StdCode> {
                 literals: crate::ownership::scanned(cx, d),
                 fed: fed.next().flatten(),
                 stores: stores.next().flatten(),
+                graph: crate::ownership::KeptGraph::of(cx, d),
+                sig: sig(cx, d),
                 throws: thrown(cx, d),
                 borrowed: crate::ownership::borrowed_written(cx, d),
                 value_writes: crate::ownership::value_writes(cx, d),
@@ -87,6 +94,25 @@ pub(super) fn keep(cx: &mut Ctx) -> DefTable<StdCode> {
         })
         .collect::<Vec<_>>()
         .into()
+}
+
+/// The params of a function.
+#[derive(Clone, Debug)]
+struct Sig {
+    closure: bool,
+    captures: usize,
+    params: Vec<LocalId>,
+}
+
+fn sig(cx: &Ctx, d: DefId) -> Option<Sig> {
+    match &cx.defs[d.0 as usize] {
+        Some(Def::Fn(f)) => Some(Sig {
+            closure: cx.fn_info(d).kind == FnKind::Closure,
+            captures: f.captures.len(),
+            params: f.params.iter().map(|p| p.local).collect(),
+        }),
+        _ => None,
+    }
 }
 
 /// The type of the errors function `d` throws by its record, if any.
@@ -147,6 +173,37 @@ impl Ctx<'_> {
         }
     }
 
+    /// The module of function `d`; `None` for another definition. Told as [`Ctx::kind_of`].
+    pub(crate) fn fn_module(&self, d: DefId) -> Option<usize> {
+        let i = d.0 as usize;
+        (i < self.info.len() && self.kind_of(i) == super::kind::FN)
+            .then(|| self.module_of(d))
+            .flatten()
+    }
+
+    /// Is `d` a closure?
+    pub(crate) fn is_closure(&self, d: DefId) -> bool {
+        match self.kept_code(d) {
+            Some(k) => k.sig.as_ref().is_some_and(|s| s.closure),
+            None => self.try_fn(d).is_some_and(|f| f.kind == FnKind::Closure),
+        }
+    }
+
+    /// The locals of the params of function `d`, and how many of them, the first, are captures;
+    /// none for another definition.
+    pub(crate) fn param_locals(&self, d: DefId) -> (Cow<'_, [LocalId]>, usize) {
+        match (self.kept_code(d), &self.defs) {
+            (Some(k), _) => match &k.sig {
+                Some(s) => (Cow::Borrowed(&s.params), s.captures),
+                None => (Cow::Borrowed(&[]), 0),
+            },
+            (None, defs) => match &defs[d.0 as usize] {
+                Some(Def::Fn(f)) => (f.params.iter().map(|p| p.local).collect(), f.captures.len()),
+                _ => (Cow::Borrowed(&[]), 0),
+            },
+        }
+    }
+
     /// The module of definition `d` (none for an enum), told as [`Ctx::kind_of`] tells its kind.
     pub(crate) fn module_of(&self, d: DefId) -> Option<usize> {
         let i = d.0 as usize;
@@ -160,8 +217,9 @@ impl Ctx<'_> {
 
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
 super::codec::structs! {
+    Sig { closure, captures, params, }
     StdCode {
-        walk, conversions, sites, written, cycles, copies, nothings, literals, fed, crossings, throws, stores, borrowed,
+        walk, conversions, sites, written, cycles, copies, nothings, literals, fed, crossings, graph, sig, throws, stores, borrowed,
         value_writes, captured, weak_maps, passes,
     }
 }

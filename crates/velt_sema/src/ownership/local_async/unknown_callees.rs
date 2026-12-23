@@ -34,7 +34,7 @@ pub(super) fn mark(cx: &Ctx, g: &mut Graph) {
         let (Node::Local(f, _) | Node::Ret(f)) = *node else {
             continue;
         };
-        let std = cx.try_fn(f).is_some_and(|i| cx.scopes[i.module].is_std);
+        let std = cx.fn_module(f).is_some_and(|m| cx.scopes[m].is_std);
         if !std && super::types::mentions_param(cx, g.tys[n]) {
             g.wild.push(n);
             // Fed by std (`m.get(k)` on a `Map<string, T>`, a std iterator's values): the flow goes
@@ -47,40 +47,67 @@ pub(super) fn mark(cx: &Ctx, g: &mut Graph) {
     }
 }
 
-/// The methods a virtual, interface or bounded call may reach: an interface method's
-/// implementations (each `ImplDef` lists them in the interface's order), or the vtable slot of
-/// the receiver's class and of every class extending it. Empty when the receiver isn't one of
-/// those (`super::crossing_params` then takes every dispatched method).
-pub(super) fn dispatch_targets(cx: &Ctx, callee: &Callee, args: &[Expr]) -> Vec<DefId> {
-    let impl_methods = |iface: DefId, slot: u32| -> Vec<DefId> {
-        (cx.impls.iter())
+/// What a dispatched call chooses its method from.
+#[derive(Clone, Copy)]
+pub(super) enum Slot {
+    /// The receiver isn't one that says (`super::crossing_params` then takes every dispatched
+    /// method).
+    Unknown,
+    /// A method of an interface.
+    Iface(DefId, u32),
+    /// A vtable slot of a class.
+    Class(DefId, u32),
+}
+
+// The encoding of a finished unit (`units::codec`): every variant, so a new one fails to build.
+crate::units::codec::enums! {
+    Slot {
+        0 => Unknown,
+        1 => Iface(f0, f1),
+        2 => Class(f0, f1),
+    }
+}
+
+/// What a virtual, interface or bounded call of `callee` with `args` chooses its method from.
+pub(super) fn slot(cx: &Ctx, callee: &Callee, args: &[Expr]) -> Slot {
+    use crate::hir::TyKind;
+    match (callee, args.first().map(|a| cx.ty.kind(a.ty))) {
+        (Callee::Dyn { slot, .. }, Some(TyKind::Dyn(iface, _))) => Slot::Iface(*iface, *slot),
+        (Callee::ParamMethod { iface, slot, .. }, _) => Slot::Iface(*iface, *slot),
+        (Callee::Virtual { slot }, Some(TyKind::Adt(class, _))) => Slot::Class(*class, *slot),
+        _ => Slot::Unknown,
+    }
+}
+
+/// The methods a call may reach: an interface method's implementations (each `ImplDef` lists them
+/// in the interface's order), or the vtable slot of the receiver's class and of every class
+/// extending it. Empty when that isn't known.
+pub(super) fn targets(cx: &Ctx, slot: Slot) -> Vec<DefId> {
+    match slot {
+        Slot::Iface(iface, slot) => (cx.impls.iter())
             .filter(|i| i.iface == iface)
             .filter_map(|i| i.methods.get(slot as usize).copied())
-            .collect()
-    };
-    let receiver = args.first().map(|a| cx.ty.kind(a.ty).clone());
-    match (callee, receiver) {
-        (Callee::Dyn { slot, .. }, Some(crate::hir::TyKind::Dyn(iface, _))) => {
-            impl_methods(iface, *slot)
-        }
-        (Callee::ParamMethod { iface, slot, .. }, _) => impl_methods(*iface, *slot),
-        (Callee::Virtual { slot }, Some(crate::hir::TyKind::Adt(class, _))) => {
+            .collect(),
+        Slot::Class(class, slot) => {
             let mut classes = vec![class];
             classes.extend(super::types::subclasses(cx, class));
             (classes.iter())
-                .filter_map(|&c| cx.vtable_of(c)?.get(*slot as usize).copied())
+                .filter_map(|&c| cx.vtable_of(c)?.get(slot as usize).copied())
                 .collect()
         }
-        _ => vec![],
+        Slot::Unknown => vec![],
     }
+}
+
+/// [`targets`] of a call of `callee` with `args`.
+pub(super) fn dispatch_targets(cx: &Ctx, callee: &Callee, args: &[Expr]) -> Vec<DefId> {
+    targets(cx, slot(cx, callee, args))
 }
 
 /// Is node `m` a local or the result of a function in std?
 pub(super) fn std_node(cx: &Ctx, g: &Graph, m: usize) -> bool {
     match g.nodes[m] {
-        Node::Local(d, _) | Node::Ret(d) => {
-            cx.try_fn(d).is_some_and(|i| cx.scopes[i.module].is_std)
-        }
+        Node::Local(d, _) | Node::Ret(d) => cx.fn_module(d).is_some_and(|m| cx.scopes[m].is_std),
         _ => false,
     }
 }

@@ -708,7 +708,7 @@ fn reassigns(f: &FnDef, l: LocalId) -> bool {
 }
 
 pub(super) fn in_library(cx: &Ctx, d: DefId) -> bool {
-    cx.try_fn(d).is_some_and(|i| cx.scopes[i.module].is_library)
+    cx.fn_module(d).is_some_and(|m| cx.scopes[m].is_library)
 }
 
 /// What happens in a body, in the order it is written.

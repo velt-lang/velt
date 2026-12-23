@@ -10,6 +10,7 @@ use crate::hir::{Expr, ExprKind as E, Intrinsic, Lit};
 use super::{Node, To, Walk, STORED};
 
 /// A call of a value of type `any`.
+#[derive(Clone)]
 pub(in crate::ownership::local_async) struct UntypedCall {
     /// The node of the value called, or of the receiver of a method call.
     pub callee: usize,
@@ -24,6 +25,11 @@ pub(in crate::ownership::local_async) struct UntypedCall {
     pub span: Span,
     /// The call is in a library (std or a package the program depends on).
     pub library: bool,
+}
+
+// The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
+crate::units::codec::structs! {
+    UntypedCall { callee, name, method, args, spread, span, library, }
 }
 
 /// How many operands of intrinsic `i`, a call of an `any`, come before the call's arguments (the

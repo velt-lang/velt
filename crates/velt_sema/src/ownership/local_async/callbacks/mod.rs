@@ -245,7 +245,7 @@ fn made_by(g: &Graph, c: DefId, requests: &FxHashSet<DefId>) -> bool {
 }
 
 fn in_library(cx: &Ctx, d: DefId) -> bool {
-    cx.try_fn(d).is_some_and(|i| cx.scopes[i.module].is_library)
+    cx.fn_module(d).is_some_and(|m| cx.scopes[m].is_library)
 }
 
 /// May a closure literal of type `lit` be a function value of type `f`? As

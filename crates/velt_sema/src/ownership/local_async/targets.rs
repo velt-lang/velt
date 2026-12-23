@@ -526,7 +526,7 @@ fn from_outside(cx: &Ctx, d: DefId, x: &crate::hir::ExternFnDef) -> bool {
     if x.host.is_some() {
         return true;
     }
-    let std = cx.try_fn(d).is_some_and(|i| cx.scopes[i.module].is_std);
+    let std = cx.fn_module(d).is_some_and(|m| cx.scopes[m].is_std);
     let open = cx.dynamic(x.ret).is_some()
         || matches!(cx.ty.kind(x.ret), TyKind::FnPtr { .. } | TyKind::Dyn(..));
     !std && open

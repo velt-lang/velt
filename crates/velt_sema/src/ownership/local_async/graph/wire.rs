@@ -26,10 +26,7 @@ pub(super) fn wire(cx: &Ctx, g: &mut Graph) {
     g.forced = vec![false; g.nodes.len()];
     for (i, node) in g.nodes.iter().enumerate() {
         let Node::Local(c, l) = *node else { continue };
-        let closure = cx
-            .try_fn(c)
-            .is_some_and(|fi| fi.kind == crate::defs::FnKind::Closure);
-        if closure && declared_param(cx, c, l) {
+        if cx.is_closure(c) && declared_param(cx, c, l) {
             g.forced[i] = true;
         }
     }
@@ -102,7 +99,7 @@ fn store_library_results(cx: &Ctx, g: &mut Graph, caps_into: &[Vec<usize>]) {
     let mut lits: Vec<_> = lits.into_iter().collect();
     lits.sort_by_key(|c| c.0);
     for c in lits {
-        let library = cx.try_fn(c).is_none_or(|i| cx.scopes[i.module].is_library);
+        let library = cx.fn_module(c).is_none_or(|m| cx.scopes[m].is_library);
         if let (false, Some(&r)) = (library, g.ids.get(&Node::Ret(c))) {
             g.seeds.push((r, STORED, None));
         }
@@ -164,10 +161,8 @@ fn mark_forced(cx: &Ctx, g: &mut Graph) {
 
 /// Is local `l` one of closure `c`'s declared parameters (after its captures)?
 fn declared_param(cx: &Ctx, c: crate::hir::DefId, l: crate::hir::LocalId) -> bool {
-    let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
-        return false;
-    };
-    f.params.iter().skip(f.captures.len()).any(|p| p.local == l)
+    let (params, captures) = cx.param_locals(c);
+    params.iter().skip(captures).any(|&p| p == l)
 }
 
 /// Is node `m` the callee of a call through a function value the graph doesn't wire?

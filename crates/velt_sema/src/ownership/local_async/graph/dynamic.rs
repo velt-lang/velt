@@ -31,6 +31,11 @@ pub(in crate::ownership::local_async) struct DynConv {
     pub fresh: bool,
 }
 
+// The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
+crate::units::codec::structs! {
+    DynConv { node, span, ty, owner, from, untraced, fresh, }
+}
+
 /// Does something flow into node `n` that the graph can't trace ([`untraced_nodes`])?
 pub(in crate::ownership::local_async) fn untraced_input(g: &Graph, n: usize) -> bool {
     g.untraced[n]
@@ -111,7 +116,7 @@ pub(super) fn called_unseen(cx: &Ctx, g: &Graph, i: usize) -> bool {
 
 /// Is local `l` a declared parameter of function `d`?
 fn is_param(cx: &Ctx, d: DefId, l: crate::hir::LocalId) -> bool {
-    matches!(&cx.defs[d.0 as usize], Some(crate::hir::Def::Fn(f)) if f.params.iter().any(|p| p.local == l))
+    cx.param_locals(d).0.contains(&l)
 }
 
 impl Walk<'_, '_> {
@@ -167,6 +172,7 @@ impl Walk<'_, '_> {
         if !callees.is_empty() {
             self.g.dyn_callee.insert(n, callees);
         }
+        self.g.dyn_locals.extend(local.map(|l| (n, l)));
         self.connect(n, to);
     }
 }
@@ -193,9 +199,7 @@ pub(super) fn finish(cx: &Ctx, g: &mut Graph) {
         // Std's own conversions are followed by the graph only, like a thrown value: std reads
         // back what it made `unknown` itself (a stream's chunk checked with `instanceof`), and a
         // program's value reaches them through calls the graph follows (`Promise.reject(job)`).
-        let in_std = cx
-            .try_fn(d.owner)
-            .is_some_and(|f| cx.scopes[f.module].is_std);
+        let in_std = cx.fn_module(d.owner).is_some_and(|m| cx.scopes[m].is_std);
         g.dynamic[i].untraced = !d.fresh
             && !thrown
             && !in_std

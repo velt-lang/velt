@@ -79,13 +79,15 @@ use velt_common::Diagnostic;
 use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, TyId, TyKind};
 
-use graph::{Boundary, Graph, Node, Why, CROSSES, STORED};
+use graph::{Boundary, Node, Why, CROSSES, STORED};
 use instances::{class_insts, instances, method_class};
 pub(in crate::ownership::local_async) use labels::{capture_ty, reaches, with_why};
 use why::heap_reaches;
 
 pub(crate) use changes::check_crossing_changes;
 pub(crate) use fed::{all_stores, Fed};
+use graph::Graph;
+pub(crate) use graph::KeptGraph;
 pub(crate) use record::record_changed_captures;
 pub(crate) use targets::{scanned, Scanned};
 
@@ -273,7 +275,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
             cx.in_shared.push(c);
             crossing_sync(cx, c, Some(w));
             if !cx.callback_wrappers.contains_key(&c)
-                && !cx.try_fn(c).is_some_and(|i| cx.scopes[i.module].is_library)
+                && !cx.fn_module(c).is_some_and(|m| cx.scopes[m].is_library)
             {
                 let label = reaches(cx, &w);
                 cx.crossing_callbacks.push(Crossing {
@@ -296,7 +298,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
             // A callback wrapper the compiler made around an async closure (`body/expr/callback.rs`)
             // is checked through that closure.
             let wrapper = cx.callback_wrappers.contains_key(&c);
-            if !wrapper && !cx.try_fn(c).is_some_and(|i| cx.scopes[i.module].is_library) {
+            if !wrapper && !cx.fn_module(c).is_some_and(|m| cx.scopes[m].is_library) {
                 let label = reaches(cx, &w);
                 cx.crossing_callbacks.push(Crossing {
                     closure: c,
@@ -407,8 +409,7 @@ fn crossing_sync(cx: &mut Ctx, c: DefId, why: Option<Why>) {
     let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
         return;
     };
-    if f.is_async || f.is_generator || cx.try_fn(c).is_some_and(|i| cx.scopes[i.module].is_library)
-    {
+    if f.is_async || f.is_generator || cx.fn_module(c).is_some_and(|m| cx.scopes[m].is_library) {
         return;
     }
     count_through(cx, c, why);

@@ -155,7 +155,7 @@ impl Why {
 /// in a `(() => void) | null` cross once a library spawns anything holding such a field (fetch's
 /// HTTP/2 session and its `onClose`).
 pub(super) fn heap_reaches(cx: &crate::ctx::Ctx, w: &Why, c: crate::hir::DefId) -> bool {
-    !w.library || cx.try_fn(c).is_some_and(|i| cx.scopes[i.module].is_library)
+    !w.library || cx.fn_module(c).is_some_and(|m| cx.scopes[m].is_library)
 }
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.

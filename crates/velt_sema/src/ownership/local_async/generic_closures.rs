@@ -31,7 +31,7 @@ use super::graph::Graph;
 pub(super) type Site = (DefId, Vec<TyId>);
 
 /// What the walk saw of generic function values' interfaces.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct DynCalls {
     /// Per interface and method slot, each `Dyn` call's function and type arguments.
     calls: FxHashMap<(DefId, u32), Vec<Site>>,
@@ -45,7 +45,29 @@ pub(super) struct DynCalls {
     escaped_closures: FxHashSet<DefId>,
 }
 
+// The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
+crate::units::codec::structs! {
+    DynCalls { calls, escaped, escaped_types, escaped_closures, }
+}
+
 impl DynCalls {
+    /// Adds what the walk of one body saw.
+    pub(super) fn add(&mut self, one: &DynCalls) {
+        let DynCalls {
+            calls,
+            escaped,
+            escaped_types,
+            escaped_closures,
+        } = one;
+        for (slot, sites) in calls {
+            let all = self.calls.entry(*slot).or_default();
+            all.extend(sites.iter().cloned());
+        }
+        self.escaped.extend(escaped);
+        self.escaped_types.extend(escaped_types);
+        self.escaped_closures.extend(escaped_closures);
+    }
+
     /// A bounded call (`r.read<Job>(j)` with `R extends Reader`) of method `slot` of interface
     /// `iface`, in function `caller`, with the method's own type arguments.
     pub(super) fn bounded(&mut self, iface: DefId, caller: DefId, slot: u32, targs: &[TyId]) {

@@ -16,6 +16,7 @@ use super::super::{containers, types, unknown_callees};
 use super::{Graph, Node, To, UntypedCall, Walk, STORE, STORED};
 
 /// A store in a member of an `any`, `x.key = v`.
+#[derive(Clone)]
 pub(in crate::ownership::local_async) struct AnyStore {
     /// The key, if it is known.
     pub key: Option<String>,
@@ -42,6 +43,21 @@ pub(in crate::ownership::local_async) enum Read {
 pub(in crate::ownership::local_async) enum FieldKey {
     Class(DefId, String),
     Name(String),
+}
+
+// The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
+crate::units::codec::structs! {
+    AnyStore { key, value, object, }
+}
+crate::units::codec::enums! {
+    @fielded Read {
+        0 => At(f0, f1),
+        1 => Local(f0, f1),
+    }
+    @fielded FieldKey {
+        0 => Class(f0, f1),
+        1 => Name(f0),
+    }
 }
 
 impl FieldKey {

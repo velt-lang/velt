@@ -285,7 +285,7 @@ pub(super) fn gives_element(cx: &Ctx, f: DefId, args: &[Expr]) -> bool {
 }
 
 fn is_std(cx: &Ctx, f: DefId) -> bool {
-    cx.try_fn(f).is_none_or(|i| cx.scopes[i.module].is_std)
+    cx.fn_module(f).is_none_or(|m| cx.scopes[m].is_std)
 }
 
 /// The type and the name of std's method `f`.

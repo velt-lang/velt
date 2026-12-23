@@ -30,6 +30,8 @@ mod bind;
 mod call;
 mod dynamic;
 mod fields;
+mod kept;
+mod node;
 mod untyped;
 mod wire;
 
@@ -38,58 +40,9 @@ pub(super) use super::why::{Boundary, Why};
 pub(super) use dynamic::untraced_input;
 pub(super) use dynamic::DynConv;
 pub(super) use fields::{field_key, untraced_field, untraced_value, AnyStore, FieldKey, Read};
+pub(crate) use kept::KeptGraph;
+pub(super) use node::{Dispatched, Node, Settle};
 pub(super) use untyped::UntypedCall;
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(super) enum Node {
-    /// The closure literal `def` (its value where it is created).
-    Lit(DefId),
-    Local(DefId, LocalId),
-    /// What function `def` returns.
-    Ret(DefId),
-    /// Argument `1` of the call through a function value numbered `0` (`Graph::indirect`).
-    Arg(u32, u32),
-    /// Argument `1` of the call of an `any` numbered `0` (`Graph::untyped_calls`).
-    UntypedArg(u32, u32),
-    /// The value called, or the receiver, in the call of an `any` numbered `0`.
-    UntypedCallee(u32),
-    /// What the program stores in the fields of dynamic type (`any`, `unknown`) of one
-    /// [`FieldKey`], entry `0` of `Graph::dyn_fields`.
-    DynField(u32),
-    /// The value stored in a member of an `any`, entry `0` of `Graph::any_stores`.
-    AnyStore(u32),
-    /// The module constant or variable `def`, of a dynamic type.
-    Global(DefId),
-    /// Argument `1` of the dispatched call numbered `0` (`Graph::dispatched_calls`).
-    DArg(u32, u32),
-    /// The function value called by the call through a function value numbered `0`.
-    Callee(u32),
-    /// The value made a dynamic one (`any`, `unknown`, `object`, `Function`) by the conversion
-    /// numbered `0` (`Graph::dynamic`): it passes through to where the converted value goes.
-    Dyn(u32),
-    /// The value matched by the `match` numbered `0` (`Graph::scrutinees`), when it isn't a
-    /// local: its bindings take its values (#2893).
-    Scrut(u32),
-    /// A value of a dynamic type taken as another (`u as any`), numbered by the node.
-    Conv(u32),
-    /// The value the `transfer` numbered `0` settles a promise with (`Graph::settles`): it
-    /// crosses once the function holding the `transfer` may run off its task.
-    Settle(u32),
-}
-
-/// A `transfer` settling a promise from another task (std's `resolve` off the promise's home):
-/// its value's node, the function it is in, and why its value crosses once that function may
-/// run off its task ([`super::settles`]).
-#[derive(Clone, Copy)]
-pub(super) struct Settle {
-    pub node: usize,
-    pub owner: DefId,
-    pub why: Why,
-}
-
-/// A dispatched call: the methods it may reach, the argument node at each position after the
-/// receiver, and the call's span and whether it is in a library.
-pub(super) type Dispatched = (Vec<DefId>, Vec<Option<usize>>, Span, bool);
 
 /// Node flags.
 pub(super) const CROSSES: u8 = 1;
@@ -98,7 +51,7 @@ pub(super) const STORED: u8 = 4;
 /// The call passing an argument into a parameter: its span, and whether it is in a library.
 pub(super) type Site = Option<(Span, bool)>;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Graph {
     pub ids: FxHashMap<Node, usize>,
     pub nodes: Vec<Node>,
@@ -145,8 +98,7 @@ pub(super) struct Graph {
     /// Named functions used as values (called through function values too), each with its type
     /// where it is used (the instantiation of a generic one).
     pub fn_values: Vec<(DefId, TyId)>,
-    /// Virtual, interface and bounded method calls: the methods each may reach, its argument nodes
-    /// by position (none for the receiver), and the call (span, in a library). A method's
+    /// Virtual, interface and bounded method calls. A method's
     /// parameter that crosses makes the matching argument cross ([`super::crossing_params`]).
     pub dispatched_calls: Vec<Dispatched>,
     /// Values of unknown origin, outside std, of a type that mentions a type parameter, that cross
@@ -183,6 +135,9 @@ pub(super) struct Graph {
     /// [`Node::Callee`]: the dynamic result comes from the function, which crosses with it
     /// (`() => Job` called through a `() => unknown`).
     pub dyn_callee: FxHashMap<usize, Vec<usize>>,
+    /// The [`Node::Dyn`]s whose input is a local (its node), which a call through a function value
+    /// may have given its value ([`Graph::call_results`]).
+    pub dyn_locals: Vec<(usize, usize)>,
     /// Nodes that a call through a function value's result flows into, with that call's
     /// [`Node::Callee`] (`const v = await f()`), for [`Graph::dyn_callee`].
     pub call_results: FxHashMap<usize, Vec<usize>>,
@@ -256,42 +211,33 @@ pub(super) fn build(cx: &Ctx) -> Graph {
         if !crate::body::lazy_std::walks(cx, d) {
             continue;
         }
-        let Some(Def::Fn(f)) = &cx.defs[i] else {
-            continue;
+        // A std function's part is kept, but for one with code that is the program's to judge.
+        let part = cx.kept_code(d).and_then(|k| k.graph.as_ref());
+        let mut w = match part {
+            Some(_) => None,
+            None => match Walk::of(cx, &mut g, d, !dead.is_empty()) {
+                Some(w) => Some(w),
+                None => continue,
+            },
         };
-        let Some(info) = cx.try_fn(d) else {
-            continue;
-        };
-        if info.state != BodyState::Done {
-            continue;
-        }
-        let library = cx.scopes[info.module].is_library;
-        let std = cx.scopes[info.module].is_std;
         // A std body that isn't live never runs (`body::lazy_std::is_live`): one checked with its
         // module, which no live code calls, would otherwise feed the graph values nothing makes
         // (#2952: the settlers of a `runExecutor` no `new Promise` reaches).
+        let std = w.as_ref().is_none_or(|w| w.std);
         if std && !crate::body::lazy_std::is_live(cx, d) {
-            if info.kind == crate::defs::FnKind::Closure {
+            if cx.is_closure(d) {
                 g.skipped.push(d);
             }
             continue;
         }
-        let mut w = Walk {
-            cx,
-            g: &mut g,
-            d,
-            f,
-            library,
-            std,
-            no_rest: !dead.is_empty(),
-        };
-        let ret = w.ret_node(d);
-        // What an async function returns is kept in its promise, in the heap, where a value of
-        // unknown origin may be read back (`await g()` through a `() => Promise<unknown>`).
-        if f.is_async {
-            w.g.seeds.push((ret, STORED, None));
+        match (&mut w, part) {
+            (Some(w), _) => w.body(),
+            (None, Some(part)) => {
+                kept::compare(cx, d, part);
+                g.add(cx, &part.0);
+            }
+            (None, None) => {}
         }
-        w.block(&f.body.block, To::Node(ret, None));
     }
     super::unknown_callees::mark(cx, &mut g);
     super::call_sites::named_outside_bodies(cx, &mut g.held.referenced, &mut g.insts, &mut g.news);
@@ -310,6 +256,35 @@ struct Walk<'a, 'm> {
     std: bool,
     /// No function hides parameters (`super::rest_branches`).
     no_rest: bool,
+}
+
+impl<'a, 'm> Walk<'a, 'm> {
+    /// The walk of the body of `d` into `g`; `None` for one without a checked body.
+    fn of(cx: &'a Ctx<'m>, g: &'a mut Graph, d: DefId, no_rest: bool) -> Option<Walk<'a, 'm>> {
+        let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+            return None;
+        };
+        let info = cx.try_fn(d)?;
+        (info.state == BodyState::Done).then_some(Walk {
+            cx,
+            g,
+            d,
+            f,
+            library: cx.scopes[info.module].is_library,
+            std: cx.scopes[info.module].is_std,
+            no_rest,
+        })
+    }
+
+    fn body(&mut self) {
+        let ret = self.ret_node(self.d);
+        // What an async function returns is kept in its promise, in the heap, where a value of
+        // unknown origin may be read back (`await g()` through a `() => Promise<unknown>`).
+        if self.f.is_async {
+            self.g.seeds.push((ret, STORED, None));
+        }
+        self.block(&self.f.body.block, To::Node(ret, None));
+    }
 }
 
 impl Walk<'_, '_> {

@@ -146,7 +146,7 @@ impl Visit for Sites<'_, '_> {
 fn std_method(cx: &Ctx, callee: &Callee) -> bool {
     match callee {
         Callee::Def(g, _) => {
-            cx.try_fn(*g).is_some_and(|i| cx.scopes[i.module].is_std)
+            cx.fn_module(*g).is_some_and(|m| cx.scopes[m].is_std)
                 && matches!(&cx.defs[g.0 as usize], Some(Def::Fn(gf)) if gf.self_ty.is_some())
         }
         Callee::Intrinsic(Intrinsic::ArrayPush) => true,

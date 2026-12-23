@@ -18,6 +18,7 @@ use super::graph::{Graph, Node, CROSSES, STORED};
 use super::{instances, outermost, types, Propagation};
 
 /// A call through a function value.
+#[derive(Clone)]
 pub(super) struct Indirect {
     /// The callee's type.
     pub ty: TyId,
@@ -33,7 +34,7 @@ pub(super) struct Indirect {
 }
 
 /// Where values go that the graph's edges don't show, for [`held_in_locals`].
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Held {
     /// The functions used as values (`E::FnRef`), which may be called with any type arguments,
     /// and those named by code outside every function body (module-level and field initializers,
@@ -47,6 +48,28 @@ pub(super) struct Held {
     /// Per function called by name: whether every such call reads its result through
     /// `Node::Ret` (none passes more arguments than it has parameters).
     pub direct: FxHashMap<DefId, bool>,
+}
+
+impl Held {
+    /// Adds what one body's graph has, whose nodes are `to` here.
+    pub(super) fn add(&mut self, one: &Held, to: &dyn Fn(&[usize]) -> Vec<usize>) {
+        let Held {
+            referenced,
+            escapes,
+            direct,
+        } = one;
+        self.referenced.extend(referenced);
+        self.escapes.extend(to(escapes));
+        for (&d, &direct) in direct {
+            *self.direct.entry(d).or_insert(true) &= direct;
+        }
+    }
+}
+
+// The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
+crate::units::codec::structs! {
+    Indirect { ty, callee, args, span, library, only, }
+    Held { referenced, escapes, direct, }
 }
 
 /// A closure whose declared parameter crosses (the prelude's `resolve`, a callback that spawns
@@ -201,7 +224,9 @@ pub(super) fn crossing_params(cx: &mut Ctx, g: &Graph, p: &mut Propagation) -> b
 /// flag changed.
 fn crossing_method_args(cx: &Ctx, g: &Graph, p: &mut Propagation) -> bool {
     let mut changed = false;
-    for (targets, args, span, library) in &g.dispatched_calls {
+    for call in &g.dispatched_calls {
+        let (targets, args) = (&call.methods, &call.args);
+        let (span, library) = (&call.span, &call.library);
         let all: &[DefId] = match targets.is_empty() {
             true => &g.dispatched,
             false => targets,

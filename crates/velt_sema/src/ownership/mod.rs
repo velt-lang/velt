@@ -51,7 +51,7 @@ pub(crate) use kept_fns::KeptFns;
 pub(crate) use leases::check_leases;
 pub(crate) use local_async::{
     all_stores, check_crossing_changes, infer_local_async, record_changed_captures, scanned,
-    subclasses_from, Crossing, Fed, Scanned,
+    subclasses_from, Crossing, Fed, KeptGraph, Scanned,
 };
 pub(crate) use local_closures::{demote_local_closures, held_closures, held_closures_by};
 pub(crate) use locked::{check_locked, WeakCrossings};
