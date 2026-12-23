@@ -76,7 +76,7 @@ impl FnCx<'_, '_> {
         // A tuple of a type parameter's values converts per instantiation: not a view.
         let generic = self.cx.has_type_params(h.ty) || self.cx.has_type_params(wide);
         let rebuild = match fresh_callees(&h) {
-            Some(callees) => generic || (callees.is_empty() && !self.detached),
+            Some(callees) => generic || callees.is_empty(),
             None => false,
         };
         if rebuild {
