@@ -81,4 +81,89 @@ impl Types {
         walked.done(t, ());
         false
     }
+
+    /// Does `t` mention `Error` outside its error types (what a promise rejects with, what a
+    /// function type throws)?
+    pub fn has_error_outside_error_types(&self, t: TyId) -> bool {
+        self.error_outside_in(t, &mut Walked::default())
+    }
+
+    fn error_outside_in(&self, t: TyId, walked: &mut Walked<()>) -> bool {
+        // A type walked before holds none: the first one found ends the walk.
+        if walked.known(t).is_some() {
+            return false;
+        }
+        let mut any = |ts: &[TyId]| ts.iter().any(|x| self.error_outside_in(*x, walked));
+        let found = match self.kind(t) {
+            TyKind::Error => true,
+            TyKind::Promise(v, _) => any(&[*v]),
+            TyKind::FnPtr { params, ret, .. } => any(params) || any(&[*ret]),
+            TyKind::Adt(_, args)
+            | TyKind::Dyn(_, args)
+            | TyKind::Tuple(args)
+            | TyKind::Op(_, args) => any(args),
+            TyKind::Array(e) | TyKind::Option(e, _) | TyKind::Shared(e) | TyKind::Ptr(e) => {
+                any(&[*e])
+            }
+            TyKind::Map(a, b) | TyKind::Result(a, b) => any(&[*a, *b]),
+            _ => false,
+        };
+        walked.done(t, ());
+        found
+    }
+
+    /// `t` with every error type (of a promise, thrown by a function type) made `Error`, i.e.
+    /// unconstrained: `Promise<T>` as a contextual type says nothing about what it rejects with.
+    pub fn without_error_types(&mut self, t: TyId) -> TyId {
+        self.without_error_types_in(t, &mut Walked::default())
+    }
+
+    fn without_error_types_in(&mut self, t: TyId, walked: &mut Walked<TyId>) -> TyId {
+        if let Some(r) = walked.known(t) {
+            return r;
+        }
+        let r = self.without_error_types_of(t, walked);
+        walked.done(t, r);
+        r
+    }
+
+    fn without_error_types_of(&mut self, t: TyId, walked: &mut Walked<TyId>) -> TyId {
+        let error = self.error;
+        if let Some(r) = self.map_array_rest(t, &mut |s, x| s.without_error_types_in(x, walked)) {
+            return r;
+        }
+        if let Some(&e) = self.readonly_elem(t) {
+            let e = self.without_error_types_in(e, walked);
+            return self.readonly_array(e);
+        }
+        if self.is_void_union(t) {
+            let p = self.void_plain(t);
+            let p = self.without_error_types_in(p, walked);
+            return self.void_union(p);
+        }
+        let k = self.kind(t).clone();
+        let mut m = |s: &mut Self, x: TyId| s.without_error_types_in(x, walked);
+        let nk = match k {
+            TyKind::Promise(v, _) => TyKind::Promise(m(self, v), error),
+            TyKind::FnPtr {
+                params, ret, rest, ..
+            } => TyKind::FnPtr {
+                params: params.iter().map(|a| m(self, *a)).collect(),
+                ret: m(self, ret),
+                throws: error,
+                rest,
+            },
+            TyKind::Adt(d, args) => TyKind::Adt(d, args.iter().map(|a| m(self, *a)).collect()),
+            TyKind::Dyn(d, args) => TyKind::Dyn(d, args.iter().map(|a| m(self, *a)).collect()),
+            TyKind::Array(e) => TyKind::Array(m(self, e)),
+            TyKind::Map(a, b) => TyKind::Map(m(self, a), m(self, b)),
+            TyKind::Tuple(ts) => TyKind::Tuple(ts.iter().map(|a| m(self, *a)).collect()),
+            TyKind::Option(e, n) => TyKind::Option(m(self, e), n),
+            TyKind::Result(a, b) => TyKind::Result(m(self, a), m(self, b)),
+            TyKind::Shared(e) => TyKind::Shared(m(self, e)),
+            TyKind::Ptr(e) => TyKind::Ptr(m(self, e)),
+            _ => return t,
+        };
+        self.intern(nk)
+    }
 }
