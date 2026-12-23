@@ -391,7 +391,7 @@ impl FnLower<'_, '_> {
             // A generic closure's table is per instance: `any_to_generic_fn` finds it.
             .filter(|s| !matches!(self.cx.kind(s.imp_ty), TyKind::Closure(_)))
             .collect();
-        if self.cx.boxing.proxies_anywhere || self.cx.facts.proxy_new {
+        if self.cx.boxing.proxies_anywhere.get() || self.cx.facts.proxy_new {
             self.proxy_to_iface(data, desc, &dest, ty, &sources);
         }
         // Many types that differ only in their tables share the code that takes one: with a copy
