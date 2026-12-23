@@ -185,6 +185,7 @@ thread, and link velt_support's archive (LLVM's compiler-rt helpers) and wasi-li
 | `vpm` | what the compiler reads of packages: manifests, the lockfile, npm packages, C libraries, the graph an install recorded |
 | `velt_toolchain` | what it shares with `velt`: the pinned zig, the `velt` requirement, asking `velt` for an install |
 | `veltc` | the compiler's program: driver, dev supervisor and host, test runner |
+| `velt_gpu_check` | tests only: the WGSL in the goldens of velt/gpu through naga |
 | `xtask` | repository tooling: the quality gate and its check selection (`cargo xtask`) |
 
 The rest of the toolchain is written in Velt:
