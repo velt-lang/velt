@@ -1,0 +1,91 @@
+// A static method beside an instance field of the same name (#5613): one is on the class, the
+// other on each instance. A static field beside an instance field: each has its own value.
+class A {
+  x = 1;
+  get g() {
+    return "ig";
+  }
+  m() {
+    return "im";
+  }
+  static x() {
+    return "sx" + this.g();
+  }
+  static g() {
+    return "sg";
+  }
+  static m = "sm";
+}
+
+class B extends A {
+  y = 2;
+  static y(n: number): string {
+    return "sy" + n + B.x();
+  }
+  static x() {
+    return "Bx" + super.g();
+  }
+}
+
+class C<T> {
+  constructor(public of: T) {}
+  static of<U>(v: U): C<U> {
+    return new C(v);
+  }
+}
+
+class D {
+  static async load(n: number): Promise<number> {
+    return n;
+  }
+  load: number = 3;
+  #p = 4;
+  static p() {
+    return new D().#p;
+  }
+}
+
+class E1 {
+  static n = 1;
+  n = 2;
+  static k() {
+    return "sk";
+  }
+  k = "ik";
+  static w(v: string) {
+    E1.log += v;
+  }
+  w = "iw";
+  static log = "";
+}
+
+class F extends A {
+  static #q() {
+    return "pq";
+  }
+  q = 5;
+  static q() {
+    return F.#q();
+  }
+  override m() {
+    return "Fm" + A.m;
+  }
+}
+
+console.log(A.x(), new A().x, new A().g, A.g(), A.m, new A().m());
+console.log(B.y(1), new B().y, B.x(), new B().x);
+console.log(C.of("a").of, C.of(3).of);
+E1.w("z");
+const e = new E1();
+e.w = "q";
+console.log(E1.n, e.n, E1.k(), e.k, E1.log, e.w);
+console.log(F.q(), new F().q, new F().m(), F.g());
+const f = D.p;
+console.log(typeof f, f(), "x" in new A(), Object.keys(new B()).join());
+console.log(new E1(), new B());
+
+async function main() {
+  console.log(await D.load(7), new D().load, D.p());
+}
+
+main();

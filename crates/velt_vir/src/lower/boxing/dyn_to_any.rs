@@ -43,7 +43,7 @@ impl Cx<'_> {
         }
         let keys = &next.any_call_keys;
         let called = |name: &str| keys.contains(name) || keys.contains("");
-        let mut found: FxHashSet<DefId> = next.dyn_to_any.clone();
+        let mut found: FxHashSet<DefId> = next.dyn_to_any.all().copied().collect();
         let mut ifaces: Vec<DefId> = found.iter().copied().collect();
         let mut defs: FxHashSet<DefId> = FxHashSet::default();
         let mut seen: FxHashSet<TyId> = FxHashSet::default();
@@ -104,6 +104,6 @@ impl Cx<'_> {
                 _ => {}
             }
         }
-        next.dyn_to_any = found;
+        next.dyn_to_any = found.into();
     }
 }
