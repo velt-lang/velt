@@ -135,7 +135,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let p = self.counted_alloc(Ty::Agg(ea));
             let d = cfunc(self.cx.func(Work::EnvDrop(def, targs.clone())));
             let c = cfunc(self.cx.func(Work::EnvClone(def, targs)));
-            self.fill_env_from(def, p.clone(), d, c, true);
+            self.fill_env_from(def, p.clone(), (d, c), true, true);
             let t = self.temp(Ty::Agg(ca));
             self.assign(Place::local(t), Rvalue::Aggregate(ca, vec![cfunc(code), p]));
             let ty = self.sub(ty);
@@ -289,7 +289,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             };
             // One that owns captures drops them with the closure value, and stays in place.
             let owned = self
-                .value_captures(def)
+                .frame_captures(def)
                 .iter()
                 .any(|c| c.1 == PassMode::Owned)
                 || !self.cell_captures(def).is_empty()
@@ -300,7 +300,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             };
             (p, d, c)
         };
-        self.fill_env(def, env.clone(), drop_fn, clone_fn);
+        self.fill_env(def, env.clone(), (drop_fn, clone_fn), heap);
         let t = self.temp(Ty::Agg(ca));
         let env = self.tag_wrapper_env(def, env);
         self.assign(Place::local(t), Rvalue::Aggregate(ca, vec![code, env]));
@@ -325,7 +325,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             let p = self.counted_alloc(Ty::Agg(ea));
             (p, cfunc(self.cx.func(Work::EnvDrop(def, targs))))
         };
-        self.fill_env(def, env.clone(), drop_fn, clone_fn);
+        self.fill_env(def, env.clone(), (drop_fn, clone_fn), !borrowed);
         let ca = self.cx.closure_agg();
         let t = self.temp(Ty::Agg(ca));
         let env = self.tag_wrapper_env(def, env);
@@ -338,15 +338,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
     }
 
     /// Write the env header and the captures of closure `def` into the env at `env` (owned
-    /// captures are moved in).
+    /// captures are moved in), its drop and clone functions `glue`. `heap`: a heap env, not one
+    /// in this frame.
     pub(super) fn fill_env(
         &mut self,
         def: DefId,
         env: Operand,
-        drop_fn: Operand,
-        clone_fn: Operand,
+        glue: (Operand, Operand),
+        heap: bool,
     ) {
-        self.fill_env_from(def, env, drop_fn, clone_fn, false);
+        self.fill_env_from(def, env, glue, heap, false);
     }
 
     /// [`fill_env`](Self::fill_env); `from_own`: from this function's own captures instead
@@ -356,8 +357,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         &mut self,
         def: DefId,
         env: Operand,
-        drop_fn: Operand,
-        clone_fn: Operand,
+        (drop_fn, clone_fn): (Operand, Operand),
+        heap: bool,
         from_own: bool,
     ) {
         let f = self.cx.fn_def(def);
@@ -429,10 +430,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     self.maybe_transfer(Operand::Copy(outer), ty)
                 }
                 _ => {
-                    // A copy the closure keeps: a tuple in it is the captured one.
+                    // A copy the closure keeps: a tuple in it is the captured one, which a heap
+                    // env holds a share of where its type is counted (`value_captures`). The
+                    // variable outlives a frame env, which refers to its tuple.
                     let ty = self.info[c.outer.0 as usize].ty;
-                    self.cx.note_tuple_copy(ty);
-                    Operand::Copy(outer)
+                    let v = Operand::Copy(outer);
+                    match heap {
+                        true => self.capture_copy(v, ty),
+                        false => {
+                            self.cx.note_tuple_copy(ty);
+                            v
+                        }
+                    }
                 }
             };
             self.assign(slot, Rvalue::Use(v));
@@ -501,9 +510,35 @@ impl<'c, 'h> FnLower<'c, 'h> {
         out
     }
 
-    /// Value captures of closure `def` with their env field index and concrete type (shared
-    /// cells are `cell_captures`, `weak` variables `weak_env_captures`).
+    /// The value `v` of type `ty`, captured as a copy (`PassMode::Copy`): another reference to a
+    /// counted tuple in it (boxing/tuples.rs), which what keeps it owns.
+    pub(super) fn capture_copy(&mut self, v: Operand, ty: TyId) -> Operand {
+        self.cx.note_tuple_copy(ty);
+        match self.cx.needs_drop(ty) {
+            true => {
+                let v = self.share_value(v, ty);
+                self.maybe_transfer(v, ty)
+            }
+            false => v,
+        }
+    }
+
+    /// [`frame_captures`](Self::frame_captures) in a heap env, where a copy that holds a share
+    /// (`capture_copy`) is owned.
     pub(super) fn value_captures(&mut self, def: DefId) -> Vec<(u32, PassMode, TyId)> {
+        let mut out = self.frame_captures(def);
+        for (_, mode, ty) in &mut out {
+            if self.cx.needs_drop(*ty) {
+                *mode = PassMode::Owned;
+            }
+        }
+        out
+    }
+
+    /// Value captures of closure `def` with their env field index and concrete type (shared
+    /// cells are `cell_captures`, `weak` variables `weak_env_captures`), as an env in the frame
+    /// of the function that made it holds them.
+    fn frame_captures(&mut self, def: DefId) -> Vec<(u32, PassMode, TyId)> {
         let f = self.cx.fn_def(def);
         let header = self.cx.env_header(def);
         let mut out = vec![];
@@ -583,7 +618,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let env = lw.new_local(Ty::Ptr, Some("env".into()));
         let ea = lw.cx.env_agg(def, targs);
         let base = proj(&Place::local(env), Proj::Deref(Ty::Agg(ea)));
-        for (field, mode, ty) in lw.value_captures(def) {
+        for (field, mode, ty) in lw.frame_captures(def) {
             if mode == PassMode::Owned {
                 lw.drop_glue(proj(&base, Proj::Field(field)), ty);
             }

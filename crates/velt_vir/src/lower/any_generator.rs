@@ -73,11 +73,11 @@ impl FnLower<'_, '_> {
                 // `(value, none)`: the first argument (or `undefined`), then an `undefined` of the
                 // slot's own, so std converts nothing to `any`; more arguments are dropped.
                 let (first, rest) = params.split_at(1);
-                let mut args = self.any_fixed_params(argv, argc, first);
+                let mut args = self.any_fixed_params(argv, argc, first, &[]);
                 self.any_drop_args(argv, 1, argc);
                 let zero = self.temp(Ty::U64);
                 self.assign(Place::local(zero), Rvalue::Use(cint(0, Ty::U64)));
-                args.extend(self.any_fixed_params(argv, zero, rest));
+                args.extend(self.any_fixed_params(argv, zero, rest, &[]));
                 let this = self.any_this(data, ty);
                 match self.slot_catches(r.throws) {
                     Some(e) => {
@@ -169,7 +169,7 @@ impl FnLower<'_, '_> {
             .into_iter()
             .map(|t| self.cx.subst(t, &r.targs))
             .collect();
-        let args = self.any_fixed_params(argv, argc, &params);
+        let args = self.any_fixed_params(argv, argc, &params, &[]);
         self.any_drop_args(argv, params.len() as u64, argc);
         let this = self.any_this(data, ty);
         match self.slot_catches(r.throws) {

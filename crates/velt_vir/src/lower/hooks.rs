@@ -128,7 +128,7 @@ impl FnLower<'_, '_> {
     /// `"default"`, a `ConcatToString`) its table's `SLOT_TO_STRING` entry writes: one declaring
     /// a `toString()` that `ty` lacks, or for `"default"` one declaring a `valueOf()` (#4494)?
     /// An override of a hook `ty` has dispatches through the vtable.
-    fn subclass_text(&mut self, ty: TyId, hint: bool) -> bool {
+    pub(super) fn subclass_text(&mut self, ty: TyId, hint: bool) -> bool {
         let TyKind::Adt(d, _) = self.cx.kind(ty) else {
             return false;
         };

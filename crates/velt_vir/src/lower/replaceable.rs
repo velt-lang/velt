@@ -558,6 +558,7 @@ fn runs_nothing(i: hir::Intrinsic) -> bool {
                 | I::ArraySwap
                 | I::ArrayRemove
                 | I::ArrayTruncate
+                | I::ArrayClearPair
                 | I::ArraySetLen
                 | I::ArrayReserve
                 | I::ArrayDataPtr

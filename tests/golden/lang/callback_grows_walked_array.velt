@@ -1,0 +1,138 @@
+// A callback changes the array its method runs over through an arrow function that takes the
+// array as its param (#5472). The method goes on over the elements it started with, as in Node:
+// it must not read the buffer the change freed.
+const add = (q: string[], x: string): void => {
+  for (let i = 0; i < 9; i++) {
+    q.push(x + " again, long enough for the heap");
+  }
+};
+const cut = (q: string[]): void => {
+  q.pop();
+};
+
+function made(): string[] {
+  return [
+    "the first text, long enough",
+    "the second text, long enough",
+    "the third text, long enough",
+  ];
+}
+
+function forEach(b: string[]): string {
+  let t = "";
+  b.forEach((x) => {
+    add(b, x);
+    t += x;
+  });
+  return t;
+}
+
+function map(b: string[]): string {
+  return b
+    .map((x) => {
+      add(b, x);
+      return x.slice(4);
+    })
+    .join();
+}
+
+function filter(b: string[]): string {
+  return b
+    .filter((x) => {
+      add(b, x);
+      return x != "z";
+    })
+    .join();
+}
+
+function find(b: string[]): string {
+  return b.find((x) => {
+    add(b, x);
+    return x.startsWith("the second");
+  }) ??
+    "none";
+}
+
+function findIndex(b: string[]): string {
+  return `${b.findIndex((x) => { add(b, x); return x.startsWith("the third"); })}`;
+}
+
+function some(b: string[]): string {
+  let t = "";
+  b.some((x) => {
+    add(b, x);
+    t += x;
+    return false;
+  });
+  return t;
+}
+
+function every(b: string[]): string {
+  let t = "";
+  b.every((x) => {
+    add(b, x);
+    t += x;
+    return true;
+  });
+  return t;
+}
+
+function reduce(b: string[]): string {
+  return b.reduce(
+    (t, x) => {
+      add(b, x);
+      return t + x;
+    },
+    "",
+  );
+}
+
+function forEachPop(b: string[]): string {
+  let t = "";
+  b.forEach((x) => {
+    cut(b);
+    t += x;
+  });
+  return t;
+}
+
+function main(): void {
+  {
+    const b = made();
+    console.log("forEach", forEach(b), b.length);
+  }
+  {
+    const b = made();
+    console.log("map", map(b), b.length);
+  }
+  {
+    const b = made();
+    console.log("filter", filter(b), b.length);
+  }
+  {
+    const b = made();
+    console.log("find", find(b), b.length);
+  }
+  {
+    const b = made();
+    console.log("findIndex", findIndex(b), b.length);
+  }
+  {
+    const b = made();
+    console.log("some", some(b), b.length);
+  }
+  {
+    const b = made();
+    console.log("every", every(b), b.length);
+  }
+  {
+    const b = made();
+    console.log("reduce", reduce(b), b.length);
+  }
+  {
+    const b = made();
+    console.log("forEachPop", forEachPop(b), b.length);
+  }
+}
+
+main();

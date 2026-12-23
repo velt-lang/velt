@@ -9,7 +9,7 @@
 
 use rustc_hash::FxHashSet;
 use velt_sema::console_format::{split, Piece, BUILTIN_CLASSES};
-use velt_sema::hir::{self, LitValue, TyId, TyKind};
+use velt_sema::hir::{self, DefId, LitValue, TyId, TyKind};
 
 use super::hooks::Hook;
 use super::FnLower;
@@ -217,20 +217,7 @@ impl FnLower<'_, '_> {
     /// built-in declares? Node's `hasBuiltInToString` is false for it, so `%s` writes it with
     /// `String(x)`.
     pub(super) fn own_to_primitive(&self, ty: TyId) -> bool {
-        let cx = &*self.cx;
-        let classes = cx.to_primitive_classes.get_or_init(|| {
-            let mut out = FxHashSet::default();
-            for def in cx.hir.all_defs() {
-                let hir::Def::Fn(f) = def else { continue };
-                if !f.name.ends_with(".[Symbol.toPrimitive]") {
-                    continue;
-                }
-                if let Some(&TyKind::Adt(d, _)) = f.self_ty.map(|t| cx.raw_kind(t)) {
-                    out.insert(d);
-                }
-            }
-            out
-        });
+        let classes = self.cx.primitive_classes();
         let mut t = ty;
         for _ in 0..64 {
             let TyKind::Adt(d, _) = self.cx.kind(t) else {
@@ -297,5 +284,35 @@ impl FnLower<'_, '_> {
                 }
             }
         }
+    }
+}
+
+impl super::Cx<'_> {
+    /// The classes declaring a `[Symbol.toPrimitive]` method.
+    fn primitive_classes(&self) -> &FxHashSet<DefId> {
+        self.to_primitive_classes.get_or_init(|| {
+            let mut out = FxHashSet::default();
+            for def in self.hir.all_defs() {
+                let hir::Def::Fn(f) = def else { continue };
+                if !f.name.ends_with(".[Symbol.toPrimitive]") {
+                    continue;
+                }
+                if let Some(&TyKind::Adt(d, _)) = f.self_ty.map(|t| self.raw_kind(t)) {
+                    out.insert(d);
+                }
+            }
+            out
+        })
+    }
+
+    /// Does a class of the program declare a `[Symbol.toPrimitive]`?
+    pub(super) fn has_primitives(&self) -> bool {
+        !self.primitive_classes().is_empty()
+    }
+
+    /// Does a class extending `d` declare a `[Symbol.toPrimitive]`?
+    pub(super) fn primitive_below(&mut self, d: DefId) -> bool {
+        !self.primitive_classes().is_empty()
+            && (self.subclasses(d).iter()).any(|s| self.primitive_classes().contains(s))
     }
 }

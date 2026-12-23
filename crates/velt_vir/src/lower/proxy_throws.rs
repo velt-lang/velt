@@ -259,7 +259,7 @@ impl FnLower<'_, '_> {
             }
         };
         let msg = "'set' on proxy: trap returned falsish for property '";
-        if !self.throw_type_error_key(msg, &ka, "'") {
+        if !self.throw_type_error_key(msg, (&ka, None), "'") {
             self.panic_with_key(&format!("TypeError: {msg}"), &ka, "'");
             self.terminate(Terminator::Unreachable);
         }
