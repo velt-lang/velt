@@ -773,7 +773,11 @@ fn last_read_ty(v: &Value) -> Option<TyId> {
 
 /// Gives the spread literal `lit` (or the one in the last of `lets`, when fields are set after
 /// it) the variables its plan reads (`SpreadLit::sources`).
-fn set_sources(lit: &mut hir::Expr, lets: &mut [hir::Stmt], of_plan: Vec<hir::LocalId>) {
+fn set_sources(
+    lit: &mut hir::Expr,
+    lets: &mut [hir::Stmt],
+    (of_plan, kept): (Vec<hir::LocalId>, Vec<u32>),
+) {
     if of_plan.is_empty() {
         return;
     }
@@ -789,6 +793,7 @@ fn set_sources(lit: &mut hir::Expr, lets: &mut [hir::Stmt], of_plan: Vec<hir::Lo
             _ => None,
         });
     if let Some(spread) = literal {
-        spread.get_or_insert_default().sources = of_plan;
+        let spread = spread.get_or_insert_default();
+        (spread.sources, spread.kept) = (of_plan, kept);
     }
 }

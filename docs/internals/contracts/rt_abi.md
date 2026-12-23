@@ -1318,6 +1318,15 @@ keys as the `AnyKeys` slot does (`Intrinsic::KeysInOrder`). `k in x` of a key th
 and the `AnyHas` slot. A union's members are told apart by the keys their types have, so `in` on
 one looks at those alone.
 
+An object spread takes the kept keys along (velt_vir `lower/extra_spread.rs`): `{ ...t, k: v }`,
+the rest of a pattern, and an object made of another one by a conversion between object types. The
+literal lists its parts (`SpreadLit::kept`), and its type keeps keys where a source's does
+(velt_sema `extra_keys::with_spreads`). When a source has some, the new object's `ExtraKeys` is
+made part by part, in the order the literal adds the keys: `extraSpread()`, then
+`extraPlaced(e, keys)` for fields of the new type and `extraTaken(e, keys, own, fields, from)` for a
+source that has kept keys. A kept key that the new type declares and no later part gives a value
+(`extraClash(e)`) stops with a `TypeError`: its value may not fit the field.
+
 The converted object is not the source (`t === src` is `false`, `true` in Node): a field of the
 type written on one is not seen on the other. So a member of the source's that uses `this` could
 run on neither, and stops with a catchable `TypeError` that says why: calling such a method,

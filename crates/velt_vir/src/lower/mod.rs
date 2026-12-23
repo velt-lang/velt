@@ -172,6 +172,7 @@ mod extern_args;
 mod extra_keys;
 mod extra_lists;
 mod extra_members;
+mod extra_spread;
 mod extra_tags;
 mod fn_rest_tuple;
 mod fn_shapes;

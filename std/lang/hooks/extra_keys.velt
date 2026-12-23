@@ -38,6 +38,8 @@ export class ExtraKeys {
   values: any[] = [];
   /** The source's own keys that were deleted. */
   gone: string[] = [];
+  /** The keys of an object a spread made, its type's too, in the order the spread added them. */
+  order: string[] = [];
 
   constructor(src: any) {
     this.src = src;
@@ -141,6 +143,11 @@ export function extraKeyNames(e: ExtraKeys, own: string[], have: string[]): stri
       }
     }
   }
+  for (const k of e.order) {
+    if (indexIn(have, k) >= 0 || (indexIn(own, k) < 0 && indexIn(e.names, k) >= 0)) {
+      out.push(k);
+    }
+  }
   for (const k of have) {
     if (indexIn(out, k) < 0) {
       out.push(k);
@@ -190,6 +197,62 @@ function indexesFirst(keys: string[]): string[] {
 function arrayIndex(key: string): f64 {
   const n = Number(key);
   return n >= 0 && n < 4294967295 && `${n}` === key && n % 1 === 0 ? n : -1;
+}
+
+/** The keys an object a spread makes has that its type lacks: none yet. */
+export function extraSpread(): ExtraKeys {
+  return new ExtraKeys(undefined);
+}
+
+/**
+ * The keys `keys`, fields of the type of the object that has `e`, given a value by the next part
+ * of its spread: one an object spread earlier had, and that object's type lacked, is a field now.
+ */
+export function extraPlaced(e: ExtraKeys, keys: string[]) {
+  for (const k of keys) {
+    extraDelete(e, k);
+    const i = indexIn(e.gone, k);
+    if (i >= 0) {
+      e.gone[i as usize] = e.gone[e.gone.length - 1];
+      e.gone.pop();
+    }
+    if (indexIn(e.order, k) < 0) {
+      e.order.push(k);
+    }
+  }
+}
+
+/**
+ * The object with the keys `keys` spread into the one that has `e`, whose type's fields are named
+ * `fields`: `from` are those of `keys` that its type, with the fields `own`, lacks. One of them
+ * that is of `fields` is in `e.gone` until a later part gives that field its value.
+ */
+export function extraTaken(
+  e: ExtraKeys,
+  keys: string[],
+  own: string[],
+  fields: string[],
+  from: ExtraKeys,
+) {
+  for (const k of keys) {
+    if (indexIn(own, k) >= 0) {
+      extraPlaced(e, [k]);
+      continue;
+    }
+    if (indexIn(fields, k) >= 0) {
+      e.gone.push(k);
+    } else {
+      extraPut(e, k, extraGet(from, k));
+    }
+    if (indexIn(e.order, k) < 0) {
+      e.order.push(k);
+    }
+  }
+}
+
+/** Has the object a spread made a field that should hold what a key of another type held? */
+export function extraClash(e: ExtraKeys): bool {
+  return e.gone.length > 0;
 }
 
 /** `console.log` of the object `x`, which keeps such keys: its members, each at depth `depth`. */

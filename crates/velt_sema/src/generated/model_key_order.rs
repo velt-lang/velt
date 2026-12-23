@@ -3,14 +3,8 @@
 
 use super::model::Builder;
 use crate::ctx::Ctx;
+use crate::extra_keys::twin_of;
 use crate::hir::{AdtKind, DefId};
-
-/// The twin `readonly::erase` gives `d`, also one holding read-only arrays.
-fn twin_of(cx: &Ctx, d: DefId) -> Option<DefId> {
-    let t = cx.readonly_twins.get(&d).map(|t| t.0);
-    let t = t.map(|t| cx.array_twins.get(&t).copied().unwrap_or(t));
-    t.or_else(|| cx.array_twins.get(&d).copied())
-}
 
 impl Builder {
     /// May an object of type `d` have keys the type lacks, of `d` or what `readonly::erase` makes

@@ -53,6 +53,8 @@ impl FnLower<'_, '_> {
             Some(_) => self.made_word(at, spread, fields, ty),
             None => None,
         };
+        // The keys the objects spread here have and the new one's type lacks (extra_spread.rs).
+        let extras = self.spread_extras(spread, ty);
         // A `presence` field given `FieldAbsent` is `null` with its flag clear; any other value
         // sets the flag (the flags are stored after the fields, `Cx::presence_slot`).
         let mut ops = match self.unread_set_fn(ty) {
@@ -80,8 +82,8 @@ impl FnLower<'_, '_> {
         if let Some(w) = word.or_else(|| self.order_operand(ty, written.as_deref())) {
             ops.push(w);
         }
-        // A literal has no keys its type lacks (extra_keys.rs).
-        ops.extend(self.no_extras(ty));
+        // A literal has no other keys its type lacks (extra_keys.rs).
+        ops.extend(extras.or_else(|| self.no_extras(ty)));
         self.build_agg(ty, ops)
     }
 

@@ -88,6 +88,15 @@ macro_rules! with_any_hooks {
             extra_put => lang_hooks_extra_keys, "extraPut", sig((&mut ExtraKeys, move string, move any) -> void), lowered, constructs(ExtraKeys);
             /// `(key, value)`: the keys of an object that had none its type lacks.
             extra_new => lang_hooks_extra_keys, "extraNew", sig((move string, move any) -> ExtraKeys), lowered, constructs(ExtraKeys);
+            /// `()`: the keys an object a spread makes has that its type lacks, none yet.
+            extra_spread => lang_hooks_extra_keys, "extraSpread", sig(() -> ExtraKeys), lowered, constructs(ExtraKeys);
+            /// `(e, keys)`: the next part of the spread gives these fields of its type.
+            extra_placed => lang_hooks_extra_keys, "extraPlaced", sig((&mut ExtraKeys, &[string]) -> void), lowered, constructs(ExtraKeys);
+            /// `(e, keys, own, fields, from)`: the next part is an object with the keys `keys`, those
+            /// that aren't of its type's fields `own` in `from`; the new object's type's are `fields`.
+            extra_taken => lang_hooks_extra_keys, "extraTaken", sig((&mut ExtraKeys, &[string], &[string], &[string], &ExtraKeys) -> void), lowered, constructs(ExtraKeys);
+            /// `(e)`: whether a key taken is one of the new type's fields, given no value since.
+            extra_clash => lang_hooks_extra_keys, "extraClash", sig((&ExtraKeys) -> bool), lowered, constructs(ExtraKeys);
             /// `(e, key)`: that key deleted through `any`.
             extra_delete => lang_hooks_extra_keys, "extraDelete", sig((&mut ExtraKeys, move string) -> void), lowered, constructs(ExtraKeys);
             /// `(e, own, have)`: all the keys of the object, whose type's fields are named `own`
