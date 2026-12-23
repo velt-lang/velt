@@ -143,14 +143,23 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw
     }
 
+    /// The function `work` asks for; an internal error of it names the function or type.
     pub(super) fn build(cx: &'c mut Cx<'h>, work: &Work) -> Function {
+        velt_common::ice::noting(
+            cx,
+            |cx| FnLower::build_work(cx, work),
+            |cx| cx.place_of(work),
+        )
+    }
+
+    fn build_work(cx: &'c mut Cx<'h>, work: &Work) -> Function {
         match work {
             // `Cx::build_now` builds the inner `Work` in checked mode.
             Work::Checked(w)
             | Work::Read(w)
             | Work::ReadOwn(w)
             | Work::ByMode(w)
-            | Work::Deferred(w) => Self::build(cx, w),
+            | Work::Deferred(w) => Self::build_work(cx, w),
             Work::Fn(def, targs) => Self::lower_fn(cx, *def, targs, None, 0, &[]),
             Work::Tracked(def, targs, at) => Self::lower_fn(cx, *def, targs, Some(*at), 0, &[]),
             Work::Frozen(def, targs, mask, at, fns) => {
