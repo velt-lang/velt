@@ -14,6 +14,7 @@ use crate::plan::{Goldens, Plan};
 
 mod archive;
 mod shard;
+mod test_archive;
 
 /// The parts of the gate to run: `all`, or a comma-separated list of `lint` (`cargo fmt`,
 /// clippy), `test` (build, unit and integration tests, doctests, `velt fmt --check`, the VS Code
@@ -90,10 +91,11 @@ impl Parts {
         Ok(parts)
     }
 
-    /// Only `golden`, `wasm` and `identity`, at least one of them: the parts `--pack` and
-    /// `--archive` take.
-    pub fn only_goldens(self) -> bool {
-        !self.lint && !self.test && !self.steps && (self.golden || self.wasm || self.identity)
+    /// The parts `--pack` and `--archive` take: `nextest` alone, or only `golden`, `wasm` and
+    /// `identity`, at least one of them.
+    pub fn packable(self) -> bool {
+        let goldens = self.golden || self.wasm || self.identity;
+        !self.lint && !self.steps && self.test != goldens
     }
 
     fn has(self, part: Part) -> bool {
@@ -113,10 +115,11 @@ pub struct Options {
     /// `VELT_GOLDEN_MODES`: `debug`, `release`, or both (`None`).
     pub golden_modes: Option<String>,
     pub smoke: bool,
-    /// `--pack <file>`: build what the goldens run and pack it into this tar (relative to the
-    /// repository root) instead of running them (see [`golden_archive`]).
+    /// `--pack <file>`: build what the goldens (or the tests) run and pack it into this file
+    /// (relative to the repository root) instead of running them (see [`golden_archive`] and
+    /// check/test_archive.rs).
     pub pack: Option<String>,
-    /// `--archive <file>`: run the goldens from this tar (made by `--pack`) without building.
+    /// `--archive <file>`: run them from this file (made by `--pack`) without building.
     pub archive: Option<String>,
     /// Print the commands instead of running them.
     pub dry_run: bool,
@@ -163,6 +166,11 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
     if !opts.dry_run {
         crate::zig::provide(root, plan, part.has(Part::Test), goldens)?;
     }
+    if let (true, Some(file)) = (part.has(Part::Test), &opts.pack) {
+        gate.pack_tests(plan, &ws, file)?;
+        gate.summary();
+        return Ok(());
+    }
     let build = opts.archive.is_none()
         && (((part.has(Part::Test) || steps) && plan.needs_build()) || goldens || wasm || identity);
     if build {
@@ -202,7 +210,7 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
         }
     }
     if part.has(Part::Test) {
-        gate.tests(plan, &ws, test_shard)?;
+        gate.tests(plan, &ws, test_shard, opts.archive.as_deref())?;
     }
     if steps {
         gate.doctests(plan, graph)?;
@@ -466,12 +474,14 @@ impl Gate<'_> {
         plan: &Plan,
         ws: &[String],
         test_shard: Option<(usize, usize)>,
+        archive: Option<&str>,
     ) -> Result<(), String> {
         let Some(filterset) = plan.filterset() else {
             return Ok(());
         };
-        if test_shard.is_some() && !self.dry_run && !has_nextest() {
-            return Err("VELT_TEST_SHARD needs cargo-nextest (its `--partition`)".into());
+        let needs_nextest = test_shard.is_some() || archive.is_some();
+        if needs_nextest && !self.dry_run && !has_nextest() {
+            return Err("VELT_TEST_SHARD and --archive need cargo-nextest".into());
         }
         // The tests that check through zig for every target run only where asked for: the
         // `c-headers` job, or a machine with `VELT_ZIG_TESTS=1`. `VELT_ZIG` alone (a job whose
@@ -483,7 +493,8 @@ impl Gate<'_> {
         let mut junit = None;
         let mut tests = if has_nextest() {
             let mut c = cargo(&["nextest", "run"]);
-            c.args(ws).args(["--no-tests", "pass", "-E", &filterset]);
+            c.args(test_archive::source_args(self.root, ws, archive));
+            c.args(["--no-tests", "pass", "-E", &filterset]);
             c.args(shard::partition_args(test_shard));
             if std::env::var_os("CI").is_some() {
                 let profile = junit::ci_profile(std::env::var("VELT_NEXTEST_PROFILE").ok())?;
@@ -511,6 +522,9 @@ impl Gate<'_> {
         }
         tests.envs(plan.sweep_env());
         skip_missing_tools(&mut tests);
+        if archive.is_some() {
+            tests.env("VELT_WASM_PREBUILT", "1");
+        }
         if let Some(report) = &junit {
             let _ = std::fs::remove_file(report);
         }
