@@ -797,12 +797,4 @@ impl<'a, 'm> FnCx<'a, 'm> {
     pub fn unit_expr(&self, span: Span) -> hir::Expr {
         self.mk(hir::ExprKind::Lit(hir::Lit::Unit), self.cx.ty.unit, span)
     }
-
-    pub fn local_ty(&self, l: LocalId) -> TyId {
-        self.f.locals[l.0 as usize].ty
-    }
-
-    pub fn local_kind(&self, l: LocalId) -> LocalKind {
-        self.f.kinds[l.0 as usize]
-    }
 }

@@ -176,14 +176,8 @@ impl FnLower<'_, '_> {
                 }
             }
             (I::FieldPresent, [f]) => {
-                if let hir::ExprKind::Field { base, index, .. } = &f.kind {
-                    let bt = self.sub(base.ty);
-                    if let Some(gives) = self.source_gives(base, *index) {
-                        return gives;
-                    }
-                    if self.cx.proxiable(bt) && !self.is_spread_source(base) {
-                        return self.proxy_field_present(base, bt, *index);
-                    }
+                if let Some(has) = self.proxy_has_field(f) {
+                    return has;
                 }
                 // Only read: no write barrier.
                 let outer = std::mem::replace(&mut self.read_target, true);
