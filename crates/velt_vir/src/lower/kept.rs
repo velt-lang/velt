@@ -16,6 +16,7 @@ use velt_common::FileId;
 use velt_sema::hir::{self, DefId};
 
 use super::program::work_def;
+use super::whole::Whole;
 use super::{Cx, Work};
 use crate::vir;
 use crate::LowerOptions;
@@ -162,7 +163,7 @@ impl KeptLowering {
         // SAFETY: as in `lower`; the old program is dropped only once the context no longer
         // borrows it (`std_fns`, `prelude_defs` and `hook_externs`, whose keys are its definitions'
         // names, are the only other borrows, cleared here).
-        cx.hir = unsafe { &*(program.as_ref() as *const hir::Program) };
+        cx.hir = Whole::new(unsafe { &*(program.as_ref() as *const hir::Program) });
         cx.std_fns = std::cell::OnceCell::new();
         cx.prelude_defs = std::cell::OnceCell::new();
         // Keyed by this program's types and definitions.

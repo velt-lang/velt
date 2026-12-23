@@ -54,7 +54,7 @@ impl Cx<'_> {
             true => PRELUDE_ASYNC_GENERATOR,
             false => PRELUDE_GENERATOR,
         };
-        let d = (0..self.hir.defs.len() as u32)
+        let d = (0..self.hir.all_defs().len() as u32)
             .map(DefId)
             .find(|&d| matches!(self.hir.def(d), hir::Def::Adt(a) if a.name == name))
             .unwrap_or_else(|| ice("the prelude has no generator class"));

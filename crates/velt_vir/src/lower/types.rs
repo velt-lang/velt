@@ -244,7 +244,7 @@ impl<'h> Cx<'h> {
         }
         members.sort_by_key(|t| t.0);
         let t = self.intern(TyKind::Adt(d, args.to_vec()));
-        Some(match self.hir.union_shapes.get(&members) {
+        Some(match self.hir.union_shapes().get(&members) {
             Some(&u) => self.intern(TyKind::Adt(u, vec![])),
             None => *self.anon.union_reps.entry(members).or_insert(t),
         })
@@ -353,7 +353,7 @@ impl<'h> Cx<'h> {
 
     /// Sema's anonymous def with exactly these (concrete) fields, if lowering sees one.
     fn concrete_anon(&self, key: &[(String, TyId, bool, bool)]) -> Option<DefId> {
-        self.hir.anon_shapes.get(key).copied()
+        self.hir.anon_shapes().get(key).copied()
     }
 
     /// The type deferred type `op` (concrete arguments) reduces to: sema's entry for it
@@ -361,11 +361,12 @@ impl<'h> Cx<'h> {
     /// reduces every one an instantiation reaches, except for a generic function value at other
     /// type arguments than its function's: an error, never a guessed layout.
     pub(super) fn reduce_op(&mut self, op: TyId) -> TyId {
-        if let Some(&r) = self.hir.type_ops.get(&op) {
+        if let Some(&r) = self.hir.type_ops().get(&op) {
             return r;
         }
         if self.anon.ops.is_none() {
-            let keys: Vec<(TyId, TyId)> = self.hir.type_ops.iter().map(|(k, v)| (*k, *v)).collect();
+            let keys: Vec<(TyId, TyId)> =
+                self.hir.type_ops().all().map(|(k, v)| (*k, *v)).collect();
             let mut by_canon = FxHashMap::default();
             for (k, v) in keys {
                 let TyKind::Op(o, args) = self.kind(k) else {
