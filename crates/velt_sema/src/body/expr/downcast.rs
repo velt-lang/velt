@@ -178,7 +178,19 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
         let Some((from, _)) = self.cx.class_of(h.ty) else {
-            return Err(h);
+            // `v as Sub` of a `boolean | Base` (`c && base`): the base class value it holds.
+            let member = (self.cx.union_members(h.ty).unwrap_or_default().into_iter())
+                .filter(|&m| self.cx.class_of(m).is_some())
+                .collect::<Vec<_>>();
+            let [member] = member[..] else {
+                return Err(h);
+            };
+            let from = self.cx.class_of(member).map(|(d, _)| d);
+            if from.is_none_or(|d| self.subclass_members(member, d, target).is_none()) {
+                return Err(h);
+            }
+            let held = self.narrowing_assertion(h, member, span)?;
+            return self.base_class_value_cast(held, target, span);
         };
         let Some(classes) = self.subclass_members(h.ty, from, target) else {
             return Err(h);
