@@ -216,11 +216,11 @@ impl FnLower<'_, '_> {
         match &e.kind {
             K::Field {
                 base,
+                index,
                 mode: UseMode::Move,
-                ..
             } => {
                 let bty = self.sub(base.ty);
-                if self.cx.proxiable(bty) {
+                if self.cx.trapped_field(bty, *index) {
                     return None;
                 }
                 if let K::Local(id, _) = &base.kind {

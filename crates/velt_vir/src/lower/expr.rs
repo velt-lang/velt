@@ -576,19 +576,38 @@ impl FnLower<'_, '_> {
         self.owned_result(res, ty)
     }
 
-    /// The value `v` of a block, read out of a field, an element or a module variable
-    /// (`xs[i] ??= v` as a value), is a second name for what the place holds. A type with nothing
-    /// to drop is copied without a share, so it is noted here (`N | null` with `N = { n: number }`
-    /// is one counted object where the program compares it, #5602).
+    /// The value `v` of a block, read out of a place that keeps it (`c ??= v` as a value), is a
+    /// second name for what the place holds. A type with nothing to drop is copied without a
+    /// share, so it is noted here (`N | null` with `N = { n: number }` is one counted object where
+    /// the program compares it, #5602).
     fn note_block_share(&mut self, v: &hir::Expr) {
-        use hir::ExprKind as K;
-        let mut p = v;
-        while let K::UnwrapSome(x, _) | K::UnwrapVariant { expr: x, .. } = &p.kind {
-            p = x;
-        }
-        if matches!(p.kind, K::Field { .. } | K::Index { .. } | K::Global(_)) {
+        if self.kept_after(v) {
             let ty = self.sub(v.ty);
             self.cx.note_share(ty);
+        }
+    }
+
+    /// Is `v` read out of a field, an element or a variable that keeps its value? Also in a
+    /// checked read, `match (c) { Some(p) => p, None => panic }`: what a closure captured is read
+    /// so (#6036). A variable of the block itself gives its value away (`UseMode::Move`).
+    fn kept_after(&self, v: &hir::Expr) -> bool {
+        use hir::ExprKind as K;
+        let root = root_read(v);
+        match &root.kind {
+            K::Local(id, mode) => {
+                matches!(mode, UseMode::Borrow | UseMode::BorrowMut)
+                    || self.info[id.0 as usize].in_cell
+            }
+            K::Field { .. } | K::Index { .. } | K::Global(_) => true,
+            K::Match { scrutinee, arms } => {
+                let kept = self.kept_after(scrutinee);
+                (arms.iter()).any(|a| match &root_read(&a.body).kind {
+                    K::Local(..) => kept,
+                    _ => self.kept_after(&a.body),
+                })
+            }
+            K::If { then, els, .. } => self.kept_after(then) || self.kept_after(els),
+            _ => false,
         }
     }
 
@@ -738,5 +757,18 @@ impl FnLower<'_, '_> {
         db.fields
             .iter()
             .all(|f| da.fields.iter().any(|g| g.name == f.name))
+    }
+}
+
+/// `e` without the casts and unwraps around the place it reads.
+fn root_read(e: &hir::Expr) -> &hir::Expr {
+    use hir::ExprKind as K;
+    match &e.kind {
+        K::UnwrapSome(x, _)
+        | K::UnwrapVariant { expr: x, .. }
+        | K::Cast(x)
+        | K::Upcast(x)
+        | K::Downcast(x) => root_read(x),
+        _ => e,
     }
 }
