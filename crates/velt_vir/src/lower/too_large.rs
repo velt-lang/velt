@@ -63,7 +63,7 @@ impl Cx<'_> {
         };
         let is_user =
             |s: &Span| *s != Span::DUMMY && !self.locs.as_ref().is_some_and(|m| m.is_std(*s));
-        [self.user_site, of(self.cur_def), of(self.hir.entry)]
+        [self.user_site, of(self.cur_def), of(self.hir.entry())]
             .into_iter()
             .find(is_user)
             .unwrap_or(Span::DUMMY)
