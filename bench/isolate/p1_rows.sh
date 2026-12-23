@@ -8,6 +8,7 @@
 # usage: GIT_DIR=<repo> WORK=<dir> bench/isolate/p1_rows.sh <base-ref> <head-ref>
 # Each ref is exported into $WORK/<sha> and built there (release) once. Needs valgrind.
 set -eu
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 : "${WORK:?set WORK to a work directory}"
 mkdir -p "$WORK"
 export VELT_PREBUILT_HOOKS=0
