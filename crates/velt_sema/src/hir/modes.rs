@@ -46,3 +46,19 @@ pub fn failed_conversion(message: &str) -> Option<&str> {
     let text = message.strip_prefix("TypeError: ")?;
     text.contains("the value is not a").then_some(text)
 }
+
+impl super::Expr {
+    /// Is this the `Panic` of such a conversion ([`failed_conversion`])? Lowering throws it as a
+    /// `TypeError` where a `catch` of the function takes one.
+    pub fn fails_conversion(&self) -> bool {
+        use super::{Callee, ExprKind as H, Intrinsic, Lit};
+        let H::Call {
+            callee: Callee::Intrinsic(Intrinsic::Panic),
+            args,
+        } = &self.kind
+        else {
+            return false;
+        };
+        matches!(args.as_slice(), [m] if matches!(&m.kind, H::Lit(Lit::Str(s)) if failed_conversion(s).is_some()))
+    }
+}

@@ -29,22 +29,16 @@ use crate::vir::{Operand, Place, Ty};
 
 /// Does evaluating `e` convert an `any` to another type?
 pub(super) fn converts_any(e: &hir::Expr) -> bool {
-    use hir::{Callee, ExprKind as K, Intrinsic as I};
-    if let K::Call {
-        callee: Callee::Intrinsic(i),
-        args,
-    } = &e.kind
-    {
-        let failed = match (i, args.as_slice()) {
-            (I::AnyTo, _) => true,
-            (I::Panic, [m]) => {
-                matches!(&m.kind, K::Lit(hir::Lit::Str(s)) if hir::failed_conversion(s).is_some())
-            }
-            _ => false,
-        };
-        if failed {
-            return true;
+    use hir::{Callee, ExprKind as K, Intrinsic};
+    let any_to = matches!(
+        &e.kind,
+        K::Call {
+            callee: Callee::Intrinsic(Intrinsic::AnyTo),
+            ..
         }
+    );
+    if any_to || e.fails_conversion() {
+        return true;
     }
     let mut found = false;
     super::frame_envs::children(e, &mut |x| found = found || converts_any(x));

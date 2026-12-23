@@ -9,4 +9,13 @@
 8 true TypeError: the value is not a string | f64
 9 true TypeError: the value is not a Dir
 caught caught caught
+caught the value is not a Color
+after 0
+caught true true
+finally
+after 1
+TypeError: an array literal has the type of its other elements (write `const xs: any[] = [...]` for one that holds any value): the value is not a Color
+after 2
+the value is not a Dir
+after 3
 4 true a,1,5 a,5,true
