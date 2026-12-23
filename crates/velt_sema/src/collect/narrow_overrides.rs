@@ -10,7 +10,7 @@
 use super::covariant::{conversion, entry, Conv, Imp, Pending};
 use super::lookup::Found;
 use super::shapes::self_type;
-use super::short_overrides::{forwarding, plain};
+use super::short_overrides::forwarding;
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
 
@@ -30,8 +30,8 @@ impl Narrower {
 }
 
 /// Does method `m` of class `d` give a narrower result than `want`, that of the method `base`
-/// it overrides (in `d`'s terms)? Not for methods with type parameters of their own, generators
-/// and those returning `this`, nor while either result is still inferred.
+/// it overrides (in `d`'s terms)? Not for methods with type parameters of their own and those
+/// returning `this`, nor while either result is still inferred.
 pub(super) fn narrower(
     cx: &mut Ctx,
     (d, m): (DefId, DefId),
@@ -39,10 +39,13 @@ pub(super) fn narrower(
     want: TyId,
 ) -> Option<Narrower> {
     let this = cx.fn_info(m).returns_this() || cx.fn_info(base).returns_this();
-    // A getter for a getter converts as any method does.
-    let getters = cx.fn_info(m).is_getter && cx.fn_info(base).is_getter;
-    let plain = getters || (plain(cx, m) && plain(cx, base));
-    if this || !plain || super::ret_infer::is_pending(cx, base) {
+    let accessors = cx.fn_info(m).is_getter == cx.fn_info(base).is_getter;
+    if this
+        || !accessors
+        || own_generics(cx, m)
+        || own_generics(cx, base)
+        || super::ret_infer::is_pending(cx, base)
+    {
         return None;
     }
     let n = cx.adt(d)?.generics.len();
@@ -60,6 +63,13 @@ pub(super) fn narrower(
     Some(Narrower { conv, ret, take: 0 })
 }
 
+/// Has method `def` type parameters of its own (after its class's)?
+fn own_generics(cx: &Ctx, def: DefId) -> bool {
+    let f = cx.fn_info(def);
+    let owner = (f.owner.and_then(|o| cx.adt(o))).map_or(0, |a| a.generics.len());
+    f.generics.len() != owner
+}
+
 /// What class `d` puts into the inherited slot of the method `base` that its method `m`
 /// overrides with a narrower result, `m` having slot `slot`.
 pub(super) fn adapter(
@@ -71,6 +81,15 @@ pub(super) fn adapter(
     pending: &mut Vec<Pending>,
 ) -> DefId {
     let call = forwarding(cx, d, m, base, (slot, n.take), n.ret);
+    let info = cx.fn_info(base.def());
+    let name = info.name.rsplit('.').next().unwrap_or("").to_string();
+    let of = (info.owner.and_then(|o| cx.adt(o))).map_or(String::new(), |a| a.name.clone());
+    if cx.fn_info(m).is_generator {
+        // Creating a generator throws nothing, and the overridden method's result says that
+        // its values throw nothing either (`throws/checks.rs`).
+        cx.fn_info_mut(call).throw_srcs = vec![];
+        cx.iface_generators.push((m, format!("{of}.{name}")));
+    }
     let count = cx.adt(d).map_or(0, |a| a.generics.len());
     let self_ty = self_type(cx, d, count);
     let owner_args = match cx.ty.kind(self_ty) {
@@ -82,8 +101,5 @@ pub(super) fn adapter(
         owner_args: &owner_args,
         self_ty,
     };
-    let info = cx.fn_info(base.def());
-    let name = info.name.rsplit('.').next().unwrap_or("").to_string();
-    let of = (info.owner.and_then(|o| cx.adt(o))).map_or(String::new(), |a| a.name.clone());
     entry(cx, (d, imp), (&of, &name), call, n.conv, pending)
 }

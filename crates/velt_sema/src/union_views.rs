@@ -370,24 +370,70 @@ pub(crate) fn finish(cx: &mut Ctx) {
             views.insert(d, (v.variant, cx.view_made(d).is_some()));
         }
     }
+    let some = read_or_viewed(cx, &views);
     let mut pass = Arms {
         views: &views,
         safe: &cx.union_views.safe,
         ty: &cx.ty,
         bad: vec![],
     };
-    for def in cx.defs.iter_mut().flatten() {
-        match def {
-            Def::Fn(f) => visit::block(&mut f.body.block, &mut pass),
-            Def::Global(g) => visit::expr(&mut g.init, &mut pass),
-            _ => {}
+    match some {
+        Some(ds) => {
+            for i in ds {
+                pass.def(cx.defs.get_mut(i).and_then(Option::as_mut));
+            }
         }
+        None => (cx.defs.iter_mut()).for_each(|d| pass.def(d.as_mut())),
     }
     let bad = std::mem::take(&mut pass.bad);
     for (d, span, what) in bad {
         cx.union_view_unsupported(d, span, what);
     }
     cx.union_view_errors();
+}
+
+/// The definitions [`finish`] visits when nothing lowers the program
+/// (`CheckOptions::check_only`), in order; `None`: every one. The arms it removes are lowering's
+/// to see, so of std's unit's definitions not read yet only those that use a union a view is
+/// made of are visited, for the errors (`units::Summaries::union_uses`).
+fn read_or_viewed(cx: &Ctx, views: &FxHashMap<DefId, (u32, bool)>) -> Option<Vec<usize>> {
+    if !cx.lazy.check_only || cx.units_stage != crate::units::Stage::App {
+        return None;
+    }
+    let made = views.iter().filter(|(_, (_, made))| *made);
+    let uses = made.filter_map(|(d, _)| cx.unit_sums.union_uses.get(d));
+    let mut out: Vec<usize> = uses.flatten().map(|d| d.0 as usize).collect();
+    out.extend(cx.defs.iter_read().map(|(i, _)| i));
+    out.sort_unstable();
+    out.dedup();
+    Some(out)
+}
+
+/// The definitions whose code matches on a value of a union or reads it as one member
+/// ([`Arms`]' two cases), by union (`units::Summaries::union_uses`).
+pub(crate) fn uses(cx: &Ctx) -> FxHashMap<DefId, Vec<DefId>> {
+    let mut out: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+    for (i, def) in cx.defs.iter().enumerate() {
+        let mut look = |e: &hir::Expr| {
+            let t = match &e.kind {
+                hir::ExprKind::Match { scrutinee, .. } => scrutinee.ty,
+                hir::ExprKind::UnwrapVariant { expr, .. } => expr.ty,
+                _ => return,
+            };
+            if let TyKind::Adt(d, _) = cx.ty.kind(cx.ty.core(t).unwrap_or(t)) {
+                let by = out.entry(*d).or_default();
+                if by.last() != Some(&DefId(i as u32)) {
+                    by.push(DefId(i as u32));
+                }
+            }
+        };
+        match def {
+            Some(Def::Fn(f)) => crate::visit_ref::exprs(&f.body.block, &mut look),
+            Some(Def::Global(g)) => crate::visit_ref::exprs_in(&g.init, &mut look),
+            _ => {}
+        }
+    }
+    out
 }
 
 struct Arms<'a> {
@@ -398,6 +444,14 @@ struct Arms<'a> {
 }
 
 impl Arms<'_> {
+    fn def(&mut self, def: Option<&mut Def>) {
+        match def {
+            Some(Def::Fn(f)) => visit::block(&mut f.body.block, self),
+            Some(Def::Global(g)) => visit::expr(&mut g.init, self),
+            _ => {}
+        }
+    }
+
     /// The union with views that `t` (or its payload, for `U | null`) is: def, variant, made.
     fn view_of(&self, t: TyId) -> Option<(DefId, u32, bool)> {
         let t = self.ty.core(t).unwrap_or(t);
