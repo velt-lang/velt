@@ -389,6 +389,23 @@ fn files_installed_just_now_are_not_kept_yet() {
     assert_eq!(load_as(&std, cache.path(), 1, VERSION).2, 0);
 }
 
+/// A load marks the cache's snapshot used: else a collection takes the one in daily use, written once
+/// long ago, for the oldest.
+#[test]
+fn a_load_marks_its_snapshot_used() {
+    let (_tmp, std) = installed(A, 60);
+    let cache = tempfile::tempdir().unwrap();
+    load_as(&std, cache.path(), 1, VERSION);
+    let own = only_file(&Cache::new(cache.path(), u64::MAX).own_dir(super::KIND));
+    let week_ago = SystemTime::now() - Duration::from_secs(7 * 24 * 3600);
+    let file = std::fs::File::options().write(true).open(&own).unwrap();
+    file.set_modified(week_ago).unwrap();
+    drop(file);
+    load_as(&std, cache.path(), 1, VERSION);
+    let used = std::fs::metadata(&own).unwrap().modified().unwrap();
+    assert!(used > week_ago);
+}
+
 /// Whether a file's time is settled is decided when the load reads the file, not when the snapshot
 /// is written at the build's end: a time that settles in between says nothing of a write in the
 /// same tick after the read. Nothing of such a file is kept, nor its time noted for the stamp.
