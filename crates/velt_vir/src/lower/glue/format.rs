@@ -413,9 +413,11 @@ impl FnLower<'_, '_> {
             }),
             TyKind::Dyn(..) => {
                 self.note_dyn_glue(SLOT_FORMAT, ty);
-                let vt = Operand::Copy(proj(place, Proj::Field(1)));
+                // The object itself, not an adapter around it.
+                let place = self.through_adapters(place, ty);
+                let vt = Operand::Copy(proj(&place, Proj::Field(1)));
                 let f = self.dispatch(vt, SLOT_FORMAT);
-                let data = Operand::Copy(proj(place, Proj::Field(0)));
+                let data = Operand::Copy(proj(&place, Proj::Field(0)));
                 let args = vec![buf.clone(), data, depth.clone()];
                 self.call_entry(f, args, vec![Ty::Ptr, Ty::Ptr, Ty::U32], Ty::Unit);
             }

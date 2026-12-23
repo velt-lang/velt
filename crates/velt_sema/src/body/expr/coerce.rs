@@ -524,6 +524,9 @@ impl FnCx<'_, '_> {
             let span = h.span;
             return Ok(self.mk(H::Cast(Box::new(h)), exp, span));
         }
+        if self.adapting && super::iface_adapt::has_member(self.cx, h.ty, exp) {
+            return self.union_as_member(h, exp);
+        }
         if self.adapting
             && matches!(self.cx.ty.kind(h.ty), TyKind::FnPtr { .. })
             && matches!(self.cx.ty.kind(exp), TyKind::FnPtr { .. })
@@ -631,7 +634,10 @@ impl FnCx<'_, '_> {
                     let span = h.span;
                     return Ok(self.mk(H::Upcast(Box::new(h)), exp, span));
                 }
-                Some(b) => cur = b,
+                Some(b) => {
+                    self.cx.note_wider_base(b, exp);
+                    cur = b
+                }
                 None => break,
             }
         }

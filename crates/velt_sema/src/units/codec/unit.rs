@@ -119,7 +119,7 @@ unit_fields! {
         missing_hooks,
         kept_demand,
         // What the source rewrites found, installed again by every check.
-        promoted_consts, asserted_rmw, global_props, generic_arrow_fns, generic_arrow_all,
+        promoted_consts, asserted_rmw, wider_bases, global_props, generic_arrow_fns, generic_arrow_all,
         unsafe_arrow_fns, c_async_fns, alias_blocked, kept_nested, closure_groups, group_names,
         has_overloads, gen_throw, overloaded_methods, ns_private, global_namespaces, recovered,
         // Set again by the app's collection (`collect::collect_app`).

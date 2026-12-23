@@ -303,6 +303,7 @@ pub(crate) struct Ctx<'m> {
     pub module_scripts: Vec<DefId>, // imported modules' top-level statements (module_scripts.rs)
     pub promoted_consts: FxHashSet<Span>, // `const`s kept in module state (module_chunks.rs)
     pub asserted_rmw: FxHashSet<Span>, // `e! op= v` / `e!++` whose read is `e!` (asserted_targets.rs)
+    pub wider_bases: std::collections::BTreeSet<DefId>, // classes to check again with (class_views.rs)
     pub state_refused: Vec<DefId>, // module-level variables that can't be state (script_locals.rs)
     pub lazy: crate::body::lazy_std::Lazy, // std definitions checked on demand (lazy_std.rs)
     pub global_props: crate::global_this::GlobalProps, // `globalThis`'s, used (global_this.rs)

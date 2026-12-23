@@ -232,6 +232,9 @@ impl FnCx<'_, '_> {
                 "`{e}` is a branded `{b}`: {from} does not convert to it; brand a value with `x as {e}`"
             ));
         }
+        if let Some(note) = self.cx.wider_base_note(expected, found.ty) {
+            d = d.with_note(note);
+        }
         if let Some(note) = self.class_to_data_note(expected, found) {
             d = d.with_note(format!("`{e}` has only fields, so it is a data type, like `type {e} = {{ … }}`: a class instance is shared by reference and is not one"))
                 .with_note(note);

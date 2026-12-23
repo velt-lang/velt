@@ -58,6 +58,7 @@ mod c_memory;
 mod call_sigs;
 mod callables;
 mod check_work;
+mod class_views;
 pub mod closure_sites;
 mod collect;
 mod contained_closures;
@@ -307,7 +308,9 @@ fn check_on_current_thread(
     timings::start();
     let out = timings::pass("check", || {
         script_locals::check(modules, root, |m| {
-            check_timed(m, root, opts, recovered, gen, loads, stack_budget)
+            class_views::check(m, |m| {
+                check_timed(m, root, opts, recovered, gen, loads, stack_budget)
+            })
         })
     });
     timings::finish();

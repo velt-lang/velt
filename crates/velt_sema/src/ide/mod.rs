@@ -112,8 +112,10 @@ fn check_on_current_thread(
     });
     // As in `crate::check_with`: script variables module state refused move into `main`.
     let mut analysis = crate::script_locals::check(modules, root, |m| {
-        let (analysis, _, refused) = analyze(m, root, loads, stack_budget);
-        (analysis, refused)
+        crate::class_views::check(m, |m| {
+            let (analysis, _, refused) = analyze(m, root, loads, stack_budget);
+            (analysis, refused)
+        })
     });
     analysis.late_refused = kept.take_late_refused();
     analysis
