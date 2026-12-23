@@ -373,7 +373,7 @@ impl FnLower<'_, '_> {
                 let last = flag(matches!(sync, ViewSync::Last));
                 let ok = hooks::array_view_check_len(self, [e], view(), last);
                 let ok = ok.emit(self).op();
-                self.view_checked(v.clone(), e, ok);
+                self.view_checked(v.clone(), e, ok, |_| {});
             }
             ViewSync::Slots(at) if caught => {
                 for i in at {
@@ -409,15 +409,23 @@ impl FnLower<'_, '_> {
         let ok = hooks::array_view_check_at(self, [e], view, i)
             .emit(self)
             .op();
-        self.view_checked(v, e, ok);
+        self.view_checked(v, e, ok, |_| {});
     }
 
     /// After a check of the view object `v` of elements `e`: where not `ok`, the `TypeError` of
     /// the element that failed is thrown here. (A read tests one flag, not a message.)
-    fn view_checked(&mut self, v: Operand, e: TyId, ok: Operand) {
+    /// `before` releases what the access owns.
+    pub(super) fn view_checked(
+        &mut self,
+        v: Operand,
+        e: TyId,
+        ok: Operand,
+        before: impl FnOnce(&mut Self),
+    ) {
         let (fine, failed) = (self.new_block(), self.new_block());
         self.branch(ok, fine, failed);
         self.switch_to(failed);
+        before(self);
         let msg = hooks::array_view_fault(self, [e], ty::ArrayView::arg(v))
             .emit(self)
             .place();

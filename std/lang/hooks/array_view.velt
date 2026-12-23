@@ -76,6 +76,7 @@ export function arrayViewCheck<T>(v: ArrayView<T>): any {
  * element converted is a `T`; `v.fault` is the message of the first that isn't. (Not a call of it:
  * a conversion's `TypeError` reaches only a `catch` of its own function.)
  */
+@inline("always")
 export function arrayViewCheckAt<T>(v: ArrayView<T>, i: usize): bool {
   const t = v.target;
   const seen = v.seen;
