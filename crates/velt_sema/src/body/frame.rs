@@ -290,6 +290,9 @@ pub(crate) struct Frame {
     /// Untyped locals initialized from a narrowed module variable or field path: nullable,
     /// with a null check fact whose reads are checked (`checked_copies`).
     pub checked_copies: rustc_hash::FxHashSet<LocalId>,
+    /// Variables a cast to `T | undefined` initialized that a test told apart from `undefined`,
+    /// which a `null` passes (`expr::cast_null`).
+    pub null_kept: rustc_hash::FxHashSet<LocalId>,
     /// Where this function's own code last assigns each variable (`assign_ends`): closures
     /// created before that do not see the variable's narrowing.
     pub assign_ends: FxHashMap<String, u32>,
@@ -457,6 +460,7 @@ impl Frame {
             record_writes: FxHashMap::default(),
             literal_binding: None,
             checked_copies: Default::default(),
+            null_kept: Default::default(),
             assign_ends: FxHashMap::default(),
             assigned_but_this: None,
             destructured_only: Default::default(),
