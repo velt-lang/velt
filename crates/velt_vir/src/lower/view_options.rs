@@ -105,7 +105,7 @@ impl FnLower<'_, '_> {
     /// Is `t` an interface or a union that may hold a view of a nothing, in a program whose own
     /// code writes one (`null!`)? Only there: a test of each such value costs time.
     pub(super) fn parts_hold_view(&mut self, t: TyId) -> bool {
-        self.cx.hir.nothing_slots
+        self.cx.hir.nothing_slots()
             && (self.nothing_impl(t).is_some() || self.nothing_part(t).is_some())
     }
 
@@ -120,7 +120,7 @@ impl FnLower<'_, '_> {
         };
         let hir = self.cx.hir;
         (self.cx.impls_of(iface).iter()).find_map(|&i| {
-            let imp = &hir.impls[i as usize];
+            let imp = hir.imp(i);
             let fits = imp.generics == 0 && imp.iface_args == args && self.cx.is_class(imp.ty);
             (fits && self.holds_view(imp.ty)).then_some((i, imp.ty))
         })
