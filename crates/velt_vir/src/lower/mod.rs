@@ -237,6 +237,7 @@ mod ret_abi;
 mod rt;
 mod rw_calls;
 mod same;
+mod scalar_ty;
 mod sequence;
 mod set_identity;
 mod shape;
