@@ -29,7 +29,10 @@
 //!
 //! An argument that only reads a value JavaScript does not hold by reference (a string, a union,
 //! an object type, `any`) gets a reference of its own instead of a conflict
-//! ([`share_value_reads`]): the callee keeps what was read, as in JavaScript.
+//! ([`share_value_reads`]): the callee keeps what was read, as in JavaScript. So does one that is a
+//! class instance, an array or an interface value a later argument changes or replaces
+//! (`read(g.v, g.set(new O()).n)`, `xs.push(takeLast(xs))`), where the call would be a conflict
+//! (`share_changed`).
 //!
 //! Places overlap when one is a prefix of the other (`a` / `a.f`, `xs` / `xs[i]`; `xs[i]` and
 //! `xs[j]` always overlap, `a.f` and `a.g` never do); borrowing pattern bindings count as
@@ -520,6 +523,18 @@ impl Checker<'_, '_> {
                     uses = tried;
                     conflict = None;
                 }
+            }
+        }
+        if conflict.is_some() && !system {
+            // An object a later argument changes or puts another in the place of (`share_changed`).
+            let (mut shared, mut tried) = (args.to_vec(), uses.clone());
+            let first = usize::from(held.is_some());
+            if share_value_reads::share_changed(&self.collector(), &mut shared, &mut tried, first)
+                && first_conflict(&tried, &skip).is_none()
+            {
+                args.clone_from_slice(&shared);
+                uses = tried;
+                conflict = None;
             }
         }
         if let Some(mut d) = conflict {
