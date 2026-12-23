@@ -55,6 +55,7 @@ impl Facts {
         let key = |k: &FnKey| key_tys(k).into_iter().any(ph);
         take(&mut self.shares, &mut out.shares, &one);
         take(&mut self.projections, &mut out.projections, &two);
+        take(&mut self.parts_out, &mut out.parts_out, &two);
         take(&mut self.identity, &mut out.identity, &one);
         take(&mut self.upcasts, &mut out.upcasts, &two);
         take(&mut self.identity_borrows, &mut out.identity_borrows, &one);
@@ -175,6 +176,7 @@ impl Facts {
         }
         for s in [
             &other.projections,
+            &other.parts_out,
             &other.upcasts,
             &other.proxy_casts,
             &other.proxy_reads,
@@ -232,8 +234,9 @@ impl Facts {
         for (to, from) in sets {
             to.extend(from.iter().map(m));
         }
-        let pairs: [PairSets; 4] = [
+        let pairs: [PairSets; 5] = [
             (&mut self.projections, &other.projections),
+            (&mut self.parts_out, &other.parts_out),
             (&mut self.upcasts, &other.upcasts),
             (&mut self.proxy_casts, &other.proxy_casts),
             (&mut self.proxy_reads, &other.proxy_reads),
