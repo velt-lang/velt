@@ -67,9 +67,11 @@ impl Held {
 }
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
+crate::units::codec::sparse::sparse! {
+    Held { referenced, escapes, direct, }
+}
 crate::units::codec::structs! {
     Indirect { ty, callee, args, span, library, only, }
-    Held { referenced, escapes, direct, }
 }
 
 /// A closure whose declared parameter crosses (the prelude's `resolve`, a callback that spawns

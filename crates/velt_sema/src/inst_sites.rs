@@ -719,11 +719,13 @@ pub(crate) fn guards_of(
 }
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
-crate::units::codec::structs! {
-    Sites { uses, signature, span, ops, news, }
+crate::units::codec::sparse::sparse! {
     Uses {
         types, calls, guards, closures, closure_guards, converts, dyn_calls, param_calls,
     }
+}
+crate::units::codec::structs! {
+    Sites { uses, signature, span, ops, news, }
     ParamCall {
         recv, iface, slot, margs,
     }

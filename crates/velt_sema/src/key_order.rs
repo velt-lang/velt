@@ -159,7 +159,7 @@ pub(crate) fn ordered_classes_in<'a>(cx: &'a mut crate::ctx::Ctx<'_>) -> &'a FxH
 pub(crate) fn find_ordered_classes(cx: &crate::ctx::Ctx) -> FxHashSet<DefId> {
     let class = |d: DefId| {
         let a = cx.adt(d).filter(|a| a.kind == crate::hir::AdtKind::Class)?;
-        if a.decl.get().is_some_and(|t| t.c_type) {
+        if cx.is_c_type(d, a) {
             return None;
         }
         let base = match a.base.map(|b| cx.ty.kind(b)) {

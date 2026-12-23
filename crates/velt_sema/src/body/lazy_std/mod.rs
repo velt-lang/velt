@@ -31,6 +31,7 @@
 //! All of std is checked with laziness off (`VELT_CHECK_ALL_STD=1`), as `velt check --std` and
 //! veltc's `all_of_std_checks_without_diagnostics` do. The editor's analysis checks everything.
 
+pub(crate) use live::{seed_of, Gate};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::std_hooks::Construct;

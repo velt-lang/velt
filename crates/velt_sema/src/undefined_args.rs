@@ -437,7 +437,9 @@ fn def_name(cx: &Ctx, d: DefId) -> String {
 }
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
+crate::units::codec::sparse::sparse! {
+    Keeps { direct, edges, uses, ty_uses, apart, }
+}
 crate::units::codec::structs! {
     Edge { from, into, into_param, }
-    Keeps { direct, edges, uses, ty_uses, apart, }
 }

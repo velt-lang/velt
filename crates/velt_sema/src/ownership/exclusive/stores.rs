@@ -621,8 +621,10 @@ fn scan(cx: &mut Ctx, f: &FnDef) -> BodyStores {
 }
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
+crate::units::codec::sparse::sparse! {
+    Called { defs, chosen, }
+}
 crate::units::codec::structs! {
     BodyStores { own, runs, runs_callees, }
-    Called { defs, chosen, }
     Call { callees, at, }
 }

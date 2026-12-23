@@ -234,8 +234,10 @@ impl Code {
 }
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
+crate::units::codec::sparse::sparse! {
+    Unit { convs, casts, held, sites, bounds, defines, written, }
+    Code { unit, made, iface_calls, virtuals, }
+}
 crate::units::codec::structs! {
     IfaceCall { iface, slot, iface_args, margs, span, }
-    Code { unit, made, iface_calls, virtuals, }
-    Unit { convs, casts, held, sites, bounds, defines, written, }
 }

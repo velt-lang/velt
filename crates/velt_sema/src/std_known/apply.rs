@@ -257,10 +257,11 @@ pub(crate) fn leave_out(cx: &Ctx, d: DefId, refs: &mut Vec<DefId>, from: usize) 
     if !cx.std_known.on {
         return;
     }
-    let module = match &cx.info[d.0 as usize] {
-        DefInfo::Fn(f) => f.module,
-        DefInfo::Global(g) => g.module,
-        _ => return,
+    use crate::units::kind::{FN, GLOBAL};
+    let Some(module) =
+        (cx.module_of(d)).filter(|_| matches!(cx.kind_of(d.0 as usize), FN | GLOBAL))
+    else {
+        return;
     };
     if !cx.modules[module].is_std {
         return;

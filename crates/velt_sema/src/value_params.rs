@@ -113,7 +113,7 @@ struct Scan<'s, 'n> {
 }
 
 /// What one function passes on of its params, for [`compute`].
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Passes {
     /// How many params it has.
     params: usize,
@@ -175,8 +175,10 @@ pub fn passes<'a>(
 }
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
-crate::units::codec::structs! {
+crate::units::codec::sparse::sparse! {
     Passes { params, name, direct, edges, methods, ctors, }
+}
+crate::units::codec::structs! {
     Edge { caller, bits, param, }
 }
 crate::units::codec::enums! {

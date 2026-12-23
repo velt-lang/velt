@@ -8,6 +8,7 @@ use super::{mark, Gate};
 use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FnKind};
 use crate::hir::{self, DefId, TyId, TyKind};
+use crate::units::code::Seed;
 
 /// The roots: the program's own definitions (its root module's, whether or not in std), and the
 /// free functions lowering looks up by name ([`seed_std`]). Methods are lowering's only where it
@@ -179,35 +180,60 @@ fn seed_hooks(cx: &mut Ctx) -> FxHashSet<DefId> {
 /// Std function `d`, if lowering looks it up by name (a helper of a module it looks into, or one
 /// of `hooks`): live, or once live code has a value it takes ([`gate`]).
 fn seed_named(cx: &mut Ctx, d: DefId, hooks: &FxHashSet<DefId>) {
-    let DefInfo::Fn(f) = &cx.info[d.0 as usize] else {
+    let Some(module) = cx.fn_module(d) else {
         return;
     };
-    let m = &cx.modules[f.module];
-    // A method or a static method is live with its type; a closure with its function.
-    if !m.is_std
-        || f.module == cx.root
-        || f.owner.is_some()
-        || !matches!(f.kind, FnKind::Free | FnKind::Static)
-    {
+    if !cx.modules[module].is_std || module == cx.root {
         return;
     }
+    // Of a function of std's unit, what is kept says it without its record.
+    let kept = match cx.kept_code(d) {
+        Some(_) => match cx.code_answer(d, |k| &k.seed, |cx| seed_of(cx, d)) {
+            Some(s) => Some(s.into_owned()),
+            None => return,
+        },
+        None if !free(cx.fn_info(d)) => return,
+        None => None,
+    };
+    let helper = |cx: &Ctx| match &kept {
+        Some(s) => s.helper,
+        None => helper(cx, cx.fn_info(d)),
+    };
     // A check by units has no lazy module table (`live::walk_units_program`).
-    let named = match cx.lazy.modules.get(f.module).map(|m| &m.named) {
+    let named = match cx.lazy.modules.get(module).map(|m| &m.named) {
         Some(super::super::Named::All) => true,
-        Some(super::super::Named::Helpers) => super::super::is_helper(&f.name),
+        Some(super::super::Named::Helpers) => super::super::is_helper(&cx.fn_info(d).name),
         Some(super::super::Named::None) => false,
-        None => match super::super::named_module(&m.path) {
+        None => match super::super::named_module(&cx.modules[module].path) {
             Some(true) => true,
-            Some(false) => super::super::is_helper(&format!("{}::{}", m.path, f.name)),
+            Some(false) => helper(cx),
             None => false,
         },
     };
     if named || hooks.contains(&d) {
-        match gate(cx, f) {
+        match kept.map_or_else(|| gate(cx, cx.fn_info(d)), |s| s.gates) {
             gates if gates.is_empty() => _ = mark(cx, d),
             gates => cx.lazy.live.gated.push((d, gates)),
         }
     }
+}
+
+/// A method or a static method is live with its type; a closure with its function.
+fn free(f: &crate::defs::FnInfo) -> bool {
+    f.owner.is_none() && matches!(f.kind, FnKind::Free | FnKind::Static)
+}
+
+fn helper(cx: &Ctx, f: &crate::defs::FnInfo) -> bool {
+    super::super::is_helper(&format!("{}::{}", cx.modules[f.module].path, f.name))
+}
+
+/// What [`seed_named`] asks of function `d`, if it is one lowering may look up by name.
+pub(crate) fn seed_of(cx: &Ctx, d: DefId) -> Option<Seed> {
+    let f = cx.try_fn(d).filter(|f| free(f))?;
+    Some(Seed {
+        helper: helper(cx, f),
+        gates: gate(cx, f),
+    })
 }
 
 /// What a function lowering calls by name takes or gives that only live code has: the
@@ -277,11 +303,11 @@ pub(super) fn ref_atomic(cx: &Ctx, d: DefId, args: &[TyId]) -> bool {
 /// its `T` is the `Atomic`'s parameter, which says nothing of what the `Atomic`s of live code
 /// hold. Each of those has its type where it is made or passed. The class is live already.
 pub(super) fn forget_own_atomic(cx: &Ctx, d: DefId, types: &mut Vec<TyId>, from: usize) {
-    let DefInfo::Fn(f) = &cx.info[d.0 as usize] else {
+    if types.len() <= from {
         return;
-    };
+    }
     let atomic = cx.prelude_adt("Atomic");
-    if f.owner.is_none() || f.owner != atomic || types.len() <= from {
+    if atomic.is_none() || cx.owner_of(d) != atomic {
         return;
     }
     let own = |t: &TyId| match cx.ty.kind(*t) {

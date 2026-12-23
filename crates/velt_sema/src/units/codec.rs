@@ -41,6 +41,7 @@ pub(crate) mod lazy_source;
 #[cfg(test)]
 mod lazy_tests;
 pub(crate) mod lazy_value;
+pub(crate) mod sparse;
 mod tables;
 #[cfg(test)]
 mod tests;

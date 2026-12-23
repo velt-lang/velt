@@ -646,22 +646,16 @@ pub(crate) fn mark_shared_values(cx: &mut Ctx) {
     if by_fn.is_empty() {
         return;
     }
-    let mut refs: FxHashSet<DefId> = FxHashSet::default();
-    let mut note = |e: &hir::Expr| {
-        if let hir::ExprKind::FnRef(x, _) = &e.kind {
-            refs.insert(*x);
-        }
-    };
+    let mut shared: FxHashSet<DefId> = FxHashSet::default();
     // The functions the program has: a reference in another of std's unit's makes no value here.
     for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
-        match &cx.defs[i] {
-            Some(hir::Def::Fn(f)) => crate::visit_ref::exprs(&f.body.block, &mut note),
-            Some(hir::Def::Global(g)) => crate::visit_ref::exprs_in(&g.init, &mut note),
-            _ => {}
+        let d = DefId(i as u32);
+        if let Some(found) = cx.code_answer(d, |k| &k.refs, |cx| refs(cx, d)) {
+            shared.extend(found.iter().copied());
         }
     }
     for (d, values) in by_fn {
-        if values.len() < 2 && !refs.contains(&d) {
+        if values.len() < 2 && !shared.contains(&d) {
             continue;
         }
         for (t, g) in values {
@@ -672,6 +666,24 @@ pub(crate) fn mark_shared_values(cx: &mut Ctx) {
             }
         }
     }
+}
+
+/// The functions the code of `d` names as values, if any.
+pub(crate) fn refs(cx: &Ctx, d: DefId) -> Option<Vec<DefId>> {
+    let mut out: Vec<DefId> = vec![];
+    let mut note = |e: &hir::Expr| {
+        if let hir::ExprKind::FnRef(x, _) = &e.kind {
+            out.push(*x);
+        }
+    };
+    match &cx.defs[d.0 as usize] {
+        Some(hir::Def::Fn(f)) => crate::visit_ref::exprs(&f.body.block, &mut note),
+        Some(hir::Def::Global(g)) => crate::visit_ref::exprs_in(&g.init, &mut note),
+        _ => {}
+    }
+    out.sort_unstable();
+    out.dedup();
+    (!out.is_empty()).then_some(out)
 }
 
 /// The closure the initializer of constant `g` makes.

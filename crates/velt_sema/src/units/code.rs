@@ -11,7 +11,7 @@ use std::borrow::Cow;
 use crate::any_iface_sites::Code;
 use crate::body::lazy_std::Walk;
 use crate::ctx::{Ctx, DefTable};
-use crate::defs::FnKind;
+use crate::defs::{AdtInfo, FnKind};
 use crate::hir::{Def, DefId, LocalId, TyId};
 use crate::inst_sites::Sites;
 
@@ -35,6 +35,14 @@ pub(crate) struct StdCode {
     pub(crate) literals: Option<crate::ownership::Scanned>,
     /// What its body adds to the graph of values (`local_async::graph`).
     pub(crate) graph: Option<crate::ownership::KeptGraph>,
+    /// The functions it names as values (`generic_fns::mark_shared_values`).
+    pub(crate) refs: Option<Vec<DefId>>,
+    /// What lowering looks it up by (`lazy_std::live::roots`).
+    pub(crate) seed: Option<Seed>,
+    /// A function's class, and whether it is a generator ([`Ctx::owner_of`]).
+    head: Option<Head>,
+    /// It is a type C declares ([`Ctx::is_c_type`]).
+    c_type: bool,
     /// Its params, for a function with a body ([`Ctx::param_locals`]).
     sig: Option<Sig>,
     /// The type of the errors it throws (`Ctx::fn_throws`).
@@ -55,6 +63,15 @@ pub(crate) struct StdCode {
     pub(crate) fed: Option<crate::ownership::Fed>,
     /// What it gives other threads (`weak_threads`).
     pub(crate) crossings: Option<crate::weak_threads::BodyCrossings>,
+}
+
+/// What makes a free function of std's one lowering looks up by name.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Seed {
+    /// Its name says so (`lazy_std::is_helper`).
+    pub(crate) helper: bool,
+    /// What live code must have for it to be live.
+    pub(crate) gates: Vec<crate::body::lazy_std::Gate>,
 }
 
 /// What is kept of the definitions of `cx`, std's unit as its stage ends.
@@ -82,6 +99,10 @@ pub(super) fn keep(cx: &mut Ctx) -> DefTable<StdCode> {
                 stores: stores.next().flatten(),
                 graph: crate::ownership::KeptGraph::of(cx, d),
                 sig: sig(cx, d),
+                refs: crate::generic_fns::refs(cx, d),
+                seed: crate::body::lazy_std::seed_of(cx, d),
+                head: head(cx, d),
+                c_type: cx.adt(d).is_some_and(c_type),
                 throws: thrown(cx, d),
                 borrowed: crate::ownership::borrowed_written(cx, d),
                 value_writes: crate::ownership::value_writes(cx, d),
@@ -94,6 +115,25 @@ pub(super) fn keep(cx: &mut Ctx) -> DefTable<StdCode> {
         })
         .collect::<Vec<_>>()
         .into()
+}
+
+/// What a function's record says of it that is asked of every function.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Head {
+    owner: Option<DefId>,
+    generator: bool,
+}
+
+fn head(cx: &Ctx, d: DefId) -> Option<Head> {
+    let f = cx.try_fn(d)?;
+    (f.owner.is_some() || f.is_generator).then_some(Head {
+        owner: f.owner,
+        generator: f.is_generator,
+    })
+}
+
+fn c_type(a: &AdtInfo) -> bool {
+    a.decl.get().is_some_and(|t| t.c_type)
 }
 
 /// The params of a function.
@@ -173,6 +213,32 @@ impl Ctx<'_> {
         }
     }
 
+    /// The class, struct or interface function `d` is a member of.
+    pub(crate) fn owner_of(&self, d: DefId) -> Option<DefId> {
+        self.code_answer(d, |k| &k.head, |cx| head(cx, d))?.owner
+    }
+
+    /// Is `d` a generator?
+    pub(crate) fn is_generator(&self, d: DefId) -> bool {
+        (self.code_answer(d, |k| &k.head, |cx| head(cx, d))).is_some_and(|h| h.generator)
+    }
+
+    /// Is `a`, definition `d`, a type C declares? The declaration of one of std's is syntax read
+    /// for this alone.
+    pub(crate) fn is_c_type(&self, d: DefId, a: &AdtInfo) -> bool {
+        match self.kept_code(d) {
+            Some(k) => {
+                assert!(
+                    !crate::body::lazy_std::kept_check() || k.c_type == c_type(a),
+                    "ICE: what is kept of std's type {} is not what it is",
+                    d.0
+                );
+                k.c_type
+            }
+            None => c_type(a),
+        }
+    }
+
     /// The module of function `d`; `None` for another definition. Told as [`Ctx::kind_of`].
     pub(crate) fn fn_module(&self, d: DefId) -> Option<usize> {
         let i = d.0 as usize;
@@ -218,7 +284,12 @@ impl Ctx<'_> {
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
 super::codec::structs! {
     Sig { closure, captures, params, }
+    Head { owner, generator, }
+    Seed { helper, gates, }
+}
+super::codec::sparse::sparse! {
     StdCode {
+        head, seed, refs, c_type,
         walk, conversions, sites, written, cycles, copies, nothings, literals, fed, crossings, graph, sig, throws, stores, borrowed,
         value_writes, captured, weak_maps, passes,
     }

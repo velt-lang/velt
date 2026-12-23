@@ -60,6 +60,17 @@ fn one(cx: &Ctx, d: DefId) -> Option<Graph> {
         .for_each(|c| c.methods.clear());
     g.ids.clear();
     g.inflows_seen.clear();
+    for flags in [&mut g.unknown, &mut g.opaque, &mut g.std_opaque] {
+        if !flags.contains(&true) {
+            flags.clear();
+        }
+    }
+    if g.inflows.iter().all(|all| all.is_empty()) {
+        g.inflows.clear();
+    }
+    if g.srcs.iter().all(|all| all.is_empty()) {
+        g.srcs.clear();
+    }
     Some(g)
 }
 
@@ -172,12 +183,21 @@ impl Graph {
             at.push(n);
         }
         let to = |ns: &[usize]| -> Vec<usize> { ns.iter().map(|&n| at[n]).collect() };
-        for (i, &n) in at.iter().enumerate() {
-            self.srcs[n].extend(srcs[i].iter().map(|&(s, site)| (at[s], site)));
-            self.unknown[n] |= unknown[i];
-            self.opaque[n] |= opaque[i];
-            self.std_opaque[n] |= std_opaque[i];
-            for &(ty, site) in &inflows[i] {
+        // Each of these is empty where it is so of every node ([`one`]).
+        for (into, flags) in [
+            (&mut self.unknown, unknown),
+            (&mut self.opaque, opaque),
+            (&mut self.std_opaque, std_opaque),
+        ] {
+            for (&flag, &n) in flags.iter().zip(&at) {
+                into[n] |= flag;
+            }
+        }
+        for (all, &n) in srcs.iter().zip(&at) {
+            self.srcs[n].extend(all.iter().map(|&(s, site)| (at[s], site)));
+        }
+        for (all, &n) in inflows.iter().zip(&at) {
+            for &(ty, site) in all {
                 if self.inflows_seen.insert((n, None, ty, site)) {
                     self.inflows[n].push((ty, site));
                 }
@@ -284,7 +304,7 @@ impl Graph {
 }
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
-crate::units::codec::structs! {
+crate::units::codec::sparse::sparse! {
     Graph {
         ids, nodes, tys, srcs, unknown, inflows, indirect, insts, dyn_calls, parent, held, seeds,
         roots, untyped_calls, dyn_fields, any_stores, opaque, std_opaque, reads, given, fn_values,

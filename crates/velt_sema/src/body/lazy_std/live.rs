@@ -36,6 +36,7 @@
 
 mod codec;
 
+pub(crate) use roots::seed_of;
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::std_hooks::{hook_index, Construct, ConstructSet, HookSet, HOOKS};
 
@@ -175,8 +176,8 @@ impl Live {
 
 /// A value a function takes ([`gate`]): of a class or struct, an interface, or a kind of type
 /// ([`kind_bit`]).
-#[derive(Clone, Copy)]
-enum Gate {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Gate {
     Adt(DefId),
     Iface(DefId),
     Kind(u32),

@@ -438,7 +438,7 @@ pub(crate) fn crossings(cx: &Ctx, sends: &[DefId], d: DefId) -> Option<BodyCross
 }
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
-crate::units::codec::structs! {
+crate::units::codec::sparse::sparse! {
     BodyCrossings {
         needs, known, task_fns, local_task_fns, lock_fns, shared_fns, async_fns,
     }

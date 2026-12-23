@@ -46,7 +46,7 @@ pub(super) struct DynCalls {
 }
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
-crate::units::codec::structs! {
+crate::units::codec::sparse::sparse! {
     DynCalls { calls, escaped, escaped_types, escaped_closures, }
 }
 

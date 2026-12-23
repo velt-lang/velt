@@ -195,7 +195,7 @@ pub(crate) fn facts(cx: &Ctx, ctors: &Ctors, d: DefId) -> Option<Facts> {
 }
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
-crate::units::codec::structs! {
+crate::units::codec::sparse::sparse! {
     Facts {
         copies, calls, guards, closures, dispatch, dyn_calls, loops,
     }

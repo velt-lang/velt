@@ -14,7 +14,7 @@ crate::units::codec::structs! {
         units, units_loaded,
     }
 }
-crate::units::codec::structs! {
+crate::units::codec::sparse::sparse! {
     Walk {
         promises, refs, types, texts, conversions, into_any, any_written, formats, prints_float,
         hidden, prints, thrown, ifaces, kinds, generators, async_host, host_text, constructs,

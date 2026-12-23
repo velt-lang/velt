@@ -147,7 +147,7 @@ pub(crate) fn build(cx: &mut Ctx) -> Groups {
             groups.list.len() - 1
         });
         match uf.nodes[i] {
-            Node::Def(d) if cx.try_fn(d).is_some_and(|f| f.is_generator) => {}
+            Node::Def(d) if cx.is_generator(d) => {}
             Node::Def(d) => {
                 groups.of.insert(d, g);
                 groups.list[g].members.push(d);
