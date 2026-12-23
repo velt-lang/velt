@@ -17,7 +17,7 @@ use velt_syntax::ast;
 
 use crate::ctx::{Ctx, Item};
 use crate::defs::{DefInfo, FnSource, RetSource};
-use crate::hir::{AdtKind, DefId, TyId, TyKind};
+use crate::hir::{AdtKind, DefId, LitValue, TyId, TyKind};
 use crate::resolve::TyEnv;
 
 /// Free functions' signatures with a type query that needs a body checked (`ReturnType<typeof
@@ -589,6 +589,27 @@ impl Ctx<'_> {
                     _ => self.union_of(&keys, false, t.span),
                 }
             }
+            // A class's or struct's public members, inherited ones too.
+            TyKind::Adt(d, _) if self.adt(d).is_some() => {
+                let Some(fields) = self.object_fields("keyof", ty, None, t.span) else {
+                    return self.ty.error;
+                };
+                let mut names: Vec<String> = fields.into_iter().map(|f| f.name).collect();
+                names.extend(self.public_methods(d));
+                names.retain(|n| !crate::property_order::is_hidden_key(n));
+                let mut keys: Vec<TyId> = vec![];
+                for n in names {
+                    let k = self.lit_type(LitValue::Str(n));
+                    if !keys.contains(&k) {
+                        keys.push(k);
+                    }
+                }
+                match keys.len() {
+                    0 => self.ty.never,
+                    1 => keys[0],
+                    _ => self.union_of(&keys, false, t.span),
+                }
+            }
             _ => {
                 self.err(
                     format!("`keyof {shown}` is not supported yet (#5165): `keyof` works on object types"),
@@ -597,6 +618,28 @@ impl Ctx<'_> {
                 self.ty.error
             }
         }
+    }
+
+    /// The names of the public methods and accessors of class or struct `d` and its base classes,
+    /// as they are declared (its bases are resolved: `object_fields`).
+    fn public_methods(&self, d: DefId) -> Vec<String> {
+        let mut names = vec![];
+        let mut seen = vec![];
+        let mut class = Some(d);
+        while let Some(a) = class.filter(|c| !seen.contains(c)).and_then(|c| self.adt(c)) {
+            seen.extend(class);
+            let methods = a.decl.get().into_iter().flat_map(|d| &d.methods);
+            names.extend(
+                methods
+                    .filter(|m| !m.is_static && !m.is_private)
+                    .map(|m| m.decl.sig.name.name.clone()),
+            );
+            class = (a.base).and_then(|b| match self.ty.kind(b) {
+                TyKind::Adt(d, _) => Some(*d),
+                _ => None,
+            });
+        }
+        names
     }
 
     /// `ReturnType<F>` / `Parameters<F>` on a function type `F`.
