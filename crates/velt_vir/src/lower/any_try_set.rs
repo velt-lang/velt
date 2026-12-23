@@ -278,6 +278,9 @@ impl FnLower<'_, '_> {
             }
             return out;
         }
+        if self.any_unboxes_enum(t).is_some() {
+            return self.any_holds_member(vp, t);
+        }
         if self.holds_as_is(t) {
             return self.any_holds_own(vp, any, t);
         }
@@ -310,10 +313,14 @@ impl FnLower<'_, '_> {
     }
 
     /// Does a value of type `t` held by an `any` have one test that it is a `t` as it is
-    /// (`any_holds_own`), with no conversion (not a union, an option, a string literal type,
-    /// `void` or a dynamic type)?
+    /// (`any_holds_own`), with no conversion (not a union, an option, an enum, a string literal
+    /// type, `void` or a dynamic type)?
     fn holds_as_is(&mut self, t: TyId) -> bool {
         if self.cx.is_dynamic(t) || self.cx.is_union(t) || self.cx.ty(t) == crate::vir::Ty::Unit {
+            return false;
+        }
+        // An enum's member is held as its number or string.
+        if self.any_unboxes_enum(t).is_some() {
             return false;
         }
         !matches!(

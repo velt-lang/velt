@@ -152,8 +152,8 @@ impl Cx<'_> {
             .collect()
     }
 
-    /// Can glue box a value of `t` (`any_box_into`)? Types sema unpacks before boxing (unions,
-    /// literal and enum types) and generic function values are not reached yet.
+    /// Can glue box a value of `t` (`any_box_into`)? Literal types, unions with a member of one,
+    /// and generic function values are not reached yet.
     pub(super) fn any_boxable(&self, t: TyId) -> bool {
         if self.is_dynamic(t) {
             return true;
@@ -190,14 +190,17 @@ impl Cx<'_> {
             TyKind::Dyn(..) => !self.is_dynamic(t) && !self.is_generic_fn_value(t),
             TyKind::Adt(d, args) => match self.hir.def(*d) {
                 hir::Def::Adt(_) => true,
+                // A C-like or string enum: boxed as its member's number or string.
+                hir::Def::Enum(e) if !e.is_union => {
+                    !e.variants.is_empty() && e.variants.iter().all(|v| v.payload.is_empty())
+                }
                 // A union whose members are boxable (`string | symbol`, an element of the keys
                 // `Reflect.ownKeys` lists): boxed as the member it holds. A generic one
                 // (`IteratorResult<T>`, what a generator's `next()` returns) too: a member that is
                 // a type parameter is judged by its argument, and the box takes the member's
                 // type with the arguments in (`variant_tys`).
                 hir::Def::Enum(e) => {
-                    e.is_union
-                        && (args.is_empty() || self.generic_union_boxed(*d))
+                    (args.is_empty() || self.generic_union_boxed(*d))
                         && e.variants.iter().all(|v| match v.payload.as_slice() {
                             [p] => {
                                 let p = match self.raw_kind(*p) {
@@ -332,6 +335,8 @@ impl FnLower<'_, '_> {
                 let v = self.take_owned(v);
                 self.assign(out.clone(), Rvalue::Use(v));
             }
+            // An enum of numbers or strings: the member's (param_any.rs).
+            _ if self.any_unboxes_enum(t).is_some() => self.any_enum_into(v, t, out),
             _ => self.any_box_raw(v, t, out),
         }
     }

@@ -584,8 +584,8 @@ impl FnLower<'_, '_> {
 }
 
 impl super::Cx<'_> {
-    /// Can glue convert an `any` to a value of `t` (`any_unbox`)? Unions, literal and enum
-    /// types (which sema converts member by member) and interface values are not reached yet.
+    /// Can glue convert an `any` to a value of `t` (`any_unbox`)? The types it boxes
+    /// (`any_boxable`), other than `void`.
     pub(super) fn any_unboxable(&self, t: TyId) -> bool {
         !matches!(self.raw_kind(t), TyKind::Unit) && self.any_boxable(t)
     }
@@ -610,16 +610,17 @@ impl FnLower<'_, '_> {
         // `string | "a" | "b"`, not its `string` one (#5045).
         let literal = |lw: &mut Self, v: u32| matches!(lw.cx.variant_tys(ty, v)[..], [pt] if matches!(lw.cx.kind(pt), TyKind::Literal(_)));
         let mut order: Vec<u32> = (0..n).filter(|&v| literal(self, v)).collect();
-        order.extend((0..n).filter(|&v| !literal(self, v)));
+        // An enum's after them: a number is the `number` member of `Mode | number`.
+        let named = |lw: &mut Self, v: u32| matches!(lw.cx.variant_tys(ty, v)[..], [pt] if lw.any_unboxes_enum(pt).is_some());
+        order.extend((0..n).filter(|&v| !literal(self, v) && !named(self, v)));
+        order.extend((0..n).filter(|&v| named(self, v)));
         for v in order {
             let [pt] = self.cx.variant_tys(ty, v)[..] else {
                 continue;
             };
-            // An enum's members have no descriptor of the enum (sema converts them one by one).
-            if self.any_unboxes_enum(pt).is_some() {
-                continue;
-            }
             let ok = match self.cx.kind(pt) {
+                // An enum's members have no descriptor of the enum: the number or string of one.
+                _ if self.any_unboxes_enum(pt).is_some() => self.any_holds_member(p, pt),
                 TyKind::Adt(class, args) if self.cx.is_class(pt) && args.is_empty() => {
                     let tag = self.any_tag_of(desc.clone());
                     let obj = super::cint(super::any::TAG_OBJECT as i128, Ty::U64);

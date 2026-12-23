@@ -678,7 +678,7 @@ impl FnLower<'_, '_> {
         if matches!(self.cx.kind(t), TyKind::Shared(_)) {
             return self.any_box_into(v, t, out);
         }
-        if self.cx.any_boxable(t) && !self.is_enum(t) {
+        if self.cx.any_boxable(t) {
             return self.any_box_with(v, t, out, absent);
         }
         self.any_into(v, t, any, out);
