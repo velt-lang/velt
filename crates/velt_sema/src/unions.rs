@@ -69,6 +69,16 @@ impl Ctx<'_> {
         self.union_with(members, nullable.then_some(Nothing::Null), span)
     }
 
+    /// The union of the members of a generic union at its arguments: `T | string` at `T = Kind`
+    /// stays a union, as lowering's variant holds the enum's member. Two of its values compare as
+    /// strings (velt_vir `glue/eq_strings.rs`).
+    pub(crate) fn union_keeping_enums(&mut self, members: &[TyId]) -> TyId {
+        let outer = std::mem::replace(&mut self.type_level.keeps_enums, true);
+        let u = self.union_of(members, false, Span::DUMMY);
+        self.type_level.keeps_enums = outer;
+        u
+    }
+
     /// `members | nothing`: `nothing` is the `null` / `undefined` the union allows besides the
     /// members' own (`None`: none).
     pub fn union_with(&mut self, members: &[TyId], nothing: Option<Nothing>, span: Span) -> TyId {

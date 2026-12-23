@@ -365,6 +365,10 @@ impl FnCx<'_, '_> {
             })
             .unwrap_or_default();
         let (span, sty) = (h.span, h.ty);
+        if let H::Variant { variant, .. } = h.kind {
+            // `Kind.Text`: its string.
+            return self.str_lit(&values[variant as usize], span);
+        }
         let arms = values
             .iter()
             .enumerate()

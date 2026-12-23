@@ -18,6 +18,13 @@ impl FnCx<'_, '_> {
     /// The value of the numeric enum value `h`, as a `number`.
     pub(super) fn enum_number(&mut self, h: hir::Expr) -> hir::Expr {
         let (span, i64_, f64_) = (h.span, self.cx.ty.i64, self.cx.ty.f64);
+        if let (H::Variant { variant, .. }, TyKind::Adt(d, _)) = (&h.kind, self.cx.ty.kind(h.ty)) {
+            // `Level.Low`: its number.
+            if let Some(v) = (self.cx.enum_info(*d)).and_then(|e| e.variants.get(*variant as usize))
+            {
+                return self.mk(H::Lit(hir::Lit::Float(v.discriminant as f64)), f64_, span);
+            }
+        }
         let n = self.mk(H::Cast(Box::new(h)), i64_, span);
         self.mk(H::Cast(Box::new(n)), f64_, span)
     }

@@ -311,11 +311,7 @@ impl Ctx<'_> {
                 kept.push(m);
             }
         }
-        // `T | string` at `T = Kind` stays a union: lowering's variant holds the enum's member. Two
-        // of its values compare as strings (velt_vir `glue/eq_strings.rs`).
-        let outer = std::mem::replace(&mut self.type_level.keeps_enums, true);
-        let u = self.union_of(&kept, false, velt_common::Span::DUMMY);
-        self.type_level.keeps_enums = outer;
+        let u = self.union_keeping_enums(&kept);
         (u != t).then_some(u)
     }
 
