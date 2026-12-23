@@ -132,7 +132,8 @@ impl FnCx<'_, '_> {
         // `s.charCodeAt(i) as i64`) converts from the integer itself: the same value, since
         // such numbers are below 2^53, without a round trip through `f64`. Not to a type that
         // doesn't hold them all (`xs.length as u8`): the number saturates, as it does through a
-        // name, where the integer would wrap.
+        // name, where the integer would wrap. One converted to another type before
+        // (`(xs.length as u8) as i32`) keeps that conversion.
         let number = inner.ty == self.cx.ty.f64;
         let inner = match inner.kind {
             H::Cast(x)
