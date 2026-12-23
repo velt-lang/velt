@@ -194,7 +194,7 @@ impl FnLower<'_, '_> {
                 self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, num))
             }
             Lit::Str(_) | Lit::Bool(_) => {
-                let imp = self.cx.hir.any_impl.unwrap_or(0);
+                let imp = self.cx.hir.any_impl().unwrap_or(0);
                 let held = match l {
                     Lit::Str(_) => self.cx.str_ty(),
                     _ => self.cx.intern(TyKind::Bool),
