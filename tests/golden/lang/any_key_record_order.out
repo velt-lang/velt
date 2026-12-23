@@ -1,0 +1,14 @@
+read rec | mk a | key a
+write rec | mk a | val | key a
+write lit rec | mk b | key b
+compound rec | mk a | key a | val | key a
+update rec | mk a | key a | key a
+??= missing rec | mk c | key c | val | key c
+??= there rec | mk c | key c
+||= rec | mk c | key c
+&&= rec | mk c | key c | val | key c
+delete rec | mk c | key c
+hasOwn rec | mk a | key a
+{ a: 6, b: 2 }
+{ '1': 5, a: 6, b: 2 } 5
+8 8

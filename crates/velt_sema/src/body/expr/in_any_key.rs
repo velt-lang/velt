@@ -1,5 +1,6 @@
-//! `k in r` where `k` is an `any` and `r` a `Record<string, V>`: the key is what the `any`
-//! holds, converted as JavaScript's `ToPropertyKey` converts it.
+//! A key typed `any` of a `Record<string, V>` (`k in r`, `r[k]`, `r[k] = v`, `delete r[k]`,
+//! `Object.hasOwn(r, k)`, `{ [k]: v }`): the key is what the `any` holds, converted as
+//! JavaScript's `ToPropertyKey` converts it.
 
 use velt_common::Span;
 use velt_syntax::ast::{self, BinaryOp as B, ExprKind as E, UnaryOp as U};
@@ -21,13 +22,12 @@ impl FnCx<'_, '_> {
             let r = cx.unview(r);
             let r = cx.share_if_place(r);
             cx.with_temp("<record>", r, rhs.span, span, |cx, r| {
-                // A program that has symbols loads the methods taking one
-                // (std/lang/record/symbols.velt).
-                if cx.has_record_method(velt_common::std_key!(record_in_keyed)) {
-                    return cx.any_symbolic_key_in(k, r, span);
-                }
-                let text = cx.any_key_text(k);
-                cx.with_temp("<name>", text, k.span, span, |cx, key| {
+                let symbols = cx.has_record_method(velt_common::std_key!(record_in_keyed));
+                let name = cx.any_key_named(k, true);
+                cx.with_temp("<name>", name, k.span, span, |cx, key| {
+                    if symbols {
+                        return cx.keyed_in(r, key, span);
+                    }
                     let test = cx.record_in_call(key.clone(), r, span);
                     cx.expr(&test, None, Want::Move)
                 })
@@ -52,10 +52,40 @@ impl FnCx<'_, '_> {
         self.pick(test, then, els)
     }
 
-    /// `r[RECORD_IN_KEYED](ToPropertyKey(k))` of the variables `k` and `r`: an object's
-    /// primitive first, which a `[Symbol.toPrimitive]` may give as a symbol, then a symbol as it
-    /// is and any other value as its string.
-    fn any_symbolic_key_in(&mut self, k: &ast::Expr, r: &ast::Expr, span: Span) -> hir::Expr {
+    /// Is `t` an `any`, which as a key names what it holds (`unknown` is not a key type)?
+    pub(super) fn any_key_type(&self, t: TyId) -> bool {
+        self.cx.dynamic(t) == Some(crate::any::Dynamic::Any)
+    }
+
+    /// The `any` `h`, the key of a read, write or delete, as the property key JavaScript's
+    /// `ToPropertyKey` makes of what it holds: a `string`, or in a program whose records take
+    /// symbols a `string | symbol`.
+    pub(super) fn any_property_key(&mut self, h: hir::Expr) -> hir::Expr {
+        let h = self.share_if_place(h);
+        let span = h.span;
+        self.with_temp("<any key>", h, span, span, |cx, k| {
+            cx.any_key_named(k, true)
+        })
+    }
+
+    /// [`any_property_key`](Self::any_property_key) of the `any` `h` as a string: a computed key
+    /// of an object literal, which no symbol known only at run time can be (a `TypeError`).
+    pub(super) fn any_string_key(&mut self, h: hir::Expr) -> hir::Expr {
+        let h = self.share_if_place(h);
+        let span = h.span;
+        self.with_temp("<any key>", h, span, span, |cx, k| {
+            cx.any_key_named(k, false)
+        })
+    }
+
+    /// The property key the `any` variable `k` names: an object's primitive first, which a
+    /// `[Symbol.toPrimitive]` may give as a symbol, then a symbol as it is (where `symbols`; else
+    /// it stops) and any other value as its string.
+    pub(super) fn any_key_named(&mut self, k: &ast::Expr, symbols: bool) -> hir::Expr {
+        // A program that has symbols loads the methods taking one (std/lang/record/symbols.velt).
+        if !self.has_record_method(velt_common::std_key!(record_in_keyed)) {
+            return self.any_key_text(k);
+        }
         let at = k.span;
         let object = binary(
             B::And,
@@ -67,20 +97,25 @@ impl FnCx<'_, '_> {
         let call = hooks::any_primitive(
             ty::Any::of(k.clone()),
             ty::Str::of(hint),
-            super::any_text::text_site_arg(span),
+            super::any_text::text_site_arg(at),
         );
-        let then = self.text_helper_call(call, span);
+        let then = self.text_helper_call(call, at);
         let els = self.expr(k, None, Want::Borrow);
         let els = self.share_if_place(els);
         let prim = self.pick(test, then, els);
-        self.with_temp("<primitive>", prim, at, span, |cx, p| {
+        self.with_temp("<primitive>", prim, at, at, |cx, p| {
             let test = cx.expr(&type_is(p, "symbol"), None, Want::Move);
-            let symbol = cx.cx.ty.intern(TyKind::Symbol);
-            let sym = cx.any_variable_as(p, symbol);
-            let then = cx.with_temp("<name>", sym, at, span, |cx, k| cx.keyed_in(r, k, span));
+            let str_ = cx.cx.ty.str_;
             let text = cx.any_key_text(p);
-            let els = cx.with_temp("<name>", text, at, span, |cx, k| cx.keyed_in(r, k, span));
-            cx.pick(test, then, els)
+            if !symbols {
+                let stop = cx.any_variable_as(p, str_);
+                return cx.pick(test, stop, text);
+            }
+            let symbol = cx.cx.ty.intern(TyKind::Symbol);
+            let key = cx.cx.union_of(&[str_, symbol], false, at);
+            let held = cx.any_variable_as(p, symbol);
+            let (held, text) = (cx.coerce(held, key), cx.coerce(text, key));
+            cx.pick(test, held, text)
         })
     }
 
