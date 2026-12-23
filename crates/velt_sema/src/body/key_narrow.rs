@@ -7,27 +7,12 @@
 //! is checked again where it happens (`UnwrapSome` of a value that is not a local), as for
 //! fields: a call in between may have deleted the key.
 //!
-//! So is an element with a literal index (`if (os[0].f !== null) os[0].f(7)`, #5604). After a method
-//! that moves or removes elements (`os.shift()`), or an assignment to an element whose index is no
-//! literal, it may be another element, and TypeScript goes on with what it tested: the element is
-//! read as it is then, and checked where the narrowed type is needed (`cast_narrowed`).
+//! So is an element with a literal index (`if (os[0].f !== null) os[0].f(7)`, #5604); what may put
+//! another element there is in `moved_elements`.
 
 use velt_syntax::ast;
 
 use super::FnCx;
-
-/// The methods of an array that put other elements at its indexes.
-const MOVES_ELEMENTS: &[&str] = &[
-    "copyWithin",
-    "fill",
-    "pop",
-    "reverse",
-    "shift",
-    "sort",
-    "splice",
-    "truncate",
-    "unshift",
-];
 
 impl FnCx<'_, '_> {
     /// `object[k]` where `k` names a `const` local (in parentheses or not): the object and the
@@ -84,17 +69,5 @@ impl FnCx<'_, '_> {
             name: format!("\0{}", l.0),
             span: index.span,
         })
-    }
-
-    /// After a call of `callee`: a method that moves the elements of its array.
-    pub(crate) fn note_moved_elements(&mut self, callee: &ast::Expr) {
-        if self.f.field_tokens.is_empty() {
-            return;
-        }
-        if let ast::ExprKind::Member { object, prop, .. } = &callee.kind {
-            if MOVES_ELEMENTS.contains(&prop.name.as_str()) {
-                self.elements_moved(object);
-            }
-        }
     }
 }

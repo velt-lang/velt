@@ -20,12 +20,6 @@ impl FnCx<'_, '_> {
         cast || self.element_moved(l)
     }
 
-    /// Is `l` the token of an array's element, tested before its array put another one there
-    /// (`FnCx::elements_moved`)? It is read like one a cast was assigned to.
-    pub(crate) fn element_moved(&self, l: LocalId) -> bool {
-        self.f.moved_elements.contains(&l)
-    }
-
     /// May a call set `l` to `null` after a test of it: is it the token of a field path or of a
     /// module variable, or a variable a closure assigns?
     pub(crate) fn may_be_cleared(&self, l: LocalId) -> bool {

@@ -25,3 +25,30 @@ null null
 z
 7 number
 7
+null
+a
+null
+c
+null
+null
+null
+null
+null
+null
+null
+{ kind: 'b', s: 'x' } { kind: 'b', s: 'x' }
+2 [ 'AB' ] ab! 2
+2 ab
+2
+2
+1 [ 'C' ] c! 1
+1 c
+1
+1
+[ { v: 'ab' }, { v: 'c' } ]
+x
+18
+z -
+2
+8 4
+4

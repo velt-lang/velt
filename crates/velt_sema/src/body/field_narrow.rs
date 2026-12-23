@@ -23,7 +23,7 @@ use crate::hir::{self, ExprKind as H, LocalId, TyId};
 #[derive(Clone)]
 pub(crate) struct FieldToken {
     pub(super) root: LocalId,
-    path: Vec<String>,
+    pub(super) path: Vec<String>,
     pub(super) token: LocalId,
 }
 
@@ -571,31 +571,6 @@ impl FnCx<'_, '_> {
             .collect()
     }
 
-    /// The elements of `array` read by literal indexes, and every path below them, may be others
-    /// than those a test saw (`key_narrow`).
-    pub(super) fn elements_moved(&mut self, array: &ast::Expr) {
-        let at = match self.named_local(array) {
-            Some(l) => Some((l, vec![])),
-            None => match self.existing_global_token(array) {
-                Some(t) => Some((t, vec![])),
-                None => self.field_path(array, false),
-            },
-        };
-        let Some((root, path)) = at else {
-            return;
-        };
-        let element = |t: &&FieldToken| {
-            t.root == root
-                && t.path.starts_with(&path)
-                && t.path
-                    .get(path.len())
-                    .is_some_and(|p| p.parse::<usize>().is_ok())
-        };
-        let tokens = self.f.field_tokens.iter();
-        let moved: Vec<LocalId> = tokens.filter(element).map(|t| t.token).collect();
-        self.f.moved_elements.extend(moved);
-    }
-
     /// A loop may run its body again after it writes a field path (`o.v = 5`, `delete r[k]`):
     /// the narrowing of what `s` writes does not hold inside (or after) it (#1280).
     pub(crate) fn unnarrow_written_in(&mut self, s: &ast::Stmt) {
@@ -647,7 +622,7 @@ impl FnCx<'_, '_> {
             .map(|t| (t.root, t.path.as_slice()))
     }
 
-    fn find_token(&self, root: LocalId, path: &[String]) -> Option<LocalId> {
+    pub(super) fn find_token(&self, root: LocalId, path: &[String]) -> Option<LocalId> {
         let mut tokens = self.f.field_tokens.iter();
         tokens
             .find(|t| t.root == root && t.path == path)
@@ -657,7 +632,11 @@ impl FnCx<'_, '_> {
     /// (root local, field names) of `x.a.b` or `x["a"].b` (no `?.`, no calls or other indexes;
     /// parentheses ok). The root may be the token of a module variable (`global_narrow`),
     /// made when `create` (for a test) and missing.
-    fn field_path(&mut self, e: &ast::Expr, create: bool) -> Option<(LocalId, Vec<String>)> {
+    pub(super) fn field_path(
+        &mut self,
+        e: &ast::Expr,
+        create: bool,
+    ) -> Option<(LocalId, Vec<String>)> {
         if let ast::ExprKind::Paren(inner) = &e.kind {
             return self.field_path(inner, create);
         }

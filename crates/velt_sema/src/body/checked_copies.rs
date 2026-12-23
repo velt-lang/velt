@@ -388,7 +388,11 @@ impl FnCx<'_, '_> {
                 }
         );
         // A field path of a local stays its payload, as before (`as_is_source`).
-        if !path || self.narrowed_source(inner).is_none() || !self.as_is_source(inner) {
+        let moves = (path.then(|| self.existing_field_token(inner)).flatten())
+            .is_some_and(|t| self.element_may_move(t));
+        let narrowed =
+            self.narrowed_source(inner).is_some() || moves && self.member_source(inner).is_some();
+        if !path || !narrowed || !(moves || self.as_is_source(inner)) {
             return self.expr(e, None, want);
         }
         // A function stays its payload (`const f = o.cb; f()`), as before.
@@ -428,6 +432,10 @@ impl FnCx<'_, '_> {
         // `const c = st.v` after `typeof st.v === "string"`: `c` holds the union, narrowed to
         // that member, whose reads are checked (`UnwrapVariant`).
         let nullable = self.cx.ty.opt_payload(self.local_ty(local)).is_some();
+        let element = self.existing_field_token(inner);
+        if element.is_some_and(|t| self.element_may_move(t)) {
+            self.f.element_copies.insert(local);
+        }
         if let Some(vs) = self.member_source(inner).filter(|_| !nullable) {
             self.f.checked_copies.insert(local);
             self.narrow(&Fact::Members(local, vs));
@@ -490,7 +498,9 @@ impl FnCx<'_, '_> {
         }
         let token = self.existing_field_token(inner)?;
         let (root, path) = self.token_path(token)?;
-        let keyed = path.iter().any(|p| p.starts_with('\0')) || self.element_moved(token);
+        let keyed = path.iter().any(|p| p.starts_with('\0'))
+            || self.element_moved(token)
+            || self.element_may_move(token);
         let module = keyed || self.token_global_ty(root).is_some();
         let vs = self.allowed_members(token)?;
         (module && vs.len() == 1).then_some(vs)
@@ -633,9 +643,10 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> Option<hir::Expr> {
+        let element = self.f.element_copies.contains(&l);
         if !(self.is_checked_copy(l) || self.cast_narrowed(l))
             || !(self.is_narrowed(l) || self.allowed_members(l).is_some())
-            || self.needs_payload(span, exp, want, false, self.local_ty(l))
+            || self.needs_payload(span, exp, want, element, self.local_ty(l))
         {
             return None;
         }
