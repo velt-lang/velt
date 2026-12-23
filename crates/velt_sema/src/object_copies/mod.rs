@@ -59,8 +59,10 @@ use crate::object_views::Why;
 mod call_local;
 mod sees;
 mod verdict;
+mod view_spreads;
 use sees::sees;
 use verdict::Verdict;
+pub(crate) use view_spreads::ViewCast;
 mod added_hidden;
 mod derived;
 mod record_widen;
@@ -174,9 +176,8 @@ pub(crate) struct Copies {
     pub null_literals: Vec<(String, Span)>,
     /// Writes to a record (`r[k] = v`, `delete r[k]`), which a record cast's copy would miss.
     pub record_writes: Vec<(TyId, Span)>,
-    /// Casts that make a view of another object (`FnCx::comparable_cast`, `FnCx::assignable_view`)
-    /// and the object type each is seen as.
-    pub view_casts: Vec<(Span, TyId)>,
+    /// Casts that make a view of another object (`FnCx::comparable_cast`, `FnCx::assignable_view`).
+    pub view_casts: Vec<ViewCast>,
     /// The pairs of object types being compared as a view (`FnCx::comparable_cast`): recursive
     /// types compare as TypeScript's assume-true does.
     pub view_pairs: Vec<(TyId, TyId)>,
@@ -352,6 +353,7 @@ pub(crate) fn check(cx: &mut Ctx) {
     );
     added_hidden::check(cx, &seen);
     // The spreads into a literal of a known type, with what each literal writes after them.
+    let generic: Vec<(TyId, Span)> = type_spreads.iter().map(|t| (t.0, t.1)).collect();
     let mut spreads: Vec<derived::SpreadInto> = (seen.iter())
         .filter_map(|&(part, at, how)| match how {
             Seen::Spread(Some(into)) => Some((part, at, into)),
@@ -463,7 +465,14 @@ pub(crate) fn check(cx: &mut Ctx) {
     derived::report_looks(cx, &copies, &flagged, &spread_into, &seen, &in_keys, &looks);
     if !viewed.is_empty() {
         let done = crate::object_views::convert_to_views(cx, &viewed);
-        view_casts.extend(done.iter().copied());
+        for (c, _) in viewed.iter().filter(|v| done.contains(&(v.0.span, v.0.to))) {
+            view_casts.push(ViewCast {
+                span: c.span,
+                from: c.from,
+                to: c.to,
+                lost: Some(derived::lost_fields(cx, c)),
+            });
+        }
         // A conversion left a copy (no literal found for it) stays the error it was.
         for (c, why) in viewed
             .iter()
@@ -478,7 +487,11 @@ pub(crate) fn check(cx: &mut Ctx) {
     crate::object_views::check_frozen_dynamic(cx, &seen, &frozen_writes, &view_casts);
     crate::object_views::check_frozen(cx, &frozen, &seen, &frozen_writes, &defines);
     crate::object_views::check_record_sources(cx, &copies, &view_casts);
-    crate::object_views::check_view_spreads(cx, &seen, &view_casts);
+    let spread = view_spreads::Spreads {
+        into: &spreads,
+        generic: &generic,
+    };
+    view_spreads::check(cx, view_casts, &spread, (&seen, &in_keys), &looks);
     if !strict.is_empty() {
         mark_proxy_only(cx, &strict);
     }

@@ -32,6 +32,31 @@ pub(super) fn report_looks(
     in_keys: &[String],
     looks: &Dynamic,
 ) {
+    each_look(
+        cx,
+        copies,
+        flagged,
+        spread_into,
+        (seen, in_keys),
+        looks,
+        &mut |cx, c, into, look| report_derived(cx, c, into, look, in_keys),
+    );
+}
+
+/// What takes a copy, the literal it was spread into with the spread, and the look at that.
+pub(super) type Report<'a> = &'a mut dyn FnMut(&mut Ctx, &Copy, (TyId, Span), (TyId, Span, Seen));
+
+/// Give `report` each copy (not `flagged`) whose object literal it was spread into
+/// (`spread_into`, [`derived_targets`]) the program looks at.
+pub(super) fn each_look(
+    cx: &mut Ctx,
+    copies: &[Copy],
+    flagged: &[bool],
+    spread_into: &[Vec<(TyId, Span)>],
+    (seen, in_keys): (&[(TyId, Span, Seen)], &[String]),
+    looks: &Dynamic,
+    report: Report,
+) {
     for (ci, c) in copies.iter().enumerate() {
         if flagged[ci] {
             continue;
@@ -80,7 +105,7 @@ pub(super) fn report_looks(
             }
         }
         if let Some((_, into, look)) = best {
-            report_derived(cx, c, into, look, in_keys);
+            report(cx, c, into, look);
         }
     }
 }
@@ -140,7 +165,7 @@ pub(super) fn spreads(cx: &mut Ctx, t: TyId, target: TyId) -> bool {
 }
 
 /// The fields of `c`'s source its copy leaves out: Node's spread copies them too.
-fn lost_fields(cx: &mut Ctx, c: &Copy) -> Vec<String> {
+pub(super) fn lost_fields(cx: &mut Ctx, c: &Copy) -> Vec<String> {
     let TyKind::Adt(d, _) = cx.ty.kind(c.from).clone() else {
         return vec![];
     };

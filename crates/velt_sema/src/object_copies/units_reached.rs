@@ -83,7 +83,8 @@ pub(super) fn drop_unreached(cx: &mut Ctx, c: &mut Copies) {
     retain_reached(&mut c.record_writes, n(5), |x| keep(x.1));
 }
 
-/// Does the program make an object copy or freeze an object (whether `json`'s check looks at
+/// Does the program make an object copy, freeze an object or cast one to a view that names fewer
+/// fields than it has (`super::view_spreads`; whether `json`'s check looks at
 /// values)? In the app's stage of a check by units, std's count where the program reaches them,
 /// as [`drop_unreached`] keeps them: the copy in a std body no program code reaches (`EventInit`
 /// in `CustomEvent`'s options) had every program's generic code looked at, and a getter literal
@@ -91,10 +92,14 @@ pub(super) fn drop_unreached(cx: &mut Ctx, c: &mut Copies) {
 pub(crate) fn copies_or_freezes(cx: &mut Ctx) -> bool {
     let r = reached(cx);
     let c = &cx.object_copies;
+    let loses = |v: &super::ViewCast| v.lost.as_ref().is_some_and(|l| !l.is_empty());
     let Some(r) = r else {
-        return !c.copies.is_empty() || !c.frozen.is_empty();
+        return !c.copies.is_empty() || !c.frozen.is_empty() || c.view_casts.iter().any(loses);
     };
     let n = |k: usize| r.std_len(cx, k);
+    if (c.view_casts.iter().enumerate()).any(|(i, v)| loses(v) && (i >= n(6) || r.keeps(v.span))) {
+        return true;
+    }
     (c.copies.iter().enumerate()).any(|(i, x)| i >= n(0) || r.keeps(x.span))
         || (c.frozen.iter().enumerate()).any(|(i, x)| i >= n(7) || r.keeps(x.span))
 }
