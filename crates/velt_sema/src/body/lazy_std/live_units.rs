@@ -215,10 +215,12 @@ pub(super) fn unloaded_type(cx: &Ctx, t: crate::hir::TyId) -> bool {
         return false;
     }
     let module = match cx.ty.kind(t) {
-        crate::hir::TyKind::Adt(d, _) => match &cx.info[d.0 as usize] {
-            DefInfo::Adt(a) => a.module,
-            _ => return false,
-        },
+        crate::hir::TyKind::Adt(d, _) if cx.kind_of(d.0 as usize) == crate::units::kind::ADT => {
+            match cx.module_of(*d) {
+                Some(m) => m,
+                None => return false,
+            }
+        }
         _ => return false,
     };
     !(cx.lazy.live.units_loaded.get(module).copied()).unwrap_or(true)
@@ -249,10 +251,8 @@ pub(super) fn print_constructs(cx: &mut Ctx) {
 /// round of its own (`constructs::too_late`); here the program's build walks again
 /// ([`walk_throws`]). Whether any was new.
 fn mark_thrown(cx: &mut Ctx, seen: &mut FxHashSet<crate::hir::TyId>) -> bool {
-    let live: Vec<DefId> = cx.lazy.live.live.iter().copied().collect();
-    let mut thrown: Vec<crate::hir::TyId> = (live.into_iter())
-        .filter(|d| matches!(cx.info[d.0 as usize], DefInfo::Fn(_)))
-        .filter_map(|d| cx.fn_throws(d))
+    let mut thrown: Vec<crate::hir::TyId> = (cx.lazy.live.live.iter())
+        .filter_map(|&d| cx.throws_of(d))
         .filter(|&t| seen.insert(t))
         .collect();
     thrown.sort();

@@ -32,6 +32,8 @@ pub(crate) struct StdCode {
     pub(crate) nothings: Option<crate::undefined_args::Keeps>,
     /// The function values and dynamic values it makes (`local_async::targets`).
     pub(crate) literals: Option<crate::ownership::Scanned>,
+    /// The type of the errors it throws (`Ctx::fn_throws`).
+    pub(crate) throws: Option<TyId>,
     /// What it replaces and runs (`exclusive::stores`).
     pub(crate) stores: Option<crate::ownership::BodyStores>,
     /// The types it writes of what it only borrows (`exclusive::runs_code`).
@@ -73,6 +75,7 @@ pub(super) fn keep(cx: &mut Ctx) -> DefTable<StdCode> {
                 literals: crate::ownership::scanned(cx, d),
                 fed: fed.next().flatten(),
                 stores: stores.next().flatten(),
+                throws: thrown(cx, d),
                 borrowed: crate::ownership::borrowed_written(cx, d),
                 value_writes: crate::ownership::value_writes(cx, d),
                 captured: crate::replaced_holders::implicit::captured(cx, d),
@@ -84,6 +87,11 @@ pub(super) fn keep(cx: &mut Ctx) -> DefTable<StdCode> {
         })
         .collect::<Vec<_>>()
         .into()
+}
+
+/// The type of the errors function `d` throws by its record, if any.
+fn thrown(cx: &Ctx, d: DefId) -> Option<TyId> {
+    cx.try_fn(d).and_then(|f| f.throws)
 }
 
 impl Ctx<'_> {
@@ -129,12 +137,31 @@ impl Ctx<'_> {
             _ => super::place(&self.info[i]).0,
         }
     }
+
+    /// `Ctx::fn_throws` of `d`, or `None` for another definition than a function: without reading
+    /// the record of one of std's unit.
+    pub(crate) fn throws_of(&self, d: DefId) -> Option<TyId> {
+        match self.unit_sums.raised.throws.get(&d) {
+            Some(t) => *t,
+            None => Some(*self.code_answer(d, |k| &k.throws, |cx| thrown(cx, d))?),
+        }
+    }
+
+    /// The module of definition `d` (none for an enum), told as [`Ctx::kind_of`] tells its kind.
+    pub(crate) fn module_of(&self, d: DefId) -> Option<usize> {
+        let i = d.0 as usize;
+        let place = match self.unit_sums.places.get(i) {
+            Some(place) if d.0 < self.unit_base => *place,
+            _ => super::place(self.info.get(i)?),
+        };
+        (place.1 != super::NO_MODULE).then_some(place.1 as usize)
+    }
 }
 
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
 super::codec::structs! {
     StdCode {
-        walk, conversions, sites, written, cycles, copies, nothings, literals, fed, crossings, stores, borrowed,
+        walk, conversions, sites, written, cycles, copies, nothings, literals, fed, crossings, throws, stores, borrowed,
         value_writes, captured, weak_maps, passes,
     }
 }

@@ -174,13 +174,11 @@ pub(crate) fn held_types_but(cx: &mut Ctx, but: &FxHashSet<DefId>) -> Vec<TyId> 
 
 /// Is `d` (a function, a type or a module constant; a unit) defined in the standard library?
 pub(crate) fn std_def(cx: &Ctx, d: DefId) -> bool {
-    let module = match cx.info.get(d.0 as usize) {
-        Some(DefInfo::Fn(f)) => f.module,
-        Some(DefInfo::Adt(a)) => a.module,
-        Some(DefInfo::Global(g)) => g.module,
-        _ => return false,
-    };
-    cx.modules.get(module).is_some_and(|m| m.is_std)
+    use crate::units::kind::{ADT, FN, GLOBAL};
+    let i = d.0 as usize;
+    i < cx.info.len()
+        && matches!(cx.kind_of(i), FN | ADT | GLOBAL)
+        && (cx.module_of(d).and_then(|m| cx.modules.get(m))).is_some_and(|m| m.is_std)
 }
 
 /// The parameter types of the functions in a value of type `t`: itself, its options, elements

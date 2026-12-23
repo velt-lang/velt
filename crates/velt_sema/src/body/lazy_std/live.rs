@@ -496,11 +496,9 @@ fn assumed_live(cx: &mut Ctx) {
 
 /// Is `d` the code of a non-std module?
 fn program_code(cx: &Ctx, d: DefId) -> bool {
-    match &cx.info[d.0 as usize] {
-        DefInfo::Fn(f) => !cx.modules[f.module].is_std,
-        DefInfo::Global(g) => !cx.modules[g.module].is_std,
-        _ => false,
-    }
+    use crate::units::kind::{FN, GLOBAL};
+    matches!(cx.kind_of(d.0 as usize), FN | GLOBAL)
+        && cx.module_of(d).is_some_and(|m| !cx.modules[m].is_std)
 }
 
 /// What `w` found is live.
