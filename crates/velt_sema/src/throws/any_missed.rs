@@ -6,6 +6,7 @@
 //! Node takes them. The check given up knows which would have taken one and what stood in the
 //! way: the first of the program's own (not std's or a package's) is named, once.
 
+use rustc_hash::FxHashSet;
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
@@ -51,10 +52,12 @@ impl Ctx<'_> {
         let any = self.any_type()?;
         let (cause, stop) = self.any_calls_cause()?;
         let catches = std::mem::take(&mut self.own_catches);
+        // The functions found not to lead to `stop`, for all the `catch` clauses together.
+        let mut seen = FxHashSet::default();
         let catch = catches.into_iter().find(|c| {
             let t = super::srcs_now(self, &c.srcs);
             t.is_some_and(|t| t == any || self.error_members(t).contains(&any))
-                || stop.is_some_and(|d| self.comes_from(&c.srcs, d, &mut vec![]))
+                || stop.is_some_and(|d| self.comes_from(&c.srcs, d, &mut seen))
         })?;
         Some(MissedCatch {
             catch: catch.span,
@@ -62,16 +65,27 @@ impl Ctx<'_> {
         })
     }
 
-    /// May what `srcs` throw come out of function `d`?
-    fn comes_from(&self, srcs: &[ThrowSrc], d: DefId, seen: &mut Vec<DefId>) -> bool {
-        srcs.iter().any(|s| match s {
-            ThrowSrc::Call(g, ..) if *g == d => true,
-            ThrowSrc::Call(g, ..) if !seen.contains(g) => {
-                seen.push(*g);
-                self.comes_from(&self.fn_info(*g).throw_srcs, d, seen)
+    /// May what `srcs` throw come out of function `d`? `seen`: the functions known not to lead
+    /// there, which this adds to.
+    fn comes_from(&self, srcs: &[ThrowSrc], d: DefId, seen: &mut FxHashSet<DefId>) -> bool {
+        let called = |srcs: &[ThrowSrc]| -> Vec<DefId> {
+            let calls = srcs.iter().filter_map(|s| match s {
+                ThrowSrc::Call(g, ..) => Some(*g),
+                _ => None,
+            });
+            calls.collect()
+        };
+        let mut work = called(srcs);
+        while let Some(g) = work.pop() {
+            if g == d {
+                return true;
             }
-            _ => false,
-        })
+            if seen.insert(g) {
+                crate::check_work::add_missed_catch_step();
+                work.extend(called(&self.fn_info(g).throw_srcs));
+            }
+        }
+        false
     }
 
     /// Why this check is given up: its first error, or the function whose `throws` can't take an
