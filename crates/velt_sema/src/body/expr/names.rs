@@ -1,7 +1,6 @@
 //! Name expressions: locals (narrowed `T | null` locals read as `UnwrapSome`, union locals
 //! narrowed to one member as `UnwrapVariant`, locals narrowed to a subclass by `instanceof` as
-//! `Downcast`), `this`, module
-//! constants (`Global`) and named functions used as values (`FnRef`).
+//! `Downcast`), `this`, module constants (`Global`) and named functions used as values (`FnRef`).
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
