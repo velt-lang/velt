@@ -112,6 +112,24 @@ impl FnCx<'_, '_> {
         hint: Option<TyId>,
         want: Want,
     ) -> (hir::Expr, hir::Expr) {
+        self.operands_hinted(lhs, rhs, hint, want, false)
+    }
+
+    /// [`Self::operands`]; with `numbers` (a bitwise operator's) a literal next to an `f32` is a
+    /// `number`, not one rounded to `f32`: `x | 16777217` has every bit written.
+    fn operands_hinted(
+        &mut self,
+        lhs: &ast::Expr,
+        rhs: &ast::Expr,
+        hint: Option<TyId>,
+        want: Want,
+        numbers: bool,
+    ) -> (hir::Expr, hir::Expr) {
+        let f32_ = numbers.then(|| self.f32_ty());
+        let hint = match hint.is_some() && hint == f32_ {
+            true => Some(self.cx.ty.f64),
+            false => hint,
+        };
         let storage_hint = self.storage_literal_hint();
         let str_ = self.cx.ty.str_;
         let pick = |s: &mut Self, first: &hir::Expr| {
@@ -119,7 +137,7 @@ impl FnCx<'_, '_> {
                 hint
             } else if first.ty == str_ {
                 Some(str_)
-            } else if s.cx.ty.is_storage_float(first.ty) {
+            } else if s.cx.ty.is_storage_float(first.ty) || Some(first.ty) == f32_ {
                 storage_hint
             } else {
                 // A literal next to a value of a type parameter bounded by a primitive is one of
@@ -156,8 +174,9 @@ impl FnCx<'_, '_> {
         rhs: &ast::Expr,
         hint: Option<TyId>,
     ) -> (hir::Expr, hir::Expr) {
+        let numbers = super::int32::is_bitwise(op);
         if !self.has_breakable_narrowing() {
-            return self.operands(lhs, rhs, hint, Want::Borrow);
+            return self.operands_hinted(lhs, rhs, hint, Want::Borrow, numbers);
         }
         let concat = op == ast::BinaryOp::Add;
         let lc = self.value_may_read_cleared(lhs);
@@ -170,7 +189,7 @@ impl FnCx<'_, '_> {
                 self.mark_value(e, as_is);
             }
         }
-        let r = self.operands(lhs, rhs, hint, Want::Borrow);
+        let r = self.operands_hinted(lhs, rhs, hint, Want::Borrow, numbers);
         self.as_is_spans.truncate(marks.0);
         self.payload_spans.truncate(marks.1);
         r

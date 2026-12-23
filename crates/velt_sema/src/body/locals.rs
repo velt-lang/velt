@@ -94,6 +94,7 @@ fn add_capture(f: &mut Frame, name: &str, outer: LocalId, ty: TyId, span: Span) 
         inner,
         mutated: false,
         mutated_at: None,
+        replaced: false,
         narrowed: false,
         start: (false, None, None),
     });
@@ -261,6 +262,7 @@ impl FnCx<'_, '_> {
         let marks = self.outer[j].local_marks.get(&prev).copied();
         // A trusted local (`record_present`) is one in the closures that capture it too.
         let trusted = self.outer[j].trusted_locals.get(&prev).copied();
+        let late = super::expr::catch_any::late_in(&self.outer[j], prev);
         for idx in j + 1..self.outer.len() {
             let f = &mut self.outer[idx];
             prev = add_narrowed_capture(f, name, prev, ty, span, narrowing);
@@ -283,6 +285,9 @@ impl FnCx<'_, '_> {
             if let Some(v) = trusted {
                 f.trusted_locals.insert(prev, v);
             }
+            if late {
+                f.unset_lets.insert(prev);
+            }
             ty = f.locals[prev.0 as usize].ty;
             narrowing = match assigned {
                 true => none.clone(),
@@ -291,6 +296,9 @@ impl FnCx<'_, '_> {
         }
         let inner = add_narrowed_capture(&mut self.f, name, prev, ty, span, narrowing);
         self.f.locals[inner.0 as usize].weak = weak;
+        if late {
+            self.f.unset_lets.insert(inner);
+        }
         if let Some(n) = dropped {
             self.note_dropped_capture(inner, name, n);
         }
@@ -740,6 +748,14 @@ impl FnCx<'_, '_> {
                 "the closure relies on the check made outside it; copy `{name}` into a local of the closure first"
             )),
         );
+    }
+
+    /// Record that a captured variable is given a value inside the closure, itself and not a part
+    /// of what it holds.
+    pub fn mark_replaced(&mut self, l: LocalId) {
+        if let Some(c) = self.f.captures.iter_mut().find(|c| c.inner == l) {
+            c.replaced = true;
+        }
     }
 
     /// Record that a captured variable is mutated inside the closure.
