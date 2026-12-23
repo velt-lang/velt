@@ -5,7 +5,7 @@ use velt_syntax::ast;
 
 use super::member::untyped_int;
 use crate::body::{FnCx, Want};
-use crate::hir::{self, ExprKind as H, TyId, TyKind};
+use crate::hir::{self, ExprKind as H, Nothing, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     pub(crate) fn cast(
@@ -74,7 +74,12 @@ impl FnCx<'_, '_> {
             let target = self.open_element_errors(expr, ty, target);
             self.open_promise_cast = super::any_promise_cast::rejects_anything(ty);
             // `this.v as string | null` of a value a call may have cleared: that value.
-            let as_is = self.cx.ty.nothing_of(target).is_some() && self.cast_narrowed_source(expr);
+            let as_is = self.cast_narrowed_source(expr) && {
+                let raw = self.used_as_is(expr, |s| s.peek_ty(expr));
+                let raw = raw.and_then(|t| self.cx.ty.nothing_of(t));
+                (self.cx.ty.nothing_of(target))
+                    .is_some_and(|n| n == Nothing::Both || raw == Some(n))
+            };
             let mark = self.as_is_spans.len();
             if as_is {
                 self.mark_value(expr, true);
@@ -241,7 +246,7 @@ impl FnCx<'_, '_> {
         // field's type, as TypeScript compares the literal's type with `Product` (TS2352).
         let lit = matches!(arrow.kind, ast::ExprKind::Object(..)).then_some(arrow.span);
         let outer_lit = std::mem::replace(&mut self.asserted_lit, lit);
-        let inner = self.expr(expr, Some(hint), want);
+        let inner = self.asserted_operand(expr, hint, want);
         // `(o as any).k = v` in a `try` with a `catch`: the variable shared, not moved, as one
         // already dynamic is (`shares_in_catch`): a `try` that moves a variable declared outside
         // it keeps its `catch` from the `TypeError` the write may raise (a frozen object's
@@ -308,6 +313,30 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// `expr` checked as the operand of an assertion, in the context of `hint`. The result of a
+    /// call or an `await` asserted to a class (`(await Promise.resolve(a)) as B`) that doesn't
+    /// check in it is checked without: its arguments may be of a base class.
+    fn asserted_operand(&mut self, expr: &ast::Expr, hint: TyId, want: Want) -> hir::Expr {
+        let core = self.cx.ty.core(hint).unwrap_or(hint);
+        let class = (self.cx.class_of(core)).and_then(|(d, _)| self.cx.adt(d)?.base);
+        let call = matches!(
+            super::object_builtins::strip_parens(expr).kind,
+            ast::ExprKind::Call { .. } | ast::ExprKind::Await(_)
+        );
+        if class.is_none() || !call {
+            return self.expr(expr, Some(hint), want);
+        }
+        let mark = crate::body::recheck::Mark::here(self.cx);
+        let (frames, errors) = (self.trial_frames(), self.cx.diags.len());
+        let h = self.expr(expr, Some(hint), want);
+        if self.cx.diags.len() == errors {
+            return h;
+        }
+        mark.rollback(self.cx);
+        self.restore_trial_frames(frames);
+        self.expr(expr, None, want)
+    }
+
     /// Checked value `inner` asserted to `target` (`x as T` once `x` is checked), or `Err`
     /// with it when the assertion is not allowed.
     pub(super) fn assert_value(
@@ -359,6 +388,7 @@ impl FnCx<'_, '_> {
             .or_else(|h| self.param_as_object_part(h, target))
             .or_else(|h| self.narrowing_assertion(h, target, span))
             .or_else(|h| self.iface_class_cast(h, target, span))
+            .or_else(|h| self.any_base_class_cast(h, target, span))
             .or_else(|h| self.union_view_cast(h, target, span))
             .or_else(|h| self.array_view_cast(h, target, span))
             .or_else(|h| self.generic_assertion(h, target))

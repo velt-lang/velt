@@ -67,6 +67,17 @@ impl FnCx<'_, '_> {
         exp: TyId,
         live: Option<&[u32]>,
     ) -> Result<hir::Expr, hir::Expr> {
+        self.by_state_with(h, exp, live, &mut |s, v| s.try_coerce(v, exp))
+    }
+
+    /// [`Self::by_state`], each member's value made one of `exp` by `convert`.
+    pub(crate) fn by_state_with(
+        &mut self,
+        h: hir::Expr,
+        exp: TyId,
+        live: Option<&[u32]>,
+        convert: &mut dyn FnMut(&mut Self, hir::Expr) -> Result<hir::Expr, hir::Expr>,
+    ) -> Result<hir::Expr, hir::Expr> {
         let sty = h.ty;
         let span = h.span;
         let consume = !is_place(&h) || super::union_coerce::outer_mode(&h) == Some(UseMode::Move);
@@ -99,7 +110,7 @@ impl FnCx<'_, '_> {
         let partial = parts.iter().any(|(v, _)| ruled_out(v));
         for (v, m) in parts.into_iter().filter(|(v, _)| !ruled_out(v)) {
             let (sub, value) = self.member_binding(m, consume, span);
-            let Ok(body) = self.try_coerce(value, exp) else {
+            let Ok(body) = convert(self, value) else {
                 return Err(h);
             };
             let mut pat = match (def, v) {
