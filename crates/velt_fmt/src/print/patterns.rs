@@ -21,7 +21,7 @@ impl<'a> Printer<'a> {
                     docs.push(nil());
                 }
                 docs.extend(rest.iter().map(|r| text(format!("...{}", r.name))));
-                bracketed("[", docs, "]", softline())
+                bracketed("[", docs, "]", softline(), rest.is_some())
             }
             PatternKind::Default { pattern, value } => {
                 cat![self.pattern(pattern), " = ", self.expr(value)]
@@ -49,19 +49,20 @@ impl<'a> Printer<'a> {
         if docs.is_empty() {
             return "{}".into();
         }
-        bracketed("{", docs, "}", line())
+        bracketed("{", docs, "}", line(), rest.is_some())
     }
 }
 
-/// `open a, b close`, breaking one entry per line (with a trailing comma) when too long.
-fn bracketed(open: &str, docs: Vec<Doc>, close: &str, edge: Doc) -> Doc {
+/// `open a, b close`, breaking one entry per line when too long, with a trailing comma but after a
+/// rest element (`rest`), where TypeScript and JavaScript allow none.
+fn bracketed(open: &str, docs: Vec<Doc>, close: &str, edge: Doc, rest: bool) -> Doc {
     if docs.is_empty() {
         return cat![open, close];
     }
     group(cat![
         open,
         indent(cat![edge.clone(), join(&cat![",", line()], docs)]),
-        if_break(",", ""),
+        if_break(if rest { "" } else { "," }, ""),
         edge,
         close
     ])

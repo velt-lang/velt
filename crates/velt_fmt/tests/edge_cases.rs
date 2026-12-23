@@ -515,3 +515,18 @@ fn a_default_applied_in_the_function_keeps_its_written_type() {
     let out = velt_fmt::format_source(src).unwrap();
     assert_eq!(out, "const t = (hex: string, openssl: bool = false): string => hex;\n\nfunction f(a: i64, b: i64 = a * 2): i64 {\n  return a + b;\n}\n\nconst g = (x: string | undefined = \"d\"): string => x;\n");
 }
+
+/// A list broken over lines has a comma after its last entry, but not after a rest parameter or a
+/// rest element: a syntax error in JavaScript (TypeScript's TS1013).
+#[test]
+fn no_comma_after_a_rest_parameter_or_element() {
+    let long = "a_name_that_takes_its_share_of_the_line";
+    let src = format!(
+        "function f({long}1: string, {long}2: string, ...others: string[]): void {{}}\nconst g = ({long}1: string, {long}2: string, ...others: string[]): void => {{}};\nconst [{long}1, {long}2, ...{long}3] = xs;\nconst {{ {long}1, {long}2, ...{long}3 }} = o;\nfunction h({long}1: string, {long}2: string, last: string[]): void {{}}\n"
+    );
+    holds(&src);
+    let out = velt_fmt::format_source(&src).unwrap();
+    assert_eq!(out.matches("  ...others: string[]\n)").count(), 2, "{out}");
+    assert_eq!(out.matches(&format!("  ...{long}3\n")).count(), 2, "{out}");
+    assert!(out.contains("  last: string[],\n)"), "{out}");
+}

@@ -6,7 +6,7 @@ use velt_syntax::ast::{
     Param, Pattern, TypeExpr,
 };
 
-use super::lists::delimited;
+use super::lists::params_list;
 use super::Printer;
 use crate::doc::{cat, concat, group, hardline, indent, join, line, nil, text, Doc};
 
@@ -127,6 +127,7 @@ impl<'a> Printer<'a> {
             Some(p) if is_method_this(&p.name) => &params[1..],
             _ => params,
         };
+        let rest = params.last().is_some_and(|p| p.rest);
         let list = self.list(
             params,
             end,
@@ -184,7 +185,7 @@ impl<'a> Printer<'a> {
                 doc
             },
         );
-        delimited("(", list, ")", false)
+        params_list(list, rest)
     }
 
     /// A parameter's name, or the pattern it destructures.
@@ -243,6 +244,7 @@ impl<'a> Printer<'a> {
             Some(p) if is_method_this(&p.name) => &params[1..],
             _ => params,
         };
+        let rest = params.last().is_some_and(|p| p.rest);
         let list = self.list(
             params,
             ret.map_or_else(|| self.arrow_params_end(body, body_lo), |r| r.span.lo),
@@ -292,7 +294,7 @@ impl<'a> Printer<'a> {
                 asyncness,
                 name,
                 type_params,
-                delimited("(", list, ")", false),
+                params_list(list, rest),
                 ret,
                 throws
             ];
@@ -301,7 +303,7 @@ impl<'a> Printer<'a> {
         let head = cat![
             asyncness,
             type_params,
-            delimited("(", list, ")", false),
+            params_list(list, rest),
             ret,
             throws,
             " =>"

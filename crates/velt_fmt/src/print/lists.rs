@@ -176,6 +176,12 @@ pub(super) fn delimited(open: &str, list: ListDocs, close: &str, spaced: bool) -
     delimited_with(open, list, close, spaced, false)
 }
 
+/// The parameters of a function or an arrow. After a rest parameter (`rest`) no comma may follow
+/// (TypeScript's TS1013, a syntax error in JavaScript).
+pub(super) fn params_list(list: ListDocs, rest: bool) -> Doc {
+    comma_separated("(", list, ")", false, (false, !rest))
+}
+
 /// [`delimited`], optionally always broken.
 pub(super) fn delimited_with(
     open: &str,
@@ -184,6 +190,16 @@ pub(super) fn delimited_with(
     spaced: bool,
     force_break: bool,
 ) -> Doc {
+    comma_separated(open, list, close, spaced, (force_break, true))
+}
+
+fn comma_separated(
+    open: &str,
+    list: ListDocs,
+    close: &str,
+    spaced: bool,
+    (force_break, trailing): (bool, bool),
+) -> Doc {
     if list.items.is_empty() {
         return dangling(open, &list.dangling, list.next, close, spaced);
     }
@@ -191,7 +207,7 @@ pub(super) fn delimited_with(
     let contents = cat![
         open,
         indent(cat![edge.clone(), join(&cat![",", line()], list.items)]),
-        if_break(",", ""),
+        if_break(if trailing { "," } else { "" }, ""),
         list.next,
         edge,
         close
