@@ -640,16 +640,20 @@ jobs:
         run: |
           gh run download "$RUN" --pattern 'clang-objects-*' --dir "$RUNNER_TEMP/clang-objects"
           bash ci/.github/actions/setup/clang-objects.sh unpack "$RUNNER_TEMP/clang-objects"
+      # Every landing adds objects. 3.5 GB are about 0.9 GB in the entry, and leave a job that
+      # restores them room for its own under its limit (`VELT_BUILD_CACHE_SIZE`, setup).
+      - name: the newest 3.5 GB stay
+        run: bash ci/.github/actions/setup/clang-objects.sh trim 3500
       - uses: actions/cache/save@v4
         with:
           path: target/velt-build-cache/v*/llvm
           key: velt-clang-objects-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}
-      # Each is a whole copy, about 1% of the 10 GB limit. Two stay: a job may be restoring the
-      # older one.
+      # Each is a whole copy, up to a tenth of the 10 GB limit, so one stays. A job that was about to
+      # restore an older one finds nothing and compiles what it needs.
       - name: only the newest clang objects stay
         run: |
           gh cache list --ref refs/heads/main --key "velt-clang-objects-$RUNNER_OS-$RUNNER_ARCH-" \
-            --sort created_at --order desc --limit 100 --json id --jq '.[2:][].id' |
+            --sort created_at --order desc --limit 100 --json id --jq '.[1:][].id' |
             while read -r id; do gh cache delete "$id"; done
 
   # The keys of the goldens' runs that passed in the queue or merge train run that tested this

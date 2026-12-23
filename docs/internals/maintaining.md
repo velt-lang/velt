@@ -258,11 +258,13 @@ not a reason for another round.
   restores what the last merge compiled, and no job compiles anything to refresh the cache; a push
   whose `main` run was replaced by a later one (only the latest waiting push runs) is the exception,
   and the next one catches up. A build of every golden on `main` would give the same cache without
-  artifacts, but costs up to 14 minutes per push. Only the two newest entries on `main` stay
-  (`clang-objects` and `cache-prune` delete the rest), at about 115 MiB each, about 1% of the 10 GB
-  limit. GitHub evicts what was used least recently once the total passes that limit, which can
-  reach entries idle for only a few hours, so a key that every job restores stays and one that sits
-  idle doesn't.
+  artifacts, but costs up to 14 minutes per push. Each landing adds objects, and only a nightly gate
+  that passes starts over, so `clang-objects` deletes those compiled longest ago until 3.5 GB stay
+  (`clang-objects.sh trim`), about 0.9 GB in the entry; one still in use is compiled and added again
+  by the next train. Only the newest entry on `main` stays (`clang-objects` and `cache-prune` delete
+  the rest). GitHub evicts what was used least recently once the total passes 10 GB, which can reach
+  entries idle for only a few hours, so a key that every job restores stays and one that sits idle
+  doesn't.
 - Goldens passed by identity (`crates/veltc/tests/golden_skip`): a golden's run is not built and
   run again when its key is one that passed. `velt` takes the key inside the run's own build,
   where code generation would start (`VELT_VIR_KEY_OUT`, `crates/veltc/src/driver/vir_key.rs`):
