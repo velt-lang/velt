@@ -494,7 +494,9 @@ impl FnLower<'_, '_> {
             (I::RestOf, [a]) => self.rest_of(a, ty),
             (I::MayAlias, [a]) => {
                 let t = self.sub(a.ty);
-                Operand::Const(crate::vir::Const::Bool(!self.cx.unique_refs(t)), Ty::Bool)
+                // Nothing changes a frozen value, whatever else refers to it (frozen.rs).
+                let alone = self.cx.unique_refs(t) || self.frozen_root(a);
+                Operand::Const(crate::vir::Const::Bool(!alone), Ty::Bool)
             }
             (I::IsExactClass, [a]) => self.exact_class_test(a),
             (I::HoldsNull, [a]) => {
