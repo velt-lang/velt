@@ -92,9 +92,8 @@ export function gpuCodeOf<F>(parts: string, places: string[], call: F): GpuCode<
     items.push({ name: all[at], symbol: all[at + 1], text, file, lines });
     at += 3;
   }
-  const loop: GpuLoop | null = all[5] == ""
-    ? null
-    : { name: all[5], symbol: all[6], count: Number(all[7]) as u32 };
+  const loop: GpuLoop | null =
+    all[5] == "" ? null : { name: all[5], symbol: all[6], count: Number(all[7]) as u32 };
   const result = all[3] == "" ? null : numberType(all[3]);
   return { target: "wgsl", name: all[1], symbol: all[2], params, loop, result, items, call };
 }
