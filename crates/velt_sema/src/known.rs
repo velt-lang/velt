@@ -39,6 +39,15 @@ const ASYNC_RESULTS: [&str; 3] = ["AsyncIterator", "AsyncIterable", "AsyncIterab
 /// generic type that grows as it recurses (`class A<T> { next: A<T[]> }`) has no end.
 pub(crate) const MAX_LEVELS: u32 = 32;
 
+/// The internal error of a hook the compiler calls whose module is not loaded.
+fn missing_hook(hook: &Hook) -> String {
+    format!(
+        "ICE: std's `{}` ({}) is not loaded, which the compiler calls",
+        hook.item,
+        hook.module()
+    )
+}
+
 impl Ctx<'_> {
     /// `interface Comparable<T> { compareTo(other: T): i64 }` from the prelude.
     pub fn comparable_iface(&self) -> Option<DefId> {
@@ -178,14 +187,24 @@ impl Ctx<'_> {
                     && !self.missing_hooks.contains(&hook.name)
                 {
                     self.missing_hooks.push(hook.name);
-                    let msg = format!(
-                        "ICE: std's `{}` ({}) is not loaded, which the compiler calls",
-                        hook.item,
-                        hook.module()
-                    );
-                    self.error(velt_common::Diagnostic::error(msg, span));
+                    self.error(velt_common::Diagnostic::error(missing_hook(hook), span));
                 }
                 None
+            }
+        }
+    }
+
+    /// Reports the hooks [`Self::hook_fn`] did not find whose error was dropped with a try that
+    /// failed for it (`body::recheck::Mark::rollback`): the check went on without the hook, and
+    /// the program would do something else than it says (#5593).
+    pub(crate) fn report_missing_hooks(&mut self) {
+        for name in self.missing_hooks.clone() {
+            let hook = velt_common::std_hooks::HOOKS.iter().find(|h| h.name == name);
+            let Some(msg) = hook.map(missing_hook) else {
+                continue;
+            };
+            if !self.diags.iter().any(|d| d.message == msg) {
+                self.error(velt_common::Diagnostic::error(msg, Span::DUMMY));
             }
         }
     }
