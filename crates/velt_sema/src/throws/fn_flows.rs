@@ -252,6 +252,18 @@ impl Ctx<'_> {
         }
     }
 
+    /// The closure made at `span` also stands for those an earlier check made at `others`, when
+    /// their types differed: it throws into their sites too. (Found for the first only, each
+    /// check would settle one of them.)
+    pub(crate) fn note_shared_closure(&mut self, span: Span, others: impl Iterator<Item = Span>) {
+        let known = self.fn_sites.shared_closures.entry(span).or_default();
+        for s in others.filter(|s| *s != span) {
+            if !known.contains(&s) {
+                known.push(s);
+            }
+        }
+    }
+
     /// The sites closure `d`, used as a value of function type `used_as`, throws into: the one
     /// its type's variable named in this check, else those an earlier check found for its span
     /// that `used_as` is a value of ([`Ctx::earlier_closure_sites`]), else the site it was
@@ -305,9 +317,17 @@ impl Ctx<'_> {
     /// optional parameter, or a narrower result, passed where the site's type is expected
     /// (#3040).
     fn earlier_closure_sites(&mut self, span: Span, used_as: TyId) -> Vec<Span> {
-        let Some(earlier) = self.fn_sites.seeds.closure_targets.get(&span).cloned() else {
+        let shared = self.fn_sites.shared_closures.get(&span);
+        let spans = std::iter::once(&span).chain(shared.into_iter().flatten());
+        let targets = &self.fn_sites.seeds.closure_targets;
+        let earlier: Vec<Span> = spans
+            .filter_map(|s| targets.get(s))
+            .flatten()
+            .copied()
+            .collect();
+        if earlier.is_empty() {
             return vec![];
-        };
+        }
         let typed: Vec<(Span, TyId)> = (earlier.iter())
             .flat_map(|&s| {
                 (self.fn_sites.sites.iter())
