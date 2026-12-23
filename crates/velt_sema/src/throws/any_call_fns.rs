@@ -107,20 +107,31 @@ impl Ctx<'_> {
         Some(FnTypeSeeds::without_any_calls(seeds, from))
     }
 
-    /// The functions of the program that throw nothing in this check, in which no call through
-    /// `any` does, and whose calls say so by their definition (`ThrowSrc::Call`): no methods,
-    /// closures, async functions or generators, whose errors go by their types.
+    /// The functions that throw nothing in this check, in which no call through `any` does, and
+    /// whose calls say so by their definition (`ThrowSrc::Call`): no closures, async functions or
+    /// generators, whose errors go by their types, nor methods of the program, which an override or
+    /// an interface may stand for. Those of the standard library too: a call through `any` counts
+    /// what the `Proxy` method it may run throws (`FnCx::any_op`), and that calls the target.
     fn only_any_calls(&self) -> FxHashSet<Span> {
-        let plain = |d: &&crate::hir::DefId| {
-            let f = self.fn_info(**d);
-            !self.scopes[f.module].is_std
-                && f.kind == crate::defs::FnKind::Free
+        use crate::defs::{DefInfo, FnKind};
+        let throws_none = |i: usize| {
+            let DefInfo::Fn(f) = &self.info[i] else {
+                return false;
+            };
+            let by_def = match f.kind {
+                FnKind::Free => true,
+                FnKind::Method | FnKind::Static => self.scopes[f.module].is_std,
+                _ => false,
+            };
+            by_def
                 && !f.is_async
                 && !f.is_generator
-                && self.fn_throws(**d).is_none_or(|t| t == self.ty.never)
+                && (self.fn_throws(crate::hir::DefId(i as u32))).is_none_or(|t| t == self.ty.never)
         };
-        (self.fn_defs.iter().filter(plain))
-            .map(|d| self.def_spans[d.0 as usize])
+        (0..self.info.len())
+            .filter(|&i| throws_none(i))
+            .map(|i| self.def_spans[i])
+            .filter(|&s| s != Span::DUMMY)
             .collect()
     }
 
