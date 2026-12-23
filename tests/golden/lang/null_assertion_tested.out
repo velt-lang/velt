@@ -1,0 +1,13 @@
+true true true true 2 object
+undefined undefined none
+false false false 1 { n: 1, next: null }
+true undefined null
+false 2 { v: 2, kids: [] }
+true true true true object undefined none
+false false true false object 9 9
+9
+default true
+none true 0
+square false 9
+none true null
+leaf false { n: 1, next: null }

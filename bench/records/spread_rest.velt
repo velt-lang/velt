@@ -1,0 +1,35 @@
+// Row for #379 records part 3: the props chain of a component in a JSX runtime, 200,000 times:
+// a props literal, a spread copy that adds `children` when it is missing, a rest pattern that
+// takes out `children`, `key` and `ref`, and a spread copy of the rest, then reads by name and a
+// `for...in` walk. Count instructions (cachegrind), base and head compiler with their std.
+function split(p: Record<string, any>): Record<string, any> {
+  const { children, key, ref, ...rest } = p;
+  if (children != undefined && key != undefined && ref == undefined) {
+    return { ...rest };
+  }
+  return rest;
+}
+
+function component(p: Record<string, any>): Record<string, any> {
+  const copy: Record<string, any> = { ...p };
+  if (!("children" in copy)) {
+    copy.children = undefined;
+  }
+  return split(copy);
+}
+
+function main() {
+  let total = 0;
+  for (let i = 0; i < 200000; i++) {
+    const out = component({ class: "row", id: i, title: "t", children: "c", key: "k" });
+    if (out.class === "row") {
+      total += out.id as number;
+    }
+    for (const k in out) {
+      total += k.length;
+    }
+  }
+  console.log(total);
+}
+
+main();

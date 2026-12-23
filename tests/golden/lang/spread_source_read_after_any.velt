@@ -1,0 +1,39 @@
+// `{ ...o, a, b }` whose own keys replace every field of `o` still lists its keys in `o`'s
+// order: `o` is used there, so an earlier use that could take it over (an `any` parameter, an
+// array) only shares it.
+type O = { a?: number; b?: number };
+
+function look(x: any): boolean {
+  return x === null;
+}
+function generic<A, B>(a: A, b: B, o: { a?: A; b?: B }) {
+  look(o);
+  return { ...o, a, b };
+}
+function plain(a: number, b: number, o: O) {
+  look(o);
+  return { ...o, a, b };
+}
+function parsed(text: string) {
+  const o = JSON.parse<O>(text);
+  look(o);
+  return { ...o, a: 1, b: 2 };
+}
+function kept(o: O) {
+  const hold: any[] = [o];
+  hold.length = 0;
+  return { ...o, a: 1, b: 2 };
+}
+function branches(o: O, f: boolean) {
+  if (f) {
+    look(o);
+  }
+  const hold: O[] = [o];
+  const r = { ...o, a: 1, b: hold.length };
+  hold.pop();
+  return { ...o, ...r, b: 0 };
+}
+console.log(generic<number, string>(1, "b", { b: "x" }), generic(1, 2, { a: 3 }));
+console.log(plain(1, 2, { b: 3 }), plain(1, 2, { a: 3 }), plain(1, 2, {}));
+console.log(parsed('{"b":1,"a":2}'), parsed('{"a":1,"b":2}'));
+console.log(kept({ b: 1 }), branches({ b: 1 }, true), branches({ a: 1 }, false));

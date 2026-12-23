@@ -1,0 +1,18 @@
+// `has`, `get` and `delete` through `any` on std's other keyed collections: a key their type can't
+// hold is not there, as for `Map` and `Set` (#5563).
+import { BTreeMap, SortedMap } from "velt/collections";
+
+function show(name: string, c: any) {
+  for (const k of [2.5, 300, "2", null, 2] as any[]) {
+    console.log(name, String(k), c.has(k), c.get(k), c.delete(k), c.has(2));
+  }
+}
+
+const s = new SortedMap<i32, string>();
+s.set(2, "two");
+show("sorted", s);
+
+const b = new BTreeMap<u8, string>();
+b.set(2, "two");
+b.set(44, "wrapped 300");
+show("btree", b);

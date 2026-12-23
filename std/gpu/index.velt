@@ -1,0 +1,41 @@
+// velt/gpu: functions that run on the graphics card (docs/internals/design/gpu.md).
+//
+//   import { gpu, gpuCode, index } from "velt/gpu";
+//
+//   @gpu
+//   function scale(xs: f32[], by: f32, @index i: u32): void {
+//     xs[i] = xs[i] * by;
+//   }
+//
+//   const code = gpuCode(scale); // code.text is WGSL: `fn scale_…(by: f32, i: u32) { … }`
+//
+// A marked function stays an ordinary one; the mark limits it, and all it calls, to what a graphics
+// card can do. This module opens no device: a graphics library declares the buffers `code.params`
+// describes, writes the entry point and runs it.
+
+/** On a top-level function: it can run on the graphics card, and `gpuCode` takes it. */
+export { gpu } from "velt/gpu/gpu";
+/** On a parameter of a `@gpu` function: the number of the run, which the graphics card gives. */
+export { index } from "velt/gpu/gpu";
+/** The code of a `@gpu` function in the graphics card's language, with its parameters described. */
+export { gpuCode } from "velt/gpu/code";
+/** What `gpuCode` gives. */
+export type { GpuCode } from "velt/gpu/code";
+/** The languages `gpuCode` prints. */
+export type { GpuTarget } from "velt/gpu/code";
+/** One function or constant of the printed text. */
+export type { GpuItem } from "velt/gpu/item";
+/** The items of several codes as one module, each once. */
+export { gpuText } from "velt/gpu/item";
+/** A parameter of a `@gpu` function, as the library binds or passes it. */
+export type { GpuParam } from "velt/gpu/param";
+/** A type in the graphics card's memory. */
+export type { GpuType } from "velt/gpu/type";
+/** A field of a struct in the graphics card's memory. */
+export type { GpuField } from "velt/gpu/field";
+/** Where the values of a call lie in one uniform block. */
+export { gpuBlock } from "velt/gpu/block";
+/** What `gpuBlock` gives. */
+export type { GpuBlock } from "velt/gpu/block";
+/** One value of a uniform block. */
+export type { GpuBlockField } from "velt/gpu/block_field";

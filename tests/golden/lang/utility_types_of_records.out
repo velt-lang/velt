@@ -1,0 +1,29 @@
+attic undefined { n: 'attic' } [ 'n' ] false
+{ n: 'attic', s: 'cellar' } 6
+{} true
+attic cellar
+n undefined
+s undefined
+{ n: 'x' } {"n":"x"}
+{ n: 1, s: 2 } { n: 3, s: 4 } 5
+{ n: 5 } { s: 6 } 11
+1 { n: 1, s: 2 }
+2
+{ n: 1, s: 1 }
+2 undefined undefined
+{ a: 1, c: 3, d: undefined } [ 'a', 'c', 'd' ]
+{ c: 3, d: undefined }
+1 undefined [ [ 'a', 1 ] ]
+{ z: 1, y: 2 }
+c 3
+d undefined
+r undefined { red: 'r' }
+c1 undefined
+{ s: [ 1 ], n: [ 2 ] } 1
+hall wall
+undefined { dirs: { a: 1, b: 2 } } 3
+1 undefined
+1 { b: 1 }
+1 undefined { n: { s: 1 } }
+1 undefined { a: 1, b: 'x' }
+null true

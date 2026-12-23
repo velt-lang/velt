@@ -1,9 +1,11 @@
-// check: heap blocks at most 1200
+// check: heap blocks at most 1300
 // check: no leaks
 // A record spread into a new object literal (`{ ...props }`, also the copy behind a `...rest`
 // pattern) takes the source's entries and index as they are when the source has no deleted
 // entries (#2058): no key is hashed again and no list of entries is built on the way, so 100
-// copies cost their records and the copied arrays only.
+// copies cost their records and the copied arrays only. `props` is a shaped literal (#379): a
+// copy takes its shape and a copy of its slots, and the key written to the copy goes into a
+// shape of the copy's own (1,255 blocks here, 1,200 before part 3).
 const props: Record<string, any> = { depth: 3, label: "a heap string, not an inline one", on: true };
 let keys = 0;
 for (let i = 0; i < 100; i++) {
