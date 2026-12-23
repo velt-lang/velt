@@ -543,6 +543,7 @@ impl Gate<'_> {
         skip_missing_tools(&mut tests);
         if archive.is_some() {
             tests.env("VELT_WASM_PREBUILT", "1");
+            test_archive::make_tmp_dir(&target_dir(self.root), self.dry_run)?;
         }
         if let Some(report) = &junit {
             let _ = std::fs::remove_file(report);

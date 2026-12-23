@@ -6,7 +6,8 @@
 //! has no Ok path after it (`Function::cold`). In a release build, a local that only reads a
 //! field's array keeps no count (velt_opt `borrowed_copies/counted`). std's brotli decoder reads
 //! its block switches with no count (`Bits.symbol` is always inlined) and its distance codes from
-//! the command loop's locals.
+//! the command loop's locals. And the literals of a conditional an array pattern takes apart, which
+//! need no array at all (sema `pattern_tuples.rs`).
 
 use std::path::Path;
 
@@ -99,6 +100,17 @@ fn callees_quiet_for_borrows_get_borrows_without_counts() {
     assert!(lending.contains("_Gdrop_8u8_5b_5d"), "{lending}");
 }
 
+/// `a ??= v` and `a ||= v` test what `a` holds and write only when they assign (#5801): what is kept
+/// is not read, counted and written back.
+#[test]
+fn a_logical_assignment_counts_nothing_it_keeps() {
+    let vir = vir("logical_kept");
+    for name in ["_V5field(", "_V7element("] {
+        let f = function(&vir, name);
+        assert!(!f.contains("_Gshare"), "{f}");
+    }
+}
+
 #[test]
 fn a_throwing_never_call_has_no_ok_path() {
     let vir = vir("never");
@@ -176,6 +188,15 @@ fn a_function_in_a_field_is_kept_only_where_an_argument_may_replace_it() {
     assert!(!kept("4HeapM7records"), "{vir}");
     assert!(!kept("4HeapM7indexed"), "{vir}");
     assert!(!kept("8elements"), "{vir}");
+}
+
+#[test]
+fn a_destructured_conditional_of_literals_allocates_nothing() {
+    let vir = vir("pair");
+    for f in ["_V4pair", "_V4swap"] {
+        let f = function(&vir, f);
+        assert!(!f.contains("lloc") && !f.contains("_Gdrop"), "{f}");
+    }
 }
 
 #[test]

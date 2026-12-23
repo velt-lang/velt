@@ -24,7 +24,6 @@ type R<T> = Result<T, Reported>;
 
 /// A marked function's checked form.
 #[derive(Clone, Copy, Debug)]
-#[allow(dead_code)] // For the printers, as `ir`.
 pub(crate) struct Root {
     pub def: DefId,
     pub func: FuncId,
