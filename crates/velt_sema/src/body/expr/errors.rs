@@ -48,7 +48,7 @@ impl FnCx<'_, '_> {
         let catches = u32::from(catch.is_some());
         self.f.catch_depth += catches;
         let (any_calls, faults) = (self.f.any_calls, self.f.frozen_faults);
-        let casts = self.f.cast_faults;
+        let (casts, reads) = (self.f.cast_faults, self.f.any_reads);
         let json_calls = self.f.json_calls;
         let (outer, before) = (self.f.locals.len(), self.narrow_state());
         if catch.is_some() {
@@ -65,9 +65,11 @@ impl FnCx<'_, '_> {
             self.close_try_kept();
         }
         // A member read may meet a view of a nothing (`null!` in a `Foo` slot), whose
-        // `TypeError` lowering throws to this `catch` as it does for a call through `any`.
+        // `TypeError` lowering throws to this `catch` as it does for a call through `any`; so may
+        // a read by a key through `any` (`x[k]` of a `null`).
         let called_any = self.f.any_calls != any_calls;
-        let calls_any = called_any || super::catch_any::reads_member(body);
+        let read_any = self.f.any_reads != reads;
+        let calls_any = called_any || read_any || super::catch_any::reads_member(body);
         // A write of a frozen value raises its `TypeError` the same way (`emit_fault`); the
         // writes it guards (a member's or an element's) don't make the `try` any less plain.
         let frozen = self.f.frozen_faults != faults;

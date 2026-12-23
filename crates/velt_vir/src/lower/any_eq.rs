@@ -228,7 +228,7 @@ impl FnLower<'_, '_> {
         Operand::Copy(out)
     }
 
-    fn any_compare(
+    pub(super) fn any_compare(
         &mut self,
         da: &Operand,
         xa: &Operand,

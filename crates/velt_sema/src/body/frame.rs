@@ -100,9 +100,10 @@ pub(crate) struct Frame {
     /// The sites of the throw sources that only a call `o.m(args)` counted (its traps', `proxy.rs`
     /// `any_op`): a `catch` thrown nothing else also takes a `TypeError` (`proxy_call_catch_type`).
     pub proxy_call_srcs: Vec<Span>,
-    /// Body of a closure checked against a function type (a `then` handler, a `sort`
-    /// comparator): a typed proxy's field read in it throws its trap's error only to a `catch`
-    /// in it (`proxy_field_src`).
+    /// Body of a closure whose function type can't take a trap's error (a `sort` comparator, a
+    /// type written with a `throws` that names others): a typed proxy's field read in it throws
+    /// its trap's error only to a `catch` in it (`proxy_field_src`). Not one stored as a function
+    /// type written without `throws`, whose errors are inferred (`Ctx::infers_any_error`).
     pub proxy_kept: bool,
     /// Body of a closure whose function type allows no `ReferenceError` (a callback stored as
     /// `(x: T) => void`): a read of a `const` before its declaration ran stops the program
@@ -253,6 +254,8 @@ pub(crate) struct Frame {
     /// Conversions out of a dynamic value that may fail with a `TypeError` (`AnyTo`), in user
     /// modules: a runtime fault a `catch` of the same function takes (#4712), as `frozen_faults`.
     pub cast_faults: u32,
+    /// How many members and elements were read through `any` (`catch_any`).
+    pub any_reads: u32,
     pub uncaught: Vec<ThrowSrc>,
     /// `super(...)` is allowed here: a root-level statement of a constructor that is the call
     /// itself, before any other `super(...)` (`stmt` sets it; the call takes it).
@@ -352,6 +355,9 @@ pub(crate) struct Frame {
     /// span (`lo`, `hi`), the local and the facts it establishes when the call returns `true`
     /// and `false`. The call checks them at run time (`predicates::predicate_checked`).
     pub checked_predicates: FxHashMap<(u32, u32), predicates::CheckedPredicate>,
+    /// `const isFile = (e: Entry): e is File => …`: the type and the parameter of each such
+    /// local's predicate (`guard_consts`).
+    pub guard_consts: FxHashMap<LocalId, (TyId, usize)>,
     /// Recursive closure groups declared in this frame, or the one whose member it checks
     /// (`closure_group`).
     pub groups: closure_group::GroupFrame,
@@ -449,6 +455,7 @@ impl Frame {
             frozen_faults: 0,
             json_calls: 0,
             cast_faults: 0,
+            any_reads: 0,
             uncaught: vec![],
             super_ok: false,
             super_called: false,
@@ -475,6 +482,7 @@ impl Frame {
             this_arrays: FxHashMap::default(),
             int_returns_number: false,
             checked_predicates: FxHashMap::default(),
+            guard_consts: FxHashMap::default(),
             truthy_returns: false,
             const_lits: FxHashMap::default(),
             widening_consts: Default::default(),

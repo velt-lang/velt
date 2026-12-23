@@ -390,6 +390,22 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// The type an argument `h` gives a type parameter: of a union variable a test narrowed to
+    /// some of its members, the union of those (`g(y)` with `y: S<T> | boolean` that is no
+    /// `boolean` here); else its own.
+    pub(super) fn narrowed_union_ty(&mut self, h: &hir::Expr) -> TyId {
+        let Some(live) = self.narrowed_variants(h).filter(|vs| vs.len() > 1) else {
+            return h.ty;
+        };
+        match self.cx.union_members(h.ty) {
+            Some(ms) if live.len() < ms.len() => {
+                let left: Vec<TyId> = live.iter().map(|v| ms[*v as usize]).collect();
+                self.cx.union_of(&left, false, h.span)
+            }
+            _ => h.ty,
+        }
+    }
+
     /// The variants a (narrowed) union local read `h` can hold, if narrowed.
     pub(super) fn narrowed_variants(&self, h: &hir::Expr) -> Option<Vec<u32>> {
         match &h.kind {
