@@ -7,10 +7,12 @@ abstract class Base<T> {
     return f(this.parse(1));
   }
 }
+
 class Str extends Base<string> {
   parse(v: unknown): string {
     return String(v);
   }
 }
+
 const b: Base<any> = new Str();
 console.log(b.map((x) => x + "!"));
