@@ -1,6 +1,7 @@
-//! A `const` read from a field no code assigns holds no count while its holder keeps it
-//! (#5633, velt_vir lent_read.rs). The check: the VIR of each reading function increments no
-//! count, and a twin whose holder may let the object go first, or whose field is assigned, does.
+//! A `const` read from a field holds no count while its holder keeps the object: no code its
+//! scope runs assigns the field (#5633, velt_vir lent_read.rs). The check: the VIR of each reading
+//! function increments no count, and a twin whose holder may let the object go first, or whose
+//! scope may assign the field, does.
 
 mod no_window;
 mod test_dir;
@@ -35,6 +36,24 @@ function fieldSet(s: W): number {
   }
   return t;
 }
+function setQ(s: W): void {
+  if (s.n > 5) s.q = null;
+}
+function fieldSetHere(s: W): number {
+  let t = 0;
+  for (let i = 0; i < 100; i++) {
+    const p = s.q;
+    setQ(s);
+    if (p !== null) t += p.x + p.y;
+  }
+  return t;
+}
+function fieldCold(s: W): number {
+  const p = s.q;
+  if (p === null) throw new Error(`none in ${s.n}`);
+  if (p.x < 0) console.log('negative', p.x);
+  return p.x + p.y;
+}
 function fieldGone(s: S, next: S): number {
   let t = 0;
   for (let i = 0; i < 100; i++) {
@@ -63,6 +82,15 @@ function heldSet(h: H): number {
   }
   return t;
 }
+function heldSetHere(h: H): number {
+  let t = 0;
+  for (let i = 0; i < 100; i++) {
+    const p = h.q;
+    h.q = new P(i, i);
+    t += p.x + p.y;
+  }
+  return t;
+}
 function main() {
   const s: S = { p: new P(1, 2), n: 1 };
   const s2 = s;
@@ -73,7 +101,8 @@ function main() {
   const h2 = h;
   h.q = new P(5, 6);
   console.log(s === s2, w === w2, h === h2, s.p === s2.p, h.p === h2.p, w.q === w2.q);
-  console.log(field(s), fieldSet(w), fieldGone(s, s2), held(h), heldSet(h));
+  console.log(field(s), fieldSet(w), fieldSetHere(w), fieldCold(w), fieldGone(s, s2));
+  console.log(held(h), heldSet(h), heldSetHere(h));
 }
 main();
 ";
@@ -125,8 +154,11 @@ fn increments(f: &[&str]) -> usize {
 fn a_read_its_holder_outlives_holds_no_count() {
     let v = vir(SRC);
     for (name, twins) in [
-        ("_V5field(", &["_V8fieldSet(", "_V9fieldGone("][..]),
-        ("_V4held(", &["_V7heldSet("][..]),
+        ("_V5field(", &["_V9fieldGone("][..]),
+        ("_V8fieldSet(", &["_V12fieldSetHere("][..]),
+        ("_V9fieldCold(", &[][..]),
+        ("_V4held(", &[][..]),
+        ("_V7heldSet(", &["_V11heldSetHere("][..]),
     ] {
         let f = body(&v, name);
         assert_eq!(
