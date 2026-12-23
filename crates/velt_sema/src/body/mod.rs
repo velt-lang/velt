@@ -66,6 +66,7 @@ mod for_in_record;
 mod for_iter;
 mod for_map;
 mod for_map_held;
+mod for_start;
 mod forward_consts;
 mod forward_trials;
 mod frame;
@@ -202,6 +203,8 @@ pub(crate) struct LoopCx {
     /// For a `switch`: the narrowing state at each `break` that leaves it, folded into the
     /// scopes open at the `switch` (`switch::case_bodies` joins them).
     pub break_states: Vec<locals::NarrowState>,
+    /// What is known at each `continue` of the loop, where that is asked (`for_start`).
+    pub continue_states: Option<Vec<locals::NarrowState>>,
 }
 
 impl LoopCx {
@@ -467,6 +470,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// A variable read that a null or truthiness test makes (`if (x)`, `x == null`): it reads
     /// the variable as it is, without the check `checked_narrowed_read` adds.
     pub raw_read: Option<Span>,
+    /// The `for` loops whose start value tells nothing of their variables (`for_start`).
+    pub widened_loops: rustc_hash::FxHashSet<Span>,
     /// The optional chain being checked may give `undefined` for a view of a nothing in a slot
     /// whose type has none (`nothing_slot.rs`): its value is expected where `undefined` fits.
     pub chain_nothing: bool,
@@ -700,6 +705,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             optional_slots: vec![],
             refused_reads: vec![],
             raw_read: None,
+            widened_loops: Default::default(),
             chain_nothing: false,
             test_span: None,
             chain_span: None,

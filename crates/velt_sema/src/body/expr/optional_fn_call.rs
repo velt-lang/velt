@@ -101,8 +101,12 @@ impl FnCx<'_, '_> {
         }
         let field = match self.field_of(t, name) {
             Some((_, fty)) => Some(fty),
-            // A field of an interface value (read through its slot).
-            None => self.iface_field_of(t, name).map(|f| f.ty),
+            // A field of an interface value (read through its slot), or a named member of a
+            // type that is also a record.
+            None => match self.iface_field_of(t, name) {
+                Some(f) => Some(f.ty),
+                None => self.cx.record_view_member(t, name),
+            },
         };
         let Some(fty) = field else {
             return false;
