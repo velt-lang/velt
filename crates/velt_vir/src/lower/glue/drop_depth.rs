@@ -203,6 +203,10 @@ impl FnLower<'_, '_> {
             let v = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(fp.clone())));
             let nn = self.non_null(v);
             self.when(nn, join);
+            // An object an object's extra keys are in (extra_tags.rs) brackets its own drop.
+            if let TyKind::Option(e, _) = self.cx.kind(t) {
+                self.extras_split((&fp, e), join, |lw, src, _, any| lw.drop_glue(src, any));
+            }
         } else if matches!(self.cx.kind(t), TyKind::Option(..)) {
             // Tag and value (an interface value, a function, a struct): a null one drops nothing.
             let some = self.option_is_some(&fp, t);

@@ -90,8 +90,9 @@ impl FnLower<'_, '_> {
         match self.cx.kind(ty) {
             TyKind::Str => self.str_drop(place.clone()),
             TyKind::Adt(d, _) if self.cx.is_class(ty) => {
-                let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
                 let done = self.new_block();
+                self.extras_split((place, ty), done, |lw, src, _, any| lw.drop_glue(src, any));
+                let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
                 let nn = self.non_null(obj.clone());
                 self.when(nn, done);
                 if self.cx.counted(ty) {
@@ -284,7 +285,7 @@ impl FnLower<'_, '_> {
         self.switch_to(done);
     }
 
-    fn drop_array(&mut self, arr: &Place, e: TyId) {
+    pub(in crate::lower) fn drop_array(&mut self, arr: &Place, e: TyId) {
         // A view releases its view object instead (array_view.rs).
         self.view_drop(arr, e, |lw| {
             if lw.cx.needs_drop(e) {
@@ -363,6 +364,11 @@ impl FnLower<'_, '_> {
         if self.cx.record_view(ty) {
             let r = self.record_place(this.clone());
             self.record_view_drop(&r, ty);
+        }
+        // A shaped record releases its shape and slots (record_shaped.rs).
+        if self.cx.record_shaped(ty) {
+            let r = self.record_place(this.clone());
+            self.record_shaped_drop(&r, ty);
         }
         let Some(m) = self.cx.dispose_of(d) else {
             return;

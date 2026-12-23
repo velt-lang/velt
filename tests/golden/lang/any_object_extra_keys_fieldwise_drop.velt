@@ -1,0 +1,61 @@
+// check: no leaks
+// An object converted from `any` that keeps the keys its type lacks (#5360) lets go of its source
+// also where it is dropped field by field: a member read of a temporary, a destructuring, a field
+// captured by a closure, with a rest or a spread, and assigned over.
+
+type T = { a?: any; d?: string; e: string[] };
+
+function text(i: number): string {
+  return "a string long enough for the heap, number " + i;
+}
+
+function make(i: number): any {
+  return { b: text(i), a: text(i), d: text(i), e: [text(i)] };
+}
+
+function asT(v: any): T {
+  return v as T;
+}
+
+function member(i: number): number {
+  const e = asT(make(i)).e;
+  return e.length;
+}
+
+function destructured(i: number): string {
+  const { a, e } = asT(make(i));
+  return `${a} ${e.length}`;
+}
+
+function captured(i: number): string {
+  const t = asT(make(i));
+  const g = () => t.d;
+  return `${g()}`;
+}
+
+function rest(i: number): string {
+  const { a, ...r } = asT(make(i));
+  return `${a} ${r.e.length}`;
+}
+
+function spread(i: number): string {
+  const o = { ...asT(make(i)), z: 1 };
+  return `${o.d} ${o.z}`;
+}
+
+function assigned(i: number): string {
+  let t = asT(make(i));
+  t = asT(make(i + 1));
+  const d = t.d;
+  t = { e: [] };
+  return `${d} ${t.e.length}`;
+}
+
+for (let i = 0; i < 3; i++) {
+  console.log(member(i));
+  console.log(destructured(i));
+  console.log(captured(i));
+  console.log(rest(i));
+  console.log(spread(i));
+  console.log(assigned(i));
+}

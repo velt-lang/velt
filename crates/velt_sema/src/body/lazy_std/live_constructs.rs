@@ -119,6 +119,8 @@ pub(crate) struct Assumed {
     pub(crate) made_ifaces: Vec<String>,
     pub(crate) made_rounds: usize,
     pub(crate) made_off: bool,
+    /// The array literals that keep their elements' literal types (`crate::body::kept_literals`).
+    pub(crate) kept_literals: crate::body::kept_literals::Kept,
     pub(in super::super) constructs: ConstructSet,
     /// Live from the start: classes of values reported when thrown and not caught, and bodies
     /// that the code those passes make reaches, by `DefId` and name. Each is a collected
@@ -366,7 +368,7 @@ pub(super) fn hook_class(cx: &Ctx, index: usize) -> Option<DefId> {
 }
 
 /// Demands hook `index`'s module and marks the hook live: whether it wasn't.
-fn mark_hook(cx: &mut Ctx, index: usize) -> bool {
+pub(crate) fn mark_hook(cx: &mut Ctx, index: usize) -> bool {
     // A check nothing lowers demands no hook (`crate::body::lazy_std::lowers`).
     if !crate::body::lazy_std::lowers(cx) {
         return false;
@@ -642,7 +644,8 @@ pub(super) fn demanded_for(present: ConstructSet) -> ConstructSet {
         | Construct::NativeCallback.bit()
         | Construct::CFunction.bit()
         | Construct::FormatHidden.bit()
-        | Construct::AddedProps.bit();
+        | Construct::AddedProps.bit()
+        | Construct::ExtraKeys.bit();
     let (text, write) = (Construct::TextFloat.bit(), Construct::WriteFloat.bit());
     let own = alone | text | write;
     let integer = match present & !own {
@@ -748,6 +751,7 @@ pub(super) fn note_program_code(
     if may_view(cx, &w.conversions[conversions..], &w.into_any[into_any..]) {
         cx.lazy.live.present |= Construct::View.bit();
     }
+    super::extra_keys::note_targets(cx, &w.conversions[conversions..]);
     super::super::tuple_conversions::note_tuple_conversions(
         cx,
         &w.conversions[conversions..],
@@ -791,7 +795,6 @@ fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Assumed {
-        frozen, made_ifaces, made_rounds, made_off, constructs, defs, record_conversion, tasks,
-        hooks, module_state, promises, host_text, views, no_views,
+        frozen, made_ifaces, made_rounds, made_off, kept_literals, constructs, defs, record_conversion, tasks, hooks, module_state, promises, host_text, views, no_views,
     }
 }

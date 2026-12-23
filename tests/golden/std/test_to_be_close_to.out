@@ -1,0 +1,53 @@
+0.1 + 0.2, 0.3: pass
+not 0.1 + 0.2, 0.3: expected 0.30000000000000004 to not be close to 0.3, received difference is 5.551115123125783e-17, but expected 0.005
+1, 1.01: expected 1 to be close to 1.01, received difference is 0.010000000000000009, but expected 0.005
+not 1, 1.01: pass
+1, 1.005: pass
+not 1, 1.005: expected 1 to not be close to 1.005, received difference is 0.004999999999999893, but expected 0.005
+1, 1.0049: pass
+not 1, 1.0049: expected 1 to not be close to 1.0049, received difference is 0.004899999999999904, but expected 0.005
+1.5, 1.1, 0: pass
+not 1.5, 1.1, 0: expected 1.5 to not be close to 1.1, received difference is 0.3999999999999999, but expected 0.5
+1.6, 1.1, 0: expected 1.6 to be close to 1.1, received difference is 0.5, but expected 0.5
+not 1.6, 1.1, 0: pass
+12, 16, -1: pass
+not 12, 16, -1: expected 12 to not be close to 16, received difference is 4, but expected 5
+12, 17, -1: expected 12 to be close to 17, received difference is 5, but expected 5
+not 12, 17, -1: pass
+0.1, 0.1, 400: expected 0.1 to be close to 0.1, received difference is 0, but expected 0
+not 0.1, 0.1, 400: pass
+Infinity, Infinity: pass
+not Infinity, Infinity: expected Infinity to not be close to Infinity, received difference is 0, but expected 0
+Infinity, Infinity, 400: pass
+not Infinity, Infinity, 400: expected Infinity to not be close to Infinity, received difference is 0, but expected 0
+-Infinity, -Infinity: pass
+not -Infinity, -Infinity: expected -Infinity to not be close to -Infinity, received difference is 0, but expected 0
+Infinity, -Infinity: expected Infinity to be close to -Infinity, received difference is Infinity, but expected 0.005
+not Infinity, -Infinity: pass
+Infinity, 1: expected Infinity to be close to 1, received difference is Infinity, but expected 0.005
+not Infinity, 1: pass
+1, Infinity: expected 1 to be close to Infinity, received difference is Infinity, but expected 0.005
+not 1, Infinity: pass
+NaN, NaN: expected NaN to be close to NaN, received difference is NaN, but expected 0.005
+not NaN, NaN: pass
+NaN, 1: expected NaN to be close to 1, received difference is NaN, but expected 0.005
+not NaN, 1: pass
+1, NaN: expected 1 to be close to NaN, received difference is NaN, but expected 0.005
+not 1, NaN: pass
+1.23456, 1.23457, 5: expected 1.23456 to be close to 1.23457, received difference is 0.000009999999999843467, but expected 0.000005
+not 1.23456, 1.23457, 5: pass
+1.23456, 1.23457, 4: pass
+not 1.23456, 1.23457, 4: expected 1.23456 to not be close to 1.23457, received difference is 0.000009999999999843467, but expected 0.00005
+1, 1, NaN: expected 1 to be close to 1, received difference is 0, but expected NaN
+not 1, 1, NaN: pass
+1, 9, -Infinity: pass
+not 1, 9, -Infinity: expected 1 to not be close to 9, received difference is 8, but expected Infinity
+0.5, 1, 1.5: expected 0.5 to be close to 1, received difference is 0.5, but expected 0.015811388300841896
+not 0.5, 1, 1.5: pass
+f32: pass
+f32, 6: pass
+f32, 9: pass
+f32 far: expected 0.10000000149011612 to be close to 0.5, received difference is 0.3999999985098839, but expected 0.005
+i64: pass
+i64 far: expected 3 to be close to 3.25, received difference is 0.25, but expected 0.005
+u8: expected 3 to be close to 4, received difference is 1, but expected 0.5

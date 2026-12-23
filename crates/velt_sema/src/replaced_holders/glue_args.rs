@@ -122,6 +122,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::ArraySwap
         | I::ArrayRemove
         | I::ArrayTruncate
+        | I::ArrayClearPair
         | I::ArrayMove
         | I::ArrayCopyBytes
         | I::ArrayDataAddress
@@ -163,6 +164,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::KeyWrite
         | I::NeedsTransfer
         | I::NeedsDrop
+        | I::DropMayDispose
         | I::ModuleStateUsed
         | I::MayAlias
         | I::IsUnique
@@ -262,6 +264,16 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::RecordViewSet
         | I::RecordViewDelete
         | I::RecordViewKeys | I::RecordViewProxy => false,
+        // Shaped records: keys and slots, no formatting.
+        I::RecordShapeOf
+        | I::RecordShapeLen
+        | I::RecordShapeKey
+        | I::RecordShapeTag
+        | I::RecordShapeKeyStr
+        | I::RecordShapedIs
+        | I::RecordShapedOf
+        | I::RecordShapedPut
+        | I::RecordShapedClear => false,
         I::StrWord0 | I::StrWord1 | I::StrWord2 | I::StrDataAddress | I::StrAt => false,
     }
 }

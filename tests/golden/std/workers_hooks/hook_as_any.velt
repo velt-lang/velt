@@ -1,0 +1,17 @@
+// As hook_set, the package keeping the function as `any` (#5423).
+import { installOnWorkers } from "velt/task";
+import { setLoose, runLoose } from "hooks";
+
+async function main() {
+  let count = 0;
+  setLoose(() => {
+    count++;
+  });
+  const inst = installOnWorkers((): void => {
+    runLoose();
+  });
+  await inst.spawnOn(0, async (f: () => void): Promise<void> => f());
+  console.log(count);
+}
+
+await main();

@@ -29,6 +29,14 @@ fn error_name(i: usize) -> String {
     format!("<all error {i}>")
 }
 
+/// The names of the temporaries holding a tuple's elements (`promise_all_of_tuple`).
+const TUPLE_ITEM: &str = "<all tuple item ";
+
+/// Is `e` one of those temporaries?
+fn is_tuple_item(e: &ast::Expr) -> bool {
+    matches!(&e.kind, ast::ExprKind::Ident(x) if x.name.starts_with(TUPLE_ITEM))
+}
+
 impl FnCx<'_, '_> {
     /// `Promise.<method>(args)` (`all`, `allSettled`, `race`, `any`) in the tuple form, when
     /// `args` is one array literal without spreads
@@ -64,6 +72,8 @@ impl FnCx<'_, '_> {
         if self.array_form_trial == Some(arg.span) {
             return None;
         }
+        // The values of a tuple (`promise_all_of_tuple`) have a tuple's types.
+        let of_tuple = is_tuple_item(&elems[0]);
         // Inside a remembered trial, a call whose tuple form was checked is not checked again
         // (nor the levels inside it): its type, on a placeholder the trial's rollback drops.
         let key = (arg.span, self.named_local_types(arg));
@@ -85,8 +95,11 @@ impl FnCx<'_, '_> {
         };
         let outer = self.array_form_trial.replace(arg.span);
         let call = promise_call(method, arg);
-        let array_form =
-            self.remembered_trial(arg, array_key, |lw| lw.expr(&call, None, Want::Borrow).ty);
+        let array_form = (!of_tuple)
+            .then(|| {
+                self.remembered_trial(arg, array_key, |lw| lw.expr(&call, None, Want::Borrow).ty)
+            })
+            .flatten();
         self.array_form_trial = outer;
         if array_form.is_some() {
             return None;
@@ -115,7 +128,7 @@ impl FnCx<'_, '_> {
             .filter(|p| !self.cx.ty.is_bottom(p.0))
             .map(|p| p.0);
         let first = values.next();
-        if parts.iter().all(|p| p.2) && values.all(|v| Some(v) == first) {
+        if !of_tuple && parts.iter().all(|p| p.2) && values.all(|v| Some(v) == first) {
             return None;
         }
         let unit = self.cx.ty.unit;
@@ -138,6 +151,157 @@ impl FnCx<'_, '_> {
         if self.cx.diags.len() == diags && !self.cx.ty.has_error(h.ty) {
             self.tuple_trials.insert(key, h.ty);
         }
+        Some(h)
+    }
+
+    /// `Promise.<method>(pair)` of a tuple that is no literal: the call over the literal of its
+    /// elements, each read once, in order, as JavaScript's iterator reads them. `None`: another
+    /// argument.
+    pub(super) fn promise_all_of_tuple(
+        &mut self,
+        method: &str,
+        args: &[ast::Expr],
+        exp: Option<TyId>,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let [arg] = args else { return None };
+        if matches!(
+            super::object_builtins::strip_parens(arg).kind,
+            ast::ExprKind::Array(_) | ast::ExprKind::Spread(_)
+        ) {
+            return None;
+        }
+        let t = self.remembered_type(arg)?;
+        let TyKind::Tuple(ts) = self.cx.ty.kind(t) else {
+            return None;
+        };
+        let n = ts.len();
+        if n == 0 {
+            return None;
+        }
+        let tuple = self.expr(arg, None, Want::Borrow);
+        let tuple = self.share_if_place(tuple);
+        Some(
+            self.with_temp("<all tuple>", tuple, arg.span, span, |s, tuple| {
+                s.tuple_items(method, (tuple, n), vec![], exp, span)
+            }),
+        )
+    }
+
+    /// The elements of `tuple` (its length beside it) from `items.len()` on, each read into a
+    /// temporary, then `Promise.<method>([…])` over them.
+    fn tuple_items(
+        &mut self,
+        method: &str,
+        (tuple, n): (&ast::Expr, usize),
+        items: Vec<ast::Expr>,
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
+        let (k, at) = (items.len(), tuple.span);
+        let syn = |kind| super::callback::synth(kind, at);
+        if k == n {
+            let call = promise_call(method, &syn(ast::ExprKind::Array(items)));
+            let call = super::callback::synth(call.kind, span);
+            return self.expr(&call, exp, Want::Move);
+        }
+        let read = syn(ast::ExprKind::Index {
+            object: Box::new(tuple.clone()),
+            more: vec![],
+            index: Box::new(syn(ast::ExprKind::Lit(ast::Lit::Int {
+                value: k as u128,
+                suffix: None,
+            }))),
+            optional: false,
+        });
+        let h = self.expr(&read, None, Want::Move);
+        self.with_temp(&format!("{TUPLE_ITEM}{k}>"), h, at, span, |s, p| {
+            let mut items = items;
+            items.push(p.clone());
+            s.tuple_items(method, (tuple, n), items, exp, span)
+        })
+    }
+
+    /// `Promise.<method>(xs)` of an array or another iterable whose elements are no promises, or
+    /// may be promises among other values, or missing (`(Promise<T> | undefined)[]`): over
+    /// `xs.map((x) => Promise.resolve(x))` (`[...xs]` for an iterable), as
+    /// JavaScript takes each element (a promise is itself there). `None`: another argument.
+    pub(super) fn promise_all_values(
+        &mut self,
+        method: &str,
+        args: &[ast::Expr],
+        exp: Option<TyId>,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let [arg] = args else { return None };
+        // A literal's call is tried as an array first (`promise_all_tuple`).
+        if matches!(arg.kind, ast::ExprKind::Spread(_)) || self.array_form_trial == Some(arg.span) {
+            return None;
+        }
+        let at = arg.span;
+        let syn = |kind| super::callback::synth(kind, at);
+        let t = self.remembered_type(arg)?;
+        let (xs, elem) = match self.cx.ty.array_elem(t) {
+            Some(elem) => (arg.clone(), elem),
+            None => {
+                let spread = syn(ast::ExprKind::Spread(Box::new(arg.clone())));
+                let xs = syn(ast::ExprKind::Array(vec![spread]));
+                // Its span is `xs`'s: the expected type keys its answer apart.
+                let key = self.cx.ty.array(self.cx.ty.error);
+                let t = self.remembered_trial(&xs, key, |s| s.expr(&xs, None, Want::Move).ty)?;
+                let elem = self.cx.ty.array_elem(t)?;
+                (xs, elem)
+            }
+        };
+        let core = self.present_payload(elem).unwrap_or(elem);
+        let members = self.cx.union_members(core).unwrap_or_else(|| vec![core]);
+        let promises = members
+            .iter()
+            .any(|m| self.cx.ty.promise_payload(*m).is_some());
+        // What a type parameter's or a dynamic value holds may be a promise.
+        let plain = !members
+            .iter()
+            .any(|m| self.cx.has_type_params(*m) || self.cx.dynamic(*m).is_some());
+        if !(promises || plain) || self.cx.ty.promise_payload(elem).is_some() {
+            return None;
+        }
+        let ident = |name: &str| ast::Ident {
+            name: name.into(),
+            span: at,
+        };
+        let item = "<all item>";
+        let read = syn(ast::ExprKind::Ident(ident(item)));
+        let arrow = syn(ast::ExprKind::Arrow {
+            type_params: vec![],
+            params: vec![ast::ArrowParam {
+                name: ident(item),
+                pattern: None,
+                ty: None,
+                default: None,
+                optional: false,
+                rest: false,
+            }],
+            ret: None,
+            throws: None,
+            body: ast::ArrowBody::Expr(Box::new(promise_call("resolve", &read))),
+            is_async: false,
+        });
+        let map = syn(ast::ExprKind::Member {
+            object: Box::new(xs),
+            prop: ident("map"),
+            optional: false,
+        });
+        let promises = syn(ast::ExprKind::Call {
+            callee: Box::new(map),
+            type_args: vec![],
+            args: vec![arrow],
+            optional: false,
+        });
+        let call = super::callback::synth(promise_call(method, &promises).kind, span);
+        // Its argument has the span of `xs`, whose remembered type is another.
+        let outer = self.array_form_trial.replace(arg.span);
+        let h = self.expr(&call, exp, Want::Move);
+        self.array_form_trial = outer;
         Some(h)
     }
 
@@ -212,7 +376,7 @@ impl FnCx<'_, '_> {
             .enumerate()
             .map(|(i, (e, &(v, _, promise)))| match (promise, v == unit) {
                 // Checked as its own promise type first (no hint of the slot's union).
-                (false, _) => syn(ast::ExprKind::Cast {
+                (false, false) => syn(ast::ExprKind::Cast {
                     expr: Box::new(promise_call("resolve", e)),
                     ty: ast::TypeExpr {
                         kind: ast::TypeExprKind::Named {
@@ -223,7 +387,11 @@ impl FnCx<'_, '_> {
                     },
                 }),
                 // `undefined` for a `Promise<void>`'s value, through the conversion.
-                (true, true) => {
+                (_, true) => {
+                    let e = match promise {
+                        true => e.clone(),
+                        false => promise_call("resolve", e),
+                    };
                     let arrow = syn(ast::ExprKind::Arrow {
                         type_params: vec![],
                         params: vec![],
@@ -234,10 +402,7 @@ impl FnCx<'_, '_> {
                         )))),
                         is_async: false,
                     });
-                    call(
-                        member(e.clone(), super::promise_then::CONVERT_THEN),
-                        vec![arrow],
-                    )
+                    call(member(e, super::promise_then::CONVERT_THEN), vec![arrow])
                 }
                 (true, false) => e.clone(),
             })
@@ -270,8 +435,24 @@ impl FnCx<'_, '_> {
         if matches!(method, "race" | "any") {
             return all;
         }
+        // With both nothings in the slot's union, a value that has none is asserted to be there
+        // first: no cast goes from such a union to a member.
+        let nothings: Vec<_> = (parts.iter()).map(|p| self.cx.ty.nothing_of(p.0)).collect();
+        let both = (nothings.iter().flatten().copied())
+            .reduce(|a, b| a.join(b))
+            .is_some_and(|n| n == hir::Nothing::Both);
+        let present = |i: usize, read: ast::Expr| match both && nothings[i].is_none() {
+            true => syn(ast::ExprKind::NonNull(Box::new(read))),
+            false => read,
+        };
         let a = ident("<all values>");
-        let unit = self.cx.ty.unit;
+        // A `Promise<void>`'s value is `undefined`; a type of one value alone is that value.
+        let (null, undefined) = (self.cx.ty.null_alone(), self.cx.ty.undefined());
+        let only = |i: usize| match parts[i].0 {
+            v if v == unit || v == undefined => Some(syn(ast::ExprKind::Lit(ast::Lit::Undefined))),
+            v if v == null => Some(syn(ast::ExprKind::Lit(ast::Lit::Null))),
+            _ => None,
+        };
         let settled = method == "allSettled";
         let settled_ty = |value: ast::TypeExpr| ast::TypeExpr {
             kind: ast::TypeExprKind::Named {
@@ -292,24 +473,20 @@ impl FnCx<'_, '_> {
                         }))),
                         optional: false,
                     });
-                    let value = match parts[i].0 == unit {
-                        true => syn(ast::ExprKind::Lit(ast::Lit::Undefined)),
-                        false => syn(ast::ExprKind::Cast {
-                            expr: Box::new(member(
-                                syn(ast::ExprKind::Ident(ident("<r>"))),
-                                "value",
-                            )),
+                    let value = only(i).unwrap_or_else(|| {
+                        let read = member(syn(ast::ExprKind::Ident(ident("<r>"))), "value");
+                        syn(ast::ExprKind::Cast {
+                            expr: Box::new(present(i, read)),
                             ty: named(&value_name(i)),
-                        }),
-                    };
+                        })
+                    });
                     // Each arrow at its own element's span: arrows checked in a remembered
                     // trial are known by their span (`trial_memo.rs`), and theirs differ by type.
                     let f = settled_member(&union, &value_name(i), value, elems[i].span);
                     return call(f, vec![read]);
                 }
-                // A `Promise<void>`'s value is `undefined`.
-                if parts[i].0 == unit {
-                    return syn(ast::ExprKind::Lit(ast::Lit::Undefined));
+                if let Some(value) = only(i) {
+                    return value;
                 }
                 let read = syn(ast::ExprKind::Index {
                     object: Box::new(syn(ast::ExprKind::Ident(a.clone()))),
@@ -321,7 +498,7 @@ impl FnCx<'_, '_> {
                     optional: false,
                 });
                 syn(ast::ExprKind::Cast {
-                    expr: Box::new(read),
+                    expr: Box::new(present(i, read)),
                     ty: named(&value_name(i)),
                 })
             })
@@ -365,7 +542,7 @@ impl FnCx<'_, '_> {
 }
 
 /// `Promise.resolve(e)`, at `e`'s span.
-fn promise_call(method: &str, e: &ast::Expr) -> ast::Expr {
+pub(super) fn promise_call(method: &str, e: &ast::Expr) -> ast::Expr {
     let span = e.span;
     let syn = |kind| ast::Expr {
         id: ast::NodeId(u32::MAX),

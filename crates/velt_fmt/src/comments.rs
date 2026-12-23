@@ -73,6 +73,26 @@ impl Comments {
         self.list[start..self.next].to_vec()
     }
 
+    /// Where the code before `at` ends: `at` without the whitespace and comments before it.
+    pub(crate) fn code_end(&self, src: &str, mut at: u32) -> u32 {
+        loop {
+            at = src.get(..at as usize).unwrap_or("").trim_end().len() as u32;
+            // By its last byte: a `//` comment's range takes in the `\r` of a CRLF file.
+            let last = at.saturating_sub(1);
+            let i = self.list.partition_point(|c| c.hi <= last);
+            match self.list.get(i) {
+                Some(c) if c.lo <= last => at = c.lo,
+                _ => return at,
+            }
+        }
+    }
+
+    /// Is byte `at` part of a comment?
+    pub(crate) fn covers(&self, at: u32) -> bool {
+        let i = self.list.partition_point(|c| c.hi <= at);
+        self.list.get(i).is_some_and(|c| c.lo <= at)
+    }
+
     /// Some not-yet-printed comment starts in `lo..hi`.
     pub(crate) fn any_within(&self, lo: u32, hi: u32) -> bool {
         self.list[self.next..]

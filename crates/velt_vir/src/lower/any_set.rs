@@ -27,6 +27,7 @@
 
 use velt_sema::hir::{DynMember, DynMemberKind, LitValue, TyId, TyKind};
 
+use super::any_fits::Fits;
 use super::any_glue::OBJECT_PROTO;
 use super::any_member::{ST_OK, ST_UNSUPPORTED};
 use super::any_proxy::ProxyKey;
@@ -50,6 +51,8 @@ pub(super) const ST_FN_READ_ONLY: i128 = 6;
 pub(super) const ST_FN_GETTER_ONLY: i128 = 7;
 /// A definition of a function's property that is not configurable and may not change so.
 pub(super) const ST_FN_REDEFINE: i128 = 8;
+/// A write in a worker of a property of one of the app's functions (#5423): each worker has its own.
+pub(super) const ST_FN_IN_WORKER: i128 = 9;
 
 impl FnLower<'_, '_> {
     /// The body of write glue `g` (module docs) for `ty`.
@@ -92,11 +95,74 @@ impl FnLower<'_, '_> {
         val
     }
 
-    /// Is `t` an integer type, or that or-null?
-    pub(super) fn integer_number(&self, t: TyId) -> bool {
+    /// [`Self::any_set_value`] of a type any_fits.rs takes out of the `any` (`fit_only`); a value
+    /// that doesn't fit it is refused.
+    fn any_set_fit(&mut self, v: vir::Local, t: TyId) -> Operand {
+        let vp = self.any_out(v);
+        let yes = self.new_block();
+        self.when_fits(&vp, t, Fits::Field, yes);
+        self.any_set_refuse(v, ST_UNSUPPORTED);
+        self.switch_to(yes);
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let tmp = Place::local(self.copy_to_temp(Operand::Copy(vp), avt));
+        self.fit_value(&tmp, t)
+    }
+
+    /// A member, an element or a record value of type `t` that holds only `undefined` or `null`
+    /// (`{ m: undefined }`, `m` read from a variable) has no storage: any other value written to
+    /// it is refused, not lost. `keep`: a refusal leaves `*v` to the caller.
+    fn refuse_kept_nothing(&mut self, v: vir::Local, t: TyId, keep: bool) {
+        let vp = self.any_out(v);
+        let Some(kept) = self.kept_nothing(&vp, t) else {
+            return;
+        };
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(kept, yes, no);
+        self.switch_to(no);
+        self.any_set_refuse_or_keep(v, keep);
+        self.switch_to(yes);
+    }
+
+    /// The `any` at `p`, taken as a `t` that holds only `undefined` or `null` by a standard
+    /// library method (`l.push(5)`): any other value stops with a `TypeError`.
+    pub(super) fn stop_unless_nothing(&mut self, p: &Place, from: TyId, t: TyId) {
+        let Some(kept) = self.kept_nothing(p, t) else {
+            return;
+        };
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(kept, yes, no);
+        self.switch_to(no);
+        self.any_type_error_owning(p, from, t);
+        self.switch_to(yes);
+    }
+
+    /// Does the `any` at `p` hold the nothing that is all a `t` holds? `None` for another type.
+    fn kept_nothing(&mut self, p: &Place, t: TyId) -> Option<Operand> {
+        let TyKind::Option(inner, n) = self.cx.kind(t) else {
+            return None;
+        };
+        if !matches!(self.cx.kind(inner), TyKind::Never) {
+            return None;
+        }
+        let tag = self.any_tag_of(Operand::Copy(proj(p, Proj::Field(1))));
+        let (op, own) = match n {
+            velt_sema::hir::Nothing::Null => (BinOp::Eq, super::any::TAG_NULL),
+            velt_sema::hir::Nothing::Undefined => (BinOp::Eq, super::any::TAG_UNDEFINED),
+            // Both are below every other tag.
+            velt_sema::hir::Nothing::Both => (BinOp::Le, super::any::TAG_NULL),
+        };
+        let own = super::cint(own as i128, Ty::U64);
+        Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(op, tag, own)))
+    }
+
+    /// Is `t` an integer type, that or-null, or a union a number becomes an integer in
+    /// (`i32 | string`; not `i32 | number`)?
+    pub(super) fn integer_number(&mut self, t: TyId) -> bool {
         match self.cx.kind(t) {
             TyKind::Int(_) => true,
             TyKind::Option(x, _) => self.integer_number(x),
+            _ if self.cx.is_union(t) => self.union_integer(t).is_some(),
             _ => false,
         }
     }
@@ -167,6 +233,7 @@ impl FnLower<'_, '_> {
             if !writable {
                 self.any_set_refuse(v, ST_UNSUPPORTED);
             } else {
+                self.refuse_kept_nothing(v, fty, false);
                 let val = self.any_set_value(v, fty);
                 let fp = self.field_place(&vp, ty, i as u32);
                 let order = self.order_before_write(&fp, ty, i as u32);
@@ -213,8 +280,12 @@ impl FnLower<'_, '_> {
                     let f = self.cx.fn_def(r.def);
                     let pt = f.params.get(1).map(|p| p.ty);
                     match pt.map(|t| self.cx.subst(t, &r.targs)) {
-                        Some(pt) if self.cx.any_unboxable(pt) => {
-                            let val = self.any_set_value(v, pt);
+                        Some(pt) if self.cx.any_unboxable(pt) || self.fit_only(pt) => {
+                            self.refuse_kept_nothing(v, pt, false);
+                            let val = match self.cx.any_unboxable(pt) {
+                                true => self.any_set_value(v, pt),
+                                false => self.any_set_fit(v, pt),
+                            };
                             let vt = self.cx.ty(pt);
                             let slot = Place::local(self.temp(vt));
                             self.store(slot.clone(), val);
@@ -273,6 +344,11 @@ impl FnLower<'_, '_> {
             let next = self.on_key(key, name);
             self.any_set_refuse(v, ST_UNSUPPORTED);
             self.switch_to(next);
+        }
+        // A key the object has that its type lacks, or a new one, when its type keeps them
+        // (extra_keys.rs); where it keeps none, the fixed shape's `TypeError` (#924).
+        if self.cx.extras_slot(ty).is_some() {
+            return self.extras_set((data, key, v), ty);
         }
         self.any_set_refuse(v, ST_MISSING);
     }
@@ -358,6 +434,7 @@ impl FnLower<'_, '_> {
         let Some(r) = ready.filter(|_| str_key && self.cx.any_unboxable(val)) else {
             return self.any_set_refuse_or_keep(v, keep);
         };
+        self.refuse_kept_nothing(v, val, keep);
         let x = self.any_set_value(v, val);
         let vt = self.cx.ty(val);
         let slot = Place::local(self.temp(vt));
@@ -425,8 +502,10 @@ impl FnLower<'_, '_> {
             }
         }
         let TyKind::Array(elem) = self.cx.kind(ty) else {
-            // A number key names no field of a fixed shape; other values come later.
+            // A number key names a field or a kept key of an object (any_index_key.rs), or none of
+            // a fixed shape; other values come later.
             let st = if self.plain_adt(ty).is_some() && self.prelude_record(ty).is_none() {
+                self.any_index_as_key(Glue::AnySet, (data, i, v), ty);
                 ST_MISSING
             } else {
                 ST_UNSUPPORTED
@@ -451,6 +530,7 @@ impl FnLower<'_, '_> {
         self.switch_to(w);
         self.branch(inside, yes, w_end);
         self.switch_to(yes);
+        self.refuse_kept_nothing(v, elem, false);
         let val = self.any_set_value(v, elem);
         let ep = self.elem_place(&arr, idx.clone(), elem);
         self.any_replace(ep, val, elem);
@@ -462,6 +542,7 @@ impl FnLower<'_, '_> {
         let (push, no2) = (self.new_block(), self.new_block());
         self.branch(at_end, push, no2);
         self.switch_to(push);
+        self.refuse_kept_nothing(v, elem, false);
         let val = self.any_set_value(v, elem);
         self.push_value(&arr, elem, val);
         self.ret_status(ST_OK);
@@ -508,6 +589,7 @@ impl FnLower<'_, '_> {
                 self.any_set_refuse(v, ST_UNSUPPORTED);
                 continue;
             }
+            self.refuse_kept_nothing(v, elem, false);
             let val = self.any_set_value(v, elem);
             let ep = self.field_place(&vp, ty, k as u32);
             self.any_replace(ep, val, elem);
@@ -538,6 +620,8 @@ impl FnLower<'_, '_> {
     pub(super) fn any_unbox_union(&mut self, p: &Place, from: TyId, ty: TyId) -> Operand {
         // A record member views an object of another type (union_record_view.rs).
         self.cx.note_inner_records(ty);
+        // Kept or refused, a number is (any_number.rs): its members' own conversions aren't.
+        let exact = std::mem::take(&mut self.any_write);
         let vt = self.cx.ty(ty);
         let out = Place::local(self.temp(vt));
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
@@ -663,10 +747,14 @@ impl FnLower<'_, '_> {
             self.goto(done);
             self.switch_to(next);
         }
+        if exact {
+            self.union_number_exact(p, from, ty, &out, done);
+        }
         // An object or array of another type: a view of it as the union's member, or the
         // `TypeError` (any_unbox_slow.rs).
         self.any_unbox_rest(p, from, ty, &out, done);
         self.switch_to(done);
+        self.any_write = exact;
         Operand::Copy(out)
     }
 }

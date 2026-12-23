@@ -1,0 +1,242 @@
+// check: no leaks
+// A value read through a typed view of an object held as `any` (`o as Record<string, Leaf>`) is
+// converted for the reader and freed after it (#5303), also in a function called through `any`
+// (#5505).
+interface Leaf {
+  v: number;
+  w: string;
+}
+
+interface Pair {
+  a: Leaf;
+  b: Leaf;
+}
+
+function leaf(v: any, w: any): any {
+  return { v: v, w: w };
+}
+
+// Each key in a loop.
+function f1(o: any): string {
+  const r = o as Record<string, Leaf>;
+  let t = 0;
+  for (const k of Object.keys(r)) {
+    t += r[k].v;
+  }
+  return `ok ${t}`;
+}
+
+// Kept in a constant.
+function f2(o: any): string {
+  const r = o as Record<string, Leaf>;
+  const x = r["a"];
+  return `ok ${x.v}`;
+}
+
+// Passed on.
+function g3(x: Leaf): number {
+  return x.v;
+}
+
+function f3(o: any): string {
+  const r = o as Record<string, Leaf>;
+  return `ok ${g3(r["a"])}`;
+}
+
+// A string.
+function f4(o: any): string {
+  const r = o as Record<string, string>;
+  return `ok ${r["a"].length}`;
+}
+
+// An array.
+function f5(o: any): string {
+  const r = o as Record<string, number[]>;
+  return `ok ${r["a"].length}`;
+}
+
+// A member of the value.
+function f6(o: any): string {
+  const r = o as Record<string, Leaf>;
+  return `ok ${r["a"].w}`;
+}
+
+// A member of a member.
+function f7(o: any): string {
+  const r = o as Record<string, Pair>;
+  return `ok ${r["a"].b.v}`;
+}
+
+// A nullable value.
+function f8(o: any): string {
+  const r = o as Record<string, Leaf | null>;
+  return `ok ${r["a"]?.v} ${r["b"] === null}`;
+}
+
+// A key that is not there.
+function f9(o: any): string {
+  const r = o as Record<string, Leaf>;
+  const x = r["zz"] as (Leaf | undefined);
+  return `ok ${x === undefined}`;
+}
+
+// Read after a write through the view.
+function f10(o: any): string {
+  const r = o as Record<string, Leaf>;
+  r["a"] = { v: 5, w: "z" };
+  return `ok ${r["a"].v}`;
+}
+
+// Spread.
+function f11(o: any): string {
+  const r = o as Record<string, Leaf>;
+  const s = { ...r };
+  return `ok ${s["a"].v}`;
+}
+
+// `Object.assign`.
+function f12(o: any): string {
+  const r = o as Record<string, Leaf>;
+  const s: Record<string, Leaf> = {};
+  Object.assign(s, r);
+  return `ok ${s["a"].v}`;
+}
+
+// A rest.
+function f13(o: any): string {
+  const r = o as Record<string, Leaf>;
+  const { a, ...rest } = r;
+  return `ok ${a.v} ${Object.keys(rest).length}`;
+}
+
+// A view of another record.
+function f14(o: any): string {
+  const r = o as Record<string, Leaf>;
+  return `ok ${r["a"].v}`;
+}
+
+function made(): any {
+  const m: Record<string, any> = {};
+  m["a"] = leaf(1, "w");
+  return m;
+}
+
+// A view of a proxy.
+function f15(o: any): string {
+  const r = o as Record<string, Leaf>;
+  return `ok ${r["a"].v}`;
+}
+
+// Numbers.
+function f16(o: any): string {
+  const r = o as Record<string, number>;
+  return `ok ${r["a"]}`;
+}
+
+// `any` values.
+function f17(o: any): string {
+  const r = o as Record<string, any>;
+  return `ok ${r["a"].v}`;
+}
+
+// `Object.values`.
+function f18(o: any): string {
+  const r = o as Record<string, Leaf>;
+  let t = 0;
+  for (const x of Object.values(r)) {
+    t += x.v;
+  }
+  return `ok ${t}`;
+}
+
+// `Object.entries`.
+function f19(o: any): string {
+  const r = o as Record<string, Leaf>;
+  let t = 0;
+  for (const [k, x] of Object.entries(r)) {
+    t += x.v;
+  }
+  return `ok ${t}`;
+}
+
+// In a function called through `any`, whose parameter is the view.
+function used(o: Record<string, unknown>): number {
+  return o.s ? 1 : 2;
+}
+
+function shown(o: Record<string, unknown>): string {
+  const v = o.s;
+  return `${typeof v} ${String(o.s)}`;
+}
+
+function called(): string {
+  const c: any = { used, shown };
+  const n: number = c.used({ s: false });
+  const t: string = c.shown({ s: "long text ".repeat(9) });
+  return `ok ${n} ${t}`;
+}
+
+function main(): void {
+  {
+    console.log(f1({ a: leaf(1, "w"), b: leaf(2, "w") } as any));
+  }
+  {
+    console.log(f2({ a: leaf(1, "w") } as any));
+  }
+  {
+    console.log(f3({ a: leaf(1, "w") } as any));
+  }
+  {
+    console.log(f4({ a: "long text ".repeat(9) } as any));
+  }
+  {
+    console.log(f5({ a: [1, 2] } as any));
+  }
+  {
+    console.log(f6({ a: leaf(1, "long text ".repeat(9)) } as any));
+  }
+  {
+    console.log(f7({ a: { a: leaf(1, "w"), b: leaf(2, "w") } } as any));
+  }
+  {
+    console.log(f8({ a: leaf(1, "w"), b: null } as any));
+  }
+  {
+    console.log(f9({ a: leaf(1, "w") } as any));
+  }
+  {
+    console.log(f10({ a: leaf(1, "w") } as any));
+  }
+  {
+    console.log(f11({ a: leaf(1, "w") } as any));
+  }
+  {
+    console.log(f12({ a: leaf(1, "w") } as any));
+  }
+  {
+    console.log(f13({ a: leaf(1, "w"), b: leaf(2, "w") } as any));
+  }
+  {
+    console.log(f14(made()));
+  }
+  {
+    console.log(f15(new Proxy({ a: { v: 1, w: "w" } }, {}) as any));
+  }
+  {
+    console.log(f16({ a: 1 } as any));
+  }
+  {
+    console.log(f17({ a: leaf(1, "w") } as any));
+  }
+  {
+    console.log(f18({ a: leaf(1, "w") } as any));
+  }
+  {
+    console.log(f19({ a: leaf(1, "w") } as any));
+  }
+  for (let i = 0; i < 3; i++) {
+    console.log(called());
+  }
+}
+
+main();

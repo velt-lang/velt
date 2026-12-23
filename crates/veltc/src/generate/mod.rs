@@ -135,6 +135,7 @@ fn check_without_generators(
     let t = Instant::now();
     let has_more = more.is_some();
     let finder = more.as_ref().and_then(|m| m.prebuilt);
+    let known = more.as_ref().and_then(|m| m.known);
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
     let shared = std::sync::Mutex::new((&mut *sess, more));
@@ -147,6 +148,7 @@ fn check_without_generators(
         run: &serve,
         kept,
         prebuilt,
+        known,
     });
     let (out, diags) =
         velt_sema::check_generating(modules, root, opts, &GenInput::default(), &[], None, loads);
@@ -215,6 +217,7 @@ fn check_offered(
     let t = Instant::now();
     let has_more = more.is_some();
     let finder = more.as_ref().and_then(|m| m.prebuilt);
+    let known = more.as_ref().and_then(|m| m.known);
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
     let shared = std::sync::Mutex::new((&mut *sess, more));
@@ -227,6 +230,7 @@ fn check_offered(
         run: &serve,
         kept,
         prebuilt,
+        known,
     });
     let keep = shared.lock().ok()?.0.keep_check;
     let ((out, diags), pending) = match keep {
@@ -290,6 +294,7 @@ fn rounds(
 ) -> Option<hir::Program> {
     let has_more = more.is_some();
     let finder = more.as_ref().and_then(|m| m.prebuilt);
+    let known = more.as_ref().and_then(|m| m.known);
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
     let keep = sess.keep_check;
@@ -320,6 +325,7 @@ fn rounds(
             run: &serve,
             kept,
             prebuilt,
+            known,
         });
         // The first check of the program's own modules, with nothing generated yet, can be
         // kept (`velt_sema::kept`).

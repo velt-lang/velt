@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x26";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x2c";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -87,7 +87,7 @@ unit_fields! {
         fn_shapes, ty, defs, info, std_stubs, def_spans, scopes, prelude, prelude_type_keys, unit_sums,
         aliases, extensions, impls, iface_writes, part_ifaces, synth_ifaces, generic_fns,
         generic_called, union_views, any, ext_impls, ext_by_iface, anon, readonly_twins,
-        array_twins,
+        array_twins, any_fields, any_generic_entries,
         any_unknown_views, literal_this_ifaces, objects, brands, brand_keys, generic_brands, unique_symbols,
         record_views, field_only, field_only_of, primitive_guards, writes_undefined,
         nothing_slots, shaped, laid_out, counted_objects, disposed_explicitly, changes_held, weak_crossed,
@@ -111,7 +111,8 @@ unit_fields! {
     special: [sigq, type_level],
     skip: [
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
-        modules, root, gen, units, wasm32, import_targets, unit_imports, loads,
+        modules, root, gen, units, wasm32, import_targets, unit_imports, loads, std_known,
+        make_std_known,
         loads_added, unit_base, both_std_end, program_walk, copies_checked, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
         never_call_memo,
@@ -127,17 +128,19 @@ unit_fields! {
         // bodies, never by a later unit's (whose passes look at their unit's functions,
         // `Ctx::unit_fns`). A unit is saved once std is a check of its own, after those passes.
         thread_local_uses, throw_checks, loop_roots, closure_defs, rec,
+        // The marks and calls of the unit being checked: std has none.
+        gpu,
         // Read only by the check of the constructor that made the closure, in the same unit.
         this_free_closures,
         // Found again over every function by each check's `ownership::exclusive` pass.
-        runs_code, hooked_classes,
+        runs_code, reaches_writes, hooked_classes,
     ],
     memo: [
         marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, primitive_statics, classes_below, groups,
         shared_memo, pure_fns, subclasses, native_libraries, value_of_classes, to_primitive_classes,
         decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs, erase_twins,
-        prelude_classes, adt_defs, ordered_classes, key_order_seen,
+        prelude_classes, adt_defs, ordered_classes, key_order_seen, erasure,
     ],
     empty: [
         // State within one pass or one body's check, empty when a unit is finished.
@@ -148,10 +151,11 @@ unit_fields! {
         typing_globals, display_params, dropped_closures, frozen_elems,
         literal_hosts, literal_display,
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
-        in_shared, crossing_callbacks, matching_context, checking, ret_checks, overridden,
+        in_shared, texts_written, crossing_callbacks, value_installs, matching_context, checking,
+        ret_checks, overridden,
         moved_consts, borrow_pass_errors, fresh_checks, fn_hiding, param_field_writes,
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
-        literal_found, late_consts, group_defs, readonly_widening,
+        literal_found, any_uses, any_uses_found, late_consts, group_defs, readonly_widening,
         // The app's alone: empty in std's unit.
         jsx_providers, jsx_refusals, poisoned, added_defs, union_written, decl_spelling,
     ],
@@ -478,12 +482,16 @@ impl Codec for Types {
             // The inverse of `void_plains`: built again when decoding.
             void_unions: _,
             void_plains,
+            // The inverse of `any_fallbacks`: built again when decoding.
+            any_twins: _,
+            any_fallbacks,
         } = self;
         // Before the table: a read-only array is a twin of `T[]` (`TyTable::twin`), and a
         // `T | void` one of `T | undefined`, which interning its kind again would not give back.
         readonly_elems.enc(w);
         array_rests.enc(w);
         void_plains.enc(w);
+        any_fallbacks.enc(w);
         w.uint(table.len() as u64);
         for i in 0..table.len() as u32 {
             table.kind(TyId(i)).enc(w);
@@ -507,6 +515,8 @@ impl Codec for Types {
             .collect();
         let void_plains: rustc_hash::FxHashMap<TyId, TyId> = Codec::dec(r);
         let void_unions = void_plains.iter().map(|(&v, &p)| (p, v)).collect();
+        let any_fallbacks: rustc_hash::FxHashMap<TyId, (TyId, TyId)> = Codec::dec(r);
+        let any_twins = any_fallbacks.iter().map(|(&t, &(_, f))| (f, t)).collect();
         let n = r.len();
         let mut table = TyTable::new();
         for i in 0..n as u32 {
@@ -514,7 +524,9 @@ impl Codec for Types {
             if r.failed {
                 break;
             }
-            let twin = readonly_elems.contains_key(&TyId(i)) || void_plains.contains_key(&TyId(i));
+            let twin = readonly_elems.contains_key(&TyId(i))
+                || void_plains.contains_key(&TyId(i))
+                || any_fallbacks.contains_key(&TyId(i));
             let id = match twin {
                 true => table.twin(k),
                 false => table.intern(k),
@@ -549,6 +561,8 @@ impl Codec for Types {
             array_rest_ids,
             void_unions,
             void_plains,
+            any_twins,
+            any_fallbacks,
         }
     }
 }

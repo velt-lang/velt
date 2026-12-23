@@ -351,6 +351,7 @@ macro_rules! reload_goldens {
 }
 
 reload_goldens! {
+    any_across_swap
     closed_server_exits
     closure_captures
     compile_error
@@ -364,6 +365,7 @@ reload_goldens! {
     hello_server
     imported_module
     in_flight
+    kept_keys_across_swap
     logging_server
     module_state_kept
     mutex_module_state
@@ -376,6 +378,7 @@ reload_goldens! {
     shared_counter
     signature_change
     struct_field
+    type_changes
     view_shapes
 }
 

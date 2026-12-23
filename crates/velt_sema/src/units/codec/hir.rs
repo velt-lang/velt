@@ -7,6 +7,7 @@
 //! a variant whose fields decode from zeros without recursing.
 
 use super::{enums, structs};
+use crate::hir::spread_lit::SpreadLit;
 use crate::hir::*;
 
 structs! {
@@ -17,6 +18,7 @@ structs! {
     }
     Param { local, ty, mode }
     Capture { outer, inner, mode, share }
+    SpreadLit { sources, finished_later, copied }
     Body { locals, block }
     LocalDef { name, ty, mutable, boxed, weak, cursor, span }
     ExternFnDef { name, symbol, params, ret, is_async, host, c, is_decorator, span }
@@ -51,7 +53,7 @@ structs! {
     DynMember { name, kind, def, owner, rest }
     ImplBound { param, iface, args }
     // `process` (#5224) came without a new `FORMAT`: std's unit holds no program's module state.
-    ModuleState { ty, slots, deferred, process }
+    ModuleState { ty, slots, deferred, process, fns }
     Decorator { def, args, span }
     CExport { def, name, params, ret, span }
 }
@@ -148,7 +150,7 @@ enums! {
         12 => FnRef(a, b),
         13 => Field { base, index, mode },
         14 => Index { base, index, mode },
-        15 => AdtLit { def, type_args, fields, converted },
+        15 => AdtLit { def, type_args, fields, converted, spread },
         16 => Variant { def, type_args, variant, args },
         17 => ArrayLit(a),
         18 => ConstArray(a),
@@ -643,9 +645,19 @@ enums! {
         254 => RestOf,
         255 => RecordViewProxy,
         175 => WorkerInstall,
+        256 => RecordShapeOf,
+        257 => RecordShapeLen,
+        258 => RecordShapeKey,
+        259 => RecordShapedIs,
+        260 => RecordShapedOf,
+        261 => RecordShapedPut,
+        262 => RecordShapedClear,
         263 => NativeThreads,
-        // Free: 256-262 (claimed by the record shapes, #379); the next new one is 264 (a tag is
-        // a `u16`, #4702).
+        264 => RecordShapeTag,
+        265 => RecordShapeKeyStr,
+        266 => ArrayClearPair,
+        267 => DropMayDispose,
+        // The next new one is 268 (a tag is a `u16`, #4702).
     }
 }
 

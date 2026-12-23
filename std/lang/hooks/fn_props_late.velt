@@ -1,0 +1,157 @@
+// velt/lang/hooks (internal): the properties of the app's declared functions in a program that
+// installs values on the workers (#5224, #5423). In Node such a property is one for the whole
+// process; here each worker has the ones the function had when its copy of module state was made
+// (fn_props_isolate.velt). A change made after that, by a worker or by the program, would be made
+// to one copy only, and the compiler reports those it sees (velt_sema `local_async/
+// worker_roots.rs`). One it can't see, through a value held as `any`, stops here: a write or
+// a delete in a worker is refused, with a `TypeError` at the program's write or delete
+// (fn_props.velt), and a worker that reads a property the program changed after the install
+// stops with a `TypeError` that names it.
+//
+// The functions are those of the app's modules, and of the `workers.process` ones: the copy glue
+// of module state (velt_vir `_Gmodule_copy`), which each worker runs once, marks this
+// worker's identity of each one whose value the program takes. A function of a package or of a
+// `workers.perWorker` module has no mark: each worker may change its own properties.
+
+import { atomicAddress, share, stdUsed } from "velt/lang/intrinsics";
+import {
+  F_PLAIN,
+  findItem,
+  freeEntry,
+  itemAt,
+  itemCount,
+  itemIs,
+  itemName,
+  itemValue,
+  lock,
+  newEntry,
+  newItem,
+  processIdsField,
+  pushItem,
+  releaseItem,
+  swapValue,
+  unlock,
+} from "./fn_props_core";
+import { identityEnv, isIdentity, ownedFrom, setOwned } from "./fn_props_env";
+import { idsHere } from "./fn_props_here";
+import { mapAnyKey, mapGet, mapKeys, mapRemove, mapSet } from "./fn_props_map";
+
+/**
+ * How many snapshots of module state were taken for the workers: the last one's number. Each
+ * install takes one, and a worker's copy comes from the one its task's install took.
+ */
+const TAKEN = new Atomic<u64>(0);
+/** The number of the snapshot the worker's copy made now comes from (`ownFrom`). */
+const FROM = new Atomic<u64>(0);
+/**
+ * A map field (fn_props_map.velt), changed with the table's lock held: by the process's identity of
+ * a function, an entry whose items name the properties the program changed after a snapshot, each
+ * with the last one's number at its last change. A copy from that one or an older one doesn't have
+ * the change.
+ */
+const CHANGED = new Atomic<u64>(0);
+
+/** Marks this worker's identity of the function with code `code`, made if it has none. */
+export function ownHere(code: u64): void {
+  const ids = idsHere();
+  // The snapshot's own copy of module state is made by the installing task, which is in none.
+  if (ids === 0 || code === 0) {
+    return;
+  }
+  let env = mapGet(ids, code as usize);
+  if (env === 0) {
+    env = identityEnv();
+    mapSet(ids, code as usize, env);
+  }
+  setOwned(env, FROM.load("relaxed"));
+}
+
+/** Is `env` a worker's identity of a function whose properties are the app's? */
+export function appCopy(env: usize): bool {
+  return stdUsed("isolates") && idsHere() !== 0 && isIdentity(env) && ownedFrom(env) !== 0;
+}
+
+/** The number of a snapshot of module state, taken now: changes made before are in it. */
+export function taken(): u64 {
+  return TAKEN.fetchAdd(1, "acq_rel") + 1;
+}
+
+/** The worker's copy made next, one at a time, comes from snapshot number `n`. */
+export function ownFrom(n: u64): void {
+  FROM.store(n, "relaxed");
+}
+
+/** Property `key` of `env` was set, defined or deleted: noted when no worker will see it. */
+export function changed(env: usize, key: string): void {
+  if (!stdUsed("isolates")) {
+    return;
+  }
+  const last = TAKEN.load("acquire");
+  if (last === 0 || idsHere() !== 0 || !isIdentity(env)) {
+    return;
+  }
+  lock();
+  let e = mapGet(atomicAddress(CHANGED), env);
+  if (e === 0) {
+    e = newEntry(0, 0, 0);
+    mapSet(atomicAddress(CHANGED), env, e);
+  }
+  const i = findItem(e, key);
+  if (i < 0) {
+    pushItem(e, newItem(share(key), last as number, F_PLAIN));
+  } else {
+    const _old = swapValue(itemAt(e, i as usize), last as number);
+  }
+  unlock();
+}
+
+/**
+ * The name of property `key` of `env`, a worker's identity of one of the app's functions
+ * (`appCopy`), when the program changed it after the install its copy comes from; with no `key`,
+ * of any it changed.
+ */
+export function changedSince(env: usize, key: string | null): string | null {
+  if (CHANGED.load("acquire") === 0) {
+    return null;
+  }
+  let name: string | null = null;
+  lock();
+  for (const code of mapKeys(idsHere())) {
+    if (mapGet(idsHere(), code) !== env) {
+      continue;
+    }
+    const process = mapGet(processIdsField(), code);
+    const e = process === 0 ? 0 : mapGet(atomicAddress(CHANGED), process);
+    const from = ownedFrom(env) as number;
+    const n = e === 0 ? 0 : itemCount(e);
+    for (let i: usize = 0; i < n; i++) {
+      const item = itemAt(e, i);
+      if ((key === null || itemIs(item, key)) && (itemValue(item) as number) >= from) {
+        name = itemName(item);
+        break;
+      }
+    }
+    break;
+  }
+  unlock();
+  return name;
+}
+
+/** Releases what `changed` noted. */
+export function releaseChanged(): void {
+  const field = atomicAddress(CHANGED);
+  while (true) {
+    lock();
+    const env = mapAnyKey(field);
+    const e = env === 0 ? 0 : mapRemove(field, env);
+    unlock();
+    if (e === 0) {
+      return;
+    }
+    const n = itemCount(e);
+    for (let i: usize = 0; i < n; i++) {
+      releaseItem(itemAt(e, i));
+    }
+    freeEntry(e);
+  }
+}

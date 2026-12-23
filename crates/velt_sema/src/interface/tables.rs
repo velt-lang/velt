@@ -23,6 +23,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         disposed_explicitly,    // "declarations" (with `assigned_objects`)
         changes_held: _,        // Per function (`Hashing::function`).
         runs_code: _,           // Per function (`Hashing::function`).
+        code_writes_values,     // "declarations" (with `code_written`)
         code_written,           // "declarations" (a flag sema infers from the hooks' bodies)
         weak_crossed: _,        // The lint's, read by no lowering.
         glue_bodies: _,         // Bodies, which summaries leave to the per-function hashes.
@@ -67,6 +68,9 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         literal_orders: _,      // Per function.
         fn_wrappers: _,         // Per function.
         added_keys,             // "dynamic members"
+        extra_keys,             // "type tables"
+        extra_sources,          // "type tables"
+        source_members,         // "type tables"
     } = h.p;
     let declarations = (defs.iter()).filter_map(|d| h.declaration(d)).collect();
     // Which object types have a field assigned: a flag of each declaration until it became a table
@@ -85,7 +89,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         assigned,
         freezable,
         disposed,
-        code_written,
+        (code_written, code_writes_values),
         unset,
     ));
     // An implementation stands for itself by its content: its index moves.
@@ -161,7 +165,16 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         .map(|(d, order)| (h.name(*d).to_string(), order))
         .collect();
     keys.sort_unstable();
-    let type_tables = finish((unordered(anon), unordered(unions), ops, keys));
+    // The object types whose objects keep the keys their type lacks: one more field each.
+    let extra = h.sorted_names(extra_keys.iter().copied());
+    let mut sources = h.tys(extra_sources);
+    sources.sort_unstable();
+    let mut members: Vec<(&str, hir::ThisUse)> = (source_members.iter())
+        .map(|&(d, this)| (h.name(d), this))
+        .collect();
+    members.sort_unstable();
+    let extra = (extra, sources, members);
+    let type_tables = finish((unordered(anon), unordered(unions), ops, keys, extra));
 
     let mut counted = h.tys(counted_objects);
     counted.sort_unstable();
@@ -171,8 +184,14 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
             slots,
             deferred,
             process,
+            fns,
         } = m;
-        (h.ty(*ty), h.names(slots.iter().copied()), deferred, process)
+        (
+            h.ty(*ty),
+            h.names(slots.iter().copied()),
+            deferred,
+            (process, h.names(fns.iter().copied())),
+        )
     });
     // As a set: two stubs may share a name.
     let mut reached = h.sorted_names(unchecked.iter().copied());

@@ -30,8 +30,9 @@ export const RELEASE_IDS = new Atomic<u64>(0);
  * map of declared functions' identities with properties (fn_props_isolate.velt, a map field
  * (fn_props_map.velt): each worker's copy starts with a copy of it), and how many workers copied
  * it (an install after the first can't change it any more); then the descriptor and copy glue of
- * its block (code `velt dev` swapped in has others), and which workers copied it (`slots`, by the
- * worker's index: 1 for those).
+ * its block (code `velt dev` swapped in has others), which workers copied it (`slots`, by the
+ * worker's index: 1 for those), and its number among all taken, replaced ones too
+ * (fn_props_late.velt).
  */
 export const S_BLOCK: usize = 0;
 export const S_READY: usize = 8;
@@ -40,7 +41,8 @@ export const S_COPIES: usize = 24;
 export const S_DESC: usize = 32;
 export const S_COPY: usize = 40;
 export const S_WORKERS: usize = 48;
-const S_SIZE: usize = 56;
+export const S_NUMBER: usize = 56;
+const S_SIZE: usize = 64;
 
 /** The module descriptor's fields (rt_abi.md `ModuleDesc`): size, alignment. */
 const DESC_SIZE: usize = 0;

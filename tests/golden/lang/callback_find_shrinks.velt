@@ -1,0 +1,53 @@
+// The callback of `find` or `findIndex` shrinks the walked array through another name: the walk
+// ends with the array (#5472). Node goes on to the length the array had and gives the callback
+// `undefined`, which the element's type does not have. The element found before that is the same.
+
+let kept: string[] | null = null;
+
+function drop(n: number): void {
+  if (kept !== null) {
+    kept.length = n;
+  }
+}
+
+function make(): string[] {
+  return ["the first text, on the heap", "the second text, on the heap", "the third text, on the heap"];
+}
+
+function show(name: string, find: (b: string[], seen: string[]) => string): void {
+  const seen: string[] = [];
+  const found = find(make(), seen);
+  console.log(`${name}: ${found}, seen ${seen.length}: ${seen.join("; ")}`);
+}
+
+function main(): void {
+  show("find", (b, seen) => {
+    const r = b.find((x) => {
+      kept = b;
+      drop(2);
+      seen.push(x);
+      return x.startsWith("the third");
+    });
+    return r === undefined ? "nothing" : r;
+  });
+  show("find in what is left", (b, seen) => {
+    const r = b.find((x) => {
+      kept = b;
+      drop(2);
+      seen.push(x);
+      return x.startsWith("the second");
+    });
+    return r === undefined ? "nothing" : r;
+  });
+  show("findIndex", (b, seen) => {
+    const i = b.findIndex((x) => {
+      kept = b;
+      drop(0);
+      seen.push(x);
+      return x.startsWith("the third");
+    });
+    return `${i}`;
+  });
+}
+
+main();

@@ -48,6 +48,10 @@ parser reads the input that way.
 
 ## Strings
 
+`slice_short` and `slice_long` cut pieces of at most 22 bytes, which are inline copies, and longer
+ones, which share the source's buffer or are copied to one (std/lang/string/byte_slice.velt): two
+programs, so that a gain for one kind does not hide a loss for the other. They have no Rust twin.
+
 `string_methods`, `string_methods_long` and `string_methods_wide` run the `String.prototype`
 methods on short ASCII lines, long ASCII text, and text that is not ASCII (Latin with accents,
 Cyrillic, CJK, emoji), each with literal needles and needles that vary. The Rust port runs

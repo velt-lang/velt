@@ -1,0 +1,55 @@
+// check: no leaks
+// An object that installed code makes and gives a declared function changes nothing of the
+// function's when it changes itself (#5423): no property of the function is written.
+import { installOnWorkers } from "velt/task";
+
+type Step = (n: number) => number;
+
+interface Layer {
+  step: Step;
+  name: string;
+}
+
+type State = { runs: number };
+
+class Pipeline<V> {
+  state: V;
+  private start: () => V;
+  private layers: Layer[] = [];
+
+  constructor(start: () => V) {
+    this.start = start;
+    this.state = start();
+  }
+
+  use(step: Step, name: string = ""): Pipeline<V> {
+    this.layers.push({ step, name });
+    return this;
+  }
+
+  run(n: number): string {
+    const out = this.layers.reduce((v, l) => l.step(v), n);
+    return `${this.layers.map((l) => l.name).join()} ${out}`;
+  }
+}
+
+function none(): State {
+  return { runs: 0 };
+}
+
+function double(n: number): number {
+  return n * 2;
+}
+
+async function main() {
+  const inst = installOnWorkers(async (n: number): Promise<string> => {
+    const p = new Pipeline<State>(none);
+    p.use(double, "double");
+    p.use(double, "again").use((k) => k + 1);
+    p.state.runs += 1;
+    return `${p.run(n)} ${p.state.runs}`;
+  });
+  console.log(await inst.spawnOn(0, async (f: (n: number) => Promise<string>) => await f(2)));
+}
+
+await main();

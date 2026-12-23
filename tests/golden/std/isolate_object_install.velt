@@ -1,0 +1,28 @@
+// An object installed on the workers whose methods, run there, change module state or read what
+// the program changes later (#5423): the errors a function installed gets (E1, E2). What only the
+// program runs (`own`) is not looked at.
+import { installOnWorkers } from "velt/task";
+
+let hits = 0;
+let mode = "a";
+let runs = 0;
+
+class App {
+  handle(): string {
+    hits++;
+    return mode;
+  }
+
+  own(): void {
+    runs++;
+  }
+}
+
+async function main() {
+  const app = new App();
+  const inst = installOnWorkers(app);
+  mode = "b";
+  app.own();
+  console.log(await inst.spawnOn(0, async (a: App) => a.handle()));
+  console.log(hits, runs);
+}

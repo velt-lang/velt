@@ -210,6 +210,11 @@ fn convert_site(
             callee: crate::hir::Callee::Intrinsic(Intrinsic::SpreadObject),
             ..
         } => Some((e.ty, e.ty, e.span)),
+        // A member of an intersection's part (`crate::part_access`).
+        H::Call {
+            callee: Callee::ParamMethod { .. },
+            args,
+        } => args.first().map(|recv| (recv.ty, e.ty, e.span)),
         _ => None,
     };
     if let Some(key) = key {

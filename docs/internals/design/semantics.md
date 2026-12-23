@@ -115,7 +115,10 @@ match JavaScript.
   slot in `shared<Mutex<…>>` plus a latch; `resolve` and `reject` are heap closures over
   it, which sema lets a literal executor keep (`FnInfo::keeps_fn_params`). A promise abandoned
   unsettled never settles, and a direct `await` of it is reported with the `new Promise` site
-  (`Intrinsic::SourceLocation`). `Promise.withResolvers<T, E>()` is the prelude's
+  (`Intrinsic::SourceLocation`). Written without an error type, it rejects with what `reject`
+  is called with and what the executor throws (ignored once the promise is settled), which
+  sema adds to the promise's site (`FnCx::open_reject`, `Ctx::throws_into_promise`).
+  `Promise.withResolvers<T, E>()` is the prelude's
   `promiseWithResolvers`: the same slot, with `resolve` and `reject` returned as fields.
 
 ### `null`, `undefined` and truthiness
@@ -207,7 +210,7 @@ passes, so type ids stay valid). A program without shares lowers once. `ShareKin
 | class instance | count + 1 | the class hierarchy (by root class) gets a count in front of every object |
 | `T[]` | count + 1 | **boxed**: values become a pointer to the `{ data, len, cap }` header in a counted heap block |
 | object literal type that is assigned somewhere (`Program::assigned_objects`), has `[Symbol.dispose]` or holds a `Mutex` | count + 1 | boxed like arrays (a pointer to the fields) |
-| other object literal types, `T \| null`, unions, tuples | part-wise share (`Glue::Share`) | parts as needed; an object type compared by identity is boxed instead |
+| other object literal types, `T \| null`, unions, tuples | part-wise share (`Glue::Share`) | parts as needed; an object type compared by identity is boxed instead, also one of only numbers inside a value that is otherwise a bitwise copy (`N \| null`, #5602) |
 | function value | environment count + 1 (heap environments are always counted; a frame environment is copied to the heap) | — |
 | interface value | the data's share entry in the vtable (`SLOT_SHARE`): count + 1 of a counted object, or of the heap box holding a primitive or a value that is never changed in place (`lower/any_borrowed.rs`) | — |
 | `shared<T>` | its own atomic count | — |
@@ -228,7 +231,10 @@ In `crates/velt_vir/src/lower/rc.rs`, `boxes.rs` and `share.rs`:
 - **share**: `count += 1`, non-atomic, inline, no runtime call;
 - **release**: `if count == 1 { drop the contents; free } else { count -= 1 }`: the unique case
   reads the count and never writes it; `[Symbol.dispose]()` runs as part of dropping the
-  contents;
+  contents. A container is without an element before the element's drop runs (#5714): a dispose
+  may read and change it. An assignment stores before it drops the old value, and `length = n`,
+  `clear` and `delete` take the elements out first (`array/clear.rs`; std's `Map` drops last,
+  when its table is whole again);
 - **deep clone** (`x.clone()`): a fresh box (count 1) with a deep copy of the contents; shared
   substructures are duplicated (`structuredClone` keeps the aliasing within the copy);
 - **move**: copies the pointer.
@@ -276,7 +282,11 @@ object another way and replace or free what the borrow points to. Such borrows a
   reached by no other reference, but an argument may hand it to the function (`t.cb(t)`) or
   replace the function before the call (`t.cb(swap(t))`): a function read from a field or an
   element is also kept when an argument's type can lead to a function, or an argument runs code
-  that can reach the holder (`callee.rs` `callee_handed`).
+  that can reach the holder (`callee.rs` `callee_handed`). It is not when no function value of the
+  program writes the holder, an object the function is read through, or one on an argument's way
+  to a function (`kept_by_all`, by sema's `Program::code_written`, #5501): `this.ls[i](this)` of
+  listeners that only read costs no count. A kept function's share is released in the caller, by
+  a decrement of its environment's count unless it is the last (`release_held_fn`).
 
 Every stabilized borrow is a fact: a container that becomes counted makes the values borrowed
 through it counted too, so uncounted values stay reachable only through unique owners.
@@ -393,7 +403,27 @@ reaches it through one of the places above, never through a runtime hook of its 
 - **Changes lost to a copy are errors.** A sync closure that changes what it captured and is sent
   to another task on a channel would run on a copy, so it is an error, as for an async closure,
   and a library's spawn is checked the same way. A closure the program spawns itself runs on its
-  own copy and may change it.
+  own copy and may change it. What is installed on the workers is checked further (#5224,
+  #5423): a function value that code calls may be any function of its type the program keeps in
+  a field, an array, a map or a module variable, so one of those that changes what it captured
+  is an error too (`ownership/local_async/worker_held.rs`). A call in a library's code runs only
+  the program's functions that got to the library: a function type one fits is held by the type
+  of what the workers' code gives a library or returns, of a library's module variable that code
+  reads (`main` may have left it there before the install), or of an installed value; `any` and
+  `unknown` hold every function (`library_holds.rs`); inside std's own types, and captured by a
+  library's closure, one holds what the program or a package converts to it somewhere, a type
+  parameter the type arguments they name, and a promise's `unknown` error what they throw. It also
+  takes some code of the program, `main` included, that gives a library something that can hold
+  the function. A method of an installed object that changes a module variable is an error like a
+  function's.
+- **Properties of the app's functions** (`(tag as any).hits = 1`) are one per process in Node, and
+  one copy per worker here (#5423). A change by code on the workers, or by the program after the
+  install when that code reads the function as a dynamic value, is an error, as a change of a
+  module variable is (`worker_roots.rs`). Where sema sees no function (one held as `any` that it
+  can't follow), the worker stops: a write there throws a `TypeError` that names the property, and
+  so does a read of one the program changed after the install
+  (`std/lang/hooks/fn_props_late.velt`). Functions of packages and of `workers.perWorker` modules
+  are left alone.
 - **Async closures** that may reach another thread copy what they capture per call (deep copies
   of shared captures), since an HTTP handler runs them concurrently. A capture owning a resource
   without `clone()` is shared with the call instead; such a capture still referenced by the

@@ -37,7 +37,7 @@ impl FnLower<'_, '_> {
     /// The object `obj` (non-null) of a class `ty` with a vtable: the trace glue its table has
     /// for its own class, called with it (none: it refers to nothing the walk visits).
     pub(super) fn trace_by_table(&mut self, obj: Operand, ty: TyId, tv: (vir::Local, vir::Local)) {
-        if self.cx.weak_refs_of(None, ty).is_empty() {
+        if !self.cx.object_refers(ty) {
             return;
         }
         let vt = self.obj_vtable(obj.clone(), ty);

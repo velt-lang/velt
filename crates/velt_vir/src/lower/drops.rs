@@ -8,7 +8,15 @@ use velt_sema::hir::{LocalId, TyId, TyKind};
 
 use super::rt::Rt;
 use super::{ice, DropEntry, FnLower, Glue, LState, Scope, ScopeKind, Work};
-use crate::vir::{self, Const, Operand, Place, Rvalue, Ty};
+use crate::vir::{self, Const, Operand, Place, Proj, Rvalue, Ty};
+
+/// What an exit carries out of the scopes it leaves (a returned value, an error): the place it is
+/// stored at, its type, and the tag of the `Result` that place is in.
+pub(super) struct Carried {
+    pub place: Place,
+    pub ty: TyId,
+    pub tag: Option<(Place, i128)>,
+}
 
 impl FnLower<'_, '_> {
     pub(super) fn push_scope(&mut self, kind: ScopeKind) {
@@ -48,13 +56,20 @@ impl FnLower<'_, '_> {
     /// entries before the one being dropped, and in a `finally` it runs none of the scopes it
     /// left (`Scope::pad_keep`, restored once the edge is emitted).
     pub(super) fn emit_drops_from(&mut self, depth: usize) {
+        self.emit_exit(depth, None);
+    }
+
+    /// [`Self::emit_drops_from`] of an exit that carries `carried`, stored already: a `finally`
+    /// block that jumps away releases it.
+    pub(super) fn emit_exit(&mut self, depth: usize, carried: Option<Carried>) {
+        self.carrying_exits += u32::from(carried.is_some());
         let kept = self.pad_kept(depth);
         for i in (depth..self.scopes.len()).rev() {
             if self.left_by_edge(i) {
                 continue;
             }
             self.emit_scope_drops(i);
-            self.run_finally(i);
+            self.run_finally(i, carried.as_ref());
         }
         self.restore_pad_kept(depth, kept);
     }
@@ -103,7 +118,7 @@ impl FnLower<'_, '_> {
 
     /// Inline the `finally` block of scope `i` on an early-exit edge. The block is taken out
     /// while it is lowered so an exit from inside it does not run it again.
-    fn run_finally(&mut self, i: usize) {
+    fn run_finally(&mut self, i: usize, carried: Option<&Carried>) {
         let ScopeKind::Finally(fin) = &mut self.scopes[i].kind else {
             return;
         };
@@ -111,9 +126,48 @@ impl FnLower<'_, '_> {
         // The edge has left the scopes from `i` on (their drops are emitted): an error thrown in
         // the block goes past them, to a `catch` outside the `try` (`left_by_edge`).
         self.finally_left.push((i, self.scopes.len()));
-        self.finally_body(&b);
+        match carried.filter(|_| !self.dead()) {
+            Some(c) => self.finally_carrying(&b, c),
+            None => self.finally_body(&b),
+        }
         self.finally_left.pop();
         self.scopes[i].kind = ScopeKind::Finally(Some(b));
+    }
+
+    /// The `finally` block `b` on an exit that carries `c`: a scope around the block owns it
+    /// meanwhile, so a jump out of the block drops it. An exit inside the block that carries
+    /// something and is given up there (`return` in a `try` whose own `finally` breaks) may have
+    /// written its place: then it goes back when the block ends.
+    fn finally_carrying(&mut self, b: &velt_sema::hir::Block, c: &Carried) {
+        let vt = self.cx.ty(c.ty);
+        self.push_scope(ScopeKind::Block);
+        let held = (vt != Ty::Unit).then(|| {
+            let t = self.copy_to_temp(Operand::Copy(c.place.clone()), vt);
+            self.own_temp(t, c.ty);
+            Place::local(t)
+        });
+        let before = self.carrying_exits;
+        self.finally_body(b);
+        let written = self.carrying_exits != before;
+        if !self.dead() {
+            if let Some(t) = held {
+                self.take_temp(&t);
+                if written {
+                    self.assign(c.place.clone(), Rvalue::Use(Operand::Copy(t)));
+                }
+            }
+            if let Some((tag, v)) = c.tag.as_ref().filter(|_| written) {
+                self.assign(tag.clone(), Rvalue::Use(super::cint(*v, Ty::U8)));
+            }
+        }
+        self.pop_scope();
+    }
+
+    /// Does an exit that leaves the scopes from `depth` on run a `finally` block?
+    pub(super) fn exit_runs_finally(&self, depth: usize) -> bool {
+        (depth..self.scopes.len()).any(|i| {
+            matches!(self.scopes[i].kind, ScopeKind::Finally(Some(_))) && !self.left_by_edge(i)
+        })
     }
 
     /// Has the exit edge whose `finally` block is being lowered left scope `j` (`run_finally`)?
@@ -231,6 +285,19 @@ impl FnLower<'_, '_> {
         false
     }
 
+    /// Is `p` a part of a pending temporary, inside the value itself (not behind a pointer it
+    /// holds)? That drops with it, so a move out of it leaves nothing there (`take_part`).
+    pub(super) fn in_temp(&self, p: &Place) -> bool {
+        let part = |t: &Place| {
+            t.local == p.local
+                && t.proj.len() < p.proj.len()
+                && p.proj.starts_with(&t.proj)
+                && !(p.proj[t.proj.len()..].iter()).any(|x| matches!(x, Proj::Deref(_)))
+        };
+        (self.scopes.iter())
+            .any(|s| (s.drops.iter()).any(|d| matches!(d, DropEntry::Temp(t, _) if part(t))))
+    }
+
     /// Register `run` in the innermost scope, as what releases something on every exit from it
     /// (an unwind included) until [`take_run`](Self::take_run) with the same `key`.
     /// The pads of the polls a resume gives the children an inline `Promise.all` started
@@ -274,7 +341,10 @@ impl FnLower<'_, '_> {
             return;
         }
         match d {
-            DropEntry::Temp(p, ty) => self.drop_glue(p.clone(), *ty),
+            DropEntry::Temp(p, ty) => match self.held_fns.get(&p.local) {
+                Some(&env) if p.proj.is_empty() => self.release_held_fn(env),
+                _ => self.drop_glue(p.clone(), *ty),
+            },
             DropEntry::Flagged(p, ty, flag) => {
                 let drop_bb = self.new_block();
                 let join = self.new_block();
@@ -363,6 +433,7 @@ impl FnLower<'_, '_> {
                 self.drop_glue(fp, fty);
             }
         }
+        self.drop_extras(&place, ty);
         if self.cx.is_class(ty) {
             let ptr = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place)));
             self.object_free(ptr, ty);

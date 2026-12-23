@@ -13,7 +13,7 @@ impl FnCx<'_, '_> {
     /// present (a presence flag, or not `null`). The literal goes to a temporary in `lets`.
     pub(super) fn apply_posts(
         &mut self,
-        lit: hir::Expr,
+        mut lit: hir::Expr,
         posts: Vec<(u32, Value)>,
         span: Span,
         lets: &mut Vec<hir::Stmt>,
@@ -33,6 +33,9 @@ impl FnCx<'_, '_> {
             }
             _ => return lit,
         };
+        if let H::AdtLit { spread, .. } = &mut lit.kind {
+            spread.get_or_insert_default().finished_later = true;
+        }
         // Its writes keep the key order its plan gives (`key_order::SPREAD_RESULT`).
         let name = crate::key_order::SPREAD_RESULT;
         let l = self.new_local(name, ty, true, span, LocalKind::Temp);

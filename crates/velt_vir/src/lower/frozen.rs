@@ -281,6 +281,26 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// The arguments of a direct call with the shares of frozen values to borrowed params
+    /// (sema's, for a value the callee may reach another way) replaced by the values: nothing
+    /// changes one, and a share would be a copy, another object to `===`. `None`: there is none.
+    pub(super) fn frozen_shares_lent(
+        &mut self,
+        args: &[hir::Expr],
+        modes: &[PassMode],
+    ) -> Option<Vec<hir::Expr>> {
+        let mut out: Option<Vec<hir::Expr>> = None;
+        for (i, (a, m)) in args.iter().zip(modes).enumerate() {
+            if *m != PassMode::Borrow {
+                continue;
+            }
+            if let Some(v) = self.frozen_share(a).cloned() {
+                out.get_or_insert_with(|| args.to_vec())[i] = v;
+            }
+        }
+        out
+    }
+
     /// Is `local` the hidden local a map loop holds its map in (sema for_map.rs names it
     /// `<map@N>`), which only the loop's own cursor calls read?
     pub(super) fn map_hold(&self, local: hir::LocalId) -> bool {

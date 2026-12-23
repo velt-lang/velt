@@ -106,3 +106,79 @@ fn record_internals_are_not_methods() {
     assert!(!e.contains("__"), "{e}");
     assert!(e.contains("delete r[k]"), "{e}");
 }
+
+/// The number of shaped record literals `main` builds (`recordShapedNew` calls).
+fn shaped_literals(body: &str) -> usize {
+    let p = ok_src(&format!(
+        "type R = Record<string, i64>;\nfunction main() {{ {body} }}"
+    ));
+    let shaped = |c: &&Callee| matches!(c, Callee::Def(d, _) if matches!(p.def(*d), Def::Fn(f) if f.name.ends_with("recordShapedNew")));
+    calls(func(&p, "main"))
+        .iter()
+        .filter(|(c, _)| shaped(c))
+        .count()
+}
+
+#[test]
+fn a_literal_whose_variable_gets_other_keys_keeps_its_map() {
+    // Written only by its own keys: shaped.
+    assert_eq!(
+        shaped_literals(
+            "const r: R = { a: 1, b: 2, c: 0 }; r.a = 3; r[\"b\"] = 4; console.log(r.a);"
+        ),
+        1
+    );
+    // Fewer than 3 keys: a map (a callee growing it would pay for the shape and the map).
+    assert_eq!(
+        shaped_literals("const r: R = { a: 1, b: 2 }; console.log(r.a);"),
+        0
+    );
+    for grow in [
+        "r.d = 3;",
+        "r[\"d\"] = 3;",
+        "r.d ??= 3;",
+        "delete r.a;",
+        "const k = \"a\"; r[k] = 3;",
+        "Object.assign(r, JSON.parse<R>(\"{}\"));",
+        "const f = () => { r.d = 3; }; f();",
+    ] {
+        let n = shaped_literals(&format!(
+            "const r: R = {{ a: 1, b: 2, c: 0 }}; {grow} console.log(r.a);"
+        ));
+        assert_eq!(n, 0, "{grow}");
+    }
+}
+
+/// A record of a type that isn't there gives that type's error where another record is expected,
+/// not a stack overflow (#5860).
+#[test]
+fn a_record_of_a_missing_type_reports_the_type() {
+    let take = "function take(values: Record<string, f64>): void {}";
+    for (decl, ty) in [
+        ("", "Record<string, Missing>"),
+        ("", "Record<string, Missing[]>"),
+        ("", "Record<string, Missing | null>"),
+        ("", "Record<string, Record<string, Missing>>"),
+        ("", "Record<string, Missing> | null"),
+        ("type M = Record<string, Missing>;", "M"),
+    ] {
+        for body in [
+            "take(many);",
+            "const x: Record<string, f64> = many; take(x);",
+            "take({ ...many });",
+            "const y = many as Record<string, f64>; take(y);",
+        ] {
+            let src = format!(
+                "{take} {decl} function f(many: {ty}): void {{ {body} }} function main() {{}}"
+            );
+            let errors = err_src(&src);
+            let missing = "cannot find type `Missing` in this scope";
+            assert_eq!(errors.matches(missing).count(), 1, "{src}: {errors}");
+        }
+    }
+    // Nothing follows from the one that is there.
+    let to = "function take(values: Record<string, Missing>): void {}
+        function f(many: Record<string, f64>): void { take(many); } function main() {}";
+    let errors = err_src(to);
+    assert_eq!(errors.matches("error:").count(), 1, "{errors}");
+}

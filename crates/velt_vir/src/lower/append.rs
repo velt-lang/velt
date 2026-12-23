@@ -170,7 +170,7 @@ impl FnLower<'_, '_> {
         if rest.len() > 1 && rest.iter().all(|p| !may_fail(p)) {
             let p = self.place_expr(place);
             let bp = self.addr(p);
-            self.push_parts(&bp, rest);
+            self.push_parts_onto(&bp, rest);
             return unit();
         }
         let element = matches!(place.kind, hir::ExprKind::Index { .. });
@@ -185,12 +185,18 @@ impl FnLower<'_, '_> {
             let p = self.place_expr(place);
             let bp = self.addr(p);
             for (part, v) in rest.iter().zip(values) {
-                self.push_part(&bp, part, v);
+                self.push_onto(&bp, part, v);
             }
             return unit();
         }
+        if let [Part::Text(s)] = rest {
+            // `s += "</div>"`: the literal pushed onto the target, inline when it can be.
+            let p = self.place_expr(place);
+            let bp = self.addr(p);
+            self.push_text_onto(&bp, s);
+            return unit();
+        }
         let text = match rest {
-            [Part::Text(s)] => self.str_lit(s),
             [Part::Str(e)] => self.expr(e),
             _ => self.build_parts(rest, ty),
         };
@@ -239,7 +245,7 @@ impl FnLower<'_, '_> {
                 // Formed again: the text may have replaced objects along the path. When it
                 // replaced the object the target lies in, the text goes to a string of its
                 // own, dropped with it.
-                let p = self.place_expr(place);
+                let p = self.place_after(pin.as_ref(), place, &mut VecDeque::new());
                 let (o, t) = (old.clone(), text.clone());
                 let write = |this: &mut Self, p: Place| {
                     let prev = this.copy_to_temp(Operand::Copy(p.clone()), STR);
@@ -285,11 +291,13 @@ impl FnLower<'_, '_> {
                 locals: true,
                 only: Some(*id),
                 memory: false,
+                converts: false,
             },
             _ => Later {
                 locals: false,
                 only: None,
                 memory: true,
+                converts: false,
             },
         };
         let values: Vec<_> = rest
@@ -310,13 +318,13 @@ impl FnLower<'_, '_> {
             self.mark_init(*id);
             let bp = self.addr(p);
             for (part, v) in rest.iter().zip(values) {
-                self.push_part(&bp, part, v);
+                self.push_onto(&bp, part, v);
             }
             return unit();
         }
         // Formed again: the text may have replaced objects along the path. When it replaced
         // the object the target lies in, the old value is dropped and the text goes nowhere.
-        let p = self.place_expr(place);
+        let p = self.place_after(pin.as_ref(), place, &mut VecDeque::new());
         let o = old.clone();
         let write = |this: &mut Self, p: Place| {
             let prev = this.copy_to_temp(Operand::Copy(p.clone()), STR);
@@ -324,7 +332,7 @@ impl FnLower<'_, '_> {
             this.drop_glue(Place::local(prev), ty);
             let bp = this.addr(p);
             for (part, v) in rest.iter().zip(values) {
-                this.push_part(&bp, part, v);
+                this.push_onto(&bp, part, v);
             }
         };
         let skip = |this: &mut Self| {
@@ -358,6 +366,27 @@ impl FnLower<'_, '_> {
             (K::Field { .. }, K::Global(_)) | (K::Global(_), K::Field { .. }) => false,
             (K::Global(d), K::Global(t)) => d == t,
             _ => true,
+        }
+    }
+
+    /// Append an evaluated part to the target string at `bp`: static text with
+    /// [`push_text_onto`](Self::push_text_onto) (inline when it can be), anything else as a
+    /// builder's part.
+    fn push_onto(&mut self, bp: &Operand, part: &Part, v: Option<Operand>) {
+        match part {
+            Part::Text(s) => self.push_text_onto(bp, s),
+            _ => self.push_part(bp, part, v),
+        }
+    }
+
+    /// Evaluate `parts` in order, appending each to the target string at `bp`
+    /// ([`push_onto`](Self::push_onto) for static text).
+    fn push_parts_onto(&mut self, bp: &Operand, parts: &[Part]) {
+        for p in parts {
+            match p {
+                Part::Text(s) => self.push_text_onto(bp, s),
+                _ => self.push_parts(bp, std::slice::from_ref(p)),
+            }
         }
     }
 

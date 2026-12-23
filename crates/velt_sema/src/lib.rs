@@ -36,6 +36,7 @@ mod added_define_fns;
 mod analysis;
 mod ctx_lookup;
 mod lib_dom_names;
+mod literal_ifaces_via_any;
 mod not_found_notes;
 mod reserved;
 pub(crate) use reserved::{reserved_key, reserved_key_message, reserved_prefixes};
@@ -77,6 +78,7 @@ pub mod effects;
 mod enum_keys;
 mod error_message;
 mod expansive_types;
+mod extra_keys;
 mod ffi_ptr;
 mod finalize;
 mod flow;
@@ -92,6 +94,7 @@ mod generic_fns;
 mod generic_override_sites;
 mod generic_spread;
 mod global_this;
+mod gpu;
 mod hand_back;
 #[cfg(test)]
 mod hasher_tests;
@@ -100,6 +103,7 @@ mod hook_calls;
 mod hooks;
 pub mod key_order;
 mod key_order_seen;
+mod key_order_shapes;
 mod lock_copies;
 mod never_made;
 mod shown_accessors;
@@ -165,11 +169,13 @@ mod overloads;
 mod ownership;
 mod par;
 mod param_copies;
+mod part_access;
 mod program;
 mod promise_copies;
 pub mod property_order;
 mod readonly;
 mod record_keys;
+pub mod record_traps;
 mod recursive_aliases;
 mod recursive_unions;
 mod replaced_holders;
@@ -182,6 +188,7 @@ mod script_tdz;
 mod solved_matches;
 mod source_module;
 mod source_scans;
+pub mod std_known;
 mod std_load;
 mod struct_tuples;
 mod suggest;
@@ -242,6 +249,8 @@ pub use throws::closure_site_defs;
 pub use timings::check_rounds;
 pub use units::{set_program_load, take_stubs_refused, units_kept_any, units_std_modules};
 pub use visit::rebase_detached_locals;
+
+pub(crate) use rounds::FN_SITE_ROUNDS;
 
 mod sema_stack;
 pub(crate) use sema_stack::{
@@ -477,12 +486,11 @@ fn check_renaming(
     let stage = std::cell::Cell::new(units::Stage::Both);
     // std's modules first, which std's unit is checked over alone, then the app's.
     let mut order = (opts.units && units::stage2()).then(|| units::Order::of(modules, root));
+    let found = [null_proto, record_accessors, ctor_reads, gen_throw];
     // Where std's unit is kept on disk, when it is (`units::disk`): not for a program that
     // changes what std's stage makes of std.
     let disk = (order.as_ref())
-        .and_then(|_| {
-            units::disk::path(opts, [null_proto, record_accessors, ctor_reads, gen_throw])
-        })
+        .and_then(|_| units::disk::path(opts, found))
         .filter(|_| {
             !units::disk::shaped_by_program(input, &brands, &global_ns, std_facts.as_ref())
         });
@@ -505,7 +513,7 @@ fn check_renaming(
         cx.wasm32 = opts.wasm32;
         cx.lazy.jit = opts.jit;
         cx.lazy.check_only = opts.check_only;
-        cx.loads = loads;
+        std_known::install(cx, loads, opts, (input, &brands, &global_ns, found));
         generating::install(cx, gen, generator.as_ref());
         cx.stack_budget = stack_budget;
         // A check that keeps itself records its bodies, for the kept check to check them again.
@@ -660,6 +668,7 @@ fn check_renaming(
         freezable::assume(&mut cx, &assumed.borrow().frozen);
         let a = assumed.borrow();
         never_made::assume(&mut cx, &a.made_ifaces, a.made_off);
+        body::kept_literals::assume(&mut cx, &a.kept_literals);
         drop(a);
         if let (true, Some(o), units::Stage::Std) = (fresh, &order, stage.get()) {
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));
@@ -772,20 +781,6 @@ fn check_renaming(
         Default::default(),
     )
 }
-
-/// How many times at most a program is checked again for the error types of function types
-/// written without `throws`. The sets are propagated within one check's inference, so one more
-/// check is usually enough (a `catch` that rethrows its variable throws what its `try` body's
-/// sources throw in that inference, `body::expr::errors`, so a chain of such closures needs no
-/// check per closure); another one is needed when the sets change what a check infers from them
-/// before inference (an async function's rejection type, a `catch` variable narrowed by its
-/// type).
-pub(crate) const FN_SITE_ROUNDS: usize = 8;
-
-/// Rounds of checking that add families of union views (`union_views`): one per family a
-/// view is first made of in a `<view>` arm (converting a view to a wider union) at most; after
-/// the last, a use without an arm is an error.
-pub(crate) const VIEW_ROUNDS: usize = 4;
 
 pub(crate) use analysis::{
     analyze, analyze_after_phase, analyze_bodies, demanded, error_count, retry_sharing,

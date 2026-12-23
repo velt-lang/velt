@@ -149,10 +149,11 @@ function callSignatureSet(t: Type): boolean {
 }
 
 /**
- * The first part of type `id` without a JSON form (`stack`: the types being looked at, so
- * recursive types end), or -1.
+ * The first part of type `id` without a JSON form (`seen`: the types looked at), or -1. A type is
+ * looked at once, however many types refer to it: one seen before was fine or holds this one,
+ * and the search ends at the first that isn't (#5597).
  */
-function unwritable(model: Model, id: i64, stack: i64[]): i64 {
+function unwritable(model: Model, id: i64, seen: i64[]): i64 {
   const t = model.type(id);
   const k = t.kind;
   if (
@@ -169,7 +170,7 @@ function unwritable(model: Model, id: i64, stack: i64[]): i64 {
   ) {
     return -1;
   }
-  if (stack.includes(id) || t.dynamic) {
+  if (seen.includes(id) || t.dynamic) {
     return -1;
   }
   if (k == "opaque" && t.qualifiedName == "std/prelude/json/json_value::JsonValue") {
@@ -180,7 +181,7 @@ function unwritable(model: Model, id: i64, stack: i64[]): i64 {
     return -1;
   }
   if (k == "array" || k == "option") {
-    return unwritable(model, t.args[0], stack);
+    return unwritable(model, t.args[0], seen);
   }
   if (k == "shared") {
     // Read in place like the `T` it holds: not a `shared` 64-bit integer (its atomics may be
@@ -190,21 +191,21 @@ function unwritable(model: Model, id: i64, stack: i64[]): i64 {
     if (e.kind == "number" && (r == "i64" || r == "u64" || r == "isize" || r == "usize")) {
       return id;
     }
-    return unwritable(model, t.args[0], stack);
+    return unwritable(model, t.args[0], seen);
   }
-  stack.push(id);
+  seen.push(id);
   let bad: i64 = -1;
   if (k == "tuple") {
-    bad = first(model, t.args, stack);
+    bad = first(model, t.args, seen);
   } else if (k == "union") {
-    bad = first(model, t.arms, stack);
+    bad = first(model, t.arms, seen);
   } else if (k == "record") {
-    bad = unwritable(model, t.args[1], stack);
+    bad = unwritable(model, t.args[1], seen);
   } else if (k == "object" || k == "struct" || k == "class" || k == "opaque") {
     // A class with `toJSON()` is written as what it returns (std's `URL` too).
     const m = toJsonMethod(t);
     if (m >= 0) {
-      bad = unwritable(model, t.methods[m].ret, stack);
+      bad = unwritable(model, t.methods[m].ret, seen);
     } else if (privateField(model, t).length > 0 || k == "opaque") {
       bad = id;
     } else {
@@ -213,7 +214,7 @@ function unwritable(model: Model, id: i64, stack: i64[]): i64 {
         if (f.isEsPrivate || f.via >= 0 || collectionState(model, t, f)) {
           continue;
         }
-        bad = unwritable(model, f.type, stack);
+        bad = unwritable(model, f.type, seen);
         if (bad >= 0) {
           break;
         }
@@ -222,13 +223,12 @@ function unwritable(model: Model, id: i64, stack: i64[]): i64 {
   } else {
     bad = id;
   }
-  stack.pop();
   return bad;
 }
 
-function first(model: Model, ids: i64[], stack: i64[]): i64 {
+function first(model: Model, ids: i64[], seen: i64[]): i64 {
   for (const a of ids) {
-    const bad = unwritable(model, a, stack);
+    const bad = unwritable(model, a, seen);
     if (bad >= 0) {
       return bad;
     }

@@ -344,8 +344,8 @@ pub fn split_top(s: &str) -> Vec<String> {
 /// linked into the module through `VELT_LINKER`, a script running the Rust toolchain's lld with
 /// it. `wasm32-unknown-unknown` has no flavor: its JS host links only the wasi-libc functions
 /// that import nothing (velt_vir lower/c_call.rs `JS_HOST_C`), none of which takes a struct.
-/// Without wasmtime the test is skipped, but with `VELT_ABI_WASM=1` (ci.yml's c-headers job)
-/// that fails. `name`: the work directory.
+/// Without wasmtime tests/missing_tool decides, but with `VELT_ABI_WASM=1` (ci.yml's c-headers job)
+/// the test always fails. `name`: the work directory.
 #[cfg(unix)]
 // Not every test sharing this module runs on wasm32.
 #[allow(dead_code)]

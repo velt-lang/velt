@@ -25,6 +25,7 @@ use super::any_glue::OBJECT_PROTO;
 use super::any_has_builtin::{FN_OWN_UNKNOWN, FN_PROTO_NAMES};
 use super::any_member::{SLOT_APPLY, ST_OK, ST_UNSUPPORTED};
 use super::any_set::ST_FN_READ_ONLY;
+use super::app_fn_values::{CHANGED_READ, ST_FN_CHANGED};
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower, ScopeKind};
@@ -34,7 +35,7 @@ impl FnLower<'_, '_> {
     /// Is `ty` a function type whose values may carry properties (a program with writes
     /// through `any`)?
     pub(super) fn fn_props(&self, ty: TyId) -> bool {
-        self.cx.boxing.any_writes
+        self.cx.boxing.any_writes.get()
             && matches!(self.cx.kind(ty), TyKind::FnPtr { .. } | TyKind::Closure(_))
     }
 
@@ -63,7 +64,7 @@ impl FnLower<'_, '_> {
             .contains(velt_common::std_hooks::hook_index::fn_props_exit);
         let live = demanded && self.cx.std_hook_live(name).is_some();
         let js = super::host::js_host(&self.cx.target);
-        if live && !js && (self.cx.boxing.any_writes || self.cx.fn_identity()) {
+        if live && !js && (self.cx.boxing.any_writes.get() || self.cx.fn_identity()) {
             self.fn_props_scoped(|lw| {
                 hooks::fn_props_exit(lw, Construct::FnProps).emit(lw);
             });
@@ -129,12 +130,14 @@ impl FnLower<'_, '_> {
 
     /// Look property `key` up: the current block becomes the one where it is present, with the
     /// function's environment (as a `u64`) and the property's index; returns the block where it
-    /// is not.
+    /// is not. `changed` ends the block where a worker's copy of the property is out of date
+    /// (app_fn_values.rs).
     fn fn_prop_find(
         &mut self,
         data: vir::Local,
         key: vir::Local,
         ty: TyId,
+        changed: impl FnOnce(&mut Self),
     ) -> ((Operand, Operand), BlockId) {
         let env = self.fn_env(data, ty);
         let (has_env, found, absent) = (self.new_block(), self.new_block(), self.new_block());
@@ -155,6 +158,15 @@ impl FnLower<'_, '_> {
         let found_it = self.rvalue_temp(Ty::Bool, Rvalue::Binary(vir::BinOp::Ne, i.clone(), none));
         self.branch(found_it, found, absent);
         self.switch_to(found);
+        if self.installs_values() {
+            let old = Rvalue::Binary(vir::BinOp::Eq, i.clone(), cint(-2, Ty::I64));
+            let old = self.rvalue_temp(Ty::Bool, old);
+            let (yes, no) = (self.new_block(), self.new_block());
+            self.branch(old, yes, no);
+            self.switch_to(yes);
+            changed(self);
+            self.switch_to(no);
+        }
         ((env, i), absent)
     }
 
@@ -166,7 +178,8 @@ impl FnLower<'_, '_> {
 
     /// The `AnyGet` slot body of a function type: its property `key`, else `undefined`.
     pub(super) fn fn_prop_get(&mut self, data: vir::Local, key: vir::Local, out: &Place, ty: TyId) {
-        let (p, absent) = self.fn_prop_find(data, key, ty);
+        let changed = |lw: &mut Self| lw.ret_status(ST_FN_CHANGED);
+        let (p, absent) = self.fn_prop_find(data, key, ty, changed);
         let v = self.fn_prop_value(p);
         self.store(out.clone(), v);
         self.ret_status(ST_OK);
@@ -189,7 +202,8 @@ impl FnLower<'_, '_> {
         (data, key, argv, argc, out): (vir::Local, vir::Local, vir::Local, vir::Local, vir::Local),
         ty: TyId,
     ) {
-        let (p, absent) = self.fn_prop_find(data, key, ty);
+        let changed = |lw: &mut Self| lw.ret_status(ST_FN_CHANGED);
+        let (p, absent) = self.fn_prop_find(data, key, ty, changed);
         let v = self.fn_prop_value(p);
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
@@ -224,7 +238,7 @@ impl FnLower<'_, '_> {
         let vp = self.any_value_place(data, ty);
         self.fn_identity_into(&vp);
         // A wrapper's properties are those of the function it wraps (closure/fn_wrappers.rs).
-        let vp = match self.cx.boxing.fn_wrappers {
+        let vp = match self.cx.boxing.fn_wrappers.get() {
             true => {
                 let root = self.fn_root(&vp);
                 self.fn_identity_into(&root);
@@ -249,7 +263,7 @@ impl FnLower<'_, '_> {
                 .emit(lw)
                 .op()
         });
-        // std's status 1-3 is the slot's `ST_FN_READ_ONLY` and the two after it.
+        // std's status 1-4 is the slot's `ST_FN_READ_ONLY` and the three after it.
         let st = self.rvalue_temp(Ty::I64, Rvalue::Use(st));
         let done = self.rvalue_temp(
             Ty::Bool,
@@ -279,13 +293,19 @@ impl FnLower<'_, '_> {
         yes: i128,
         no: i128,
     ) {
-        let (_, absent) = self.fn_prop_find(data, key, ty);
+        // `in` answers a `bool`, with nothing its caller would catch.
+        let (_, absent) = self.fn_prop_find(data, key, ty, |lw| {
+            let k = Operand::Copy(Place::local(key));
+            let (before, after) = CHANGED_READ;
+            lw.panic_with_key(&format!("TypeError: {before}"), &k, after);
+            lw.terminate(Terminator::Unreachable);
+        });
         self.ret_status(yes);
         self.switch_to(absent);
-        self.has_names(key, FN_PROTO_NAMES, yes);
+        self.has_known(key, FN_PROTO_NAMES);
         // A declared function's own `prototype` or an arrow's none: not known here.
         self.has_names(key, FN_OWN_UNKNOWN, super::any_has::HAS_UNSUPPORTED);
-        self.has_names(key, &OBJECT_PROTO, yes);
+        self.has_known(key, &OBJECT_PROTO);
         self.ret_status(no);
     }
 

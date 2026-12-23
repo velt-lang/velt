@@ -146,7 +146,7 @@ impl FnCx<'_, '_> {
     /// May a call assign variable `name`: a module variable (or an import of one), which any
     /// function may assign, or a local some closure assigns (by name, `Frame::closure_assigned`,
     /// in the function declaring it)?
-    fn assigned_by_calls(&self, name: &str) -> bool {
+    pub(crate) fn assigned_by_calls(&self, name: &str) -> bool {
         std::iter::once(&self.f)
             .chain(self.outer.iter().rev())
             .find(|f| super::locals::frame_lookup(f, name).is_some())
@@ -209,16 +209,64 @@ impl FnCx<'_, '_> {
             c_const: false,
             c_global: None,
         };
-        let inner = vec![
-            syn.expr_stmt(step),
-            end,
+        let mut inner = self.record_step(syn, (&walk, &keys), &rec, vec![syn.expr_stmt(step), end]);
+        inner.extend([
             syn.stmt(ast::StmtKind::Var(key)),
             syn.stmt(ast::StmtKind::Block(body.clone())),
-        ];
+        ]);
         syn.stmt(ast::StmtKind::While {
             cond: syn.expr(E::Lit(ast::Lit::Bool(true))),
             body: syn.block(inner),
         })
+    }
+
+    /// The walk's step `plain`; where the traps of a proxy the record `rec` views may throw
+    /// (`proxy_record_errors.rs`), a walk over a list of the keys steps by the hook that throws
+    /// what they throw:
+    ///
+    /// ```text
+    /// if (w.listed) { w = { ...w, i: step(r, keys, w.i) }; if (w.i == 0) break; } else { plain }
+    /// ```
+    fn record_step(
+        &mut self,
+        syn: &Synth,
+        (walk, keys): (&str, &str),
+        rec: &ast::Expr,
+        plain: Vec<ast::Stmt>,
+    ) -> Vec<ast::Stmt> {
+        let Some(t) = self.trial_type(rec) else {
+            return plain;
+        };
+        let at = || syn.member(syn.name(walk), "i");
+        // The program's code reads std's integers as numbers.
+        let index = |e: ast::Expr| {
+            syn.expr(E::Cast {
+                expr: Box::new(e),
+                ty: syn.named_type("usize"),
+            })
+        };
+        let args = (rec, syn.name(keys), index(at()));
+        let Some(step) = self.record_trap_step(t, args, syn.at) else {
+            return plain;
+        };
+        let step = syn.expr(E::Assign {
+            op: None,
+            target: Box::new(syn.name(walk)),
+            value: Box::new(syn.expr(E::Object(vec![
+                ast::ObjectProp::Spread(syn.name(walk)),
+                ast::ObjectProp::KeyValue(syn.ident("i"), index(step)),
+            ]))),
+        });
+        let end = syn.stmt(ast::StmtKind::If {
+            cond: syn.binary(ast::BinaryOp::Eq, at(), syn.int(0)),
+            then: syn.block(vec![syn.stmt(ast::StmtKind::Break(None))]),
+            els: None,
+        });
+        vec![syn.stmt(ast::StmtKind::If {
+            cond: syn.member(syn.name(walk), "listed"),
+            then: syn.block(vec![syn.expr_stmt(step), end]),
+            els: Some(Box::new(syn.stmt(ast::StmtKind::Block(syn.block(plain))))),
+        })]
     }
 }
 
