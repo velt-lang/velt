@@ -605,6 +605,7 @@ impl FnCx<'_, '_> {
             },
         };
         let d = self.expr(rhs, Some(hint), Want::Move);
+        let d = self.any_right(payload, d, rhs);
         self.nullish_match(s, (l, mode), payload, d, exp, span)
     }
 
@@ -709,7 +710,10 @@ impl FnCx<'_, '_> {
         payload: TyId,
         exp: Option<TyId>,
     ) -> (hir::Expr, hir::Expr, TyId) {
-        let (v, d, joined) = self.any_join(v, d, exp);
+        let (v, d, joined) = match self.any_default_join(v, d) {
+            (v, d, None) => self.any_join(v, d, exp),
+            joined => joined,
+        };
         if let Some(ty) = joined {
             return (v, d, ty);
         }
