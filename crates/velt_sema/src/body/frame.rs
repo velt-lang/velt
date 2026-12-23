@@ -257,6 +257,10 @@ pub(crate) struct Frame {
     /// How many members and elements were read through `any` (`catch_any`).
     pub any_reads: u32,
     pub uncaught: Vec<ThrowSrc>,
+    /// An `any` converted to an integer type here keeps its number or stops, as a write through
+    /// `any` does, instead of cutting it: set while the arguments of a `new` through `any` are
+    /// checked (`expr/ctor_any.rs`). A parameter's default is checked in a frame of its own.
+    pub keep_ints: bool,
     /// `super(...)` is allowed here: a root-level statement of a constructor that is the call
     /// itself, before any other `super(...)` (`stmt` sets it; the call takes it).
     pub super_ok: bool,
@@ -457,6 +461,7 @@ impl Frame {
             cast_faults: 0,
             any_reads: 0,
             uncaught: vec![],
+            keep_ints: false,
             super_ok: false,
             super_called: false,
             super_sites: vec![],

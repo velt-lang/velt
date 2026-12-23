@@ -44,6 +44,15 @@ export declare function holdsDynamic<T>(probe: T): bool;
 export declare function anyToPrimitive(value: any, hint: string, at: string): any;
 
 /**
+ * `value as T` where a number converted to an integer type `T` (or `T | null`) is kept or stops
+ * the program, as a write through `any` keeps it: `2.5` or `300` for a `u8` is a `TypeError`,
+ * never cut to an integer (`-0` is `0`). `kept` must be the literal `true`. Other types convert
+ * as `as` does.
+ */
+@intrinsic
+export declare function anyToKept<T>(value: any, kept: bool): T;
+
+/**
  * A constant, and an `if` lowers only the branch it takes: can the program call the array method
  * `name`, a string literal, through `any`? True when it is called by name, when a method is called
  * by a computed name, or when the program can hold a method under another name. A program pays for
