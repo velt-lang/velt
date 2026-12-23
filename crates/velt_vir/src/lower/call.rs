@@ -43,7 +43,7 @@ impl FnLower<'_, '_> {
                     }
                     // A `TypeError` of `Proxy` or `Reflect` a `catch` here takes
                     // (fault_variants.rs).
-                    if let Some(v) = self.fault_variant_call(*def, &f.name, args) {
+                    if let Some(v) = self.fault_variant_call(*def, &targs, &f.name, args) {
                         return v;
                     }
                     let v = self.call_def(*def, targs, vec![], args);
@@ -209,6 +209,7 @@ impl FnLower<'_, '_> {
         let throws = throws.map(|e| self.cx.subst(e, &targs));
         let throws = self.cx.error_ty(throws);
         let view_sort = self.view_sort_branch(def, &targs, &argv);
+        let routed = self.record_routed(def, &modes, args, &argv, ret);
         let callee = vir::Callee::Func(fid);
         // A frozen write's error, `ToString`'s or `JSON.stringify`'s, outside typed throw sets
         // (frozen_mark.rs): the call's own, not its arguments'.
@@ -218,6 +219,7 @@ impl FnLower<'_, '_> {
             true => self.frozen_fault(|lw| lw.finish_call(callee, argv, ret, throws)),
             false => self.finish_call(callee, argv, ret, throws),
         };
+        let r = self.record_routed_join(routed, r, ret);
         if let Some(join) = view_sort {
             self.goto(join);
             self.switch_to(join);
