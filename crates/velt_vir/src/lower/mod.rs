@@ -154,6 +154,7 @@ mod foreign;
 mod frame_envs;
 mod keep_pretest;
 mod known_calls;
+mod lent_read;
 mod lent_variant;
 mod loop_element;
 mod lower_profile;
@@ -164,6 +165,7 @@ mod never_receiver;
 mod ptr_memory;
 mod raw_memory;
 mod sched;
+mod scope_stores;
 mod slot;
 mod state;
 use state::{DropEntry, LInfo, LState, Scope, ScopeKind};
@@ -396,6 +398,8 @@ struct FnLower<'c, 'h> {
     unset_exempt: Option<velt_common::Span>,
     /// The locals this function's code may change (frozen.rs `changed_locals`), once asked.
     changed: Option<FxHashSet<LocalId>>,
+    /// What the scopes of the variables that read a field write (scope_stores.rs), once asked.
+    scope_stores: Option<scope_stores::ScopeStores>,
     /// Function params of a `Work::Frozen` instance given closure literals: their code
     /// (frozen.rs `KnownFn`).
     known_fns: FxHashMap<LocalId, frozen::KnownFn>,

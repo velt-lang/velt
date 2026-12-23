@@ -35,6 +35,9 @@ pub(super) struct FieldWrites {
     names: FxHashSet<String>,
     /// An element of a tuple is written.
     tuples: bool,
+    /// The fields whose only change is a move out of them, which other names of the object never
+    /// see: it is a share where the object is counted. By name, for any type.
+    moved: FxHashSet<String>,
     /// A write the scan cannot name: any field of a type with an assigned field may change.
     keyed: bool,
     /// Fields constructors write once others may see the object (ctor_writes.rs).
@@ -68,6 +71,10 @@ pub(super) struct Scan {
     classes: Vec<(DefId, String)>,
     plain: Vec<String>,
     pub(super) names: Vec<String>,
+    /// The names of the fields moved from rather than given another value.
+    pub(super) moved: Vec<String>,
+    /// The place being marked is moved from.
+    moving: bool,
     pub(super) tuples: bool,
     pub(super) keyed: bool,
     /// It calls a closure whose body is known.
@@ -86,6 +93,8 @@ pub(super) struct Scan {
     pub(super) atomics: Option<bool>,
     /// `this` in a constructor: a write of a field of it is the field's first value.
     ctor_this: Option<hir::LocalId>,
+    /// How many more expressions are looked at, when that is limited (scope_stores.rs).
+    pub(super) budget: Option<u32>,
 }
 
 impl Scan {
@@ -107,6 +116,16 @@ impl Scan {
 impl<'h> Cx<'h> {
     /// Does some code write field `index` of a value of type `base` after it was made?
     pub(super) fn field_written(&mut self, base: TyId, index: u32) -> bool {
+        self.field_written_as(base, index, true)
+    }
+
+    /// Does some code give field `index` of a value of type `base` another value after it was
+    /// made? A move out of the field is none ([`FieldWrites::moved`]); a tuple's count.
+    pub(super) fn field_assigned(&mut self, base: TyId, index: u32) -> bool {
+        self.field_written_as(base, index, false)
+    }
+
+    fn field_written_as(&mut self, base: TyId, index: u32, moves: bool) -> bool {
         if self.boxing.any_writes.get() || self.has_proxies() {
             return true;
         }
@@ -128,6 +147,9 @@ impl<'h> Cx<'h> {
                 let Some((root, name)) = self.field_root(d, index) else {
                     return true;
                 };
+                if moves && w.moved.contains(name) {
+                    return true;
+                }
                 match a.kind {
                     AdtKind::Class => {
                         w.plain.contains(name) || w.classes.contains(&(root, name.to_string()))
@@ -247,6 +269,7 @@ impl<'h> Cx<'h> {
             out.classes.extend(s.classes);
             out.plain.extend(s.plain);
             out.names.extend(s.names);
+            out.moved.extend(s.moved);
             out.tuples |= s.tuples;
             out.keyed |= s.keyed;
         }
@@ -349,10 +372,20 @@ impl<'h> Cx<'h> {
     }
 
     pub(super) fn scan_block(&mut self, b: &hir::Block, s: &mut Scan) {
-        for st in &b.stmts {
+        self.scan_rest(&b.stmts, b.value.as_deref(), s);
+    }
+
+    /// The statements `stmts` and the value `value` after them.
+    pub(super) fn scan_rest(
+        &mut self,
+        stmts: &[hir::Stmt],
+        value: Option<&hir::Expr>,
+        s: &mut Scan,
+    ) {
+        for st in stmts {
             self.scan_stmt(st, s);
         }
-        if let Some(e) = &b.value {
+        if let Some(e) = value {
             self.scan_expr(e, s);
         }
     }
@@ -403,6 +436,13 @@ impl<'h> Cx<'h> {
     }
 
     pub(super) fn scan_expr(&mut self, e: &hir::Expr, s: &mut Scan) {
+        if let Some(left) = &mut s.budget {
+            *left = left.saturating_sub(1);
+            s.opaque |= *left == 0;
+            if s.opaque {
+                return;
+            }
+        }
         if s.drops && !s.opaque {
             let t = self.subst(e.ty, &s.targs);
             s.opaque = self.drops_dispose(t);
@@ -412,6 +452,11 @@ impl<'h> Cx<'h> {
         }
         match &e.kind {
             K::Assign { place, value } | K::CompoundAssign { place, value, .. } => {
+                // The value the place held is dropped.
+                if s.drops && !s.opaque {
+                    let t = self.subst(place.ty, &s.targs);
+                    s.opaque = self.drops_dispose(t);
+                }
                 self.scan_place(place, s);
                 self.scan_expr(value, s);
                 return;
@@ -420,15 +465,30 @@ impl<'h> Cx<'h> {
             K::Field {
                 base,
                 index,
-                mode: hir::UseMode::BorrowMut | hir::UseMode::Move,
-            } => self.mark_field(base.ty, *index, s),
-            K::UnwrapSome(base, hir::UseMode::BorrowMut | hir::UseMode::Move)
+                mode: mode @ (hir::UseMode::BorrowMut | hir::UseMode::Move),
+            } => {
+                s.moving = *mode == hir::UseMode::Move;
+                self.mark_field(base.ty, *index, s);
+                s.moving = false;
+            }
+            K::UnwrapSome(base, mode @ (hir::UseMode::BorrowMut | hir::UseMode::Move))
             | K::UnwrapVariant {
                 expr: base,
-                mode: hir::UseMode::BorrowMut | hir::UseMode::Move,
+                mode: mode @ (hir::UseMode::BorrowMut | hir::UseMode::Move),
                 ..
-            } => self.scan_place(base, s),
-            K::New { .. } | K::Await(_) => s.opaque = true,
+            } => {
+                s.moving = *mode == hir::UseMode::Move;
+                self.scan_place(base, s);
+                s.moving = false;
+            }
+            K::Await(_) => s.opaque = true,
+            K::New { .. } if s.drops => {
+                self.scan_new(e.ty, s);
+                if let K::New { args, .. } = &e.kind {
+                    return args.iter().for_each(|x| self.scan_expr(x, s));
+                }
+            }
+            K::New { .. } => s.opaque = true,
             K::Call { callee, args } => match callee {
                 Callee::Def(def, t) => {
                     let targs = t.iter().map(|&x| self.subst(x, &s.targs)).collect();
@@ -469,12 +529,60 @@ impl<'h> Cx<'h> {
                         .all(|a| self.holds_text_or_number(a.ty, &s.targs)) => {}
                 // On the word of a number.
                 Callee::Intrinsic(i) if s.drops && self.number_atomic(*i, args, &s.targs) => {}
+                // Two objects (or null) are compared by address.
+                Callee::Intrinsic(hir::Intrinsic::Same)
+                    if s.drops && args.iter().all(|a| self.holds_object(a.ty, &s.targs)) => {}
                 Callee::Intrinsic(i) => s.opaque |= !runs_nothing(*i),
                 _ => s.opaque = true,
             },
             _ => {}
         }
         children(e, &mut |x| self.scan_expr(x, s));
+    }
+
+    /// `new C(…)`: the constructor and the first values of the fields of `C` and its base classes.
+    /// A generic class's are given up on.
+    fn scan_new(&mut self, t: TyId, s: &mut Scan) {
+        let ty = self.subst(t, &s.targs);
+        let hir = self.hir;
+        let outer = std::mem::take(&mut s.targs);
+        let mut at = Some(ty);
+        while let Some(c) = at {
+            let def = match self.raw_kind(c) {
+                TyKind::Adt(d, args) if args.is_empty() => Some(hir.def(*d)),
+                _ => None,
+            };
+            let Some(hir::Def::Adt(a)) = def else {
+                s.opaque = true;
+                break;
+            };
+            let inits = a.inherited_inits.iter().map(|i| &i.init);
+            let first = a.fields.iter().filter_map(|f| f.default.as_ref());
+            first.chain(inits).for_each(|e| self.scan_expr(e, s));
+            if let (true, Some(def)) = (c == ty, a.ctor) {
+                let targs = self.ctor_type_args(def, ty);
+                // A function it is given may be any.
+                s.calls.push(Called {
+                    def,
+                    targs,
+                    fns: vec![],
+                });
+            }
+            at = a.base;
+        }
+        s.targs = outer;
+    }
+
+    /// Is a value of type `t` an object of a class or an object type, an array, or one of them or
+    /// nothing?
+    fn holds_object(&mut self, t: TyId, targs: &[TyId]) -> bool {
+        let t = self.subst(t, targs);
+        match self.kind(t) {
+            TyKind::Array(_) => true,
+            TyKind::Adt(d, _) => matches!(self.hir.def(d), hir::Def::Adt(_)),
+            TyKind::Option(x, _) => self.holds_object(x, &[]),
+            _ => false,
+        }
     }
 
     /// Is a value of type `t` a string, a number or a boolean, or one of them or nothing?
@@ -503,7 +611,9 @@ impl<'h> Cx<'h> {
                 self.scan_place(base, s);
             }
             K::Index { base, index, .. } => {
+                let moving = std::mem::take(&mut s.moving);
                 self.scan_expr(index, s);
+                s.moving = moving;
                 self.scan_place(base, s);
             }
             K::UnwrapSome(base, _)
@@ -512,7 +622,10 @@ impl<'h> Cx<'h> {
             | K::Upcast(base)
             | K::Cast(base) => self.scan_place(base, s),
             K::Local(..) => {}
-            _ => self.scan_expr(p, s),
+            _ => {
+                s.moving = false;
+                self.scan_expr(p, s)
+            }
         }
     }
 
@@ -528,6 +641,9 @@ impl<'h> Cx<'h> {
                     return;
                 };
                 let name = name.to_string();
+                if s.moving {
+                    return s.moved.push(name);
+                }
                 match self.hir.def(d) {
                     hir::Def::Adt(a) if a.kind == AdtKind::Class => {
                         s.classes.push((root, name.clone()))
