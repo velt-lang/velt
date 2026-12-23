@@ -67,6 +67,9 @@ impl Builder<'_, '_> {
             S::Let { local, init } => self.declare(*local, init.as_ref(), s.span),
             S::LetPat { pat, init } => self.declare_parts(pat, init),
             S::Expr(e) => self.value_stmt(e),
+            S::Return(_) if self.f.targets.iter().any(|t| t.split) => {
+                Err(self.leaves_split("return", s.span))
+            }
             S::Return(e) => {
                 let e = match e {
                     Some(e) => Some(self.expr(e)?.e),
@@ -115,8 +118,16 @@ impl Builder<'_, '_> {
                 let Some(k) = self.target(l.as_deref(), false) else {
                     return Err(self.outer("leaves", s.span));
                 };
+                if self.f.targets[k].split {
+                    return Err(self.leaves_split("break", s.span));
+                }
                 self.f.targets[k].broken = true;
                 self.emit(StmtKind::Break);
+                Ok(())
+            }
+            S::Continue(l) if self.ends_run(l.as_deref()) => {
+                self.f.returns += 1;
+                self.emit(StmtKind::Return(None));
                 Ok(())
             }
             S::Continue(l) => {
@@ -135,6 +146,16 @@ impl Builder<'_, '_> {
         let k = (self.f.targets.iter()).rposition(|t| t.is_loop || !is_continue)?;
         let named = |l: &str| self.f.targets[k].label.as_deref() == Some(l);
         label.is_none_or(named).then_some(k)
+    }
+
+    /// Does `continue` (to `label`) go on with the next run?
+    fn ends_run(&self, label: Option<&str>) -> bool {
+        let mut loops = self.f.targets.iter().rev().filter(|t| t.is_loop);
+        let to = match label {
+            Some(l) => loops.find(|t| t.label.as_deref() == Some(l)),
+            None => loops.next(),
+        };
+        to.is_some_and(|t| t.split)
     }
 
     fn outer(&mut self, does: &str, span: Span) -> Reported {
@@ -156,10 +177,17 @@ impl Builder<'_, '_> {
                 }),
             );
         }
+        // Its array, held while an index that calls something is evaluated.
+        if let ("<object>", Some(e), true) = (local.name.as_str(), init, self.is_array(local.ty)) {
+            let array = self.array(e)?;
+            self.f.slots.insert(l, Slot::Array(array));
+            return Ok(());
+        }
         // An index evaluated once for a place that is read and written: `ns[f(k)] <<= 1`.
         if let ("<index>", Some(e)) = (local.name.as_str(), init) {
             let i = self.index_value(e)?;
             let v = self.var("", i.ty, false, i.known);
+            self.is_line(v, &i.e);
             self.emit(StmtKind::Let(v, Some(i.e)));
             self.f.slots.insert(l, Slot::Var(v));
             return Ok(());
@@ -175,6 +203,9 @@ impl Builder<'_, '_> {
         let known = init.as_ref().and_then(|v| v.known);
         let mutable = local.mutable || init.is_none();
         let v = self.var(&local.name, ty, mutable, known);
+        if let Some(e) = init.as_ref().filter(|_| !mutable) {
+            self.is_line(v, &e.e);
+        }
         self.emit(StmtKind::Let(v, init.map(|v| v.e)));
         self.f.slots.insert(l, Slot::Var(v));
         Ok(())
@@ -186,6 +217,7 @@ impl Builder<'_, '_> {
         let made_up = local.name.starts_with(['<', '#']);
         match (self.cx.ty.kind(t), init) {
             (TyKind::Error, _) => Reported,
+            (TyKind::Float(FloatTy::F64), Some(i)) if self.uses_wide_run(i) => self.refuse_value(i),
             (TyKind::Float(FloatTy::F64), init) if !made_up => {
                 let name = &local.name;
                 let word = if local.mutable { "let" } else { "const" };
@@ -271,6 +303,7 @@ impl Builder<'_, '_> {
                     label: None,
                     is_loop: false,
                     broken: false,
+                    split: false,
                 });
                 let done = self.switch(scrutinee, arms);
                 self.f.targets.pop();
@@ -292,7 +325,11 @@ impl Builder<'_, '_> {
     fn place(&mut self, p: &hir::Expr) -> R<Place> {
         match &p.kind {
             H::Local(l, _) => match self.f.slots.get(l) {
-                Some(Slot::Var(v)) => Ok(Place::Var(*v)),
+                Some(Slot::Var(v)) => {
+                    let v = *v;
+                    self.assigned_in_run(v, p.span)?;
+                    Ok(Place::Var(v))
+                }
                 Some(Slot::Bad) => Err(Reported),
                 _ => Err(self.refuse_value(p)),
             },
@@ -303,6 +340,7 @@ impl Builder<'_, '_> {
                     return Err(self.refuse("writes to a constant", p.span));
                 };
                 self.f.writes = true;
+                self.touch(array, &index.e, true, p.span);
                 Ok(Place::Elem(b, index.e))
             }
             H::Global(d) => {
@@ -387,6 +425,7 @@ impl Builder<'_, '_> {
             label,
             is_loop: true,
             broken: false,
+            split: false,
         });
         let body = self.block(body);
         let step = match step {
@@ -447,10 +486,12 @@ impl Builder<'_, '_> {
         let x = self.var(&local.name, ty, local.mutable, None);
         self.f.slots.insert(l, Slot::Var(x));
         let elem = Expr::Elem(array, Box::new(Expr::Var(k)));
+        self.touch(array, &Expr::Var(k), false, iter.span);
         self.f.targets.push(Target {
             label,
             is_loop: true,
             broken: false,
+            split: false,
         });
         let made = self.block(body);
         self.f.targets.pop();
@@ -483,6 +524,7 @@ impl Builder<'_, '_> {
             label: Some(label.to_string()),
             is_loop: false,
             broken: false,
+            split: false,
         });
         let mut done = Ok(());
         for s in dispatch {
@@ -592,7 +634,7 @@ impl Builder<'_, '_> {
 
 /// Is `while (true) { dispatch; last }` with `label` what sema makes of a `switch` (hir_encodings.md
 /// "switch")?
-fn is_switch(
+pub(super) fn is_switch(
     label: &str,
     last: &hir::Stmt,
     dispatch: &[hir::Stmt],
