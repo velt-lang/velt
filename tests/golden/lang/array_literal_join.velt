@@ -13,7 +13,10 @@ const maybe: string | null = on ? null : "q";
 const count: number | undefined = on ? undefined : 2;
 
 class Money {
-  constructor(readonly n: number) {}
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
   toString(): string {
     return `$${this.n}`;
   }
