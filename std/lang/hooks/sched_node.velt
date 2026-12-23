@@ -108,7 +108,11 @@ export const ADOPTED: u32 = 512;
  */
 export const YIELDING: u32 = 524288;
 
-/** `schedBox`: a lazy node of the `size`-byte initial state at `state`. */
+/**
+ * `schedBox`: a lazy node of the `size`-byte initial state at `state`. In its caller, which knows the
+ * sizes: a program with a few more callers paid 60 instructions more for each promise.
+ */
+@inline("always")
 export function boxed(
   poll: usize,
   drop: usize,

@@ -784,6 +784,8 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(v));
         self.goto(done);
         self.switch_to(bad_bb);
+        // A generator that throws nothing, as one that may (any_generator.rs).
+        self.any_to_calm_generator(p, ty, &out, done);
         // Every other way the value converts, or the `TypeError` (any_unbox_slow.rs).
         self.any_unbox_rest(p, from, ty, &out, done);
         self.switch_to(done);

@@ -1,0 +1,136 @@
+// Casts from `any` of generators that throw nothing, in a program that holds one that throws as an
+// `any` too: the same object, with every kind of value, and cast twice; and one that throws, cast
+// twice, whose error is caught (#5864).
+// Node twin: any_as_generator_calm.mjs.
+// check: no leaks
+function* throwing(): Generator<number> {
+  yield 1;
+  throw new RangeError("boom");
+}
+
+function* texts(): Generator<string> {
+  yield "a";
+  yield "b".repeat(40);
+}
+
+function* options(): Generator<number | null> {
+  yield null;
+  yield 2;
+}
+
+function* flags(): Generator<boolean> {
+  yield true;
+  yield false;
+}
+
+function* objects(): Generator<{ a: number }> {
+  yield { a: 1 };
+}
+
+function* arrays(): Generator<string[]> {
+  yield ["x", "y"];
+}
+
+function* mixed(): Generator<number | string> {
+  yield 1;
+  yield "one";
+}
+
+function* closing(): Generator<number> {
+  try {
+    yield 1;
+    yield 2;
+  } finally {
+    console.log("closed");
+  }
+}
+
+const twice: any = throwing();
+const typed = (twice as Generator<number>) as Generator<number>;
+try {
+  for (const v of typed) {
+    console.log(v);
+  }
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+
+function again(h: Generator<number>) {
+  try {
+    for (const v of h as Generator<number>) {
+      console.log(v);
+    }
+  } catch (e) {
+    console.log("caught again", (e as Error).message);
+  }
+}
+
+const passed: any = throwing();
+again(passed as Generator<number>);
+
+const t: any = texts();
+const o: any = options();
+const f: any = flags();
+const b: any = objects();
+const r: any = arrays();
+const m: any = mixed();
+for (const v of t as Generator<string>) {
+  console.log(v);
+}
+for (const v of o as Generator<number | null>) {
+  console.log(v);
+}
+for (const v of f as Generator<boolean>) {
+  console.log(v);
+}
+for (const v of b as Generator<{ a: number }>) {
+  console.log(v.a);
+}
+for (const v of r as Generator<string[]>) {
+  console.log(v.join());
+}
+for (const v of m as Generator<number | string>) {
+  console.log(typeof v, v);
+}
+const same: any = texts();
+console.log((same as Generator<string>) === (same as Generator<string>));
+
+const c: any = closing();
+for (const v of c as Generator<number>) {
+  console.log(v);
+  break;
+}
+console.log("after", c.next().done);
+const either: any = texts();
+const u = either as (Generator<string> | string);
+if (typeof u !== "string") {
+  console.log(u.next().value, either.next().value);
+}
+
+async function* later(): AsyncGenerator<number> {
+  yield 1;
+  throw new RangeError("later");
+}
+
+async function* calm(): AsyncGenerator<string> {
+  yield "first";
+  yield "second";
+}
+
+async function main() {
+  const x: any = later();
+  try {
+    for await (const v of (x as AsyncGenerator<number>) as AsyncGenerator<number>) {
+      console.log(v);
+    }
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+  const y: any = calm();
+  console.log((y as AsyncGenerator<string>) === (y as AsyncGenerator<string>));
+  for await (const v of y as AsyncGenerator<string>) {
+    console.log(v);
+  }
+}
+
+main();

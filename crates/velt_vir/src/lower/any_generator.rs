@@ -206,6 +206,46 @@ impl FnLower<'_, '_> {
         self.ready_with(ty, &m, true)
     }
 
+    /// `x as Generator<T, E>` where the `any` at `p` holds a `Generator<T>` that throws nothing: the
+    /// same object, written to `out`, then `done`; else on to the next test. Both keep their value
+    /// in the same place (async_fn/generator.rs `gen_slot_error`), and what else depends on the
+    /// error type is the generator's own, reached through its table. Both are counted, as the
+    /// object is: from the next pass on where one wasn't.
+    pub(super) fn any_to_calm_generator(
+        &mut self,
+        p: &Place,
+        ty: TyId,
+        out: &Place,
+        done: vir::BlockId,
+    ) {
+        let TyKind::Adt(d, mut args) = self.cx.kind(ty) else {
+            return;
+        };
+        if !self.cx.is_class(ty) || !self.is_generator_class(d) {
+            return;
+        }
+        if args.len() < 2 || self.cx.error_ty(Some(args[1])).is_none() {
+            return;
+        }
+        args[1] = self.cx.intern(TyKind::Never);
+        let calm = self.cx.intern(TyKind::Adt(d, args));
+        for t in [ty, calm] {
+            self.cx.note_share(t);
+        }
+        if !(self.cx.counted(ty) && self.cx.counted(calm)) {
+            return;
+        }
+        let any = self.cx.any_ty();
+        let is = self.any_holds_own(p, any, calm);
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(is, yes, no);
+        self.switch_to(yes);
+        let v = self.any_take_own(p, calm);
+        self.assign(out.clone(), Rvalue::Use(v));
+        self.goto(done);
+        self.switch_to(no);
+    }
+
     /// Is `d` std's `Generator` or `AsyncGenerator` class?
     pub(super) fn is_generator_class(&self, d: DefId) -> bool {
         let generator = [
