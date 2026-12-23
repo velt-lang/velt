@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x2c";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x2d";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -119,7 +119,7 @@ unit_fields! {
         missing_hooks,
         kept_demand,
         // What the source rewrites found, installed again by every check.
-        promoted_consts, asserted_rmw, global_props, generic_arrow_fns, generic_arrow_all,
+        promoted_consts, asserted_rmw, read_bases, wider_bases, global_props, generic_arrow_fns, generic_arrow_all,
         unsafe_arrow_fns, c_async_fns, alias_blocked, kept_nested, closure_groups, group_names,
         has_overloads, gen_throw, overloaded_methods, ns_private, global_namespaces, recovered,
         // Set again by the app's collection (`collect::collect_app`).
@@ -132,6 +132,8 @@ unit_fields! {
         gpu,
         // Read only by the check of the constructor that made the closure, in the same unit.
         this_free_closures,
+        // Read only by the check of the bodies of the same unit's generators.
+        slot_errors,
         // Found again over every function by each check's `ownership::exclusive` pass.
         runs_code, reaches_writes, hooked_classes,
     ],
@@ -145,7 +147,7 @@ unit_fields! {
     empty: [
         // State within one pass or one body's check, empty when a unit is finished.
         bad_key_sites, closure_constraints, adapter_uses, in_blanket, impl_scope,
-        narrowed_fields, query_locals, checking_unused_aliases, shaping,
+        narrowed_fields, narrowed_methods, query_locals, checking_unused_aliases, shaping,
         assigned_objects, unset_fields, ctor_this_calls, replaced_unions, module_slots, global_cycles,
         fn_value_depth,
         typing_globals, display_params, dropped_closures, frozen_elems,
@@ -154,9 +156,9 @@ unit_fields! {
         in_shared, texts_written, crossing_callbacks, matching_context, checking, ret_checks, overridden,
         moved_consts, borrow_pass_errors, fresh_checks, fn_hiding, param_field_writes,
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
-        literal_found, any_uses, any_uses_found, late_consts, group_defs, readonly_widening,
+        literal_found, number_joins, any_uses, any_uses_found, late_consts, group_defs, readonly_widening,
         // The app's alone: empty in std's unit.
-        jsx_providers, jsx_refusals, poisoned, added_defs, union_written, decl_spelling,
+        jsx_providers, jsx_refusals, once_diags, poisoned, added_defs, union_written, decl_spelling,
     ],
 }
 
@@ -281,6 +283,7 @@ mod special {
                 inline,
                 alias_canon,
                 alias_shapes,
+                expanded: _,
             } = self;
             op_sites.enc(w);
             failed_sites.enc(w);
@@ -483,6 +486,8 @@ impl Codec for Types {
             void_plains,
             // The inverse of `any_fallbacks`: built again when decoding.
             any_twins: _,
+            // Only the program's code makes one, never std's.
+            overload_anys: _,
             any_fallbacks,
         } = self;
         // Before the table: a read-only array is a twin of `T[]` (`TyTable::twin`), and a
@@ -562,6 +567,7 @@ impl Codec for Types {
             void_plains,
             any_twins,
             any_fallbacks,
+            overload_anys: Default::default(),
         }
     }
 }

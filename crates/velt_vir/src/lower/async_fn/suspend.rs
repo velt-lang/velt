@@ -204,7 +204,12 @@ impl FnLower<'_, '_> {
         // Owned arguments moving a part of a local a later one reads (#4779, arg_moves.rs).
         let parts = self.part_moves_read_later(args);
         let mut deferred = vec![];
+        let mut never = vec![];
         for (i, ((a, mode), later)) in args.iter().zip(modes).zip(later).enumerate() {
+            if self.never_arg(a, &mut never) {
+                out.push(None);
+                continue;
+            }
             let later = later.or(after);
             let how = match (mode, parts[i]) {
                 (PassMode::Owned, Some(l)) => self.part_arg(args, i, l, later, false),
@@ -222,6 +227,7 @@ impl FnLower<'_, '_> {
         for i in deferred {
             out[i] = self.async_arg(&args[i], modes[i], &[], after, false, pending);
         }
+        self.keep_never(never);
         out
     }
 
@@ -553,7 +559,7 @@ impl super::super::Cx<'_> {
     pub(in crate::lower) fn tla_mark(&mut self) -> Option<DefId> {
         let hir = self.hir;
         *self.tla_mark.get_or_insert_with(|| {
-            (0..hir.defs.len() as u32)
+            (0..hir.all_defs().len() as u32)
                 .map(DefId)
                 .find(|&d| matches!(hir.def(d), hir::Def::Fn(f) if f.name == TLA_MARK))
         })

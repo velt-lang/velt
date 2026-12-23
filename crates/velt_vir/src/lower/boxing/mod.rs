@@ -34,6 +34,7 @@ use std::collections::BTreeSet;
 use velt_sema::hir::{self, AdtKind, DefId, TyId, TyKind};
 
 use super::ask::{Known, Set, Sorted};
+use super::whole::Whole;
 use super::Cx;
 
 pub(super) use cycles_keys::CycleKey;
@@ -256,14 +257,14 @@ impl Boxing {
         a == *next
     }
 
-    pub(super) fn initial(hir: &hir::Program) -> Boxing {
+    pub(super) fn initial(hir: Whole<'_>) -> Boxing {
         let mut recursive = recursive_objects(hir);
         // A class whose dispose hook may keep `this` is counted: its drop gives the hook a
         // reference of its own (glue/dispose_keeps.rs).
         let mut roots = super::type_kinds::keeping_roots(hir);
         let mut boxes = FxHashSet::default();
-        for &t in &hir.counted_objects {
-            match hir.types.kind(t) {
+        for &t in hir.counted_objects().all() {
+            match hir.types().kind(t) {
                 // One an assignment holds while its array moves it (sema's `replaced_holders`).
                 TyKind::Adt(d, _) if matches!(hir.def(*d), hir::Def::Adt(a) if a.kind == AdtKind::Class) =>
                 {
@@ -272,7 +273,7 @@ impl Boxing {
                 }
                 // A generic counted type (a generic interface adapter): every instance of it.
                 TyKind::Adt(d, args)
-                    if (args.iter()).any(|a| matches!(hir.types.kind(*a), TyKind::Param(_))) =>
+                    if (args.iter()).any(|a| matches!(hir.types().kind(*a), TyKind::Param(_))) =>
                 {
                     recursive.insert(*d);
                 }
@@ -281,7 +282,7 @@ impl Boxing {
             boxes.insert(t);
         }
         Boxing {
-            any_call_keys: hir.any_call_names.iter().cloned().collect(),
+            any_call_keys: hir.any_call_names().all().iter().cloned().collect(),
             recursive: recursive.into(),
             boxes: boxes.into_iter().collect(),
             roots: roots.into(),
@@ -291,9 +292,9 @@ impl Boxing {
 }
 
 /// The root of class `d`'s hierarchy (`Cx::class_root` without a `Cx`).
-pub(super) fn hir_class_root(hir: &hir::Program, mut d: DefId) -> DefId {
+pub(super) fn hir_class_root(hir: Whole<'_>, mut d: DefId) -> DefId {
     while let hir::Def::Adt(a) = hir.def(d) {
-        match a.base.map(|b| hir.types.kind(b)) {
+        match a.base.map(|b| hir.types().kind(b)) {
             Some(TyKind::Adt(b, _)) => d = *b,
             _ => break,
         }
@@ -304,8 +305,8 @@ pub(super) fn hir_class_root(hir: &hir::Program, mut d: DefId) -> DefId {
 /// Object types (anonymous ones, which field-only interfaces are by now) that reach themselves
 /// through fields stored inline: nested object types, nullable values, tuples and union
 /// payloads, not arrays, classes or other pointers.
-fn recursive_objects(hir: &hir::Program) -> FxHashSet<DefId> {
-    let objects: Vec<DefId> = (0..hir.defs.len() as u32)
+fn recursive_objects(hir: Whole<'_>) -> FxHashSet<DefId> {
+    let objects: Vec<DefId> = (0..hir.all_defs().len() as u32)
         .map(DefId)
         .filter(|d| matches!(hir.def(*d), hir::Def::Adt(a) if a.kind == AdtKind::Anon))
         .collect();
@@ -320,7 +321,7 @@ fn recursive_objects(hir: &hir::Program) -> FxHashSet<DefId> {
         .collect()
 }
 
-fn fields_of(hir: &hir::Program, d: DefId) -> Vec<TyId> {
+fn fields_of(hir: Whole<'_>, d: DefId) -> Vec<TyId> {
     match hir.def(d) {
         hir::Def::Adt(a) if a.kind != AdtKind::Class => a.fields.iter().map(|f| f.ty).collect(),
         hir::Def::Enum(e) => e.variants.iter().flat_map(|v| v.payload.clone()).collect(),
@@ -329,11 +330,11 @@ fn fields_of(hir: &hir::Program, d: DefId) -> Vec<TyId> {
 }
 
 /// Does a value of type `t` hold a `target` inline?
-fn reaches(hir: &hir::Program, t: TyId, target: DefId, seen: &mut FxHashSet<TyId>) -> bool {
+fn reaches(hir: Whole<'_>, t: TyId, target: DefId, seen: &mut FxHashSet<TyId>) -> bool {
     if !seen.insert(t) {
         return false;
     }
-    match hir.types.kind(t) {
+    match hir.types().kind(t) {
         TyKind::Adt(d, args) => {
             // A class's type arguments are behind its pointer (`Map<string, G>`): not walked,
             // so `seen` holds only types reached inline.

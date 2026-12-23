@@ -1,0 +1,8 @@
+arrow loaded 3
+chosen loaded 3
+arrow RangeError too long: abcd
+chosen RangeError too long: abcd
+arrow missing key no key
+chosen nothing
+own too long: abcde
+direct no key

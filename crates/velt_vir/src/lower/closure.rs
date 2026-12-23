@@ -18,6 +18,7 @@ use velt_sema::hir::{self, DefId, FnDef, PassMode, TyId, TyKind};
 
 use super::cells::CellCheck;
 use super::operand::proj;
+use super::whole::Whole;
 use super::{cfunc, cint, FnLower, LInfo, LState, LkMode, ThunkKind, Work};
 use crate::vir::{BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -443,6 +444,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     }
                 }
             };
+            let own = f.body.locals[c.inner.0 as usize].boxed && c.mode == PassMode::Owned;
+            let v = match own && self.info[c.outer.0 as usize].vir.is_some() {
+                true => self.capture_cell(c.outer, v),
+                false => v,
+            };
             self.assign(slot, Rvalue::Use(v));
             if c.mode == PassMode::Owned && !c.share && !self.frozen.contains(&c.outer) {
                 self.mark_moved(c.outer);
@@ -717,7 +723,7 @@ impl FnLower<'_, '_> {
     }
 }
 
-pub(super) fn closure_name(hir: &hir::Program, def: DefId) -> String {
+pub(super) fn closure_name(hir: Whole<'_>, def: DefId) -> String {
     match hir.def(def) {
         hir::Def::Fn(f) => f.name.clone(),
         _ => format!("def{}", def.0),
