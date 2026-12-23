@@ -25,8 +25,8 @@ const UNREAD: u8 = b'0';
 const READ: u8 = b'1';
 const ASKED: u8 = b'2';
 
-/// Asked for by a bit of a `u64`: a field further on is read as if it weren't.
-const MOST_ASKED: u32 = 64;
+/// What an object lacks is a bit for each of its fields, in words of this many.
+const WORD: u32 = 64;
 
 /// How many keys a key order word has room for.
 const KEYS: u32 = velt_sema::key_order::MAX_PER_OBJECT_KEYS as u32;
@@ -39,8 +39,8 @@ pub(super) struct SourceVar {
     made: Option<vir::Local>,
     /// The order the proxy gave them in, a key order word of their indices.
     order: Option<vir::Local>,
-    /// The required fields it lacks, a bit for each asked for; none is asked for: `None`.
-    lacks: Option<vir::Local>,
+    /// The required fields it lacks: each word a field asked for is in.
+    lacks: Vec<(u32, vir::Local)>,
 }
 
 impl FnLower<'_, '_> {
@@ -87,13 +87,20 @@ impl FnLower<'_, '_> {
         }
         let out = self.local_place(local);
         let var = self.info[local.0 as usize].vir;
-        let (mut lacks, mut is_made, mut order) = (None, None, None);
+        let (mut lacks, mut is_made, mut order) = (vec![], None, None);
         if self.cx.proxiable(t) && self.cx.ty(t) == Ty::Ptr {
             for i in 0..self.cx.adt_field_tys(t).len() as u32 {
                 self.cx.note_proxy_read(t, i);
             }
-            let asked = reads.asked.iter().any(|i| self.asked_bit(t, *i));
-            lacks = asked.then(|| self.temp(Ty::U64));
+            let asked = reads.asked.iter();
+            let mut words: Vec<u32> = (asked.filter(|i| self.lack_said(t, **i)))
+                .map(|i| i / WORD)
+                .collect();
+            words.sort_unstable();
+            words.dedup();
+            lacks = (words.into_iter())
+                .map(|w| (w, self.temp(Ty::U64)))
+                .collect();
             let (made, flag) = (self.temp(Ty::Ptr), self.temp(Ty::Bool));
             let word = self.temp(Ty::U64);
             (is_made, order) = (Some(flag), Some(word));
@@ -102,7 +109,7 @@ impl FnLower<'_, '_> {
             self.branch(cond, cold, hot);
             self.switch_to(cold);
             self.push_scope(ScopeKind::Temps);
-            self.spread_copy((s.fields, &reads), t, made, (word, lacks));
+            self.spread_copy((s.fields, &reads), t, made, (word, &lacks));
             if !self.dead() {
                 self.set_made(flag, true);
                 let whole = self.sub(init.ty);
@@ -119,7 +126,7 @@ impl FnLower<'_, '_> {
             }
             self.switch_to(hot);
             self.set_made(flag, false);
-            for l in [Some(word), lacks].into_iter().flatten() {
+            for l in std::iter::once(word).chain(lacks.iter().map(|l| l.1)) {
                 self.assign(Place::local(l), Rvalue::Use(cint(0, Ty::U64)));
             }
             self.assign(out, Rvalue::Use(Operand::Copy(plain)));
@@ -139,9 +146,29 @@ impl FnLower<'_, '_> {
         true
     }
 
-    /// Is field `index` of a `t` one whose absence `SourceVar::lacks` says?
-    fn asked_bit(&mut self, t: TyId, index: u32) -> bool {
-        index < MOST_ASKED && self.cx.presence_slot(t, index).is_none()
+    /// Does `SourceVar::lacks` say whether field `index` of a `t` is there?
+    fn lack_said(&mut self, t: TyId, index: u32) -> bool {
+        self.cx.presence_slot(t, index).is_none()
+    }
+
+    /// The type `Glue::SpreadCopy` writes the bits of what an object of type `t` lacks in, and
+    /// its number of words.
+    fn lacks_ty(&mut self, t: TyId) -> (Ty, u32) {
+        match (self.cx.adt_field_tys(t).len() as u32).div_ceil(WORD) {
+            0 | 1 => (Ty::U64, 1),
+            n => {
+                let words = vec![Ty::U64; n as usize];
+                (Ty::Agg(self.cx.new_agg("spread lacks".into(), &words)), n)
+            }
+        }
+    }
+
+    /// Word `w` of `bits`, of [`Self::lacks_ty`]'s type.
+    fn lacks_word(bits: &Place, ty: Ty, w: u32) -> Place {
+        match ty {
+            Ty::Agg(_) => proj(bits, Proj::Field(w)),
+            _ => bits.clone(),
+        }
     }
 
     fn set_made(&mut self, flag: vir::Local, to: bool) {
@@ -155,7 +182,7 @@ impl FnLower<'_, '_> {
         (fields, reads): (&hir::Expr, &Reads),
         t: TyId,
         made: vir::Local,
-        (order, lacks): (vir::Local, Option<vir::Local>),
+        (order, lacks): (vir::Local, &[(u32, vir::Local)]),
     ) {
         let list_ty = self.sub(fields.ty);
         let list = self.expr(fields);
@@ -166,7 +193,7 @@ impl FnLower<'_, '_> {
         let list = self.addr(list);
         let uses: String = (0..self.cx.adt_field_tys(t).len() as u32)
             .map(|i| {
-                let asked = reads.asked.contains(&i) && self.asked_bit(t, i);
+                let asked = reads.asked.contains(&i) && self.lack_said(t, i);
                 char::from(match reads.read.contains(&i) {
                     false => UNREAD,
                     true if asked => ASKED,
@@ -178,16 +205,17 @@ impl FnLower<'_, '_> {
         let uses = Place::local(self.copy_to_temp(uses, Ty::Agg(vir::STR_AGG)));
         let uses = self.str_data(&uses);
         // Where the glue writes: apart from `order` and `lacks`, which the hot path sets.
-        let (word, bits) = (self.temp(Ty::U64), self.temp(Ty::U64));
+        let (bits_ty, _) = self.lacks_ty(t);
+        let (word, bits) = (self.temp(Ty::U64), self.temp(bits_ty));
         let to = [word, bits].map(|l| self.addr(Place::local(l)));
         let f = self.cx.func(Work::Glue(Glue::SpreadCopy, t));
         let args = [list, uses].into_iter().chain(to).collect();
         self.call(Callee::Func(f), args, Some(Place::local(made)), false);
         let word = Operand::Copy(Place::local(word));
         self.assign(Place::local(order), Rvalue::Use(word));
-        if let Some(lacks) = lacks {
-            let bits = Operand::Copy(Place::local(bits));
-            self.assign(Place::local(lacks), Rvalue::Use(bits));
+        for &(w, l) in lacks {
+            let bits = Self::lacks_word(&Place::local(bits), bits_ty, w);
+            self.assign(Place::local(l), Rvalue::Use(Operand::Copy(bits)));
         }
     }
 
@@ -217,23 +245,25 @@ impl FnLower<'_, '_> {
     /// `FieldPresent` of the required field `index` of a spread's source `base`.
     pub(super) fn source_gives(&mut self, base: &hir::Expr, index: u32) -> Option<Operand> {
         let at = |v: &&SourceVar| spread_sources::is_source(base, v.local);
-        let lacks = self.spread_vars.iter().rev().find(at)?.lacks;
+        let words = &self.spread_vars.iter().rev().find(at)?.lacks;
+        let word = words.iter().find(|l| l.0 == index / WORD).map(|l| l.1);
         let t = self.sub(base.ty);
         if self.cx.presence_slot(t, index).is_some() {
             return None;
         }
-        let Some(lacks) = lacks.filter(|_| index < MOST_ASKED) else {
+        let Some(word) = word else {
             return Some(FnLower::ctrue());
         };
-        let bit = cint(1 << index, Ty::U64);
-        let and = Rvalue::Binary(BinOp::BitAnd, Operand::Copy(Place::local(lacks)), bit);
+        let bit = cint(1 << (index % WORD), Ty::U64);
+        let and = Rvalue::Binary(BinOp::BitAnd, Operand::Copy(Place::local(word)), bit);
         let bit = self.rvalue_temp(Ty::U64, and);
         let zero = cint(0, Ty::U64);
         Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, bit, zero)))
     }
 
     /// `Glue::SpreadCopy` of the object type `ty`: `(fields: *any[], uses: *u8, order: *u64,
-    /// lacks: *u64) -> object`, the object of a proxy's `fields`, two elements each: its place
+    /// lacks: *u64) -> object` (`lacks`: a word per 64 fields), the object of a proxy's `fields`,
+    /// two elements each: its place
     /// among the proxy's keys, `undefined` where the proxy lacks it, and the value.
     pub(super) fn spread_copy_glue(
         &mut self,
@@ -246,8 +276,10 @@ impl FnLower<'_, '_> {
         let anys = self.cx.intern(TyKind::Array(any));
         let list = self.deref_param(fields, anys);
         let list = self.content(&list, anys);
-        let (bits, word) = (self.temp(Ty::U64), self.temp(Ty::U64));
-        for l in [bits, word] {
+        let word = self.temp(Ty::U64);
+        let (bits_ty, words) = self.lacks_ty(ty);
+        let bits: Vec<vir::Local> = (0..words).map(|_| self.temp(Ty::U64)).collect();
+        for l in std::iter::once(word).chain(bits.iter().copied()) {
             self.assign(Place::local(l), Rvalue::Use(cint(0, Ty::U64)));
         }
         let (mut ops, mut flags) = (vec![], vec![]);
@@ -284,11 +316,10 @@ impl FnLower<'_, '_> {
                 self.absent_into(fty, &val);
                 self.goto(next);
             } else {
-                if i < MOST_ASKED {
-                    let bit = cint(1 << i, Ty::U64);
-                    let or = Rvalue::Binary(BinOp::BitOr, Operand::Copy(Place::local(bits)), bit);
-                    self.assign(Place::local(bits), or);
-                }
+                let of = Place::local(bits[(i / WORD) as usize]);
+                let bit = cint(1 << (i % WORD), Ty::U64);
+                let or = Rvalue::Binary(BinOp::BitOr, Operand::Copy(of.clone()), bit);
+                self.assign(of, or);
                 let must = cint(READ.into(), Ty::U8);
                 let must = Rvalue::Binary(BinOp::Eq, byte.clone(), must);
                 let must = self.rvalue_temp(Ty::Bool, must);
@@ -326,8 +357,11 @@ impl FnLower<'_, '_> {
             ops.push(Operand::Copy(val));
         }
         ops.extend(flags);
-        for (to, l) in [(order, word), (lacks, bits)] {
-            let to = proj(&Place::local(to), Proj::Deref(Ty::U64));
+        let to = proj(&Place::local(order), Proj::Deref(Ty::U64));
+        self.assign(to, Rvalue::Use(Operand::Copy(Place::local(word))));
+        let to = proj(&Place::local(lacks), Proj::Deref(bits_ty));
+        for (w, l) in bits.into_iter().enumerate() {
+            let to = Self::lacks_word(&to, bits_ty, w as u32);
             self.assign(to, Rvalue::Use(Operand::Copy(Place::local(l))));
         }
         // Takes the values over.
