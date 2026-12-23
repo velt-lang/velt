@@ -5,7 +5,8 @@ use rustc_hash::FxHashMap;
 
 use velt_common::Span;
 
-use crate::hir::{self, LocalId, TyId};
+use super::narrow::literal_facts::Known;
+use crate::hir::{self, LocalId};
 
 #[derive(Default, Clone)]
 pub(crate) struct Scope {
@@ -16,8 +17,8 @@ pub(crate) struct Scope {
     pub excluded: Vec<(LocalId, crate::hir::Nothing)>,
     /// Union locals narrowed to some of their variants inside this scope (see `narrow::Fact`).
     pub members: Vec<(LocalId, Vec<u32>)>,
-    /// Class (or interface) locals known by `instanceof` to hold this subclass inside this scope.
-    pub classes: Vec<(LocalId, TyId)>,
+    /// Locals known to be of a subclass (`instanceof`), or one of some literals (`literal_facts`).
+    pub classes: Vec<(LocalId, Known)>,
     /// Union locals that hold the member they are narrowed to because it was assigned to them
     /// (never a view, `crate::union_views`).
     pub held: Vec<LocalId>,
@@ -36,6 +37,8 @@ pub(crate) struct CaptureCx {
     pub mutated: bool,
     /// Where the closure first mutates it (for async closures, where that is an error).
     pub mutated_at: Option<Span>,
+    /// The variable itself is given a value, not only a part of what it holds.
+    pub replaced: bool,
     /// The variable was narrowed where the closure was created, and the closure body starts
     /// from that narrowing (so the body must not assign it).
     pub narrowed: bool,

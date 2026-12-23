@@ -262,6 +262,9 @@ impl FnCx<'_, '_> {
         // `crate::ownership`), and pattern / `for...of` / by-reference `const` bindings, which
         // point into the place they were bound from (`crate::ownership::evidence`).
         self.mark_mutated(l, span);
+        if matches!(e.kind, H::Local(..)) {
+            self.mark_replaced(l);
+        }
         true
     }
 }

@@ -9,6 +9,7 @@ use crate::hir::{self, ExprKind as H, Nothing, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     pub fn report_mismatch(&mut self, expected: TyId, found: &hir::Expr) {
+        self.note_f32_mismatch(expected, found.ty);
         // `reject(v)` of a promise without a written error type, a union with a `Promise<T>`
         // member or a closure's `return`: the program is checked again with what was stored
         // there, which drops this report (`throws::promise_sites`).

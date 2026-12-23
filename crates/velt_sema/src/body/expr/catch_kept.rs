@@ -72,7 +72,7 @@ impl FnCx<'_, '_> {
                 }
                 for f in c.iter().filter(|f| f.0 == l) {
                     if !s.classes.contains(f) {
-                        s.classes.push(*f);
+                        s.classes.push(f.clone());
                     }
                 }
                 for f in x.iter().filter(|f| f.0 == l) {
@@ -136,7 +136,7 @@ pub(crate) fn implies(now: &NarrowState, before: &NarrowState, l: LocalId) -> bo
         st.iter()
             .flat_map(|s| s.2.iter())
             .filter(|f| f.0 == l)
-            .map(|f| f.1)
+            .map(|f| f.1.clone())
             .collect()
     };
     let excluded = |st: &NarrowState| -> Vec<_> {
