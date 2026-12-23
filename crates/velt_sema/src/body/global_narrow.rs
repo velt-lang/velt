@@ -9,9 +9,10 @@
 //! happens, as `x!` does (in JavaScript's order: `B.n = clear()` writes the object `B` held
 //! before the call): when something set the variable to `null` in between, the read stops with
 //! a `TypeError` where JavaScript would go on with `null`; it never reads `null` as an object.
-//! Field paths of the variable are checked again by lowering (`field_narrow`). Assigning the variable in the function drops the narrowing (and narrows it to what
-//! was assigned), and so does a loop that assigns it, from the loop on. Closures and nested
-//! functions start without the facts of the function they are made in.
+//! Field paths of the variable are checked again by lowering (`field_narrow`). Assigning the
+//! variable in the function drops the narrowing (and narrows it to what was assigned), and so
+//! does a loop that assigns it, from the loop on. Closures and nested functions start without the
+//! facts of the function they are made in.
 //!
 //! A variable of a union type tested by `typeof`, by a literal or by a type predicate reads as
 //! the member that is left, and a `string` as the literal it is known to be (`literal_facts`),
