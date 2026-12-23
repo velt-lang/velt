@@ -148,7 +148,9 @@ impl FnLower<'_, '_> {
         let v = Operand::Copy(self.local_place(p.local));
         let v = match p.mode {
             PassMode::Borrow | PassMode::BorrowMut => self.share_value(v, ty),
-            PassMode::Owned | PassMode::Copy => v,
+            // An async function's or generator's state holds a share already.
+            PassMode::Copy if !self.info[i].droppable => self.capture_copy(v, ty),
+            PassMode::Copy | PassMode::Owned => v,
         };
         let v = Operand::Copy(Place::local(self.copy_to_temp(v, vt)));
         let cell = self.new_local(Ty::Ptr, Some(f.body.locals[i].name.clone()));
