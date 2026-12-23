@@ -7,6 +7,7 @@ import bisect
 import collections
 import re
 import subprocess
+import sys
 
 p = argparse.ArgumentParser()
 p.add_argument("program")
@@ -36,36 +37,38 @@ def name(pc):
 
 
 def load(path):
-    """{(is realloc, frames in the program): (count, bytes)}. System frames aren't moved with the
+    """{(is realloc, size, frames in the program): count}. System frames aren't moved with the
     program, so they are left out: they would differ between two runs."""
-    sites = collections.defaultdict(lambda: (0, 0))
+    sites = collections.Counter()
     with open(path) as f:
-        slide = int(f.readline().split()[1], 16)
+        head = f.readline().split()
+        slide, lost = int(head[1], 16), int(head[5])
+        if lost:
+            sys.exit(f"{path}: {lost} allocations weren't counted (more sites than SLOTS / 2 in shim.c)")
         for line in f:
-            kind, count, size, *pcs = line.split()
+            kind, n, bytes_each, *pcs = line.split()
             frames = tuple(int(pc, 16) - slide for pc in pcs if int(pc, 16) < 0x180000000)
-            c, b = sites[kind, frames]
-            sites[kind, frames] = (c + int(count), b + int(size))
+            sites[kind, int(bytes_each), frames] += int(n)
     return sites
 
 
 few, many = load(args.few), load(args.many)
 count, size, where = collections.Counter(), collections.Counter(), collections.defaultdict(collections.Counter)
 for key in many.keys() | few.keys():
-    n = (many[key][0] - few[key][0]) / rounds
-    b = (many[key][1] - few[key][1]) / rounds
+    kind, bytes_each, pcs = key
+    n = (many[key] - few[key]) / rounds
     if n == 0:
         continue
-    frames = [name(pc) for pc in key[1]]
+    frames = [name(pc) for pc in pcs]
     while frames and re.search("heap|zi_", frames[0]):
         frames.pop(0)
-    site = ("realloc " if key[0] == "1" else "") + " < ".join(frames[: args.depth])
-    group = round(b / n) if args.by_size else site
+    site = ("realloc " if kind == "1" else "") + " < ".join(frames[: args.depth])
+    group = bytes_each if args.by_size else site
     count[group] += n
-    size[group] += b
+    size[group] += n * bytes_each
     where[group][site] += n
 total = sum(count.values())
-print(f"{total:.0f} allocations, {sum(size.values()):.0f} bytes per round")
+print(f"{total:.4g} allocations, {sum(size.values()):.0f} bytes per round")
 for group, n in count.most_common(args.top):
-    label = f"{n:10.1f} {100 * n / total:5.1f}% {size[group] / n:8.0f} B  "
-    print(label + ("; ".join(f"{s} {c:.0f}" for s, c in where[group].most_common(5)) if args.by_size else group))
+    label = f"{n:10.2f} {100 * n / total:5.1f}% {size[group] / n:8.0f} B  "
+    print(label + ("; ".join(f"{s} {c:.3g}" for s, c in where[group].most_common(5)) if args.by_size else group))

@@ -7,6 +7,7 @@ measured on the sigx server pages and on the bench rows. Linux.
 |---|---|
 | `sigx_ir.sh <server> <path> [N1] [N2]` | instructions per request of a page server (cachegrind): the difference between serving `N1` and `N2` sequential requests, so start-up is left out |
 | `sigx_alloc.sh <server> <path> [N1] [N2]` | allocations, reallocations and frees per request (callgrind's calls into mimalloc, `cg_calls.py`), the same way; the server needs its symbols |
+| `server.sh` | sourced by the two above: starts the server, sends the requests, and stops with an error when the server doesn't answer or a request fails |
 | `keepsyms.sh` | a linker wrapper that drops `-s`, so a `--release` build keeps its symbols for `sigx_alloc.sh` and perf |
 | `ab3.sh <work> <list> <base velt> <head1 velt> <head2 velt>` | the instructions of every program in a list, built by three compilers (a base and two stacked heads), outputs compared |
 

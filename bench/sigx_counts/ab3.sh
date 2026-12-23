@@ -9,9 +9,11 @@
 #
 # The list holds repo-relative paths (bench/x.velt), one per line. Prints per program
 #   <program> base=<Ir> h1=<Ir> h2=<Ir> h1/base=<%> h2/base=<%> same|DIFF [h1=base] [h2=h1]
-# or BUILD-FAIL(<side>) / EXIT(<side>)=<status> (a program that needs an argument or input file).
+# or BUILD-FAIL(<side>) / EXIT(<side>)=<status> (a program that needs an argument or input file) /
+# NO-COUNT(<side>) (no instruction count from valgrind: the program failed under it).
 # Knobs: JOBS (programs in parallel, default 3). Needs valgrind. Linux.
 set -u
+command -v valgrind > /dev/null || { echo "ab3.sh: valgrind isn't installed" >&2; exit 1; }
 W=$1 LIST=$2
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 # The pinned zig's clang for the fresh homes below.
@@ -42,6 +44,7 @@ one() {
     local code=$?
     if [[ $code != 0 ]]; then echo "$p EXIT($s)=$code"; return; fi
     ir[$s]=$(cd "$dir" && count "$W/bin/$n.$s")
+    if [[ -z ${ir[$s]} ]]; then echo "$p NO-COUNT($s)"; return; fi
   done
   local same=same ident=""
   for s in h1 h2; do cmp -s "$W/out/$n.base.stdout" "$W/out/$n.$s.stdout" || same=DIFF; done

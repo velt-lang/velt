@@ -14,5 +14,12 @@ bench/alloc_sites/sites.py ./prog /tmp/few 10 /tmp/many 30 --by-size    # by siz
 ```
 
 A site is the innermost function outside the allocator (a function inlined into its caller counts
-as its caller). The first line of a counts file also has the number of frees. Times of a counting
-build mean nothing.
+as its caller). `--by-size` lists each size the program asked for, with the sites that ask for it.
+Times of a counting build mean nothing.
+
+What isn't counted:
+
+- allocations of other threads than the main one. The first line of a counts file has the number of
+  frees, and that is of every thread, so the two don't compare in a program with threads;
+- allocations inside the runtime library (`libvelt_support.a`): `link.py` changes only the program's
+  own `.o` files.

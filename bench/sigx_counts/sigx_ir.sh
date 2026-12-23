@@ -4,15 +4,14 @@
 # usage: sigx_ir.sh <server binary> <path> [N1] [N2] [port]
 set -u
 bin=$1 path=$2 n1=${3:-10} n2=${4:-40} port=${5:-3300}
+. "$(dirname "$0")/server.sh"
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 run() {
-  local n=$1 log; log=$(mktemp)
-  PORT=$port VELT_THREADS=1 valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null "$bin" > /dev/null 2> "$log" &
-  local p=$!
-  for _ in $(seq 600); do curl -sf "http://127.0.0.1:$port/small" -o /dev/null && break; sleep 0.1; done
-  for _ in $(seq "$n"); do curl -sf "http://127.0.0.1:$port$path" -o /dev/null; done
-  kill -TERM $p; wait $p 2> /dev/null
-  sed -n 's/.*I[[:space:]]*refs:[[:space:]]*\([0-9,]*\).*/\1/p' "$log" | tr -d ,
-  rm -f "$log"
+  local ir
+  serve "$1" "$tmp/log" --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null
+  ir=$(sed -n 's/.*I[[:space:]]*refs:[[:space:]]*\([0-9,]*\).*/\1/p' "$tmp/log" | tr -d ,)
+  [[ $ir ]] || fail "no instruction count from valgrind"
+  echo "$ir"
 }
-a=$(run "$n1"); b=$(run "$n2")
+a=$(run "$n1") && b=$(run "$n2") || exit 1
 echo "$bin $path n1=$n1 ir=$a n2=$n2 ir=$b per_request=$(( (b - a) / (n2 - n1) ))"
