@@ -80,7 +80,7 @@ impl FnLower<'_, '_> {
                 self.when_fits(vp, pt, member, yes);
             }
             // A number none of them holds goes to the write too, which stops with the `TypeError`.
-            if ask == Fits::Field && self.union_integer(t).is_some() {
+            if ask == Fits::Field && !self.union_integers(t).is_empty() {
                 let desc = Operand::Copy(proj(vp, Proj::Field(1)));
                 self.when_tag(&desc, TAG_NUMBER, yes);
             }
