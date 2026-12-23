@@ -5,7 +5,7 @@
 //! imported name), the check of stores by key (`ownership::local_async::keyed`) and the walk of a
 //! module's scopes for its decorators (`decorators::scope`) and the walks of a function's body for
 //! the closures it holds in a `const` (`ownership::local_closures`), the states the move check
-//! carries through loops (`moves`), and the bodies of type aliases (`alias_expand`). The scaling
+//! carries through loops (`moves`), the bodies of type aliases (`alias_expand`) and the matches of patterns (`infer`). The scaling
 //! tests compare these counts
 //! between program sizes, which unlike CPU time doesn't depend on the load of the machine (#1502).
 
@@ -25,6 +25,7 @@ static LOCAL_CLOSURE_STEPS: AtomicU64 = AtomicU64::new(0);
 static MOVE_LOOP_STATE: AtomicU64 = AtomicU64::new(0);
 static ALIAS_BODIES: AtomicU64 = AtomicU64::new(0);
 static PART_IMPL_STEPS: AtomicU64 = AtomicU64::new(0);
+static MATCH_STEPS: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
 fn add(counter: &AtomicU64, n: u64) {
@@ -90,6 +91,11 @@ pub(crate) fn add_part_impl_steps(n: u64) {
     add(&PART_IMPL_STEPS, n);
 }
 
+/// Counts one pair of types a pattern's match looked at (`infer`).
+pub(crate) fn add_match_step() {
+    add(&MATCH_STEPS, 1);
+}
+
 /// The work of these kinds done in this process so far (checks run at the same time may lose
 /// counts). A deterministic cost measure, like [`crate::InstantiationWork`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -122,6 +128,8 @@ pub struct CheckWork {
     /// Implementations looked at, or tried to make, for the accesses of an intersection's member
     /// at each instantiation (`part_access`).
     pub part_impl_steps: u64,
+    /// Pairs of types the matches of generic patterns looked at (`infer`).
+    pub match_steps: u64,
 }
 
 /// See [`CheckWork`].
@@ -138,5 +146,6 @@ pub fn check_work() -> CheckWork {
         move_loop_state: MOVE_LOOP_STATE.load(Ordering::Relaxed),
         alias_bodies: ALIAS_BODIES.load(Ordering::Relaxed),
         part_impl_steps: PART_IMPL_STEPS.load(Ordering::Relaxed),
+        match_steps: MATCH_STEPS.load(Ordering::Relaxed),
     }
 }

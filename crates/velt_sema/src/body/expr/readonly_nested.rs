@@ -13,6 +13,7 @@ use super::readonly_array_cast::ReadonlyCast;
 use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::hir::{self, AdtKind, TyId, TyKind};
+use crate::type_walk::Walked;
 
 impl FnCx<'_, '_> {
     /// `h` where `exp` is expected, when the two differ only in read-only arrays inside them.
@@ -97,27 +98,32 @@ impl Ctx<'_> {
     /// `t` with its read-only arrays mutable, also inside the object types it names (each the
     /// twin of its own, `Ctx::array_twins`: `{ inner: In }` where `In = { xs: readonly T[] }`).
     pub(crate) fn plain_arrays(&mut self, t: TyId) -> TyId {
-        self.plain_arrays_at(t, 0)
+        self.plain_arrays_in(t, &mut Walked::default())
     }
 
-    fn plain_arrays_at(&mut self, t: TyId, depth: u32) -> TyId {
-        if !self.ty.has_readonly_arrays() || depth > 32 {
-            return t;
+    fn plain_arrays_in(&mut self, from: TyId, walked: &mut Walked<TyId>) -> TyId {
+        if !self.ty.has_readonly_arrays() {
+            return from;
         }
-        let t = self.ty.mutable_twin(t);
+        if let Some(r) = walked.known(from) {
+            return r;
+        }
+        let t = self.ty.mutable_twin(from);
         let k = self.ty.kind(t).clone();
         let k = match k {
             TyKind::Adt(d, args) => {
                 let d = self.array_twins.get(&d).copied().unwrap_or(d);
                 let args = args
                     .iter()
-                    .map(|a| self.plain_arrays_at(*a, depth + 1))
+                    .map(|a| self.plain_arrays_in(*a, walked))
                     .collect();
                 TyKind::Adt(d, args)
             }
-            k => crate::types::map_children(&k, &mut |x| self.plain_arrays_at(x, depth + 1)),
+            k => crate::types::map_children(&k, &mut |x| self.plain_arrays_in(x, walked)),
         };
-        self.ty.intern(k)
+        let r = self.ty.intern(k);
+        walked.done(from, r);
+        r
     }
 
     /// Does a class field of type `have` provide an interface field of type `want` that differs

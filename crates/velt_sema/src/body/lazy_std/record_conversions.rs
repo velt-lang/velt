@@ -23,7 +23,7 @@ pub(super) fn note_user_conversions(
         .map(|(v, _)| *v)
         .collect();
     if !cx.lazy.generic_any {
-        cx.lazy.generic_any = to.iter().chain(&held).any(|&t| has_param(cx, t));
+        cx.lazy.generic_any = to.iter().chain(&held).any(|&t| cx.ty.mentions_param(t));
     }
     if !cx.lazy.record_conversion {
         // An `any` converted to a record with string keys (a copy, or a view of the object:
@@ -106,13 +106,6 @@ fn takes_record(cx: &Ctx, d: DefId) -> bool {
 fn record_args(cx: &Ctx, t: TyId) -> Option<(TyId, TyId)> {
     let t = cx.record_view(t).map_or(t, |(base, _)| base);
     cx.record_type_args(t)
-}
-
-/// Does `t` mention a type parameter?
-fn has_param(cx: &Ctx, t: TyId) -> bool {
-    let kind = cx.ty.kind(t);
-    matches!(kind, TyKind::Param(_))
-        || (crate::types::children(kind).into_iter()).any(|c| has_param(cx, c))
 }
 
 /// Does `t` hold a record with string keys: itself, a part of it, a field of a class or struct

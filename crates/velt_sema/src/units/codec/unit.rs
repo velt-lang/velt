@@ -149,7 +149,7 @@ unit_fields! {
         typing_globals, display_params, dropped_closures, frozen_elems,
         literal_hosts, literal_display, types_shown,
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
-        in_shared, crossing_callbacks, matching_context, checking, ret_checks, overridden,
+        in_shared, crossing_callbacks, matching_context, match_walk, checking, ret_checks, overridden,
         moved_consts, borrow_pass_errors, fresh_checks, fn_hiding, param_field_writes,
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
         literal_found, late_consts, group_defs, readonly_widening,
@@ -198,6 +198,12 @@ mod fresh {
     impl<T> Fresh for Option<T> {
         fn shape(&self) -> String {
             format!("some: {}", self.is_some())
+        }
+    }
+
+    impl Fresh for crate::infer::MatchWalk {
+        fn shape(&self) -> String {
+            self.known.shape()
         }
     }
 

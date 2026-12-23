@@ -3,6 +3,7 @@
 
 use crate::array_rest::ArrayRest;
 use crate::hir::{FloatTy, IntTy, Nothing, TyId, TyKind, TyTable};
+use crate::type_walk::Walked;
 
 #[derive(Clone)]
 pub(crate) struct Types {
@@ -398,14 +399,6 @@ impl Types {
         args.iter().any(|a| deeper(self, *a, MAX_ARG_DEPTH))
     }
 
-    pub(crate) fn visit(&self, t: TyId, f: &mut dyn FnMut(&TyKind)) {
-        let k = self.kind(t);
-        f(k);
-        for c in children(k) {
-            self.visit(c, f);
-        }
-    }
-
     /// Replace `Param(i)` by `args[i]` (params beyond `args` are kept).
     pub fn subst(&mut self, t: TyId, args: &[TyId]) -> TyId {
         if args.is_empty() {
@@ -430,10 +423,18 @@ impl Types {
     /// Does `t` mention `Error` outside its error types (what a promise rejects with, what a
     /// function type throws)?
     pub fn has_error_outside_error_types(&self, t: TyId) -> bool {
-        let any = |ts: &[TyId]| ts.iter().any(|x| self.has_error_outside_error_types(*x));
-        match self.kind(t) {
+        self.error_outside_in(t, &mut Walked::default())
+    }
+
+    fn error_outside_in(&self, t: TyId, walked: &mut Walked<()>) -> bool {
+        // A type walked before holds none: the first one found ends the walk.
+        if walked.known(t).is_some() {
+            return false;
+        }
+        let mut any = |ts: &[TyId]| ts.iter().any(|x| self.error_outside_in(*x, walked));
+        let found = match self.kind(t) {
             TyKind::Error => true,
-            TyKind::Promise(v, _) => self.has_error_outside_error_types(*v),
+            TyKind::Promise(v, _) => any(&[*v]),
             TyKind::FnPtr { params, ret, .. } => any(params) || any(&[*ret]),
             TyKind::Adt(_, args)
             | TyKind::Dyn(_, args)
@@ -444,27 +445,42 @@ impl Types {
             }
             TyKind::Map(a, b) | TyKind::Result(a, b) => any(&[*a, *b]),
             _ => false,
-        }
+        };
+        walked.done(t, ());
+        found
     }
 
     /// `t` with every error type (of a promise, thrown by a function type) made `Error`, i.e.
     /// unconstrained: `Promise<T>` as a contextual type says nothing about what it rejects with.
     pub fn without_error_types(&mut self, t: TyId) -> TyId {
+        self.without_error_types_in(t, &mut Walked::default())
+    }
+
+    fn without_error_types_in(&mut self, t: TyId, walked: &mut Walked<TyId>) -> TyId {
+        if let Some(r) = walked.known(t) {
+            return r;
+        }
+        let r = self.without_error_types_of(t, walked);
+        walked.done(t, r);
+        r
+    }
+
+    fn without_error_types_of(&mut self, t: TyId, walked: &mut Walked<TyId>) -> TyId {
         let error = self.error;
-        if let Some(r) = self.map_array_rest(t, &mut |s, x| s.without_error_types(x)) {
+        if let Some(r) = self.map_array_rest(t, &mut |s, x| s.without_error_types_in(x, walked)) {
             return r;
         }
         if let Some(&e) = self.readonly_elem(t) {
-            let e = self.without_error_types(e);
+            let e = self.without_error_types_in(e, walked);
             return self.readonly_array(e);
         }
         if self.is_void_union(t) {
             let p = self.void_plain(t);
-            let p = self.without_error_types(p);
+            let p = self.without_error_types_in(p, walked);
             return self.void_union(p);
         }
         let k = self.kind(t).clone();
-        let m = |s: &mut Self, x: TyId| s.without_error_types(x);
+        let mut m = |s: &mut Self, x: TyId| s.without_error_types_in(x, walked);
         let nk = match k {
             TyKind::Promise(v, _) => TyKind::Promise(m(self, v), error),
             TyKind::FnPtr {
@@ -489,26 +505,50 @@ impl Types {
         self.intern(nk)
     }
 
-    /// Rebuild `t` bottom-up; `f` may replace a node (returning `Some`).
+    /// Rebuild `t` bottom-up; `f` may replace a node (returning `Some`), the same for each
+    /// mention of a type: it isn't asked for every one.
     pub fn map(&mut self, t: TyId, f: &mut dyn FnMut(&TyKind) -> Option<TyId>) -> TyId {
+        self.map_in(t, f, &mut Walked::default())
+    }
+
+    fn map_in(
+        &mut self,
+        t: TyId,
+        f: &mut dyn FnMut(&TyKind) -> Option<TyId>,
+        walked: &mut Walked<TyId>,
+    ) -> TyId {
+        if let Some(r) = walked.known(t) {
+            return r;
+        }
+        let r = self.map_of(t, f, walked);
+        walked.done(t, r);
+        r
+    }
+
+    fn map_of(
+        &mut self,
+        t: TyId,
+        f: &mut dyn FnMut(&TyKind) -> Option<TyId>,
+        walked: &mut Walked<TyId>,
+    ) -> TyId {
         let k = self.kind(t).clone();
         if let Some(r) = f(&k) {
             return r;
         }
         // A read-only array stays one (its kind is `T[]`'s), and a `T | void` one.
-        if let Some(r) = self.map_array_rest(t, &mut |s, x| s.map(x, f)) {
+        if let Some(r) = self.map_array_rest(t, &mut |s, x| s.map_in(x, f, walked)) {
             return r;
         }
         if let Some(&e) = self.readonly_elem(t) {
-            let e = self.map(e, f);
+            let e = self.map_in(e, f, walked);
             return self.readonly_array(e);
         }
         if self.is_void_union(t) {
             let p = self.void_plain(t);
-            let p = self.map(p, f);
+            let p = self.map_in(p, f, walked);
             return self.void_union(p);
         }
-        let mut m = |s: &mut Self, x: TyId| s.map(x, f);
+        let mut m = |s: &mut Self, x: TyId| s.map_in(x, f, walked);
         let nk = match k {
             TyKind::Adt(d, args) => TyKind::Adt(d, args.iter().map(|a| m(self, *a)).collect()),
             TyKind::Dyn(d, args) => TyKind::Dyn(d, args.iter().map(|a| m(self, *a)).collect()),
@@ -661,15 +701,23 @@ pub(crate) fn map_children(k: &TyKind, f: &mut dyn FnMut(TyId) -> TyId) -> TyKin
 
 /// The generic parameters `t` mentions, in order of first occurrence (appended to `out`).
 pub(crate) fn collect_params(ty: &Types, t: TyId, out: &mut Vec<u32>) {
+    collect_params_in(ty, t, out, &mut Walked::default());
+}
+
+fn collect_params_in(ty: &Types, t: TyId, out: &mut Vec<u32>, walked: &mut Walked<()>) {
     if let TyKind::Param(i) = ty.kind(t) {
         if !out.contains(i) {
             out.push(*i);
         }
         return;
     }
-    for c in children(ty.kind(t)) {
-        collect_params(ty, c, out);
+    if walked.known(t).is_some() {
+        return;
     }
+    for c in children(ty.kind(t)) {
+        collect_params_in(ty, c, out, walked);
+    }
+    walked.done(t, ());
 }
 
 pub(crate) fn int_name(i: IntTy) -> &'static str {

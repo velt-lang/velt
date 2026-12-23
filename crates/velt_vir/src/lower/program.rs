@@ -159,6 +159,7 @@ impl<'h> Cx<'h> {
             by_mode_target: None,
             closure_parents: FxHashMap::default(),
             nothing_clashes: vec![],
+            too_large: vec![],
             atomic_copies: vec![],
             user_site: velt_common::Span::DUMMY,
             fn_sites: Default::default(),

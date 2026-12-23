@@ -202,6 +202,7 @@ mod type_level;
 mod type_meanings;
 mod type_queries;
 mod type_reach;
+mod type_walk;
 mod typeof_generic;
 mod types;
 mod undefined_args;
@@ -245,6 +246,8 @@ pub use source_module::SourceModule;
 pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, StdBatch, StdLoads};
 pub use throws::closure_site_defs;
 pub use timings::check_rounds;
+#[doc(hidden)]
+pub use type_walk::Walked;
 pub use units::{set_program_load, take_stubs_refused, units_kept_any, units_std_modules};
 pub use visit::rebase_detached_locals;
 
