@@ -61,7 +61,7 @@ impl FnCx<'_, '_> {
 
     /// What `return;` (at `at`), or falling off the end, gives in a function whose result `ret` may
     /// be `undefined` (issue #930): itself, or in a member of the union (`R | Promise<R>` at `R =
-    /// number | undefined`). `None` for another result.
+    /// number | undefined`; at `R = void`, its `void`). `None` for another result.
     pub(super) fn bare_return_value(&mut self, ret: hir::TyId, at: Span) -> Option<hir::Expr> {
         let allows = |cx: &crate::ctx::Ctx, t: hir::TyId| {
             cx.ty.nothing_of(t).is_some_and(|n| n.has_undefined())
@@ -71,7 +71,7 @@ impl FnCx<'_, '_> {
         }
         let members = self.cx.union_members(ret).unwrap_or_default();
         (members.iter())
-            .any(|m| allows(self.cx, *m))
+            .any(|m| *m == self.cx.ty.unit || allows(self.cx, *m))
             .then(|| self.undefined_as(ret, at))
     }
 
