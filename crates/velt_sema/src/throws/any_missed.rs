@@ -1,21 +1,24 @@
 //! The warning for a `catch` that misses what functions called through `any` throw (#5629).
 //!
-//! A program whose calls through `any` throw is checked again without following their errors when
-//! a check that follows them has an error ([`Ctx::without_any_calls`]), so that it compiles as
-//! one that converts no throwing function. Its `catch` clauses then miss those errors, where
-//! Node takes them. The check given up knows which would have taken one and what stood in the
-//! way: the first of the program's own (not std's or a package's) is named, once.
+//! A program whose calls through `any` throw is checked again where a check that follows their
+//! errors has an error itself: with those calls off near the place in the way, else everywhere
+//! ([`Ctx::without_any_calls`]), so that it compiles as one that converts no throwing function. A
+//! `catch` around such a call then misses the error, where Node takes it. The check given up
+//! knows what stood in the way, and the last one which calls are off: the first `catch` of the
+//! program's own (not std's or a package's) that one of them is behind is named, once.
 
 use rustc_hash::FxHashSet;
 use velt_common::{Diagnostic, Span};
 
+use crate::body::FnCx;
 use crate::ctx::Ctx;
-use crate::defs::ThrowSrc;
+use crate::defs::{FnKind, ThrowSrc};
 use crate::hir::{DefId, TyId};
 
-/// A `catch` that misses the errors of calls through `any`, and why.
-pub(crate) struct MissedCatch {
-    catch: Span,
+/// Why a check that followed the errors of calls through `any` was given up, and the first `catch`
+/// of the program's own that takes one.
+pub(crate) struct Missed {
+    catch: Option<Span>,
     cause: Cause,
 }
 
@@ -63,26 +66,58 @@ impl Ctx<'_> {
         });
     }
 
-    /// In a check about to be given up for following the errors of calls through `any`: the
-    /// first `catch` of the program's own code that takes one, with what stood in the way.
-    pub(crate) fn missed_catch(&mut self) -> Option<MissedCatch> {
+    /// In a check about to be given up for following the errors of calls through `any`: what stood
+    /// in the way, and the first `catch` of the program's own code that takes one.
+    pub(crate) fn missed_catch(&mut self) -> Option<Missed> {
         let (cause, stop) = self.any_calls_cause()?;
-        let mut catches = std::mem::take(&mut self.own_catches);
-        catches.sort_by_key(|c| (c.at.file, c.at.lo));
-        // The functions found not to lead to `stop`, for all the `catch` clauses together.
-        let mut seen = FxHashSet::default();
-        let catch = catches.into_iter().find(|c| {
-            c.takes_any || stop.is_some_and(|d| self.comes_from(&c.srcs, d, &mut seen))
-        })?;
-        Some(MissedCatch {
-            catch: catch.at,
-            cause,
-        })
+        let stop: FxHashSet<DefId> = stop.into_iter().collect();
+        let catch = self.first_catch(&stop, |c| c.takes_any);
+        Some(Missed { catch, cause })
     }
 
-    /// May what `srcs` throw come out of function `d`? `seen`: the functions known not to lead
-    /// there, which this adds to.
-    fn comes_from(&self, srcs: &[ThrowSrc], d: DefId, seen: &mut FxHashSet<DefId>) -> bool {
+    /// The warning for what `m` says of an earlier check, after the last one: for the `catch`
+    /// found there when no call through `any` throws in the program, else for the first one behind
+    /// a call that is off. `None` when no `catch` misses anything.
+    pub(crate) fn still_missed(&mut self, m: Missed) -> Option<Diagnostic> {
+        let seeds = &self.fn_sites.seeds;
+        if seeds.any_calls_off {
+            return m.catch.map(|c| m.cause.warning(c, true));
+        }
+        if seeds.any_calls_off_in.is_empty() {
+            return None;
+        }
+        let (tries, fns) = (
+            std::mem::take(&mut self.any_off_catches),
+            std::mem::take(&mut self.any_off_fns),
+        );
+        let catch = self.first_catch(&fns, |c| tries.contains(&c.at))?;
+        Some(m.cause.warning(catch, false))
+    }
+
+    /// The first `catch` of the program's own code that `own` says yes to, or that what one of the
+    /// functions `behind` throws may reach.
+    fn first_catch(
+        &mut self,
+        behind: &FxHashSet<DefId>,
+        own: impl Fn(&OwnCatch) -> bool,
+    ) -> Option<Span> {
+        let mut catches = std::mem::take(&mut self.own_catches);
+        catches.sort_by_key(|c| (c.at.file, c.at.lo));
+        // The functions found not to lead there, for all the `catch` clauses together.
+        let mut seen = FxHashSet::default();
+        let found = (catches.into_iter())
+            .find(|c| own(c) || !behind.is_empty() && self.comes_from(&c.srcs, behind, &mut seen));
+        found.map(|c| c.at)
+    }
+
+    /// May what `srcs` throw come out of one of the functions `behind`? `seen`: the functions
+    /// known not to lead there, which this adds to.
+    fn comes_from(
+        &self,
+        srcs: &[ThrowSrc],
+        behind: &FxHashSet<DefId>,
+        seen: &mut FxHashSet<DefId>,
+    ) -> bool {
         let called = |srcs: &[ThrowSrc]| -> Vec<DefId> {
             let calls = srcs.iter().filter_map(|s| match s {
                 ThrowSrc::Call(g, ..) => Some(*g),
@@ -92,7 +127,7 @@ impl Ctx<'_> {
         };
         let mut work = called(srcs);
         while let Some(g) = work.pop() {
-            if g == d {
+            if behind.contains(&g) {
                 return true;
             }
             if seen.insert(g) {
@@ -125,13 +160,28 @@ impl Ctx<'_> {
     }
 }
 
-impl MissedCatch {
-    /// The warning, for the program checked without following those errors.
-    pub(crate) fn warning(&self) -> Diagnostic {
+impl FnCx<'_, '_> {
+    /// A call being checked throws what a function called through `any` does, and such calls are
+    /// off here (`any_calls_off_here`): noted for the `try` around it, else for the function.
+    pub(crate) fn note_any_off(&mut self) {
+        if self.f.catch_depth > 0 {
+            self.f.any_off_seen = true;
+        } else if let Some(d) = self.body_def.filter(|_| self.f.kind != FnKind::Closure) {
+            self.cx.any_off_fns.insert(d);
+        }
+    }
+}
+
+impl Cause {
+    /// The warning at `catch`. `everywhere`: no call through `any` of the program throws.
+    fn warning(&self, catch: Span, everywhere: bool) -> Diagnostic {
         let msg = "this `catch` misses what a function called through `any` throws";
-        let d = Diagnostic::warning(msg, self.catch);
-        let ends = "no `catch` of the program takes such an error: it ends the program as uncaught. Node catches it";
-        match &self.cause {
+        let d = Diagnostic::warning(msg, catch);
+        let ends = match everywhere {
+            true => "no `catch` of the program takes such an error: it ends the program as uncaught. Node catches it",
+            false => "such an error ends the program as uncaught here. Node catches it",
+        };
+        match self {
             Cause::Clause { name, at, allowed } => d
                 .with_label(*at, format!("`{name}` may throw only `{allowed}`"))
                 .with_note(ends)

@@ -1,6 +1,7 @@
 //! The warning for a `catch` that misses errors of calls through `any` (#5629) looks for the
 //! first `catch` that a call of the function in the way is behind. It walked the calls again for
-//! every `catch`: 300 of them in 4,000 functions took as long as the rest of the check.
+//! every `catch`: 300 of them in 4,000 functions took as long as the rest of the check. It looks
+//! twice, in the check given up and in the last one.
 
 use super::common::programs::load_src;
 use super::{check_work, serial};
@@ -9,8 +10,8 @@ use super::{check_work, serial};
 /// the last one leads to `via`, whose `throws` can't take an `any`.
 fn program(fns: usize, tries: usize) -> String {
     let mut out = String::from(
-        "enum Code { Bad = 1 }\nfunction boom(x: number): number {\n  if (x < 0) throw new RangeError(\"neg\");\n  return x;\n}\n\
-         const f: any = boom;\nfunction via(x: number): number throws Code {\n  if (x > 9) throw Code.Bad;\n  return f(x) as number;\n}\n\
+        "interface Failure {\n  code(): number;\n}\nclass Bad implements Failure {\n  code(): number {\n    return 1;\n  }\n}\nfunction boom(x: number): number {\n  if (x < 0) throw new RangeError(\"neg\");\n  return x;\n}\n\
+         const f: any = boom;\nfunction via(x: number): number throws Failure {\n  if (x > 9) {\n    const b: Failure = new Bad();\n    throw b;\n  }\n  return f(x) as number;\n}\n\
          function f0(x: number): number {\n  return x;\n}\nfunction f1(x: number): number {\n  return f0(x);\n}\n",
     );
     for i in 2..fns {
@@ -47,7 +48,7 @@ fn a_missed_catch_is_looked_for_once() {
         let steps = check_work().missed_catch_steps - before;
         assert_eq!(warned, 1, "{fns} functions, {tries} `catch` clauses");
         assert!(
-            (1..=fns as u64 + 5).contains(&steps),
+            (1..=2 * (fns as u64 + 5)).contains(&steps),
             "{fns} functions, {tries} `catch` clauses: {steps} functions looked at"
         );
     }

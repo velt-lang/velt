@@ -80,6 +80,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
     /// propagated by the function).
     pub fn throw_src(&mut self, s: ThrowSrc) {
         if self.any_calls_only_in(&s) {
+            self.note_any_off();
             return;
         }
         match self.f.tries.last_mut() {

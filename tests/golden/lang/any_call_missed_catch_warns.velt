@@ -1,6 +1,7 @@
 // A `catch` that can't take what a function called through `any` throws is named at compile time,
-// with what stood in the way (#5629): here a `throws` that names a type an `any` can't be told
-// from. The program compiles, and prints what it can.
+// with what stood in the way (#5629): here a `throws` that names an interface, which an `any` can't
+// be told from. Only the errors of the calls near `via` are lost: the first `catch` takes its own,
+// and has no warning.
 function check(x: number): number {
   if (x < 0) {
     throw new RangeError("neg " + x);
@@ -10,21 +11,32 @@ function check(x: number): number {
 
 const table: any = { check };
 
-enum Code {
-  A,
-  B,
+interface Failure {
+  reason(): string;
 }
 
-function via(x: number): number throws Code {
+class Large implements Failure {
+  reason(): string {
+    return "large";
+  }
+}
+
+function via(x: number): number throws Failure {
   if (x > 10) {
-    throw Code.B;
+    const f: Failure = new Large();
+    throw f;
   }
   return table.check(x) as number;
 }
 
 try {
+  table.check(-1);
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+try {
   console.log(via(1));
   via(11);
 } catch (e) {
-  console.log("caught", e);
+  console.log("caught", e.reason());
 }

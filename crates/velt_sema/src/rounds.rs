@@ -64,8 +64,8 @@ pub(crate) fn run<'m>(
     let mut late_views = false;
     // What the check without kept literal types reported, once there is one with them.
     let mut before_kept = None;
-    // The `catch` that misses errors of calls through `any`, not followed any more
-    // (`throws::any_missed`).
+    // Why the errors of calls through `any` were not followed everywhere any more, and the first
+    // `catch` that takes one (`throws::any_missed`).
     let mut missed = None;
     let generated = 'check: loop {
         loop {
@@ -142,7 +142,7 @@ pub(crate) fn run<'m>(
         // without them turn those calls off.
         let off = cx.without_proxy_fields().or_else(|| {
             let s = cx.without_any_calls()?;
-            missed = cx.missed_catch();
+            missed = missed.take().or_else(|| cx.missed_catch());
             Some(s)
         });
         if let Some(s) = off {
@@ -200,7 +200,7 @@ pub(crate) fn run<'m>(
         };
         let off = cx.without_proxy_fields().or_else(|| {
             let s = cx.without_any_calls()?;
-            missed = cx.missed_catch();
+            missed = missed.take().or_else(|| cx.missed_catch());
             Some(s)
         });
         if let Some(s) = off {
@@ -223,8 +223,8 @@ pub(crate) fn run<'m>(
         }
         break generated;
     };
-    if let Some(m) = missed {
-        cx.diags.push(m.warning());
+    if let Some(w) = missed.and_then(|m| cx.still_missed(m)) {
+        cx.diags.push(w);
     }
     Ok((cx, entry, generated))
 }

@@ -54,14 +54,18 @@ impl FnCx<'_, '_> {
         if catch.is_some() {
             self.open_try_kept(outer, before.clone());
         }
-        let try_off = self.f.any_try_off;
+        let (try_off, off_seen) = (self.f.any_try_off, self.f.any_off_seen);
         if catch.is_some() {
             let off = &self.cx.fn_sites.seeds.any_calls_off_in;
             self.f.any_try_off = off.contains(&body.span);
+            self.f.any_off_seen = false;
         }
         let b = self.block(body);
         self.f.any_try_off = try_off;
         if catch.is_some() {
+            if std::mem::replace(&mut self.f.any_off_seen, off_seen) {
+                self.cx.any_off_catches.insert(span);
+            }
             self.close_try_kept();
         }
         // A member read may meet a view of a nothing (`null!` in a `Foo` slot), whose

@@ -183,6 +183,8 @@ impl<'m> Ctx<'m> {
             dynamic_fn_closures: Default::default(),
             any_calls_off_at: None,
             own_catches: vec![],
+            any_off_catches: Default::default(),
+            any_off_fns: Default::default(),
             catch_spans: Default::default(),
             written_throws_fns: Default::default(),
             literal_display: Default::default(),
