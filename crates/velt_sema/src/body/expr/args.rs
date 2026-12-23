@@ -250,7 +250,12 @@ impl FnCx<'_, '_> {
             };
             let arg_ty = h.ty;
             self.note_undefined_arg(p.default.is_some(), arg_ty, (hargs.len(), span));
-            let site = self.arg_site(p, h.span);
+            // A cast's value may be its operand's, whose span is not the argument's.
+            let at = match args.get(hargs.len()) {
+                Some(a) if matches!(a.kind, ast::ExprKind::Cast { .. }) => a.span,
+                _ => h.span,
+            };
+            let site = self.arg_site(p, at);
             self.flow_into(&h, site);
             let outer_target = self.set_target(site);
             // A `NativeHandle<T>` for a C function's `Ptr<T>` (`native_handle_args.rs`).

@@ -624,7 +624,7 @@ impl FnCx<'_, '_> {
             rest,
             defaults: vec![],
         };
-        let noted = self.note_value_args(&f, args);
+        let noted = self.note_value_args(&f, closure, args);
         self.guard_async_defaults = closure.is_some_and(|d| self.async_fn(d));
         let mut ck = self.check_call(&c, vec![], args, None, span);
         let kept = self.cx.fn_sites.value_args.len() - noted;

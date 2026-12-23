@@ -1,0 +1,8 @@
+wr 1
+call 1
+typed 1
+union 1
+wr caught a2
+call caught a2
+typed caught a2
+union caught a2

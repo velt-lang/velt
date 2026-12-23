@@ -1,0 +1,46 @@
+// A function that rejects, cast to a function type and passed to an arrow held by a `const`, in the
+// call, kept in a `const` first, or as a variable of that type: its errors go to where the type of
+// the arrow's parameter is written (#5684).
+const bad: any = async (x: number): Promise<number> => {
+  if (x > 1) {
+    throw new RangeError("a" + x);
+  }
+  return x;
+};
+
+async function fn(x: any): Promise<number> {
+  return (await bad(x)) as number;
+}
+
+const wr = (h: (x: number) => Promise<number>) => h;
+const call = (n: number, h: (x: number) => Promise<number>) => h(n);
+const k = fn as (x: unknown) => Promise<number>;
+const typed: (x: unknown) => Promise<number> = fn;
+
+async function main(): Promise<void> {
+  const inner = (h: (x: number) => Promise<number>, n: number) => h(n);
+  for (const n of [1, 2]) {
+    try {
+      console.log("wr", await wr(fn as (x: unknown) => Promise<number>)(n));
+    } catch (e) {
+      console.log("wr caught", (e as Error).message);
+    }
+    try {
+      console.log("call", await call(n, k));
+    } catch (e) {
+      console.log("call caught", (e as Error).message);
+    }
+    try {
+      console.log("typed", await wr(typed)(n));
+    } catch (e) {
+      console.log("typed caught", (e as Error).message);
+    }
+    try {
+      console.log("union", await inner(fn as (x: number | string) => Promise<number>, n));
+    } catch (e) {
+      console.log("union caught", (e as Error).message);
+    }
+  }
+}
+
+main();
