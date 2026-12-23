@@ -164,6 +164,7 @@ impl FnCx<'_, '_> {
             let e = self.cx.ty.without_error_types(e);
             self.cx.match_context(c.ret, e, &mut context);
         }
+        let nulls = self.null_args(c, args);
         for (a, p) in args.iter().zip(&c.params) {
             if p.default.is_some() {
                 self.optional_slot(a, crate::body::OptionalSlot::Param);
@@ -184,6 +185,7 @@ impl FnCx<'_, '_> {
         self.cx.type_level.tuple_rest_miss = None;
         let flags = (collect, system, ret_core, c_fn);
         let checked = self.args_in_rounds(c, &mut slots, &context, args, flags);
+        self.null_ok.truncate(nulls);
         self.c_args = CCall::No;
         let reported = self.cx.diags.len() > args_before;
         // An argument's `never` (`Promise.reject(e)`, a `never[]`) decides its slot before the
@@ -250,7 +252,12 @@ impl FnCx<'_, '_> {
             };
             let arg_ty = h.ty;
             self.note_undefined_arg(p.default.is_some(), arg_ty, (hargs.len(), span));
-            let site = self.arg_site(p, h.span);
+            // A cast's value may be its operand's, whose span is not the argument's.
+            let at = match args.get(hargs.len()) {
+                Some(a) if matches!(a.kind, ast::ExprKind::Cast { .. }) => a.span,
+                _ => h.span,
+            };
+            let site = self.arg_site(p, at);
             self.flow_into(&h, site);
             let outer_target = self.set_target(site);
             // A `NativeHandle<T>` for a C function's `Ptr<T>` (`native_handle_args.rs`).
@@ -581,11 +588,12 @@ impl FnCx<'_, '_> {
             if let Some(k) = keys {
                 self.add_literal_key(k, h.ty, slots);
             }
-            let candidate = self.widened_candidate(c, &args[i], p.ty, h.ty);
+            let given_ty = self.narrowed_union_ty(&h);
+            let candidate = self.widened_candidate(c, &args[i], p.ty, given_ty);
             self.fresh_call |= self.gives_widening(c, &args[i], p.ty);
             self.match_arg(p.ty, candidate, slots);
             self.any_arg_error_slot(p.ty, h.ty, slots);
-            self.infer_from_generic(p.ty, h.ty, slots);
+            self.infer_from_generic(p.ty, given_ty, slots);
             self.never_element(p.ty, h.ty, slots);
             let explicit = |k: u32| given.get(k as usize).copied().unwrap_or(true);
             if !matches!(self.cx.ty.kind(p.ty), TyKind::Param(k) if explicit(*k)) {
