@@ -21,7 +21,8 @@ use crate::ctx::Ctx;
 use crate::defs::{MethodRef, RetSource};
 use crate::hir::{AdtKind, DefId, TyId};
 
-pub(super) fn check_classes(cx: &mut Ctx, from: u32) {
+/// Returns the entries that wait for the implementations (`impls::build_impls`).
+pub(super) fn check_classes(cx: &mut Ctx, from: u32) -> Vec<super::covariant::Pending> {
     let adts: Vec<DefId> = (from..cx.info.len() as u32)
         .map(DefId)
         .filter(|d| cx.adt(*d).is_some_and(|a| a.decl.is_some()))
@@ -35,17 +36,19 @@ pub(super) fn check_classes(cx: &mut Ctx, from: u32) {
     let (overridden, overrides) = overridden_methods(cx, &adts);
     // The slots the program's overrides add to a finished unit's classes, kept beside them.
     super::program_slots::add(cx, &overridden, &overrides);
+    let mut pending = vec![];
     for d in order {
         // A base class of a finished unit (`crate::units`): its vtable and constructor are final
         // (the slots the program adds are beside it).
         if cx.is_frozen(d) {
             continue;
         }
-        layout_vtable(cx, d, &overridden, &overrides);
+        layout_vtable(cx, d, &overridden, &overrides, &mut pending);
         inherit_ctor(cx, d);
         check_field_inits(cx, d);
         abstracts::check_implemented(cx, d);
     }
+    pending
 }
 
 pub(super) fn base_of_def(cx: &Ctx, d: DefId) -> Option<DefId> {
@@ -195,11 +198,33 @@ impl Vtable {
         self.slots.insert(name, self.entries.len() as u32);
         self.entries.push(def);
     }
+
+    /// Does method `key` have slots that fill defaults (`fill_defaults`)?
+    fn fills(&self, cx: &Ctx, key: &str) -> bool {
+        (self.slots.iter()).any(|(k, &s)| {
+            k.starts_with(FILL)
+                && (cx.fills.get(&self.entries[s as usize])).is_some_and(|f| f.key == key)
+        })
+    }
+}
+
+/// How an override that needs a slot of its own differs from the method it overrides.
+enum Apart {
+    /// It takes only the first parameters, this many (`short_overrides`).
+    Shorter(usize),
+    /// Its result converts to that method's (`narrow_overrides`).
+    Narrower(super::narrow_overrides::Narrower),
 }
 
 type Overridden = BTreeSet<(DefId, String)>;
 
-fn layout_vtable(cx: &mut Ctx, d: DefId, overridden: &Overridden, overrides: &Overrides) {
+fn layout_vtable(
+    cx: &mut Ctx,
+    d: DefId,
+    overridden: &Overridden,
+    overrides: &Overrides,
+    pending: &mut Vec<super::covariant::Pending>,
+) {
     let a = cx.adt(d).expect("ICE: adt");
     let n = a.generics.len();
     // A finished unit's base with the slots the program adds to it (`program_slots`).
@@ -212,7 +237,7 @@ fn layout_vtable(cx: &mut Ctx, d: DefId, overridden: &Overridden, overrides: &Ov
             slots: FxHashMap::default(),
         },
     };
-    own_methods(cx, d, overridden, &mut vt);
+    own_methods(cx, d, overridden, &mut vt, pending);
     for (key, def) in super::abstract_fields::field_methods(cx, d) {
         if let Some(&slot) = vt.slots.get(&key) {
             vt.entries[slot as usize] = def;
@@ -290,7 +315,13 @@ fn fill_slots(
 }
 
 /// `override` rules for `d`'s own methods; overrides replace slots, overridden ones get one.
-fn own_methods(cx: &mut Ctx, d: DefId, overridden: &Overridden, vt: &mut Vtable) {
+fn own_methods(
+    cx: &mut Ctx,
+    d: DefId,
+    overridden: &Overridden,
+    vt: &mut Vtable,
+    pending: &mut Vec<super::covariant::Pending>,
+) {
     let a = cx.adt(d).expect("ICE: adt");
     let (decl, base_ty, module) = (a.decl.get().expect("ICE: adt decl"), a.base, a.module);
     for m in decl.methods.iter().filter(|m| !m.is_static) {
@@ -321,13 +352,26 @@ fn own_methods(cx: &mut Ctx, d: DefId, overridden: &Overridden, vt: &mut Vtable)
             .filter(|f| !f.is_static());
         let implements = implements_abstract(cx, d, &key);
         if m.is_override || implements || (inherited.is_some() && std_override(cx, d, &key)) {
-            let shorter = inherited
+            let fills = vt.fills(cx, &key);
+            let apart = inherited
                 .as_ref()
-                .and_then(|f| Some((f, check_override_sig(cx, mref, f, name)?)));
-            match (vt.slots.get(&key).copied(), shorter) {
-                (Some(slot), Some((f, take))) => {
+                .and_then(|f| Some((f, check_override_sig(cx, (d, mref), f, name, fills)?)));
+            match (vt.slots.get(&key).copied(), apart) {
+                (Some(slot), Some((f, apart))) => {
                     let entry = vt.entries.len() as u32;
-                    let base = super::short_overrides::adapter(cx, d, mref.def, f, (entry, take));
+                    let base = match apart {
+                        Apart::Shorter(take) => {
+                            super::short_overrides::adapter(cx, d, mref.def, f, (entry, take))
+                        }
+                        Apart::Narrower(n) => super::narrow_overrides::adapter(
+                            cx,
+                            d,
+                            mref.def,
+                            f,
+                            (entry, n),
+                            pending,
+                        ),
+                    };
                     vt.entries[slot as usize] = base;
                     vt.slots
                         .insert(super::short_overrides::base_key(&key, slot), slot);
@@ -522,15 +566,17 @@ fn this_result_ok(cx: &mut Ctx, own: TyId, base: TyId) -> bool {
     false
 }
 
-/// Check method `m` against the base class method `base` it overrides. `Some(n)`: it takes only
-/// the first `n` of that method's parameters, as TypeScript allows (a method that ignores the
-/// arguments after them), and gets a slot of its own (`short_overrides`).
+/// Check method `m` of class `d` against the base class method `base` it overrides, which has
+/// `fills` or not (`Vtable::fills`). `Some`: it takes only the first of that method's
+/// parameters (a method that ignores the arguments after them) or gives a narrower result, as
+/// TypeScript allows, and gets a slot of its own.
 fn check_override_sig(
     cx: &mut Ctx,
-    m: MethodRef,
+    (d, m): (DefId, MethodRef),
     base: &Found,
     name: &velt_syntax::ast::Ident,
-) -> Option<usize> {
+    fills: bool,
+) -> Option<Apart> {
     super::unsafe_methods::overrides(cx, m.def, base.def());
     let (mp, mr, mg) = {
         let f = cx.fn_info(m.def);
@@ -611,7 +657,10 @@ fn check_override_sig(
         (false, true) if ms.is_some() => (resolves(cx, mr), br),
         _ => (mr, br),
     };
-    let ret_ok = cx.unify_promise_results((mr, ms), (br, bs))
+    let narrower = super::narrow_overrides::narrower(cx, (d, m.def), base.def(), br);
+    let narrower = narrower.filter(|_| !fills);
+    let ret_ok = narrower.is_some()
+        || cx.unify_promise_results((mr, ms), (br, bs))
         || super::ret_infer::override_ret(cx, (m.def, base.def()), &args, (mr, br), at);
     let shorter = super::short_overrides::takes_first(cx, (m.def, &mp), (base.def(), &bp));
     let params_ok = shorter.is_some() || cx.same_params(&mp, &bp);
@@ -628,7 +677,10 @@ fn check_override_sig(
         cx.error(d);
         return None;
     }
-    shorter
+    match narrower {
+        Some(n) => Some(Apart::Narrower(n.taking(shorter.unwrap_or(bp.len())))),
+        None => shorter.map(Apart::Shorter),
+    }
 }
 
 /// Number of a method's own type params (after its owner's).
