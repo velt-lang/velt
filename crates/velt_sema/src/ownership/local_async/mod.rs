@@ -16,7 +16,8 @@
 //! - through the heap, by type ([`types`]): a closure stored in a field, element or map value,
 //!   or passed to an unknown callee (a function value, an interface method or an overridden
 //!   method, which may keep it), is non-local when a value crossing a boundary has a type
-//!   reaching a function type of the same shape;
+//!   reaching a function type of the same shape; for a field of a function type, only when it is
+//!   stored in that field (`Node::FnField`, #6013);
 //! - an argument of a call through a function value that may be a closure whose parameter
 //!   crosses (`resolve(x)`), matched by type in each instantiation of the closure's function,
 //!   except a closure held only in locals, which is the callee only of the calls its value
@@ -82,7 +83,7 @@ use crate::hir::{Def, DefId, TyId, TyKind};
 
 use graph::{Boundary, Graph, Node, Why, CROSSES, STORED};
 use instances::{class_insts, instances, method_class};
-pub(in crate::ownership::local_async) use labels::{capture_ty, reaches, with_why};
+pub(in crate::ownership::local_async) use labels::{reaches, report_mutated, with_why};
 use why::heap_reaches;
 
 pub(crate) use changes::check_crossing_changes;
@@ -110,7 +111,11 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     crate::body::lazy_std::prepare_walk(cx);
     cx.crossing_callbacks.clear();
     cx.in_shared.clear();
-    let g = graph::build(cx);
+    let mut g = graph::build(cx);
+    // The classes below each class, for the heap rule's walk of crossing types.
+    let below = types::subclass_map(cx);
+    graph::finish_fn_fields(cx, &mut g, &below);
+    let g = g;
     let mut p = Propagation::new(cx, &g);
     for &(n, f, why) in &g.seeds {
         p.set(n, f, why);
@@ -125,19 +130,18 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     let mut rooted = 0;
     let mut resolved = 0;
     let mut dyn_done = (0, 0);
-    // The classes below each class, for the heap rule's walk of crossing types.
-    let below = types::subclass_map(cx);
     // The types a stored closure literal's type has in its function's instantiations, by the
     // function and the type.
     let mut lit_insts: FxHashMap<(DefId, TyId), Vec<TyId>> = FxHashMap::default();
     loop {
         p.run(cx, &g);
         resolve_hits(cx, &g, &mut p, &mut resolved);
-        let mut dynamic = types::Dynamic::default();
+        let mut dynamic = types::Dynamic::with_fn_fields();
         let roots = &p.roots[rooted..];
         types::crossing_fns(cx, roots, &below, &mut seen, &mut fns, &mut dynamic);
         rooted = p.roots.len();
-        let mut changed = p.cross_fields(cx, &g, &below, dynamic);
+        let mut changed = p.cross_fn_fields(cx, &g, &mut fns, &mut dynamic);
+        changed |= p.cross_fields(cx, &g, &below, dynamic);
         for (n, node) in g.nodes.iter().enumerate() {
             let Node::Lit(c) = *node else { continue };
             if p.flags[n] & CROSSES != 0 || p.flags[n] & STORED == 0 {
@@ -680,7 +684,13 @@ impl Propagation {
     /// type-based part. A function value of known origin is followed by the graph instead.
     fn root(&mut self, cx: &Ctx, g: &Graph, n: usize, f: u8, w: Why) {
         let ty = g.tys[n];
-        let rooted = f == CROSSES && (g.unknown[n] || !types::fn_like(cx, ty));
+        // One read from fields that hold only what the graph traces crosses with those (#6013).
+        let by_field = f == CROSSES && !w.library && !g.fn_fields.open_node(n);
+        if by_field {
+            self.cross_read_fields(g, n, w);
+        }
+        let known = |t| types::fn_like(cx, t) && (by_field || !g.unknown[n]);
+        let rooted = f == CROSSES && !known(ty);
         // A value of a generic type the program passed straight into std (`Promise.resolve(gs[0])`)
         // is resolved through the program function's instantiations (#2768).
         if f == CROSSES {
@@ -735,7 +745,9 @@ impl Propagation {
         // a generic parameter's node gets its callers' concrete types.
         for &(t, site) in &g.inflows[n] {
             if let (true, Some(w)) = (f == CROSSES && t != ty, w.step(false, site)) {
-                self.roots.push((t, w));
+                if !(by_field && types::fn_like(cx, t)) {
+                    self.roots.push((t, w));
+                }
                 if types::dynamic_root(cx, t) {
                     self.dynamic.push(w);
                 }
@@ -744,55 +756,5 @@ impl Propagation {
                 }
             }
         }
-    }
-}
-
-/// "this `what` modifies captured `x`" for each capture closure `c` modifies, naming the
-/// boundary `why` it reaches.
-fn report_mutated(cx: &mut Ctx, c: DefId, why: Option<Why>, what: &str) {
-    let mutated = std::mem::take(&mut cx.fn_info_mut(c).mutated_captures);
-    let closure = cx.def_spans.get(c.0 as usize).copied();
-    for (name, at) in mutated {
-        // Also through the closures that call `c` (`mutated_captures`): one change, one error.
-        if cx.reported_mutations.contains(&(name.clone(), at)) {
-            continue;
-        }
-        cx.reported_mutations.push((name.clone(), at));
-        // The capture is then moved into the closure: no second error for a later use of it.
-        if let Some(span) = closure {
-            cx.reported_captures.push((name.clone(), span));
-        }
-        let mut d = Diagnostic::error(
-            format!("this {what} modifies captured `{name}`, so it must stay on the task that created it"),
-            at,
-        );
-        if let Some(w) = why {
-            d = with_why(cx, d, &w);
-        }
-        let runs = match why.map(|w| w.boundary) {
-            Some(Boundary::Spawn) => "the spawned task runs it on another thread",
-            Some(Boundary::Shared | Boundary::Mutex) => {
-                "every thread holding the `shared` value may call it"
-            }
-            Some(Boundary::Channel) => "the task receiving it runs it on another thread",
-            Some(Boundary::Settle) => "the task awaiting the promise may run it on another thread",
-            None => "another thread may run it",
-        };
-        // `shared` holds a number (`add`) or any value (`get`/`set`); a collection or an object
-        // is changed in place, which needs a `Mutex`.
-        let share = match capture_ty(cx, c, &name).map(|t| cx.ty.kind(t).clone()) {
-            Some(TyKind::Int(_) | TyKind::Float(_)) => format!(
-                "share it with `shared`: `const {name} = shared(...)` and `{name}.add(1)` / `{name}.set(v)`"
-            ),
-            Some(TyKind::Str | TyKind::Bool | TyKind::Literal(_)) => format!(
-                "share it with `shared`: `const {name} = shared(...)` and `{name}.get()` / `{name}.set(v)`"
-            ),
-            _ => format!(
-                "share it in a `Mutex`: `const {name} = shared(new Mutex(...))`, changed with `{name}.with(...)`"
-            ),
-        };
-        cx.error(d.with_note(format!(
-            "{runs}, with its own copy of what it captured: pass `{name}` as a parameter instead, or {share}"
-        )));
     }
 }
