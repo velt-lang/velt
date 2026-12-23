@@ -142,7 +142,10 @@ impl FnLower<'_, '_> {
             self.assign(out.clone(), Rvalue::Use(v));
         }
         if s.held {
-            self.own_place(out, whole);
+            // Not as a temporary, which a read of the variable would take over (`take_temp`).
+            let flag = self.temp(Ty::Bool);
+            self.set_made(flag, true);
+            self.own_flagged(out, whole, flag);
         }
         self.spread_vars.push(SourceVar {
             local,
