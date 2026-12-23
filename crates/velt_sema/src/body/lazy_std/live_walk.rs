@@ -417,14 +417,19 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
             crate::any_iface_sites::KeySources::note_write(&mut w.any_written, e);
             w.constructs |= Construct::FnProps.bit()
         }
+        // A generic body's `o[k]`: of a record, a number key is its text (velt_vir
+        // `spread_object.rs` `key_as`).
         E::Call {
-            callee: Callee::Intrinsic(I::KeyWrite),
+            callee: Callee::Intrinsic(i @ (I::KeyRead | I::KeyWrite)),
             args,
-        } if args
-            .first()
-            .is_some_and(|o| matches!(ty.kind(o.ty), TyKind::Dyn(..) | TyKind::Param(_))) =>
-        {
-            w.constructs |= Construct::FnProps.bit()
+        } => {
+            w.texts.extend([ty.f64, ty.i64, ty.u64]);
+            let open = args
+                .first()
+                .is_some_and(|o| matches!(ty.kind(o.ty), TyKind::Dyn(..) | TyKind::Param(_)));
+            if open && *i == I::KeyWrite {
+                w.constructs |= Construct::FnProps.bit()
+            }
         }
         kind => {
             w.constructs |= constructs::pow_bit(ty, kind)

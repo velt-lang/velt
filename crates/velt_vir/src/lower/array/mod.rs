@@ -296,7 +296,7 @@ impl FnLower<'_, '_> {
         // A program that makes no array with an owner (`Boxing::array_owners`) has no negative
         // capacity: its drops free a buffer of their own and do nothing else, which LLVM can
         // pair with the allocation and delete when the array never escapes (#4107).
-        if self.cx.boxing.array_owners {
+        if self.cx.boxing.array_owners.get() {
             let other_bb = self.new_block();
             self.branch(own, free_bb, other_bb);
             self.switch_to(other_bb);
