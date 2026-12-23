@@ -5,8 +5,8 @@ commands are the Rust program `veltc` beside it, which `velt` becomes; how the t
 [install-record.md](install-record.md).
 
 ```
-velt build [<file.velt>] [-o <out>] [--release] [-g] [--backend cranelift|llvm] [--target <triple> | --host <package>] [--cpu <name>] [--emit vir|llvm|obj|exe] [--report numbers] [--locked] [--no-generators] [--json] [-v] [--timings]
-velt run   [<file.velt>] [--release] [-g] [--target <triple>] [--cpu <name>] [--backend cranelift|llvm] [--report numbers] [--locked] [--no-generators] [-v] [--timings] [-- <program args>...]
+velt build [<file.velt>] [-o <out>] [--release] [-g] [--backend cranelift|llvm] [--target <triple> | --host <package>] [--static] [--cpu <name>] [--emit vir|llvm|obj|exe] [--report numbers] [--locked] [--no-generators] [--json] [-v] [--timings]
+velt run   [<file.velt>] [--release] [-g] [--target <triple>] [--static] [--cpu <name>] [--backend cranelift|llvm] [--report numbers] [--locked] [--no-generators] [-v] [--timings] [-- <program args>...]
 velt check [<file.velt>] [--target <triple>] [--perf [--deps]] [--fix[=safe|review]] [--json] [--locked] [--no-generators] [-v]
 velt check --ts-compat [<file|dir>...] [--fix[=safe|review]] [--json] [--locked] [-v]
 velt check --std [--json] [-v]
@@ -230,6 +230,12 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   the glue (`velt:…`, declared only by std) nor exactly one package declaring it provides is an
   error. `velt run --host` is an error ("`velt run` cannot run a `--host` build: …").
   `-p <member> --host <p>` takes `<p>` as the option's value.
+- **`--static`** (`velt build`, `velt run`): a static Linux executable: the target becomes
+  `<arch>-unknown-linux-musl`, of `--target <arch>-unknown-linux-gnu|musl`, else of this machine on
+  Linux ([linking.md](../linking.md)). Needs that target's pack (`velt target add`). Errors:
+  another OS without `--target` ("add `--target <arch>-unknown-linux-musl`"; `velt run` names
+  `velt build --static --target …`), a target that isn't
+  Linux, with `--host`. `velt dev` doesn't take it.
 - `playground`: serves a page where programs are edited, compiled
   on the server to `wasm32-unknown-unknown` (`POST /api/compile[?release=1]`, body = source →
   `200 application/wasm` or `422` diagnostics text with paths as `main.velt`; another method on
@@ -523,9 +529,18 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   before the path is handed out; stored, and removed when damaged, under `<kind>/files.lock`.
   Their time of use is the sidecar's: the file keeps its size and time while it is cached. Limit
   `$VELT_BUILD_CACHE_SIZE` (`parse_size`: `500M`, `2G`, bytes; default 2 GiB) on the disk space
-  the files take (allocated blocks), enforced after a build that stored entries, at most hourly
-  (`gc-stamp`): entries used least recently go until 3/4 of it, packs with a quarter unreferenced
-  are rewritten, and other layout directories are removed. The directory must be writable only
+  the files take (allocated blocks), enforced when a command that compiled or checked and stored
+  entries ends: each adds what it stored to the count in `size` (bytes, and what the last collection
+  left, under that file's lock), and one that finds it past the limit, or the last collection
+  (`gc-stamp`) more than an hour ago, collects, under `gc.lock`: entries used least recently, and the
+  files a kind keeps itself (`<kind>/own/`, std's snapshots) by their modification time, which reading
+  them renews, go until 3/4 of it, packs with a quarter unreferenced are rewritten, and other layout
+  directories are removed. A file entry whose path was handed out in the last hour stays, as a build
+  may still link it; if such files alone are past the limit, the next collection is when the cache has
+  grown by a quarter of the limit, or an hour later. The count is then what the collection left; where
+  it can't be written, only the hourly look remains. The limit holds between builds: one that runs may
+  go past it. The
+  directory must be writable only
   by trusted users: entries are used as they are. A hit refreshes its time of use
   when that is over an hour old. `-v` appends
   `(<n> of <m> functions|codegen units from the build cache)` to the codegen line, and a `stamp`
@@ -883,6 +898,10 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   a note, exit 0; no warm-up directory → error. The launcher runs `velt cache warm --background`
   after installing a toolchain, as do `scripts/install.*` and `scripts/get-velt.*` (ignoring
   failures).
+  Not in the background, it first writes the cache's table of what std's functions throw
+  (`std-known`, as `cache std-snapshot` writes a toolchain's) when neither the cache's nor the
+  toolchain's is of the std as it is now, and prints `velt: std's functions are known (<s>s)`;
+  a std that doesn't check is only noted.
 - `cache hooks --out <dir> [--target <triple>]` (additive, #3262; for packaging a release, not in
   `velt help`): compiles the object of every prebuilt hook module from the std this `velt` finds,
   for `<triple>` (default: the host) and its default CPU, and writes `<dir>/<triple>/<module
@@ -919,6 +938,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   A load over `<prefix>/std` with the build cache on takes from it the std files the cache's own
   snapshot lacks, each only while the file's bytes are the entry's source, and the cache's
   snapshot keeps them from then on (velt_loader `std_snapshot.rs`).
+  It also checks that std and writes what its functions throw to `<dir>/std.known`, then `velt:
+  wrote what std's functions throw to <path> (<n> KB)`: `velt check` looks at fewer of std's
+  bodies with it ([lazy std](../design/lazy-std.md)). A std that doesn't check is an error, exit 1.
 - `completions <shell>`: prints a completion script for bash, zsh, fish or PowerShell
   (`pwsh` accepted) covering commands, options, `--template`/`--editor`/`--backend`/`--emit`
   values, the actions of `registry` and `owner`, and files. The scripts are generated from the

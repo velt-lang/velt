@@ -8,7 +8,7 @@ use crate::hir::{Arm, Callee, DefId, Expr, ExprKind, LocalId, PassMode, UseMode}
 
 /// `(local, path)` of a place made of `Local` / `Field` / `UnwrapSome` / `UnwrapVariant`
 /// projections.
-fn place_path(e: &Expr) -> Option<(LocalId, Path)> {
+pub(super) fn place_path(e: &Expr) -> Option<(LocalId, Path)> {
     match &e.kind {
         ExprKind::Local(l, _) => Some((*l, vec![])),
         ExprKind::Field { base, index, .. } => {
@@ -54,7 +54,7 @@ fn moved_place(e: &Expr) -> Option<(LocalId, Path, Span)> {
     }
 }
 
-fn outer_mode(e: &Expr) -> UseMode {
+pub(super) fn outer_mode(e: &Expr) -> UseMode {
     match e.kind {
         ExprKind::Local(_, m)
         | ExprKind::Field { mode: m, .. }
@@ -105,6 +105,8 @@ impl Moves<'_> {
                     self.expr(base, st);
                 }
                 self.expr(index, st);
+                // `xs[f(xs)]`: `xs` is held while the index is evaluated.
+                self.kept_base(base, st);
             }
             ExprKind::Unary { expr, .. }
             | ExprKind::Cast(expr)
@@ -124,6 +126,8 @@ impl Moves<'_> {
             ExprKind::Binary { lhs, rhs, .. } => {
                 self.expr(lhs, st);
                 self.expr(rhs, st);
+                // `s === f(s)`: `s` is read when both sides are evaluated.
+                self.kept_borrows(std::slice::from_ref(&**lhs), &[], st);
             }
             ExprKind::Logical { lhs, rhs, .. } => {
                 self.expr(lhs, st);
@@ -157,6 +161,7 @@ impl Moves<'_> {
             }
             ExprKind::If { cond, then, els } => {
                 self.expr(cond, st);
+                Self::count_branches(1, st);
                 let mut other = st.clone();
                 self.expr(then, st);
                 self.expr(els, &mut other);
@@ -185,21 +190,30 @@ impl Moves<'_> {
 
     /// Operands of one call / construction, evaluated left to right. A place moved as a whole
     /// operand is moved when the call happens, after every operand is evaluated (two-phase),
-    /// so `m.set(k, m.get(k) + 1)` and `P { a: s, n: s.length }` may still read it.
+    /// so `m.set(k, m.get(k) + 1)` and `P { a: s, n: s.length }` may still read it. Lowering has
+    /// taken it by then, so to a `catch` that a later operand throws to, it is moved
+    /// ([`tries`](super::tries), #5762).
     fn operands(&mut self, xs: &[Expr], st: &mut Flow) {
         let mut deferred = vec![];
-        for x in xs {
+        let taken = self.taken.len();
+        for (i, x) in xs.iter().enumerate() {
             match moved_place(x) {
                 Some((l, path, span)) => {
                     self.use_path(l, &path, UseMode::Borrow, span, st, false);
-                    deferred.push((l, path, span));
+                    if !self.tries.is_empty() {
+                        self.taken.push((self.tries.len(), l, path.clone(), span));
+                    }
+                    deferred.push((i, l, path, span));
                 }
                 None => self.expr(x, st),
             }
         }
-        for (l, path, span) in deferred {
-            self.use_path(l, &path, UseMode::Move, span, st, false);
+        self.taken.truncate(taken);
+        for (_, l, path, span) in &deferred {
+            self.use_path(*l, path, UseMode::Move, *span, st, false);
         }
+        let moved: Vec<_> = deferred.iter().map(|(i, _, _, span)| (*i, *span)).collect();
+        self.kept_borrows(xs, &moved, st);
     }
 
     /// A read of a place (a projection of a local, or of a temporary).
@@ -216,8 +230,14 @@ impl Moves<'_> {
         }
     }
 
+    fn count_branches(copies: usize, st: &Flow) {
+        let entries = st.as_ref().map_or(0, |s| s.entries());
+        crate::check_work::add_move_branch_state((copies * entries) as u64);
+    }
+
     fn match_arms(&mut self, scrutinee: &Expr, arms: &[Arm], st: &mut Flow) {
         self.expr(scrutinee, st);
+        Self::count_branches(arms.len(), st);
         let start = st.take();
         let mut out = None;
         for arm in arms {

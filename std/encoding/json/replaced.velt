@@ -6,6 +6,7 @@
 import { StringBuilder } from "velt/text/string_builder";
 import { lent, modifies } from "velt/lang/intrinsics/decorators";
 import {
+  appendJsonBool,
   appendJsonNumber,
   appendJsonString,
   appendJsonUint,
@@ -16,6 +17,7 @@ import { writeJsonAnyRaw } from "velt/encoding/json/any_raw";
 import { replaceJsonAny } from "velt/encoding/json/any_replace";
 import { beginVisit, dynamicOf, endVisit, identity, isProxy } from "velt/reflect";
 import { recordViewIs } from "velt/lang/intrinsics";
+import { RECORD_JSON, RECORD_JSON_AT, RECORD_JSON_KEYS } from "velt/lang/hooks/keys";
 import { jsonFaulted, jsonThrew, jsonWalkThrew } from "velt/lang/hooks/json_fault";
 import { jsonEnter, jsonLeave, jsonViewEnter, jsonViewLeave } from "velt/encoding/json/generated";
 import {

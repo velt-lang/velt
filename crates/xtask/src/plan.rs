@@ -14,6 +14,7 @@ use crate::os;
 use crate::package_users;
 use crate::read_by_tests::READ_BY_TESTS;
 use crate::sweep::{Sweep, FORMATTER_FILES, PARSER_FILES};
+use crate::yardstick_gate;
 
 #[path = "plan_rules.rs"]
 mod rules;
@@ -103,14 +104,18 @@ pub struct Plan {
     /// std/crypto's constant-time check under valgrind: the `ct-counts` job in ci.yml
     /// (crates/xtask/src/ct_counts.rs). `--full` runs it, as it does `c_headers`.
     pub ct_counts: bool,
-    /// Why Windows and macOS check everything in a train or the queue; `None`: they check the
-    /// OS-sensitive subset ([`crate::os_subset::os_layer_reason`]).
+    /// The pull request's yardstick check of `velt check` and a debug build at 10k lines, base
+    /// against head: the `pr-yardstick` job in ci.yml (crates/xtask/src/yardstick_gate.rs).
+    /// `--full` knows no base to measure against, so it leaves it out; the nightly measures.
+    pub yardstick: bool,
+    /// Why Windows and macOS check everything in a train or the queue, not the OS-sensitive subset.
     pub os_layers: Option<String>,
     /// This is that subset ([`Plan::os_subset`]): the smoke test runs, as with `--full`.
     pub os_subset: bool,
-    /// The goldens and tests the change adds or edits, which the subset runs too
-    /// ([`crate::os_subset::changed_tests`]).
+    /// The goldens and tests the change adds or edits, for the subset (`os_subset::changed_tests`).
     pub os_extra: BTreeSet<String>,
+    /// The goldens and tests the queue's shards run first ([`crate::changed_first::entries`]).
+    pub changed_first: Vec<String>,
 }
 
 impl Plan {
@@ -145,8 +150,10 @@ impl Plan {
             wasm_host: None,
             c_headers: true,
             ct_counts: true,
+            yardstick: false,
             os_subset: false,
             os_extra: BTreeSet::new(),
+            changed_first: vec![],
         }
     }
 
@@ -185,9 +192,11 @@ impl Plan {
             wasm_host: None,
             c_headers: false,
             ct_counts: false,
+            yardstick: false,
             os_layers: None,
             os_subset: false,
             os_extra: BTreeSet::new(),
+            changed_first: vec![],
         }
     }
 
@@ -219,6 +228,9 @@ impl Plan {
         plan.ct_counts = paths
             .iter()
             .any(|p| !comment_only.contains(p) && ct_counts::depends_on(p));
+        plan.yardstick = paths
+            .iter()
+            .any(|p| !comment_only.contains(p) && yardstick_gate::depends_on(p));
         let mut changed_crates = BTreeSet::new();
         let mut comment_crates = BTreeSet::new();
         let code: Vec<String> = paths
@@ -244,6 +256,7 @@ impl Plan {
                         wasm_host: os::wasm_host_reason(&code),
                         c_headers: plan.c_headers,
                         ct_counts: plan.ct_counts,
+                        yardstick: plan.yardstick,
                         os_layers: crate::os_subset::os_layer_reason(graph, &code),
                         ..everything
                     };
@@ -463,8 +476,6 @@ impl Plan {
             Veltc::All => parts.push("package(veltc)".into()),
             Veltc::Some(binaries) => {
                 let mut kinds = vec!["kind(lib)".to_string(), "kind(bin)".to_string()];
-                // The coding standards (file sizes) are cheap and cover every crate.
-                kinds.push("binary(standards)".into());
                 kinds.extend(binaries.iter().map(|b| format!("binary({b})")));
                 parts.push(format!("(package(veltc) & ({}))", kinds.join(" | ")));
             }
@@ -472,10 +483,13 @@ impl Plan {
         if parts.is_empty() {
             return None;
         }
+        // They run with any others, on Linux only: a file added anywhere can break one.
+        if !self.os_subset {
+            parts.extend(REPOSITORY_TESTS.iter().map(|t| t.to_string()));
+        }
         Some(format!("({}) - {excluded}", parts.join(" | ")))
     }
 
-    /// Whether the WebAssembly goldens (`veltc::wasm_goldens`) run.
     /// Leaves the WebAssembly goldens out of the tests: another job runs them
     /// (`VELT_WASM_GOLDENS=skip`).
     pub fn skip_wasm_goldens(&mut self) {
@@ -485,6 +499,7 @@ impl Plan {
         }
     }
 
+    /// Whether the WebAssembly goldens (`veltc::wasm_goldens`) run.
     pub fn wasm_goldens(&self) -> bool {
         match &self.veltc {
             Veltc::All => self.wasm,
@@ -586,6 +601,10 @@ impl Plan {
         out.push_str(&format!(
             "  constant time under valgrind: {}\n",
             yes(self.ct_counts)
+        ));
+        out.push_str(&format!(
+            "  yardstick, base against head: {}\n",
+            yes(self.yardstick)
         ));
         out.push_str(&format!(
             "  parser robustness sweep: {}\n",

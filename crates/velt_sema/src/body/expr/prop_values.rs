@@ -18,7 +18,7 @@ impl FnCx<'_, '_> {
         value: Option<&ast::Expr>,
         dynamic: bool,
     ) -> hir::Expr {
-        let any = match value.is_some_and(|v| dynamic && super::lit::dynamic_hinted(v)) {
+        let any = match value.is_some_and(|v| dynamic && super::any_hints::dynamic_hinted(v)) {
             true => self.any_ty(),
             false => None,
         };
@@ -45,6 +45,11 @@ impl FnCx<'_, '_> {
         let any = match null && any.is_none() {
             true => self.any_ty(),
             false => any,
+        };
+        // `{ t: "b" } as const`.
+        let any = match (any, value) {
+            (None, Some(v)) if self.in_as_const => self.kept_literal(v),
+            _ => any,
         };
         // `{ m: a }` (or `{ a }`) of a value of widening literals: a `string` field, unless
         // under `as const`.
@@ -81,6 +86,8 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         plain: bool,
     ) -> hir::Expr {
+        // Where a union is expected (`union_context.rs`).
+        let exp = exp.or_else(|| value.and_then(|v| self.context_of(v)));
         if let Some(h) = self.adapted_prop_fn(name, value, exp) {
             return h;
         }

@@ -17,20 +17,22 @@
 #[cfg(test)]
 mod memo_tests;
 
-use velt_common::{Diagnostic, Span};
+use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind, TyOp};
 
-/// A `TupleRest` as written, its elements already shown: `[X, ...A, Y]`.
-pub(crate) fn shown(args: &[String], k: u32) -> String {
+/// A `TupleRest` as written, its elements already shown: `[X, ...A, Y]`. One whose part is an
+/// array (`array`) is only written as a `readonly` one: `readonly [X, ...T[]]`.
+pub(crate) fn shown(args: &[String], k: u32, array: bool) -> String {
     let parts: Vec<String> = (args.iter().enumerate())
         .map(|(i, a)| match i == k as usize {
             true => format!("...{a}"),
             false => a.clone(),
         })
         .collect();
-    format!("[{}]", parts.join(", "))
+    let kw = if array { "readonly " } else { "" };
+    format!("{kw}[{}]", parts.join(", "))
 }
 
 impl Ctx<'_> {
@@ -157,8 +159,8 @@ impl Ctx<'_> {
     }
 
     /// `TupleRest(k)` over the known `args`, reduced: the tuple with the part's elements in its
-    /// place, a union of such tuples for a union part, `Error` (reported at `span`) for a part
-    /// that is no tuple.
+    /// place, a union of such tuples for a union part, the tuple with an array rest for an array
+    /// part (`Ctx::reduce_array_rest`), `Error` (reported at `span`) for another part.
     pub(crate) fn reduce_tuple_rest(&mut self, k: u32, args: Vec<TyId>, span: Span) -> TyId {
         let k = k as usize;
         let Some(&part) = args.get(k) else {
@@ -188,6 +190,9 @@ impl Ctx<'_> {
             }
             return self.union_of(&out, false, span);
         }
+        if let Some(t) = self.reduce_array_rest(before, part, after, span) {
+            return t;
+        }
         match self.ty.kind(part).clone() {
             TyKind::Tuple(xs) => {
                 let mut out = before.to_vec();
@@ -198,14 +203,12 @@ impl Ctx<'_> {
             TyKind::Error => self.ty.error,
             _ => {
                 let shown = self.display(part);
-                let mut d = Diagnostic::error(
-                    format!("a spread in a tuple type must be a tuple type, found `{shown}`"),
+                self.err(
+                    format!(
+                        "a spread in a tuple type must be a tuple or array type, found `{shown}`"
+                    ),
                     span,
                 );
-                if matches!(self.ty.kind(part), TyKind::Array(_)) {
-                    d = d.with_note("a tuple with an array rest (`[X, ...T[]]`) is not supported yet (#943): its length would not be known");
-                }
-                self.error(d);
                 self.ty.error
             }
         }
@@ -226,14 +229,8 @@ impl Ctx<'_> {
         if let Some(members) = self.union_members(actual) {
             return self.match_tuple_rest_union(&before, part, &after, &members, slots);
         }
-        // An array: its element type matches the fixed elements, and the part is the array
-        // (whose tuple, with an array rest, is refused when it is reduced).
-        if let TyKind::Array(e) = *self.ty.kind(actual) {
-            let mut ok = true;
-            for p in before.iter().chain(&after) {
-                ok &= self.match_ty(*p, e, slots);
-            }
-            return self.match_ty(part, actual, slots) && ok;
+        if matches!(self.ty.kind(actual), TyKind::Array(_)) {
+            return self.match_array_rest((&before, part, &after), actual, slots);
         }
         // Another tuple with a spread (`[string, ...B]` passed on from a generic body): the
         // fixed elements match the ones at its ends, and the part takes what is between them,
@@ -268,6 +265,17 @@ impl Ctx<'_> {
         let Some(middle) = self.tuple_middle(&before, &after, &xs, slots) else {
             return false;
         };
+        // An array part (`readonly [X, ...T[]]`) takes its element from the elements between
+        // the ends, as one union (`T = number` for `["a", 1, 2]`).
+        if let TyKind::Array(elem) = self.ty.kind(part).clone() {
+            return match middle.is_empty() {
+                true => true,
+                false => {
+                    let all = self.elements_union(&middle, Span::DUMMY);
+                    self.match_ty(elem, all, slots)
+                }
+            };
+        }
         let mid = self.ty.intern(TyKind::Tuple(middle));
         self.match_ty(part, mid, slots)
     }

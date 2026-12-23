@@ -20,6 +20,7 @@ use velt_common::Span;
 use crate::body::{FnCx, Frame, LocalKind};
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind, ParamSig};
+use crate::fn_types::{IS, NEW};
 use crate::hir::{self, AdtKind, Def, DefId, ExprKind as H, PassMode, TyId, TyKind, UseMode};
 use crate::resolve::TyEnv;
 
@@ -36,6 +37,9 @@ pub(crate) struct FnViews {
     /// in `read<T>`): the module of the first one. Its instantiations are found once every body
     /// is checked ([`make_fn_views`]).
     pub generic: Option<usize>,
+    /// A conversion function calls std's generator helpers (`dynamic_generator.rs`), which no
+    /// code before it reached: their bodies are to be checked.
+    pub generators: bool,
 }
 
 impl FnViews {
@@ -65,15 +69,34 @@ impl Ctx<'_> {
         for t in self.fn_members(exp) {
             if self.has_type_params(t) {
                 self.fn_views.generic.get_or_insert(module);
-            } else if let Entry::Vacant(e) = self.fn_views.made.entry(t) {
-                e.insert(None);
-                self.fn_views.pending.push((t, module, span));
+            } else {
+                self.note_fn_view(t, module, span);
             }
         }
     }
 
-    /// The function types among the members of `t` (`note_fn_views`), not `t` itself.
+    /// Note the function type `t`, which lowering may convert a dynamic value to (module docs),
+    /// for a conversion at `span` in `module`.
+    pub(super) fn note_fn_view(&mut self, t: TyId, module: usize, span: Span) {
+        if let Entry::Vacant(e) = self.fn_views.made.entry(t) {
+            e.insert(None);
+            self.fn_views.pending.push((t, module, span));
+        }
+    }
+
+    /// The function types among the members of `t` (`note_fn_views`), not `t` itself, and the
+    /// overload sets, `t` itself included (lowering converts to one with its function).
     fn fn_members(&mut self, t: TyId) -> Vec<TyId> {
+        let mut out = self.fn_types_in(t);
+        if matches!(self.ty.kind(t), TyKind::FnPtr { .. }) {
+            out.retain(|f| *f != t);
+        }
+        out
+    }
+
+    /// The function types a value of type `t` converts to one of when it is converted from
+    /// `any`: `t` itself, or those among its members (`note_fn_views`).
+    pub(super) fn fn_types_in(&mut self, t: TyId) -> Vec<TyId> {
         let (mut out, mut seen) = (vec![], vec![]);
         let mut work = vec![(t, 0)];
         while let Some((t, depth)) = work.pop() {
@@ -81,18 +104,32 @@ impl Ctx<'_> {
                 continue;
             }
             seen.push(t);
+            // An overload set, or a generic function type, is made from the one function by its
+            // own conversion function.
+            if self.is_overload_set(t) || self.is_generic_fn(t) {
+                out.push(t);
+                continue;
+            }
             let inner: Vec<TyId> = match self.ty.kind(t).clone() {
+                // A type its arguments decide (`T & { $set(v: T): void }`): its instances' own.
+                TyKind::Op(..) if self.has_type_params(t) => {
+                    out.push(t);
+                    continue;
+                }
                 TyKind::FnPtr { .. } => {
-                    if depth > 0 {
-                        out.push(t);
-                    }
+                    out.push(t);
                     continue;
                 }
                 TyKind::Array(x) | TyKind::Option(x, _) => vec![x],
                 TyKind::Tuple(xs) => xs,
                 TyKind::Adt(d, args) => match &self.info[d.0 as usize] {
                     DefInfo::Adt(a) if a.kind != AdtKind::Class => {
-                        let fields: Vec<TyId> = a.fields.iter().map(|f| f.ty).collect();
+                        // Not a constructor type's (`new () => T`): a class is no function that is
+                        // called through `any`, and its own fields aren't read by a name.
+                        let fields: Vec<TyId> = (a.fields.iter())
+                            .filter(|f| ![NEW, IS].contains(&f.name.as_str()))
+                            .map(|f| f.ty)
+                            .collect();
                         fields.iter().map(|f| self.subst(*f, &args)).collect()
                     }
                     _ => self.union_members(t).unwrap_or_default(),
@@ -110,10 +147,15 @@ impl Ctx<'_> {
 /// functions' bodies included (an interface result, `get: () => Item`), then the conversion
 /// functions those two noted.
 pub(crate) fn make_dynamic_impls(cx: &mut Ctx) {
+    super::dynamic_write_views::note(cx);
     make_fn_views(cx);
     super::iface_adapt_dynamic::make_dynamic_iface_adapters(cx);
     crate::object_ifaces::make_dynamic_object_impls(cx);
     make_fn_views(cx);
+    // Before the passes that see every body (`lazy_std::finish_live`).
+    if std::mem::take(&mut cx.fn_views.generators) {
+        crate::body::lazy_std::reach(cx);
+    }
 }
 
 /// Make the conversion function of every function type noted (module docs), and of those the
@@ -135,14 +177,16 @@ fn make_fn_views(cx: &mut Ctx) {
     }
 }
 
-/// The function `(f: any) => T` for the function type `t`: the closure calling `f` through
+/// The function `(f: any) => T` for the function or overload set type `t`: the closure calling `f` through
 /// `any`. `None` when there is no `any` or `t` has no such conversion (a result of a promise
 /// type, which no `any` holds).
 fn make_view(cx: &mut Ctx, t: TyId, module: usize, span: Span) -> Option<DefId> {
     let defs = cx.any?;
     let any = cx.ty.intern(TyKind::Dyn(defs.any, vec![]));
-    let TyKind::FnPtr { params, .. } = cx.ty.kind(t).clone() else {
-        return None;
+    let params = match cx.ty.kind(t) {
+        TyKind::FnPtr { params, .. } => Some(params.len()),
+        _ if cx.is_overload_set(t) || cx.is_generic_fn(t) => None,
+        _ => return None,
     };
     let name = format!("<any as {}>", cx.display(t));
     let mut info =
@@ -165,9 +209,14 @@ fn make_view(cx: &mut Ctx, t: TyId, module: usize, span: Span) -> Option<DefId> 
     g.cx.checking.push(def);
     let f = g.new_local("f", any, false, span, LocalKind::Param);
     let held = g.mk(H::Local(f, UseMode::Move), any, span);
-    let (value, made) = match g.dynamic_as_fn(held, t, params.len()) {
-        Ok(v) => (v, true),
-        Err(_) => {
+    let value = match params {
+        Some(n) => g.dynamic_as_fn(held, t, n).ok(),
+        None if g.cx.is_generic_fn(t) => g.dynamic_as_generic(held, t),
+        None => g.dynamic_as_set(held, t),
+    };
+    let (value, made) = match value {
+        Some(v) => (v, true),
+        None => {
             // Never called (lowering keeps the exact check): a body all the same.
             let msg = g.str_lit(
                 "ICE: an `any` converted to a function type it has none to",
@@ -221,6 +270,6 @@ fn make_view(cx: &mut Ctx, t: TyId, module: usize, span: Span) -> Option<DefId> 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     FnViews {
-        made, pending, generic,
+        made, pending, generic, generators,
     }
 }

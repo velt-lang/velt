@@ -159,7 +159,6 @@ pub(super) fn build_on_current_thread(
     let mut linked = object_paths.clone();
     linked.extend(sess.std_objects.iter().cloned());
     link_stage(sess, opts, &target, &linked, &paths)?;
-    crate::build_cache::collect_garbage_if_due();
     // Warnings are shown by every build, so a build with diagnostics gets no stamp.
     if let Some((key, _, stamp_path, _)) = stamped.filter(|_| sess.diagnostics.is_empty()) {
         let generated = opts.root_source.as_ref().map(|_| opts.input.as_path());

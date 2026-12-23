@@ -104,8 +104,8 @@ impl<'a> Printer<'a> {
         let mut docs = vec![];
         for (i, d) in decorators.iter().enumerate() {
             for c in self.comments.take_before(d.span.lo) {
-                docs.push(text(c.text));
-                docs.push(hardline());
+                let start = self.keep_after(Some(&c));
+                docs.push(cat![c.text, hardline(), start]);
             }
             docs.push(cat!["@", self.expr(&d.expr)]);
             let next = after_decorator(self.src, decorators, i);
@@ -114,8 +114,8 @@ impl<'a> Printer<'a> {
             }
             docs.push(hardline());
             for c in self.comments.take_before(next) {
-                docs.push(text(c.text));
-                docs.push(hardline());
+                let start = self.keep_after(Some(&c));
+                docs.push(cat![c.text, hardline(), start]);
             }
         }
         concat(docs)

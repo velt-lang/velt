@@ -2,18 +2,21 @@
 //! instance, through its fields and accessors, and an object literal with accessors, through the
 //! hidden struct that makes it.
 
+use rustc_hash::FxHashSet;
+
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::{is_setter_key, key_member_name};
 use crate::hir::{DefId, TyId, TyKind};
 
 impl Ctx<'_> {
-    /// The types of the objects converted to `any`: those noted, a literal with accessors as
-    /// the type of its object ([`Self::literal_object`]), also where its function is
-    /// instantiated.
+    /// The types of the objects converted to `any`: those noted, with the classes that inherit
+    /// from a class noted (its object may be of one, #5492), a literal with accessors as the
+    /// type of its object ([`Self::literal_object`]), also where its function is instantiated.
     pub(crate) fn view_sources(&mut self) -> Vec<TyId> {
         let mut sources = self.object_impls.sources.clone();
         sources.extend(self.object_impls.views.classes.iter().copied());
+        sources.extend(self.noted_subclasses());
         let literal = |cx: &Self, t: TyId| matches!(cx.ty.kind(t), TyKind::Dyn(..));
         if sources
             .iter()
@@ -29,6 +32,42 @@ impl Ctx<'_> {
                 false => Some(t),
             })
             .collect()
+    }
+
+    /// The program's classes that inherit from one converted to `any`: a generic one as each
+    /// instantiation the program makes (#5504).
+    fn noted_subclasses(&mut self) -> Vec<TyId> {
+        let noted = self.object_impls.views.classes.clone();
+        if noted.is_empty() {
+            return vec![];
+        }
+        let heads: FxHashSet<DefId> = (noted.iter())
+            .filter_map(|&t| self.class_of(t).map(|c| c.0))
+            .collect();
+        let (mut found, mut generic) = (vec![], FxHashSet::default());
+        for d in (0..self.info.len() as u32).map(DefId) {
+            let Some(a) = self.adt(d).filter(|a| a.base.is_some()) else {
+                continue;
+            };
+            let params = a.generics.len() as u32;
+            if params == 0 {
+                found.push(self.ty.intern(TyKind::Adt(d, vec![])));
+                continue;
+            }
+            let own = (0..params)
+                .map(|k| self.ty.intern(TyKind::Param(k)))
+                .collect();
+            let t = self.ty.intern(TyKind::Adt(d, own));
+            let bases = self.class_chain(t).split_off(1);
+            if (bases.iter()).any(|&b| self.class_of(b).is_some_and(|c| heads.contains(&c.0))) {
+                generic.insert(d);
+            }
+        }
+        found.extend(crate::any_iface_sites::made_instances(self, &generic));
+        found.retain(|&t| {
+            !noted.contains(&t) && self.class_chain(t).iter().any(|b| noted.contains(b))
+        });
+        found
     }
 
     /// The type of the object an `any` made of a `t` holds, where `t` is the own interface of

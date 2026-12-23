@@ -1,0 +1,14 @@
+// A field whose type is `undefined` alone (read from a variable) has no room for another value:
+// a write through an `any` stops, instead of being lost.
+const nothing = undefined;
+const state: any = { nothing, n: 1 };
+
+function set(v: any): void {
+  state.nothing = v;
+}
+
+set(undefined);
+state.n = 2;
+console.log(state.nothing, state.n);
+set("kept");
+console.log("not reached");

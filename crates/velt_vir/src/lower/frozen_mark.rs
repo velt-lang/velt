@@ -361,7 +361,7 @@ impl FnLower<'_, '_> {
     /// Node's `TypeError: <before><key><after>`, the key the string at address `key`, as a
     /// runtime fault as `frozen_key_fault`'s. Ends the block.
     pub(super) fn type_error_key_fault(&mut self, before: &str, key: &Operand, after: &str) {
-        if self.dead() || self.throw_type_error_key(before, key, after) {
+        if self.dead() || self.throw_type_error_key(before, (key, None), after) {
             return;
         }
         self.record_throw_loc();
@@ -430,7 +430,15 @@ impl FnLower<'_, '_> {
     /// anything but one of std's errors (a `toJSON`, a getter or a trap that throws). In a
     /// program none of whose functions throws, an uncaught one is reported as the `Error` it is
     /// (`UncaughtVia::StdErrorGlue`), without what writes any other value.
+    ///
+    /// In a program whose proxies' traps may throw, the error a trap threw is the program's own:
+    /// it goes to the `catch` of this function that takes its class, or leaves the function when
+    /// its error type does (velt_sema `json_trap_src`, #5424); any other error is as above
+    /// (`any_error_into`).
     pub(super) fn json_fault(&mut self, call: impl FnOnce(&mut Self) -> Operand) -> Operand {
+        if self.user_body && self.cx.hir.proxy_field_errors && self.error_leaves() {
+            return call(self);
+        }
         let hir = self.cx.hir;
         let user_throws = hir.defs.iter().any(|d| match d {
             hir::Def::Fn(f) if !f.name.starts_with("std/") => {
@@ -443,6 +451,18 @@ impl FnLower<'_, '_> {
             false => UncaughtVia::StdErrorGlue,
         };
         self.fault_as(via, call)
+    }
+
+    /// Does an error thrown here reach a `catch` of this function, or leave the function?
+    fn error_leaves(&self) -> bool {
+        let handler = (self.scopes.iter().enumerate().rev())
+            .filter(|(i, _)| !self.left_by_edge(*i))
+            .find_map(|(_, s)| match s.kind {
+                ScopeKind::Try { .. } => Some(true),
+                ScopeKind::Uncaught | ScopeKind::CatchesNothing => Some(false),
+                _ => None,
+            });
+        handler.unwrap_or(self.throws.is_some())
     }
 
     /// Does error type `t` hold only std's classes (`Error`, `TypeError`, …), or nothing?

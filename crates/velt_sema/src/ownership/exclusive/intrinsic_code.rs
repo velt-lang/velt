@@ -1,6 +1,6 @@
 //! Which intrinsics may run code of the program on their arguments ([`runs_program_code`]),
 //! for the analyses of what a function may replace (`stores.rs` `runs_methods`, `runs_code.rs`,
-//! `let_borrow.rs`).
+//! `let_borrow.rs`), and of what an item of a `push` may (`body/expr/push_held.rs`).
 //!
 //! The list is explicit, one arm per intrinsic and no wildcard, so a new intrinsic is classified
 //! when it is added. A blanket rule ("any intrinsic on a value of a type parameter may run its
@@ -12,7 +12,7 @@ use crate::hir::Intrinsic as I;
 
 /// What code of the program an intrinsic may run.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Code {
+pub(crate) enum Code {
     /// The conversion hooks of an argument that may be an object (`toString`, `valueOf`,
     /// `[Symbol.toPrimitive]`, `toJSON`, the inspect hook): what they may replace is reached
     /// through the objects they run on (`let_borrow.rs` `hooks_on_the_way`).
@@ -24,8 +24,26 @@ pub(super) enum Code {
     None,
 }
 
+/// Does intrinsic `i` take elements out of its array, or put them at another index: is an
+/// element read again by its index afterwards maybe another one, or gone?
+pub(crate) fn moves_elements(i: I) -> bool {
+    matches!(
+        i,
+        I::ArrayPop
+            | I::ArrayRemove
+            | I::ArrayTruncate
+            | I::ArrayClearPair
+            | I::ArraySetLen
+            | I::ArraySwap
+            | I::ArraySwapNested
+            | I::ArrayMove
+            | I::ArrayRotateLeft
+            | I::ArrayRotateRight
+    )
+}
+
 /// What code of the program intrinsic `i` itself may run on or through its arguments.
-pub(super) fn runs_program_code(i: I) -> Code {
+pub(crate) fn runs_program_code(i: I) -> Code {
     match i {
         // Conversions and loose comparisons of a value that may be an object: its `toString`,
         // `valueOf`, `[Symbol.toPrimitive]`, `toJSON` or inspect hook (`String(q)`, `${q}`,
@@ -116,6 +134,7 @@ pub(super) fn runs_program_code(i: I) -> Code {
         | I::ArraySwap
         | I::ArrayRemove
         | I::ArrayTruncate
+        | I::ArrayClearPair
         | I::ArrayMove
         | I::ArrayCopyBytes
         | I::ArrayDataAddress
@@ -151,6 +170,7 @@ pub(super) fn runs_program_code(i: I) -> Code {
         | I::Transfer
         | I::NeedsTransfer
         | I::NeedsDrop
+        | I::DropMayDispose
         | I::ModuleStateUsed
         | I::MayAlias
         | I::IsUnique
@@ -284,6 +304,15 @@ pub(super) fn runs_program_code(i: I) -> Code {
         | I::RecordViewIs
         | I::RecordViewHas
         | I::RecordViewKeys | I::RecordViewProxy
+        | I::RecordShapeOf
+        | I::RecordShapeLen
+        | I::RecordShapeKey
+        | I::RecordShapeTag
+        | I::RecordShapeKeyStr
+        | I::RecordShapedIs
+        | I::RecordShapedOf
+        | I::RecordShapedPut
+        | I::RecordShapedClear
         | I::AnyTo
         | I::AnyToExact
         | I::AnyTypeof

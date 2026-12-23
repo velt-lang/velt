@@ -65,6 +65,10 @@ impl FnCx<'_, '_> {
             let v = self.coerce_dynamic(h, symbol, checked_from_unknown)?;
             return Ok(self.checked_unique(v, d, exp));
         }
+        // The types by position of `readonly [X, ...T[]]` would not be checked (`array_rest.rs`).
+        if from.is_some() != to.is_some() && self.reject_array_rest_dynamic(&h, exp) {
+            return Ok(self.error_expr(h.span));
+        }
         // A frozen array's writes through `any` would not test its mark (`frozen_array.rs`).
         if to.is_some() && from.is_none() && self.reject_frozen_array_dynamic(&h, exp) {
             return Ok(self.error_expr(h.span));
@@ -536,7 +540,12 @@ impl FnCx<'_, '_> {
             None => None,
         };
         if let Some(members) = members {
-            return self.dynamic_to_members(h, exp, members);
+            // Not in a union with a float member, which holds the number.
+            let keep = self.f.keep_ints && self.integer_or_null(exp);
+            let outer = std::mem::replace(&mut self.f.keep_ints, keep);
+            let v = self.dynamic_to_members(h, exp, members);
+            self.f.keep_ints = outer;
+            return v;
         }
         if let Some(def) = self.plain_enum(exp) {
             return self.dynamic_to_enum(h, def, exp);
@@ -560,12 +569,41 @@ impl FnCx<'_, '_> {
                 Err(back) => h = back,
             }
         }
+        // A generator a function held as `any` returned (dynamic_generator.rs).
+        let h = match self.dynamic_generator(h, exp) {
+            Ok(g) => return g,
+            Err(back) => back,
+        };
+        // A promise it holds may reject with anything (#5489).
+        let user = !self.cx.scopes[self.module].is_std;
+        self.cx.seed_any_promise(exp, user);
         self.note_dynamic_iface(exp, span);
         self.note_object_fill(exp);
         self.note_fn_views(exp, span);
         self.cx.note_dyn_object_target(exp);
         let h = self.share_if_place(h);
-        self.intrinsic(Intrinsic::AnyTo, vec![h], exp, span)
+        self.any_to_kept(h, exp, span)
+    }
+
+    /// `AnyTo` the type `t` of the owned `h`: where a number is kept or stops (`Frame::keep_ints`)
+    /// and `t` is an integer type, with the literal `true`.
+    fn any_to_kept(&mut self, h: hir::Expr, t: TyId, span: Span) -> hir::Expr {
+        let mut args = vec![h];
+        if self.f.keep_ints && self.integer_or_null(t) {
+            let b = self.cx.ty.bool_;
+            args.push(self.mk(H::Lit(hir::Lit::Bool(true)), b, span));
+        }
+        self.intrinsic(Intrinsic::AnyTo, args, t, span)
+    }
+
+    /// Is `t` an integer type, a union a number becomes an integer in (`i32 | string`), or
+    /// one of these or-null?
+    fn integer_or_null(&mut self, t: TyId) -> bool {
+        let t = self.cx.ty.opt_payload(t).unwrap_or(t);
+        let int = |s: &Self, t: TyId| matches!(s.cx.ty.kind(t), TyKind::Int(_));
+        let float = |s: &Self, t: TyId| matches!(s.cx.ty.kind(t), TyKind::Float(_));
+        let members = self.cx.union_members(t).unwrap_or_else(|| vec![t]);
+        members.iter().any(|m| int(self, *m)) && !members.iter().any(|m| float(self, *m))
     }
 
     /// A variable keeps its value: a conversion out of it takes a share of it, reading the
@@ -594,7 +632,7 @@ impl FnCx<'_, '_> {
 
     /// The test that the dynamic value `x` holds a `m`, and `owned` (the same value, owned) as
     /// `m`.
-    pub(super) fn member_test_on(
+    pub(in crate::body) fn member_test_on(
         &mut self,
         x: hir::Expr,
         owned: hir::Expr,
@@ -637,10 +675,27 @@ impl FnCx<'_, '_> {
                 }
             }
             TyKind::FnPtr { rest: false, .. } => return self.fn_member_test(x, owned, m, span),
+            // An overload set: any function, converted to it (`dynamic_as_set`).
+            _ if self.cx.is_overload_set(m) => {
+                self.note_fn_views(m, span);
+                let str_ = self.cx.ty.str_;
+                let x = read(self);
+                let t = self.intrinsic(Intrinsic::AnyTypeof, vec![x], str_, span);
+                let kind = H::Binary {
+                    op: hir::BinOp::Eq,
+                    lhs: Box::new(t),
+                    rhs: Box::new(self.str_lit("function", span)),
+                };
+                self.mk(kind, b, span)
+            }
             // The promise member: the value's table is a promise's (#924).
             TyKind::Promise(..) => {
                 let x = read(self);
                 self.intrinsic(Intrinsic::AnyIsPromise, vec![x], b, span)
+            }
+            _ if self.cx.class_of(m).is_none() => {
+                let x = read(self);
+                self.struct_test(x, m, span)?
             }
             _ => {
                 let (class, _) = self.cx.class_of(m)?;
@@ -663,7 +718,7 @@ impl FnCx<'_, '_> {
                 self.mk(kind, b, span)
             }
         };
-        let value = self.intrinsic(Intrinsic::AnyTo, vec![owned], m, span);
+        let value = self.any_to_kept(owned, m, span);
         Some((test, value))
     }
 

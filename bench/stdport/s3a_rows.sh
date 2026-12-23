@@ -9,6 +9,7 @@
 # (`cargo build --release -p veltc`). Prints one line per row:
 # `<row> base=<Ir> head=<Ir> change=<%>`, after checking that both sides print the same output.
 set -eu
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 btree=$1 btarget=$2 htree=$3 htarget=$4 work=$5
 rm -rf "$work"
 mkdir -p "$work"

@@ -49,6 +49,7 @@ mod drop_depth;
 mod eq;
 mod eq_cycles;
 mod eq_numbers;
+mod eq_objects;
 mod format;
 mod format_array;
 mod format_inspect;
@@ -169,6 +170,8 @@ pub(crate) enum Glue {
     ViewSetSlow,
     AnyHas,
     AnyDelete,
+    /// `(data, key: *string) -> u8`: what a key of the type is (extra_members.rs).
+    AnyMember,
     /// A promise held as `any`: the promise that awaits it (any_await.rs).
     AnyAwait,
     AnyKeys,
@@ -194,6 +197,12 @@ pub(crate) enum Glue {
     /// `(data, desc, out)`: as `AnyNumericOrError`, for a write through `any`: a number the
     /// integer type can't hold stops too (any_number.rs).
     AnyNumericExact,
+    /// `(data, desc, out)`: as `AnyNumericExact`, for an argument of the program's own function
+    /// passed through `any`: `-0` converts to `0` (any_number.rs).
+    AnyNumericArg,
+    /// `(data, desc, out) -> bool`: as `AnyNumericArg`, giving `false`, the `any` kept, where
+    /// that stops: the key of a lookup (any_number.rs).
+    AnyNumericFits,
     /// `(data, desc, out, memo)`: the slow path of an `any` converted to the type, taking the
     /// `any` and writing the value or stopping with the `TypeError` (any_unbox_slow.rs); `memo`
     /// is the word of the calling conversion's memo (any_memo.velt), or null in the outermost.
@@ -202,6 +211,9 @@ pub(crate) enum Glue {
     /// `TypeError`'s message at `msg` instead of stopping, for a `catch` of the caller to take
     /// (#4712).
     AnyUnboxTry,
+    /// `(any, up) -> ok`: does the element type take each element of the array, or entry of the
+    /// object, the `any` at `any` holds (any_fits.rs)? `up`: the calls it is asked from.
+    AnyItemsFit,
     JsText,
     ViewDrop,
     MirrorDrop,
@@ -286,6 +298,7 @@ impl Glue {
             Glue::ViewSetSlow => "viewsetslow",
             Glue::AnyHas => "anyhas",
             Glue::AnyDelete => "anydelete",
+            Glue::AnyMember => "anymember",
             Glue::AnyAwait => "anyawait",
             Glue::AnyKeys => "anykeys",
             Glue::AnyReflect => "anyreflect",
@@ -300,8 +313,11 @@ impl Glue {
             Glue::AnyNumberError => "anynumbererror",
             Glue::Uncaught => "uncaught",
             Glue::AnyNumericExact => "anynumericexact",
+            Glue::AnyNumericArg => "anynumericarg",
+            Glue::AnyNumericFits => "anynumericfits",
             Glue::AnyUnbox => "anyunbox",
             Glue::AnyUnboxTry => "anyunboxtry",
+            Glue::AnyItemsFit => "anyitemsfit",
             Glue::JsText => "jstext",
             Glue::ViewDrop => "viewdrop",
             Glue::MirrorDrop => "mirrordrop",
@@ -361,18 +377,24 @@ impl Glue {
             Glue::AnySet | Glue::AnyTrySet => (vec![Ptr, Ptr, Ptr], U8),
             Glue::ViewSetSlow => (vec![Ptr, Ptr, Ptr, Ptr, I32], Unit),
             Glue::AnySetIndex => (vec![Ptr, F64, Ptr], U8),
-            Glue::AnyHas | Glue::AnyDelete | Glue::AnyKeys | Glue::AnyAwait => (vec![Ptr, Ptr], U8),
+            Glue::AnyHas => (vec![Ptr, Ptr, Ptr], U8),
+            Glue::AnyDelete | Glue::AnyMember | Glue::AnyKeys | Glue::AnyAwait => {
+                (vec![Ptr, Ptr], U8)
+            }
             Glue::AnyReflect => (vec![Ptr, U64, U64, Ptr, Ptr], U64),
             Glue::ProxyGet | Glue::ProxySet => (vec![Ptr, Ptr, Ptr], Unit),
-            Glue::AnyIface | Glue::AnyNumeric => (vec![Ptr, Ptr, Ptr], Bool),
+            Glue::AnyIface | Glue::AnyNumeric | Glue::AnyNumericFits => (vec![Ptr, Ptr, Ptr], Bool),
             Glue::FnLength => (vec![Ptr], F64),
             Glue::FnName => (vec![Ptr, Ptr], Unit),
             Glue::FnKind => (vec![Ptr], U8),
-            Glue::AnyNumericOrError | Glue::AnyNumericExact => (vec![Ptr, Ptr, Ptr], Unit),
+            Glue::AnyNumericOrError | Glue::AnyNumericExact | Glue::AnyNumericArg => {
+                (vec![Ptr, Ptr, Ptr], Unit)
+            }
             // The `any`'s data and descriptor, the target, and the memo's word (any_memo.velt).
             Glue::AnyUnbox => (vec![Ptr, Ptr, Ptr, Ptr], Unit),
             // As `AnyUnbox`, then where the message goes: `false` when the conversion failed.
             Glue::AnyUnboxTry => (vec![Ptr, Ptr, Ptr, Ptr, Ptr], Bool),
+            Glue::AnyItemsFit => (vec![Ptr, Ptr], Bool),
             Glue::AnyNumberError | Glue::Uncaught => (vec![Ptr], Unit),
             Glue::JsText => (vec![Ptr, Ptr], Unit),
             Glue::ObjToString => (vec![Ptr, Ptr, Bool], Bool),
@@ -445,8 +467,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             Glue::AnySet | Glue::AnySetIndex | Glue::AnyTrySet => lw.any_set_glue(g, &args, ty),
             Glue::ViewSetSlow => lw.view_set_slow_body(&args, ty),
-            Glue::AnyHas => lw.any_has_glue(args[0], args[1], ty),
+            Glue::AnyHas => lw.any_has_glue((args[0], args[1], args[2]), ty),
             Glue::AnyDelete => lw.any_delete_glue(args[0], args[1], ty),
+            Glue::AnyMember => lw.any_kept_member_glue(args[0], args[1], ty),
             Glue::AnyAwait => lw.any_await_glue(args[0], args[1], ty),
             Glue::AnyKeys => lw.any_keys_glue(args[0], args[1], ty),
             Glue::AnyReflect => lw.any_reflect_glue(&args, ty),
@@ -457,16 +480,23 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::FnName => lw.fn_name_body(args[0], args[1]),
             Glue::FnKind => lw.fn_kind_body(args[0]),
             Glue::AnyNumeric => lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::Asks),
+            Glue::AnyNumericFits => {
+                lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::Fits)
+            }
             Glue::AnyNumericOrError => {
                 lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::Stops)
             }
             Glue::AnyNumericExact => {
                 lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::Exact)
             }
+            Glue::AnyNumericArg => {
+                lw.any_numeric_body(args[0], args[1], args[2], ty, Numeric::ExactArg)
+            }
             Glue::AnyNumberError => lw.any_type_error(a(0), ty),
             Glue::Uncaught => lw.uncaught_body(args[0], ty),
             Glue::AnyUnbox => lw.any_unbox_body(args[0], args[1], (args[2], args[3]), ty),
             Glue::AnyUnboxTry => lw.any_unbox_try_body(&args, ty),
+            Glue::AnyItemsFit => lw.items_fit_body(args[0], args[1], ty),
             Glue::JsText => lw.js_text_body(args[0], a(1), ty),
             Glue::ViewDrop => lw.view_drop_body(args[0], ty),
             Glue::MirrorDrop => {

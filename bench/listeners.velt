@@ -1,0 +1,27 @@
+// A list of eight small listeners, each called with the object that holds the list
+// (`this.ls[i](this)`): what a call of a stored function costs when its argument leads back to
+// the function. No function value here writes the list, so none can replace the one running.
+class Emitter {
+  ls: ((e: Emitter) => number)[] = [];
+  fire(): number {
+    let sum = 0;
+    for (let i = 0; i < this.ls.length; i++) {
+      sum += this.ls[i](this);
+    }
+    return sum;
+  }
+}
+
+function main(): void {
+  const e = new Emitter();
+  for (let i = 0; i < 8; i++) {
+    e.ls.push((x) => x.ls.length + i);
+  }
+  let total = 0;
+  for (let k = 0; k < 2500000; k++) {
+    total += e.fire();
+  }
+  console.log(total);
+}
+
+main();

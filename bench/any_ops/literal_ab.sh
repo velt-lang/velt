@@ -9,6 +9,7 @@
 #
 # Prints one line per row: name, base, head, change.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 BV=$1 BS=$2 HV=$3 HS=$4 OUT=$5
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$OUT/src"
