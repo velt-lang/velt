@@ -379,6 +379,12 @@ impl FnLower<'_, '_> {
                 unit()
             }
             (I::Panic, [a]) => {
+                // A union or enum no member of which an `any` holds: caught as an `AnyTo`'s is.
+                if let hir::ExprKind::Lit(hir::Lit::Str(s)) = &a.kind {
+                    if hir::failed_conversion(s).is_some_and(|m| self.throw_type_error(m)) {
+                        return unit();
+                    }
+                }
                 // A literal message shows a symbol key as Node does (`panic_lit`).
                 let v = match &a.kind {
                     hir::ExprKind::Lit(hir::Lit::Str(s)) => self.panic_lit(s),
