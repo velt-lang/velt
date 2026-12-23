@@ -3,7 +3,8 @@
 //! holding or passing a function is covered without a case for each:
 //!
 //! 1. The functions the check refused as values and traced (`FnCx::proxy_fn_refused`: a named
-//!    function, a closure, a `const` or an alias holding one), each with every function its body
+//!    function, a closure, a `const` or an alias holding one), and those whose written `throws`
+//!    clause doesn't allow the error (`checks::check_all`), each with every function its body
 //!    names, transitively.
 //! 2. When a refused value was not traced to its function (a parameter, a `let`, a property, an
 //!    element, a conditional, a call's result, or a closure refused inside its own check, as a
