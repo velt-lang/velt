@@ -34,7 +34,7 @@ impl FnLower<'_, '_> {
         if let Some(Some((depth, handler, slot, ty))) = handler {
             // An `any` `JSON.stringify` threw as a fault, at a `catch` whose type takes only some
             // of its classes (frozen_mark.rs `frozen_fault`): any other is uncaught.
-            let some = self.cx.hir.any_impl.is_some()
+            let some = self.cx.hir.any_impl().is_some()
                 && from == self.cx.any_ty()
                 && !self.takes_error(ty, from);
             let err = match some {
@@ -60,8 +60,8 @@ impl FnLower<'_, '_> {
         // as one (the callee's own `throw`, in a union with the `any`), any other is reported
         // as uncaught, as in a program whose calls through `any` throw nothing.
         // So does what a proxy's trap threw while `JSON.stringify` wrote it (`json_fault`).
-        let leaves_any = (self.cx.hir.any_calls_throw || self.cx.hir.proxy_field_errors)
-            && self.cx.hir.any_impl.is_some()
+        let leaves_any = (self.cx.hir.any_calls_throw() || self.cx.hir.proxy_field_errors())
+            && self.cx.hir.any_impl().is_some()
             && from == self.cx.any_ty();
         let (err, from) = match leaves_any {
             true => match self.throws.map(|t| (t, self.takes_error(t, from))) {
@@ -75,7 +75,11 @@ impl FnLower<'_, '_> {
             return;
         }
         let Some(to) = self.throws else {
-            let name = match self.cx.cur_def.map(|d| &self.cx.hir.defs[d.0 as usize]) {
+            let name = match self
+                .cx
+                .cur_def
+                .map(|d| &self.cx.hir.all_defs()[d.0 as usize])
+            {
                 Some(hir::Def::Fn(f)) => f.name.as_str(),
                 _ => "?",
             };

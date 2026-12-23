@@ -90,7 +90,7 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(zero));
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
         let done = self.new_block();
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let str_ty = self.cx.str_ty();
         let want = self.vtable_addr(VtableKey::Impl(imp, str_ty));
         let is_str = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));

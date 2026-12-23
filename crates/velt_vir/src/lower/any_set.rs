@@ -666,7 +666,7 @@ impl FnLower<'_, '_> {
                 // A string literal member (`"a" | "b"`, a key type known per instantiation):
                 // the value held is a string with that content.
                 TyKind::Literal(LitValue::Str(lit)) => {
-                    let imp = self.cx.hir.any_impl.unwrap_or(0);
+                    let imp = self.cx.hir.any_impl().unwrap_or(0);
                     let str_ty = self.cx.str_ty();
                     let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, str_ty));
                     let is_str =
@@ -692,7 +692,7 @@ impl FnLower<'_, '_> {
                 }
                 // A `true` / `false` member: the value held is that boolean.
                 TyKind::Literal(LitValue::Bool(b)) => {
-                    let imp = self.cx.hir.any_impl.unwrap_or(0);
+                    let imp = self.cx.hir.any_impl().unwrap_or(0);
                     let bool_ty = self.cx.intern(TyKind::Bool);
                     let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, bool_ty));
                     let is_bool =
@@ -718,7 +718,7 @@ impl FnLower<'_, '_> {
                     Operand::Copy(r)
                 }
                 _ => {
-                    let imp = self.cx.hir.any_impl.unwrap_or(0);
+                    let imp = self.cx.hir.any_impl().unwrap_or(0);
                     let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, pt));
                     self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want))
                 }
