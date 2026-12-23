@@ -12,7 +12,7 @@ use velt_syntax::ast;
 use velt_syntax::operators::SET_INDEX;
 
 use super::assign_paths::{is_hoisted, is_literal, is_plain_path, strip_parens};
-use super::setters::side_effect_free;
+use super::setters::{side_effect_free, synth};
 use crate::body::{FnCx, Want};
 use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyId, TyKind};
 use crate::visit_ref;
@@ -84,7 +84,9 @@ impl FnCx<'_, '_> {
             return false;
         }
         let h = self.peeked(object);
-        self.is_reference(h.ty)
+        // `r.x` of a record gives an entry that may be missing.
+        let ty = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
+        self.is_reference(ty)
             && (self.code_in(&h) || self.runs_code(value, Use::Stored { into_any: false }))
     }
 
@@ -211,6 +213,12 @@ impl FnCx<'_, '_> {
         if self.is_reference(h.ty) {
             return self.bind_hoisted(&e, stmts);
         }
+        // A record's entry read by its name: there, or the assignment to a member of it stops.
+        let entry = self.cx.ty.opt_payload(h.ty);
+        if entry.is_some_and(|t| self.is_reference(t)) && self.is_record_entry(&e) {
+            let there = synth(ast::ExprKind::NonNull(Box::new(e.clone())), e.span);
+            return self.bind_hoisted(&there, stmts);
+        }
         if let ast::ExprKind::Member { object, .. }
         | ast::ExprKind::Index { object, .. }
         | ast::ExprKind::NonNull(object)
@@ -219,6 +227,69 @@ impl FnCx<'_, '_> {
             **object = self.fixed_path(object, true, stmts);
         }
         e
+    }
+
+    /// Is `e` an entry of a record, `r.x` or `r[k]`?
+    fn is_record_entry(&mut self, e: &ast::Expr) -> bool {
+        let (ast::ExprKind::Member { object, .. } | ast::ExprKind::Index { object, .. }) = &e.kind
+        else {
+            return false;
+        };
+        let ty = self.peeked(object).ty;
+        self.record_args(ty).is_some()
+    }
+
+    /// `(tp[1] = value)`, `(this.t[0] += value)` of target `t`, a tuple's element whose path has no
+    /// effects, where `value` runs code: the value assigned, as that code may put another tuple in
+    /// the place of the one written into, which a tuple, being a value, isn't held for. `None` for
+    /// another target.
+    pub(super) fn tuple_element_value(
+        &mut self,
+        op: Option<ast::BinaryOp>,
+        t: &ast::Expr,
+        value: &ast::Expr,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let ast::ExprKind::Index { object, .. } = &t.kind else {
+            return None;
+        };
+        if !matches!(
+            self.peek_ty(object).map(|t| self.cx.ty.kind(t)),
+            Some(TyKind::Tuple(_))
+        ) || !self.runs_code(value, Use::Stored { into_any: false })
+        {
+            return None;
+        }
+        let assign = |value: ast::Expr| ast::ExprKind::Assign {
+            op: None,
+            target: Box::new(t.clone()),
+            value: Box::new(value),
+        };
+        let mut stmts = vec![];
+        let result = match op {
+            None => {
+                let ty = self.peek_ty(t)?;
+                let v = self.expr(value, Some(ty), Want::Move);
+                let v = self.coerce(v, ty);
+                let v = self.bind_checked(v, value.span, &mut stmts);
+                let write = self.assign(None, t, &v, span);
+                stmts.push(super::accessor_rmw::stmt(hir::StmtKind::Expr(write), span));
+                self.expr(&v, None, Want::Move)
+            }
+            // `tp[0] ||= v` is `old || (tp[0] = v)`.
+            Some(op @ (ast::BinaryOp::And | ast::BinaryOp::Or | ast::BinaryOp::Nullish)) => {
+                let old = self.bind_hoisted(t, &mut stmts);
+                let write = synth(assign(value.clone()), span);
+                let e = super::accessor_rmw::binary(op, old, write, span);
+                self.expr(&e, None, Want::Move)
+            }
+            Some(op) => {
+                let old = self.bind_hoisted(t, &mut stmts);
+                let new = super::accessor_rmw::binary(op, old, value.clone(), span);
+                self.expr(&synth(assign(new), span), None, Want::Move)
+            }
+        };
+        Some(self.with_temps_value(stmts, result))
     }
 
     /// Is a value of type `t` a reference to an object, which a temporary holding it shares: not
@@ -351,6 +422,7 @@ impl FnCx<'_, '_> {
         visit_ref::exprs_in(h, &mut |e| match &e.kind {
             H::Call { callee, args } => match callee {
                 Callee::Intrinsic(Intrinsic::ArrayLen | Intrinsic::StrLen) => {}
+                Callee::Intrinsic(i) if crate::effects::runs_user_code(*i) => runs = true,
                 Callee::Intrinsic(_) => calls.push(args.iter().map(|a| a.ty).collect()),
                 Callee::Def(d, _) if crate::any_iface_sites::std_def(self.cx, *d) => {
                     calls.push(args.iter().map(|a| a.ty).collect())

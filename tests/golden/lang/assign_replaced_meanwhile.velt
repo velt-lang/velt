@@ -1,0 +1,94 @@
+// What an assignment writes into and gives is fixed before its value runs, also where that is a
+// `yield`, whose caller puts other objects in place, where the target is a tuple's element, and
+// where it is a member of a record's entry read by its name (#5549).
+class Rows {
+  text: string[] = ["a", "b"];
+  nums: number[] = [1, 2];
+  item: { n: number; s: string } = { n: 1, s: "x" };
+  grid: number[][] = [[1, 2]];
+  replace(): void {
+    this.text = ["R", "R"];
+    this.nums = [7, 7];
+    this.item = { n: 50, s: "R" };
+    this.grid = [[9, 9]];
+  }
+}
+
+function each(what: string, run: (r: Rows) => Generator<string, void, number>): void {
+  const r = new Rows();
+  const old: any[] = [r.text, r.nums, r.item, r.grid];
+  const it = run(r);
+  it.next();
+  r.replace();
+  const given = it.next(1).value;
+  console.log(what, given, JSON.stringify(old), JSON.stringify([r.text[1], r.nums[1], r.item.n]));
+}
+
+each("text +=", function* (r: Rows): Generator<string, void, number> {
+  r.text[1] += "e" + (yield "");
+});
+each("nums =", function* (r: Rows): Generator<string, void, number> {
+  r.nums[0] = yield "";
+});
+each("nums index", function* (r: Rows): Generator<string, void, number> {
+  r.nums[yield ""] |= 8;
+});
+each("nums ++", function* (r: Rows): Generator<string, void, number> {
+  r.nums[yield ""]++;
+});
+each("item +=", function* (r: Rows): Generator<string, void, number> {
+  r.item.n += yield "";
+});
+each("item s", function* (r: Rows): Generator<string, void, number> {
+  r.item.s = "e" + (yield "");
+});
+each("grid value", function* (r: Rows): Generator<string, void, number> {
+  const v = (r.grid[0][1] += yield "");
+  yield `${v}`;
+});
+
+let pair: [number, string] = [1, "a"];
+
+class Holder {
+  pair: [number, string] = [1, "a"];
+}
+
+const h = new Holder();
+const text = (): string => {
+  pair = [9, "z"];
+  h.pair = [9, "z"];
+  return "q";
+};
+const num = (): number => {
+  text();
+  return 5;
+};
+const reset = (): void => {
+  pair = [1, "a"];
+  h.pair = [1, "a"];
+};
+console.log((pair[1] = text()), (h.pair[1] = text()));
+reset();
+console.log((pair[1] += text()), (pair[0] -= num()));
+reset();
+console.log((h.pair[0] &&= num()), (pair[0] |= num()));
+reset();
+pair[0] = 0;
+console.log((pair[0] ||= num()), (h.pair[1] ||= text()));
+
+type Entry = { a: number; n: number | null; o: { b: number } };
+
+const entry = (a: number): Entry => ({ a, n: null, o: { b: a } });
+let record: Record<string, Entry> = { x: entry(1) };
+const first = record;
+const other = (): number => {
+  record = { x: entry(40) };
+  return 2;
+};
+const same = (): number => {
+  record.x = entry(60);
+  return 3;
+};
+console.log((record.x.a = other()), JSON.stringify(first), JSON.stringify(record));
+console.log((record.x.a += same()), (record.x.n ??= other()), (record.x.o.b = same()));
+console.log(JSON.stringify(record));
