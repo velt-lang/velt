@@ -440,6 +440,7 @@ impl FnCx<'_, '_> {
             type_args,
             fields: values,
             converted: hir::Conversion::No,
+            spread: None,
         };
         let lit = self.mk(lit, exp, span);
         self.with_lets(lets, lit)

@@ -7,7 +7,7 @@
 //! sema's), so a lookup's answer does not depend on which lookups are running and is
 //! remembered (`Cx::ext_memo`).
 
-use velt_sema::hir::{DefId, TyId};
+use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::ice;
 
@@ -33,6 +33,19 @@ impl super::Cx<'_> {
                 self.type_name(ty)
             )),
         }
+    }
+
+    /// Does interface value type `ty` have an impl of `iface<iargs>` of its own: one that
+    /// converts what the value's own table gives (velt_sema `part_access`)?
+    pub(super) fn dyn_own_impl(&mut self, iface: DefId, iargs: &[TyId], ty: TyId) -> bool {
+        if !matches!(self.kind(ty), TyKind::Dyn(..)) {
+            return false;
+        }
+        let impls = self.impls_of(iface);
+        (impls.iter()).any(|&i| {
+            let imp = &self.hir.impls[i as usize];
+            imp.generics == 0 && imp.ty == ty && self.impl_shape(i, Some(iargs), ty).is_some()
+        })
     }
 
     /// The impl of `iface` (with arguments `iargs`, or any) for `ty` (module docs).
