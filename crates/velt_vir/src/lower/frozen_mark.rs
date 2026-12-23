@@ -361,7 +361,7 @@ impl FnLower<'_, '_> {
     /// Node's `TypeError: <before><key><after>`, the key the string at address `key`, as a
     /// runtime fault as `frozen_key_fault`'s. Ends the block.
     pub(super) fn type_error_key_fault(&mut self, before: &str, key: &Operand, after: &str) {
-        if self.dead() || self.throw_type_error_key(before, key, after) {
+        if self.dead() || self.throw_type_error_key(before, (key, None), after) {
             return;
         }
         self.record_throw_loc();

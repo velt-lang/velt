@@ -147,6 +147,10 @@ fn fixpoint(cx: &mut Ctx, fns: &[DefId], std_fns: &[DefId], groups: &super::grou
                 let t = member_final(cx, m);
                 let t = cx.kept_errors(m, t);
                 acc = cx.join_errors(acc, t);
+                if g.promise {
+                    let t = returned_rejection(cx, m);
+                    acc = cx.join_errors(acc, t);
+                }
             }
             for &m in &g.members {
                 if set_throws(cx, m, acc) {
@@ -430,6 +434,18 @@ pub(super) fn member_final(cx: &mut Ctx, d: DefId) -> Option<TyId> {
         Some(decl) => cx.canon_error(decl.ty),
         None => own_final(cx, d),
     }
+}
+
+/// What the promise that synchronous member `d` of a promise group returns rejects with: its
+/// `Promise<T>` holds it (`promise_sites`), its body doesn't throw it. The `async` members beside it
+/// reject with it too, as their callers read one type (`Group::promise`).
+pub(super) fn returned_rejection(cx: &mut Ctx, d: DefId) -> Option<TyId> {
+    let f = cx.fn_info(d);
+    if f.is_async || f.is_getter || !f.source.is_some() {
+        return None;
+    }
+    let (e, never) = (cx.ty.promise_error(f.ret)?, cx.ty.never);
+    (e != never && !cx.mentions_params(e)).then_some(e)
 }
 
 /// What `d`'s body throws, with the current error types of its callees.

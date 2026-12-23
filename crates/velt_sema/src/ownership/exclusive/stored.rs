@@ -52,7 +52,9 @@ fn lent_elsewhere(uses: &ArgUses, i: usize, u: &Use) -> bool {
 /// The captures of closure arguments that a call which runs no code it is given
 /// ([`runs_given_code`]) cannot use before it returns, taken out of `uses`. The closure is only
 /// kept, so a whole variable another argument lends the callee may be captured too: as a share
-/// (the closure holds another reference to it, as in JavaScript), unless the closure modifies it.
+/// (the closure holds another reference to it, as in JavaScript), unless the closure modifies it;
+/// of a class instance or an array it may change the inside (`this.subs.push(() => { this.n++; })`,
+/// #5850), which happens after the call.
 /// A call that may run code (a record's set may run a proxy's trap with the closure, a method of
 /// an interface any code of its implementations) is left to `super::changed`, which shares an
 /// object the closure only reads.
