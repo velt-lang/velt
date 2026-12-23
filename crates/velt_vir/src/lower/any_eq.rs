@@ -228,7 +228,7 @@ impl FnLower<'_, '_> {
         Operand::Copy(out)
     }
 
-    fn any_compare(
+    pub(super) fn any_compare(
         &mut self,
         da: &Operand,
         xa: &Operand,
@@ -293,7 +293,7 @@ impl FnLower<'_, '_> {
         // converts.
         self.switch_to(other_bb);
         // Two function types: the functions they lead to (closure/fn_wrappers.rs).
-        if self.cx.boxing.fn_wrappers {
+        if self.cx.boxing.fn_wrappers.get() {
             let fns = self.any_both_fns(&xa, &xb);
             let (fns_bb, more_bb) = (self.new_block(), self.new_block());
             self.branch(fns, fns_bb, more_bb);
@@ -331,7 +331,7 @@ impl FnLower<'_, '_> {
             set(self, r);
             self.switch_to(plain_bb);
         }
-        if self.cx.boxing.any_promise_types {
+        if self.cx.boxing.any_promise_types.get() {
             // Two promise types (a cast's and the promise it converts, any_promise_cast.rs):
             // the promises each holder stands for (their identity, `schedFutId`).
             let both = self.any_both_promises(&xa, &xb);

@@ -99,6 +99,12 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.global_typeof_test(operand, tag, negate, span) {
             return h;
         }
+        self.note_null_kept(operand);
+        let null_is = |s: &mut Self| s.bool_lit((tag == "object") != negate, span);
+        let test = |s: &mut Self, e: &ast::Expr| s.typeof_test(e, tag, negate, span);
+        if let Some(h) = self.or_cast_null(operand, null_is, test) {
+            return h;
+        }
         let s = self.type_test_operand(operand);
         let mut s = self.param_as_any(s);
         let bound = self.bind_base(&mut s);

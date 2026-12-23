@@ -3,9 +3,10 @@
 //! record_view.rs tries first. For a class instance or an object type it decides every key:
 //! - a field that takes the value as it is gets it, the old value dropped, with `ST_OK`: a value
 //!   of the field's own type (`any_holds_own`), any value in an `any` field, a string of a string
-//!   literal type's;
-//! - a setter, or a field that takes the value after a conversion (`value_accepts`: a number into
-//!   an integer field, a nothing into an option, a value one member of a union takes), answers
+//!   literal type's, a number converted to the field's number type as `AnySet` does, a value of a
+//!   field of a type `AnySet` has no conversion to (an enum, a union with a literal);
+//! - a setter, or a field that takes the value after another conversion (any_fits.rs: a nothing
+//!   into an option, a value one member of a union takes, an array of another type), answers
 //!   `ST_SLOW`, and std writes it through `AnySet` as without a view;
 //! - a value the field's type can't hold, a method, a getter alone, `constructor` or a
 //!   `readonly` field answers `ST_KIND`: the view becomes the copy that takes it
@@ -20,14 +21,13 @@
 //! `ST_OK`. So a write the source takes costs one call and the key's comparisons, with no test
 //! before it.
 
-use velt_sema::hir::{DynMemberKind, LitValue, TyId, TyKind};
+use velt_sema::hir::{DynMemberKind, FloatTy, LitValue, TyId, TyKind};
 
-use super::any::{TAG_NULL, TAG_NUMBER, TAG_STRING, TAG_UNDEFINED};
+use super::any_fits::Fits;
 use super::any_member::{ST_OK, ST_UNSUPPORTED};
 use super::glue::Glue;
-use super::operand::proj;
-use super::{cint, FnLower};
-use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
+use super::FnLower;
+use crate::vir::{self, Operand, Place, Proj, Rvalue};
 
 /// The slot of `Glue::AnyTrySet`.
 pub(super) const SLOT_TRY_SET: i128 = 19;
@@ -116,13 +116,9 @@ impl FnLower<'_, '_> {
                     let pt = f.params.get(1).map(|p| p.ty);
                     pt.map(|t| self.cx.subst(t, &r.targs))
                 })
-                .filter(|&pt| self.cx.any_unboxable(pt));
+                .filter(|&pt| self.cx.any_unboxable(pt) || self.fit_only(pt));
             match pt {
-                Some(pt) => {
-                    let vpl = self.any_out(v);
-                    let ok = self.value_accepts(&vpl, pt);
-                    self.status_if(ok, ST_SLOW, ST_KIND);
-                }
+                Some(pt) => self.slow_if_fits(v, pt),
                 None => self.ret_status(ST_KIND),
             }
             self.switch_to(next);
@@ -162,20 +158,29 @@ impl FnLower<'_, '_> {
         let plain = self.cx.presence_slot(ty, i).is_none();
         let dynamic = self.cx.is_dynamic(fty);
         let literal = self.str_literals(fty).is_some();
+        let number = self.converts_number(fty);
+        let own = number || self.holds_as_is(fty);
         // Stored here: a value of the field's own type, any value in an `any` field, a string
         // of a literal type's (which `AnySet` doesn't write).
-        if plain && (dynamic || literal || (self.cx.any_unboxable(fty) && self.holds_as_is(fty))) {
-            let ok = match dynamic {
-                true => Self::ctrue(),
-                false => self.value_accepts(&vpl, fty),
-            };
+        if plain && (dynamic || literal || (self.cx.any_unboxable(fty) && own)) {
             let (take, other) = (self.new_block(), self.new_block());
-            self.branch(ok, take, other);
+            match (dynamic, literal || number) {
+                (true, _) => self.goto(take),
+                (false, true) => {
+                    self.when_fits(&vpl, fty, Fits::Field, take);
+                    self.goto(other);
+                }
+                (false, false) => {
+                    let ok = self.any_holds_own(&vpl, any, fty);
+                    self.branch(ok, take, other);
+                }
+            }
             self.switch_to(take);
             let tmp = Place::local(self.copy_to_temp(Operand::Copy(vpl.clone()), avt));
             let val = match (dynamic, literal) {
                 (true, _) => Operand::Copy(tmp),
                 (false, true) => self.any_unbox(&tmp, any, fty),
+                (false, false) if number => self.any_set_value(v, fty),
                 (false, false) => self.any_take_own(&tmp, fty),
             };
             let fp = self.field_place(vp, ty, i);
@@ -189,106 +194,56 @@ impl FnLower<'_, '_> {
                 return self.ret_status(ST_KIND);
             }
         }
+        if self.fit_only(fty) {
+            return self.set_fit_field(vp, v, (ty, i));
+        }
         if !self.cx.any_unboxable(fty) {
             return self.ret_status(ST_KIND);
         }
-        let ok = self.value_accepts(&vpl, fty);
-        self.status_if(ok, ST_SLOW, ST_KIND);
+        self.slow_if_fits(v, fty);
     }
 
-    /// Ends the block with status `yes` where `ok`, else `no`.
-    fn status_if(&mut self, ok: Operand, yes: i128, no: i128) {
-        let (a, b) = (self.new_block(), self.new_block());
-        self.branch(ok, a, b);
-        self.switch_to(a);
-        self.ret_status(yes);
-        self.switch_to(b);
-        self.ret_status(no);
-    }
-
-    /// Whether a field (or setter parameter) of type `t` takes the `any` at `vp`, as it is or
-    /// converted by `AnySet` without a `TypeError`: a value of its own type (`any_holds_own`), a
-    /// number for an integer type, a nothing an option has, a value one member of a union takes,
-    /// one of a string literal type's strings. A value of another type gives `false`.
-    pub(super) fn value_accepts(&mut self, vp: &Place, t: TyId) -> Operand {
+    /// The write of the `any` at `*v` to field `i` of the `ty` at `vp`, of a type `AnySet` has no
+    /// conversion to (any_fits.rs `fit_only`).
+    fn set_fit_field(&mut self, vp: &Place, v: vir::Local, (ty, i): (TyId, u32)) {
+        let fty = self.cx.member_ty(ty, i);
+        let vpl = self.any_out(v);
+        let take = self.new_block();
+        self.when_fits(&vpl, fty, Fits::Field, take);
+        self.ret_status(ST_KIND);
+        self.switch_to(take);
         let any = self.cx.any_ty();
-        let desc = Operand::Copy(proj(vp, Proj::Field(1)));
-        if self.cx.is_dynamic(t) {
-            return Self::ctrue();
-        }
-        if let Some(lits) = self.str_literals(t) {
-            let tag = self.any_tag_of(desc);
-            let is_str = Rvalue::Binary(BinOp::Eq, tag, cint(TAG_STRING as i128, Ty::U64));
-            let is_str = self.rvalue_temp(Ty::Bool, is_str);
-            let (test, no, join) = (self.new_block(), self.new_block(), self.new_block());
-            let out = Place::local(self.temp(Ty::Bool));
-            self.branch(is_str, test, no);
-            self.switch_to(test);
-            let data = Operand::Copy(proj(vp, Proj::Field(0)));
-            let mut any_eq = Operand::Const(Const::Bool(false), Ty::Bool);
-            for l in &lits {
-                let lit = self.str_lit(l);
-                let la = self.operand_addr(lit, Ty::Agg(STR_AGG));
-                let eq = self.str_eq(data.clone(), la);
-                any_eq = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, any_eq, eq));
+        let avt = self.cx.ty(any);
+        let tmp = Place::local(self.copy_to_temp(Operand::Copy(vpl), avt));
+        let val = self.fit_value(&tmp, fty);
+        let fp = self.field_place(vp, ty, i);
+        let order = self.order_before_write(&fp, ty, i);
+        // An optional field that keeps "absent" apart is present once written, as in `AnySet`.
+        if let Some(slot) = self.cx.presence_slot(ty, i) {
+            let mut flag = fp.clone();
+            if let Some(Proj::Field(x)) = flag.proj.last_mut() {
+                *x = slot;
             }
-            self.assign(out.clone(), Rvalue::Use(any_eq));
-            self.goto(join);
-            self.switch_to(no);
-            self.assign(
-                out.clone(),
-                Rvalue::Use(Operand::Const(Const::Bool(false), Ty::Bool)),
-            );
-            self.goto(join);
-            self.switch_to(join);
-            return Operand::Copy(out);
+            self.assign(flag, Rvalue::Use(Self::ctrue()));
         }
-        match self.cx.kind(t) {
-            TyKind::Int(_) => {
-                let tag = self.any_tag_of(desc);
-                let n = Rvalue::Binary(BinOp::Eq, tag, cint(TAG_NUMBER as i128, Ty::U64));
-                return self.rvalue_temp(Ty::Bool, n);
-            }
-            TyKind::Option(inner, n) => {
-                let tag = self.any_tag_of(desc);
-                let own = match (n.has_null(), n.has_undefined()) {
-                    (true, true) => Rvalue::Binary(BinOp::Le, tag, cint(TAG_NULL as i128, Ty::U64)),
-                    (true, false) => {
-                        Rvalue::Binary(BinOp::Eq, tag, cint(TAG_NULL as i128, Ty::U64))
-                    }
-                    _ => Rvalue::Binary(BinOp::Eq, tag, cint(TAG_UNDEFINED as i128, Ty::U64)),
-                };
-                let nothing = self.rvalue_temp(Ty::Bool, own);
-                let inner = self.value_accepts(vp, inner);
-                return self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, nothing, inner));
-            }
-            _ => {}
-        }
-        if self.cx.is_union(t) {
-            let n = match self.cx.kind(t) {
-                TyKind::Adt(d, _) => self.cx.enum_def(d).variants.len() as u32,
-                _ => 0,
-            };
-            let mut out = Operand::Const(Const::Bool(false), Ty::Bool);
-            for k in 0..n {
-                for pt in self.cx.variant_tys(t, k) {
-                    let one = self.value_accepts(vp, pt);
-                    out = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, out, one));
-                }
-            }
-            return out;
-        }
-        if self.any_unboxes_enum(t).is_some() {
-            return self.any_holds_member(vp, t);
-        }
-        if self.holds_as_is(t) {
-            return self.any_holds_own(vp, any, t);
-        }
-        Operand::Const(Const::Bool(false), Ty::Bool)
+        self.any_replace(fp, val, fty);
+        self.order_written(order);
+        self.ret_status(ST_OK);
+    }
+
+    /// Ends the block with `ST_SLOW` where a field or setter parameter of type `t` takes the `any`
+    /// at `*v`, else with `ST_KIND`.
+    fn slow_if_fits(&mut self, v: vir::Local, t: TyId) {
+        let vpl = self.any_out(v);
+        let yes = self.new_block();
+        self.when_fits(&vpl, t, Fits::Field, yes);
+        self.ret_status(ST_KIND);
+        self.switch_to(yes);
+        self.ret_status(ST_SLOW);
     }
 
     /// The strings of `t` when it is a string literal type or a union of them.
-    fn str_literals(&mut self, t: TyId) -> Option<Vec<String>> {
+    pub(super) fn str_literals(&mut self, t: TyId) -> Option<Vec<String>> {
         if let TyKind::Literal(LitValue::Str(s)) = self.cx.kind(t) {
             return Some(vec![s.to_string()]);
         }
@@ -312,10 +267,22 @@ impl FnLower<'_, '_> {
         Some(out)
     }
 
+    /// Is `t` a number type other than `number`, whose value an `any` holds as a `number`: an
+    /// integer type, `f32` or a storage float?
+    fn converts_number(&self, t: TyId) -> bool {
+        matches!(
+            self.cx.kind(t),
+            TyKind::Int(_) | TyKind::Float(FloatTy::F32 | FloatTy::F16 | FloatTy::BF16)
+        )
+    }
+
     /// Does a value of type `t` held by an `any` have one test that it is a `t` as it is
     /// (`any_holds_own`), with no conversion (not a union, an option, an enum, a string literal
-    /// type, `void` or a dynamic type)?
+    /// type, `void`, a dynamic type or a number type but `number`)?
     fn holds_as_is(&mut self, t: TyId) -> bool {
+        if self.converts_number(t) {
+            return false;
+        }
         if self.cx.is_dynamic(t) || self.cx.is_union(t) || self.cx.ty(t) == crate::vir::Ty::Unit {
             return false;
         }

@@ -1,0 +1,125 @@
+// A `null` that a cast to `T | undefined` takes (#5572) stops with the cast's `TypeError` where
+// its value goes to a place without a written type, or may take a default: it is never lost
+// without a word. (Node goes on with the `null`.)
+type T = { id: number };
+
+const N: any = { n: null, p: null };
+
+function id<X>(x: X): X {
+  return x;
+}
+
+function d(x: number = 5): number {
+  return x;
+}
+
+function optional(x?: number): number {
+  return x ?? 6;
+}
+
+function pattern({ x = 7 }: { x?: number }): number {
+  return x;
+}
+
+function stops(what: string, e: unknown): void {
+  console.log(what, (e as Error).name);
+}
+
+function run(c: boolean): void {
+  const v = N.n as (number | undefined);
+  const p = N.p as (T | undefined);
+  console.log(v === null, p === null);
+  try {
+    const o = { v };
+    console.log(o);
+  } catch (e) {
+    stops("a field", e);
+  }
+  try {
+    const a = [p];
+    console.log(a);
+  } catch (e) {
+    stops("an element", e);
+  }
+  try {
+    console.log(id(p));
+  } catch (e) {
+    stops("a type parameter", e);
+  }
+  try {
+    const x = c ? (N.p as (T | undefined)) : undefined;
+    console.log(x);
+  } catch (e) {
+    stops("a conditional", e);
+  }
+  try {
+    const x = N.q ?? (N.p as (T | undefined));
+    console.log(x);
+  } catch (e) {
+    stops("the right of ??", e);
+  }
+  try {
+    const x = p && p.id;
+    console.log(x);
+  } catch (e) {
+    stops("the value of &&", e);
+  }
+  try {
+    const { x = 5 } = { x: v };
+    console.log(x);
+  } catch (e) {
+    stops("a pattern's default", e);
+  }
+  try {
+    const [x = 6] = [v];
+    console.log(x);
+  } catch (e) {
+    stops("an array pattern's default", e);
+  }
+  try {
+    console.log(pattern({ x: v }));
+  } catch (e) {
+    stops("a parameter pattern", e);
+  }
+  try {
+    console.log(d(v));
+  } catch {
+    console.log("a default stops");
+  }
+  try {
+    console.log(d(c ? v : 1));
+  } catch {
+    console.log("a default, in a conditional stops");
+  }
+  try {
+    console.log(optional(v));
+  } catch {
+    console.log("an optional parameter stops");
+  }
+  try {
+    const g: (x?: number) => number = d;
+    console.log(g(v));
+  } catch {
+    console.log("a function value stops");
+  }
+  try {
+    switch (typeof v) {
+      case "undefined":
+        console.log("undefined");
+        break;
+      default:
+        console.log("other");
+    }
+  } catch (e) {
+    stops("switch", e);
+  }
+  try {
+    if (v !== undefined) {
+      console.log(v + 1);
+    }
+  } catch (e) {
+    stops("narrowed", e);
+  }
+}
+
+run(true);

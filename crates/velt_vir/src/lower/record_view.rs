@@ -201,7 +201,8 @@ impl FnLower<'_, '_> {
                 self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, word, cint(0, Ty::U64)))
             }
             Intrinsic::RecordViewProxy => {
-                let (Some(sty), Some(_)) = (self.cx.view_source_ty(), self.cx.boxing.proxy_class)
+                let (Some(sty), Some(_)) =
+                    (self.cx.view_source_ty(), self.cx.boxing.proxy_class.get())
                 else {
                     return Operand::Const(Const::Bool(false), Ty::Bool);
                 };
@@ -339,7 +340,8 @@ impl FnLower<'_, '_> {
         args: &[hir::Expr],
         ty: TyId,
     ) -> Operand {
-        let (Some(sty), Some(_)) = (self.cx.view_source_ty(), self.cx.boxing.proxy_class) else {
+        let (Some(sty), Some(_)) = (self.cx.view_source_ty(), self.cx.boxing.proxy_class.get())
+        else {
             // Behind a `recordViewProxy` that is `false`.
             let st = self.sub(ty);
             let vt = self.cx.ty(st);

@@ -419,7 +419,7 @@ impl FnLower<'_, '_> {
             }
             _ => false,
         };
-        let module_took = (self.cx.boxing.fn_props && !lock_free).then(|| {
+        let module_took = (self.cx.boxing.fn_props.get() && !lock_free).then(|| {
             let took = Place::local(self.temp(Ty::U8));
             self.module_lock(Access::With, vec![], Some(took.clone()));
             took
