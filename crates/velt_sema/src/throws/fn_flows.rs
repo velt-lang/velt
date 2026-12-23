@@ -296,6 +296,15 @@ impl Ctx<'_> {
             return vec![s];
         }
         let span = self.fn_info(d).span;
+        // An `async` arrow passed where `() => T | Promise<T>` is expected rejects into that
+        // `Promise<T>` (`bind_async_arg`). What earlier checks found at its span is where the
+        // wrapper around it throws, which is made there too.
+        if let Some(s) = self
+            .promise_site_at(span)
+            .filter(|_| self.fn_info(d).is_async)
+        {
+            return vec![s];
+        }
         let earlier = self.earlier_closure_sites(span, used_as);
         if self.dynamic_fn_closures.contains(&d) {
             let own = self.sites_beside(&earlier, used_as);
@@ -307,6 +316,15 @@ impl Ctx<'_> {
             true => self.closure_site(d).into_iter().collect(),
             false => earlier,
         }
+    }
+
+    /// The site the closure at `span` was created for, when it is a promise type's.
+    fn promise_site_at(&self, span: Span) -> Option<Span> {
+        let s = *self.fn_sites.closure_sites.get(&span)?;
+        let ids = self.fn_sites.by_file.get(&s.file)?;
+        (ids.iter().map(|&i| self.fn_sites.sites[i]))
+            .any(|(at, t)| at == s && matches!(self.ty.kind(t), TyKind::Promise(..)))
+            .then_some(s)
     }
 
     /// The sites of `used_as`, for a closure calling an `any` as a `used_as`: those of that type
