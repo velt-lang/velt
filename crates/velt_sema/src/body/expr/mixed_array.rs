@@ -72,6 +72,11 @@ impl FnCx<'_, '_> {
                 Some(m) if h.ty == m => m,
                 _ => self.cx.widened(h.ty),
             });
+            // Converted once the type is known: with elements of several types this is an `any[]`.
+            if self.is_any(h.ty) {
+                hs.push(h);
+                continue;
+            }
             match self.try_coerce(h, elem) {
                 Ok(h) => hs.push(h),
                 Err(h) => {
@@ -89,7 +94,9 @@ impl FnCx<'_, '_> {
             hs = hs.into_iter().map(|h| self.coerce(h, u)).collect();
             u
         } else {
-            hs = hs.into_iter().map(|h| self.coerce(h, elem)).collect();
+            hs = (hs.into_iter())
+                .map(|h| self.elem_from_any(h, elem))
+                .collect();
             elem
         };
         let ty = self.cx.ty.array(elem);
