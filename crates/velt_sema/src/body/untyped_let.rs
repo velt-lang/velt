@@ -46,6 +46,7 @@ impl FnCx<'_, '_> {
             return Some(v);
         }
         self.f.locals[l.0 as usize].ty = v.ty;
+        self.note_f32_decl(decl, &v);
         place.ty = v.ty;
         Some(v)
     }
