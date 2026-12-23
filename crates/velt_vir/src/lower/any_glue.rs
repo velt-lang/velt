@@ -158,7 +158,7 @@ impl FnLower<'_, '_> {
         if !velt_common::std_modules::is_std(&class) {
             return vec![];
         }
-        let keys: Vec<String> = (self.cx.boxing.any_call_keys.iter())
+        let keys: Vec<String> = (self.cx.boxing.any_call_keys.all())
             .filter(|k| k.starts_with('\u{FFFF}'))
             .cloned()
             .collect();
@@ -213,7 +213,7 @@ impl FnLower<'_, '_> {
         // A function that never returns (`() => { throw e; }`) has no result to box.
         let never = matches!(self.cx.kind(ret), TyKind::Never);
         let unboxable = !never && !self.cx.any_boxable(ret);
-        if unboxable || (promise && !field && !self.cx.boxing.any_applies) {
+        if unboxable || (promise && !field && !self.cx.boxing.any_applies.get()) {
             self.any_drop_args(argv, 0, argc);
             return self.ret_status(ST_UNSUPPORTED);
         }

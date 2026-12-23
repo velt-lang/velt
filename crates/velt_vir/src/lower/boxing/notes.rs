@@ -146,7 +146,7 @@ impl Cx<'_> {
     /// The type of a frame word when the program enters an async context (see
     /// [`Boxing::contexts`]).
     pub(in crate::lower) fn context_frame_ty(&self) -> Option<TyId> {
-        self.boxing.contexts
+        self.boxing.contexts.get()
     }
 
     /// Record that an `any` is converted to a number.
@@ -166,7 +166,7 @@ impl Cx<'_> {
 
     /// Do closures need an identity of their own (see [`Boxing::fn_identity`])?
     pub(in crate::lower) fn fn_identity(&self) -> bool {
-        self.boxing.fn_identity
+        self.boxing.fn_identity.get()
     }
 
     /// The interface value type `dyn_ty` is compared by identity, and its implementor `t` is an
@@ -182,11 +182,11 @@ impl Cx<'_> {
         // through `any` or `unknown` (`u as object`).
         let identity = self.boxing.identity_dyns.contains(&dyn_ty)
             || (self.is_dynamic(dyn_ty)
-                && (self.boxing.any_identity
+                && (self.boxing.any_identity.get()
                     || self
                         .boxing
                         .identity_dyns
-                        .iter()
+                        .all()
                         .any(|d| self.is_narrow_dynamic(*d))));
         if identity && self.copied_object(t) {
             self.facts.identity.insert(t);
@@ -233,7 +233,7 @@ impl Cx<'_> {
     /// the user code that first shared it, or the value holding it (`note_share_site`): the
     /// call of the generic code, never the standard library's code itself.
     pub(in crate::lower) fn counted_atomic_diagnostics(&self) -> Vec<velt_common::Diagnostic> {
-        let mut found: Vec<(velt_common::Span, String)> = (self.boxing.boxes.iter())
+        let mut found: Vec<(velt_common::Span, String)> = (self.boxing.boxes.all())
             .filter(|&&t| matches!(self.kind(t), TyKind::Adt(d, _) if crate::lower::atomic::is_atomic(self, d)))
             .map(|&t| {
                 let from = self.share_from.get(&t).copied().unwrap_or(t);
@@ -302,19 +302,15 @@ impl Cx<'_> {
 
     /// Display names of the counted types (`VELT_DEBUG_COUNTED=1`, bench/rc_stats.ps1).
     pub(in crate::lower) fn counted_names(&self) -> Vec<String> {
-        let roots = self.boxing.roots.iter().map(|d| match self.hir.def(*d) {
+        let roots = self.boxing.roots.all().map(|d| match self.hir.def(*d) {
             velt_sema::hir::Def::Adt(a) => format!("class {}", a.name),
             _ => "?".into(),
         });
-        let boxes = self.boxing.boxes.iter().map(|&t| self.type_name(t));
-        let recursive = self
-            .boxing
-            .recursive
-            .iter()
-            .map(|d| match self.hir.def(*d) {
-                velt_sema::hir::Def::Adt(a) => format!("{} (recursive)", a.name),
-                _ => "?".into(),
-            });
+        let boxes = self.boxing.boxes.all().map(|&t| self.type_name(t));
+        let recursive = self.boxing.recursive.all().map(|d| match self.hir.def(*d) {
+            velt_sema::hir::Def::Adt(a) => format!("{} (recursive)", a.name),
+            _ => "?".into(),
+        });
         let mut out: Vec<String> = roots.chain(boxes).chain(recursive).collect();
         out.sort();
         out

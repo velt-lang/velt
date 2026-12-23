@@ -238,7 +238,9 @@ Enforced by review, clippy and `cargo test -p veltc --test standards`:
 
 - **File size**: source files aim for fewer than 400 lines; the hard limit is 800 lines (1000 for
   test files). Past that, split by concern into a module directory (`expr/mod.rs`, `expr/call.rs`,
-  `expr/ops.rs`, …).
+  `expr/ops.rs`, …). Every pull request keeps the files it changes under the limit; only the check
+  of the whole tree allows 50 lines more, so that pull requests that pass it together don't stop a
+  train, and the next one that changes such a file splits it.
 - **One concern per module.** Name modules after what they do (`lexer`, `resolve`, `drops`,
   `abi`), never `utils`, `misc` or `helpers`. `mod.rs` and `lib.rs` hold the public surface and
   the wiring, not the bulk of the logic.
