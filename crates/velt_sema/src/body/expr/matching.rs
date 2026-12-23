@@ -80,7 +80,7 @@ impl FnCx<'_, '_> {
         }
         if self.never_nullish(s.ty) {
             if self.may_hold_nothing(s.ty) {
-                return self.null_compare_test(s, word, strict, is_eq, span);
+                return self.nothing_compare(other, s, (word, strict, is_eq), span);
             }
             // TS accepts a test of a value that is never nullish (a defensive check). An array
             // may be the `undefined` box of an unset field (maybe_undefined.rs).
@@ -527,7 +527,7 @@ impl FnCx<'_, '_> {
         }
         if self.never_nullish(s.ty) {
             if self.may_hold_nothing(s.ty) {
-                return self.unset_param_nullish(s, rhs, span);
+                return self.nothing_nullish(lhs, s, rhs, exp, span);
             }
             // A variable holding `s[i]` (str_index.rs); `s[i]` itself is tested by its index.
             if self.missing_untested(&s, lhs) {

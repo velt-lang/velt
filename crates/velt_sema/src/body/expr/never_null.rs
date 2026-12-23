@@ -168,6 +168,64 @@ impl FnCx<'_, '_> {
         self.constant_test(s, !is_eq, span)
     }
 
+    /// `lhs ?? rhs` where `lhs`, checked as `s`, is of a type that may hold a nothing
+    /// (`may_hold_nothing`). For an element read `a[k]` it is `rhs` past the end too.
+    pub(super) fn nothing_nullish(
+        &mut self,
+        lhs: &ast::Expr,
+        s: hir::Expr,
+        rhs: &ast::Expr,
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
+        let Some((stmts, cond, read)) = self.element_test(lhs) else {
+            return self.unset_param_nullish(s, rhs, span);
+        };
+        if !self.uses_proxy() {
+            // No value is one: the test of the index alone.
+            return self.never_null_nullish(lhs, s, rhs, exp, span);
+        }
+        // The element as a `T | undefined`, which is `undefined` for either.
+        let (b, ty) = (self.cx.ty.bool_, s.ty);
+        let opt = self.cx.ty.option_of(ty, hir::Nothing::Undefined);
+        let cond = self.expr(&cond, Some(b), Want::Move);
+        let read = self.expr(&read, Some(ty), Want::Move);
+        let kind = hir::ExprKind::If {
+            cond: Box::new(cond),
+            then: Box::new(self.mk(hir::ExprKind::WrapSome(Box::new(read)), opt, span)),
+            els: Box::new(self.mk(hir::ExprKind::Lit(hir::Lit::Null), opt, span)),
+        };
+        let element = self.mk(kind, opt, span);
+        let e = self.nullish_checked(element, rhs, exp, span);
+        self.with_temps_value(stmts, e)
+    }
+
+    /// `e == null` and the like (`null_compare_test`'s `word`, `strict` and `is_eq`) where `e`,
+    /// checked as `s`, is of a type that may hold a nothing. An element read `a[k]` is
+    /// `undefined` past the end.
+    pub(super) fn nothing_compare(
+        &mut self,
+        e: &ast::Expr,
+        s: hir::Expr,
+        (word, strict, is_eq): (&str, bool, bool),
+        span: Span,
+    ) -> hir::Expr {
+        let Some((stmts, cond, read)) = self.element_test(e) else {
+            return self.null_compare_test(s, word, strict, is_eq, span);
+        };
+        let b = self.cx.ty.bool_;
+        let cond = self.expr(&cond, Some(b), Want::Move);
+        let read = self.expr(&read, None, Want::Borrow);
+        let past = !(strict && word == "null");
+        let kind = hir::ExprKind::If {
+            cond: Box::new(cond),
+            then: Box::new(self.null_compare_test(read, word, strict, is_eq, span)),
+            els: Box::new(self.bool_lit(past == is_eq, span)),
+        };
+        let test = self.mk(kind, b, span);
+        self.with_temps_value(stmts, test)
+    }
+
     /// For `e` an element read `a[k]` of an array, a string or a typed array (checked as `s`,
     /// [`reads_past_end`](Self::reads_past_end)): the statements binding `a` and `k`
     /// to temporaries where reading them again could differ, the test `k >= 0 && k < a.length`

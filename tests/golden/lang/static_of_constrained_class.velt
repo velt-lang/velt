@@ -1,0 +1,95 @@
+// check: no leaks
+// A static method doesn't see its class's type parameters, so a call has nothing to check
+// against their constraint (`T extends string | number`): it was refused with `void`.
+class Box<T extends string | number> {
+  readonly all: T[];
+
+  constructor(all: T[]) {
+    this.all = all;
+  }
+
+  static of<N extends string | number>(n: N): Box<N> {
+    return new Box<N>([n]);
+  }
+
+  static zero(): number {
+    return 0;
+  }
+
+  static make(): Box<string> {
+    return Box.of("m");
+  }
+
+  static async later<N extends string | number>(n: N): Promise<Box<N>> {
+    await null;
+    return Box.of(n);
+  }
+
+  static small<N extends number>(n: N): N {
+    if (n > 1) {
+      throw new RangeError(`too big: ${n}`);
+    }
+    return n;
+  }
+}
+
+class Names extends Box<string> {
+  static both(): number {
+    return Names.of(1).all.length + Names.zero();
+  }
+}
+
+class Table<K extends string, V extends K[]> {
+  static size<A extends string>(...keys: A[]): number {
+    return keys.length;
+  }
+
+  readonly row: V;
+
+  constructor(row: V) {
+    this.row = row;
+  }
+}
+
+class Repo<T extends { id: number }> {
+  readonly item: T;
+
+  constructor(item: T) {
+    this.item = item;
+  }
+
+  static from<U extends { id: number }>(u: U): Repo<U> {
+    return new Repo<U>(u);
+  }
+}
+
+class Picker<T extends object, K extends keyof T> {
+  static pick<A extends object, B extends keyof A>(a: A, b: B): A[B] {
+    return a[b];
+  }
+}
+
+class Over<T extends string | number> {
+  static f(x: number): number;
+  static f(x: string): string;
+  static f(x: number | string): number | string {
+    return x;
+  }
+}
+
+function via<N extends string | number>(n: N): N {
+  return Box.of(n).all[0];
+}
+
+console.log(Box.of<number>(1.5).all, Box.of("a").all, Box.zero(), Box.make().all);
+console.log(Names.both(), Names.of("s").all, via("v"), via(7));
+console.log(Table.size("a", "b"), Repo.from({ id: 1, n: "x" }).item, Over.f(1), Over.f("s"));
+console.log(Picker.pick({ x: 1, y: "s" }, "y"));
+const zero = Box.zero;
+console.log(zero(), ["a", "b"].map((s) => Box.of(s).all[0]));
+try {
+  console.log(Box.small(1), Box.small(2));
+} catch (e) {
+  console.log(String(e));
+}
+Box.later(5).then((b) => console.log(b.all));

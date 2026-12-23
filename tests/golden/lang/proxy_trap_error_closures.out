@@ -1,0 +1,29 @@
+read no get b true
+write no set a true
+x
+fine nothing thrown
+named no get b true
+returned no set a true
+held no set a true
+field no get b true
+optional no get b true
+element no get b true
+map no get b true
+iface no get b true
+opts no get b true
+deep no get b true
+caught no get b
+own catch nothing thrown
+nested no get b true
+wrapped no get b true
+record rec b true
+record in nothing thrown
+cond no get b true
+let no get b true
+default no get b true
+spread no get b true
+throws another own false
+trap no get b true
+quiet x
+2
+async no get b

@@ -442,7 +442,7 @@ impl FnCx<'_, '_> {
         };
         let h = self.after_receiver(r.before, h);
         // `o["a"]` narrows like `o.a`: after `if (o["a"] !== null)` or `if (o.a !== null)`.
-        match self.single_key(index) {
+        match self.path_key(index) {
             Some(name) => {
                 let prop = ast::Ident {
                     name,
