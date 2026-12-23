@@ -132,14 +132,15 @@ not a reason for another round.
   commits: `cargo xtask pr-lint`, `.github/workflows/hygiene.yml`) and `ci` (on the pull request,
   the checks its changes need: `cargo xtask check`, rules in `crates/xtask/src/plan.rs`; the label
   `ci:full` selects everything). The **merge queue** runs the whole gate against the pull request
-  merged with the latest `main`, then squash-merges: per OS a lint-and-test job and the goldens
-  (built once, then checked in parallel shards: `.github/workflows/queue-goldens.yml`,
-  `GOLDEN_SHARDS` in `crates/xtask/src/os.rs`: 4 on Windows, 3 on Linux, 2 on macOS), Linux
+  merged with the latest `main`, then squash-merges: per OS a lint job, the tests and the goldens
+  (each built once, then run in parallel shards: `.github/workflows/queue-tests.yml`,
+  `TEST_SHARDS` in `crates/xtask/src/queue_checks.rs`; `.github/workflows/queue-goldens.yml`,
+  `GOLDEN_SHARDS` in `crates/xtask/src/os.rs`), Linux
   always, Windows when the change touches OS-specific code, and macOS only when it touches code that
   really can differ there (`crates/xtask/src/os.rs`, below). For a change to WebAssembly code the
   Linux build also packs the WebAssembly goldens, which then run in shards of their own
-  (`WASM_SHARDS` in `os.rs`: 2 on Linux) instead of in the lint-and-test job. The module is the
-  same on every OS, so Windows and macOS run them in the queue (4 shards each) only for a change to
+  (`WASM_SHARDS` in `os.rs`) instead of with the other tests. The module is the
+  same on every OS, so Windows and macOS run them in the queue only for a change to
   WebAssembly's host side, the tools that build and run the module (`WASM_HOST_PATHS` in `os.rs`:
   the wasm linker and LLVM tool lookups, starting wasmtime, the test harness, the toolchain), and
   only when the queue checks that OS anyway; a merge train (`--full`) runs them on Linux only. On
@@ -215,9 +216,11 @@ not a reason for another round.
   to the list.
 - The queue and the trains lint in one job per OS (`check (<os>) lint`, which also runs the
   doctests, `velt fmt`, std-lint and the smoke test) and run the tests in shards
-  (`check (<os>) tests <i>/<n>`), each building for itself and running every n-th test. The counts
-  (`TEST_SHARDS` in `crates/xtask/src/queue_checks.rs`) make them end about when the golden shards
-  do. Each test and golden shard runs the goldens and tests the change adds or edits first
+  (`tests (<os>) / shard <i>/<n>`): one job builds every test binary and packs them
+  (`cargo xtask check --part nextest --pack`, nextest's archive), and each shard runs every n-th
+  test from it without building. The counts (`TEST_SHARDS` in
+  `crates/xtask/src/queue_checks.rs`) make them end about when the golden shards do. On macOS the unit tests are a job of their own
+  (`unit tests`; `UNIT_APART` there), because building them doubles the build. Each test and golden shard runs the goldens and tests the change adds or edits first
   (`VELT_CHANGED_TESTS`, `crates/xtask/src/changed_first.rs`), and stops when one fails.
 - `ci.yml`'s scheduled run checks the whole gate on Windows and macOS once a day (without the
   WebAssembly goldens, which the nightly's `wasm-goldens` runs there), and opens or updates the
@@ -239,7 +242,9 @@ not a reason for another round.
     whose PRs land as squash merges onto the base it tested ends on exactly that tree;
   - a commit that is no longer `main`'s tip when the plan runs (the earlier PRs of a train
     landing, seconds apart) skips the gate: the newer commit's run checks the same code. Linux's
-    cache and clang's objects still refresh;
+    cache and clang's objects still refresh. A commit with the tree of a passed train's earlier
+    step waits up to 5 minutes for the next one (`crates/xtask/src/train_steps.rs`), and runs the
+    gate if none lands;
   - a commit nothing tested (a direct push, an admin merge outside a train, a train landed onto a
     `main` that moved) runs the gate on every OS, Linux included.
 
