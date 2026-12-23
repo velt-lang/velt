@@ -1,3 +1,4 @@
+// check: no leaks
 // A generic function reads a member of an intersection's part (`P & { extra: string }`) that is a
 // getter of the class given: what the getter throws reaches the `catch` around the read, the
 // function's caller, and the promise of an async function (#5583).

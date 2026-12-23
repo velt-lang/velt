@@ -1,3 +1,4 @@
+// check: no leaks
 // A read or write of a member of `null` or `undefined` through `any` is a `TypeError` that the
 // `catch` of the same function takes, with Node's message (#5594).
 let ran = 0;

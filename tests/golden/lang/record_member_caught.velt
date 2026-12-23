@@ -1,3 +1,4 @@
+// check: no leaks
 // A member of a record viewed with named members that isn't what its type says is Velt's own check:
 // Node has none and prints the value. The `catch` of the same function takes the `TypeError`, also
 // where it uses the error and the record was given another name in the `try` (#5594).
