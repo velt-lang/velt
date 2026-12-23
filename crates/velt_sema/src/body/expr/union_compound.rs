@@ -111,7 +111,7 @@ impl FnCx<'_, '_> {
         if !known {
             return None;
         }
-        let cur = self.expr(target, None, Want::Borrow);
+        let cur = self.payload_expr(target, None, Want::Borrow);
         (cur.ty != lty && !self.cx.ty.is_bottom(cur.ty)).then_some((token, cur))
     }
 }

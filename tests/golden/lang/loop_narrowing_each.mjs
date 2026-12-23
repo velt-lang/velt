@@ -82,3 +82,37 @@ function nested(h) {
 }
 console.log(count(chain(3)), count(null), words(["x", null, "y"]), words([null]));
 console.log(many(chain(3)), "|", many(null), new S().run(chain(4)), nested(chain(3)));
+// `++` and `+=` take the value of a field a cast narrowed, as a loop does.
+class Updates {
+    n = null;
+    s = null;
+    u = null;
+    go(x, y) {
+        this.n = x;
+        this.n++;
+        const a = this.n++ + ++this.n;
+        this.n *= 2;
+        this.s = y;
+        this.s += "z";
+        this.s += 1;
+        for (let i = 0; i < 2; i++) {
+            this.n -= 1;
+            this.s += i;
+            this.n--;
+        }
+        return a + " " + this.n + " " + this.s;
+    }
+}
+function updated(x) {
+    let c = null;
+    const clear = () => {
+        c = null;
+    };
+    c = x;
+    c++;
+    c += 2;
+    const before = `${c}`;
+    clear();
+    return before + (c === null);
+}
+console.log(new Updates().go(1, "a"), updated(5));
