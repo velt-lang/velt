@@ -84,6 +84,7 @@ mod finalize;
 mod flow;
 mod fn_hiding;
 mod fn_types;
+pub mod for_head;
 mod freezable;
 mod fresh_returns;
 mod frozen_reach;

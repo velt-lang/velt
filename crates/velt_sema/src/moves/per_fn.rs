@@ -28,7 +28,6 @@ pub(super) struct Tables<'a> {
     /// The variables that are cells anyway (`rerun_cells`).
     pub(super) cells: &'a FxHashMap<DefId, FxHashSet<LocalId>>,
     pub(super) generators: &'a FxHashMap<DefId, bool>,
-    pub(super) per_iteration: &'a FxHashSet<(DefId, LocalId)>,
     pub(super) async_captured: &'a FxHashSet<(DefId, LocalId)>,
     pub(super) shared: &'a [Vec<bool>],
     pub(super) copy: &'a [Vec<bool>],
@@ -54,10 +53,7 @@ pub(super) fn check_fn(t: &Tables, input: &FnInput) -> FnChecked {
         captures: t.captures,
         escaping: t.escaping,
         held: input.held.clone(),
-        in_step: false,
-        per_iteration: (0..f.body.locals.len())
-            .map(|l| t.per_iteration.contains(&(def, LocalId(l as u32))))
-            .collect(),
+        heads: vec![],
         holder: None,
         open: vec![],
         never: t.never,

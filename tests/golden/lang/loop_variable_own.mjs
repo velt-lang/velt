@@ -143,6 +143,33 @@ function* turns() {
     }
     yield Number(join(fs).replaceAll(",", ""));
 }
+function updates() {
+    const fs = [];
+    for(let [i, j] = [
+        0,
+        5
+    ]; i < 3; i++, j--){
+        fs.push(()=>`p${i}${j}`);
+    }
+    for(let { k, r: [a] } = {
+        k: 0,
+        r: [
+            1,
+            2
+        ]
+    }; k < 4; k++){
+        fs.push(()=>`k${k}${a}`);
+        if (k === 1) {
+            k++;
+        }
+    }
+    for(let j = 0; j < 4; j++){
+        fs.push(()=>`j${j}`);
+        for(let i = 0; i < 1; i++, j++){}
+    }
+    for(let i = 0; i < 3; fs.push(()=>`s${i}`), i++){}
+    return join(fs);
+}
 console.log(body());
 console.log(flags());
 console.log(await tasks());
@@ -153,3 +180,4 @@ console.log(values());
 console.log([
     ...turns()
 ].join());
+console.log(updates());

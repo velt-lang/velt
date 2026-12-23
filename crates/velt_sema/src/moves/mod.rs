@@ -24,6 +24,7 @@ use velt_common::{Diagnostic, Span};
 
 use crate::body::LocalKind;
 use crate::ctx::Ctx;
+use crate::for_head::{for_head, ForHead};
 use crate::hir::{
     Block, Capture, Def, DefId, LocalDef, LocalId, Pat, PatKind, Stmt, StmtKind, TyId, TyKind,
     UseMode,
@@ -46,12 +47,9 @@ struct Moves<'a> {
     holder: Option<LocalId>,
     /// The `let` locals of each block being checked (innermost last).
     open: Vec<Vec<usize>>,
-    /// Inside a `for` loop's step (`i++`): each iteration has its own binding of a variable the
-    /// loop's head declares (`per_iteration`) in JS, so a closure's copy of one is what JS sees
-    /// too (one the closure assigns is in a cell of the iteration's, velt_vir loop_cells.rs).
-    in_step: bool,
-    /// Per local: declared by the head of a `for (let …)` loop ([`per_iteration`]).
-    per_iteration: Vec<bool>,
+    /// The heads of the `for (let …)` loops around, whose variables are new ones at the end of each
+    /// iteration (loops.rs `next_iteration`).
+    heads: Vec<ForHead>,
     never: TyId,
     /// Per local of the function: is its value shared (`Ctx::is_shared_value`) rather than
     /// moved when an escaping closure captures it and it is used again?
@@ -161,7 +159,6 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
     let mut all = vec![];
     let mut nested = vec![];
     let mut out = Outcome::default();
-    let per_iteration = per_iteration(cx);
     let cells = kept::rerun_cells(cx, &captures, &keeps, &async_captured, &mut assigned);
     // What each function's check reads of the `Ctx`, gathered here: the checks themselves run
     // on several threads (`crate::par`) and only read the HIR and these tables.
@@ -202,7 +199,6 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
         kept: &kept,
         cells: &cells,
         generators: &generators,
-        per_iteration: &per_iteration,
         async_captured: &async_captured,
         shared: &shared,
         copy: &copy,
@@ -342,44 +338,6 @@ fn assigned_locals(
     assigned
 }
 
-/// The `for (let …)` variables of each function: JS copies every
-/// variable the head declares into each iteration, whether the update assigns it or not. A
-/// `for` loop with a `let` head is a block of the `let`s and a `while` with the update as its
-/// step, both spanning the whole loop (`crate::body::loops`); a block written as such ends
-/// with its closing brace, so it never spans the same code as the `while` it holds.
-fn per_iteration(cx: &mut Ctx) -> FxHashSet<(DefId, LocalId)> {
-    use crate::visit_ref::Visit;
-    struct ForHeads(Vec<LocalId>);
-    impl Visit for ForHeads {
-        fn stmt(&mut self, s: &Stmt) {
-            let StmtKind::Block(b) = &s.kind else {
-                return;
-            };
-            let Some((last, head)) = b.stmts.split_last() else {
-                return;
-            };
-            if !matches!(last.kind, StmtKind::While { .. }) || last.span != b.span {
-                return;
-            }
-            for s in head {
-                if let StmtKind::Let { local, .. } = s.kind {
-                    self.0.push(local);
-                }
-            }
-        }
-    }
-    let mut out = FxHashSet::default();
-    for i in cx.unit_defs() {
-        let Some(Def::Fn(f)) = &cx.defs[i] else {
-            continue;
-        };
-        let mut heads = ForHeads(vec![]);
-        crate::visit_ref::block(&f.body.block, &mut heads);
-        out.extend(heads.0.into_iter().map(|l| (DefId(i as u32), l)));
-    }
-    out
-}
-
 /// `(function, local)` pairs captured by an async closure that may run on another thread: such
 /// a variable keeps its own value per closure (cells are not atomic). A local async closure
 /// (`FnDef::shares_captures`, `crate::ownership::local_async`) and a generator closure's
@@ -480,10 +438,6 @@ impl Moves<'_> {
         let Some(at) = s.captured(i).map(|c| c.at) else {
             return;
         };
-        if self.in_step && self.per_iteration[i] && !s.closure_writes(i) {
-            s.forget_captured(i);
-            return;
-        }
         if self.boxable[i] {
             // The closure and this function see one variable: it lives in a shared cell.
             self.boxed.insert(l);
@@ -692,7 +646,12 @@ impl Moves<'_> {
             } => self.try_stmt(body, catch.as_ref(), finally.as_ref(), st),
             StmtKind::Break(label) => self.jump(label.as_deref(), true, st),
             StmtKind::Continue(label) => self.jump(label.as_deref(), false, st),
-            StmtKind::Block(b) => self.block(b, st),
+            StmtKind::Block(b) => {
+                let heads = self.heads.len();
+                self.heads.extend(for_head(b));
+                self.block(b, st);
+                self.heads.truncate(heads);
+            }
         }
     }
 

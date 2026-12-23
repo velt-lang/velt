@@ -584,7 +584,7 @@ struct FnLower<'c, 'h> {
     /// expression (index_order.rs `target_base`).
     held_targets: Vec<(usize, Operand)>,
     /// The `for (let …)` loops around the code (loop_cells.rs).
-    for_heads: Vec<loop_cells::ForHead>,
+    for_heads: Vec<velt_sema::for_head::ForHead>,
     /// The body of a function of a user module (not the standard library's).
     user_body: bool,
     /// How an uncaught error is reported (frozen_mark.rs `UncaughtVia`).

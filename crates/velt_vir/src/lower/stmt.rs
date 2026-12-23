@@ -98,7 +98,7 @@ impl FnLower<'_, '_> {
                 self.goto(cont);
             }
             S::Block(b) => {
-                let head = super::loop_cells::for_head(b);
+                let head = velt_sema::for_head::for_head(b);
                 let heads = self.for_heads.len();
                 self.for_heads.extend(head);
                 self.block(b);
