@@ -40,7 +40,7 @@ impl Cx<'_> {
     /// The key of the lists of generic slot `key`: the instances of a generic function type whose
     /// method doesn't mention its arguments are one value (`Program::arg_free_generic_fns`).
     fn slot_key(&self, key: SlotKey) -> SlotKey {
-        match self.hir.arg_free_generic_fns.contains(&key.0) {
+        match self.hir.arg_free_generic_fns().contains(&key.0) {
             true => (key.0, vec![], key.2),
             false => key,
         }
@@ -132,7 +132,7 @@ impl Cx<'_> {
 
     /// The interface arguments of impl `index` for concrete `ty`.
     pub(in crate::lower) fn impl_iface_args(&mut self, index: u32, ty: TyId) -> Vec<TyId> {
-        let imp = &self.hir.impls[index as usize];
+        let imp = self.hir.imp(index);
         let (pattern, generics, iargs) = (imp.ty, imp.generics, imp.iface_args.clone());
         let mut binds = vec![None; generics as usize];
         let found = self.self_and_bases(ty).into_iter().any(|c| {
