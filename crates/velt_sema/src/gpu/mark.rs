@@ -64,7 +64,7 @@ pub(crate) fn check(cx: &mut Ctx, roles: Option<Roles>, d: DefId, sig: &ast::FnS
     let Some(span) = marked else {
         return;
     };
-    if let Some((p, e)) = (sig.params.iter()).find_map(|p| p.default.as_ref().map(|e| (p, e))) {
+    if let Some((p, e)) = written_default(sig) {
         let msg = format!("`{}` of a `@gpu` function has a default value", p.name.name);
         let d = Diagnostic::error(msg, e.span)
             .with_note("whoever runs the function on the graphics card gives each value: leave the default out, or give it in a function that calls this one");
@@ -90,6 +90,12 @@ pub(crate) fn check(cx: &mut Ctx, roles: Option<Roles>, d: DefId, sig: &ast::FnS
         Some(why) => cx.err(format!("`@gpu` applies to {why}"), span),
         None => cx.gpu.marked.push(d),
     }
+}
+
+/// The first parameter with a default value the program writes: `k?: u32` is a `null` one to the
+/// parser, and an error for its type.
+fn written_default(sig: &ast::FnSig) -> Option<(&ast::Param, &ast::Expr)> {
+    (sig.params.iter().filter(|p| !p.optional)).find_map(|p| Some((p, p.default.as_ref()?)))
 }
 
 /// `@index` at `at`, on parameter `param` of a function that is `marked` `@gpu` or not.

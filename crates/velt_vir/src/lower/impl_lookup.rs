@@ -43,7 +43,7 @@ impl super::Cx<'_> {
         }
         let impls = self.impls_of(iface);
         (impls.iter()).any(|&i| {
-            let imp = &self.hir.impls[i as usize];
+            let imp = self.hir.imp(i);
             imp.generics == 0 && imp.ty == ty && self.impl_shape(i, Some(iargs), ty).is_some()
         })
     }
@@ -51,10 +51,10 @@ impl super::Cx<'_> {
     /// The impl of `iface` (with arguments `iargs`, or any) for `ty` (module docs).
     fn impl_for(&mut self, iface: DefId, iargs: Option<&[TyId]>, ty: TyId) -> Option<Fit> {
         let impls = self.impls_of(iface);
-        let ext = !self.hir.extension_impls.is_empty();
+        let ext = !self.hir.extension_impls().is_empty();
         for cand in self.self_and_bases(ty) {
             for &i in impls.iter() {
-                if ext && self.hir.extension_impls.contains_key(&i) {
+                if ext && self.hir.extension_impls().contains_key(&i) {
                     continue;
                 }
                 if let Some(binds) = self.impl_fits(i, iargs, cand) {
@@ -88,7 +88,7 @@ impl super::Cx<'_> {
         let mut best: Option<Fit> = None;
         for cand in self.self_and_bases(ty) {
             for &i in impls.iter() {
-                if !self.hir.extension_impls.contains_key(&i) {
+                if !self.hir.extension_impls().contains_key(&i) {
                     continue;
                 }
                 // Two blocks that both fit are ordered (sema refuses others), so one that is
@@ -119,7 +119,7 @@ impl super::Cx<'_> {
     /// bounds (an `extend` block's) holding.
     fn impl_fits(&mut self, i: u32, iargs: Option<&[TyId]>, ty: TyId) -> Option<Vec<Option<TyId>>> {
         let binds = self.impl_shape(i, iargs, ty)?;
-        if !self.hir.extension_impls.contains_key(&i) {
+        if !self.hir.extension_impls().contains_key(&i) {
             return Some(binds);
         }
         let obligations = self.ext_obligations(i, &binds);
@@ -135,7 +135,7 @@ impl super::Cx<'_> {
         iargs: Option<&[TyId]>,
         ty: TyId,
     ) -> Option<Vec<Option<TyId>>> {
-        let imp = &self.hir.impls[i as usize];
+        let imp = self.hir.imp(i);
         let mut binds = vec![None; imp.generics as usize];
         let fits = self.match_ty(imp.ty, ty, &mut binds)
             && iargs.is_none_or(|a| {
@@ -153,7 +153,7 @@ impl super::Cx<'_> {
     ) -> Vec<(DefId, Vec<TyId>, TyId)> {
         let bounds = self
             .hir
-            .extension_impls
+            .extension_impls()
             .get(&i)
             .cloned()
             .unwrap_or_default();
@@ -175,7 +175,7 @@ impl super::Cx<'_> {
         let impls = self.impls_of(iface);
         for cand in self.self_and_bases(ty) {
             for &i in impls.iter() {
-                if self.hir.extension_impls.contains_key(&i) {
+                if self.hir.extension_impls().contains_key(&i) {
                     continue;
                 }
                 if self.impl_shape(i, None, cand).is_some() {
@@ -190,7 +190,7 @@ impl super::Cx<'_> {
     /// `b`'s and not the reverse, or the same pattern where only `a` has bounds (sema's
     /// `Ctx::ext_more_specific`)?
     pub(super) fn ext_more_specific(&self, a: u32, b: u32) -> bool {
-        let (pa, pb) = (&self.hir.impls[a as usize], &self.hir.impls[b as usize]);
+        let (pa, pb) = (self.hir.imp(a), self.hir.imp(b));
         let instance = |t: TyId, pat: TyId, n: u32| {
             let mut binds = vec![None; n as usize];
             self.match_ty(pat, t, &mut binds)
@@ -203,7 +203,7 @@ impl super::Cx<'_> {
         }
         let bounded = |i: u32| {
             self.hir
-                .extension_impls
+                .extension_impls()
                 .get(&i)
                 .is_some_and(|bs| !bs.is_empty())
         };
