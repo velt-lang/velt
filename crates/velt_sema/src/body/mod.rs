@@ -115,6 +115,7 @@ mod object_rest;
 mod param_patterns;
 mod pattern;
 mod pattern_defaults;
+mod pattern_tuples;
 pub(crate) mod places;
 mod predicate_covers;
 mod predicate_unrelated;
