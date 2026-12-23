@@ -86,6 +86,7 @@ pub mod ty {
         Record,
         RegExp,
         RegExpMatch,
+        StringBuilder,
         Set,
         SetIterator,
         ThisFn
