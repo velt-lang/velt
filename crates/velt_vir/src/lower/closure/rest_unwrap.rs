@@ -9,9 +9,8 @@
 //! apply slot of a function type calls the function as it is.
 //!
 //! A hidden arrow or method value (`hir::FnWrapped::Hidden`, #4681, kind `KIND_HIDDEN`) and a
-//! hidden wrapper (`HiddenLocal`, `HiddenFn`, kind `KIND_HIDDEN_WRAP`, one of an `any`
-//! `KIND_HIDDEN_ANY`) pass the test too: what the paths call is its rest entry on its environment,
-//! `{ entry code, its env }`.
+//! hidden wrapper (`HiddenLocal`, `HiddenFn`, kind `KIND_HIDDEN_WRAP`) pass the test too: what the
+//! paths call is its rest entry on its environment, `{ entry code, its env }`.
 
 use velt_sema::hir::{self, TyId, TyKind};
 
@@ -119,7 +118,8 @@ impl FnLower<'_, '_> {
         self.goto(done);
         // A hidden wrapper: its entry, after the wrapped value.
         self.switch_to(other);
-        let is = self.kind_from(kind, KIND_HIDDEN_WRAP);
+        let hidden_wrap = cint(KIND_HIDDEN_WRAP, Ty::Ptr);
+        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, kind, hidden_wrap));
         self.branch(is, wrap, done);
         self.switch_to(wrap);
         let hw = self.cx.hidden_wrapper_env_agg();
@@ -135,7 +135,7 @@ impl FnLower<'_, '_> {
     }
 
     /// `IsRestWrapper(f)`: whether the function value `f` (borrowed) has the wrapper bit and a
-    /// header of a kind from `KIND_REST` on (`rest_wrapper_test`).
+    /// header of kind `KIND_REST`, `KIND_HIDDEN` or `KIND_HIDDEN_WRAP`.
     pub(in crate::lower) fn is_rest_wrapper(&mut self, f: &hir::Expr) -> Operand {
         self.cx.note_rest_unwrap();
         let no = Operand::Const(Const::Bool(false), Ty::Bool);
@@ -151,7 +151,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Whether the function value at `fp` has the wrapper bit and a header of kind `KIND_REST`,
-    /// `KIND_HIDDEN`, `KIND_HIDDEN_WRAP` or `KIND_HIDDEN_ANY`.
+    /// `KIND_HIDDEN` or `KIND_HIDDEN_WRAP`.
     fn rest_wrapper_test(&mut self, fp: &Place) -> Operand {
         let no = Operand::Const(Const::Bool(false), Ty::Bool);
         let out = Place::local(self.temp(Ty::Bool));
@@ -173,17 +173,18 @@ impl FnLower<'_, '_> {
             &proj(&ep, Proj::Deref(Ty::Agg(wa))),
             Proj::Field(KIND),
         ));
-        let is = self.kind_from(kind, KIND_REST);
+        let rest = cint(KIND_REST, Ty::Ptr);
+        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, kind.clone(), rest));
+        let hidden = cint(KIND_HIDDEN, Ty::Ptr);
+        let entry = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, kind.clone(), hidden));
+        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, is, entry));
+        let hidden_wrap = cint(KIND_HIDDEN_WRAP, Ty::Ptr);
+        let wrap = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, kind, hidden_wrap));
+        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, is, wrap));
         self.assign(out.clone(), Rvalue::Use(is));
         self.goto(done);
         self.switch_to(done);
         Operand::Copy(out)
-    }
-
-    /// Is the wrapper kind `kind` one from `first` on?
-    fn kind_from(&mut self, kind: Operand, first: i128) -> Operand {
-        let k = self.cast_to(kind, Ty::Ptr, Ty::U64);
-        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ge, k, cint(first, Ty::U64)))
     }
 
     /// `RestOf(f)`: the function value the rest wrapper `f` (borrowed) wraps, shared, of type

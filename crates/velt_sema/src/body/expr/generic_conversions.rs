@@ -67,8 +67,7 @@ impl FnCx<'_, '_> {
             self.report_dynamic_throws(exp, span);
             self.cx.seed_dynamic_rejection(exp);
             // It may hold a function taking more parameters (`crate::fn_hiding`).
-            let entered = std::mem::take(&mut self.dyn_fn.entered);
-            self.cx.note_dynamic_fn(exp, h.span, entered);
+            self.cx.note_dynamic_fn(exp, h.span);
             return Ok(g);
         }
         self.cx.diags.truncate(diags);
@@ -563,7 +562,7 @@ impl FnCx<'_, '_> {
             span,
         };
         let call = mk(ast::ExprKind::Call {
-            callee: Box::new(mk(ast::ExprKind::Ident(held.clone()))),
+            callee: Box::new(mk(ast::ExprKind::Ident(held))),
             type_args: vec![],
             args,
             optional: false,
@@ -578,11 +577,7 @@ impl FnCx<'_, '_> {
         });
         let mut value = make(self, &arrow, exp);
         // The wrapper of a dynamic value stands for the function it holds (lowering looks).
-        let wrapped = match self.dynamic_entry(&held, &value) {
-            Some(entry) => hir::FnWrapped::HiddenLocal(l, entry),
-            None => hir::FnWrapped::Local(l),
-        };
-        self.mark_wraps(&mut value, wrapped);
+        self.mark_wraps(&mut value, hir::FnWrapped::Local(l));
         self.pop_scope();
         let value = self.coerce(value, exp);
         let block = hir::Block {

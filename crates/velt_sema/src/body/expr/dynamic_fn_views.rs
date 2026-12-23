@@ -210,11 +210,7 @@ fn make_view(cx: &mut Ctx, t: TyId, module: usize, span: Span) -> Option<DefId> 
     let f = g.new_local("f", any, false, span, LocalKind::Param);
     let held = g.mk(H::Local(f, UseMode::Move), any, span);
     let value = match params {
-        Some(n) => {
-            // A value widened later passes every argument on.
-            g.dyn_fn.entry = g.cx.widens_fn(t);
-            g.dynamic_as_fn(held, t, n).ok()
-        }
+        Some(n) => g.dynamic_as_fn(held, t, n).ok(),
         None if g.cx.is_generic_fn(t) => g.dynamic_as_generic(held, t),
         None => g.dynamic_as_set(held, t),
     };

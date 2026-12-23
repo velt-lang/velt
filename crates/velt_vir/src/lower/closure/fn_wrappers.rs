@@ -50,12 +50,7 @@ pub(super) const KIND_HIDDEN: i128 = 3;
 /// doesn't list (`hir::FnWrapped::HiddenLocal`, `HiddenFn`, #4681), whose environment holds the
 /// code of its rest entry after the wrapped value (`{ entry code, 0 }`, `ENTRY`).
 pub(super) const KIND_HIDDEN_WRAP: i128 = 4;
-/// A wrapper of an `any` (`KIND_ANY`, followed as it is) with a rest entry (velt_sema
-/// `hidden_entry.rs` `dynamic_entry`), held as `KIND_HIDDEN_WRAP`'s is. The last kind: from
-/// `KIND_REST` on, `IsRestWrapper` is true, and from `KIND_HIDDEN_WRAP` on, `ENTRY` is there.
-const KIND_HIDDEN_ANY: i128 = 5;
-/// The field of a hidden wrapper's environment holding its rest entry's code (`KIND_HIDDEN_WRAP`,
-/// `KIND_HIDDEN_ANY`).
+/// The field of a hidden wrapper's environment holding its rest entry's code (`KIND_HIDDEN_WRAP`).
 pub(super) const ENTRY: u32 = 5;
 
 /// The class id word of the `any` table of a function type in a program whose wrappers keep the
@@ -298,7 +293,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         let entry = self.cx.wrapper_entry(def);
         let kind = match w {
-            Wrapper::CapturedAny if entry.is_some() => KIND_HIDDEN_ANY,
             Wrapper::CapturedAny => KIND_ANY,
             Wrapper::Rest => KIND_REST,
             Wrapper::Hidden(_) => KIND_HIDDEN,
@@ -604,12 +598,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let ep = self.operand_place(bare.clone(), Ty::Ptr);
         let base = proj(&ep, Proj::Deref(Ty::Agg(wa)));
         let kind = Operand::Copy(proj(&base, Proj::Field(KIND)));
-        let mut is_kind = |k: i128| {
-            let eq = Rvalue::Binary(BinOp::Eq, kind.clone(), cint(k, Ty::Ptr));
-            self.rvalue_temp(Ty::Bool, eq)
-        };
-        let (plain, entered) = (is_kind(KIND_ANY), is_kind(KIND_HIDDEN_ANY));
-        let is_any = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, plain, entered));
+        let any = cint(KIND_ANY, Ty::Ptr);
+        let is_any = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, kind.clone(), any));
         let other = self.new_block();
         self.branch(is_any, held, other);
         // A hidden arrow is no wrapper: the root, without the bit.
