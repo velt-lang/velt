@@ -1,6 +1,8 @@
 // A dependency that keeps the functions it is given in its module state, each way of keeping one
 // read by a function of its own.
 
+import { installOnWorkers } from "velt/task";
+
 let hook: (() => void) | null = null;
 
 export function setHook(f: () => void): void {
@@ -102,5 +104,48 @@ export async function attempt(f: () => Promise<void> throws unknown): Promise<vo
     if (typeof e === "function") {
       (e as any)();
     }
+  }
+}
+
+/** An emitter of values. */
+export class Bus<T> {
+  private listeners: ((value: T) => void)[] = [];
+
+  on(f: (value: T) => void): void {
+    this.listeners.push(f);
+  }
+
+  emit(value: T): void {
+    for (const f of this.listeners) {
+      f(value);
+    }
+  }
+}
+
+export const bus = new Bus<string>();
+
+/** Runs `f`, and says that it did. */
+export function timed(f: () => void): string {
+  f();
+  return "timed";
+}
+
+/** Serves on the workers: installs a function of its own, which calls the listeners. */
+export class Server {
+  private onRequest: ((n: number) => void)[] = [];
+
+  on(f: (n: number) => void): void {
+    this.onRequest.push(f);
+  }
+
+  async start(n: number): Promise<number> {
+    const all = this.onRequest;
+    const inst = installOnWorkers((k: number): number => {
+      for (const f of all) {
+        f(k);
+      }
+      return all.length;
+    });
+    return await inst.spawnOn(0, async (f: (k: number) => number) => f(n));
   }
 }

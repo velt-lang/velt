@@ -13,7 +13,7 @@
 // worker's identity of each one whose value the program takes. A function of a package or of a
 // `workers.perWorker` module has no mark: each worker may change its own properties.
 
-import { atomicAddress, share, stdUsed } from "velt/lang/intrinsics";
+import { atomicAddress, inline, share, stdUsed } from "velt/lang/intrinsics";
 import {
   F_PLAIN,
   findItem,
@@ -57,6 +57,7 @@ export function ownHere(code: u64): void {
 }
 
 /** Is `env` a worker's identity of a function whose properties are the app's? */
+@inline("always")
 export function appCopy(env: usize): bool {
   return stdUsed("isolates") && idsHere() !== 0 && isIdentity(env) && isOwned(env);
 }

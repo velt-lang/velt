@@ -396,17 +396,21 @@ reaches it through one of the places above, never through a runtime hook of its 
   to another task on a channel would run on a copy, so it is an error, as for an async closure,
   and a library's spawn is checked the same way. A closure the program spawns itself runs on its
   own copy and may change it. What is installed on the workers is checked further (#5224,
-  #5423): a function value that code calls may be any function of its type the program keeps in
-  a field, an array, a map or a module variable, so one of those that changes what it captured
-  is an error too (`ownership/local_async/worker_held.rs`). A call in a library's code runs only
-  the program's functions that got to the library: a function type one fits is held by the type
-  of what the workers' code gives a library or returns, of a library's module variable that code
-  reads (`main` may have left it there before the install), or of an installed value; `any` and
-  `unknown` hold every function (`library_holds.rs`); inside std's own types, and captured by a
-  library's closure, one holds what the program or a package converts to it somewhere, a type
-  parameter the type arguments they name, and a promise's `unknown` error what they throw. It also
-  takes some code of the program, `main` included, that gives a library something that can hold
-  the function. A method of an installed object that changes a module variable is an error like a
+  #5423): a function value that code calls may be one the program keeps in a field, an array, a
+  map or a module variable, so one of those that changes what it captured is an error too
+  (`ownership/local_async/worker_held.rs`), when it may get to a worker (`holds.rs`). A worker has
+  copies of what is installed and of module state, nothing of `main`'s variables, so a kept
+  function gets there when its type fits a function type held by the type of an installed value,
+  of a variable an installed function (or another that gets there) captured, or of a module
+  variable of the program the workers' code reads; or by that of a library's module variable, or
+  of what a package's own installed closure captured, when some code of the program, `main`
+  included, gives a library something that can hold it. A call in a library's code runs only those
+  that got to the library: also held by the type of what the workers' code gives a library or
+  returns, or of one of the above that the library reads. A closure written where it is given
+  counts as that one, not as its type. `any` and `unknown` hold every function; inside std's own
+  types, and captured by a library's closure, what the program or a package converts to them
+  somewhere, a type parameter the type arguments they name, and a promise's `unknown` error what
+  they throw. A method of an installed object that changes a module variable is an error like a
   function's.
 - **Properties of the app's functions** (`(tag as any).hits = 1`) are one per process in Node, and
   one copy per worker here (#5423). A change by code on the workers, or by the program after the

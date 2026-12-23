@@ -54,11 +54,11 @@ mod dyn_fields;
 mod fed;
 mod generic_closures;
 mod graph;
+mod holds;
 mod instances;
 mod keyed;
 mod labels;
 mod leftovers;
-mod library_holds;
 mod module_installs;
 mod reach;
 mod record;
@@ -121,10 +121,13 @@ pub(crate) struct Crossing {
 #[derive(Clone)]
 pub(crate) struct ValueInstall {
     pub at: velt_common::Span,
-    /// The types of what it installs.
+    /// The types of what it installs beside functions it names (`super::module_installs`).
     pub types: Vec<crate::hir::TyId>,
     /// No function the program installs there is known (`installOnWorkers(new App())`).
     pub object: bool,
+    /// The closure of a package's own that is installed there; `types` are those of what it
+    /// captured.
+    pub package: Option<crate::hir::DefId>,
 }
 
 /// Decide which async closures are local, mark them (`FnDef::shares_captures`), and report the

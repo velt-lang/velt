@@ -14,7 +14,7 @@ use crate::hir::{Block, Callee, Def, DefId, Expr, ExprKind as E, LocalId, Stmt, 
 use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::graph::{Boundary, Graph, Node, To};
-use super::library_holds::given;
+use super::holds::{captured, parts};
 use super::why::Why;
 use super::{Crossing, Propagation, ValueInstall, CROSSES};
 
@@ -84,6 +84,24 @@ pub(super) fn named_installs(
     calls
         .iter_mut()
         .for_each(|c| c.object = !known.contains(&c.at));
+    // What a package installs itself may hold what the program gave the package.
+    for (n, node) in g.nodes.iter().enumerate() {
+        let (Node::Lit(c), Some(w)) = (node, p.why[n]) else {
+            continue;
+        };
+        let std = (cx.try_fn(*c)).is_none_or(|i| cx.modules[i.module].is_std);
+        let crosses = p.flags[n] & CROSSES != 0 && w.boundary == Boundary::Install;
+        if let (true, false, Some(Def::Fn(f))) =
+            (crosses && library(*c), std, &cx.defs[c.0 as usize])
+        {
+            calls.push(ValueInstall {
+                at: f.span,
+                types: captured(f).collect(),
+                object: true,
+                package: Some(*c),
+            });
+        }
+    }
     (out, calls)
 }
 
@@ -106,11 +124,22 @@ fn installs(
     code(&mut calls);
     let value = |(at, args): &(Span, Vec<Expr>)| {
         let mut types = vec![];
-        args.iter().for_each(|a| given(a, &mut types));
+        let mut lets = Lets::default();
+        if let Some(b) = body {
+            walk::block(b, &mut lets);
+        }
+        for a in args {
+            parts(a, &mut |x| {
+                if !lets.names_fn(cx, x) {
+                    types.push(x.ty);
+                }
+            });
+        }
         ValueInstall {
             at: *at,
             types,
             object: true,
+            package: None,
         }
     };
     let made = calls.at.iter().map(value).collect();
@@ -180,7 +209,7 @@ struct Fns<'a, 'm> {
 impl Fns<'_, '_> {
     /// Those of `values`, expressions of function body `body` (none: of an initializer).
     fn values(&mut self, values: &[Expr], body: Option<&Block>) {
-        let mut lets = Lets(vec![]);
+        let mut lets = Lets::default();
         if let Some(b) = body {
             walk::block(b, &mut lets);
         }
@@ -197,8 +226,8 @@ impl Fns<'_, '_> {
                 }
             }
             E::Local(l, _) => {
-                while let Some(k) = lets.0.iter().position(|(x, _)| x == l) {
-                    let (_, init) = lets.0.swap_remove(k);
+                while let Some(k) = lets.made.iter().position(|(x, _)| x == l) {
+                    let (_, init) = lets.made.swap_remove(k);
                     self.value(&init, lets);
                 }
             }
@@ -238,8 +267,37 @@ impl Visit for Returned {
     }
 }
 
-/// What the variables of a function body are declared with.
-struct Lets(Vec<(LocalId, Expr)>);
+/// What the variables of a function body are declared with, and those assigned later.
+#[derive(Default)]
+struct Lets {
+    made: Vec<(LocalId, Expr)>,
+    assigned: Vec<LocalId>,
+}
+
+impl Lets {
+    /// Is `e` a function known by where it is written: a literal, a declared function, or a
+    /// variable or constant that only ever holds one?
+    fn names_fn(&self, cx: &Ctx, e: &Expr) -> bool {
+        match &e.kind {
+            E::Closure(_) | E::FnRef(..) => true,
+            E::Local(l, _) => {
+                let mut made = self.made.iter().filter(|(x, _)| x == l);
+                match (made.next(), made.next()) {
+                    (Some((_, init)), None) => {
+                        !self.assigned.contains(l)
+                            && !matches!(&init.kind, E::Local(x, _) if x == l)
+                            && self.names_fn(cx, init)
+                    }
+                    _ => false,
+                }
+            }
+            E::Global(d) if cx.global(*d).is_some_and(|g| !g.mutable) => {
+                initializer(cx, *d).is_some_and(|x| matches!(x.kind, E::Closure(_) | E::FnRef(..)))
+            }
+            _ => false,
+        }
+    }
+}
 
 impl Visit for Lets {
     fn stmt(&mut self, s: &Stmt) {
@@ -249,7 +307,15 @@ impl Visit for Lets {
             ..
         } = &s.kind
         {
-            self.0.push((*local, e.clone()));
+            self.made.push((*local, e.clone()));
+        }
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        if let E::Assign { place, .. } = &e.kind {
+            if let E::Local(l, _) = place.kind {
+                self.assigned.push(l);
+            }
         }
     }
 }
