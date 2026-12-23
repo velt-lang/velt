@@ -1,0 +1,129 @@
+// check: no leaks
+// A field both sides of `P & { extra?: string }` have: `P` holds it as a narrower type, as
+// required, as a class's or an interface's field, or in one member of a union, and the generic
+// body reads it as the other part declares it. Expected output: Node's.
+type Opt = { extra?: string };
+
+function read<P>(props: P & { extra?: string }): string | undefined {
+  return props.extra;
+}
+
+function wide<P>(props: P & { extra?: string | number }): string | number | undefined {
+  return props.extra;
+}
+
+function nul<P>(props: P & { extra: string | null }): string | null {
+  return props.extra;
+}
+
+interface I {
+  extra: string;
+  n: number;
+}
+
+class C {
+  extra = "cls";
+  n = 1;
+}
+
+class D {
+  extra?: string;
+  n = 1;
+}
+
+class E1 {
+  extra: number = 6;
+  m() {
+    return 1;
+  }
+}
+
+type A = { extra: "x" | "y" };
+console.log(read<{ extra: string }>({ extra: "same" }), read<Opt>({}), read<Opt>({ extra: "o" }));
+console.log(read<I>({ extra: "iface", n: 1 }), read<C>(new C()), read<D>(new D()), read(new C()));
+console.log(
+  read<A>({ extra: "y" }),
+  read<{ extra?: "x" }>({}),
+  read<{ extra?: "x" }>({ extra: "x" }),
+);
+console.log(
+  wide<{ extra: string }>({ extra: "w" }),
+  wide<{ extra?: number }>({ extra: 3 }),
+  wide<{ extra?: number }>({}),
+);
+console.log(
+  nul<{ extra: string }>({ extra: "nn" }),
+  nul<{ extra: string | null }>({ extra: null }),
+  nul<{ extra?: string | null }>({ extra: null }),
+);
+type U = { kind: "a"; a: number } | { kind: "b"; extra: "bb" };
+console.log(
+  read<U>({ kind: "a", a: 1, extra: "ua" }),
+  read<U>({ kind: "b", extra: "bb" }),
+  read<U>({ kind: "a", a: 1 }),
+);
+
+interface M {
+  extra: string;
+  area(): number;
+}
+
+interface N {
+  size: number;
+  area(): number;
+}
+
+function either<P>(props: P & { extra: string | number }): string | number {
+  return props.extra;
+}
+
+console.log(
+  read<M>({
+    extra: "m",
+    area() {
+      return 1;
+    },
+  }),
+  read<N>({
+    size: 1,
+    extra: "n",
+    area() {
+      return 1;
+    },
+  }),
+  read<N>({
+    size: 1,
+    area() {
+      return 1;
+    },
+  }),
+);
+console.log(
+  either<M>({
+    extra: "m2",
+    area() {
+      return 1;
+    },
+  }),
+);
+const loose: any = { extra: "any" };
+console.log(read<any>(loose), read<any>({ size: 1 }));
+
+function set<P>(props: P & { extra?: string }, v: string | undefined): void {
+  props.extra = v;
+}
+
+const o = { extra: "a", n: 1 };
+set<{ extra: string; n: number }>(o, "b");
+console.log(o.extra);
+const s: { extra?: string; n: number } = { n: 1 };
+set<{ extra?: string; n: number }>(s, "b");
+console.log(s.extra);
+
+class F {
+  extra = "c";
+}
+
+const f = new F();
+set<F>(f, "q");
+console.log(f.extra);

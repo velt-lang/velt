@@ -7,13 +7,32 @@
 //! function `(f: any) => F` makes (`Program::any_fn_views`, velt_sema `dynamic_fn_views.rs`),
 //! which calls the function through `any`.
 
-use velt_sema::hir::TyId;
+use velt_sema::hir::{self, DefId, TyId};
 
 use super::any::TAG_FUNCTION;
 use super::glue::{SLOT_GENERIC_TABLE, SLOT_GENERIC_TYPE};
 use super::operand::proj;
-use super::{cint, FnLower};
+use super::{cint, Cx, FnLower};
 use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Ty};
+
+impl Cx<'_> {
+    /// The conversion function giving the function type `ty` (`Program::any_fn_views`), looked
+    /// up for each conversion lowering makes: by type, not through the list of them.
+    fn fn_view(&mut self, ty: TyId) -> Option<DefId> {
+        let hir = self.hir;
+        let views = self.fn_views.get_or_insert_with(|| {
+            let ret = |d: DefId| match hir.def(d) {
+                hir::Def::Fn(f) => f.ret,
+                _ => super::ice("a conversion to a function type that is no function"),
+            };
+            // The first one of a type, as made.
+            (hir.any_fn_views.iter().rev())
+                .map(|&d| (ret(d), d))
+                .collect()
+        });
+        views.get(&ty).copied()
+    }
+}
 
 impl FnLower<'_, '_> {
     /// `u as G` for a generic function value type `G`: when the `any` at `p` (descriptor
@@ -78,8 +97,7 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: vir::BlockId,
     ) {
-        let views = &self.cx.hir.any_fn_views;
-        let Some(&view) = views.iter().find(|d| self.cx.fn_def(**d).ret == ty) else {
+        let Some(view) = self.cx.fn_view(ty) else {
             return;
         };
         let tag = self.any_tag_of(desc);

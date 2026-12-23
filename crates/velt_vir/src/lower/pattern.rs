@@ -298,6 +298,9 @@ impl FnLower<'_, '_> {
                         let msg = self.unset_bound_message(ty, *i);
                         self.test_unset(fp.clone(), fty, &msg);
                     }
+                    if matches!(p.kind, PatKind::Binding(..)) {
+                        self.cx.note_part_out(ty, fty);
+                    }
                     let outer = self.part_written;
                     self.part_written |= self.step_written(ty, *i);
                     self.bind_pat(p, &fp, fty, register);
