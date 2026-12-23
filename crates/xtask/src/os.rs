@@ -32,6 +32,7 @@ pub(crate) const PORTABLE_CRATES: &[&str] = &[
     "velt_doc",
     "velt_tscompat",
     "velt_lint",
+    "velt_gpu_check",
 ];
 
 /// Paths outside `crates/` whose behavior differs by OS: the parts of the standard library that
