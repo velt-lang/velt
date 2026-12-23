@@ -528,6 +528,8 @@ pub(crate) struct Ctx<'m> {
     pub reported_mutations: Vec<(String, velt_common::Span)>,
     /// Closures followed to a `shared(...)` by `ownership::local_async` (`ownership::many`).
     pub in_shared: Vec<DefId>,
+    /// The lists and unions whose text is being written in place (body/expr/to_primitive_text.rs).
+    pub texts_written: Vec<TyId>,
     /// Callbacks a library runs on other threads, checked for changes through calls once
     /// mutation inference is done (`ownership::local_async::changes`).
     pub crossing_callbacks: Vec<crate::ownership::Crossing>,
