@@ -262,10 +262,63 @@ fn a_changed_helper_changes_the_names_that_use_it() {
 }
 
 #[test]
-fn a_function_gpu_code_takes_is_no_value() {
-    // As a value it could be called with one array for both, and `copy(a, b)` would be refused.
+fn a_code_is_of_its_functions_type() {
+    let src = "@gpu\nfunction f(x: f32[], k: f32): void { x[0] = k; }\n\
+        function run(c: g.GpuCode<(x: f32[], k: u32) => void>): void {}\n";
+    for call in ["run(gpuCode(f));", "const c = gpuCode(f); run(c);"] {
+        let got = err(&format!("{src}function o(): void {{ {call} }}"));
+        let want = "expected GpuCode<(f32[], u32) => void>, found GpuCode<(f32[], f32) => void>";
+        assert!(
+            got.contains("mismatched types") && got.contains(want),
+            "{call}: {got}"
+        );
+        assert!(!got.contains("TypeScript allows"), "{call}: {got}");
+    }
+    let any = "function show(c: g.GpuCode<any>): void {}\nfunction main() { show(gpuCode(f)); }\n";
+    ok_src(&format!("{HEAD}{src}{any}"));
+}
+
+#[test]
+fn a_conversion_that_changes_a_number_is_kept_or_refused() {
+    let table = "const LESS: i32 = -7;";
+    for body in [
+        "n[i as u8] = 1;",
+        "n[i] = n[(i as u16) as u32];",
+        "if ((i as u8) < x.length) { n[i] = 2; }",
+        "if ((x.length as i16) > 4) { n[i] = 6; }",
+        "const s = i as i32; if ((s as u64) > (i as u64)) { n[i] = 3; }",
+        "const s = i as i32; if ((s as usize) > x.length) { n[i] = 4; }",
+        "if ((LESS as usize) > x.length) { n[i] = 4; }",
+    ] {
+        let got = err_in(table, body);
+        assert!(
+            got.contains("this can't run on the graphics card"),
+            "{body}: {got}"
+        );
+    }
+    let kept = "const s = i as i32; n[s] = 1; n[s as usize] = 2; n[s as i64] = 3; \
+        n[(i as i64) as usize] = x.length as i64 as u32; if ((s as i64) < (i as i64)) { n[i] = 4; }";
+    ok_src(&format!(
+        "{HEAD}@gpu\nfunction f(x: f32[], n: u32[], i: u32): void {{ {kept} }}\nfunction main() {{}}\n"
+    ));
+}
+
+#[test]
+fn an_optional_parameter_is_told_once() {
+    let got = err("@gpu\nfunction f(x: f32[], k?: u32): void { x[0] = 1; }");
+    assert!(
+        got.contains("`f` has a parameter that is of type `u32 | undefined`"),
+        "{got}"
+    );
+    assert_eq!(got.matches("error:").count(), 1, "{got}");
+}
+
+#[test]
+fn a_code_holds_its_function() {
+    // It can be called with one array for both, which `copy` has to allow for, however deep.
     let src = "function copy(to: f32[], from: readonly f32[], i: u32): void { to[i] = from[i]; }\n\
-        @gpu\nfunction f(a: f32[], b: f32[], i: u32): void { copy(a, b, i); }\n\
-        function main() { const c = gpuCode(f); }\n";
+        function deep(to: f32[], from: readonly f32[], i: u32): void { copy(to, from, i); }\n\
+        @gpu\nfunction f(a: f32[], b: f32[], i: u32): void { deep(a, b, i); }\n\
+        function main() { const x: f32[] = [1]; const c = gpuCode(f); c.call(x, x, 0); }\n";
     assert_eq!(printed(&ok_src(&format!("{HEAD}{src}"))).len(), 1);
 }

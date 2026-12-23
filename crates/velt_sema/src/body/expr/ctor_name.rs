@@ -241,7 +241,7 @@ impl FnCx<'_, '_> {
 
     /// The union bounding type parameter `t` (`A | B` for `T extends A | B`) when it has no
     /// interface bounds.
-    fn union_bound(&mut self, t: TyId) -> Option<TyId> {
+    pub(crate) fn union_bound(&mut self, t: TyId) -> Option<TyId> {
         let hir::TyKind::Param(p) = *self.cx.ty.kind(t) else {
             return None;
         };
