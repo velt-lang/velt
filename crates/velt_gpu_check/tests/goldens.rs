@@ -1,0 +1,87 @@
+//! Every text `gpuCode` prints in the goldens (`tests/golden/std/gpu_*.out`, a line of JSON for each
+//! value, written by `_gpu_shown.velt`) is valid WGSL, with what a library adds around it: the
+//! declarations of its buffers and an entry point, made from the description alone.
+
+use std::fmt::Write as _;
+use std::path::Path;
+
+use serde_json::Value;
+
+/// `code`'s items, the buffers it names, and an entry point that calls it.
+fn module(code: &Value) -> String {
+    let text = |v: &Value| v.as_str().expect("a string").to_string();
+    let list = |v: &Value| v.as_array().expect("an array").clone();
+    let mut out = String::new();
+    for item in list(&code["items"]) {
+        out += &text(&item["text"]);
+        out += "\n";
+    }
+    let (mut fields, mut args, mut binding) = (String::new(), vec![], 0);
+    for p in list(&code["params"]) {
+        let (symbol, stored) = (text(&p["symbol"]), text(&p["type"]["stored"]));
+        if p["kind"] == "buffer" {
+            let mode = if p["written"] == true {
+                "read_write"
+            } else {
+                "read"
+            };
+            writeln!(
+                out,
+                "@group(0) @binding({binding}) var<storage, {mode}> {symbol}: array<{stored}>;"
+            )
+            .expect("written to a string");
+            binding += 1;
+            continue;
+        }
+        write!(fields, "{symbol}: {stored}, ").expect("written to a string");
+        args.push(match p["type"]["name"] == "bool" {
+            true => format!("gpu_block.{symbol} != 0u"),
+            false => format!("gpu_block.{symbol}"),
+        });
+    }
+    if !fields.is_empty() {
+        out += &format!("struct gpu_Block {{ {fields} }}\n");
+        out += &format!("@group(0) @binding({binding}) var<uniform> gpu_block: gpu_Block;\n");
+    }
+    let (name, args) = (text(&code["symbol"]), args.join(", "));
+    let keep = if code["result"].is_null() { "" } else { "_ = " };
+    out + &format!("@compute @workgroup_size(64) fn gpu_main() {{ {keep}{name}({args}); }}\n")
+}
+
+fn validate(wgsl: &str) -> Result<(), String> {
+    let module = naga::front::wgsl::parse_str(wgsl).map_err(|e| e.emit_to_string(wgsl))?;
+    let (flags, caps) = Default::default();
+    (naga::valid::Validator::new(flags, caps).validate(&module))
+        .map(|_| ())
+        .map_err(|e| e.emit_to_string(wgsl))
+}
+
+#[test]
+fn every_printed_text_is_valid_wgsl() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/std");
+    let mut checked = 0;
+    for entry in std::fs::read_dir(dir).expect("the goldens").flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !(name.starts_with("gpu_") && name.ends_with(".out")) {
+            continue;
+        }
+        let out = std::fs::read_to_string(entry.path()).expect("a golden's output");
+        for line in out.lines().filter(|l| l.starts_with("{\"target\":")) {
+            let code: Value = serde_json::from_str(line).expect("the line is JSON");
+            let wgsl = module(&code);
+            if let Err(e) = validate(&wgsl) {
+                panic!("{name}: {}:\n{e}\n{wgsl}", code["name"]);
+            }
+            checked += 1;
+        }
+    }
+    // The values the goldens print today: fewer means a golden isn't read any more.
+    assert!(checked >= 11, "only {checked} texts were found");
+}
+
+#[test]
+fn a_text_with_a_mistake_is_refused() {
+    assert!(validate("fn move(x: f32) {}").is_err());
+    assert!(validate("fn f(x: i32) -> i32 { return x / 0i; }").is_err());
+    assert!(validate("fn f(x: i32) -> u32 { return x; }").is_err());
+}
