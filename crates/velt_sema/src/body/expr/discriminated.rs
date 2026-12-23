@@ -511,7 +511,7 @@ impl FnCx<'_, '_> {
 
     /// The members an object literal of type `t` names: its fields, and an interface's
     /// methods too.
-    fn field_names(&self, t: TyId) -> Option<Vec<String>> {
+    pub(super) fn field_names(&self, t: TyId) -> Option<Vec<String>> {
         if let Some((d, _)) = self.cx.iface_member(t) {
             let i = self.cx.iface(d)?;
             let fields = i.fields.iter().map(|f| f.name.clone());

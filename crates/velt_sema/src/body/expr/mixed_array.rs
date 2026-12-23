@@ -177,16 +177,23 @@ impl FnCx<'_, '_> {
         self.expr(e, None, Want::Move)
     }
 
-    /// Is element `e`, checked as a `t`, an object literal that did not fit element type `elem`
-    /// (`mixed_elem`)? It converts to a type with fewer fields only as a copy without the others,
-    /// which are the object's in JavaScript: it is one of the union.
+    /// Is element `e`, checked as a `t`, an object literal with a field that element type `elem`
+    /// has none of (`mixed_elem`)? It converts to that type only as a copy without the field, which
+    /// is the object's in JavaScript: it is one of the union.
     fn own_object(&mut self, e: &ast::Expr, t: TyId, elem: TyId) -> bool {
-        let own = matches!(strip_parens(e).kind, ast::ExprKind::Object(_))
-            && !self.cx.ty.has_error(t)
-            && t != elem
-            && self.cx.ty.core(elem) != Some(t)
-            && self.cx.dynamic(elem).is_none()
-            && !(self.cx.union_members(elem)).is_some_and(|ms| ms.contains(&t));
+        let literal = matches!(strip_parens(e).kind, ast::ExprKind::Object(_));
+        if !literal || self.cx.ty.has_error(t) || self.cx.dynamic(elem).is_some() {
+            return false;
+        }
+        let Some(own) = self.field_names(t) else {
+            return false;
+        };
+        let core = self.cx.ty.core(elem).unwrap_or(elem);
+        let members = self.cx.union_members(core).unwrap_or_else(|| vec![core]);
+        let own = !members.into_iter().any(|m| {
+            let known = self.field_names(m).unwrap_or_default();
+            own.iter().all(|f| known.contains(f))
+        });
         self.object_elems.own += u32::from(own);
         own
     }
