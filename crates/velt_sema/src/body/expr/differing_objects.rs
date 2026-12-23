@@ -28,6 +28,15 @@ use crate::body::recheck::Mark;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, AdtKind, ExprKind as H, Nothing, TyId, TyKind};
 
+/// What a body's check found about its array literals of object literals.
+#[derive(Default)]
+pub(crate) struct ObjectElems {
+    /// Those that the first element's type did not fit, by span.
+    differing: rustc_hash::FxHashSet<Span>,
+    /// How many object literals kept a type of their own in an array of another's (`own_object`).
+    pub(super) own: u32,
+}
+
 /// A value written in a literal that is joined, and what the conditions around it say where it is
 /// evaluated.
 struct Written<'e> {
@@ -81,6 +90,7 @@ impl FnCx<'_, '_> {
             return None;
         }
         let same = (leaves[1..].iter()).map(|l| compare(leaves[0], l)).max()?;
+        let differ = same == Same::No;
         // Another element's type may take the literals (`[known, { a: 1 }, { a: 1, b: 2 }]`).
         let same = match only {
             true => same,
@@ -91,14 +101,17 @@ impl FnCx<'_, '_> {
         }
         // The first element's type may fit the others: the array is checked as any other, and by
         // the joined type only when that fails. The next check of the same literal starts there.
-        if same != Same::No && !self.differing.contains(&span) {
+        if same != Same::No && !self.object_elems.differing.contains(&span) {
             let mark = Mark::here(self.cx);
             let frames = self.trial_frames();
             let temps = self.call_temps.len();
-            self.differing.insert(span);
+            self.object_elems.differing.insert(span);
+            let own = self.object_elems.own;
             let h = self.array_lit_typed(elems, expected, span);
-            if !mark.own_failed(self.cx) {
-                self.differing.remove(&span);
+            // Beside another element, literals that did not fit it join each other.
+            let apart = differ && self.object_elems.own > own;
+            if !mark.own_failed(self.cx) && !apart {
+                self.object_elems.differing.remove(&span);
                 return Some(h);
             }
             mark.rollback(self.cx);

@@ -72,6 +72,11 @@ impl FnCx<'_, '_> {
                 Some(m) if h.ty == m => m,
                 _ => self.cx.widened(h.ty),
             });
+            if self.own_object(e, h.ty, elem) {
+                mixed = true;
+                hs.push(h);
+                continue;
+            }
             match self.try_coerce(h, elem) {
                 Ok(h) => hs.push(h),
                 Err(h) => {
@@ -142,7 +147,8 @@ impl FnCx<'_, '_> {
     pub(super) fn mixed_elem(&mut self, e: &ast::Expr, elem: TyId) -> hir::Expr {
         let nested = matches!(&e.kind, ast::ExprKind::Array(xs) if !xs.is_empty())
             || matches!(e.kind, ast::ExprKind::NumArray(_))
-            || is_conditional(e);
+            || is_conditional(e)
+            || matches!(strip_parens(e).kind, ast::ExprKind::Object(_));
         // `elem` is only what the first element suggests: a narrowed module variable or field
         // that a call may have cleared is read as it is (`checked_copies`).
         if !nested && self.as_is_source(e) {
@@ -169,6 +175,20 @@ impl FnCx<'_, '_> {
             self.checked_alone.insert((e.span, elem));
         }
         self.expr(e, None, Want::Move)
+    }
+
+    /// Is element `e`, checked as a `t`, an object literal that did not fit element type `elem`
+    /// (`mixed_elem`)? It converts to a type with fewer fields only as a copy without the others,
+    /// which are the object's in JavaScript: it is one of the union.
+    fn own_object(&mut self, e: &ast::Expr, t: TyId, elem: TyId) -> bool {
+        let own = matches!(strip_parens(e).kind, ast::ExprKind::Object(_))
+            && !self.cx.ty.has_error(t)
+            && t != elem
+            && self.cx.ty.core(elem) != Some(t)
+            && self.cx.dynamic(elem).is_none()
+            && !(self.cx.union_members(elem)).is_some_and(|ms| ms.contains(&t));
+        self.object_elems.own += u32::from(own);
+        own
     }
 
     /// The element type of `[...xs, a, b]` with no type from context, `elem` from the spread
@@ -205,7 +225,8 @@ impl FnCx<'_, '_> {
             if promises && nothing_word(e).is_none() {
                 joined = joined.and_then(|j| self.join_promises(j, t));
             }
-            if !self.cx.ty.has_error(t) && !self.converts_to(t, elem) {
+            let own = self.own_object(e, t, elem);
+            if !self.cx.ty.has_error(t) && (own || !self.converts_to(t, elem)) {
                 tys.push(t);
             }
             plain[i] = Some(h);
