@@ -580,6 +580,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         // Outermost scope: owned params, dropped on every return.
         self.push_scope(ScopeKind::Block);
+        // What a state that has not started owns are its inputs, not the cells made of them here.
+        if self.asyncx.is_some() {
+            self.cancel_before_start(f);
+        }
         for p in &f.params[f.captures.len()..] {
             self.box_param(f, p);
         }
