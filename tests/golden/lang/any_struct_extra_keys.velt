@@ -1,0 +1,37 @@
+// A `struct` converted from `any` that keeps the keys its type lacks (#5360) is copied with
+// them: into a variable, an array, another struct's field and a parameter, each copy dropped on
+// its own.
+
+struct P {
+  a: number;
+  name: string;
+}
+
+struct Q {
+  p: P;
+  n: number;
+}
+
+function pass(v: any): P {
+  return v as P;
+}
+
+function show(label: string, v: any): void {
+  console.log(label, v.a, v.name, v.b, "b" in v);
+}
+
+function main(): void {
+  for (let i = 0; i < 3; i++) {
+    const src: any = { a: i, name: "a name on the heap, number " + i, b: "another value on the heap " + i };
+    const p = pass(src);
+    const q = p;
+    const xs = [p, q, pass(src)];
+    const h: Q = { p: xs[1], n: 1 };
+    show("copy", q);
+    show("element", xs[2]);
+    show("field", h.p);
+    xs.pop();
+    show("first", p);
+  }
+}
+main();

@@ -15,7 +15,7 @@ use crate::hir::{self, ExprKind as H, StmtKind as S, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
 impl FnCx<'_, '_> {
-    fn true_lit(&self, span: Span) -> hir::Expr {
+    pub(super) fn true_lit(&self, span: Span) -> hir::Expr {
         self.mk(H::Lit(hir::Lit::Bool(true)), self.cx.ty.bool_, span)
     }
 
@@ -43,6 +43,7 @@ impl FnCx<'_, '_> {
             synth_label: format!("<{kind}#{}>", self.f.loop_count),
             depth: self.f.scopes.len(),
             break_states: vec![],
+            continue_states: None,
         });
     }
 
@@ -279,34 +280,20 @@ impl FnCx<'_, '_> {
         if let Some(i) = init {
             self.stmt(i, &mut stmts);
         }
-        let (when_true, _) = cond.map(|c| self.narrowing(c)).unwrap_or_default();
-        let c = match cond {
-            Some(c) => self.cond(c),
-            None => self.true_lit(span),
-        };
-        self.enter_loop(label, false);
-        let b = self.block_narrowed(body, &when_true);
-        let label = self.exit_loop().hir_label();
-        // The update runs after the body (or a `continue`), where the condition still holds
-        // for what the body does not assign: `for (c = head; c; c = c.next)`.
-        let step = update.map(|u| {
-            self.push_scope();
-            when_true.iter().for_each(|f| self.narrow(f));
-            for s in &body.stmts {
-                self.unnarrow_assigned_in(s);
-                self.unnarrow_written_in(s);
-            }
-            let step = self.expr_stmt(u);
-            self.pop_scope();
-            step
+        let p = self.for_parts(super::for_start::ForLoop {
+            cond,
+            update,
+            body,
+            label,
+            span,
         });
         self.pop_scope();
         let w = hir::Stmt {
             kind: S::While {
-                label,
-                cond: c,
-                body: b,
-                step,
+                label: p.label,
+                cond: p.cond,
+                body: p.body,
+                step: p.step,
             },
             span,
         };

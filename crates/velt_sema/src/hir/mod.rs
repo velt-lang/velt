@@ -55,7 +55,7 @@ pub use const_array::{ConstArray, ConstElem};
 pub use decorators::{CExport, ConstTree, Decorator, DecoratorTarget};
 pub use extern_fn::{CImport, CTy, ExternFnDef, HostImport, HostTy};
 pub use fields::{AccessorDef, DynMember, DynMemberKind, FieldDef, FieldInit};
-pub use fresh::{FnWrapped, FreshClosure};
+pub use fresh::{FnShape, FnWrapped, FreshClosure};
 pub use impl_bound::{ImplBound, ImplDef};
 pub use intrinsic::Intrinsic;
 pub use local_def::LocalDef;
@@ -221,8 +221,14 @@ pub struct Program {
     /// runs_code.rs `code_written`). Such a function may change an object of such a class it
     /// borrows through that code, while sema infers the parameter unchanged: lowering marks no
     /// such parameter read-only (velt_vir `param_attrs.rs`, #4475, #4580).
+    ///
+    /// Code known where it is called counts too when it changes a param it only borrows (a
+    /// closure's, one written through an upcast): the caller may hold the same object in another
+    /// param, and no mode tells it (#5375).
     pub runs_code: HashSet<DefId>,
     pub code_written: HashSet<DefId>,
+    /// Such code may write an array or a tuple, which no definition names in `code_written`.
+    pub code_writes_values: bool,
     /// The classes and interfaces whose values a value crossing to another task, a lock or a
     /// copy may hold (`crate::weak_threads`): a `weak` field in one of them would not check. For
     /// the `perf/cycle-capable` lint's fix (velt_vir `CycleEdge::Field`); nothing lowers by it.
@@ -328,6 +334,19 @@ pub struct Program {
     pub fn_wrappers: HashMap<DefId, FnWrapped>,
     /// The keys `Object.defineProperty` adds to `object` / `any` values, sorted. Additive.
     pub added_keys: Vec<String>,
+    /// The object types whose objects keep the keys their type lacks, sorted (#5360): the
+    /// targets of the program's conversions of an `any` to an object type and their object
+    /// fields' types. Lowering gives each object of such a type one more field after its order
+    /// word, a nullable reference to std's `ExtraKeys` (std/lang/hooks/extra_keys.velt), which
+    /// a conversion fills with the source's other keys and the `any` slots read. Additive.
+    pub extra_keys: Vec<DefId>,
+    /// The object and record types the program holds as `any`, which objects of those types may be
+    /// converted from; empty when `extra_keys` is.
+    pub extra_sources: Vec<TyId>,
+    /// The members of the program's own types that matter where an object keeps its source's
+    /// keys (velt_vir `extra_members.rs`): each accessor, with how it uses `this`, and each
+    /// method that does. Sorted; empty when `extra_keys` is.
+    pub source_members: Vec<(DefId, ThisUse)>,
     /// The impls of `extend … implements I` blocks (by index into `impls`) with the bounds on
     /// their type parameters: such an impl fits a type only where they hold, and a type without
     /// an impl of its own (or a base class's) gets the most specific that fits (A over B when
@@ -430,17 +449,13 @@ pub fn declared_fn_name(full: &str) -> &str {
     }
 }
 
-/// What JavaScript says of a function as a value (`hir::Program::fn_shapes`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FnShape {
-    /// `f.name` where the qualified name doesn't say it: a function literal's, given or
-    /// inferred from where it stands. `None`: a declared function's, or an anonymous one's.
-    pub name: Option<String>,
-    /// `f.length`: the parameters before the first with a default or a rest parameter.
-    pub length: u32,
-    /// A closure sema made around this function, to fit a function type: it reads as that
-    /// function does.
-    pub wraps: Option<DefId>,
+/// How a method or accessor uses `this` ([`Program::source_members`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ThisUse {
+    No,
+    /// Only for fields that no type of `Program::extra_keys` has.
+    KeptKeys,
+    Yes,
 }
 
 #[derive(Clone, Debug)]
