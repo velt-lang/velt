@@ -13,12 +13,13 @@
 use super::*;
 
 impl Gate<'_> {
-    /// Builds the tests of `plan` and packs them into `file`.
+    /// Builds the tests of `plan` that are in `half` and packs them into `file`.
     pub(super) fn pack_tests(
         &mut self,
         plan: &Plan,
         ws: &[String],
         file: &str,
+        half: Half,
     ) -> Result<(), String> {
         let Some(filterset) = plan.filterset() else {
             return Err("--pack: the plan selects no tests, so there is nothing to pack".into());
@@ -36,20 +37,27 @@ impl Gate<'_> {
             self.step(&format!("the WebAssembly runtime ({target})"), &mut runtime)?;
         }
         let mut pack = cargo(&["nextest", "archive"]);
-        pack.args(ws).args(["-E", &filterset]);
+        pack.args(ws).args(half.targets());
+        pack.args(["-E", &half.filter(&filterset)]);
         pack.args(["--archive-file", file]);
         self.step(
-            &format!("build the tests and pack them into {file}"),
+            &format!("build the {} and pack them into {file}", half.name()),
             &mut pack,
         )
     }
 }
 
-/// nextest's arguments that choose what it runs: the workspace's tests, built first, or those in
+/// nextest's arguments that choose what it runs: the workspace's tests in `half`, built first, or those in
 /// the archive `file`, unpacked into the checkout `root`.
-pub(super) fn source_args(root: &Path, ws: &[String], file: Option<&str>) -> Vec<String> {
+pub(super) fn source_args(
+    root: &Path,
+    ws: &[String],
+    half: Half,
+    file: Option<&str>,
+) -> Vec<String> {
     let Some(file) = file else {
-        return ws.to_vec();
+        let targets = half.targets().iter().map(|t| t.to_string());
+        return ws.iter().cloned().chain(targets).collect();
     };
     let root = root.to_string_lossy().into_owned();
     let mut args = vec!["--archive-file".to_string(), file.to_string()];
@@ -67,9 +75,12 @@ mod tests {
     fn an_archive_replaces_the_build_and_goes_into_the_checkout() {
         let ws = workspace_args();
         let root = Path::new("/w/velt");
-        assert_eq!(source_args(root, &ws, None), ["--workspace"]);
+        let built = |half| source_args(root, &ws, half, None);
+        assert_eq!(built(Half::Both), ["--workspace"]);
+        assert_eq!(built(Half::Unit), ["--workspace", "--lib", "--bins"]);
+        assert_eq!(built(Half::Integration), ["--workspace", "--test", "*"]);
         assert_eq!(
-            source_args(root, &ws, Some("tests.tar.zst")),
+            source_args(root, &ws, Half::Integration, Some("tests.tar.zst")),
             [
                 "--archive-file",
                 "tests.tar.zst",

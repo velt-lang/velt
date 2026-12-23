@@ -23,18 +23,32 @@ const SUBSET_TEST_SHARDS: &[(&str, usize)] = &[
     ("macos-latest", 2),
 ];
 
-/// The `queue_test_shards` line for `$GITHUB_OUTPUT`: the shards of each of `oses`, as
+/// The OSes whose unit tests run in a job of their own, which builds only them, beside the shards of
+/// the integration tests (`--part unit` and `--part integration`, check/halves.rs says why). It is
+/// one more job per OS, so only where the build of both together is what the train waits for:
+/// 23.5 minutes on macOS, then 25 to 31 per shard, when Linux and Windows were done after 35 and
+/// 40 (2026-12-23).
+pub const UNIT_APART: &[&str] = &["macos-latest"];
+
+/// The `queue_test_shards` and `queue_unit_apart` lines for `$GITHUB_OUTPUT`: the shards of each of `oses`, as
 /// `{"<os>":["1/n",…,"n/n"]}`. An OS without an entry in the table gets none, which fails the queue
-/// (never a silent skip of its tests).
+/// (never a silent skip of its tests). `queue_unit_apart` is the list of
+/// those of `oses` in [`UNIT_APART`].
 pub fn github_line(oses: &[&str], subset: bool) -> String {
     let table = if subset {
         SUBSET_TEST_SHARDS
     } else {
         TEST_SHARDS
     };
+    let apart: Vec<String> = UNIT_APART
+        .iter()
+        .filter(|os| oses.contains(os))
+        .map(|os| format!("\"{os}\""))
+        .collect();
     format!(
-        "queue_test_shards={}\n",
-        crate::os::shards_json(table, oses)
+        "queue_test_shards={}\nqueue_unit_apart=[{}]\n",
+        crate::os::shards_json(table, oses),
+        apart.join(",")
     )
 }
 
@@ -59,11 +73,17 @@ mod tests {
 
     #[test]
     fn only_the_oses_checked_get_shards() {
-        assert_eq!(github_line(&[], false), "queue_test_shards={}\n");
+        let none = "queue_test_shards={}\nqueue_unit_apart=[]\n";
+        assert_eq!(github_line(&[], false), none);
         let linux = github_line(&["ubuntu-latest"], true);
         assert!(!linux.contains("windows") && linux.contains(r#""5/5""#));
         // No entry in the table: no shard, which queue-tests.yml refuses.
-        assert_eq!(github_line(&["other"], false), "queue_test_shards={}\n");
+        assert_eq!(github_line(&["other"], false), none);
+        let mac = github_line(&["ubuntu-latest", "macos-latest"], false);
+        assert!(
+            mac.ends_with("\nqueue_unit_apart=[\"macos-latest\"]\n"),
+            "{mac}"
+        );
     }
 
     /// The workflow's jobs fail closed, and the queue's result waits for them.
@@ -75,6 +95,8 @@ mod tests {
         for want in [
             "queue_test_shards: ${{ steps.plan.outputs.queue_test_shards || '{}' }}",
             "shards: ${{ toJSON(fromJSON(needs.queue-plan.outputs.queue_test_shards)[matrix.os]) }}",
+            "queue_unit_apart: ${{ steps.plan.outputs.queue_unit_apart || '[]' }}",
+            "unit_apart: ${{ contains(fromJSON(needs.queue-plan.outputs.queue_unit_apart), matrix.os) }}",
             "queue-plan, queue, queue-tests, queue-golden,",
             "[ \"${{ needs.queue-tests.result }}\" = success ]",
         ] {
@@ -84,8 +106,16 @@ mod tests {
         for want in [
             "== [range(1; $n + 1) | [., $n]])'",
             "shard: ${{ fromJSON(inputs.shards) }}",
-            "needs: [build, shard]\n    if: always()",
+            "needs: [build, shard, unit]\n    if: always()",
             "[ \"$BUILD\" = success ] && [ \"$SHARDS\" = success ]",
+            // The build and the shards leave the unit tests out exactly when their job runs.
+            "if: ${{ inputs.unit_apart }}",
+            "PART: ${{ inputs.unit_apart && 'integration' || 'nextest' }}",
+            "UNIT_WANTED: ${{ inputs.unit_apart && 'success' || 'skipped' }}",
+            "[ \"$UNIT\" = \"$UNIT_WANTED\" ]",
+            "--part \"$PART\" --pack tests.tar.zst",
+            "--part \"$PART\" --archive tests.tar.zst",
+            "run: cargo xtask check --full --part unit\n",
         ] {
             assert_eq!(tests.matches(want).count(), 1, "queue-tests.yml: `{want}`");
         }

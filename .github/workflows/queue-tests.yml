@@ -7,12 +7,16 @@
 # compiler cache can't replace that: it doesn't hold linked programs, which most of the build is,
 # and a train nearly always changes a crate the others depend on.
 #
+# With `unit_apart` the unit tests are a job of their own that builds and runs them, and the build
+# and the shards are the integration tests' (`--part unit` and `--part integration`,
+# crates/xtask/src/check/halves.rs): their build is half as long without the unit tests.
+#
 # As for the goldens (queue-goldens.yml), a test binary has the build's absolute paths compiled
 # in, and every runner of an OS has its checkout at the same path.
 #
 # It fails closed: the build job fails unless `shards` is exactly ["1/n", …, "n/n"] with n >= 1 (an
 # OS without an entry in crates/xtask/src/queue_checks.rs gets `null`), and the `tests` job fails
-# unless the build and every shard succeeded.
+# unless the build, every shard and, with `unit_apart`, the unit tests succeeded.
 name: queue-tests
 
 on:
@@ -26,6 +30,10 @@ on:
         description: The test shards, a JSON list of VELT_TEST_SHARD values (e.g. ["1/2","2/2"]).
         type: string
         required: true
+      unit_apart:
+        description: Run the unit tests in a job of their own (`UNIT_APART` in queue_checks.rs).
+        type: boolean
+        default: false
       scope:
         description: >-
           `VELT_OS_SCOPE`: `subset` runs only the OS-sensitive tests
@@ -56,6 +64,8 @@ env:
   VELT_WASM_GOLDENS: skip
   VELT_OS_SCOPE: ${{ inputs.scope }}
   VELT_OS_EXTRA: ${{ inputs.extra }}
+  # What the build packs and the shards run.
+  PART: ${{ inputs.unit_apart && 'integration' || 'nextest' }}
 
 jobs:
   build:
@@ -98,12 +108,12 @@ jobs:
       # Without debug info: the archive is 1.9 GB instead of 6.5 on Linux, and the test binaries
       # link in three quarters of the time. A panic still names its file and line; only a
       # backtrace shows function names alone.
-      - name: cargo xtask check --full --part nextest --pack tests.tar.zst
+      - name: build the tests and pack them
         shell: bash
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
-        run: cargo xtask check --full --part nextest --pack tests.tar.zst
+        run: cargo xtask check --full --part "$PART" --pack tests.tar.zst
       # Compressed already (nextest packs with zstd).
       - uses: actions/upload-artifact@v4
         with:
@@ -162,14 +172,14 @@ jobs:
         # No install scripts: workerd's would fetch its binary outside the lockfile's hashes; the
         # lockfile's platform package has it.
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: cargo xtask check --full --part nextest --archive tests.tar.zst
+      - name: run the shard's tests
         shell: bash
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         env:
           # The Worker test fails instead of skipping when the packages are missing (Linux).
           VELT_WORKERD: ${{ runner.os == 'Linux' && '1' || '' }}
           VELT_TEST_SHARD: ${{ matrix.shard }}
-        run: cargo xtask check --full --part nextest --archive tests.tar.zst
+        run: cargo xtask check --full --part "$PART" --archive tests.tar.zst
       # For the push to main that follows (`clang-objects`): a failure here must not fail the entry.
       - name: the objects clang compiled (Linux)
         if: runner.os == 'Linux'
@@ -192,11 +202,45 @@ jobs:
         with:
           job: tests ${{ matrix.shard }} (${{ inputs.os }})
 
+  # The unit tests, built and run here; they need no archive.
+  unit:
+    if: ${{ inputs.unit_apart }}
+    name: unit tests
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write
+    env:
+      VELT_ROBUSTNESS: ${{ fromJSON(inputs.sweeps).robustness }}
+      VELT_ROBUSTNESS_FILES: ${{ fromJSON(inputs.sweeps).robustness_files }}
+      VELT_FMT_CORPUS: ${{ fromJSON(inputs.sweeps).fmt_corpus }}
+      VELT_FMT_CORPUS_FILES: ${{ fromJSON(inputs.sweeps).fmt_corpus_files }}
+      VELT_DEBUG_VARS: ${{ fromJSON(inputs.sweeps).debug_vars }}
+      VELT_CHANGED_TESTS: ${{ inputs.changed }}
+      VELT_NEXTEST_PROFILE: queue
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/zig
+        with:
+          working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+      - name: build and run the unit tests
+        shell: bash
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: cargo xtask check --full --part unit
+      - if: failure()
+        uses: ./.github/actions/fail-fast
+        with:
+          job: unit tests (${{ inputs.os }})
+
   # The result the caller sees: success only when the build and every shard succeeded (a skipped
   # shard matrix is a failure, not a pass). Then nothing needs the archive any more (1.9 GB on
   # Linux), so it doesn't stay for its day; after a failure it does, for a rerun of the failed jobs.
   tests:
-    needs: [build, shard]
+    needs: [build, shard, unit]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -207,9 +251,11 @@ jobs:
         env:
           BUILD: ${{ needs.build.result }}
           SHARDS: ${{ needs.shard.result }}
+          UNIT: ${{ needs.unit.result }}
+          UNIT_WANTED: ${{ inputs.unit_apart && 'success' || 'skipped' }}
         run: |
-          echo "build: $BUILD, shards: $SHARDS"
-          [ "$BUILD" = success ] && [ "$SHARDS" = success ]
+          echo "build: $BUILD, shards: $SHARDS, unit tests: $UNIT (wanted: $UNIT_WANTED)"
+          [ "$BUILD" = success ] && [ "$SHARDS" = success ] && [ "$UNIT" = "$UNIT_WANTED" ]
       - name: delete the archive
         continue-on-error: true
         env:
