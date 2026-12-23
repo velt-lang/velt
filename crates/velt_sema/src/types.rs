@@ -1,6 +1,8 @@
 //! Type interning helpers, classification, substitution of generic parameters and
 //! pattern matching of generic signatures against concrete types (type-argument inference).
 
+mod any_twins;
+
 use crate::array_rest::ArrayRest;
 use crate::hir::{FloatTy, IntTy, Nothing, TyId, TyKind, TyTable};
 
@@ -46,6 +48,8 @@ pub(crate) struct Types {
     pub(crate) any_twins: rustc_hash::FxHashMap<TyId, TyId>,
     /// Each such `any`'s `any` and `T`.
     pub(crate) any_fallbacks: rustc_hash::FxHashMap<TyId, (TyId, TyId)>,
+    /// Those of a call of an overloaded function (`body::expr::overload_any`), by `T`.
+    pub(crate) overload_anys: rustc_hash::FxHashMap<TyId, TyId>,
 }
 
 /// The note on an error about a `never` where `bigint` was named as a `never` ([`Types::bigint`]):
@@ -88,6 +92,7 @@ impl Types {
             void_plains: Default::default(),
             any_twins: Default::default(),
             any_fallbacks: Default::default(),
+            overload_anys: Default::default(),
         }
     }
 
@@ -271,18 +276,6 @@ impl Types {
         let k = self.kind(t).clone();
         let k = map_children(&k, &mut |x| self.without_voids(x, depth + 1));
         self.intern(k)
-    }
-
-    /// The `any` that remembers `fallback` ([`Self::any_twins`]).
-    pub fn any_or(&mut self, any: TyId, fallback: TyId) -> TyId {
-        if let Some(&t) = self.any_twins.get(&fallback) {
-            return t;
-        }
-        let k = self.kind(any).clone();
-        let t = self.table.twin(k);
-        self.any_twins.insert(fallback, t);
-        self.any_fallbacks.insert(t, (any, fallback));
-        t
     }
 
     /// Does the program have an `any` that remembers a type (erased before lowering)?
@@ -576,8 +569,12 @@ impl Types {
             return self.void_union(p);
         }
         if let Some(&(any, fallback)) = self.any_fallbacks.get(&t) {
+            let overload = self.overload_first(t).is_some();
             let fallback = self.map(fallback, f);
-            return self.any_or(any, fallback);
+            return match overload {
+                true => self.overload_any(any, fallback),
+                false => self.any_or(any, fallback),
+            };
         }
         let mut m = |s: &mut Self, x: TyId| s.map(x, f);
         let nk = match k {

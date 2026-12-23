@@ -513,7 +513,7 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     cx.lazy.live.held.targs.extend(&w.targs);
     for &t in &w.conversions {
         if !cx.lazy.record_conversion {
-            let holds = super::holds_string_record(cx, t, &mut FxHashSet::default());
+            let holds = super::holds_string_record_once(cx, t);
             cx.lazy.record_conversion = holds;
         }
     }
