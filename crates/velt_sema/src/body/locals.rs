@@ -119,9 +119,9 @@ impl FnCx<'_, '_> {
         let error = self.cx.ty.error;
         let map: Vec<LocalId> = declared
             .into_iter()
-            .map(|(ty, mutable)| {
-                let ty = ty.unwrap_or(error);
-                self.new_local("<default>", ty, mutable, e.span, LocalKind::Temp)
+            .map(|d| {
+                let ty = d.ty.unwrap_or(error);
+                self.new_local(d.name(), ty, d.mutable, e.span, LocalKind::Temp)
             })
             .collect();
         crate::visit::remap_expr_locals(&mut e, &map);

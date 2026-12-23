@@ -7,6 +7,7 @@
 //! a variant whose fields decode from zeros without recursing.
 
 use super::{enums, structs};
+use crate::hir::spread_lit::SpreadLit;
 use crate::hir::*;
 
 structs! {
@@ -17,6 +18,7 @@ structs! {
     }
     Param { local, ty, mode }
     Capture { outer, inner, mode, share }
+    SpreadLit { sources, finished_later }
     Body { locals, block }
     LocalDef { name, ty, mutable, boxed, weak, cursor, span }
     ExternFnDef { name, symbol, params, ret, is_async, host, c, is_decorator, span }
@@ -147,7 +149,7 @@ enums! {
         12 => FnRef(a, b),
         13 => Field { base, index, mode },
         14 => Index { base, index, mode },
-        15 => AdtLit { def, type_args, fields, converted },
+        15 => AdtLit { def, type_args, fields, converted, spread },
         16 => Variant { def, type_args, variant, args },
         17 => ArrayLit(a),
         18 => ConstArray(a),
