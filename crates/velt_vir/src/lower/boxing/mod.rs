@@ -180,6 +180,9 @@ pub(super) struct Boxing {
     /// Interfaces whose values are converted to `any` / `unknown`: their tables hold the
     /// `any` table of their concrete type (`Cx::vtable`, `make_dyn`).
     pub(super) dyn_to_any: Set<DefId>,
+    /// The instantiations, among the objects the program makes, of the generic classes code looks
+    /// for by their tables (any_subclass.rs): a class id doesn't tell the type arguments.
+    pub(super) class_instances: Sorted<TyId>,
     /// Typed proxies (#823, proxy_typed.rs): class hierarchies (by root class) and object types
     /// whose values may hold a tagged pointer to the prelude's `Proxy` object. Empty in a
     /// program that creates no proxy.
@@ -427,6 +430,8 @@ pub(super) struct Facts {
     any_call_keys: BTreeSet<String>,
     /// Capture types of the closure environments built (transfers.rs).
     captures: FxHashSet<TyId>,
+    /// The generic classes whose instantiations are looked for (`Boxing::class_instances`).
+    instances_asked: FxHashSet<DefId>,
     /// Concrete types a vtable was built for: interface implementors and classes in a
     /// hierarchy (transfers.rs).
     vtable_types: FxHashSet<TyId>,
@@ -529,6 +534,7 @@ impl Cx<'_> {
         next.dyn_to_any
             .extend(self.facts.dyn_to_any.iter().copied());
         self.close_dyn_to_any(&mut next);
+        self.close_class_instances(&mut next);
         let dyns = self.facts.identity.iter().copied();
         let dyns: Vec<TyId> = dyns
             .filter(|t| matches!(self.kind(*t), TyKind::Dyn(..)))
@@ -741,6 +747,7 @@ impl Boxing {
             weak_object,
             dyn_types,
             dyn_to_any,
+            class_instances,
             proxy_roots,
             proxy_types,
             proxies_anywhere,
