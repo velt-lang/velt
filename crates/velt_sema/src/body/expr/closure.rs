@@ -296,7 +296,8 @@ impl FnCx<'_, '_> {
         frame.trap_key = self.trap_key_of(e);
         frame.any_calls_kept = !self.dyn_fn.forwarding
             && declared_err.is_some_and(|t| self.allows_no_any(t))
-            && !exp.is_some_and(|t| self.cx.infers_any_error(t));
+            && !exp.is_some_and(|t| self.cx.infers_any_error(t))
+            && !(self.open_executor == Some(span) && self.cx.sites_may_grow());
         frame.err_fixed = declared_err.is_some_and(|t| !self.cx.mentions_err_var(t));
         frame.proxy_kept = exp_throws.is_some() && throws.is_none();
         // A typed sort's comparator throws the error instead: the check that finds it has the
