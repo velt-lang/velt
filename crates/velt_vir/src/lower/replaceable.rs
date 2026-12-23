@@ -104,7 +104,7 @@ impl Scan {
 impl<'h> Cx<'h> {
     /// Does some code write field `index` of a value of type `base` after it was made?
     pub(super) fn field_written(&mut self, base: TyId, index: u32) -> bool {
-        if self.boxing.any_writes || self.has_proxies() {
+        if self.boxing.any_writes.get() || self.has_proxies() {
             return true;
         }
         if self.field_writes.is_none() {
@@ -556,6 +556,7 @@ fn runs_nothing(i: hir::Intrinsic) -> bool {
                 | I::ArraySwap
                 | I::ArrayRemove
                 | I::ArrayTruncate
+                | I::ArrayClearPair
                 | I::ArraySetLen
                 | I::ArrayReserve
                 | I::ArrayDataPtr

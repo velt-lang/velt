@@ -1,0 +1,86 @@
+// check: no leaks
+// `null | undefined` as a type of its own: each value stays itself through variables, fields,
+// arrays, maps, calls, generics, `any`, conditions and a `switch` that covers both.
+type N = null | undefined;
+
+class H {
+  n: N = null;
+  o?: null;
+}
+
+const w = (x: unknown): string => String(x);
+
+function pick(k: number): N {
+  if (k === 0) {
+    return null;
+  }
+  if (k === 1) {
+    return undefined;
+  }
+  return;
+}
+
+function name(x: N, y?: null): string {
+  switch (x) {
+    case null:
+      return "null " + w(y);
+    case undefined:
+      return "undefined " + w(y);
+  }
+}
+
+function same<T>(x: T): T | undefined {
+  return x;
+}
+
+async function later(k: number): Promise<N> {
+  return pick(k);
+}
+
+async function main(): Promise<void> {
+  const h = new H();
+  console.log(h, h.n === null, h.n == undefined);
+  h.n = undefined;
+  console.log(h, h.n === null, h.n === undefined, h.o);
+  const xs: N[] = [pick(0), pick(1), pick(2)];
+  console.log(xs, xs.map((x) => typeof x), JSON.stringify(xs));
+  console.log(xs.indexOf(null), xs.indexOf(undefined), xs.includes(undefined));
+  console.log(name(pick(0)), name(pick(1)), name(null, null), name(undefined, undefined));
+  const m = new Map<string, N>([
+    ["a", null],
+    ["b", undefined],
+  ]);
+  console.log(m, m.get("a"), m.get("b"));
+  const o: { a: N; b?: N } = { a: null };
+  console.log(o, JSON.stringify(o));
+  o.b = null;
+  o.a = undefined;
+  console.log(o, JSON.stringify(o));
+  const wide: number | null | undefined = pick(0);
+  const narrow: number | null | undefined = pick(1);
+  console.log(wide, narrow, same(pick(0)), same(pick(1)), same<N>(null));
+  let u: N = null;
+  const set = (): void => {
+    u = undefined;
+  };
+  set();
+  console.log(u);
+  const fn: (x: N) => N = (x) => x;
+  console.log(
+    fn(null),
+    fn(undefined),
+    pick(0) == pick(1),
+    pick(0) === pick(1),
+    pick(0) === pick(0),
+  );
+  const a: any = pick(0);
+  const b: unknown = pick(1);
+  console.log(a, b, a === null, b === undefined, a as N, b as N);
+  console.log(`${pick(0)}`, "" + pick(1), !pick(0), pick(0) ? 1 : 2, Object.is(pick(0), null));
+  console.log(pick(0) ?? 4, pick(1) || 5, pick(0) && 6, pick(1) && 6, {
+    ...{ q: pick(0), r: pick(1) },
+  });
+  console.log(await later(0), await later(1));
+}
+
+main();

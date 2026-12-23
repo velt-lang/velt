@@ -218,9 +218,16 @@ fn run_sema(analysis: &mut Analysis, more: Option<MoreLoads>) -> Vec<String> {
             }
             analysis.ide = Some(ide);
         }
-        Err(_) if !loaded_cleanly => {}
+        Err(_) if !loaded_cleanly => {
+            velt_common::ice::take();
+        }
         Err(_) => {
-            let span = Span::new(analysis.file(), 0, 0);
+            // At the innermost statement of the document it was checking.
+            let file = analysis.file();
+            let places = velt_common::ice::take();
+            let mut here = places.iter().map(|p| p.span).filter(|s| s.file == file);
+            let span = here.find(|s| *s != Span::DUMMY);
+            let span = span.unwrap_or(Span::new(file, 0, 0));
             let msg = "internal compiler error in semantic analysis (please report it)";
             analysis.diagnostics.push(Diagnostic::error(msg, span));
         }
