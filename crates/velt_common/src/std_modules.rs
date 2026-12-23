@@ -225,6 +225,7 @@ table! {
     lang_math_fma_check => "lang/math/fma_check",
     lang_record => "lang/record",
     lang_record_reflect => "lang/record/reflect",
+    lang_record_symbol_in => "lang/record/symbol_in",
     lang_record_spread => "lang/record/spread",
     lang_record_spread_defined => "lang/record/spread_defined",
     lang_sort => "lang/sort",
@@ -293,6 +294,9 @@ table! {
     ffi_owned_lease => "ffi/owned_lease",
     ffi_held_lease => "ffi/held_lease",
     ffi_held_ptr => "ffi/held_ptr",
+    /// `velt/gpu`: `@gpu`, `gpuCode` and what a call of it compiles to (docs/internals/design/gpu.md).
+    gpu_gpu => "gpu/gpu",
+    gpu_code => "gpu/code",
     /// `velt/host`: `HostRef`, the handle to a JS value host functions pass (https://veltlang.com/docs/reference/host-functions/).
     host => "host",
     host_host_ref => "host/host_ref",

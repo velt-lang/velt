@@ -285,7 +285,7 @@ impl FnLower<'_, '_> {
         self.switch_to(done);
     }
 
-    fn drop_array(&mut self, arr: &Place, e: TyId) {
+    pub(in crate::lower) fn drop_array(&mut self, arr: &Place, e: TyId) {
         // A view releases its view object instead (array_view.rs).
         self.view_drop(arr, e, |lw| {
             if lw.cx.needs_drop(e) {

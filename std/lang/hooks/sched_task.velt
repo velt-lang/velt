@@ -95,7 +95,8 @@ export const E_STARTED: usize = 344;
  * The run queue (sched_queue.velt; `E_HEAD`/`E_TAIL` is its second queue): its lock, the input
  * queue (first, last, length), the second queue's length, the slot for the task to run next and
  * its runs in a row, tasks taken from input since the second queue's last, the fair pass's tasks
- * left and when it is due, the time of the last reactor turn (monotonic nanoseconds).
+ * left and when it is due, the time of the last reactor turn (monotonic nanoseconds). The 32 bits
+ * after the lock's are sched_module.velt's (`E_LOCK_WAIT`).
  */
 export const E_QLOCK: usize = 352;
 export const E_IHEAD: usize = 360;

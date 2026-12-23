@@ -568,6 +568,10 @@ impl FnLower<'_, '_> {
     /// JS text comes from a method lowering cannot call (a struct's `toString()`, `Error`,
     /// `RegExp`; velt_sema's js_list.rs), except through a type parameter.
     fn push_js_element(&mut self, buf: &Operand, place: &Place, ty: TyId) {
+        // `ToString` of an element, also under a string `+`.
+        if self.push_by_primitive(buf, place, ty, false) {
+            return;
+        }
         if self.push_to_string(buf, place, ty) {
             return;
         }

@@ -75,10 +75,23 @@ function long(sep, or) {
   ].join(" ");
 }
 
+function numbers(sep) {
+  return [
+    [1, null, 2].join(sep),
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 0].filter(Boolean).join(sep),
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0].filter(Boolean).join(sep),
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 1.5, -1].join(sep),
+    ["a", v, 1, "b", v, 0, "c", v, 3, "", v, 4, "e", v, 5, "f", null, undefined].join(sep),
+    ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", null, "p"]
+      .filter(Boolean)
+      .join(sep),
+  ].join(" ");
+}
+
 async function main() {
   console.log(["x", v, "y"].join(" "), [v].join(), ["a"].join(), ["a", "b"].join("-"));
   console.log([five, nothing, none, list, object].join("|"), ["x", [1, 2], "y"].join("|"));
-  console.log(["x", new Money(3), 1].join(), [new Money(4), new Money(5)].join());
+  console.log(["x", new Money(3) , 1].join(), [new Money(4), new Money(5)].join());
   console.log(["btn", v, on && "act", off && "no", nothing, "", five].filter((x) => x).join(" "));
   console.log([off && "no", nothing, v, "z"].filter(Boolean).join(", "));
   console.log(
@@ -92,11 +105,11 @@ async function main() {
   // The elements first, in order, each once; then the separator; then their texts.
   console.log([tick("a"), tick("b"), five].join(tick("-")), log.join());
   let n = 1;
-  const bump = ()=> ++n;
+  const bump = () => ++n;
   console.log([n, bump(), n, "x"].join(), [await later("w"), "m", await later("z")].join(" "));
   let text = "old";
   const inside = { toString: () => text };
-  const change = ()=> {
+  const change = () => {
     text = "new";
     return "changed";
   };
@@ -124,6 +137,9 @@ async function main() {
   );
   console.log(long(undefined, ";"), long("-"), long(0, ""), long({ toString: () => "<o>" }));
   console.log([on ? "y" : 3, on && "act"].join(undefined));
+  // Elements written as `null` and `undefined`, and 15, 16 and 17 plain numbers.
+  console.log(["a", null].filter(Boolean).join(" "), numbers(object), numbers("+"), [null].join());
+  console.log([null, undefined].join("-"), [undefined, 1, null, v].filter((x) => x).join("-"));
 }
 
 main();
