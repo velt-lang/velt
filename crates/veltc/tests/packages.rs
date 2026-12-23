@@ -321,7 +321,10 @@ fn package_passes(name: &str, release: bool, shard: Option<(usize, usize)>) {
     }
     // A package's two builds, and its shards, start one after the other: they share its
     // `target/`, and the builds of its C libraries.
-    let lock = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("packages-{name}.lock"));
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    // Cargo makes it for the build; a machine that runs the tests of an archive doesn't have it.
+    std::fs::create_dir_all(dir).expect("the directory of the package's lock");
+    let lock = dir.join(format!("packages-{name}.lock"));
     let lock = std::fs::File::create(lock).expect("the package's lock");
     lock.lock().expect("lock the package");
     // Off Linux too when the ignored tests run (`--include-ignored`, the nightly's flake job): the
