@@ -417,9 +417,42 @@ and prints as the graphics card's own function: `abs`, `sign`, `min`, `max`, `fl
 | `Math.pow(x, y)` | the same, with the sign where `y` is odd, and 1 where it is 0. For a base below 0 and a fraction, which is `NaN` in Velt, it gives the power of `abs(x)` |
 | `Math.hypot(x, y)` | `sqrt(x * x + y * y)`, which may overflow where Velt's doesn't |
 
-`cbrt`, `expm1`, `log1p`, `log10`, `random` and the functions on integers are errors. The
-functions are less exact there, by how much depends on the device, and `min` and `max` may give
-either value where one is a `NaN`.
+`cbrt`, `expm1`, `log1p`, `log10`, `random` and the functions on integers are errors. `min` and `max`
+may give either value where one is a `NaN`.
+
+**How exact they are.** This is what the [WGSL specification](https://www.w3.org/TR/WGSL/) promises
+at worst; a device may do better. One ULP is one step of the last digit.
+
+| | Error there |
+|---|---|
+| `floor`, `ceil`, `trunc`, `abs`, `sign`, `min`, `max` | none |
+| `+`, `-`, `*` | rounded up or down, where the processor takes the nearest |
+| `/` | 2.5 ULP |
+| `sqrt` | that of `1 / inverseSqrt(x)`: 2 ULP, then the division |
+| `exp` | `3 + 2 * abs(x)` ULP |
+| `log2` | 3 ULP; from 0.5 to 2 an absolute 2^-21 |
+| `pow` | that of `exp2(y * log2(x))`, which grows with the exponent |
+| `sin`, `cos` | an absolute 2^-11 (0.0005), **for `x` from -π to π only**; nothing is promised outside |
+
+So a test compares `sin` and `cos` with an absolute tolerance, and a program brings a large angle,
+such as a growing time, into that range first. `exp` and `pow` need a relative tolerance.
+
+**`fract`, `clamp` and `mix`** aren't in JavaScript's `Math`. As ordinary functions they print as
+arithmetic, which is how the specification defines WGSL's own, so those would be no more exact:
+
+```ts
+function fract(x: f32): f32 {
+  return x - Math.floor(x);
+}
+
+function clamp(x: f32, low: f32, high: f32): f32 {
+  return Math.min(Math.max(x, low), high);
+}
+
+function mix(a: f32, b: f32, t: f32): f32 {
+  return a * (1 - t) + b * t;
+}
+```
 
 ### Two more examples
 
