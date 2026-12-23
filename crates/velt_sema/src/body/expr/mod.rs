@@ -158,6 +158,7 @@ mod generic_conversions;
 mod generic_member;
 mod generic_spread;
 mod generic_values;
+mod guard_callback;
 mod hand_back;
 mod hidden_nothings;
 mod hoist;
@@ -585,7 +586,13 @@ impl FnCx<'_, '_> {
                 optional,
             } => {
                 let outer = std::mem::take(&mut self.fresh_call);
-                let call = self.call(callee, type_args, args, *optional, exp, span);
+                let called = self.generic_guard_called(callee, args, span);
+                let given = called.as_ref().map_or(&args[..], std::slice::from_ref);
+                let call = self.call(callee, type_args, given, *optional, exp, span);
+                let call = match *optional {
+                    true => call,
+                    false => self.narrowed_by_guard(callee, args, exp, call, span),
+                };
                 let inferred = std::mem::replace(&mut self.fresh_call, outer);
                 self.note_widening_call(e, callee, inferred && type_args.is_empty());
                 self.predicate_checked(call, span)

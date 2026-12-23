@@ -1822,6 +1822,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `match AnyToExact(x) { Some(f) => f, None => <closure calling x through any> }`, so a
   function of exactly `T` stays the one value (identity, `Set` / `Map` keys, round trips) and
   costs no call through `any`.
+  With a struct type `T` (additive) it is a copy of the struct `x` holds, of exactly that type:
+  the test of a struct member of a union an `any` converts to, beside another member without one.
 - A union with a dynamic member is that member (`any | null`, `any | string` are `any`; an
   `unknown` likewise unless `any` is also a member). An `any | null` / `unknown | null` that
   still arises (a generic `T | null` with `T = any`: `Map.get`, `find`, `Channel.receive`, a
