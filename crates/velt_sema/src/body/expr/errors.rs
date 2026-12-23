@@ -10,7 +10,7 @@ use velt_syntax::ast;
 
 use crate::body::{FnCx, LocalKind, Want};
 use crate::defs::ThrowSrc;
-use crate::hir::{self, ExprKind as H, LocalId, StmtKind as S, TyId};
+use crate::hir::{self, DefId, ExprKind as H, LocalId, StmtKind as S, TyId, TyKind};
 use crate::throws::ThrowCheck;
 
 impl FnCx<'_, '_> {
@@ -206,6 +206,64 @@ impl FnCx<'_, '_> {
         let t = crate::throws::srcs_now(self.cx, srcs);
         let t = self.cx.assume_vars_known(t);
         t.is_none_or(|t| t == self.cx.ty.never)
+    }
+
+    /// A synchronous function value takes the error type the context expects when it throws
+    /// less (lowering's function-value thunk converts its errors); the final error type of `d`
+    /// is checked against the one used here.
+    pub(super) fn fn_value_errors(
+        &mut self,
+        d: DefId,
+        args: &[TyId],
+        ty: TyId,
+        exp: Option<TyId>,
+        span: Span,
+    ) -> TyId {
+        let TyKind::FnPtr {
+            params,
+            ret,
+            throws,
+            rest,
+        } = self.cx.ty.kind(ty).clone()
+        else {
+            return ty;
+        };
+        let wanted = match self.hint(exp).map(|e| self.cx.ty.kind(e).clone()) {
+            Some(TyKind::FnPtr { throws: t, .. }) if !self.cx.ty.has_error(t) => Some(t),
+            _ => None,
+        };
+        let never = self.cx.ty.never;
+        let fits = |s: &mut Self, w: TyId| {
+            let (w, t) = (s.cx.canon_error(Some(w)), s.cx.canon_error(Some(throws)));
+            s.cx.error_outside(w, t).is_none()
+        };
+        let is_generator = self.is_generator_fn(d);
+        let is_async = self.cx.fn_info(d).is_async || is_generator;
+        let throws = match wanted {
+            Some(w) if !is_async && fits(self, w) => w,
+            _ => throws,
+        };
+        let observed = if is_generator {
+            self.cx
+                .generator_result(ret)
+                .and_then(|(_, a)| a.get(1).copied())
+        } else if is_async {
+            self.cx.ty.promise_error(ret)
+        } else {
+            Some(throws)
+        };
+        self.throw_check(crate::throws::ThrowCheck {
+            srcs: vec![crate::defs::ThrowSrc::Call(d, args.to_vec(), span)],
+            observed: observed.filter(|t| *t != never),
+            exact: is_async,
+            span,
+        });
+        self.cx.ty.intern(TyKind::FnPtr {
+            params,
+            ret,
+            throws,
+            rest,
+        })
     }
 
     /// Defer `check`, of a type this body gives something from what `check.srcs` throw as known
