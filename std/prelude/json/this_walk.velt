@@ -56,6 +56,10 @@ function jsonStringifyThisSpaced(
   return space[1] && !jsonFaulted() ? relayout(text, null, true, space[0]) : text;
 }
 
+// From this index on, an object's entry names are those of all its members, with those that hold
+// functions (velt_vir any_reflect.rs `ALL_MEMBERS`): 2^32.
+const ALL_MEMBERS: i64 = 4294967296;
+
 /** How the walk calls the replacer: with the object holding the member, its key and its value. */
 type JsonLiveCall = (holder: any, key: string, value: any) => any;
 
@@ -209,6 +213,8 @@ function serializeValue(
     // No enumerable own properties, as in Node: a `Date` here is one the replacer returned, or
     // one a `toJSON` returned, whose own `toJSON` isn't called.
     w.append("{}");
+  } else if (t.repr.startsWith("+")) {
+    serializeAllMembers(w, v, Number(t.repr.slice(1)) as i64, call, seen, depth);
   } else if (kind == "object" || kind == "class" || kind == "struct" || kind == "record") {
     serializeMembers(w, v, kind == "record" ? recordOrder(v) : null, call, seen, depth);
   } else if (anyIsPromise(v)) {
@@ -299,6 +305,49 @@ function serializeMembers(
     serializeValue(w, r, call, seen, depth + 1);
   }
   w.append("}");
+  leave(id, seen);
+}
+
+// `serializeMembers` for an object some of whose `count` members hold functions, which its entries
+// leave out.
+@noInline
+function serializeAllMembers(
+  w: StringBuilder,
+  v: any,
+  count: i64,
+  call: JsonLiveCall,
+  seen: u64[],
+  depth: i64,
+): void throws RangeError | TypeError {
+  const id = enter(v, seen);
+  const names: string[] = [];
+  for (let k: i64 = 0; k < count; k++) {
+    names.push(entryName(v, ALL_MEMBERS + k));
+  }
+  let next = "{";
+  // The entries are in the same order.
+  let at: i64 = 0;
+  for (let k: i64 = 0; k < count; k++) {
+    let x: any = undefined;
+    if (names[k] == entryName(v, at)) {
+      x = jsonMemberValue(v, at);
+      at++;
+    } else {
+      x = v[names[k]];
+    }
+    if (typeof x === "undefined" && entryOptional(v, ALL_MEMBERS + k)) {
+      continue;
+    }
+    const r = replaced(v, names[k], x, call, depth + 1);
+    if (jsonPresent(r)) {
+      w.append(next);
+      next = ",";
+      appendJsonString(w, names[k]);
+      w.append(":");
+      serializeValue(w, r, call, seen, depth + 1);
+    }
+  }
+  w.append(next == "{" ? "{}" : "}");
   leave(id, seen);
 }
 

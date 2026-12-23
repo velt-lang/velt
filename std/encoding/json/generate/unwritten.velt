@@ -1,7 +1,7 @@
 // velt/encoding/json (internal): the types whose values `JSON.stringify` doesn't write, functions and
 // symbols, for its generators (write.velt, replace.velt, check.velt).
 
-import { Model, Type } from "velt/generate";
+import { Model, Output, Type } from "velt/generate";
 
 /**
  * Is a value of type `t` what JavaScript's `JSON.stringify` doesn't write: a function (one with
@@ -41,4 +41,33 @@ export function held(model: Model, t: Type): Type {
 export function maybeUnwritten(model: Model, t: Type): bool {
   const h = held(model, t);
   return unwritten(h) || unwrittenArms(model, h).length > 0;
+}
+
+/**
+ * The condition under which the value of type `t` in the local `x` (`optional`: read from an `x?:`
+ * member, so it may be absent) is `unwritten`, or "" when it never is.
+ */
+export function unwrittenTest(
+  out: Output,
+  model: Model,
+  t: Type,
+  x: string,
+  optional: bool = false,
+): string {
+  if (!maybeUnwritten(model, t)) {
+    return "";
+  }
+  const h = held(model, t);
+  const some = optional || t.kind == "option" ? `${x} != null` : "true";
+  if (unwritten(h)) {
+    return some;
+  }
+  const u = out.fresh("u");
+  out.line(`let ${u} = false;`);
+  out.line(`if (${some}) {`);
+  for (const i of unwrittenArms(model, h)) {
+    out.line(`if (__arm(${x}, ${i})) { ${u} = true; }`);
+  }
+  out.line(`}`);
+  return u;
 }

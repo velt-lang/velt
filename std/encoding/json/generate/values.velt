@@ -6,6 +6,7 @@ import {
   collectionState,
   dynamicArms,
   hidden,
+  hiddenKey,
   isDynamic,
   keyOrder,
   member,
@@ -172,7 +173,9 @@ export function presentTest(out: Output, model: Model, t: Type, x: string): stri
   if (left) {
     const h = held(model, t);
     if (t.kind == "option") {
-      out.line(`if (${x} == null) { ${p} = ${x} === null; } else {`);
+      // One that is `T | undefined` is never `null` (a test for it is a warning).
+      const isNull = t.literal == "undefined" ? "false" : `${x} === null`;
+      out.line(`if (${x} == null) { ${p} = ${isNull}; } else {`);
     }
     if (unwritten(h)) {
       out.line(`${p} = false;`);
@@ -187,11 +190,15 @@ export function presentTest(out: Output, model: Model, t: Type, x: string): stri
   return p;
 }
 
-/** The fields of `t` written as members, in JavaScript's key order. */
-export function writtenFields(model: Model, t: Type): Field[] {
+/**
+ * The fields of `t` written as members, in JavaScript's key order; `replaced`: with those only a
+ * replacer is given, functions and symbols.
+ */
+export function writtenFields(model: Model, t: Type, replaced: bool = false): Field[] {
   const out: Field[] = [];
   for (const f of keyOrder(t)) {
-    if ((hidden(model, f) && !f.isGetter) || collectionState(model, t, f)) {
+    const given = replaced && !hiddenKey(f) && unwritten(held(model, model.type(f.type)));
+    if ((hidden(model, f) && !f.isGetter && !given) || collectionState(model, t, f)) {
       continue;
     }
     out.push(f);
@@ -240,8 +247,12 @@ export function fieldRead(out: Output, model: Model, f: Field, v: string): [stri
     x = out.fresh("f");
     out.line(`const ${x} = ${read};`);
     test = presentTest(out, model, ft, x);
-    if (f.optional && ft.kind == "option" && ft.literal == "null") {
-      // `x?: T | null` reads as one that may be `undefined`, which its type isn't.
+    if (ft.kind == "option" && ft.literal == "undefined") {
+      // Written as the `T` of its `T | undefined`.
+      test = `${x} != null && ${test}`;
+      wid = ft.args[0];
+    } else if (f.optional) {
+      // `x?: T` reads as one that may be `undefined`, which its type isn't.
       test = `${x} !== undefined && ${test}`;
     }
   } else if (omit) {

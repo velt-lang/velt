@@ -10,6 +10,7 @@ import { InstanceRequest, Model, Output, Type } from "velt/generate";
 import {
   className,
   dynamicArms,
+  hidden,
   isDynamic,
   isRecursive,
   rawEmpty,
@@ -17,7 +18,7 @@ import {
   writable,
   writesEmpty,
 } from "velt/encoding/json/generate/facts";
-import { unwritten } from "velt/encoding/json/generate/unwritten";
+import { unwritten, unwrittenTest } from "velt/encoding/json/generate/unwritten";
 import { stringifyProblem } from "velt/encoding/json/generate/check";
 import { entryLoop, entryRead } from "velt/encoding/json/generate/entries";
 import { fieldRead, writtenFields } from "velt/encoding/json/generate/values";
@@ -308,12 +309,15 @@ function body(req: InstanceRequest, out: Output, hook: bool): void {
     return;
   }
   out.line(`const out = JsonValue.object();`);
-  if (k == "record" && unwritten(model.type(t.args[1]))) {
-    out.line(`return out;`);
-    return;
-  }
   if (k == "record") {
-    entryLoop(out, v, model.type(t.args[1]), true);
+    const vt = model.type(t.args[1]);
+    entryLoop(out, v, vt, true);
+    const left = unwrittenTest(out, model, vt, "x");
+    if (left.length > 0) {
+      const name = "`${k}`";
+      const call = `jsonReplacedUnwritten(${name}, ${w.f}, ${d})`;
+      out.line(`if (${left}) { setRevived(out, ${name}, ${call}); continue; }`);
+    }
     const [ks, wid] = entryRead(out, model, model.type(t.args[0]), t.args[1]);
     const call = walkCall(out, model, wid, true, "x", ks, `view.get(${ks})`, w, d);
     out.line(`setRevived(out, ${ks}, ${call});`);
@@ -324,10 +328,18 @@ function body(req: InstanceRequest, out: Output, hook: bool): void {
     out.line(`return out;`);
     return;
   }
-  for (const f of writtenFields(model, t)) {
+  for (const f of writtenFields(model, t, true)) {
     const name = out.literal(f.name);
     const [x, test, wid] = fieldRead(out, model, f, v);
     const view = `view.get(${name})`;
+    const left = f.isGetter ? "" : unwrittenTest(out, model, model.type(f.type), x, f.optional);
+    if (left.length > 0) {
+      const call = `jsonReplacedUnwritten(${name}, ${w.f}, ${d})`;
+      out.line(`if (${left}) { setRevived(out, ${name}, ${call}); }`);
+    }
+    if (!f.isGetter && hidden(model, f)) {
+      continue;
+    }
     const call =
       wid < 0
         ? `replaceJsonAny(${x}, ${name}, ${view}, ${w.f}, ${d}, true)`
