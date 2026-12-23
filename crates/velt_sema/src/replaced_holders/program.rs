@@ -42,6 +42,46 @@ fn parts(cx: &Ctx, t: TyId) -> Vec<TyId> {
     }
 }
 
+/// A type argument nested deeper than [`MAX_NESTING`], as a type parameter no function has: it
+/// stands for every such type, and a type that mentions it is one too.
+const DEEP: u32 = 60_000;
+
+/// The same where what a deferred type (`T["value"]`) makes of such a type is not known: any type.
+const ANY: u32 = 60_001;
+
+/// The mark [`DEEP`] or [`ANY`] for what `t` is, when it mentions one.
+fn marked(cx: &Ctx, t: TyId) -> Option<u32> {
+    let (mut found, mut deferred) = (None, false);
+    let mut seen = FxHashSet::default();
+    let mut work = vec![t];
+    while let Some(t) = work.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        match cx.ty.kind(t) {
+            TyKind::Param(ANY) => return Some(ANY),
+            TyKind::Param(DEEP) => found = Some(DEEP),
+            TyKind::Op(..) => deferred = true,
+            _ => {}
+        }
+        work.extend(inner(cx, t));
+    }
+    found.map(|m| if deferred { ANY } else { m })
+}
+
+/// The types `t` is written with, and those of the fields of an object literal type and of a
+/// union's members, whose definitions hold them.
+fn inner(cx: &Ctx, t: TyId) -> Vec<TyId> {
+    let kind = cx.ty.kind(t);
+    let mut out = crate::types::children(kind);
+    if let TyKind::Adt(d, _) = kind {
+        if adt_kind(cx, *d) == Some(AdtKind::Anon) || cx.union_def(t).is_some() {
+            out.extend(field_types(cx, *d));
+        }
+    }
+    out
+}
+
 /// Every function's effects, and the functions that may run through a function value or a
 /// method call.
 pub(super) struct Program {
@@ -70,24 +110,34 @@ impl Program {
         }
         // One that reaches itself adds nothing there.
         self.nesting.borrow_mut().insert(t, 0);
-        let kind = cx.ty.kind(t);
-        let mut inner = crate::types::children(kind);
-        if let TyKind::Adt(d, _) = kind {
-            if adt_kind(cx, *d) == Some(AdtKind::Anon) || cx.union_def(t).is_some() {
-                inner.extend(field_types(cx, *d));
-            }
-        }
-        let n = inner.into_iter().map(|p| self.nesting(cx, p) + 1).max();
-        let n = n.unwrap_or(0);
+        let n = match cx.ty.kind(t) {
+            TyKind::Param(DEEP | ANY) => MAX_NESTING + 1,
+            _ => (inner(cx, t).into_iter())
+                .map(|p| self.nesting(cx, p) + 1)
+                .max()
+                .unwrap_or(0),
+        };
         self.nesting.borrow_mut().insert(t, n);
         n
     }
 
-    /// The type arguments a called function runs with, or `None` (not known: any the program
-    /// passes) when one is nested deeper than [`MAX_NESTING`].
-    fn bounded(&self, cx: &Ctx, args: Vec<TyId>) -> Option<Vec<TyId>> {
-        let deep = args.iter().any(|&a| self.nesting(cx, a) > MAX_NESTING);
-        (!deep).then_some(args)
+    /// The type arguments a called function runs with: those nested deeper than [`MAX_NESTING`]
+    /// as [`DEEP`] or [`ANY`].
+    fn bounded(&self, cx: &mut Ctx, args: Vec<TyId>) -> Vec<TyId> {
+        (args.into_iter())
+            .map(|a| match self.nesting(cx, a) > MAX_NESTING {
+                true => {
+                    let mark = marked(cx, a).unwrap_or(DEEP);
+                    cx.ty.intern(TyKind::Param(mark))
+                }
+                false => a,
+            })
+            .collect()
+    }
+
+    /// May a type that mentions `mark` ([`marked`]) be `t`?
+    fn marked_is(&self, cx: &Ctx, mark: u32, t: TyId) -> bool {
+        mark == ANY || has_params(cx, t) || self.nesting(cx, t) > MAX_NESTING
     }
 
     /// Does lowering pin a holder of type `t`: a shared object type it can count?
@@ -150,7 +200,7 @@ impl Program {
                             Some(outer) => args.iter().map(|a| cx.subst(*a, outer)).collect(),
                             None => args.clone(),
                         };
-                        self.bounded(cx, args)
+                        Some(self.bounded(cx, args))
                     }
                     Frame::Unknown => None,
                 };
@@ -235,6 +285,9 @@ impl Program {
                 Some(args) => cx.subst(g, args),
                 None => g,
             };
+            if let Some(mark) = marked(cx, g) {
+                return path.iter().any(|l| self.marked_is(cx, mark, l.ty));
+            }
             if has_params(cx, g) {
                 // Of the body itself (a closure's type parameters are its function's).
                 path.iter()

@@ -74,7 +74,7 @@ const MAX_VISITS: usize = 20_000;
 /// that calls itself with a type around its own (sigx's `signal<T>` calls `signal<{ value: T }>`
 /// for a primitive; which branch an instance takes is not looked at here) would be visited with
 /// ever deeper ones up to [`MAX_VISITS`], each visit making the types of its body anew. Deeper
-/// ones count as not known: the function may then run with any type argument the program passes.
+/// ones are all one type argument, which may be any type nested that deep (`program::DEEP`).
 const MAX_NESTING: u32 = 12;
 
 /// A field a whole value is assigned to: the object type declaring it (a readonly view's plain
