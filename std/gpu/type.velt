@@ -20,3 +20,17 @@ export struct GpuType {
   /** A struct's fields; empty for a number. */
   fields: GpuField[];
 }
+
+/** The type of a number or `bool` by its name in the text. */
+export function numberType(name: string): GpuType {
+  const isBool = name == "bool";
+  return {
+    name,
+    stored: isBool ? "u32" : name,
+    size: 4,
+    align: 4,
+    stride: 4,
+    sameInMemory: !isBool,
+    fields: [],
+  };
+}

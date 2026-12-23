@@ -440,7 +440,7 @@ pub(crate) struct Ctx<'m> {
     pub nested_locals: FxHashMap<DefId, Vec<String>>,
     /// The compile-time decorators checked so far (`crate::decorators`).
     pub decorator_uses: FxHashMap<crate::hir::DecoratorTarget, Vec<crate::hir::Decorator>>,
-    /// The functions marked `@gpu` (`crate::gpu`).
+    /// The functions marked `@gpu` and the calls of `gpuCode` (`crate::gpu`).
     pub gpu: crate::gpu::Gpu,
     /// The functions C calls (`@export`, `crate::decorators::export`) checked so far.
     pub c_exports: Vec<crate::hir::CExport>,

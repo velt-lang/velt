@@ -1,0 +1,270 @@
+7fdee3bd 1bb81f05 95d17edd 26b9cfce
+60bc9b95 9e52d862
+290565f8 [ -14.229166030883789, -2.90625, 1024, 7.125 ]
+fn bump_11pd2z(i: u32, by: u32) -> u32 {
+  order_r4rgvq_a[i] = order_r4rgvq_a[i] + by;
+  return order_r4rgvq_a[i];
+}
+
+fn pure_31r4y9(a: u32) -> u32 {
+  var n: u32 = a & 7u;
+  var s: u32 = 0u;
+  while (n > 0u) {
+    s += n;
+    n -= 1u;
+  }
+  return s;
+}
+
+fn mark_he2rrr(i: u32) {
+  order_r4rgvq_a[i] ^= 85u;
+}
+
+fn order_r4rgvq(i: u32) {
+  let k: u32 = i * 4u;
+  let t: u32 = bump_11pd2z(k, 1u);
+  let t_1: u32 = bump_11pd2z(k, 3u);
+  order_r4rgvq_o[k + (t & 1u)] = t_1;
+  let t_3: u32 = order_r4rgvq_a[k + 1u];
+  let t_2: u32 = bump_11pd2z(k + 1u, 5u);
+  order_r4rgvq_a[k + 1u] = t_3 + t_2;
+  let t_5: u32 = order_r4rgvq_a[k + 2u] * 3u;
+  let t_4: u32 = bump_11pd2z(k + 2u, 7u);
+  order_r4rgvq_o[k + 2u] = t_5 + t_4 * 100u + order_r4rgvq_a[k + 2u] * 10000u;
+  let t_11: u32 = pure_31r4y9(order_r4rgvq_a[k + 3u]);
+  let t_6: u32 = bump_11pd2z(k + 3u, 1u);
+  var t_8: bool = t_6 > 50u;
+  if (t_8) {
+    let t_7: u32 = bump_11pd2z(k + 3u, 1u);
+    t_8 = t_7 > 90u;
+  }
+  var t_10: u32;
+  if (t_8) {
+    let t_9: u32 = bump_11pd2z(k + 3u, 2u);
+    t_10 = t_9;
+  } else {
+    t_10 = order_r4rgvq_a[k + 3u];
+  }
+  order_r4rgvq_o[k + 3u] = t_11 + t_10;
+  var t_13: bool = order_r4rgvq_a[k] % 2u == 0u;
+  if (!t_13) {
+    let t_12: u32 = bump_11pd2z(k, 11u);
+    t_13 = t_12 > 60u;
+  }
+  if (t_13) {
+    mark_he2rrr(k);
+  }
+  var j: u32 = i & 3u;
+  let t_14: u32 = j;
+  j += 1u;
+  let t_15: u32 = j;
+  j += 1u;
+  let t_16: u32 = t_14 * 10u + t_15 * 100u + j;
+  order_r4rgvq_o[k] ^= t_16;
+  var p: u32 = order_r4rgvq_a[k];
+  var q: u32 = order_r4rgvq_a[k + 1u];
+  let t_17: u32 = q;
+  let t_18: u32 = p + 1u;
+  let t_19: u32 = t_17;
+  let t_20: u32 = t_18;
+  p = t_19;
+  q = t_20;
+  order_r4rgvq_a[k + 1u] = p * 7u + q;
+}
+
+{"target":"wgsl","name":"order","symbol":"order_r4rgvq","params":[{"name":"o","symbol":"order_r4rgvq_o","kind":"buffer","written":true,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"a","symbol":"order_r4rgvq_a","kind":"buffer","written":true,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"result":null,"items":[{"name":"bump","symbol":"bump_11pd2z","text":"fn bump_11pd2z(i: u32, by: u32) -> u32 {\n  order_r4rgvq_a[i] = order_r4rgvq_a[i] + by;\n  return order_r4rgvq_a[i];\n}\n","file":"gpu_order.velt","lines":[15,16,17,15]},{"name":"pure","symbol":"pure_31r4y9","text":"fn pure_31r4y9(a: u32) -> u32 {\n  var n: u32 = a & 7u;\n  var s: u32 = 0u;\n  while (n > 0u) {\n    s += n;\n    n -= 1u;\n  }\n  return s;\n}\n","file":"gpu_order.velt","lines":[24,25,26,27,28,29,27,31,24]},{"name":"mark","symbol":"mark_he2rrr","text":"fn mark_he2rrr(i: u32) {\n  order_r4rgvq_a[i] ^= 85u;\n}\n","file":"gpu_order.velt","lines":[20,21,20]},{"name":"order","symbol":"order_r4rgvq","text":"fn order_r4rgvq(i: u32) {\n  let k: u32 = i * 4u;\n  let t: u32 = bump_11pd2z(k, 1u);\n  let t_1: u32 = bump_11pd2z(k, 3u);\n  order_r4rgvq_o[k + (t & 1u)] = t_1;\n  let t_3: u32 = order_r4rgvq_a[k + 1u];\n  let t_2: u32 = bump_11pd2z(k + 1u, 5u);\n  order_r4rgvq_a[k + 1u] = t_3 + t_2;\n  let t_5: u32 = order_r4rgvq_a[k + 2u] * 3u;\n  let t_4: u32 = bump_11pd2z(k + 2u, 7u);\n  order_r4rgvq_o[k + 2u] = t_5 + t_4 * 100u + order_r4rgvq_a[k + 2u] * 10000u;\n  let t_11: u32 = pure_31r4y9(order_r4rgvq_a[k + 3u]);\n  let t_6: u32 = bump_11pd2z(k + 3u, 1u);\n  var t_8: bool = t_6 > 50u;\n  if (t_8) {\n    let t_7: u32 = bump_11pd2z(k + 3u, 1u);\n    t_8 = t_7 > 90u;\n  }\n  var t_10: u32;\n  if (t_8) {\n    let t_9: u32 = bump_11pd2z(k + 3u, 2u);\n    t_10 = t_9;\n  } else {\n    t_10 = order_r4rgvq_a[k + 3u];\n  }\n  order_r4rgvq_o[k + 3u] = t_11 + t_10;\n  var t_13: bool = order_r4rgvq_a[k] % 2u == 0u;\n  if (!t_13) {\n    let t_12: u32 = bump_11pd2z(k, 11u);\n    t_13 = t_12 > 60u;\n  }\n  if (t_13) {\n    mark_he2rrr(k);\n  }\n  var j: u32 = i & 3u;\n  let t_14: u32 = j;\n  j += 1u;\n  let t_15: u32 = j;\n  j += 1u;\n  let t_16: u32 = t_14 * 10u + t_15 * 100u + j;\n  order_r4rgvq_o[k] ^= t_16;\n  var p: u32 = order_r4rgvq_a[k];\n  var q: u32 = order_r4rgvq_a[k + 1u];\n  let t_17: u32 = q;\n  let t_18: u32 = p + 1u;\n  let t_19: u32 = t_17;\n  let t_20: u32 = t_18;\n  p = t_19;\n  q = t_20;\n  order_r4rgvq_a[k + 1u] = p * 7u + q;\n}\n","file":"gpu_order.velt","lines":[34,36,38,38,38,39,39,39,40,40,40,41,41,41,41,41,41,41,41,41,41,41,41,41,41,41,44,44,44,44,44,44,45,44,47,48,48,48,48,48,49,50,50,51,51,51,51,51,51,52,34]}]}
+fn pure_31r4y9(a: u32) -> u32 {
+  var n: u32 = a & 7u;
+  var s: u32 = 0u;
+  while (n > 0u) {
+    s += n;
+    n -= 1u;
+  }
+  return s;
+}
+
+fn loops_43avmm(i: u32) {
+  var n: u32 = loops_43avmm_a[i] & 255u;
+  var s: u32 = 0u;
+  loop {
+    n -= 1u;
+    if (n % 3u == 1u) {
+      continue;
+    }
+    s += n;
+    if (s > 3000u) {
+      break;
+    }
+    continuing {
+      break if !((n > 0u) && (n < 256u));
+    }
+  }
+  var j: u32 = 0u;
+  var m: u32 = 9u;
+  loop {
+    if (!(j < m)) {
+      break;
+    }
+    s = s * 3u + j;
+    if (j == 4u) {
+      continue;
+    }
+    s ^= m;
+    continuing {
+      j += 2u;
+      m -= 1u;
+    }
+  }
+  while (pure_31r4y9(n) + 1u > 0u) {
+    n += 1u;
+    if ((n & 31u) == 0u) {
+      break;
+    }
+  }
+  var c: u32 = 0u;
+  for (var k: u32 = 0u; k < arrayLength(&loops_43avmm_a); k += 1u) {
+    let x: u32 = loops_43avmm_a[k];
+    if (c >= 5u) {
+      break;
+    }
+    s += x & 15u;
+    c += 1u;
+  }
+  loop {
+    if (s % 2u == 0u) {
+      break;
+    }
+    s = s / 2u;
+  }
+  while (s > 100000u) {
+    s = s >> 1u;
+  }
+  loops_43avmm_o[i] = s * 1000u + n;
+}
+
+{"target":"wgsl","name":"loops","symbol":"loops_43avmm","params":[{"name":"o","symbol":"loops_43avmm_o","kind":"buffer","written":true,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"a","symbol":"loops_43avmm_a","kind":"buffer","written":false,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"result":null,"items":[{"name":"pure","symbol":"pure_31r4y9","text":"fn pure_31r4y9(a: u32) -> u32 {\n  var n: u32 = a & 7u;\n  var s: u32 = 0u;\n  while (n > 0u) {\n    s += n;\n    n -= 1u;\n  }\n  return s;\n}\n","file":"gpu_order.velt","lines":[24,25,26,27,28,29,27,31,24]},{"name":"loops","symbol":"loops_43avmm","text":"fn loops_43avmm(i: u32) {\n  var n: u32 = loops_43avmm_a[i] & 255u;\n  var s: u32 = 0u;\n  loop {\n    n -= 1u;\n    if (n % 3u == 1u) {\n      continue;\n    }\n    s += n;\n    if (s > 3000u) {\n      break;\n    }\n    continuing {\n      break if !((n > 0u) && (n < 256u));\n    }\n  }\n  var j: u32 = 0u;\n  var m: u32 = 9u;\n  loop {\n    if (!(j < m)) {\n      break;\n    }\n    s = s * 3u + j;\n    if (j == 4u) {\n      continue;\n    }\n    s ^= m;\n    continuing {\n      j += 2u;\n      m -= 1u;\n    }\n  }\n  while (pure_31r4y9(n) + 1u > 0u) {\n    n += 1u;\n    if ((n & 31u) == 0u) {\n      break;\n    }\n  }\n  var c: u32 = 0u;\n  for (var k: u32 = 0u; k < arrayLength(&loops_43avmm_a); k += 1u) {\n    let x: u32 = loops_43avmm_a[k];\n    if (c >= 5u) {\n      break;\n    }\n    s += x & 15u;\n    c += 1u;\n  }\n  loop {\n    if (s % 2u == 0u) {\n      break;\n    }\n    s = s / 2u;\n  }\n  while (s > 100000u) {\n    s = s >> 1u;\n  }\n  loops_43avmm_o[i] = s * 1000u + n;\n}\n","file":"gpu_order.velt","lines":[55,57,58,59,60,61,62,61,64,65,66,65,59,59,59,59,69,69,69,69,69,69,70,71,72,71,74,69,69,69,69,69,76,77,78,79,78,76,82,83,83,84,85,84,87,88,83,90,91,92,91,94,90,96,97,96,99,55]}]}
+fn pick_v9arj5(x: i32) -> i32 {
+  let t: i32 = x & 3i;
+  switch (t) {
+    case 0i: {
+      return 5i;
+    }
+    case 1i: {
+      return -5i;
+    }
+    default: {
+      return x;
+    }
+  }
+}
+
+fn cases_3dhsa5(i: u32) {
+  let x: i32 = cases_3dhsa5_a[i];
+  var r: i32 = 0i;
+  for (var k: i32 = 0i; k < 6i; k += 1i) {
+    let t: i32 = (x + k) & 7i;
+    switch (t) {
+      case 0i: {
+        r += 1i;
+      }
+      case 1i, 2i: {
+        if (k == 3i) {
+          continue;
+        }
+        r += 20i;
+      }
+      case 3i: {
+        if (r > 40i) {
+          break;
+        }
+        r -= 7i;
+      }
+      case 4i: {
+        var k_1: i32 = r * 2i;
+        r = k_1 + 1i;
+      }
+      default: {
+        r ^= 48i;
+      }
+    }
+    r += 1i;
+  }
+  let t_1: i32 = x % 4i;
+  switch (t_1) {
+    case -3i: {
+      r = -r;
+    }
+    case -1i: {
+      r -= 1000i;
+    }
+    case 2i: {
+      r += 1000i;
+    }
+    default: {
+    }
+  }
+  cases_3dhsa5_o[i] = r + pick_v9arj5(x);
+}
+
+{"target":"wgsl","name":"cases","symbol":"cases_3dhsa5","params":[{"name":"o","symbol":"cases_3dhsa5_o","kind":"buffer","written":true,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"a","symbol":"cases_3dhsa5_a","kind":"buffer","written":false,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"result":null,"items":[{"name":"pick","symbol":"pick_v9arj5","text":"fn pick_v9arj5(x: i32) -> i32 {\n  let t: i32 = x & 3i;\n  switch (t) {\n    case 0i: {\n      return 5i;\n    }\n    case 1i: {\n      return -5i;\n    }\n    default: {\n      return x;\n    }\n  }\n}\n","file":"gpu_order.velt","lines":[149,150,150,151,152,151,153,154,153,150,156,150,150,149]},{"name":"cases","symbol":"cases_3dhsa5","text":"fn cases_3dhsa5(i: u32) {\n  let x: i32 = cases_3dhsa5_a[i];\n  var r: i32 = 0i;\n  for (var k: i32 = 0i; k < 6i; k += 1i) {\n    let t: i32 = (x + k) & 7i;\n    switch (t) {\n      case 0i: {\n        r += 1i;\n      }\n      case 1i, 2i: {\n        if (k == 3i) {\n          continue;\n        }\n        r += 20i;\n      }\n      case 3i: {\n        if (r > 40i) {\n          break;\n        }\n        r -= 7i;\n      }\n      case 4i: {\n        var k_1: i32 = r * 2i;\n        r = k_1 + 1i;\n      }\n      default: {\n        r ^= 48i;\n      }\n    }\n    r += 1i;\n  }\n  let t_1: i32 = x % 4i;\n  switch (t_1) {\n    case -3i: {\n      r = -r;\n    }\n    case -1i: {\n      r -= 1000i;\n    }\n    case 2i: {\n      r += 1000i;\n    }\n    default: {\n    }\n  }\n  cases_3dhsa5_o[i] = r + pick_v9arj5(x);\n}\n","file":"gpu_order.velt","lines":[102,104,105,106,107,107,108,109,108,107,113,114,113,116,107,119,120,121,120,123,119,125,126,127,125,107,131,107,107,133,106,135,135,136,137,136,139,140,139,142,143,142,135,135,135,146,102]}]}
+const LOW_m8ndct: i32 = (-2147483647i - 1i);
+
+const NEG_gszjxj: array<i32, 4> = array<i32, 4>((-2147483647i - 1i), -1i, 0i, 7i);
+
+const BIG_qx3cn8: u32 = 4294967295u;
+
+fn bits_7kw3mm(i: u32) {
+  let x: i32 = bits_7kw3mm_a[i];
+  let n: u32 = bits_7kw3mm_b[i];
+  let k: u32 = i * 8u;
+  bits_7kw3mm_o[k] = (x << n) ^ (x >> n);
+  bits_7kw3mm_o[k + 1u] = i32(u32(x) >> 3u) + i32(u32(x) >> n) + ~x;
+  bits_7kw3mm_o[k + 2u] = x * 2147483647i + LOW_m8ndct - 1i;
+  bits_7kw3mm_o[k + 3u] = x / (i32(n & 7u) - 9i) + x % (i32(n & 7u) - 9i);
+  bits_7kw3mm_o[k + 4u] = -x + 2147483647i + select(NEG_gszjxj[n & 3u], (-2147483647i - 1i), x < 0i);
+  bits_7kw3mm_o[k + 5u] = i32(n) * -3i - -7i;
+  bits_7kw3mm_o[k + 6u] = select(0i, 1i, ((x == LOW_m8ndct) || !(x > 5i)) != (n > 9u));
+  bits_7kw3mm_o[k + 7u] = NEG_gszjxj[0u] + NEG_gszjxj[3u];
+  bits_7kw3mm_o[k + 7u] += select(0i, 1i, ((-2147483647i - 1i) < 0i) || (2147483648u < arrayLength(&bits_7kw3mm_b))) + select(0i, 2i, (-1i >= 0i) && (4294967295u >= arrayLength(&bits_7kw3mm_b))) + select(0i, 4i, 3u > arrayLength(&bits_7kw3mm_a));
+  bits_7kw3mm_u[k] = (n << n) | (n >> 3u);
+  bits_7kw3mm_u[k + 1u] = (n >> 1u) ^ (n >> n);
+  bits_7kw3mm_u[k + 2u] = BIG_qx3cn8 * n + BIG_qx3cn8 + 2u;
+  bits_7kw3mm_u[k + 3u] = u32(x) / ((n & 15u) + 1u) + u32(x) % 10u;
+  bits_7kw3mm_u[k + 4u] = 0u - n + ~n;
+  bits_7kw3mm_u[k + 5u] = select(0u, 1u, (x < 0i) || (u32(x) < arrayLength(&bits_7kw3mm_b))) + select(0u, 2u, (x >= 0i) && (u32(x) >= arrayLength(&bits_7kw3mm_b))) + select(0u, 4u, arrayLength(&bits_7kw3mm_b) > i) + select(0u, 8u, (x >= 0i) && (u32(x) == arrayLength(&bits_7kw3mm_b))) + select(0u, 16u, i != arrayLength(&bits_7kw3mm_a));
+  bits_7kw3mm_u[k + 6u] = arrayLength(&bits_7kw3mm_b) * 4u + select(0u, 1u, n > BIG_qx3cn8 - 5u);
+  bits_7kw3mm_u[k + 7u] = select(0u, 1u, f32(x) > 0.0f) + select(0u, 2u, true && (n > 3u));
+}
+
+{"target":"wgsl","name":"bits","symbol":"bits_7kw3mm","params":[{"name":"o","symbol":"bits_7kw3mm_o","kind":"buffer","written":true,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"u","symbol":"bits_7kw3mm_u","kind":"buffer","written":true,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"a","symbol":"bits_7kw3mm_a","kind":"buffer","written":false,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"b","symbol":"bits_7kw3mm_b","kind":"buffer","written":false,"index":false,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"result":null,"items":[{"name":"LOW","symbol":"LOW_m8ndct","text":"const LOW_m8ndct: i32 = (-2147483647i - 1i);\n","file":"gpu_order.velt","lines":[8]},{"name":"NEG","symbol":"NEG_gszjxj","text":"const NEG_gszjxj: array<i32, 4> = array<i32, 4>((-2147483647i - 1i), -1i, 0i, 7i);\n","file":"gpu_order.velt","lines":[10]},{"name":"BIG","symbol":"BIG_qx3cn8","text":"const BIG_qx3cn8: u32 = 4294967295u;\n","file":"gpu_order.velt","lines":[9]},{"name":"bits","symbol":"bits_7kw3mm","text":"fn bits_7kw3mm(i: u32) {\n  let x: i32 = bits_7kw3mm_a[i];\n  let n: u32 = bits_7kw3mm_b[i];\n  let k: u32 = i * 8u;\n  bits_7kw3mm_o[k] = (x << n) ^ (x >> n);\n  bits_7kw3mm_o[k + 1u] = i32(u32(x) >> 3u) + i32(u32(x) >> n) + ~x;\n  bits_7kw3mm_o[k + 2u] = x * 2147483647i + LOW_m8ndct - 1i;\n  bits_7kw3mm_o[k + 3u] = x / (i32(n & 7u) - 9i) + x % (i32(n & 7u) - 9i);\n  bits_7kw3mm_o[k + 4u] = -x + 2147483647i + select(NEG_gszjxj[n & 3u], (-2147483647i - 1i), x < 0i);\n  bits_7kw3mm_o[k + 5u] = i32(n) * -3i - -7i;\n  bits_7kw3mm_o[k + 6u] = select(0i, 1i, ((x == LOW_m8ndct) || !(x > 5i)) != (n > 9u));\n  bits_7kw3mm_o[k + 7u] = NEG_gszjxj[0u] + NEG_gszjxj[3u];\n  bits_7kw3mm_o[k + 7u] += select(0i, 1i, ((-2147483647i - 1i) < 0i) || (2147483648u < arrayLength(&bits_7kw3mm_b))) + select(0i, 2i, (-1i >= 0i) && (4294967295u >= arrayLength(&bits_7kw3mm_b))) + select(0i, 4i, 3u > arrayLength(&bits_7kw3mm_a));\n  bits_7kw3mm_u[k] = (n << n) | (n >> 3u);\n  bits_7kw3mm_u[k + 1u] = (n >> 1u) ^ (n >> n);\n  bits_7kw3mm_u[k + 2u] = BIG_qx3cn8 * n + BIG_qx3cn8 + 2u;\n  bits_7kw3mm_u[k + 3u] = u32(x) / ((n & 15u) + 1u) + u32(x) % 10u;\n  bits_7kw3mm_u[k + 4u] = 0u - n + ~n;\n  bits_7kw3mm_u[k + 5u] = select(0u, 1u, (x < 0i) || (u32(x) < arrayLength(&bits_7kw3mm_b))) + select(0u, 2u, (x >= 0i) && (u32(x) >= arrayLength(&bits_7kw3mm_b))) + select(0u, 4u, arrayLength(&bits_7kw3mm_b) > i) + select(0u, 8u, (x >= 0i) && (u32(x) == arrayLength(&bits_7kw3mm_b))) + select(0u, 16u, i != arrayLength(&bits_7kw3mm_a));\n  bits_7kw3mm_u[k + 6u] = arrayLength(&bits_7kw3mm_b) * 4u + select(0u, 1u, n > BIG_qx3cn8 - 5u);\n  bits_7kw3mm_u[k + 7u] = select(0u, 1u, f32(x) > 0.0f) + select(0u, 2u, true && (n > 3u));\n}\n","file":"gpu_order.velt","lines":[160,162,163,164,165,166,167,168,169,170,171,172,173,174,175,176,177,178,179,185,186,160]}]}
+const HALF_h39xkt: f32 = 0.5f;
+
+fn fromBits_wqrt14(b: u32) -> f32 {
+  return bitcast<f32>(b);
+}
+
+fn toBits_f89vf7(this_: f32) -> u32 {
+  return bitcast<u32>(this_);
+}
+
+fn numbers_cke9rh(by: f32, on: bool, i: u32) {
+  let x: f32 = numbers_cke9rh_a[i];
+  let min_: f32 = -0.0f;
+  numbers_cke9rh_o[i * 4u] = -x * -by - -(x - by) - (x - (by - 1.0f)) / (HALF_h39xkt + 1.0f);
+  numbers_cke9rh_o[i * 4u + 1u] = select(0.001f, x % 3.0f, on);
+  numbers_cke9rh_o[i * 4u + 2u] = f32(numbers_cke9rh_w[i * 4u]) * 0.1f + min_ + 1024.0f;
+  let select_: f32 = select(x, -x, x < 0.0f);
+  numbers_cke9rh_o[i * 4u + 3u] = select_;
+  numbers_cke9rh_w[i * 4u] = i32(x * 1000.0f);
+  numbers_cke9rh_w[i * 4u + 1u] = i32(u32(x * 1000.0f));
+  numbers_cke9rh_w[i * 4u + 2u] = select(2i, 1i, (x > 0.0f) && !on);
+  numbers_cke9rh_o[i * 4u + 1u] += fromBits_wqrt14((toBits_f89vf7(x) & 2155872255u) | (127u << 23u));
+  numbers_cke9rh_w[i * 4u + 1u] += -2147483646i;
+  if (i != 0u) {
+    numbers_cke9rh_w[i * 4u + 3u] = 3i;
+  } else {
+    numbers_cke9rh_w[i * 4u + 3u] = i32(x >= by);
+  }
+}
+
+{"target":"wgsl","name":"numbers","symbol":"numbers_cke9rh","params":[{"name":"o","symbol":"numbers_cke9rh_o","kind":"buffer","written":true,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"w","symbol":"numbers_cke9rh_w","kind":"buffer","written":true,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"a","symbol":"numbers_cke9rh_a","kind":"buffer","written":false,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"by","symbol":"by","kind":"value","written":false,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"on","symbol":"on","kind":"value","written":false,"index":false,"type":{"name":"bool","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":false,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"result":null,"items":[{"name":"HALF","symbol":"HALF_h39xkt","text":"const HALF_h39xkt: f32 = 0.5f;\n","file":"gpu_order.velt","lines":[12]},{"name":"fromBits","symbol":"fromBits_wqrt14","text":"fn fromBits_wqrt14(b: u32) -> f32 {\n  return bitcast<f32>(b);\n}\n","file":"bits.velt","lines":[40,41,40]},{"name":"toBits","symbol":"toBits_f89vf7","text":"fn toBits_f89vf7(this_: f32) -> u32 {\n  return bitcast<u32>(this_);\n}\n","file":"bits.velt","lines":[36,37,36]},{"name":"numbers","symbol":"numbers_cke9rh","text":"fn numbers_cke9rh(by: f32, on: bool, i: u32) {\n  let x: f32 = numbers_cke9rh_a[i];\n  let min_: f32 = -0.0f;\n  numbers_cke9rh_o[i * 4u] = -x * -by - -(x - by) - (x - (by - 1.0f)) / (HALF_h39xkt + 1.0f);\n  numbers_cke9rh_o[i * 4u + 1u] = select(0.001f, x % 3.0f, on);\n  numbers_cke9rh_o[i * 4u + 2u] = f32(numbers_cke9rh_w[i * 4u]) * 0.1f + min_ + 1024.0f;\n  let select_: f32 = select(x, -x, x < 0.0f);\n  numbers_cke9rh_o[i * 4u + 3u] = select_;\n  numbers_cke9rh_w[i * 4u] = i32(x * 1000.0f);\n  numbers_cke9rh_w[i * 4u + 1u] = i32(u32(x * 1000.0f));\n  numbers_cke9rh_w[i * 4u + 2u] = select(2i, 1i, (x > 0.0f) && !on);\n  numbers_cke9rh_o[i * 4u + 1u] += fromBits_wqrt14((toBits_f89vf7(x) & 2155872255u) | (127u << 23u));\n  numbers_cke9rh_w[i * 4u + 1u] += -2147483646i;\n  if (i != 0u) {\n    numbers_cke9rh_w[i * 4u + 3u] = 3i;\n  } else {\n    numbers_cke9rh_w[i * 4u + 3u] = i32(x >= by);\n  }\n}\n","file":"gpu_order.velt","lines":[189,191,192,193,194,195,196,197,198,199,200,201,202,203,204,203,206,203,189]}]}

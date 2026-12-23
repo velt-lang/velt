@@ -1,5 +1,9 @@
-// `@gpu` functions with everything a graphics card has: the check accepts them.
-import { gpu, index } from "velt/gpu";
+// The code `gpuCode` (velt/gpu) prints for what the graphics card's language does otherwise or has
+// not: calls that write inside expressions, the forms of loops, `switch`, shifts, overflow, numbers of
+// different signs compared. The checksums are the processor's; run on a graphics card with the same
+// input the whole numbers are the same.
+import { gpu, gpuCode, index } from "velt/gpu";
+import { show } from "./_gpu_shown";
 
 const LOW: i32 = -2147483648;
 const BIG: u32 = 4294967295;
@@ -203,4 +207,49 @@ function numbers(o: f32[], w: i32[], a: readonly f32[], by: f32, on: boolean, @i
   }
 }
 
-function main(): void {}
+let seed: u32 = 12345;
+
+function next(): u32 {
+  seed = seed * 1664525 + 1013904223;
+  return seed ^ (seed >> 15);
+}
+
+function words(n: u32): u32[] {
+  const out: u32[] = [0, 1, 2147483648, 4294967295, 31, 32, 33];
+  while (out.length < n) {
+    out.push(out.length % 2 == 0 ? next() : next() % 100);
+  }
+  return out;
+}
+
+function sum(xs: readonly u32[]): string {
+  let h: u32 = 0x811c9dc5;
+  for (const x of xs) {
+    h = (h ^ x) * 0x01000193;
+  }
+  return h.toString(16);
+}
+
+const N: u32 = 64;
+const [a, b, c, d] = [words(N * 4), words(N * 4), words(N), words(N * 8)];
+const [e, f] = [words(N).map((x) => x as i32), words(N * 8).map((x) => x as i32)];
+const [g, h]: [f32[], f32[]] = [e.map((x) => (x % 20000) as f32 / 512.0), f.map((x) => 0.0 as f32)];
+for (let i: u32 = 0; i < N; i++) {
+  order(a, b, i);
+  loops(c, b, i);
+  cases(f, e, i);
+}
+console.log(sum(a), sum(b), sum(c), sum(f.map((x) => x as u32)));
+for (let i: u32 = 0; i < N; i++) {
+  bits(f, d, e, c, i);
+}
+console.log(sum(d), sum(f.map((x) => x as u32)));
+for (let i: u32 = 0; i < N; i++) {
+  numbers(h, f, g, 1.5, true, i);
+}
+console.log(sum(f.map((x) => x as u32)), h.slice(8, 12));
+show(gpuCode(order));
+show(gpuCode(loops));
+show(gpuCode(cases));
+show(gpuCode(bits));
+show(gpuCode(numbers));

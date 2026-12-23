@@ -8,7 +8,13 @@ gpu_refused_more.velt:262:16: error: `@index` applies to a parameter of a functi
 
 gpu_refused_more.velt:265:17: error: `@index` applies to a `u32`, the number of the run
 
-gpu_refused_more.velt:268:3: error: `@gpu` applies to a top-level function, not to one declared in a body
+gpu_refused_more.velt:268:31: error: a function has one `@index`: a run has one number
+  --> gpu_refused_more.velt:268:16: the first is here
+
+gpu_refused_more.velt:271:37: error: `by` of a `@gpu` function has a default value
+  = note: whoever runs the function on the graphics card gives each value: leave the default out, or give it in a function that calls this one
+
+gpu_refused_more.velt:276:3: error: `@gpu` applies to a top-level function, not to one declared in a body
 
 gpu_refused_more.velt:7:13: error: `f0` makes a string: this can't run on the graphics card
   = note: `f0` is marked `@gpu`
@@ -147,6 +153,6 @@ gpu_refused_more.velt:248:1: error: `text` returns something that is a string: t
 gpu_refused_more.velt:250:10: error: `text` uses a string: this can't run on the graphics card
   = note: `text` is marked `@gpu`
 
-gpu_refused_more.velt:274:22: error: `down` calls itself (down → down): this can't run on the graphics card
+gpu_refused_more.velt:282:22: error: `down` calls itself (down → down): this can't run on the graphics card
   = note: there is no stack there: write it as a loop
   = note: `down` is marked `@gpu`

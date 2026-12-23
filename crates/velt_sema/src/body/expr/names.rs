@@ -607,6 +607,7 @@ impl FnCx<'_, '_> {
         if self.gated_value(d, &id.name, span)
             || self.type_test_value(d, &id.name, span)
             || self.reject_unsafe_value(d, &id.name, span)
+            || self.gpu_code_value(d, span)
         {
             return self.error_expr(span);
         }
@@ -704,7 +705,7 @@ impl FnCx<'_, '_> {
 
     /// The function type of named function `d` used as a value, with what it is known to throw
     /// (an async function's promise rejects with it).
-    pub(super) fn fn_value_type(
+    pub(crate) fn fn_value_type(
         &mut self,
         d: DefId,
         params: Vec<TyId>,
