@@ -127,6 +127,7 @@ pub(super) fn replaces_bound(uses: &[Use], iter: &Place, binding: &Pat) -> bool 
         && uses.iter().any(|u| {
             u.access != Access::Shared
                 && bound.iter().any(|(b, exact)| match exact {
+                    true if u.named && u.place.proj.len() >= b.proj.len() => false,
                     true => contains(&u.place, b),
                     false => u.place.overlaps(b),
                 })
@@ -145,6 +146,7 @@ pub(super) fn replaced_through_names(
     };
     let col = Collector {
         aliases: &aliases,
+        names: true,
         ..*col
     };
     replaces_bound(&body_uses(&col, body), iter, binding)

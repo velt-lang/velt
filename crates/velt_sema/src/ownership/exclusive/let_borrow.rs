@@ -142,9 +142,11 @@ pub(super) fn check_let(
     // A write through a name the statements bind by reference (`const it = s.inner; it.name = …`)
     // is one of what it refers to.
     let aliases = inner_aliases(col, rest.iter());
-    let named = aliases
-        .as_ref()
-        .map(|aliases| Collector { aliases, ..*col });
+    let named = aliases.as_ref().map(|aliases| Collector {
+        aliases,
+        names: true,
+        ..*col
+    });
     let col = named.as_ref().unwrap_or(col);
     let mut value = value;
     col.nested_stmts(rest, value.as_deref_mut(), &mut uses);
@@ -203,7 +205,11 @@ pub(super) fn check_let(
             && place.proj.starts_with(&u.place.proj)
             && place.proj.last() == Some(&Proj::Index)
     };
+    // What is done to another name of the place (`const v = xs[0]; const w = xs[1]; f(w)`) leaves
+    // the value in it: only something above the place can replace that.
+    let other_name = |u: &Use| u.named && u.place.proj.len() >= place.proj.len();
     let changes = |u: &Use| match u.access {
+        _ if other_name(u) => false,
         Access::Shared => read_replaced(u),
         _ if pushed_beside(u) => false,
         _ => contains(&u.place, &place) || beside(u),
@@ -286,6 +292,7 @@ fn call_arg_stores(
                     capture: None,
                     identity: false,
                     inside: false,
+                    named: self.0.is_name(x),
                     grows: false,
                 });
             }
@@ -634,6 +641,7 @@ impl ValueCalls<'_, '_, '_> {
                 capture: None,
                 identity: false,
                 inside: false,
+                named: false,
                 grows: false,
             });
         }

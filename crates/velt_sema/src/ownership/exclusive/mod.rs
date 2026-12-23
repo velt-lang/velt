@@ -151,6 +151,7 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
             value_params: &value_params,
             stores: &stores,
             params: &groups,
+            names: false,
         };
         let_borrow::check_body(
             &col,
@@ -307,6 +308,7 @@ impl Checker<'_, '_> {
             value_params: self.value_params,
             stores: self.stores,
             params: self.param_groups,
+            names: false,
         }
     }
 
