@@ -121,7 +121,7 @@ export class Buffer {
    * it or zeros after them; `totalLength` must be an integer from 0 to 2^53 - 1, else a
    * `RangeError` (`ERR_OUT_OF_RANGE`). The arrays are copied, not shared.
    */
-  static concat(list: u8[][], totalLength?: number): u8[] {
+  static concat(list: readonly (readonly u8[])[], totalLength?: number): u8[] {
     if (list.length == 0) {
       // As Node: an empty list gives an empty array before `totalLength` is looked at.
       return bytesZeroed(0);
@@ -231,13 +231,13 @@ extend Array<u8> {
    * so `src` must fit: throws a `RangeError` otherwise (a negative or infinite `offset` too), as
    * JS does.
    */
-  set(src: u8[], offset: number = 0) {
+  set(src: readonly u8[], offset: number = 0) {
     const at = Number.isNaN(offset) ? 0 : Math.trunc(offset);
     const n = this.length as number;
     if (!(at >= 0 && at <= n && (src.length as number) <= n - at)) {
       throw new RangeError("offset is out of bounds");
     }
-    setBytes(this, src, at as usize);
+    setBytes(this, src as u8[], at as usize);
   }
 
   /**
@@ -288,12 +288,12 @@ extend Array<u8> {
   }
 
   /** New array with this array's bytes followed by `other`'s. */
-  concat(other: u8[]): u8[] {
+  concat(other: readonly u8[]): u8[] {
     const n = this.length;
     // Past the array length limit, the limit's `RangeError` (`bytesUninit`).
     const out = bytesUninit(n + other.length);
     setBytes(out, this, 0);
-    setBytes(out, other, n);
+    setBytes(out, other as u8[], n);
     return out;
   }
 
