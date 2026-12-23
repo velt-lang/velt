@@ -13,8 +13,7 @@
 //! - an optional field the object lacks, which no write names (at least one isn't).
 //!
 //! A field of the object's type that a view can't write (`Ctx::view_writes`: one of a union of
-//! literals, say) is one no write names either, and one of an enum, which it can't read, fits
-//! none. A write to a getter without a setter is a `TypeError`: none may name one either, nor a
+//! literals, say) is one no write names either. A write to a getter without a setter is a `TypeError`: none may name one either, nor a
 //! class's `readonly` field. A view of a class instance or of a literal with accessors goes
 //! through `any`, which doesn't delete such an object's properties yet, and whose accessor calls
 //! end the process on an error: no delete may name a field of one, and no accessor of one in the
@@ -295,9 +294,6 @@ impl Ctx<'_> {
     /// How a view's field of type `want` fits the object's, of type `have`, if it does.
     /// Each with whether it is optional: a field that always is there can't be deleted.
     fn view_fit(&mut self, (have, ho): (TyId, bool), (want, wo): (TyId, bool)) -> Option<Fit> {
-        if self.enum_in(have) || self.enum_in(want) {
-            return None;
-        }
         if self.one_type(have, want) {
             return (ho == wo).then_some(match self.view_writes(have) {
                 true => Fit::Same,
@@ -326,8 +322,8 @@ impl Ctx<'_> {
         (self.view_object(w)).then_some(Fit::Checked(Some((h, w))))
     }
 
-    /// Is `t` (or its payload) an enum, or a union with one: nothing reads such a field through
-    /// `any` yet?
+    /// Is `t` (or its payload) an enum, or a union with one, whose values an `any` holds as a
+    /// number or a string?
     pub(crate) fn enum_in(&mut self, t: TyId) -> bool {
         let core = self.view_core(t);
         match self.union_members(core) {
@@ -350,7 +346,7 @@ impl Ctx<'_> {
             return true;
         }
         match *self.ty.kind(core) {
-            TyKind::Adt(d, _) => self.adt(d).is_some(),
+            TyKind::Adt(d, _) => self.adt(d).is_some() || self.enum_info(d).is_some(),
             TyKind::Bool
             | TyKind::Int(_)
             | TyKind::Float(_)

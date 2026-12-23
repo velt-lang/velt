@@ -10,7 +10,7 @@ pub(super) fn check_bodies_from(cx: &mut Ctx, from: u32) {
     super::literal_hosts::find(cx, from);
     let all: Vec<DefId> = (from..cx.info.len() as u32).map(DefId).collect();
     for &d in &all {
-        super::driver::field_defaults(cx, d);
+        super::field_defaults(cx, d);
     }
     // Interface methods' defaults before a module constant's initializer may call one
     // (`const P = wrap(() => el.scrollIntoView())`, `arg?` inherited from `Element`).

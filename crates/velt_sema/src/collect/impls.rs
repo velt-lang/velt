@@ -18,13 +18,19 @@ use crate::defs::{Bound, IfaceMethod};
 use crate::hir::{DefId, ImplDef, TyId};
 use crate::iface_writes::SetterSrc;
 
-pub(super) fn build_impls(cx: &mut Ctx, from: super::Added) {
+/// `narrowed`: the entries of overrides with a narrower result (`narrow_overrides`) that wait
+/// for the implementations built here, as those of implementing methods do.
+pub(super) fn build_impls(
+    cx: &mut Ctx,
+    from: super::Added,
+    narrowed: Vec<super::covariant::Pending>,
+) {
     let adts: Vec<DefId> = (from.defs..cx.info.len() as u32)
         .map(DefId)
         .filter(|d| cx.adt(*d).is_some_and(|a| !a.implements.is_empty()))
         .collect();
     let mut getters = Getters::default();
-    let mut pending = vec![];
+    let mut pending = narrowed;
     for d in adts {
         let implements = cx.adt(d).expect("ICE: adt").implements.clone();
         for b in implements {
@@ -579,7 +585,7 @@ pub(super) fn check_method_sig(
         let ret = cx.with_generator_error(ret, e.unwrap_or(cx.ty.never));
         {
             let r = cx.subst(ret, owner_args);
-            cx.same_ty(r, want_ret)
+            cx.same_result(r, want_ret)
         }
     } else if promise_results_unify(cx, (def, owner_args), m, iface_args, want_ret) {
         true
@@ -599,7 +605,7 @@ pub(super) fn check_method_sig(
         true => super::short_overrides::implements_first(cx, (def, &ps), (m, &want_ps)),
         false => None,
     };
-    let ps_ok = first.is_some() || (cx.same_tys(&ps, &want_ps) && rest_ok);
+    let ps_ok = first.is_some() || (cx.same_params(&ps, &want_ps) && rest_ok);
     if let (Some(out), true) = (shorter, ps_ok && ret_ok && is_getter == m.is_getter) {
         *out = first;
     }
@@ -628,6 +634,8 @@ pub(super) fn check_method_sig(
         } else if let Some(note) =
             crate::body::defaults::applied_default_note(cx, [(def, &ps, &want_ps); 2])
         {
+            d = d.with_note(note);
+        } else if let Some(note) = cx.mutable_param_note(&ps, &want_ps) {
             d = d.with_note(note);
         }
         cx.error(d);
@@ -720,6 +728,7 @@ fn promise_results_unify(
         }
         _ => want,
     };
+    let (have, want) = cx.result_pair(have, want);
     if have == want {
         return true;
     }
