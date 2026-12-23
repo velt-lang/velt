@@ -82,6 +82,7 @@ mod assign_target;
 mod async_context;
 mod async_fn;
 mod atomic;
+mod atomic_held;
 mod atomic_ref;
 mod atomic_str;
 mod attempt;
@@ -480,6 +481,8 @@ struct FnLower<'c, 'h> {
     /// Elements of arrays borrowed in place by the arguments being lowered when the array has
     /// no other reference: checked again just before the call (stabilize.rs).
     pending_borrows: Vec<stabilize::PendingBorrow>,
+    /// Atomics whose address waits for the other arguments of their operation (atomic_held.rs).
+    held_atomics: Vec<atomic_held::HeldAtomic>,
     /// While binding a pattern inside a counted value: owned bindings take shares (pattern.rs).
     share_binds: bool,
     /// Set by `consume_read` for the `consume` it calls: the new owner only reads the value, so

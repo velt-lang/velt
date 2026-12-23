@@ -88,6 +88,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             view_widen: false,
             retain_hops: false,
             pending_borrows: vec![],
+            held_atomics: vec![],
             share_binds: false,
             read_copy: false,
             binds_copy: false,

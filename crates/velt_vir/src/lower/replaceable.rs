@@ -81,6 +81,9 @@ pub(super) struct Scan {
     pub(super) targs: Vec<TyId>,
     /// Asked of a callee: is a value it may drop one whose drop can run a `dispose`?
     pub(super) drops: bool,
+    /// Asked whether it may free or move an `Atomic` (atomic_held.rs): `Some(true)` when it
+    /// assigns, or changes the length of, something that holds one.
+    pub(super) atomics: Option<bool>,
     /// `this` in a constructor: a write of a field of it is the field's first value.
     ctor_this: Option<hir::LocalId>,
 }
@@ -399,10 +402,13 @@ impl<'h> Cx<'h> {
         }
     }
 
-    fn scan_expr(&mut self, e: &hir::Expr, s: &mut Scan) {
+    pub(super) fn scan_expr(&mut self, e: &hir::Expr, s: &mut Scan) {
         if s.drops && !s.opaque {
             let t = self.subst(e.ty, &s.targs);
             s.opaque = self.drops_dispose(t);
+        }
+        if s.atomics == Some(false) {
+            s.atomics = Some(self.changes_atomics_holder(e, &s.targs));
         }
         match &e.kind {
             K::Assign { place, value } | K::CompoundAssign { place, value, .. } => {
@@ -461,6 +467,8 @@ impl<'h> Cx<'h> {
                     && args
                         .iter()
                         .all(|a| self.holds_text_or_number(a.ty, &s.targs)) => {}
+                // On the word of a number.
+                Callee::Intrinsic(i) if s.drops && self.number_atomic(*i, args, &s.targs) => {}
                 Callee::Intrinsic(i) => s.opaque |= !runs_nothing(*i),
                 _ => s.opaque = true,
             },
