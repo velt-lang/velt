@@ -293,6 +293,19 @@ class Own {{
   get items(): string[] {{ return this.xs; }}
   save(): void {{ own = this; }}
   count(k: number): number {{ return k > 0 ? this.count(k - 1) : this.xs.length; }}
+  // Two circles: that `back` and `next` return `xs` is known only once `down` and `pick` are.
+  down(k: number): string[] {{
+    if (k < 1) {{ return this.xs; }}
+    const r = this.back(k - 1);
+    return r.length > k ? r.slice() : [];
+  }}
+  back(k: number): string[] {{ return this.down(k); }}
+  pick(k: number): string[] {{
+    if (k < 1) {{ return this.xs; }}
+    kept = this.next(k - 1);
+    return [];
+  }}
+  next(k: number): string[] {{ return this.pick(k); }}
 }}
 function text<T>(q: T): number {{ return `${{q}}`.length; }}
 function read(o: Own): number {{ let n = 0; for (const x of o.xs) {{ n += x.length; }} return n; }}
@@ -301,7 +314,13 @@ function main() {{ f(); console.log(kept.length, own === null); }}
 "
         ))
     };
-    for b in ["kept = o.xs;", "kept = o.items;", "own = o;", "o.save();"] {
+    for b in [
+        "kept = o.xs;",
+        "kept = o.items;",
+        "own = o;",
+        "o.save();",
+        "console.log(o.pick(3).length);",
+    ] {
         assert_eq!(shares(b), 1, "{b}");
     }
     // A conversion runs the program's hooks: `Own` has none that keeps it, `Loud` below one.
@@ -319,6 +338,7 @@ function main() { f(); console.log(kept.length); }
         "console.log(o.xs.length, x);",
         "console.log(read(o));",
         "console.log(o.count(3));",
+        "console.log(o.down(3).length);",
         "console.log(o.items.length);",
         "const q = o.items; console.log(q.length);",
         "const { n } = o; console.log(n);",
