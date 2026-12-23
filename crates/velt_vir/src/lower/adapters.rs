@@ -9,7 +9,7 @@
 //! pointer points at the struct, whose one field is the wrapped interface value. A program
 //! without adapters compiles as before.
 
-use velt_sema::hir::{AdtKind, TyId, TyKind};
+use velt_sema::hir::{self, AdtKind, TyId, TyKind};
 
 use super::operand::proj;
 use super::{cint, Cx, FnLower};
@@ -33,7 +33,10 @@ impl Cx<'_> {
         let TyKind::Adt(d, _) = self.kind(ty) else {
             return false;
         };
-        let a = self.adt_def(d);
+        // Not a union, which implements a bound's interface too (velt_sema `bound_fields`).
+        let hir::Def::Adt(a) = self.hir.def(d) else {
+            return false;
+        };
         a.kind == AdtKind::Struct
             && a.name.ends_with(" adapter")
             && a.fields.len() == 1
