@@ -210,6 +210,8 @@ pub(super) struct Cx<'h> {
     pub(super) str_objects: FxHashMap<String, StaticId>,
     /// The static shapes of record literals, by their keys (record_shaped.rs).
     pub(super) shapes_made: FxHashMap<Vec<String>, StaticId>,
+    /// The words of static string boxes, by the literal (str_box.rs).
+    pub(super) str_box_words: FxHashMap<String, StaticId>,
     /// The records of the compiler's symbols (`Intrinsic::SymbolStatic`, symbols.rs).
     pub(super) symbol_records: symbols::SymbolRecords,
     /// Types whose values carry a reference count in this pass (boxing/).
