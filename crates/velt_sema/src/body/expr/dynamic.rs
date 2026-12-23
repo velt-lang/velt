@@ -667,6 +667,10 @@ impl FnCx<'_, '_> {
                 let x = read(self);
                 self.intrinsic(Intrinsic::AnyIsPromise, vec![x], b, span)
             }
+            _ if self.cx.class_of(m).is_none() => {
+                let x = read(self);
+                self.struct_test(x, m, span)?
+            }
             _ => {
                 let (class, _) = self.cx.class_of(m)?;
                 let arms = vec![
