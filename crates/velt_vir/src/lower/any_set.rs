@@ -264,8 +264,7 @@ impl FnLower<'_, '_> {
                         Some(pt) if self.cx.any_unboxable(pt) => {
                             self.refuse_kept_nothing(v, pt, false);
                             let val = self.any_set_value(v, pt);
-                            let vt = self.cx.ty(pt);
-                            let slot = Place::local(self.temp(vt));
+                            let slot = self.param_slot(pt);
                             self.store(slot.clone(), val);
                             let this = self.any_this(data, ty);
                             let any = self.cx.any_ty();
@@ -414,8 +413,7 @@ impl FnLower<'_, '_> {
         };
         self.refuse_kept_nothing(v, val, keep);
         let x = self.any_set_value(v, val);
-        let vt = self.cx.ty(val);
-        let slot = Place::local(self.temp(vt));
+        let slot = self.param_slot(val);
         self.store(slot.clone(), x);
         let kvt = self.cx.ty(k);
         let kp = self.deref_param(key, k);
@@ -643,7 +641,7 @@ impl FnLower<'_, '_> {
                 }
                 // A literal member (`"a" | "b"`, a key type known per instantiation): the value
                 // held is that one.
-                TyKind::Literal(l) => self.any_holds_literal(p, &l),
+                TyKind::Literal(l) => self.any_holds_literal_member(p, &l),
                 _ => {
                     let imp = self.cx.hir.any_impl.unwrap_or(0);
                     let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, pt));

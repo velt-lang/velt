@@ -10,6 +10,8 @@
 //! - of an object type for an object type whose fields fit in turn, both or neither optional;
 //! - an optional field of the type of the object's, which the object always has (`x?: T` of an
 //!   `x: T`);
+//! - of literals of the type of the object's (`"a" | "b"` for a `string`), or an array of them
+//!   for its array, which no write names;
 //! - an optional field the object lacks, which no write names (at least one isn't).
 //!
 //! A field of the object's type that a view can't write (`Ctx::view_writes`: one of an interface,
@@ -47,7 +49,7 @@ use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{
-    AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalDef, TyId, TyKind,
+    AdtKind, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LitValue, LocalDef, TyId, TyKind,
 };
 use crate::key_order::SPREAD_RESULT;
 use crate::object_copies::{holds_by, related};
@@ -309,6 +311,19 @@ impl Ctx<'_> {
             (false, true) if wo && !ho && self.undefined_option(want) => true,
             _ => return None,
         };
+        // Each value of the view's type is one of the object's: `"a" | "b"` of a `string`.
+        if self.holds_literals_of(h, w) {
+            return Some(match self.view_writes(have) {
+                true => Fit::Checked(None),
+                false => Fit::Read,
+            });
+        }
+        // An array of them is a view of the object's array: read, not replaced by another.
+        if let (&TyKind::Array(h), &TyKind::Array(w)) = (self.ty.kind(h), self.ty.kind(w)) {
+            if self.holds_literals_of(h, w) {
+                return Some(Fit::Unwritten(None));
+            }
+        }
         if self.one_type(h, w) {
             return optional.then_some(match self.view_writes(have) {
                 true => Fit::Checked(None),
@@ -419,7 +434,29 @@ impl Ctx<'_> {
 
     /// Is a value of type `value` one an object's field of type `have` holds as it is?
     fn takes_write(&mut self, have: TyId, value: TyId) -> bool {
-        self.one_type(have, value)
+        if self.one_type(have, value) {
+            return true;
+        }
+        let (h, v) = (self.view_core(have), self.view_core(value));
+        let nothing = v == value || self.ty.nothing_of(have) == self.ty.nothing_of(value);
+        nothing && self.holds_literals_of(h, v)
+    }
+
+    /// Is `t` a literal type, or a union of them, whose values all are of the primitive type
+    /// `of`?
+    fn holds_literals_of(&mut self, of: TyId, t: TyId) -> bool {
+        match self.union_members(t) {
+            Some(members) => members.into_iter().all(|m| self.holds_literals_of(of, m)),
+            None => matches!(
+                (self.ty.kind(of), self.ty.kind(t)),
+                (TyKind::Str, TyKind::Literal(LitValue::Str(_)))
+                    | (TyKind::Bool, TyKind::Literal(LitValue::Bool(_)))
+                    | (
+                        TyKind::Float(_) | TyKind::Int(_),
+                        TyKind::Literal(LitValue::Int(..) | LitValue::Float(..))
+                    )
+            ),
+        }
     }
 
     /// Are `a` and `b` one type once lowered, so that a value of one is a value of the other?

@@ -568,6 +568,9 @@ struct FnLower<'c, 'h> {
     /// Objects built from members around this conversion (`any_record_fill`, `any_object_fill`):
     /// a member is filled so up to `any_record::FILL_DEPTH` deep, so a type holding itself ends.
     record_fill: u32,
+    /// Converting the members of an object copied into another layout (`any_object_fill`): no
+    /// value is a union of number literals' (`any_holds_literal_member`).
+    copied_members: bool,
     /// The element of the innermost loop over a shared array its conversion may take
     /// (loop_element.rs).
     element: Option<loop_element::Element>,
