@@ -14,7 +14,7 @@
 //! heap. A path it misses leaves a copy, as without views.
 //!
 //! [`held_written`] asks the same flow which objects held as `any` a write through `any` may
-//! reach (`crate::key_order::note_dynamic_writes`).
+//! reach (`crate::key_order_writes`).
 
 mod edges;
 mod runs;

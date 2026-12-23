@@ -143,7 +143,9 @@ impl<'a> Edges<'a, '_> {
             TyKind::Tuple(xs) => xs.iter().any(|&x| self.carries(x)),
             TyKind::Dyn(..) | TyKind::Param(_) | TyKind::Op(..) => true,
             TyKind::Adt(d, args) => {
+                // A proxy holds its target.
                 args.iter().any(|&x| self.carries(x))
+                    || Some(*d) == self.cx.prelude_adt("Proxy")
                     || shape(self.cx, t).is_some_and(|s| self.shapes.contains(&s))
                     || (self.cx.adt(*d).and_then(|a| a.base)).is_some_and(|b| self.carries(b))
                     || (self.cx.enum_info(*d)).is_some_and(|e| {
@@ -156,7 +158,8 @@ impl<'a> Edges<'a, '_> {
         out
     }
 
-    /// The types of `held` a value of type `t` may be or hold.
+    /// The types of `held` a value of type `t` may be or hold, or give where it or a method of it is
+    /// called.
     fn holds(&self, t: TyId) -> Vec<u32> {
         if self.held.is_empty() {
             return vec![];
@@ -172,10 +175,15 @@ impl<'a> Edges<'a, '_> {
             }
             let kind = self.cx.ty.kind(t);
             work.extend(crate::types::contents(kind));
+            if let TyKind::Closure(f) = kind {
+                work.extend(self.fns.get(f).map(|f| f.ret));
+            }
             if let TyKind::Adt(d, _) = kind {
                 out.extend(self.held.iter().position(|h| h == d).map(|k| k as u32));
                 let fields = self.cx.adt(*d).into_iter().flat_map(|a| &a.fields);
                 work.extend(fields.map(|f| f.ty));
+                let methods = self.cx.adt(*d).into_iter().flat_map(|a| a.methods.values());
+                work.extend(methods.filter_map(|m| Some(self.fns.get(&m.def)?.ret)));
                 let variants = self.cx.enum_info(*d).into_iter().flat_map(|e| &e.variants);
                 work.extend(variants.flat_map(|v| v.payload.iter().copied()));
             }

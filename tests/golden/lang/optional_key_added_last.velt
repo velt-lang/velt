@@ -63,6 +63,34 @@ function throughReactive(): void {
   keys("reactive", s);
 }
 
+class Holder {
+  s: S = made();
+  give(): S {
+    return this.s;
+  }
+}
+
+// An object within one held as `any`, what a function called through `any` gives, and a proxy
+// without traps.
+function throughHeld(): void {
+  const field = new Holder();
+  const u: any = field;
+  u.s.b = "x";
+  keys("field", field.s);
+  const given = new Holder();
+  const v: any = given;
+  v.give().b = "x";
+  keys("method", given.s);
+  const s = made();
+  const give: any = () => s;
+  give().b = "x";
+  keys("function", s);
+  const t = made();
+  const plain: any = new Proxy(t, {});
+  plain.b = "x";
+  keys("plain proxy", t);
+}
+
 function throughView(): void {
   const s: S = { a: 1, b: "x", c: 2 };
   const v = s as unknown as { b?: string };
@@ -107,6 +135,7 @@ function throughInterface(): void {
 throughAny();
 throughProxy();
 throughReactive();
+throughHeld();
 throughView();
 throughInterface();
 // One written where it is declared keeps its place, and so does one that is there already.

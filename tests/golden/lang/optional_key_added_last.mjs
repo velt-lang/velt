@@ -60,6 +60,30 @@ function throughReactive() {
     r.in.x = 5;
     keys("reactive", s);
 }
+class Holder {
+    s = made();
+    give() {
+        return this.s;
+    }
+}
+function throughHeld() {
+    const field = new Holder();
+    const u = field;
+    u.s.b = "x";
+    keys("field", field.s);
+    const given = new Holder();
+    const v = given;
+    v.give().b = "x";
+    keys("method", given.s);
+    const s = made();
+    const give = ()=>s;
+    give().b = "x";
+    keys("function", s);
+    const t = made();
+    const plain = new Proxy(t, {});
+    plain.b = "x";
+    keys("plain proxy", t);
+}
 function throughView() {
     const s = {
         a: 1,
@@ -100,6 +124,7 @@ function throughInterface() {
 throughAny();
 throughProxy();
 throughReactive();
+throughHeld();
 throughView();
 throughInterface();
 const there = {

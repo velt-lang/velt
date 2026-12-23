@@ -9,7 +9,7 @@
 //! The order can differ between objects of one type when its literals disagree (one writes
 //! `a, b`, another `b, a`) or when code assigns one of its optional fields (`b.p = 2`, a
 //! `delete`: an absent key that becomes present goes last, so the order depends on what ran;
-//! a write through `any` counts for the types it may reach, [`note_dynamic_writes`];
+//! a write through `any` counts for the types it may reach (`crate::key_order_writes`);
 //! sema notes each such assignment as an [`OPTIONAL_WRITE`] entry). Such a type is
 //! **per-object** ([`KeyOrders::per_object`]): each object carries its own order in a hidden word
 //! lowering adds to its layout. A type that cannot carry one ([`key_orders`]' `eligible`, or more
@@ -23,7 +23,6 @@
 //! lowering then builds each such object's word from its sources' words at run time.
 
 use crate::hir::DefId;
-use crate::object_copies::Write;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// The types whose keys are listed in an order other than their declaration's: the field
@@ -243,55 +242,6 @@ pub(crate) fn may_carry_order_in(cx: &crate::ctx::Ctx, d: DefId) -> bool {
         a.kind == crate::hir::AdtKind::Struct && a.decl.is_some() && !cx.place_struct(d);
     let c_struct = a.c_struct;
     a.kind != crate::hir::AdtKind::Class && !declared_struct && !c_struct
-}
-
-/// A write that isn't an assignment of the type's own field adds an absent optional field last
-/// too: one through `any` (`u.p = 2`, `u[k] = v`, `Reflect.set` in a proxy's trap), through the
-/// type of a cast, which may be a view of the object, and through an interface. An object type
-/// with an optional field such a write may name carries its objects' own order (an
-/// [`OPTIONAL_WRITE`] entry) where the write may reach one of them: held as a dynamic value
-/// (`crate::element_flow::held_written`), or of a type that implements an interface. The order
-/// costs a word in each object. Noted once every body is checked.
-pub(crate) fn note_dynamic_writes(cx: &mut crate::ctx::Ctx) {
-    let targets = &cx.object_impls.views.targets;
-    let all = &cx.object_copies.writes;
-    let dynamic: Vec<&Write> = (all.iter())
-        .filter(|w| w.dynamic || w.ty.is_some_and(|t| targets.contains(&t)))
-        .collect();
-    let through_iface: Vec<&Write> = (all.iter())
-        .filter(|w| !w.dynamic && w.ty.is_none())
-        .collect();
-    // An empty name: a key known only at run time.
-    let names = |d: DefId, w: &Write| {
-        (cx.adt(d).into_iter().flat_map(|a| &a.fields))
-            .any(|f| f.optional && (w.name.is_empty() || w.name == f.name))
-    };
-    let written = |types: &mut dyn Iterator<Item = crate::hir::TyId>, by: &[&Write]| {
-        let mut out: Vec<DefId> = types
-            .filter_map(|t| match *cx.ty.kind(t) {
-                crate::hir::TyKind::Adt(d, _) => Some(d),
-                _ => None,
-            })
-            .filter(|&d| may_carry_order_in(cx, d) && by.iter().any(|w| names(d, w)))
-            .collect();
-        out.sort_unstable();
-        out.dedup();
-        out
-    };
-    let held = written(&mut cx.object_impls.seen.iter().copied(), &dynamic);
-    let mut found = written(&mut cx.impls.iter().map(|i| i.ty), &through_iface);
-    if !held.is_empty() {
-        let by = crate::element_flow::held_written(cx, &held, &dynamic);
-        found.extend(
-            (held.iter().zip(by))
-                .filter(|(&d, by)| by.iter().any(|w| names(d, w)))
-                .map(|(&d, _)| d),
-        );
-    }
-    let notes: Vec<_> = (found.into_iter())
-        .map(|d| (d, OPTIONAL_WRITE.to_vec()))
-        .collect();
-    cx.key_orders.extend(notes);
 }
 
 /// The object and struct types the readers of `JSON.parse<T>` build (`readJson<T>`, the
