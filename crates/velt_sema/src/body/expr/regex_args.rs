@@ -117,18 +117,18 @@ impl FnCx<'_, '_> {
     pub(super) fn any_pattern(&mut self, prop: &ast::Ident, args: &[ast::Expr]) -> bool {
         METHODS.contains(&prop.name.as_str())
             && !self.cx.scopes[self.module].is_std
-            && (args.first()).is_some_and(|a| {
-                let ty = match &strip_parens(a).kind {
-                    E::Cast { ty, .. } => {
-                        let mark = self.cx.diags.len();
-                        let t = self.resolve(ty);
-                        self.cx.diags.truncate(mark);
-                        Some(t)
-                    }
-                    _ => self.peek_ty(a),
-                };
-                ty.is_some_and(|t| self.is_any(t) || self.is_string_or_regexp(t))
-            })
+            && args.first().is_some_and(|a| self.may_be_regexp(a))
+    }
+
+    /// Is pattern `e` an `any` or a `string | RegExp`, or `c ? /b/ : "a"`?
+    fn may_be_regexp(&mut self, e: &ast::Expr) -> bool {
+        if let E::Cond { then, els, .. } = &strip_parens(e).kind {
+            return self.may_be_regexp(then)
+                || self.may_be_regexp(els)
+                || self.is_regexp_arg(then) != self.is_regexp_arg(els);
+        }
+        let ty = self.regexp_arg_ty(e);
+        ty.is_some_and(|t| self.is_any(t) || self.is_string_or_regexp(t))
     }
 
     /// Is `t` a union with `RegExp` as a member (`string | RegExp`)?
@@ -198,8 +198,8 @@ impl FnCx<'_, '_> {
         )
     }
 
-    /// Is `e` a `RegExp`: `new RegExp(…)` (a regex literal is one) or a variable or field path
-    /// of that type? Other expressions take the string method (and its type errors).
+    /// Is `e` a `RegExp` (`regexp_arg_ty`)? Other expressions take the string method (and its
+    /// type errors).
     fn is_regexp_arg(&mut self, e: &ast::Expr) -> bool {
         let ty = self.regexp_arg_ty(e);
         // A class that extends `RegExp` is one too: the hooks take it as a `RegExp`, and its
@@ -214,16 +214,32 @@ impl FnCx<'_, '_> {
         false
     }
 
-    /// The type of `e`, a possible regex argument, without checking it: the class of
-    /// `new C(…)`, else what `peek_ty` finds.
+    /// The type of `e`, a possible regex argument, without keeping a check of it: the class of
+    /// `new C(…)`, a cast's type, both branches' of `c ? /a/ : /b/`, else what `peek_ty` finds.
+    /// The type of a call, an element, `a ?? b` or `x!` is asked with a remembered trial, so
+    /// patterns nested in each other are not checked again per level (not in std, whose own
+    /// patterns are variables or literals).
     pub(super) fn regexp_arg_ty(&mut self, e: &ast::Expr) -> Option<TyId> {
-        match &strip_parens(e).kind {
-            E::New { class, .. } => {
+        let e = strip_parens(e);
+        match &e.kind {
+            E::New { class: ty, .. } | E::Cast { ty, .. } => {
                 let mark = self.cx.diags.len();
-                let t = self.resolve(class);
+                let t = self.resolve(ty);
                 self.cx.diags.truncate(mark);
                 Some(t)
             }
+            E::Cond { then, els, .. } if self.is_regexp_arg(then) && self.is_regexp_arg(els) => {
+                self.regexp_arg_ty(then)
+            }
+            E::Call { .. }
+            | E::Index { .. }
+            | E::Member { .. }
+            | E::NonNull(_)
+            | E::Await(_)
+            | E::Binary {
+                op: ast::BinaryOp::Nullish | ast::BinaryOp::Or | ast::BinaryOp::And,
+                ..
+            } if !is_path(e) && !self.cx.scopes[self.module].is_std => self.remembered_type(e),
             _ => self.peek_ty(e),
         }
     }

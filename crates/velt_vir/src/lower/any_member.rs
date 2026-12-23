@@ -237,9 +237,8 @@ impl FnLower<'_, '_> {
         self.any_box_with(v, t, out, false);
     }
 
-    /// `any_box_into`; `std_result`: an absent `T | null` is JavaScript's `undefined`: the
-    /// result of a standard library function (`Map.get`, `find`, as sema does) or a left-out
-    /// optional field.
+    /// `any_box_into`; `std_result`: an absent `T | null` is JavaScript's `undefined`: a
+    /// left-out optional field, or the result of a `Proxy` trap's helper.
     pub(super) fn any_box_with(&mut self, v: Operand, t: TyId, out: &Place, std_result: bool) {
         self.any_box_declared(v, t, out, std_result, None);
     }
