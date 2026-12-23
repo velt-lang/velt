@@ -10,12 +10,12 @@
 //! (`type Json = … | Json[]`), spelled `^` inside itself. Unions tie-break on the interned id in
 //! those cases only.
 //!
-//! An object type or a union in another type is spelled once and written there in full up to
-//! [`LONG`] bytes: of a longer one its start and a hash, or types that mention each other
-//! several times would double the text at each step (#5605). A part that reaches a union around it
-//! is spelled for its place only, and union aliases that name each other have no other parts
-//! (#5837): a type of more than [`FULL`] parts, counted as if all were written in full, is
-//! spelled with the number of the first mention where an object type or a union is met again.
+//! A type is written in another in full up to [`LONG`] bytes: of a longer one its start and a
+//! hash, and it is spelled once, or types that mention each other several times would double the
+//! text at each step (#5605, #5657). One that reaches a union around it is spelled for its place
+//! only, and union aliases that name each other have no other parts (#5837): a type of more than
+//! [`FULL`] parts, counted as if all were written in full, is spelled with the number of the first
+//! mention where a part of it is met again.
 
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
@@ -29,8 +29,7 @@ use crate::hir::{DefId, FloatTy, IntTy, LitValue, Nothing, TyId, TyKind};
 /// The longest spelling of a part written in full, in bytes.
 const LONG: usize = 200;
 
-/// The most parts a type has whose object types and unions are each spelled where they are
-/// mentioned.
+/// The most parts a type has whose parts are each spelled where they are mentioned.
 const FULL: u32 = 2_000;
 
 /// The unions being spelled, so one that reaches itself is `^` inside itself.
@@ -45,7 +44,7 @@ struct Around {
     /// The parts met so far. One spelled before counts as many as it has, so the spelling
     /// doesn't depend on what was spelled first.
     parts: u32,
-    /// The object types and unions met so far, by the order they came in, when one met again is
+    /// The parts of several parts met so far, by the order they came in, when one met again is
     /// written as its number.
     met: Option<FxHashMap<TyId, usize>>,
 }
@@ -83,7 +82,68 @@ impl Ctx<'_> {
         k
     }
 
+    /// Appends the spelling of `t` as a part of another type: a long one is shortened.
     fn canon_into(&self, t: TyId, out: &mut String, around: &mut Around) {
+        around.parts = around.parts.saturating_add(1);
+        if around.too_long() {
+            return;
+        }
+        let structural = match self.ty.kind(t) {
+            TyKind::Adt(d, _) => match self.info.get(d.0 as usize) {
+                Some(DefInfo::Adt(a)) => a.kind == crate::hir::AdtKind::Anon,
+                Some(DefInfo::Enum(e)) => e.is_union,
+                _ => false,
+            },
+            TyKind::Tuple(_)
+            | TyKind::FnPtr { .. }
+            | TyKind::Map(..)
+            | TyKind::Result(..)
+            | TyKind::Promise(..)
+            | TyKind::Dyn(..)
+            | TyKind::Op(..) => false,
+            // One part at most, which is short itself.
+            _ => return self.canon_whole(t, out, around),
+        };
+        if let Some(met) = &mut around.met {
+            let next = met.len();
+            match met.entry(t) {
+                Entry::Occupied(n) => return out.push_str(&format!("~{}", n.get())),
+                Entry::Vacant(v) => v.insert(next),
+            };
+            return self.canon_whole(t, out, around);
+        }
+        if let Some((k, parts)) = self.canon_parts.borrow().get(&t) {
+            around.parts = around.parts.saturating_add(*parts);
+            return out.push_str(k);
+        }
+        let before = around.parts;
+        let outer = around.reached.take();
+        let at = out.len();
+        self.canon_whole(t, out, around);
+        // One with a `^` for a union around it is spelled for this place only.
+        let open = around.reached.filter(|&at| at < around.unions.len());
+        around.reached = match (outer, open) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        if open.is_some() || around.unfinished || around.too_long() {
+            return;
+        }
+        let long = out.len() - at > LONG;
+        if long {
+            let hash = fnv128(&out[at..]);
+            let end = (at..=at + LONG).rev().find(|&i| out.is_char_boundary(i));
+            out.truncate(end.unwrap_or(at));
+            out.push_str(&format!("#{hash:032x}"));
+        }
+        // A short one is as quickly spelled again, but for an object type's or a union's lookups.
+        if long || structural {
+            let part = (out[at..].into(), around.parts - before);
+            self.canon_parts.borrow_mut().insert(t, part);
+        }
+    }
+
+    fn canon_whole(&self, t: TyId, out: &mut String, around: &mut Around) {
         let list = |s: &Self, ts: &[TyId], out: &mut String, around: &mut Around| {
             out.push('<');
             for (i, t) in ts.iter().enumerate() {
@@ -94,10 +154,6 @@ impl Ctx<'_> {
             }
             out.push('>');
         };
-        around.parts = around.parts.saturating_add(1);
-        if around.too_long() {
-            return;
-        }
         match self.ty.kind(t) {
             // The built-in types first (`!` sorts before every other spelling), in the order
             // `Types::new` makes them, so a union of them reads as it always has: `boolean |
@@ -177,57 +233,8 @@ impl Ctx<'_> {
                 out.push_str(&format!("op {op:?}"));
                 list(self, args, out, around);
             }
-            TyKind::Adt(d, args) => self.canon_part(t, *d, args, out, around),
+            TyKind::Adt(d, args) => self.canon_adt(*d, args, out, around),
         }
-    }
-
-    /// The definition `t` (`d<args>`) as [`Self::canon_adt`] spells it, an object type or a union
-    /// once: a long one as its start and a hash.
-    fn canon_part(&self, t: TyId, d: DefId, args: &[TyId], out: &mut String, around: &mut Around) {
-        let structural = match self.info.get(d.0 as usize) {
-            Some(DefInfo::Adt(a)) => a.kind == crate::hir::AdtKind::Anon,
-            Some(DefInfo::Enum(e)) => e.is_union,
-            _ => false,
-        };
-        if !structural {
-            return self.canon_adt(d, args, out, around);
-        }
-        if let Some(met) = &mut around.met {
-            let next = met.len();
-            match met.entry(t) {
-                Entry::Occupied(n) => return out.push_str(&format!("~{}", n.get())),
-                Entry::Vacant(v) => v.insert(next),
-            };
-            return self.canon_adt(d, args, out, around);
-        }
-        if let Some((k, parts)) = self.canon_parts.borrow().get(&t) {
-            around.parts = around.parts.saturating_add(*parts);
-            return out.push_str(k);
-        }
-        let before = around.parts;
-        let outer = around.reached.take();
-        let mut text = String::new();
-        self.canon_adt(d, args, &mut text, around);
-        // One with a `^` for a union around it is spelled for this place only.
-        let open = around.reached.filter(|&at| at < around.unions.len());
-        around.reached = match (outer, open) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
-        if open.is_some() || around.unfinished || around.too_long() {
-            return out.push_str(&text);
-        }
-        if text.len() > LONG {
-            let hash = fnv128(&text);
-            let start = (0..=LONG).rev().find(|&i| text.is_char_boundary(i));
-            text.truncate(start.unwrap_or(0));
-            text.push_str(&format!("#{hash:032x}"));
-        }
-        out.push_str(&text);
-        let parts = around.parts - before;
-        self.canon_parts
-            .borrow_mut()
-            .insert(t, (text.into(), parts));
     }
 
     fn canon_adt(&self, d: DefId, args: &[TyId], out: &mut String, around: &mut Around) {

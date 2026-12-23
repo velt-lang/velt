@@ -57,9 +57,7 @@ impl Types {
     /// Does `t` mention a tuple with an array rest?
     pub(crate) fn mentions_array_rest(&self, t: TyId) -> bool {
         !self.array_rests.is_empty()
-            && (self.array_rests.contains_key(&t)
-                || (crate::types::children(self.kind(t)).into_iter())
-                    .any(|c| self.mentions_array_rest(c)))
+            && self.any_in(t, &mut |x, _| self.array_rests.contains_key(&x))
     }
 
     /// `t`, a tuple with an array rest, with each type in it mapped by `f`; `None` for another

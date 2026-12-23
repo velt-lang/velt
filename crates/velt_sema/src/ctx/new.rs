@@ -250,6 +250,7 @@ impl<'m> Ctx<'m> {
             adt_defs: Default::default(),
             symbol_keys: Default::default(),
             matching_context: false,
+            match_walk: Default::default(),
             checking: vec![],
             ret_checks: vec![],
             rec: Default::default(),
