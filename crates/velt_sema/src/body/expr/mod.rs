@@ -102,6 +102,7 @@ mod dynamic_discriminants;
 mod dynamic_enum;
 mod dynamic_fill;
 pub(crate) mod dynamic_fn_views;
+mod dynamic_in;
 mod dynamic_member;
 mod dynamic_members;
 mod dynamic_narrow;

@@ -377,7 +377,8 @@ impl Glue {
             Glue::AnySet | Glue::AnyTrySet => (vec![Ptr, Ptr, Ptr], U8),
             Glue::ViewSetSlow => (vec![Ptr, Ptr, Ptr, Ptr, I32], Unit),
             Glue::AnySetIndex => (vec![Ptr, F64, Ptr], U8),
-            Glue::AnyHas | Glue::AnyDelete | Glue::AnyMember | Glue::AnyKeys | Glue::AnyAwait => {
+            Glue::AnyHas => (vec![Ptr, Ptr, Ptr], U8),
+            Glue::AnyDelete | Glue::AnyMember | Glue::AnyKeys | Glue::AnyAwait => {
                 (vec![Ptr, Ptr], U8)
             }
             Glue::AnyReflect => (vec![Ptr, U64, U64, Ptr, Ptr], U64),
@@ -466,7 +467,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             Glue::AnySet | Glue::AnySetIndex | Glue::AnyTrySet => lw.any_set_glue(g, &args, ty),
             Glue::ViewSetSlow => lw.view_set_slow_body(&args, ty),
-            Glue::AnyHas => lw.any_has_glue(args[0], args[1], ty),
+            Glue::AnyHas => lw.any_has_glue((args[0], args[1], args[2]), ty),
             Glue::AnyDelete => lw.any_delete_glue(args[0], args[1], ty),
             Glue::AnyMember => lw.any_kept_member_glue(args[0], args[1], ty),
             Glue::AnyAwait => lw.any_await_glue(args[0], args[1], ty),

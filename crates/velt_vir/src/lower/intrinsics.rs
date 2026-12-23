@@ -575,7 +575,8 @@ impl FnLower<'_, '_> {
             }
             (I::AnySet, [o, k, v]) => self.any_set(o, k, v, false),
             (I::AnySetIndex, [o, i, v]) => self.any_set(o, i, v, true),
-            (I::AnyHas, [o, k]) => self.any_has(o, k),
+            (I::AnyHas, [o, k]) => self.any_has(o, k, None),
+            (I::AnyHas, [o, k, kind]) => self.any_has(o, k, Some(kind)),
             (I::AnyDelete, [o, k]) => self.any_delete(o, k),
             (I::AnyPromise, [x]) => self.any_promise(x, ty),
             (I::AnyIsPromise, [x]) => self.any_is_promise(x),
