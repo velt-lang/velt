@@ -76,9 +76,10 @@ async function main() {
   let n = 1;
   const bump = (): number => ++n;
   console.log([n, bump(), n, "x"].join(), [await later("w"), "m", await later("z")].join(" "));
-  const inside: any = { text: "old", toString: () => inside.text };
+  let text = "old";
+  const inside: any = { toString: () => text };
   const change = (): string => {
-    inside.text = "new";
+    text = "new";
     return "changed";
   };
   console.log([inside, change()].join(" "));

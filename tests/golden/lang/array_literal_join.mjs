@@ -179,12 +179,12 @@ async function main() {
         "m",
         await later("z")
     ].join(" "));
+    let text = "old";
     const inside = {
-        text: "old",
-        toString: ()=>inside.text
+        toString: ()=>text
     };
     const change = ()=>{
-        inside.text = "new";
+        text = "new";
         return "changed";
     };
     console.log([
