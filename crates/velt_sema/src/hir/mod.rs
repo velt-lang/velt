@@ -43,6 +43,7 @@ mod numeric;
 mod object_views;
 mod ops;
 mod pattern;
+pub mod spread_lit;
 mod stmt;
 mod table;
 mod ty_op;
@@ -741,6 +742,8 @@ pub enum ExprKind {
         /// Whether the literal converts an object to another object type by copying its
         /// fields (hir_encodings.md "Object conversions").
         converted: Conversion,
+        /// What only a spread literal (`{ ...a, k: v }`) has. Additive (#5565).
+        spread: Option<Box<spread_lit::SpreadLit>>,
     },
     Variant {
         def: DefId,

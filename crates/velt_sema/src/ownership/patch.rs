@@ -52,8 +52,10 @@ pub(super) fn patch_calls(
                 // escapes (`super::kept_fns`).
                 let generic = super::kept_fns::generic_param_args(cx, callee, args);
                 for (a, g) in args.iter().zip(&generic) {
-                    if let (Some(def), true) = (super::fn_values::literal_arg(a), *g) {
-                        changed |= super::fn_values::escape_closure(cx, def);
+                    if *g {
+                        for def in super::fn_values::made_of(a) {
+                            changed |= super::fn_values::escape_closure(cx, def);
+                        }
                     }
                 }
                 if super::kept_fns::may_keep_args(cx, callee, args) {
@@ -193,7 +195,7 @@ fn escape_literal_args(
         if k < 64 && lent & (1 << k) != 0 {
             continue;
         }
-        if let Some(def) = super::fn_values::literal_arg(a) {
+        for def in super::fn_values::made_of(a) {
             let forwards = match &cx.defs[def.0 as usize] {
                 Some(Def::Fn(c)) => c.captures.iter().any(|cap| borrowed.contains(&cap.outer)),
                 _ => false,

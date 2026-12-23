@@ -255,7 +255,11 @@ impl FnLower<'_, '_> {
                 converted: c @ (hir::Conversion::Copy | hir::Conversion::ProxyOnly),
                 ..
             } => self.converted_lit(e.ty, fields, *c == hir::Conversion::ProxyOnly),
-            K::AdtLit { fields, .. } => self.adt_lit(e.ty, fields, Some(e.span)),
+            K::AdtLit { fields, spread, .. } => self.adt_lit(
+                e.ty,
+                fields,
+                Some((e.span, spread.as_ref().map_or(&[][..], |s| &s.sources))),
+            ),
             K::Variant { variant, args, .. } => self.variant(e.ty, *variant, args),
             K::ArrayLit(es) => self.array_lit(es, e.ty),
             // Evaluated as the `ArrayLit` it stands for (a module constant read where it is not
@@ -465,6 +469,15 @@ impl FnLower<'_, '_> {
             } => {
                 let t = self.sub(args.first()?.ty);
                 Some(self.cx.holds_dynamic_or_class(t))
+            }
+            // `recordShapedIs` outside the shaped types (record_shaped.rs): their records are
+            // never shaped, and the shaped paths are not lowered.
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::RecordShapedIs),
+                args,
+            } => {
+                let t = self.sub(args.first()?.ty);
+                (!self.cx.record_shaped(t)).then_some(false)
             }
             hir::ExprKind::Unary {
                 op: hir::UnOp::Not,
