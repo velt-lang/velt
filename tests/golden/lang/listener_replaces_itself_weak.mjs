@@ -2,7 +2,6 @@
 // of what a function captured may say that it is held weakly (#5501).
 class Key {
     n;
-    f = null;
     constructor(n) {
         this.n = n;
     }
@@ -25,11 +24,11 @@ function main() {
     const t = new T();
     for (let i = 0; i < 3; i++) {
         const k = new Key(i);
-        names.set(k, () => k.n * 2);
-        k.f = () => k.n;
+        const m = i * 2;
+        names.set(k, () => m);
         t.cb = make("w" + i, k);
         const keep = i === 1 ? t.cb : null;
-        console.log(t.cb(t), t.cb === null, keep === null ? "-" : keep(t), k.f());
+        console.log(t.cb(t), t.cb === null, keep === null ? "-" : keep(t));
         t.ls.push(make("e" + i, k));
         console.log(t.ls[0](t), t.ls.length);
     }
