@@ -161,7 +161,8 @@ pub enum Intrinsic {
     /// or assigned to one (`delete o.a`): the field is absent (`null`, its presence flag clear)
     FieldAbsent,
     /// `(field: borrow T | null) -> bool`, `field` a `Field` place of a `presence` field: whether
-    /// it is present (written, or given in the literal that made the object)
+    /// it is present (written, or given in the literal that made the object). Of a required field
+    /// of a spread's source (`crate::spread_sources`): whether a proxy has the key.
     FieldPresent,
     /// `(v: T) -> T`, `T` in `Program::freezable` or an array type (#3513): `Object.freeze(v)` of
     /// a value made before, `v` with its frozen mark set (rt_abi.md `RC_FROZEN`): its type's
