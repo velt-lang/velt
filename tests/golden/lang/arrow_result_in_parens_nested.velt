@@ -1,0 +1,62 @@
+// More places an arrow's result type is in parentheses (#5524): beside `|`, in a function
+// type, a type predicate, a method, a cast and a conditional. The parentheses are the test (the
+// formatter drops the ones that change nothing).
+const h1 = (): string | (number[]) => [1];
+const h2 = (): (xs: string[]) => (string[]) => (xs) => xs;
+const h3 = (): Array<string[]> => [["q"]];
+const h5 = (): ({ a: string[] }) => ({ a: ["z"] });
+const h7 = (x: unknown): x is (string[]) => Array.isArray(x);
+const h8 = <T extends object>(x: T): (T | { b: number }) => x;
+const h9 = async <T>(x: T): Promise<T | null> => x;
+const k1 = (): (readonly string[]) => ["r"];
+const k2 = (): ("a" | "b") => "a";
+const k3 = (): (keyof { u: 1 }) => "u";
+const k4 = (): (undefined | (() => number[])) => () => [4];
+const k5 = ({ a }: { a: number }): (number | null) => a;
+const k6 = ([a]: number[]): ((n: number) => boolean | null) => (n) => n === a;
+const k7 = (): (() => () => string) => () => () => "deep";
+const k8 = (f: () => string[]): (string[]) => f();
+type T1 = () => string[];
+type T2 = (f: (n: number) => string | null) => (number[]);
+const t1: T1 = () => ["t1"];
+const t2: T2 = (f) => [f(1)!.length];
+
+class K {
+  m: () => string[] = (): (string[]) => ["m"];
+  static s: (n: number) => number | undefined = (n: number): (number | undefined) => n;
+}
+
+const o = {
+  p: (): (string[]) => ["op"],
+  q(): string[] {
+    return ["oq"];
+  },
+};
+const flag = [1].length === 1;
+const c1 = flag ? (): (string[]) => ["c1"] : (): (string[]) => ["c2"];
+const c2 = flag ? h1() : (h2);
+const v = 3;
+const c3 = !flag ? (v) : ((w: number): (number[]) => [w])(v);
+
+function apply<T>(f: () => T): T {
+  return f();
+}
+
+console.log(h1(), h2()(["2"]), h3(), h5(), h7(["x"]), h7(1), "b" in h8({ z: 1 }));
+console.log(
+  k1(),
+  k2(),
+  k3(),
+  k4()!(),
+  k5({ a: 5 }),
+  k6([6])(6),
+  k7()()(),
+  k8(() => ["k8"]),
+  t1(),
+  t2(() => "abc"),
+);
+console.log(new K().m(), K.s(2), o.p(), o.q(), c1(), c3, apply((): (string[]) => ["ap"]));
+h9(1).then((x): (number | null) => {
+  console.log(x);
+  return x;
+});

@@ -99,3 +99,40 @@ fn chains_of_literals_with_accessors_are_checked_once() {
         }
     }
 }
+
+/// `n` functions that each return a literal with an accessor and `n` interfaces, each cast to
+/// once, with member names of their own.
+fn casts(n: usize) -> String {
+    let unit = |i: usize| {
+        format!(
+            "interface I{i} {{\n  readonly v{i}: number;\n  name{i}: string;\n  \
+             m{i}<R>(f: (x: number) => R): R;\n}}\n\
+             function mk{i}(): any {{\n  const name: any = \"n{i}\";\n  \
+             return {{ get v{i}() {{ return name; }}, name{i}: name, \
+             m{i}(f: any): any {{ return f({i}); }} }};\n}}\n"
+        )
+    };
+    let uses = |i: usize| format!("  t += (mk{i}() as I{i}).m{i}((x) => x + 1);\n");
+    let units: String = (0..n).map(unit).collect();
+    let uses: String = (0..n).map(uses).collect();
+    format!("{units}function main() {{\n  let t = 0;\n{uses}  console.log(t);\n}}\n")
+}
+
+/// A literal gets the functions that make it an interface only for those whose member names it
+/// has: some for each literal, not for each pair of a literal and an interface.
+#[test]
+fn literals_get_functions_only_for_the_interfaces_they_may_be() {
+    let _serial = serial();
+    let made = |n: usize| {
+        let loaded = load_src(&casts(n));
+        let start = check_work().literal_slots;
+        let (program, diags) = loaded.check();
+        assert!(program.is_some(), "{}", loaded.render(&diags));
+        let made = check_work().literal_slots - start;
+        eprintln!("{n} literals, {n} interfaces: {made} functions made");
+        made
+    };
+    let few = made(20);
+    assert!(few > 0, "a literal becomes an interface through functions");
+    assert_eq!(made(160), 8 * few);
+}
