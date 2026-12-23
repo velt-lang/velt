@@ -218,6 +218,9 @@ impl Ctx<'_> {
         if let Some(e) = self.array_rest_key(t, k, key.span) {
             return e;
         }
+        if let Some(f) = self.class_member_type(t, k) {
+            return f;
+        }
         let op = "an indexed access type";
         let written = match &object.kind {
             ast::TypeExprKind::Named { path, .. } if path.len() == 1 => Some(path[0].name.clone()),
@@ -511,6 +514,33 @@ impl Ctx<'_> {
             self.error(d);
         }
         ok.then_some(keys)
+    }
+}
+
+impl Ctx<'_> {
+    /// The type of the `private` field (not a `#name`) or the getter of class type `t` that key
+    /// type `k` names: an indexed access type reaches those too, as in TypeScript.
+    fn class_member_type(&mut self, t: TyId, k: TyId) -> Option<TyId> {
+        let TyKind::Literal(LitValue::Str(name)) = self.ty.kind(k).clone() else {
+            return None;
+        };
+        let TyKind::Adt(d, args) = self.ty.kind(t).clone() else {
+            return None;
+        };
+        self.class_of(t).filter(|_| !name.starts_with('#'))?;
+        let fields = self.fields_now(d).ok()?;
+        let private = (fields.into_iter()).find(|(f, public)| !public && f.name == name);
+        let Some((f, _)) = private else {
+            let found = crate::collect::lookup_method(self, d, &args, &name)?;
+            let get = self.fn_info(found.def());
+            let ret = Some(get.ret).filter(|r| get.is_getter && *r != self.ty.error)?;
+            return Some(self.subst(ret, &found.owner_args()));
+        };
+        let ty = self.subst(f.ty, &args);
+        Some(match f.optional {
+            true => self.ty.option_of(ty, crate::hir::Nothing::Undefined),
+            false => ty,
+        })
     }
 }
 
