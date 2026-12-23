@@ -15,9 +15,13 @@
 mod comments;
 mod doc;
 mod print;
+mod safety;
 mod source;
 
 use velt_common::{Diagnostic, Diagnostics, FileId, Span};
+use velt_syntax::ast::Module;
+
+use safety::KeptLine;
 
 pub use comments::count as count_comments;
 
@@ -28,9 +32,15 @@ pub const MAX_WIDTH: usize = 100;
 /// which the AST does not keep yet.
 pub const NO_THIS_PARAMS: &str = "`velt fmt` does not format files with `this` parameters yet";
 
+/// The message of the error [`format_source`] returns when it finds no layout that keeps a
+/// piece of unsafe code on the line after its `// SAFETY:` comment.
+pub const SAFETY_LINE: &str =
+    "`velt fmt` can't keep this unsafe code on the line after its `// SAFETY:` comment";
+
 /// Formats one source file. Returns the parse diagnostics instead if the file does not parse,
 /// or a [`NO_THIS_PARAMS`] error if it has a `this: T` parameter (diagnostic spans refer to
-/// `FileId(0)`).
+/// `FileId(0)`), or a [`SAFETY_LINE`] one. Unsafe code with a safety comment keeps it: the
+/// formatted program compiles exactly when `src` does.
 pub fn format_source(src: &str) -> Result<String, Diagnostics> {
     // Unpacked: every element of an array literal is printed as written.
     let (module, diags) = velt_syntax::parse_file_unpacked(FileId(0), src);
@@ -45,12 +55,50 @@ pub fn format_source(src: &str) -> Result<String, Diagnostics> {
         }
     }
     // The module moves to the printing thread so that its (recursive) drop happens there too.
-    let out = on_big_stack(move || {
-        let mut printer = print::Printer::new(src);
-        let doc = printer.module(&module);
-        doc::render(&doc, MAX_WIDTH)
-    });
+    let out = on_big_stack(move || print_module(module, src)).map_err(|line| {
+        let at = Span::new(FileId(0), line.last, line.last + "unsafe".len() as u32);
+        vec![Diagnostic::error(SAFETY_LINE, at)
+            .with_note("give the `unsafe` a variable of its own; the file is left as written")]
+    })?;
     Ok(if uses_crlf(src) { to_crlf(&out) } else { out })
+}
+
+/// How often a file with kept lines is printed again: what such a line pulls up to it is laid out
+/// as part of it only once it is there (more unsafe code, a comment).
+const KEPT_PASSES: usize = 6;
+
+/// `module`, the parse of `src`, printed; the first line that can't be kept if there is one.
+fn print_module(module: Module, src: &str) -> Result<String, KeptLine> {
+    let (mut out, kept) = print_once(&module, src)?;
+    let Some(first) = kept else {
+        return Ok(out);
+    };
+    for _ in 0..KEPT_PASSES {
+        let (module, _) = velt_syntax::parse_file_unpacked(FileId(0), &out);
+        let (again, _) = print_once(&module, &out).map_err(|_| first)?;
+        if again == out {
+            break;
+        }
+        out = again;
+    }
+    Ok(out)
+}
+
+/// One pass of [`print_module`], with the first of the lines the usual layout would break, which
+/// are kept.
+fn print_once(module: &Module, src: &str) -> Result<(String, Option<KeptLine>), KeptLine> {
+    let doc = print::Printer::new(src, vec![]).module(module);
+    let out = doc::render(&doc, MAX_WIDTH);
+    let lost = safety::lost(module, src, &out);
+    let Some(first) = lost.first().copied() else {
+        return Ok((out, None));
+    };
+    let doc = print::Printer::new(src, lost).module(module);
+    let kept = doc::keep_lines(&doc).map(|doc| doc::render(&doc, MAX_WIDTH));
+    match kept {
+        Some(out) if safety::lost(module, src, &out).is_empty() => Ok((out, Some(first))),
+        _ => Err(first),
+    }
 }
 
 /// Stack for printing. Printing recurses along the AST, which can be deep (the parser bounds
@@ -58,7 +106,7 @@ pub fn format_source(src: &str) -> Result<String, Diagnostics> {
 /// thread whose stack is reserved, not committed, until used.
 const PRINTER_STACK_BYTES: usize = 256 << 20;
 
-fn on_big_stack(f: impl FnOnce() -> String + Send) -> String {
+fn on_big_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
     std::thread::scope(|s| {
         let spawned = std::thread::Builder::new()
             .name("velt-fmt".into())

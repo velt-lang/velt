@@ -1,0 +1,50 @@
+// Function members of a type that is also a record: one that may be `null` is called after a
+// check, and reading one that isn't there throws an error the program can catch.
+type Handlers = {
+  f: ((x: number) => number) | null;
+  g: ((x: number, y?: string) => string) | undefined;
+  n: number | null;
+} & Record<string, unknown>;
+const h: Handlers = { f: (x) => x - 1, g: (x, y) => `${x}${y ?? "-"}`, n: 4 };
+if (h.n !== null) {
+  console.log(h.n + 1);
+}
+if (h.f !== null) {
+  console.log(h.f(4));
+}
+if (h.g) {
+  console.log(h.g(1), h.g(2, "b"));
+}
+console.log(h.f ? h.f(10) : "none", h.f?.(3));
+const none: Handlers = { f: null, g: undefined, n: null };
+console.log(none.f ? none.f(1) : "none", none.g ? none.g(1) : "none", none.f?.(1) == null);
+
+function call(o: Handlers, x: number): number {
+  if (o.f === null) {
+    return -1;
+  }
+  return o.f(x) + (o.g !== undefined ? o.g(x).length : 0);
+}
+
+console.log(call(h, 5), call(none, 5));
+
+type Named = { run: (x: number) => number; name: string } & Record<string, unknown>;
+const values: Record<string, unknown> = { name: "values", other: 1 };
+
+function run(r: Record<string, unknown>): string {
+  try {
+    const o = r as Named;
+    const run = o.run;
+    return `${o.name} ${run(2)}`;
+  } catch (e) {
+    return (e as Error).name;
+  }
+}
+
+console.log(run(values));
+values["run"] = (x: number) => x * 10;
+console.log(run(values), run({ name: "short", run: () => 5 }));
+values["run"] = "text";
+console.log(run(values));
+const named = { name: "same", run: (x: number) => x } as Named;
+console.log(named.run === named.run, named.run(3));

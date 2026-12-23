@@ -98,6 +98,10 @@ pub(crate) fn value_entry(cx: &mut Ctx, def: DefId, ret: TyId) -> DefId {
     if let Some(&e) = cx.value_entries.get(&def) {
         return e;
     }
+    crate::body::recheck::made_once(cx, |cx| make_value_entry(cx, def, ret))
+}
+
+fn make_value_entry(cx: &mut Ctx, def: DefId, ret: TyId) -> DefId {
     // Its defaults may not be checked yet: a module constant's initializer is checked early.
     crate::body::defaults::param_defaults(cx, def);
     let filled = filled_params(cx, def);
