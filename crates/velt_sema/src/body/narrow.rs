@@ -25,6 +25,9 @@ pub(crate) enum Fact {
     /// with both excluded it is narrowed as by `NonNull`. `Nothing::Both`: a value cast to a
     /// type without them was assigned to it (`FnCx::cast_narrowed`).
     Excludes(LocalId, Nothing),
+    /// The union local's `boolean` member is not this value (`x !== true`); with both excluded
+    /// that member is.
+    NotBool(LocalId, bool),
     /// The union local (or, for `U | null`, its payload when not null) is one of these variants.
     Members(LocalId, Vec<u32>),
     /// The class or interface local (or the union member it is narrowed to) holds an instance
@@ -41,6 +44,7 @@ impl Fact {
         match self {
             Fact::NonNull(l)
             | Fact::Excludes(l, _)
+            | Fact::NotBool(l, _)
             | Fact::Members(l, _)
             | Fact::Class(l, _)
             | Fact::Literals(l, _) => *l,
@@ -200,7 +204,8 @@ impl FnCx<'_, '_> {
                 | Fact::Members(l, _)
                 | Fact::Class(l, _)
                 | Fact::Literals(l, _)
-                | Fact::Excludes(l, _) => l,
+                | Fact::Excludes(l, _)
+                | Fact::NotBool(l, _) => l,
             };
             !gone.contains(l)
         });
@@ -347,6 +352,10 @@ impl FnCx<'_, '_> {
                 _ => (vec![], vec![]),
             };
         };
+        let bool_lit = match lit.lit {
+            ast::Lit::Bool(b) => Some(b),
+            _ => None,
+        };
         let numbers = self.number_lit_members(u, &lit).filter(|f| !f.is_empty());
         let enums = self.enum_lit_members(u, &lit);
         let mut f = vec![];
@@ -360,6 +369,8 @@ impl FnCx<'_, '_> {
                     if self.cx.lit_value(m).is_some() {
                         let n = self.cx.union_members(u).map_or(0, |ms| ms.len() as u32);
                         f.push(Fact::Members(l, (0..n).filter(|w| *w != v).collect()));
+                    } else if let (true, Some(b)) = (m == self.cx.ty.bool_, bool_lit) {
+                        f.push(Fact::NotBool(l, b));
                     }
                     vec![v]
                 }
