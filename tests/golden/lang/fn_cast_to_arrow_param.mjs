@@ -39,4 +39,60 @@ async function main() {
         }
     }
 }
-main();
+let held = (h)=>h;
+const second = held;
+const o = {
+    wr: (h)=>h,
+    a: {
+        wr: (h)=>h
+    }
+};
+const os = [
+    (h)=>h
+];
+const make = ()=>(h)=>h;
+const { taken } = {
+    taken: (h)=>h
+};
+const m = new Map([
+    [
+        "a",
+        (h)=>h
+    ]
+]);
+class Holder {
+    h;
+    constructor(h){
+        this.h = h;
+    }
+}
+async function attempt(name, f) {
+    try {
+        console.log(name, await f());
+    } catch (e) {
+        console.log(name, "caught", e.message);
+    }
+}
+async function holders() {
+    for (const n of [
+        1,
+        2
+    ]){
+        await attempt("let", ()=>held(fn)(n));
+        await attempt("second", ()=>second(k)(n));
+        await attempt("field", ()=>o.wr(fn)(n));
+        await attempt("deep", ()=>o.a.wr(k)(n));
+        await attempt("element", ()=>os[0](fn)(n));
+        await attempt("result", ()=>make()(k)(n));
+        await attempt("pattern", ()=>taken(fn)(n));
+        await attempt("map", ()=>m.get("a")(k)(n));
+        await attempt("here", ()=>((h)=>h)(k)(n));
+        await attempt("constructor", ()=>new Holder(fn).h(n));
+        await attempt("then", ()=>Promise.resolve(n).then(k));
+    }
+}
+async function all() {
+    await main();
+    await holders();
+}
+all();

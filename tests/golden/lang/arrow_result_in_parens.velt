@@ -1,0 +1,39 @@
+// An arrow function whose result type is in parentheses (#5524): the `=>` after them is the
+// arrow's own, as TypeScript decides it, unless they are a function type's parameters.
+const g = (): (string[]) => ["a"];
+console.log(g());
+const a1 = (): (string | null) => null;
+const a2 = (): (() => number) => () => 1;
+const a3 = async (): Promise<(string[])> => ["p"];
+const a4 = <T>(x: T): (T[]) => [x];
+const a5 = [1, 2].map((n): (string | number) => `${n}`);
+const a6 = (x: number): (number | string)[] => [x, "k"];
+const a7 = (f: (n: number) => string | null): ((n: number) => string | null) => f;
+const a8 = (): string => "dd";
+const a9 = async (n: number): Promise<number> => n + 1;
+const b1 = (): (typeof g) => g;
+const b2 = (n: number): (m: number) => number => (m: number) => m + n;
+console.log(
+  a1(),
+  a2()(),
+  a4(3),
+  a5,
+  a6(4),
+  a7((n) => n > 1 ? "x" : null)(2),
+  a8(),
+  b1()(),
+  b2(2)(3),
+);
+const c = [1].length === 1;
+const y = 5;
+const z = 7;
+const d1 = c ? (y) : (z);
+const d2 = c ? (q: number): number | string => q + 1 : (q: number) => q;
+const d3 = c ? (y) : (w: number) => w;
+console.log(d1, d2(1), d3 === 5);
+
+async function main() {
+  console.log(await a3(), await a9(1));
+}
+
+main();

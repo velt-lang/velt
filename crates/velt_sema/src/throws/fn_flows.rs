@@ -98,6 +98,29 @@ impl Ctx<'_> {
         Some(false)
     }
 
+    /// `from`, a function returning a promise, is stored as a `to` whose parameters need a
+    /// wrapper: when its promise gives the same value and rejects with more than `to`'s says,
+    /// add those errors to the site `to` is written at, or, when that isn't known, to the sites
+    /// it may come from, as [`Self::fn_throws_differ`] does for a value that needs none. True when
+    /// a site took them.
+    pub(crate) fn seed_rejections(&mut self, from: TyId, to: TyId) -> bool {
+        let promise = |cx: &Self, t: TyId| match *cx.ty.kind(t) {
+            TyKind::FnPtr { ret, .. } => match *cx.ty.kind(ret) {
+                TyKind::Promise(v, e) => Some((v, e)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let (Some((v, e)), Some((w, f))) = (promise(self, from), promise(self, to)) else {
+            return false;
+        };
+        if v != w || self.error_outside(Some(f), Some(e)).is_none() {
+            return false;
+        }
+        let site = self.target_site(to);
+        self.seed_fn_sites(to, e, site, Some(from))
+    }
+
     /// The site whose error-set variable is function type `t`'s error type, if it is one
     /// (`throws::vars`). Not the second site of a function type returning a generator, which
     /// takes only what a call throws ([`Ctx::call_var_site`]).
@@ -617,14 +640,8 @@ impl crate::body::FnCx<'_, '_> {
 
     /// A call through function value `f` with `args` is checked: where each argument's
     /// parameter type is written, when `f` is read from a site (`arg_site`). Returns how many
-    /// entries were added, which the caller removes after the call. `closure`: the arrow `f`
-    /// holds, when it is a `const` whose own type isn't written: its parameters' types are.
-    pub(crate) fn note_value_args(
-        &mut self,
-        f: &crate::hir::Expr,
-        closure: Option<crate::hir::DefId>,
-        args: &[ast::Expr],
-    ) -> usize {
+    /// entries were added, which the caller removes after the call.
+    pub(crate) fn note_value_args(&mut self, f: &crate::hir::Expr, args: &[ast::Expr]) -> usize {
         // After a spread, an argument's position is not its parameter's (`expand_spreads`).
         if args
             .iter()
@@ -632,15 +649,15 @@ impl crate::body::FnCx<'_, '_> {
         {
             return 0;
         }
-        let site = self.site_of_value(f).or_else(|| self.elem_fn_site(f));
-        let written = site.and_then(|s| self.cx.fn_sites.param_types.get(&s));
-        let pairs: Vec<(Span, Span)> = match (written, closure) {
-            (Some(ws), _) => (args.iter().zip(ws)).map(|(a, w)| (a.span, *w)).collect(),
-            (None, Some(c)) => (args.iter().zip(&self.cx.fn_info(c).params))
-                .filter_map(|(a, p)| Some((a.span, self.param_site(p)?)))
-                .collect(),
-            (None, None) => vec![],
+        let Some(site) = self.site_of_value(f).or_else(|| self.elem_fn_site(f)) else {
+            return self.note_closure_args(f, args);
         };
+        let Some(written) = self.cx.fn_sites.param_types.get(&site) else {
+            return 0;
+        };
+        let pairs: Vec<(Span, Span)> = (args.iter().zip(written.iter().copied()))
+            .map(|(a, w)| (a.span, w))
+            .collect();
         let n = pairs.len();
         self.cx.fn_sites.value_args.extend(pairs);
         n

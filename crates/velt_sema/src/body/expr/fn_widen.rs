@@ -100,17 +100,20 @@ impl FnCx<'_, '_> {
                 Ok(w)
             }
             made => {
-                // A wrapper of the right shape that throws what `exp` doesn't say: its errors
-                // go to the site the value is stored into, as those of a function value that
-                // needs no wrapper do.
+                // Refused only for what the function throws or rejects with: those errors go
+                // where the value is stored, as those of a function value that needs no wrapper.
                 let throws = (made.ok()).filter(|w| !mark.own_failed(self.cx) && w.ty != exp);
                 mark.rollback(self.cx);
                 self.restore_trial_frames(frames);
-                if let Some(w) = throws.filter(|_| self.cx.target_site(exp).is_some()) {
-                    self.cx.fn_throws_differ(w.ty, exp);
-                    if self.cx.fn_sites.fn_value_seeded == Some(w.ty) {
-                        self.cx.fn_sites.fn_value_seeded = Some(from);
+                let seeded = match throws {
+                    Some(w) => {
+                        self.cx.fn_throws_differ(w.ty, exp);
+                        self.cx.fn_sites.fn_value_seeded == Some(w.ty)
                     }
+                    None => self.cx.seed_rejections(from, exp),
+                };
+                if seeded {
+                    self.cx.fn_sites.fn_value_seeded = Some(from);
                 }
                 Err(keep)
             }

@@ -1,6 +1,6 @@
 // A function that rejects, cast to a function type and passed to an arrow held by a `const`, in the
 // call, kept in a `const` first, or as a variable of that type: its errors go to where the type of
-// the arrow's parameter is written (#5684).
+// the arrow's parameter is written (#5684). So they do when the arrow is held any other way.
 const bad: any = async (x: number): Promise<number> => {
   if (x > 1) {
     throw new RangeError("a" + x);
@@ -43,4 +43,53 @@ async function main(): Promise<void> {
   }
 }
 
-main();
+// The arrow in a `let`, a field, an element, a call's result, under a second name, from a pattern,
+// in a `Map`, and called where it is written.
+let held = (h: (x: number) => Promise<number>) => h;
+const second = held;
+const o = {
+  wr: (h: (x: number) => Promise<number>) => h,
+  a: { wr: (h: (x: number) => Promise<number>) => h },
+};
+const os = [(h: (x: number) => Promise<number>) => h];
+const make = () => (h: (x: number) => Promise<number>) => h;
+const { taken } = { taken: (h: (x: number) => Promise<number>) => h };
+const m = new Map([["a", (h: (x: number) => Promise<number>) => h]]);
+
+class Holder {
+  h: (x: number) => Promise<number>;
+  constructor(h: (x: number) => Promise<number>) {
+    this.h = h;
+  }
+}
+
+async function attempt(name: string, f: () => Promise<number>): Promise<void> {
+  try {
+    console.log(name, await f());
+  } catch (e) {
+    console.log(name, "caught", (e as Error).message);
+  }
+}
+
+async function holders(): Promise<void> {
+  for (const n of [1, 2]) {
+    await attempt("let", () => held(fn as (x: unknown) => Promise<number>)(n));
+    await attempt("second", () => second(k)(n));
+    await attempt("field", () => o.wr(fn as (x: unknown) => Promise<number>)(n));
+    await attempt("deep", () => o.a.wr(k)(n));
+    await attempt("element", () => os[0]!(fn as (x: unknown) => Promise<number>)(n));
+    await attempt("result", () => make()(k)(n));
+    await attempt("pattern", () => taken(fn as (x: unknown) => Promise<number>)(n));
+    await attempt("map", () => m.get("a")!(k)(n));
+    await attempt("here", () => ((h: (x: number) => Promise<number>) => h)(k)(n));
+    await attempt("constructor", () => new Holder(fn as (x: unknown) => Promise<number>).h(n));
+    await attempt("then", () => Promise.resolve(n).then(k));
+  }
+}
+
+async function all(): Promise<void> {
+  await main();
+  await holders();
+}
+
+all();
