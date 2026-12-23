@@ -40,6 +40,7 @@ pub(crate) mod any_fallback;
 mod any_loops;
 mod any_take;
 mod arrow_scans;
+mod asked_guards;
 mod assign_ends;
 mod assign_narrow;
 pub(crate) mod assigned;
@@ -78,6 +79,7 @@ mod gated;
 mod generated_bodies;
 mod generators;
 mod global_narrow;
+mod guard_consts;
 mod index_keys;
 mod inline_markers;
 pub(crate) mod iter_helpers;
@@ -114,6 +116,7 @@ mod once_errors;
 mod param_patterns;
 mod pattern;
 mod pattern_defaults;
+mod pattern_tuples;
 pub(crate) mod places;
 mod predicate_covers;
 mod predicate_unrelated;
@@ -127,7 +130,9 @@ pub(crate) mod recheck;
 mod recheck_parts;
 mod record_writes;
 pub(crate) mod recursion;
+mod return_stmt;
 pub(crate) mod returns;
+mod scopes;
 mod stmt;
 mod stmt_shapes;
 mod stored_all;
@@ -166,6 +171,7 @@ pub(crate) use frame::Frame;
 pub(crate) use generated_bodies::check_generated;
 pub(crate) use once_errors::field_defaults;
 pub(crate) use pattern_defaults::UNDEFINED_OR;
+pub(crate) use scopes::{Adopted, CaptureCx, LoopCx, Scope, ADOPT_LABEL};
 
 /// What the consumer of an expression's value does with it (only matters for non-Copy types).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,89 +200,6 @@ pub(crate) enum LocalKind {
     Capture,
 }
 
-/// An enclosing loop or `switch` (a `break` target).
-#[derive(Clone)]
-pub(crate) struct LoopCx {
-    pub label: Option<String>,
-    pub has_continue: bool,
-    /// A `switch` (`break` exits it; `continue` skips it and targets the loop around it).
-    pub is_switch: bool,
-    /// Some `break` targets this entry.
-    pub has_break: bool,
-    /// A `continue` from inside a `switch` targets this loop: its HIR loop needs a label.
-    pub needs_label: bool,
-    /// Label given to the HIR loop when the source has none but one is needed.
-    pub synth_label: String,
-    /// The number of scopes open where the entry starts.
-    pub depth: usize,
-    /// For a `switch`: the narrowing state at each `break` that leaves it, folded into the
-    /// scopes open at the `switch` (`switch::case_bodies` joins them).
-    pub break_states: Vec<locals::NarrowState>,
-    /// What is known at each `continue` of the loop, where that is asked (`for_start`).
-    pub continue_states: Option<Vec<locals::NarrowState>>,
-}
-
-impl LoopCx {
-    /// The label of the HIR loop built for this entry.
-    pub fn hir_label(&self) -> Option<String> {
-        match &self.label {
-            Some(l) => Some(l.clone()),
-            None if self.needs_label || self.is_switch => Some(self.synth_label.clone()),
-            None => None,
-        }
-    }
-}
-
-#[derive(Default, Clone)]
-pub(crate) struct Scope {
-    pub names: FxHashMap<String, LocalId>,
-    /// Option locals narrowed to their payload inside this scope.
-    pub narrowed: Vec<LocalId>,
-    /// `T | null | undefined` locals known not to hold this nothing inside this scope.
-    pub excluded: Vec<(LocalId, crate::hir::Nothing)>,
-    /// Union locals narrowed to some of their variants inside this scope (see `narrow::Fact`).
-    pub members: Vec<(LocalId, Vec<u32>)>,
-    /// Class (or interface) locals known by `instanceof` to hold this subclass inside this scope.
-    pub classes: Vec<(LocalId, TyId)>,
-    /// Union locals that hold the member they are narrowed to because it was assigned to them
-    /// (never a view, `crate::union_views`).
-    pub held: Vec<LocalId>,
-    /// Facts not assumed inside this scope: their locals are assigned by closures
-    /// (`closure_assigned`).
-    pub refused: Vec<(LocalId, closure_assigned::Refused)>,
-    /// Source offset where the scope ends (its locals' visibility, for `crate::ide`).
-    pub hi: u32,
-}
-
-/// A captured variable of a closure frame.
-#[derive(Clone)]
-pub(crate) struct CaptureCx {
-    pub outer: LocalId,
-    pub inner: LocalId,
-    pub mutated: bool,
-    /// Where the closure first mutates it (for async closures, where that is an error).
-    pub mutated_at: Option<Span>,
-    /// The variable was narrowed where the closure was created, and the closure body starts
-    /// from that narrowing (so the body must not assign it).
-    pub narrowed: bool,
-    /// That narrowing: it holds in the whole body, also past branches that started before the
-    /// capture was made (`FnCx::restore_narrowing`).
-    pub start: locals::Narrowing,
-}
-
-/// A promise an async function returns (`expr::tasks`, `async_returned`): the `return` stores
-/// it in `slot` (`T | null`) and leaves the body's scopes with `break` [`ADOPT_LABEL`]; then
-/// `value` (reading `bind`, the promise moved out of `slot`) is returned.
-#[derive(Clone)]
-pub(crate) struct Adopted {
-    pub slot: LocalId,
-    pub bind: LocalId,
-    pub value: hir::Expr,
-}
-
-/// The label of the loop around the body of an async function that returns a promise.
-pub(crate) const ADOPT_LABEL: &str = "<adopt>";
-
 /// What an `undefined` would be given for (`FnCx::optional_slots`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OptionalSlot {
@@ -297,6 +220,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// What checking the arguments of calls in std's bodies by units noted, by the call's span
     /// (`expr::default_args::ArgNote`, #3789), until their call takes them.
     pub undefined_args: Vec<(velt_common::Span, expr::default_args::ArgNote)>,
+    /// The type a union gives a literal's property value, by its span (`expr/union_context.rs`).
+    value_context: FxHashMap<Span, TyId>,
     /// Type whose body is being checked (methods, constructors, defaults, field initializers):
     /// its `private` members are accessible.
     pub owner: Option<DefId>,
@@ -424,6 +349,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// error (`expr::proxy_field_errors`): a `catch` taking Node's `TypeError` doesn't weigh
     /// them (`expr::catch_any`), as they are never a compile error.
     pub proxy_field_spans: rustc_hash::FxHashSet<Span>,
+    /// The array literals of object literals that the first element's type did not fit
+    /// (`expr::differing_objects`).
+    pub differing: rustc_hash::FxHashSet<Span>,
     /// What scans of each arrow's syntax found (`arrow_scans`).
     pub arrow_scans: arrow_scans::ArrowScans,
     /// Checking an expression outside any body (a field initializer, a parameter default, a
@@ -491,6 +419,9 @@ pub(crate) struct FnCx<'a, 'm> {
     pub raw_read: Option<Span>,
     /// The `for` loops whose start value tells nothing of their variables (`for_start`).
     pub widened_loops: rustc_hash::FxHashSet<Span>,
+    /// The array elements that did not fit the type the first one gave, with that type
+    /// (`mixed_elem`).
+    pub checked_alone: rustc_hash::FxHashSet<(Span, TyId)>,
     /// The optional chain being checked may give `undefined` for a view of a nothing in a slot
     /// whose type has none (`nothing_slot.rs`): its value is expected where `undefined` fits.
     pub chain_nothing: bool,
@@ -645,6 +576,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             constraints: vec![],
             fn_name: String::new(),
             undefined_args: vec![],
+            value_context: FxHashMap::default(),
             owner: None,
             body_def: None,
             asked_proxy: Default::default(),
@@ -713,6 +645,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             concat_marks: Default::default(),
             catch_choices: FxHashMap::default(),
             proxy_field_spans: Default::default(),
+            differing: Default::default(),
             arrow_scans: Default::default(),
             detached: false,
             immediate_hint: None,
@@ -737,6 +670,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             refused_reads: vec![],
             raw_read: None,
             widened_loops: Default::default(),
+            checked_alone: Default::default(),
             chain_nothing: false,
             test_span: None,
             chain_span: None,

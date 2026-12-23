@@ -128,8 +128,8 @@ impl FnLower<'_, '_> {
             let st = self.any_slot(
                 desc.clone(),
                 super::any_has::SLOT_HAS,
-                vec![data.clone(), ka],
-                vec![Ty::Ptr; 2],
+                vec![data.clone(), ka, cint(0, Ty::Ptr)],
+                vec![Ty::Ptr; 3],
             );
             let yes = cint(super::any_has::HAS_YES, Ty::U8);
             let missing = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, st, yes));
