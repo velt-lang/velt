@@ -395,8 +395,8 @@ impl<'a> Edges<'a, '_> {
         }
     }
 
-    /// Pattern `p` is given a value of type `t` from `from`.
-    fn bind(&mut self, p: &Pat, t: TyId, from: &[Place]) {
+    /// Pattern `p` is given a value from `from`.
+    fn bind(&mut self, p: &Pat, from: &[Place]) {
         let Some(f) = self.f else { return };
         let to = |s: &mut Self, l: LocalId| {
             (from.iter()).for_each(|&p| s.flow.link(p, Place::Local(f, l)))
@@ -404,20 +404,20 @@ impl<'a> Edges<'a, '_> {
         match &p.kind {
             PatKind::Binding(l, _) => to(self, *l),
             PatKind::Variant { args: ps, .. } | PatKind::Tuple(ps) | PatKind::Or(ps) => {
-                ps.iter().for_each(|p| self.bind(p, p.ty, from))
+                ps.iter().for_each(|p| self.bind(p, from))
             }
             PatKind::Array { elems, rest } => {
-                elems.iter().for_each(|p| self.bind(p, p.ty, from));
+                elems.iter().for_each(|p| self.bind(p, from));
                 rest.iter().for_each(|l| to(self, *l));
             }
-            PatKind::Some(p) => self.bind(p, p.ty, from),
+            PatKind::Some(p) => self.bind(p, from),
             PatKind::Adt { fields } => {
-                for (at, p) in fields {
+                for (at, part) in fields {
                     let mut from = from.to_vec();
-                    if let TyKind::Adt(d, _) = *self.cx.ty.kind(self.core(t)) {
+                    if let TyKind::Adt(d, _) = *self.cx.ty.kind(self.core(p.ty)) {
                         from.extend(self.field(d, *at as usize));
                     }
-                    self.bind(p, p.ty, &from);
+                    self.bind(part, &from);
                 }
             }
             _ => {}
@@ -470,7 +470,7 @@ impl Visit for Edges<'_, '_> {
                 ..
             } => {
                 let from = self.of(e);
-                self.bind(pat, e.ty, &from);
+                self.bind(pat, &from);
             }
             S::Return(Some(e)) => self.flow(e, Place::Ret(f)),
             S::Try {
@@ -547,7 +547,7 @@ impl Visit for Edges<'_, '_> {
             E::Match { scrutinee, arms } => {
                 let from = self.of(scrutinee);
                 for a in arms {
-                    self.bind(&a.pat, scrutinee.ty, &from);
+                    self.bind(&a.pat, &from);
                 }
             }
             // An object made dynamic: what its fields hold is read by name from then on.
