@@ -8,7 +8,7 @@
 
 use velt_sema::hir::{FloatTy, LitValue, TyId, TyKind};
 
-use crate::lower::types::int_ty;
+use crate::lower::plain_ty::int_ty;
 use crate::lower::{cint, FnLower};
 use crate::vir::{BinOp, Const, Operand, Place, Rvalue, Ty};
 

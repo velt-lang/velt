@@ -90,6 +90,7 @@ mod field_absent;
 mod frozen_mark;
 mod kept;
 mod passes;
+mod plain_ty;
 pub use boxing::CountedSeed;
 pub use kept::{Delta, KeptLowering, Refused};
 use passes::lower_program_kept;
@@ -269,6 +270,7 @@ mod tuple_view;
 mod type_kinds;
 #[cfg(test)]
 pub(crate) use type_kinds::keeps_queries;
+mod ty_memo;
 mod type_spelling;
 mod type_tests;
 mod types;

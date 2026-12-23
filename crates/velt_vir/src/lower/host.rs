@@ -193,7 +193,7 @@ impl FnLower<'_, '_> {
             }
             (HostTy::Int(i), Arg::Scalar(v)) => {
                 argv.push(v);
-                params.push(super::types::int_ty(i));
+                params.push(super::plain_ty::int_ty(i));
             }
             (HostTy::F64, Arg::Scalar(v)) => {
                 argv.push(v);
