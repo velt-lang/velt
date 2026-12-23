@@ -28,6 +28,7 @@ impl FnCx<'_, '_> {
         let outer = exp;
         // The branch a condition constant while compiling never takes (`dead_code.rs`).
         let known = crate::body::dead_code::const_bool(cond);
+        let proven = super::record_view::proven_read(cond, then, els);
         let branch = |s: &mut Self,
                       e: &ast::Expr,
                       narrow: &[crate::body::narrow::Fact],
@@ -63,7 +64,11 @@ impl FnCx<'_, '_> {
                 _ => h,
             };
             s.pop_scope();
-            h
+            // `k in r ? r[k] : d`: the key is there.
+            match proven.is_some_and(|p| std::ptr::eq(e, p)) {
+                true => s.record_proven(h),
+                false => h,
+            }
         };
         let open = exp.is_none_or(|t| self.cx.ty.has_error(t));
         let late = |e: &ast::Expr| {
@@ -124,6 +129,7 @@ impl FnCx<'_, '_> {
             None => self.number_branches(t, f, then, els),
             Some(_) => (t, f),
         };
+        let read = self.record_arms(&t, &f);
         let (t, f, ty) = match (kept, self.any_arms(t, f, (then, els))) {
             (_, (t, f, Some(any))) => (t, f, any),
             (true, (t, f, None)) if t.ty != f.ty => {
@@ -132,6 +138,10 @@ impl FnCx<'_, '_> {
             }
             (_, (t, f, None)) => self.unify_branches(t, f, exp),
         };
+        // `const name = short ? shorts[key] : key`: the read is one still (`record_present`).
+        if let Some(v) = read.filter(|&v| self.cx.ty.opt_payload(ty) == Some(v)) {
+            self.f.record_reads.insert(span, v);
+        }
         let kind = H::If {
             cond: Box::new(c),
             then: Box::new(t),
@@ -348,6 +358,15 @@ impl FnCx<'_, '_> {
         }
         if t.ty == error || f.ty == error {
             return (t, f, error);
+        }
+        // `k in r ? r[k] : null` where no `undefined` is expected: the read is a `V`.
+        let (t, f) = match exp.filter(|e| !self.cx.ty.has_error(*e)) {
+            Some(e) => (self.record_branch(t, e), self.record_branch(f, e)),
+            None => (t, f),
+        };
+        if t.ty == f.ty {
+            let ty = t.ty;
+            return (t, f, ty);
         }
         let (t, f, joined) = self.any_join(t, f, exp);
         if let Some(ty) = joined {

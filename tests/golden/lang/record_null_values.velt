@@ -1,0 +1,54 @@
+// check: no leaks
+// A record whose values may be `null`, read where its value type is expected (#6080): as
+// TypeScript types `r[k]`, with the `null` it holds.
+const words: { [k: string]: boolean | null } = { yes: true, no: false, none: null };
+const word = (s: string): boolean | null | string => (s in words ? words[s] : s);
+console.log(word("yes"), word("no"), word("none"), word("other"));
+
+const names: Record<string, string | null> = { a: "x" + 1, b: null };
+function name(k: string): string | null {
+  const v = names[k];
+  if (v === undefined) {
+    return "missing";
+  }
+  return v;
+}
+const direct = (k: string): string | null => names[k];
+console.log(name("a"), name("b"), name("c"), direct("a"), direct("b"));
+const show = (v: string | null, n: number) => (v === null ? "null" : v.length + n);
+console.log(show(names["a"], 1), show(names.b, 1), names.c === undefined, names.b ?? "d");
+const list: (string | null)[] = [names.a, names.b];
+console.log(list);
+
+interface Node {
+  id: number;
+  parent: string | null;
+}
+const nodes: Record<string, Node | null> = { root: { id: 1, parent: null }, gone: null };
+const find = (k: string): Node | null => (k in nodes ? nodes[k] : null);
+console.log(find("root")?.id, find("gone"), find("x"), find("root") === nodes.root);
+
+// The same in a conditional whose other branch is another value, without `null`s in the record.
+const labels: Record<string, string> = { ok: "Fine" };
+const label = (k: string): string => (k in labels ? labels[k] : "none");
+const known = (k: string): string | null => (labels[k] !== undefined ? labels[k] : null);
+const maybe = (k: string): string | undefined => (k.length > 1 ? labels[k] : undefined);
+function id(k: string): number | string {
+  return Object.hasOwn(nodes, k) ? (nodes[k]?.id ?? 0) : label(k);
+}
+console.log(label("ok"), label("x"), known("ok"), known("x"), maybe("ok"), maybe("xy"), maybe("x"));
+console.log(id("root"), id("gone"), id("ok"));
+
+// Without an expected type: where the condition finds the key, the read is there.
+const counts: Record<string, number> = { one: 1 };
+const count = (k: string) => (k in counts ? counts[k] : -1);
+const other = (k: string) => (!Object.hasOwn(counts, k) ? 0 : counts[k]);
+const total: number = count("one") + count("two") + other("one") + other("two");
+const first = "ok" in labels ? labels["ok"] : "";
+console.log(total, first.length, "b" in names ? names["b"] : "no b");
+const shorts: Record<string, string> = { v: "verbose" };
+for (const arg of ["--quiet", "-v", "-x"]) {
+  const key = arg.replace(/^-+/, "");
+  const name = !arg.startsWith("--") ? shorts[key] : key;
+  console.log(name === undefined ? "unknown" : name.toUpperCase());
+}

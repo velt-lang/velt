@@ -3,10 +3,13 @@
 //! `r["name"]`.
 
 use velt_common::Span;
-use velt_syntax::ast;
+use velt_syntax::ast::{self, ExprKind as E};
 
+use super::ctor_objects::call_ident;
+use super::method_value::{path_text, strip_parens};
 use super::record_call::RecordKey;
-use crate::body::FnCx;
+use super::setters::synth;
+use crate::body::{FnCx, Want};
 use crate::hir::{self, TyId};
 
 impl FnCx<'_, '_> {
@@ -24,11 +27,95 @@ impl FnCx<'_, '_> {
             && self.cx.ty.opt_payload(h.ty) == Some(exp)
             && self.f.record_reads.contains_key(&h.span);
         if !converts {
-            return Err(h);
+            return self.nullable_record_value(h, exp);
         }
         let span = h.span;
         let msg = "TypeError: the record has no value at this key";
         Ok(self.checked_present(h, msg, Some(exp), true, span))
+    }
+
+    /// The same where the record's values may be `null` (`Record<string, boolean | null>`), and
+    /// `exp` takes them: a `null` it holds is one, and a missing key stops the program.
+    fn nullable_record_value(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
+        let Some(v) = self.nullable_read(&h) else {
+            return Err(h);
+        };
+        let (read, span) = (h.clone(), h.span);
+        let value = self.with_temp("<read>", h, span, span, |s, t| {
+            let test = synth(
+                E::Binary {
+                    op: ast::BinaryOp::StrictEq,
+                    lhs: Box::new(t.clone()),
+                    rhs: Box::new(synth(E::Lit(ast::Lit::Undefined), span)),
+                },
+                span,
+            );
+            let msg = "TypeError: the record has no value at this key";
+            let msg = synth(E::Lit(ast::Lit::Str(msg.into())), span);
+            let or_null = synth(
+                E::Binary {
+                    op: ast::BinaryOp::Nullish,
+                    lhs: Box::new(t.clone()),
+                    rhs: Box::new(synth(E::Lit(ast::Lit::Null), span)),
+                },
+                span,
+            );
+            let value = synth(
+                E::Cond {
+                    cond: Box::new(test),
+                    then: Box::new(call_ident("panic", vec![msg], span)),
+                    els: Box::new(or_null),
+                },
+                span,
+            );
+            s.expr(&value, Some(v), Want::Move)
+        });
+        match v == exp {
+            true => Ok(value),
+            false => self.try_coerce(value, exp).map_err(|_| read),
+        }
+    }
+
+    /// A branch `h` of a conditional used as an `exp`: an open record's read as its `V` where
+    /// `exp` holds a `V` and no `undefined`, any other value as it is.
+    pub(super) fn record_branch(&mut self, h: hir::Expr, exp: TyId) -> hir::Expr {
+        let Some(v) = self.trusted_value(&h).or_else(|| self.nullable_read(&h)) else {
+            return h;
+        };
+        let undefined = self.cx.dynamic(exp).is_some()
+            || (self.cx.ty.nothing_of(exp)).is_some_and(|n| hir::Nothing::Undefined.within(n));
+        if undefined || !(v == exp || self.cx.form_assignable(v, exp)) {
+            return h;
+        }
+        self.record_value_as(h, v).unwrap_or_else(|h| h)
+    }
+
+    /// The `V` that a conditional of arms `t` and `f` reads: one is an open record's read, the
+    /// other one too or a `V`.
+    pub(super) fn record_arms(&mut self, t: &hir::Expr, f: &hir::Expr) -> Option<TyId> {
+        let [a, b] = [t, f].map(|h| self.trusted_value(h).or_else(|| self.nullable_read(h)));
+        let v = a.or(b)?;
+        let fits = (a == Some(v) || self.cx.widened(t.ty) == v)
+            && (b == Some(v) || self.cx.widened(f.ty) == v);
+        fits.then_some(v)
+    }
+
+    /// The open record's read `h` of a key a test found there (`proven_read`), as its `V`.
+    pub(super) fn record_proven(&mut self, h: hir::Expr) -> hir::Expr {
+        match self.trusted_value(&h).or_else(|| self.nullable_read(&h)) {
+            Some(v) => self.record_value_as(h, v).unwrap_or_else(|h| h),
+            None => h,
+        }
+    }
+
+    /// The `V` of the open record's read `h` (or a trusted local's) where `V` is a type with
+    /// `null`: `h` is a `V | undefined`, an option of `V`.
+    pub(super) fn nullable_read(&self, h: &hir::Expr) -> Option<TyId> {
+        let v = *self.f.record_reads.get(&h.span)?;
+        let fits = self.cx.ty.nothing_of(v) == Some(hir::Nothing::Null)
+            && self.cx.ty.nothing_of(h.ty) == Some(hir::Nothing::Both)
+            && self.cx.ty.opt_payload(h.ty) == Some(v);
+        fits.then_some(v)
     }
 
     /// `obj.name` of a record (`obj` checked).
@@ -298,4 +385,48 @@ fn literal_key(index: &ast::Expr) -> Option<ast::Ident> {
         ast::ExprKind::Paren(e) => literal_key(e),
         _ => None,
     }
+}
+
+/// The branch of the conditional `cond ? then : els` that reads the key `cond` finds in the same
+/// object: `then` of `k in r ? r[k] : d` or `Object.hasOwn(r, k) ? r[k] : d`, `els` of
+/// `!(k in r) ? d : r[k]`. The object and the key are paths, or the key a literal string.
+pub(super) fn proven_read<'a>(
+    cond: &ast::Expr,
+    then: &'a ast::Expr,
+    els: &'a ast::Expr,
+) -> Option<&'a ast::Expr> {
+    let (object, key) = match &strip_parens(cond).kind {
+        E::Unary {
+            op: ast::UnaryOp::Not,
+            expr,
+        } => return proven_read(expr, els, then),
+        E::Binary {
+            op: ast::BinaryOp::In,
+            lhs,
+            rhs,
+        } => (&**rhs, &**lhs),
+        E::Call { callee, args, .. } => match (&callee.kind, args.as_slice()) {
+            (E::Member { object, prop, .. }, [r, k])
+                if prop.name == "hasOwn" && path_text(object).as_deref() == Some("Object") =>
+            {
+                (r, k)
+            }
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let E::Index {
+        object: read,
+        index,
+        ..
+    } = &strip_parens(then).kind
+    else {
+        return None;
+    };
+    let same_object = path_text(object).is_some_and(|p| path_text(read) == Some(p));
+    let same_key = match (&strip_parens(key).kind, &strip_parens(index).kind) {
+        (E::Lit(ast::Lit::Str(a)), E::Lit(ast::Lit::Str(b))) => a == b,
+        _ => path_text(key).is_some_and(|k| path_text(index) == Some(k)),
+    };
+    (same_object && same_key).then_some(then)
 }
