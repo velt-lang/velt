@@ -103,6 +103,7 @@ pub(crate) use weak_copy::{weak_capture_error, weak_copy_error, weak_copy_error_
 mod chain_facts;
 mod literal_patterns;
 mod locals;
+mod loop_cx;
 mod loops;
 pub(crate) mod moved_const;
 mod must_return;
@@ -129,6 +130,7 @@ pub(crate) mod recheck;
 mod recheck_parts;
 mod record_writes;
 pub(crate) mod recursion;
+mod return_stmt;
 pub(crate) mod returns;
 mod stmt;
 mod stmt_shapes;
@@ -166,6 +168,7 @@ pub(crate) use driver::{
 pub(crate) use expr::REPORTED;
 pub(crate) use frame::Frame;
 pub(crate) use generated_bodies::check_generated;
+pub(crate) use loop_cx::LoopCx;
 pub(crate) use pattern_defaults::UNDEFINED_OR;
 
 /// What the consumer of an expression's value does with it (only matters for non-Copy types).
@@ -193,39 +196,6 @@ pub(crate) enum LocalKind {
     Elem,
     /// A captured variable inside a closure body.
     Capture,
-}
-
-/// An enclosing loop or `switch` (a `break` target).
-#[derive(Clone)]
-pub(crate) struct LoopCx {
-    pub label: Option<String>,
-    pub has_continue: bool,
-    /// A `switch` (`break` exits it; `continue` skips it and targets the loop around it).
-    pub is_switch: bool,
-    /// Some `break` targets this entry.
-    pub has_break: bool,
-    /// A `continue` from inside a `switch` targets this loop: its HIR loop needs a label.
-    pub needs_label: bool,
-    /// Label given to the HIR loop when the source has none but one is needed.
-    pub synth_label: String,
-    /// The number of scopes open where the entry starts.
-    pub depth: usize,
-    /// For a `switch`: the narrowing state at each `break` that leaves it, folded into the
-    /// scopes open at the `switch` (`switch::case_bodies` joins them).
-    pub break_states: Vec<locals::NarrowState>,
-    /// What is known at each `continue` of the loop, where that is asked (`for_start`).
-    pub continue_states: Option<Vec<locals::NarrowState>>,
-}
-
-impl LoopCx {
-    /// The label of the HIR loop built for this entry.
-    pub fn hir_label(&self) -> Option<String> {
-        match &self.label {
-            Some(l) => Some(l.clone()),
-            None if self.needs_label || self.is_switch => Some(self.synth_label.clone()),
-            None => None,
-        }
-    }
 }
 
 #[derive(Default, Clone)]
