@@ -534,8 +534,16 @@ impl FnLower<'_, '_> {
         let value = slot(self, vals);
         // The value slot is `V | null`; a live entry's holds a `V` (`[MAP_ADVANCE]` skipped the
         // others, and a `V` that holds null itself is the slot's value as it is).
+        let of = match self.cx.kind(mty) {
+            hir::TyKind::Adt(_, args) => args.get(1).copied(),
+            _ => None,
+        };
+        let of = of.map(|v| self.sub(v));
+        let holds_null = of.is_some_and(|v| matches!(self.cx.kind(v), hir::TyKind::Option(..)));
         let value = match self.cx.kind(value.ty) {
-            hir::TyKind::Option(vt, _) => mk(K::UnwrapSome(Box::new(value), UseMode::Borrow), vt),
+            hir::TyKind::Option(vt, _) if !holds_null => {
+                mk(K::UnwrapSome(Box::new(value), UseMode::Borrow), vt)
+            }
             _ => value,
         };
         let ty = self.sub(init.ty);
