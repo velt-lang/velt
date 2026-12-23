@@ -1521,6 +1521,13 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   ones it names are. Forms written alike in one definition are one `n` (a key read's or write's
   requirement, below, is its own). Like `TyOp::Alias` it is reduced per instantiation
   (`Program::type_ops`).
+- `x.m` and `x.m = v` with `x: P & { m?: S }` are `ParamMethod` calls of the getter and setter slots
+  of an interface made of the object part, whose field has the type `m` reads as (`S | undefined`).
+  Sema records the requirement `TyOp::Convert(n)` from `x`'s type to that interface (with the
+  member's name as a string literal type for a write): at each instantiation `x`'s type implements
+  the interface, its getters converting the value where it holds the member as another type
+  (`crate::part_access`), or the access is an error. An interface value type may have such an
+  implementation too; lowering then calls it, not the value's own table.
 - `x[k]` and `x[k] = v` with `x` of a type parameter `T` and `k` of a key type known only per
   instantiation (a type parameter `K extends keyof T`, or `keyof T`) are `Call`s of
   `Intrinsic::KeyRead(x, k)` (type `T[K]`, the `TyOp::Inline` form the signature writes) and
