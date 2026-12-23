@@ -42,7 +42,8 @@ mod any_growth;
 type Node = (DefId, u32);
 
 /// One place a body instantiates another definition.
-enum Site {
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Site {
     /// A generic function or method, with its type arguments.
     Call(DefId, Vec<TyId>),
     /// A closure: it runs with its enclosing function's type arguments.
@@ -52,9 +53,20 @@ enum Site {
     Object(TyId),
     /// A method call through a type parameter.
     Param(ParamCall),
-    /// A value made `any` (or another dynamic type): the members its glue calls
-    /// ([`any_growth`]).
-    Any(TyId),
+    /// A value (its type) made `any` (or another dynamic type, the second): the members its glue
+    /// calls ([`any_growth`]).
+    Any(TyId, TyId),
+}
+
+// The encoding of a finished unit (`units::codec`): every variant, so a new one fails to build.
+crate::units::codec::enums! {
+    @fielded Site {
+        0 => Call(f0, f1),
+        1 => Closure(f0),
+        2 => Object(f0),
+        3 => Param(f0),
+        4 => Any(f0, f1),
+    }
 }
 
 /// What makes an edge.
@@ -135,13 +147,15 @@ pub(crate) fn check(cx: &mut Ctx) -> bool {
     !reported.is_empty()
 }
 
-/// The instantiation sites of every generic function body (a function without type parameters
-/// cannot be part of a growing cycle).
 /// The instantiation sites of each generic body, with the type parameters whose primitive guard
 /// encloses each (a bit each).
-type Sites = Vec<(DefId, Vec<(Site, Span, u64)>)>;
+type Sites = Vec<(DefId, BodySites)>;
 
-/// Each site comes with its guard bits ([`Sites`]).
+/// The sites of one generic body, each with its guard bits.
+pub(crate) type BodySites = Vec<(Site, Span, u64)>;
+
+/// The instantiation sites of every generic function body (a function without type parameters
+/// cannot be part of a growing cycle).
 fn collect(cx: &mut Ctx) -> Sites {
     let mut out = vec![];
     // In a check by units, std's code the program has (`lazy_std::walks`): a cycle through the
@@ -154,84 +168,96 @@ fn collect(cx: &mut Ctx) -> Sites {
         (Some(a), TyKind::Dyn(d, _)) => [a.any, a.unknown, a.object, a.function].contains(d),
         _ => false,
     };
+    for i in 0..cx.defs.len() {
+        let d = DefId(i as u32);
+        if !crate::body::lazy_std::walks(cx, d) {
+            continue;
+        }
+        let Some(sites) = cx.code_answer(d, |k| &k.cycles, |cx| body_sites(cx, d)) else {
+            continue;
+        };
+        let has = |s: &Site| !matches!(s, Site::Any(_, to) if !dynamic(*to));
+        let sites = sites.iter().filter(|(s, ..)| has(s)).cloned().collect();
+        out.push((d, sites));
+    }
+    out
+}
+
+/// The sites of the body of `d`, when it is a generic function. A conversion to any interface is
+/// one ([`Site::Any`]): which of them are to an `any` with members is the program's.
+pub(crate) fn body_sites(cx: &Ctx, d: DefId) -> Option<BodySites> {
+    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+        return None;
+    };
+    if f.generics == 0 {
+        return None;
+    }
     let tys = &cx.ty;
     let param_of = |t: TyId| match tys.kind(t) {
         TyKind::Param(p) => Some(*p),
         _ => None,
     };
-    for i in 0..cx.defs.len() {
-        if !crate::body::lazy_std::walks(cx, DefId(i as u32)) {
-            continue;
-        }
-        let Some(Def::Fn(f)) = &cx.defs[i] else {
-            continue;
-        };
-        if f.generics == 0 {
-            continue;
-        }
-        let mut sites = vec![];
-        let guards = crate::visit_ref::primitive_guards(&f.body.block, &param_of);
-        crate::visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
-            let guard = guards.get(&(e as *const Expr)).copied().unwrap_or(0);
-            if let E::ToDyn { expr, .. } = &e.kind {
-                if dynamic(e.ty) {
-                    sites.push((Site::Any(expr.ty), e.span, guard));
-                }
+    let mut sites = vec![];
+    let guards = crate::visit_ref::primitive_guards(&f.body.block, &param_of);
+    crate::visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
+        let guard = guards.get(&(e as *const Expr)).copied().unwrap_or(0);
+        if let E::ToDyn { expr, .. } = &e.kind {
+            if matches!(tys.kind(e.ty), TyKind::Dyn(..)) {
+                sites.push((Site::Any(expr.ty, e.ty), e.span, guard));
             }
-            let site = match &e.kind {
-                E::Call {
-                    callee: Callee::Def(d, targs),
-                    ..
-                } if !targs.is_empty() => Site::Call(*d, targs.clone()),
-                E::Closure(c) => Site::Closure(*c),
-                E::New { .. } => Site::Object(e.ty),
-                E::ToDyn { expr, .. } => Site::Object(expr.ty),
-                E::Call {
-                    callee:
-                        Callee::ParamMethod {
-                            iface,
-                            slot,
-                            method_type_args,
-                            ..
-                        },
-                    args,
-                } => {
-                    let Some(recv) = args.first() else { return };
-                    Site::Param(ParamCall {
-                        recv: recv.ty,
-                        iface: *iface,
-                        slot: *slot,
-                        margs: method_type_args.clone(),
-                    })
-                }
-                // A generic method called on an interface value runs the method of every
-                // implementation, as a call through a type parameter may.
-                E::Call {
-                    callee:
-                        Callee::Dyn {
-                            slot,
-                            method_type_args,
-                        },
-                    args,
-                } if !method_type_args.is_empty() => {
-                    let Some(recv) = args.first() else { return };
-                    let TyKind::Dyn(iface, _) = tys.kind(recv.ty) else {
-                        return;
-                    };
-                    Site::Param(ParamCall {
-                        recv: recv.ty,
-                        iface: *iface,
-                        slot: *slot,
-                        margs: method_type_args.clone(),
-                    })
-                }
-                _ => return,
-            };
-            sites.push((site, e.span, guard));
-        });
-        out.push((DefId(i as u32), sites));
-    }
-    out
+        }
+        let site = match &e.kind {
+            E::Call {
+                callee: Callee::Def(d, targs),
+                ..
+            } if !targs.is_empty() => Site::Call(*d, targs.clone()),
+            E::Closure(c) => Site::Closure(*c),
+            E::New { .. } => Site::Object(e.ty),
+            E::ToDyn { expr, .. } => Site::Object(expr.ty),
+            E::Call {
+                callee:
+                    Callee::ParamMethod {
+                        iface,
+                        slot,
+                        method_type_args,
+                        ..
+                    },
+                args,
+            } => {
+                let Some(recv) = args.first() else { return };
+                Site::Param(ParamCall {
+                    recv: recv.ty,
+                    iface: *iface,
+                    slot: *slot,
+                    margs: method_type_args.clone(),
+                })
+            }
+            // A generic method called on an interface value runs the method of every
+            // implementation, as a call through a type parameter may.
+            E::Call {
+                callee:
+                    Callee::Dyn {
+                        slot,
+                        method_type_args,
+                    },
+                args,
+            } if !method_type_args.is_empty() => {
+                let Some(recv) = args.first() else { return };
+                let TyKind::Dyn(iface, _) = tys.kind(recv.ty) else {
+                    return;
+                };
+                Site::Param(ParamCall {
+                    recv: recv.ty,
+                    iface: *iface,
+                    slot: *slot,
+                    margs: method_type_args.clone(),
+                })
+            }
+            _ => return,
+        };
+        sites.push((site, e.span, guard));
+    });
+    Some(sites)
 }
 
 /// The edges of `sites`, and with `glue` those of the members glue calls ([`any_growth`]).
@@ -250,7 +276,7 @@ fn edges(cx: &mut Ctx, sites: Sites, glue: bool) -> Vec<Edge> {
                 }
                 Site::Object(t) => object_calls(cx, &mut dispatch, t),
                 Site::Param(p) => param_calls(cx, &p),
-                Site::Any(t) => {
+                Site::Any(t, _) => {
                     let Some(reach) = &reach else { continue };
                     kind = Kind::Glue;
                     any_growth::glue_calls(cx, reach, t)

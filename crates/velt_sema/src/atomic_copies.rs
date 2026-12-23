@@ -11,7 +11,9 @@
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
-use crate::hir::{Callee, Def, Expr, ExprKind as E, Intrinsic, Pat, PatKind, Stmt, StmtKind, TyId};
+use crate::hir::{
+    Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, Pat, PatKind, Stmt, StmtKind, TyId,
+};
 
 pub(crate) fn check(cx: &mut Ctx) {
     if cx.atomic_ty().is_none() {
@@ -23,7 +25,12 @@ pub(crate) fn check(cx: &mut Ctx) {
     let mut into_shared: Vec<Span> = vec![];
     // In a check by units, std's code the program has (`lazy_std::walks`), asked before a
     // definition is read (reading one of std's unit decodes it).
+    // Std's unit had this check when it was made, and an unchanged body gives the same answer.
+    let unit = |i: usize| cx.is_std_code(DefId(i as u32)) && !crate::body::lazy_std::kept_check();
     for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+        if unit(i) {
+            continue;
+        }
         let Some(Def::Fn(f)) = &cx.defs[i] else {
             continue;
         };

@@ -51,10 +51,26 @@ fn bits(n: Nothing) -> Mask {
 
 /// `masks[d][i] |= masks[from.0][from.1]` for `from` = (`def`, parameter), into = (`def`,
 /// parameter); `None` as the parameter: every parameter (a closure).
+#[derive(Clone, Debug, PartialEq)]
 struct Edge {
     from: (DefId, Option<u32>),
     into: DefId,
     into_param: Option<u32>,
+}
+
+/// What one definition keeps apart of its type parameters and uses, for [`check_instantiations`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Keeps {
+    /// What it keeps itself ([`direct_mask`]).
+    direct: Vec<Mask>,
+    /// What it passes on or takes from what it uses.
+    edges: Vec<Edge>,
+    /// (definition, type arguments, span) of every instantiation its body makes.
+    uses: Vec<(DefId, Vec<TyId>, Span)>,
+    /// The types of its body's expressions, each where it is first.
+    ty_uses: Vec<(TyId, Span)>,
+    /// Is it one that [`keeps_null_apart`]?
+    apart: bool,
 }
 
 pub(crate) fn check_instantiations(cx: &mut Ctx) {
@@ -75,92 +91,23 @@ pub(crate) fn check_instantiations(cx: &mut Ctx) {
     // In a check by units, std's code the program has (`lazy_std::walks`): the rest makes no
     // instance the program has, and was checked with std's unit.
     crate::body::lazy_std::prepare_walk(cx);
+    let mut apart: FxHashSet<DefId> = FxHashSet::default();
     for i in 0..cx.defs.len() {
         let d = DefId(i as u32);
         if !crate::body::lazy_std::walks(cx, d) {
             continue;
         }
-        let (own, body) = match cx.defs.get(i) {
-            Some(Some(Def::Fn(f))) => fn_facts(f, &mut uses, &mut ty_uses, &mut seen_tys),
-            _ => match cx.adt(d) {
-                Some(a) if !a.generics.names.is_empty() => {
-                    (a.fields.iter().map(|f| f.ty).collect(), vec![])
-                }
-                _ => continue,
-            },
+        let Some(k) = cx.code_answer(d, |k| &k.nothings, |cx| keeps(cx, d)) else {
+            continue;
         };
-        let mut direct = direct_mask(cx, &own);
-        if keeps_null_apart(cx, d) {
-            direct.iter_mut().for_each(|m| *m &= !NULL);
+        if k.apart {
+            apart.insert(d);
         }
-        if is_plain_sort(cx, d) {
-            if direct.is_empty() {
-                direct.push(0);
-            }
-            direct[0] |= SORTS;
-        }
-        masks.insert(d, direct);
-        for (callee, targs, closure) in body {
-            if closure {
-                edges.push(Edge {
-                    from: (callee, None),
-                    into: d,
-                    into_param: None,
-                });
-                continue;
-            }
-            for (j, t) in targs.iter().enumerate() {
-                if let TyKind::Param(p) = cx.ty.kind(*t) {
-                    edges.push(Edge {
-                        from: (callee, Some(j as u32)),
-                        into: d,
-                        into_param: Some(*p),
-                    });
-                }
-            }
-        }
-        // A method keeps for its type what it keeps for the type's parameters.
-        let self_ty = match cx.defs.get(i) {
-            Some(Some(Def::Fn(f))) => f.self_ty,
-            _ => None,
-        };
-        if let Some(TyKind::Adt(a, args)) = self_ty.map(|t| cx.ty.kind(t).clone()) {
-            for (j, x) in args.iter().enumerate() {
-                if let TyKind::Param(p) = cx.ty.kind(*x) {
-                    edges.push(Edge {
-                        from: (d, Some(*p)),
-                        into: a,
-                        into_param: Some(j as u32),
-                    });
-                }
-            }
-        }
-        // The generic types the definition uses keep their options of its parameters.
-        let mut walked = FxHashSet::default();
-        let mut stack = own_types(cx, d);
-        while let Some(t) = stack.pop() {
-            if !walked.insert(t) {
-                continue;
-            }
-            let k = cx.ty.kind(t).clone();
-            if let TyKind::Adt(a, args) = &k {
-                for (j, x) in args.iter().enumerate() {
-                    if let TyKind::Param(p) = cx.ty.kind(*x) {
-                        edges.push(Edge {
-                            from: (*a, Some(j as u32)),
-                            into: d,
-                            into_param: Some(*p),
-                        });
-                    }
-                }
-            }
-            stack.extend(children(&k));
-        }
+        masks.insert(d, k.direct.clone());
+        edges.extend(k.edges.iter().cloned());
+        uses.extend(k.uses.iter().cloned());
+        ty_uses.extend(k.ty_uses.iter().filter(|(t, _)| seen_tys.insert(*t)));
     }
-    let apart: FxHashSet<DefId> = (0..cx.defs.len() as u32)
-        .map(DefId)
-        .filter(|&d| crate::body::lazy_std::walks(cx, d) && keeps_null_apart(cx, d))
-        .collect();
     propagate(&mut masks, &edges, &apart);
     for (t, span) in ty_uses {
         let mut stack = vec![t];
@@ -229,6 +176,98 @@ pub(crate) fn check_instantiations(cx: &mut Ctx) {
     }
 }
 
+/// What definition `d` keeps and uses ([`Keeps`]); `None` for one that is neither a function nor
+/// a generic type.
+pub(crate) fn keeps(cx: &Ctx, d: DefId) -> Option<Keeps> {
+    let apart = keeps_null_apart(cx, d);
+    let mut k = Keeps {
+        apart,
+        ..Keeps::default()
+    };
+    let (own, body) = match cx.defs.get(d.0 as usize) {
+        Some(Some(Def::Fn(f))) => fn_facts(f, &mut k),
+        _ => match cx.adt(d) {
+            Some(a) if !a.generics.names.is_empty() => {
+                (a.fields.iter().map(|f| f.ty).collect(), vec![])
+            }
+            _ => {
+                return apart.then(|| Keeps {
+                    apart,
+                    ..Keeps::default()
+                })
+            }
+        },
+    };
+    let mut direct = direct_mask(cx, &own);
+    if apart {
+        direct.iter_mut().for_each(|m| *m &= !NULL);
+    }
+    if is_plain_sort(cx, d) {
+        if direct.is_empty() {
+            direct.push(0);
+        }
+        direct[0] |= SORTS;
+    }
+    k.direct = direct;
+    for (callee, targs, closure) in body {
+        if closure {
+            k.edges.push(Edge {
+                from: (callee, None),
+                into: d,
+                into_param: None,
+            });
+            continue;
+        }
+        for (j, t) in targs.iter().enumerate() {
+            if let TyKind::Param(p) = cx.ty.kind(*t) {
+                k.edges.push(Edge {
+                    from: (callee, Some(j as u32)),
+                    into: d,
+                    into_param: Some(*p),
+                });
+            }
+        }
+    }
+    // A method keeps for its type what it keeps for the type's parameters.
+    let self_ty = match cx.defs.get(d.0 as usize) {
+        Some(Some(Def::Fn(f))) => f.self_ty,
+        _ => None,
+    };
+    if let Some(TyKind::Adt(a, args)) = self_ty.map(|t| cx.ty.kind(t).clone()) {
+        for (j, x) in args.iter().enumerate() {
+            if let TyKind::Param(p) = cx.ty.kind(*x) {
+                k.edges.push(Edge {
+                    from: (d, Some(*p)),
+                    into: a,
+                    into_param: Some(j as u32),
+                });
+            }
+        }
+    }
+    // The generic types the definition uses keep their options of its parameters.
+    let mut walked = FxHashSet::default();
+    let mut stack = own_types(cx, d);
+    while let Some(t) = stack.pop() {
+        if !walked.insert(t) {
+            continue;
+        }
+        let kind = cx.ty.kind(t).clone();
+        if let TyKind::Adt(a, args) = &kind {
+            for (j, x) in args.iter().enumerate() {
+                if let TyKind::Param(p) = cx.ty.kind(*x) {
+                    k.edges.push(Edge {
+                        from: (*a, Some(j as u32)),
+                        into: d,
+                        into_param: Some(*p),
+                    });
+                }
+            }
+        }
+        stack.extend(children(&kind));
+    }
+    Some(k)
+}
+
 /// Is `d` part of the prelude `Map` or `Record` (the types, their methods and helpers, also
 /// those in std/lang/map)? A
 /// map's `V | null` entry slots tell a deleted entry from a live one by the map's index
@@ -269,18 +308,14 @@ fn is_plain_sort(cx: &Ctx, d: DefId) -> bool {
 
 /// What function `f` uses: the types it keeps directly (signature, locals, expressions, type
 /// arguments it passes) and, per call, function value or closure, (callee, type arguments, is a
-/// closure). Also records `f`'s instantiations in `uses` and its expression types in `ty_uses`.
+/// closure). Also records `f`'s instantiations and its expression types in `k`.
 #[allow(clippy::type_complexity)]
-fn fn_facts(
-    f: &crate::hir::FnDef,
-    uses: &mut Vec<(DefId, Vec<TyId>, Span)>,
-    ty_uses: &mut Vec<(TyId, Span)>,
-    seen_tys: &mut FxHashSet<TyId>,
-) -> (Vec<TyId>, Vec<(DefId, Vec<TyId>, bool)>) {
+fn fn_facts(f: &crate::hir::FnDef, k: &mut Keeps) -> (Vec<TyId>, Vec<(DefId, Vec<TyId>, bool)>) {
     let mut own: Vec<TyId> = f.params.iter().map(|p| p.ty).collect();
     own.push(f.ret);
     own.extend(f.body.locals.iter().map(|l| l.ty));
     let mut body: Vec<(DefId, Vec<TyId>, bool)> = vec![];
+    let mut seen_tys: FxHashSet<TyId> = FxHashSet::default();
     crate::visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
         own.push(e.ty);
         match &e.kind {
@@ -290,7 +325,7 @@ fn fn_facts(
             }
             | E::FnRef(c, targs) => {
                 if !targs.is_empty() {
-                    uses.push((*c, targs.clone(), e.span));
+                    k.uses.push((*c, targs.clone(), e.span));
                     own.extend(targs.iter().copied());
                     body.push((*c, targs.clone(), false));
                 }
@@ -299,7 +334,7 @@ fn fn_facts(
             _ => {}
         }
         if seen_tys.insert(e.ty) {
-            ty_uses.push((e.ty, e.span));
+            k.ty_uses.push((e.ty, e.span));
         }
     });
     (own, body)
@@ -399,4 +434,10 @@ fn def_name(cx: &Ctx, d: DefId) -> String {
         },
     };
     full.rsplit("::").next().unwrap_or(full).to_string()
+}
+
+// The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
+crate::units::codec::structs! {
+    Edge { from, into, into_param, }
+    Keeps { direct, edges, uses, ty_uses, apart, }
 }

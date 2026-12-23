@@ -38,7 +38,7 @@ use crate::types::collect_params;
 /// What a type found in a body does: crosses threads, or is converted to the interface or
 /// base class (a source of what values of that type may hold).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum Need {
+pub(crate) enum Need {
     Cross(GenCopy, Span),
     Source(DefId),
 }
@@ -375,6 +375,81 @@ fn checked_where_written(what: &GenCopy) -> bool {
     )
 }
 
+/// What [`Found`] finds in one body.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct BodyCrossings {
+    needs: Vec<(TyId, Need)>,
+    known: Vec<Span>,
+    task_fns: Vec<(DefId, Span)>,
+    /// Closures passed to another task through a local bound to them, and where.
+    local_task_fns: Vec<(DefId, Span)>,
+    lock_fns: Vec<DefId>,
+    shared_fns: Vec<(DefId, Span)>,
+    async_fns: Vec<DefId>,
+}
+
+/// What the body of function `d` gives other threads and converts, if anything.
+pub(crate) fn crossings(cx: &Ctx, sends: &[DefId], d: DefId) -> Option<BodyCrossings> {
+    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+        return None;
+    };
+    let std = cx.try_fn(d).is_some_and(|fi| cx.scopes[fi.module].is_std);
+    let mut found = Found {
+        cx,
+        sends,
+        std,
+        needs: vec![],
+        task_fns: vec![],
+        known: vec![],
+        local_fns: vec![],
+        closure_locals: FxHashMap::default(),
+        assigned: FxHashSet::default(),
+        lock_fns: vec![],
+        shared_fns: vec![],
+        async_fns: vec![],
+        super_receivers: FxHashSet::default(),
+        promises: FxHashMap::default(),
+    };
+    crate::visit_ref::block(&f.body.block, &mut found);
+    // A local passed to another task that is bound once to a closure and never assigned
+    // (a `const`, or a `let` with no assignment; not boxed, so no closure assigns it) is
+    // that closure.
+    let mut local_task_fns = vec![];
+    for &(l, at) in &found.local_fns {
+        let local = &f.body.locals[l.0 as usize];
+        if let Some(&n) = found.closure_locals.get(&l) {
+            let once = !local.mutable || !found.assigned.contains(&l);
+            if once && !local.boxed {
+                local_task_fns.push((n, at));
+                found.known.push(at);
+            }
+        }
+    }
+    let of_body = BodyCrossings {
+        needs: found.needs,
+        known: found.known,
+        task_fns: found.task_fns,
+        local_task_fns,
+        lock_fns: found.lock_fns,
+        shared_fns: found.shared_fns,
+        async_fns: found.async_fns,
+    };
+    (of_body != BodyCrossings::default()).then_some(of_body)
+}
+
+// The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
+crate::units::codec::structs! {
+    BodyCrossings {
+        needs, known, task_fns, local_task_fns, lock_fns, shared_fns, async_fns,
+    }
+}
+crate::units::codec::enums! {
+    @fielded Need {
+        0 => Cross(f0, f1),
+        1 => Source(f0),
+    }
+}
+
 /// `recorded`: the crossings `ownership::check_locked` found.
 pub(crate) fn check(cx: &mut Ctx, recorded: crate::ownership::WeakCrossings) {
     // In a check by units, std's code the program has: a conversion of a weak-holding class in a
@@ -394,46 +469,18 @@ pub(crate) fn check(cx: &mut Ctx, recorded: crate::ownership::WeakCrossings) {
     // In a check by units, std's code the program has (`lazy_std::walks`), asked before a
     // definition is read (reading decodes it).
     for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
-        let Some(Def::Fn(f)) = &cx.defs[i] else {
+        let def = DefId(i as u32);
+        let read = |cx: &Ctx| crossings(cx, &sends, def);
+        let Some(found) = cx.code_answer(def, |k| &k.crossings, read) else {
             continue;
         };
-        let def = DefId(i as u32);
-        let std = cx.try_fn(def).is_some_and(|fi| cx.scopes[fi.module].is_std);
-        let mut found = Found {
-            cx: &*cx,
-            sends: &sends,
-            std,
-            needs: vec![],
-            task_fns: vec![],
-            known: vec![],
-            local_fns: vec![],
-            closure_locals: FxHashMap::default(),
-            assigned: FxHashSet::default(),
-            lock_fns: vec![],
-            shared_fns: vec![],
-            async_fns: vec![],
-            super_receivers: FxHashSet::default(),
-            promises: FxHashMap::default(),
-        };
-        crate::visit_ref::block(&f.body.block, &mut found);
-        // A local passed to another task that is bound once to a closure and never assigned
-        // (a `const`, or a `let` with no assignment; not boxed, so no closure assigns it) is
-        // that closure.
-        for &(l, at) in &found.local_fns {
-            let local = &f.body.locals[l.0 as usize];
-            if let Some(&n) = found.closure_locals.get(&l) {
-                let once = !local.mutable || !found.assigned.contains(&l);
-                if once && !local.boxed {
-                    local_task_fns.push((n, at));
-                    found.known.push(at);
-                }
-            }
-        }
-        known.extend(std::mem::take(&mut found.known));
-        lock_fns.extend(std::mem::take(&mut found.lock_fns));
-        task_fns.extend(std::mem::take(&mut found.task_fns));
-        async_fns.extend(std::mem::take(&mut found.async_fns));
-        shared_fns.extend(std::mem::take(&mut found.shared_fns));
+        let found = found.into_owned();
+        local_task_fns.extend(found.local_task_fns);
+        known.extend(found.known);
+        lock_fns.extend(found.lock_fns);
+        task_fns.extend(found.task_fns);
+        async_fns.extend(found.async_fns);
+        shared_fns.extend(found.shared_fns);
         if !found.needs.is_empty() {
             own.entry(def).or_default().extend(found.needs);
         }

@@ -17,16 +17,10 @@ pub(crate) fn assigned_objects(cx: &mut Ctx) -> FxHashSet<DefId> {
     // of std's unit decodes it): the rest never runs for the program, as lazy std doesn't load
     // it.
     for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
-        let Some(Def::Fn(f)) = &cx.defs[i] else {
-            continue;
-        };
-        visit::exprs(&f.body.block, &mut |e: &Expr| {
-            if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &e.kind {
-                if let Some(d) = written_object(cx, place) {
-                    out.insert(d);
-                }
-            }
-        });
+        let d = DefId(i as u32);
+        if let Some(objects) = cx.code_answer(d, |k| &k.written, |cx| written(cx, d)) {
+            out.extend(objects.iter().copied());
+        }
     }
     // `x[k] = v` in a generic body, at each instantiation (`Intrinsic::KeyWrite`).
     out.extend(cx.type_level.inline.written.iter().copied());
@@ -49,6 +43,22 @@ pub(crate) fn assigned_objects(cx: &mut Ctx) -> FxHashSet<DefId> {
         }
     }
     out
+}
+
+/// The object types a field of which the body of function `d` assigns, if any.
+pub(crate) fn written(cx: &Ctx, d: DefId) -> Option<Vec<DefId>> {
+    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+        return None;
+    };
+    let mut out = vec![];
+    visit::exprs(&f.body.block, &mut |e: &Expr| {
+        if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &e.kind {
+            out.extend(written_object(cx, place));
+        }
+    });
+    out.sort_unstable_by_key(|d| d.0);
+    out.dedup();
+    (!out.is_empty()).then_some(out)
 }
 
 /// Object type `d` has a field assigned by a setter made after [`assigned_objects`] ran (a

@@ -17,7 +17,7 @@ use crate::inst_sites::guards_of;
 type Copy = (TyId, bool);
 
 /// The facts of one function body.
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Facts {
     copies: Vec<Copy>,
     /// Generic calls: callee, type arguments, span of the call.
@@ -133,46 +133,65 @@ fn is_empty_array(e: &Expr) -> bool {
     matches!(&e.kind, E::ArrayLit(xs) if xs.is_empty())
 }
 
+/// The constructors of the classes, by class and all of them.
+pub(crate) struct Ctors {
+    of: FxHashMap<DefId, DefId>,
+    all: FxHashSet<DefId>,
+}
+
+impl Ctors {
+    pub(crate) fn of(cx: &Ctx) -> Ctors {
+        let of: FxHashMap<DefId, DefId> =
+            (crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT).into_iter())
+                .filter_map(|i| match &cx.info[i] {
+                    DefInfo::Adt(a) => a.ctor.map(|c| (DefId(i as u32), c)),
+                    _ => None,
+                })
+                .collect();
+        let all = of.values().copied().collect();
+        Ctors { of, all }
+    }
+}
+
 /// The facts of every function body, in definition order (also `crate::weak_threads`).
 pub(crate) fn collect(cx: &mut Ctx) -> Vec<(DefId, Facts)> {
-    let ctors: FxHashMap<DefId, DefId> =
-        (crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT).into_iter())
-            .filter_map(|i| match &cx.info[i] {
-                DefInfo::Adt(a) => a.ctor.map(|c| (DefId(i as u32), c)),
-                _ => None,
-            })
-            .collect();
-    let ctor_fns: FxHashSet<DefId> = ctors.values().copied().collect();
-    let mut out = vec![];
+    let ctors = Ctors::of(cx);
     // In a check by units, std's code the program has (`lazy_std::walks`), asked before a
     // definition is read (reading decodes it).
-    for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
-        let Some(Def::Fn(f)) = &cx.defs[i] else {
-            continue;
-        };
-        let mut facts = Facts::default();
-        let guards = guards_of(&cx.ty, &f.body.block);
-        // A capture that shares the enclosing variable copies it, without an intrinsic.
-        for c in &f.captures {
-            if c.share {
-                facts
-                    .copies
-                    .push((f.body.locals[c.inner.0 as usize].ty, false));
-            }
+    (crate::body::lazy_std::walked(cx, cx.defs.len()).into_iter())
+        .filter_map(|i| {
+            let d = DefId(i as u32);
+            let facts = cx.code_answer(d, |k| &k.copies, |cx| facts(cx, &ctors, d))?;
+            Some((d, facts.into_owned()))
+        })
+        .collect()
+}
+
+/// The facts of the body of function `d`, if there are any.
+pub(crate) fn facts(cx: &Ctx, ctors: &Ctors, d: DefId) -> Option<Facts> {
+    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+        return None;
+    };
+    let mut facts = Facts::default();
+    let guards = guards_of(&cx.ty, &f.body.block);
+    // A capture that shares the enclosing variable copies it, without an intrinsic.
+    for c in &f.captures {
+        if c.share {
+            let ty = f.body.locals[c.inner.0 as usize].ty;
+            facts.copies.push((ty, false));
         }
-        crate::visit_ref::block(
-            &f.body.block,
-            &mut Collect {
-                facts: &mut facts,
-                ctors: &ctors,
-                ctor_fns: &ctor_fns,
-                super_receivers: FxHashSet::default(),
-                guards,
-            },
-        );
-        out.push((DefId(i as u32), facts));
     }
-    out
+    crate::visit_ref::block(
+        &f.body.block,
+        &mut Collect {
+            facts: &mut facts,
+            ctors: &ctors.of,
+            ctor_fns: &ctors.all,
+            super_receivers: FxHashSet::default(),
+            guards,
+        },
+    );
+    (facts != Facts::default()).then_some(facts)
 }
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
