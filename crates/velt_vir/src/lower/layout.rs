@@ -206,6 +206,10 @@ impl Cx<'_> {
 
     /// Aggregate of a by-value struct/anon/tuple/option/enum/result type.
     pub(super) fn value_agg(&mut self, t: TyId) -> AggId {
+        super::record::answer("layout", t, || self.find_value_agg(t))
+    }
+
+    fn find_value_agg(&mut self, t: TyId) -> AggId {
         if let Some(&a) = self.lay.value.get(&t) {
             return a;
         }
@@ -337,12 +341,20 @@ impl Cx<'_> {
 
     /// View aggregate of variant `v` of a tagged enum / result type.
     pub(super) fn view(&mut self, t: TyId, v: u32) -> AggId {
+        super::record::answer("view", (t, v), || self.find_view(t, v))
+    }
+
+    fn find_view(&mut self, t: TyId, v: u32) -> AggId {
         self.value_agg(t);
         self.lay.views.get(&t).unwrap_or_else(|| ice("enum views"))[v as usize]
     }
 
     /// Heap object layout of a concrete class type.
     pub(super) fn obj_agg(&mut self, t: TyId) -> AggId {
+        super::record::answer("object", t, || self.find_obj_agg(t))
+    }
+
+    fn find_obj_agg(&mut self, t: TyId) -> AggId {
         if let Some(&a) = self.lay.objs.get(&t) {
             return a;
         }
@@ -383,6 +395,10 @@ impl Cx<'_> {
     /// instance (what the transfer checks in transfer.rs ask) is
     /// [`has_subclasses`](Self::has_subclasses).
     pub(super) fn has_header(&mut self, d: DefId) -> bool {
+        crate::lower::record::answer("has_header", d, || self.find_has_header(d))
+    }
+
+    fn find_has_header(&mut self, d: DefId) -> bool {
         let root = self.class_root(d);
         if self.lay.headers.is_none() {
             self.lay.headers = Some(self.hierarchy_headers());
@@ -413,11 +429,19 @@ impl Cx<'_> {
     /// nothing extends holds exactly its own. The answer is over the whole program, like
     /// [`has_header`](Self::has_header), which it implies.
     pub(super) fn has_subclasses(&mut self, d: DefId) -> bool {
+        super::record::answer("has_subclasses", d, || self.find_has_subclasses(d))
+    }
+
+    fn find_has_subclasses(&mut self, d: DefId) -> bool {
         self.extended().contains_key(&d)
     }
 
     /// Every class of the program that extends class `d`, directly or not.
     pub(super) fn subclasses(&mut self, d: DefId) -> Vec<DefId> {
+        super::record::answer("subclasses", d, || self.find_subclasses(d))
+    }
+
+    fn find_subclasses(&mut self, d: DefId) -> Vec<DefId> {
         self.extended().get(&d).cloned().unwrap_or_default()
     }
 
@@ -459,6 +483,10 @@ impl Cx<'_> {
 
     /// `{ count: u64, value: T }` of `shared<T>`.
     pub(super) fn shared_box(&mut self, inner: TyId) -> AggId {
+        super::record::answer("shared_box", inner, || self.find_shared_box(inner))
+    }
+
+    fn find_shared_box(&mut self, inner: TyId) -> AggId {
         if let Some(&a) = self.lay.boxes.get(&inner) {
             return a;
         }
@@ -470,6 +498,10 @@ impl Cx<'_> {
 
     /// Environment layout of closure `def` instantiated with `targs`.
     pub(super) fn env_agg(&mut self, def: DefId, targs: &[TyId]) -> AggId {
+        crate::lower::record::answer("env", (def, targs), || self.find_env_agg(def, targs))
+    }
+
+    fn find_env_agg(&mut self, def: DefId, targs: &[TyId]) -> AggId {
         let key = (def, targs.to_vec());
         if let Some(&a) = self.lay.envs.get(&key) {
             return a;

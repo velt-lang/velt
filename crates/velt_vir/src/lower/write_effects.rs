@@ -16,8 +16,20 @@ use velt_sema::hir::{self, AdtKind, Intrinsic, TyKind};
 
 use super::index_order::root_of;
 use super::module_state::{walk_expr_writes, walk_writes};
+use super::record::{Said, Say};
 use super::whole::Whole;
 use super::FnLower;
+
+impl Say for Writes {
+    fn say(&self) -> Said {
+        let mut globals: Vec<_> = self.globals.iter().collect();
+        globals.sort_by_key(|d| d.0);
+        let mut fields: Vec<_> = self.fields.iter().collect();
+        fields.sort_by_key(|(d, i)| (d.0, *i));
+        let known = (self.all, self.element, self.any_field);
+        Said::List(vec![known.say(), globals.say(), fields.say()])
+    }
+}
 
 /// What evaluating some code may store.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -231,10 +243,13 @@ impl FnLower<'_, '_> {
         walk_expr_writes(e, &mut |x| w.direct(hir, x, &[], &mut calls));
         let table = self.cx.fn_writes.get_or_insert_with(|| fn_writes(hir));
         for c in calls {
-            if let Some(cw) = table.fns.get(&c) {
+            let cw = table.fns.get(&c);
+            super::record::asked("writes", || c.say(), || cw.say());
+            if let Some(cw) = cw {
                 w.add(cw);
             }
         }
+        super::record::asked("hook_writes", || ().say(), || table.hooks.say());
         w.add(&table.hooks);
         w
     }

@@ -129,6 +129,12 @@ impl FnLower<'_, '_> {
     /// a `toString()` that `ty` lacks, or for `"default"` one declaring a `valueOf()` (#4494)?
     /// An override of a hook `ty` has dispatches through the vtable.
     pub(super) fn subclass_text(&mut self, ty: TyId, hint: bool) -> bool {
+        crate::lower::record::answer("subclass_text", (ty, hint), || {
+            self.find_subclass_text(ty, hint)
+        })
+    }
+
+    fn find_subclass_text(&mut self, ty: TyId, hint: bool) -> bool {
         let TyKind::Adt(d, _) = self.cx.kind(ty) else {
             return false;
         };
@@ -323,6 +329,10 @@ impl super::Cx<'_> {
     /// The `valueOf()` of class `d` (taking nothing but `this`), its own or the nearest base
     /// class's.
     pub(super) fn value_of_method(&mut self, d: DefId) -> Option<DefId> {
+        crate::lower::record::answer("value_of_method", d, || self.find_value_of_method(d))
+    }
+
+    fn find_value_of_method(&mut self, d: DefId) -> Option<DefId> {
         let mut cur = Some(d);
         // Bounded like the other walks up a class's bases.
         for _ in 0..64 {

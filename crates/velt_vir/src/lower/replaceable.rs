@@ -23,6 +23,7 @@ use super::ctor_writes::LateWrites;
 use super::frame_envs::children;
 use super::known_calls::{Held, KnownCalls};
 use super::quiet::pure_intrinsic;
+use super::record::Say;
 use super::Cx;
 
 /// The fields the program writes outside constructors (module docs).
@@ -104,6 +105,12 @@ impl Scan {
 impl<'h> Cx<'h> {
     /// Does some code write field `index` of a value of type `base` after it was made?
     pub(super) fn field_written(&mut self, base: TyId, index: u32) -> bool {
+        crate::lower::record::answer("field_written", (base, index), || {
+            self.find_field_written(base, index)
+        })
+    }
+
+    fn find_field_written(&mut self, base: TyId, index: u32) -> bool {
         if self.boxing.any_writes.get() || self.has_proxies() {
             return true;
         }
@@ -180,9 +187,12 @@ impl<'h> Cx<'h> {
             )));
         }
         let def = self.callees[callee.0 as usize].0;
-        self.value_params
+        let bits = self
+            .value_params
             .as_ref()
-            .map_or(0, |v| v.of_args(def, args))
+            .map_or(0, |v| v.of_args(def, args));
+        super::record::asked("value_params", || (def, args).say(), || bits.say());
+        bits
     }
 
     /// The id of direct callee `def` with type arguments `targs`.
@@ -255,6 +265,10 @@ impl<'h> Cx<'h> {
     /// promise's task and a type parameter may hold anything; inside a generic type, the type
     /// arguments stand for its parameters.
     pub(in crate::lower) fn drops_dispose(&mut self, t: TyId) -> bool {
+        super::record::answer("drops_dispose", t, || self.find_drops_dispose(t))
+    }
+
+    fn find_drops_dispose(&mut self, t: TyId) -> bool {
         if let Some(&d) = self.dispose_types.get(&t) {
             return d;
         }
@@ -320,9 +334,11 @@ impl<'h> Cx<'h> {
     /// What the callee or argument `e` of a call is known to be, when it is a function.
     fn held_fn(&mut self, e: &hir::Expr) -> Option<Held> {
         let hir = self.hir;
-        self.known_calls
-            .get_or_insert_with(|| Rc::new(KnownCalls::of(hir)))
-            .get(e)
+        super::record::answer("held_fn", e.span, || {
+            self.known_calls
+                .get_or_insert_with(|| Rc::new(KnownCalls::of(hir)))
+                .get(e)
+        })
     }
 
     /// Argument `x` of a call. A known function is only lent; a literal's environment is dropped

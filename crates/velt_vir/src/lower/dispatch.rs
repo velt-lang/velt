@@ -16,6 +16,12 @@ impl super::Cx<'_> {
     /// every implementation (`BorrowMut` if any of them modifies the param); `None` when
     /// nothing implements the interface.
     fn dyn_modes(&mut self, iface: DefId, slot: u32) -> Option<Vec<PassMode>> {
+        super::record::answer("dyn_modes", (iface, slot), || {
+            self.find_dyn_modes(iface, slot)
+        })
+    }
+
+    fn find_dyn_modes(&mut self, iface: DefId, slot: u32) -> Option<Vec<PassMode>> {
         if let Some(modes) = self.dyn_modes_memo.get(&(iface, slot)) {
             return modes.clone();
         }

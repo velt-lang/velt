@@ -11,6 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, PassMode, TyId, TyKind};
 
 use super::known_calls::Held;
+use super::record::{self, Said, Say};
 use super::replaceable::{CalleeId, Scan};
 use super::Cx;
 
@@ -58,6 +59,15 @@ pub(super) struct Stores {
     params: u64,
 }
 
+impl Say for Stores {
+    fn say(&self) -> Said {
+        let mut names: Vec<&String> = self.names.iter().collect();
+        names.sort();
+        let flags = (self.tuples, self.closures, self.params);
+        Said::List(vec![names.say(), flags.say()])
+    }
+}
+
 impl Stores {
     pub(super) fn writes(&self, name: &str) -> bool {
         self.names.contains(name)
@@ -96,6 +106,11 @@ impl Cx<'_> {
 
     /// The same with the arguments it calls (`Stores::params`). Memoized.
     pub(super) fn summary_of(&mut self, callee: CalleeId) -> Option<Rc<Stores>> {
+        let of = record::on().then(|| self.callees[callee.0 as usize].clone());
+        record::answer("stores", of, || self.find_summary_of(callee))
+    }
+
+    fn find_summary_of(&mut self, callee: CalleeId) -> Option<Rc<Stores>> {
         if let Some(s) = self.callee_stores.get(&callee.0) {
             return s.clone();
         }

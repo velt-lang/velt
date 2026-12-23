@@ -141,6 +141,10 @@ impl Cx<'_> {
     /// Layout of `def<targs>`'s state, building its poll function now if needed. `None` while
     /// that poll function is itself being built (a recursive await), so callers box instead.
     pub(super) fn async_info(&mut self, def: DefId, targs: &[TyId]) -> Option<AsyncInfo> {
+        crate::lower::record::answer("frame", (def, targs), || self.find_async_info(def, targs))
+    }
+
+    fn find_async_info(&mut self, def: DefId, targs: &[TyId]) -> Option<AsyncInfo> {
         let key = (def, targs.to_vec());
         if let Some(i) = self.asyncs.get(&key) {
             return Some(i.clone());
@@ -239,7 +243,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         self.ret_ty = Some(self.sub(result));
         self.throws = self.cx.fn_throws(f, &targs);
-        self.entry_no_steps = self.cx.entry_no_steps && self.cx.hir.entry() == Some(def);
+        self.entry_no_steps = self.cx.entry_no_steps && self.cx.hir.is_entry(def);
         self.out_ptr = Some(state);
         let start = self.new_block();
         self.live[start.0 as usize] = true;

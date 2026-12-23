@@ -15,6 +15,7 @@ use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, AdtKind, Intrinsic, PassMode, TyId, TyKind};
 
 use super::async_fn::BoxHold;
+use super::record::Say;
 use super::sequence::{any_operand, assigns_local, root_local};
 use super::whole::Whole;
 use super::FnLower;
@@ -227,7 +228,9 @@ impl FnLower<'_, '_> {
             .cx
             .assigned_fields
             .get_or_insert_with(|| assigned_fields(hir));
-        af.any_key || af.fields.contains(&(d, index))
+        let yes = af.any_key || af.fields.contains(&(d, index));
+        super::record::asked("field_assigned", || (d, index).say(), || yes.say());
+        yes
     }
 
     /// Can code in `index` reach the container `c` to store into it? A counted container has
