@@ -4,7 +4,7 @@ use velt_common::{Diagnostic, Label, Span};
 
 use crate::body::FnCx;
 use crate::defs::DefInfo;
-use crate::hir::{self, ExprKind as H, FloatTy, TyId, TyKind};
+use crate::hir::{self, DefId, ExprKind as H, FloatTy, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// `d`, the error that `found` is an `f64` where an `f32` is `expected`, in a program with
@@ -47,5 +47,18 @@ impl FnCx<'_, '_> {
             }
         });
         d
+    }
+
+    /// Is `d` velt/gpu's `GpuCode`, of one function type (`from`) and of another (`to`)? No field
+    /// says so, which would make the two alike, as in TypeScript, and the type is there to be told
+    /// apart by.
+    pub(crate) fn other_gpu_code(&mut self, d: DefId, from: &[TyId], to: &[TyId]) -> bool {
+        let code = self.cx.gpu.code.map(|c| self.cx.fn_info(c).ret);
+        let is_code =
+            code.is_some_and(|t| matches!(self.cx.ty.kind(t), TyKind::Adt(c, _) if *c == d));
+        let ([from], [to], true) = (from, to, is_code) else {
+            return false;
+        };
+        self.cx.dynamic(*to).is_none() && !self.converts_to(*from, *to)
     }
 }

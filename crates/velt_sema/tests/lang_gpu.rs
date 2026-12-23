@@ -262,6 +262,33 @@ fn a_changed_helper_changes_the_names_that_use_it() {
 }
 
 #[test]
+fn a_code_is_of_its_functions_type() {
+    let src = "@gpu\nfunction f(x: f32[], k: f32): void { x[0] = k; }\n\
+        function run(c: g.GpuCode<(x: f32[], k: u32) => void>): void {}\n";
+    for call in ["run(gpuCode(f));", "const c = gpuCode(f); run(c);"] {
+        let got = err(&format!("{src}function o(): void {{ {call} }}"));
+        let want = "expected GpuCode<(f32[], u32) => void>, found GpuCode<(f32[], f32) => void>";
+        assert!(
+            got.contains("mismatched types") && got.contains(want),
+            "{call}: {got}"
+        );
+        assert!(!got.contains("TypeScript allows"), "{call}: {got}");
+    }
+    let any = "function show(c: g.GpuCode<any>): void {}\nfunction main() { show(gpuCode(f)); }\n";
+    ok_src(&format!("{HEAD}{src}{any}"));
+}
+
+#[test]
+fn an_optional_parameter_is_told_once() {
+    let got = err("@gpu\nfunction f(x: f32[], k?: u32): void { x[0] = 1; }");
+    assert!(
+        got.contains("`f` has a parameter that is of type `u32 | undefined`"),
+        "{got}"
+    );
+    assert_eq!(got.matches("error:").count(), 1, "{got}");
+}
+
+#[test]
 fn a_function_gpu_code_takes_is_no_value() {
     // As a value it could be called with one array for both, and `copy(a, b)` would be refused.
     let src = "function copy(to: f32[], from: readonly f32[], i: u32): void { to[i] = from[i]; }\n\
