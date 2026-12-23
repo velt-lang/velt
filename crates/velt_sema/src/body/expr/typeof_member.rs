@@ -124,19 +124,13 @@ impl FnCx<'_, '_> {
             let Fact::Members(l, vs) = fact else {
                 continue;
             };
-            let mut open = false;
             for (i, m) in members.iter().enumerate() {
-                if self.open_member(*m) {
-                    open = true;
-                    if !vs.contains(&(i as u32)) {
-                        vs.push(i as u32);
-                    }
+                if self.open_member(*m) && !vs.contains(&(i as u32)) {
+                    vs.push(i as u32);
                 }
             }
             vs.sort_unstable();
-            let view = tag
-                .filter(|_| open)
-                .and_then(|t| self.typeof_view(*l, u, vs, t));
+            let view = tag.and_then(|t| self.typeof_view(*l, u, vs, t));
             if let Some(view) = view {
                 views.push(view);
             }
@@ -160,10 +154,18 @@ impl FnCx<'_, '_> {
             .filter_map(|v| members.get(*v as usize))
             .copied()
             .collect();
-        if !live.iter().any(|m| self.open_member(*m)) {
+        // An enum's members among other strings (numbers), as thrown errors have them.
+        let base = match tag {
+            "string" => Some(self.cx.ty.str_),
+            "number" => Some(self.cx.ty.f64),
+            _ => None,
+        };
+        let several = base.is_some() && live.len() > 1;
+        let read = |s: &Self, m: TyId| s.open_member(m) || several && s.cx.enum_base(m) == base;
+        if !live.iter().any(|m| read(self, *m)) {
             return None;
         }
-        let fixed: Vec<TyId> = live.into_iter().filter(|m| !self.open_member(*m)).collect();
+        let fixed: Vec<TyId> = live.into_iter().filter(|m| !read(self, *m)).collect();
         let target = match fixed.as_slice() {
             [] => match tag {
                 "number" => self.cx.ty.f64,
@@ -222,7 +224,7 @@ impl FnCx<'_, '_> {
             .unwrap_or_else(|| (0..members.len() as u32).collect());
         let fits = live.iter().all(|v| {
             let m = members[*v as usize];
-            m == target || self.open_member(m)
+            m == target || self.open_member(m) || self.cx.enum_base(m) == Some(target)
         });
         if !fits {
             return Err(e);
@@ -230,6 +232,9 @@ impl FnCx<'_, '_> {
         self.map_members_in(e, target, Some(live), &mut |s, value| {
             if value.ty == target {
                 return Some(value);
+            }
+            if s.cx.enum_base(value.ty) == Some(target) {
+                return Some(s.enum_as_base(value));
             }
             let span = value.span;
             let v = match s.cx.dynamic(value.ty) {

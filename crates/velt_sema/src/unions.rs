@@ -11,10 +11,12 @@
 use rustc_hash::FxHashMap;
 
 use velt_common::Span;
+use velt_syntax::ast;
 
 use crate::ctx::{Ctx, Item};
 use crate::defs::{DefInfo, EnumInfo, Generics, VariantInfo};
 use crate::hir::{DefId, Nothing, TyId, TyKind};
+use crate::resolve::TyEnv;
 use crate::types::collect_params;
 
 /// The JS `typeof` tags Velt supports, in the order used by diagnostics.
@@ -77,6 +79,34 @@ impl Ctx<'_> {
         let u = self.union_of(members, false, Span::DUMMY);
         self.type_level.keeps_enums = outer;
         u
+    }
+
+    /// The bound or error type `written`, resolved to `ty`, with the enums that a union reduces to
+    /// their `string` or `number`: at `T extends Kind | string` a type argument `Kind` is a type of
+    /// its own, and `throws Kind | string` throws either (`error_union`).
+    pub(crate) fn with_enum_members(
+        &mut self,
+        ty: TyId,
+        written: &ast::TypeExpr,
+        env: &TyEnv,
+    ) -> TyId {
+        let core = self.ty.core(ty).unwrap_or(ty);
+        let parts = (self.union_members(core)).unwrap_or_else(|| vec![core]);
+        let bases = [self.ty.str_, self.ty.f64];
+        if is_primitive_name(written) || !parts.iter().any(|p| bases.contains(p)) {
+            return ty;
+        }
+        let outer = std::mem::replace(&mut self.type_level.keeps_enums, true);
+        let whole = self.resolve_type(written, env);
+        self.type_level.keeps_enums = outer;
+        whole
+    }
+
+    /// The written error type `t` (`throws E`, `Promise<T, E>`).
+    pub(crate) fn resolve_error(&mut self, t: &ast::TypeExpr, env: &TyEnv) -> TyId {
+        let e = self.resolve_type(t, env);
+        self.no_void_error(e, t.span);
+        self.with_enum_members(e, t, env)
     }
 
     /// `members | nothing`: `nothing` is the `null` / `undefined` the union allows besides the

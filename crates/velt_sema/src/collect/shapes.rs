@@ -167,7 +167,7 @@ pub(crate) fn resolve_bounds(cx: &mut Ctx, gs: &[ast::GenericParam], env: &TyEnv
         let mut bounds = vec![];
         for b in &g.bounds {
             let ty = cx.resolve_type(b, env);
-            let ty = with_enum_members(cx, ty, b, env);
+            let ty = cx.with_enum_members(ty, b, env);
             match as_bound(cx, ty) {
                 Some(Ok(bound)) => bounds.push(bound),
                 Some(Err(ty)) => {
@@ -196,21 +196,6 @@ pub(crate) fn resolve_bounds(cx: &mut Ctx, gs: &[ast::GenericParam], env: &TyEnv
         out.constraints.resize(gs.len(), None);
     }
     out
-}
-
-/// The bound `b`, resolved to `ty`, with the enums that a union reduces to their `string` or
-/// `number` (`T extends Kind | string`): a type argument `Kind` is a type of its own.
-fn with_enum_members(cx: &mut Ctx, ty: TyId, b: &ast::TypeExpr, env: &TyEnv) -> TyId {
-    let (str_, f64_) = (cx.ty.str_, cx.ty.f64);
-    let core = cx.ty.core(ty).unwrap_or(ty);
-    let parts = cx.union_members(core).unwrap_or_else(|| vec![core]);
-    if crate::unions::is_primitive_name(b) || !(parts.contains(&str_) || parts.contains(&f64_)) {
-        return ty;
-    }
-    cx.type_level.keeps_enums = true;
-    let whole = cx.resolve_type(b, env);
-    cx.type_level.keeps_enums = false;
-    whole
 }
 
 /// `ty` written as a bound: `Ok` with an interface bound, `Err` with a type that is no
