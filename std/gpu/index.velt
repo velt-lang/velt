@@ -1,0 +1,22 @@
+// velt/gpu: functions that run on the graphics card (docs/internals/design/gpu.md).
+//
+//   import { gpu, index } from "velt/gpu";
+//
+//   @gpu
+//   function scale(xs: f32[], by: f32, @index i: u32): void {
+//     xs[i] = xs[i] * by;
+//   }
+//
+// A marked function stays an ordinary one; the mark limits it, and all it calls, to what a graphics
+// card can do.
+
+/** On a top-level function: it can run on the graphics card. */
+export { gpu } from "velt/gpu/gpu";
+/** On a parameter of a `@gpu` function: the number of the run, which the graphics card gives. */
+export { index } from "velt/gpu/gpu";
+/** A parameter of a `@gpu` function, as a library binds or passes it. */
+export type { GpuParam } from "velt/gpu/param";
+/** A type in the graphics card's memory. */
+export type { GpuType } from "velt/gpu/type";
+/** A field of a struct in the graphics card's memory. */
+export type { GpuField } from "velt/gpu/field";

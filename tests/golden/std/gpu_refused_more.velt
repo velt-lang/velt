@@ -1,0 +1,277 @@
+// Everything else a `@gpu` function may not do (gpu_refused.velt has the most common): one function
+// each, right as ordinary Velt but for the constants that divide by zero or lie outside.
+import { gpu, index } from "velt/gpu";
+
+@gpu
+function f0(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  const s = `a${i}`;
+}
+
+@gpu
+function f1(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  const s = "a";
+}
+
+@gpu
+function f2(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  console.log(i);
+}
+
+@gpu
+function f3(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  throw new Error("no");
+}
+
+@gpu
+function f4(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  try {
+    x[i] = 1.0;
+  } finally {
+    n[i] = 1;
+  }
+}
+
+@gpu
+function f5(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  const g = (a: f32): f32 => a * k;
+  x[i] = g(1.0);
+}
+
+@gpu
+function f6(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  function inner(): f32 {
+    return k;
+  }
+  x[i] = inner();
+}
+
+@gpu
+function f7(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  const xs: f32[] = [k, k];
+  x[i] = xs[0];
+}
+
+@gpu
+function f8(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  x.push(1.0);
+}
+
+@gpu
+function f9(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  const y = x;
+  y[0] = 1.0;
+}
+
+@gpu
+function f10(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  const v = i > 0 ? x : x;
+  v[0] = 1.0;
+}
+
+@gpu
+function f11(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  const p = { a: k };
+  x[i] = p.a;
+}
+
+class C12 {
+  v: f32 = 1.0;
+}
+
+@gpu
+function f12(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  const c = new C12();
+  x[i] = c.v;
+}
+
+@gpu
+function f13(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  const t: [f32, u32] = [k, i];
+  x[i] = t[0];
+}
+
+@gpu
+function f14(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  const half = 0.5;
+  x[i] = half as f32;
+}
+
+@gpu
+function f15(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  x[i] = (k as f64) as f32;
+}
+
+@gpu
+function f16(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  const w: u64 = i as u64;
+  n[i] = w as u32;
+}
+
+@gpu
+function f17(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  const w: u8 = i as u8;
+  n[i] = w as u32;
+}
+
+@gpu
+function f18(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  n[i] = (x.length - 1) as u32;
+}
+
+let count19: u32 = 0;
+
+@gpu
+function f19(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  n[i] = count19;
+}
+
+const K20 = 0.5;
+
+@gpu
+function f20(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  x[i] = 1.0;
+  const y = K20;
+  n[0] = 1;
+}
+
+function late21(): f32 {
+  return 1.0;
+}
+
+const L21: f32 = late21();
+
+@gpu
+function f21(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  x[i] = L21;
+}
+
+@gpu
+function f22(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  while (true) {
+    x[i] = 1.0;
+  }
+}
+
+@gpu
+function f23(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  switch (i) {
+    case 0:
+      x[i] = 1.0;
+    case 1:
+      x[i] = 2.0;
+  }
+}
+
+@gpu
+function f24(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  switch (k) {
+    case 1.0:
+      x[i] = 1.0;
+      break;
+  }
+}
+
+@gpu
+function f25(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  a: for (let p: u32 = 0; p < 3; p++) {
+    for (let q: u32 = 0; q < 3; q++) {
+      if (q > p) {
+        break a;
+      }
+      x[q] = 1.0;
+    }
+  }
+}
+
+@gpu
+function f26(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  a: for (let p: u32 = 0; p < 3; p++) {
+    for (let q: u32 = 0; q < 3; q++) {
+      if (q > p) {
+        continue a;
+      }
+      x[q] = 1.0;
+    }
+  }
+}
+
+@gpu
+function f27(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  n[i] = i / 0;
+}
+
+const Z28: u32 = 0;
+
+@gpu
+function f28(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  n[i] %= Z28;
+}
+
+@gpu
+function f29(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  x[i] = 1.0 / 0.0;
+}
+
+const T33: readonly u32[] = [1, 2];
+
+@gpu
+function f33(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  n[i] = T33[2];
+}
+
+const T34: readonly u32[] = [];
+
+@gpu
+function f34(x: f32[], n: u32[], k: f32, @index i: u32): void {
+  n[i] = T34[i];
+}
+
+// Parameters, results, and where the marks may stand.
+@gpu
+function p0(on: bool[]): void {}
+
+@gpu
+function p1(a: string): void {}
+
+@gpu
+function p2(a: f64): void {}
+
+@gpu
+function p3(a: number[]): void {}
+
+@gpu
+function p4(a: u8[]): void {}
+
+@gpu
+function p5(a: [f32, f32]): void {}
+
+@gpu
+function text(a: f32): string {
+  return "";
+}
+
+@gpu
+function generic<T>(a: T): void {}
+
+@gpu
+async function waits(): Promise<void> {}
+
+@gpu
+function* yields(): Generator<f32> {}
+
+function plain(@index i: u32): void {}
+
+@gpu
+function signed(@index i: i32): void {}
+
+function outer(): void {
+  @gpu
+  function inner(): void {}
+}
+
+@gpu
+function down(n: u32): u32 {
+  return n < 1 ? 0 : down(n - 1);
+}
+
+function main(): void {}

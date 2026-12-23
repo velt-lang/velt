@@ -1,0 +1,22 @@
+// velt/gpu (internal): `@gpu`, a function that can run on the graphics card, and `@index`, its
+// parameter that says which run it is (docs/internals/design/gpu.md). The compiler finds the
+// decorators through their roles in `velt_common::std_hooks` (`decorator_gpu`,
+// `decorator_gpu_index`), never by their names.
+
+/**
+ * On a top-level function: it can run on the graphics card. The function,
+ * and everything it calls, uses only what a graphics card has: `f32`, `i32`, `u32` and `bool`,
+ * arrays of numbers as parameters, `if`, loops, `switch`, calls, and constants of the module. A
+ * string, a class, a closure, `throw`, recursion, an allocation or an `f64` in it is an error at
+ * its line. Functions it calls need no mark; one that has it is checked by itself too.
+ *
+ * It stays an ordinary function: called on the processor it means the same, so it can be tested
+ * without a graphics card.
+ */
+export declare decorator function gpu(): FunctionDecorator;
+
+/**
+ * On a `u32` parameter of a `@gpu` function: the number of the run, from 0, which the graphics card
+ * gives (`GpuParam.index`). The other parameters are given by whoever runs the function.
+ */
+export declare decorator function index(): ParamDecorator;
