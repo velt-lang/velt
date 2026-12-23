@@ -18,8 +18,8 @@
 //! start `velt cache warm --background` after installing a version, except in CI (`$CI` set),
 //! whose cache goes with the runner, and when `$VELT_CACHE_WARM` is `off`.
 //!
-//! With `VELT_UNITS` and `VELT_UNITS_DISK` set, it first makes std's unit on disk for the std it
-//! finds (velt_sema `units`, #2943), which a check by units that finds none doesn't make: it is a
+//! With `VELT_UNITS` and `VELT_UNITS_DISK` set, or with `VELT_UNITS=auto` (in the build cache), it
+//! first makes std's unit on disk for the std it finds (velt_sema `units`, #2943), which a check by units that finds none doesn't make: it is a
 //! whole-program check instead (`all_std::making`). Made whether or not the build cache is warm:
 //! an edit of std needs a unit of its own.
 
@@ -35,7 +35,10 @@ pub fn warm_command(background: bool) -> Result<(), String> {
         return Ok(());
     }
     if !background {
-        make_std_unit()?;
+        // Without it checks are whole-program, as before: no reason to warm nothing else.
+        if let Err(e) = make_std_unit() {
+            eprintln!("velt: {e}");
+        }
     }
     let Some(root) = crate::build_cache::root() else {
         eprintln!("velt: the build cache is off ($VELT_BUILD_CACHE): nothing to warm");
@@ -269,16 +272,84 @@ fn compile(program: &Path, cpu: Option<&str>, release: bool, out: &Path) -> bool
     cmd.status().is_ok_and(|s| s.success())
 }
 
-/// With `VELT_UNITS` and `VELT_UNITS_DISK` set, make std's unit on disk: a check by units of a
-/// program that shapes nothing of std's unit (`units::disk::shaped_by_program`), allowed to make
-/// it (`VELT_UNITS_MAKE`). A unit there already serves the check, which then makes nothing.
+/// Make std's unit on disk ([`std_unit`]) where checks by units look for it: in
+/// `VELT_UNITS_DISK` with `VELT_UNITS` set, or in the build cache with `VELT_UNITS=auto`.
 fn make_std_unit() -> Result<(), String> {
+    use crate::driver::all_std;
     let units = std::env::var_os("VELT_UNITS").is_some_and(|v| !v.is_empty());
-    let Some(disk) = std::env::var_os("VELT_UNITS_DISK").filter(|d| units && !d.is_empty()) else {
+    let disk = std::env::var_os("VELT_UNITS_DISK").filter(|d| units && !d.is_empty());
+    if disk.is_none() && !all_std::auto() {
+        return Ok(());
+    }
+    let Some(dir) = all_std::units_dir() else {
         return Ok(());
     };
+    if disk.is_none() {
+        if let Some(root) = crate::build_cache::root() {
+            let cache = velt_build_cache::Cache::new(&root, u64::MAX);
+            let _ = cache.own_dir_for_write("std-unit");
+        }
+    }
+    std_unit(&dir)?;
+    if disk.is_none() {
+        keep_newest_units(&dir);
+    }
+    Ok(())
+}
+
+/// How many units the build cache keeps ([`keep_newest_units`]): each is about 25 MB.
+const UNITS_KEPT: usize = 3;
+
+/// Remove all but the newest units of the build cache's directory of them, with their facts: each
+/// edit of std, compiler and target makes one of its own, which nothing else removes.
+fn keep_newest_units(dir: &Path) {
+    let of_kind = |kind: &str| {
+        let mut files: Vec<(std::time::SystemTime, PathBuf)> = (std::fs::read_dir(dir).into_iter())
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == kind))
+            .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+            .collect();
+        files.sort();
+        files.reverse();
+        files
+    };
+    for kind in ["unit", "facts"] {
+        for (_, old) in of_kind(kind).into_iter().skip(UNITS_KEPT) {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    remove_left_behind(dir);
+}
+
+/// Remove what warm-ups that were killed left in the units' directory: their program's directory
+/// ([`std_unit`]) and a file they were writing. One another warm-up is at work on is younger.
+fn remove_left_behind(dir: &Path) {
+    const LEFT_BEHIND: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = e.path();
+        let program = e.file_name().to_string_lossy().starts_with("warm-");
+        if !program && path.extension().is_none_or(|x| x != "tmp") {
+            continue;
+        }
+        let age = (e.metadata().ok())
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.elapsed().ok());
+        if age.is_some_and(|a| a > LEFT_BEHIND) {
+            let _ = match program {
+                true => std::fs::remove_dir_all(&path),
+                false => std::fs::remove_file(&path),
+            };
+        }
+    }
+}
+
+/// Make std's unit in `disk`: a check by units of a
+/// program that shapes nothing of std's unit (`units::disk::shaped_by_program`), allowed to make
+/// it (`VELT_UNITS_MAKE`). A unit there already serves the check, which then makes nothing.
+fn std_unit(disk: &Path) -> Result<(), String> {
     // The program, in a directory of this run's beside the units.
-    let dir = Path::new(&disk).join(format!("warm-{}", std::process::id()));
+    let dir = disk.join(format!("warm-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create `{}`: {e}", dir.display()))?;
     let program = dir.join("main.velt");
     std::fs::write(&program, "console.log(\"units\");\n")
@@ -289,14 +360,21 @@ fn make_std_unit() -> Result<(), String> {
         .arg("check")
         .arg(&program)
         .env("VELT_UNITS", "2")
+        .env("VELT_UNITS_DISK", disk)
         .env("VELT_UNITS_MAKE", "1")
+        .env("VELT_UNITS_SAY", "1")
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
+        .output();
     let _ = std::fs::remove_dir_all(&dir);
-    match made {
+    // Another std's unit may be there too: the check says whether this one's is.
+    let kept = made.is_ok_and(|out| {
+        let said = String::from_utf8_lossy(&out.stderr);
+        out.status.success()
+            && ["loaded from disk", "written to disk"]
+                .iter()
+                .any(|how| said.contains(&format!("std's unit {how}")))
+    });
+    match kept {
         true => {
             eprintln!(
                 "velt: std's unit is on disk ({:.1}s)",
@@ -304,7 +382,7 @@ fn make_std_unit() -> Result<(), String> {
             );
             Ok(())
         }
-        false => Err("std's unit could not be made: its check failed".into()),
+        false => Err("std's unit could not be made or written".into()),
     }
 }
 
