@@ -259,21 +259,24 @@ static block with a count (a static string box) uses that count.
 
 **Cycle collector** (#3119; [cycles.md](../design/cycles.md) "Tracked sets"; std
 `std/lang/hooks/cycles*.velt`). An object of a tracked cycle-capable class (velt_vir
-`boxing/cycles.rs` `tracked_class`) has a 16-byte header: before its count word, the address of
-its slot in its owner's tracked set, or all ones (`UNTRACKED`) in none. Allocation writes
-`UNTRACKED` and zeroes the payload (a collection may reach the object through a field before its
-constructor has written the others). Its release is the plain one with no other mark in the count
-word: a count of 1 is the last reference; any other is decremented, and an object found
-`UNTRACKED` then joins the running owner's set through `cycleAdopt(obj, desc)` (cold; it notes
+`boxing/cycles.rs` `tracked_class`) has the header of any counted object, one count word, and no
+marks in it: bits 0 to 34 are its count, bits 35 to 63 the number of its slot in its owner's
+tracked set, 0 in none. So a uniqueness test of such an object leaves the upper bits out, and a
+retain adds 1 as elsewhere. Allocation writes the count 1 and zeroes the payload (a collection may
+reach the object through a field before its constructor has written the others). At its release a
+count of 1 is the last reference; any other is decremented, and an object with no slot then joins the running owner's set through `cycleAdopt(obj, desc)` (cold; it notes
 that a collection is due and never collects). A due collection starts in `cycleSafepoint()`,
 called before the allocation of each `new` of a tracked class in the program's own code (never
 std's). Code of the program that a drop runs (a dispose hook, the close of an embedded generator)
 is called between `cycleHold()` and `cycleUnhold()`, also when a panic leaves it: no collection
 starts in between. Its free, and a transfer that moves it in place to another task, empties its slot
-inline: the slot's first word (its object) is set to 0, and a moved object's slot word to
-`UNTRACKED`. A slot is four words: object, descriptor, a count used by collections, and the set.
+inline: the slot's first word (its object) is set to 0, and a moved object's slot number too. A
+slot is four words: object, descriptor, a count used by collections, and the set. Slot `n` is at
+`T[k] + 32 * n`, `k` the place of `n`'s highest bit and `T` a table std makes: the program has a
+writable word for `T`'s address, which std sets before it hands out a number and never changes.
 The collector finds a child's descriptor by its trace glue in the program's table
-(`cycleTableSet(at, n)`: `n` pairs `(trace, descriptor)` sorted by trace). A descriptor is five
+(`cycleTableSet(at, n, slots)`: `n` pairs `(trace, descriptor)` sorted by trace; `slots`: the
+program's word for `T`). A descriptor is five
 words: trace glue, dispose glue (0: the class has no `[Symbol.dispose]()`), field drop glue, free
 glue (the last three take the object as one 64-bit word), and 1 where an object may hold
 references its trace glue does not report (a function's captures, an `any`), else 0. Not tracked,
