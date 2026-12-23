@@ -130,3 +130,70 @@ size(
     ],
   ]),
 );
+const unnamed = null;
+size(
+  "constant",
+  new Map([
+    ["x", unnamed],
+    [
+      "y",
+      {
+        l: 1,
+      },
+    ],
+  ]),
+);
+function convert(a) {
+  return a;
+}
+size(
+  "converted",
+  new Map([
+    ["x", convert(null)],
+    [
+      "y",
+      {
+        m: 1,
+      },
+    ],
+  ]),
+);
+size(
+  "other",
+  new Map([
+    ["x", derived],
+    [
+      "y",
+      {
+        o: 1,
+      },
+    ],
+  ]),
+);
+const rows = [
+  {
+    k: "x",
+    row: null,
+  },
+  {
+    k: "y",
+    row: {
+      p: 1,
+    },
+  },
+];
+const read = new Map();
+for (const r of rows) read.set(r.k, r.row);
+size("row", read);
+const big = null;
+const two = {
+  q: 2,
+};
+const small = new Map([
+  ["x", big],
+  ["y", two],
+]);
+for (const [k, v] of small) console.log(k, v == null, v === two);
+size("small", small);
+const smalls = new Set([big, two, big]);
+console.log(smalls.size, smalls.has(big), smalls);

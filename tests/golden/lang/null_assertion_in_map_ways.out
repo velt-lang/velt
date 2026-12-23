@@ -13,3 +13,11 @@ undefined 2 [ 'y', 'x' ] true
 derived 2 1 Map(2) { 'x' => null, 'y' => Derived { h: 1 } }
 wide 2 1 Map(2) { 'x' => null, 'y' => { i: 1 } }
 field 2 1 Map(2) { 'x' => null, 'y' => { k: 1 } }
+constant 2 1 Map(2) { 'x' => null, 'y' => { l: 1 } }
+converted 2 1 Map(2) { 'x' => null, 'y' => { m: 1 } }
+other 2 1 Map(2) { 'x' => null, 'y' => { o: 1 } }
+row 2 1 Map(2) { 'x' => null, 'y' => { p: 1 } }
+x true false
+y false true
+small 2 1 Map(2) { 'x' => null, 'y' => { q: 2 } }
+2 true Set(2) { null, { q: 2 } }
