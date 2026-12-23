@@ -622,7 +622,7 @@ pub(super) fn asked(cx: &Ctx, found: &super::callbacks::Found) -> FxHashSet<DefI
     // only keep the set right should that stop holding.
     let mut out: FxHashSet<DefId> = found.callbacks.iter().map(|c| c.0).collect();
     out.extend(found.named.iter().map(|n| n.0));
-    for d in super::program_fns(cx) {
+    for d in super::dispatch::program_fns(cx) {
         let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
             continue;
         };

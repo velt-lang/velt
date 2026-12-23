@@ -82,7 +82,7 @@ impl<'s> Candidates<'s> {
         let fns = self
             .fns
             .get_or_insert_with(|| {
-                super::program_fns(cx)
+                super::dispatch::program_fns(cx)
                     .into_iter()
                     .filter(|d| {
                         let info = cx.fn_info(*d);

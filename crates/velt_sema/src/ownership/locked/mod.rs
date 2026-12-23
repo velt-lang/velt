@@ -122,14 +122,6 @@ pub(crate) fn check_locked(cx: &mut Ctx) -> WeakCrossings {
     weak
 }
 
-/// The functions and closures the program has, in definition order: by units, those of std's unit
-/// its code reaches (`lazy_std::walks`), told without reading the others, which decodes them.
-fn program_fns(cx: &Ctx) -> Vec<DefId> {
-    (cx.fn_defs.iter().copied())
-        .filter(|d| crate::body::lazy_std::walks(cx, *d))
-        .collect()
-}
-
 /// The value of a `read` callback `c`'s lock: its first parameter after the captures.
 fn read_value(cx: &Ctx, c: DefId) -> Option<TyId> {
     let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {

@@ -15,7 +15,7 @@ pub(super) fn may_promise_captures(cx: &mut Ctx, ty: TyId) -> bool {
     let TyKind::FnPtr { params, ret, .. } = cx.ty.kind(ty).clone() else {
         return false;
     };
-    let candidates: Vec<DefId> = super::program_fns(cx)
+    let candidates: Vec<DefId> = super::dispatch::program_fns(cx)
         .into_iter()
         .filter(|d| {
             let info = cx.fn_info(*d);

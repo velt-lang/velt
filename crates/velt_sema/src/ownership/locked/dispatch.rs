@@ -23,6 +23,14 @@ use super::super::local_async::targets::{
 use crate::ctx::Ctx;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, TyId};
 
+/// The functions and closures the program has, in definition order: by units, those of std's unit
+/// its code reaches (`lazy_std::walks`), told without reading the others, which decodes them.
+pub(super) fn program_fns(cx: &Ctx) -> Vec<DefId> {
+    (cx.fn_defs.iter().copied())
+        .filter(|d| crate::body::lazy_std::walks(cx, *d))
+        .collect()
+}
+
 /// The targets of each dispatched call of the bodies resolved, by the call's span, and the
 /// closures among them (an object literal's functions), which are summarized as functions are.
 #[derive(Default)]
@@ -60,7 +68,7 @@ impl Dispatch {
             ..Dispatch::default()
         };
         let Some(from) = from else {
-            for d in super::program_fns(cx) {
+            for d in program_fns(cx) {
                 out.resolve(cx, &lits, d, &mut |_| {});
             }
             return (None, out);
