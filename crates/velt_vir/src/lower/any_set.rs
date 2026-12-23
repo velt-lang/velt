@@ -92,17 +92,43 @@ impl FnLower<'_, '_> {
         val
     }
 
-    /// A member of type `t` that holds only `undefined` or `null` (`{ m: undefined }`, `m` read
-    /// from a variable) has no storage: any other value written to it is refused, not lost.
-    fn refuse_kept_nothing(&mut self, v: vir::Local, t: TyId) {
-        let TyKind::Option(p, n) = self.cx.kind(t) else {
+    /// A member, an element or a record value of type `t` that holds only `undefined` or `null`
+    /// (`{ m: undefined }`, `m` read from a variable) has no storage: any other value written to
+    /// it is refused, not lost. `keep`: a refusal leaves `*v` to the caller.
+    fn refuse_kept_nothing(&mut self, v: vir::Local, t: TyId, keep: bool) {
+        let vp = self.any_out(v);
+        let Some(kept) = self.kept_nothing(&vp, t) else {
             return;
         };
-        if !matches!(self.cx.kind(p), TyKind::Never) {
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(kept, yes, no);
+        self.switch_to(no);
+        self.any_set_refuse_or_keep(v, keep);
+        self.switch_to(yes);
+    }
+
+    /// The `any` at `p`, taken as a `t` that holds only `undefined` or `null` by a standard
+    /// library method (`l.push(5)`): any other value stops with a `TypeError`.
+    pub(super) fn stop_unless_nothing(&mut self, p: &Place, from: TyId, t: TyId) {
+        let Some(kept) = self.kept_nothing(p, t) else {
             return;
+        };
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(kept, yes, no);
+        self.switch_to(no);
+        self.any_type_error_owning(p, from, t);
+        self.switch_to(yes);
+    }
+
+    /// Does the `any` at `p` hold the nothing that is all a `t` holds? `None` for another type.
+    fn kept_nothing(&mut self, p: &Place, t: TyId) -> Option<Operand> {
+        let TyKind::Option(inner, n) = self.cx.kind(t) else {
+            return None;
+        };
+        if !matches!(self.cx.kind(inner), TyKind::Never) {
+            return None;
         }
-        let vp = self.any_out(v);
-        let tag = self.any_tag_of(Operand::Copy(proj(&vp, Proj::Field(1))));
+        let tag = self.any_tag_of(Operand::Copy(proj(p, Proj::Field(1))));
         let (op, own) = match n {
             velt_sema::hir::Nothing::Null => (BinOp::Eq, super::any::TAG_NULL),
             velt_sema::hir::Nothing::Undefined => (BinOp::Eq, super::any::TAG_UNDEFINED),
@@ -110,12 +136,7 @@ impl FnLower<'_, '_> {
             velt_sema::hir::Nothing::Both => (BinOp::Le, super::any::TAG_NULL),
         };
         let own = super::cint(own as i128, Ty::U64);
-        let kept = self.rvalue_temp(Ty::Bool, Rvalue::Binary(op, tag, own));
-        let (yes, no) = (self.new_block(), self.new_block());
-        self.branch(kept, yes, no);
-        self.switch_to(no);
-        self.any_set_refuse(v, ST_UNSUPPORTED);
-        self.switch_to(yes);
+        Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(op, tag, own)))
     }
 
     /// Is `t` an integer type, or that or-null?
@@ -193,7 +214,7 @@ impl FnLower<'_, '_> {
             if !writable {
                 self.any_set_refuse(v, ST_UNSUPPORTED);
             } else {
-                self.refuse_kept_nothing(v, fty);
+                self.refuse_kept_nothing(v, fty, false);
                 let val = self.any_set_value(v, fty);
                 let fp = self.field_place(&vp, ty, i as u32);
                 let order = self.order_before_write(&fp, ty, i as u32);
@@ -241,6 +262,7 @@ impl FnLower<'_, '_> {
                     let pt = f.params.get(1).map(|p| p.ty);
                     match pt.map(|t| self.cx.subst(t, &r.targs)) {
                         Some(pt) if self.cx.any_unboxable(pt) => {
+                            self.refuse_kept_nothing(v, pt, false);
                             let val = self.any_set_value(v, pt);
                             let vt = self.cx.ty(pt);
                             let slot = Place::local(self.temp(vt));
@@ -385,6 +407,7 @@ impl FnLower<'_, '_> {
         let Some(r) = ready.filter(|_| str_key && self.cx.any_unboxable(val)) else {
             return self.any_set_refuse_or_keep(v, keep);
         };
+        self.refuse_kept_nothing(v, val, keep);
         let x = self.any_set_value(v, val);
         let vt = self.cx.ty(val);
         let slot = Place::local(self.temp(vt));
@@ -478,6 +501,7 @@ impl FnLower<'_, '_> {
         self.switch_to(w);
         self.branch(inside, yes, w_end);
         self.switch_to(yes);
+        self.refuse_kept_nothing(v, elem, false);
         let val = self.any_set_value(v, elem);
         let ep = self.elem_place(&arr, idx.clone(), elem);
         self.any_replace(ep, val, elem);
@@ -489,6 +513,7 @@ impl FnLower<'_, '_> {
         let (push, no2) = (self.new_block(), self.new_block());
         self.branch(at_end, push, no2);
         self.switch_to(push);
+        self.refuse_kept_nothing(v, elem, false);
         let val = self.any_set_value(v, elem);
         self.push_value(&arr, elem, val);
         self.ret_status(ST_OK);
@@ -535,6 +560,7 @@ impl FnLower<'_, '_> {
                 self.any_set_refuse(v, ST_UNSUPPORTED);
                 continue;
             }
+            self.refuse_kept_nothing(v, elem, false);
             let val = self.any_set_value(v, elem);
             let ep = self.field_place(&vp, ty, k as u32);
             self.any_replace(ep, val, elem);

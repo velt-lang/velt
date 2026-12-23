@@ -136,11 +136,16 @@ impl FnCx<'_, '_> {
     }
 
     /// The element type of an array literal of `elems` where a `t` is expected: `t`'s, or for an
-    /// `any` (or `unknown`) `t` when an element is a conditional, `&&`, `||` or `??` (`[c ? 1 : a.q]`), or
+    /// `any` (or `unknown`) `t` when every element is `null` or `undefined`, or one is a conditional, `&&`, `||` or `??` (`[c ? 1 : a.q]`), or
     /// a literal holding or spreading one, whose `any` value stays one (`any_join`).
     pub(super) fn literal_elem(&mut self, t: TyId, elems: &[ast::Expr]) -> Option<TyId> {
         let elem = self.cx.ty.array_elem(t).or(self.cx.iterable_elem(t));
-        elem.or_else(|| (self.cx.dynamic(t).is_some() && elems.iter().any(holds_join)).then_some(t))
+        // `[null]` in an `any` takes any value later, as a field given `null` does.
+        let nothings = !elems.is_empty() && elems.iter().all(is_nothing);
+        elem.or_else(|| {
+            let any = self.cx.dynamic(t).is_some() && (nothings || elems.iter().any(holds_join));
+            any.then_some(t)
+        })
     }
 
     /// `null` takes its `T | null` type from context.
@@ -727,6 +732,16 @@ fn joins_any(e: &ast::Expr) -> bool {
             op,
             ast::BinaryOp::And | ast::BinaryOp::Or | ast::BinaryOp::Nullish
         ),
+        _ => false,
+    }
+}
+
+/// Is `e` the literal `null` or `undefined`, or an array literal of only those (`[[null], null]`)?
+fn is_nothing(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Paren(inner) => is_nothing(inner),
+        ast::ExprKind::Lit(ast::Lit::Null | ast::Lit::Undefined) => true,
+        ast::ExprKind::Array(xs) => !xs.is_empty() && xs.iter().all(is_nothing),
         _ => false,
     }
 }
