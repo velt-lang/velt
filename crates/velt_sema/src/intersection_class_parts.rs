@@ -5,11 +5,11 @@
 //! implements here, for that one brand's class type. Each member is read from the object at run
 //! time, as through `any`, and checked as the member's type then (a reactive proxy's `get` trap
 //! provides `$set`; the class's own fields are read through its `any` table too). A write of
-//! such a member through the interface is an error (`SetterSrc::Missing`).
+//! such a member through the interface is an error (`crate::part_access`).
 
 use velt_common::Span;
 
-use crate::collect::getters::getter_def;
+use crate::collect::getters::{getter_def, unused_setter};
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind, ThisSig};
 use crate::hir::{
@@ -47,38 +47,59 @@ impl Ctx<'_> {
             let Some(g) = have.iter().find(|g| g.name == f.name) else {
                 return true;
             };
-            if !self.match_ty(f.ty, g.ty, &mut slots) {
+            let ty = self.read_ty(g);
+            let part = self.read_ty(f);
+            if !self.match_ty(part, ty, &mut slots) {
                 return true;
             }
-            found.push(g.clone());
+            found.push((g.name.clone(), ty));
         }
         let Some(args) = slots.into_iter().collect::<Option<Vec<TyId>>>() else {
             return true;
         };
-        for (f, g) in want.iter().zip(&found) {
-            if self.subst(f.ty, &args) != g.ty {
+        for (f, &(_, ty)) in want.iter().zip(&found) {
+            let part = self.read_ty(f);
+            if self.subst(part, &args) != ty {
                 return true;
             }
         }
+        if self
+            .class_part_impl((class, base), iface, args, &found)
+            .is_some()
+        {
+            self.part_ifaces.linked_brands.insert((iface, brand));
+        }
+        true
+    }
+
+    /// The impl of part interface `iface<args>` for class instance type `base` (of `class`),
+    /// each of its members (`found`: name and type) read from the object through `any`.
+    pub(crate) fn class_part_impl(
+        &mut self,
+        (class, base): (DefId, TyId),
+        iface: DefId,
+        args: Vec<TyId>,
+        found: &[(String, TyId)],
+    ) -> Option<u32> {
         // Without `any` in the program (no prelude) nothing reads a member the class lacks.
-        let Some(defs) = self.any else {
-            return true;
-        };
+        let defs = self.any?;
         let any_ty = self.ty.intern(hir::TyKind::Dyn(defs.any, vec![]));
-        let Some(imp) = self.any_impl() else {
-            return true;
-        };
-        self.part_ifaces.linked_brands.insert((iface, brand));
+        let imp = self.any_impl()?;
         let span = self.adt(class).map_or(Span::DUMMY, |a| a.span);
         let methods = (found.iter())
-            .map(|g| self.dynamic_getter(class, base, &g.name, g.ty, (any_ty, imp), span))
+            .map(|(name, ty)| self.dynamic_getter(class, base, name, *ty, (any_ty, imp), span))
             .collect();
-        let setters = (found.iter())
-            .map(|g| SetterSrc::Missing {
-                span,
-                name: g.name.clone(),
-            })
-            .collect();
+        // Never called: a write that reaches the class is reported (`crate::part_access`).
+        let index = self.impls.len() as u32;
+        let mut setters = vec![];
+        for (k, (name, ty)) in found.iter().enumerate() {
+            self.part_ifaces.unwritable.insert((index, k));
+            setters.push(SetterSrc::Method {
+                def: unused_setter(self, class, base, name, *ty),
+                d: class,
+                name: name.clone(),
+            });
+        }
         self.impls.push(ImplDef {
             ty: base,
             generics: 0,
@@ -86,9 +107,8 @@ impl Ctx<'_> {
             iface_args: args,
             methods,
         });
-        let index = (self.impls.len() - 1) as u32;
         self.note_setters(index, setters);
-        true
+        Some(index)
     }
 
     /// A getter `C.<any name>` (the name velt_vir's typed proxies know it by) of the class
