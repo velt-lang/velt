@@ -1,9 +1,9 @@
 //! The whole program's effects, and the search for an assignment a right-hand side may run.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::implicit::{Implicit, Reach};
-use super::{adt_kind, field_types, has_params, Effects, Frame, Layer, MAX_VISITS};
+use super::{adt_kind, field_types, has_params, Effects, Frame, Layer, MAX_NESTING, MAX_VISITS};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, DefId, TyId, TyKind};
@@ -57,9 +57,39 @@ pub(super) struct Program {
     pub(super) shared: FxHashSet<TyId>,
     /// The code that runs without a call ([`Implicit`]).
     pub(super) im: Implicit,
+    /// How deep each type asked about is nested ([`Program::nesting`]).
+    pub(super) nesting: std::cell::RefCell<FxHashMap<TyId, u32>>,
 }
 
 impl Program {
+    /// How deep the deepest part of `t` lies in it (`Box<Box<string>>`: 2), also in the fields of
+    /// an object literal type, which is a definition of its own once its type arguments are known.
+    fn nesting(&self, cx: &Ctx, t: TyId) -> u32 {
+        if let Some(&n) = self.nesting.borrow().get(&t) {
+            return n;
+        }
+        // One that reaches itself adds nothing there.
+        self.nesting.borrow_mut().insert(t, 0);
+        let kind = cx.ty.kind(t);
+        let mut inner = crate::types::children(kind);
+        if let TyKind::Adt(d, _) = kind {
+            if adt_kind(cx, *d) == Some(AdtKind::Anon) || cx.union_def(t).is_some() {
+                inner.extend(field_types(cx, *d));
+            }
+        }
+        let n = inner.into_iter().map(|p| self.nesting(cx, p) + 1).max();
+        let n = n.unwrap_or(0);
+        self.nesting.borrow_mut().insert(t, n);
+        n
+    }
+
+    /// The type arguments a called function runs with, or `None` (not known: any the program
+    /// passes) when one is nested deeper than [`MAX_NESTING`].
+    fn bounded(&self, cx: &Ctx, args: Vec<TyId>) -> Option<Vec<TyId>> {
+        let deep = args.iter().any(|&a| self.nesting(cx, a) > MAX_NESTING);
+        (!deep).then_some(args)
+    }
+
     /// Does lowering pin a holder of type `t`: a shared object type it can count?
     pub(super) fn pinned(&self, cx: &Ctx, t: TyId) -> bool {
         self.shared.contains(&t)
@@ -115,10 +145,13 @@ impl Program {
             for (d, f) in &fx.calls {
                 let f = match f {
                     Frame::Inherit => frame.clone(),
-                    Frame::Known(args) => Some(match &frame {
-                        Some(outer) => args.iter().map(|a| cx.subst(*a, outer)).collect(),
-                        None => args.clone(),
-                    }),
+                    Frame::Known(args) => {
+                        let args = match &frame {
+                            Some(outer) => args.iter().map(|a| cx.subst(*a, outer)).collect(),
+                            None => args.clone(),
+                        };
+                        self.bounded(cx, args)
+                    }
                     Frame::Unknown => None,
                 };
                 next.push((*d, f));

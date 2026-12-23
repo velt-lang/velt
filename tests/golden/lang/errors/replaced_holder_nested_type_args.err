@@ -1,0 +1,4 @@
+replaced_holder_nested_type_args.velt:33:1: error: the right-hand side may replace `….inner`, the object `….inner.v = …` writes into
+  --> replaced_holder_nested_type_args.velt:33:13: this may assign a new object to `….inner`
+  = note: JavaScript picks the object before the right-hand side runs and writes into the old one, which nothing refers to any more; `….inner` is an object literal stored inside `…`, so Velt would write into the new one
+  = note: compute the value first: `const v = g(); ….inner.v = v;`
