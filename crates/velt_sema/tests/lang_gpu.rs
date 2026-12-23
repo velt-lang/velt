@@ -122,6 +122,27 @@ fn a_constant_without_a_type_has_a_fix() {
 }
 
 #[test]
+fn a_constant_that_makes_an_f64_is_named_where_it_mixes() {
+    let src = "const DRAG = 0.5;\n@gpu\nfunction f(s: f32[], i: u32): void {\n  const k = 0.5;\n\
+        \x20 s[i] = s[i] * k * DRAG;\n}";
+    let got = err(src);
+    assert!(got.contains("7:10: error: mismatched types"), "{got}");
+    for (at, name) in [("3:7", "DRAG"), ("6:9", "k")] {
+        let want =
+            format!("{at}: `{name}` is a `number`, an `f64`: for an `f32` write `{name}: f32 = …`");
+        assert!(got.contains(&want), "{want}: {got}");
+    }
+    // The expression is told once.
+    assert_eq!(got.matches("7:10: error").count(), 1, "{got}");
+    // A program without a mark reads as before.
+    let plain = err(&src.replace("@gpu\n", ""));
+    assert!(
+        plain.contains("mismatched types") && !plain.contains("`DRAG`"),
+        "{plain}"
+    );
+}
+
+#[test]
 fn a_parameter_must_have_a_place_there() {
     let got = err("@gpu\nfunction f(on: bool[], i: u32): void { on[i] = true; }");
     assert!(got.contains("`on` is a `bool[]`"), "{got}");

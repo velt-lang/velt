@@ -9,7 +9,7 @@ mod expr;
 mod ops;
 mod stmt;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use velt_common::{Diagnostic, Span};
 
 use super::ir::{self, Array, Buffer, ConstId, Expr, FuncId, Lit, Stmt, StmtKind, Ty, VarId};
@@ -91,7 +91,6 @@ pub(crate) struct Builder<'c, 'm> {
     consts: FxHashMap<DefId, R<ConstId>>,
     frames: Vec<Frame>,
     f: Body,
-    told: FxHashSet<(Span, String)>,
     /// What an error in std's code says, for the call that led there.
     in_std: Option<String>,
 }
@@ -105,7 +104,6 @@ impl<'c, 'm> Builder<'c, 'm> {
             consts: FxHashMap::default(),
             frames: vec![],
             f: Body::default(),
-            told: FxHashSet::default(),
             in_std: None,
         }
     }
@@ -324,7 +322,13 @@ impl<'c, 'm> Builder<'c, 'm> {
             return Reported;
         }
         let at = d.labels.first().map_or(Span::DUMMY, |l| l.span);
-        if self.told.insert((at, d.message.clone())) {
+        // Told by the types' check, or on the way from another marked function.
+        let covers = |x: Span| {
+            x.file == at.file && (x.lo == at.lo || x.lo <= at.lo && at.hi <= x.hi && x.hi > x.lo)
+        };
+        let told =
+            |x: &Diagnostic| x.is_error() && x.labels.first().is_some_and(|l| covers(l.span));
+        if !self.cx.diags.iter().any(told) {
             let way = way(&self.frames);
             self.cx.error(d.with_note(way));
         }
