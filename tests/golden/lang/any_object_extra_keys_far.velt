@@ -1,0 +1,620 @@
+// The keys a type lacks are kept whatever the way to the method the `any` is converted in (#5360):
+// one of 70 classes linked in a row, which the last field of `Root` reaches the long way, and
+// a class whose type argument is large or grows with every call. Each has a type of its own.
+const make = (): any => {
+  const s: any = Object.create(null);
+  s.d = 1;
+  s.head = 2;
+  return s;
+};
+const show = (a: any): string => `${a.head} ${Object.keys(a).join()}`;
+
+interface Slots0 {
+  e0?: number;
+  d?: number;
+}
+
+class C0 {
+  next: C1 | null = null;
+  put(s: Slots0): string {
+    return show(s);
+  }
+}
+
+class C1 {
+  next: C2 | null = null;
+}
+
+class C2 {
+  next: C3 | null = null;
+}
+
+class C3 {
+  next: C4 | null = null;
+}
+
+interface Slots4 {
+  e4?: number;
+  d?: number;
+}
+
+class C4 {
+  next: C5 | null = null;
+  put(s: Slots4): string {
+    return show(s);
+  }
+}
+
+class C5 {
+  next: C6 | null = null;
+}
+
+class C6 {
+  next: C7 | null = null;
+}
+
+class C7 {
+  next: C8 | null = null;
+}
+
+interface Slots8 {
+  e8?: number;
+  d?: number;
+}
+
+class C8 {
+  next: C9 | null = null;
+  put(s: Slots8): string {
+    return show(s);
+  }
+}
+
+class C9 {
+  next: C10 | null = null;
+}
+
+class C10 {
+  next: C11 | null = null;
+}
+
+class C11 {
+  next: C12 | null = null;
+}
+
+interface Slots12 {
+  e12?: number;
+  d?: number;
+}
+
+class C12 {
+  next: C13 | null = null;
+  put(s: Slots12): string {
+    return show(s);
+  }
+}
+
+class C13 {
+  next: C14 | null = null;
+}
+
+class C14 {
+  next: C15 | null = null;
+}
+
+class C15 {
+  next: C16 | null = null;
+}
+
+interface Slots16 {
+  e16?: number;
+  d?: number;
+}
+
+class C16 {
+  next: C17 | null = null;
+  put(s: Slots16): string {
+    return show(s);
+  }
+}
+
+class C17 {
+  next: C18 | null = null;
+}
+
+class C18 {
+  next: C19 | null = null;
+}
+
+class C19 {
+  next: C20 | null = null;
+}
+
+interface Slots20 {
+  e20?: number;
+  d?: number;
+}
+
+class C20 {
+  next: C21 | null = null;
+  put(s: Slots20): string {
+    return show(s);
+  }
+}
+
+class C21 {
+  next: C22 | null = null;
+}
+
+class C22 {
+  next: C23 | null = null;
+}
+
+class C23 {
+  next: C24 | null = null;
+}
+
+interface Slots24 {
+  e24?: number;
+  d?: number;
+}
+
+class C24 {
+  next: C25 | null = null;
+  put(s: Slots24): string {
+    return show(s);
+  }
+}
+
+class C25 {
+  next: C26 | null = null;
+}
+
+class C26 {
+  next: C27 | null = null;
+}
+
+class C27 {
+  next: C28 | null = null;
+}
+
+interface Slots28 {
+  e28?: number;
+  d?: number;
+}
+
+class C28 {
+  next: C29 | null = null;
+  put(s: Slots28): string {
+    return show(s);
+  }
+}
+
+class C29 {
+  next: C30 | null = null;
+}
+
+class C30 {
+  next: C31 | null = null;
+}
+
+class C31 {
+  next: C32 | null = null;
+}
+
+interface Slots32 {
+  e32?: number;
+  d?: number;
+}
+
+class C32 {
+  next: C33 | null = null;
+  put(s: Slots32): string {
+    return show(s);
+  }
+}
+
+class C33 {
+  next: C34 | null = null;
+}
+
+class C34 {
+  next: C35 | null = null;
+}
+
+class C35 {
+  next: C36 | null = null;
+}
+
+interface Slots36 {
+  e36?: number;
+  d?: number;
+}
+
+class C36 {
+  next: C37 | null = null;
+  put(s: Slots36): string {
+    return show(s);
+  }
+}
+
+class C37 {
+  next: C38 | null = null;
+}
+
+class C38 {
+  next: C39 | null = null;
+}
+
+class C39 {
+  next: C40 | null = null;
+}
+
+interface Slots40 {
+  e40?: number;
+  d?: number;
+}
+
+class C40 {
+  next: C41 | null = null;
+  put(s: Slots40): string {
+    return show(s);
+  }
+}
+
+class C41 {
+  next: C42 | null = null;
+}
+
+class C42 {
+  next: C43 | null = null;
+}
+
+class C43 {
+  next: C44 | null = null;
+}
+
+interface Slots44 {
+  e44?: number;
+  d?: number;
+}
+
+class C44 {
+  next: C45 | null = null;
+  put(s: Slots44): string {
+    return show(s);
+  }
+}
+
+class C45 {
+  next: C46 | null = null;
+}
+
+class C46 {
+  next: C47 | null = null;
+}
+
+class C47 {
+  next: C48 | null = null;
+}
+
+interface Slots48 {
+  e48?: number;
+  d?: number;
+}
+
+class C48 {
+  next: C49 | null = null;
+  put(s: Slots48): string {
+    return show(s);
+  }
+}
+
+class C49 {
+  next: C50 | null = null;
+}
+
+class C50 {
+  next: C51 | null = null;
+}
+
+class C51 {
+  next: C52 | null = null;
+}
+
+interface Slots52 {
+  e52?: number;
+  d?: number;
+}
+
+class C52 {
+  next: C53 | null = null;
+  put(s: Slots52): string {
+    return show(s);
+  }
+}
+
+class C53 {
+  next: C54 | null = null;
+}
+
+class C54 {
+  next: C55 | null = null;
+}
+
+class C55 {
+  next: C56 | null = null;
+}
+
+interface Slots56 {
+  e56?: number;
+  d?: number;
+}
+
+class C56 {
+  next: C57 | null = null;
+  put(s: Slots56): string {
+    return show(s);
+  }
+}
+
+class C57 {
+  next: C58 | null = null;
+}
+
+class C58 {
+  next: C59 | null = null;
+}
+
+class C59 {
+  next: C60 | null = null;
+}
+
+interface Slots60 {
+  e60?: number;
+  d?: number;
+}
+
+class C60 {
+  next: C61 | null = null;
+  put(s: Slots60): string {
+    return show(s);
+  }
+}
+
+class C61 {
+  next: C62 | null = null;
+}
+
+class C62 {
+  next: C63 | null = null;
+}
+
+class C63 {
+  next: C64 | null = null;
+}
+
+interface Slots64 {
+  e64?: number;
+  d?: number;
+}
+
+class C64 {
+  next: C65 | null = null;
+  put(s: Slots64): string {
+    return show(s);
+  }
+}
+
+class C65 {
+  next: C66 | null = null;
+}
+
+class C66 {
+  next: C67 | null = null;
+}
+
+class C67 {
+  next: C68 | null = null;
+}
+
+interface Slots68 {
+  e68?: number;
+  d?: number;
+}
+
+class C68 {
+  next: C69 | null = null;
+  put(s: Slots68): string {
+    return show(s);
+  }
+}
+
+interface Slots69 {
+  e69?: number;
+  d?: number;
+}
+
+class C69 {
+  put(s: Slots69): string {
+    return show(s);
+  }
+}
+
+class Root {
+  c69: C69 = new C69();
+  c68: C68 = new C68();
+  c67: C67 = new C67();
+  c66: C66 = new C66();
+  c65: C65 = new C65();
+  c64: C64 = new C64();
+  c63: C63 = new C63();
+  c62: C62 = new C62();
+  c61: C61 = new C61();
+  c60: C60 = new C60();
+  c59: C59 = new C59();
+  c58: C58 = new C58();
+  c57: C57 = new C57();
+  c56: C56 = new C56();
+  c55: C55 = new C55();
+  c54: C54 = new C54();
+  c53: C53 = new C53();
+  c52: C52 = new C52();
+  c51: C51 = new C51();
+  c50: C50 = new C50();
+  c49: C49 = new C49();
+  c48: C48 = new C48();
+  c47: C47 = new C47();
+  c46: C46 = new C46();
+  c45: C45 = new C45();
+  c44: C44 = new C44();
+  c43: C43 = new C43();
+  c42: C42 = new C42();
+  c41: C41 = new C41();
+  c40: C40 = new C40();
+  c39: C39 = new C39();
+  c38: C38 = new C38();
+  c37: C37 = new C37();
+  c36: C36 = new C36();
+  c35: C35 = new C35();
+  c34: C34 = new C34();
+  c33: C33 = new C33();
+  c32: C32 = new C32();
+  c31: C31 = new C31();
+  c30: C30 = new C30();
+  c29: C29 = new C29();
+  c28: C28 = new C28();
+  c27: C27 = new C27();
+  c26: C26 = new C26();
+  c25: C25 = new C25();
+  c24: C24 = new C24();
+  c23: C23 = new C23();
+  c22: C22 = new C22();
+  c21: C21 = new C21();
+  c20: C20 = new C20();
+  c19: C19 = new C19();
+  c18: C18 = new C18();
+  c17: C17 = new C17();
+  c16: C16 = new C16();
+  c15: C15 = new C15();
+  c14: C14 = new C14();
+  c13: C13 = new C13();
+  c12: C12 = new C12();
+  c11: C11 = new C11();
+  c10: C10 = new C10();
+  c9: C9 = new C9();
+  c8: C8 = new C8();
+  c7: C7 = new C7();
+  c6: C6 = new C6();
+  c5: C5 = new C5();
+  c4: C4 = new C4();
+  c3: C3 = new C3();
+  c2: C2 = new C2();
+  c1: C1 = new C1();
+  c0: C0 = new C0();
+}
+
+const root: any = new Root();
+const lost: number[] = [];
+if (root.c0.put(make()) !== "2 d,head") {
+  lost.push(0);
+}
+if (root.c4.put(make()) !== "2 d,head") {
+  lost.push(4);
+}
+if (root.c8.put(make()) !== "2 d,head") {
+  lost.push(8);
+}
+if (root.c12.put(make()) !== "2 d,head") {
+  lost.push(12);
+}
+if (root.c16.put(make()) !== "2 d,head") {
+  lost.push(16);
+}
+if (root.c20.put(make()) !== "2 d,head") {
+  lost.push(20);
+}
+if (root.c24.put(make()) !== "2 d,head") {
+  lost.push(24);
+}
+if (root.c28.put(make()) !== "2 d,head") {
+  lost.push(28);
+}
+if (root.c32.put(make()) !== "2 d,head") {
+  lost.push(32);
+}
+if (root.c36.put(make()) !== "2 d,head") {
+  lost.push(36);
+}
+if (root.c40.put(make()) !== "2 d,head") {
+  lost.push(40);
+}
+if (root.c44.put(make()) !== "2 d,head") {
+  lost.push(44);
+}
+if (root.c48.put(make()) !== "2 d,head") {
+  lost.push(48);
+}
+if (root.c52.put(make()) !== "2 d,head") {
+  lost.push(52);
+}
+if (root.c56.put(make()) !== "2 d,head") {
+  lost.push(56);
+}
+if (root.c60.put(make()) !== "2 d,head") {
+  lost.push(60);
+}
+if (root.c64.put(make()) !== "2 d,head") {
+  lost.push(64);
+}
+if (root.c68.put(make()) !== "2 d,head") {
+  lost.push(68);
+}
+if (root.c69.put(make()) !== "2 d,head") {
+  lost.push(69);
+}
+console.log(lost.length, root.c32.put(make()));
+
+type T1 = [number, number];
+type T2 = [T1, T1];
+type T3 = [T2, T2];
+type T4 = [T3, T3];
+type T5 = [T4, T4];
+type T6 = [T5, T5];
+type T7 = [T6, T6];
+type T8 = [T7, T7];
+type T9 = [T8, T8];
+type T10 = [T9, T9];
+type T11 = [T10, T10];
+type T12 = [T11, T11];
+type T13 = [T12, T12];
+
+interface LargeSlots {
+  l?: number;
+}
+
+class Large<T> {
+  value: T | null = null;
+  put(s: LargeSlots): string {
+    return show(s);
+  }
+}
+
+const large: any = new Large<T13>();
+console.log(large.put(make()));
+
+interface GrowingSlots {
+  g?: number;
+}
+
+class Growing<T> {
+  value: T | null = null;
+  grow(): Growing<[T, T]> {
+    return new Growing<[T, T]>();
+  }
+  put(s: GrowingSlots): string {
+    return show(s);
+  }
+}
+
+const growing: any = new Growing<number>();
+console.log(growing.put(make()), "|", growing.grow().grow().put(make()));

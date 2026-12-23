@@ -103,6 +103,24 @@ closure code pointers, function values). Each reload JIT-compiles the changed fu
 new module and stores the new code pointers into the slots. Old code is never freed during a
 session; after 200 swaps the host restarts to reclaim it.
 
+**What counts as the same type.** A definition both versions have is compared by what the source
+says of it (velt_vir `lower/boxing/shapes.rs`): a class's, `struct`'s or interface's fields with
+their names and types, in order, its base and its table's slots; an enum's members and their values;
+a function's parameter, result and error types, and what a closure captures; the type of a
+module-level `let`. A named type inside another is compared once, at its own definition. The compiled
+layouts are not enough: an object is a pointer whatever its class and an array three words whatever
+its elements, so new code would read a `Count` as a `Text`. An edit of a function's body, a new
+method, class or function, and another default value change no type. When in doubt it restarts: that
+is always right, a swap is only faster.
+
+**One table per type.** What an `any` or an interface value holds is told by the address of its
+type's table, and a value one version's code made reaches another's: a request that waited during
+the edit calls new code, and new code's result goes back to it. So a version doesn't define a table
+the session has already, by contents (`Canon::static_fingerprint`): it imports that one
+(`DevSession::tables`). Two tables of one program with the same contents are told apart by nothing
+a later version could use, so those are not shared. An edit that changes the table of a type both
+versions have restarts, as no code would take the values of both (#5220).
+
 **Continuations are pinned to the version that created their state.** An async function's
 `poll`/`drop` functions depend on its state layout, which comes from liveness analysis, so almost
 any edit to the body changes it; and a parent state machine embeds the states of the children it
@@ -112,15 +130,15 @@ its own version. Changing a child therefore recompiles the parents that embed it
 **new** calls (new requests, newly spawned tasks) run the new code, and futures already in flight
 finish on the old code: the right behavior for a server.
 
-**Which edits hot-swap.** The host has the old and new VIR in memory and compares them per
-function key. It restarts when an existing aggregate layout changed (live objects have the old
-shape), a closure's environment layout changed, a function's signature changed (old frames would
-call the new code with the old ABI), `main`'s already-executed part changed, a key that live data
-may still reference disappeared, closures were renumbered, an ambiguous key changed, or a value
-would be represented differently (a class one version counts and the other does not, closures
-that gain or lose an identity). Everything else swaps: function bodies, handler logic, new
-functions and types, string and constant changes, and async bodies (through pinning). Module
-state is never migrated: it is kept as it is, or started over (decision 2).
+**Which edits hot-swap.** The host has the old and new VIR in memory and compares them per function
+key. It restarts when a type changed whose values may be alive ("What counts as the same type"), a
+closure's environment layout changed, a function's signature changed (old frames would call the new
+code with the old ABI), `main`'s already-executed part changed, a key that live data may still
+reference disappeared, closures were renumbered, an ambiguous key changed, or a value would be
+represented differently (a class one version counts and the other does not, closures that gain or
+lose an identity). Everything else swaps: function bodies, handler logic, new functions and types,
+string and constant changes, and async bodies (through pinning). Module state is never migrated: it
+is kept as it is, or started over (decision 2).
 
 **Stable function keys.** A function's key does not depend on compilation order: generic
 instances spell out their type arguments (`sum<i64>`), glue is keyed by its type's name, and
@@ -190,16 +208,18 @@ optionally *code* to define:
 **Classification** (`crates/velt_codegen_cl/src/dev/classify.rs`; the fingerprint is
 `velt_vir::fingerprint`, `Mode::HotReload`): each function key gets a 128-bit fingerprint of its
 code that does not depend on ids (async state aggregates are fingerprinted by name, so code
-embedding a child's state is recompiled through its reference to the child's pinned `poll`
-instead). Before classification, the `veltc` host compares lowering's counted types and the weak
-and proxy sets it records for this comparison (`CountedSeed::representation_change`: `class Node
-is now counted`, `the identity of function values changed`). Then the restart rules run in order,
-each with its message:
+embedding a child's state is recompiled through its reference to the child's pinned `poll` instead).
+Before classification, the `veltc` host compares lowering's counted types and the weak and proxy
+sets, and the types, it records for this comparison (`CountedSeed::representation_change`: `class
+Node is now counted`, `the identity of function values changed`). Then the restart rules run in
+order, each with its message:
 
 | Rule | Message |
 |---|---|
 | an ambiguous key changed | `` `k` has an ambiguous name `` |
+| a field's type, its place or a member changed | `the type of Holder.part changed`, `the fields of Holder changed` |
 | a layout name lost a structure and gained another | `Point gained a field`, `the captures of main::{closure#0} changed` |
+| the table of a type changed (its entries, or its class's number) | `the table of Point changed` |
 | the module state's layout changed | `module state gained a slot` |
 | a signature changed | `the signature of greet changed` |
 | one of `main`'s keys changed | `main changed (it already ran)` |

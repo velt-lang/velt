@@ -63,9 +63,13 @@ fn format_file(path: &Path, check: bool) -> Result<bool, String> {
         let mut sm = SourceMap::new();
         sm.add(path, src.clone());
         let rendered: Vec<String> = diags.iter().map(|d| d.render(&sm)).collect();
-        let why = match diags.iter().any(|d| d.message == velt_fmt::NO_THIS_PARAMS) {
-            true => "it has a `this` parameter",
-            false => "it does not parse",
+        let has = |message: &str| diags.iter().any(|d| d.message == message);
+        let why = if has(velt_fmt::NO_THIS_PARAMS) {
+            "it has a `this` parameter"
+        } else if has(velt_fmt::SAFETY_LINE) {
+            "a line below a `// SAFETY:` comment would break"
+        } else {
+            "it does not parse"
         };
         format!(
             "{}\nerror: `{}` was not formatted because {why}",

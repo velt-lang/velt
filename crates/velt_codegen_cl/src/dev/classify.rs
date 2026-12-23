@@ -6,6 +6,7 @@
 //!   changed): unchanged functions would read the running block by the old layout;
 //! - a layout live data may have changed (a struct/class gained or lost a field, a closure's
 //!   captures changed): some layout name lost a structure *and* gained another;
+//! - the table of a type values may be held by changed (an `any` table's entries);
 //! - a function's signature changed (frames on the stack would call it with the old ABI);
 //! - `main` changed (its synchronous part already ran and will not run again);
 //! - a function whose address live data may hold (closure, function value, vtable slot) was
@@ -42,6 +43,7 @@ pub(crate) fn classify(old: &Facts, new: &Facts) -> Decision {
     let checks = [
         ambiguous_change,
         layout_change,
+        table_change,
         module_state_change,
         signature_change,
         main_change,
@@ -73,6 +75,21 @@ fn ambiguous_change(old: &Facts, new: &Facts) -> Option<String> {
     keys.sort();
     keys.first()
         .map(|k| format!("`{}` has an ambiguous name", roles::display(k)))
+}
+
+/// A value made before the swap points at the table its version had for its type, and code tells
+/// the type by that address and calls through its entries: where the edit changes a table (the
+/// program's first `JSON.stringify` of an `any` adds an entry to each), no code takes both.
+fn table_change(old: &Facts, new: &Facts) -> Option<String> {
+    let mut names: Vec<&String> = (old.type_tables.iter())
+        .filter(|(name, before)| {
+            (new.type_tables.get(*name))
+                .is_some_and(|after| !before.is_subset(after) && !after.is_subset(before))
+        })
+        .map(|(name, _)| name)
+        .collect();
+    names.sort();
+    (names.first()).map(|name| format!("the table of {} changed", roles::display_type(name)))
 }
 
 /// `module state gained a slot`, … when the state tuple's layout changed ([`layout_change`]
