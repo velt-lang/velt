@@ -12,6 +12,7 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast::{self, BinaryOp, ExprKind as E};
 
 use super::callback::synth;
+use crate::anon::ShapeField;
 use crate::body::{FnCx, Want};
 use crate::callables::{is_hidden_field, CALL_FIELD};
 use crate::ctx::Ctx;
@@ -26,18 +27,21 @@ impl FnCx<'_, '_> {
         )
     }
 
+    /// The properties of callable object type `t` that the program tests functions for with `in`.
+    pub(super) fn tested_properties(&mut self, t: TyId) -> Vec<ShapeField> {
+        if self.cx.in_keys.is_empty() || self.any_ty().is_none() {
+            return vec![];
+        }
+        let mut fields = self.cx.public_fields(t);
+        fields.retain(|f| !is_hidden_field(&f.name) && self.cx.in_keys.contains_key(&f.name));
+        fields
+    }
+
     /// A callable object `h` as its plain function type, with the properties the program tests
-    /// functions for.
+    /// functions for (`tested_properties`).
     pub(super) fn callable_as_plain_fn(&mut self, h: hir::Expr) -> hir::Expr {
-        let fields = match self.cx.in_keys.is_empty() || self.any_ty().is_none() {
-            true => vec![],
-            false => self.cx.public_fields(h.ty),
-        };
-        let tested: Vec<_> = fields
-            .into_iter()
-            .filter(|f| !is_hidden_field(&f.name) && self.cx.in_keys.contains_key(&f.name))
-            .collect();
-        if tested.is_empty() || self.frameless() {
+        let tested = self.tested_properties(h.ty);
+        if tested.is_empty() {
             return self.callable_as_fn(h);
         }
         let span = h.span;
