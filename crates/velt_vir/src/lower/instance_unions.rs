@@ -32,7 +32,7 @@ impl Cx<'_> {
             // A union that reaches itself (`type Json = … | Json[]`) is itself while its members
             // are canonicalized; `canon` records the result when this returns.
             let me = self.intern(TyKind::Adt(d, vec![]));
-            self.anon.memo.entry(me).or_insert(me);
+            self.anon.memo.insert_new(me, me);
             if payloads.iter().all(|p| self.canon(*p) == *p) {
                 return None;
             }

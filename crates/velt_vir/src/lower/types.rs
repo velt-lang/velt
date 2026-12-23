@@ -116,7 +116,7 @@ impl<'h> Cx<'h> {
     /// is sema's concrete def of it when there is one, else the first one seen. The forms have
     /// the same layout; this keeps them one type, so values flow between them unconverted.
     pub(super) fn canon(&mut self, t: TyId) -> TyId {
-        if let Some(&c) = self.anon.memo.get(&t) {
+        if let Some(c) = self.anon.memo.get(t) {
             return c;
         }
         if self.is_ph(t) {
@@ -654,7 +654,7 @@ impl<'h> Cx<'h> {
 /// Canonical anonymous object types (`Cx::canon`).
 #[derive(Default)]
 pub(super) struct AnonShapes {
-    pub(super) memo: FxHashMap<TyId, TyId>,
+    pub(super) memo: super::ty_memo::TyMemo,
     /// The type of each shape that sema has no concrete def for.
     reps: FxHashMap<Vec<(String, TyId, bool, bool)>, TyId>,
     /// The same for unions, by sorted member list.

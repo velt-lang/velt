@@ -1,5 +1,6 @@
 # The unit and integration tests on one OS, in parallel shards from one build: called by ci.yml's
-# `queue-tests` for each OS the merge queue and the merge trains check. One job builds every test
+# `queue-tests` for each OS the merge queue and the merge trains check, and by its `pr-tests` for a
+# pull request that selects many tests (`select`, crates/xtask/src/pr_shards.rs). One job builds every test
 # binary and packs them (`cargo xtask check --part nextest --pack`,
 # crates/xtask/src/check/test_archive.rs); then each shard downloads the archive and runs every
 # n-th test (`--archive`, `VELT_TEST_SHARD=<i>/<n>`) on its own runner, without building. Until
@@ -50,6 +51,19 @@ on:
           (crates/xtask/src/changed_first.rs).
         type: string
         default: ""
+      select:
+        description: >-
+          The arguments of `cargo xtask check` that choose the tests: every one, or those a change
+          needs (`--base HEAD^1`). Every job here makes the same plan from them, so the shards run
+          exactly what the build packed.
+        type: string
+        default: --full
+      fail-fast:
+        description: >-
+          The first failure stops its shard, and a failed job cancels the caller's whole run (the
+          merge queue). `false`: every failure is reported, and no other job stops.
+        type: boolean
+        default: true
       sweeps:
         description: >-
           The plan's `VELT_ROBUSTNESS`, `VELT_FMT_CORPUS` and `VELT_DEBUG_VARS` settings, a JSON
@@ -66,6 +80,8 @@ env:
   VELT_OS_EXTRA: ${{ inputs.extra }}
   # What the build packs and the shards run.
   PART: ${{ inputs.unit_apart && 'integration' || 'nextest' }}
+  # (Unquoted in the commands: it is several arguments.)
+  SELECT: ${{ inputs.select }}
 
 jobs:
   build:
@@ -88,6 +104,8 @@ jobs:
             exit 1
           fi
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: ./.github/actions/setup
         with:
           tools: false
@@ -113,7 +131,7 @@ jobs:
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
-        run: cargo xtask check --full --part "$PART" --pack tests.tar.zst
+        run: cargo xtask check $SELECT --part "$PART" --pack tests.tar.zst
       # Compressed already (nextest packs with zstd).
       - uses: actions/upload-artifact@v4
         with:
@@ -123,7 +141,7 @@ jobs:
           retention-days: 1
           overwrite: true
           if-no-files-found: error
-      - if: failure()
+      - if: failure() && inputs.fail-fast
         uses: ./.github/actions/fail-fast
         with:
           job: test build (${{ inputs.os }})
@@ -132,7 +150,7 @@ jobs:
     needs: build
     name: shard ${{ matrix.shard }}
     strategy:
-      fail-fast: true
+      fail-fast: ${{ inputs.fail-fast }}
       matrix:
         shard: ${{ fromJSON(inputs.shards) }}
     runs-on: ${{ inputs.os }}
@@ -147,10 +165,12 @@ jobs:
       VELT_FMT_CORPUS_FILES: ${{ fromJSON(inputs.sweeps).fmt_corpus_files }}
       VELT_DEBUG_VARS: ${{ fromJSON(inputs.sweeps).debug_vars }}
       VELT_CHANGED_TESTS: ${{ inputs.changed }}
-      # nextest stops at the first failing test (.config/nextest.toml): the entry drops anyway.
-      VELT_NEXTEST_PROFILE: queue
+      # `queue`: nextest stops at the first failing test (.config/nextest.toml): the entry drops anyway.
+      VELT_NEXTEST_PROFILE: ${{ inputs.fail-fast && 'queue' || 'ci' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: ./.github/actions/setup
         with:
           cache: false
@@ -158,7 +178,7 @@ jobs:
         with:
           name: tests-${{ inputs.os }}
           path: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-      # `--full` runs every package's tests, the example apps' and the benchmarks', and those
+      # These runs have every package's tests, the example apps' and the benchmarks', and those
       # build packages/sqlite's C sources: the plan selects zig for every such run
       # (crates/xtask/src/zig.rs).
       - uses: ./.github/actions/zig
@@ -179,15 +199,15 @@ jobs:
           # The Worker test fails instead of skipping when the packages are missing (Linux).
           VELT_WORKERD: ${{ runner.os == 'Linux' && '1' || '' }}
           VELT_TEST_SHARD: ${{ matrix.shard }}
-        run: cargo xtask check --full --part "$PART" --archive tests.tar.zst
+        run: cargo xtask check $SELECT --part "$PART" --archive tests.tar.zst
       # For the push to main that follows (`clang-objects`): a failure here must not fail the entry.
       - name: the objects clang compiled (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && github.event_name != 'pull_request'
         continue-on-error: true
         timeout-minutes: 5
         run: bash .github/actions/setup/clang-objects.sh pack clang-objects.tar
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && github.event_name != 'pull_request'
         continue-on-error: true
         timeout-minutes: 5
         with:
@@ -197,7 +217,7 @@ jobs:
           retention-days: 1
           overwrite: true
           if-no-files-found: ignore
-      - if: failure()
+      - if: failure() && inputs.fail-fast
         uses: ./.github/actions/fail-fast
         with:
           job: tests ${{ matrix.shard }} (${{ inputs.os }})
@@ -218,9 +238,11 @@ jobs:
       VELT_FMT_CORPUS_FILES: ${{ fromJSON(inputs.sweeps).fmt_corpus_files }}
       VELT_DEBUG_VARS: ${{ fromJSON(inputs.sweeps).debug_vars }}
       VELT_CHANGED_TESTS: ${{ inputs.changed }}
-      VELT_NEXTEST_PROFILE: queue
+      VELT_NEXTEST_PROFILE: ${{ inputs.fail-fast && 'queue' || 'ci' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/zig
         with:
@@ -230,8 +252,8 @@ jobs:
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
-        run: cargo xtask check --full --part unit
-      - if: failure()
+        run: cargo xtask check $SELECT --part unit
+      - if: failure() && inputs.fail-fast
         uses: ./.github/actions/fail-fast
         with:
           job: unit tests (${{ inputs.os }})

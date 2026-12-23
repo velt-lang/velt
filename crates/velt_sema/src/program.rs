@@ -259,6 +259,11 @@ fn build(
     // The walks above substitute the arguments of the types they reach, which interns records
     // no code has (#4883): they get their definitions too.
     finalize::build_late_adts(&mut cx, built);
+    let gpu_made = match cx.std_def(velt_common::std_hook!(gpu_code_of)) {
+        Some(ctx::Item::Def(d)) => Some(d),
+        _ => None,
+    };
+    let gpu_printed = std::mem::take(&mut cx.gpu.printed);
     let ctx::Ctx {
         ty,
         defs,
@@ -288,7 +293,7 @@ fn build(
     } = cx;
     let any_fn_views = fn_views.into_program();
     let object_views = object_impls.views.into_program();
-    let program = hir::Program {
+    let mut program = hir::Program {
         types: ty.table,
         defs: (defs.into_vec().into_iter())
             .map(|d| d.expect("ICE: definition left unfilled without an error"))
@@ -369,6 +374,7 @@ fn build(
             l
         },
     };
+    crate::gpu::fill(&mut program, gpu_made, &gpu_printed);
     (program, diags)
 }
 

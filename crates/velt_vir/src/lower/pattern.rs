@@ -310,6 +310,11 @@ impl FnLower<'_, '_> {
                 if shares && !self.frozen_binds {
                     return self.bind_share(*id, place);
                 }
+                // A tuple taken as plain bits (sema's `Copy`) that is a counted object here: a
+                // second name for it, which holds a share (boxing/tuples.rs).
+                if *mode == UseMode::Copy && self.owns_copy(*id) {
+                    return self.bind_copy(*id, place);
+                }
                 self.bind_local(*id, moving && register, moving, place)
             }
             PatKind::Variant { variant, args, .. } => {
@@ -499,6 +504,35 @@ impl FnLower<'_, '_> {
             self.mark_init(id);
             self.register_local_drop(id);
         }
+    }
+
+    /// Does local `id`, a copy as sema has it, own a reference: is there a counted tuple in it?
+    fn owns_copy(&self, id: hir::LocalId) -> bool {
+        let info = &self.info[id.0 as usize];
+        info.vir.is_some() && !info.indirect && info.droppable
+    }
+
+    /// The variable of a `for…of` that is a whole element, a tuple, which stays where it is or
+    /// which the loop holds for the iteration: the variable holds no share of its own, unless it
+    /// is given another value, which it releases.
+    pub(super) fn lend_element(&mut self, binding: &Pat) {
+        if let PatKind::Binding(id, UseMode::Copy) = binding.kind {
+            let info = &mut self.info[id.0 as usize];
+            info.droppable &= info.cell || info.assigned;
+        }
+    }
+
+    /// A binding that copies a part with a counted tuple in it: a share of the part, owned by the
+    /// current scope.
+    fn bind_copy(&mut self, id: hir::LocalId, place: &Place) {
+        let info = &self.info[id.0 as usize];
+        let (Some(l), ty) = (info.vir, info.ty) else {
+            return;
+        };
+        let v = self.share_value(Operand::Copy(place.clone()), ty);
+        self.assign(Place::local(l), Rvalue::Use(v));
+        self.mark_init(id);
+        self.register_local_drop(id);
     }
 
     /// A binding by reference into a place others may replace while it lives (`ref_binds`):
