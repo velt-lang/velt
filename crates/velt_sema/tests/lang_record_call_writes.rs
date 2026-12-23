@@ -12,7 +12,8 @@ use velt_sema::hir::{Callee, Intrinsic};
 const TYPES: &str = "interface Meta { name?: string; [key: string]: string | undefined }
 type Wide = Record<string, string | boolean | undefined>;";
 
-/// `read(m, <arg>)`, whose body does `write` before it reads the copy of `m` it got.
+/// `read(m, <arg>)`, whose body does `write` before it reads the copy of `m` it got. `m` is read
+/// after the call: a new record nothing uses again is copied, as no one could tell.
 fn program(decls: &str, ty: &str, arg: &str, write: &str) -> String {
     format!(
         r#"{TYPES}
@@ -24,7 +25,7 @@ function read(o: Wide, x: {ty}): string {{
 function main(): void {{
     const m: Meta = {{ name: "a", c: "b" }};
     const arg: {ty} = {arg};
-    console.log(read(m, arg));
+    console.log(read(m, arg), m["c"]);
 }}
 main();"#
     )
