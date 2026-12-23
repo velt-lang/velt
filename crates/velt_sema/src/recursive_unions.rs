@@ -85,19 +85,22 @@ impl Ctx<'_> {
         let ast::TypeExprKind::Union(members) = &decl.ty.kind else {
             return None;
         };
-        // The `null` / `undefined` written among the members; when the resolved body allows
-        // more (a member alias such as `JSXElement` that includes `null`, or a type argument
-        // that allows it), it is resolved again with those. The diagnostics of the first pass
+        // The `null` / `undefined` written among the members, or by an alias that is one; when the
+        // resolved body allows more (a type argument that allows it), it is resolved again with those. The diagnostics of the first pass
         // stay (what it cached is not resolved again), the second pass's go.
-        let mut nothing = written_nothing(members);
+        let mut nothing = self.nothing_written(members, self.aliases[a as usize].module, 0);
         let mut again = None;
         let mut first = None;
-        let mut known = vec![];
+        let mut unused = None;
         let (d, core, body) = loop {
             let (d, core, own) = self.new_recursive_union(a, &args, nothing);
-            first.get_or_insert(d);
+            if let Some(before) = first.replace(d) {
+                self.reopen_alias(before, d);
+                unused = Some(before);
+            }
             self.remember_recursive(a, &args, own);
-            self.open_alias(d, std::mem::take(&mut known));
+            self.open_alias(d);
+            self.know_members(a, &args, d, members);
             let body = self.alias_body(a, args.clone(), span);
             if again.is_some() {
                 break (d, core, body);
@@ -108,21 +111,18 @@ impl Ctx<'_> {
                 (None, Some(f)) => Some(f),
                 (Some(n), Some(f)) => (n.join(f) != n).then(|| n.join(f)),
             };
-            // `T | string` inside `type T = string | …` is `T` (`crate::open_unions`).
-            let inner = self.ty.opt_payload(body).unwrap_or(body);
-            let members = self.union_members(inner).unwrap_or_default();
-            if wider.is_none() && !self.open_union_is_alias(d, &members) {
-                break (d, core, body);
+            match wider {
+                Some(w) => {
+                    nothing = Some(w);
+                    again = Some(self.diags.len());
+                }
+                None => break (d, core, body),
             }
-            nothing = wider.or(nothing);
-            again = Some(self.diags.len());
-            known = members;
-            self.drop_alias(d);
         };
         if let Some(n) = again {
             self.diags.truncate(n);
-            // The first pass's union is not used: it keeps no name of the alias's.
-            if let Some(DefInfo::Enum(e)) = first.map(|f| &mut self.info[f.0 as usize]) {
+            // The first pass's union keeps no name of the alias's.
+            if let Some(DefInfo::Enum(e)) = unused.map(|f: DefId| &mut self.info[f.0 as usize]) {
                 e.qual_name.push_str("<unused>");
             }
         }
@@ -141,6 +141,13 @@ impl Ctx<'_> {
         let adopted = self.adopt_members(d, core, body, nothing);
         self.close_alias(d);
         if adopted {
+            // Another alias resolved during the first pass may hold its union.
+            let members = self.enum_info(d).map(|e| e.variants.clone());
+            if let (Some(before), Some(members)) = (unused, members) {
+                if let DefInfo::Enum(e) = &mut self.info[before.0 as usize] {
+                    e.variants = members;
+                }
+            }
             let own = match nothing {
                 Some(n) => self.ty.option_of(core, n),
                 None => core,
@@ -156,6 +163,35 @@ impl Ctx<'_> {
         .with_note("a union alias may refer to itself behind an array, an index signature, a `Map` or a function type (`type Json = string | Json[] | { [key: string]: Json }`); give any other recursive type a nominal member, such as an interface or a class");
         self.error(d);
         Some(self.ty.error)
+    }
+
+    /// [`written_nothing`] of `members`, written in `module`, with those of the union aliases
+    /// among them.
+    fn nothing_written(
+        &self,
+        members: &[ast::TypeExpr],
+        module: usize,
+        depth: u32,
+    ) -> Option<Nothing> {
+        let mut nothing = written_nothing(members);
+        for m in members {
+            let ast::TypeExprKind::Named { path, args } = &m.kind else {
+                continue;
+            };
+            if path.len() != 1 || !args.is_empty() || depth > 4 {
+                continue;
+            }
+            let Some(crate::ctx::Item::Alias(b)) = self.lookup_item(module, &path[0].name) else {
+                continue;
+            };
+            let b = &self.aliases[b as usize];
+            if let ast::TypeExprKind::Union(of) = &b.decl.ty.kind {
+                if let Some(n) = self.nothing_written(of, b.module, depth + 1) {
+                    nothing = Some(nothing.map_or(n, |m| m.join(n)));
+                }
+            }
+        }
+        nothing
     }
 
     /// Record `t` as alias `a`'s union at `args` (none for a non-generic alias).
@@ -274,7 +310,7 @@ impl Ctx<'_> {
         };
         let n = self.body_nothing(body);
         // `type B = string | B`: the union itself.
-        if self.open_union_holds(inner, core) {
+        if inner == core || self.open_union_holds(inner, core) {
             return false;
         }
         let Some((found, args)) = self.union_def(inner) else {

@@ -134,3 +134,95 @@ any.v = [
 console.log(JSON.stringify(box));
 any.v = "z";
 console.log(box.v);
+const ab = [
+    "a",
+    1,
+    [
+        "b"
+    ],
+    [
+        "c",
+        2,
+        [
+            3
+        ]
+    ]
+];
+console.log(ab);
+const p = [
+    1,
+    true,
+    [
+        false,
+        [
+            2
+        ],
+        "b"
+    ]
+];
+console.log(JSON.stringify(p));
+const g = {
+    a: "s",
+    c: {
+        e: "t",
+        n: 1
+    },
+    d: [
+        "u",
+        [
+            1,
+            2
+        ]
+    ]
+};
+console.log(JSON.stringify(g));
+const w = [
+    "a",
+    [
+        "b"
+    ],
+    {
+        o: [
+            "c"
+        ]
+    },
+    {
+        o: null
+    }
+];
+console.log(JSON.stringify(w));
+const bits = [
+    1,
+    {
+        a: 0,
+        b: [
+            1,
+            0
+        ]
+    }
+];
+const again = bits;
+console.log(JSON.stringify(again));
+const m = [
+    1,
+    [
+        "a",
+        true,
+        null,
+        [
+            2
+        ]
+    ],
+    "z"
+];
+const n2 = [
+    "s",
+    null,
+    [
+        true
+    ]
+];
+console.log(JSON.stringify([
+    m,
+    n2
+]));

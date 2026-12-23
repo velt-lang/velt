@@ -9,10 +9,37 @@
 //! qualified name (which modules can't declare) and a type that reaches itself through a union
 //! (`type Json = … | Json[]`), spelled `^` inside itself. Unions tie-break on the interned id in
 //! those cases only.
+//!
+//! A type that mentions the same types over and over (`type P2 = Pair<P1>`, or union aliases that
+//! name each other) would take text without end written out in full: past [`FULL`] parts, an
+//! object type or a union met again is written as the number of its first mention.
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{DefId, FloatTy, IntTy, LitValue, Nothing, TyId, TyKind};
+use rustc_hash::FxHashMap;
+
+/// The most parts a type's spelling has in full.
+const FULL: u32 = 2_000;
+
+/// A spelling being written.
+#[derive(Default)]
+struct Spelling {
+    /// The unions around the part written now.
+    unions: Vec<DefId>,
+    /// The parts written so far.
+    parts: u32,
+    /// The object types and unions written so far, by the order they came in, when one met again
+    /// is written as its number.
+    met: Option<FxHashMap<TyId, usize>>,
+}
+
+impl Spelling {
+    /// Is the spelling in full too long, so what is written of it is not used?
+    fn too_long(&self) -> bool {
+        self.met.is_none() && self.parts > FULL
+    }
+}
 
 impl Ctx<'_> {
     /// `t` spelled the same in every program (module docs). Types don't change once interned,
@@ -22,23 +49,38 @@ impl Ctx<'_> {
             return k.clone();
         }
         let mut out = String::new();
-        self.canon_into(t, &mut out, &mut Vec::new());
+        let mut full = Spelling::default();
+        self.canon_into(t, &mut out, &mut full);
+        if full.too_long() {
+            out.clear();
+            let mut short = Spelling {
+                met: Some(FxHashMap::default()),
+                ..Spelling::default()
+            };
+            self.canon_into(t, &mut out, &mut short);
+            full.parts += short.parts;
+        }
+        crate::check_work::add_type_spelling(full.parts.into());
         let k: std::rc::Rc<str> = out.into();
         self.canon_keys.insert(t, k.clone());
         k
     }
 
-    fn canon_into(&self, t: TyId, out: &mut String, unions: &mut Vec<DefId>) {
-        let list = |s: &Self, ts: &[TyId], out: &mut String, unions: &mut Vec<DefId>| {
+    fn canon_into(&self, t: TyId, out: &mut String, by: &mut Spelling) {
+        let list = |s: &Self, ts: &[TyId], out: &mut String, by: &mut Spelling| {
             out.push('<');
             for (i, t) in ts.iter().enumerate() {
                 if i > 0 {
                     out.push(',');
                 }
-                s.canon_into(*t, out, unions);
+                s.canon_into(*t, out, by);
             }
             out.push('>');
         };
+        by.parts += 1;
+        if by.too_long() {
+            return;
+        }
         match self.ty.kind(t) {
             // The built-in types first (`!` sorts before every other spelling), in the order
             // `Types::new` makes them, so a union of them reads as it always has: `boolean |
@@ -53,7 +95,7 @@ impl Ctx<'_> {
             TyKind::Symbol => out.push_str("symbol"),
             TyKind::Ptr(p) => {
                 out.push('*');
-                self.canon_into(*p, out, unions);
+                self.canon_into(*p, out, by);
             }
             TyKind::Simd(s) => out.push_str(s.name()),
             TyKind::Param(i) => out.push_str(&format!("${i}")),
@@ -65,15 +107,15 @@ impl Ctx<'_> {
             },
             TyKind::Array(e) => {
                 out.push_str("[]");
-                self.canon_into(*e, out, unions);
+                self.canon_into(*e, out, by);
             }
             TyKind::Map(k, v) => {
                 out.push_str("Map");
-                list(self, &[*k, *v], out, unions);
+                list(self, &[*k, *v], out, by);
             }
             TyKind::Tuple(ts) => {
                 out.push_str("tuple");
-                list(self, ts, out, unions);
+                list(self, ts, out, by);
             }
             TyKind::Option(t, n) => {
                 out.push_str(match n {
@@ -81,19 +123,19 @@ impl Ctx<'_> {
                     Nothing::Undefined => "undefined|",
                     Nothing::Both => "null|undefined|",
                 });
-                self.canon_into(*t, out, unions);
+                self.canon_into(*t, out, by);
             }
             TyKind::Result(a, b) => {
                 out.push_str("Result");
-                list(self, &[*a, *b], out, unions);
+                list(self, &[*a, *b], out, by);
             }
             TyKind::Promise(a, b) => {
                 out.push_str("Promise");
-                list(self, &[*a, *b], out, unions);
+                list(self, &[*a, *b], out, by);
             }
             TyKind::Shared(t) => {
                 out.push_str("shared");
-                list(self, &[*t], out, unions);
+                list(self, &[*t], out, by);
             }
             TyKind::FnPtr {
                 params,
@@ -102,8 +144,8 @@ impl Ctx<'_> {
                 rest,
             } => {
                 out.push_str(if *rest { "fn..." } else { "fn" });
-                list(self, params, out, unions);
-                list(self, &[*ret, *throws], out, unions);
+                list(self, params, out, by);
+                list(self, &[*ret, *throws], out, by);
             }
             TyKind::Closure(d) => {
                 out.push_str("closure ");
@@ -112,33 +154,52 @@ impl Ctx<'_> {
             TyKind::Dyn(d, args) => {
                 out.push_str("dyn ");
                 out.push_str(&self.canon_def_name(*d));
-                list(self, args, out, unions);
+                list(self, args, out, by);
             }
             TyKind::Op(op, args) => {
                 out.push_str(&format!("op {op:?}"));
-                list(self, args, out, unions);
+                list(self, args, out, by);
             }
-            TyKind::Adt(d, args) => self.canon_adt(*d, args, out, unions),
+            TyKind::Adt(d, args) => {
+                if let Some(met) = by.met.as_mut().filter(|_| self.has_parts(*d)) {
+                    let next = met.len();
+                    if let Some(n) = met.get(&t) {
+                        out.push_str(&format!("~{n}"));
+                        return;
+                    }
+                    met.insert(t, next);
+                }
+                self.canon_adt(*d, args, out, by)
+            }
         }
     }
 
-    fn canon_adt(&self, d: DefId, args: &[TyId], out: &mut String, unions: &mut Vec<DefId>) {
+    /// Is `d` spelled by its parts, not by its name?
+    fn has_parts(&self, d: DefId) -> bool {
+        match self.info.get(d.0 as usize) {
+            Some(DefInfo::Enum(e)) => e.is_union,
+            Some(DefInfo::Adt(a)) => a.kind == crate::hir::AdtKind::Anon,
+            _ => false,
+        }
+    }
+
+    fn canon_adt(&self, d: DefId, args: &[TyId], out: &mut String, by: &mut Spelling) {
         match self.info.get(d.0 as usize) {
             // A union is its members, in canonical order: `A | B` is `B | A`.
             Some(DefInfo::Enum(e)) if e.is_union => {
-                if unions.contains(&d) {
+                if by.unions.contains(&d) {
                     out.push('^');
                     return;
                 }
-                unions.push(d);
+                by.unions.push(d);
                 let mut members: Vec<String> = (e.variants.iter())
                     .map(|v| {
                         let mut s = String::new();
-                        self.canon_into(v.payload[0], &mut s, unions);
+                        self.canon_into(v.payload[0], &mut s, by);
                         s
                     })
                     .collect();
-                unions.pop();
+                by.unions.pop();
                 members.sort();
                 out.push('(');
                 out.push_str(&members.join("|"));
@@ -151,7 +212,7 @@ impl Ctx<'_> {
                     // Quoted, so a name holding `:` or `;` can't read as two fields.
                     out.push_str(&format!("{:?}", f.name));
                     out.push(':');
-                    self.canon_into(f.ty, out, unions);
+                    self.canon_into(f.ty, out, by);
                     out.push(';');
                 }
                 out.push('}');
@@ -164,7 +225,7 @@ impl Ctx<'_> {
                 if i > 0 {
                     out.push(',');
                 }
-                self.canon_into(*t, out, unions);
+                self.canon_into(*t, out, by);
             }
             out.push('>');
         }

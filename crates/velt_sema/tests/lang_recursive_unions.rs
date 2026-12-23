@@ -77,3 +77,49 @@ fn an_alias_in_a_union_of_its_own_body() {
         ));
     }
 }
+
+/// Aliases that name each other, and a generic one beside its own type parameter, keep their
+/// members in such a union too.
+#[test]
+fn aliases_in_unions_of_each_other() {
+    let two = "type A = string | (B | number)[] | (A | string)[]; \
+               type B = string | (A | number)[] | (B | string)[];";
+    let nil = "type V = boolean | null; type P = string | (Q | number)[] | P[] | V; \
+               type Q = string | (P | boolean)[] | (Q | string)[];";
+    let generic = "type U<K, V> = V | { [k: string]: U<K, V> | K };";
+    for (types, ty, value) in [
+        (two, "A", "[\"a\", 1, [\"b\"]]"),
+        (two, "B", "[\"a\", 1, [\"b\", [2]]]"),
+        (nil, "P", "[1, [\"a\", true, null, [2]], \"z\"]"),
+        (nil, "Q", "[\"s\", null, [true]]"),
+        (
+            generic,
+            "U<number, string>",
+            "{ a: \"s\", c: { e: \"t\", n: 1 } }",
+        ),
+    ] {
+        ok_src(&format!(
+            "{types} function main() {{ const t: {ty} = {value}; console.log(typeof t); }}"
+        ));
+    }
+    let e = err_src(&format!(
+        "{generic} function main() {{ const u: U<number, string> = {{ a: true }}; }}"
+    ));
+    assert!(e.contains("mismatched types"), "{e}");
+}
+
+/// An array literal of several types of elements is the member of a union its elements fit.
+#[test]
+fn an_array_literal_is_the_array_member_it_fits() {
+    let e = "string | number | (string | number)[]";
+    for value in ["[\"b\", 1, [\"c\"]]", "[n, [s, n]]"] {
+        ok_src(&format!(
+            "function main() {{ const s = \"a\"; const n = 1; \
+             const x: string | ({e})[] | (string | boolean)[] = {value}; console.log(typeof x); }}"
+        ));
+    }
+    let e = err_src(&format!(
+        "function main() {{ const x: string | ({e})[] | boolean[] = [\"b\", [true]]; }}"
+    ));
+    assert!(e.contains("mismatched types"), "{e}");
+}
