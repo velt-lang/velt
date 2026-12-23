@@ -37,8 +37,7 @@ impl Ctx<'_> {
     fn noted_subclasses(&mut self) -> Vec<TyId> {
         let noted = self.object_impls.views.classes.clone();
         let mut out = vec![];
-        let classes = self.adt_defs().clone();
-        for d in classes {
+        for d in (0..self.info.len() as u32).map(DefId) {
             let plain = |a: &crate::defs::AdtInfo| a.base.is_some() && a.generics.len() == 0;
             if noted.is_empty() || !self.adt(d).is_some_and(plain) {
                 continue;
