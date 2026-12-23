@@ -47,7 +47,7 @@ impl Cx<'_> {
             return vec![];
         };
         let bx = b.unwrap_or(&self.boxing);
-        bx.env_traced.get(&key).cloned().unwrap_or_default()
+        bx.env_traced.of(&key).cloned().unwrap_or_default()
     }
 
     /// What the environment of closure `def` at `targs` owns: each capture that is copied or

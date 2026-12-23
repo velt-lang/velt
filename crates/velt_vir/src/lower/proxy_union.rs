@@ -139,8 +139,8 @@ impl FnLower<'_, '_> {
     /// for an `any` holding a `Proxy` object, its target's class (module docs).
     pub(super) fn any_instance_test(&mut self, place: &Place, ty: TyId, class: DefId) -> Operand {
         // `instanceof Proxy` (std's own test) is of the `Proxy` object itself.
-        let proxy = self.cx.boxing.proxy_class;
-        let proxies = self.cx.boxing.proxies_anywhere && proxy.is_some_and(|d| d != class);
+        let proxy = self.cx.boxing.proxy_class.get();
+        let proxies = self.cx.boxing.proxies_anywhere.get() && proxy.is_some_and(|d| d != class);
         if !proxies || !self.cx.is_dynamic(ty) {
             return self.instance_test(place, ty, class);
         }
