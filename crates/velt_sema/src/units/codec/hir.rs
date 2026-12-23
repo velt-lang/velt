@@ -7,6 +7,7 @@
 //! a variant whose fields decode from zeros without recursing.
 
 use super::{enums, structs};
+use crate::hir::spread_lit::SpreadLit;
 use crate::hir::*;
 
 structs! {

@@ -61,10 +61,20 @@ pub(super) fn apply(
         let bits = (f.captures.iter().enumerate().take(64))
             .filter(|(_, c)| ev.modified.contains(&c.inner) || ev.mutated.contains(&c.inner))
             .fold(0u64, |b, (i, _)| b | 1 << i);
+        let writes = (f.captures.iter().enumerate().take(64))
+            .filter(|(_, c)| ev.written.contains(&c.inner) || ev.mutated.contains(&c.inner))
+            .fold(0u64, |b, (i, _)| b | 1 << i);
+        let params = (f.params[ncap..].iter().enumerate().take(64))
+            .filter(|(_, p)| ev.written.contains(&p.local) || ev.mutated.contains(&p.local))
+            .fold(0u64, |b, (i, _)| b | 1 << i);
         let info = cx.fn_info_mut(d);
-        if info.modified_captures | bits != info.modified_captures {
-            info.modified_captures |= bits;
-            changed = true;
+        for (to, bits) in [
+            (&mut info.modified_captures, bits),
+            (&mut info.written_captures, writes),
+            (&mut info.written_params, params),
+        ] {
+            changed |= *to | bits != *to;
+            *to |= bits;
         }
     }
     let info = cx.fn_info(d);

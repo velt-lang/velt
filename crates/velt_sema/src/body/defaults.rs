@@ -30,9 +30,12 @@ pub(crate) fn has_rest(cx: &Ctx, d: DefId) -> bool {
 
 /// Check the parameter defaults of function `d` (once; later calls return at once).
 pub(crate) fn param_defaults(cx: &mut Ctx, d: DefId) {
-    if !cx.defaults_checked.insert(d) {
-        return;
+    if cx.defaults_checked.insert(d) {
+        super::recheck::made_once(cx, |cx| check_param_defaults(cx, d));
     }
+}
+
+fn check_param_defaults(cx: &mut Ctx, d: DefId) {
     let f = cx.fn_info(d);
     let Some(src) = f.source.get() else { return };
     let (module, names, name, owner) =

@@ -339,6 +339,7 @@ impl FnCx<'_, '_> {
         let a = self.cx.adt(owner)?;
         let (module, qual, decl) = (a.module, a.qual_name.clone(), a.span);
         let n = self.cx.objects.class_values.len();
+        let once = crate::body::recheck::Once::start(self.cx);
         let init = {
             let mut fcx = crate::body::driver::detached(self.cx, module, &[]);
             fcx.fn_name = format!("{qual}#ctor{n}");
@@ -375,6 +376,7 @@ impl FnCx<'_, '_> {
             .cx
             .alloc_def(Span::DUMMY, DefInfo::Global(Box::new(info)));
         self.cx.objects.class_values.push((key, g));
+        once.done(self.cx);
         Some(self.global_read(g, want, span))
     }
 }
