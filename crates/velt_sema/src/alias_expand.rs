@@ -60,12 +60,39 @@ impl Ctx<'_> {
         ty
     }
 
-    pub(crate) fn expand_alias(&mut self, a: u32, mut args: Vec<TyId>, t: &ast::TypeExpr) -> TyId {
+    /// Alias `a` with the type arguments `args`, mentioned at `t`. Mentioned again in the outermost
+    /// alias it is the same type, and its mistakes are reported (`type_level::Mentioned`).
+    pub(crate) fn expand_alias(&mut self, a: u32, args: Vec<TyId>, t: &ast::TypeExpr) -> TyId {
+        if self.aliases[a as usize].expanding {
+            self.type_level.mentioned.open += 1;
+            return self.expand_mention(a, args, t);
+        }
+        let given = [
+            self.type_level.deferring > 0,
+            self.fn_sites.async_ret,
+            self.fn_sites.generator_ret,
+        ];
+        let key = (a, args, given);
+        if let Some(&ty) = self.type_level.mentioned.types.get(&key) {
+            return ty;
+        }
+        let open = self.type_level.mentioned.open;
+        let ty = self.expand_mention(a, key.1.clone(), t);
+        let info = &self.aliases[a as usize];
+        // A wrong number of type arguments is reported at each mention.
+        let given_all = key.1.len() == info.outer.len() + info.decl.generics.len();
+        let known = open == self.type_level.mentioned.open && (given_all || ty != self.ty.error);
+        if known && self.type_level.alias_site.is_some() {
+            self.type_level.mentioned.types.insert(key, ty);
+        }
+        ty
+    }
+
+    fn expand_mention(&mut self, a: u32, mut args: Vec<TyId>, t: &ast::TypeExpr) -> TyId {
         let info = &self.aliases[a as usize];
         let (module, decl) = (info.module, info.decl);
         let outer: Vec<TyId> = args.drain(..info.outer.len().min(args.len())).collect();
         if self.aliases[a as usize].expanding {
-            self.type_level.expanded.open += 1;
             // With its defaults (`type D<T = number> = string | T | D[]`).
             let own = self.with_defaults(DefaultsOf::Alias(a), module, &decl.generics, args);
             let full = [outer, own].concat();
@@ -86,30 +113,7 @@ impl Ctx<'_> {
         if let Some(own) = self.recursive_union(a, args.clone(), t.span) {
             return own;
         }
-        // Mentioned again in the outermost alias: the same type, and its mistakes are reported.
-        let given = [
-            self.type_level.deferring > 0,
-            self.fn_sites.async_ret,
-            self.fn_sites.generator_ret,
-        ];
-        let key = (a, args, given);
-        if let Some(&ty) = self.type_level.expanded.types.get(&key) {
-            return ty;
-        }
-        let open = self.type_level.expanded.open;
-        let ty = self.alias_body(a, key.1.clone(), t.span);
-        let known = open == self.type_level.expanded.open;
-        if known && self.type_level.alias_site.is_some() {
-            self.type_level.expanded.types.insert(key, ty);
-        }
-        ty
-    }
-
-    /// Takes back the diagnostics after the first `reported`, and the expansions, some of which
-    /// reported them.
-    fn forget_reported(&mut self, reported: usize) {
-        self.diags.truncate(reported);
-        self.type_level.expanded.types.clear();
+        self.alias_body(a, args, t.span)
     }
 
     /// The body of alias `a` (with as many `args` as it has parameters) at `args`, used at
@@ -157,7 +161,7 @@ impl Ctx<'_> {
         }
         if outermost {
             self.type_level.alias_site = None;
-            self.type_level.expanded.types.clear();
+            self.type_level.mentioned.types.clear();
         }
         self.aliases[a as usize].expanding = false;
         if stuck {
@@ -188,6 +192,13 @@ impl Ctx<'_> {
         }
         let t = self.subst(body, &args);
         self.reduce_known_intersection(t)
+    }
+
+    /// Takes back the diagnostics after the first `reported`, and the expansions, some of which
+    /// reported them.
+    fn forget_reported(&mut self, reported: usize) {
+        self.diags.truncate(reported);
+        self.type_level.mentioned.types.clear();
     }
 }
 

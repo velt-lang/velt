@@ -283,7 +283,7 @@ mod special {
                 deferring: _,
                 stuck: _,
                 callable_params: _,
-                expanded: _,
+                mentioned: _,
                 op_sites,
                 failed_sites,
                 op_modules,
