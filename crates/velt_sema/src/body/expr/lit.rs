@@ -423,6 +423,10 @@ impl FnCx<'_, '_> {
         if matches!(self.cx.ty.kind(t), TyKind::Array(_) | TyKind::Tuple(_)) && h.ty == t {
             return self.js_text(h, "a string concatenation");
         }
+        let h = match self.iface_concat(h) {
+            Ok(text) => return text,
+            Err(h) => h,
+        };
         let h = match self.view_text(h, Hint::Default) {
             Ok(text) => return self.implicit_text(text),
             Err(h) => h,
@@ -477,13 +481,15 @@ impl FnCx<'_, '_> {
     fn concat_object_text(&mut self, h: hir::Expr) -> hir::Expr {
         let core = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
         let view = self.cx.object_impls.views.expected && self.cx.view_object(core);
+        // A union's instance with a `[Symbol.toPrimitive]` takes the hint `"default"` too.
+        let hint = view || self.note_primitive_elements(h.ty);
         let mut text = self.js_text(h, "a string concatenation");
         if let H::Call {
             callee: callee @ Callee::Intrinsic(Intrinsic::ToString),
             args,
         } = &mut text.kind
         {
-            if view && args.len() == 1 {
+            if hint && args.len() == 1 {
                 *callee = Callee::Intrinsic(Intrinsic::ConcatToString);
             }
         }
@@ -633,6 +639,7 @@ impl FnCx<'_, '_> {
             self.error_expr(h.span)
         } else if self.printable(t) {
             let hs = h.span;
+            self.note_primitive_elements(t);
             self.intrinsic(Intrinsic::ToString, vec![h], self.cx.ty.str_, hs)
         } else {
             self.unprintable_text(h, what)

@@ -10,14 +10,17 @@
 //! A value of such a class inside `null` / `undefined` (`X | null`, `X | undefined`,
 //! `X | null | undefined`) is tested first, its nothing written as `null` or `undefined`; so is
 //! one whose class has a `valueOf()` under `+` (`concat_value_of`, which took only the class
-//! itself). A `Date` is written by its own rules (`concat_value_of`, `own_to_string`).
+//! itself). An instance in a list or a union, which lowering writes, is written by the text hooks
+//! ([`FnCx::note_primitive_elements`]). A `Date` is written by its own rules (`concat_value_of`, `own_to_string`).
 
+use velt_common::std_hooks::hook_index;
 use velt_syntax::ast;
 
 use super::any_text::{method_call, text_site_arg, Hint};
 use super::setters::synth;
 use crate::body::FnCx;
-use crate::hir::{self, AdtKind, DefId, TyId};
+use crate::defs::DefInfo;
+use crate::hir::{self, AdtKind, DefId, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
 /// How a class instance is written by a `[Symbol.toPrimitive]`.
@@ -106,6 +109,41 @@ impl FnCx<'_, '_> {
     /// the instance's static `ToString` (its `toString()`).
     pub(crate) fn program_to_primitive(&mut self) -> bool {
         !self.primitive_classes().is_empty()
+    }
+
+    /// A value of type `t` that lowering writes as text itself: a list, a union or a type built
+    /// from type parameters, in a program with a class of its own that declares a
+    /// `[Symbol.toPrimitive]` (or, for a type parameter, with an interface of its own). An
+    /// instance in it is written through the text hooks (velt_vir
+    /// `push_by_primitive`, #5402), which are demanded here. Whether it is such a value.
+    pub(crate) fn note_primitive_elements(&mut self, t: TyId) -> bool {
+        let t = self.without_nothing(t);
+        let held = matches!(self.cx.ty.kind(t), TyKind::Array(_) | TyKind::Tuple(_))
+            || self.cx.union_members(t).is_some()
+            || self.cx.mentions_params(t);
+        if !held || !self.writes_dynamic_text() {
+            return false;
+        }
+        let own = (self.primitive_classes().into_iter())
+            .any(|d| (self.cx.adt(d)).is_some_and(|a| !self.cx.scopes[a.module].is_std));
+        // A type parameter's list may be one of interface values, which its class writes.
+        let iface = !own
+            && self.cx.mentions_params(t)
+            && self.cx.info.iter().any(|d| match d {
+                DefInfo::Iface(i) => !self.cx.scopes[i.module].is_std,
+                _ => false,
+            });
+        if own || iface {
+            // Lowering puts the instance in an `any`, which the program may not use itself.
+            self.cx.any_impl();
+            self.note_dyn_members();
+            // What `[Symbol.toPrimitive]` gives may be Node's `TypeError`, thrown to a `catch` here.
+            self.note_any_call();
+            for hook in [hook_index::any_string, hook_index::any_concat_text] {
+                crate::body::lazy_std::mark_hook(self.cx, hook);
+            }
+        }
+        own
     }
 
     /// The classes of the program that declare a `[Symbol.toPrimitive]`, found again when

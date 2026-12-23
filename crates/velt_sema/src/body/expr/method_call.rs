@@ -244,6 +244,9 @@ impl FnCx<'_, '_> {
             self.check_args_loose(args);
             return self.error_expr(span);
         }
+        if writes_list {
+            self.note_primitive_elements(recv.ty);
+        }
         if writes_list && self.list_meets_symbol(recv.ty, 0) {
             // A symbol's `ToString` throws Node's `TypeError` (js_list.rs), which lowering throws
             // to a `catch` here that takes one, as for a call through `any` (#4376).
