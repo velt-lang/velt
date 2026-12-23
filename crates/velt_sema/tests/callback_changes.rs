@@ -280,6 +280,48 @@ fn an_array_std_copies_or_walks_is_not_kept() {
     }
 }
 
+/// A function value not known where it is called is one of the program's: it keeps the array if
+/// one of those that can be given it does.
+#[test]
+fn a_function_value_keeps_what_the_values_of_the_program_keep() {
+    let shares = |values: &str| {
+        count(&format!(
+            "let kept: number[] = []; let word = \"\";
+             const fs: ((q: number[]) => number)[] = [];
+             const others: ((s: string) => void)[] = [(s) => {{ word = s; }}];
+             {values}
+             function f() {{ const b = [1, 2]; b.forEach((x) => {{ console.log(fs[0](b)); }}); }}
+             function main() {{ f(); others[0](word); console.log(kept.length); }}
+             main();\n"
+        ))
+    };
+    for v in [
+        "fs.push((q) => q.length);",
+        "fs.push((q) => { let t = 0; for (const x of q) { t += x; } return t + q.slice().length; });",
+        "function sum(q: number[]): number { return q[0] + q.length; } fs.push(sum);",
+        "fs.push(() => { kept = [1]; return 1; });",
+        // That one is only passed to a call: it is in no array.
+        "fs.push((q) => q.length);
+         function run(g: (q: number[]) => number): number { return g([1]); }
+         console.log(run((q) => { kept = q; return 1; }));",
+    ] {
+        assert_eq!(shares(v), 0, "{v}");
+    }
+    for v in [
+        "fs.push((q) => { kept = q; return 1; });",
+        "fs.push((q) => q.length); fs.push((q) => { kept = q; return 1; });",
+        "function hold(q: number[]): number { kept = q; return 1; } fs.push(hold);",
+        "class A { q: number[] = []; hold(q: number[]): number { this.q = q; return 1; } }
+         const a = new A(); fs.push((q) => a.hold(q));",
+        // A closure in a module constant's initializer.
+        "type O = { g: (q: number[]) => number };
+         function make(g: (q: number[]) => number): O { return { g: g }; }
+         const o = make((q) => { kept = q; return 1; }); fs.push((q) => 1); fs[0] = o.g;",
+    ] {
+        assert_eq!(shares(v), 1, "{v}");
+    }
+}
+
 /// The same for the object the array is in: what the callback runs on it is followed.
 #[test]
 fn a_callback_may_keep_the_object_the_array_is_in() {
