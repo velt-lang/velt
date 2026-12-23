@@ -74,6 +74,9 @@ impl FnLower<'_, '_> {
         if let Some(v) = self.half_fast(inner, to) {
             return v;
         }
+        if let Some(v) = self.saturated_int(inner, to) {
+            return v;
+        }
         let v = self.expr(inner);
         if self.half_of(inner.ty).is_some() || self.half_of(to).is_some() {
             return self.num_cast(v, inner.ty, to);
