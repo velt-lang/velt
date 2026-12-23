@@ -3,13 +3,13 @@
 //! what `velt test`'s generated `main` calls, the records of generated code, typed arrays' bytes,
 //! and the `HostRef`s and promises of host functions. None is exported to programs. They end the
 //! table's own rows ([`super`]): [`with_outside_hooks`] gives those to
-//! `with_fault_variant_hooks!` with these rows after them, so the table's order is unchanged.
+//! `with_proxy_record_hooks!` with these rows after them, so the table's order is unchanged.
 
-/// `with_fault_variant_hooks!` over the rows given, then the rows of the hooks outside
+/// `with_proxy_record_hooks!` over the rows given, then the rows of the hooks outside
 /// `std/lang/hooks/`.
 macro_rules! with_outside_hooks {
     ($($rows:tt)*) => {
-        with_fault_variant_hooks! {
+        with_proxy_record_hooks! {
             $($rows)*
             // Outside lang/hooks, defined where what they need is (none is exported to programs):
             /// An array method read through a proxy or `Array.prototype` (`velt_vir` `any_proxy.rs`).

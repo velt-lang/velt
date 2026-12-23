@@ -1,0 +1,10 @@
+generic get x
+getter get a
+async get a
+generator get a
+union get s
+any get s
+closure get m1
+finally get x
+key value set a1
+2,3
