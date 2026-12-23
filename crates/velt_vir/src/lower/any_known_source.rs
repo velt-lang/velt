@@ -114,7 +114,7 @@ impl FnLower<'_, '_> {
     /// boolean or an object, one every object of `s` has, no accessor, in a program where nothing
     /// redefines it.
     fn known_field(&mut self, s: TyId, name: &str, fty: TyId) -> Option<u32> {
-        if self.cx.boxing.proxies_anywhere || self.added_props() {
+        if self.cx.boxing.proxies_anywhere.get() || self.added_props() {
             return None;
         }
         let fty = match self.cx.kind(fty) {

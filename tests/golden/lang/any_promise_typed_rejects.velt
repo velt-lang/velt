@@ -1,0 +1,61 @@
+// A promise held as `any` that rejects, used as a `Promise<T>` written without an error type
+// (#5489): awaiting it throws what it rejects with, as in Node, wherever it was stored: a
+// closure's result, a variable, an argument, a `return`, a field, an array.
+const api: any = {
+  load: async (n: number): Promise<number> => {
+    if (n > 5) throw new RangeError("load " + n);
+    return n;
+  },
+};
+
+async function call(f: (n: number) => Promise<number>, n: number): Promise<number> {
+  return await f(n);
+}
+
+async function twice(p: Promise<number>): Promise<number> {
+  return (await p) * 2;
+}
+
+function load(n: number): Promise<number> {
+  return api.load(n);
+}
+
+class Holder {
+  p: Promise<number> | null = null;
+}
+
+async function show(name: string, f: () => Promise<number>): Promise<void> {
+  try {
+    console.log(name, await f());
+  } catch (e) {
+    console.log(name, String(e));
+  }
+}
+
+async function main(): Promise<void> {
+  for (const n of [1, 9]) {
+    await show("closure", () => call((k) => api.load(k), n));
+    await show("variable", async () => {
+      const p: Promise<number> = api.load(n);
+      return await p;
+    });
+    await show("argument", () => twice(api.load(n)));
+    await show("return", () => load(n));
+    await show("field", async () => {
+      const h = new Holder();
+      h.p = api.load(n);
+      return await h.p!;
+    });
+    await show("array", async () => {
+      const all: Promise<number>[] = [api.load(n)];
+      all.push(api.load(1));
+      return (await all[1]!) + (await all[0]!);
+    });
+    const local = async (p: Promise<number>): Promise<number> => (await p) + 1;
+    await show("arrow's argument", () => local(api.load(n)));
+    const through = async (f: (n: number) => Promise<number>): Promise<number> => await f(n);
+    await show("arrow's closure", () => through((k) => api.load(k)));
+  }
+}
+
+main();
