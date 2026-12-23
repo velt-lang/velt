@@ -4,7 +4,7 @@
 //! entries, an array view, a copy of an object's members, a number of another numeric type)
 //! and stops with the `TypeError` when none applies. For a union target it is what follows the
 //! comparisons with its members' descriptors (any_set.rs `any_unbox_union`): an object
-//! implementing an interface member, a view of an object or array of another type as a member,
+//! implementing an interface member, a function of another type as a function member, a view of an object or array of another type as a member,
 //! or the `TypeError`. velt_sema refuses the view of a tuple whose elements two of those
 //! tests could take (body/expr/tuple_to_array.rs `taken_twice`): a test added here, or another
 //! order of them, goes there too.
@@ -24,6 +24,7 @@
 //! `catch` of its function takes that `TypeError` (#4712), the site calls `Glue::AnyUnboxTry`
 //! instead, which gives back the message rather than stopping, and throws it there.
 
+mod union_fn_view;
 mod union_literal_fields;
 mod union_number;
 mod union_record_view;
@@ -325,6 +326,8 @@ impl FnLower<'_, '_> {
             self.union_record_view(p, desc.clone(), ty, n, out, done);
             // An object implementing an interface member (`s as Named | Sided`, #3073).
             self.union_iface(p, ty, n, out, done);
+            // A function of another type as the function member (union_fn_view.rs).
+            self.union_fn_view(p, desc.clone(), ty, n, out, done);
             // A number of another numeric type as the number member (union_number.rs).
             self.union_number(p, ty, n, out, done);
             if self.cx.boxing.proxies_anywhere {

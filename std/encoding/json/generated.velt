@@ -43,6 +43,7 @@ import {
   jsonFaulted,
   jsonThrew,
 } from "velt/lang/hooks/json_fault";
+import { jsonValueFromReader } from "velt/encoding/json/value_ops";
 import { JsonFail, jsonFailed, jsonMissing } from "velt/encoding/json/fail";
 import {
   readJsonAbsent,
@@ -54,7 +55,7 @@ import {
   readJsonU64,
   readJsonValue,
 } from "velt/encoding/json/read_scalar";
-import { JSON_FROM_READER } from "velt/lang/hooks/keys";
+import { JSON_FROM_READER, RECORD_JSON_AT, RECORD_JSON_KEYS } from "velt/lang/hooks/keys";
 import { recordFromMap } from "velt/lang/hooks/record";
 
 /** Appends what `JSON.stringify(value)` writes to `w` (one function per type, generated). */

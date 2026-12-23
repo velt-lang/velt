@@ -46,6 +46,22 @@ pub(crate) fn closure_slot(symbol: &str) -> Option<(String, u32)> {
     Some((name[..start].to_string(), number.parse().ok()?))
 }
 
+/// The type a glue function was made for, as its symbol spells it (`_Gdyndrop_5Point`).
+pub(crate) fn glue_type(symbol: &str) -> Option<&str> {
+    let (_, ty) = symbol.strip_prefix("_G")?.split_once('_')?;
+    ty.split(DUPLICATE).next()
+}
+
+/// The readable name of a type [`glue_type`] gives.
+pub(crate) fn display_type(ty: &str) -> String {
+    let symbol = format!("_V{ty}");
+    let shown = display(&symbol);
+    if shown == symbol {
+        return ty.to_string();
+    }
+    shown
+}
+
 /// A readable name for messages.
 pub(crate) fn display(symbol: &str) -> String {
     velt_vir::mangle::demangle(symbol)

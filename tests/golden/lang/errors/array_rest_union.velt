@@ -1,0 +1,58 @@
+// Tuple types with an array rest (#4885): a union of ones with different element types reads
+// like each member, but an array literal converting to it and a destructuring of it are not
+// supported yet (array_rest_union_alias.velt: through an alias); a negative index is tsc's
+// error (TS2514); a class that fits two members of the element union is not supported yet
+// (#5379). Types print as written.
+type Cmd = readonly ["add", ...number[]] | readonly ["say", ...string[]];
+function run(c: Cmd): number {
+  const [, ...rest] = c;
+  return rest.length;
+}
+console.log(run(["add", 1]));
+const cmds = new Map<string, Cmd>();
+cmds.set("a", ["add", 2]);
+type Row = readonly [string, ...number[]];
+type Last = Row[-1];
+function head<X, T>(t: readonly [X, ...T[]]): X {
+  const [a, ...r] = t;
+  return a;
+}
+console.log(head(["a", 1]));
+// Another class's value at a class's position, where the array holds their interface: tsc's
+// errors too.
+interface Pet {
+  call(): string;
+}
+class Dog implements Pet {
+  call(): string {
+    return "woof";
+  }
+}
+class Cat implements Pet {
+  call(): string {
+    return "meow";
+  }
+}
+const pet: Pet = new Cat();
+const pets: readonly Pet[] = [pet];
+const d1: readonly [Dog, ...Pet[]] = [pet];
+const d2: readonly [Dog, ...Pet[]] = [new Cat()];
+const d3: readonly [Dog, ...Pet[]] = pets;
+// A class with its base class and an interface it implements, or two interfaces it implements.
+interface Named {
+  nm(): string;
+}
+class Animal {
+  constructor(readonly name: string) {}
+}
+class Hound extends Animal implements Pet, Named {
+  call(): string {
+    return this.name;
+  }
+  nm(): string {
+    return this.name;
+  }
+}
+const h = new Hound("ace");
+const both: readonly [Hound, Animal, ...Pet[]] = [h, h, h];
+const two: readonly [Hound, ...(Pet | Named)[]] = [h, h];

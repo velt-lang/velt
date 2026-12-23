@@ -44,6 +44,7 @@ use std::collections::BTreeSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, TyId};
 
+use super::shapes::Shapes;
 use super::Boxing;
 use crate::lower::Cx;
 
@@ -68,12 +69,14 @@ pub struct CountedSeed {
     /// counting differs between two versions matters only when both have it (a new class has no
     /// live objects yet).
     known: FxHashSet<String>,
+    /// The program's types and signatures, compared only.
+    shapes: Shapes,
 }
 
 /// What each of [`CountedSeed::types`] decides about values of its types, for
 /// [`CountedSeed::representation_change`]; `None`: nothing live values carry (`interior` only
 /// changes which parameters are `noalias`, decided per version).
-const TYPE_SETS: [Option<&str>; 7] = [
+const TYPE_SETS: [Option<&str>; 8] = [
     Some("counted"),
     None,
     Some("held by identity as an interface"),
@@ -81,6 +84,7 @@ const TYPE_SETS: [Option<&str>; 7] = [
     Some("an array view"),
     Some("an `RwLock` value"),
     Some("counted under an `RwLock`"),
+    Some("an overload set with its function"),
 ];
 
 /// Likewise for [`CountedSeed::defs`].
@@ -134,7 +138,8 @@ impl CountedSeed {
     /// versions have that one counts and the other does not (the old code frees or reads an
     /// object by a count that is not there), or a program-wide choice such as whether closures
     /// carry an identity (`fn_identity`, which decides whether a closure has an environment to
-    /// drop). `None` when every value of the running program is represented the same in `next`.
+    /// drop), or a type whose values one version made and the other reads: a class with a field of
+    /// another type, a function with another signature (shapes.rs). `None` when every value of the running program is represented the same in `next`.
     pub fn representation_change(&self, next: &CountedSeed) -> Option<String> {
         let both = |name: &&String| self.known.contains(*name) && next.known.contains(*name);
         let sets = (self.types.iter().zip(&next.types).zip(TYPE_SETS))
@@ -174,6 +179,7 @@ impl CountedSeed {
         (self.flags.iter().zip(&next.flags).zip(FLAGS))
             .find(|((a, b), _)| a != b)
             .map(|(_, what)| format!("{what} changed"))
+            .or_else(|| self.shapes.change(&next.shapes))
     }
 
     /// Names nothing (the first version's, or a program that counts nothing): nothing to add.
@@ -242,6 +248,7 @@ impl Cx<'_> {
             // that uses contexts costs a reload one more pass.
             contexts: _,
             any_applies,
+            set_fns,
             any_promise_types,
             any_call_keys,
             recursive,
@@ -270,6 +277,7 @@ impl Cx<'_> {
             proxy_traced: _,
             array_views,
             record_views,
+            record_shaped,
             tuple_views,
             frozen_arrays,
             lock_values,
@@ -314,9 +322,11 @@ impl Cx<'_> {
                 types(&mut array_views.iter()),
                 types(&mut lock_values.iter()),
                 types(&mut lock_boxes.iter()),
+                types(&mut set_fns.iter()),
                 types(&mut record_views.iter()),
                 types(&mut frozen_arrays.iter()),
                 types(&mut tuple_views.iter()),
+                types(&mut record_shaped.iter()),
             ],
             defs: vec![
                 defs(&mut roots.iter()),
@@ -330,6 +340,7 @@ impl Cx<'_> {
             unseeded_defs: vec![defs(&mut weak_roots.iter()), defs(&mut proxy_roots.iter())],
             unseeded_flags: vec![*weak_object],
             known: self.known_names(),
+            shapes: self.shapes(),
         }
     }
 
@@ -373,9 +384,11 @@ impl Cx<'_> {
         b.array_views.extend(t(4));
         b.lock_values.extend(t(5));
         b.lock_boxes.extend(t(6));
-        b.record_views.extend(t(7));
-        b.frozen_arrays.extend(t(8));
-        b.tuple_views.extend(t(9));
+        b.set_fns.extend(t(7));
+        b.record_views.extend(t(8));
+        b.frozen_arrays.extend(t(9));
+        b.tuple_views.extend(t(10));
+        b.record_shaped.extend(t(11));
         let d = |i: usize| {
             (seed.defs.get(i).into_iter().flatten()).filter_map(|n| defs.get(n).copied())
         };

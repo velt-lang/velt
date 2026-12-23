@@ -91,7 +91,7 @@ impl FnCx<'_, '_> {
     /// `Err(h)` for other values.
     pub(crate) fn nullable_text(
         &mut self,
-        mut h: hir::Expr,
+        h: hir::Expr,
         what: &str,
     ) -> Result<hir::Expr, hir::Expr> {
         let Some(payload) = self.cx.ty.opt_payload(h.ty) else {
@@ -100,13 +100,24 @@ impl FnCx<'_, '_> {
         if !self.writes_by_to_string(payload) {
             return Err(h);
         }
+        Ok(self.nothing_or_text(h, payload, |s, v| s.js_text(v, what)))
+    }
+
+    /// The text of the nullable `h` (its payload type `payload`):
+    /// `match (h) { Some(v) => some(v), null => "null" }` (`"undefined"` for `T | undefined`).
+    pub(crate) fn nothing_or_text(
+        &mut self,
+        mut h: hir::Expr,
+        payload: TyId,
+        some: impl FnOnce(&mut Self, hir::Expr) -> hir::Expr,
+    ) -> hir::Expr {
         let span: Span = h.span;
         let (l, mode) = self.option_binding(&h, payload, "<text>", false);
         if mode == UseMode::Move {
             self.force_move(&mut h);
         }
         let v = self.mk(H::Local(l, mode), payload, span);
-        let some = self.js_text(v, what);
+        let some = some(self, v);
         // A `T | null | undefined`'s own nothing is `undefined` (its payload is the `T | null`).
         let word = match self.cx.ty.nothing_of(h.ty) {
             Some(crate::hir::Nothing::Both) => "undefined",
@@ -131,6 +142,6 @@ impl FnCx<'_, '_> {
             scrutinee: Box::new(h),
             arms,
         };
-        Ok(self.mk(kind, self.cx.ty.str_, span))
+        self.mk(kind, self.cx.ty.str_, span)
     }
 }

@@ -308,14 +308,28 @@ impl FnLower<'_, '_> {
         hooks::tuple_view_new(self, hooks::Construct::TupleView, ty::Any::moved(arg))
             .emit_to(self, Place::local(r));
         let v = Operand::Copy(Place::local(r));
+        // Until the view is built, an element's failure drops what the conversion holds on its
+        // way out: the view object, which has taken the `any`, and the elements converted so far
+        // (#5300). As a fill of an object does (any_object_fill.rs): a site and a scope of its own.
+        self.push_scope(super::ScopeKind::Block);
+        let site = (self.cast_fail.site).replace((self.scopes.len() - 1, None, None));
+        let held = (self.cast_fail.drop).take_if(|(q, _)| q == p);
+        let class = self.tuple_view_class();
+        let mut owed = vec![self.owe_drop(Place::local(r), class)];
         let mut parts = vec![self.proxy_tag(v.clone())];
         for (i, e) in self.tuple_elems(ty).into_iter().enumerate() {
             let cur = self.tuple_view_at(&v, i);
             let x = self.any_unbox(&cur, any, e);
             if !self.cx.is_unit(e) {
-                parts.push(x);
+                parts.push(self.owe_value(x, e, &mut owed));
             }
         }
+        for key in owed {
+            self.take_run(key);
+        }
+        self.pop_scope();
+        self.cast_fail.drop = held.or(self.cast_fail.drop.take());
+        self.cast_fail.site = site;
         let Ty::Agg(a) = self.cx.payload_ty(ty) else {
             ice("a tuple view's payload is no aggregate")
         };

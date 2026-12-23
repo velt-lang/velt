@@ -1,1 +1,2 @@
-tuple_rest_null_result.velt:8:16: error: a spread in a tuple type must be a tuple type, found `unknown[]`
+tuple_rest_null_result.velt:10:16: error: this tuple type at an array, `readonly [string, ...unknown[]]`, is not supported yet in generic code (#4885)
+  = note: the generic code reads an element before the spread in place as a `string`, but the array holds its elements as `unknown` values, which have no part of their own for a `string`

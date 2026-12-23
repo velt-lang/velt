@@ -1,0 +1,25 @@
+// A write to a key the source has only a getter for stops (#5360): the converted object is another object
+// than its source, so the accessor can't run for it, and the key is no plain one to add.
+
+type P = { n: number };
+
+function pass(x: P): any {
+  return x;
+}
+
+class C {
+  n = 0;
+  w = 1;
+  get kind(): string {
+    return "k";
+  }
+  set v(x: number) {
+    this.w = x;
+  }
+}
+
+const c = pass(new C() as any);
+c.w = 7;
+console.log(c.w, c.kind);
+c.kind = "x";
+console.log("not reached");

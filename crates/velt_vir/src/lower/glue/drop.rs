@@ -90,8 +90,9 @@ impl FnLower<'_, '_> {
         match self.cx.kind(ty) {
             TyKind::Str => self.str_drop(place.clone()),
             TyKind::Adt(d, _) if self.cx.is_class(ty) => {
-                let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
                 let done = self.new_block();
+                self.extras_split((place, ty), done, |lw, src, _, any| lw.drop_glue(src, any));
+                let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
                 let nn = self.non_null(obj.clone());
                 self.when(nn, done);
                 if self.cx.counted(ty) {
@@ -364,6 +365,11 @@ impl FnLower<'_, '_> {
             let r = self.record_place(this.clone());
             self.record_view_drop(&r, ty);
         }
+        // A shaped record releases its shape and slots (record_shaped.rs).
+        if self.cx.record_shaped(ty) {
+            let r = self.record_place(this.clone());
+            self.record_shaped_drop(&r, ty);
+        }
         let Some(m) = self.cx.dispose_of(d) else {
             return;
         };
@@ -483,32 +489,25 @@ impl FnLower<'_, '_> {
         if self.cx.is_class(ty) || self.cx.boxed(ty) {
             self.drop_glue(Place::local(data), ty);
         } else if self.cx.shared_dyn_box(ty) {
-            // A shared box (any_borrowed.rs): the last reference drops and frees it.
+            // A shared box (any_borrowed.rs): the last reference drops and frees it. The
+            // immortal `undefined` or `null` (`Cx::immortal_box`) has no count and is never freed.
             let vt = self.cx.ty(ty);
             let d = Operand::Copy(Place::local(data));
+            let skip = self.unless_immortal_box(d.clone(), ty);
             self.release(d.clone(), |lw| {
                 let p = lw.deref_param(data, ty);
                 lw.drop_glue(p, ty);
                 lw.counted_free(d, vt);
             });
+            if let Some(done) = skip {
+                self.goto(done);
+                self.switch_to(done);
+            }
         } else {
             let vt = self.cx.ty(ty);
-            // The immortal `undefined` (`Cx::undefined_box`) is never freed.
-            let undefined = (self.cx.kind(ty).clone(), self.cx.intern(TyKind::Bool));
-            let skip = match undefined {
-                (TyKind::Option(b, n), bool_)
-                    if b == bool_ && n == velt_sema::hir::Nothing::Undefined =>
-                {
-                    let s = Operand::Const(vir::Const::Static(self.cx.undefined_box()), Ty::Ptr);
-                    let d = Operand::Copy(Place::local(data));
-                    let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(vir::BinOp::Eq, d, s));
-                    let (done, free) = (self.new_block(), self.new_block());
-                    self.branch(is, done, free);
-                    self.switch_to(free);
-                    Some(done)
-                }
-                _ => None,
-            };
+            // The immortal `undefined` or `null` (`Cx::immortal_box`) is never freed.
+            let d = Operand::Copy(Place::local(data));
+            let skip = self.unless_immortal_box(d, ty);
             let p = self.deref_param(data, ty);
             self.drop_glue(p, ty);
             self.free(Operand::Copy(Place::local(data)), vt);

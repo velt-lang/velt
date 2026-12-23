@@ -1,0 +1,10 @@
+glob13 d 5
+st [ 'inst', 3, 4 ] 4
+[ 'a', 50 ] 2
+glob 2
+0.5
+none glob lit
+2 3
+1003890
+true true -1 1
+glob 1 undefined

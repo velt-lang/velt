@@ -9,6 +9,7 @@
 # Programs are paths inside the checkouts; each side builds its own copy with its own std. $OUT is
 # the work directory (default a new temporary one).
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/pinned_zig.sh"
 bv=$1 bt=$2 hv=$3 ht=$4
 shift 4
 OUT=${OUT:-$(mktemp -d)}

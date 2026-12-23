@@ -16,9 +16,9 @@
 # all (on Linux, Windows and macOS). The checks after merging leave them to it.
 #
 # The merge queue checks everything against the pull request merged with the latest main: per OS
-# one job lints and tests, and the goldens (debug and release mode) are built once and checked in
+# one job lints, others run the tests in shards (crates/xtask/src/queue_checks.rs), and the goldens (debug and release mode) are built once and checked in
 # parallel shards (queue-goldens.yml), as are the WebAssembly goldens when the change touches
-# WebAssembly code (shards of their own from the same build; the `check` job leaves them out).
+# WebAssembly code (shards of their own from the same build; the `check` jobs leave them out).
 # Linux always; Windows when the change touches OS-specific code; macOS only when it touches code
 # that really can differ there, because a macOS job can wait for a runner that never comes and
 # fail the entry with no test failing (crates/xtask/src/os.rs). The single required check is `ci`, which summarizes whichever jobs
@@ -175,6 +175,9 @@ jobs:
       c_headers: ${{ steps.plan.outputs.c_headers }}
       # `true` when the change touches std/crypto or its constant-time check (`ct-counts`).
       ct_counts: ${{ steps.plan.outputs.ct_counts }}
+      # `true` when the change touches the compiler's front end, lowering, optimizer or std
+      # (`pr-yardstick`).
+      yardstick: ${{ steps.plan.outputs.yardstick }}
       # The parts of the `pr` matrix, and when every golden is selected the shards `pr-golden`
       # runs instead of its `golden` part (crates/xtask/src/pr_golden.rs; `[]`: none).
       pr_parts: ${{ steps.plan.outputs.pr_parts }}
@@ -323,6 +326,8 @@ jobs:
       ct_counts: ${{ steps.plan.outputs.ct_counts }}
       # The golden shards and the WebAssembly goldens' shards of each OS (crates/xtask/src/os.rs).
       golden_shards: ${{ steps.plan.outputs.golden_shards || '{}' }}
+      # The `check` jobs of every OS: test shards and lint (crates/xtask/src/queue_checks.rs).
+      check_jobs: ${{ steps.plan.outputs.check_jobs || '[]' }}
       wasm_shards: ${{ steps.plan.outputs.wasm_shards || '{}' }}
       # What Windows and macOS check: `full`, or `subset` when the change touches no OS layer
       # (`VELT_OS_SCOPE`, crates/xtask/src/os_subset.rs; the golden shards above are sized for
@@ -373,18 +378,38 @@ jobs:
           else
             cargo xtask affected --full --github
           fi
+      # Fails closed: a missing or partial list (an OS without an entry in queue_checks.rs) fails
+      # the run instead of skipping tests. Every OS needs one job with the lint and the other
+      # steps, and the test shards 1/n to n/n, each once.
+      - name: the check jobs cover every test on every OS
+        if: steps.live.outputs.os != '[]'
+        env:
+          OSES: ${{ steps.plan.outputs.os }}
+          JOBS: ${{ steps.plan.outputs.check_jobs }}
+        run: |
+          covers='type == "array" and ($oses | length > 0)
+              and (map(.os) | unique) == ($oses | unique)
+              and (group_by(.os) | all(.[];
+                (map(select(.part != "nextest") | .part) == ["lint,steps"])
+                and (map(select(.part == "nextest") | .shard | split("/") | map(tonumber)) | sort
+                  | length as $n | $n > 0 and . == [range(1; $n + 1) | [., $n]])))'
+          if ! jq -e --argjson oses "$OSES" "$covers" <<< "$JOBS" > /dev/null 2>&1; then
+            echo "::error::the check jobs don't cover $OSES (got: $JOBS); see crates/xtask/src/queue_checks.rs"
+            exit 1
+          fi
 
   queue:
     needs: queue-plan
     if: needs.queue-plan.outputs.os != '[]'
-    name: check (${{ matrix.os }})
+    name: check (${{ matrix.os }}) ${{ matrix.name }}
     strategy:
       # One failed job drops the pull request from the queue: cancel the others at once, so
       # their runners go to the next queue entries instead of finishing a result nobody uses
       # (and `fail-fast` below for the jobs outside this matrix).
       fail-fast: true
       matrix:
-        os: ${{ fromJSON(needs.queue-plan.outputs.os) }}
+        # Per OS `tests 1/n` to `tests n/n` and `lint` (`os`, `name`, `part`, `shard`).
+        include: ${{ fromJSON(needs.queue-plan.outputs.check_jobs) }}
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -402,39 +427,44 @@ jobs:
       # Windows and macOS: the OS-sensitive subset when no OS layer changed (`--full` reads it).
       VELT_OS_SCOPE: ${{ !startsWith(matrix.os, 'ubuntu') && needs.queue-plan.outputs.os_scope || 'full' }}
       VELT_OS_EXTRA: ${{ needs.queue-plan.outputs.os_extra }}
-    # The slowest job (Windows) took 58 to 74 minutes on 2026-11-07, and 75 on a slower runner;
-    # on 2026-11-16 it reached 101 minutes (tests 38 of them) and was cancelled in its doctests
-    # with every test passing. A runner that hangs still fails the queue entry within
-    # three hours. On 2026-12-10 a change that selects every test on Windows was cancelled at
-    # 130 minutes with 530 short tests left and none failing.
-    timeout-minutes: 170
+    # In one job per OS (until 2026-12) the slowest, Windows, took up to 160 minutes: a build of 15
+    # to 24 and 72 to 129 of tests. A fifth of the tests after the same build is about 55, a macOS
+    # half about 65; a slow runner takes half as long again.
+    timeout-minutes: 110
     steps:
       # With its parent: std-lint compares the allow lists with the change's base (`HEAD^1`).
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
       - uses: ./.github/actions/setup
+      # Every job of an OS compiles the same crates at the same time: one of them saves them.
+      - name: only the first test shard saves to sccache
+        if: ${{ !startsWith(matrix.shard, '1/') }}
+        shell: bash
+        run: echo "SCCACHE_GHA_RW_MODE=READ_ONLY" >> "$GITHUB_ENV"
       # `--full` runs every package's tests, the example apps' and the benchmarks', and those
       # build packages/sqlite's C sources: the plan selects zig for every such run
       # (crates/xtask/src/zig.rs).
       - uses: ./.github/actions/zig
+        if: matrix.part == 'nextest'
         with:
           working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
       # The pinned Miniflare and workerd, so the Worker test (crates/veltc/tests/workerd.rs) runs
       # under workerd here (VELT_WORKERD below); its timings run nightly.
       - name: npm ci (tests/workerd, Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.part == 'nextest'
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}/tests/workerd
         # No install scripts: workerd's would fetch its binary outside the lockfile's hashes; the
         # lockfile's platform package has it.
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: cargo xtask check --full --part lint,test
+      - name: cargo xtask check --full --part ${{ matrix.part }}
         shell: bash
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         env:
           # The Worker test fails instead of skipping when the packages are missing (Linux).
           VELT_WORKERD: ${{ runner.os == 'Linux' && '1' || '' }}
-        run: cargo xtask check --full --part lint,test --base HEAD^1
+          VELT_TEST_SHARD: ${{ matrix.shard }}
+        run: cargo xtask check --full --part ${{ matrix.part }} --base HEAD^1
       # For the push to main that follows (`clang-objects`): a failure here must not fail the entry.
       - name: the objects clang compiled (Linux)
         if: runner.os == 'Linux'
@@ -446,7 +476,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 5
         with:
-          name: clang-objects-check
+          name: clang-objects-check-${{ strategy.job-index }}
           path: clang-objects.tar
           compression-level: 1
           retention-days: 1
@@ -455,7 +485,7 @@ jobs:
       - if: failure()
         uses: ./.github/actions/fail-fast
         with:
-          job: check (${{ matrix.os }})
+          job: check (${{ matrix.os }}) ${{ matrix.name }}
 
   # The goldens: per OS a build, then shards (queue-goldens.yml); the WebAssembly goldens too,
   # on the OSes the plan gives them (`wasm_os`: Linux for a change to WebAssembly code).
@@ -851,10 +881,73 @@ jobs:
           cargo test --workspace --test eager_std_identity --
           --ignored --exact site_vars::programs_with_promises_are_the_same_with_and_without_error_set_variables
 
+  # The build-speed yardstick before merge (#5337): `velt check` and a debug build of the 10k-line
+  # program under callgrind, with the pull request's velt and std and with its base's
+  # (the merge commit's first parent), both measured by the head's yardstick
+  # (bench/compile/scale/yard_gate.py). A stage more than 3% over the base fails, more than 0.5%
+  # warns in the summary, and the head over the nightly's budgets fails as the nightly would,
+  # unless the base is over that budget too (main is: a warning, the nightly reports it).
+  # Labels, read when the job runs (a re-run keeps the event's labels): `ci:yardstick-accepted`,
+  # which only the owner or a maintainer gives, accepts a head over the budgets when no stage
+  # grew more than 3%; `ci:yardstick-100k` measures the debug build at 100k lines too, where a
+  # growth with the program's size shows (#5205: +2.3% at 10k, +8.8% at 100k). Only changes to the
+  # front end, the checker, lowering, the optimizer or std run it (crates/xtask/src/yardstick_gate.rs):
+  # about 9 minutes, two release builds and four measurements.
+  pr-yardstick:
+    needs: pr-plan
+    if: needs.pr-plan.outputs.yardstick == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: ./.github/actions/setup
+        with:
+          tools: false
+      - name: valgrind
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends valgrind
+      - name: labels
+        id: labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          labels=$(gh api "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels" --jq '.[].name')
+          echo "$labels"
+          echo "accepted=$(grep -qx 'ci:yardstick-accepted' <<<"$labels" && echo --accepted)" >> "$GITHUB_OUTPUT"
+          echo "sizes=$(grep -qx 'ci:yardstick-100k' <<<"$labels" && echo 10000,100000 || echo 10000)" >> "$GITHUB_OUTPUT"
+      - name: the yardstick's own tests
+        run: cargo test -p xtask --bin xtask -- yard_gate_tests yardstick_tests
+      - name: velt at the head and at the base (release)
+        run: |
+          cargo build --release -q -p veltc -p velt_support
+          git worktree add -q "$RUNNER_TEMP/base" HEAD^1
+          CARGO_TARGET_DIR="$RUNNER_TEMP/base-target" \
+            cargo build --release -q -p veltc -p velt_support --manifest-path "$RUNNER_TEMP/base/Cargo.toml"
+      - name: measure the base and the head
+        run: |
+          set -o pipefail
+          sizes=${{ steps.labels.outputs.sizes }}
+          VELT_STD="$RUNNER_TEMP/base/std" python3 bench/compile/scale/yardstick.py --modes check,debug \
+            --sizes "$sizes" --velt "$RUNNER_TEMP/base-target/release/velt" --out "$RUNNER_TEMP/ys-base"
+          VELT_STD="$PWD/std" python3 bench/compile/scale/yardstick.py --modes check,debug \
+            --sizes "$sizes" --velt target/release/velt --out "$RUNNER_TEMP/ys-head"
+      - name: head against base
+        run: |
+          python3 bench/compile/scale/yard_gate.py --base "$RUNNER_TEMP/ys-base" --head "$RUNNER_TEMP/ys-head" \
+            --md "$RUNNER_TEMP/gate.md" --github ${{ steps.labels.outputs.accepted }}
+      - name: summary
+        if: always()
+        run: |
+          [ -s "$RUNNER_TEMP/gate.md" ] && cat "$RUNNER_TEMP/gate.md" >> "$GITHUB_STEP_SUMMARY" || true
+
   ci:
     # Not for a run started by another label: its result would replace the real run's.
     if: always() && !(github.event.action == 'labeled' && github.event.label.name != 'ci:approved' && github.event.label.name != 'ci:full')
-    needs: [pr, pr-plan, pr-golden, pr-lint-os, pr-windows, queue-plan, queue, queue-golden, c-headers, c-struct-abi, ct-counts, pr-site-vars]
+    needs: [pr, pr-plan, pr-golden, pr-lint-os, pr-windows, queue-plan, queue, queue-golden, c-headers, c-struct-abi, ct-counts, pr-site-vars, pr-yardstick]
     runs-on: ubuntu-latest
     steps:
       - name: every gate that ran passed
@@ -862,7 +955,8 @@ jobs:
           for r in "${{ needs.pr.result }}" "${{ needs.pr-plan.result }}" "${{ needs.pr-golden.result }}" "${{ needs.pr-lint-os.result }}" \
             "${{ needs.pr-windows.result }}" "${{ needs.queue-plan.result }}" "${{ needs.queue.result }}" "${{ needs.queue-golden.result }}" \
             "${{ needs.c-headers.result }}" "${{ needs.c-struct-abi.result }}" "${{ needs.ct-counts.result }}" \
-            "${{ needs.pr-site-vars.result }}"; do
+            "${{ needs.pr-site-vars.result }}" \
+            "${{ needs.pr-yardstick.result }}"; do
             case "$r" in success|skipped) ;; *) echo "a gate failed: $r"; exit 1 ;; esac
           done
       # Fail closed before approval: a pull request whose checks were skipped (no `ci:approved`

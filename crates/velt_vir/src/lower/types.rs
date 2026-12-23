@@ -560,6 +560,10 @@ impl<'h> Cx<'h> {
                     if self.per_object(d) && a.kind != AdtKind::Class {
                         tys.push(self.intern(TyKind::Int(hir::IntTy::U64)));
                     }
+                    // Then the keys its type lacks, when it keeps them (extra_keys.rs).
+                    if let Some(e) = self.extras_part(t) {
+                        tys.push(e);
+                    }
                     tys
                 }
                 hir::Def::Enum(e) => {
@@ -647,8 +651,9 @@ impl<'h> Cx<'h> {
         }
         let tys: Vec<TyId> = a.fields.iter().map(|f| f.ty).collect();
         self.map_fields += u32::from(map);
-        let out = tys.into_iter().map(|f| self.subst(f, &args)).collect();
+        let mut out: Vec<TyId> = tys.into_iter().map(|f| self.subst(f, &args)).collect();
         self.map_fields -= u32::from(map);
+        self.drop_unread_set_fn(t, &mut out);
         out
     }
 

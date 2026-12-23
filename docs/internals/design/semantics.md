@@ -170,7 +170,10 @@ that may run on other threads.
   off-task hub's `shareOff` where no task is current;
   [rt_abi_async.md §1.2](../contracts/rt_abi_async.md)).
 - **Soft moves** (`crates/velt_sema/src/ownership/soft.rs`): a move stays a move where the
-  place is dead and becomes a share where it is used again or cannot be moved from. By-value
+  place is dead and becomes a share where it is used again or cannot be moved from. An operand
+  that keeps a borrow of the place until the call runs uses it again, before or after the moved
+  one: `g(xs, xs)`, `g(xs, () => xs.length)`; so does the array of `xs[f(xs)]`
+  (`moves/keeps.rs`). By-value
   captures of escaping closures become share captures (`Capture::share`). The receiver of an
   explicit `x[Symbol.dispose]()` in a generator and a `using` declaration stay moves; that of
   an explicit call elsewhere is soft (the hook runs at the call either way,
@@ -204,7 +207,7 @@ passes, so type ids stay valid). A program without shares lowers once. `ShareKin
 | class instance | count + 1 | the class hierarchy (by root class) gets a count in front of every object |
 | `T[]` | count + 1 | **boxed**: values become a pointer to the `{ data, len, cap }` header in a counted heap block |
 | object literal type that is assigned somewhere (`Program::assigned_objects`), has `[Symbol.dispose]` or holds a `Mutex` | count + 1 | boxed like arrays (a pointer to the fields) |
-| other object literal types, `T \| null`, unions, tuples | part-wise share (`Glue::Share`) | parts as needed; an object type compared by identity is boxed instead |
+| other object literal types, `T \| null`, unions, tuples | part-wise share (`Glue::Share`) | parts as needed; an object type compared by identity is boxed instead, also one of only numbers inside a value that is otherwise a bitwise copy (`N \| null`, #5602) |
 | function value | environment count + 1 (heap environments are always counted; a frame environment is copied to the heap) | — |
 | interface value | the data's share entry in the vtable (`SLOT_SHARE`): count + 1 of a counted object, or of the heap box holding a primitive or a value that is never changed in place (`lower/any_borrowed.rs`) | — |
 | `shared<T>` | its own atomic count | — |
@@ -269,7 +272,11 @@ object another way and replace or free what the borrow points to. Such borrows a
   read from (`receiver.rs`): `cur.bump()` where `bump` calls a function that assigns
   `cur = new State()`. The function value of a call through a function value is kept alive the
   same way when it is read from such a place, since the function may replace its holder
-  (`this.f = …`) and so drop its own environment while it runs.
+  (`this.f = …`) and so drop its own environment while it runs. A holder that is not counted is
+  reached by no other reference, but an argument may hand it to the function (`t.cb(t)`) or
+  replace the function before the call (`t.cb(swap(t))`): a function read from a field or an
+  element is also kept when an argument's type can lead to a function, or an argument runs code
+  that can reach the holder (`callee.rs` `callee_handed`).
 
 Every stabilized borrow is a fact: a container that becomes counted makes the values borrowed
 through it counted too, so uncounted values stay reachable only through unique owners.

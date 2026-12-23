@@ -6,6 +6,8 @@
 //! **Taken out, answered anew from the new program, and compared** (a different answer lowers
 //! the program whole); the answers a function's body decides:
 //! - `quiet`: whether a function runs user code (quiet.rs), from its body and its callees'.
+//! - `lazy_returns`: whether a synchronous function returns a call's promise unstarted
+//!   (async_fn/lazy_return.rs), from its body and its callees'.
 //! - `cpu_checks.known`: whether a call is a CPU check this build answers (cpu_checks.rs), from
 //!   the body of a function that only returns checks; transitive, so the whole map is compared.
 //! - `asyncs`: an async function's state (async_fn/), from its body.
@@ -17,6 +19,8 @@
 //!   every body.
 //! - `value_params`: the params that may reach a function value (`velt_sema::value_params`), from
 //!   every body.
+//! - `refs`: which types' values refer to counted objects (boxing/refs.rs), from the captures of
+//!   every closure.
 //! - `no_await_steps` (passes.rs): whether nothing can observe an `await` step, from the runtime
 //!   functions the program calls; a splice that calls an observer where the kept program had
 //!   none is refused. (An edit that removes the last observer keeps the steps a cold build
@@ -62,10 +66,10 @@
 //! - `prelude_proxy`, `view_fn`, `std_fns`, `prelude_error`, `prelude_type_error`,
 //!   `tla_marks`, `ffi_hooks`: std's definitions. (`prelude_defs`, the prelude's definitions by
 //!   name, and `hook_externs`, the declared functions by symbol, borrow the program's names: a
-//!   splice starts them again.)
+//!   splice starts them again, as it does `fn_views`, the program's callback conversions.)
 //! - `c_symbols`, `c_globals`, `reg_slot_agg`, `fut_header`:
 //!   `declare` items and C layouts.
-//! - `types`, `aggs`, `externs`, `extern_map`, `statics`, `static_map`, `str_objects`,
+//! - `types`, `aggs`, `externs`, `extern_map`, `statics`, `static_map`, `str_objects`, `shapes_made`,
 //!   `symbol_records`, `numbered`, `callees`, `callee_ids`: tables keyed by content, which only
 //!   grow.
 //! - `cell_checks`, `heap_hooks`, `heap_checks`, `target`, `jit`, `facts_only`: the options and the pass.
@@ -85,6 +89,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, TyId};
 
+use super::super::boxing::refs::RefsMemo;
 use super::super::{
     async_fn, index_order, key_order, module_state, quiet, replaceable, write_effects, Cx,
 };
@@ -93,6 +98,7 @@ use crate::vir;
 /// What [`Cx::forget_answers`] took out.
 pub(super) struct Asked {
     quiet: Vec<((DefId, quiet::Quiet), bool)>,
+    lazy_returns: Vec<(DefId, bool)>,
     states: Vec<((DefId, Vec<TyId>), Shape)>,
     envs: Vec<((DefId, Vec<TyId>), Shape)>,
     by_ref: FxHashSet<(DefId, Vec<TyId>)>,
@@ -119,6 +125,7 @@ struct Whole {
     field_writes: Option<std::rc::Rc<replaceable::FieldWrites>>,
     value_params: Option<std::rc::Rc<velt_sema::value_params::ValueParams>>,
     callee_stores: FxHashMap<u32, Option<std::rc::Rc<replaceable::Stores>>>,
+    refs: RefsMemo,
 }
 
 /// What code outside a function reads of a layout it owns (an async function's state, a
@@ -170,6 +177,11 @@ impl Cx<'_> {
             .map(|(k, v)| (*k, *v))
             .collect();
         self.quiet.retain(|(d, _), _| !edited(*d));
+        let lazy_returns: Vec<_> = (self.lazy_returns.iter())
+            .filter(|(d, _)| edited(**d))
+            .map(|(d, r)| (*d, *r))
+            .collect();
+        self.lazy_returns.retain(|d, _| !edited(*d));
         let states: Vec<_> = (self.asyncs.iter())
             .filter(|((d, _), _)| edited(*d))
             .map(|(k, info)| (k.clone(), self.state_shape(info)))
@@ -197,9 +209,11 @@ impl Cx<'_> {
             field_writes: self.field_writes.take(),
             value_params: self.value_params.take(),
             callee_stores: std::mem::take(&mut self.callee_stores),
+            refs: std::mem::take(&mut self.refs),
         };
         Asked {
             quiet,
+            lazy_returns,
             states,
             envs,
             by_ref,
@@ -217,6 +231,14 @@ impl Cx<'_> {
             if self.quiet_as(d, level) != was {
                 let name = name(self, d);
                 return Err(format!("the edit changes whether `{name}` runs user code"));
+            }
+        }
+        for (d, was) in asked.lazy_returns {
+            if self.returns_lazy(d) != was {
+                let name = name(self, d);
+                return Err(format!(
+                    "the edit changes whether `{name}` returns a promise unstarted"
+                ));
             }
         }
         for (key, was) in asked.states {
@@ -269,6 +291,9 @@ impl Cx<'_> {
     fn same_whole(&mut self, was: Whole) -> Result<(), String> {
         let hir = self.hir;
         let differs = |what: &str| Err(format!("the edit changes {what}, which callers read"));
+        if was.refs.differs(&self.refs) {
+            return differs("whether a value refers to counted objects");
+        }
         if let Some(was) = was.reassigned_slots {
             let now = (self.reassigned_slots.take())
                 .unwrap_or_else(|| module_state::reassigned_slots(hir));

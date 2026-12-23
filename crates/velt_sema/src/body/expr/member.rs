@@ -393,6 +393,9 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         if optional {
+            if let Some(h) = self.any_as_record_index(object, (index, true), exp, want, span) {
+                return h;
+            }
             return self.chain_with(exp, object, span, |s, v| {
                 if let Some(h) = s.match_group_read(&v, index, want, span) {
                     return h;
@@ -405,7 +408,9 @@ impl FnCx<'_, '_> {
             });
         }
         let h = self.process_env_index(object, index, span);
-        if let Some(h) = h.or_else(|| self.any_as_record_index(object, index, exp, want, span)) {
+        if let Some(h) =
+            h.or_else(|| self.any_as_record_index(object, (index, false), exp, want, span))
+        {
             return h;
         }
         if let Some(h) = self.symbol_record_read(object, index, span) {
@@ -479,6 +484,10 @@ impl FnCx<'_, '_> {
         };
         let obj = self.array_union_read(obj, want, span);
         let obj = match self.tuple_rest_index(obj, index, want, span) {
+            Ok(h) => return h,
+            Err(obj) => obj,
+        };
+        let obj = match self.array_rest_index(obj, index, want, span) {
             Ok(h) => return h,
             Err(obj) => obj,
         };
@@ -568,6 +577,7 @@ impl FnCx<'_, '_> {
                 self.param_key_read(obj, index, span)
             }
             _ => {
+                self.cx.ask_some_literal(index.span);
                 self.cannot_index(&obj);
                 self.expr(index, None, Want::Borrow);
                 self.error_expr(span)
@@ -576,7 +586,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `xs[i]`: the index is converted to `usize`.
-    fn array_index(
+    pub(super) fn array_index(
         &mut self,
         mut obj: hir::Expr,
         elem: TyId,

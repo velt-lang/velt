@@ -1,0 +1,90 @@
+// An array literal of literal types beside one of plain strings, in a branch, a row, a return or
+// an assignment, is a `string[]` (#5562).
+type Dir = "ltr" | "rtl";
+
+interface V {
+  kind: Dir;
+  n: 1 | 2;
+}
+
+const v: V = { kind: "ltr", n: 1 };
+const c = v.n === 1;
+const a = c ? [v.kind] : ["none"];
+a.push("t");
+console.log(a);
+const a2 = c ? ["none"] : [v.kind];
+a2.push("t");
+console.log(a2);
+let ys;
+if (c) {
+  ys = [v.kind];
+} else {
+  ys = ["q"];
+}
+ys.push("u");
+console.log(ys);
+const g = [[v.kind], ["none"]];
+g[0].push("t");
+g.push(["new"]);
+console.log(g);
+const g2 = [["none"], [v.kind]];
+g2[1].push("t");
+console.log(g2);
+
+function f(b: boolean) {
+  if (b) {
+    return [v.kind];
+  }
+  return ["none"];
+}
+
+const r = f(true);
+r.push("z");
+console.log(r);
+const ob = c ? { xs: [v.kind] } : { xs: ["none"] };
+ob.xs.push("y");
+console.log(ob);
+const os = [{ xs: [v.kind] }, { xs: ["none"] }];
+os[0].xs.push("y");
+console.log(os);
+const st = c ? new Set([v.kind]) : new Set(["none"]);
+st.add("w");
+console.log(st.size);
+const an = [v.kind];
+const bn = ["none"];
+const both = c ? an : bn;
+both.push("v");
+console.log(both, an);
+
+function needs(xs: string[]): number {
+  xs.push("s");
+  return xs.length;
+}
+
+let l1 = [v.kind];
+let l2 = [v.kind];
+l1 = l2;
+console.log(needs(l2), l1);
+const arrow = (b: boolean) => (b ? [v.kind] : ["none"]);
+const ar = arrow(false);
+ar.push("e");
+console.log(ar);
+const red = ["a", "b"].reduce(
+  (s, w) => {
+    s.push(w);
+    return s;
+  },
+  ["start"],
+);
+console.log(red);
+const names = ["one", "two"];
+const sb = c ? [v.kind] : [...names];
+sb.push("sp");
+console.log(sb);
+const sc = c ? [...[v.kind], v.kind] : names;
+sc.push("sp");
+console.log(sc);
+// an element of a widened array, given to one that is not
+const srt = [v.kind, "rtl" as const];
+srt.sort();
+console.log(srt, [v.kind].indexOf(srt[0]));

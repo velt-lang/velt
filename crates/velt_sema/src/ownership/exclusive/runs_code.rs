@@ -8,11 +8,10 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::stores::{primitive, runs_methods, Stores};
+use super::stores::{primitive, Runs};
 use crate::ctx::Ctx;
 use crate::defs::FnKind;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, PassMode, TyId, TyKind};
-use crate::visit_ref::{self, Visit};
+use crate::hir::{Def, DefId, PassMode, TyId, TyKind};
 
 /// May converting a value of type `t` (to text, to a number, to JSON, for `console.log`) run a
 /// method of the program on it: a class, one of its base classes or one of its subclasses with
@@ -51,20 +50,79 @@ pub(super) fn hooked_classes(cx: &Ctx) -> FxHashSet<DefId> {
 /// code may change a param of such a type that sema infers unchanged, so lowering marks it
 /// neither read-only nor frozen (`hir::Program::code_written`, velt_vir `param_attrs.rs`).
 /// Empty in a program without such code.
-pub(crate) fn code_written(cx: &Ctx) -> FxHashSet<DefId> {
-    code_written_by(cx, |_| true)
+///
+/// Also what a known function writes of a param it only borrows ([`borrowed_writes`]): its caller
+/// may hold the same object in another param, which no mode shows (`f(b, b)` of a
+/// `(b, c) => { bump(c); … b.count … }`), so for lowering it is code not known (#5375).
+pub(crate) fn code_written(cx: &Ctx) -> CodeWritten {
+    let (mut types, mut ifaces) = (vec![], vec![]);
+    for &d in &cx.reaches_writes {
+        let written = borrowed_writes(cx, d);
+        if !written.is_empty() {
+            param_bounds(cx, d, &written, &[], &mut types, &mut ifaces);
+            types.extend(written.into_iter().map(|t| (t, vec![])));
+        }
+    }
+    written_from(cx, |_| true, types, ifaces)
+}
+
+/// What code not known where it runs may write ([`code_written`]).
+#[derive(Default)]
+pub(crate) struct CodeWritten {
+    /// The classes and structs.
+    pub classes: FxHashSet<DefId>,
+    /// An array or tuple, which has no definition to name it by.
+    pub values: bool,
+}
+
+/// The types of the params and captures that function `d` changes while it only borrows them: a
+/// closure's, a function value's, and one written with no mode that says so (through an upcast,
+/// a local that is the same object, one of its parts). Not one it only gives, as it is, to a
+/// function value: what those write counts on its own ([`fn_value_writes`]), and a value that only
+/// reads its param leaves it read-only.
+fn borrowed_writes(cx: &Ctx, d: DefId) -> Vec<TyId> {
+    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+        return vec![];
+    };
+    let info = cx.fn_info(d);
+    let captures = f.captures.len();
+    let changed = |i: usize| {
+        let (bits, k) = match i.checked_sub(captures) {
+            Some(k) => (info.written_params, k),
+            None => (info.written_captures, i),
+        };
+        // One past the bits may be.
+        k >= 64 || bits & (1 << k) != 0
+    };
+    (f.params.iter().enumerate())
+        .filter(|(_, p)| p.mode == PassMode::Borrow)
+        .filter(|(i, _)| changed(*i))
+        .map(|(_, p)| p.ty)
+        .collect()
 }
 
 /// [`code_written`] of the hooks and function values that write and `keep` says (`keep` is asked of
 /// each of those).
 pub(super) fn code_written_by(cx: &Ctx, keep: impl Fn(DefId) -> bool) -> FxHashSet<DefId> {
+    written_from(cx, keep, vec![], vec![]).classes
+}
+
+/// [`code_written_by`], and what else is written: `types` and the types implementing `ifaces`.
+fn written_from(
+    cx: &Ctx,
+    keep: impl Fn(DefId) -> bool,
+    types: Vec<(TyId, Vec<TyId>)>,
+    ifaces: Vec<(DefId, Vec<TyId>)>,
+) -> CodeWritten {
     let writes_this = |m: DefId| {
         (cx.fn_info(m).this.as_ref()).is_some_and(|t| t.mode == PassMode::BorrowMut) && keep(m)
     };
     let writers = classes_with(cx, writes_this);
-    let (seeds, bound_ifaces) = fn_value_writes(cx, writes_this, &keep);
+    let (mut seeds, mut bound_ifaces) = fn_value_writes(cx, writes_this, &keep);
+    seeds.extend(types);
+    bound_ifaces.extend(ifaces);
     if writers.is_empty() && seeds.is_empty() && bound_ifaces.is_empty() {
-        return writers;
+        return CodeWritten::default();
     }
     // The classes right below each class, and each class's instances. The classes of the modules
     // the program has, as `classes_with` reads them.
@@ -98,7 +156,7 @@ pub(super) fn code_written_by(cx: &Ctx, keep: impl Fn(DefId) -> bool) -> FxHashS
         .flat_map(|(t, args)| args.into_iter().chain([t]))
         .collect();
     let mut seen: FxHashSet<TyId> = FxHashSet::default();
-    let mut all = false;
+    let (mut all, mut values) = (false, false);
     // An interface: the types that implement it, as `local_async` reach.rs `held_types` walks
     // them. Not those of one every type implements (`any`, `unknown`: its type is a type
     // parameter): a class converted to one is shared, whose params have no attributes. A generic
@@ -134,6 +192,7 @@ pub(super) fn code_written_by(cx: &Ctx, keep: impl Fn(DefId) -> bool) -> FxHashS
         if all || !seen.insert(t) {
             continue;
         }
+        values |= matches!(cx.ty.kind(t), TyKind::Array(_) | TyKind::Tuple(_));
         match cx.ty.kind(t) {
             TyKind::Adt(d, args) => {
                 work.extend(args.iter().copied());
@@ -166,7 +225,10 @@ pub(super) fn code_written_by(cx: &Ctx, keep: impl Fn(DefId) -> bool) -> FxHashS
     if all {
         out.extend(classes);
     }
-    out
+    CodeWritten {
+        classes: out,
+        values: values || all,
+    }
 }
 
 /// The types of the params and captures that the program's function values (closures, named
@@ -330,78 +392,49 @@ fn classes_with(cx: &Ctx, counts: impl Fn(DefId) -> bool) -> FxHashSet<DefId> {
     out
 }
 
-/// Every function that may run code not known where it is called.
-pub(super) fn runs_code(cx: &Ctx, stores: &Stores) -> FxHashSet<DefId> {
-    struct Scan<'a, 'm> {
-        cx: &'a Ctx<'m>,
-        stores: &'a Stores,
-        runs: bool,
-        callees: Vec<DefId>,
-    }
-    impl Visit for Scan<'_, '_> {
-        fn expr(&mut self, e: &Expr) {
-            if self.runs {
-                return;
-            }
-            match &e.kind {
-                E::Await(_) => self.runs = true,
-                // A closure or function made a value here may be called by what it is given to.
-                E::Closure(d) | E::FnRef(d, _) => self.callees.push(*d),
-                E::New { def, .. } => {
-                    self.callees.extend(self.cx.adt(*def).and_then(|a| a.ctor));
-                }
-                E::Call {
-                    callee: Callee::Intrinsic(i),
-                    args,
-                } => self.runs = args.iter().any(|a| runs_methods(self.cx, *i, a)),
-                E::Call { callee, args } => match self.stores.callees(self.cx, callee, args) {
-                    Some(cs) => self.callees.extend(cs),
-                    None => self.runs = true,
-                },
-                _ => {}
-            }
-        }
-    }
+/// Every function that may run code not known where it is called, from what each walked body
+/// says ([`super::stores::Runs`], found by `param_stores`' walk of the same bodies); and every
+/// one that may run that or a function that changes what it only borrows ([`borrowed_writes`]),
+/// for lowering (`Ctx::reaches_writes`).
+pub(super) fn runs_code(
+    cx: &Ctx,
+    found: Vec<(DefId, Runs)>,
+) -> (FxHashSet<DefId>, FxHashSet<DefId>) {
     let mut runs: FxHashSet<DefId> = FxHashSet::default();
     let mut callers: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-    for i in 0..cx.defs.len() {
-        let d = DefId(i as u32);
-        // In a check by units, std's code the program has (`lazy_std::walks`, made ready by
-        // `param_stores`); a function of std's past it may run anything, as one not known
-        // (`Stores::runs_code_fn`).
-        if !crate::body::lazy_std::walks(cx, d) {
-            continue;
+    let mut writers: Vec<DefId> = vec![];
+    // In a check by units, a function of std's past `lazy_std::walks` may run anything, as one
+    // not known (`Stores::runs_code_fn`).
+    let unknown = |c: &DefId| !crate::body::lazy_std::walks(cx, *c);
+    for (d, r) in found {
+        if !borrowed_writes(cx, d).is_empty() {
+            writers.push(d);
         }
-        let Some(Def::Fn(f)) = &cx.defs[i] else {
-            continue;
-        };
-        let mut s = Scan {
-            cx,
-            stores,
-            runs: false,
-            callees: vec![],
-        };
-        visit_ref::block(&f.body.block, &mut s);
-        let unknown = |c: &DefId| !crate::body::lazy_std::walks(cx, *c);
-        match s.runs || s.callees.iter().any(unknown) {
+        match r.runs || r.callees.iter().any(unknown) {
             true => {
                 runs.insert(d);
             }
             false => {
-                for c in s.callees {
+                for c in r.callees {
                     callers.entry(c).or_default().push(d);
                 }
             }
         }
     }
     // A function calling one that may run such code may too.
-    let mut work: Vec<DefId> = runs.iter().copied().collect();
-    while let Some(d) = work.pop() {
-        for u in callers.get(&d).into_iter().flatten() {
-            if runs.insert(*u) {
-                work.push(*u);
+    let spread = |set: &mut FxHashSet<DefId>, mut work: Vec<DefId>| {
+        while let Some(d) = work.pop() {
+            for u in callers.get(&d).into_iter().flatten() {
+                if set.insert(*u) {
+                    work.push(*u);
+                }
             }
         }
-    }
-    runs
+    };
+    let found = runs.iter().copied().collect();
+    spread(&mut runs, found);
+    let mut reaches = runs.clone();
+    writers.retain(|d| reaches.insert(*d));
+    spread(&mut reaches, writers);
+    (runs, reaches)
 }

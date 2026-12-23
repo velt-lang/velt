@@ -14,3 +14,4 @@ target/
 /dist/
 # `cargo xtask check --part golden --pack golden.tar` (the merge queue)
 /golden.tar
+__pycache__/

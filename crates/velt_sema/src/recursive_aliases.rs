@@ -297,7 +297,13 @@ fn type_key(t: &ast::TypeExpr) -> Option<String> {
             format!("{}<{}>", p.join("."), all(args, ",")?)
         }
         K::Array(e) => format!("{}[]", type_key(e)?),
-        K::Tuple(ts) => format!("[{}]", all(ts, ",")?),
+        K::Tuple {
+            elems: ts,
+            readonly,
+        } => {
+            let kw = if *readonly { "readonly " } else { "" };
+            format!("{kw}[{}]", all(ts, ",")?)
+        }
         K::Union(ts) => format!("({})", all(ts, "|")?),
         K::Intersection(ts) => format!("({})", all(ts, "&")?),
         K::Function {
@@ -470,7 +476,9 @@ fn any_name(t: &ast::TypeExpr, f: &mut dyn FnMut(&str) -> bool) -> bool {
             (path.len() == 1 && f(&path[0].name)) || args.iter().any(|a| any_name(a, f))
         }
         K::Array(e) => any_name(e, f),
-        K::Tuple(ts) | K::Union(ts) | K::Intersection(ts) => ts.iter().any(|x| any_name(x, f)),
+        K::Tuple { elems: ts, .. } | K::Union(ts) | K::Intersection(ts) => {
+            ts.iter().any(|x| any_name(x, f))
+        }
         K::Function {
             params,
             ret,

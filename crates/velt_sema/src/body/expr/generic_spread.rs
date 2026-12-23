@@ -219,6 +219,7 @@ impl FnCx<'_, '_> {
             type_args,
             fields: run.into_iter().map(|(_, h)| h).collect(),
             converted: hir::Conversion::No,
+            spread: None,
         };
         let lit = self.mk(lit, ty, span);
         let mut part = self.temp("<props>", lit, lets);
@@ -321,7 +322,11 @@ impl FnCx<'_, '_> {
                         .rev()
                         .find(|f| f.name == w.name)
                         .is_some_and(|f| {
-                            self.cx.canon(f.ty) == self.cx.canon(w.ty)
+                            // An optional field takes `undefined` too (`{ ...p, x: p.x }`).
+                            let relaxed = self.cx.ty.option_of(w.ty, hir::Nothing::Undefined);
+                            let have = self.cx.canon(f.ty);
+                            (have == self.cx.canon(w.ty)
+                                || (w.optional && have == self.cx.canon(relaxed)))
                                 && (w.optional || !f.optional)
                         })
                 })

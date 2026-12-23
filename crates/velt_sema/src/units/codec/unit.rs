@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x22";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x28";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -87,7 +87,7 @@ unit_fields! {
         fn_shapes, ty, defs, info, std_stubs, def_spans, scopes, prelude, prelude_type_keys, unit_sums,
         aliases, extensions, impls, iface_writes, part_ifaces, synth_ifaces, generic_fns,
         generic_called, union_views, any, ext_impls, ext_by_iface, anon, readonly_twins,
-        array_twins,
+        array_twins, any_generic_entries,
         any_unknown_views, literal_this_ifaces, objects, brands, brand_keys, generic_brands, unique_symbols,
         record_views, field_only, field_only_of, primitive_guards, writes_undefined,
         nothing_slots, shaped, laid_out, counted_objects, disposed_explicitly, changes_held, weak_crossed,
@@ -111,7 +111,8 @@ unit_fields! {
     special: [sigq, type_level],
     skip: [
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
-        modules, root, gen, units, wasm32, import_targets, unit_imports, loads,
+        modules, root, gen, units, wasm32, import_targets, unit_imports, loads, std_known,
+        make_std_known,
         loads_added, unit_base, both_std_end, program_walk, copies_checked, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
         never_call_memo,
@@ -130,14 +131,14 @@ unit_fields! {
         // Read only by the check of the constructor that made the closure, in the same unit.
         this_free_closures,
         // Found again over every function by each check's `ownership::exclusive` pass.
-        runs_code, hooked_classes,
+        runs_code, reaches_writes, hooked_classes,
     ],
     memo: [
         marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
         canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, primitive_statics, classes_below, groups,
-        shared_memo, pure_fns, subclasses, native_libraries, value_of_classes,
+        shared_memo, pure_fns, subclasses, native_libraries, value_of_classes, to_primitive_classes,
         decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs, erase_twins,
-        prelude_classes, adt_defs, ordered_classes, key_order_seen,
+        prelude_classes, adt_defs, ordered_classes, key_order_seen, erasure,
     ],
     empty: [
         // State within one pass or one body's check, empty when a unit is finished.
@@ -256,6 +257,7 @@ mod special {
             let type_level::State {
                 alias_site: _,
                 ptr_site: _,
+                open_union: _,
                 ptr_refused,
                 ptr_refusals,
                 ptr_refused_types,
@@ -471,6 +473,9 @@ impl Codec for Types {
             // The inverse of `readonly_elems`: built again when decoding.
             readonly_arrays: _,
             readonly_elems,
+            array_rests,
+            // From `array_rests` and `readonly_elems`: built again when decoding.
+            array_rest_ids: _,
             // The inverse of `void_plains`: built again when decoding.
             void_unions: _,
             void_plains,
@@ -478,6 +483,7 @@ impl Codec for Types {
         // Before the table: a read-only array is a twin of `T[]` (`TyTable::twin`), and a
         // `T | void` one of `T | undefined`, which interning its kind again would not give back.
         readonly_elems.enc(w);
+        array_rests.enc(w);
         void_plains.enc(w);
         w.uint(table.len() as u64);
         for i in 0..table.len() as u32 {
@@ -492,7 +498,14 @@ impl Codec for Types {
 
     fn dec(r: &mut Reader) -> Self {
         let readonly_elems: rustc_hash::FxHashMap<TyId, TyId> = Codec::dec(r);
-        let readonly_arrays = readonly_elems.iter().map(|(&a, &e)| (e, a)).collect();
+        let array_rests: rustc_hash::FxHashMap<TyId, crate::array_rest::ArrayRest> = Codec::dec(r);
+        let readonly_arrays = (readonly_elems.iter())
+            .filter(|(a, _)| !array_rests.contains_key(a))
+            .map(|(&a, &e)| (e, a))
+            .collect();
+        let array_rest_ids = (array_rests.iter())
+            .filter_map(|(t, parts)| Some(((*readonly_elems.get(t)?, parts.clone()), *t)))
+            .collect();
         let void_plains: rustc_hash::FxHashMap<TyId, TyId> = Codec::dec(r);
         let void_unions = void_plains.iter().map(|(&v, &p)| (p, v)).collect();
         let n = r.len();
@@ -533,6 +546,8 @@ impl Codec for Types {
             inferred_fns: Codec::dec(r),
             readonly_arrays,
             readonly_elems,
+            array_rests,
+            array_rest_ids,
             void_unions,
             void_plains,
         }

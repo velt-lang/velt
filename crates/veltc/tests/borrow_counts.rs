@@ -4,7 +4,9 @@
 //! borrows (it pushes onto an array and throws through a `never` helper), while a callee that may
 //! replace what the borrow goes through still gets one. A call of a `never` function that throws
 //! has no Ok path after it (`Function::cold`). In a release build, a local that only reads a
-//! field's array keeps no count (velt_opt `borrowed_copies/counted`).
+//! field's array keeps no count (velt_opt `borrowed_copies/counted`). std's brotli decoder reads
+//! its block switches with no count (`Bits.symbol` is always inlined) and its distance codes from
+//! the command loop's locals.
 
 use std::path::Path;
 
@@ -34,6 +36,12 @@ fn release_vir(name: &str) -> String {
     let input = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/borrow_counts")
         .join(format!("{name}.velt"));
+    release_vir_of(&input)
+}
+
+/// The release VIR of the program at `input`.
+fn release_vir_of(input: &Path) -> String {
+    let input = input.to_path_buf();
     let opts = BuildOptions {
         input,
         release: true,
@@ -131,4 +139,46 @@ fn a_fresh_value_beside_a_map_keeps_the_map_layout() {
     let fresh = layout(&vir("fresh_beside"));
     assert!(!fresh.is_empty());
     assert_eq!(fresh, layout(&vir("fresh_beside_local")));
+}
+
+#[test]
+fn brotli_block_switches_take_no_counts() {
+    // std's `Bits.symbol` is not quiet (`fill` hands its buffer field to a vector load), so a
+    // call of it from the command loop's block switches (`s.br.symbol(s.tables, …)`) shares
+    // `s.br` and `s.tables`. It is always inlined, which leaves no call and so no share.
+    let input =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/std/compress_brotli.velt");
+    let vir = release_vir_of(&input);
+    let commands = function(&vir, "commandsN14decodeCommands");
+    assert!(!commands.contains("BitsM6symbol"), "{commands}");
+}
+
+#[test]
+fn brotli_distance_codes_read_from_the_loops_locals() {
+    // The command loop's bit reader is in locals. A distance code read through `s.br` writes them
+    // back, may call `Bits.fill` and reads them again, for each distance; the calls left are the
+    // block switches'.
+    let input =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/std/compress_brotli.velt");
+    let vir = release_vir_of(&input);
+    let commands = function(&vir, "commandsN14decodeCommands");
+    let fills = commands.matches("bitsN4BitsM4fill").count();
+    assert!(fills <= 8, "{fills} calls of `Bits.fill`: {commands}");
+}
+
+#[test]
+fn a_function_in_a_field_is_kept_only_where_an_argument_may_replace_it() {
+    let vir = vir("field_calls");
+    // A kept function is dropped after the call.
+    let kept = |name: &str| {
+        let mut calls = function(&vir, name)
+            .lines()
+            .filter(|l| l.contains("_Gdrop_"));
+        calls.any(|l| l.contains("fn_28"))
+    };
+    assert!(kept("4HookM6handed"), "{vir}");
+    // Two records, and two arrays of numbers, lead to no function.
+    assert!(!kept("4HeapM7records"), "{vir}");
+    assert!(!kept("4HeapM7indexed"), "{vir}");
+    assert!(!kept("8elements"), "{vir}");
 }

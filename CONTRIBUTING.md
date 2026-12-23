@@ -77,6 +77,10 @@ pointer, a write, a double free) or overflow aborts with `velt debug-alloc: …`
 variable's cell used by two tasks (a closure assigning it reached another task or HTTP request
 without a copy) aborts with `velt debug-cells: …` (rt_abi.md "Counted objects").
 
+The tests that run WebAssembly need its Rust targets, LLVM's `opt`/`llc`, wasmtime and node.
+Without one of them they fail; `VELT_MISSING_TOOLS=skip`, which `cargo xtask check` sets, skips
+them with a line `ignored, NOT RUN: <what is missing>`.
+
 velt_syntax's robustness test (`prefixes_never_panic_*`) cuts the goldens and parses what comes
 before and after each cut, which must never panic. It cuts the kitchen sink and the goldens in
 `VELT_ROBUSTNESS_FILES` at every character (comma-separated paths such as
@@ -107,7 +111,8 @@ The quality gate is `cargo xtask check` (crates/xtask), with two ways to run it:
   one changes, and `npm ci` plus `npm test` (tsc and the unit tests) of the VS Code extension when
   `editors/vscode/` changes (skipped without npm, except in CI). A Rust file where only comments
   changed runs the tests and doctests of its crate (and of the crates compiling its sources),
-  clippy, `veltc`'s unit tests and the file-size test (`standards`), nothing else. The WebAssembly
+  clippy and `veltc`'s unit tests. Whatever is tested, `xtask`'s tests and the file-size test
+  (`standards`) run too: they compare files anywhere in the repository with lists. The WebAssembly
   goldens (`wasm_goldens`, about half of the test time) run only for changes to WebAssembly code
   (a path containing `wasm`, or LLVM's target setup) and for changed goldens; the nightly run
   checks them all on Linux, Windows and macOS. Changes to the build, the toolchain, CI or the
@@ -432,7 +437,12 @@ opening it.
   pushing, or close and reopen the pull request). A change to velt_sema's `throws/`, the
   site_vars test or its programs also compares every program with and without error-set
   variables (`pr-site-vars`, 4 shards, about 16 minutes), not the one in 8 the other runs
-  compare. When a pull
+  compare. A change to velt_syntax, velt_sema, velt_vir,
+  velt_opt or std also runs the build-speed yardstick against its base (`pr-yardstick`:
+  `velt check` and a debug build at 10k lines; `ci:yardstick-100k` adds 100k): a stage more
+  than 3% slower per line fails, more than 0.5% is a warning in the job's summary for the
+  review, and the nightly's budgets apply as they do there (one main is over already only
+  warns: the nightly reports it). When a pull
   request is approved, the maintainer who approves it adds the label `ci:approved`, which starts
   those checks (a push starts none; run `scripts/check.sh` locally),
   and adds it to the **merge queue** in the same step (`gh pr merge <n> --auto`): the queue runs the whole gate against the pull

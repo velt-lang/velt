@@ -143,14 +143,6 @@ export function anyPrimKeep(r: any, at: string): any {
   return r;
 }
 
-/** `r` when it is a primitive, else what `next` gives (the next method `ToPrimitive` tries). */
-export function anyPrimThen(r: any, next: () => any): any {
-  if (anyHoldsObject(r)) {
-    return next();
-  }
-  return r;
-}
-
 /** Node's `TypeError` for `ToNumber` of a symbol. */
 const SYMBOL_NUMBER = "Cannot convert a Symbol value to a number";
 

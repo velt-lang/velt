@@ -102,10 +102,13 @@ export function readEntries(
   out.line(`}`);
 }
 
-/** The body of `readJson<T>` for an array (`T` is `E[]`). */
+/**
+ * The body of `readJson<T>` for an array (`T` is `E[]` or `readonly E[]`), filled in a variable of
+ * type `E[]`: a read-only one has no `push`.
+ */
 export function readArray(out: Output, model: Model, t: Type): void {
   out.line(`if (!r.openArray()) { throw jsonFailed("array"); }`);
-  out.line(`const out: ${out.typeName(t.id)} = [];`);
+  out.line(`const out: (${out.typeName(t.args[0])})[] = [];`);
   out.line(`let i: i64 = 0;`);
   out.line(`while (true) {`);
   out.line(`const step = r.arrayNext();`);

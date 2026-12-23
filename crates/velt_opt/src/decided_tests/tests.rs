@@ -217,3 +217,43 @@ fn a_case_or_join_that_may_change_the_tag_is_left() {
         assert_valid(&p);
     }
 }
+
+/// With source locations (a `-g` build), each copied statement keeps the location of the join's
+/// statement it copies, and every block still has one location per statement and one for its
+/// terminator (vir.rs invariant 8).
+#[test]
+fn copied_statements_keep_their_locations() {
+    let (mut p, [ca, cb, ..]) = program(With::Nothing);
+    let f = &mut p.funcs[0];
+    let at = |line: u32| {
+        Some(SrcLoc {
+            file: 0,
+            line,
+            col: 1,
+        })
+    };
+    f.locs = (f.blocks.iter().enumerate())
+        .map(|(bi, b)| {
+            (0..=b.stmts.len())
+                .map(|si| at(100 * bi as u32 + si as u32))
+                .collect()
+        })
+        .collect();
+    let join = goes_to(f, ca).expect("a case jumps to the join");
+    let join_locs = f.locs[join.0 as usize].clone();
+    let before = [ca, cb].map(|c| f.blocks[c.0 as usize].stmts.len());
+    assert!(run(f));
+    for (bi, b) in f.blocks.iter().enumerate() {
+        assert_eq!(f.locs[bi].len(), b.stmts.len() + 1, "bb{bi}");
+    }
+    for (case, had) in [ca, cb].into_iter().zip(before) {
+        let locs = &f.locs[case.0 as usize];
+        let n = f.blocks[case.0 as usize].stmts.len();
+        assert!(
+            n > had,
+            "the join's statements were copied into bb{}",
+            case.0
+        );
+        assert_eq!(&locs[had..n], &join_locs[..n - had], "bb{}", case.0);
+    }
+}

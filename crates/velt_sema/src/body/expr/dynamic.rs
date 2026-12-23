@@ -65,6 +65,10 @@ impl FnCx<'_, '_> {
             let v = self.coerce_dynamic(h, symbol, checked_from_unknown)?;
             return Ok(self.checked_unique(v, d, exp));
         }
+        // The types by position of `readonly [X, ...T[]]` would not be checked (`array_rest.rs`).
+        if from.is_some() != to.is_some() && self.reject_array_rest_dynamic(&h, exp) {
+            return Ok(self.error_expr(h.span));
+        }
         // A frozen array's writes through `any` would not test its mark (`frozen_array.rs`).
         if to.is_some() && from.is_none() && self.reject_frozen_array_dynamic(&h, exp) {
             return Ok(self.error_expr(h.span));
@@ -560,6 +564,11 @@ impl FnCx<'_, '_> {
                 Err(back) => h = back,
             }
         }
+        // A generator a function held as `any` returned (dynamic_generator.rs).
+        let h = match self.dynamic_generator(h, exp) {
+            Ok(g) => return g,
+            Err(back) => back,
+        };
         self.note_dynamic_iface(exp, span);
         self.note_object_fill(exp);
         self.note_fn_views(exp, span);
@@ -637,6 +646,19 @@ impl FnCx<'_, '_> {
                 }
             }
             TyKind::FnPtr { rest: false, .. } => return self.fn_member_test(x, owned, m, span),
+            // An overload set: any function, converted to it (`dynamic_as_set`).
+            _ if self.cx.is_overload_set(m) => {
+                self.note_fn_views(m, span);
+                let str_ = self.cx.ty.str_;
+                let x = read(self);
+                let t = self.intrinsic(Intrinsic::AnyTypeof, vec![x], str_, span);
+                let kind = H::Binary {
+                    op: hir::BinOp::Eq,
+                    lhs: Box::new(t),
+                    rhs: Box::new(self.str_lit("function", span)),
+                };
+                self.mk(kind, b, span)
+            }
             // The promise member: the value's table is a promise's (#924).
             TyKind::Promise(..) => {
                 let x = read(self);

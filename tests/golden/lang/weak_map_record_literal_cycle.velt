@@ -1,0 +1,39 @@
+// A weak map entry whose value is a record literal that refers back to its key goes with the key,
+// while the map is alive: the record's values are followed to the key, also where the literal
+// keeps them in its shape's slots and no write has turned it into a map (#379).
+let freed = 0;
+class Item {
+  constructor(public name: string) {}
+  [Symbol.dispose](): void {
+    freed++;
+  }
+}
+
+function link(refs: WeakMap<Item, Record<string, Item>>, i: number): string {
+  const a = new Item("a" + i);
+  refs.set(a, { self: a, other: new Item("b" + i), third: new Item("c" + i) });
+  const r = refs.get(a)!;
+  // A key outside the shape: a map from here on.
+  if (i % 2 === 0) r["back"] = a;
+  return r["self"].name;
+}
+
+// The same through the elements of an array each slot holds.
+function linkAll(lists: WeakMap<Item, Record<string, Item[]>>, i: number): number {
+  const a = new Item("d" + i);
+  lists.set(a, { all: [a, a], none: [], more: [new Item("e" + i), a] });
+  const r = lists.get(a)!;
+  return r["all"].length + r["none"].length + r["more"].length;
+}
+
+function main(): void {
+  const refs = new WeakMap<Item, Record<string, Item>>();
+  let s = "";
+  for (let i = 0; i < 4; i++) s += link(refs, i) + " ";
+  console.log(s, freed);
+  const lists = new WeakMap<Item, Record<string, Item[]>>();
+  let n = 0;
+  for (let i = 0; i < 4; i++) n += linkAll(lists, i);
+  console.log(n, freed);
+}
+main();

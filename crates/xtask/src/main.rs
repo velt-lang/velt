@@ -37,6 +37,7 @@ mod pr_golden;
 mod pr_lint;
 mod pr_size;
 mod precheck;
+mod queue_checks;
 mod read_by_tests;
 mod repeat;
 mod repeat_rust;
@@ -45,7 +46,12 @@ mod requeue_tests;
 mod sweep;
 mod timing_lint;
 #[cfg(test)]
+mod units_report_tests;
+#[cfg(test)]
 mod yard_bisect_tests;
+#[cfg(test)]
+mod yard_gate_tests;
+mod yardstick_gate;
 #[cfg(test)]
 mod yardstick_tests;
 mod zig;
@@ -87,7 +93,8 @@ Options:
   --base <rev>         Compare with this revision (default: origin/main, else main)
   --paths <p>...       Plan for these paths instead of the git changes (with `affected`)
   --part <parts>       all (default), or a comma-separated list of: lint (fmt + clippy),
-                       test (build, tests, velt fmt, smoke), golden (end-to-end goldens),
+                       test (build, tests, velt fmt, smoke; as two halves: nextest, the
+                       tests, and steps, the rest), golden (end-to-end goldens),
                        wasm (only the WebAssembly goldens, which `test` runs too; not in
                        `all`, not with `test`; VELT_WASM_SHARD=<i>/<n> runs one of n shards),
                        identity (only the VIR identity, which `golden` runs too; not with
@@ -418,7 +425,8 @@ fn precheck_paths(root: &Path, args: &Args) -> Result<(Vec<String>, String), Str
 /// OSes that run them, [`Plan::wasm_oses`]), nor how much of
 /// the VIR identity it compares (`vir_identity`, [`Plan::vir_identity_queue`]; a pull request's
 /// `golden` job: `vir_identity_pr`, [`Plan::vir_identity_pr`]). The goldens and
-/// the WebAssembly goldens run in shards per OS (`golden_shards`, `wasm_shards`), and a pull
+/// the WebAssembly goldens run in shards per OS (`golden_shards`, `wasm_shards`), the queue's
+/// tests and lint in jobs of their own (`check_jobs`: [`queue_checks`]), and a pull
 /// request's in the queue's Linux shards when every golden is selected (`pr_parts`,
 /// `pr_golden_shards`, `pr_wasm_shards`, `pr_identity_shards`: [`pr_golden`]); what a push to
 /// `main` runs is `cargo xtask main-plan`'s ([`main_plan`]). `c_headers` says
@@ -444,9 +452,10 @@ fn github_output_text(plan: &Plan) -> String {
     let (os, other_os) = (json(oses), json(&oses[1..]));
     let golden_shards = os_subset::golden_shards_json(oses, plan.os_layers.is_none());
     let wasm_shards = os::wasm_shards_json(oses);
+    let check_jobs = queue_checks::github_line(oses, plan.os_layers.is_none());
     let mut text = format!(
         "full={}\nlint={}\ntest={}\ngolden={}\nos={os}\nother_os={other_os}\n\
-         golden_shards={golden_shards}\nwasm_shards={wasm_shards}\n",
+         golden_shards={golden_shards}\nwasm_shards={wasm_shards}\n{check_jobs}",
         flag(plan.full),
         "true",
         flag(plan.needs_build() || !plan.own_crates.is_empty() || plan.vscode),
@@ -465,6 +474,7 @@ fn github_output_text(plan: &Plan) -> String {
     }
     text.push_str(&format!("c_headers={}\n", flag(plan.c_headers)));
     text.push_str(&format!("ct_counts={}\n", flag(plan.ct_counts)));
+    text.push_str(&format!("yardstick={}\n", flag(plan.yardstick)));
     text.push_str(&format!(
         "zig_tests={}\nzig_goldens={}\n",
         flag(zig::tests(plan)),
@@ -721,6 +731,14 @@ name = \"a\"
         assert!(github_output_text(&plan).contains("\nct_counts=true\n"));
         plan.ct_counts = false;
         assert!(github_output_text(&plan).contains("\nct_counts=false\n"));
+    }
+
+    #[test]
+    fn ci_learns_whether_the_yardstick_check_runs() {
+        let mut plan = Plan::everything("test");
+        assert!(github_output_text(&plan).contains("\nyardstick=false\n"));
+        plan.yardstick = true;
+        assert!(github_output_text(&plan).contains("\nyardstick=true\n"));
     }
 
     #[test]

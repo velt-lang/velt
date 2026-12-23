@@ -111,7 +111,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
         }
         for (field, ty) in lw.cell_captures(def) {
-            if !lw.cx.weak_refs_inline(None, ty).is_empty() {
+            if lw.cx.refers(ty) {
                 let cell = Operand::Copy(proj(&base, Proj::Field(field)));
                 let glue = cfunc(lw.cx.func(Work::Glue(Glue::WeakBoxTrace, ty)));
                 lw.visit_child(cell, glue, tv);
@@ -133,10 +133,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         t: TyId,
         tv: (vir::Local, vir::Local),
     ) {
-        let closures = self.cx.traced_closures(None, t);
-        let closures: Vec<(DefId, Vec<TyId>)> = (closures.into_iter())
-            .filter(|(d, targs)| self.cx.env_refers(*d, targs))
-            .collect();
+        let closures = self.cx.referring_closures(t);
         if closures.is_empty() {
             return;
         }
@@ -153,7 +150,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 Proj::Field(0),
             ))),
         );
-        for (def, targs) in closures {
+        for (def, targs) in closures.iter().cloned() {
             let want = cfunc(self.cx.func(Work::EnvDrop(def, targs.clone())));
             let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, drop.clone(), want));
             let (yes, no) = (self.new_block(), self.new_block());
@@ -179,8 +176,19 @@ impl Cx<'_> {
     /// visits? One that owns none can't be on a path back to a key, so it isn't visited.
     pub(in crate::lower) fn env_refers(&mut self, def: DefId, targs: &[TyId]) -> bool {
         let owned = self.env_owned(def, targs);
-        owned
-            .into_iter()
-            .any(|(t, _)| !self.weak_refs_inline(None, t).is_empty())
+        owned.into_iter().any(|(t, _)| self.refers(t))
+    }
+
+    /// The closures a function value of type `t` may hold whose environment the trace glue
+    /// visits (`env_refers`), found once per pass.
+    fn referring_closures(&mut self, t: TyId) -> std::rc::Rc<[(DefId, Vec<TyId>)]> {
+        if let Some(c) = self.refs.closures.get(&t) {
+            return c.clone();
+        }
+        let mut closures = self.traced_closures(None, t);
+        closures.retain(|(d, targs)| self.env_refers(*d, targs));
+        let closures: std::rc::Rc<[(DefId, Vec<TyId>)]> = closures.into();
+        self.refs.closures.insert(t, closures.clone());
+        closures
     }
 }

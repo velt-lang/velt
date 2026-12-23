@@ -21,7 +21,13 @@ pub(crate) fn written(t: &TypeExpr) -> String {
             }
             _ => format!("{}[]", written(e)),
         },
-        T::Tuple(ts) => format!("[{}]", list(ts, ", ")),
+        T::Tuple {
+            elems: ts,
+            readonly,
+        } => {
+            let kw = if *readonly { "readonly " } else { "" };
+            format!("{kw}[{}]", list(ts, ", "))
+        }
         T::Function {
             params,
             ret,

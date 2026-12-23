@@ -24,7 +24,7 @@ impl FnCx<'_, '_> {
     /// [`block_narrowed`](Self::block_narrowed), and the facts that still hold at the end of
     /// the block: those assumed at its start that its statements did not undo, and those its
     /// own statements established (`y = "filled";`, `if (y == null) return;`).
-    fn block_narrowed_ending(
+    pub(super) fn block_narrowed_ending(
         &mut self,
         b: &ast::Block,
         narrow: &[Fact],
@@ -158,6 +158,15 @@ impl FnCx<'_, '_> {
                     let crosses_switch = i + 1 < self.f.loops.len();
                     let lp = &mut self.f.loops[i];
                     lp.has_continue = true;
+                    let depth = lp.depth;
+                    if lp.continue_states.is_some() {
+                        let st = self.narrow_state_at(depth);
+                        self.f.loops[i]
+                            .continue_states
+                            .iter_mut()
+                            .for_each(|c| c.push(st.clone()));
+                    }
+                    let lp = &mut self.f.loops[i];
                     lp.needs_label |= crosses_switch;
                     let target = match label {
                         Some(l) => Some(l.name.clone()),
@@ -376,6 +385,7 @@ impl FnCx<'_, '_> {
             if let Some(t) = v.ty.as_ref().or(init_ty) {
                 self.cx.note_written_type(name.span, t.span);
             }
+            self.f.literal_binding = v.init.as_ref().map(|e| (name.name.clone(), e.span));
             self.decl_keeping_arms(v, name, ann, span, out);
             if v.init.is_none() {
                 if let Some(l) = self.declared_local(&name.name) {
@@ -435,8 +445,10 @@ impl FnCx<'_, '_> {
             // What is taken apart is the payload of a narrowed value (`checked_copies`).
             None => self.pattern_init(e, &v.pattern),
         };
+        // `const [x, ...ts] = t` of a `readonly [X, ...T[]]`: by position (`array_rest.rs`).
+        let array_rest = self.cx.ty.array_rest_of(init.ty).is_some();
         // `const [a, b] = v` of an `any`: read through it (`literal_patterns`).
-        if self.cx.dynamic(init.ty).is_some()
+        if (self.cx.dynamic(init.ty).is_some() || array_rest)
             && matches!(
                 v.pattern.kind,
                 ast::PatternKind::Array { .. } | ast::PatternKind::Object { .. }
@@ -448,6 +460,9 @@ impl FnCx<'_, '_> {
             };
             self.hidden_local(name.clone(), init, false, out);
             let tmp = super::pattern_defaults::mk(ast::ExprKind::Ident(name), span);
+            if array_rest {
+                return self.decl_with_defaults(v.kind, &v.pattern, tmp, out);
+            }
             return self.any_pattern_decls(v.kind, &v.pattern, &tmp, out);
         }
         if let ast::PatternKind::Object { fields, rest: None } = &v.pattern.kind {

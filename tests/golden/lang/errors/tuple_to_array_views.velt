@@ -109,7 +109,6 @@ const some: [Circle | null, Shape | string] = [new Circle(), "none"];
 const c5: readonly (Circle | Shape | string | null)[] = some;
 const rings: [Ring, Ring] = [new Ring(), new Ring()];
 const c6: readonly (Shape | Circle)[] = rings;
-first(pair);
 
 function make(): [Shape, Circle] {
   return pair;

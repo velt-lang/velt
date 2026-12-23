@@ -24,6 +24,7 @@
 use velt_sema::hir::{self, Nothing, TyId, TyKind};
 
 use super::any::{SLOT_NUMBER, TAG_NULL, TAG_NUMBER, TAG_STRING, TAG_UNDEFINED};
+use super::any_awaited::Awaits;
 use super::any_proxy::ProxyKey;
 use super::glue::{Glue, VtableKey};
 use super::operand::proj;
@@ -142,6 +143,9 @@ impl Cx<'_> {
         if self.boxing.any_delete {
             slots.push((super::any_delete::SLOT_DELETE, Glue::AnyDelete));
         }
+        if self.member_slot() {
+            slots.push((super::extra_members::SLOT_MEMBER, Glue::AnyMember));
+        }
         slots
             .into_iter()
             .map(|(s, g)| (s, Const::Func(self.func(Work::Glue(g, ty)))))
@@ -149,7 +153,7 @@ impl Cx<'_> {
     }
 
     /// Can glue box a value of `t` (`any_box_into`)? Types sema unpacks before boxing (unions,
-    /// literal and enum types) and interface values are not reached yet.
+    /// literal and enum types) and generic function values are not reached yet.
     pub(super) fn any_boxable(&self, t: TyId) -> bool {
         if self.is_dynamic(t) {
             return true;
@@ -181,6 +185,9 @@ impl Cx<'_> {
             // A promise, boxed as it is (any_await.rs): a field, element or result read through
             // `any` (#924). Only where the executor runs: a program with no async code holds none.
             TyKind::Promise(..) => self.executor_loaded(),
+            // An interface value (`{ get st() { … } }` of an object type is one too): the object
+            // it holds.
+            TyKind::Dyn(..) => !self.is_dynamic(t) && !self.is_generic_fn_value(t),
             TyKind::Adt(d, args) => match self.hir.def(*d) {
                 hir::Def::Adt(_) => true,
                 // A union whose members are boxable (`string | symbol`, an element of the keys
@@ -233,9 +240,8 @@ impl FnLower<'_, '_> {
         self.any_box_with(v, t, out, false);
     }
 
-    /// `any_box_into`; `std_result`: an absent `T | null` is JavaScript's `undefined`: the
-    /// result of a standard library function (`Map.get`, `find`, as sema does) or a left-out
-    /// optional field.
+    /// `any_box_into`; `std_result`: an absent `T | null` is JavaScript's `undefined`: a
+    /// left-out optional field, or the result of a `Proxy` trap's helper.
     pub(super) fn any_box_with(&mut self, v: Operand, t: TyId, out: &Place, std_result: bool) {
         self.any_box_declared(v, t, out, std_result, None);
     }
@@ -252,8 +258,10 @@ impl FnLower<'_, '_> {
     ) {
         // Kept as an `any` (a call through `any` boxes its result here): a sync-or-async
         // result's promise runs now, as at a call that keeps the union (async_fn/lazy_union.rs).
+        // So does an async function's promise, which nobody may await (`f()` as a statement).
         if !self.dead() {
             self.start_union_promises(&v, t);
+            self.start_boxed_promise(&v, t);
         }
         if self.cx.is_dynamic(t) {
             self.assign(out.clone(), Rvalue::Use(v));
@@ -317,6 +325,13 @@ impl FnLower<'_, '_> {
                     _ => ice(format_args!("a union member without one payload boxed")),
                 });
             }
+            // The object an interface value holds, as `ToDyn` of one.
+            TyKind::Dyn(..) => {
+                let any = self.cx.any_ty();
+                let v = self.make_dyn_any(v, t, any);
+                let v = self.take_owned(v);
+                self.assign(out.clone(), Rvalue::Use(v));
+            }
             _ => self.any_box_raw(v, t, out),
         }
     }
@@ -330,21 +345,20 @@ impl FnLower<'_, '_> {
             Nothing::Undefined
         };
         let t = self.cx.intern(TyKind::Option(b, n));
-        if n == Nothing::Undefined {
-            // One immortal box for every `undefined` (`Cx::undefined_box`): no allocation, and
-            // its drop frees nothing.
-            let imp = self.cx.hir.any_impl.unwrap_or(0);
-            let data = Operand::Const(Const::Static(self.cx.undefined_box()), Ty::Ptr);
-            let desc = self.vtable_addr(VtableKey::Impl(imp, t));
-            let any = self.cx.any_ty();
-            let Ty::Agg(a) = self.cx.ty(any) else {
-                ice("an `any` is an aggregate")
-            };
-            self.assign(out.clone(), Rvalue::Aggregate(a, vec![data, desc]));
-            return;
-        }
-        let none = self.none_value(t);
-        self.any_box_raw(none, t, out);
+        // One immortal box for every `undefined` (`Cx::undefined_box`) and one for every `null`
+        // (`Cx::null_box`, #379): no allocation, and their drops free nothing.
+        let s = match n {
+            Nothing::Undefined => self.cx.undefined_box(),
+            _ => self.cx.null_box(),
+        };
+        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let data = Operand::Const(Const::Static(s), Ty::Ptr);
+        let desc = self.vtable_addr(VtableKey::Impl(imp, t));
+        let any = self.cx.any_ty();
+        let Ty::Agg(a) = self.cx.ty(any) else {
+            ice("an `any` is an aggregate")
+        };
+        self.assign(out.clone(), Rvalue::Aggregate(a, vec![data, desc]));
     }
 
     fn any_box_raw(&mut self, v: Operand, t: TyId, out: &Place) {
@@ -357,6 +371,12 @@ impl FnLower<'_, '_> {
             self.switch_to(next);
             return;
         }
+        if self.cx.is_overload_set(t) {
+            let f = self.set_as_any(v, t);
+            let f = self.take_owned(f);
+            self.assign(out.clone(), Rvalue::Use(f));
+            return;
+        }
         // An object type is one counted object when the program writes through `any`
         // (`any_set`), so the box holds the object itself, not a copy.
         let any = self.cx.any_ty();
@@ -364,11 +384,7 @@ impl FnLower<'_, '_> {
         let data = if self.cx.is_class(t) || self.cx.boxed(t) {
             v
         } else {
-            let vt = self.cx.ty(t);
-            let b = self.dyn_box_alloc(t);
-            let bp = self.operand_place(b.clone(), Ty::Ptr);
-            self.store(proj(&bp, Proj::Deref(vt)), v);
-            b
+            self.dyn_box_new(v, t)
         };
         let imp = self.cx.hir.any_impl.unwrap_or(0);
         let table = self.vtable_addr(VtableKey::Impl(imp, t));
@@ -591,6 +607,7 @@ impl FnLower<'_, '_> {
         } else {
             "' through `any` is not supported for this value yet (#924)"
         };
+        self.uses_this_check(&st, None, true);
         self.any_status_check(st, ("TypeError: reading '", Some(&key), tail), None, None);
         self.proxy_join(done);
     }
@@ -660,6 +677,8 @@ impl FnLower<'_, '_> {
         ty: TyId,
     ) -> Operand {
         let ty = self.sub(ty);
+        // Not a call in the receiver or an argument.
+        let awaited = std::mem::take(&mut self.awaited_call);
         if let Some(k) = key {
             // The built-in methods the `AnyCall` slots look for (any_builtin.rs).
             match &k.kind {
@@ -731,7 +750,12 @@ impl FnLower<'_, '_> {
             }
         };
         let out = self.temp(avt);
-        let st = self.any_call_status((key, ka.as_ref(), this), (data, desc), (argv, argc, out));
+        let awaits = match awaited {
+            true => Awaits::Yes,
+            false => Awaits::No,
+        };
+        let call = (argv, argc, out);
+        let st = self.any_call_status((key, ka.as_ref(), this), (data, desc), call, awaits);
         if let Some((held, arr, at)) = list {
             // The call owns the elements now: the array keeps none of them.
             self.assign(proj(&arr, Proj::Field(1)), Rvalue::Use(cint(0, Ty::U64)));

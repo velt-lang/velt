@@ -7,7 +7,8 @@
 
 use velt_sema::hir::{self, DefId, DynMember, DynMemberKind, Nothing, TyId, TyKind};
 
-use super::any_member::{SLOT_APPLY, ST_CLASS_CALL, ST_NOT_FN, ST_OK, ST_UNSUPPORTED};
+use super::any_awaited::Awaits;
+use super::any_member::{ST_CLASS_CALL, ST_NOT_FN, ST_OK, ST_UNSUPPORTED};
 use super::any_proxy::ProxyKey;
 use super::glue::Glue;
 use super::operand::proj;
@@ -204,8 +205,7 @@ impl FnLower<'_, '_> {
             rest,
         } = self.cx.kind(fty)
         else {
-            self.any_drop_args(argv, 0, argc);
-            return self.ret_status(ST_UNSUPPORTED);
+            return self.set_apply(fp, fty, (argv, argc), out);
         };
         // A function returning a promise is called from its apply slot only in a program that
         // calls a value held as `any` (`Boxing::any_applies`); a field's is called by name.
@@ -225,15 +225,7 @@ impl FnLower<'_, '_> {
         // What the function throws leaves the slot with `ST_THREW` in a program whose calls
         // through `any` throw, and as uncaught in another (any_threw.rs).
         let throws = self.cx.error_ty(Some(throws));
-        let slots = match (rest, params.split_last()) {
-            // A rest parameter gets the arguments past the fixed ones, packed (`any_rest`).
-            (true, Some((&last, fixed))) => {
-                let mut slots = self.any_fixed_params(argv, argc, fixed);
-                slots.push(self.any_rest_arg(argv, argc, fixed.len() as u64, last));
-                slots
-            }
-            _ => self.any_params(argv, argc, &params),
-        };
+        let slots = self.any_method_params(None, rest, (argv, argc), &params);
         let held = field.then(|| {
             let v = self.share_value(Operand::Copy(fp.clone()), fty);
             let vt = self.cx.ty(fty);
@@ -307,6 +299,7 @@ impl FnLower<'_, '_> {
     /// results in a scope of their own; every one is moved into a box before returning.
     pub(super) fn any_member_glue(&mut self, g: Glue, args: &[vir::Local], ty: TyId) {
         self.push_scope(super::ScopeKind::Block);
+        self.take_awaited(g, args);
         match (g, args) {
             (Glue::AnyGet, &[d, k, o]) => self.any_get_body(d, k, o, ty),
             (Glue::AnyIndex, &[d, i, o]) => self.any_index_body(d, i, o, ty),
@@ -432,10 +425,8 @@ impl FnLower<'_, '_> {
             }
             // `Array.prototype`'s methods (any_array_proto.rs).
             self.array_prototype_member(data, key, &outp, ty);
-            // A property `defineProperty` added (any_added_props.rs).
-            if self.added_props() {
-                self.added_get(data, key, &outp);
-            }
+            // A key its type lacks, a property `defineProperty` added (extra_keys.rs).
+            self.extra_or_added_get((data, key), &outp, ty);
             return self.any_get_fallback(key, &outp);
         }
         match self.cx.kind(ty) {
@@ -547,9 +538,10 @@ impl FnLower<'_, '_> {
                 self.any_nothing_into(Nothing::Undefined, &outp);
                 self.ret_status(ST_OK);
             }
-            // A record's key "0" (later); no field of a fixed shape is named by a number.
+            // A record's key "0" comes later.
             TyKind::Adt(..) if self.prelude_record(ty).is_some() => self.ret_status(ST_UNSUPPORTED),
             TyKind::Adt(..) if self.plain_adt(ty).is_some() => {
+                self.any_index_as_key(Glue::AnyGet, (data, i, out), ty);
                 self.any_nothing_into(Nothing::Undefined, &outp);
                 self.ret_status(ST_OK);
             }
@@ -578,7 +570,6 @@ impl FnLower<'_, '_> {
             return self.any_record_call((data, key, argv, argc, out), ty);
         }
         let outp = self.any_out(out);
-        // A record's function values (later).
         let adt = self
             .plain_adt(ty)
             .filter(|_| self.prelude_record(ty).is_none());
@@ -586,7 +577,8 @@ impl FnLower<'_, '_> {
             self.any_drop_args(argv, 0, argc);
             return self.ret_status(ST_UNSUPPORTED);
         };
-        self.any_subclass_dispatch(Glue::AnyCall, ty, d, &[data, key, argv, argc, out]);
+        let n = self.subclass_count(argc, d);
+        self.any_subclass_dispatch(Glue::AnyCall, ty, d, &[data, key, argv, n, out]);
         self.any_class_call((data, key, argv, argc), (ty, d), &outp);
         let vp = self.any_value_place(data, ty);
         let fields = self.member_fields(d);
@@ -601,7 +593,7 @@ impl FnLower<'_, '_> {
             }
             let next = self.on_key(key, name);
             let fty = self.cx.member_ty(ty, i as u32);
-            if matches!(self.cx.kind(fty), TyKind::FnPtr { .. }) {
+            if matches!(self.cx.kind(fty), TyKind::FnPtr { .. }) || self.cx.is_overload_set(fty) {
                 let fp = self.field_place(&vp, ty, i as u32);
                 // A function field a constructor let escape unset is `undefined`: not a
                 // function, as Node says (unset_reads.rs).
@@ -628,20 +620,18 @@ impl FnLower<'_, '_> {
                 let held = Place::local(self.copy_to_temp(v, vt));
                 let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), fty);
                 self.this_fn_method_call((&held, fty, &fd, &fdesc), (data, argv, argc, out), ty);
-                let a = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
-                let a = vec![fd, a[0].clone(), a[1].clone(), a[2].clone()];
-                let p = vec![Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
-                let st = self.any_slot(fdesc, SLOT_APPLY, a, p);
+                let [v, c, o] = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
+                let st = self.any_call_slot((fd, fdesc, None), (v, c, o), Awaits::AsCalled);
                 self.drop_glue(held, fty);
                 self.terminate(Terminator::Return(st));
+            } else if self.may_hold_fn(fty) {
+                self.any_call_held(&vp, (ty, d, i), fty, (argv, argc, out));
             } else {
                 self.any_drop_args(argv, 0, argc);
-                let st = if self.cx.any_boxable(fty) {
-                    ST_NOT_FN
-                } else {
-                    ST_UNSUPPORTED
-                };
-                self.ret_status(st);
+                self.ret_status(match self.cx.any_boxable(fty) {
+                    true => ST_NOT_FN,
+                    false => ST_UNSUPPORTED,
+                });
             }
             self.switch_to(next);
         }
@@ -669,16 +659,7 @@ impl FnLower<'_, '_> {
                         .into_iter()
                         .map(|t| self.cx.subst(t, &r.targs))
                         .collect();
-                    let args = match (m.rest, params.split_last()) {
-                        // A rest parameter gets the arguments past the fixed ones, packed
-                        // (`any_rest`), as a function value's does.
-                        (true, Some((&last, fixed))) => {
-                            let mut args = self.any_fixed_params(argv, argc, fixed);
-                            args.push(self.any_rest_arg(argv, argc, fixed.len() as u64, last));
-                            args
-                        }
-                        _ => self.any_params(argv, argc, &params),
-                    };
+                    let args = self.any_method_params(Some(r.def), m.rest, (argv, argc), &params);
                     let this = self.any_this(data, ty);
                     match self.slot_catches(r.throws) {
                         Some(e) => {
@@ -698,6 +679,8 @@ impl FnLower<'_, '_> {
             }
             self.switch_to(next);
         }
+        // A key the object has that its type lacks (extra_keys.rs).
+        self.extras_call((data, key, argv, argc, out), ty);
         // A property `defineProperty` added, before `Object.prototype`'s (any_added_props.rs).
         self.added_call((data, key, argv, argc, out), ty);
         for name in OBJECT_PROTO {

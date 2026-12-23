@@ -159,6 +159,11 @@ impl Cx<'_> {
         self.facts.any_applies = true;
     }
 
+    /// Record that the function of overload set type `t` is held as `any`.
+    pub(in crate::lower) fn note_set_fn(&mut self, t: TyId) {
+        self.facts.set_fns.insert(t);
+    }
+
     /// Do closures need an identity of their own (see [`Boxing::fn_identity`])?
     pub(in crate::lower) fn fn_identity(&self) -> bool {
         self.boxing.fn_identity
@@ -193,6 +198,11 @@ impl Cx<'_> {
     pub(in crate::lower) fn note_projection(&mut self, container: TyId, value: TyId) {
         self.facts.projections.insert((container, value));
         self.note_share_site(value);
+    }
+
+    /// Record that a part of type `value` is moved out of a value of type `container`.
+    pub(in crate::lower) fn note_part_out(&mut self, container: TyId, value: TyId) {
+        self.facts.parts_out.insert((container, value));
     }
 
     /// Does a value of `t` carry a reference count?

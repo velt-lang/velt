@@ -65,18 +65,21 @@ pub(crate) fn erase(
         }
     }
     follow_twins(cx, &twins);
-    // A branded type is its primitive from here on (`crate::brands`).
     let mut cache: FxHashMap<TyId, TyId> = FxHashMap::default();
-    for (&d, &base) in &cx.brands {
-        let brand = cx.ty.intern(TyKind::Adt(d, vec![]));
-        cache.insert(brand, base);
-    }
     // `unknown` is `any` for lowering (the same values, the same layout) where a container of
     // one is used as one of the other (`Ctx::same_but_any_unknown`).
     if let (true, Some(defs)) = (cx.any_unknown_views, cx.any) {
         let unknown = cx.ty.intern(TyKind::Dyn(defs.unknown, vec![]));
         let any = cx.ty.intern(TyKind::Dyn(defs.any, vec![]));
         cache.insert(unknown, any);
+    }
+    // A branded type is its primitive from here on (`crate::brands`), and a record with named
+    // members its record, of `any` values where it was one of `unknown` ones.
+    let mut parts = cache.clone();
+    for (&d, &base) in &cx.brands {
+        let brand = cx.ty.intern(TyKind::Adt(d, vec![]));
+        let base = erase_ty(&mut cx.ty, &twins, &mut parts, base);
+        cache.insert(brand, base);
     }
     // A type with error-set variables is its solved type (`throws::vars`), erased; unions of
     // one erased member list are one def, of one erased member that member.
@@ -119,6 +122,9 @@ pub(crate) fn erase(
     for (t, _) in named.iter_mut() {
         *t = erase_ty(&mut cx.ty, &twins, &mut cache, *t);
     }
+    crate::array_rest::instances::check_one_entry(cx, &mut |ty, t| {
+        erase_ty(ty, &twins, &mut cache, t)
+    });
     let Ctx {
         ty,
         defs,
@@ -255,7 +261,41 @@ pub(crate) fn erase(
             }
         }
     }
+    cx.erasure = Some(Erasure {
+        twins,
+        cache,
+        merged,
+    });
     unique_names(named)
+}
+
+/// What [`erase`] replaced, for the program parts made after it: the `any` table's entries take
+/// a method's defaults and result from its declaration (`crate::any_defaults`).
+#[derive(Clone)]
+pub(crate) struct Erasure {
+    twins: FxHashMap<DefId, (DefId, Option<Vec<TyId>>)>,
+    cache: FxHashMap<TyId, TyId>,
+    merged: crate::union_layouts::Merged,
+}
+
+impl Ctx<'_> {
+    /// `t` as [`erase`] left it in the program.
+    pub(crate) fn erase_type(&mut self, t: TyId) -> TyId {
+        match &mut self.erasure {
+            Some(e) => erase_ty(&mut self.ty, &e.twins, &mut e.cache, t),
+            None => t,
+        }
+    }
+
+    /// The types of `x`, checked before [`erase`], as it left them in the program.
+    pub(crate) fn erase_expr(&mut self, x: &mut crate::hir::Expr) {
+        let Some(e) = &mut self.erasure else {
+            return;
+        };
+        let ty = &mut self.ty;
+        crate::union_layouts::renumber_expr(x, ty, &e.merged);
+        visit::map_expr_types(x, &mut |t| erase_ty(ty, &e.twins, &mut e.cache, t));
+    }
 }
 
 /// Each type's name, when only one name calls it.
