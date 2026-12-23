@@ -1,0 +1,171 @@
+// check: no leaks
+// A closure converted to another function type and kept owns what it captured (#5596): the
+// function a conversion makes calls the closure after the call that converted it is over. Every
+// conversion here, kept in every kind of place, with captures of values and of variables.
+type W = string | number | null;
+type Name = { first: string };
+
+const kept: (() => W)[] = [];
+const byName = new Map<string, () => W>();
+let last: (() => W) | null = null;
+
+class Holder {
+  held: (() => W) | null = null;
+  hold(k: () => W): void {
+    this.held = k;
+  }
+}
+
+class Greeter {
+  constructor(private who: string) {}
+  greet(): string | null {
+    return `hi ${this.who}`;
+  }
+  keepsOwn(): void {
+    keep((): string | null => this.who);
+  }
+}
+
+function keep(k: () => W): void {
+  kept.push(k);
+}
+
+function keepIn(name: string, k: () => W): void {
+  byName.set(name, k);
+}
+
+function keepLast(k: () => W): void {
+  last = k;
+}
+
+function keepMaybe(k?: () => W): void {
+  if (k) {
+    kept.push(k);
+  }
+}
+
+function returned(k: () => W): () => W {
+  return k;
+}
+
+function through(k: () => W): void {
+  keep(k);
+}
+
+const takers: ((n: number, s: string) => W)[] = [];
+
+function keepTaker(k: (n: number, s: string) => W): void {
+  takers.push(k);
+}
+
+const voids: (() => void)[] = [];
+
+function keepVoid(k: () => void): void {
+  voids.push(k);
+}
+
+const promised: (() => Promise<W>)[] = [];
+
+function keepPromised(k: () => Promise<W>): void {
+  promised.push(k);
+}
+
+const generic: (() => unknown)[] = [];
+
+function keepAny<T>(k: () => T): void {
+  generic.push(k);
+}
+
+const unknowns: (() => unknown)[] = [];
+
+function keepUnknown(k: () => unknown): void {
+  unknowns.push(k);
+}
+
+function make(i: number): string[] {
+  return [`v${i}`, `w${i}`];
+}
+
+function setup(n: string[], p: Name, i: number): void {
+  keep((): string | null => n[0]);
+  keep((): string | null => {
+    return p.first;
+  });
+  keep((): number | null => i);
+  keepIn("map", (): string | null => n[1]);
+  keepLast((): string | null => p.first + n[0]);
+  keepMaybe((): string | null => n[1] + n[0]);
+  through((): string | null => `through ${n[0]}`);
+  keep(i > 0 ? (): string | null => n[0] + "!" : (): number | null => i);
+  keepTaker((): string | null => n[0]);
+  keepTaker((x: number): string | null => n[0] + x);
+  keepTaker((x: number | string, s: string): string => n[1] + x + s);
+  keepUnknown((): string | null => n[0]);
+  keepAny((): string | null => n[1]);
+  keepPromised(async (): Promise<string | null> => n[0]);
+}
+
+function counters(): void {
+  let count = 0;
+  keep((): number | null => ++count);
+  keepVoid((): number => {
+    count += 10;
+    return count;
+  });
+}
+
+function overwrite(depth: number): number {
+  const a = [depth, depth + 1, depth + 2, depth + 3];
+  return depth === 0 ? a[0] : overwrite(depth - 1) + a[3];
+}
+
+async function main() {
+  setup(make(1), { first: "Ada" }, 7);
+  counters();
+  new Greeter("Bo").keepsOwn();
+  const g = new Greeter("Cy");
+  keep(() => g.greet());
+  keep(g.greet.bind(g));
+  const h = new Holder();
+  const n = make(2);
+  h.hold((): string | null => n[0]);
+  const r = returned((): string | null => n[1]);
+  overwrite(50);
+  for (const k of kept) {
+    console.log(k());
+  }
+  for (const k of voids) {
+    k();
+  }
+  console.log(kept[6]());
+  console.log(byName.get("map")?.(), last?.(), h.held?.(), r());
+  for (const k of takers) {
+    console.log(k(3, "s"));
+  }
+  for (const k of unknowns) {
+    console.log(k());
+  }
+  for (const k of generic) {
+    console.log(k());
+  }
+  for (const k of promised) {
+    console.log(await k());
+  }
+  const m = make(3);
+  await new Promise<void>((done) => {
+    const late = (k: () => W): void => {
+      setTimeout(
+        () => {
+          console.log("timer", k());
+          done();
+        },
+        1,
+      );
+    };
+    late((): string | null => m[0]);
+  });
+  const chosen: W = await Promise.resolve(1).then((): string | null => m[1]);
+  console.log(chosen);
+}
+
+await main();
