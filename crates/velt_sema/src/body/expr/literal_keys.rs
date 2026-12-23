@@ -8,6 +8,7 @@ use velt_syntax::ast;
 
 use super::member::literal_key;
 use super::method_value::{is_path, strip_parens};
+use crate::body::literal_facts::Known;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{self, ExprKind as H, LitValue, TyId, TyKind};
 
@@ -112,13 +113,17 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// Is `e` a `string` that a predicate narrowed to string literals (`k is keyof T`)? Each read
-    /// of it is checked (`downcast_narrowed`), so an index is read once.
+    /// Is `e` a `string` that a predicate (`k is keyof T`) or comparisons (`literal_facts`)
+    /// narrowed to string literals? Each read of it is checked (`downcast_narrowed`), so an
+    /// index is read once.
     fn narrowed_string(&mut self, e: &ast::Expr) -> bool {
         match &e.kind {
             ast::ExprKind::Paren(x) => self.narrowed_string(x),
-            ast::ExprKind::Ident(id) => (self.peek_narrowed_class(&id.name))
-                .is_some_and(|t| self.string_literals(t).is_some()),
+            ast::ExprKind::Ident(id) => match self.peek_known(&id.name) {
+                Some(Known::As(t)) => self.string_literals(t).is_some(),
+                Some(Known::Literals(_)) => true,
+                None => false,
+            },
             _ => false,
         }
     }
@@ -417,6 +422,7 @@ impl FnCx<'_, '_> {
             return None;
         }
         let h = self.expr(index, None, Want::Move);
+        let h = self.literal_index(strip_parens(index), h);
         if self.cx.ty.has_error(h.ty) {
             return Some(self.error_expr(span));
         }
