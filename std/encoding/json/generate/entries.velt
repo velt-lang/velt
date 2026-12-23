@@ -71,3 +71,51 @@ export function writeEntries(
   out.line(`}`);
   out.line(`w.append("}");`);
 }
+
+/**
+ * The members of the record `v`, a view of a proxy (or of another object): its keys, then each
+ * value read when it is written, as Node reads them. An error a trap throws is kept, and nothing
+ * is read after it (velt/lang/hooks/json_fault).
+ */
+export function writeViewEntries(
+  out: Output,
+  model: Model,
+  vid: i64,
+  v: string,
+  raw: bool = false,
+): void {
+  out.line(`w.append("{");`);
+  out.line(`let first = true;`);
+  out.line(`let keys: string[] = [];`);
+  // Only the traps run in a `try`: a conversion in one reads every value of a record it makes, to
+  // throw where one doesn't convert (velt_vir `record_view_make`).
+  read(out, `keys = ${v}[RECORD_JSON_KEYS]();`);
+  out.line(`for (const k of keys) {`);
+  out.line(`if (jsonFaulted()) { break; }`);
+  if (!raw) {
+    out.line(`if (${leftOut("k")}) { continue; }`);
+  }
+  out.line(`let held: any = undefined;`);
+  read(out, `held = ${v}[RECORD_JSON_AT](k);`);
+  out.line(`if (held === undefined) { continue; }`);
+  out.line(`const x = held as ${model.type(vid).spelling};`);
+  const wid = entryRead(out, model, model.type(vid), vid)[1];
+  out.line(`if (!first) { w.append(","); }`);
+  out.line(`first = false;`);
+  out.line(`appendJsonString(w, k);`);
+  out.line(`w.append(":");`);
+  writeValue(out, model, wid, "x", "k", raw);
+  out.line(`}`);
+  out.line(`w.append("}");`);
+}
+
+/** Writes the assignment `code`, which runs a proxy's traps, keeping what they throw. */
+function read(out: Output, code: string): void {
+  out.line(`if (!jsonFaulted()) {`);
+  out.line(`try {`);
+  out.line(code);
+  out.line(`} catch (e) {`);
+  out.line(`jsonThrew(e);`);
+  out.line(`}`);
+  out.line(`}`);
+}
