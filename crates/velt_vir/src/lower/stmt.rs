@@ -41,6 +41,7 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return;
         }
+        let _here = velt_common::ice::at(s.span);
         let prev = self.enter_span(s.span);
         self.stmt_at(s);
         self.restore_loc(prev);

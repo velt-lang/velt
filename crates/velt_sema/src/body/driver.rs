@@ -536,7 +536,15 @@ fn check_body(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     let in_return = std::mem::take(&mut cx.rec.in_return);
     let names = cx.fn_info(def).generics.names.clone();
     let saved = std::mem::replace(&mut cx.display_params, names);
-    let fndef = check_fn(cx, def, src);
+    let fndef = velt_common::ice::noting(
+        cx,
+        |cx| check_fn(cx, def, src),
+        |cx| velt_common::ice::Place {
+            doing: "checking",
+            name: cx.fn_info(def).name.clone(),
+            span: cx.fn_info(def).name_span,
+        },
+    );
     cx.display_params = saved;
     cx.rec.in_return = in_return;
     cx.checking.pop();

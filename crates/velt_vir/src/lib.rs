@@ -237,6 +237,17 @@ pub fn compiler_symbol(symbol: &str) -> bool {
 }
 
 pub mod mangle;
+
+/// Where an internal error of a stage working on `f` is (`velt_common::ice`).
+pub fn working_on(doing: &'static str, f: &vir::Function) -> velt_common::ice::Place {
+    velt_common::ice::Place {
+        doing,
+        name: mangle::demangle(&f.symbol),
+        span: velt_common::Span::DUMMY,
+    }
+}
+
+pub use velt_common::ice::noting;
 pub mod math;
 pub mod parallel;
 mod refusing;

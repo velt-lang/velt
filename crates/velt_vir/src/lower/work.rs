@@ -1,9 +1,10 @@
 //! What the lowering builds: one [`Work`] for each VIR function.
 
-use velt_sema::hir::{DefId, TyId};
+use velt_common::Span;
+use velt_sema::hir::{Def, DefId, TyId};
 
 use super::frozen::KnownFn;
-use super::{Glue, ThunkKind};
+use super::{Cx, Glue, ThunkKind};
 use crate::vir::SrcLoc;
 
 /// A function the lowering must build; each distinct `Work` becomes exactly one VIR function.
@@ -170,4 +171,30 @@ pub(super) enum Work {
     CTrampoline(TyId, u32),
     /// The entry std's drain calls for such a callback's queued calls (c_callback.rs).
     CDrain(TyId, u32),
+}
+
+impl Cx<'_> {
+    /// Where an internal error while `work` is built is: the function, or the type of a
+    /// compiler-generated one.
+    pub(super) fn place_of(&self, work: &Work) -> velt_common::ice::Place {
+        let (doing, name, span) = match work {
+            Work::Checked(w)
+            | Work::Read(w)
+            | Work::ReadOwn(w)
+            | Work::ByMode(w)
+            | Work::Deferred(w) => return self.place_of(w),
+            Work::Fn(def, _) | Work::Tracked(def, ..) | Work::Frozen(def, ..) => {
+                match self.hir.def(*def) {
+                    Def::Fn(f) => ("lowering", f.name.clone(), f.span),
+                    _ => ("lowering", String::new(), Span::DUMMY),
+                }
+            }
+            Work::Glue(glue, t) => {
+                let name = format!("{glue:?} of `{}`", self.type_name(*t));
+                ("generating the function", name, Span::DUMMY)
+            }
+            other => ("generating the function", format!("{other:?}"), Span::DUMMY),
+        };
+        velt_common::ice::Place { doing, name, span }
+    }
 }
