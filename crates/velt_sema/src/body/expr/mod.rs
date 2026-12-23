@@ -215,6 +215,7 @@ mod literal_types;
 mod literal_union_cast;
 mod literal_union_compare;
 mod logical_stmt;
+mod logical_write;
 mod matching;
 mod math_minmax;
 mod maybe_undefined;
