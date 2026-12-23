@@ -504,6 +504,10 @@ impl FnCx<'_, '_> {
             // `s += n`: the number is appended as `String(n)` writes it (#740), a narrowed value
             // as it is (`checked_copies`); `n` typed as in `s + n` (`concat_side`, #4506).
             let v = self.as_is_concat_side(value);
+            let v = match self.append_missing(&place, v, span) {
+                Ok(h) => return self.with_temps(stmts, h),
+                Err(v) => v,
+            };
             // `s += a` with an `any` `a` appends `String(a)`, as `s + a` does (not a checked
             // conversion to `string`).
             let v = match self.any_to_source(v) {

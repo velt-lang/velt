@@ -10,14 +10,25 @@ use rustc_hash::FxHashMap;
 
 use velt_syntax::ast;
 
-/// Per variable name: the source offset after which the function no longer assigns it.
+/// What the function's own code assigns a variable.
+#[derive(Clone)]
+pub(crate) struct Assigns {
+    /// The source offset after which it no longer assigns it.
+    pub end: u32,
+    /// What every value assigned is an element of, by name (`s` when all are `c = s[k]`,
+    /// `expr/str_index.rs`); `None` when one is anything else.
+    pub indexed: Option<String>,
+}
+
+/// The assignments of each variable, by name.
 pub(crate) fn assignment_ends<'a>(
     stmts: &'a [ast::Stmt],
     exprs: impl IntoIterator<Item = &'a ast::Expr>,
-) -> FxHashMap<String, u32> {
+) -> FxHashMap<String, Assigns> {
     let mut w = Walk {
         out: FxHashMap::default(),
         loop_hi: None,
+        value: None,
     };
     exprs.into_iter().for_each(|e| w.expr(e));
     stmts.iter().for_each(|s| w.stmt(s));
@@ -25,9 +36,11 @@ pub(crate) fn assignment_ends<'a>(
 }
 
 struct Walk {
-    out: FxHashMap<String, u32>,
+    out: FxHashMap<String, Assigns>,
     /// The end of the outermost loop being walked.
     loop_hi: Option<u32>,
+    /// What the value being assigned is an element of ([`Assigns::indexed`]).
+    value: Option<String>,
 }
 
 impl Walk {
@@ -137,6 +150,15 @@ impl Walk {
                 }
                 return;
             }
+            E::Assign {
+                op: None,
+                target,
+                value,
+            } if matches!(target.kind, E::Ident(_)) => {
+                self.value = super::expr::str_index::indexed_path(value);
+                self.target(target, e.span.lo);
+                self.value = None;
+            }
             E::Assign { target, .. } | E::Update { target, .. } => self.target(target, e.span.lo),
             _ => {}
         }
@@ -169,7 +191,17 @@ impl Walk {
 
     fn assigned(&mut self, name: &str, at: u32) {
         let end = self.loop_hi.unwrap_or(at);
-        let e = self.out.entry(name.to_string()).or_insert(end);
-        *e = (*e).max(end);
+        let indexed = self.value.clone();
+        match self.out.get_mut(name) {
+            Some(a) => {
+                a.end = a.end.max(end);
+                if a.indexed != indexed {
+                    a.indexed = None;
+                }
+            }
+            None => {
+                self.out.insert(name.to_string(), Assigns { end, indexed });
+            }
+        }
     }
 }

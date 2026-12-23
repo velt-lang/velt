@@ -261,6 +261,7 @@ impl FnCx<'_, '_> {
         let named = self.outer[j].fn_consts.get(&prev).cloned();
         let value = self.outer[j].fn_values.get(&prev).copied();
         let method = self.outer[j].method_values.contains(&prev);
+        let index_read = self.outer[j].index_reads.contains(&prev);
         // A read-only array or collection (or a number-keyed record) is one in the closures that
         // capture it too.
         let marks = self.outer[j].local_marks.get(&prev).copied();
@@ -281,6 +282,9 @@ impl FnCx<'_, '_> {
             }
             if method {
                 f.method_values.insert(prev);
+            }
+            if index_read {
+                f.index_reads.insert(prev);
             }
             if let Some(m) = marks {
                 f.local_marks.insert(prev, m);
@@ -310,6 +314,9 @@ impl FnCx<'_, '_> {
         }
         if method {
             self.f.method_values.insert(inner);
+        }
+        if index_read {
+            self.f.index_reads.insert(inner);
         }
         if let Some(m) = marks {
             self.f.local_marks.insert(inner, m);
@@ -348,7 +355,7 @@ impl FnCx<'_, '_> {
                 Some(c) => l = c.outer,
                 None => {
                     let name = &f.locals[l.0 as usize].name;
-                    return f.assign_ends.get(name).is_some_and(|end| *end > at);
+                    return f.assign_ends.get(name).is_some_and(|a| a.end > at);
                 }
             }
         }

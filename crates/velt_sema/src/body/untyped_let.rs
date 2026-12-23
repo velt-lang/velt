@@ -10,12 +10,26 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use super::stmt_shapes::is_empty_array;
 use super::{FnCx, Want};
 use crate::hir::{self, ExprKind as H, LocalId};
 
 const NOTE: &str = "a `let` without a type or initializer takes its type from its first assignment";
 
 impl FnCx<'_, '_> {
+    /// An initializer of a variable without a type whose type cannot be inferred (`[]`):
+    /// reported. Shared by `let x = v` and the first assignment of `let x;` (`untyped_let`).
+    pub(super) fn reject_untyped_init(&mut self, e: &ast::Expr) -> bool {
+        if !is_empty_array(e) {
+            return false;
+        }
+        self.cx.error(
+            Diagnostic::error("cannot infer the element type of `[]`", e.span)
+                .with_note("annotate the variable, e.g. `const xs: i64[] = []`"),
+        );
+        true
+    }
+
     /// `x = value` where `place` is an untyped `let` not assigned yet: `value` checked on its
     /// own, giving `x` (and `place`) its type. `None` for any other place.
     pub(crate) fn first_assign(

@@ -461,7 +461,7 @@ impl FnCx<'_, '_> {
         }
         let ty = &self.cx.ty;
         if h.ty == ty.str_ {
-            return h;
+            return self.missing_text(h);
         }
         // Anything else (`string | null`, `string | string[]`, an object) as `String(x)`
         // writes it, as in a template literal (#1485).
@@ -538,7 +538,7 @@ impl FnCx<'_, '_> {
                 parts.push(self.str_lit(q, span));
             }
             if let Some(e) = exprs.get(i) {
-                let h = match self.printed_expr(e) {
+                let h = match self.text_expr(e) {
                     h if self.any_uses.off => h,
                     h => match self.per_branch_template(h) {
                         Ok(text) => {
@@ -591,6 +591,7 @@ impl FnCx<'_, '_> {
             Ok(text) => return text,
             Err(h) => h,
         };
+        let h = self.missing_text(h);
         let h = self.unbrand(h);
         match self.param_text(h, what, Hint::String, false) {
             Ok(text) => text,

@@ -252,6 +252,13 @@ impl FnCx<'_, '_> {
     /// prints `undefined`, and no type the program sees changes. Elsewhere the chain keeps its own
     /// type, printed as it was.
     pub(crate) fn printed_expr(&mut self, e: &ast::Expr) -> hir::Expr {
+        let h = self.shown_literal(e, |s| s.text_expr(e));
+        self.missing_option(h)
+    }
+
+    /// `printed_expr` of a value written in text, where a missing `s[i]` stays one
+    /// (`missing_text`).
+    pub(crate) fn text_expr(&mut self, e: &ast::Expr) -> hir::Expr {
         let mut inner = e;
         while let ast::ExprKind::Paren(x) = &inner.kind {
             inner = x;
@@ -266,13 +273,12 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.shown_cast_null(e, Self::printed_expr_in) {
             return h;
         }
-        let views = self.uses_proxy();
         if !self.has_breakable_narrowing() {
-            return self.chain_object(e, views, |s| s.expr(e, None, Want::Borrow));
+            return self.chain_object(e, true, |s| s.expr(e, None, Want::Borrow));
         }
         let mark = self.as_is_spans.len();
         self.mark_value(e, true);
-        let h = self.chain_object(e, views, |s| s.expr(e, None, Want::Borrow));
+        let h = self.chain_object(e, true, |s| s.expr(e, None, Want::Borrow));
         self.as_is_spans.truncate(mark);
         h
     }

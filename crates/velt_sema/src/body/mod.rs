@@ -492,6 +492,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The optional chain being checked may give `undefined` for a view of a nothing in a slot
     /// whose type has none (`nothing_slot.rs`): its value is expected where `undefined` fits.
     pub chain_nothing: bool,
+    /// The reads `s[i]` of strings, which may be past the end.
+    pub index_reads: expr::str_index::IndexReads,
     /// The expression a condition, `!` or a ternary's test checks (`test_operand` with a `bool`
     /// expected): only its value's truthiness is used, so `undefined` fits there.
     pub test_span: Option<Span>,
@@ -736,6 +738,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             raw_read: None,
             widened_loops: Default::default(),
             chain_nothing: false,
+            index_reads: Default::default(),
             test_span: None,
             chain_span: None,
             flow_spans: vec![],
