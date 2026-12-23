@@ -532,8 +532,7 @@ impl FnCx<'_, '_> {
             }
             _ => take,
         };
-        // The left side is the value only when truthy (`||`) / falsy (`&&`): a union with a falsy
-        // literal member is then only some members (`s || "c"` with `s: "" | "a"` is `"a" | "c"`).
+        // The left's truthy (`||`) or falsy (`&&`) members: `"" | "a"` || `"c"` is `"a" | "c"`.
         let left = self.narrow_operand(left, !is_and);
         let left = self.boolean_operand(left, !is_and, exp);
         let (left, r) = match exp {
