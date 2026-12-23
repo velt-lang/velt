@@ -124,6 +124,20 @@ function plainPair(kind: string, tb: string): bool {
   );
 }
 
+/**
+ * Are the values of runtime types `ta` and `tb` both arrays of Node's? One has no element type,
+ * and a tuple is one: they compare by their elements (#6045). A `Buffer` (a byte array, `u8[]`)
+ * is none.
+ */
+function arrayPair(ta: string, tb: string): bool {
+  return plainArray(ta) && plainArray(tb);
+}
+
+function plainArray(info: string): bool {
+  return info.startsWith("tuple|") ||
+    (info.startsWith("array|") && !info.startsWith("array||u8[]|"));
+}
+
 /** The `kind|repr|name` of a runtime type text (`anyReflectInfo`): what tells two types apart. */
 function typeFields(info: string): string {
   const kind = info.indexOf("|");
@@ -180,8 +194,9 @@ export function equalDynamic(a: any, b: any, deep: bool): bool {
     return equalProxied(a, b, deep);
   }
   const kind = ta.slice(0, ta.indexOf("|"));
-  // A `Record` and an object are both plain objects in Node: by their keys, below.
-  if (typeFields(ta) != typeFields(tb) && !plainPair(kind, tb)) {
+  // A `Record` and an object are both plain objects in Node: by their keys, below. So are two
+  // arrays of other element types both arrays: by their elements.
+  if (typeFields(ta) != typeFields(tb) && !plainPair(kind, tb) && !arrayPair(ta, tb)) {
     // A `Map<string, V>` and a `keyed` map (of other keys) of one class: by their members. Only a
     // program with a set or a keyed map compiles it (velt_sema `ANY_COLLECTIONS`), as below.
     if (stdUsed("anyCollections") && mixedMaps(ta, tb)) {
