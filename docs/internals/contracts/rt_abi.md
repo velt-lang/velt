@@ -1244,23 +1244,28 @@ member, and leaves the cast to the run-time conversion, which reads it through `
 
 The keys an object has that its type lacks (#5360; velt_sema `extra_keys.rs`, velt_vir
 `lower/extra_keys.rs`). Node's object keeps every key it was given; an object a conversion from
-`any` builds (`v as T`, a typed parameter given an `any`, the `{} as D` record's) keeps the
-source's other keys too. The types whose objects do are `hir::Program::extra_keys`: the targets
-of the program's conversions of an `any` to an object type (a generic one's as each instantiation
-makes it) and their object fields' types, to the depth a fill goes, where a value the program
-holds as `any` may have a key the type lacks (an object type with another field, a record or a
-map) or the program writes another key through `any` (`any_iface_sites/key_sources.rs`); never a
-class, a function with properties or a type std declares. In a program with proxies a proxiable
-type is one only when records fill objects: its conversions make views. Each object of such a type
-has one more field after its presence flags and its order word, a pointer whose low three bits
-say what it points to (velt_vir `lower/extra_tags.rs`): 0 is a nullable reference to std's counted
-class `ExtraKeys` (std/lang/hooks/extra_keys.velt), null while the object has no source; `n` is the
-data of an `any` holding the source, an object or record of the `n`th type of
-`Program::extra_sources` with a key such a type lacks (at most seven, whose data is at a multiple
-of 8), whose table is so known. An `ExtraKeys` holds any other source as an `any`. The keys are
-read in the source, as Node's converted value is the source, one added later and the members its
-class gives it too. The first write or delete of such a key makes an `ExtraKeys`, which has what
-is written and deleted over the source's keys.
+`any` builds (`v as T`, a typed parameter given an `any`, the `{} as D` record's) keeps the source's
+other keys too. The types whose objects do are `hir::Program::extra_keys`: the targets of the
+program's conversions of an `any` to an object type (a generic one's as each instantiation makes
+it), those a call or write through `any` makes (the parameters of each function and method a value
+held as `any` is, has or returns, its setters, its fields that are written through `any`, and the
+elements, keys and values of an array, map, set or record; `any_iface_sites/taken.rs`), the object
+types among a union's members, and their object fields' types, to the depth a fill goes, where a
+value the program holds as `any` may have a key the type lacks (an object type with another field, a
+record or a map) or the program writes another key through `any` (`any_iface_sites/key_sources.rs`;
+where a value's types grow without end, past the bounds of the calls through `any`, any key counts
+as possible and every such type as a target); never a class, a function with properties or a type
+std declares. In a program with proxies a proxiable type is one only when records fill objects: its
+conversions make views. Each object of such a type has one more field after its presence flags and
+its order word, a pointer whose low three bits say what it points to (velt_vir
+`lower/extra_tags.rs`): 0 is a nullable reference to std's counted class `ExtraKeys`
+(std/lang/hooks/extra_keys.velt), null while the object has no source; `n` is the data of an `any`
+holding the source, an object or record of the `n`th type of `Program::extra_sources` with a key
+such a type lacks (at most seven, whose data is at a multiple of 8), whose table is so known. An
+`ExtraKeys` holds any other source as an `any`. The keys are read in the source, as Node's converted
+value is the source, one added later and the members its class gives it too. The first write or
+delete of such a key makes an `ExtraKeys`, which has what is written and deleted over the source's
+keys.
 A literal, a copy that is no fill and a struct built in code have it null. The field's type is
 `ExtraKeys | null`: drop, clone, share, transfer, the walk of a value going to many threads and
 trace glue treat a tagged pointer as the `any` it stands for. In a program whose lock readers hold
