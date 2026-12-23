@@ -11,8 +11,10 @@ use crate::golden_archive::{self, Manifest, MANIFEST};
 use crate::graph::Graph;
 use crate::junit;
 use crate::plan::{Goldens, Plan};
+use halves::Half;
 
 mod archive;
+mod halves;
 mod shard;
 mod test_archive;
 
@@ -26,7 +28,8 @@ mod test_archive;
 /// identity alone, which a pull request comparing every golden runs in shards of its own, beside
 /// the goldens': `golden` then runs with `VELT_VIR_IDENTITY=skip`). `all` is the first three.
 /// `test` is `nextest` (the unit and integration tests) and `steps` (its other steps), which the
-/// merge queue runs in jobs of their own ([`crate::queue_checks`]).
+/// merge queue runs in jobs of their own ([`crate::queue_checks`]); `unit` and `integration` are
+/// the two halves of `nextest` (check/halves.rs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Parts {
     lint: bool,
@@ -35,6 +38,8 @@ pub struct Parts {
     wasm: bool,
     identity: bool,
     steps: bool,
+    /// Which tests `test` stands for.
+    half: Half,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +65,7 @@ impl Parts {
                 wasm: false,
                 identity: false,
                 steps: true,
+                half: Half::Both,
             });
         }
         let mut parts = Parts {
@@ -69,18 +75,26 @@ impl Parts {
             wasm: false,
             identity: false,
             steps: false,
+            half: Half::Both,
         };
-        for name in s.split(',').map(str::trim) {
+        let names: Vec<&str> = s.split(',').map(str::trim).collect();
+        for name in &names {
+            let name = *name;
             match name {
                 "lint" => parts.lint = true,
                 "test" => (parts.test, parts.steps) = (true, true),
                 "nextest" => parts.test = true,
+                "unit" => (parts.test, parts.half) = (true, Half::Unit),
+                "integration" => (parts.test, parts.half) = (true, Half::Integration),
                 "steps" => parts.steps = true,
                 "golden" => parts.golden = true,
                 "wasm" => parts.wasm = true,
                 "identity" => parts.identity = true,
                 _ => return Err(format!("unknown part `{name}`")),
             }
+        }
+        if parts.half != Half::Both && names.len() > 1 {
+            return Err("`unit` and `integration` run alone (both: `nextest`)".into());
         }
         if parts.test && parts.wasm {
             return Err("`--part test` runs the WebAssembly goldens itself: drop `wasm`".into());
@@ -167,7 +181,7 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
         crate::zig::provide(root, plan, part.has(Part::Test), goldens)?;
     }
     if let (true, Some(file)) = (part.has(Part::Test), &opts.pack) {
-        gate.pack_tests(plan, &ws, file)?;
+        gate.pack_tests(plan, &ws, file, part.half)?;
         gate.summary();
         return Ok(());
     }
@@ -180,7 +194,7 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
         // `velt`, the runtimes and the golden test) resolve like `--all-targets`.
         let mut b = cargo(&["build"]);
         b.args(&build_ws);
-        if part.has(Part::Test) {
+        if part.has(Part::Test) && part.half == Half::Both {
             b.arg("--all-targets");
         } else {
             b.args(["--lib", "--bins"]);
@@ -210,7 +224,7 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
         }
     }
     if part.has(Part::Test) {
-        gate.tests(plan, &ws, test_shard, opts.archive.as_deref())?;
+        gate.tests(plan, &ws, part.half, test_shard, opts.archive.as_deref())?;
     }
     if steps {
         gate.doctests(plan, graph)?;
@@ -473,6 +487,7 @@ impl Gate<'_> {
         &mut self,
         plan: &Plan,
         ws: &[String],
+        half: Half,
         test_shard: Option<(usize, usize)>,
         archive: Option<&str>,
     ) -> Result<(), String> {
@@ -490,10 +505,11 @@ impl Gate<'_> {
             true => filterset,
             false => crate::c_headers::without_zig_tests(&filterset),
         };
+        let filterset = half.filter(&filterset);
         let mut junit = None;
         let mut tests = if has_nextest() {
             let mut c = cargo(&["nextest", "run"]);
-            c.args(test_archive::source_args(self.root, ws, archive));
+            c.args(test_archive::source_args(self.root, ws, half, archive));
             c.args(["--no-tests", "pass", "-E", &filterset]);
             c.args(shard::partition_args(test_shard));
             if std::env::var_os("CI").is_some() {
@@ -510,8 +526,11 @@ impl Gate<'_> {
             warn_no_nextest();
             let mut c = cargo(&["test"]);
             // Not `--doc`: the doctests are a step of their own below.
-            c.args(ws)
-                .args(["--lib", "--bins", "--tests", "--no-fail-fast"]);
+            c.args(ws).args(match half {
+                Half::Both => &["--lib", "--bins", "--tests"],
+                _ => half.targets(),
+            });
+            c.arg("--no-fail-fast");
             c.args(["--", "--skip", "golden", "--exact"]);
             c
         };
@@ -529,8 +548,8 @@ impl Gate<'_> {
             let _ = std::fs::remove_file(report);
         }
         let name = match test_shard {
-            Some((i, n)) => format!("unit + integration tests, shard {i}/{n}"),
-            None => "unit + integration tests".to_string(),
+            Some((i, n)) => format!("{}, shard {i}/{n}", half.name()),
+            None => half.name().to_string(),
         };
         let result = self.step(&name, &mut tests);
         if let (Err(_), Some(report)) = (&result, &junit) {

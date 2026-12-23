@@ -95,7 +95,8 @@ Options:
   --paths <p>...       Plan for these paths instead of the git changes (with `affected`)
   --part <parts>       all (default), or a comma-separated list of: lint (fmt + clippy),
                        test (build, tests, velt fmt, smoke; as two halves: nextest, the
-                       tests, and steps, the rest), golden (end-to-end goldens),
+                       tests, and steps, the rest; nextest's halves alone: unit, integration),
+                       golden (end-to-end goldens),
                        wasm (only the WebAssembly goldens, which `test` runs too; not in
                        `all`, not with `test`; VELT_WASM_SHARD=<i>/<n> runs one of n shards),
                        identity (only the VIR identity, which `golden` runs too; not with
@@ -103,10 +104,10 @@ Options:
   --fast               Goldens in debug mode only, no smoke test
   --golden-modes <m>   debug or release (default: both, or debug with --fast)
   --no-smoke           Skip the smoke test (it runs only with --full, on Linux and macOS)
-  --pack <file>        (--part nextest; golden, wasm, identity) Build what those run and pack it
+  --pack <file>        (--part nextest, unit or integration; golden, wasm, identity) Build what those run and pack it
                        into a file instead of running them; the path is relative to the
                        repository root
-  --archive <file>     (--part nextest; golden, wasm, identity) Run those from a `--pack` file,
+  --archive <file>     (--part nextest, unit or integration; golden, wasm, identity) Run those from a `--pack` file,
                        unpacked into a checkout at the same path, without building
                        (VELT_TEST_SHARD, VELT_GOLDEN_SHARD, VELT_WASM_SHARD=<i>/<n>: one of n shards)
   --dry-run            Print the commands without running them
@@ -427,7 +428,7 @@ fn precheck_paths(root: &Path, args: &Args) -> Result<(Vec<String>, String), Str
 /// the VIR identity it compares (`vir_identity`, [`Plan::vir_identity_queue`]; a pull request's
 /// `golden` job: `vir_identity_pr`, [`Plan::vir_identity_pr`]). The goldens and
 /// the WebAssembly goldens run in shards per OS (`golden_shards`, `wasm_shards`), as do the queue's
-/// tests (`queue_test_shards`: [`queue_checks`]), and a pull
+/// tests (`queue_test_shards`, `queue_unit_apart`: [`queue_checks`]), and a pull
 /// request's goldens in Linux shards when every golden is selected (`pr_parts`,
 /// `pr_golden_shards`, `pr_wasm_shards`, `pr_identity_shards`: [`pr_golden`]); what a push to
 /// `main` runs is `cargo xtask main-plan`'s ([`main_plan`]). `c_headers` says
