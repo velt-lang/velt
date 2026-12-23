@@ -19,6 +19,8 @@
 //!   every body.
 //! - `value_params`: the params that may reach a function value (`velt_sema::value_params`), from
 //!   every body.
+//! - `refs`: which types' values refer to counted objects (boxing/refs.rs), from the captures of
+//!   every closure.
 //! - `no_await_steps` (passes.rs): whether nothing can observe an `await` step, from the runtime
 //!   functions the program calls; a splice that calls an observer where the kept program had
 //!   none is refused. (An edit that removes the last observer keeps the steps a cold build
@@ -87,6 +89,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, TyId};
 
+use super::super::boxing::refs::RefsMemo;
 use super::super::{
     async_fn, index_order, key_order, module_state, quiet, replaceable, write_effects, Cx,
 };
@@ -122,6 +125,7 @@ struct Whole {
     field_writes: Option<std::rc::Rc<replaceable::FieldWrites>>,
     value_params: Option<std::rc::Rc<velt_sema::value_params::ValueParams>>,
     callee_stores: FxHashMap<u32, Option<std::rc::Rc<replaceable::Stores>>>,
+    refs: RefsMemo,
 }
 
 /// What code outside a function reads of a layout it owns (an async function's state, a
@@ -205,6 +209,7 @@ impl Cx<'_> {
             field_writes: self.field_writes.take(),
             value_params: self.value_params.take(),
             callee_stores: std::mem::take(&mut self.callee_stores),
+            refs: std::mem::take(&mut self.refs),
         };
         Asked {
             quiet,
@@ -286,6 +291,9 @@ impl Cx<'_> {
     fn same_whole(&mut self, was: Whole) -> Result<(), String> {
         let hir = self.hir;
         let differs = |what: &str| Err(format!("the edit changes {what}, which callers read"));
+        if was.refs.differs(&self.refs) {
+            return differs("whether a value refers to counted objects");
+        }
         if let Some(was) = was.reassigned_slots {
             let now = (self.reassigned_slots.take())
                 .unwrap_or_else(|| module_state::reassigned_slots(hir));
