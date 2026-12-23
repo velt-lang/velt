@@ -446,6 +446,7 @@ fn check_renaming(
         record_accessors,
         gen_throw,
         void_members_kept,
+        in_keys,
     } = timings::pass("source scans", || source_scans::program(modules));
     // What a kept check's reload compares with the edited program's (`kept::probe`), which
     // stops here.
@@ -454,12 +455,13 @@ fn check_renaming(
             .as_ref()
             .map(|l| (&l.local_fns, &l.all_fns, &l.unsafe_fns));
         let closures = closures.as_ref().map(|c| (&c.diags, &c.kept, &c.groups));
-        let rest: [&dyn std::fmt::Debug; 17] = [
+        let rest: [&dyn std::fmt::Debug; 18] = [
             &null_proto,
             &ctor_reads,
             &record_accessors,
             &gen_throw,
             &void_members_kept,
+            &in_keys,
             &merge_diags,
             &global_ns,
             &ns_private,
@@ -528,6 +530,7 @@ fn check_renaming(
         cx.global_namespaces = global_ns.clone();
         cx.gen_throw = gen_throw;
         cx.void_members_kept = void_members_kept;
+        cx.in_keys = in_keys.clone();
         cx.alias_blocked = alias_blocked.clone();
         if let Some(l) = &lifted {
             cx.generic_arrow_fns = l.local_fns.clone();
