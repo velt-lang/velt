@@ -8,8 +8,8 @@
 //! class's constructor, followed as a call by name is.
 //!
 //! Only the bodies whose summaries the checks may read are resolved ([`Dispatch::reach`]): the
-//! functions asked about, what they call by name and what their dispatched calls may run, to a
-//! fixed point, so a program's other dispatched calls cost nothing.
+//! functions asked about, what they call by name or give as a value and what their dispatched
+//! calls may run, to a fixed point, so a program's other dispatched calls cost nothing.
 
 use std::cell::OnceCell;
 
@@ -86,7 +86,7 @@ impl Dispatch {
     }
 
     /// Records the targets of body `d`'s dispatched calls, and gives `found` each function it
-    /// calls by name or may run through such a call.
+    /// calls by name, gives as a value or may run through such a call.
     fn resolve(
         &mut self,
         cx: &Ctx,
@@ -115,6 +115,12 @@ impl Dispatch {
             }
             if let E::Closure(c) = &e.kind {
                 self.made.insert(*c);
+                return;
+            }
+            // A function given as a value (`fnAddress(neverPolled)`): a call that takes it reads
+            // its summary (`super::summary::passed_fns`).
+            if let E::FnRef(g, _) = &e.kind {
+                found(*g);
                 return;
             }
             let E::Call { callee, args } = &e.kind else {

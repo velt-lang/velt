@@ -319,6 +319,29 @@ fn keep_newest_units(dir: &Path) {
             let _ = std::fs::remove_file(old);
         }
     }
+    remove_left_behind(dir);
+}
+
+/// Remove what warm-ups that were killed left in the units' directory: their program's directory
+/// ([`std_unit`]) and a file they were writing. One another warm-up is at work on is younger.
+fn remove_left_behind(dir: &Path) {
+    const LEFT_BEHIND: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = e.path();
+        let program = e.file_name().to_string_lossy().starts_with("warm-");
+        if !program && path.extension().is_none_or(|x| x != "tmp") {
+            continue;
+        }
+        let age = (e.metadata().ok())
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.elapsed().ok());
+        if age.is_some_and(|a| a > LEFT_BEHIND) {
+            let _ = match program {
+                true => std::fs::remove_dir_all(&path),
+                false => std::fs::remove_file(&path),
+            };
+        }
+    }
 }
 
 /// Make std's unit in `disk`: a check by units of a
