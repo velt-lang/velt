@@ -285,7 +285,7 @@ impl Ctx<'_> {
         let plain = |cx: &Self, m: TyId| {
             !matches!(
                 cx.ty.kind(m),
-                TyKind::Option(..) | TyKind::Unit | TyKind::Never | TyKind::Error
+                TyKind::Option(..) | TyKind::Never | TyKind::Error
             ) && cx.union_def(m).is_none()
         };
         // A dynamic member (`T | Mod<T>` at `T = unknown`) keeps the union: written, it would
@@ -304,6 +304,15 @@ impl Ctx<'_> {
         let mut cache = FxHashMap::default();
         let mut erased: Vec<TyId> = vec![];
         let mut kept: Vec<TyId> = vec![];
+        // `R | Promise<R>` at `R = void` is the written `void | Promise<void>`: `union_of` makes a
+        // `void` member the union's `undefined`. Of `void`s alone, it is `void`.
+        let void = members.contains(&self.ty.unit);
+        if void && self.void_members_kept {
+            return None;
+        }
+        if void && members.iter().all(|m| *m == self.ty.unit) {
+            return Some(self.ty.unit);
+        }
         for m in members {
             let e = crate::readonly::erase_ty(&mut self.ty, &self.readonly_twins, &mut cache, m);
             if !erased.contains(&e) {
@@ -312,6 +321,10 @@ impl Ctx<'_> {
             }
         }
         let u = self.union_of(&kept, false, velt_common::Span::DUMMY);
+        let u = match void {
+            true => self.ty.void_union(u),
+            false => u,
+        };
         (u != t).then_some(u)
     }
 

@@ -273,7 +273,37 @@ impl FnLower<'_, '_> {
                 self.own_temp(t, ty);
                 return Operand::Copy(Place::local(t));
             }
+            // A union with a `void` member is an option: the `void`, run for what it does.
+            super::types::VariantAt::Nothing => {
+                self.consume(&args[0]);
+                return match self.dead() {
+                    true => unit(),
+                    false => self.none_value(ty),
+                };
+            }
+            super::types::VariantAt::Present(i) => {
+                let TyKind::Option(inner, _) = self.cx.kind(ty) else {
+                    ice("a present variant of a non-option type")
+                };
+                let v = match i {
+                    Some(v) => self.build_variant(inner, v, args),
+                    None => self.consume(&args[0]),
+                };
+                if self.dead() {
+                    return unit();
+                }
+                // The option takes over what the union's temporary owns.
+                if let Operand::Copy(p) = &v {
+                    self.take_temp(p);
+                }
+                return self.wrap_some_value(v, inner, ty);
+            }
         };
+        self.build_variant(ty, variant, args)
+    }
+
+    /// Variant `variant` of the enum or union `ty` holding `args`, in an owned temporary.
+    fn build_variant(&mut self, ty: TyId, variant: u32, args: &[hir::Expr]) -> Operand {
         let tag_ty = match self.cx.kind(ty) {
             TyKind::Adt(d, _) if self.cx.is_c_like_enum(d) => {
                 let disc = self.cx.enum_def(d).variants[variant as usize].discriminant;

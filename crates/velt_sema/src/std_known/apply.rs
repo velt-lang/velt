@@ -37,7 +37,7 @@ type Source<'a> = (
     &'a [SourceModule],
     &'a crate::defined_props::Brands,
     &'a crate::namespaces::GlobalNamespaces,
-    [bool; 4],
+    [bool; 5],
 );
 
 /// Gives check `cx` its `loads`, with the table only when the program can use it as far as its
@@ -51,7 +51,7 @@ pub(crate) fn install<'m>(
 ) {
     let usable = || {
         opts.check_only
-            && !found.contains(&true)
+            && !found[..4].contains(&true) // the last one changes nothing std's facts tell
             && !crate::units::disk::shapes_std(modules, brands, global_namespaces)
     };
     cx.loads = loads.map(|l| Loads {

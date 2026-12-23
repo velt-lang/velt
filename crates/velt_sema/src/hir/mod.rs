@@ -243,6 +243,11 @@ pub struct Program {
     /// The program calls `Object.create(null)`: a record may have no prototype (its map is
     /// marked, std/prelude/map.velt `[RECORD_MARK_NULL_PROTO]`), which printing and cloning look at.
     pub null_proto_records: bool,
+    /// A union with a `void` member made by a type argument (`R | Promise<R>` at `R = void`) stays
+    /// one: the program writes such a union beside `null` (`R | Promise<R> | null`). Elsewhere it
+    /// is the written `void | Promise<void>`, an option of its other members (velt_sema `anon.rs`
+    /// `canon_union`, which lowering follows).
+    pub void_members_kept: bool,
     /// The program builds an object type known per instantiation with `{} as D` (a record of
     /// `any` values, hir_encodings.md "Spreads and conversions in generic bodies"): lowering's
     /// `AnyTo` of a record to an object type builds the object from the record's entries. Additive.

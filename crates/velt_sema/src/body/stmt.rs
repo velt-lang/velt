@@ -744,6 +744,10 @@ impl FnCx<'_, '_> {
                 let value = self.mk(hir::ExprKind::Lit(hir::Lit::Null), ret, span);
                 Self::push(out, S::Return(Some(value)), span);
             }
+            None if self.member_allows_undefined(ret) => {
+                let value = self.undefined_as(ret, span);
+                Self::push(out, S::Return(Some(value)), span);
+            }
             // `return;` in a `never` function is an error too, as in TypeScript (TS2322): its
             // callers take it as never returning.
             None => {

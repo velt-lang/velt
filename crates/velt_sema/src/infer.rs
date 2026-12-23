@@ -405,6 +405,9 @@ impl Ctx<'_> {
         if let Some(done) = self.match_union_rest(pat, actual, slots) {
             return done;
         }
+        if self.match_nullable_union(pat, actual, slots) {
+            return true;
+        }
         let mut members = self.union_members(pat).unwrap_or_default();
         members.sort_by_key(|m| matches!(self.ty.kind(*m), TyKind::Param(_)));
         // A union against a union (`{ ok: true; v: T } | { ok: false; e: string }` against the
@@ -431,6 +434,42 @@ impl Ctx<'_> {
             if self.match_ty(m, actual, &mut trial) {
                 slots.copy_from_slice(&trial);
                 return true;
+            }
+        }
+        false
+    }
+
+    /// `void | Promise<void>` or `string | null | Promise<string | null>` against `R |
+    /// Promise<R>`: `R` is what the member that names it inside (`Promise<R>`) gives, as in
+    /// TypeScript, where a bare type parameter takes only what no other member does. `false`
+    /// (nothing bound) when no such member matches a part of `actual`.
+    fn match_nullable_union(
+        &mut self,
+        pat: TyId,
+        actual: TyId,
+        slots: &mut [Option<TyId>],
+    ) -> bool {
+        let TyKind::Option(core, _) = *self.ty.kind(actual) else {
+            return false;
+        };
+        let parts = self.union_members(core).unwrap_or_else(|| vec![core]);
+        let (params, named): (Vec<TyId>, Vec<TyId>) = (self.union_members(pat).unwrap_or_default())
+            .into_iter()
+            .partition(|m| matches!(self.ty.kind(*m), TyKind::Param(_)));
+        let [param] = params[..] else {
+            return false;
+        };
+        for part in parts {
+            for &m in &named {
+                let mut trial = slots.to_vec();
+                let ok = self.match_ty(m, part, &mut trial);
+                let TyKind::Param(i) = *self.ty.kind(param) else {
+                    continue;
+                };
+                if ok && trial.get(i as usize).is_some_and(Option::is_some) {
+                    slots.copy_from_slice(&trial);
+                    return true;
+                }
             }
         }
         false

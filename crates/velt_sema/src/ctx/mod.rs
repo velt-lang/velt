@@ -508,6 +508,8 @@ pub(crate) struct Ctx<'m> {
     pub overload_sets: bool,
     /// A user module calls a `throw()` method (`crate::ts_protocol::calls_throw`).
     pub gen_throw: bool,
+    /// A user module writes `R | Promise<R> | null` (`hir::Program::void_members_kept`).
+    pub void_members_kept: bool,
     /// Names of overloaded methods (`crate::overloads::Rewritten::methods`).
     pub overloaded_methods: FxHashSet<String>,
     /// Each JSX module's runtime, resolved on first use (`None` after its errors).

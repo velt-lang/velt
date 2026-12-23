@@ -44,6 +44,11 @@ impl FnCx<'_, '_> {
                 });
                 return;
             }
+            // A member of the result's union allows it (`R | Promise<R>` at `R = number |
+            // undefined`).
+            if self.member_allows_undefined(ret) {
+                return self.end_with_undefined(ret, block);
+            }
             // A function declared to return `any`, or an arrow typed by its context to return
             // `any` or `unknown` (sigx's `WatchCallback` returns `any`), returns `undefined` at
             // its end, as in TypeScript; a function declared `unknown` must return (TS2355).
@@ -53,19 +58,7 @@ impl FnCx<'_, '_> {
                 _ => false,
             };
             if dynamic {
-                let end = Span::new(block.span.file, block.span.hi, block.span.hi);
-                let undefined = ast::Expr {
-                    id: ast::NodeId(u32::MAX),
-                    kind: ast::ExprKind::Lit(ast::Lit::Undefined),
-                    span: end,
-                };
-                let value = self.expr(&undefined, Some(ret), Want::Move);
-                let value = self.coerce(value, ret);
-                block.stmts.push(hir::Stmt {
-                    kind: hir::StmtKind::Return(Some(value)),
-                    span: end,
-                });
-                return;
+                return self.end_with_undefined(ret, block);
             }
             let rty = self.cx.display(ret);
             let short = name.rsplit("::").next().unwrap_or(name);
@@ -77,5 +70,32 @@ impl FnCx<'_, '_> {
                 .with_note(format!("expected {rty}, found void")),
             );
         }
+    }
+
+    /// Does a member of the union `ret` allow `undefined` itself?
+    pub(super) fn member_allows_undefined(&mut self, ret: hir::TyId) -> bool {
+        let members = self.cx.union_members(ret).unwrap_or_default();
+        (members.iter()).any(|m| self.cx.ty.nothing_of(*m).is_some_and(|n| n.has_undefined()))
+    }
+
+    /// `return undefined;` as a `ret` at the end of `block`.
+    fn end_with_undefined(&mut self, ret: hir::TyId, block: &mut hir::Block) {
+        let end = Span::new(block.span.file, block.span.hi, block.span.hi);
+        let value = self.undefined_as(ret, end);
+        block.stmts.push(hir::Stmt {
+            kind: hir::StmtKind::Return(Some(value)),
+            span: end,
+        });
+    }
+
+    /// `undefined` as a `ret`, which takes it in a member or is dynamic, at `end`.
+    pub(super) fn undefined_as(&mut self, ret: hir::TyId, end: Span) -> hir::Expr {
+        let undefined = ast::Expr {
+            id: ast::NodeId(u32::MAX),
+            kind: ast::ExprKind::Lit(ast::Lit::Undefined),
+            span: end,
+        };
+        let value = self.expr(&undefined, Some(ret), Want::Move);
+        self.coerce(value, ret)
     }
 }
