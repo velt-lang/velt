@@ -1,0 +1,38 @@
+loop a
+loop caught x
+fine a
+fine b
+a
+next caught x
+true
+delegate before
+delegate a
+delegate caught x
+delegate before
+delegate a
+delegate b
+delegate after
+argument a
+argument caught x
+result a
+result caught x
+untyped a
+untyped caught x
+generic a
+generic caught x
+box a
+box caught x
+list a
+list caught x
+list a
+list b
+nothing null
+some a
+some caught x
+union a
+union caught x
+slot a
+slot caught x
+field a
+field caught x
+not a generator true

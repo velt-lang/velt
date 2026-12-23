@@ -311,6 +311,11 @@ pub(crate) struct Ctx<'m> {
     /// checked inside the module constant being checked: a read of the constant there runs
     /// later, once it is initialized (`body::driver::ensure_global`).
     pub fn_value_depth: u32,
+    /// The program converts an `any` to a type that is or holds a generator type
+    /// (`body::expr::dynamic_generator`).
+    pub any_generator_casts: bool,
+    /// Where the type of the assertion being converted is written.
+    pub cast_range: Option<velt_common::Span>,
     /// The receivers of `ThreadLocal` `get`/`set` calls, checked once every module constant is
     /// (`crate::thread_locals`): the constant's `DefId` when the receiver is one, and the span.
     pub thread_local_uses: Vec<(Option<DefId>, velt_common::Span)>,

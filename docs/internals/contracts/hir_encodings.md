@@ -403,7 +403,8 @@ docs/internals/design/iteration.md §4)
 - The `AsyncGenerator` class's methods use `Intrinsic::AsyncGeneratorResume` (type
   `Promise<bool, E>`; only as the operand of `Await`, which rejects with `E`),
   `AsyncGeneratorValue` (`T`), `AsyncGeneratorReturn` (`Promise<void>`, or `Promise<bool>`:
-  true when a `return` in a `finally` ended the close; only under `Await`: the awaited close) and `AsyncGeneratorDispose` (the close without awaiting), each taking the
+  true when a `return` in a `finally` ended the close; only under `Await`: the awaited close) and `AsyncGeneratorDispose` (the close without awaiting, for its
+  drop: a body whose cleanup would `await` is cancelled, drops only), each taking the
   `AsyncGenerator<T, E>` operand `BorrowMut`.
 - `for await` has no HIR form of its own: over an async iterable sema emits the `for...of`
   protocol block with `Await(next())` and, in the `finally`, `Await(return())`. Over a direct
@@ -2365,7 +2366,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   to that member. For an `F` returning a `Generator<T, any>` or an `AsyncGenerator<T, any>` the
   closure passes the result through std's `anyGenerator` or `anyAsyncGenerator`
   (std/lang/hooks/any_generator_view.velt), as a generator's results are laid out by its error
-  type. Empty in a program without such conversions.
+  type. `F` may be a `Generator<T, E>` or an `AsyncGenerator<T, E>` itself (#5864): a cast of an
+  `any` to it, or to a type holding it, passes a generator of another type through the same
+  function, or through `anyGeneratorPlain` or `anyAsyncGeneratorPlain`
+  (any_generator_plain.velt) where `E` is `never`; a value that is no generator is the cast's
+  `TypeError`. Empty in a program without such conversions.
 
 ## Object built-ins (issue #925)
 
@@ -2608,6 +2613,12 @@ The full contract of the `Intrinsic` variants whose doc in `hir/intrinsic.rs` is
   `GeneratorResume(g)` returned true): yield `g`'s value; then resume `g` the way this generator is
   resumed (`next(value)` passes the value on, `throw(e)` throws `e` into `g` and, if `g` did not
   catch it, at the `yield*`, closing closes `g`). True when `g` yielded again.
+- `GeneratorDispose`: std only: `GeneratorReturn` for a drop, where `GeneratorClosing` is false.
+- `GeneratorClosing`: std only: `generatorClosing(): bool` — in a `finally` of a generator: true where
+  it runs because `return()` closes the generator, false where the generator is dropped, ended or
+  threw. For a generator that passes on another's values, which may be held elsewhere: `return()`
+  closes that one too, a drop doesn't. Also the condition of an `if` that is the body's first
+  statement, which an explicit close then runs for a generator that has not started.
 - `AsyncGeneratorReturn`: std only: `asyncGeneratorReturn<T, E>(g: AsyncGenerator<T, E> (modified)):
   Promise<bool>` (`Promise<void>` where sema builds it, `for await`), only as the operand of `await`
   — close it: a body at a `yield` runs its `finally` blocks and disposals (which may `await`) as if

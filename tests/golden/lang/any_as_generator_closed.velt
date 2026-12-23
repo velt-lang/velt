@@ -1,0 +1,112 @@
+// A generator held as `any` and read through a cast to a generator type: a loop left early, a
+// destructuring and `return()` close it at once, though the `any` still holds it; a cast that is only
+// dropped leaves it as it is, for the next one to go on (#5864).
+// Node twin: any_as_generator_closed.mjs.
+// check: no leaks
+function* gen(at: string, fail: boolean): Generator<number> {
+  try {
+    yield 1;
+    if (fail) {
+      throw new Error("x");
+    }
+    yield 2;
+    yield 3;
+  } finally {
+    console.log(at, "closed");
+  }
+}
+
+function leave() {
+  const held: any = gen("break", false);
+  for (const v of held as Generator<number>) {
+    console.log(v);
+    break;
+  }
+  console.log("after break", held.next().done);
+}
+
+leave();
+
+function early(held: any): number {
+  for (const v of held as Generator<number>) {
+    if (v === 2) {
+      return v;
+    }
+  }
+  return 0;
+}
+
+const returned: any = gen("return", false);
+console.log(early(returned));
+console.log("after return");
+
+const called: any = gen("call", false);
+const typed = called as Generator<number>;
+console.log(typed.next().value);
+console.log(typed.return().done);
+console.log("after call", typed.next().done, called.next().done);
+
+const taken: any = gen("take", false);
+const [first] = taken as Generator<number>;
+console.log(first, "after take");
+
+function step(held: any) {
+  console.log((held as Generator<number>).next().value);
+}
+
+const shared: any = gen("shared", false);
+step(shared);
+step(shared);
+console.log("shared goes on");
+for (const v of shared as Generator<number>) {
+  console.log(v);
+}
+
+const failing: any = gen("throw", true);
+try {
+  for (const v of failing as Generator<number>) {
+    console.log(v);
+  }
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+
+type Box = { items: Generator<number> };
+const boxed: any = { items: gen("box", false) };
+for (const v of (boxed as Box).items) {
+  console.log(v);
+  break;
+}
+console.log("after box", boxed.items.next().done);
+
+const unread: any = gen("unread", false);
+(unread as Generator<number>).return();
+console.log("after unread", unread.next().done);
+
+const dropped: any = gen("dropped", false);
+
+function make(held: any): number {
+  const typed = held as Generator<number>;
+  return typeof typed === "object" ? 1 : 0;
+}
+
+console.log(make(dropped));
+for (const v of dropped as Generator<number>) console.log(v);
+
+// Its cleanup runs once, before what comes after the loop.
+function* outer(held: any): Generator<number> {
+  try {
+    for (const v of held as Generator<number>) {
+      yield v * 10;
+    }
+  } finally {
+    console.log("outer closed");
+  }
+}
+
+const nested: any = gen("nested", false);
+for (const v of outer(nested)) {
+  console.log(v);
+  break;
+}
+console.log("after nested", nested.next().done);

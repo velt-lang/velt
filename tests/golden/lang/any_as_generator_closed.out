@@ -1,0 +1,33 @@
+1
+break closed
+after break true
+return closed
+2
+after return
+1
+call closed
+true
+after call true true
+take closed
+1 after take
+1
+2
+shared goes on
+3
+shared closed
+1
+throw closed
+caught x
+1
+box closed
+after box true
+after unread true
+1
+1
+2
+3
+dropped closed
+10
+nested closed
+outer closed
+after nested true

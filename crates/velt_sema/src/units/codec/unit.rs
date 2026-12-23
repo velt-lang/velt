@@ -147,7 +147,7 @@ unit_fields! {
         bad_key_sites, closure_constraints, adapter_uses, in_blanket, impl_scope,
         narrowed_fields, query_locals, checking_unused_aliases, shaping,
         assigned_objects, unset_fields, ctor_this_calls, replaced_unions, module_slots, global_cycles,
-        fn_value_depth,
+        fn_value_depth, any_generator_casts, cast_range,
         typing_globals, display_params, dropped_closures, frozen_elems,
         literal_hosts, literal_display,
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,

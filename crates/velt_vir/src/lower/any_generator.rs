@@ -207,7 +207,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Is `d` std's `Generator` or `AsyncGenerator` class?
-    fn is_generator_class(&self, d: DefId) -> bool {
+    pub(super) fn is_generator_class(&self, d: DefId) -> bool {
         let generator = [
             velt_common::std_item!(prelude_iter, "Generator"),
             velt_common::std_item!(prelude_async_generator, "AsyncGenerator"),

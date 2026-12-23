@@ -8,6 +8,7 @@
 // narrowing gives `T | undefined`); std's iterators and generators write it out, as JS's do.
 
 import {
+  generatorDispose,
   generatorResume,
   generatorResumeWith,
   generatorReturn,
@@ -244,9 +245,9 @@ export class Generator<T, E = never, N = never> implements Iterator<T, E>, Itera
     return this;
   }
 
-  /** `using` support: closes the generator, like `return()`. */
+  /** Its drop, and `using`: closes the generator, like `return()`. */
   [Symbol.dispose](): void {
-    if (generatorReturn(this) == RETURN_RUNNING) {
+    if (generatorDispose(this) == RETURN_RUNNING) {
       panic("generator is already running");
     }
   }

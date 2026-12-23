@@ -540,6 +540,8 @@ impl FnCx<'_, '_> {
             None => None,
         };
         if let Some(members) = members {
+            // Before the union is taken apart: the generator types are the ones written.
+            self.note_generator_views(exp, span);
             // Not in a union with a float member, which holds the number.
             let keep = self.f.keep_ints && self.integer_or_null(exp);
             let outer = std::mem::replace(&mut self.f.keep_ints, keep);
@@ -577,6 +579,7 @@ impl FnCx<'_, '_> {
         // A promise it holds may reject with anything (#5489).
         let user = !self.cx.scopes[self.module].is_std;
         self.cx.seed_any_promise(exp, user);
+        self.note_generator_views(exp, span);
         self.note_dynamic_iface(exp, span);
         self.note_object_fill(exp);
         self.note_fn_views(exp, span);

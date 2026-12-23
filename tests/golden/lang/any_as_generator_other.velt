@@ -1,0 +1,27 @@
+// A generator held as `any` cast to a generator type of another element type, in a program where no
+// generator throws: its values are converted one by one (#5864).
+// Node twin: any_as_generator_other.mjs.
+// check: no leaks
+type Named = { name: string };
+function* people(): Generator<{ name: string; age: number }> {
+  yield { name: "ada", age: 36 };
+  yield { name: "alan", age: 41 };
+}
+const held: any = people();
+for (const p of held as Generator<Named>) console.log(p.name);
+function* numbers(): Generator<number> {
+  yield 1;
+  yield 2;
+}
+const mixed: any = numbers();
+for (const v of mixed as Generator<number | string>) console.log(typeof v, v);
+const same: any = numbers();
+for (const v of same as Generator<number>) console.log(v);
+async function* later(): AsyncGenerator<number> {
+  yield 3;
+}
+async function main() {
+  const held: any = later();
+  for await (const v of held as AsyncGenerator<number | null>) console.log(v);
+}
+main();

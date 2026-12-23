@@ -282,7 +282,9 @@ impl FnCx<'_, '_> {
             self.flow_into(&inner, site);
         }
         let outer = self.set_target(site);
+        let cast = self.cx.cast_range.replace(written.span);
         let asserted = kept.map_or_else(|| self.assert_value(inner, target, span), Ok);
+        self.cx.cast_range = cast;
         self.set_target(outer);
         let h = match asserted {
             Ok(h) => h,

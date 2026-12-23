@@ -515,6 +515,20 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
                 work.extend(args.iter().map(|&a| (a, n)));
                 continue;
             }
+            // An async generator, in a program that takes one out of an `any`: its `next()`
+            // rejects with what its body throws (`Ctx::seed_any_generators`).
+            TyKind::Adt(d, args)
+                if cx.any_generator_casts && cx.async_generator_class() == Some(*d) =>
+            {
+                if args
+                    .get(1)
+                    .is_some_and(|&e| known_throwing(cx, Some(e), now))
+                {
+                    return true;
+                }
+                work.extend(args.iter().map(|&a| (a, n)));
+                continue;
+            }
             // A standard library class holds the program's functions only through its type
             // arguments (a `Map`'s values, a `ThisFn`'s function): its private fields and its
             // methods are its own and don't set the flag (when another value sets it, their

@@ -12,6 +12,9 @@
 //! result to `T`'s. Lowering calls it when the value is a function of another type
 //! (`hir::Program::any_fn_views`); the closure is made at the conversion, so a call of the
 //! converted function costs one call through `any`.
+//!
+//! A generator type has such a function too (#5864): it passes the values of the generator `f`
+//! holds through a generator of the type (`dynamic_generator.rs`).
 
 use std::collections::hash_map::Entry;
 
@@ -75,6 +78,20 @@ impl Ctx<'_> {
         }
     }
 
+    /// The generator types a value of type `t` holds one of when it is converted from `any`: `t`
+    /// itself, or those among its members.
+    pub(super) fn generators_in(&mut self, t: TyId) -> Vec<TyId> {
+        let found = self.converted_in(t, true);
+        found
+            .into_iter()
+            .filter(|g| self.is_generator(*g))
+            .collect()
+    }
+
+    fn is_generator(&self, t: TyId) -> bool {
+        matches!(self.ty.kind(t), TyKind::Adt(d, _) if self.is_generator_class(*d))
+    }
+
     /// Note the function type `t`, which lowering may convert a dynamic value to (module docs),
     /// for a conversion at `span` in `module`.
     pub(super) fn note_fn_view(&mut self, t: TyId, module: usize, span: Span) {
@@ -85,9 +102,10 @@ impl Ctx<'_> {
     }
 
     /// The function types among the members of `t` (`note_fn_views`), not `t` itself, and the
-    /// overload sets, `t` itself included (lowering converts to one with its function).
+    /// overload sets and generator types, `t` itself included (lowering converts to one with its
+    /// function).
     fn fn_members(&mut self, t: TyId) -> Vec<TyId> {
-        let mut out = self.fn_types_in(t);
+        let mut out = self.converted_in(t, true);
         if matches!(self.ty.kind(t), TyKind::FnPtr { .. }) {
             out.retain(|f| *f != t);
         }
@@ -97,6 +115,11 @@ impl Ctx<'_> {
     /// The function types a value of type `t` converts to one of when it is converted from
     /// `any`: `t` itself, or those among its members (`note_fn_views`).
     pub(super) fn fn_types_in(&mut self, t: TyId) -> Vec<TyId> {
+        self.converted_in(t, false)
+    }
+
+    /// [`Self::fn_types_in`], with the generator types when `generators`.
+    fn converted_in(&mut self, t: TyId, generators: bool) -> Vec<TyId> {
         let (mut out, mut seen) = (vec![], vec![]);
         let mut work = vec![(t, 0)];
         while let Some((t, depth)) = work.pop() {
@@ -107,6 +130,10 @@ impl Ctx<'_> {
             // An overload set, or a generic function type, is made from the one function by its
             // own conversion function.
             if self.is_overload_set(t) || self.is_generic_fn(t) {
+                out.push(t);
+                continue;
+            }
+            if generators && self.is_generator(t) {
                 out.push(t);
                 continue;
             }
@@ -177,15 +204,16 @@ fn make_fn_views(cx: &mut Ctx) {
     }
 }
 
-/// The function `(f: any) => T` for the function or overload set type `t`: the closure calling `f` through
-/// `any`. `None` when there is no `any` or `t` has no such conversion (a result of a promise
-/// type, which no `any` holds).
+/// The function `(f: any) => T` for the function or overload set type `t`: the closure calling
+/// `f` through `any`; for a generator type, the generator running the one `f` holds
+/// (`dynamic_generator.rs`). `None` when there is no `any` or `t` has no such conversion (a
+/// result of a promise type, which no `any` holds).
 fn make_view(cx: &mut Ctx, t: TyId, module: usize, span: Span) -> Option<DefId> {
     let defs = cx.any?;
     let any = cx.ty.intern(TyKind::Dyn(defs.any, vec![]));
     let params = match cx.ty.kind(t) {
         TyKind::FnPtr { params, .. } => Some(params.len()),
-        _ if cx.is_overload_set(t) || cx.is_generic_fn(t) => None,
+        _ if cx.is_overload_set(t) || cx.is_generic_fn(t) || cx.is_generator(t) => None,
         _ => return None,
     };
     let name = format!("<any as {}>", cx.display(t));
@@ -211,6 +239,7 @@ fn make_view(cx: &mut Ctx, t: TyId, module: usize, span: Span) -> Option<DefId> 
     let held = g.mk(H::Local(f, UseMode::Move), any, span);
     let value = match params {
         Some(n) => g.dynamic_as_fn(held, t, n).ok(),
+        None if g.cx.is_generator(t) => g.generator_from_any(held, t).ok(),
         None if g.cx.is_generic_fn(t) => g.dynamic_as_generic(held, t),
         None => g.dynamic_as_set(held, t),
     };
