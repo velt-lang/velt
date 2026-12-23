@@ -557,6 +557,7 @@ impl PB {
             any_calls_throw: false,
             proxy_field_errors: false,
             any_generators: false,
+            any_generator_casts: false,
             object: None,
             function: None,
             unknown: None,

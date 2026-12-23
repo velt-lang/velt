@@ -61,6 +61,11 @@ impl FnLower<'_, '_> {
             {
                 Operand::Const(Const::Bool(false), Ty::Bool)
             }
+            // A generator type no `any` of the program holds: a table made for this test alone
+            // would keep the glue of every member.
+            None if self.cx.generator_never_held(ty) => {
+                Operand::Const(Const::Bool(false), Ty::Bool)
+            }
             None => {
                 let imp = self.cx.hir.any_impl().unwrap_or(0);
                 let want = self.vtable_addr(VtableKey::Impl(imp, ty));

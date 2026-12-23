@@ -60,7 +60,7 @@ pub use fresh::{FnShape, FnWrapped, FreshClosure};
 pub use impl_bound::{ImplBound, ImplDef};
 pub use intrinsic::Intrinsic;
 pub use local_def::LocalDef;
-pub use modes::{failed_conversion, Conversion, PassMode, UseMode};
+pub use modes::{failed_conversion, Conversion, PassMode, ThisUse, UseMode};
 pub use module_state::{CConst, CGlobal, CValue, GlobalDef, ModuleState};
 pub use nothing::Nothing;
 pub use numeric::{
@@ -302,6 +302,10 @@ pub struct Program {
     /// an interface it converts as; sema's `throws/any_generators.rs`). Without it, and without
     /// a call through `any` by name, a generic union (`IteratorResult<T>`) isn't boxed for `any`.
     pub any_generators: bool,
+    /// The program converts an `any` to a type that is or holds a generator type that throws
+    /// `any` (#5864): a generator of another error type is one as it is, and its table then has
+    /// an entry giving its error as an `any` (velt_vir `lower/async_fn/gen_error.rs`). Additive.
+    pub any_generator_casts: bool,
     /// Interface upcasts (hir_encodings.md "Interface intersections and upcasts"): per
     /// interface whose values convert to other interfaces (`Upcast` of a `Dyn(A)` to a
     /// `Dyn(B)`), the targets, in table order. Additive.
@@ -448,15 +452,6 @@ pub fn declared_fn_name(full: &str) -> &str {
         true => "",
         false => last.split('#').next().unwrap_or(last),
     }
-}
-
-/// How a method or accessor uses `this` ([`Program::source_members`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ThisUse {
-    No,
-    /// Only for fields that no type of `Program::extra_keys` has.
-    KeptKeys,
-    Yes,
 }
 
 #[derive(Clone, Debug)]

@@ -88,7 +88,6 @@ impl FnCx<'_, '_> {
         }
         // Their `next()` is called on the program's behalf.
         self.cx.method_facts.any_iterated = true;
-        self.note_dyn_members();
         self.cx.any_generator_casts = true;
         self.cx.seed_any_generators(exp, &gens, self.cx.cast_range);
         for g in gens {

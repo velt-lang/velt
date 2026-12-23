@@ -1,12 +1,12 @@
 //! A generator of any error type as one that throws `any` (velt_sema `dynamic_generator.rs`,
 //! #5864): in a program that casts an `any` to a generator type, a `Generator<T, E>` the `any`
-//! holds is taken for a `Generator<T, any>` as it is. Its value is at the same place of its state
+//! holds is taken for a `Generator<T, any>` as it is (`Program::any_generator_casts`). Its value is at the same place of its state
 //! whatever `E` is ([`Cx::gen_slot_error`]), and what else depends on `E` is the generator's own,
 //! reached through its table: there such a program has one entry more, [`TABLE_ERROR`], which gives
 //! the error the generator threw as an `any`. A consumer that takes `any` errors asks it, on the way
 //! of an error only.
 
-use velt_sema::hir::{self, DefId, TyId, TyKind};
+use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::generator::GenRef;
 use crate::lower::operand::proj;
@@ -18,21 +18,6 @@ use crate::vir::{self, Operand, Place, Proj, Terminator, Ty};
 /// [`Work::GenError`]: crate::lower::Work::GenError
 pub(super) const TABLE_ERROR: i128 = 48;
 
-impl Cx<'_> {
-    /// Does the program take a generator out of an `any` as one that throws `any`?
-    pub(in crate::lower) fn casts_generators(&self) -> bool {
-        self.hir.any_fn_views.iter().any(|d| {
-            let hir::Def::Fn(f) = self.hir.def(*d) else {
-                return false;
-            };
-            match self.hir.types.kind(f.ret) {
-                TyKind::Adt(d, a) => a.len() >= 2 && self.is_generator(*d) && self.is_dynamic(a[1]),
-                _ => false,
-            }
-        })
-    }
-}
-
 impl FnLower<'_, '_> {
     /// The error `e` the generator `gr` of type `Generator<T, e>` threw, where another error type
     /// may be the generator's own (module docs): from its table. `None`: it is in the state.
@@ -40,7 +25,7 @@ impl FnLower<'_, '_> {
         let GenRef::Boxed { obj, .. } = gr else {
             return None;
         };
-        if !self.cx.is_dynamic(e) || !self.cx.casts_generators() {
+        if !self.cx.is_dynamic(e) || !self.cx.hir.any_generator_casts() {
             return None;
         }
         let f = self.gen_table_entry(obj.clone(), TABLE_ERROR);

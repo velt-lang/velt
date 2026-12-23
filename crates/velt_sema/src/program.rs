@@ -121,6 +121,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         any_calls_throw,
         proxy_field_errors,
         any_generators,
+        any_generator_casts,
         upcasts,
         upcast_impls,
         cpu_targets,
@@ -184,6 +185,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
             one((any_calls_throw, proxy_field_errors)),
         ),
         ("any_generators", one(any_generators)),
+        ("any_generator_casts", one(any_generator_casts)),
         ("upcasts", set(upcasts)),
         ("upcast_impls", set(upcast_impls)),
         ("cpu_targets", set(cpu_targets)),
@@ -247,6 +249,7 @@ fn build(
     let any_calls_throw = cx.any_calls_flagged();
     let proxy_field_errors = cx.fn_sites.proxy_fields;
     let any_generators = cx.any_generators();
+    let any_generator_casts = cx.any_generator_casts;
     let c_callbacks = c_callbacks(&cx);
     let code_written = crate::ownership::code_written(&cx);
     let (extra_keys, extra_sources) = crate::extra_keys::program_types(&mut cx, &hooks_demanded);
@@ -328,6 +331,7 @@ fn build(
         any_calls_throw,
         proxy_field_errors,
         any_generators,
+        any_generator_casts,
         super_calls: super_calls.into_iter().collect(),
         upcasts,
         upcast_impls,

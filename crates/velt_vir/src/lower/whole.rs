@@ -86,6 +86,7 @@ questions! {
         any_calls_throw: bool,
         proxy_field_errors: bool,
         any_generators: bool,
+        any_generator_casts: bool,
         c_callbacks: bool,
     }
     sets {

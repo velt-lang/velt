@@ -26,6 +26,7 @@ use velt_sema::hir::{self, TyId, TyKind};
 
 use super::glue::{Glue, VtableKey};
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
+use super::operand::proj;
 use super::{cint, Cx, FnLower, Work};
 use crate::vir::{
     self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG,
@@ -792,10 +793,4 @@ impl FnLower<'_, '_> {
         self.switch_to(done);
         Operand::Copy(out)
     }
-}
-
-fn proj(p: &Place, pr: Proj) -> Place {
-    let mut p = p.clone();
-    p.proj.push(pr);
-    p
 }

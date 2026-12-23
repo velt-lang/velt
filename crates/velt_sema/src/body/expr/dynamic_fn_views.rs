@@ -216,6 +216,15 @@ fn make_view(cx: &mut Ctx, t: TyId, module: usize, span: Span) -> Option<DefId> 
         _ if cx.is_overload_set(t) || cx.is_generic_fn(t) || cx.is_generator(t) => None,
         _ => return None,
     };
+    if cx.is_generator(t) {
+        // Every generator an `any` holds is one of the type as it is (velt_vir
+        // `async_fn/gen_error.rs`).
+        if !cx.holds_generator_of_others(t) {
+            return None;
+        }
+        // The conversion calls its `next()` by name.
+        cx.note_dyn_members(None);
+    }
     let name = format!("<any as {}>", cx.display(t));
     let mut info =
         crate::collect::fn_placeholder(name.clone(), span, span, module, FnKind::Free, None);

@@ -34,6 +34,16 @@ impl Cx<'_> {
             .collect()
     }
 
+    /// Is `ty` a generator type that throws `any` (what a cast of an `any` gives) of which no
+    /// `any` holds an object? The test for one must not build its table, which would then count
+    /// as a held one (`held_generators`).
+    pub(super) fn generator_never_held(&mut self, ty: TyId) -> bool {
+        match self.caught_generator(ty) {
+            Some((d, _)) => !self.held_generators(d).contains(&ty),
+            None => false,
+        }
+    }
+
     /// Has the generator type `t` the values, given and taken, of one with the arguments `args`?
     fn same_values(&mut self, t: TyId, args: &[TyId]) -> bool {
         matches!(self.kind(t), TyKind::Adt(_, a) if a[0] == args[0] && a[2..] == args[2..])

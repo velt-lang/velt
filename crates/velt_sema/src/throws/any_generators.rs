@@ -55,6 +55,33 @@ impl Ctx<'_> {
     /// type arguments and union members, what its methods and accessors return, the
     /// implementations of an interface it is held as?
     fn may_hold_generator(&mut self, held: Vec<TyId>) -> bool {
+        (self.generators_in_held(held, true)).is_none_or(|found| !found.is_empty())
+    }
+
+    /// May the program hold as `any` a generator of the class of `to`, a generator type, with other
+    /// values, given or taken, than `to`'s? Another error type alone makes no difference
+    /// (velt_vir `async_fn/gen_error.rs`).
+    pub(crate) fn holds_generator_of_others(&mut self, to: TyId) -> bool {
+        let TyKind::Adt(d, args) = self.ty.kind(to).clone() else {
+            return true;
+        };
+        if self.has_type_params(to) {
+            return true;
+        }
+        let held = crate::any_iface_sites::held_types(self);
+        let Some(found) = self.generators_in_held(held, false) else {
+            return true;
+        };
+        found.into_iter().any(|g| match self.ty.kind(g) {
+            TyKind::Adt(c, a) => *c == d && (a[0] != args[0] || a[2..] != args[2..]),
+            _ => true,
+        })
+    }
+
+    /// The generator types a value of one of the types `held` may hold as said there, or the
+    /// `first` one found; `None` where there is more than is looked at.
+    fn generators_in_held(&mut self, held: Vec<TyId>, first: bool) -> Option<Vec<TyId>> {
+        let mut found = vec![];
         let mut seen: FxHashSet<TyId> = FxHashSet::default();
         // Each type with how many generic classes and object types deep it was reached.
         let mut work: Vec<(TyId, u32)> = held.into_iter().map(|t| (t, 0)).collect();
@@ -66,11 +93,16 @@ impl Ctx<'_> {
                 continue;
             }
             if seen.len() > MAX_TYPES || n > MAX_NESTING || larger_than(self, t, MAX_TYPE_SIZE) {
-                return true;
+                return None;
             }
             let k = self.ty.kind(t).clone();
             match &k {
-                TyKind::Adt(d, _) if self.is_generator_class(*d) => return true,
+                TyKind::Adt(d, _) if self.is_generator_class(*d) => {
+                    found.push(t);
+                    if first {
+                        return Some(found);
+                    }
+                }
                 TyKind::FnPtr { ret, .. } => todo.push(*ret),
                 TyKind::Closure(d) => todo.push(self.fn_info(*d).ret),
                 TyKind::Adt(d, args) if !std_class(self, *d) => match self.adt(*d) {
@@ -102,6 +134,6 @@ impl Ctx<'_> {
             work.extend(todo.drain(..).map(|c| (c, n)));
             work.extend(deeper.drain(..).map(|c| (c, n + 1)));
         }
-        false
+        Some(found)
     }
 }
