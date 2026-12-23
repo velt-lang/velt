@@ -276,6 +276,9 @@ pub(crate) struct Frame {
     pub enum_locals: FxHashMap<LocalId, Vec<TyId>>,
     /// The enum each value converted to its string or number had, by its span.
     pub enum_values: FxHashMap<Span, TyId>,
+    /// Variables only a predicate (`isKind(x)`) said to hold an enum's member, which may take more
+    /// than its type says: read as the string they are, and converted where the enum is wanted.
+    pub enum_claimed: rustc_hash::FxHashSet<LocalId>,
     /// Module variables that conditions narrow (`global_narrow`).
     pub global_tokens: Vec<global_narrow::GlobalToken>,
     /// `const`s bound by reference (`const_borrow`).
@@ -453,6 +456,7 @@ impl Frame {
             field_tokens: vec![],
             enum_locals: FxHashMap::default(),
             enum_values: FxHashMap::default(),
+            enum_claimed: rustc_hash::FxHashSet::default(),
             global_tokens: vec![],
             const_refs: Default::default(),
             mutable_tests: vec![],

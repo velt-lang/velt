@@ -326,7 +326,7 @@ impl FnCx<'_, '_> {
     pub(crate) fn widen_literal_receiver(&mut self, h: hir::Expr, name: &str) -> hir::Expr {
         if let Some(base) = self.cx.enum_base(h.ty) {
             let own = self.method_exists(h.ty, name);
-            let has = name == "length" && base == self.cx.ty.str_ || self.method_exists(base, name);
+            let has = base == self.cx.ty.str_ || self.method_exists(base, name);
             return match has && !own {
                 true => self.try_coerce(h, base).unwrap_or_else(|h| h),
                 false => h,

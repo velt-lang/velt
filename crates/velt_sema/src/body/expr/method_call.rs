@@ -23,6 +23,10 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
+        let recv = match self.is_string_enum(recv.ty) {
+            true => self.widen_literal_receiver(recv, &prop.name),
+            false => recv,
+        };
         let recv = match self.dynamic_method_call(recv, prop, args, span) {
             Ok(h) => return h,
             Err(recv) => recv,

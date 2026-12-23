@@ -72,3 +72,27 @@ class Box {
     }
 }
 console.log(w("text"), w("q"), useK(new Box("num").v));
+function loose(s) {
+    return s === "text" || s === "extra";
+}
+const upper = (x)=>loose(x) ? x.toUpperCase() + x.length : "no";
+console.log(upper("text"), upper("extra"), upper("q"));
+const early = (x)=>{
+    if (!loose(x)) {
+        return "-";
+    }
+    const again = ()=>x + "1";
+    return x + "!" + again();
+};
+console.log(early("extra"), early("q"));
+const strict = (x)=>{
+    if (!loose(x)) {
+        return "-";
+    }
+    const y = x;
+    const o = {
+        k: x
+    };
+    return useK(x) + y + o.k + x.match(/e/)[0];
+};
+console.log(strict("text"));

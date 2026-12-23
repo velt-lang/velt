@@ -89,6 +89,7 @@ impl FnCx<'_, '_> {
         }
         if let Some(t) = self.enum_of_value(v) {
             if self.f.enum_locals[&l].contains(&t) {
+                self.f.enum_claimed.remove(&l);
                 self.narrow(&Fact::Class(l, t));
             }
         }
@@ -138,19 +139,20 @@ impl FnCx<'_, '_> {
 
     /// Does `l`, known to hold a member of enum `to`, read as one: a variable it was assigned to
     /// ([`Self::note_enum_local`], also through a capture), or any variable of a string enum's? Not
-    /// a field, which a call may change after the test, nor a number, which `n + 1` goes on with.
+    /// a field, which a call may change after the test, nor a number, which `n + 1` goes on with,
+    /// nor one that only a predicate claims to be a member.
     pub(crate) fn reads_enum(&self, l: LocalId, to: TyId) -> bool {
         if self.token_path(l).is_some() || self.token_global_ty(l).is_some() {
             return false;
         }
-        if self.is_string_enum(to) {
-            return true;
-        }
         let mut l = l;
         for f in std::iter::once(&self.f).chain(self.outer.iter().rev()) {
+            if f.enum_claimed.contains(&l) {
+                return false;
+            }
             match f.captures.iter().find(|c| c.inner == l) {
                 Some(c) => l = c.outer,
-                None => return f.enum_locals.contains_key(&l),
+                None => return self.is_string_enum(to) || f.enum_locals.contains_key(&l),
             }
         }
         false
@@ -389,7 +391,14 @@ impl FnCx<'_, '_> {
     ) -> Option<(Vec<Fact>, Vec<Fact>)> {
         let (target, index) = self.predicate_of(callee, false)?;
         let target = target.filter(|t| self.cx.enum_base(*t).is_some())?;
-        Some((self.enum_facts(args.get(index)?, target)?, vec![]))
+        let arg = args.get(index)?;
+        let facts = self.enum_facts(arg, target)?;
+        if let Some(l) = self.named_local(arg) {
+            if self.narrowed_class(l) != Some(target) {
+                self.f.enum_claimed.insert(l);
+            }
+        }
+        Some((facts, vec![]))
     }
 
     /// The body of `cases` of a `switch` on `x` (`case Kind.A: case Kind.B: …`) reads `x` as a

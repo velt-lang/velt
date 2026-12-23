@@ -74,3 +74,28 @@ class Box<T extends A> {
 }
 
 console.log(w(Kind.Text), w("q"), useK(new Box<Kind>(Kind.Num).v));
+
+// A predicate may take more than its type says: the string stays one until a `Kind` is wanted.
+function loose(s: string): s is Kind {
+  return s === "text" || s === "extra";
+}
+
+const upper = (x: string): string => (loose(x) ? x.toUpperCase() + x.length : "no");
+console.log(upper("text"), upper("extra"), upper("q"));
+const early = (x: string): string => {
+  if (!loose(x)) {
+    return "-";
+  }
+  const again = (): string => x + "1";
+  return x + "!" + again();
+};
+console.log(early("extra"), early("q"));
+const strict = (x: string): string => {
+  if (!loose(x)) {
+    return "-";
+  }
+  const y: Kind = x;
+  const o: { k: Kind } = { k: x };
+  return useK(x) + y + o.k + x.match(/e/)![0];
+};
+console.log(strict("text"));
