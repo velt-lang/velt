@@ -1,4 +1,4 @@
-//! What the walk finds in each of std's definitions, kept in std's unit ([`Ctx::std_walks`],
+//! What the walk finds in each of std's definitions, kept in std's unit ([`Ctx::std_code`],
 //! #2943): the walk of a check by units over the std code a program reaches adds what is kept and
 //! doesn't read the bodies, which decodes them.
 //!
@@ -6,17 +6,17 @@
 //! finds the same in every program ([`Walk::of_every_program`]): a definition whose walk leaves
 //! code out until live code asks for it (`stdUsed`, an overload set's function) is read as in a
 //! whole-program check, as is one whose body is the program's to check again (`units::glue`).
-//! `VELT_UNITS_WALK_CHECK=1` walks the body as well and compares.
+//! `VELT_UNITS_KEPT_CHECK=1` walks the body as well and compares.
 
 use std::sync::OnceLock;
 
 use super::walk::{walk_code, Leaves};
 use super::Walk;
-use crate::ctx::{Ctx, DefTable};
+use crate::ctx::Ctx;
 use crate::hir::DefId;
 
 /// The walks of the definitions of `cx`, std's unit as its stage ends.
-pub(crate) fn walks(cx: &Ctx) -> DefTable<Option<Walk>> {
+pub(crate) fn walks(cx: &Ctx) -> Vec<Option<Walk>> {
     let none = Default::default();
     (0..cx.info.len())
         .map(|i| {
@@ -30,27 +30,24 @@ pub(crate) fn walks(cx: &Ctx) -> DefTable<Option<Walk>> {
             w.last_type = None;
             (walked && w.of_every_program()).then_some(w)
         })
-        .collect::<Vec<_>>()
-        .into()
+        .collect()
 }
 
 /// What is kept of `d`, a definition of std's unit whose code is still the unit's.
 pub(super) fn kept<'a>(cx: &'a Ctx, d: DefId) -> Option<&'a Walk> {
-    let i = d.0 as usize;
-    let kept = i < cx.std_walks.len() && cx.defs.is_frozen(i);
-    cx.std_walks.get(i).filter(|_| kept)?.as_ref()
+    cx.kept_code(d)?.walk.as_ref()
 }
 
-/// `VELT_UNITS_WALK_CHECK`: what std's unit keeps of its definitions' code is compared with what
+/// `VELT_UNITS_KEPT_CHECK`: what std's unit keeps of its definitions' code is compared with what
 /// reading the code finds.
-pub(crate) fn walk_check() -> bool {
+pub(crate) fn kept_check() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VELT_UNITS_WALK_CHECK").is_some_and(|v| v != "0"))
+    *ON.get_or_init(|| std::env::var_os("VELT_UNITS_KEPT_CHECK").is_some_and(|v| v != "0"))
 }
 
-/// With `VELT_UNITS_WALK_CHECK`: the walk of `d`'s body with `leaves` finds what is `kept`.
+/// With `VELT_UNITS_KEPT_CHECK`: the walk of `d`'s body with `leaves` finds what is `kept`.
 pub(super) fn compare(cx: &Ctx, d: DefId, leaves: Leaves, kept: &Walk) {
-    if !walk_check() {
+    if !kept_check() {
         return;
     }
     let mut w = Walk::default();

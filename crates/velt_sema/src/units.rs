@@ -19,6 +19,7 @@
 //! one check already share the driver's. That is where a leak between rounds would come from.
 
 pub(crate) mod at;
+pub(crate) mod code;
 pub(crate) mod codec;
 pub(crate) mod disk;
 pub(crate) mod glue;
@@ -350,8 +351,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     }
     // Their stubs, with the error types so finished.
     cx.std_stubs = std_stubs(cx);
-    // What the walk of a program's std code finds in each, so that it reads none of them.
-    cx.std_walks = crate::body::lazy_std::std_walks(cx);
+    cx.std_code = code::keep(cx);
     cx.unit_sums.host_fns = (0..cx.info.len())
         .filter(|&i| matches!(&cx.info[i], crate::defs::DefInfo::Fn(f) if f.host.is_some()))
         .map(|i| crate::hir::DefId(i as u32))

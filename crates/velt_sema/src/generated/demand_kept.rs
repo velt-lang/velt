@@ -4,7 +4,7 @@
 //!
 //! [`calls_in`] and [`field_calls_in`] find the calls, both when the unit is made and in a check
 //! that reads a body, so what is kept is what reading it would find; with
-//! `VELT_UNITS_WALK_CHECK=1` a check reads the bodies too and compares.
+//! `VELT_UNITS_KEPT_CHECK=1` a check reads the bodies too and compares.
 
 use rustc_hash::FxHashSet;
 
@@ -112,7 +112,7 @@ pub(crate) fn keep(cx: &mut Ctx) {
 pub(super) struct Kept<'a> {
     calls: &'a [Call],
     fields: &'a [(DefId, DefId)],
-    /// With `VELT_UNITS_WALK_CHECK`: the functions whose calls are kept.
+    /// With `VELT_UNITS_KEPT_CHECK`: the functions whose calls are kept.
     compare: Option<FxHashSet<DefId>>,
 }
 
@@ -126,7 +126,7 @@ impl<'a> Kept<'a> {
         Kept {
             calls,
             fields: &cx.unit_sums.leading_field_calls,
-            compare: crate::body::lazy_std::walk_check().then(names),
+            compare: crate::body::lazy_std::kept_check().then(names),
         }
     }
 

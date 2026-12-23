@@ -21,10 +21,11 @@ use crate::dispatch::{class_chain, Rounds};
 use crate::hir::{AdtKind, Callee, Def, DefId, Expr, ExprKind as E, TyId, TyKind};
 use crate::types::collect_params;
 use crate::types::Types;
+use crate::units::kind;
 
 /// The types one function body (or one type's field initializers) mentions, and the
 /// definitions it instantiates.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Uses {
     /// Every type mentioned (expressions, locals, type arguments), with its first span.
     pub types: Vec<(TyId, Span)>,
@@ -110,54 +111,51 @@ fn collect_with(
     crate::body::lazy_std::prepare_walk(cx);
     let walks = |d: DefId| crate::body::lazy_std::walks(cx, d);
     let wanted = |d: DefId| only.is_none_or(|u| u.contains(&d)) && walks(d);
-    type News = Vec<(DefId, Vec<TyId>, Span, u64)>;
     let mut out: Vec<(DefId, Uses, News)> = vec![];
-    let mut converts = cx.type_level.converts.clone();
-    converts.extend(cx.type_level.inline.reads.iter().map(|(&k, &v)| (k, v)));
-    let tys = &cx.ty;
-    // Asked before the definition is read: reading one of a unit's decodes it.
-    for i in (from..cx.defs.len()).filter(|&i| wanted(DefId(i as u32))) {
-        let Some(Def::Fn(f)) = &cx.defs[i] else {
+    let converts = converts(cx);
+    // The functions std's unit keeps the sites of are not read, which decodes them.
+    let bodies = crate::body::lazy_std::walked(cx, cx.defs.len());
+    for i in bodies.into_iter().filter(|&i| i >= from) {
+        let d = DefId(i as u32);
+        if only.is_some_and(|u| !u.contains(&d)) {
+            continue;
+        }
+        let Some(found) = sites_of(cx, &converts, d, types) else {
             continue;
         };
-        let mut u = Uses::default();
-        let mut news = vec![];
-        let mut seen: FxHashSet<TyId> = FxHashSet::default();
-        let guards = guards_of(tys, &f.body.block);
-        if signature && types {
-            let span = f.body.block.span;
-            for t in f.params.iter().map(|p| p.ty).chain([f.ret]) {
-                if seen.insert(t) {
-                    u.types.push((t, span));
+        let mut u = found.uses;
+        if !types {
+            u.types = found.ops;
+        } else if signature {
+            let mut all: Vec<(TyId, Span)> = vec![];
+            for t in found.signature {
+                if !all.iter().any(|(a, _)| *a == t) {
+                    all.push((t, found.span));
                 }
             }
+            u.types.retain(|(t, _)| !all.iter().any(|(a, _)| a == t));
+            all.append(&mut u.types);
+            u.types = all;
         }
-        for l in f.body.locals.iter().filter(|_| types) {
-            if seen.insert(l.ty) {
-                u.types.push((l.ty, l.span));
-            }
-        }
-        crate::visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
-            let guard = guards.get(&(e as *const Expr)).copied().unwrap_or(0);
-            add_site(tys, &mut u, &mut news, &mut seen, e, guard, types);
-            if !converts.is_empty() {
-                convert_site(&mut u, &mut seen, e, &converts);
-            }
-        });
-        out.push((DefId(i as u32), u, news));
+        out.push((d, u, found.news));
     }
     let mut inits: FxHashMap<DefId, (Uses, News, FxHashSet<TyId>)> = FxHashMap::default();
-    let keep = |d: DefId| d.0 as usize >= from && wanted(d);
+    // Asked before a record is read: reading one of a unit's decodes it.
+    let kind = |d: DefId| cx.kind_of(d.0 as usize);
+    let keep =
+        |d: DefId| d.0 as usize >= from && wanted(d) && matches!(kind(d), kind::ADT | kind::GLOBAL);
     for_each_init_of(&cx.ty, &cx.info, globals, &keep, &mut |tys, d, e| {
         let (u, news, seen) = inits.entry(d).or_default();
         add_site(tys, u, news, seen, e, 0, types);
-        if !converts.is_empty() {
-            convert_site(u, seen, e, &converts);
-        }
+        convert_site(u, seen, e, &converts);
     });
     // A module constant's initializer: lowering evaluates it where it is read
     // (`hir::GlobalDef::init`), in whichever function reads it, so it is a unit of its own.
-    for i in (from..cx.info.len()).filter(|&i| wanted(DefId(i as u32))) {
+    let globals = (from..cx.info.len()).filter(|&i| {
+        let d = DefId(i as u32);
+        wanted(d) && kind(d) == kind::GLOBAL
+    });
+    for i in globals {
         let DefInfo::Global(g) = &cx.info[i] else {
             continue;
         };
@@ -167,9 +165,7 @@ fn collect_with(
         let (u, news, seen) = inits.entry(DefId(i as u32)).or_default();
         crate::visit_ref::exprs_in(init, &mut |e: &Expr| {
             add_site(&cx.ty, u, news, seen, e, 0, types);
-            if !converts.is_empty() {
-                convert_site(u, seen, e, &converts);
-            }
+            convert_site(u, seen, e, &converts);
         });
     }
     let mut inits: Vec<_> = inits.into_iter().collect();
@@ -188,37 +184,127 @@ fn collect_with(
         .collect()
 }
 
-/// Records the requirement (`TyOp::Convert`) of conversion `e` (an `Upcast` between two types
-/// whose fields are known only per instantiation, `crate::generic_spread`) as a type `e`
-/// mentions, so each instantiation reduces it.
-fn convert_site(
-    u: &mut Uses,
-    seen: &mut FxHashSet<TyId>,
-    e: &Expr,
-    converts: &FxHashMap<(TyId, TyId, Span), TyId>,
-) {
+/// The types constructed in a body ([`constructed`]), with the span and guard bits of each.
+type News = Vec<(DefId, Vec<TyId>, Span, u64)>;
+
+/// The conversions whose requirement is a type of its own ([`convert_site`]).
+type Converts = FxHashMap<(TyId, TyId, Span), TyId>;
+
+/// The sites of one function's body, for every caller of [`collect_with`]. Std's unit keeps those
+/// of its functions ([`crate::units::code`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Sites {
+    /// [`Uses::types`] without the signature's.
+    uses: Uses,
+    /// The types of the parameters and the result, and where the body is.
+    signature: Vec<TyId>,
+    span: Span,
+    /// The requirements of conversions among the types, all that a caller asking for no types
+    /// is given of them.
+    ops: Vec<(TyId, Span)>,
+    news: News,
+}
+
+/// The sites of the functions of `cx`, for std's unit to keep.
+pub(crate) fn sites(cx: &Ctx) -> Vec<Option<Sites>> {
+    let converts = converts(cx);
+    (0..cx.info.len())
+        .map(|i| scan(cx, &converts, DefId(i as u32), true))
+        .collect()
+}
+
+fn converts(cx: &Ctx) -> Converts {
+    let mut converts = cx.type_level.converts.clone();
+    converts.extend(cx.type_level.inline.reads.iter().map(|(&k, &v)| (k, v)));
+    converts
+}
+
+/// The sites of function `d`: what std's unit keeps of one of its functions, or what its body has
+/// ([`scan`]). `None` for a definition without a body.
+fn sites_of(cx: &Ctx, converts: &Converts, d: DefId, types: bool) -> Option<Sites> {
+    let Some(kept) = cx.kept_code(d) else {
+        return scan(cx, converts, d, types);
+    };
+    if crate::body::lazy_std::kept_check() {
+        assert_eq!(
+            kept.sites,
+            scan(cx, converts, d, true),
+            "ICE: the instantiation sites kept of std's definition {} are not its body's",
+            d.0
+        );
+    }
+    kept.sites.clone()
+}
+
+/// The sites the body of function `d` has (without [`Uses::types`] unless `types`).
+fn scan(cx: &Ctx, converts: &Converts, d: DefId, types: bool) -> Option<Sites> {
+    let Some(Def::Fn(f)) = cx.defs.get(d.0 as usize)?.as_ref() else {
+        return None;
+    };
+    let tys = &cx.ty;
+    let mut s = Sites {
+        span: f.body.block.span,
+        ..Sites::default()
+    };
+    if types {
+        s.signature = f.params.iter().map(|p| p.ty).chain([f.ret]).collect();
+    }
+    let mut seen: FxHashSet<TyId> = FxHashSet::default();
+    let mut seen_ops: FxHashSet<TyId> = FxHashSet::default();
+    let guards = guards_of(tys, &f.body.block);
+    for l in f.body.locals.iter().filter(|_| types) {
+        if seen.insert(l.ty) {
+            s.uses.types.push((l.ty, l.span));
+        }
+    }
+    crate::visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
+        let guard = guards.get(&(e as *const Expr)).copied().unwrap_or(0);
+        add_site(tys, &mut s.uses, &mut s.news, &mut seen, e, guard, types);
+        let Some(op) = convert_op(e, converts) else {
+            return;
+        };
+        if seen_ops.insert(op) {
+            s.ops.push((op, e.span));
+        }
+        if types && seen.insert(op) {
+            s.uses.types.push((op, e.span));
+        }
+    });
+    Some(s)
+}
+
+/// Records the requirement of conversion `e` ([`convert_op`]) as a type `e` mentions, so each
+/// instantiation reduces it.
+fn convert_site(u: &mut Uses, seen: &mut FxHashSet<TyId>, e: &Expr, converts: &Converts) {
+    if let Some(op) = convert_op(e, converts) {
+        if seen.insert(op) {
+            u.types.push((op, e.span));
+        }
+    }
+}
+
+/// The requirement (`TyOp::Convert`) of conversion `e` (an `Upcast` between two types whose
+/// fields are known only per instantiation, `crate::generic_spread`).
+fn convert_op(e: &Expr, converts: &Converts) -> Option<TyId> {
     use crate::hir::{ExprKind as H, Intrinsic};
+    if converts.is_empty() {
+        return None;
+    }
     let key = match &e.kind {
-        H::Upcast(inner) => Some((inner.ty, e.ty, e.span)),
+        H::Upcast(inner) => (inner.ty, e.ty, e.span),
         // A value of a generic body boxed as a dynamic type (`never_call_requirement`).
-        H::ToDyn { expr, .. } => Some((expr.ty, e.ty, e.span)),
+        H::ToDyn { expr, .. } => (expr.ty, e.ty, e.span),
         H::Call {
             callee: crate::hir::Callee::Intrinsic(Intrinsic::KeyRead | Intrinsic::KeyWrite),
             args,
-        } => Some((args[0].ty, args[1].ty, e.span)),
+        } => (args[0].ty, args[1].ty, e.span),
         H::Call {
             callee: crate::hir::Callee::Intrinsic(Intrinsic::SpreadObject),
             ..
-        } => Some((e.ty, e.ty, e.span)),
-        _ => None,
+        } => (e.ty, e.ty, e.span),
+        _ => return None,
     };
-    if let Some(key) = key {
-        if let Some(&op) = converts.get(&key) {
-            if seen.insert(op) {
-                u.types.push((op, e.span));
-            }
-        }
-    }
+    converts.get(&key).copied()
 }
 
 /// Records what expression `e` mentions and instantiates in `u` (`news`: the types it
@@ -629,6 +715,10 @@ pub(crate) fn guards_of(
 
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
+    Sites { uses, signature, span, ops, news, }
+    Uses {
+        types, calls, guards, closures, closure_guards, converts, dyn_calls, param_calls,
+    }
     ParamCall {
         recv, iface, slot, margs,
     }

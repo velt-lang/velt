@@ -20,32 +20,29 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use velt_common::std_hooks::{hook_index as ix, HOOKS};
 use velt_common::{Diagnostic, Span};
 
-use crate::ctx::{Ctx, Item};
+use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, StmtKind as S, TyId, TyKind};
+use crate::hir::{DefId, Expr, ExprKind as E, TyId, TyKind};
 use crate::visit_ref as visit;
 
 mod added_defines;
 pub(crate) use added_defines::added_define_values;
 mod casts;
+mod scan;
+pub(crate) use scan::Code;
 pub(crate) mod key_sources;
 pub(crate) mod taken;
 pub(crate) use casts::{held_outside_casts, instantiated_casts};
 pub(crate) use key_sources::{conversions_and_keys, KeySources};
 
-/// A generic interface method called through an interface value or a bound, in unit `.0`: the
-/// interface, the slot, the interface arguments, the method's own type arguments, where.
-type IfaceCall = (usize, DefId, u32, Vec<TyId>, Vec<TyId>, Span);
-
 /// A unit of code and what it holds: its conversions (target type, where), the definitions it
 /// instantiates (with their type arguments, none for a closure, which shares the unit's), and
 /// its calls of generic interface methods through a bound (the receiver's type, the interface,
 /// the slot, where).
-#[derive(Default)]
-struct Unit {
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Unit {
     convs: Vec<(TyId, Span)>,
     /// The conversions of a typed value through `any` (`v as X`, `a as A & B`): the value's
     /// type, the target and where the value is ([`instantiated_casts`]).
@@ -338,6 +335,12 @@ fn depth(cx: &mut Ctx, t: TyId, d: u32) -> u32 {
     most
 }
 
+/// The code of each definition of `cx`, for std's unit to keep.
+pub(crate) fn codes(cx: &Ctx) -> Vec<Option<Code>> {
+    let scan = scan::Scan::of(cx);
+    (0..cx.info.len()).map(|i| scan.code(cx, i)).collect()
+}
+
 /// The units of the program: each function, each module constant's initializer and each type's
 /// field initializers (keyed by the type, which `new` and literals instantiate).
 fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
@@ -354,190 +357,70 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
                 Some((d, ctor))
             })
             .collect();
-    // A generic interface method called through an interface value or a bound may run the
-    // method of each class implementing it: the interface, the slot, the interface arguments,
-    // the method's own type arguments.
-    let mut iface_calls: Vec<IfaceCall> = vec![];
-    // Each instance of a generic class or struct made (`new C<A>`, a literal), in unit `.0`.
-    let mut made: Vec<(usize, DefId, Vec<TyId>, Span)> = vec![];
-    // The receivers and slots of the calls through class vtables.
-    let mut virtuals: Vec<(TyId, u32)> = vec![];
-    // std's `addedDefine`, which `Object.defineProperty` of a dynamic value calls on the value
-    // held in the block's first temporary (`body::expr::added_props`).
-    let added_define = match cx.std_def(&HOOKS[ix::added_define].qualified()) {
-        Some(Item::Def(d)) => Some(d),
-        _ => None,
-    };
-    let tys = &cx.ty;
-    // A conversion to an interface (`const s: Src = new S()`) is not one to `any`: what is
-    // held is only what reaches `any`, `unknown`, `object` or `Function`.
-    let dynamic = cx.any.map(|a| [a.any, a.unknown, a.object, a.function]);
-    let to_dynamic = move |t: &TyKind| match (t, dynamic) {
-        (TyKind::Dyn(d, _), Some(ds)) => ds.contains(d),
-        _ => false,
-    };
-    let mut scan = |at: usize, u: &mut Unit, e: &Expr| match &e.kind {
-        E::Call {
-            callee: Callee::Intrinsic(Intrinsic::AnySet),
-            ..
-        } => KeySources::note_write(&mut u.written, e),
-        E::Call {
-            callee: Callee::Intrinsic(Intrinsic::AnyTo),
-            args,
-        } => {
-            u.convs.push((e.ty, e.span));
-            // Its value is in `held` too (the arm below).
-            if let [a @ Expr {
-                kind: E::ToDyn { expr, .. },
-                ..
-            }] = args.as_slice()
-            {
-                if to_dynamic(tys.kind(a.ty)) {
-                    u.casts.push((expr.ty, e.ty, a.span));
-                }
-            }
-        }
-        E::ToDyn { expr, .. } if to_dynamic(tys.kind(e.ty)) => u.held.push(expr.ty),
-        E::Call {
-            callee:
-                Callee::Dyn {
-                    slot,
-                    method_type_args,
-                },
-            args,
-        } => {
-            if let Some(TyKind::Dyn(i, iargs)) = args.first().map(|a| tys.kind(a.ty)) {
-                let call = (
-                    at,
-                    *i,
-                    *slot,
-                    iargs.clone(),
-                    method_type_args.clone(),
-                    e.span,
-                );
-                iface_calls.push(call);
-            }
-        }
-        E::Call {
-            callee:
-                Callee::ParamMethod {
-                    iface,
-                    iface_args,
-                    slot,
-                    method_type_args,
-                },
-            args,
-        } => {
-            let call = (
-                at,
-                *iface,
-                *slot,
-                iface_args.clone(),
-                method_type_args.clone(),
-                e.span,
-            );
-            iface_calls.push(call);
-            if let Some(recv) = args.first() {
-                u.bounds.push((recv.ty, *iface, *slot, e.span));
-            }
-        }
-        E::Call {
-            callee: Callee::Virtual { slot },
-            args,
-        } => {
-            if let Some(recv) = args.first() {
-                virtuals.push((recv.ty, *slot));
-            }
-        }
-        E::Closure(c) => u.sites.push((*c, vec![], e.span)),
-        E::Block(b) if added_define.is_some() => {
-            // The call, or the status it answers bound to a temporary (a refusal throws).
-            let call = b.stmts.iter().find_map(|s| match &s.kind {
-                S::Expr(c) | S::Let { init: Some(c), .. } => match &c.kind {
-                    E::Call {
-                        callee: Callee::Def(f, _),
-                        args,
-                    } if Some(*f) == added_define => Some(args),
-                    _ => None,
-                },
-                _ => None,
-            });
-            if let (Some(args), Some(S::Let { init: Some(x), .. })) =
-                (call, b.stmts.first().map(|s| &s.kind))
-            {
-                let value = args.get(2).map(|v| unwrap_to_dyn(v).ty);
-                u.defines.push((unwrap_to_dyn(x).ty, value, e.span));
-            }
-        }
-        E::New {
-            def: g,
-            type_args: targs,
-            ..
-        }
-        | E::AdtLit {
-            def: g,
-            type_args: targs,
-            ..
-        } if !targs.is_empty() => {
-            u.sites.push((*g, targs.clone(), e.span));
-            if let Some(c) = ctors.get(g) {
-                u.sites.push((*c, targs.clone(), e.span));
-            }
-            made.push((at, *g, targs.clone(), e.span));
-        }
-        E::Call {
-            callee: Callee::Def(g, targs),
-            ..
-        }
-        | E::FnRef(g, targs)
-            if !targs.is_empty() =>
-        {
-            u.sites.push((*g, targs.clone(), e.span))
-        }
-        _ => {}
-    };
-    let mut out = vec![];
-    let mut seen = FxHashSet::default();
+    // The code of each: what it says of the program's classes is added to its unit below.
     // Read in place (a finished unit's, in a check by units, is never written).
+    let scan = scan::Scan::of(cx);
     let walked = crate::body::lazy_std::walked(cx, cx.info.len().max(cx.defs.len()));
-    for &i in walked.iter().filter(|&&i| i < cx.defs.len()) {
-        let mut u = Unit::default();
-        let at = out.len();
-        match &cx.defs[i] {
-            Some(Def::Fn(f)) => visit::exprs(&f.body.block, &mut |e| scan(at, &mut u, e)),
-            Some(Def::Global(g)) => visit::exprs_in(&g.init, &mut |e| scan(at, &mut u, e)),
-            _ => continue,
-        }
-        seen.insert(i);
-        out.push((DefId(i as u32), u));
-    }
-    for &i in walked.iter().filter(|&&i| i < cx.info.len()) {
-        let info = &cx.info[i];
-        let at = out.len();
-        // A module constant (or a static field) whose initializer is not moved to `defs` yet.
-        if let DefInfo::Global(g) = info {
-            if let (Some(init), false) = (g.init.as_ref(), seen.contains(&i)) {
-                let mut u = Unit::default();
-                visit::exprs_in(init, &mut |e| scan(at, &mut u, e));
-                out.push((DefId(i as u32), u));
-            }
+    let mut codes: Vec<(DefId, Code)> = vec![];
+    let mut later: Vec<(DefId, Code)> = vec![];
+    for &i in &walked {
+        let d = DefId(i as u32);
+        if let Some(code) = scan.code(cx, i) {
+            // A module constant (or a static field) whose initializer is not moved to `defs`
+            // yet comes after the bodies.
+            let moved = cx.is_std_code(d) || cx.defs.get(i).is_some_and(|d| d.is_some());
+            let to = if moved { &mut codes } else { &mut later };
+            to.push((d, code));
             continue;
         }
-        let DefInfo::Adt(a) = info else { continue };
-        let mut u = Unit::default();
+        if i >= cx.info.len() || cx.kind_of(i) != crate::units::kind::ADT {
+            continue;
+        }
+        let DefInfo::Adt(a) = &cx.info[i] else {
+            continue;
+        };
+        let mut code = Code::default();
         let start = a.own_fields_start;
         let own = a.fields[start..].iter().filter_map(|x| x.default.as_ref());
         let redefined = a.redefined.iter().filter_map(|r| r.init.as_ref());
         for e in own.chain(redefined) {
-            visit::exprs_in(e, &mut |e| scan(at, &mut u, e));
+            visit::exprs_in(e, &mut |e| code.expr(&scan, e));
         }
-        out.push((DefId(i as u32), u));
+        later.push((d, code));
+    }
+    codes.append(&mut later);
+    // A generic interface method called through an interface value or a bound may run the
+    // method of each class implementing it.
+    let mut iface_calls: Vec<(usize, scan::IfaceCall)> = vec![];
+    // Each instance of a generic class or struct made, in unit `.0`.
+    let mut made: Vec<(usize, DefId, Vec<TyId>, Span)> = vec![];
+    let mut virtuals: Vec<(TyId, u32)> = vec![];
+    let mut out: Vec<(DefId, Unit)> = vec![];
+    for (d, code) in codes {
+        let (at, mut u) = (out.len(), code.unit);
+        for &n in &code.made {
+            let (c, targs, span) = u.sites[n].clone();
+            made.push((at, c, targs, span));
+        }
+        // An instance's constructor runs with its arguments.
+        for &n in code.made.iter().rev() {
+            let (c, targs, span) = u.sites[n].clone();
+            if let Some(ctor) = ctors.get(&c) {
+                u.sites.insert(n + 1, (*ctor, targs, span));
+            }
+        }
+        iface_calls.extend(code.iface_calls.into_iter().map(|c| (at, c)));
+        virtuals.extend(code.virtuals);
+        out.push((d, u));
     }
     // The names of the methods called through a vtable, an interface table or a bound: what an
     // instance's methods may be called as later.
     let mut dispatched: FxHashSet<String> = FxHashSet::default();
-    for (_, iface, slot, ..) in &iface_calls {
-        if let Some(m) = cx.iface(*iface).and_then(|i| i.methods.get(*slot as usize)) {
+    for (_, c) in &iface_calls {
+        if let Some(m) = cx
+            .iface(c.iface)
+            .and_then(|i| i.methods.get(c.slot as usize))
+        {
             dispatched.insert(m.name.clone());
         }
     }
@@ -548,11 +431,11 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
         let names = cx.vslots_of(c).into_iter().flatten();
         dispatched.extend(names.filter(|(_, s)| **s == slot).map(|(n, _)| n.clone()));
     }
-    for (at, iface, slot, iargs, margs, span) in iface_calls {
-        let sites = iface_sites(cx, iface, slot, &iargs, &margs);
+    for (at, c) in iface_calls {
+        let sites = iface_sites(cx, c.iface, c.slot, &c.iface_args, &c.margs);
         let u = &mut out[at].1;
         u.sites
-            .extend(sites.into_iter().map(|(m, targs)| (m, targs, span)));
+            .extend(sites.into_iter().map(|(m, targs)| (m, targs, c.span)));
     }
     // An instance made is what its methods run on, whichever way they are called (directly,
     // through a vtable or an interface table): each method of the class and of its bases is

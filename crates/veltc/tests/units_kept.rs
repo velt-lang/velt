@@ -1,5 +1,5 @@
 //! The walks kept in std's unit (velt_sema `body::lazy_std::live_kept`, #2943) are those of its
-//! bodies: `VELT_UNITS_WALK_CHECK=1` walks each body a check uses the kept walk of as well, and
+//! bodies: `VELT_UNITS_KEPT_CHECK=1` walks each body a check uses the kept walk of as well, and
 //! stops at a difference. Without it a pass over std's code that starts to look at something new
 //! could go on with what the unit keeps, and leave out code the program needs.
 
@@ -77,7 +77,7 @@ fn the_walks_std_s_unit_keeps_are_those_of_its_bodies() {
             while let Some(p) = programs.get(next.fetch_add(1, order)) {
                 let args = ["check", p.to_str().unwrap()];
                 let whole = velt(&args, &[]);
-                let units = [("VELT_UNITS", "auto"), ("VELT_UNITS_WALK_CHECK", "1")];
+                let units = [("VELT_UNITS", "auto"), ("VELT_UNITS_KEPT_CHECK", "1")];
                 let by_units = velt(&args, &units);
                 if whole != by_units {
                     wrong.push(format!("{}:\n{}\n{}", p.display(), whole.1, by_units.1));
