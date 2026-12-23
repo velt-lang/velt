@@ -5,6 +5,7 @@
 //! two-level shapes for the other options.
 
 use velt_common::Span;
+use velt_syntax::ast;
 
 use crate::any::Dynamic;
 use crate::body::FnCx;
@@ -506,5 +507,26 @@ impl FnCx<'_, '_> {
             arms,
         };
         self.mk(kind, exp, span)
+    }
+}
+
+/// The nothing a branch of `e` is: `null` or `undefined` itself, or in an arm of `c ? a : b`.
+pub(super) fn nothing_branch(e: &ast::Expr) -> Option<Nothing> {
+    match &e.kind {
+        ast::ExprKind::Cond { then, els, .. } => {
+            nothing_branch(then).or_else(|| nothing_branch(els))
+        }
+        ast::ExprKind::Paren(inner) => nothing_branch(inner),
+        _ => nothing_lit(e),
+    }
+}
+
+/// The nothing `e` is written as (`null`, `undefined`), if it is one of those literals.
+pub(super) fn nothing_lit(e: &ast::Expr) -> Option<Nothing> {
+    match &e.kind {
+        ast::ExprKind::Lit(ast::Lit::Null) => Some(Nothing::Null),
+        ast::ExprKind::Lit(ast::Lit::Undefined) => Some(Nothing::Undefined),
+        ast::ExprKind::Paren(inner) => nothing_lit(inner),
+        _ => None,
     }
 }

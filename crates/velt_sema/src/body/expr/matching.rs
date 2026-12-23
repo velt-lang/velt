@@ -7,6 +7,7 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use super::three_state::{nothing_branch, nothing_lit};
 use crate::body::places::is_place;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{self, ExprKind as H, Nothing, PatKind as P, TyId, UseMode};
@@ -118,6 +119,10 @@ impl FnCx<'_, '_> {
                 }
                 _ => {}
             }
+        }
+        // `void | null`: either is a nothing.
+        if !strict && self.cx.ty.core(s.ty) == Some(self.cx.ty.unit) {
+            return self.constant_test(s, is_eq, span);
         }
         match (strict, word, self.cx.ty.nothing_of(s.ty)) {
             // A `T | undefined` is never `null`: still evaluated, then constant. TypeScript
@@ -572,7 +577,7 @@ impl FnCx<'_, '_> {
             self.expr(rhs, exp, Want::Move);
             return self.error_expr(span);
         };
-        if payload == self.cx.ty.never {
+        if payload == self.cx.ty.never || payload == self.cx.ty.unit {
             return self.always_nullish(s, rhs, exp, span);
         }
         let (l, mode) = self.option_binding(&s, payload, "<nullish>", !keep);
@@ -774,26 +779,5 @@ impl FnCx<'_, '_> {
         let test = self.intrinsic(hir::Intrinsic::IsNullish, vec![bound], b, span);
         let guard = self.negated(test, true, span);
         (Some(guard), self.pat(P::Wildcard, sty, span))
-    }
-}
-
-/// The nothing `e` is written as (`null`, `undefined`), if it is one of those literals.
-/// The nothing a branch of `e` is: `null` or `undefined` itself, or in an arm of `c ? a : b`.
-fn nothing_branch(e: &ast::Expr) -> Option<Nothing> {
-    match &e.kind {
-        ast::ExprKind::Cond { then, els, .. } => {
-            nothing_branch(then).or_else(|| nothing_branch(els))
-        }
-        ast::ExprKind::Paren(inner) => nothing_branch(inner),
-        _ => nothing_lit(e),
-    }
-}
-
-pub(super) fn nothing_lit(e: &ast::Expr) -> Option<Nothing> {
-    match &e.kind {
-        ast::ExprKind::Lit(ast::Lit::Null) => Some(Nothing::Null),
-        ast::ExprKind::Lit(ast::Lit::Undefined) => Some(Nothing::Undefined),
-        ast::ExprKind::Paren(inner) => nothing_lit(inner),
-        _ => None,
     }
 }

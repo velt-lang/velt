@@ -8,7 +8,8 @@ use crate::hir::{TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// Can values of this type be printed / formatted (`console.log`, `${}`)? Everything but
-    /// function values, interface values, `void` and shared values — also nested.
+    /// function values, interface values and shared values — also nested — and a bare `void`
+    /// (one an option, an array or a tuple holds prints as the `undefined` it is).
     pub(crate) fn printable(&mut self, t: TyId) -> bool {
         self.printable_parts(t, &Default::default()).is_some()
     }
@@ -55,18 +56,15 @@ impl FnCx<'_, '_> {
             // Printed by the glue of the type it holds (hir_encodings.md "any and unknown").
             return Some(vec![]);
         }
-        Some(match self.cx.ty.kind(t).clone() {
+        let mut parts = match self.cx.ty.kind(t).clone() {
             TyKind::FnPtr { .. }
             | TyKind::Closure(_)
             | TyKind::Dyn(..)
             | TyKind::Unit
             | TyKind::Simd(_)
             | TyKind::Shared(_) => return None,
-            // A promise prints its state and, once settled, its value (`void`: `undefined`).
-            TyKind::Promise(v, e) => [v, e]
-                .into_iter()
-                .filter(|&p| !matches!(self.cx.ty.kind(p), TyKind::Unit))
-                .collect(),
+            // A promise prints its state and, once settled, its value.
+            TyKind::Promise(v, e) => vec![v, e],
             TyKind::Adt(d, args) => {
                 // A class printed through its `[INSPECT]()` shows what that returns.
                 if let Some((_, ret)) = crate::hooks::hook(self.cx, d, &args, crate::hooks::INSPECT)
@@ -84,10 +82,13 @@ impl FnCx<'_, '_> {
                     }
                     _ => vec![],
                 };
-                tys.into_iter().map(|f| self.cx.subst(f, &args)).collect()
+                // A `void` field of an object literal keeps no value to print.
+                return Some(tys.into_iter().map(|f| self.cx.subst(f, &args)).collect());
             }
             k => crate::types::contents(&k),
-        })
+        };
+        parts.retain(|&p| p != self.cx.ty.unit);
+        Some(parts)
     }
 }
 

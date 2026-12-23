@@ -1,0 +1,31 @@
+false true true
+undefined
+undefined undefined undefined
+[ undefined ] { a: undefined }
+u d
+f t f
+true 1 true true
+[ 1, undefined ] [ [ 1, undefined ] ]
+{ w: undefined }
+f
+true d e undefined
+true true
+undefined
+undefined true
+undefined false
+true true true false 2
+a
+c
+6 1 [ 'c' ]
+3 3
+false false true
+33 3 3 2 3
+2 2 4 true 1
+1
+1
+2
+2
+1 fulfilled
+1
+1
+false true

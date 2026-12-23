@@ -1,0 +1,177 @@
+// `void | undefined` prints, tests and compares as `undefined`; collections still count each `void`.
+const nothing = (): void => {};
+
+function opt<R>(f: () => R): R | undefined {
+  return f();
+}
+
+function nul<R>(f: () => R): R | null {
+  return f();
+}
+
+function both<R>(f: () => R): R | null | undefined {
+  return f();
+}
+
+console.log(both(nothing) === null, both(nothing) === undefined, both(nothing) == null);
+console.log(opt(nothing));
+console.log(`${opt(nothing)}`, String(opt(nothing)), typeof opt(nothing));
+console.log([opt(nothing)], { a: opt(nothing) });
+
+function pick<R>(f: () => R): string {
+  const x = opt(f);
+  switch (x) {
+    case undefined:
+      return "u";
+    default:
+      return "d";
+  }
+}
+
+console.log(pick(nothing), pick(() => 1));
+
+function tr<R>(f: () => R): string {
+  const x = opt(f);
+  return x ? "t" : "f";
+}
+
+console.log(tr(nothing), tr(() => 1), tr(() => ""));
+const xs: void[] = [nothing(), nothing()];
+console.log(
+  xs.pop() === undefined,
+  xs.length,
+  xs.at(0) === undefined,
+  xs.find(() => true) === undefined,
+);
+const t: [number, void] = [1, nothing()];
+console.log(t, [t]);
+const o = { w: opt(nothing) };
+console.log(o);
+const vu = opt(nothing);
+if (vu) {
+  console.log("t");
+} else {
+  console.log("f");
+}
+console.log(!vu, vu ?? "d", (vu || "e"), vu && 1);
+console.log(vu === opt(nothing), vu === vu);
+let later: void | undefined;
+later = nothing();
+console.log(later);
+const an: any = opt(nothing);
+console.log(an, an === undefined);
+const un: unknown = nul(nothing);
+console.log(un, un === null);
+const mp = new Map<string, void>();
+mp.set("a", nothing());
+mp.set("c", nothing());
+console.log(
+  mp.get("a") === undefined,
+  mp.get("b") === undefined,
+  mp.has("a"),
+  mp.has("b"),
+  mp.size,
+);
+let n = 0;
+for (const [k, v] of mp) {
+  n++;
+  console.log(k);
+}
+mp.forEach((v, k) => {
+  n++;
+});
+for (const v of mp.values()) {
+  n++;
+}
+mp.delete("a");
+console.log(n, mp.size, [...mp.keys()]);
+
+function* g(): Generator<void> {
+  yield nothing();
+  yield;
+  yield nothing();
+}
+
+let c = 0;
+for (const x of g()) {
+  c++;
+}
+console.log(c, [...g()].length);
+const it = g();
+it.next();
+console.log(it.next().done, it.next().done, it.next().done);
+const ys: void[] = [nothing(), nothing(), nothing()];
+c = 0;
+for (const x of ys) {
+  c++;
+}
+
+for (const [i, x] of ys.entries()) {
+  c += 10;
+}
+console.log(
+  c,
+  ys.map(() => 1).length,
+  ys.filter(() => true).length,
+  ys.slice(1).length,
+  [...ys].length,
+);
+ys.pop();
+console.log(
+  ys.length,
+  ys.reverse().length,
+  ys.concat(ys).length,
+  ys.shift() === undefined,
+  ys.length,
+);
+const s = new Set<void>();
+s.add(nothing());
+s.add(nothing());
+console.log(s.size);
+let sc = 0;
+for (const x of s) {
+  sc++;
+}
+console.log(sc);
+
+async function* ag(): AsyncGenerator<void> {
+  yield nothing();
+  yield nothing();
+}
+
+c = 0;
+for await (const x of ag()) {
+  c++;
+}
+console.log(c);
+const all = await Promise.all([Promise.resolve(nothing()), Promise.resolve(nothing())]);
+console.log(all.length);
+const st = await Promise.allSettled([Promise.resolve(nothing())]);
+console.log(st.length, st[0].status);
+await Promise.race([Promise.resolve(nothing())]);
+const h = mp.values().map(() => 2).toArray();
+console.log(h.length);
+console.log(mp.keys().toArray().length);
+
+class Res {
+  v: void | undefined = undefined;
+}
+
+class Cell<T> {
+  private cur: T | undefined = undefined;
+  set(v: T): void {
+    this.cur = v;
+  }
+  take(): T | undefined {
+    const c = this.cur;
+    this.cur = undefined;
+    return c;
+  }
+  isSet(): boolean {
+    return this.cur !== undefined;
+  }
+}
+
+const ce = new Cell<void>();
+ce.set(nothing());
+console.log(ce.isSet(), ce.take() === undefined);

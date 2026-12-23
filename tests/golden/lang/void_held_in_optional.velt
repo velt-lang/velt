@@ -1,0 +1,91 @@
+// `void` held where `undefined` may be is `undefined`, its one value: a result, an element, a field.
+const nothing = (): void => {};
+
+function opt<R>(f: () => R): R | undefined {
+  return f();
+}
+
+console.log(opt(nothing) === undefined, opt(nothing) !== undefined, opt(nothing) == null);
+
+class Q<T> {
+  xs: T[] = [];
+  push(x: T): void {
+    this.xs.push(x);
+  }
+  has(): boolean {
+    return this.xs.shift() !== undefined;
+  }
+  take(): string {
+    const x = this.xs.shift();
+    if (x === undefined) {
+      return "none";
+    }
+    return "one";
+  }
+  or(d: string): string {
+    const x = this.xs.shift() ?? d;
+    return typeof x;
+  }
+}
+
+const q = new Q<void>();
+q.push(nothing());
+q.push(nothing());
+q.push(nothing());
+console.log(q.has(), q.take(), q.or("d"), q.xs.length);
+const qn = new Q<number>();
+qn.push(0);
+qn.push(0);
+qn.push(0);
+console.log(qn.has(), qn.take(), qn.or("d"), qn.xs.length);
+
+class Pool<T> {
+  free: T[] = [];
+  get(f: () => T): T {
+    const x = this.free.pop();
+    if (x !== undefined) {
+      return x;
+    }
+    return f();
+  }
+  last(): T | undefined {
+    return this.free[this.free.length - 1];
+  }
+}
+
+let made = 0;
+const p = new Pool<void>();
+p.free.push(nothing());
+p.get(() => {
+  made++;
+});
+console.log(made, p.last(), p.free.length);
+
+function drain<T>(xs: T[]): number {
+  let n = 0;
+  let x: T | undefined;
+  while ((x = xs.pop()) !== undefined) {
+    n++;
+  }
+  return n;
+}
+
+console.log(drain([nothing(), nothing()]), drain([1, 2]));
+
+function def<T>(x: T | undefined, d: () => T): T {
+  return x === undefined ? d() : x;
+}
+
+def<void>(nothing(), () => {
+  console.log("called");
+});
+const wait = <T>(v: T): Promise<T | undefined> => Promise.race([
+  Promise.resolve(v),
+  Promise.resolve(undefined),
+]);
+console.log((await wait(nothing())) === undefined, await wait(4));
+const o: { v?: void; n: number } = { n: 1 };
+console.log(o.v === undefined, "v" in o);
+type Listener<T> = (v: T | undefined) => string;
+const l: Listener<void> = (v) => (v === undefined ? "u" : "v");
+console.log(l(nothing()), l(undefined));

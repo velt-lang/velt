@@ -691,6 +691,10 @@ impl FnLower<'_, '_> {
             // Nullable elements: `(T | null)[]`'s pop is `T | null` (TyTable::intern), the
             // element itself.
             self.assign(Place::local(res), Rvalue::Use(Operand::Copy(p)));
+        } else if self.cx.void_or_nothing(elem) {
+            // `undefined` itself, like an array with no element left.
+            let v = self.wrap_some_value(Operand::Copy(p), elem, opt);
+            self.assign(Place::local(res), Rvalue::Use(v));
         } else {
             self.set_some(Place::local(res), ot, Operand::Copy(p));
         }

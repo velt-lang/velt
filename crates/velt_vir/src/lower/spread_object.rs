@@ -589,7 +589,12 @@ impl FnLower<'_, '_> {
     pub(super) fn some_of(&mut self, opt: TyId, v: Operand) -> Operand {
         match self.cx.ty(opt) {
             Ty::Ptr => v,
-            Ty::Bool => Operand::Const(crate::vir::Const::Bool(true), Ty::Bool),
+            Ty::Bool => {
+                let TyKind::Option(e, _) = self.cx.kind(opt) else {
+                    ice("a present flag of no option")
+                };
+                self.wrap_some_value(v, e, opt)
+            }
             Ty::Agg(a) => self.rvalue_temp(
                 Ty::Agg(a),
                 Rvalue::Aggregate(

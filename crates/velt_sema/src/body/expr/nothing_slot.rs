@@ -8,7 +8,7 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
-use super::matching::nothing_lit;
+use super::three_state::nothing_lit;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, AdtKind, Nothing, TyId, TyKind};
 

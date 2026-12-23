@@ -5,8 +5,8 @@
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::operand::proj;
-use super::{cint, ice, unit, FnLower, VtableKey};
-use crate::vir::{Const, Operand, Place, Proj, Rvalue, Stmt, Ty};
+use super::{cint, ice, unit, Cx, FnLower, VtableKey};
+use crate::vir::{self, Const, Operand, Place, Proj, Rvalue, Stmt, Ty};
 
 /// Where a literal is and what it says of the objects it is made from (`AdtLit::spread`).
 pub(super) type LitAt<'e> = (velt_common::Span, Option<&'e hir::spread_lit::SpreadLit>);
@@ -376,9 +376,25 @@ impl FnLower<'_, '_> {
                 Some(o) => o,
                 None => self.own_value(v, ty),
             },
-            Ty::Bool => Operand::Const(Const::Bool(true), Ty::Bool),
+            Ty::Bool => {
+                let nothing = self.void_wrapped(it, ty);
+                Operand::Const(Const::Bool(!nothing), Ty::Bool)
+            }
+            // `void | null` into `void | null | undefined`: there exactly when it is `null`.
+            _ if matches!(self.cx.kind(it), TyKind::Option(p, _) if self.void_wrapped(p, ty)) => {
+                let some = self.rvalue_temp(Ty::Bool, Rvalue::Use(v.clone()));
+                let null = self.rvalue_temp(Ty::Bool, Rvalue::Unary(vir::UnOp::Not, some));
+                self.build_agg(ty, vec![null, v])
+            }
             _ => self.build_agg(ty, vec![Operand::Const(Const::Bool(true), Ty::Bool), v]),
         }
+    }
+
+    /// Is a present value of type `it` the nothing of the option `ty`: the one value of `void`
+    /// is `undefined`?
+    fn void_wrapped(&mut self, it: TyId, ty: TyId) -> bool {
+        matches!(self.cx.kind(it), TyKind::Unit)
+            && matches!(self.cx.kind(ty), TyKind::Option(_, n) if n.has_undefined())
     }
 
     /// Concrete value → interface value `{ data, vtable }`. Class objects and boxed values are
@@ -583,5 +599,16 @@ impl FnLower<'_, '_> {
     /// Fill `len` (u64) bytes at pointer `dst` with `byte` (u8).
     pub(super) fn mem_set(&mut self, dst: Operand, byte: Operand, len: Operand) {
         self.push_stmt(Stmt::MemSet { dst, byte, len });
+    }
+}
+
+impl Cx<'_> {
+    /// Is `t` `void`, or an option of it (`void | null`)? The option of a `T | undefined` at
+    /// such a `T` has its nothing for the `void` (`wrap_some_value`).
+    pub(super) fn void_or_nothing(&mut self, t: TyId) -> bool {
+        match self.kind(t) {
+            TyKind::Option(p, _) => matches!(self.kind(p), TyKind::Unit),
+            k => matches!(k, TyKind::Unit),
+        }
     }
 }

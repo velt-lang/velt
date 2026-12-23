@@ -126,6 +126,8 @@ impl FnCx<'_, '_> {
             TyKind::Int(_) => Test::Int,
             TyKind::Float(_) => Test::Float,
             TyKind::Str => Test::Str,
+            // `void | undefined`: `undefined` either way.
+            TyKind::Option(p, _) if *p == self.cx.ty.unit => Test::Const(false),
             TyKind::Option(p, _) => Test::Option(*p),
             TyKind::Adt(d, _) => {
                 let d = *d;
@@ -406,7 +408,10 @@ impl FnCx<'_, '_> {
             let r = self.scoped(&facts, |s| s.cond(rhs));
             return self.logic_op(is_and, l, r, span);
         }
-        let l = renullable_object(self, l);
+        let l = match self.cx.ty.opt_payload(l.ty) == Some(self.cx.ty.unit) {
+            true => self.void_as_undefined(l),
+            false => renullable_object(self, l),
+        };
         if self.cx.ty.core(l.ty) == Some(self.cx.ty.never) {
             // `r` is always `null` or `undefined` (a variable holding a `void` result): `r || x`
             // is `x`, after `r`, and `r && x` is `r`.
