@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
+use crate::changed_first::write_nextest_config;
 use crate::doctests;
 use crate::golden_archive::{self, Manifest, MANIFEST};
 use crate::graph::Graph;
@@ -487,6 +488,10 @@ impl Gate<'_> {
             if std::env::var_os("CI").is_some() {
                 let profile = junit::ci_profile(std::env::var("VELT_NEXTEST_PROFILE").ok())?;
                 c.args(["--profile", profile]);
+                let target = target_dir(self.root);
+                if let Some(file) = write_nextest_config(self.root, &target, profile)? {
+                    c.args(["--config-file", &file]);
+                }
                 junit = Some(target_dir(self.root).join(format!("nextest/{profile}/junit.xml")));
             }
             c
