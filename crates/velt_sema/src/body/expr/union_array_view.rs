@@ -96,6 +96,47 @@ impl FnCx<'_, '_> {
         })
     }
 
+    /// `x.length` of a union whose members, those narrowing leaves, are strings, arrays and
+    /// tuples (`string | readonly number[]`): the length of the member it holds. `Err` gives
+    /// `obj` back otherwise.
+    pub(super) fn text_or_array_length(
+        &mut self,
+        obj: hir::Expr,
+        prop: &ast::Ident,
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let Some(members) = self.cx.union_members(obj.ty) else {
+            return Err(obj);
+        };
+        let live = self.narrowed_variants(&obj);
+        let sized = |s: &mut Self, m: TyId| {
+            let m = s.cx.widened(m);
+            s.has_length(m) || matches!(s.cx.ty.kind(m), TyKind::Tuple(_))
+        };
+        let all = (members.iter().enumerate())
+            .filter(|(i, _)| live.as_ref().is_none_or(|l| l.contains(&(*i as u32))))
+            .all(|(_, &m)| sized(self, m));
+        if !all || self.cx.union_view(obj.ty).is_some() {
+            return Err(obj);
+        }
+        if !is_place(&obj) {
+            // A temporary (`parts().length`, a value narrowed to some members) is held while its
+            // length is read, and dropped after it.
+            return Ok(self.with_temp("<sized>", obj, span, span, |s, held| {
+                let read = s.expr(held, None, Want::Borrow);
+                match s.text_or_array_length(read, prop, span) {
+                    Ok(n) => n,
+                    Err(_) => s.error_expr(span),
+                }
+            }));
+        }
+        let f64_ = self.cx.ty.f64;
+        self.map_members_in(obj, f64_, live, &mut |s, v| {
+            let n = s.member_of(v, prop, Want::Borrow, span);
+            s.try_coerce(n, f64_).ok()
+        })
+    }
+
     /// `xs[i]` of such a union (a place, read): the element of the member's own array, as the
     /// union of the element types; the index is evaluated once, before the match. `Err` gives
     /// `obj` back otherwise.

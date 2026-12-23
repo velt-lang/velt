@@ -1,0 +1,103 @@
+class A {
+    v = 1;
+}
+class B extends A {
+    w = 2;
+}
+const any = (x) => x;
+function collect(names) {
+    let named = null;
+    for (const n of names) {
+        if (named === null) {
+            named = Object.create(null);
+        }
+        (named[n] ?? (named[n] = [])).push(1);
+    }
+    return named === null ? 0 : Object.keys(named).length;
+}
+function a() {
+    let n = null;
+    n = Object.create(null);
+    n["a"] = [1];
+    return n["a"].length;
+}
+function b() {
+    let x = null;
+    x = any(new A());
+    return x.v;
+}
+function c() {
+    let x;
+    x = any(new A());
+    return x.v;
+}
+function e() {
+    let x = null;
+    x = any("s");
+    return x.toUpperCase();
+}
+function f() {
+    let x = null;
+    if (x === null) {
+        x = any(new B());
+    }
+    return x.v;
+}
+class H {
+    p = null;
+    q;
+    go() {
+        this.p = any(new A());
+        this.q = any([1]);
+        return this.p.v + this.q.length;
+    }
+}
+function g() {
+    let x = null;
+    const s = () => {
+        x = any(new A());
+        return x.v;
+    };
+    return s();
+}
+function h() {
+    let x;
+    x = any(new A());
+    return x.v;
+}
+function i() {
+    let x = new A();
+    x = any(null);
+    return x === null ? "null" : "there";
+}
+function j(o) {
+    if (!o.p) {
+        o.p = Object.create(null);
+    }
+    o.p["z"] = [1, 2];
+    return o.p["z"].length;
+}
+async function k() {
+    let x = null;
+    x = (await Promise.resolve(any(new A())));
+    return x.v;
+}
+function l() {
+    let x = null;
+    x ??= any([1, 2]);
+    return x.length;
+}
+console.log(collect(["a", "b", "a"]), a(), b(), c(), e(), f(), new H().go(), g(), h(), i(), j({ p: null }), l());
+k().then((v) => console.log(v));
+function union(k) {
+    let u = null;
+    u = any(k ? "s" : 2);
+    const n = u;
+    let three;
+    three = any(k ? "t" : null);
+    const m = three;
+    let whole = 5;
+    whole = "7";
+    return `${n} ${m} ${typeof whole === "number" ? "number" : whole.length}`;
+}
+console.log(union(0), union(1));

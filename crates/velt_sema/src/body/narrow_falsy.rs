@@ -62,6 +62,9 @@ impl FnCx<'_, '_> {
     /// `h`, a union value known to be truthy (`truthy`) or falsy, as the union of the members
     /// it can then be (one member: that member's type). `h` itself when nothing is ruled out.
     pub(super) fn narrow_operand(&mut self, h: hir::Expr, truthy: bool) -> hir::Expr {
+        if let (Some(core), false) = (self.cx.ty.core(h.ty), truthy) {
+            return self.narrow_falsy_option(h, core);
+        }
         let Some(keep) = self.truthy_members(h.ty, truthy) else {
             return h;
         };
@@ -76,6 +79,18 @@ impl FnCx<'_, '_> {
             s.try_coerce(value, target).ok()
         })
         .unwrap_or(back)
+    }
+
+    /// `h`, a falsy value of a union `core` or a nothing, as the members and nothings it can be.
+    fn narrow_falsy_option(&mut self, h: hir::Expr, core: TyId) -> hir::Expr {
+        let Some(keep) = self.truthy_members(core, false) else {
+            return h;
+        };
+        let members = self.cx.union_members(core).unwrap_or_default();
+        let kept: Vec<TyId> = keep.iter().map(|v| members[*v as usize]).collect();
+        let nothing = self.cx.ty.nothing_of(h.ty);
+        let target = self.cx.union_with(&kept, nothing, h.span);
+        self.by_state(h.clone(), target, Some(&keep)).unwrap_or(h)
     }
 
     /// Is `t` a literal type of a falsy value (`""`, `0`, `-0`, `NaN`, `false`)?

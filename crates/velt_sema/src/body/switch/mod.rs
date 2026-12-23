@@ -110,8 +110,9 @@ impl FnCx<'_, '_> {
             self.restore_narrowing(&before);
             // Reached from the `switch` or by falling through: what holds on both ways in
             // (`case 1: x = null;` falling into `case 2:` undoes the narrowing of `x` there).
-            if let Some(st) = fell.take() {
-                self.meet_narrowing(&st);
+            let through = fell.take();
+            if let Some(st) = &through {
+                self.meet_narrowing(st);
             }
             let mut reach: Vec<usize> = match &sel {
                 Some(sel) => sel.touched.clone(),
@@ -120,7 +121,7 @@ impl FnCx<'_, '_> {
                     .collect(),
             };
             let fell_in = incoming.take().filter(|v| !v.is_empty());
-            let entered = fell_in.is_none();
+            let entered = fell_in.is_none() && through.is_none();
             reach.extend(fell_in.unwrap_or_default());
             self.push_scope_until(c.span.hi);
             for f in self.slot_facts(s, &reach) {
@@ -192,7 +193,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `case "string":` on `typeof x` with `x` a `T | string`, entered only from the `switch`:
-    /// `x` reads as a `string` (`typeof_view`).
+    /// `x` reads as a `string` (`typeof_view`), as an `unknown` does after the test.
     fn typeof_case_view(&mut self, s: &Scrut, test: Option<&ast::Expr>) {
         let (ScrutKind::TypeOf, Some(l)) = (&s.kind, s.local) else {
             return;
@@ -200,10 +201,15 @@ impl FnCx<'_, '_> {
         let Some(ast::ExprKind::Lit(ast::Lit::Str(tag))) = test.map(|t| &t.kind) else {
             return;
         };
+        let ty = self.local_ty(l);
+        if self.cx.dynamic(ty).is_some() {
+            let facts = self.dynamic_tag_facts(l, tag);
+            facts.iter().for_each(|f| self.narrow(f));
+            return;
+        }
         let Some(vs) = self.allowed_members(l) else {
             return;
         };
-        let ty = self.local_ty(l);
         let u = self.cx.ty.core(ty).unwrap_or(ty);
         if let Some(f) = self.typeof_view(l, u, &vs, tag) {
             self.narrow(&f);
