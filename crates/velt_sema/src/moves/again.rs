@@ -6,8 +6,9 @@
 //! again and again, and each level would double the work. A walk that reports nothing only turns
 //! the state it starts in into the state after it, and adds to the states in which the enclosing
 //! loops and `try`s are left; both are remembered here and applied again when the statement is
-//! reached in the same state. (The operands taken around a statement, `Moves::taken`, are the same
-//! each time it is reached: they are those before it in the expression it stands in.)
+//! reached in the same state. (The operands taken around a statement, `Moves::taken`, and the `for`
+//! loops around it, `Moves::heads`, are the same each time it is reached: they are those of the
+//! place it stands at.)
 
 use super::state::{join, Flow, State};
 use super::tries::Exit;
@@ -21,7 +22,6 @@ const KEPT: usize = 8;
 /// What one silent walk of a statement did.
 pub(super) struct Walked {
     entry: State,
-    in_step: bool,
     /// How many variables were known to live in a cell: more of them change what a use does.
     boxed: usize,
     after: Flow,
@@ -52,11 +52,10 @@ impl Moves<'_> {
         // A statement of the function being checked: it stays where it is meanwhile.
         let at = std::ptr::from_ref(s) as usize;
         let boxed = self.boxed.len();
-        let known = self.walked.get(&at).and_then(|ws| {
-            let same =
-                |w: &&Walked| w.boxed == boxed && w.in_step == self.in_step && w.entry == entry;
-            ws.iter().rev().find(same)
-        });
+        let known = self
+            .walked
+            .get(&at)
+            .and_then(|ws| (ws.iter().rev()).find(|w| w.boxed == boxed && w.entry == entry));
         if let Some(w) = known {
             *st = w.after.clone();
             let left = w.left.clone();
@@ -77,7 +76,6 @@ impl Moves<'_> {
         }
         ws.push(Walked {
             entry,
-            in_step: self.in_step,
             boxed,
             after: st.clone(),
             left,

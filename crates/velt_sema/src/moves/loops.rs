@@ -24,10 +24,15 @@ struct LoopParts<'a> {
     binding: Option<&'a Pat>,
     body: &'a Block,
     step: Option<&'a Expr>,
+    /// The variables its `for (let …)` head declares.
+    own: Vec<usize>,
 }
 
 impl Moves<'_> {
     pub(super) fn loop_stmt(&mut self, s: &Stmt, st: &mut Flow) {
+        let head = self.heads.last().filter(|h| h.span == s.span);
+        let own: Vec<usize> =
+            head.map_or(vec![], |h| h.lets.iter().map(|l| l.0 as usize).collect());
         let parts = match &s.kind {
             StmtKind::While {
                 label,
@@ -41,6 +46,7 @@ impl Moves<'_> {
                 binding: None,
                 body,
                 step: step.as_ref(),
+                own,
             },
             StmtKind::ForOf {
                 label,
@@ -57,10 +63,12 @@ impl Moves<'_> {
                     binding: Some(binding),
                     body,
                     step: None,
+                    own,
                 }
             }
             _ => unreachable!("ICE: loop_stmt on a non-loop"),
         };
+        self.next_iteration(&parts, st);
         let entry = st.take();
         let saved = self.report;
         self.report = false;
@@ -76,6 +84,18 @@ impl Moves<'_> {
         self.report = saved;
         let (exit, _) = self.loop_iter(&parts, head);
         *st = exit;
+    }
+
+    /// The loop's own variables are new ones from here on, with the values the old ones have: a
+    /// closure keeps the old ones, which nothing assigns any more but such a closure.
+    fn next_iteration(&mut self, p: &LoopParts, st: &mut Flow) {
+        let Some(s) = st else { return };
+        for &i in &p.own {
+            if self.watch_cell(s, i, false) {
+                s.clear(i);
+            }
+            s.forget_captured(i);
+        }
     }
 
     /// One pass over the loop from `head`; returns (state after the loop, state at the back edge).
@@ -101,10 +121,9 @@ impl Moves<'_> {
         self.scope(declared, &mut s, |m, s| m.block(p.body, s));
         let conts = self.loops.last_mut().expect("ICE: loop stack").conts.take();
         let mut s = join(s, conts);
+        self.next_iteration(p, &mut s);
         if let Some(step) = p.step {
-            let saved = std::mem::replace(&mut self.in_step, true);
             self.expr(step, &mut s);
-            self.in_step = saved;
         }
         let lf = self.loops.pop().expect("ICE: loop stack");
         (join(cond_exit, lf.breaks), s)
