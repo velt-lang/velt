@@ -242,21 +242,26 @@ fn unread_elsewhere(cx: &mut Ctx, mut skipped: FxHashSet<DefId>) -> FxHashSet<De
     skipped
 }
 
-/// A module's imports in source order: specifier, path, whether the import evaluates the module.
+/// A module's imports in evaluation order: specifier, path, whether the import evaluates the
+/// module.
 pub(crate) type Imports<'a> = Vec<(&'a str, &'a str, bool)>;
 
-/// Module `m`'s imports in source order: specifier, path, and whether the import evaluates the
-/// module ([`evaluates`]). A stub of a std module (`units::disk`: no items, no imports of its own)
-/// has those std's unit had (`Ctx::unit_imports`).
+/// Module `m`'s imports in evaluation order: specifier, path, and whether the import evaluates the
+/// module ([`evaluates`]). First its JSX runtime, whose import TypeScript writes above the module's
+/// own; then those in source order. A stub of a std module (`units::disk`: no items, no imports of
+/// its own) has those std's unit had (`Ctx::unit_imports`).
 pub(crate) fn module_imports<'a>(cx: &'a Ctx, m: usize) -> Imports<'a> {
     let module = &cx.modules[m];
     match cx.unit_imports.get(m) {
         Some(unit) if module.is_std && module.imports.is_empty() && !unit.is_empty() => {
             unit.clone()
         }
-        _ => (module.imports.iter())
-            .map(|(spec, path)| (spec.as_str(), path.as_str(), evaluates(module, spec)))
-            .collect(),
+        _ => {
+            let runtime = module.jsx_runtime.as_deref().map(|path| (path, path, true));
+            let own = (module.imports.iter())
+                .map(|(spec, path)| (spec.as_str(), path.as_str(), evaluates(module, spec)));
+            runtime.into_iter().chain(own).collect()
+        }
     }
 }
 

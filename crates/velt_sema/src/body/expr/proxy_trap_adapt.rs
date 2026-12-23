@@ -31,7 +31,8 @@ impl FnCx<'_, '_> {
             return None;
         };
         let promise = matches!(self.cx.ty.kind(ret), TyKind::Promise(..));
-        if f != never || e == never || promise {
+        // One written without `throws` takes the error instead: its errors are inferred.
+        if f != never || e == never || promise || self.cx.infers_any_error(to) {
             return None;
         }
         self.only_trap_errors(e).then_some(e)
@@ -43,6 +44,20 @@ impl FnCx<'_, '_> {
         if self.cx.fn_sites.seeds.proxy_fields_off || !self.program_has_traps() {
             return false;
         }
+        let traps = self.trap_errors();
+        traps.is_some() && self.cx.error_outside(traps, Some(e)).is_none()
+    }
+
+    /// Does the error type `t` a closure is checked against hold what the `get` and `set` traps
+    /// throw, as one inferred from what is stored into the function type does once a check
+    /// before found it?
+    pub(super) fn allows_trap_errors(&mut self, t: TyId) -> bool {
+        let traps = self.trap_errors();
+        traps.is_some() && self.cx.error_outside(Some(t), traps).is_none()
+    }
+
+    /// What the program's `get` and `set` traps throw, as known now.
+    fn trap_errors(&mut self) -> Option<TyId> {
         let mut traps = None;
         for i in [hir::Intrinsic::AnyGet, hir::Intrinsic::AnySet] {
             if let Some(m) = self.proxy_trap_method(i) {
@@ -50,16 +65,22 @@ impl FnCx<'_, '_> {
                 traps = self.cx.join_errors(traps, t);
             }
         }
-        traps.is_some() && self.cx.error_outside(traps, Some(e)).is_none()
+        traps
     }
 
     /// A closure whose error type is the expected function type's (`declared`), which allows
     /// none, and whose body (`frame`) throws only a trap's errors: a wrapper arrow
     /// `(a, b) => byRank(a, b)` passed as a comparator. Typed by what its body throws instead,
     /// so that its conversion to the expected type goes through the adapter
-    /// ([`Self::adapt_trap_uncaught`]). Any other closure keeps the expected type's.
-    pub(super) fn trap_only_closure(&mut self, declared: Option<TyId>, frame: &Frame) -> bool {
-        if declared != Some(self.cx.ty.never) {
+    /// ([`Self::adapt_trap_uncaught`]). Any other closure keeps the expected type's, and so does
+    /// one checked against a type `exp` written without `throws`, which takes the errors.
+    pub(super) fn trap_only_closure(
+        &mut self,
+        declared: Option<TyId>,
+        exp: Option<TyId>,
+        frame: &Frame,
+    ) -> bool {
+        if declared != Some(self.cx.ty.never) || exp.is_some_and(|t| self.cx.infers_any_error(t)) {
             return false;
         }
         match self.body_error_now(frame) {

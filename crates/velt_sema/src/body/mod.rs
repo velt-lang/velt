@@ -40,6 +40,7 @@ pub(crate) mod any_fallback;
 mod any_loops;
 mod any_take;
 mod arrow_scans;
+mod asked_guards;
 mod assign_ends;
 mod assign_narrow;
 pub(crate) mod assigned;
@@ -78,6 +79,7 @@ mod gated;
 mod generated_bodies;
 mod generators;
 mod global_narrow;
+mod guard_consts;
 mod index_keys;
 mod inline_markers;
 pub(crate) mod iter_helpers;
@@ -113,6 +115,7 @@ mod object_rest;
 mod param_patterns;
 mod pattern;
 mod pattern_defaults;
+mod pattern_tuples;
 pub(crate) mod places;
 mod predicate_covers;
 mod predicate_unrelated;
@@ -489,6 +492,9 @@ pub(crate) struct FnCx<'a, 'm> {
     pub raw_read: Option<Span>,
     /// The `for` loops whose start value tells nothing of their variables (`for_start`).
     pub widened_loops: rustc_hash::FxHashSet<Span>,
+    /// The array elements that did not fit the type the first one gave, with that type
+    /// (`mixed_elem`).
+    pub checked_alone: rustc_hash::FxHashSet<(Span, TyId)>,
     /// The optional chain being checked may give `undefined` for a view of a nothing in a slot
     /// whose type has none (`nothing_slot.rs`): its value is expected where `undefined` fits.
     pub chain_nothing: bool,
@@ -735,6 +741,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             refused_reads: vec![],
             raw_read: None,
             widened_loops: Default::default(),
+            checked_alone: Default::default(),
             chain_nothing: false,
             test_span: None,
             chain_span: None,

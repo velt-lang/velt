@@ -574,7 +574,10 @@ impl FnLower<'_, '_> {
         self.block_stmts(b);
         let t = self.vty(ty);
         let value = match &b.value {
-            Some(v) if t != Ty::Unit => Some(self.consume(v)),
+            Some(v) if t != Ty::Unit => {
+                self.note_block_share(v);
+                Some(self.consume(v))
+            }
             Some(v) => {
                 self.expr_stmt(v);
                 None
@@ -592,6 +595,22 @@ impl FnLower<'_, '_> {
         self.pop_scope();
         let ty = self.sub(ty);
         self.owned_result(res, ty)
+    }
+
+    /// The value `v` of a block, read out of a field, an element or a module variable
+    /// (`xs[i] ??= v` as a value), is a second name for what the place holds. A type with nothing
+    /// to drop is copied without a share, so it is noted here (`N | null` with `N = { n: number }`
+    /// is one counted object where the program compares it, #5602).
+    fn note_block_share(&mut self, v: &hir::Expr) {
+        use hir::ExprKind as K;
+        let mut p = v;
+        while let K::UnwrapSome(x, _) | K::UnwrapVariant { expr: x, .. } = &p.kind {
+            p = x;
+        }
+        if matches!(p.kind, K::Field { .. } | K::Index { .. } | K::Global(_)) {
+            let ty = self.sub(v.ty);
+            self.cx.note_share(ty);
+        }
     }
 
     /// A join/result temp: registered for dropping in the enclosing scope if it owns resources.
