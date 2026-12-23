@@ -97,3 +97,30 @@ async function pair(x, y) {
 }
 pair("x", "y").then((s)=>console.log(s));
 Promise.resolve(3).then(label).then((v)=>console.log(v));
+const tagged = label;
+class First {
+    tag = tagged("init");
+    got;
+    constructor(x, y = tagged("default")){
+        this.got = String(x) + y;
+    }
+}
+class Second extends First {
+    more = tagged("more");
+}
+class Third extends First {
+    own = tagged("own");
+    constructor(x){
+        super(x);
+        this.own += String(x);
+    }
+}
+function made(x) {
+    const all = [
+        new First(x),
+        new Second(x),
+        new Third(x)
+    ];
+    return all.map((f)=>f.tag + f.got).join() + new Second(x).more + new Third(x).own;
+}
+console.log(made("c"));

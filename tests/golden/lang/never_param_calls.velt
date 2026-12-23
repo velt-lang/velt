@@ -125,3 +125,33 @@ async function pair(x: never, y: never): Promise<string> {
 Promise.resolve(3)
   .then(label as unknown as (x: number) => string)
   .then((v) => console.log(v));
+
+// Field initializers run before the constructor's body, and may call another such function.
+const tagged: any = label;
+
+class First {
+  tag: string = tagged("init");
+  got: string;
+  constructor(x: never, y: string = tagged("default")) {
+    this.got = String(x) + y;
+  }
+}
+
+class Second extends First {
+  more: string = tagged("more");
+}
+
+class Third extends First {
+  own: string = tagged("own");
+  constructor(x: never) {
+    super(x);
+    this.own += String(x);
+  }
+}
+
+function made(x: never): string {
+  const all = [new First(x), new Second(x), new Third(x)];
+  return all.map((f) => f.tag + f.got).join() + new Second(x).more + new Third(x).own;
+}
+
+console.log((made as any)("c"));

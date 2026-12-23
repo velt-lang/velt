@@ -103,6 +103,24 @@ impl FnLower<'_, '_> {
         true
     }
 
+    /// Lower the first of a body's `stmts`, which take what its call kept for its parameters, and
+    /// give their number: before a class's field initializers, which may call another such function.
+    pub(super) fn never_params_taken(&mut self, stmts: &[hir::Stmt]) -> usize {
+        let hook = velt_common::std_hook!(never_arg);
+        let Some(hook) = self.cx.std_hook_if_loaded(hook) else {
+            return 0;
+        };
+        let takes = |s: &hir::Stmt| {
+            matches!(&s.kind, hir::StmtKind::Let { init: Some(e), .. }
+                if matches!(e.kind, hir::ExprKind::Call { callee: hir::Callee::Def(d, _), .. } if d == hook))
+        };
+        let n = stmts.iter().take_while(|s| takes(s)).count();
+        for s in &stmts[..n] {
+            self.stmt(s);
+        }
+        n
+    }
+
     /// Keep the values `kept` for the function called next, which takes them.
     pub(super) fn keep_never(&mut self, kept: Vec<Place>) {
         let hook = velt_common::std_hook!(never_pass);
