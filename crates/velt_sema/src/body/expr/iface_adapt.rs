@@ -437,6 +437,7 @@ impl FnCx<'_, '_> {
                 type_args,
                 fields: vec![h],
                 converted: hir::Conversion::No,
+                spread: None,
             },
             ty,
             span,

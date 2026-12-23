@@ -205,20 +205,34 @@ export function anyJoinNone(v: any, at: string): any {
   return v.join();
 }
 
-/** `anyJoin` with the arrays being joined around it in `seen`. */
+/**
+ * `anyJoin` with the arrays being joined around it in `seen`, which `v` is added to when it holds
+ * an array itself.
+ */
 export function anyJoinSeen(v: any, sep: string, seen: any[], at: string): string {
-  seen.push(v);
   let out = "";
   let first = true;
+  let nested = false;
   for (const x of v) {
     if (!first) {
       out += sep;
     }
     first = false;
+    if (typeof x === "string") {
+      // The usual element: its own text is appended, not a new string of it. (`out += x` would
+      // ask for the text of an `any`.)
+      const text: string = x as string;
+      out += text;
+      continue;
+    }
     if (x === null || x === undefined) {
       continue;
     }
     if (Array.isArray(x)) {
+      if (!nested) {
+        nested = true;
+        seen.push(v);
+      }
       if (!seen.includes(x)) {
         out += anyJoinSeen(x, ",", seen, at);
       }
@@ -230,7 +244,9 @@ export function anyJoinSeen(v: any, sep: string, seen: any[], at: string): strin
     }
     out += String(x);
   }
-  seen.pop();
+  if (nested) {
+    seen.pop();
+  }
   return out;
 }
 
