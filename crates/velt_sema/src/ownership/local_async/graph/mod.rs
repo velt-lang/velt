@@ -22,14 +22,14 @@ use velt_common::Span;
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo};
 use crate::hir::{
-    Block, Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, Stmt, StmtKind as S,
-    TyId,
+    Block, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, Stmt, StmtKind as S, TyId,
 };
 
 mod bind;
 mod call;
 mod dynamic;
 mod fields;
+mod spawned;
 mod untyped;
 mod wire;
 
@@ -108,6 +108,8 @@ pub(super) struct Graph {
     pub srcs: Vec<Vec<(usize, Site)>>,
     /// Per node: may it hold a value of unknown origin?
     pub unknown: Vec<bool>,
+    /// The variables of the `catch` clauses: each holds what the program threw.
+    pub caught: rustc_hash::FxHashSet<usize>,
     /// Per node: the types of the values of unknown origin flowing into it, as written where
     /// they flow in (a generic parameter's node gets its callers' concrete types).
     pub inflows: Vec<Vec<(TyId, Site)>>,
@@ -448,6 +450,7 @@ impl Walk<'_, '_> {
                         let n = self.local(*l);
                         self.g.unknown[n] = true;
                         self.g.opaque[n] = true;
+                        self.g.caught.insert(n);
                     }
                     self.block(b, To::Drop);
                 }
@@ -743,58 +746,5 @@ impl Walk<'_, '_> {
             self.value(a, sink);
         }
         self.unknown(e, to);
-    }
-
-    /// The operand of `spawn`: what goes to the new task. A promise that already started
-    /// stays on its task, so only a call made here, or a task body, sends anything.
-    fn spawned(&mut self, p: &Expr, why: Option<Why>) {
-        let cross = To::Flag(CROSSES, why);
-        match &p.kind {
-            E::If { cond, then, els } => {
-                self.value(cond, To::Drop);
-                self.spawned(then, why);
-                self.spawned(els, why);
-            }
-            E::Block(b) if b.stmts.is_empty() && b.value.is_some() => {
-                if let Some(v) = &b.value {
-                    self.spawned(v, why);
-                }
-            }
-            E::Closure(_) => self.value(p, cross),
-            E::Call {
-                callee: Callee::Def(g, _),
-                args,
-            } => {
-                for a in args {
-                    self.value(a, cross);
-                }
-                // Its function runs on the new task.
-                self.g.spawned_calls.push(*g);
-                // The task's result comes back to whoever awaits its handle on another task.
-                if matches!(&self.cx.defs[g.0 as usize], Some(Def::Fn(_))) {
-                    let n = self.ret_node(*g);
-                    self.connect(n, To::Flag(CROSSES, why.map(Why::entered)));
-                }
-                self.value(p, To::Drop);
-            }
-            E::Call {
-                callee: Callee::Indirect(f),
-                args,
-            } => {
-                self.value(f, cross);
-                for a in args {
-                    self.value(a, cross);
-                }
-            }
-            E::Call {
-                callee: Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. },
-                args,
-            } => {
-                for a in args {
-                    self.value(a, cross);
-                }
-            }
-            _ => self.value(p, To::Drop),
-        }
     }
 }
