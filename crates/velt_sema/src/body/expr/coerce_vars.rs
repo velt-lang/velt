@@ -48,6 +48,42 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// The variants the union value `h` can hold, if narrowed ([`Self::narrowed_variants`]), as
+    /// numbers of the members of its type: typed as it is written ([`Self::coerce_as_written`],
+    /// [`Self::without_trap_vars`]), a union has fewer members than the variable the narrowing is
+    /// of, without its error-set variables, so they have other numbers.
+    pub(super) fn typed_variants(&mut self, h: &hir::Expr) -> Option<Vec<u32>> {
+        let live = self.narrowed_variants(h)?;
+        let mut e = h;
+        while let hir::ExprKind::UnwrapSome(base, _) = &e.kind {
+            e = base;
+        }
+        let hir::ExprKind::Local(l, _) = &e.kind else {
+            return Some(live);
+        };
+        let own = self.local_ty(*l);
+        let own = self.cx.ty.opt_payload(own).unwrap_or(own);
+        self.variants_as_written(live, own, h.ty)
+    }
+
+    /// The variants `live` of the union `own` as those of `ty`, which is `own` or `own` as it is
+    /// written.
+    fn variants_as_written(&mut self, live: Vec<u32>, own: TyId, ty: TyId) -> Option<Vec<u32>> {
+        if own == ty || !self.cx.mentions_err_var(own) || self.cx.mentions_err_var(ty) {
+            return Some(live);
+        }
+        let from = self.cx.union_members(own)?;
+        let to = self.cx.union_members(ty)?;
+        let mut out = vec![];
+        for v in live {
+            let m = self.cx.plain_type(*from.get(v as usize)?);
+            if let Some(k) = to.iter().position(|t| *t == m) {
+                out.push(k as u32);
+            }
+        }
+        Some(out)
+    }
+
     /// `c`, a value typed by an error-set variable alone and assumed empty (`e as Error` of a
     /// `then` handler's reason when the promise never rejects, #3924): a `never` value, as in a
     /// check without variables, not one of the type it converts to, which would be a read of
