@@ -255,7 +255,12 @@ impl Builder<'_, '_> {
             if let Some(l) = self.value(x).and_then(|v| v.to(ty)) {
                 return self.lit(l, e.span);
             }
-            if let Some(n) = self.wide_run(x) {
+            // As an `i32` a `number` from 2^31 on is the largest one, and a `u32` below 0. No buffer
+            // has 2^30 elements of 4 bytes, so `i + 2^30` stays under it.
+            let run = self.wide_run(x);
+            let fits =
+                |n: &Val| ty != Ty::I32 || self.line(&n.e).is_some_and(|l| l.plus <= 1 << 30);
+            if let Some(n) = run.filter(fits) {
                 return self.convert(ty, n, e.span);
             }
             // `xs.length as u32`. No other: a wider number may have more bits than it keeps.
