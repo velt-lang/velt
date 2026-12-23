@@ -159,6 +159,25 @@ impl Cx<'_> {
         self.facts.any_applies = true;
     }
 
+    /// Record that code looks for the instantiations of generic class `d` by their tables
+    /// (any_subclass.rs).
+    pub(in crate::lower) fn note_instances_asked(&mut self, d: DefId) {
+        self.facts.instances_asked.insert(d);
+    }
+
+    /// Fill `Boxing::class_instances` from the tables this pass built.
+    pub(super) fn close_class_instances(&mut self, next: &mut super::Boxing) {
+        if self.facts.instances_asked.is_empty() {
+            return;
+        }
+        let asked = &self.facts.instances_asked;
+        let built = (self.facts.vtable_types.iter().copied())
+            .filter(|&t| matches!(self.raw_kind(t), TyKind::Adt(d, _) if asked.contains(d)));
+        next.class_instances.extend(built);
+        next.class_instances.sort_by_key(|t| t.0);
+        next.class_instances.dedup();
+    }
+
     /// Record that the function of overload set type `t` is held as `any`.
     pub(in crate::lower) fn note_set_fn(&mut self, t: TyId) {
         self.facts.set_fns.insert(t);
