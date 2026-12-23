@@ -441,6 +441,20 @@ fn a_helper_is_known_while_compiling() {
         "x[i] = down(x[i]);",
     );
     assert!(got.contains("`down` calls itself"), "{got}");
+    let named = "function plain(x: f32, k: f32 = 2): f32 { return x * k; }\nconst half = plain;";
+    let arrow = |params: &str| format!("const half = ({params}): f32 => x;");
+    for before in [
+        &arrow("x: f32, k: f32 = 0.5"),
+        &arrow("x: f32, k?: f32"),
+        named,
+    ] {
+        for args in ["x[i]", "x[i], 2"] {
+            let got = err_in(before, &format!("x[i] = half({args});"));
+            let want = "that holds a function with a default or optional parameter";
+            assert!(got.contains(want), "{before}: {got}");
+            assert_eq!(got.matches("error:").count(), 1, "{got}");
+        }
+    }
 }
 
 #[test]

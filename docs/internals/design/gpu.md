@@ -298,8 +298,9 @@ The library uses `symbol`, never a name it guesses; `name` is Velt's, for messag
 
 A helper needs no mark and is printed because a marked function calls it. It may come from another
 module or package, of the same workspace or installed: packages are compiled from their source. It
-may be written as a `const` of a module, too: `const mix = (a: f32, b: f32, t: f32) => …`. A marked
-helper is also checked by itself, whether or not something calls it.
+may be written as a `const` of a module, too: `const mix = (a: f32, b: f32, t: f32) => …`. With a
+default or optional parameter it has to be a `function` for now. A marked helper is also checked by
+itself, whether or not something calls it.
 
 A helper that takes a `T[]` names a variable of the module, too, so it is printed once for each
 buffer, or combination of buffers, it is called with. Each copy has a tag of its own:

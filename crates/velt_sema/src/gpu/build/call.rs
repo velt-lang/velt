@@ -9,7 +9,7 @@ use crate::ctx::Item;
 use crate::defs::DefInfo;
 use crate::gpu::fold;
 use crate::gpu::ir::{BinOp, Expr, FuncId, Lit, StmtKind, Ty};
-use crate::hir::{self, Callee, Def, DefId, ExprKind as H, Intrinsic, TyId};
+use crate::hir::{self, Callee, Def, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
 
 /// A call that is checked and not yet made.
 enum Made {
@@ -58,6 +58,16 @@ impl Builder<'_, '_> {
             Callee::Intrinsic(i) => self.intrinsic(*i, args, e).map(Made::Value),
             _ if self.uses_bad(e) => Err(Reported),
             Callee::Indirect(f) => match self.constant_function(f) {
+                Some((d, _)) if args.iter().any(|a| self.may_be_left_out(a)) => {
+                    let full = self.cx.fn_info(d).name.clone();
+                    let name = self.fn_name(d, &full);
+                    let does = format!(
+                        "calls `{name}`, a `const` that holds a function with a default or optional parameter"
+                    );
+                    Err(self.refuse_with(&does, e.span, |d| {
+                        d.with_note("that can't be a helper yet: write it as a `function`")
+                    }))
+                }
                 Some((d, type_args)) => self.call_def(d, &type_args, args, e),
                 None => Err(self.refuse_with("calls a function value", e.span, |d| {
                     d.with_note(
@@ -71,6 +81,12 @@ impl Builder<'_, '_> {
                     e.span,
                 )),
         }
+    }
+
+    /// Is `a` passed to a parameter with a default value, or an optional one? A call of a function
+    /// value passes `undefined` for one it leaves out, a call by name the default itself.
+    fn may_be_left_out(&self, a: &hir::Expr) -> bool {
+        matches!(self.cx.ty.kind(a.ty), TyKind::Option(..))
     }
 
     /// The function that `f`, a constant of a module, holds: `const mix = (a: f32, b: f32) => …`.
