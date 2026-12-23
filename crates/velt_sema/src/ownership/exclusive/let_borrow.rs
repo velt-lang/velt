@@ -11,7 +11,7 @@
 use velt_common::{Diagnostic, Span};
 
 use crate::hir::{
-    Block, Callee, Def, DefId, Expr, ExprKind as E, LocalDef, PassMode, PatKind, Stmt,
+    Block, Callee, Def, DefId, Expr, ExprKind as E, LocalDef, PassMode, Pat, PatKind, Stmt,
     StmtKind as S, TyKind, UseMode,
 };
 use crate::visit::{self, VisitMut};
@@ -20,7 +20,7 @@ use super::intrinsic_code::{runs_program_code, Code};
 use super::iteration::contains;
 use super::stores::{primitive, Path, Stores};
 use super::this_alias;
-use super::uses::{inner_aliases, Access, Collector, Place, Proj, Use};
+use super::uses::{bind_aliases, inner_aliases, Access, Aliases, Collector, Place, Proj, Use};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Check every by-reference `const` in function body `body` (nested blocks included).
@@ -33,6 +33,7 @@ pub(super) fn check_body(
 ) {
     let mut v = Lets {
         col,
+        names: col.aliases.clone(),
         locals,
         shared,
         out,
@@ -44,6 +45,10 @@ pub(super) fn check_body(
 /// Visits every block of a body once: the statements of each are checked in `scan`.
 struct Lets<'c, 'a, 'm> {
     col: &'c Collector<'a, 'm>,
+    /// The names bound by reference so far, each with the place it refers to: a write through one
+    /// (`const t = this.t; const old = this.t.o; t.o = …`) is a write of that place. One that
+    /// became a share refers to a counted object, whose parts lowering shares.
+    names: Aliases,
     locals: &'c [LocalDef],
     /// Per local: is its value shared (`Ctx::is_shared_value`)?
     shared: &'c [bool],
@@ -55,8 +60,13 @@ impl Lets<'_, '_, '_> {
         for i in 0..b.stmts.len() {
             let (head, rest) = b.stmts.split_at_mut(i + 1);
             let mut value = b.value.as_deref_mut();
+            let col = Collector {
+                aliases: &self.names,
+                names: true,
+                ..*self.col
+            };
             super::pattern_borrow::mark_changed(
-                self.col,
+                &col,
                 self.locals,
                 self.shared,
                 &mut head[i],
@@ -64,13 +74,29 @@ impl Lets<'_, '_, '_> {
                 value.as_deref_mut(),
                 self.out,
             );
-            if let Some((d, by_value)) = check_let(self.col, self.locals, &mut head[i], rest, value)
-            {
+            if let Some((d, by_value)) = check_let(&col, self.locals, &mut head[i], rest, value) {
                 match share_binding(&mut head[i], self.shared, by_value) {
                     true => {}
                     false => self.out.push(d),
                 }
             }
+            if let S::LetPat { pat, init } = &head[i].kind {
+                self.bind(pat, init, false);
+            }
+        }
+    }
+
+    /// Add the names `pat` binds by reference into `value` (`element`: into each element of it).
+    fn bind(&mut self, pat: &Pat, value: &Expr, element: bool) {
+        let col = Collector {
+            aliases: &self.names,
+            ..*self.col
+        };
+        if let Some((mut place, _)) = col.place_of(value) {
+            if element {
+                place.proj.push(Proj::Index);
+            }
+            bind_aliases(&mut self.names, pat, &place, false);
         }
     }
 }
@@ -84,7 +110,16 @@ impl VisitMut for Lets<'_, '_, '_> {
                     self.scan(b);
                 }
             }
-            S::While { body, .. } | S::ForOf { body, .. } | S::Block(body) => self.scan(body),
+            S::ForOf {
+                binding,
+                iter,
+                body,
+                ..
+            } => {
+                self.bind(binding, iter, true);
+                self.scan(body);
+            }
+            S::While { body, .. } | S::Block(body) => self.scan(body),
             S::Try {
                 body,
                 catch,

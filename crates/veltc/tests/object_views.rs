@@ -5,6 +5,8 @@
 mod no_window;
 mod test_dir;
 
+use std::collections::BTreeSet;
+
 /// Conversions to the type of the cast that makes a view, which copy their objects.
 const OTHERS: &str = "interface Helper { isServer: boolean; ctx?: { url: string } }
 interface P { h: Helper }
@@ -120,20 +122,23 @@ fn a_refused_program_is_the_program_without_views() {
     }
 }
 
-/// The glue converting an `any` to the type `R` of the other conversions, in a program that
-/// makes a view elsewhere.
+/// The functions called by the glue converting an `any` to the type `R` of the other conversions,
+/// in a program that makes a view elsewhere, are those without views; the glue of the view's own
+/// type calls one more. The quick tests of the source's type may differ: beside a view more types
+/// are held as `any` (`"x" in e`), and an object of one keeps its other keys (#5360).
 #[test]
 fn other_conversions_are_those_of_a_program_without_views() {
-    let glue = |vir: &str| -> Vec<String> {
+    let glue = |vir: &str, of: fn(&str) -> bool| -> Vec<BTreeSet<String>> {
         vir.split("\nfn#")
             .filter(|f| {
                 let head = f.lines().next().unwrap_or("");
-                head.contains("_Ganyunbox_") && head.contains("x_3f") && !head.contains("isServer")
+                head.contains("_Ganyunbox_") && of(head)
             })
             .map(|f| {
-                let mut body = f.lines().skip(1).map(number_free).collect::<Vec<_>>();
-                body.retain(|l| !l.is_empty());
-                body.join("\n")
+                (f.lines().filter(|l| l.contains("call fn#")))
+                    .filter_map(|l| l.split("call fn#").nth(1)?.split([' ', '(']).nth(1))
+                    .map(str::to_owned)
+                    .collect()
             })
             .collect()
     };
@@ -142,9 +147,16 @@ fn other_conversions_are_those_of_a_program_without_views() {
         vir_of("object_view_sites", false),
     );
     assert!(with.contains("proxyView") && !without.contains("proxyView"));
-    let (with, without) = (glue(&with), glue(&without));
-    assert!(!with.is_empty(), "no conversion to `R`");
-    assert!(with == without, "a conversion to `R` differs beside a view");
+    let other = |head: &str| head.contains("x_3f") && !head.contains("isServer");
+    let calls = glue(&with, other);
+    assert!(calls.iter().any(|c| !c.is_empty()), "no conversion to `R`");
+    assert_eq!(
+        calls,
+        glue(&without, other),
+        "a conversion to `R` differs beside a view"
+    );
+    let viewed = |head: &str| head.contains("isServer");
+    assert_ne!(glue(&with, viewed), glue(&without, viewed));
 }
 
 /// Plain objects written as text beside a view (#4795): only a view goes through `any`, after a
@@ -197,9 +209,4 @@ fn plain_objects_beside_a_view_are_written_without_any() {
         called.iter().any(|c| c.contains("strPushText")),
         "{called:?}"
     );
-}
-
-/// `line` without the numbers of functions, which differ between programs.
-fn number_free(line: &str) -> String {
-    line.chars().filter(|c| !c.is_ascii_digit()).collect()
 }

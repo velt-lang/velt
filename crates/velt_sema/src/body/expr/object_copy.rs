@@ -112,6 +112,7 @@ impl FnCx<'_, '_> {
             type_args,
             fields: values,
             converted: hir::Conversion::Copy,
+            spread: None,
         };
         let lit = self.mk(lit, exp, span);
         if posts.is_empty() {

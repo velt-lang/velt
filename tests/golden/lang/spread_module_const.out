@@ -1,0 +1,20 @@
+a {"width":1,"bar":"b"}
+declared {"c":7,"b":6,"a":5}
+arrow {"c":7,"b":6,"a":5} {"c":1,"b":1,"a":2}
+block {"c":1,"b":8,"a":3}
+both {"c":7,"b":9,"a":5}
+after {"b":4,"c":3}
+between {"c":7,"b":6,"a":5}
+over {"bar":"b","width":5}
+nested {"c":0,"b":6,"a":5}
+later {"b":4,"a":2,"c":0}
+tagged {"tag":"y","id":1} {"tag":null,"id":1}
+switched {"tag":"x","id":1,"on":true,"level":2} {"tag":"x","id":1,"on":null,"level":3}
+untagged {"tag":"x","id":4}
+moved {"x":5,"y":2,"name":"q"}
+counted {"z":1,"y":5,"w":0}
+outside {"a":1,"mode":"off","c":3}
+captured {"c":3,"a":2,"b":0}
+class {"c":7,"b":6,"a":5} {"c":7,"b":6,"a":5} {"c":1,"b":2,"a":1}
+handler {"width":1,"bar":"a"}
+default {"c":1,"b":1,"a":3} {"c":7,"b":6,"a":5}{"b":4,"a":2,"c":3} {"c":7,"b":6,"a":5}

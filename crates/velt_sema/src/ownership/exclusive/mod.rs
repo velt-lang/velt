@@ -47,14 +47,17 @@ mod cursor_lets;
 mod cursor_params;
 mod elems_stay;
 mod groups;
-mod intrinsic_code;
+pub(crate) mod intrinsic_code;
 mod iteration;
+mod keeps;
+mod keeps_types;
 mod let_borrow;
 mod may_dispose;
 pub(super) use may_dispose::Disposes;
 mod method_setter;
 mod overlap;
 mod pattern_borrow;
+mod reads;
 mod runs_code;
 pub(crate) use runs_code::code_written;
 mod share_value_reads;
@@ -110,6 +113,7 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
     let stores = stores::param_stores(cx);
     let replaced = overlap::Replaced::of(cx, &stores);
     let disposes = Disposes::default();
+    let written = runs_code::borrowed_code_written(cx);
     let value_params = {
         let cx = &*cx;
         // In a check by units, std's code the program has (`lazy_std::walks`, made ready by
@@ -121,6 +125,7 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
         });
         crate::value_params::compute(fns, &let_borrow::Checking(cx))
     };
+    let captured = captured_names(cx, &fns, &value_params, &stores);
     for d in fns {
         if closures.is_none() && !cx.modules[cx.fn_info(d).module].is_std && as_value(cx, d) {
             closures = Some(Closures::of(cx));
@@ -141,7 +146,14 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
         // A constructor's `this` is a new object, which no param can be.
         let ctor = cx.fn_info(d).kind == FnKind::Ctor;
         let groups = alias_groups(cx, &f, !ctor, true);
-        let aliases = aliasing_params(cx, d, &f);
+        let mut aliases = aliasing_params(cx, d, &f);
+        aliases.extend(
+            captured
+                .get(&d)
+                .into_iter()
+                .flatten()
+                .map(|(l, p)| (*l, p.clone())),
+        );
         let held = crate::ownership::held_closures(cx, &f.body.block);
         let col = Collector {
             cx,
@@ -175,6 +187,7 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
             stores: &stores,
             replaced: &replaced,
             disposes: &disposes,
+            written: &written,
             soft: &soft,
             param_groups: &groups,
             errors: vec![],
@@ -201,6 +214,42 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
             share_capture(cx, c, outer, counted);
         }
     }
+}
+
+/// [`uses::captured_names`] of the closures of the program's functions.
+fn captured_names(
+    cx: &Ctx,
+    fns: &[DefId],
+    value_params: &crate::value_params::ValueParams,
+    stores: &stores::Stores,
+) -> FxHashMap<DefId, Aliases> {
+    let mut out = FxHashMap::default();
+    let by_ref = |c: &&Capture| matches!(c.mode, PassMode::Borrow | PassMode::BorrowMut);
+    let closure = |d: DefId| cx.fn_info(d).kind == FnKind::Closure;
+    let two = fns.iter().any(|&d| {
+        closure(d)
+            && matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if f.captures.iter().filter(by_ref).count() > 1)
+    });
+    if !two {
+        return out;
+    }
+    for &d in fns.iter().filter(|&&d| !closure(d)) {
+        let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+            continue;
+        };
+        let col = Collector {
+            cx,
+            locals: &f.body.locals,
+            aliases: &Aliases::default(),
+            held: &FxHashMap::default(),
+            value_params,
+            stores,
+            params: &FxHashMap::default(),
+            names: false,
+        };
+        uses::captured_names(&col, &f.body.block, &mut out);
+    }
+    out
 }
 
 /// Is `w`'s place inside an object that is an element of the array `u` is (`queue` and
@@ -282,6 +331,8 @@ struct Checker<'a, 'm> {
     replaced: &'a overlap::Replaced,
     /// Which types' drops may run code (`may_dispose`).
     disposes: &'a Disposes,
+    /// What code that changes what it only borrows may write (`overlap::share_written`).
+    written: &'a runs_code::CodeWritten,
     /// The declared params that may be the same value, each with the first ([`alias_groups`]).
     param_groups: &'a FxHashMap<LocalId, LocalId>,
     /// The function's soft moves (`FnInfo::soft_moves`).
@@ -380,6 +431,8 @@ impl Checker<'_, '_> {
             usize::from(held.is_some()),
             false,
         );
+        let first = usize::from(held.is_some());
+        overlap::share_written(&col, callee, new_of, args, &mut uses, first, self.written);
         if overlap::call_runs_code(self.cx, self.stores, callee, new_of, args) {
             let first = usize::from(held.is_some());
             overlap::share_overlapping(&col, args, &mut uses, first, self.replaced);

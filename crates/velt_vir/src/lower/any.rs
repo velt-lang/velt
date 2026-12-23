@@ -17,6 +17,7 @@
 //! | 14 | the await slot of a promise's table (any_await.rs), with the executor loaded |
 //! | 15 | `AnyDelete` (any_delete.rs), when the prelude deletes a property through `any` |
 //! | 18 | `AnyReflect` (any_reflect.rs), when the program reflects on `any` values (velt/reflect) |
+//! | 20 | `AnyMember` (extra_members.rs), when converted objects keep extra keys |
 //!
 //! Tables are built per concrete type and memoized, so two values of one type have the same
 //! table: a checked conversion compares one pointer.
@@ -528,7 +529,10 @@ impl FnLower<'_, '_> {
         if let Some(v) = self.any_to_borrowed(a, ty) {
             return v;
         }
-        let v = self.consume(a);
+        let v = match self.take_element(a, ty) {
+            Some(v) => v,
+            None => self.consume(a),
+        };
         if self.dead() {
             let vt = self.cx.ty(ty);
             return self.zero_value(vt);
@@ -553,6 +557,10 @@ impl FnLower<'_, '_> {
         }
         let fvt = self.cx.ty(from);
         let p = Place::local(self.copy_to_temp(v, fvt));
+        // `args[k] as T` of `push` and its like (std/lang/hooks/any_array_methods.velt).
+        if !self.user_body && matches!(self.cx.raw_kind(written), TyKind::Param(_)) {
+            self.stop_unless_nothing(&p, from, ty);
+        }
         let r = match self.cx.view_site(a.span) {
             true => self.any_unbox_view(&p, from, ty),
             false => self.any_unbox(&p, from, ty),

@@ -274,6 +274,7 @@ impl FnCx<'_, '_> {
             .iter()
             .find(|&&(p, a, _)| self.slot_param(p) == Some(k) && !self.constraint_holds(a, bound));
         let (t, span) = at.map_or((t, span), |&(_, a, s)| (a, s));
+        self.cx.ask_literals(bound, t, span);
         let tn = self.cx.display(t);
         let bn = self.cx.display(bound);
         self.cx.error(
