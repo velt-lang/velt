@@ -427,12 +427,13 @@ impl FnLower<'_, '_> {
     }
 
     /// The vtable of the class object `obj` of the proxiable class `cls` for a virtual call: a
-    /// proxy's comes from its target (an instance of the class, or a `TypeError`).
-    pub(super) fn proxy_obj_vtable(&mut self, obj: Operand, cls: TyId) -> Operand {
+    /// proxy's comes from its target (an instance of the class, or a `TypeError`). `member`: the method.
+    pub(super) fn proxy_obj_vtable(&mut self, obj: Operand, cls: TyId, member: &str) -> Operand {
         let out = self.temp(Ty::Ptr);
         self.proxy_split(
             &obj,
             |lw, u| {
+                lw.view_call_error(&u, member, false);
                 let pty = lw.cx.proxy_class_ty();
                 let any = lw.cx.any_ty();
                 let target = lw.proxy_hot_place(&u, pty, 0);
@@ -539,7 +540,9 @@ impl FnLower<'_, '_> {
     /// `get(target, "m", proxy)` first), which needs method values as `any`: a `TypeError`
     /// until then rather than a call that skips the trap. Without a `get` trap the method
     /// runs with `this` the proxy, as in JavaScript.
-    pub(super) fn proxy_method_check(&mut self, recv: &Operand) {
+    /// The view of a nothing (`null!`) has no member `name` (`setting`: to write): Node's
+    /// `TypeError`.
+    pub(super) fn proxy_method_check(&mut self, recv: &Operand, (name, setting): (&str, bool)) {
         if self.dead() {
             return;
         }
@@ -547,6 +550,7 @@ impl FnLower<'_, '_> {
         self.proxy_split(
             &recv,
             |lw, u| {
+                lw.view_call_error(&u, name, setting);
                 let pty = lw.cx.proxy_class_ty();
                 let TyKind::Adt(d, _) = lw.cx.kind(pty) else {
                     super::ice("the `Proxy` class")
