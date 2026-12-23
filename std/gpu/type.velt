@@ -1,0 +1,22 @@
+// velt/gpu (internal): the types of a `@gpu` function's parameters as the graphics card's memory
+// holds them.
+
+import type { GpuField } from "velt/gpu/field";
+
+/** A type in the graphics card's memory. */
+export struct GpuType {
+  /** The type in the printed text: `"f32"`, `"i32"`, `"u32"` or `"bool"`. */
+  name: string;
+  /** The type it has in a buffer or a uniform block: `"u32"` for a `bool`, else `name`. */
+  stored: string;
+  /** The bytes of a `stored`. */
+  size: i64;
+  /** What its place in a buffer is a multiple of. */
+  align: i64;
+  /** The bytes from one element of an array to the next. */
+  stride: i64;
+  /** An array of it has the same bytes in Velt's memory, so it can be copied as it is. */
+  sameInMemory: bool;
+  /** A struct's fields; empty for a number. */
+  fields: GpuField[];
+}
