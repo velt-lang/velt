@@ -32,7 +32,7 @@ impl FnCx<'_, '_> {
         (l, mode)
     }
 
-    fn bool_lit(&self, b: bool, span: Span) -> hir::Expr {
+    pub(super) fn bool_lit(&self, b: bool, span: Span) -> hir::Expr {
         self.mk(H::Lit(hir::Lit::Bool(b)), self.cx.ty.bool_, span)
     }
 
@@ -48,6 +48,9 @@ impl FnCx<'_, '_> {
         is_eq: bool,
         span: Span,
     ) -> hir::Expr {
+        if let Some(h) = self.cast_null_compare(other, word, strict, is_eq, span) {
+            return h;
+        }
         let mut s = self.chain_operand(other, |s| s.test_operand(other, None, Want::Borrow));
         // A narrowed value may be tested again (TS allows it): compare the value itself.
         while let H::UnwrapSome(base, _) = s.kind {
@@ -121,7 +124,7 @@ impl FnCx<'_, '_> {
             // accepts it; a warning says so, since an optional parameter or field left out is
             // `undefined`, not `null` (code written when it was `null` tests the wrong one).
             (true, "null", Some(Nothing::Undefined)) => {
-                if !self.cx.scopes[self.module].is_std {
+                if !self.cx.scopes[self.module].is_std && !self.null_flag_read {
                     let tn = self.cx.display(s.ty);
                     let (op, value, loose) = match is_eq {
                         true => ("===", "false", "=="),
@@ -602,6 +605,7 @@ impl FnCx<'_, '_> {
             },
         };
         let d = self.expr(rhs, Some(hint), Want::Move);
+        let d = self.any_right(payload, d, rhs);
         self.nullish_match(s, (l, mode), payload, d, exp, span)
     }
 
@@ -706,7 +710,10 @@ impl FnCx<'_, '_> {
         payload: TyId,
         exp: Option<TyId>,
     ) -> (hir::Expr, hir::Expr, TyId) {
-        let (v, d, joined) = self.any_join(v, d, exp);
+        let (v, d, joined) = match self.any_default_join(v, d) {
+            (v, d, None) => self.any_join(v, d, exp),
+            joined => joined,
+        };
         if let Some(ty) = joined {
             return (v, d, ty);
         }

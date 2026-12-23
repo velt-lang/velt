@@ -43,6 +43,11 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.global_typeof_value(operand, span) {
             return h;
         }
+        self.note_null_kept(operand);
+        let object = |s: &mut Self| s.str_lit("object", span);
+        if let Some(h) = self.or_cast_null(operand, object, |s, e| s.typeof_value(e, span)) {
+            return h;
+        }
         let s = self.type_test_operand(operand);
         if self.reject_ptr_typeof(&s) {
             return self.error_expr(span);
