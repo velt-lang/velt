@@ -534,7 +534,12 @@ impl FnCx<'_, '_> {
             let l = self.try_coerce(l, to).unwrap_or_else(|l| l);
             return (l, r);
         }
-        (l, r)
+        // A `K extends keyof M` and a `keyof M`: as its bound.
+        let (lt, rt) = (l.ty, r.ty);
+        match self.exact_bound_value(r, lt) {
+            Ok(r) => (l, r),
+            Err(r) => (self.exact_bound_value(l, rt).unwrap_or_else(|l| l), r),
+        }
     }
 
     /// Are `a` and `b` two different promise types, compared by identity (#1682)?

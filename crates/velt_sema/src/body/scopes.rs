@@ -1,0 +1,58 @@
+//! What a function body being checked is in: its scopes (its loops are in `loop_facts`), the
+//! variables a closure captured and the promise an async function returns.
+
+use rustc_hash::FxHashMap;
+
+use velt_common::Span;
+
+use crate::hir::{self, LocalId, TyId};
+
+#[derive(Default, Clone)]
+pub(crate) struct Scope {
+    pub names: FxHashMap<String, LocalId>,
+    /// Option locals narrowed to their payload inside this scope.
+    pub narrowed: Vec<LocalId>,
+    /// `T | null | undefined` locals known not to hold this nothing inside this scope.
+    pub excluded: Vec<(LocalId, crate::hir::Nothing)>,
+    /// Union locals narrowed to some of their variants inside this scope (see `narrow::Fact`).
+    pub members: Vec<(LocalId, Vec<u32>)>,
+    /// Class (or interface) locals known by `instanceof` to hold this subclass inside this scope.
+    pub classes: Vec<(LocalId, TyId)>,
+    /// Union locals that hold the member they are narrowed to because it was assigned to them
+    /// (never a view, `crate::union_views`).
+    pub held: Vec<LocalId>,
+    /// Facts not assumed inside this scope: their locals are assigned by closures
+    /// (`closure_assigned`).
+    pub refused: Vec<(LocalId, super::closure_assigned::Refused)>,
+    /// Source offset where the scope ends (its locals' visibility, for `crate::ide`).
+    pub hi: u32,
+}
+
+/// A captured variable of a closure frame.
+#[derive(Clone)]
+pub(crate) struct CaptureCx {
+    pub outer: LocalId,
+    pub inner: LocalId,
+    pub mutated: bool,
+    /// Where the closure first mutates it (for async closures, where that is an error).
+    pub mutated_at: Option<Span>,
+    /// The variable was narrowed where the closure was created, and the closure body starts
+    /// from that narrowing (so the body must not assign it).
+    pub narrowed: bool,
+    /// That narrowing: it holds in the whole body, also past branches that started before the
+    /// capture was made (`FnCx::restore_narrowing`).
+    pub start: super::locals::Narrowing,
+}
+
+/// A promise an async function returns (`expr::tasks`, `async_returned`): the `return` stores
+/// it in `slot` (`T | null`) and leaves the body's scopes with `break` [`ADOPT_LABEL`]; then
+/// `value` (reading `bind`, the promise moved out of `slot`) is returned.
+#[derive(Clone)]
+pub(crate) struct Adopted {
+    pub slot: LocalId,
+    pub bind: LocalId,
+    pub value: hir::Expr,
+}
+
+/// The label of the loop around the body of an async function that returns a promise.
+pub(crate) const ADOPT_LABEL: &str = "<adopt>";

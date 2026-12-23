@@ -1,0 +1,63 @@
+// `GpuCode.call` is the function itself: a library that takes the code can run the function on the
+// processor as well, with the same arguments.
+import { gpu, gpuCode, index, type GpuCode } from "velt/gpu";
+
+function twice(to: f32[], from: readonly f32[], i: u32): void {
+  to[i] = from[i] * 2;
+}
+
+function both(to: f32[], from: readonly f32[], i: u32): void {
+  twice(to, from, i);
+  to[i] = to[i] + from[i];
+}
+
+@gpu
+function move(@index i: u32, a: f32[], b: readonly f32[], by: f32): void {
+  both(a, b, i);
+  a[i] = a[i] + by;
+}
+
+@gpu
+function half(x: f32): f32 {
+  return x / 2;
+}
+
+/** What a library does without a graphics card. */
+function onProcessor<A, B, C>(
+  code: GpuCode<(i: u32, a: A, b: B, c: C) => void>,
+  n: u32,
+  a: A,
+  b: B,
+  c: C,
+): void {
+  for (let i: u32 = 0; i < n; i++) {
+    code.call(i, a, b, c);
+  }
+}
+
+const code = gpuCode(move);
+const x: f32[] = [1, 2];
+const y: f32[] = [3, 4];
+code.call(0, x, y, 0.5);
+console.log(x);
+onProcessor(code, 2, x, y, 1);
+console.log(x);
+// One array for both, which the functions `move` calls have to allow for.
+code.call(1, x, x, 0);
+console.log(x);
+// Called by its name, as without the mark.
+move(0, x, y, 0);
+both(x, y, 1);
+console.log(x);
+
+async function onThread(c: GpuCode<(x: f32) => f32>): Promise<string> {
+  return `${c.name} ${c.call(5)}`;
+}
+
+console.log(await spawn(onThread(gpuCode(half))));
+
+function named<F>(c: GpuCode<F>): string {
+  return `${c.name}: ${typeof c.call}`;
+}
+
+console.log(named(code), named(gpuCode(half)));
