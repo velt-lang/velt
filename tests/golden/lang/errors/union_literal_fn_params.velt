@@ -1,0 +1,16 @@
+// The members of the union that have the property take other parameters: TypeScript gives the
+// function's none a type (TS7006), and neither does Velt.
+type Num = { f?: (n: number) => void; k?: number };
+type Text = { f?: (s: string) => void; id?: number };
+
+const x: Num | Text = {
+  f: (v) => {
+    console.log(v);
+  },
+};
+// No member has the property.
+const y: Num | { id: number } = {
+  g: (v) => {
+    console.log(v);
+  },
+};
