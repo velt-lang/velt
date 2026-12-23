@@ -25,7 +25,13 @@
 //   copy it edited in array_edit.velt, `join` of typed arrays in array_join.velt. `clone()` (a deep
 //   copy) is compiler-provided.
 
-import { arrayWithCapacity, includesEq, mayAlias, share } from "velt/lang/intrinsics";
+import {
+  arrayWithCapacity,
+  dropMayDispose,
+  includesEq,
+  mayAlias,
+  share,
+} from "velt/lang/intrinsics";
 import { floatPosition } from "velt/lang/hooks/number";
 import { ARRAY_GET } from "velt/lang/hooks/keys";
 import { clampPosition, lastSearchEnd, searchStart } from "velt/lang/array/range";
@@ -241,7 +247,13 @@ extend<T> Array<T> {
    */
   fill(value: T, start: i64 = 0, end: i64 = 9223372036854775807): this {
     const hi = clampPosition(end, this.length);
+    // An element replaced may be dropped, and its `[Symbol.dispose]` shorten the array: it stops
+    // at the length then.
+    const shrinks = dropMayDispose(value) && mayAlias(this);
     for (let i = clampPosition(start, this.length); i < hi; i++) {
+      if (shrinks && i >= this.length) {
+        break;
+      }
       this[i] = share(value);
     }
     return this;

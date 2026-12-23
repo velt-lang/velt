@@ -1,0 +1,71 @@
+// A `filter` with a type guard gives an array of the elements' own type where nothing needs the
+// narrowed one: it can be passed on, sorted and pushed to as such, and a guard that answers
+// wrongly stops nothing.
+type Doc = { kind: "doc"; size: number };
+type Dir = { kind: "dir"; count: number };
+type Entry = Doc | Dir;
+
+const entries: Entry[] = [
+  { kind: "doc", size: 3 },
+  { kind: "dir", count: 1 },
+  { kind: "doc", size: 2 },
+];
+const count = (es: Entry[]): number => es.length;
+
+// The result of a function, whose caller passes it on.
+function docs(es: Entry[]) {
+  return es.filter((e) => e.kind === "doc");
+}
+
+const given = docs(entries);
+console.log(count(given), given[0] === entries[0]);
+
+class Folder {
+  get docs() {
+    return entries.filter((e): e is Doc => e.kind === "doc");
+  }
+  async later() {
+    return entries.filter((e) => e.kind === "doc");
+  }
+}
+
+const held = new Folder().docs;
+console.log(count(held));
+new Folder().later().then((later) => console.log("later", count(later)));
+const numbers: (number | null)[] = [1, null, 3];
+const known = (ns: (number | null)[]) => ns.filter((n) => n !== null);
+const some = known(numbers);
+const total = (ns: (number | null)[]): number => ns.reduce((a: number, n) => a + (n ?? 0), 0);
+console.log(total(some), some.length);
+
+// A module constant.
+const all = entries.filter((e) => e.kind === "doc");
+
+function counted(): number {
+  return count(all);
+}
+
+console.log(counted());
+
+// One of two results.
+function maybe(whole: boolean) {
+  if (whole) {
+    return entries.slice();
+  }
+  return entries.filter((e) => e.kind === "doc");
+}
+
+const part = maybe(false);
+part.push({ kind: "dir", count: 5 });
+part.sort((a, b) => (a.kind < b.kind ? -1 : 1));
+console.log(part.map((e) => e.kind).join(), part.find((e) => e.kind === "dir") !== undefined);
+
+// Guards that answer too much.
+const wrong = entries.filter((e): e is Doc => true);
+console.log(wrong.length);
+const isDoc = (e: Entry): e is Doc => true;
+for (const e of entries) {
+  if (isDoc(e)) {
+    console.log(e.kind);
+  }
+}

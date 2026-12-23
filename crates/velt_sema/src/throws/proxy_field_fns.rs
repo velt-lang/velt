@@ -30,22 +30,71 @@ use crate::ctx::Ctx;
 
 /// A function of the program: a declaration (its name's span), a method, or a closure (its
 /// expression's span; a function expression has both).
-struct FnNode<'a> {
-    spans: Vec<Span>,
+pub(super) struct FnNode<'a> {
+    pub spans: Vec<Span>,
     /// The name it is declared or held under (`function f`, `const f = () => …`, a method).
-    name: Option<&'a str>,
+    pub name: Option<&'a str>,
     /// Every name its body mentions (identifiers and member names) outside a `try` with a
     /// `catch`.
     names: FxHashSet<&'a str>,
 }
 
 #[derive(Default)]
-struct Index<'a> {
+pub(super) struct Index<'a> {
     fns: Vec<FnNode<'a>>,
     /// `const f = <closure>`: the closure's span, and the name.
     held: FxHashMap<Span, &'a str>,
     /// How often each name is mentioned, and how often as a callee (`f(…)`, `o.f(…)`).
     uses: FxHashMap<&'a str, (u32, u32)>,
+}
+
+impl<'a> Index<'a> {
+    /// The functions of the program's own modules.
+    pub fn of(cx: &'a Ctx) -> Self {
+        let mut ix = Index::default();
+        for (i, m) in cx.modules.iter().enumerate() {
+            if !m.is_std && !cx.is_generated_module(i) {
+                visit::walk_module(&m.ast, &mut ix);
+            }
+        }
+        ix
+    }
+
+    /// The spans of the functions `seed` takes and of those they name, transitively.
+    pub fn grow(&self, seed: &dyn Fn(&FnNode) -> bool) -> FxHashSet<Span> {
+        self.grow_through(seed, &|_| true)
+    }
+
+    /// [`Self::grow`], of the functions named only those `take` takes.
+    pub fn grow_through(
+        &self,
+        seed: &dyn Fn(&FnNode) -> bool,
+        take: &dyn Fn(&FnNode) -> bool,
+    ) -> FxHashSet<Span> {
+        let mut on: Vec<bool> = self.fns.iter().map(seed).collect();
+        loop {
+            let named: FxHashSet<&str> = (self.fns.iter().zip(&on))
+                .filter(|(_, on)| **on)
+                .flat_map(|(f, _)| f.names.iter().copied())
+                .collect();
+            let mut more = false;
+            for (f, on) in self.fns.iter().zip(on.iter_mut()) {
+                if !*on && f.name.is_some_and(|n| named.contains(n)) && take(f) {
+                    (*on, more) = (true, true);
+                }
+            }
+            if !more {
+                break;
+            }
+        }
+        let spans = (self.fns.iter().zip(&on)).filter(|(_, on)| **on);
+        spans.flat_map(|(f, _)| f.spans.clone()).collect()
+    }
+
+    /// Is `n` the name of something used as a value (named anywhere but as a callee)?
+    pub fn is_value(&self, n: &str) -> bool {
+        (self.uses.get(n)).is_some_and(|(all, called)| all > called)
+    }
 }
 
 impl<'a> Visit<'a> for Index<'a> {
@@ -102,13 +151,13 @@ impl<'a> Visit<'a> for Index<'a> {
 /// Every name an expression or block mentions: identifiers, member names, object shorthands.
 /// Not those in the body of a `try` with a `catch`, which takes what they throw.
 #[derive(Default)]
-struct Names<'a> {
+pub(super) struct Names<'a> {
     seen: Vec<(&'a str, Span)>,
     caught: Vec<Span>,
 }
 
 impl<'a> Names<'a> {
-    fn of(walk: impl FnOnce(&mut Self)) -> FxHashSet<&'a str> {
+    pub fn of(walk: impl FnOnce(&mut Self)) -> FxHashSet<&'a str> {
         let mut n = Names::default();
         walk(&mut n);
         let inside = |s: Span| n.caught.iter().any(|c| c.lo <= s.lo && s.hi <= c.hi);
@@ -167,31 +216,9 @@ impl Ctx<'_> {
         refused: &FxHashSet<Span>,
         unknown: bool,
     ) -> Option<FxHashSet<Span>> {
-        let mut ix = Index::default();
-        for (i, m) in self.modules.iter().enumerate() {
-            if !m.is_std && !self.is_generated_module(i) {
-                visit::walk_module(&m.ast, &mut ix);
-            }
-        }
+        let ix = Index::of(self);
         let grow = |seed: &dyn Fn(&FnNode) -> bool| -> FxHashSet<Span> {
-            let mut on: Vec<bool> = ix.fns.iter().map(seed).collect();
-            loop {
-                let named: FxHashSet<&str> = (ix.fns.iter().zip(&on))
-                    .filter(|(_, on)| **on)
-                    .flat_map(|(f, _)| f.names.iter().copied())
-                    .collect();
-                let mut more = false;
-                for (f, on) in ix.fns.iter().zip(on.iter_mut()) {
-                    if !*on && f.name.is_some_and(|n| named.contains(n)) {
-                        (*on, more) = (true, true);
-                    }
-                }
-                if !more {
-                    break;
-                }
-            }
-            let spans = (ix.fns.iter().zip(&on)).filter(|(_, on)| **on);
-            let mut out: FxHashSet<Span> = spans.flat_map(|(f, _)| f.spans.clone()).collect();
+            let mut out = ix.grow(seed);
             out.extend(off.iter().chain(refused).copied());
             out
         };
@@ -200,7 +227,7 @@ impl Ctx<'_> {
         if !unknown && new(&traced) {
             return Some(traced);
         }
-        let value = |n: &str| ix.uses.get(n).is_some_and(|(all, called)| all > called);
+        let value = |n: &str| ix.is_value(n);
         let as_values =
             grow(&|f| f.spans.iter().any(|s| refused.contains(s)) || f.name.is_none_or(value));
         new(&as_values).then_some(as_values)
