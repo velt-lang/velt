@@ -98,7 +98,8 @@ impl FnCx<'_, '_> {
             let after = self.narrow_state();
             self.restore_narrowing(&before);
             let h = self.second_hint(exp, &f, then);
-            let t = branch(self, then, &when_true, h);
+            let before = self.f32_places(&f);
+            let t = self.beside_f32s(&before, |s| branch(s, then, &when_true, h));
             self.meet_narrowing(&after);
             (t, f)
         } else {
@@ -106,7 +107,8 @@ impl FnCx<'_, '_> {
             let after = self.narrow_state();
             self.restore_narrowing(&before);
             let h = self.second_hint(exp, &t, els);
-            let f = branch(self, els, &when_false, h);
+            let before = self.f32_places(&t);
+            let f = self.beside_f32s(&before, |s| branch(s, els, &when_false, h));
             self.meet_narrowing(&after);
             (t, f)
         };
@@ -361,6 +363,9 @@ impl FnCx<'_, '_> {
             Ok(t) => return (t, f, ft),
             Err(_) => t,
         };
+        // `c ? { a: x } : { a: n }` with an `f32` `x` and a number `n` (`number_reads`).
+        self.join_as_number(&t, ft);
+        self.join_as_number(&f, tt);
         // Containers of promises join before a context type still being inferred is met (`c ?
         // [Promise.reject(e)] : [p]` passed for a `Promise<T>[]`), as array elements do.
         let inferring = exp.is_none_or(|e| self.cx.ty.has_error(e));
