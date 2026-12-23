@@ -40,12 +40,6 @@ impl FnCx<'_, '_> {
         target: TyId,
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
-        // `s as Named` of an interface `Named` extends: as in a program without proxies, which
-        // also gives the objects made as an `s` their implementation of `Named`.
-        let h = match self.extending_iface_cast(h, target, span) {
-            Ok(c) => return Ok(c),
-            Err(h) => h,
-        };
         let core = self.cx.ty.core(target).unwrap_or(target);
         // `{ href?: string } as Record<string, string | undefined>`: a record of its fields, as
         // through `any` (`x as any as Record<...>`).

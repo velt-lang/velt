@@ -282,7 +282,15 @@ impl FnCx<'_, '_> {
             self.flow_into(&inner, site);
         }
         let outer = self.set_target(site);
-        let asserted = kept.map_or_else(|| self.assert_value(inner, target, span), Ok);
+        // `s as Named` of an interface `Named` extends goes first: a view of it, which it could be
+        // in a program with proxies, gives the objects made as an `s` no implementation of
+        // `Named`. Not in `assert_value`, which `nothing_assertion` asks about a value without
+        // its `undefined`: `(x as Shape | undefined) as Named` is refused.
+        let asserted = match kept {
+            Some(h) => Ok(h),
+            None => (self.extending_iface_cast(inner, target, span))
+                .or_else(|h| self.assert_value(h, target, span)),
+        };
         self.set_target(outer);
         let h = match asserted {
             Ok(h) => h,
