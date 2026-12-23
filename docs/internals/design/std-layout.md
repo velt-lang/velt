@@ -105,6 +105,7 @@ namespace; submodules exist only for large or optional parts with their own docu
 | `velt/ffi` | what crosses to C functions declared with `declare c` |
 | `velt/fs` | file system access, `FileReader`, `FileWriter` |
 | `velt/generate` | source generators ([source generators](source-generators.md)) |
+| `velt/gpu` | `@gpu`, functions that run on the graphics card, and `gpuCode` ([design](gpu.md)) |
 | `velt/half` | `f16[]` and `bf16[]` in bulk |
 | `velt/hash` | a stable non-cryptographic hash |
 | `velt/host`, `velt/host/worker` | `HostRef`, JS values host functions pass; a host build's request queue |

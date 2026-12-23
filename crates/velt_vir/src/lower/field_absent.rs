@@ -56,6 +56,20 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// Whether field `f` is present where a proxy tells: of a spread's source as it was read, and
+    /// of an object that may be a proxy by its `has` trap. `None`: by its flag.
+    pub(super) fn proxy_has_field(&mut self, f: &hir::Expr) -> Option<Operand> {
+        let hir::ExprKind::Field { base, index, .. } = &f.kind else {
+            return None;
+        };
+        let bt = self.sub(base.ty);
+        if let Some(gives) = self.source_gives(base, *index) {
+            return Some(gives);
+        }
+        let proxy = self.cx.proxiable(bt) && !self.is_spread_source(base);
+        proxy.then(|| self.proxy_field_present(base, bt, *index))
+    }
+
     /// The presence flag of the `presence` field the HIR `place` (at VIR place `p`) names.
     pub(super) fn presence_place(&mut self, place: &hir::Expr, p: &Place) -> Option<Place> {
         let hir::ExprKind::Field { base, index, .. } = &place.kind else {

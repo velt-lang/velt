@@ -493,7 +493,7 @@ impl FnLower<'_, '_> {
     ) -> Operand {
         let id = self.temp(match word {
             super::class_test::ClassWord::Id => Ty::U64,
-            super::class_test::ClassWord::Display => Ty::Ptr,
+            _ => Ty::Ptr,
         });
         self.proxy_split(
             obj,

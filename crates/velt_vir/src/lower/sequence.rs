@@ -21,6 +21,9 @@ pub(super) struct Later {
     pub(super) only: Option<hir::LocalId>,
     /// Change memory: a call, an assignment, `new`, `await` (`velt_sema::effects`).
     pub(super) memory: bool,
+    /// Convert an `any`, which throws to a `catch` of this function when it holds another kind of
+    /// value.
+    pub(super) converts: bool,
 }
 
 impl Later {
@@ -40,12 +43,18 @@ impl Later {
             locals: writes_local(e, writes),
             only,
             memory: may_change_memory(e),
+            converts: false,
         }
     }
 
     /// Does it do anything an earlier operand must be held against?
     pub(super) fn any(self) -> bool {
         self.locals || self.memory
+    }
+
+    /// May they throw to a `catch`, past what earlier operands own?
+    pub(super) fn may_throw(self) -> bool {
+        self.memory || self.converts
     }
 
     /// Both effects.
@@ -60,6 +69,7 @@ impl Later {
             locals: self.locals || o.locals,
             only,
             memory: self.memory || o.memory,
+            converts: self.converts || o.converts,
         }
     }
 
@@ -351,6 +361,13 @@ impl FnLower<'_, '_> {
             for (i, e) in es.iter().enumerate().rev() {
                 out[i].memory |= acc;
                 acc = acc || self.read_runs_code(e);
+            }
+        }
+        if es.len() > 1 && self.routes_type_error() {
+            let mut acc = false;
+            for (l, e) in out.iter_mut().zip(es).rev() {
+                l.converts = acc;
+                acc = acc || super::literal_moves::converts_any(e);
             }
         }
         out

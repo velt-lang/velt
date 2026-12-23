@@ -55,6 +55,9 @@ pub enum Intrinsic {
     ArrayRemove,
     /// `(xs (modified), len: usize)` drop elements past `len`
     ArrayTruncate,
+    /// std only: `(a: A[] (modified), b: B[] (modified))` both arrays emptied, then the elements
+    /// dropped: a `[Symbol.dispose]` run by a drop finds neither of them (`Map`'s keys and values).
+    ArrayClearPair,
     /// std only: `(dst (modified), d: usize, src: borrow T[], s: usize, n: usize)` — the bits of
     /// `src[s..s + n)` written to `dst[d..d + n)` (both bounds-checked, different arrays): nothing
     /// dropped or shared, `src` keeps stale copies. A raw move for algorithms keeping each element
@@ -161,12 +164,10 @@ pub enum Intrinsic {
     /// or assigned to one (`delete o.a`): the field is absent (`null`, its presence flag clear)
     FieldAbsent,
     /// `(field: borrow T | null) -> bool`, `field` a `Field` place of a `presence` field: whether
-    /// it is present (written, or given in the literal that made the object). Of a required field
-    /// of a spread's source (`crate::spread_sources`): whether a proxy has the key.
+    /// it is present (written, or given in its literal; `crate::spread_sources`: a proxy's key).
     FieldPresent,
-    /// `(v: T) -> T`, `T` in `Program::freezable` or an array type (#3513): `Object.freeze(v)` of
-    /// a value made before, `v` with its frozen mark set (rt_abi.md `RC_FROZEN`): its type's
-    /// checked writes throw (#2623)
+    /// `(v: T) -> T`, `T` in `Program::freezable` or an array type (#3513): `Object.freeze(v)` of a
+    /// value made before, its frozen mark set (`RC_FROZEN`): its type's checked writes throw (#2623)
     Freeze,
     /// `(v: borrow T) -> bool`: `Object.isFrozen(v)`, a freezable value's or array's mark (#3513);
     /// true for a primitive and for a frozen literal's type (readonly fields), else false (#2623)
@@ -186,6 +187,9 @@ pub enum Intrinsic {
     /// does a `T` own anything dropping it releases (strings, arrays, objects, closures with a heap
     /// environment)? If not, a bit copy is an independent value. The value is not evaluated.
     NeedsDrop,
+    /// std only: `dropMayDispose<T>(value: borrow T) -> bool`, a constant: may dropping a `T` run a
+    /// `[Symbol.dispose]` of the program's? The value is not evaluated.
+    DropMayDispose,
     /// std only (std/lang/intrinsics/task.velt): `moduleStateUsed() -> bool`, a constant: has the
     /// program module state (`Program::module_state`) or functions that may have properties through
     /// `any`, so its tasks may take the module lock (rt_abi.md "Module state")? velt/net's
@@ -641,11 +645,16 @@ pub enum Intrinsic {
     /// `TypeError` naming the expected and found types. `T`: a concrete type, a class or subclass,
     /// `U | null` (`null`, `undefined` give `null`), `any` or `unknown`. An optional literal `text:
     /// string` starts the `TypeError` (`TypeError: <text>: …`; hir_encodings.md "any and unknown").
+    /// A literal `true` in its place instead (std's `anyToKept`, #5420): a number converted to an
+    /// integer type is kept or stops as a write through `any` keeps it (`TypeError: the number
+    /// written through `any` doesn't fit the type <t>`), not cut to an integer (`-0` is 0, as
+    /// for any argument). Additive.
     AnyTo,
     /// `(x: borrow any) -> T | undefined` (`Expr::ty`, an option of the function type `T`), made by
     /// sema only: the function `x` holds (a new reference to it) when it is of exactly type `T`,
     /// else `undefined`. A conversion of an `any` to a function type gives that function itself,
-    /// and otherwise a closure calling it through `any`. Additive (#379).
+    /// and otherwise a closure calling it through `any`. Of a struct type: a copy of it. Additive
+    /// (#379).
     AnyToExact,
     /// `(x: borrow any) -> string`: JavaScript's `typeof x`.
     AnyTypeof,
@@ -690,7 +699,9 @@ pub enum Intrinsic {
     AnySetIndex,
     /// `(x: borrow any, key: borrow string | any) -> bool`: `key in x` (an `any` key holding a
     /// number: as its string): whether the held value has it (a proxy's `has` trap); a `TypeError`
-    /// for `null` / `undefined` or values not supported yet. Sets `Program::dyn_members`.
+    /// for `null` / `undefined` or values not supported yet. Sets `Program::dyn_members`. A third
+    /// argument `true`: a string key names no symbol's member; a symbol: `key` is the name of its
+    /// member (hir_encodings.md).
     AnyHas,
     /// std only: `(x: borrow any, key: borrow string) -> bool`, `delete x[key]` of a value that is
     /// not a proxy (std/lang/proxy/index.velt, `Reflect.deleteProperty`): a record's entry is
