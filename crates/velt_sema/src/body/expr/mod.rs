@@ -124,6 +124,7 @@ mod native_handle_args;
 mod overload_set_casts;
 mod overload_sets;
 mod proxy_getters;
+mod shared_props;
 mod static_call;
 mod storage_floats;
 mod to_primitive_text;
