@@ -187,6 +187,7 @@ impl FnCx<'_, '_> {
     /// holding one: recorded, so a use of `g` as a function of fixed types is that function
     /// (`named_fn_of`).
     pub(in crate::body) fn note_named_fn(&mut self, v: &ast::VarDecl, name: &ast::Ident) {
+        self.note_overload_any(v, name);
         let Some(ast::ExprKind::Ident(init)) = v.init.as_ref().map(|e| &e.kind) else {
             return;
         };
@@ -484,7 +485,7 @@ impl FnCx<'_, '_> {
     /// `{ const g = h; (a0, …) => g(a0, …) }` as a value of `exp`, the arrow made by `make`:
     /// `n` parameters (the last a rest one if `rest`), as many of them passed as `h` takes (a
     /// function value may take fewer parameters than its type gives).
-    fn forwarding(
+    pub(super) fn forwarding(
         &mut self,
         h: hir::Expr,
         exp: TyId,
