@@ -136,6 +136,9 @@ struct Effects {
     loose: FxHashSet<LooseKey>,
     /// Types of the fields it assigns whose type mentions a type parameter.
     generic: Vec<TyId>,
+    /// Types of the array elements it moves or takes out (`shift`, `reverse`, #5688), or assigns
+    /// where the type mentions a type parameter (`fill`): asked of a [`Layer::counted`] only.
+    moved: Vec<TyId>,
     /// Functions it calls directly (`new` calls the constructor, an interface call each
     /// implementation), the callbacks written in the arguments of its calls and the functions
     /// its constants hold, called or passed.

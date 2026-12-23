@@ -74,6 +74,7 @@ pub(super) fn may_be_counted(cx: &Ctx, t: TyId, value: &Expr) -> bool {
                     Callee::Intrinsic(i) => {
                         matches!(i, Intrinsic::Yield | Intrinsic::YieldDelegate)
                             || crate::effects::runs_user_code(*i)
+                            || super::effects::moves_elements(*i)
                     }
                     _ => true,
                 },

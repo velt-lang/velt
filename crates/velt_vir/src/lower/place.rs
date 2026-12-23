@@ -423,6 +423,10 @@ impl FnLower<'_, '_> {
 
     /// `place_expr` with the root and index operands `pre` evaluated by `place_indices`.
     pub(super) fn place_expr_with(&mut self, e: &hir::Expr, pre: &mut VecDeque<Operand>) -> Place {
+        let at = std::ptr::from_ref(e).addr();
+        if let Some((_, held)) = self.pinned_base.take_if(|(base, _)| *base == at) {
+            return held;
+        }
         use hir::ExprKind as K;
         match &e.kind {
             K::Local(id, _) => self
