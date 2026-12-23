@@ -106,6 +106,7 @@ impl FnCx<'_, '_> {
             generic: false,
             record: true,
             assign: false,
+            callees: vec![],
         });
     }
 

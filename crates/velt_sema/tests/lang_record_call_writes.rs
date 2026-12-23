@@ -234,3 +234,52 @@ fn a_value_the_record_given_cannot_hold_written_to_the_parameter_is_refused() {
     let src = program("", "number", "1", r#"o["c"] = "new";"#);
     assert_eq!(views(&src), 1);
 }
+
+/// How many conversions of a call's result to a wider record in `main` are views.
+fn result_views(decls: &str, body: &str) -> usize {
+    views(&format!(
+        r#"type S = Record<string, string>; type W = Record<string, string | number | undefined>;
+const kept: S = {{ c: "a" }};
+{decls}
+function main(): void {{
+    {body}
+}}
+main();"#
+    ))
+}
+
+#[test]
+fn a_call_that_may_return_a_record_other_code_holds_gives_a_view() {
+    let read = r#"const w: W = r(); kept["c"] = "b"; console.log(w["c"]);"#;
+    for decls in [
+        "function r(): S { return kept; }",
+        "function q(): S { return kept; } function r(): S { return q(); }",
+        "function id<T>(x: T): T { return x; } function r(): S { return id(kept); }",
+        "function r(): S { const o: S = {}; made.push(o); return o; } const made: S[] = [];",
+    ] {
+        assert_eq!(result_views(decls, read), 1, "{decls}");
+    }
+}
+
+#[test]
+fn a_call_s_new_record_and_one_that_gets_another_kind_of_value_are_copied() {
+    let read = r#"const w: W = r(); kept["c"] = "b"; console.log(w["c"]);"#;
+    for decls in [
+        "function r(): S { return {}; }",
+        "function r(): S { return { ...kept }; }",
+        r#"function r(): S { const o: S = {}; o["c"] = "x"; return o; }"#,
+        r#"function r(): S { const o: S = { c: "x" }; o["d"] = "y"; return o; }"#,
+        r#"function r(): S { const o: S = { ...kept }; delete o["c"]; return o; }"#,
+        r#"function r(): S { const o: S = {}; for (const k in kept) o[k] = kept[k]; return o; }"#,
+    ] {
+        assert_eq!(result_views(decls, read), 0, "{decls}");
+    }
+    let given = "function r(): S { return kept; }";
+    for body in [
+        r#"const w: W = r(); w["n"] = 1; console.log(w["c"]);"#,
+        r#"const w: W = r(); w["n"] = undefined; console.log(w["c"]);"#,
+        r#"const w: W = r(); console.log(w["c"]);"#,
+    ] {
+        assert_eq!(result_views(given, body), 0, "{body}");
+    }
+}

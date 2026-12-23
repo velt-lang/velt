@@ -6,8 +6,8 @@
 //! body is checked: a function returns fresh values when each `return` is a literal, `new`, a
 //! call of a function that returns fresh values (recursion assumes it does: a greatest fixpoint),
 //! or a local initialized and assigned only with such values and otherwise only read, indexed or
-//! used as the receiver of a builtin array operation (`out.push(x)`), never stored, passed on or
-//! captured. Anything else is reported at the widening, with the conversion to write instead.
+//! used as the receiver of a builtin array operation (`out.push(x)`) or of a read or write of a
+//! record's keys (`out[k] = v`), never stored, passed on or captured. Anything else is reported at the widening, with the conversion to write instead.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -125,25 +125,8 @@ pub(crate) fn record_fills(cx: &Ctx) -> FxHashSet<DefId> {
 /// Is `d` one of std's `Record` methods that copy entries into the record or delete some, and
 /// keep neither the record nor what they are given?
 fn record_fill(cx: &Ctx, d: DefId) -> bool {
-    let Some(info) = cx.try_fn(d) else {
-        return false;
-    };
-    if !cx.scopes[info.module].is_std {
-        return false;
-    }
-    let Some(name) = info.name.rsplit("::").next() else {
-        return false;
-    };
-    // The class's own methods (`Record.`) and those std/lang/record adds (`Record<K, V>.`).
-    let Some((of, method)) = name.split_once('.') else {
-        return false;
-    };
-    if of != "Record" && !of.starts_with("Record<") {
-        return false;
-    }
-    let symbol = (method.find("Symbol(")).map(|i| method[i + 7..].trim_end_matches(')'));
     matches!(
-        symbol,
+        record_symbol(cx, d),
         Some(
             "recordExtend"
                 | "recordExtendMaybe"
@@ -153,6 +136,46 @@ fn record_fill(cx: &Ctx, d: DefId) -> bool {
                 | "recordDeleteSym"
         )
     )
+}
+
+/// Is `d` one of std's `Record` methods that keep the record they are called on to themselves:
+/// those of [`record_fill`], a write of a key, or a read of one?
+fn record_keeps(cx: &Ctx, d: DefId) -> bool {
+    record_fill(cx, d)
+        || matches!(
+            record_symbol(cx, d),
+            Some(
+                "recordSet"
+                    | "recordSetKeyed"
+                    | "recordGet"
+                    | "recordGetKeyed"
+                    | "recordAt"
+                    | "recordHas"
+                    | "recordHasKeyed"
+                    | "recordSize"
+            )
+        )
+}
+
+/// The symbol that names `d`, a method of std's `Record`.
+fn record_symbol<'c>(cx: &'c Ctx, d: DefId) -> Option<&'c str> {
+    let info = cx.try_fn(d)?;
+    if !cx.scopes[info.module].is_std {
+        return None;
+    }
+    // The class's own methods (`Record.`) and those std/lang/record adds (`Record<K, V>.`).
+    let (of, method) = info.name.rsplit("::").next()?.split_once('.')?;
+    if of != "Record" && !of.starts_with("Record<") {
+        return None;
+    }
+    (method.find("Symbol(")).map(|i| method[i + 7..].trim_end_matches(')'))
+}
+
+/// Is the function named `name` what `{ ...r }` of one record calls? It gives back a new record, or
+/// the one it was given where no other reference reaches that.
+fn is_record_spread(name: &str) -> bool {
+    name == velt_common::std_hook!(record_from_spread)
+        || name == velt_common::std_hook!(record_from_spread_defined)
 }
 
 /// Builtins whose result is a new value.
@@ -335,11 +358,19 @@ fn own_fresh(cx: &Ctx, d: DefId) -> Option<Vec<DefId>> {
     if f.is_generator {
         return None;
     }
+    if is_record_spread(&f.name) {
+        return Some(vec![]);
+    }
     let mut body = f.body.block.clone();
     let mut uses = Uses::default();
     visit::block(&mut body, &mut uses);
     if let Some(v) = &body.value {
         uses.returns.push((**v).clone());
+    }
+    for (m, l) in std::mem::take(&mut uses.receivers) {
+        if record_keeps(cx, m) {
+            *uses.allowed.entry(l).or_insert(0) += 1;
+        }
     }
     let mut r = Returns {
         callees: vec![],
@@ -350,8 +381,10 @@ fn own_fresh(cx: &Ctx, d: DefId) -> Option<Vec<DefId>> {
         return None;
     }
     let params: FxHashSet<LocalId> = f.params.iter().map(|p| p.local).collect();
-    let locals: Vec<LocalId> = r.returned.keys().copied().collect();
-    for l in locals {
+    // (Looking at what one holds may add the temporary of a literal it was initialized with.)
+    let mut seen = FxHashSet::default();
+    while let Some(l) = (r.returned.keys().copied()).find(|l| !seen.contains(l)) {
+        seen.insert(l);
         if !fresh_local(cx, l, &params, &uses, &mut r) {
             return None;
         }
@@ -599,7 +632,14 @@ impl Returns {
             }
             E::If { then, els, .. } => self.expr(then, ret) && self.expr(els, ret),
             E::Match { arms, .. } => arms.iter().all(|a| self.expr(&a.body, ret)),
-            E::Block(b) => b.value.as_deref().is_some_and(|v| self.expr(v, ret)),
+            // A record literal is a block that fills a temporary and gives it: a value of its own
+            // wherever the block stands.
+            E::Block(b) => b.value.as_deref().is_some_and(|v| {
+                let own = matches!(v.kind, E::Local(l, _) if b.stmts.iter().any(
+                    |s| matches!(s.kind, S::Let { local, .. } if local == l)
+                ));
+                self.expr(v, ret || own)
+            }),
             E::Await(x) => self.expr(x, ret),
             _ => match fresh_callees(e) {
                 Some(ds) => {
@@ -624,6 +664,8 @@ struct Uses {
     /// Occurrences that neither store nor pass on its value: read through (`xs.length`,
     /// `xs[i]`, a field), the receiver of a builtin (`xs.push(x)`), assigned to.
     allowed: FxHashMap<LocalId, u32>,
+    /// The function and first argument of each call of one given a local first (`record_keeps`).
+    receivers: Vec<(DefId, LocalId)>,
     /// Closures created in the body.
     closures: Vec<DefId>,
 }
@@ -664,6 +706,14 @@ impl VisitMut for Uses {
             } if !matches!(i, Intrinsic::Share | Intrinsic::Transfer) => {
                 if let Some(a) = args.first() {
                     self.allow(a);
+                }
+            }
+            E::Call {
+                callee: Callee::Def(d, _),
+                args,
+            } => {
+                if let Some(E::Local(l, _)) = args.first().map(|a| &a.kind) {
+                    self.receivers.push((*d, *l));
                 }
             }
             E::Assign { place, value } => {
