@@ -62,6 +62,7 @@ mod callback_sig;
 mod callback_wrap;
 mod cast_errors;
 mod cast_member;
+mod cast_member_held;
 mod cast_null;
 mod chain;
 mod class_bound;
