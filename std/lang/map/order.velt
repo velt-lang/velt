@@ -2,6 +2,7 @@
 // (std/prelude/map.velt): the sequence numbers and segments that give the order back.
 
 import { arrayTruncate } from "velt/lang/intrinsics";
+import { cold, noInline } from "velt/lang/intrinsics/decorators";
 import { MAX_ENTRIES } from "velt/lang/map/layout";
 
 /** The sequence number the next appended entry gets. */
@@ -95,7 +96,21 @@ export function mapSegmentEnd<K, V>(m: Map<K, V>, k: i64): usize {
   return n < seqPos.length ? seqPos[n] : MAX_ENTRIES;
 }
 
+/** A segment of the entries: the offset of its sequence numbers, and where it ends. */
+export struct MapSegment {
+  off: usize;
+  end: usize;
+}
+
+/** The segment that holds position `e`, in a map that has segments. */
+@noInline
+export function mapSegmentAt<K, V>(m: Map<K, V>, e: usize): MapSegment {
+  const k = mapSegmentOf(m, e);
+  return { off: mapSegmentOff(m, k), end: mapSegmentEnd(m, k) };
+}
+
 /** The first position whose entry's sequence number is at least `seq` (past the end if none). */
+@cold
 export function mapPositionOfSeq<K, V>(m: Map<K, V>, seq: usize): usize {
   const seqPos = m.seqPos;
   const seqOff = m.seqOff;
