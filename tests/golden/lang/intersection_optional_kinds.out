@@ -1,0 +1,14 @@
+a undefined undefined
+3 undefined
+false undefined
+true undefined
+true undefined
+5 true
+4 s undefined
+null undefined n
+{ x: 3 } [ 1, 't' ]
+a null
+3 null
+undefined null 7
+inferred 9
+1 undefined Map(1) { 'a' => 1 }

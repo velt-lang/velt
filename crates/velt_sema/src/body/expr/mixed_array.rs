@@ -46,6 +46,7 @@ impl FnCx<'_, '_> {
         let mut hs = vec![];
         let mut tys = vec![];
         let mut mixed = false;
+        let mut kept = Some(vec![]);
         for (i, e) in elems.iter().enumerate() {
             let member = partial.and_then(|r| self.literal_member(r, e));
             let h = match (out[i].take(), member) {
@@ -55,6 +56,7 @@ impl FnCx<'_, '_> {
                 (None, Some(m)) => self.expr(e, Some(m), Want::Move),
                 (None, None) => self.mixed_elem(e, elem),
             };
+            kept = self.kept_beside(kept, e, h.ty);
             tys.push(match member {
                 Some(m) if h.ty == m => m,
                 _ => self.cx.widened(h.ty),
@@ -67,8 +69,12 @@ impl FnCx<'_, '_> {
                 }
             }
         }
+        self.note_kept(kept, span);
         let elem = if mixed {
-            let u = self.cx.union_of(&tys, false, span);
+            let u = match self.join_kept_rows(elems, &tys, span) {
+                Some(row) => row,
+                None => self.cx.union_of(&tys, false, span),
+            };
             hs = hs.into_iter().map(|h| self.coerce(h, u)).collect();
             u
         } else {
@@ -161,15 +167,20 @@ impl FnCx<'_, '_> {
         // types no other element.
         let promises = self.promise_elems(elem);
         let mut joined = promises.then_some(elem);
+        // `[...dirs, "up" as const]` may keep its literal types (`kept_elems`).
+        let keeps = self.cx.keeps_literals(span);
+        let mut kept = Some(vec![]);
         for (i, e) in elems.iter().enumerate() {
             if matches!(e.kind, ast::ExprKind::Spread(_)) {
                 continue;
             }
-            let h = match promises && nothing_word(e).is_none() {
-                true if self.never_valued(elem) => self.expr(e, None, Want::Move),
-                _ => self.mixed_elem(e, elem),
+            let (h, t) = match promises && nothing_word(e).is_none() {
+                true if self.never_valued(elem) => (self.expr(e, None, Want::Move), None),
+                _ if keeps => self.kept_elem(e, Some(elem)),
+                _ => (self.mixed_elem(e, elem), None),
             };
-            let t = self.cx.widened(h.ty);
+            kept = self.kept_beside(kept, e, h.ty);
+            let t = t.unwrap_or_else(|| self.cx.widened(h.ty));
             if promises && nothing_word(e).is_none() {
                 joined = joined.and_then(|j| self.join_promises(j, t));
             }
@@ -181,6 +192,8 @@ impl FnCx<'_, '_> {
         if let Some(j) = joined {
             return j;
         }
+        self.note_kept(kept, span);
+        tys.extend(self.cx.kept_literals_with(span));
         if tys.len() == 1 {
             return elem;
         }
