@@ -342,23 +342,27 @@ impl FnCx<'_, '_> {
     /// with a `never` one (`nv`)? A `TypeError`'s members are calls of the standard library's
     /// that throw nothing.
     fn same_throws(&mut self, te: &[ThrowSrc], nv: &[ThrowSrc]) -> bool {
-        let mut rest: Vec<String> = nv.iter().map(|s| format!("{s:?}")).collect();
+        let mut rest: Vec<(&ThrowSrc, String)> = nv.iter().map(|s| (s, format!("{s:?}"))).collect();
         for s in te {
             let k = format!("{s:?}");
-            if let Some(i) = rest.iter().position(|r| *r == k) {
+            if let Some(i) = rest.iter().position(|r| r.1 == k) {
                 rest.swap_remove(i);
                 continue;
             }
             let quiet = self.quiet_std_call(s);
-            // A typed proxy's field read reached after the variable's use: its error is never
-            // a compile error (`FnCx::proxy_field_src`).
-            let proxy_field = matches!(s, ThrowSrc::Call(_, a, at)
-                if a.is_empty() && self.proxy_field_spans.contains(at));
-            if !quiet && !proxy_field {
+            if !quiet && !self.proxy_field_read(s) {
                 return false;
             }
         }
-        rest.is_empty()
+        // `e.message` of a `RangeError`, which reads a union's member with the `TypeError`.
+        rest.iter().all(|(s, _)| self.proxy_field_read(s))
+    }
+
+    /// Is `s` a typed proxy's field read (reached after the variable's use, or one that is
+    /// none at the other type)? Its error is never a compile error (`FnCx::proxy_field_src`).
+    fn proxy_field_read(&self, s: &ThrowSrc) -> bool {
+        matches!(s, ThrowSrc::Call(_, a, at)
+            if a.is_empty() && self.proxy_field_spans.contains(at))
     }
 
     /// Is `s` a call of the standard library's that throws nothing?

@@ -291,7 +291,7 @@ impl FnCx<'_, '_> {
     /// (members a narrowing ruled out don't count).
     pub(super) fn primitive_member(&mut self, h: &hir::Expr) -> Option<TyId> {
         let members = self.cx.union_members(h.ty)?;
-        let allowed = self.narrowed_variants(h);
+        let allowed = self.typed_variants(h);
         let may_hold = |i: usize| allowed.as_ref().is_none_or(|vs| vs.contains(&(i as u32)));
         let members = members
             .into_iter()

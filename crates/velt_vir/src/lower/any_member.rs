@@ -332,6 +332,8 @@ impl FnLower<'_, '_> {
                 let v = self.take_owned(v);
                 self.assign(out.clone(), Rvalue::Use(v));
             }
+            // A field's type in the glue of a typed proxy: sema converts an enum itself.
+            _ if self.any_unboxes_enum(t).is_some() => self.any_enum_into(v, t, out),
             _ => self.any_box_raw(v, t, out),
         }
     }

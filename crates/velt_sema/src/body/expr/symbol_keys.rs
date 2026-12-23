@@ -239,7 +239,7 @@ impl FnCx<'_, '_> {
         let members = self.cx.union_members(sty).unwrap_or_else(|| vec![sty]);
         // The members a test narrowed the operand to (`typeof o === "object" && "k" in o`):
         // the others cannot be there, and are not asked about.
-        let live = self.narrowed_variants(&s);
+        let live = self.typed_variants(&s);
         let dead = |v: usize| live.as_ref().is_some_and(|vs| !vs.contains(&(v as u32)));
         let mut found = Vec::with_capacity(members.len());
         for (v, &m) in members.iter().enumerate() {

@@ -1,0 +1,53 @@
+// The error a function gives back as a value, narrowed by `instanceof` and returned, in a program
+// where a `Proxy` may stand for it and none is made (#5909). `attempt` is Velt's; the Node twin
+// has one of its own.
+class NotFound extends Error {
+  id: string;
+
+  constructor(id: string) {
+    super(`no user ${id}`);
+    this.id = id;
+  }
+}
+
+class Forbidden extends Error {}
+
+function load(id: string): string {
+  if (id === "404") {
+    throw new NotFound(id);
+  }
+  if (id === "403") {
+    throw new Forbidden("admins only");
+  }
+  return `user ${id}`;
+}
+
+function show(id: string): string {
+  const r = attempt(() => load(id));
+  if (r instanceof NotFound) {
+    return `missing ${r.id}`;
+  }
+  if (r instanceof Forbidden) {
+    return `forbidden: ${r.message}`;
+  }
+  return r;
+}
+
+console.log(show("404"), show("403"), show("1"));
+const results = ["1", "404"].map((id) => attempt(() => load(id)));
+for (const r of results) {
+  console.log(typeof r === "string" ? r : `error: ${r.message}`);
+}
+
+function wrap<T extends object>(t: T): T {
+  return new Proxy(t as any, { get: (o: any, k: any) => o[k] }) as T;
+}
+
+function neverMade(x: any): void {
+  wrap(x as NotFound);
+  wrap(x as Forbidden);
+}
+
+if (performance.now() < 0) {
+  neverMade(null);
+}

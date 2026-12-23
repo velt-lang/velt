@@ -31,7 +31,7 @@ impl FnCx<'_, '_> {
         };
         let members = self.cx.union_members(obj.ty).unwrap_or_default();
         let live = self
-            .narrowed_variants(&obj)
+            .typed_variants(&obj)
             .unwrap_or_else(|| (0..members.len() as u32).collect());
         let mut fields = vec![];
         let mut without = vec![];
@@ -257,7 +257,7 @@ impl FnCx<'_, '_> {
         };
         let members = self.cx.union_members(u).unwrap_or_default();
         let live = self
-            .narrowed_variants(&obj)
+            .typed_variants(&obj)
             .unwrap_or_else(|| (0..members.len() as u32).collect());
         let hits: Vec<u32> = live
             .iter()

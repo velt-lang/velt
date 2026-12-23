@@ -628,16 +628,33 @@ impl FnLower<'_, '_> {
         // `string | "a" | "b"`, not its `string` one (#5045).
         let literal = |lw: &mut Self, v: u32| matches!(lw.cx.variant_tys(ty, v)[..], [pt] if matches!(lw.cx.kind(pt), TyKind::Literal(_)));
         let mut order: Vec<u32> = (0..n).filter(|&v| literal(self, v)).collect();
-        order.extend((0..n).filter(|&v| !literal(self, v)));
+        // Then an enum's member, before the `string` or `number` its value is too.
+        let is_enum = |lw: &mut Self, v: u32| matches!(lw.cx.variant_tys(ty, v)[..], [pt] if lw.any_unboxes_enum(pt).is_some());
+        let enums: Vec<u32> = (0..n).filter(|&v| is_enum(self, v)).collect();
+        order.extend(enums.iter().copied());
+        // A member that is a union itself (`T | X` made with a union `T`) after all others: its
+        // own conversion finds its member, or stops with the `TypeError`.
+        let is_union = |lw: &mut Self, v: u32| matches!(lw.cx.variant_tys(ty, v)[..], [pt] if lw.cx.is_union(pt));
+        let inner = (0..n).find(|&v| is_union(self, v));
+        order.extend(
+            (0..n).filter(|&v| !literal(self, v) && !enums.contains(&v) && !is_union(self, v)),
+        );
+        order.extend(inner);
         for v in order {
             let [pt] = self.cx.variant_tys(ty, v)[..] else {
                 continue;
             };
-            // An enum's members have no descriptor of the enum (sema converts them one by one).
-            if self.any_unboxes_enum(pt).is_some() {
+            // An enum with payloads (std's own): no `any` holds one.
+            let enum_def = self.any_unboxes_enum(pt);
+            let nested = self.cx.is_union(pt);
+            if self.is_enum(pt) && !nested && enum_def.is_none() {
                 continue;
             }
             let ok = match self.cx.kind(pt) {
+                _ if nested => Operand::Const(vir::Const::Bool(true), Ty::Bool),
+                // It has no descriptor of its own: its string or number is one of the members'
+                // (the type of a proxy's field; sema converts any other).
+                _ if enum_def.is_some() => self.any_is_enum_member(p, from, pt),
                 TyKind::Adt(class, args) if self.cx.is_class(pt) && args.is_empty() => {
                     let tag = self.any_tag_of(desc.clone());
                     let obj = super::cint(super::any::TAG_OBJECT as i128, Ty::U64);

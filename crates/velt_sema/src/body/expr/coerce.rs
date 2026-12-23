@@ -468,7 +468,7 @@ impl FnCx<'_, '_> {
             {
                 // A `U | null` local narrowed to some members of `U` (`typeof x !== "number"`)
                 // converts as the narrowed union: the other variants are unreachable.
-                let members = self.narrowed_variants(&h);
+                let members = self.typed_variants(&h);
                 return self.option_to_option_narrowed(h, exp, members);
             }
             if self.cx.ty.opt_payload(h.ty).is_none() {
