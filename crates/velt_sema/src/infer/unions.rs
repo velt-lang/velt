@@ -24,24 +24,36 @@ impl Ctx<'_> {
         // same union at `T = i64`): every member of `actual` matches some member of `pat`.
         if let Some(actual_members) = self.union_members(actual) {
             let mut trial = slots.to_vec();
-            let all = actual_members.iter().all(|a| {
-                members.iter().any(|m| {
-                    let mut t = trial.clone();
-                    let ok = self.match_ty(*m, *a, &mut t);
-                    if ok {
-                        trial = t;
-                    }
-                    ok
-                })
-            });
+            let all = (actual_members.iter()).all(|a| self.match_one_of(&members, *a, &mut trial));
             if all {
                 slots.copy_from_slice(&trial);
                 return true;
             }
         }
-        for m in members {
+        self.match_one_of(&members, actual, slots)
+    }
+
+    /// `actual` against the first of `members` (bare type parameters last) that matches, which
+    /// binds the slots. A promise is one of `T | Promise<T>` by its value also when it rejects
+    /// with other errors than are written there: TypeScript's promises have no error type, so `T`
+    /// is the value and never the promise.
+    fn match_one_of(&mut self, members: &[TyId], actual: TyId, slots: &mut [Option<TyId>]) -> bool {
+        let bare = (members.iter())
+            .position(|m| matches!(self.ty.kind(*m), TyKind::Param(_)))
+            .unwrap_or(members.len());
+        let (typed, params) = members.split_at(bare);
+        let promise = |cx: &Self, t: TyId| match cx.ty.kind(t) {
+            TyKind::Promise(v, _) => Some(*v),
+            _ => None,
+        };
+        let mut pairs: Vec<(TyId, TyId)> = typed.iter().map(|m| (*m, actual)).collect();
+        if let Some(value) = promise(self, actual) {
+            pairs.extend((typed.iter()).filter_map(|m| Some((promise(self, *m)?, value))));
+        }
+        pairs.extend(params.iter().map(|m| (*m, actual)));
+        for (pat, value) in pairs {
             let mut trial = slots.to_vec();
-            if self.match_ty(m, actual, &mut trial) {
+            if self.match_ty(pat, value, &mut trial) {
                 slots.copy_from_slice(&trial);
                 return true;
             }
