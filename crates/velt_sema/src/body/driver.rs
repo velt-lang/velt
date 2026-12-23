@@ -34,6 +34,7 @@ pub(crate) fn finish_bodies(cx: &mut Ctx, from: u32) {
     super::lazy_std::reach(cx);
     super::returns::check_deferred(cx);
     static_copy_uses(cx);
+    super::once_errors::report_dropped(cx);
     super::expr::iface_from_object::check_unwraps(cx);
     super::inline_markers::check(cx, from);
 }
@@ -86,8 +87,8 @@ pub(crate) fn printable(cx: &mut Ctx, t: TyId) -> bool {
     detached(cx, 0, &[]).printable(t)
 }
 
-/// Check the own field defaults of type `d` (once), recording what each may throw.
-pub(crate) fn field_defaults(cx: &mut Ctx, d: DefId) {
+/// [`super::field_defaults`], which keeps what this reports.
+pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
     if cx.adt(d).is_none_or(|a| a.decl.get().is_none()) || !cx.field_defaults_checked.insert(d) {
         return;
     }
@@ -377,7 +378,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         g.stored = stored;
         g.state = BodyState::Done;
     }
-    cx.rec.globals_done.push(d);
+    super::once_errors::global_done(cx, d, mark.lens().diags());
 }
 
 /// Module state cannot hold a promise itself: it is initialized before `main` runs, outside
