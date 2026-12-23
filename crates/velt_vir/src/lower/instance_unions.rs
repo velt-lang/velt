@@ -58,7 +58,7 @@ impl Cx<'_> {
         // A `void` member is the union's `undefined`, as sema has it.
         let void = |cx: &Self, m: TyId| matches!(cx.kind(m), TyKind::Unit);
         if members.iter().any(|&m| void(self, m)) {
-            if self.hir.void_members_kept {
+            if self.hir.void_members_kept() {
                 return None;
             }
             let mut rest: Vec<TyId> = vec![];
@@ -72,7 +72,7 @@ impl Cx<'_> {
                 [m] => m,
                 // Sema made this instance's type where the program has one, and its union with it.
                 _ => {
-                    let u = *self.hir.union_shapes.get(&rest)?;
+                    let u = *self.hir.union_shapes().get(&rest)?;
                     self.intern(TyKind::Adt(u, vec![]))
                 }
             };
@@ -80,7 +80,7 @@ impl Cx<'_> {
         }
         members.sort_by_key(|t| t.0);
         let t = self.intern(TyKind::Adt(d, args.to_vec()));
-        Some(match self.hir.union_shapes.get(&members) {
+        Some(match self.hir.union_shapes().get(&members) {
             Some(&u) => self.intern(TyKind::Adt(u, vec![])),
             None => *self.anon.union_reps.entry(members).or_insert(t),
         })
