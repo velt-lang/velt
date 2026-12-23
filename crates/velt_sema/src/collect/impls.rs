@@ -559,7 +559,7 @@ pub(super) fn check_method_sig(
         let ret = cx.with_generator_error(ret, e.unwrap_or(cx.ty.never));
         {
             let r = cx.subst(ret, owner_args);
-            cx.same_ty(r, want_ret)
+            cx.same_result(r, want_ret)
         }
     } else if promise_results_unify(cx, (def, owner_args), m, iface_args, want_ret) {
         true
@@ -579,7 +579,7 @@ pub(super) fn check_method_sig(
         true => super::short_overrides::implements_first(cx, (def, &ps), (m, &want_ps)),
         false => None,
     };
-    let ps_ok = first.is_some() || (cx.same_tys(&ps, &want_ps) && rest_ok);
+    let ps_ok = first.is_some() || (cx.same_params(&ps, &want_ps) && rest_ok);
     if let (Some(out), true) = (shorter, ps_ok && ret_ok && is_getter == m.is_getter) {
         *out = first;
     }
@@ -608,6 +608,8 @@ pub(super) fn check_method_sig(
         } else if let Some(note) =
             crate::body::defaults::applied_default_note(cx, [(def, &ps, &want_ps); 2])
         {
+            d = d.with_note(note);
+        } else if let Some(note) = cx.mutable_param_note(&ps, &want_ps) {
             d = d.with_note(note);
         }
         cx.error(d);
@@ -700,6 +702,7 @@ fn promise_results_unify(
         }
         _ => want,
     };
+    let (have, want) = cx.result_pair(have, want);
     if have == want {
         return true;
     }
