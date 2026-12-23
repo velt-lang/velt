@@ -1,0 +1,16 @@
+[ 'ltr', 't' ]
+[ 'none', 't' ]
+[ 'ltr', 'u' ]
+[ [ 'ltr', 't' ], [ 'none' ], [ 'new' ] ]
+[ [ 'none' ], [ 'ltr', 't' ] ]
+[ 'ltr', 'z' ]
+{ xs: [ 'ltr', 'y' ] }
+[ { xs: [ 'ltr', 'y' ] }, { xs: [ 'none' ] } ]
+2
+[ 'ltr', 'v' ] [ 'ltr', 'v' ]
+2 [ 'ltr', 's' ]
+[ 'none', 'e' ]
+[ 'start', 'a', 'b' ]
+[ 'ltr', 'sp' ]
+[ 'ltr', 'ltr', 'sp' ]
+[ 'ltr', 'rtl' ] 0

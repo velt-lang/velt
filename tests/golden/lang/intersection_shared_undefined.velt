@@ -1,0 +1,30 @@
+// check: no leaks
+// A field of both parts of an intersection may be `undefined` or `null` when both parts allow
+// it. Expected output: Node's.
+type A = { x?: string } & { x: string | undefined };
+const a: A = { x: undefined };
+console.log(a.x, "x" in a);
+type B = { x?: { p: number } } & { x?: { q: number } };
+const b: B = {};
+const b2: B = { x: { p: 1, q: 2 } };
+console.log(b.x, b2.x?.p, b2.x?.q);
+type C = { x: { p: number } | undefined } & { x: { q: number } | undefined };
+const c: C = { x: undefined };
+console.log(c.x, c);
+type E = { x: string | null } & { x: string | undefined };
+const e: E = { x: "s" };
+const s: string = e.x;
+console.log(s);
+type D = { x?: string | null } & { x: string | null };
+const d: D = { x: null };
+console.log(d.x, d);
+
+function read<P, S>(props: P & { extra?: S }, d: S): S {
+  return props.extra ?? d;
+}
+
+const o: { extra?: string; n: number } = { n: 1 };
+const u: { extra: string | undefined; n: number } = { n: 1, extra: undefined };
+const s1: string = read(o, "d");
+const t: string = read(u, "e");
+console.log(s1, t);
