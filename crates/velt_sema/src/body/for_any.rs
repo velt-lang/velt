@@ -8,7 +8,8 @@
 //! ```text
 //! { const <array> = it;
 //!   const <helper> = <array> instanceof IteratorHelper;   // only where the class is loaded
-//!   const <walk> = anyWalk(<array>, <helper>);            // else a TypeError
+//!   const <proxied> = anyIsArrayProxy(<array>);           // only in a program with proxies
+//!   const <walk> = anyWalk(<array>, <helper>, <proxied>); // else a TypeError
 //!   label: while (<walk>.next()) { kind pattern = <walk>.value(); body } }
 //! ```
 //!
@@ -26,6 +27,7 @@ use super::consume::Synth;
 use super::for_iter::ForOfParts;
 use super::FnCx;
 use crate::hir::{self, ExprKind as H, StmtKind as S, UseMode};
+use crate::hook_calls::{self as hooks, ty, HookTy};
 
 /// The loops' module.
 pub(crate) const MODULE: &str = std_module!(lang_hooks_any_walk);
@@ -51,10 +53,11 @@ impl FnCx<'_, '_> {
         let array = self.hidden_local(syn.ident(&syn.array), init, false, &mut stmts);
         let helper = self.any_helper_local(&syn, array, dty, p.iter_span, &mut stmts);
         let walk = format!("<walk@{}>", span.lo);
+        let proxied = self.any_proxied_local(&syn, array, dty, p.iter_span, &mut stmts);
         let made = self.any_walk_call(
             &HOOKS[ix::any_walk],
             &syn.array,
-            helper.as_deref(),
+            &[helper.as_deref(), proxied.as_deref()],
             p.iter_span,
         );
         let lp = match made {
@@ -97,7 +100,28 @@ impl FnCx<'_, '_> {
         Some(name)
     }
 
-    /// The call `f(<array>, <helper> or false)` of walk hook `hook`, its module demanded: `None`
+    /// `<proxied> = Array.isArray(<array>)` into `stmts` in a program with proxies, where a proxy of an
+    /// array is one (`dynamic_is_array_call`): its name, else `None`.
+    fn any_proxied_local(
+        &mut self,
+        syn: &Synth,
+        array: hir::LocalId,
+        dty: hir::TyId,
+        span: Span,
+        stmts: &mut Vec<hir::Stmt>,
+    ) -> Option<String> {
+        if !self.uses_proxy() || self.cx.scopes[self.module].is_std {
+            return None;
+        }
+        let read = self.mk(H::Local(array, UseMode::Borrow), dty, span);
+        let b = self.cx.ty.bool_;
+        let test = hooks::any_is_array_proxy(ty::Any::of(read)).emit(self, b, span);
+        let name = format!("<proxied@{}>", self.f.locals.len());
+        self.hidden_local(syn.ident(&name), test, false, stmts);
+        Some(name)
+    }
+
+    /// The call `f(<array>, <helper> or false, …)` of walk hook `hook` with what the caller tested, its module demanded: `None`
     /// where it cannot be loaded (a check without a loader). A loaded module without the hook is
     /// an internal error, as an iterator helper's is (`iter_helpers.rs`), not a loop that runs
     /// no step.
@@ -105,16 +129,17 @@ impl FnCx<'_, '_> {
         &mut self,
         hook: &'static Hook,
         array: &str,
-        helper: Option<&str>,
+        tested: &[Option<&str>],
         span: Span,
     ) -> Option<hir::Expr> {
         let d = self.cx.hook_fn(hook, span)?;
         let syn = Synth::new(span, self.f.locals.len());
-        let helper = match helper {
-            Some(h) => syn.name(h),
+        let mut args = vec![syn.name(array)];
+        args.extend(tested.iter().map(|t| match t {
+            Some(t) => syn.name(t),
             None => syn.expr(E::Lit(ast::Lit::Bool(false))),
-        };
-        Some(self.fn_call(d, hook.item, &[], &[syn.name(array), helper], None, span))
+        }));
+        Some(self.fn_call(d, hook.item, &[], &args, None, span))
     }
 
     /// The `any` `h`, or the values it has left as an array when it holds a `Map`'s or a `Set`'s
@@ -140,7 +165,7 @@ impl FnCx<'_, '_> {
             true => &HOOKS[ix::any_gen_values],
             false => &HOOKS[ix::any_walk_values],
         };
-        let value = match self.any_walk_call(hook, &name, helper.as_deref(), span) {
+        let value = match self.any_walk_call(hook, &name, &[helper.as_deref()], span) {
             Some(v) => self.coerce(v, ty),
             None => self.mk(H::Local(local, UseMode::Move), ty, span),
         };
