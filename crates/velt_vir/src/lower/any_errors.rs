@@ -56,6 +56,11 @@ impl FnLower<'_, '_> {
                     false => format!("{e}[]"),
                 }
             }
+            // `undefined` or `null` alone.
+            TyKind::Option(x, n) if matches!(self.cx.kind(x), TyKind::Never) => match n {
+                velt_sema::hir::Nothing::Both => "null | undefined".to_string(),
+                n => n.word().to_string(),
+            },
             TyKind::Option(x, n) => {
                 let x = self.ts_name(x, open);
                 match x.contains("=>") {

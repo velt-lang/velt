@@ -228,8 +228,9 @@ impl FnLower<'_, '_> {
     /// [`any_invoke`](Self::any_invoke)'s boxing of `r`'s result `v` into `out`.
     pub(super) fn any_box_result(&mut self, v: Operand, r: &Ready, out: &Place) {
         let f = self.cx.fn_def(r.def);
-        let std_result = (f.name).starts_with(velt_common::std_modules::CANONICAL_PREFIX);
-        self.any_box_declared(v, r.ret, out, std_result, Some((f.ret, &r.targs)));
+        // An absent `T | null` is `null` and an absent `T | undefined` is `undefined`, std's too:
+        // `RegExp.exec` and `Headers.get` give `null`, `Map.get` and `find` `undefined`.
+        self.any_box_declared(v, r.ret, out, false, Some((f.ret, &r.targs)));
     }
 
     /// Call `r` with `this` and the owned argument values `args`: its result, owned (of type
