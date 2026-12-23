@@ -1,0 +1,26 @@
+import type { Tags } from "./tags";
+import { type Unit, unit } from "./unit";
+import type * as shapes from "./shapes";
+
+console.log("runtime", unit);
+
+const seen: string[] = [];
+let count = 0;
+
+export namespace JSX {
+  export type IntrinsicElements = Tags;
+  export type Element = string;
+}
+
+type Shape = shapes.Shape;
+
+export function jsx(type: string, props: Record<string, any>, key?: string): string {
+  count += 1;
+  seen.push(type);
+  const u: Unit = unit;
+  const s: Shape = { name: seen.join("+") };
+  return `${s.name}:${props.side}${u}#${count}`;
+}
+
+export const jsxs = jsx;
+export const Fragment = "";

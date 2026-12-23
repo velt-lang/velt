@@ -1,0 +1,78 @@
+// Numbers passed through `any` for an integer: to an integer array's `push`, `unshift` and
+// `splice`, and to an integer constructor parameter of a class held as `any` (#5420). A number
+// that is such an integer is kept, as a write through `any` keeps it; arrays and parameters of
+// `number` take any number. (any_int_args_*_stops.velt: those that don't fit.)
+class P {
+  v: i32;
+  constructor(v: i32) {
+    this.v = v;
+  }
+}
+
+class Q {
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+class R {
+  v: u8 | null;
+  constructor(v: u8 | null) {
+    this.v = v;
+  }
+}
+
+class S {
+  vs: i32[];
+  constructor(...vs: i32[]) {
+    this.vs = vs;
+  }
+}
+
+const xs: i32[] = [1];
+const a: any = xs;
+a.push(2, 3);
+a.unshift(0);
+a.splice(1, 1, 7, 8);
+console.log(xs.join(","));
+
+const bs: u8[] = [];
+const b: any = bs;
+b.push(255, 0);
+console.log(bs.join(","));
+
+const fs: number[] = [1];
+const f: any = fs;
+f.push(2.5);
+f.unshift(-0.5);
+f.splice(0, 0, 1e300);
+console.log(fs.join(","));
+
+const K: any = P;
+console.log(new K(3).v);
+console.log(new K(-2147483648).v);
+const L: any = Q;
+console.log(new L(3.5).v);
+const M: any = R;
+console.log(new M(200).v);
+console.log(new M(null).v);
+const N: any = S;
+console.log(new N(1, 2, 3).vs.join(","));
+const args: any[] = [4, 5];
+console.log(new N(...args).vs.join(","));
+console.log(new K(...args).v);
+
+// `-0` is 0, as for any argument.
+a.push(-0);
+console.log(`${xs[xs.length - 1]} ${new K(-0).v}`);
+
+// A default's own cast still cuts.
+class D {
+  v: i32;
+  constructor(v: i32, w: i32 = (4.9 as any) as i32) {
+    this.v = v + w;
+  }
+}
+const E: any = D;
+console.log(new E(1).v, new E(1, 2).v);

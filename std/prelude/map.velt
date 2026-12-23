@@ -1,7 +1,16 @@
 // Prelude: `Map<K, V>`, an insertion-ordered hash map with JS `Map` semantics.
 // The layout, ownership and live iteration are described in std/lang/map/layout.velt.
 
-import { hash, holdsNull, keyEq, nullAs, share, strByteAt, strByteLen } from "velt/lang/intrinsics";
+import {
+  arrayClearPair,
+  hash,
+  holdsNull,
+  keyEq,
+  nullAs,
+  share,
+  strByteAt,
+  strByteLen,
+} from "velt/lang/intrinsics";
 import {
   MAP_ADVANCE,
   MAP_AT,
@@ -28,7 +37,7 @@ import {
 import {
   mapAppend,
   mapCompact,
-  mapDropEntries,
+  mapForgetEntries,
   mapRehash,
   mapRemoveSlot,
   mapResize,
@@ -227,21 +236,23 @@ export class Map<K, V> implements ReadonlySetLike<K> {
     this._size--;
     if (this._size == 0) {
       // Every slot is empty again; drop all entries but keep the index capacity.
-      mapDropEntries(this);
+      mapForgetEntries(this);
+      arrayClearPair(this.entryKeys, this.entryValues);
       return true;
     }
     if (e + 1 == this.entryKeys.length) {
       // Newest entry: pop it instead of leaving a tombstone. The next entry takes its position
       // with a new sequence number.
       const next = mapNextSeq(this);
-      this.entryKeys.pop();
-      this.entryValues.pop();
+      // Dropped at the end, when the map is whole again: a `[Symbol.dispose]` may look at it.
+      const oldKey = this.entryKeys.pop();
+      const oldValue = this.entryValues.pop();
       mapSeqTail(this, e, next);
       this.renumbers++;
       return true;
     }
-    this.entryValues[e] = null;
     this.dead++;
+    this.entryValues[e] = null;
     if (this.dead > COMPACT_MIN_DEAD && this.dead > this._size) {
       // Compacting renumbers every slot, so shrink an index that has become mostly empty
       // first: that keeps repeated compactions of a draining map proportional to its size.
@@ -261,9 +272,10 @@ export class Map<K, V> implements ReadonlySetLike<K> {
   /** Removes all entries. */
   clear() {
     this.edits++;
-    mapDropEntries(this);
+    mapForgetEntries(this);
     this.slots = [];
     this.shift = 64;
+    arrayClearPair(this.entryKeys, this.entryValues);
   }
 
   /**

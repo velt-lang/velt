@@ -217,7 +217,7 @@ impl FnCx<'_, '_> {
             Ok(h) => return Ok(h),
             Err(h) => h,
         };
-        let h = match self.class_bound_value(h, exp) {
+        let h = match (self.class_bound_value(h, exp)).or_else(|h| self.exact_bound_value(h, exp)) {
             Ok(h) => return Ok(h),
             Err(h) => h,
         };
@@ -424,16 +424,17 @@ impl FnCx<'_, '_> {
         // `undefined` alone (an option of `never`): always its nothing, which is `exp`'s.
         if let (Some(n), Some(_)) = (self.cx.ty.nothing_of(h.ty), self.cx.ty.nothing_of(exp)) {
             if self.cx.ty.core(h.ty) == Some(self.cx.ty.never) {
+                if n == Nothing::Both {
+                    return Ok(self.nothings_as(h, exp));
+                }
                 let span = h.span;
                 let value = self.nothing_value(n, exp, span);
                 if matches!(h.kind, H::Lit(_)) {
                     return Ok(value);
                 }
+                let kind = hir::StmtKind::Expr(h);
                 let block = hir::Block {
-                    stmts: vec![hir::Stmt {
-                        kind: hir::StmtKind::Expr(h),
-                        span,
-                    }],
+                    stmts: vec![hir::Stmt { kind, span }],
                     value: Some(Box::new(value)),
                     span,
                 };
