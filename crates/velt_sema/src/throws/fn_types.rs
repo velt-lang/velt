@@ -256,6 +256,8 @@ pub(crate) struct FnSites {
     /// The closures behind each of `found.closure_targets`, by the closures' span and the site:
     /// a target whose closures were all made by checks that are undone goes with them.
     pub(super) target_defs: FxHashMap<(Span, Span), FxHashSet<DefId>>,
+    /// The closures that also stand for those made at other spans (`Ctx::note_shared_closure`).
+    pub(super) shared_closures: FxHashMap<Span, Vec<Span>>,
     /// The closures that end in a rest parameter (`(...args) => …`): their function types do.
     pub rest_closures: FxHashSet<DefId>,
     /// Where the values of each site are stored (an argument read from a parameter), so what

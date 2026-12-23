@@ -28,7 +28,19 @@ impl Ctx<'_> {
     pub(crate) fn takes_any_error(&self, t: TyId) -> bool {
         !self.written_throws_fns.contains(&t)
             && (self.fn_sites.site_types.contains(&t)
-                || (self.fn_sites.generic_sites.iter()).any(|&g| self.site_matches(g, t, 0)))
+                || (self.fn_sites.generic_sites.iter()).any(|&g| self.instance_with_errors(g, t)))
+    }
+
+    /// Is function type `t` an instance of site type `g`, with `g`'s errors? One that only looks
+    /// like it, `(f: () => void) => void` beside `(x: T) => void`, has its own: errors stored into
+    /// `g` never reach it.
+    pub(in crate::throws) fn instance_with_errors(&self, g: TyId, t: TyId) -> bool {
+        let (TyKind::FnPtr { throws: a, .. }, TyKind::FnPtr { throws: b, .. }) =
+            (self.ty.kind(g), self.ty.kind(t))
+        else {
+            return self.site_matches(g, t, 0);
+        };
+        (a == b || self.has_type_params(*a)) && self.site_matches(g, t, 0)
     }
 
     /// Does the function type `t` (or `t | null`) a closure is checked against take the `any` of the closure's
