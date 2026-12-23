@@ -75,6 +75,16 @@ mod tests {
         assert_eq!(has("nextest"), (true, false));
         assert_eq!(has("lint,steps"), (false, true));
         assert_eq!(has("lint"), (false, false));
-        assert!(!Parts::parse("golden,steps").unwrap().only_goldens());
+        assert_eq!(has("unit"), (true, false));
+        assert_eq!(has("integration"), (true, false));
+        for not in ["unit,integration", "unit,steps", "nextest,unit"] {
+            assert!(Parts::parse(not).is_err(), "{not}");
+        }
+        let packable = |parts: &str| Parts::parse(parts).unwrap().packable();
+        assert!(packable("integration") && packable("nextest"));
+        assert!(packable("golden,wasm") && packable("identity"));
+        for not in ["golden,steps", "nextest,golden", "test", "lint", "all"] {
+            assert!(!packable(not), "{not}");
+        }
     }
 }
