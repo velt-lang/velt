@@ -17,7 +17,8 @@ crate::units::codec::structs! {
     }
     FnTypeSeeds {
         sites, hints, slots, no_vars, proxy_sites, exact, closure_targets, methods,
-        any_calls_throw, any_sorts, std_catches, base_reported, any_calls_off, proxy_fields_off,
+        any_calls_throw, any_sorts, std_catches, base_reported, any_calls_off, any_calls_off_in,
+        any_calls_only, any_calls_from, any_calls_tried, proxy_fields_off,
         proxy_fields_off_in, no_early, tdz_stops, any_generators, origins,
         program_from,
     }

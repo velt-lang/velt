@@ -34,11 +34,32 @@ impl FnSites {
 impl FnTypeSeeds {
     /// The seeds of a check that starts over without `any_calls_throw`
     /// (`Ctx::without_any_calls`), keeping where `now` (the current seeds) turns a typed proxy's
-    /// field errors off.
-    pub(in crate::throws) fn without_any_calls(now: &FnTypeSeeds) -> Self {
+    /// field errors off. `from`: where this check reported errors and what it refused
+    /// (`any_calls_from`), when one with the calls off in some functions may come after it.
+    pub(in crate::throws) fn without_any_calls(
+        now: &FnTypeSeeds,
+        from: Option<(Vec<Span>, FxHashSet<Span>)>,
+    ) -> Self {
         FnTypeSeeds {
             any_calls_off: true,
-            ..Self::proxy_fields_of(now)
+            any_calls_from: from,
+            any_calls_off_in: Default::default(),
+            ..Self::kept_of(now)
+        }
+    }
+
+    /// The seeds of a check that starts over with the calls through `any` throwing nothing in
+    /// `off_in` only (`throws::any_call_fns`).
+    pub(in crate::throws) fn any_calls_off_in(
+        now: &FnTypeSeeds,
+        off_in: FxHashSet<Span>,
+        only: FxHashSet<Span>,
+    ) -> Self {
+        FnTypeSeeds {
+            any_calls_off_in: off_in,
+            any_calls_only: only,
+            any_calls_tried: now.any_calls_tried + 1,
+            ..Self::kept_of(now)
         }
     }
 
@@ -49,7 +70,7 @@ impl FnTypeSeeds {
     pub(in crate::throws) fn without_early(now: &FnTypeSeeds) -> Self {
         FnTypeSeeds {
             no_early: true,
-            ..Self::proxy_fields_of(now)
+            ..Self::kept_of(now)
         }
     }
 
@@ -60,8 +81,9 @@ impl FnTypeSeeds {
         now: &FnTypeSeeds,
         off_in: Option<FxHashSet<Span>>,
     ) -> Self {
-        let mut s = Self::proxy_fields_of(now);
+        let mut s = Self::kept_of(now);
         s.any_calls_off = now.any_calls_off;
+        s.any_calls_from = now.any_calls_from.clone();
         match off_in {
             Some(fns) => s.proxy_fields_off_in = fns,
             None => s.proxy_fields_off = true,
@@ -69,11 +91,15 @@ impl FnTypeSeeds {
         s
     }
 
-    /// Fresh seeds that keep only where `now` turns a typed proxy's field errors off.
-    fn proxy_fields_of(now: &FnTypeSeeds) -> Self {
+    /// Fresh seeds that keep only where `now` turns the errors of a typed proxy's fields and of
+    /// calls through `any` off.
+    fn kept_of(now: &FnTypeSeeds) -> Self {
         FnTypeSeeds {
             proxy_fields_off: now.proxy_fields_off,
             proxy_fields_off_in: now.proxy_fields_off_in.clone(),
+            any_calls_off_in: now.any_calls_off_in.clone(),
+            any_calls_only: now.any_calls_only.clone(),
+            any_calls_tried: now.any_calls_tried,
             ..Default::default()
         }
     }

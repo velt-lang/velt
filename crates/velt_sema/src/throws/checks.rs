@@ -141,6 +141,8 @@ fn iface_generator(cx: &mut Ctx, d: DefId, what: &str) {
         return;
     };
     let (name_span, ret) = (cx.fn_info(d).name_span, cx.fn_info(d).ret);
+    // Calls through `any` may throw it: off in this method in the next check (`any_call_fns`).
+    cx.fn_sites.proxy_refused.insert(cx.def_spans[d.0 as usize]);
     let at = site_of(cx, d, m);
     let en = cx.display(m);
     let want = cx.with_generator_error(ret, m);
@@ -501,6 +503,7 @@ fn closure_too_early(cx: &mut Ctx, d: DefId, m: TyId) {
 
 fn bound_violation(cx: &mut Ctx, d: DefId, m: TyId, b: &super::groups::GroupBound) {
     let allowed = super::groups::member_bound(cx, b, d);
+    cx.fn_sites.proxy_refused.insert(cx.def_spans[d.0 as usize]);
     if cx.any_call_report(cx.fn_info(d).span, m, allowed) {
         return;
     }
