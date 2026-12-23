@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use velt_sema::hir::{self, LocalId, TyId, TyKind};
 
+use super::drops::Carried;
 use super::frozen_mark::UncaughtVia;
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower, ScopeKind};
@@ -44,7 +45,12 @@ impl FnLower<'_, '_> {
                 return;
             }
             self.store(Place::local(slot), err);
-            self.emit_drops_from(depth + 1);
+            let carried = Carried {
+                place: Place::local(slot),
+                ty,
+                tag: None,
+            };
+            self.emit_exit(depth + 1, Some(carried));
             self.goto(handler);
             return;
         }
@@ -78,9 +84,9 @@ impl FnLower<'_, '_> {
             ))
         };
         let err = self.widen_error(err, from, to);
-        self.write_err(err);
+        let carried = self.write_err(err, to);
         let saved = self.save_throw_loc(0);
-        self.emit_drops_from(0);
+        self.emit_exit(0, Some(carried));
         self.restore_throw_loc(saved);
         if self.asyncx.is_some() && !self.dead() {
             self.finish_poll_err();
@@ -115,8 +121,9 @@ impl FnLower<'_, '_> {
         self.exit_uncaught();
     }
 
-    /// Write `Err(err)` through the out-pointer (`ret_ty` is the declared or implied Result).
-    fn write_err(&mut self, err: Operand) {
+    /// Write `Err(err)` through the out-pointer (`ret_ty` is the declared or implied Result), an
+    /// error of type `ty`: where it is now.
+    fn write_err(&mut self, err: Operand, ty: TyId) -> Carried {
         let rty = match self.throws {
             Some(e) => {
                 let ret = self.ret_ty.unwrap_or_else(|| ice("ret"));
@@ -129,10 +136,21 @@ impl FnLower<'_, '_> {
             .out_ptr
             .unwrap_or_else(|| ice("Err return without out-pointer"));
         let base = proj(&Place::local(out), Proj::Deref(rv));
-        self.assign(proj(&base, Proj::Field(0)), Rvalue::Use(cint(1, Ty::U8)));
+        let tag = proj(&base, Proj::Field(0));
+        self.assign(tag.clone(), Rvalue::Use(cint(1, Ty::U8)));
         let ev = self.cx.view(rty, 1);
+        let place = proj(&proj(&base, Proj::Cast(ev)), Proj::Field(1));
+        let mut ty = ty;
         if self.cx.aggs[ev.0 as usize].fields.len() > 1 {
-            self.store(proj(&proj(&base, Proj::Cast(ev)), Proj::Field(1)), err);
+            self.store(place.clone(), err);
+        } else {
+            // Nothing is stored of an error without a value.
+            ty = self.cx.intern(TyKind::Unit);
+        }
+        Carried {
+            place,
+            ty,
+            tag: Some((tag, 1)),
         }
     }
 
@@ -218,9 +236,7 @@ impl FnLower<'_, '_> {
         if self.cx.locs.is_none() || self.dead() {
             return None;
         }
-        let runs_finally =
-            (self.scopes[depth..].iter()).any(|s| matches!(s.kind, ScopeKind::Finally(Some(_))));
-        if !runs_finally {
+        if !self.exit_runs_finally(depth) {
             return None;
         }
         Some(self.thrown_at())
