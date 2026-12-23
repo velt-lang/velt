@@ -247,7 +247,9 @@ impl FnLower<'_, '_> {
 
     /// `const f = () => …`: calls of `f` run that closure (`variable_writes`).
     pub(super) fn note_const_closure(&mut self, l: hir::LocalId, init: &hir::Expr) {
-        if let (hir::ExprKind::Closure(d), false) = (&init.kind, !self.info[l.0 as usize].fixed) {
+        // A variable of an initializer is declared where it is bound, after this.
+        let fixed = !self.init_local(l) && self.info[l.0 as usize].fixed;
+        if let (hir::ExprKind::Closure(d), true) = (&init.kind, fixed) {
             self.const_closures.insert(l, *d);
         }
     }

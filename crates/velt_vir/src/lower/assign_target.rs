@@ -25,10 +25,10 @@ use velt_sema::hir::{self, PassMode, TyId, TyKind};
 use super::module_state::{walk_block_all, walk_expr_all};
 use super::sequence::{root_local, Later};
 use super::{ice, FnLower};
-use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
 
 /// The object an assignment target lies in, read before the right-hand side.
-pub(super) struct Pinned {
+pub(super) struct PinnedObject {
     /// A temporary holding the object pointer.
     object: crate::vir::Local,
     /// Retained for the statement: the write goes through `object`.
@@ -38,6 +38,15 @@ pub(super) struct Pinned {
     /// For an uncounted object: the nearest counted object on the path, retained for the
     /// statement, with the projections of the target place up to its pointer.
     owner: Option<(crate::vir::Local, usize)>,
+}
+
+/// What keeps an assignment's target while the right-hand side runs.
+pub(super) enum Pinned {
+    Object(PinnedObject),
+    /// The target lies in an object literal stored inline in a variable that only assignments of
+    /// the right-hand side itself replace: this is set where one runs. Nothing else refers to the
+    /// old object (another name would make it a counted box), so its write is left out then.
+    Replaced(crate::vir::Local),
 }
 
 /// Is `e` itself an assignment of the whole of variable `l`?
@@ -63,7 +72,9 @@ impl FnLower<'_, '_> {
         if !later.any() || self.dead() {
             return None;
         }
-        let (base, cty) = self.object_hop(place)?;
+        let Some((base, cty)) = self.object_hop(place) else {
+            return self.note_replacing(place, rhs);
+        };
         // The objects (class or boxed) above the target's: `hops` (the target's own pointer is `bp`).
         let (bp, hops) = self.class_path(base, &mut pre.clone());
         // A variable that is not in a cell changes only by an assignment in the right-hand side
@@ -95,12 +106,64 @@ impl FnLower<'_, '_> {
                 owner = Some((anc, at));
             }
         }
-        Some(Pinned {
+        Some(Pinned::Object(PinnedObject {
             object,
             counted,
             depth,
             owner,
-        })
+        }))
+    }
+
+    /// [`Pinned::Replaced`] for a target in an object literal stored inline in a variable that
+    /// `rhs` itself assigns (one a closure assigns is a counted object: `note_replaced_owner`).
+    fn note_replacing(&mut self, place: &hir::Expr, rhs: &[&hir::Expr]) -> Option<Pinned> {
+        let (l, _) = self.inline_owner(place)?;
+        let mut found = false;
+        for e in rhs {
+            walk_expr_all(e, &mut |x| found |= sets(x, l));
+        }
+        if !found || self.info[l.0 as usize].in_cell {
+            return None;
+        }
+        let no = Operand::Const(Const::Bool(false), Ty::Bool);
+        let flag = self.copy_to_temp(no, Ty::Bool);
+        self.replacing.push((l, flag));
+        Some(Pinned::Replaced(flag))
+    }
+
+    /// Variable `l` is given another value: tell the assignments that write into the old one.
+    pub(super) fn note_replaced(&mut self, l: hir::LocalId) {
+        for (x, flag) in self.replacing.clone() {
+            if x == l {
+                let yes = Operand::Const(Const::Bool(true), Ty::Bool);
+                self.assign(Place::local(flag), Rvalue::Use(yes));
+            }
+        }
+    }
+
+    /// The variable that holds field `place` in an object literal stored inline, with the
+    /// literal's type.
+    fn inline_owner(&mut self, place: &hir::Expr) -> Option<(hir::LocalId, TyId)> {
+        let (e, owner) = self.inline_root(place)?;
+        match e.kind {
+            hir::ExprKind::Local(l, _) => Some((l, owner)),
+            _ => None,
+        }
+    }
+
+    /// What field `place` of an object literal stored inline starts from, with its type.
+    fn inline_root<'e>(&mut self, place: &'e hir::Expr) -> Option<(&'e hir::Expr, TyId)> {
+        let mut e = place;
+        let mut owner = None;
+        while let hir::ExprKind::Field { base, .. } = &e.kind {
+            let bty = self.sub(base.ty);
+            if self.holder(bty) || !matches!(self.cx.kind(bty), TyKind::Adt(..)) {
+                return None;
+            }
+            owner = Some(bty);
+            e = base;
+        }
+        Some((e, owner?))
     }
 
     /// May evaluating `rhs` (with the effects `later`) assign variable `l`, which is in no cell, as
@@ -162,26 +225,19 @@ impl FnLower<'_, '_> {
     }
 
     /// Before `value` is assigned to field `place` (or its text is appended): an object literal
-    /// stored inline in a variable (also a module's) that `value` may replace (`o.v = c ? (o = { … }).v : 5`) is a
+    /// stored inline in a variable (also a module's) that a call in `value` may replace (`o.v = reset()`) is a
     /// counted object of its own from the next pass on, so that the one to write to can be kept.
     pub(super) fn note_replaced_owner(&mut self, place: &hir::Expr, value: &hir::Expr) {
-        let mut e = place;
-        let mut owner = None;
-        while let hir::ExprKind::Field { base, .. } = &e.kind {
-            let bty = self.sub(base.ty);
-            if self.holder(bty) || !matches!(self.cx.kind(bty), TyKind::Adt(..)) {
-                return;
-            }
-            owner = Some(bty);
-            e = base;
-        }
-        let Some(owner) = owner else {
+        let Some((e, owner)) = self.inline_root(place) else {
             return;
         };
         let later = self.later_of(value);
         let replaced = later.any()
             && match e.kind {
-                hir::ExprKind::Local(l, _) => self.may_set(l, &[value], later),
+                hir::ExprKind::Local(l, _) if self.info[l.0 as usize].in_cell => {
+                    self.may_set(l, &[value], later)
+                }
+                hir::ExprKind::Local(l, _) => self.closure_may_set(l, &[value], later),
                 hir::ExprKind::Global(d) => {
                     self.slot_reassigned(d) && {
                         let w = self.variable_writes(value);
@@ -205,8 +261,17 @@ impl FnLower<'_, '_> {
         write: impl FnOnce(&mut Self, Place),
         skip: impl FnOnce(&mut Self),
     ) {
-        let Some(pin) = pin else {
-            return write(self, p);
+        let pin = match pin {
+            None => return write(self, p),
+            Some(Pinned::Replaced(flag)) => {
+                self.replacing.retain(|(_, f)| *f != flag);
+                if self.dead() {
+                    return write(self, p);
+                }
+                let gone = Operand::Copy(Place::local(flag));
+                return self.write_unless(gone, |this| write(this, p), skip);
+            }
+            Some(Pinned::Object(pin)) => pin,
         };
         if !matches!(p.proj.get(pin.depth), Some(Proj::Deref(_))) {
             ice("an assignment target formed again without its object pointer");
@@ -229,11 +294,22 @@ impl FnLower<'_, '_> {
             return write(self, inside);
         }
         let old = Operand::Copy(Place::local(pin.object));
-        let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, Operand::Copy(now), old));
-        let (store, skip_block, join) = (self.new_block(), self.new_block(), self.new_block());
-        self.branch(same, store, skip_block);
+        let now = Operand::Copy(now);
+        let gone = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, now, old));
+        self.write_unless(gone, |this| write(this, inside), skip);
+    }
+
+    /// `write`, or `skip` when `gone`.
+    fn write_unless(
+        &mut self,
+        gone: Operand,
+        write: impl FnOnce(&mut Self),
+        skip: impl FnOnce(&mut Self),
+    ) {
+        let (skip_block, store, join) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(gone, skip_block, store);
         self.switch_to(store);
-        write(self, inside);
+        write(self);
         self.goto(join);
         self.switch_to(skip_block);
         skip(self);
