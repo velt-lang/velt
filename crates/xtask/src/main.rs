@@ -46,6 +46,7 @@ mod repeat_rust;
 mod requeue_tests;
 mod sweep;
 mod timing_lint;
+mod train_steps;
 #[cfg(test)]
 mod units_report_tests;
 #[cfg(test)]
@@ -84,7 +85,8 @@ Commands:
               trailers, session links, machine paths, review wording and the commit author
               (`cargo xtask pr-lint --help` for its options)
   main-plan   The jobs after a push to main (--event push|schedule, --tested queue|train|no,
-              --base, --superseded true|false, --github; crates/xtask/src/main_plan.rs)
+              --base, --superseded true|false, --trains, --github;
+              crates/xtask/src/main_plan.rs)
   gen-arch    Rewrite what velt_vir's instruction table generates (crates/velt_vir/src/arch):
               velt/arch's methods in std/arch/x86 and std/arch/arm and
               docs/internals/arch-c-names.md (velt_vir's tests fail while they are stale)

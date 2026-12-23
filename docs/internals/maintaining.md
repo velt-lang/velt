@@ -242,7 +242,9 @@ not a reason for another round.
     whose PRs land as squash merges onto the base it tested ends on exactly that tree;
   - a commit that is no longer `main`'s tip when the plan runs (the earlier PRs of a train
     landing, seconds apart) skips the gate: the newer commit's run checks the same code. Linux's
-    cache and clang's objects still refresh;
+    cache and clang's objects still refresh. A commit with the tree of a passed train's earlier
+    step waits up to 5 minutes for the next one (`crates/xtask/src/train_steps.rs`), and runs the
+    gate if none lands;
   - a commit nothing tested (a direct push, an admin merge outside a train, a train landed onto a
     `main` that moved) runs the gate on every OS, Linux included.
 
