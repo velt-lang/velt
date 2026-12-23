@@ -1,0 +1,58 @@
+// A method that isn't `async` returns a promise that rejects, and an `async` override never does:
+// a call through the base class awaits either (#5781).
+class Io extends Error {}
+
+class Reader {
+  read(n: number): Promise<string> {
+    return new Promise((resolve, reject) => {
+      if (n > 1) reject(new Io("read " + n));
+      else resolve("read " + n);
+    });
+  }
+}
+class Fixed extends Reader {
+  override async read(n: number): Promise<string> {
+    return "fixed " + n;
+  }
+}
+class Guarded extends Reader {
+  override read(n: number): Promise<string> {
+    return super.read(n).catch((e) => "caught " + (e as Error).message);
+  }
+}
+
+abstract class Shape<T> {
+  constructor(protected value: T) {}
+  abstract load(ok: boolean): Promise<T>;
+}
+class Rejecting<T> extends Shape<T> {
+  load(ok: boolean): Promise<T> {
+    return ok ? Promise.resolve(this.value) : Promise.reject(new Io("load"));
+  }
+}
+class Loaded<T> extends Shape<T> {
+  async load(ok: boolean): Promise<T> {
+    return this.value;
+  }
+}
+
+const readers: Reader[] = [new Reader(), new Fixed(), new Guarded()];
+for (const r of readers) {
+  for (const n of [1, 2]) {
+    try {
+      console.log(await r.read(n));
+    } catch (e) {
+      console.log("rejected", (e as Error).message);
+    }
+  }
+}
+const shapes: Shape<{ name: string }>[] = [new Rejecting({ name: "a" }), new Loaded({ name: "b" })];
+for (const s of shapes) {
+  for (const ok of [true, false]) {
+    try {
+      console.log(await s.load(ok));
+    } catch (e) {
+      console.log("rejected", (e as Error).message);
+    }
+  }
+}
