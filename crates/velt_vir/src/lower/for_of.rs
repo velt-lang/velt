@@ -151,6 +151,9 @@ impl FnLower<'_, '_> {
             self.bind_pat(binding, &ep, elem, false);
             self.frozen_binds = outer;
         } else {
+            if !share_elems {
+                self.lend_element(binding);
+            }
             // The parts of an element may be written through another reference to it.
             let how = match share_elems {
                 true => RefBinds::Share,
