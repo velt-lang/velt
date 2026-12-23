@@ -19,7 +19,8 @@ use velt_syntax::ast;
 use crate::body::narrow::Fact;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{
-    self, BinOp, DefId, ExprKind as H, Intrinsic, LitValue, PatKind as P, TyId, TyKind, UseMode,
+    self, BinOp, DefId, ExprKind as H, Intrinsic, LitValue, LogicOp, PatKind as P, TyId, TyKind,
+    UseMode,
 };
 
 /// How a value of some type is tested.
@@ -472,11 +473,7 @@ impl FnCx<'_, '_> {
     }
 
     fn logic_op(&self, is_and: bool, l: hir::Expr, r: hir::Expr, span: Span) -> hir::Expr {
-        let op = if is_and {
-            hir::LogicOp::And
-        } else {
-            hir::LogicOp::Or
-        };
+        let op = if is_and { LogicOp::And } else { LogicOp::Or };
         let kind = H::Logical {
             op,
             lhs: Box::new(l),
