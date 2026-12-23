@@ -45,7 +45,7 @@ impl Cx<'_> {
     /// Does the program call a member through `any`?
     pub(super) fn calls_members(&self) -> bool {
         // The names under U+0001 are std's notes, no calls (`Cx::std_used`).
-        (self.boxing.any_call_keys.iter()).any(|k| !k.starts_with('\u{1}'))
+        (self.boxing.any_call_keys.all()).any(|k| !k.starts_with('\u{1}'))
     }
 
     /// Do the `any` tables have the slot (module docs)?
