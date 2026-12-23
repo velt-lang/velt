@@ -215,7 +215,13 @@ impl Visit for Names<'_, '_, '_> {
 /// refer to, where two of them reach one object: `t` and `this` of `const t = this.t; run(() => {
 /// const old = this.t.o; t.o = … })`. The function around the closure binds the name, so the
 /// closure's own statements don't tell. `col`'s aliases are the function's own.
-pub(super) fn captured_names(col: &Collector, body: &Block, out: &mut FxHashMap<DefId, Aliases>) {
+/// `made` gets every closure met.
+pub(super) fn captured_names(
+    col: &Collector,
+    body: &Block,
+    out: &mut FxHashMap<DefId, Aliases>,
+    made: &mut FxHashSet<DefId>,
+) {
     let mut v = Names::of(col);
     visit_ref::block(body, &mut v);
     let around = Collector {
@@ -223,6 +229,7 @@ pub(super) fn captured_names(col: &Collector, body: &Block, out: &mut FxHashMap<
         ..*col
     };
     for d in v.closures {
+        made.insert(d);
         let Some(Def::Fn(f)) = &col.cx.defs[d.0 as usize] else {
             continue;
         };
@@ -249,7 +256,7 @@ pub(super) fn captured_names(col: &Collector, body: &Block, out: &mut FxHashMap<
             locals: &f.body.locals,
             ..*col
         };
-        captured_names(&inner, &f.body.block, out);
+        captured_names(&inner, &f.body.block, out, made);
         if !names.is_empty() {
             out.insert(d, names);
         }

@@ -14,6 +14,7 @@
 use velt_sema::hir::{self, Nothing, TyKind};
 
 use super::any::{TAG_NULL, TAG_UNDEFINED};
+use super::any_eq::AnyCmp;
 use super::glue::VtableKey;
 use super::unset_reads::unshared;
 use super::{cint, FnLower, Glue};
@@ -30,6 +31,9 @@ enum Unboxed<'e> {
     /// A boolean or string literal, or a variable holding a boolean or a symbol (read without
     /// a share), made dynamic through implementation `impl_index`.
     Value(&'e hir::Expr, u32),
+    /// Any other boolean, number, string or symbol made dynamic: a field, a call, a string
+    /// variable, a number.
+    Typed(&'e hir::Expr, u32),
 }
 
 impl FnLower<'_, '_> {
@@ -44,12 +48,15 @@ impl FnLower<'_, '_> {
             (None, Some(u)) => (false, u),
             _ => return None,
         };
+        if let Unboxed::Typed(e, impl_index) = u {
+            return Some(self.any_strict_eq_typed((a, b), typed_right, (e, impl_index)));
+        }
         let other = if typed_right { a } else { b };
         let other_ty = self.sub(other.ty);
         // Left to right: a variable on the left is read before the right operand runs (which
         // may assign it), one on the right after the left.
         let typed = |lw: &mut Self| match u {
-            Unboxed::Nothing(_) => None,
+            Unboxed::Nothing(_) | Unboxed::Typed(..) => None,
             Unboxed::Value(e, impl_index) => {
                 let cty = lw.sub(e.ty);
                 let vt = lw.cx.ty(cty);
@@ -110,7 +117,7 @@ impl FnLower<'_, '_> {
         // The type sema gave it, not a type parameter's instance (`make_dyn` unpacks those).
         if !matches!(
             self.cx.kind(expr.ty),
-            TyKind::Bool | TyKind::Str | TyKind::Symbol
+            TyKind::Bool | TyKind::Str | TyKind::Symbol | TyKind::Int(_) | TyKind::Float(_)
         ) {
             return None;
         }
@@ -126,6 +133,51 @@ impl FnLower<'_, '_> {
             hir::ExprKind::Local(..) | hir::ExprKind::Global(_) => !self.cx.needs_drop(cty),
             _ => false,
         };
-        simple.then_some(Unboxed::Value(read, *impl_index))
+        let number = matches!(self.cx.kind(cty), TyKind::Int(_) | TyKind::Float(_));
+        Some(match simple && !number {
+            true => Unboxed::Value(read, *impl_index),
+            false => Unboxed::Typed(expr, *impl_index),
+        })
+    }
+
+    /// `a === b` where the right operand (`typed_right`) or the left one is `typed` made dynamic
+    /// ([`Unboxed::Typed`]): it is compared where it is. In the order written, the left operand
+    /// held while the right one runs, which may write where it was read from.
+    fn any_strict_eq_typed(
+        &mut self,
+        (a, b): (&hir::Expr, &hir::Expr),
+        typed_right: bool,
+        (typed, impl_index): (&hir::Expr, u32),
+    ) -> Operand {
+        let t = self.sub(typed.ty);
+        let (x, v) = if typed_right {
+            let later = self.later_of(typed);
+            let x = self.expr_held_compared(a, later);
+            (x, self.expr(typed))
+        } else {
+            let later = self.later_of(b);
+            let v = self.expr_held_compared(typed, later);
+            (self.expr(b), v)
+        };
+        let dynamic = self.sub(if typed_right { a.ty } else { b.ty });
+        let (data, desc) = self.any_parts(x, dynamic);
+        let v = self.place_of(v, t);
+        let at = self.addr(v);
+        let table = self.vtable_addr(VtableKey::Impl(impl_index, t));
+        if matches!(self.cx.kind(t), TyKind::Int(_) | TyKind::Float(_)) {
+            // Numbers of every width compare by value: both tables tell how to read theirs.
+            return self.any_compare(&data, &desc, &at, &table, AnyCmp::Strict, false);
+        }
+        let out = Place::local(self.temp(Ty::Bool));
+        let f = Operand::Const(crate::vir::Const::Bool(false), Ty::Bool);
+        self.assign(out.clone(), Rvalue::Use(f));
+        let done = self.new_block();
+        let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, table));
+        self.when(same, done);
+        let r = self.call_glue(Glue::AnySame, t, vec![data, at, cint(STRICT, Ty::U8)]);
+        self.assign(out.clone(), Rvalue::Use(r));
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(out)
     }
 }
