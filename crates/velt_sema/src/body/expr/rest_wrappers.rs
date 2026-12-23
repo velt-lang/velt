@@ -211,7 +211,7 @@ impl FnCx<'_, '_> {
             _ => {
                 // With an entry of its own: widened again, it passes every argument on too.
                 let all = self.wrapper_with_entry(callee, rest_local, (from, exp), shape, span);
-                self.cx.note_rest_rewrap(exp, span);
+                self.cx.note_widened(exp, span);
                 all
             }
         };

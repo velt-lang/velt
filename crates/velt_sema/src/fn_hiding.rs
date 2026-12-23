@@ -113,6 +113,10 @@ pub(crate) enum Unwrap {
     /// One made from a rest wrapper converted to another function type taking no parameters,
     /// made only where the program makes one of `Cast`: a hide only in such a program.
     Derived,
+    /// The same of a value widened: the arguments past the type it is widened to are left out of
+    /// a call by that type, and its rest entry passes them on. Its span is the widened value's
+    /// too, so what that value is known to be is not this.
+    Widened,
 }
 
 /// What a widened function value is known to be (`Event::Widen`).
@@ -157,6 +161,12 @@ impl Ctx<'_> {
     /// (`Unwrap::Derived`).
     pub(crate) fn note_rest_rewrap(&mut self, ty: TyId, span: Span) {
         self.push_hide(ty, span, None, true, Unwrap::Derived);
+    }
+
+    /// A value widened to function type `ty` at `span` by a wrapper with a rest entry
+    /// (`Unwrap::Widened`).
+    pub(crate) fn note_widened(&mut self, ty: TyId, span: Span) {
+        self.push_hide(ty, span, None, true, Unwrap::Widened);
     }
 
     fn push_hide(
@@ -218,7 +228,9 @@ impl Ctx<'_> {
     }
 
     fn push_widen(&mut self, (from, to, span, exact): (TyId, TyId, Span, Origin), unwraps: bool) {
-        if fixed_params(self, from).is_some_and(|f| fixed_params(self, to).is_some_and(|t| f < t)) {
+        // A rest parameter takes any number of arguments.
+        let more = |f: usize| arity(self, to).is_some_and(|(t, rest)| rest || f < t);
+        if fixed_params(self, from).is_some_and(more) {
             (self.fn_hiding).push(Event::Widen {
                 from,
                 to,
@@ -247,8 +259,10 @@ fn fixed_params(cx: &Ctx, t: TyId) -> Option<usize> {
 }
 
 impl Ctx<'_> {
-    /// The function types of the values the bodies checked so far widen.
-    pub(crate) fn widened_fns(&self) -> Vec<TyId> {
+    /// The function types of the values the bodies checked so far widen, those that a function held
+    /// as a dynamic value may be stored as though it takes more parameters: only there does a value
+    /// need a rest entry, which costs its calls some instructions.
+    pub(crate) fn widened_fns(&mut self) -> Vec<TyId> {
         let mut from: Vec<TyId> = (self.fn_hiding.iter())
             .filter_map(|e| match e {
                 Event::Widen { from, .. } => Some(*from),
@@ -257,6 +271,11 @@ impl Ctx<'_> {
             .collect();
         from.sort_unstable_by_key(|t| t.0);
         from.dedup();
+        if from.is_empty() {
+            return from;
+        }
+        let fns = boxed_fns(self);
+        from.retain(|&t| fns.iter().any(|&f| may_hide(self, f, t, false)));
         from
     }
 
@@ -294,7 +313,8 @@ pub(crate) fn check(cx: &mut Ctx) {
     // A derived rest wrapper is made only where the program casts a rest function to one.
     // One made of a dynamic value (`note_dynamic_fn`) is a hide only where such a value may hold
     // a function taking more parameters.
-    let derives = hides.iter().any(|h| h.unwrap == Unwrap::Derived);
+    let derived = |h: &Hidden| matches!(h.unwrap, Unwrap::Derived | Unwrap::Widened);
+    let derives = hides.iter().any(derived);
     let mut boxed = None;
     let casts = derives
         && (hides.iter().filter(|h| h.unwrap == Unwrap::Cast)).any(|h| {
@@ -305,14 +325,16 @@ pub(crate) fn check(cx: &mut Ctx) {
             }
         });
     let hides: Vec<Hidden> = (hides.into_iter())
-        .filter(|h| casts || h.unwrap != Unwrap::Derived)
+        .filter(|h| casts || !derived(h))
         .collect();
     if hides.is_empty() || !events.iter().any(|e| matches!(e, Event::Widen { .. })) {
         return;
     }
-    let calls = Calls::of(cx, hides.iter().map(|h| h.span).collect());
+    let widened = |h: &Hidden| h.unwrap == Unwrap::Widened;
+    let made = hides.iter().filter(|h| !widened(h)).map(|h| h.span);
+    let calls = Calls::of(cx, made.collect());
     let hides: Vec<Hidden> = (hides.into_iter())
-        .filter(|h| h.dynamic || !stays(cx, h.span, &calls))
+        .filter(|h| h.dynamic || widened(h) || !stays(cx, h.span, &calls))
         .collect();
     if hides.is_empty() {
         return;
@@ -361,7 +383,8 @@ pub(crate) fn check(cx: &mut Ctx) {
                 let ti = to_insts.get_or_insert_with(|| instances::of(cx, &tos));
                 (ti[j - 1].clone()).is_some_and(|ts| ts.into_iter().all(|t| packs(cx, t)))
             });
-        let void_only = adds_only_void(cx, from, to);
+        let rest = arity(cx, to).is_some_and(|(_, rest)| rest);
+        let void_only = !rest && adds_only_void(cx, from, to);
         let mut vals = match exact {
             Origin::Closure(c) => closure_vals(cx, c, &calls),
             Origin::Local(d, l) => values(cx, d, l, &calls, &mut Follow::default()),
@@ -385,7 +408,11 @@ pub(crate) fn check(cx: &mut Ctx) {
                 (h.unwrap == Unwrap::No || !unwraps)
                     && match *v {
                         Val::Fn(c) => h.closure == Some(c) && (h.rest || !void_only),
-                        Val::At(s) => h.span == s && m.hits(cx, *k, h, None, void_only),
+                        Val::At(s) => {
+                            h.span == s
+                                && h.unwrap != Unwrap::Widened
+                                && m.hits(cx, *k, h, None, void_only)
+                        }
                         Val::Unknown => {
                             may_be_same(cx, h.ty, from, 0)
                                 && m.hits(cx, *k, h, Some(&froms), void_only)
@@ -485,23 +512,32 @@ fn adds_only_void(cx: &Ctx, from: TyId, to: TyId) -> bool {
     t.iter().skip(f.len()).all(|p| undefined(*p))
 }
 
-/// The function types of the values the program converts to a dynamic type (`ToDyn`), std's
-/// included: one in a generic body at each type its instantiations make (`instances`).
+/// The function types of the values the program converts to a dynamic type (`ToDyn`), those in the
+/// members of an object among them (`Reflect.get` reads one), std's included: one in a generic
+/// body at each type its instantiations make (`instances`).
 fn boxed_fns(cx: &mut Ctx) -> Vec<TyId> {
-    let mut found = rustc_hash::FxHashSet::default();
+    let mut boxed = rustc_hash::FxHashSet::default();
     for (i, d) in cx.defs.iter().enumerate() {
         let Some(crate::hir::Def::Fn(f)) = d else {
             continue;
         };
         crate::visit_ref::exprs(&f.body.block, &mut |e: &crate::hir::Expr| {
             if let crate::hir::ExprKind::ToDyn { expr, .. } = &e.kind {
-                if arity(cx, expr.ty).is_some() {
-                    found.insert((expr.ty, Some(DefId(i as u32))));
-                }
+                boxed.insert((expr.ty, Some(DefId(i as u32))));
             }
         });
     }
-    let items: Vec<(TyId, Option<DefId>)> = found.into_iter().collect();
+    let mut held: rustc_hash::FxHashMap<TyId, Vec<TyId>> = Default::default();
+    let mut found = rustc_hash::FxHashSet::default();
+    for (t, d) in boxed {
+        if !held.contains_key(&t) {
+            let fns = held_fns(cx, t);
+            held.insert(t, fns);
+        }
+        found.extend(held[&t].iter().map(|&f| (f, d)));
+    }
+    let mut items: Vec<(TyId, Option<DefId>)> = found.into_iter().collect();
+    items.sort_unstable_by_key(|(t, d)| (t.0, d.map(|d| d.0)));
     let open = items.iter().any(|(t, _)| instances::has_param(cx, *t));
     let insts = match open {
         true => instances::of(cx, &items),
@@ -519,8 +555,36 @@ fn boxed_fns(cx: &mut Ctx) -> Vec<TyId> {
     out.into_iter().collect()
 }
 
-/// May a function of type `f` be a `t` taking more parameters: a rest one or more of them, the
-/// first ones and the result possibly `t`'s? `rest_only`: a rest one (`adds_only_void`).
+/// The function types a value of type `t` holds: `t` itself, or those of its members, elements and
+/// the type arguments of a class (a `Map`'s values).
+fn held_fns(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
+    let mut out = vec![];
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut work = vec![t];
+    while let Some(t) = work.pop() {
+        if !seen.insert(t) || seen.len() > 64 {
+            continue;
+        }
+        out.extend(cx.fn_types_in(t));
+        if let TyKind::Adt(d, args) = cx.ty.kind(t).clone() {
+            work.extend(args.iter().copied());
+            let class = cx.class_of(t).is_some();
+            let fields = cx.adt(d).filter(|_| class).map(|a| {
+                let own = a.fields.iter().map(|f| f.ty);
+                own.collect::<Vec<_>>()
+            });
+            for f in fields.unwrap_or_default() {
+                work.push(cx.subst(f, &args));
+            }
+        }
+    }
+    out.retain(|&f| arity(cx, f).is_some());
+    out
+}
+
+/// May a function of type `f`, held as a dynamic value, be stored as a `t` that lists fewer
+/// parameters than it takes: a rest one or more of them, where its first ones may take what `t`
+/// passes and its result may convert to `t`'s? `rest_only`: a rest one (`adds_only_void`).
 fn may_hide(cx: &mut Ctx, f: TyId, t: TyId, rest_only: bool) -> bool {
     let (Some((nf, rf)), Some((nt, rt))) = (arity(cx, f), arity(cx, t)) else {
         return false;
@@ -541,12 +605,30 @@ fn may_hide(cx: &mut Ctx, f: TyId, t: TyId, rest_only: bool) -> bool {
                 ..
             },
         ) => {
-            pt.iter().zip(&pf).all(|(a, b)| may_be_same(cx, *a, *b, 1))
-                && may_be_same(cx, ff, ft, 1)
+            pt.iter().zip(&pf).all(|(a, b)| may_convert(cx, *a, *b))
+                && (ft == cx.ty.unit || may_convert(cx, ff, ft))
         }
         // A generic function: any of its instantiations.
         _ => true,
     }
+}
+
+/// May a value of type `a` convert to `b` through `any`, when the program runs? Not one of a
+/// primitive type to another, or to an object; an object may be a view of another.
+fn may_convert(cx: &mut Ctx, a: TyId, b: TyId) -> bool {
+    let kind = |cx: &Ctx, t: TyId| match cx.ty.kind(cx.ty.core(t).unwrap_or(t)) {
+        TyKind::Str => 1,
+        TyKind::Bool => 2,
+        TyKind::Float(_) | TyKind::Int(_) => 3,
+        TyKind::Unit => 4,
+        TyKind::Array(_) => 5,
+        TyKind::FnPtr { .. } => 6,
+        TyKind::Promise(..) => 7,
+        // An object, a union, a dynamic value, a type parameter: may be any.
+        _ => 0,
+    };
+    let (x, y) = (kind(cx, a), kind(cx, b));
+    x == 0 || y == 0 || x == y
 }
 
 /// May function types `a` and `b` be one type: the same parameter and result types, error sets

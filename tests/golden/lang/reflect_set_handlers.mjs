@@ -35,3 +35,12 @@ reconcile(props, {
 box(props.onPress);
 box(props.onMove);
 console.log(props.label, log.join());
+const next = { label: "d", onPress: (e) => log.push("fourth " + e.x) };
+reconcile(props, next);
+box(props.onPress);
+reconcile(props, {
+    label: "e",
+    onPress: (...all) => log.push("fifth " + JSON.stringify(all)),
+});
+box(props.onPress);
+console.log(props.label, log.slice(4).join());

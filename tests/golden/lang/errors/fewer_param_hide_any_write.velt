@@ -12,3 +12,14 @@ function press(h: ((e: Ev, n?: number) => void) | undefined): void {
 }
 
 press(all.d);
+
+// A target that takes any number of arguments.
+const rest: (e: Ev, ...more: number[]) => void = all.d!;
+rest({ x: 1 }, 2);
+
+// Widened to a type in between, and then to one with an argument that may be left out.
+function again(h: (e: Ev) => void): void {
+  press(h);
+}
+
+again(all.d!);
