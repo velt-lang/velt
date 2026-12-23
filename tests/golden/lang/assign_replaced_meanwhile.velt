@@ -76,6 +76,50 @@ reset();
 pair[0] = 0;
 console.log((pair[0] ||= num()), (h.pair[1] ||= text()));
 
+// A tuple with a second name, in an array, and printed whole.
+const points: [number, string][] = [[1, "p"]];
+const second = points[0];
+const moved = (): number => {
+  points[0] = [7, "m"];
+  return 5;
+};
+console.log((points[0][0] = moved()), second.join(), points[0].join());
+let named: [number, number] = [1, 2];
+const name = named;
+const renamed = (): number => {
+  named = [8, 9];
+  return 4;
+};
+console.log((named[1] += renamed()), name, named, (named[0] ||= 3));
+
+// A tuple in a record, and one read through an interface.
+const table: Record<string, [number, string]> = { x: [1, "a"] };
+const heldEntry = table["x"]!;
+const replaceEntry = (): number => {
+  table["x"] = [7, "z"];
+  return 5;
+};
+console.log((table["x"][0] = replaceEntry()), heldEntry, table);
+
+interface Held {
+  pair?: [number, string];
+  swap(): number;
+}
+
+class PairHolder implements Held {
+  pair?: [number, string] = [1, "h"];
+  swap(): number {
+    this.pair = [8, "s"];
+    return 3;
+  }
+}
+
+const throughHeld = (h: Held): void => {
+  const before = h.pair!;
+  console.log((h.pair![0] += h.swap()), before, h.pair);
+};
+throughHeld(new PairHolder());
+
 type Entry = { a: number; n: number | null; o: { b: number } };
 
 const entry = (a: number): Entry => ({ a, n: null, o: { b: a } });

@@ -528,10 +528,6 @@ impl FnCx<'_, '_> {
         let t = self.bind_narrowed_object(t.clone(), value, &mut stmts);
         let t = self.bind_replaceable(t, value, &mut stmts);
         let t = self.hoist(&t, true, h, &mut stmts);
-        if let Some(h) = self.tuple_element_value(op, &t, value, span) {
-            self.pop_scope();
-            return Some(self.with_temps_value(stmts, h));
-        }
         let (a, valued) = self.assign_as(op, &t, value, true, span);
         let (unit, ty) = (self.cx.ty.unit, a.ty);
         let value = if valued || self.cx.ty.is_bottom(ty) || self.cx.ty.has_error(ty) {
@@ -700,19 +696,20 @@ impl FnCx<'_, '_> {
 
     /// `let <iface hoisted k> = e` (appended to `stmts`), named by the result.
     pub(super) fn bind_hoisted(&mut self, e: &ast::Expr, stmts: &mut Vec<hir::Stmt>) -> ast::Expr {
-        let h = self.expr(e, None, Want::Move);
-        self.bind_checked(h, e.span, stmts)
+        self.bind_as("iface hoisted", e, stmts)
     }
 
-    /// [`Self::bind_hoisted`] of the checked `h`, written at `at`.
-    pub(super) fn bind_checked(
-        &mut self,
-        h: hir::Expr,
-        at: Span,
-        stmts: &mut Vec<hir::Stmt>,
-    ) -> ast::Expr {
+    /// The tuple `e`, a place, bound as [`Self::bind_hoisted`] binds: a second name for it, as
+    /// `const t = e` is, so that a write into it is a write into the tuple there
+    /// (`temp_tuple_write` refuses one into a temporary bound from any other expression).
+    pub(super) fn bind_tuple(&mut self, e: &ast::Expr, stmts: &mut Vec<hir::Stmt>) -> ast::Expr {
+        self.bind_as("held tuple", e, stmts)
+    }
+
+    fn bind_as(&mut self, what: &str, e: &ast::Expr, stmts: &mut Vec<hir::Stmt>) -> ast::Expr {
+        let h = self.expr(e, None, Want::Move);
         // Apart from every other in the function: a target bound twice, by nested calls, names both.
-        let name = format!("<iface hoisted {}>", self.f.locals.len());
+        let name = format!("<{what} {}>", self.f.locals.len());
         let (ty, span) = (h.ty, h.span);
         let l = self.new_local(&name, ty, true, span, LocalKind::Temp);
         let scope = self.f.scopes.last_mut().expect("ICE: no scope");
@@ -724,7 +721,7 @@ impl FnCx<'_, '_> {
             },
             span,
         ));
-        ident(&name, at)
+        ident(&name, e.span)
     }
 
     /// `(depth, object, prop)`: the outermost part `object.prop` (or `object["prop"]`) strictly

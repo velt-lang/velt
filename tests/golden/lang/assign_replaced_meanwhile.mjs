@@ -126,6 +126,67 @@ console.log(h.pair[0] &&= num(), pair[0] |= num());
 reset();
 pair[0] = 0;
 console.log(pair[0] ||= num(), h.pair[1] ||= text());
+const points = [
+    [
+        1,
+        "p"
+    ]
+];
+const second = points[0];
+const moved = ()=>{
+    points[0] = [
+        7,
+        "m"
+    ];
+    return 5;
+};
+console.log(points[0][0] = moved(), second.join(), points[0].join());
+let named = [
+    1,
+    2
+];
+const name = named;
+const renamed = ()=>{
+    named = [
+        8,
+        9
+    ];
+    return 4;
+};
+console.log(named[1] += renamed(), name, named, named[0] ||= 3);
+const table = {
+    x: [
+        1,
+        "a"
+    ]
+};
+const heldEntry = table["x"];
+const replaceEntry = ()=>{
+    table["x"] = [
+        7,
+        "z"
+    ];
+    return 5;
+};
+console.log(table["x"][0] = replaceEntry(), heldEntry, table);
+class PairHolder {
+    pair = [
+        1,
+        "h"
+    ];
+    swap() {
+        this.pair = [
+            8,
+            "s"
+        ];
+        return 3;
+    }
+}
+const throughHeld = (h)=>{
+    const before = h.pair;
+    console.log(h.pair[0] += h.swap(), before, h.pair);
+};
+throughHeld(new PairHolder());
 const entry = (a)=>({
         a,
         n: null,

@@ -13,6 +13,7 @@ use velt_syntax::operators::SET_INDEX;
 
 use super::assign_paths::{is_hoisted, is_literal, is_plain_path, strip_parens};
 use super::setters::{side_effect_free, synth};
+use crate::body::places::is_place;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyId, TyKind};
 use crate::visit_ref;
@@ -161,8 +162,7 @@ impl FnCx<'_, '_> {
 
     /// Path `e` as one that gives the same object when it is read again: as it is when nothing
     /// runs (`later`: code of the program's runs before that), else with the object bound to a
-    /// temporary, each part before the index that comes after it. A tuple is part of the object
-    /// that holds it, which is bound instead.
+    /// temporary, each part before the index that comes after it.
     fn fixed_path(&mut self, e: &ast::Expr, later: bool, stmts: &mut Vec<hir::Stmt>) -> ast::Expr {
         if is_hoisted(e) || self.never_replaced(e) {
             return e.clone();
@@ -210,6 +210,9 @@ impl FnCx<'_, '_> {
         if !later && !runs {
             return e;
         }
+        if matches!(self.cx.ty.kind(h.ty), TyKind::Tuple(_)) && self.names_held(&e) {
+            return self.bind_tuple(&e, stmts);
+        }
         if self.is_reference(h.ty) {
             return self.bind_hoisted(&e, stmts);
         }
@@ -217,7 +220,10 @@ impl FnCx<'_, '_> {
         let entry = self.cx.ty.opt_payload(h.ty);
         if entry.is_some_and(|t| self.is_reference(t)) && self.is_record_entry(&e) {
             let there = synth(ast::ExprKind::NonNull(Box::new(e.clone())), e.span);
-            return self.bind_hoisted(&there, stmts);
+            return match entry.map(|t| self.cx.ty.kind(t)) {
+                Some(TyKind::Tuple(_)) => self.bind_tuple(&there, stmts),
+                _ => self.bind_hoisted(&there, stmts),
+            };
         }
         if let ast::ExprKind::Member { object, .. }
         | ast::ExprKind::Index { object, .. }
@@ -227,6 +233,25 @@ impl FnCx<'_, '_> {
             **object = self.fixed_path(object, true, stmts);
         }
         e
+    }
+
+    /// Does `e` name a value held somewhere, a variable, field, element or a record's entry
+    /// (through `!` and `as`), not one a call made?
+    fn names_held(&mut self, e: &ast::Expr) -> bool {
+        let mut e = strip_parens(e);
+        while let ast::ExprKind::NonNull(x) | ast::ExprKind::Cast { expr: x, .. } = &e.kind {
+            e = strip_parens(x);
+        }
+        let h = self.peeked(e);
+        // A field read through an interface's or bound's getter slot (`iface_field`).
+        let slot = matches!(
+            &h.kind,
+            H::Call {
+                callee: Callee::ParamMethod { .. } | Callee::Dyn { .. },
+                ..
+            }
+        ) && matches!(e.kind, ast::ExprKind::Member { .. });
+        slot || is_place(&h) || self.is_record_entry(e)
     }
 
     /// Is `e` an entry of a record, `r.x` or `r[k]`?
@@ -239,64 +264,11 @@ impl FnCx<'_, '_> {
         self.record_args(ty).is_some()
     }
 
-    /// `(tp[1] = value)`, `(this.t[0] += value)` of target `t`, a tuple's element whose path has no
-    /// effects, where `value` runs code: the value assigned, as that code may put another tuple in
-    /// the place of the one written into, which a tuple, being a value, isn't held for. `None` for
-    /// another target.
-    pub(super) fn tuple_element_value(
-        &mut self,
-        op: Option<ast::BinaryOp>,
-        t: &ast::Expr,
-        value: &ast::Expr,
-        span: Span,
-    ) -> Option<hir::Expr> {
-        let ast::ExprKind::Index { object, .. } = &t.kind else {
-            return None;
-        };
-        if !matches!(
-            self.peek_ty(object).map(|t| self.cx.ty.kind(t)),
-            Some(TyKind::Tuple(_))
-        ) || !self.runs_code(value, Use::Stored { into_any: false })
-        {
-            return None;
-        }
-        let assign = |value: ast::Expr| ast::ExprKind::Assign {
-            op: None,
-            target: Box::new(t.clone()),
-            value: Box::new(value),
-        };
-        let mut stmts = vec![];
-        let result = match op {
-            None => {
-                let ty = self.peek_ty(t)?;
-                let v = self.expr(value, Some(ty), Want::Move);
-                let v = self.coerce(v, ty);
-                let v = self.bind_checked(v, value.span, &mut stmts);
-                let write = self.assign(None, t, &v, span);
-                stmts.push(super::accessor_rmw::stmt(hir::StmtKind::Expr(write), span));
-                self.expr(&v, None, Want::Move)
-            }
-            // `tp[0] ||= v` is `old || (tp[0] = v)`.
-            Some(op @ (ast::BinaryOp::And | ast::BinaryOp::Or | ast::BinaryOp::Nullish)) => {
-                let old = self.bind_hoisted(t, &mut stmts);
-                let write = synth(assign(value.clone()), span);
-                let e = super::accessor_rmw::binary(op, old, write, span);
-                self.expr(&e, None, Want::Move)
-            }
-            Some(op) => {
-                let old = self.bind_hoisted(t, &mut stmts);
-                let new = super::accessor_rmw::binary(op, old, value.clone(), span);
-                self.expr(&synth(assign(new), span), None, Want::Move)
-            }
-        };
-        Some(self.with_temps_value(stmts, result))
-    }
-
     /// Is a value of type `t` a reference to an object, which a temporary holding it shares: not
-    /// a tuple, a struct or a union, whose copy it would be?
+    /// a struct or a union, whose copy it would be? A tuple is one once it has a second name.
     fn is_reference(&self, t: TyId) -> bool {
         match self.cx.ty.kind(t) {
-            TyKind::Array(_) | TyKind::Dyn(..) => true,
+            TyKind::Array(_) | TyKind::Tuple(_) | TyKind::Dyn(..) => true,
             TyKind::Adt(d, _) => self.cx.enum_info(*d).is_none() && !self.cx.declared_struct(t),
             _ => false,
         }
