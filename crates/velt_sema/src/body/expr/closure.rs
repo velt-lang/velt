@@ -422,6 +422,8 @@ impl FnCx<'_, '_> {
             false => self.cx.this_free_closures.insert(def),
         };
         let clause = throws.as_ref().map_or(span, |t| t.span);
+        // What it throws may check the bodies of the functions it calls, which run when it does.
+        self.cx.fn_value_depth += 1;
         // Throwing only a typed proxy's trap errors where the expected type allows none: typed
         // by its body, and converted through the adapter (`proxy_trap_adapt`).
         let declared_err =
@@ -432,8 +434,6 @@ impl FnCx<'_, '_> {
         if declared_err.is_none() {
             self.provisional_slot(span, &frame.uncaught);
         }
-        // What it throws may check the bodies of the functions it calls, which run when it does.
-        self.cx.fn_value_depth += 1;
         let err = self.closure_error(def, declared_err, &frame, clause);
         self.cx.fn_value_depth -= 1;
         if rest {
