@@ -180,7 +180,9 @@ impl Program {
                 None => g,
             };
             if has_params(cx, g) {
-                path.iter().any(|l| self.instance(cx, g, l.ty, 0))
+                // Of the body itself (a closure's type parameters are its function's).
+                path.iter()
+                    .any(|l| l.counted && l.ty == g || self.instance(cx, g, l.ty, 0))
             } else {
                 path.iter().any(|l| l.ty == g)
             }
