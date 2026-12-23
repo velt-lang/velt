@@ -37,6 +37,7 @@ impl FnCx<'_, '_> {
             .coerce_remembering(h, exp)
             .unwrap_or_else(|h| self.try_coerce_as_is(h, exp))
             .or_else(|h| self.literal_to(h, exp))
+            .or_else(|h| self.by_mutable_form(h, exp))
         {
             Ok(h) => Ok(h),
             // An integer literal type, or a union of them, is a `number` too (#3747).
@@ -463,6 +464,9 @@ impl FnCx<'_, '_> {
                 None => {}
             }
         }
+        if self.adapting && super::iface_adapt::has_member(self.cx, h.ty, exp) {
+            return self.union_as_member(h, exp);
+        }
         if let Some(inner) = self.cx.ty.opt_payload(exp) {
             if self.cx.ty.opt_payload(h.ty).is_some()
                 && (self.cx.union_def(inner).is_some() || !self.cx.same_layout(h.ty, exp))
@@ -622,21 +626,6 @@ impl FnCx<'_, '_> {
         // value, so it is a promise of any value type, as in TypeScript (#3644).
         let value = x == y || self.cx.ty.is_bottom(x);
         value && (e != f || x != y) && self.cx.error_outside(Some(f), Some(e)).is_none()
-    }
-
-    fn upcast(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
-        let mut cur = h.ty;
-        for _ in 0..64 {
-            match self.cx.base_of(cur) {
-                Some(b) if b == exp => {
-                    let span = h.span;
-                    return Ok(self.mk(H::Upcast(Box::new(h)), exp, span));
-                }
-                Some(b) => cur = b,
-                None => break,
-            }
-        }
-        Err(h)
     }
 
     fn dyn_value(
