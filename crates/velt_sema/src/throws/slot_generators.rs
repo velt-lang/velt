@@ -8,13 +8,14 @@
 //! one `E`, what any of them throws ([`share`]): each counts the others' errors beside its own.
 //! An abstract method's `Generator<T>` takes the errors of what implements it, as such a type
 //! takes those of any generator stored there (`generator_sites`). A generator whose `E` is
-//! fixed, written or by an interface it implements, takes none. What differs then is reported
-//! where the program reads an override's result through a base class ([`check`]).
+//! fixed, written or by an interface it implements, takes none, nor does one that overrides it
+//! take any from below. What differs then is reported where the program reads an override's
+//! result through a base class ([`check`]).
 //!
 //! An error type is said in the type parameters of the class whose method it is given to; one
 //! that mentions a parameter that class hasn't is left out, and so differs.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Diagnostic;
 
 use super::groups::Groups;
@@ -49,30 +50,63 @@ pub(crate) fn compared_result(
 /// Gives the generators that share a slot of the classes from `from` on each other's errors
 /// (`Ctx::slot_errors`), once it is known which of them implement an interface method.
 pub(crate) fn share(cx: &mut Ctx, from: u32) {
-    let fixed: FxHashSet<DefId> = cx.iface_generators.iter().map(|(d, _)| *d).collect();
+    let mut pairs = vec![];
     for i in from..cx.info.len() as u32 {
         let d = DefId(i);
         let Some(base) = cx.adt(d).and_then(|a| a.base).and_then(|b| cx.class_of(b)) else {
             continue;
         };
         let (own, inherited) = (cx.vtable_entries(d), cx.vtable_entries(base.0));
-        for (over, base) in own.into_iter().zip(inherited) {
-            let (Some(over), Some(base)) = (over, base) else {
-                continue;
-            };
-            if over != base && generator(cx, over) && !fixed.contains(&over) {
-                share_pair(cx, base, over, fixed.contains(&base));
+        for pair in inherited.into_iter().zip(own) {
+            if let (Some(base), Some(over)) = pair {
+                if over != base && generator(cx, over) {
+                    pairs.push((base, over));
+                }
             }
         }
     }
+    if pairs.is_empty() {
+        return;
+    }
+    let by_iface: FxHashSet<DefId> = cx.iface_generators.iter().map(|(d, _)| *d).collect();
+    let bases: FxHashMap<DefId, DefId> = pairs.iter().map(|&(b, o)| (o, b)).collect();
+    for (base, over) in pairs {
+        if !by_iface.contains(&over) {
+            let fixed = fixed(cx, base, &bases, &by_iface);
+            share_pair(cx, base, over, fixed);
+        }
+    }
+}
+
+/// Are the errors of method `d` fixed, so that it takes none of its overrides' (`bases`: what
+/// each one overrides)? By a written type, an interface it implements (`by_iface`), a finished
+/// unit or a result that takes none (`Iterable<T>`); and so are those of what overrides a fixed
+/// one: it has to agree with that one, and the first override that throws others is reported.
+fn fixed(cx: &Ctx, d: DefId, bases: &FxHashMap<DefId, DefId>, by_iface: &FxHashSet<DefId>) -> bool {
+    let mut at = d;
+    // As many steps as there are overrides, should an error make the classes a cycle.
+    for _ in 0..=bases.len() {
+        let f = cx.fn_info(at);
+        if f.declared_throws.is_some() || by_iface.contains(&at) || cx.is_frozen(at) {
+            return true;
+        }
+        if !f.is_generator {
+            return f.ret_span.and_then(|s| cx.site_in(s, f.ret)).is_none();
+        }
+        match bases.get(&at) {
+            Some(&base) => at = base,
+            None => return false,
+        }
+    }
+    true
 }
 
 fn generator(cx: &Ctx, d: DefId) -> bool {
     cx.try_fn(d).is_some_and(|f| f.is_generator)
 }
 
-/// [`share`] for generator `over` and the method `base` it overrides, whose `E` is `fixed` by
-/// an interface or not.
+/// [`share`] for generator `over` and the method `base` it overrides, whose errors are `fixed`
+/// or not ([`fixed`]).
 fn share_pair(cx: &mut Ctx, base: DefId, over: DefId, fixed: bool) {
     let Some(args) = base_args(cx, over, base) else {
         return;
@@ -101,20 +135,24 @@ fn share_pair(cx: &mut Ctx, base: DefId, over: DefId, fixed: bool) {
             give(cx, over, ThrowSrc::Direct(e, over_span));
         }
     }
-    // A finished unit's generator is final.
-    if !generator(cx, base) || written(cx, base).is_some() || fixed || cx.is_frozen(base) {
+    if !generator(cx, base) {
         return;
     }
     match written(cx, over) {
-        Some(t) => {
+        Some(t) if !fixed => {
             if let Some(e) = t.ty.and_then(|e| in_base_terms(cx, over, e, &args)) {
                 give(cx, base, ThrowSrc::Direct(e, base_span));
             }
         }
+        Some(_) => {}
         None => {
-            give(cx, over, ThrowSrc::Call(base, args.clone(), over_span));
-            let back = params_back(cx, over, &args);
-            give(cx, base, ThrowSrc::Call(over, back, base_span));
+            if written(cx, base).is_none() {
+                give(cx, over, ThrowSrc::Call(base, args.clone(), over_span));
+            }
+            if !fixed {
+                let back = params_back(cx, over, &args);
+                give(cx, base, ThrowSrc::Call(over, back, base_span));
+            }
         }
     }
 }
@@ -288,7 +326,9 @@ fn report(cx: &mut Ctx, (base, b): (DefId, Option<TyId>), (over, o): (DefId, Opt
         let n = &cx.fn_info(d).name;
         n.rsplit("::").next().unwrap_or(n).to_string()
     };
-    let o = unshared(cx, over, o);
+    // What it throws itself, if that is where it differs.
+    let own = unshared(cx, over, o);
+    let o = if own == b { o } else { own };
     let params = cx.fn_info(over).generics.names.clone();
     let throws = |cx: &Ctx, e: Option<TyId>| match e {
         Some(e) => format!("throws `{}`", cx.display_in(e, &params)),

@@ -39,10 +39,14 @@ ways
 Error own
 side,Gone square
 arc
+arc,RangeError ring
 1
 RangeError later 1
 2
 RangeError later 2
+2
+4
+Gone circle
 2
 4
 Gone circle

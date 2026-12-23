@@ -122,6 +122,14 @@ class Circle extends Shape {
   }
 }
 
+// Below an implementation of an abstract method, too: its errors reach the abstract type.
+class Ring extends Circle {
+  override *parts(): Generator<string> {
+    yield* super.parts();
+    throw new RangeError("ring");
+  }
+}
+
 // Errors written differently: fine where the override's is a subclass, or where nothing calls
 // the method through the base class (an `Iterable<T>` says that its values throw nothing).
 class Apart {
@@ -165,7 +173,7 @@ try {
   console.log(said(e));
 }
 
-const shapes: Shape[] = [new Square(), new Circle()];
+const shapes: Shape[] = [new Square(), new Circle(), new Ring()];
 for (const s of shapes) console.log(s.names());
 (async () => {
   for (const s of shapes) {

@@ -108,3 +108,50 @@ class With<S> extends Plain {
 }
 const plain: Plain = new With(3);
 console.log(plain.one().next());
+// Three classes: the one that throws is named, not the one between. The first one's errors are
+// fixed by an interface, a written type or its `Iterable<T>`.
+class First implements Source {
+  *all(): Generator<string> {
+    yield "first";
+  }
+}
+class Second extends First {
+  override *all(): Generator<string> {
+    yield "second";
+  }
+}
+class Third extends Second {
+  override *all(): Generator<string> {
+    throw new Error("third");
+  }
+}
+run(new Second());
+const second: Second = new Third();
+for (const x of second.all()) console.log(x);
+
+class One {
+  *all(): Generator<string, RangeError> {
+    throw new RangeError("one");
+  }
+  each(): Iterable<string> {
+    return ["one"];
+  }
+}
+class Middle extends One {
+  override *all(): Generator<string> {
+    throw new RangeError("two");
+  }
+  override *each(): Iterable<string> {
+    yield "two";
+  }
+}
+class Three extends Middle {
+  override *all(): Generator<string> {
+    throw new TypeError("three");
+  }
+  override *each(): Iterable<string> {
+    throw new Error("three");
+  }
+}
+const one: One = new Three();
+console.log(one.all().next(), [...one.each()]);
