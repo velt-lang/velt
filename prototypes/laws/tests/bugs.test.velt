@@ -1,0 +1,6 @@
+import { Gen, int, law, law2, law3 } from "velt/test";
+const whole = (min: i64 = -2147483648, max: i64 = 2147483647): Gen<i32> => (c) => int(min, max)(c) as i32;
+import { middle, middle_requires, middle_ensures, share, share_requires, share_ensures, discount, discount_ensures } from "./bugs";
+law2("middle", [whole(), whole()], (a, b) => !middle_requires(a, b) || middle_ensures(a, b, middle(a, b)), { runs: 20000 });
+law3("share", [whole(0, 1000000), whole(1, 100), whole(0, 100)], (t, p, i) => !share_requires(t, p, i) || share_ensures(t, p, i, share(t, p, i)), { runs: 20000 });
+law2("discount in whole cents", [int(0, 100000000), int(0, 100)], (c, p) => discount_ensures(c / 100, p, discount(c / 100, p)), { runs: 1000000 });

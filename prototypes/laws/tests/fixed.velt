@@ -1,0 +1,93 @@
+/** The middle of a range, for a binary search. */
+export function middle(low: i32, high: i32): i32 {
+  return low + (high - low) / 2;
+}
+export function middle_requires(low: i32, high: i32): boolean {
+  return low >= 0 && low <= high;
+}
+export function middle_ensures(low: i32, high: i32, r: i32): boolean {
+  return r >= low && r <= high;
+}
+
+/** Person `i`'s part of a bill of `total` cents: the first ones pay the cents left over. */
+export function share(total: i32, people: i32, i: i32): i32 {
+  const base = total / people;
+  const left = total % people;
+  if (i < left) {
+    return base + 1;
+  }
+  return base;
+}
+export function share_requires(total: i32, people: i32, i: i32): boolean {
+  return total >= 0 && people > 0 && i >= 0 && i < people;
+}
+/** The last person never pays more than an even part, rounded down. */
+export function share_ensures(total: i32, people: i32, i: i32, r: i32): boolean {
+  return r >= total / people && (i != people - 1 || r == total / people);
+}
+
+/** The price after a discount in percent. */
+export function discount(price: number, percent: number): number {
+  return price * (1 - percent / 100);
+}
+export function discount_requires(price: number, percent: number): boolean {
+  return price >= 0 && price <= 1000000 && percent >= 0 && percent <= 100;
+}
+export function discount_ensures(price: number, percent: number, r: number): boolean {
+  return r >= 0 && r <= price;
+}
+
+/** The greatest common divisor. */
+export function gcd(a: i32, b: i32): i32 {
+  let x = a;
+  let y = b;
+  while (y != 0) {
+    const t = x % y;
+    x = y;
+    y = t;
+  }
+  return x;
+}
+export function gcd_requires(a: i32, b: i32): boolean {
+  return a > 0 && b > 0 && a < 256 && b < 256;
+}
+export function gcd_ensures(a: i32, b: i32, r: i32): boolean {
+  return r > 0 && a % r == 0 && b % r == 0;
+}
+
+/** The first row of page `page`, never past the last row. */
+export function firstRow(page: i32, size: i32, rows: i32): i32 {
+  const at = (page - 1) * size;
+  return at > rows ? rows : at;
+}
+export function firstRow_requires(page: i32, size: i32, rows: i32): boolean {
+  return page >= 1 && size > 0 && size <= 1000 && rows >= 0;
+}
+export function firstRow_ensures(page: i32, size: i32, rows: i32, r: i32): boolean {
+  return r >= 0 && r <= rows;
+}
+
+/** Whole `number`s: the last page that has rows. */
+export function lastPage(rows: number, size: number): number {
+  return Math.max(1, Math.ceil(rows / size));
+}
+export function lastPage_requires(rows: number, size: number): boolean {
+  return rows >= 0 && rows <= 1e9 && size >= 1 && size <= 1000 && Math.floor(rows) == rows && Math.floor(size) == size;
+}
+export function lastPage_ensures(rows: number, size: number, r: number): boolean {
+  return r >= 1 && r * size >= rows && (r - 1) * size <= rows;
+}
+
+/** An array: what the prototype can't read. */
+export function sum(xs: i32[]): i32 {
+  let s: i32 = 0;
+  for (const x of xs) s += x;
+  return s;
+}
+export function sum_requires(xs: i32[]): boolean {
+  return xs.length < 10;
+}
+export function sum_ensures(xs: i32[], r: i32): boolean {
+  return xs.length > 0 || r == 0;
+}
+

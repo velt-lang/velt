@@ -27,3 +27,6 @@ export {
   Settles,
   test,
 } from "velt/test/suite";
+export { law, law2, law3, LawOptions } from "velt/test/law";
+export { bool, Gen, int, list, oneOf, text } from "velt/test/gen";
+export { Choices } from "velt/test/choices";

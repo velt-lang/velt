@@ -1,0 +1,49 @@
+export class Account {
+  constructor(public name: string, public balance: number) {}
+}
+/** Moves `amount` from one account to another; throws when there isn't enough. */
+export function transfer(from: Account, to: Account, amount: number): void {
+  if (from.balance < amount) throw new RangeError("not enough money");
+  const left = from.balance - amount;
+  const got = to.balance + amount;
+  from.balance = left;
+  to.balance = got;
+}
+/** The fields of a CSV line; a field with a comma, quote or line break is quoted. */
+export function printCsv(fields: string[]): string {
+  return fields
+    .map((f) => (f.includes(",") || f.includes('"') ? '"' + f.replaceAll('"', '""') + '"' : f))
+    .join(",");
+}
+export function parseCsv(line: string): string[] {
+  const out: string[] = [];
+  let field = "";
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quoted) {
+      if (c != '"') field += c;
+      else if (line[i + 1] == '"') {
+        field += '"';
+        // planted bug: the second quote is not skipped
+      } else quoted = false;
+    } else if (c == '"') quoted = true;
+    else if (c == ",") {
+      out.push(field);
+      field = "";
+    } else field += c;
+  }
+  out.push(field);
+  return out;
+}
+/** Where `x` goes in the sorted `xs`. */
+export function insertSorted(xs: number[], x: number): number[] {
+  let low = 0;
+  let high = xs.length - 1; // planted bug: the place after the last element is never found
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (xs[middle] < x) low = middle + 1;
+    else high = middle;
+  }
+  return [...xs.slice(0, low), x, ...xs.slice(low)];
+}

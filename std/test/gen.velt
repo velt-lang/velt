@@ -1,0 +1,57 @@
+// velt/test: the generators of `law`. A generator is a function of the draws, so a program writes
+// its own as plain code: `(c) => new Account(int(0, 100)(c))`.
+
+import { Choices } from "velt/test/choices";
+
+/** Builds a value from the draws. */
+export type Gen<T> = (c: Choices) => T throws unknown;
+
+/** Whole numbers from `min` to `max`, both included; the ones nearest 0 are the simplest. */
+export function int(min: i64 = -2147483648, max: i64 = 2147483647): Gen<number> {
+  return (c) => {
+    const near: i64 = min > 0 ? min : max < 0 ? max : 0;
+    const both = max - near < near - min ? max - near : near - min;
+    // 0, 1, -1, 2, -2, … while both signs are left, then on in the longer direction.
+    const d = c.draw(max - min);
+    if (d <= both * 2) {
+      return (d % 2 == 1 ? near + (d + 1) / 2 : near - d / 2) as number;
+    }
+    return (max - near > both ? near + (d - both) : near - (d - both)) as number;
+  };
+}
+
+/** `true` or `false`. */
+export function bool(): Gen<boolean> {
+  return (c) => c.draw(1) == 1;
+}
+
+/** One of `values`; the first is the simplest. */
+export function oneOf<T>(values: T[]): Gen<T> {
+  return (c) => values[c.draw((values.length as i64) - 1) as usize];
+}
+
+/** Arrays of up to `max` elements. */
+export function list<T>(item: Gen<T>, max: i64 = 20): Gen<T[]> {
+  return (c) => {
+    const out: T[] = [];
+    // One draw before each element: a shorter array is the same draws with some left out.
+    while ((out.length as i64) < max && c.more()) {
+      out.push(item(c));
+    }
+    return out;
+  };
+}
+
+/** Strings of up to `max` characters from `alphabet`. */
+export function text(max: i64 = 20, alphabet: string = "ab ,\"\\\n0-é😀\r\ufeff"): Gen<string> {
+  const chars = [...alphabet];
+  return (c) => {
+    let out = "";
+    let n: i64 = 0;
+    while (n < max && c.more()) {
+      out += chars[c.draw((chars.length as i64) - 1) as usize];
+      n++;
+    }
+    return out;
+  };
+}

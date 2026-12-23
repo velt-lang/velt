@@ -1,0 +1,24 @@
+import { int, law, law2, law3, list, text } from "velt/test";
+import { Account, insertSorted, parseCsv, printCsv, transfer } from "./bank";
+
+law3("a transfer keeps the sum", [int(0, 1000), int(0, 1000), int(0, 1000)], (a, b, n) => {
+  const from = new Account("a", a);
+  const to = Math.min(a, b) == 7 ? from : new Account("b", b); // sometimes to itself
+  const sum = to === from ? a : a + b;
+  try {
+    transfer(from, to, n);
+  } catch (e) {}
+  return (to === from ? from.balance : from.balance + to.balance) == sum;
+});
+
+law("a CSV line read back is the fields", [list(text(), 5)], (fields) => {
+  if (fields.length == 0) return true;
+  return JSON.stringify(parseCsv(printCsv(fields))) == JSON.stringify(fields);
+});
+
+law2("insert keeps a list sorted", [list(int()), int()], (xs, x) => {
+  const sorted = xs.toSorted((a, b) => a - b);
+  const out = insertSorted(sorted, x);
+  for (let i = 1; i < out.length; i++) if (out[i - 1] > out[i]) return false;
+  return out.length == xs.length + 1;
+});

@@ -1,0 +1,48 @@
+/** The middle of a range, for a binary search. */
+function middle(low: i32, high: i32): i32 {
+  return (low + high) / 2;
+}
+function middle_requires(low: i32, high: i32): boolean {
+  return low >= 0 && low <= high;
+}
+function middle_ensures(low: i32, high: i32, r: i32): boolean {
+  return r >= low && r <= high;
+}
+
+/** Person `i`'s part of a bill of `total` cents: the first ones pay the cents left over. */
+function share(total: i32, people: i32, i: i32): i32 {
+  const base = total / people;
+  const left = total % people;
+  if (i <= left) {
+    return base + 1;
+  }
+  return base;
+}
+function share_requires(total: i32, people: i32, i: i32): boolean {
+  return total >= 0 && people > 0 && i >= 0 && i < people;
+}
+/** The last person never pays more than an even part, rounded down. */
+function share_ensures(total: i32, people: i32, i: i32, r: i32): boolean {
+  return r >= total / people && (i != people - 1 || r == total / people);
+}
+
+/** The price after a discount in percent. */
+function discount(price: number, percent: number): number {
+  return price - (price * percent) / 100;
+}
+function discount_requires(price: number, percent: number): boolean {
+  return price >= 0 && price <= 1000000 && percent >= 0 && percent <= 100;
+}
+function discount_ensures(price: number, percent: number, r: number): boolean {
+  return r >= 0 && r <= price;
+}
+
+const a = Number(process.argv[2]);
+const b = Number(process.argv[3]);
+const c = Number(process.argv[4]);
+const i = a as i32;
+const j = b as i32;
+const k = c as i32;
+console.log(middle_requires(i, j), middle_ensures(i, j, middle(i, j)), middle(i, j));
+console.log(share_requires(i, j, k), share_ensures(i, j, k, share(i, j, k)), share(i, j, k));
+console.log(discount_requires(a, b), discount_ensures(a, b, discount(a, b)), discount(a, b));

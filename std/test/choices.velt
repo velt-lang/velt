@@ -1,0 +1,58 @@
+// velt/test (internal): `Choices`, the numbers a law's generators draw. A run records every draw,
+// so a failing case is its list of draws: it is replayed, saved and made smaller as that list,
+// whatever the generators build from it.
+
+import { randomInt } from "velt/random/prng";
+
+/** Where generators draw from: recorded draws first, then new ones (or 0 when there are none). */
+export class Choices {
+  /** The draws of this run, in order. */
+  readonly made: i64[] = [];
+  /** The largest value each draw could have had. */
+  readonly limits: i64[] = [];
+  private readonly given: i64[];
+  private readonly random: bool;
+
+  constructor(given: i64[], random: bool) {
+    this.given = given;
+    this.random = random;
+  }
+
+  /** A whole number from 0 to `limit`; 0 is the simplest. */
+  draw(limit: i64): i64 {
+    return this.take(limit, false);
+  }
+
+  /** Whether one more element follows: 7 times in 8 when random. */
+  more(): boolean {
+    return this.take(1, true) == 1;
+  }
+
+  private take(limit: i64, often: boolean): i64 {
+    const at = this.made.length;
+    let value: i64 = 0;
+    if (at < this.given.length) {
+      value = this.given[at];
+      if (value > limit) {
+        value = limit;
+      }
+    } else if (this.random && limit > 0) {
+      value = often ? (randomInt(0, 8) > 0 ? 1 : 0) : pick(limit);
+    }
+    this.made.push(value);
+    this.limits.push(limit);
+    return value;
+  }
+}
+
+/** Small values and the ends of the range more often than a uniform draw gives them. */
+function pick(limit: i64): i64 {
+  const how = randomInt(0, 8);
+  if (how == 0) {
+    return limit - randomInt(0, limit < 3 ? limit + 1 : 3);
+  }
+  if (how < 5 && limit > 20) {
+    return randomInt(0, 21);
+  }
+  return limit == 9223372036854775807 ? randomInt(0, limit) : randomInt(0, limit + 1);
+}

@@ -1,0 +1,243 @@
+// velt/test: `law`, a test of a statement about all arguments: run on random ones, or on every one
+// up to a bound (`{ all: true }`). A failing case is made smaller, reported and saved, and the
+// next run tries it first.
+
+import { Choices } from "velt/test/choices";
+import { Gen } from "velt/test/gen";
+import { it } from "velt/test/suite";
+import { existsSync } from "velt/fs/entries";
+import { mkdirSync } from "velt/fs/dirs";
+import { readFileSync, writeFileSync } from "velt/fs/files";
+import { errorText } from "velt/lang/intrinsics";
+import { show as shown } from "velt/test/expect";
+
+/** How a law is run. */
+export interface LawOptions {
+  /** How many random cases (200). */
+  runs?: number;
+  /** Every case the generators can build, at most `runs` (1,000,000) of them. */
+  all?: boolean;
+}
+
+/** A generator of argument lists for a body of one to four parameters, and the body run on one. */
+class Law {
+  readonly name: string;
+  readonly options: LawOptions;
+  /** Builds the arguments from the draws, runs the body on them; the arguments as text. */
+  readonly attempt: (c: Choices, show: boolean) => string throws unknown;
+
+  constructor(
+    name: string,
+    options: LawOptions,
+    attempt: (c: Choices, show: boolean) => string throws unknown,
+  ) {
+    this.name = name;
+    this.options = options;
+    this.attempt = attempt;
+  }
+
+  /** The error of the body on these draws; `null` when it passes. */
+  private failure(c: Choices): string | null {
+    try {
+      this.attempt(c, false);
+    } catch (e) {
+      return errorText(e);
+    }
+    return null;
+  }
+
+  check() {
+    const file = `.velt/laws/${slug(this.name)}.json`;
+    if (existsSync(file)) {
+      const saved = JSON.parse<i64[]>(readFileSync(file));
+      const c = new Choices(saved, false);
+      if (this.failure(c) != null) {
+        this.fail(c.made, 0, "the saved case", file);
+      }
+    }
+    if (this.options.all == true) {
+      this.every(file);
+    } else {
+      const runs = this.options.runs ?? 200;
+      for (let i = 1; i <= runs; i++) {
+        const c = new Choices([], true);
+        if (this.failure(c) != null) {
+          this.fail(c.made, i, "", file);
+        }
+      }
+    }
+  }
+
+  /** Every list of draws, in order: the last draw that can grow grows, those after it start again. */
+  private every(file: string) {
+    const most = this.options.runs ?? 1000000;
+    let given: i64[] = [];
+    for (let i = 1; i <= most; i++) {
+      const c = new Choices(given, false);
+      if (this.failure(c) != null) {
+        this.fail(c.made, i, "", file);
+      }
+      let at = c.made.length;
+      while (at > 0 && c.made[at - 1] == c.limits[at - 1]) {
+        at--;
+      }
+      if (at == 0) {
+        console.log(`law ${this.name}: holds for all ${i} cases`);
+        return;
+      }
+      given = c.made.slice(0, at as i64);
+      given[at - 1] = given[at - 1] + 1;
+    }
+    throw new Error(`more than ${most} cases: not all were run`);
+  }
+
+  private fail(first: i64[], run: number, which: string, file: string) {
+    let best = first;
+    let tries = 0;
+    let better = true;
+    while (better && tries < 5000) {
+      better = false;
+      // Leave draws out: longer pieces first.
+      for (let size: i64 = 8; size > 0 && !better; size = size / 2) {
+        for (let at: i64 = 0; at + size <= (best.length as i64) && !better; at++) {
+          const next = best.slice(0, at).concat(best.slice(at + size));
+          tries++;
+          const made = this.stillFails(next, best);
+          if (made != null) {
+            best = made;
+            better = true;
+          }
+        }
+      }
+      // Make one draw smaller: the smallest value that still fails, by halving.
+      for (let at = 0; at < best.length; at++) {
+        let low: i64 = 0;
+        while (low < best[at]) {
+          const middle = low + (best[at] - low) / 2;
+          const next = best.slice();
+          next[at] = middle;
+          tries++;
+          const made = this.stillFails(next, best);
+          if (made != null) {
+            best = made;
+            better = true;
+            if (at >= best.length) {
+              break;
+            }
+          } else {
+            low = middle + 1;
+          }
+        }
+      }
+    }
+    mkdirSync(".velt/laws", { recursive: true });
+    writeFileSync(file, JSON.stringify(best));
+    const c = new Choices(best, false);
+    const args = this.attempt(c, true);
+    const error = this.failure(new Choices(best, false)) ?? "";
+    const where = which != "" ? which : `case ${run}`;
+    throw new Error(`fails for (${args}): ${error}\n(${where}, made smaller in ${tries} tries; saved in ${file})`);
+  }
+
+  /** The draws made, when these still fail and are simpler than `than`. */
+  private stillFails(next: i64[], than: i64[]): i64[] | null {
+    const c = new Choices(next, false);
+    if (this.failure(c) == null || !simpler(c.made, than)) {
+      return null;
+    }
+    return c.made;
+  }
+}
+
+/** A name as a file name. */
+function slug(name: string): string {
+  let out = "";
+  for (const c of name) {
+    out += (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") ? c : "-";
+  }
+  return out;
+}
+
+function simpler(a: i64[], b: i64[]): boolean {
+  if (a.length != b.length) {
+    return a.length < b.length;
+  }
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) {
+      return a[i] < b[i];
+    }
+  }
+  return false;
+}
+
+function add(l: Law) {
+  it(l.name, () => {
+    l.check();
+  });
+}
+
+function holds(r: boolean | void) {
+  if (r === false) {
+    throw new Error("the law is false");
+  }
+}
+
+/** A law of one argument: `body` must not throw or return `false`, whatever the argument. */
+export function law<A>(
+  name: string,
+  gens: readonly [Gen<A>],
+  body: (a: A) => boolean | void throws unknown,
+  options: LawOptions = {},
+) {
+  add(
+    new Law(name, options, (c, show) => {
+      const a = gens[0](c);
+      if (show) {
+        return shown(a);
+      }
+      holds(body(a));
+      return "";
+    }),
+  );
+}
+
+/** `law` with two arguments. */
+export function law2<A, B>(
+  name: string,
+  gens: readonly [Gen<A>, Gen<B>],
+  body: (a: A, b: B) => boolean | void throws unknown,
+  options: LawOptions = {},
+) {
+  add(
+    new Law(name, options, (c, show) => {
+      const a = gens[0](c);
+      const b = gens[1](c);
+      if (show) {
+        return `${shown(a)}, ${shown(b)}`;
+      }
+      holds(body(a, b));
+      return "";
+    }),
+  );
+}
+
+/** `law` with three arguments. */
+export function law3<A, B, C>(
+  name: string,
+  gens: readonly [Gen<A>, Gen<B>, Gen<C>],
+  body: (a: A, b: B, c: C) => boolean | void throws unknown,
+  options: LawOptions = {},
+) {
+  add(
+    new Law(name, options, (draws, show) => {
+      const a = gens[0](draws);
+      const b = gens[1](draws);
+      const c = gens[2](draws);
+      if (show) {
+        return `${shown(a)}, ${shown(b)}, ${shown(c)}`;
+      }
+      holds(body(a, b, c));
+      return "";
+    }),
+  );
+}

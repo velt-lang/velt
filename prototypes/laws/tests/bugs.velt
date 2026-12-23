@@ -1,0 +1,39 @@
+/** The middle of a range, for a binary search. */
+export function middle(low: i32, high: i32): i32 {
+  return (low + high) / 2;
+}
+export function middle_requires(low: i32, high: i32): boolean {
+  return low >= 0 && low <= high;
+}
+export function middle_ensures(low: i32, high: i32, r: i32): boolean {
+  return r >= low && r <= high;
+}
+
+/** Person `i`'s part of a bill of `total` cents: the first ones pay the cents left over. */
+export function share(total: i32, people: i32, i: i32): i32 {
+  const base = total / people;
+  const left = total % people;
+  if (i <= left) {
+    return base + 1;
+  }
+  return base;
+}
+export function share_requires(total: i32, people: i32, i: i32): boolean {
+  return total >= 0 && people > 0 && i >= 0 && i < people;
+}
+/** The last person never pays more than an even part, rounded down. */
+export function share_ensures(total: i32, people: i32, i: i32, r: i32): boolean {
+  return r >= total / people && (i != people - 1 || r == total / people);
+}
+
+/** The price after a discount in percent. */
+export function discount(price: number, percent: number): number {
+  return price - (price * percent) / 100;
+}
+export function discount_requires(price: number, percent: number): boolean {
+  return price >= 0 && price <= 1000000 && percent >= 0 && percent <= 100;
+}
+export function discount_ensures(price: number, percent: number, r: number): boolean {
+  return r >= 0 && r <= price;
+}
+

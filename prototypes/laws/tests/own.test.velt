@@ -1,0 +1,33 @@
+import { Choices, Gen, int, it, law, list, oneOf, text } from "velt/test";
+import { base64Decode, base64Encode, hexDecode, hexEncode } from "velt/encoding";
+import { parseCsv, stringifyCsv } from "velt/encoding/csv";
+
+/** Any 64 bits as a number: every exponent, subnormals, -0 and NaN too. */
+const double: Gen<number> = (c) => {
+  const view = new DataView(new ArrayBuffer(8));
+  view.setUint32(0, c.draw(4294967295) as number);
+  view.setUint32(4, c.draw(4294967295) as number);
+  return view.getFloat64(0);
+};
+const bytes = (max: i64): Gen<u8[]> => {
+  const byte: Gen<u8> = (c) => c.draw(255) as u8;
+  return list(byte, max);
+};
+
+it("runs", () => {});
+law("a number's text read back is the number", [double], (x) => Object.is(Number(String(x)), x) || Object.is(x, -0), { runs: 1000000 });
+law("toString(36) read back is the whole number", [int()], (x) => parseInt(x.toString(36), 36) == x, { runs: 300000 });
+law("JSON text read back is the string", [text(40)], (s) => JSON.parse<string>(JSON.stringify(s)) == s, { runs: 300000 });
+law("base64", [bytes(100)], (b) => `${base64Decode(base64Encode(b))}` == `${b}`, { runs: 50000 });
+law("hex", [bytes(100)], (b) => `${hexDecode(hexEncode(b))}` == `${b}`, { runs: 50000 });
+law("URI component", [text(40)], (s) => decodeURIComponent(encodeURIComponent(s)) == s, { runs: 100000 });
+law("CSV", [list(list(text(8), 4), 5)], (rows) => {
+  const same = rows.every((r) => r.length == 0 || !(r.length == 1 && r[0] == ""));
+  const full = rows.filter((r) => r.length > 0 && !(r.length == 1 && r[0] == ""));
+  return JSON.stringify(parseCsv(stringifyCsv(full))) == JSON.stringify(full);
+}, { runs: 50000 });
+law("sort is ordered and keeps every element", [list(int(-50, 50), 60)], (xs) => {
+  const s = xs.toSorted((a, b) => a - b);
+  for (let i = 1; i < s.length; i++) if (s[i - 1] > s[i]) return false;
+  return s.length == xs.length && xs.every((x) => xs.filter((y) => y == x).length == s.filter((y) => y == x).length);
+}, { runs: 20000 });
