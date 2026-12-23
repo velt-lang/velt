@@ -11,12 +11,12 @@ pub(crate) type NarrowState = Vec<(
     Vec<LocalId>,
     Vec<(LocalId, Vec<u32>)>,
     Vec<(LocalId, Known)>,
-    Vec<(LocalId, crate::hir::Nothing)>,
+    Vec<(LocalId, Excluded)>,
 )>;
 
 /// What a local is narrowed to: non-null, union members, a subclass (or string literals).
 pub(crate) type Narrowing = (bool, Option<Vec<u32>>, Option<Known>);
-use super::{CaptureCx, FnCx, Frame, LocalKind, Scope};
+use super::{CaptureCx, Excluded, FnCx, Frame, LocalKind, Scope};
 use crate::ctx::Item;
 use crate::hir::{LocalDef, LocalId, TyId};
 use velt_common::Span;
@@ -488,7 +488,22 @@ impl FnCx<'_, '_> {
 
     /// Is `T | null | undefined` local `l` known not to hold nothing `n` here?
     pub fn excludes(&self, l: LocalId, n: crate::hir::Nothing) -> bool {
-        self.f.scopes.iter().any(|s| s.excluded.contains(&(l, n)))
+        let n = (l, Excluded::Nothing(n));
+        self.f.scopes.iter().any(|s| s.excluded.contains(&n))
+    }
+
+    /// Is union local `l` known not to be `b` here?
+    pub fn not_bool(&self, l: LocalId, b: bool) -> bool {
+        let b = (l, Excluded::Bool(b));
+        self.f.scopes.iter().any(|s| s.excluded.contains(&b))
+    }
+
+    /// The members of the union local `l` that aren't `boolean`.
+    fn members_but_bool(&mut self, l: LocalId) -> Option<Vec<u32>> {
+        let ty = self.local_ty(l);
+        let members = (self.cx).union_members(self.cx.ty.core(ty).unwrap_or(ty))?;
+        let rest = (0..).zip(&members).filter(|(_, m)| **m != self.cx.ty.bool_);
+        Some(rest.map(|(i, _)| i).collect())
     }
 
     /// Assume `fact` in the innermost scope (member sets intersect with what is known).
@@ -505,9 +520,17 @@ impl FnCx<'_, '_> {
                 };
                 let both = self.excludes(*l, other);
                 let scope = self.innermost_scope();
-                scope.excluded.push((*l, *n));
+                scope.excluded.push((*l, Excluded::Nothing(*n)));
                 if both {
                     scope.narrowed.push(*l);
+                }
+            }
+            Fact::NotBool(l, b) => {
+                let both = self.not_bool(*l, !*b);
+                let scope = self.innermost_scope();
+                scope.excluded.push((*l, Excluded::Bool(*b)));
+                if let (true, Some(vs)) = (both, self.members_but_bool(*l)) {
+                    self.narrow(&Fact::Members(*l, vs));
                 }
             }
             Fact::Members(l, vs) => {
@@ -631,7 +654,10 @@ impl FnCx<'_, '_> {
             .excluded
             .iter()
             .filter(|(l, _)| outer(l))
-            .map(|(l, n)| Fact::Excludes(*l, *n));
+            .map(|(l, x)| match x {
+                Excluded::Nothing(n) => Fact::Excludes(*l, *n),
+                Excluded::Bool(b) => Fact::NotBool(*l, *b),
+            });
         let members = s
             .members
             .iter()
@@ -694,11 +720,11 @@ impl FnCx<'_, '_> {
             let mut excluded: Vec<_> = s
                 .excluded
                 .iter()
-                .filter(|f| x.contains(f) || n.contains(&f.0))
+                .filter(|f| x.contains(f) || (f.1.by_non_null() && n.contains(&f.0)))
                 .copied()
                 .collect();
             for f in x {
-                if s.narrowed.contains(&f.0) && !excluded.contains(f) {
+                if f.1.by_non_null() && s.narrowed.contains(&f.0) && !excluded.contains(f) {
                     excluded.push(*f);
                 }
             }

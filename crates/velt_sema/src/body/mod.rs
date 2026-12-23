@@ -176,7 +176,7 @@ pub(crate) use generated_bodies::check_generated;
 pub(crate) use local_kind::LocalKind;
 pub(crate) use once_errors::field_defaults;
 pub(crate) use pattern_defaults::UNDEFINED_OR;
-pub(crate) use scopes::{Adopted, CaptureCx, LoopCx, Scope, ADOPT_LABEL};
+pub(crate) use scopes::{Adopted, CaptureCx, Excluded, LoopCx, Scope, ADOPT_LABEL};
 
 /// What the consumer of an expression's value does with it (only matters for non-Copy types).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
