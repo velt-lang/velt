@@ -202,14 +202,14 @@ impl FnLower<'_, '_> {
 
     /// Register an owned value at `place` (of concrete type `ty`) in the innermost scope.
     pub(super) fn own_place(&mut self, place: Place, ty: TyId) {
-        if !self.dead() && self.cx.needs_drop(ty) {
+        if !self.dead() && self.cx.tracked(ty) {
             self.innermost().drops.push(DropEntry::Temp(place, ty));
         }
     }
 
     /// Register a temporary at `place` that owns a value only when `flag` is true.
     pub(super) fn own_flagged(&mut self, place: Place, ty: TyId, flag: crate::vir::Local) {
-        if !self.dead() && self.cx.needs_drop(ty) {
+        if !self.dead() && self.cx.tracked(ty) {
             self.innermost()
                 .drops
                 .push(DropEntry::Flagged(place, ty, flag));
@@ -218,7 +218,7 @@ impl FnLower<'_, '_> {
 
     /// Register the class object `new` is constructing at `place` (`DropEntry::HalfBuilt`).
     pub(super) fn own_half_built(&mut self, place: Place, ty: TyId) {
-        if !self.dead() && self.cx.needs_drop(ty) {
+        if !self.dead() && self.cx.tracked(ty) {
             self.innermost().drops.push(DropEntry::HalfBuilt(place, ty));
         }
     }
@@ -265,7 +265,7 @@ impl FnLower<'_, '_> {
 
     /// Register "drop what the pattern did not move out of `place`" in the innermost scope.
     pub(super) fn own_rest(&mut self, place: Place, ty: TyId, pat: Rc<velt_sema::hir::Pat>) {
-        if !self.dead() && self.cx.needs_drop(ty) {
+        if !self.dead() && self.cx.tracked(ty) {
             self.innermost().drops.push(DropEntry::Rest(place, ty, pat));
         }
     }
