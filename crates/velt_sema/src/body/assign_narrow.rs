@@ -31,6 +31,21 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// `let u: string | number = "x"` (`local` of type `ty`, `v` checked from `from`) holds a
+    /// `string` until it is assigned, as in TypeScript.
+    pub(crate) fn narrow_declared(
+        &mut self,
+        local: LocalId,
+        ty: hir::TyId,
+        from: &ast::Expr,
+        v: &hir::Expr,
+    ) {
+        match cast_type(from).filter(|_| !self.never_comes(v)) {
+            Some(cast) => self.narrow_to_cast(local, ty, cast, v),
+            None => self.narrow_to_assigned(local, ty, v),
+        }
+    }
+
     fn narrow_assigned(
         &mut self,
         place: &hir::Expr,

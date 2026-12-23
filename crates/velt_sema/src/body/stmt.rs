@@ -700,13 +700,8 @@ impl FnCx<'_, '_> {
         if v.kind == ast::VarKind::Using {
             self.check_disposable(ty, false, v.span);
         }
-        // `let u: string | number = "x"` holds a `string` until it is assigned (TS).
-        let cast = (v.init.as_ref().and_then(super::assign_narrow::cast_type))
-            .filter(|_| !init.as_ref().is_some_and(|h| self.never_comes(h)));
-        match (ann, &init, cast) {
-            (Some(_), Some(h), None) => self.narrow_to_assigned(local, ty, h),
-            (Some(_), Some(h), Some(cast)) => self.narrow_to_cast(local, ty, cast, h),
-            _ => {}
+        if let (Some(_), Some(from), Some(h)) = (ann, &v.init, &init) {
+            self.narrow_declared(local, ty, from, h);
         }
         self.note_checked_copy(local, v.ty.is_none(), v.init.as_ref());
         let init = init.map(|h| self.held_in_cases(local, h, out));

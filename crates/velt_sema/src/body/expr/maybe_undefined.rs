@@ -8,9 +8,10 @@
 
 use velt_common::Span;
 
+use super::truthiness::Test;
 use crate::body::places::{is_path, set_place_mode};
 use crate::body::FnCx;
-use crate::hir::{self, ExprKind as H, TyKind};
+use crate::hir::{self, ExprKind as H, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// `mayBeUndefined(s)` where `s` is an array path, which the test reads again.
@@ -88,6 +89,12 @@ impl FnCx<'_, '_> {
         let held = h.clone();
         let fold = self.then_const(h, true);
         self.bool_if_undefined(&held, false, fold)
+    }
+
+    /// Is every value of type `t` truthy: an object, an array, a function, a literal other than
+    /// `0`, `""` and `false`?
+    pub(crate) fn always_truthy(&mut self, t: TyId) -> bool {
+        matches!(self.test_of(t), Test::Object | Test::Const(true))
     }
 
     /// `l || r` on an object, which is always truthy: `l`, or `r` (of `l`'s type) where `l` is

@@ -25,7 +25,7 @@ use crate::hir::{
 
 /// How a value of some type is tested.
 #[derive(Clone, Copy, PartialEq)]
-enum Test {
+pub(super) enum Test {
     /// `bool`, a union of `bool` literals (or `never` / an error, which already reported).
     Bool,
     /// Any integer width: falsy when `0`.
@@ -104,7 +104,7 @@ impl FnCx<'_, '_> {
         }
     }
 
-    fn test_of(&mut self, t: TyId) -> Test {
+    pub(super) fn test_of(&mut self, t: TyId) -> Test {
         if self.cx.dynamic(t).is_some() {
             return Test::Dynamic;
         }
@@ -141,12 +141,6 @@ impl FnCx<'_, '_> {
             TyKind::Unit | TyKind::Result(..) | TyKind::Simd(_) => Test::Rejected,
             _ => Test::Object,
         }
-    }
-
-    /// Is every value of type `t` truthy: an object, an array, a function, a literal other than
-    /// `0`, `""` and `false`?
-    pub(crate) fn always_truthy(&mut self, t: TyId) -> bool {
-        matches!(self.test_of(t), Test::Object | Test::Const(true))
     }
 
     /// Can a value of type `t` not be tested (also as the payload of a nullable)?
