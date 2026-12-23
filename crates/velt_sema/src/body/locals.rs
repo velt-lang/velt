@@ -525,7 +525,7 @@ impl FnCx<'_, '_> {
             }
             Fact::Class(l, t) => self.innermost_scope().classes.push((*l, Known::As(*t))),
             Fact::Literals(l, vs) => {
-                let known = Known::Literals(vs.clone());
+                let known = Known::Literals(self.still_literals(*l, vs));
                 self.innermost_scope().classes.push((*l, known));
             }
         }

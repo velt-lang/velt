@@ -11,10 +11,10 @@
 //! answers correctly this is the program Node runs.
 //!
 //! A predicate type that is a literal of a member's type (`x is "a"` on `string | number`)
-//! narrows to that member when `true` and excludes nothing when `false`; a `string` reads as the
-//! string literals the predicate names (`s is "left" | "right"`, `s is keyof T`), each read
-//! checked as `s as "left" | "right"` is. One with a part no
-//! member of the local's type holds (`x is Dog | Cat` on `Animal | string`) does not narrow.
+//! narrows to that member when `true` and excludes nothing when `false`; a `string` is then one of
+//! the literals (`s is "left" | "right"`, `s is keyof T`) where one is expected, checked there
+//! (`literal_facts`). One with a part no member of the local's type holds (`x is Dog | Cat` on
+//! `Animal | string`) does not narrow.
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -162,12 +162,13 @@ impl FnCx<'_, '_> {
             t.push(Fact::Members(l, yes.collect()));
             f.push(Fact::Members(l, no.collect()));
         }
-        // `s is "left" | "right"` on a `string`: the reads give the literal, which checks it
-        // (`downcast_narrowed`), and nothing is known when `false`.
-        let literals = self.cx.ty.core(target).unwrap_or(target);
-        let of_string = holds.iter().all(|h| *h == self.cx.ty.str_);
-        if of_string && self.string_literals(literals).is_some() {
-            t.push(Fact::Class(l, literals));
+        // `s is "left" | "right"` on a `string`: it is one of them where a literal is expected,
+        // and nothing is known when `false` (`literal_facts`).
+        if holds.iter().all(|h| *h == self.cx.ty.str_) {
+            let literals = self.cx.ty.core(target).unwrap_or(target);
+            if let Some(vs) = self.string_literals(literals) {
+                t.push(Fact::Literals(l, vs.into()));
+            }
         }
         if nullable {
             if null_matches {

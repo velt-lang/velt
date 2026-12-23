@@ -186,11 +186,6 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.dom_narrowed_read(target, e.span) {
             return h;
         }
-        if e.ty == self.cx.ty.str_ {
-            // A predicate `s is "left" | "right"` (`predicates`): the literal the string is.
-            let span = e.span;
-            return (self.literal_union_cast(e, target, span)).unwrap_or_else(|e| e);
-        }
         if self.cx.dynamic(target) == Some(crate::any::Dynamic::Any) && self.per_instance(e.ty) {
             // `Array.isArray(x)` on a value of a type parameter: the value, as an `any`.
             return self.generic_as_any(e).unwrap_or_else(|e| e);

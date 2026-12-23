@@ -1,11 +1,12 @@
-//! A `string` compared with literals, as TypeScript narrows it: `w === "left" || w === "right"`
-//! (and `case "left":`) makes the local `w` one of them where that holds.
+//! A `string` known to be one of some literals, as TypeScript narrows it: after
+//! `w === "left" || w === "right"`, `case "left":` or a type predicate `isSide(w)` (`w is "left" |
+//! "right"`, `w is keyof T`, `predicates`), for a local and a field path.
 //!
 //! The local stays a `string`: a read of it is the literal only where a string literal type is
 //! expected (`turn(w)`, `return w` of a `"left" | "right"`, `o[w]`), converted as
-//! `w as "left" | "right"` is. So a comparison costs nothing by itself, and `const t = w` is a
-//! `string` (TypeScript widens the literal there in most places too). A type predicate narrows
-//! the local's type instead (`predicates`).
+//! `w as "left" | "right"` is, which checks it. So a test costs nothing by itself, and a program
+//! whose predicate takes more than its type says (one that ignores case) runs on with the string
+//! it has, as in Node, until a literal is needed.
 
 use std::rc::Rc;
 
@@ -83,8 +84,7 @@ impl CaseLiterals {
 }
 
 impl FnCx<'_, '_> {
-    /// Facts of `other === "s"` for a `string` (or nullable) local or field path when true. One a
-    /// predicate narrowed already keeps that.
+    /// Facts of `other === "s"` for a `string` (or nullable) local or field path when true.
     pub(super) fn string_literal_facts(&mut self, other: &ast::Expr, s: &str) -> Vec<Fact> {
         let found = (self.local_with_members(other))
             .or_else(|| (self.field_with_members(other)).map(|(l, n, t, _)| (l, n, t)));
@@ -146,6 +146,18 @@ impl FnCx<'_, '_> {
         let span = h.span;
         self.literal_union_cast(h, target, span)
             .unwrap_or_else(|h| h)
+    }
+
+    /// The strings `vs` that `l` is found to be one of, without those ruled out before.
+    pub(super) fn still_literals(&self, l: LocalId, vs: &Rc<[String]>) -> Rc<[String]> {
+        let Some(Known::Literals(before)) = scope_known(&self.f.scopes, l) else {
+            return vs.clone();
+        };
+        let both: Vec<String> = vs.iter().filter(|v| before.contains(v)).cloned().collect();
+        match both.is_empty() {
+            true => vs.clone(),
+            false => both.into(),
+        }
     }
 
     /// The strings that `e`, a variable or a field path, is known to be one of.

@@ -285,10 +285,6 @@ impl FnCx<'_, '_> {
         prop: &ast::Ident,
         h: hir::Expr,
     ) -> hir::Expr {
-        // The literals of a `string` field: `string_read`.
-        if h.ty == self.cx.ty.str_ {
-            return h;
-        }
         let found = self.member_path(object, prop, false);
         let module = found
             .as_ref()
