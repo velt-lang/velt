@@ -92,3 +92,26 @@ async function a(): Promise<string> {
 }
 
 a().then((v) => console.log(v));
+
+// With a call on the right, after one that cleared the variable.
+function clearsS(x: string): string {
+  s = null;
+  return x;
+}
+
+function appended(): string {
+  s = "0";
+  clearsS("p");
+  s += clearsS("y");
+  let c: string | null = null as string | null;
+  const clear = (x: string): string => {
+    c = null;
+    return x;
+  };
+  c += "0";
+  clear("p");
+  c += clear("y");
+  return `${s} ${c}`;
+}
+
+console.log(appended());

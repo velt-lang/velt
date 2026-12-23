@@ -81,3 +81,23 @@ async function a() {
     return s + "";
 }
 a().then((v) => console.log(v));
+// With a call on the right, after one that cleared the variable.
+function clearsS(x) {
+    s = null;
+    return x;
+}
+function appended() {
+    s = "0";
+    clearsS("p");
+    s += clearsS("y");
+    let c = null;
+    const clear = (x) => {
+        c = null;
+        return x;
+    };
+    c += "0";
+    clear("p");
+    c += clear("y");
+    return `${s} ${c}`;
+}
+console.log(appended());
