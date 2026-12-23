@@ -1521,6 +1521,13 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   ones it names are. Forms written alike in one definition are one `n` (a key read's or write's
   requirement, below, is its own). Like `TyOp::Alias` it is reduced per instantiation
   (`Program::type_ops`).
+- `x.m` and `x.m = v` with `x: P & { m?: S }` are `ParamMethod` calls of the getter and setter slots
+  of an interface made of the object part, whose field has the type `m` reads as (`S | undefined`).
+  Sema records the requirement `TyOp::Convert(n)` from `x`'s type to that interface (with the
+  member's name as a string literal type for a write): at each instantiation `x`'s type implements
+  the interface, its getters converting the value where it holds the member as another type
+  (`crate::part_access`), or the access is an error. An interface value type may have such an
+  implementation too; lowering then calls it, not the value's own table.
 - `x[k]` and `x[k] = v` with `x` of a type parameter `T` and `k` of a key type known only per
   instantiation (a type parameter `K extends keyof T`, or `keyof T`) are `Call`s of
   `Intrinsic::KeyRead(x, k)` (type `T[K]`, the `TyOp::Inline` form the signature writes) and
@@ -2341,9 +2348,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   assignment of an optional field; for a spread literal (`{ ...a, k: v }`) its plan,
   `[u32::MAX - 2, part...]` (`key_order::SPREAD_PLAN`), the parts in the order the literal adds
   them: a field index of the result for a key written, or `u32::MAX - 3` (`PLAN_SOURCE`), the
-  source type, the variable the source is or is read from (its `LocalId`, `u32::MAX` when
-  none), the number of steps from it to the source and that many pairs (a field
-  `(type, field index)` or an array element `(u32::MAX, index variable)`), a count and that
+  source type, the variable the source is or is read from (its index in the literal's
+  `SpreadLit::sources`, `u32::MAX` when none), the number of steps from it to the source and that
+  many pairs (a field `(type, field index)` or an array element `(u32::MAX, index variable)`, the
+  variable again an index in `sources`), a count and that
   many `(index in the result, index in the source)` pairs for a source's keys. Sema reads a
   spread source that is a call, an `await` or a module binding into a temporary, and an index
   of one that is not a variable into a temporary too, each once, so every source is such a
@@ -2364,6 +2372,12 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   optional fields, read before the literal moves them. The fields a spread literal sets after it
   is built go to a temporary named `<spread result>` (`key_order::SPREAD_RESULT`), whose writes
   leave the word alone.
+- `ExprKind::AdtLit::spread` (additive, #5565): a spread literal's `SpreadLit`, `None` for any other
+  literal. `sources` are the variables its plan reads, so that renumbering a closure's locals or
+  placing a default value in a body changes them with the rest (a plan is found by the literal's
+  span, which every copy of a default shares). `finished_later`: fields are set after it is
+  built, in the temporary above; a default's temporaries take their names from it where they
+  become locals of a body.
 - `Intrinsic::KeyOrderWord(x)` (additive, #1593), `(borrow T) -> u64`: generated code's
   `__keyOrder(x)` (docs/internals/design/source-generators.md), the word of `x` described under
   `Program::key_orders`; the declaration order for a type whose objects carry none.

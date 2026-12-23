@@ -392,8 +392,16 @@ impl VisitMut for Flip<'_> {
 
 /// Consume place `e` (through `Upcast` / `WrapSome`); returns whether a mode changed.
 pub(crate) fn force_move(cx: &mut Ctx, e: &mut Expr, errors: &mut Vec<Diagnostic>) -> bool {
-    if let (E::Block(_), Some(def)) = (&e.kind, super::fn_values::literal_arg(e)) {
-        return super::fn_values::escape_closure(cx, def);
+    // The closures a converted or chosen function value is made of are kept with it.
+    let mut escaped = false;
+    if let E::Block(_) | E::If { .. } | E::Match { .. } = &e.kind {
+        let made = super::fn_values::made_of(e);
+        for &def in &made {
+            escaped |= super::fn_values::escape_closure(cx, def);
+        }
+        if matches!(e.kind, E::Block(_)) && !made.is_empty() {
+            return escaped;
+        }
     }
     match &mut e.kind {
         E::Upcast(inner) | E::Downcast(inner) | E::WrapSome(inner) => force_move(cx, inner, errors),
@@ -445,7 +453,7 @@ pub(crate) fn force_move(cx: &mut Ctx, e: &mut Expr, errors: &mut Vec<Diagnostic
             // (`m.set("x", N.a)`, `new Box(K!.a)`): a copy where TypeScript shares it.
             per_use_part(cx, e, errors);
             if !is_place(e) {
-                return false;
+                return escaped;
             }
             let m = if cx.is_copy(e.ty) {
                 UseMode::Copy
