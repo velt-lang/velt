@@ -9,6 +9,7 @@
 //! A condition `isFile(e)` of a guard that a constant holds (`guard_consts`) is such a call too:
 //! it narrows `e` when an error after it names `e`.
 
+use rustc_hash::FxHashMap;
 use velt_common::Span;
 
 use crate::ctx::Ctx;
@@ -19,7 +20,7 @@ mod flow;
 /// This round's calls (module docs).
 #[derive(Clone, Default)]
 pub(crate) struct GuardCalls {
-    /// Those that narrow.
+    /// Those that narrow, sorted.
     pub(super) narrowed: Vec<Span>,
     /// Those that could, by where they are, with the variable a condition narrows.
     candidates: Vec<(Span, Option<String>)>,
@@ -46,7 +47,11 @@ impl Ctx<'_> {
     /// this round?
     pub(crate) fn note_guard_call(&mut self, span: Span, variable: Option<&str>) -> bool {
         let g = &mut self.objects.kept_literals.guards;
-        if g.trying || g.narrowed.contains(&span) {
+        if g.trying
+            || g.narrowed
+                .binary_search_by_key(&order(&span), order)
+                .is_ok()
+        {
             return true;
         }
         if g.narrowed.is_empty() {
@@ -61,38 +66,49 @@ impl Ctx<'_> {
     }
 }
 
-/// The calls of `guards` that the values of the program's errors come from.
+/// The calls of `guards` that the values of the program's errors come from, sorted.
 pub(super) fn chosen(cx: &Ctx, guards: &GuardCalls) -> Vec<Span> {
-    let mut out: Vec<Span> = vec![];
     if guards.candidates.is_empty() {
-        return out;
+        return vec![];
     }
     let flow = flow::Flow::of(cx);
+    let (mut calls, mut tests): (Vec<Span>, FxHashMap<usize, Vec<Span>>) = Default::default();
+    for (call, variable) in &guards.candidates {
+        match variable {
+            None => calls.push(*call),
+            Some(v) => {
+                if let Some(v) = flow.variable(v, *call) {
+                    tests.entry(v).or_default().push(*call);
+                }
+            }
+        }
+    }
+    calls.sort_by_key(order);
+    let mut finder = flow.finder(&calls);
+    let mut out: Vec<Span> = vec![];
     for d in cx.diags.iter().filter(|d| d.is_error()) {
         let Some(at) = d.labels.first().map(|l| l.span) else {
             continue;
         };
-        // The value itself, else the call it is an argument of (`xs.filter(isFile).map(show)`),
-        // and so on outward.
-        for part in flow.around(at) {
-            let from = flow.sources(part);
-            let found = guards.candidates.iter().filter(|(call, variable)| {
-                let gives = || from.iter().any(|s| flow::inside(*call, *s));
-                match variable {
-                    None => gives(),
-                    Some(v) => call.file == at.file && call.hi <= at.lo && flow.uses(part, v),
-                }
-            });
-            let before = out.len();
-            for (call, _) in found {
-                if !out.contains(call) {
-                    out.push(*call);
-                }
-            }
-            if out.len() > before {
-                break;
+        // The variables a condition before it narrows.
+        let nearest = flow.around(at).next().unwrap_or(at);
+        for v in flow.used_in(nearest) {
+            if let Some(calls) = tests.get_mut(&v) {
+                let before = calls.extract_if(.., |c| c.file == at.file && c.hi <= at.lo);
+                out.extend(before);
             }
         }
+        // The value itself, else the call it is an argument of (`xs.filter(isFile).map(show)`),
+        // and so on outward.
+        if let Some(part) = flow.around(at).find(|part| finder.finds(*part)) {
+            out.extend(finder.take(part).into_iter().map(|i| calls[i]));
+        }
     }
+    out.sort_by_key(order);
+    out.dedup();
     out
+}
+
+fn order(s: &Span) -> (u32, u32, u32) {
+    (s.file.0, s.lo, s.hi)
 }

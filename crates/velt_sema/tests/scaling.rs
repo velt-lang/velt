@@ -10,6 +10,8 @@
 
 #[path = "scaling/accessor_chains.rs"]
 mod accessor_chains;
+#[path = "scaling/asked_guards.rs"]
+mod asked_guards;
 mod common;
 #[path = "scaling/concat_operands.rs"]
 mod concat_operands;

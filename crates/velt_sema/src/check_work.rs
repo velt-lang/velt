@@ -23,6 +23,7 @@ static DECORATOR_SCOPE_STEPS: AtomicU64 = AtomicU64::new(0);
 static LOCAL_CLOSURE_STEPS: AtomicU64 = AtomicU64::new(0);
 static MOVE_LOOP_STATE: AtomicU64 = AtomicU64::new(0);
 static PART_IMPL_STEPS: AtomicU64 = AtomicU64::new(0);
+static GUARD_FLOW_STEPS: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
 fn add(counter: &AtomicU64, n: u64) {
@@ -83,6 +84,12 @@ pub(crate) fn add_part_impl_steps(n: u64) {
     add(&PART_IMPL_STEPS, n);
 }
 
+/// Adds `n` expressions, names or scopes looked at to find the type guards that a program's errors
+/// ask for (`body::asked_guards`).
+pub(crate) fn add_guard_flow_steps(n: u64) {
+    add(&GUARD_FLOW_STEPS, n);
+}
+
 /// The work of these kinds done in this process so far (checks run at the same time may lose
 /// counts). A deterministic cost measure, like [`crate::InstantiationWork`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -113,6 +120,9 @@ pub struct CheckWork {
     /// Implementations looked at, or tried to make, for the accesses of an intersection's member
     /// at each instantiation (`part_access`).
     pub part_impl_steps: u64,
+    /// Expressions, names and scopes looked at to find the type guards that the errors of a check
+    /// ask for (`body::asked_guards`).
+    pub guard_flow_steps: u64,
 }
 
 /// See [`CheckWork`].
@@ -128,5 +138,6 @@ pub fn check_work() -> CheckWork {
         local_closure_steps: LOCAL_CLOSURE_STEPS.load(Ordering::Relaxed),
         move_loop_state: MOVE_LOOP_STATE.load(Ordering::Relaxed),
         part_impl_steps: PART_IMPL_STEPS.load(Ordering::Relaxed),
+        guard_flow_steps: GUARD_FLOW_STEPS.load(Ordering::Relaxed),
     }
 }
