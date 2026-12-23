@@ -560,6 +560,10 @@ impl<'h> Cx<'h> {
                     if self.per_object(d) && a.kind != AdtKind::Class {
                         tys.push(self.intern(TyKind::Int(hir::IntTy::U64)));
                     }
+                    // Then the keys its type lacks, when it keeps them (extra_keys.rs).
+                    if let Some(e) = self.extras_part(t) {
+                        tys.push(e);
+                    }
                     tys
                 }
                 hir::Def::Enum(e) => {
