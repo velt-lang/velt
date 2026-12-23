@@ -217,11 +217,14 @@ impl FnCx<'_, '_> {
         };
         let mut frame = Frame::new(FnKind::Closure, ret_ty);
         // A result the context expects to be a tuple with a spread a call is still inferring, or
-        // a bare nothing for an option it is (`nothing_result_shape`).
-        frame.ret_shape = match exp_ret.filter(|_| ret.is_none() && !is_async && ret_ty.is_none()) {
-            Some(r) => {
-                (self.nothing_result_shape(body, r)).or_else(|| self.cx.tuple_rest_in(r).map(|_| r))
-            }
+        // a bare nothing for an option it is (`nothing_result_shape`), or a tuple it is inferring
+        // the elements of (`open_tuple_in`).
+        let open_ret = exp_ret.filter(|_| ret.is_none() && ret_ty.is_none());
+        frame.ret_shape = match open_ret {
+            Some(r) if !is_async => (self.nothing_result_shape(body, r))
+                .or_else(|| self.cx.tuple_rest_in(r).map(|_| r))
+                .or_else(|| self.open_tuple_in(r, 0).then_some(r)),
+            Some(r) => Some(self.cx.ty.async_result(r)).filter(|r| self.open_tuple_in(*r, 0)),
             None => None,
         };
         frame.scopes[0].hi = span.hi;
@@ -562,7 +565,8 @@ impl FnCx<'_, '_> {
                     None => {
                         // `(s) => log.push(s)` gives nothing: no function's type comes from `push`.
                         self.inferred_result(e);
-                        let h = self.expr(e, self.f.ret_shape, Want::Move);
+                        let shape = self.result_shape(e);
+                        let h = self.expr(e, shape, Want::Move);
                         self.f.widening_result = self.fresh_depth(e);
                         h
                     }
