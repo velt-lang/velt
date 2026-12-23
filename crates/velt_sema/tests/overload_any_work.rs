@@ -3,8 +3,10 @@
 //! levels took a minute. Which one a call takes is remembered: its argument is checked once for each
 //! try, and once more in each try of the calls around it.
 
-use super::common::programs::load_src;
-use super::{check_work, serial};
+mod common;
+
+use common::programs::load_src;
+use velt_sema::check_work;
 
 /// `n` calls in each other, around an `any` and around a string.
 fn nested(n: usize, arg: &str) -> String {
@@ -22,7 +24,6 @@ fn nested(n: usize, arg: &str) -> String {
 
 #[test]
 fn nested_overloaded_calls_do_not_multiply_the_work() {
-    let _serial = serial();
     for arg in ["s", "\"q\""] {
         let mut before = None;
         for n in [1, 2, 4, 8] {
