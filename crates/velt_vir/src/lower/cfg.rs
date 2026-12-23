@@ -247,6 +247,14 @@ impl FnLower<'_, '_> {
             self.check_half_bits(&symbol);
         }
         self.build_div_zero_blocks();
+        if self.cx.sketches() {
+            self.cx.sketched += 1;
+            return Function {
+                blocks: self.calls_alone(),
+                locals: self.locals,
+                ..Function::new(symbol, params, ret, Linkage::Internal)
+            };
+        }
         if !self.cx.facts_only || self.asyncx.is_some() {
             // A poll function's body is analysed for its state (async_fn/spill), which the
             // calls creating it build: it is always whole.
@@ -287,8 +295,12 @@ impl FnLower<'_, '_> {
         }
         let map = |b: BlockId| remap[b.0 as usize].unwrap_or_else(|| ice("jump to a dead block"));
         let with_locs = self.cx.locs.is_some();
-        let mut blocks = vec![];
-        let mut locs = vec![];
+        let live = self.live.iter().filter(|l| **l).count();
+        // The size growing one by one ends at, without the steps: inlining appends a callee's
+        // blocks to these, so a list without room is copied there.
+        let room = live.next_power_of_two().max(4);
+        let mut blocks = Vec::with_capacity(room);
+        let mut locs = Vec::with_capacity(if with_locs { room } else { 0 });
         let pending = self.blocks.into_iter().zip(self.block_locs);
         for (i, ((stmts, term), (mut stmt_locs, term_loc))) in pending.enumerate() {
             if self.live[i] {

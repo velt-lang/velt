@@ -3,8 +3,11 @@
 //! for by-reference bindings), and `drop_rest` drops whatever a pattern did not move out of an
 //! owned value.
 
+use std::rc::Rc;
+
 use velt_sema::hir::{self, Lit, Pat, PatKind, TyId, TyKind, UseMode};
 
+use super::callee_stores::Stores;
 use super::operand::proj;
 use super::types::VariantAt;
 use super::{cint, ice, FnLower};
@@ -22,6 +25,33 @@ pub(super) fn has_moves(p: &Pat) -> bool {
         PatKind::Some(q) => has_moves(q),
         PatKind::Wildcard | PatKind::Lit(_) | PatKind::None | PatKind::InstanceOf(_) => false,
     }
+}
+
+/// Does `pat` bind a part of the value by reference?
+pub(super) fn binds_by_ref(pat: &Pat) -> bool {
+    use PatKind as P;
+    match &pat.kind {
+        P::Binding(_, mode) => matches!(mode, UseMode::Borrow | UseMode::BorrowMut),
+        P::Variant { args: ps, .. } | P::Tuple(ps) => ps.iter().any(binds_by_ref),
+        P::Adt { fields } => fields.iter().any(|(_, p)| binds_by_ref(p)),
+        P::Array { elems, .. } => elems.iter().any(binds_by_ref),
+        P::Some(p) => binds_by_ref(p),
+        _ => false,
+    }
+}
+
+/// Which bindings by reference of a pattern take owned shares, as others may replace what they
+/// refer to while they live. A `match` arm's never do: it matches a share (matching.rs).
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) enum RefBinds {
+    #[default]
+    Stay,
+    /// All: the value may be replaced or released itself.
+    Share,
+    /// All but those proven to stay: nothing that runs while the name lives writes a step on the
+    /// way to the part (`step_written`), or it does nothing but what sema lists (`cursor_lets`).
+    /// What holds the value (the variable, the slot, the loop's array) lives on.
+    Proven,
 }
 
 impl FnLower<'_, '_> {
@@ -233,7 +263,12 @@ impl FnLower<'_, '_> {
                 if self.info[id.0 as usize].cell {
                     return self.bind_cell(*id, moving, register, place);
                 }
-                if *mode == UseMode::Borrow && self.stable_binds && !self.frozen_binds {
+                let shares = match mode {
+                    UseMode::BorrowMut => true,
+                    UseMode::Borrow => self.may_lose_part(*id),
+                    _ => false,
+                };
+                if shares && !self.frozen_binds {
                     return self.bind_share(*id, place);
                 }
                 self.bind_local(*id, moving && register, moving, place)
@@ -266,17 +301,23 @@ impl FnLower<'_, '_> {
                     if matches!(p.kind, PatKind::Binding(..)) {
                         self.cx.note_part_out(ty, fty);
                     }
+                    let outer = self.part_written;
+                    self.part_written |= self.step_written(ty, *i);
                     self.bind_pat(p, &fp, fty, register);
+                    self.part_written = outer;
                 }
             }
             PatKind::Tuple(ps) => {
                 let TyKind::Tuple(tys) = self.cx.kind(ty) else {
                     ice("tuple pattern")
                 };
+                let outer = self.part_written;
+                self.part_written |= self.step_written(ty, 0);
                 for (i, p) in ps.iter().enumerate() {
                     let fp = self.field_place(place, ty, i as u32);
                     self.bind_pat(p, &fp, tys[i], register);
                 }
+                self.part_written = outer;
             }
             PatKind::Array { elems, rest } => {
                 let elem = self.elem_ty(ty);
@@ -286,10 +327,13 @@ impl FnLower<'_, '_> {
                 if let Some(last) = elems.len().checked_sub(1) {
                     self.elem_place_checked(place, ty, cint(last as i128, Ty::U64), Ty::U64);
                 }
+                // An element may always be replaced or removed.
+                let outer = std::mem::replace(&mut self.part_written, true);
                 for (i, p) in elems.iter().enumerate() {
                     let ep = self.elem_place(place, cint(i as i128, Ty::U64), elem);
                     self.bind_pat(p, &ep, elem, register);
                 }
+                self.part_written = outer;
                 if let Some(r) = rest {
                     self.bind_rest(*r, place, ty, elems.len());
                 }
@@ -304,6 +348,68 @@ impl FnLower<'_, '_> {
                 }
             }
             PatKind::Wildcard | PatKind::Lit(_) | PatKind::None | PatKind::InstanceOf(_) => {}
+        }
+    }
+
+    /// Bind the pattern of a declaration or a loop variable ([`bind_pat`](Self::bind_pat)), whose
+    /// bindings by reference take shares as `how` says; `written`: some code writes the place;
+    /// `stores`: [`stores_while_bound`](Self::stores_while_bound).
+    pub(super) fn bind_declared(
+        &mut self,
+        (pat, how, written): (&Pat, RefBinds, bool),
+        stores: Option<Rc<Stores>>,
+        place: &Place,
+        ty: TyId,
+        register: bool,
+    ) {
+        let how = std::mem::replace(&mut self.ref_binds, how);
+        let written = std::mem::replace(&mut self.part_written, written);
+        let stores = std::mem::replace(&mut self.part_stores, stores);
+        self.bind_pat(pat, place, ty, register);
+        self.part_stores = stores;
+        self.ref_binds = how;
+        self.part_written = written;
+    }
+
+    /// May field `index` of a `ty` on the way to a part be written while its name lives?
+    fn step_written(&mut self, ty: TyId, index: u32) -> bool {
+        if self.ref_binds != RefBinds::Proven || self.part_written {
+            return false;
+        }
+        let stores = self.part_stores.clone();
+        self.cx.field_rewritten(ty, index) && self.cx.stores_may_write(stores.as_deref(), ty, index)
+    }
+
+    /// For a pattern that binds parts by reference: what `body`, where its names live, writes
+    /// (`None`: the rest of the function).
+    pub(super) fn stores_while_bound(
+        &mut self,
+        pat: &Pat,
+        body: Option<&hir::Block>,
+    ) -> Option<Rc<Stores>> {
+        if matches!(pat.kind, PatKind::Binding(..)) || !binds_by_ref(pat) {
+            return None;
+        }
+        match body {
+            Some(b) => {
+                let targs = self.targs.clone();
+                self.cx.stores_of_block(b, &targs)
+            }
+            None => self.instance.and_then(|f| self.cx.stores_of(f)),
+        }
+    }
+
+    /// May the part a binding by reference `id` refers to be replaced or released while it lives?
+    fn may_lose_part(&self, id: hir::LocalId) -> bool {
+        // Nothing replaces what a cursor name refers to (sema `cursor_lets`); a module variable
+        // outlives the block that says so.
+        let stays = self.info[id.0 as usize].cursor.is_some()
+            && !self.init_local(id)
+            && !self.cx.has_proxies();
+        match self.ref_binds {
+            RefBinds::Stay => false,
+            RefBinds::Share => true,
+            RefBinds::Proven => self.part_written && !stays,
         }
     }
 
@@ -361,7 +467,7 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// A binding by reference into a place others may replace while it lives (`stable_binds`):
+    /// A binding by reference into a place others may replace while it lives (`ref_binds`):
     /// it refers to a share of the value, owned by the current scope (semantics stage 2). An
     /// indirect binding (a value stored inline, bound by reference) points to that share. A
     /// share copies the parts that can be changed in place, so those types are counted first

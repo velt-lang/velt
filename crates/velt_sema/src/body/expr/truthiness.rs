@@ -20,7 +20,8 @@ use velt_syntax::ast;
 use crate::body::narrow::{nothing_word, Fact};
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{
-    self, BinOp, DefId, ExprKind as H, Intrinsic, LitValue, PatKind as P, TyId, TyKind, UseMode,
+    self, BinOp, DefId, ExprKind as H, Intrinsic, LitValue, LogicOp, PatKind as P, TyId, TyKind,
+    UseMode,
 };
 
 /// How a value of some type is tested.
@@ -390,7 +391,10 @@ impl FnCx<'_, '_> {
         let facts = if is_and { when_true } else { when_false };
         // No `bool` hint unless one is expected: `a && a.b && a.b.c` chains values.
         let hint = exp.filter(|t| *t == b);
+        // `v && x` is `v`'s own `null` in Node (`cast_null.rs`).
+        self.null_kept_by_and = is_and && hint.is_none();
         let l = self.chain_operand(lhs, |s| s.test_operand(lhs, hint, Want::Borrow));
+        self.null_kept_by_and = false;
         if self.rejected(l.ty) {
             self.report_condition(&l);
             self.scoped(&facts, |s| s.expr(rhs, None, Want::Borrow));
@@ -468,8 +472,7 @@ impl FnCx<'_, '_> {
             let r = self.coerce(r, b);
             return self.logic_op(is_and, l, r, span);
         }
-        let number_rhs = super::ops::untyped(rhs);
-        self.operand_value(is_and, l, r, exp, number_rhs, span)
+        self.operand_value(is_and, l, r, exp, rhs, span)
     }
 
     pub(super) fn logic_op(
@@ -479,11 +482,7 @@ impl FnCx<'_, '_> {
         r: hir::Expr,
         span: Span,
     ) -> hir::Expr {
-        let op = if is_and {
-            hir::LogicOp::And
-        } else {
-            hir::LogicOp::Or
-        };
+        let op = if is_and { LogicOp::And } else { LogicOp::Or };
         let kind = H::Logical {
             op,
             lhs: Box::new(l),
@@ -501,7 +500,7 @@ impl FnCx<'_, '_> {
         l: hir::Expr,
         r: hir::Expr,
         exp: Option<TyId>,
-        number_rhs: bool,
+        rhs: &ast::Expr,
         span: Span,
     ) -> hir::Expr {
         let (lty, lspan) = (l.ty, l.span);
@@ -547,13 +546,20 @@ impl FnCx<'_, '_> {
         // literal member is then only some members (`s || "c"` with `s: "" | "a"` is `"a" | "c"`).
         let left = self.narrow_operand(left, !is_and);
         let (left, r) = match exp {
-            None if number_rhs => self.number_operand(left, r),
+            None if super::ops::untyped(rhs) => self.number_operand(left, r),
             // `n || d` with `d: number`: the integer literal type is that `number` too.
             _ if r.ty == self.cx.ty.f64 => (self.int_literal_as_number(left), r),
             _ => (left, r),
         };
+        // An `any` on the right makes the value an `any`, as for a conditional (`any_arms`): `s ||
+        // o.name` with `s: string` is `o.name` as it is, a number or `undefined` too (#5458).
+        let r = self.any_right(left.ty, r, rhs);
+        let (left, r, any) = self.any_logical_join(is_and, left, r);
         let (then, els) = if is_and { (r, left) } else { (left, r) };
-        let (then, els, ty) = self.join_operands(then, els, exp, span);
+        let (then, els, ty) = match any {
+            Some(any) => (then, els, any),
+            None => self.join_operands(then, els, exp, span),
+        };
         let kind = H::If {
             cond: Box::new(cond),
             then: Box::new(then),

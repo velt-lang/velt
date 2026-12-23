@@ -1,9 +1,9 @@
 // velt/encoding/json (tests): white-box tests, run by `velt test std/`.
 //
-// The key order word's function the generated readers call (key_order.velt): the fields no key
-// named follow those read, in declaration order.
+// `JsonKeys`, which the generated readers call (key_order.velt): the fields in the
+// order their keys were first read, those no key named after them, in declaration order.
 import { describe, expect, it } from "velt/test";
-import { jsonKeysFilled } from "velt/encoding/json/key_order";
+import { JsonKeys } from "velt/encoding/json/key_order";
 
 /** The word's field indices in order, as text (`2,0,1`). */
 function indices(word: u64): string {
@@ -13,23 +13,59 @@ function indices(word: u64): string {
     out.push(`${rest & 15}`);
     rest = rest >> 4;
   }
+  expect(rest).toBe(0 as u64);
   return out.join(",");
 }
 
-describe("jsonKeysFilled", () => {
-  it("adds the fields no key named in declaration order", () => {
-    // Fields 3 and 1 read, in that order: the next goes at bit 12.
-    expect(indices(jsonKeysFilled(0x130, 0b01010, 12, 5) | 5)).toBe("3,1,0,2,4");
-    expect(indices(jsonKeysFilled(0, 0, 4, 3) | 3)).toBe("0,1,2");
+/** The word of an object of `n` fields whose keys are `keys`, as a generated reader makes it. */
+function read(keys: i64[], n: i64): u64 {
+  let read = JsonKeys.none();
+  for (const at of keys) {
+    read = read.note(at);
+  }
+  return read.word(n);
+}
+
+/** The order JavaScript gives: each key at its first place, then the fields left out. */
+function expected(keys: i64[], n: i64): string {
+  const out: i64[] = [];
+  for (const at of keys) {
+    if (!out.includes(at)) {
+      out.push(at);
+    }
+  }
+  for (let i: i64 = 0; i < n; i++) {
+    if (!out.includes(i)) {
+      out.push(i);
+    }
+  }
+  return out.join(",");
+}
+
+describe("the key order word", () => {
+  it("lists every text of up to four keys of three fields in JavaScript's order", () => {
+    // Each text is a number in base 4: the digit 3 ends it.
+    for (let text = 0; text < 256; text++) {
+      const keys: i64[] = [];
+      let rest = text;
+      while (keys.length < 4 && rest % 4 != 3) {
+        keys.push((rest % 4) as i64);
+        rest = Math.floor(rest / 4);
+      }
+      expect(indices(read(keys, 3))).toBe(expected(keys, 3));
+    }
   });
 
-  it("adds nothing when every key was read", () => {
-    expect(jsonKeysFilled(0x1020, 0b111, 16, 3)).toBe(0x1020 as u64);
-  });
-
-  it("holds fifteen fields", () => {
-    expect(indices(jsonKeysFilled(0xe0, 0b100000000000000, 8, 15) | 15)).toBe(
-      "14,0,1,2,3,4,5,6,7,8,9,10,11,12,13",
-    );
+  it("holds fifteen fields, read in any order", () => {
+    // 7 and 15 have no common factor, so each step visits every field.
+    for (const step of [1, 2, 4, 7, 14] as i64[]) {
+      const keys: i64[] = [];
+      for (let i: i64 = 0; i < 15; i++) {
+        keys.push((i * step) % 15);
+      }
+      expect(indices(read(keys, 15))).toBe(expected(keys, 15));
+      expect(indices(read([...keys, 0, 14, 7], 15))).toBe(expected(keys, 15));
+      expect(indices(read(keys.slice(3, 9), 15))).toBe(expected(keys.slice(3, 9), 15));
+    }
   });
 });

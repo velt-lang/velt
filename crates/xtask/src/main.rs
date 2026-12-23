@@ -16,6 +16,7 @@
 mod c_headers;
 #[cfg(all(test, unix))]
 mod cache_key_tests;
+mod changed_first;
 mod changes;
 mod check;
 mod comments;
@@ -45,6 +46,7 @@ mod repeat_rust;
 mod requeue_tests;
 mod sweep;
 mod timing_lint;
+mod train_steps;
 #[cfg(test)]
 mod units_report_tests;
 #[cfg(test)]
@@ -83,7 +85,8 @@ Commands:
               trailers, session links, machine paths, review wording and the commit author
               (`cargo xtask pr-lint --help` for its options)
   main-plan   The jobs after a push to main (--event push|schedule, --tested queue|train|no,
-              --base, --superseded true|false, --github; crates/xtask/src/main_plan.rs)
+              --base, --superseded true|false, --trains, --github;
+              crates/xtask/src/main_plan.rs)
   gen-arch    Rewrite what velt_vir's instruction table generates (crates/velt_vir/src/arch):
               velt/arch's methods in std/arch/x86 and std/arch/arm and
               docs/internals/arch-c-names.md (velt_vir's tests fail while they are stale)
@@ -94,7 +97,8 @@ Options:
   --paths <p>...       Plan for these paths instead of the git changes (with `affected`)
   --part <parts>       all (default), or a comma-separated list of: lint (fmt + clippy),
                        test (build, tests, velt fmt, smoke; as two halves: nextest, the
-                       tests, and steps, the rest), golden (end-to-end goldens),
+                       tests, and steps, the rest; nextest's halves alone: unit, integration),
+                       golden (end-to-end goldens),
                        wasm (only the WebAssembly goldens, which `test` runs too; not in
                        `all`, not with `test`; VELT_WASM_SHARD=<i>/<n> runs one of n shards),
                        identity (only the VIR identity, which `golden` runs too; not with
@@ -102,12 +106,12 @@ Options:
   --fast               Goldens in debug mode only, no smoke test
   --golden-modes <m>   debug or release (default: both, or debug with --fast)
   --no-smoke           Skip the smoke test (it runs only with --full, on Linux and macOS)
-  --pack <file>        (--part golden, wasm, identity) Build what those goldens run and pack it
-                       into a tar instead of running them; the path is relative to the
+  --pack <file>        (--part nextest, unit or integration; golden, wasm, identity) Build what those run and pack it
+                       into a file instead of running them; the path is relative to the
                        repository root
-  --archive <file>     (--part golden, wasm, identity) Run those goldens from a `--pack` tar,
+  --archive <file>     (--part nextest, unit or integration; golden, wasm, identity) Run those from a `--pack` file,
                        unpacked into a checkout at the same path, without building
-                       (VELT_GOLDEN_SHARD=<i>/<n>, VELT_WASM_SHARD=<i>/<n>: one of n shards)
+                       (VELT_TEST_SHARD, VELT_GOLDEN_SHARD, VELT_WASM_SHARD=<i>/<n>: one of n shards)
   --dry-run            Print the commands without running them
   --github             (affected) Write the plan to $GITHUB_OUTPUT and $GITHUB_STEP_SUMMARY
   --times <n>          (repeat) Runs per file (default 20, or VELT_REPEAT_TIMES)
@@ -209,9 +213,9 @@ fn run() -> Result<(), String> {
             print!("{}", plan.describe());
             let part = args.part.as_deref().unwrap_or("all");
             let parts = Parts::parse(part)?;
-            if (args.pack.is_some() || args.archive.is_some()) && !parts.only_goldens() {
+            if (args.pack.is_some() || args.archive.is_some()) && !parts.packable() {
                 return Err(
-                    "--pack and --archive take only the parts golden, wasm and identity".into(),
+                    "--pack and --archive take nextest, or golden, wasm and identity".into(),
                 );
             }
             if args.pack.is_some() && args.archive.is_some() {
@@ -425,9 +429,9 @@ fn precheck_paths(root: &Path, args: &Args) -> Result<(Vec<String>, String), Str
 /// OSes that run them, [`Plan::wasm_oses`]), nor how much of
 /// the VIR identity it compares (`vir_identity`, [`Plan::vir_identity_queue`]; a pull request's
 /// `golden` job: `vir_identity_pr`, [`Plan::vir_identity_pr`]). The goldens and
-/// the WebAssembly goldens run in shards per OS (`golden_shards`, `wasm_shards`), the queue's
-/// tests and lint in jobs of their own (`check_jobs`: [`queue_checks`]), and a pull
-/// request's in the queue's Linux shards when every golden is selected (`pr_parts`,
+/// the WebAssembly goldens run in shards per OS (`golden_shards`, `wasm_shards`), as do the queue's
+/// tests (`queue_test_shards`, `queue_unit_apart`: [`queue_checks`]), and a pull
+/// request's goldens in Linux shards when every golden is selected (`pr_parts`,
 /// `pr_golden_shards`, `pr_wasm_shards`, `pr_identity_shards`: [`pr_golden`]); what a push to
 /// `main` runs is `cargo xtask main-plan`'s ([`main_plan`]). `c_headers` says
 /// whether the `c-headers` job runs ([`Plan::c_headers`]); `zig_tests` and `zig_goldens` whether
@@ -452,10 +456,10 @@ fn github_output_text(plan: &Plan) -> String {
     let (os, other_os) = (json(oses), json(&oses[1..]));
     let golden_shards = os_subset::golden_shards_json(oses, plan.os_layers.is_none());
     let wasm_shards = os::wasm_shards_json(oses);
-    let check_jobs = queue_checks::github_line(oses, plan.os_layers.is_none());
+    let test_shards = queue_checks::github_line(oses, plan.os_layers.is_none());
     let mut text = format!(
         "full={}\nlint={}\ntest={}\ngolden={}\nos={os}\nother_os={other_os}\n\
-         golden_shards={golden_shards}\nwasm_shards={wasm_shards}\n{check_jobs}",
+         golden_shards={golden_shards}\nwasm_shards={wasm_shards}\n{test_shards}",
         flag(plan.full),
         "true",
         flag(plan.needs_build() || !plan.own_crates.is_empty() || plan.vscode),
@@ -484,6 +488,7 @@ fn github_output_text(plan: &Plan) -> String {
     text.push_str(&format!("vir_identity={}\n", plan.vir_identity_queue()));
     text.push_str(&format!("vir_identity_pr={}\n", plan.vir_identity_pr()));
     text.push_str(&os_subset::github_lines(plan));
+    text.push_str(&changed_first::github_line(plan));
     text.push_str(&format!("wasm_os={}\n", json(&plan.wasm_oses(oses))));
     text.push_str(&format!("wasm_goldens={wasm}\n"));
     // A pull request's goldens: one job, or the queue's shards when every golden is selected.

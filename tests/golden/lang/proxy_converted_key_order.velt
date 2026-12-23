@@ -1,0 +1,162 @@
+// A typed proxy converted to another object type (a declaration, an argument, a result, an element, a
+// union, a mapped type), in a program where the objects of the types carry their own key order (#4711).
+type P = { a: number; b: string; c?: boolean };
+
+interface IP {
+  a: number;
+  b: string;
+  c?: boolean;
+}
+
+interface Few {
+  b: string;
+}
+
+type U = P | { z: number };
+type Opt = { a?: number; b?: string; c?: boolean };
+type Wide = { a: number | string; b: string | null; c?: boolean };
+
+const r1: P = { b: "x", a: 1 };
+const r2: P = { a: 2, b: "y", c: true };
+const r3: P = { c: false, b: "w", a: 3 };
+const o1: Opt = { c: true, a: 1 };
+const o2: Opt = { b: "s", a: 2 };
+const w1: Wide = { b: null, a: "s" };
+const w2: Wide = { a: 1, b: "s", c: true };
+const f1: Few = { b: "f" };
+const p: P = new Proxy<P>(r1, { get: (t, k, r) => (k === "b" ? "trap" : Reflect.get(t, k, r)) });
+const pc: P = new Proxy<P>(r3, {});
+const ks = (o: object) => Object.keys(o).join();
+console.log(ks(r2), ks(o1), ks(o2), ks(w1), ks(w2), f1.b);
+{
+  const x: IP = p;
+  console.log(x.b, x.a);
+  const y: IP = r1;
+  console.log(y.b, ks(y));
+}
+{
+  const x: Few = p;
+  console.log(x.b);
+}
+{
+  const x: U = p;
+  if ("a" in x) {
+    console.log(x.a, x.b);
+  }
+}
+{
+  const x: Readonly<P> = p;
+  console.log(x.a, x.b);
+  const y: Readonly<P> = r1;
+  console.log(ks(y));
+}
+{
+  const x: Pick<P, "a" | "b"> = p;
+  console.log(x.a, x.b);
+}
+{
+  const x: Omit<P, "c"> = pc;
+  console.log(x.a, x.b);
+}
+{
+  const x: Required<Pick<P, "a">> = p;
+  console.log(x.a);
+}
+{
+  const x: Opt = p;
+  console.log(x.a, x.b, x.c);
+  const y: Opt = pc;
+  console.log(y.c, y.b);
+}
+{
+  const x: Wide = p;
+  console.log(x.a, x.b);
+}
+{
+  const f = (o: Opt) => String(o.b) + o.a;
+  console.log(f(p), f(pc), f(r2));
+}
+{
+  const f = (o: Wide, q: Few, r: Readonly<P>) => [o.b, q.b, r.a].join();
+  console.log(f(p, p, p), f(r2, r2, r2));
+}
+{
+  const g = (q: P): Opt => q;
+  console.log(g(p).b, g(r1).b, ks(g(r1)));
+}
+{
+  const g = (q: P): Wide | null => q;
+  console.log(g(p)?.b, g(r1)?.b);
+}
+{
+  const xs: Opt[] = [p, r1, pc];
+  console.log(xs.map((x) => x.b).join());
+}
+{
+  const xs: Wide[] = [p, r2];
+  console.log(xs.map((x) => String(x.a) + x.b).join());
+}
+{
+  const m = new Map<string, Opt>([["p", p]]);
+  m.set("q", pc);
+  console.log(m.get("p")?.b, m.get("q")?.c);
+}
+{
+  const h: { o: Opt; w: Wide } = { o: p, w: pc };
+  console.log(h.o.b, h.w.b);
+}
+{
+  class K {
+    o: Opt;
+    constructor(o: Opt) {
+      this.o = o;
+    }
+  }
+  console.log(new K(p).o.b, new K(r2).o.b);
+}
+{
+  const f = async (q: P): Promise<Opt> => q;
+  f(p).then((x) => console.log(x.b));
+  f(r1).then((x) => console.log(ks(x)));
+}
+{
+  function* g(): Generator<Opt> {
+    yield p;
+    yield r2;
+  }
+  for (const x of g()) {
+    console.log(x.b);
+  }
+}
+{
+  const f = <T extends Opt>(q: T): string => String(q.b) + q.a;
+  console.log(f(p), f(r1), f<Opt>(pc));
+}
+{
+  const t: [Opt, Wide] = [p, pc];
+  console.log(t[0].b, t[1].b);
+}
+{
+  const x: any = p;
+  console.log(x.b);
+  const y = x as P;
+  console.log(y.b);
+  const z: Opt = y;
+  console.log(z.b);
+}
+{
+  const x: Partial<P> = p;
+  const y: Partial<P> = pc;
+  console.log(x.b, y.b, y.c, ks({ ...r3, k: 1 }));
+}
+{
+  const f = (a: Opt = p, ...r: Opt[]) => a.b + r.map((x) => x.b).join();
+  console.log(f(), f(r1, p, pc));
+}
+{
+  let v: Opt = r2;
+  v = p;
+  console.log(v.b);
+  v = r1;
+  console.log(v.b, ks(v));
+}

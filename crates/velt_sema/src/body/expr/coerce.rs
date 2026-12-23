@@ -34,7 +34,8 @@ impl FnCx<'_, '_> {
     /// Like [`coerce`](Self::coerce) without reporting; `Err` gives the expression back.
     pub fn try_coerce(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
         match self
-            .try_coerce_as_is(h, exp)
+            .coerce_remembering(h, exp)
+            .unwrap_or_else(|h| self.try_coerce_as_is(h, exp))
             .or_else(|h| self.literal_to(h, exp))
         {
             Ok(h) => Ok(h),

@@ -1,0 +1,179 @@
+// check: no leaks
+// A write by a key only known at run time into a parameter of a generic type whose objects may have
+// a `Proxy` (#5654): what the write keeps for one key's field is dropped with that key's write, for
+// an object whose fields have one type and one whose fields don't, and a trap's error is the
+// function's.
+function put<T>(raw: T, k: string, v: any): void {
+  raw[k as keyof T] = v as T[keyof T];
+}
+
+function get<T>(raw: T, k: string): any {
+  return raw[k as keyof T];
+}
+
+function has<T extends object>(raw: T, k: string): boolean {
+  return k in raw;
+}
+
+type N1 = { n: number };
+type Th1 = { a: N1; b: N1; c: N1 };
+
+function case1(): void {
+  const t: Th1 = { a: { n: 1 }, b: { n: 2 }, c: { n: 3 } };
+  const p = new Proxy(t as any, {}) as Th1;
+  for (let i = 0; i < 4; i++) {
+    for (const k of ["c", "a", "b"]) {
+      put(t, k, { n: i * 10 });
+      put(p, k, { n: i * 10 + (get(t, k) as any).n });
+    }
+  }
+  console.log(JSON.stringify(t), p.b.n);
+}
+
+type O2 = { a?: string; b?: string };
+
+function case2(): void {
+  const t: O2 = { a: "x" };
+  const p = new Proxy(t as any, {}) as O2;
+  put(t, "b", "v".repeat(30));
+  put(p, "a", "w".repeat(30));
+  console.log(JSON.stringify(t), Object.keys(p).join(), p.b);
+}
+
+type Two3 = { a: string; b: string };
+
+function case3(): void {
+  const t: Two3 = { a: "x".repeat(20), b: "y" };
+  const p =
+    new Proxy(t as any, {
+      set(o: any, k: any, v: any) {
+        if (k === "b") {
+          throw new Error("no " + String(k));
+        }
+        o[k] = v;
+        return true;
+      },
+    }) as Two3;
+  put(p, "a", "v".repeat(30));
+  try {
+    put(p, "b", "w".repeat(30));
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  console.log(t.a, t.b);
+}
+
+type Two4 = { a: string; b: string };
+
+function putf4<T>(raw: T, k: string, f: () => any): void {
+  raw[k as keyof T] = f() as T[keyof T];
+}
+
+function case4(): void {
+  const t: Two4 = { a: "x".repeat(20), b: "y" };
+  const p = new Proxy(t as any, {}) as Two4;
+  for (const k of ["a", "b"]) {
+    try {
+      putf4(t, k, () => {
+        if (k === "b") {
+          throw new Error("stop");
+        }
+        return "ok".repeat(20);
+      });
+    } catch (e) {
+      console.log((e as Error).message);
+    }
+  }
+  console.log(t.a, p.b);
+}
+
+type M5 = { a: string; b: number; c?: string };
+
+function case5(): void {
+  const t: M5 = { a: "x", b: 1 };
+  const p = new Proxy(t as any, {}) as M5;
+  put(t, "a", "v".repeat(30));
+  put(t, "b", 7);
+  put(p, "c", "w".repeat(30));
+  put(p, "a", "q".repeat(30));
+  console.log(JSON.stringify(t), p.a, get(p, "b"));
+}
+
+function case6(): void {
+  const r: Record<string, string> = { a: "x" };
+  const p = new Proxy(r as any, {}) as Record<string, string>;
+  put(r, "b", "v".repeat(30));
+  put(p, "c", "w".repeat(30));
+  console.log(JSON.stringify(r), p.b, get(p, "c"), has(p, "b"));
+}
+
+type Two7 = { a: string; b: string };
+
+function case7(): void {
+  const log: string[] = [];
+  const t: Two7 = { a: "x".repeat(20), b: "y" };
+  const p = new Proxy(t, {
+    set(o: any, k: any, v: any) {
+      log.push(`set ${String(k)}`);
+      o[k] = v;
+      return true;
+    },
+    get(o: any, k: any) {
+      log.push(`get ${String(k)}`);
+      return o[k];
+    },
+  });
+  put(p, "a", "v".repeat(30));
+  put(p, "b", "w".repeat(30));
+  console.log(get(p, "a"), t.b, log.join());
+}
+
+type Two8 = { a: string; b: string };
+
+function observe8<T extends object>(target: T, on: (k: string) => void): T {
+  return new Proxy(target, {
+    set(o: any, k: any, v: any) {
+      on(String(k));
+      target[k as keyof T] = v as T[keyof T];
+      return true;
+    },
+    get(o: any, k: any) {
+      return target[k as keyof T];
+    },
+  }) as T;
+}
+
+function case8(): void {
+  const seen: string[] = [];
+  const t: Two8 = { a: "x", b: "y" };
+  const p = observe8(t, (k) => seen.push(k));
+  p.a = "v".repeat(30);
+  p.b = "w".repeat(30);
+  console.log(t.a, t.b, seen.join());
+}
+
+function puts9<T>(raw: T, k: string, f: () => any): void {
+  raw[k as keyof T] = f() as T[keyof T];
+}
+
+function case9(): void {
+  const t = { a: "x", b: "y" };
+  let n = 0;
+  const next = (): any => {
+    n++;
+    return "v".repeat(20) + n;
+  };
+  puts9(t, "b", next);
+  puts9(t, "a", next);
+  console.log(t.a, t.b, n);
+}
+
+case1();
+case2();
+case3();
+case4();
+case5();
+case6();
+case7();
+case8();
+case9();

@@ -15,6 +15,9 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> hir::Expr {
+        if let Some(h) = self.cast_null_value(expr, ty, span) {
+            return h;
+        }
         let outer = self.cx.objects.never_made.operand_keeps.take();
         let h = self.cast_value(expr, ty, want, span);
         // A cast to the program's interface that may make a value of it (`crate::never_made`):
