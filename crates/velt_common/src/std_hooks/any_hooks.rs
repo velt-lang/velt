@@ -117,6 +117,8 @@ macro_rules! with_any_hooks {
             record_view_in_one => lang_hooks_any_record, "recordViewInOne", sig((&RecordViewSource, &string) -> bool), lowered;
             /// A value written to a view's source under one key.
             record_view_set_one => lang_hooks_any_record, "recordViewSetOne", sig((&RecordViewSource, &string, move any) -> void), lowered;
+            /// The elements of the array, or the values of the object, a view's write is given.
+            record_view_items => lang_hooks_any_record, "recordViewItems", sig((&any) -> [any]), lowered;
             /// A key deleted from a view's source (a field of a fixed shape: Node's `TypeError`, #4472).
             record_view_delete_one => lang_hooks_any_record, "recordViewDeleteOne", sig((&mut RecordViewSource, move string) -> void), lowered;
             /// A view's mirror rebuilt from its source before a read of the whole record.

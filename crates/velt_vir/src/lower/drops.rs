@@ -341,7 +341,10 @@ impl FnLower<'_, '_> {
             return;
         }
         match d {
-            DropEntry::Temp(p, ty) => self.drop_glue(p.clone(), *ty),
+            DropEntry::Temp(p, ty) => match self.held_fns.get(&p.local) {
+                Some(&env) if p.proj.is_empty() => self.release_held_fn(env),
+                _ => self.drop_glue(p.clone(), *ty),
+            },
             DropEntry::Flagged(p, ty, flag) => {
                 let drop_bb = self.new_block();
                 let join = self.new_block();
