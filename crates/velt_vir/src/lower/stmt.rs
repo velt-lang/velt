@@ -134,6 +134,9 @@ impl FnLower<'_, '_> {
         if self.init_local(local) {
             self.declare_init_local(local, init);
         }
+        if init.is_some_and(|e| self.let_spread_source(local, e)) {
+            return;
+        }
         if let Some(bare) = self.info[local.0 as usize].cursor {
             if let Some(e) = init {
                 self.cursor_store(local, e, bare, false);
