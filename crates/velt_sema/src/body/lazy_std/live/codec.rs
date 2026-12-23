@@ -1,7 +1,7 @@
 //! The encoding of this module's types in a finished unit (`units::codec`): every field and
 //! variant, so a new one fails to build.
 
-use super::dynamic::Held;
+use super::dynamic::{Followed, Held};
 use super::*;
 
 crate::units::codec::structs! {
@@ -16,7 +16,8 @@ crate::units::codec::structs! {
     }
 }
 crate::units::codec::structs! {
-    Held { types, adts, from }
+    Held { roots, targs, generic, held, dropped, from }
+    Followed { types, adts }
 }
 crate::units::codec::enums! {
     @fielded Gate {

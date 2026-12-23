@@ -102,7 +102,7 @@ pub(crate) struct Live {
     texts: Vec<TyId>,
     /// [`dynamic::dynamic_classes`] ran.
     dynamic_classes: bool,
-    /// What an `any` may hold, as far as [`dynamic::held_members`] followed it.
+    /// What is printed or held as `any`, as far as [`dynamic::held_members`] followed it.
     held: dynamic::Held,
     /// [`finish`] began: no std module can be added any more (`Ctx::demand_std`).
     pub(crate) finishing: bool,
@@ -437,6 +437,7 @@ fn walk_set(cx: &mut Ctx) {
                 program,
             );
             if program {
+                dynamic::note_generic(cx, &w.formats[formats..]);
                 w.promises = w.promises
                     || cx.lazy.live.promises
                     || super::share_off::holds_promise(cx, &w.types[start.0..], &mut no_promise);
@@ -508,6 +509,8 @@ fn program_code(cx: &Ctx, d: DefId) -> bool {
 /// What `w` found is live.
 fn add_walk(cx: &mut Ctx, w: Walk) {
     cx.lazy.dyn_held.extend(w.into_any.iter().map(|&(t, _)| t));
+    cx.lazy.live.held.roots.extend(&w.formats);
+    cx.lazy.live.held.targs.extend(&w.targs);
     for &t in &w.conversions {
         if !cx.lazy.record_conversion {
             let holds = super::holds_string_record(cx, t, &mut FxHashSet::default());

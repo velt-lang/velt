@@ -46,53 +46,104 @@ pub(super) fn bigint_root(cx: &mut Ctx) {
     }
 }
 
-/// How far [`held_members`] followed the types of the values an `any` may hold.
+/// How far [`held_members`] followed the types of the values lowering's glue writes, reads or
+/// drops.
 #[derive(Clone, Default)]
 pub(super) struct Held {
-    pub(super) types: FxHashSet<TyId>,
-    pub(super) adts: FxHashSet<DefId>,
-    /// The number of types it started from, and whether those were all the live ones.
-    pub(super) from: (usize, bool),
+    /// What live code prints, throws or puts into an `any` (`Walk::formats`).
+    pub(super) roots: FxHashSet<TyId>,
+    /// The type arguments in live code.
+    pub(super) targs: FxHashSet<TyId>,
+    /// The program's own generic code prints a value of a type parameter's type, or puts it into
+    /// an `any`.
+    pub(super) generic: bool,
+    /// What was followed from those, and from every live type for what a drop runs.
+    pub(super) held: Followed,
+    pub(super) dropped: Followed,
+    /// How many types it started from, and what else says from which.
+    pub(super) from: (usize, usize, bool, bool),
 }
 
-/// The members of the unions, and the payloads of the enums, that a value put into an `any` has
-/// in it: `(Set<number> | number[])[]` holds a `Set` to the glue that reads its elements as
-/// `any` (velt_vir `any_glue.rs`), which has a table for each member, though no code makes one.
-/// Elsewhere such a type alone makes no member live: only code that has the member as such calls
-/// its methods.
+/// The types and classes a walk met.
+#[derive(Clone, Default)]
+pub(super) struct Followed {
+    pub(super) types: FxHashSet<TyId>,
+    pub(super) adts: FxHashSet<DefId>,
+}
+
+impl Followed {
+    /// The types of the values that values of the types `todo` may have in them and that this
+    /// walk had not met: elements, fields (a class's subclasses' too), the members of unions and
+    /// the payloads of enums, and `todo` itself.
+    fn follow(&mut self, cx: &mut Ctx, mut todo: Vec<TyId>) -> Vec<TyId> {
+        let mut met = vec![];
+        while let Some(t) = todo.pop() {
+            if !self.types.insert(t) {
+                continue;
+            }
+            met.push(t);
+            let kind = cx.ty.kind(t).clone();
+            todo.extend(crate::types::contents(&kind));
+            let TyKind::Adt(d, args) = kind else { continue };
+            todo.extend(class_methods::variant_payloads(cx, d, &args));
+            let mut adts = vec![d];
+            while let Some(d) = adts.pop() {
+                if self.adts.insert(d) {
+                    if let Some(a) = cx.adt(d) {
+                        todo.extend(a.fields.iter().map(|f| f.ty).chain(a.base));
+                    }
+                    adts.extend(cx.lazy.subclasses.get(&d).into_iter().flatten());
+                }
+            }
+        }
+        met
+    }
+}
+
+/// The program's own code prints, throws or puts into an `any` values of the types `formats`: one
+/// that mentions a type parameter may be of any live type ([`Held::generic`]).
+pub(super) fn note_generic(cx: &mut Ctx, formats: &[TyId]) {
+    let generic = &mut cx.lazy.live.held.generic;
+    for &t in formats {
+        cx.ty
+            .visit(t, &mut |k| *generic |= matches!(k, TyKind::Param(_)));
+    }
+}
+
+/// The members of the unions, and the payloads of the enums, in a value that is printed, thrown
+/// or put into an `any`: lowering's glue for it (velt_vir `glue/format.rs`, `any_glue.rs`) writes
+/// or reads whichever member it is, so `console.log` of a `{ at: Date | string }` and
+/// `(Set<number> | number[])[]` held as `any` call methods of `Date` and `Set`, though no code
+/// makes one. So does the text of a type argument's values where generic code writes them
+/// (`xs.join()`), and the drop of any value for a member with a `[Symbol.dispose]()`. Elsewhere
+/// such a type alone makes no member live (`string | RegExp`, a parameter of std's): only code
+/// that has the member as such calls its methods.
 pub(super) fn held_members(cx: &mut Ctx) {
-    // Generic code that puts a value of a type parameter into an `any` may put any there.
-    let all = cx.lazy.dyn_generic;
-    let roots = match all {
-        true => &cx.lazy.live.types,
-        false => &cx.lazy.dyn_held,
-    };
-    if cx.lazy.live.held.from == (roots.len(), all) {
+    let live = &cx.lazy.live;
+    let (all, texts) = (live.held.generic, live.texts_generic);
+    let from = (
+        live.types.len(),
+        live.held.roots.len() + live.held.targs.len(),
+        all,
+        texts,
+    );
+    if live.held.from == from {
         return;
     }
-    let mut todo: Vec<TyId> = roots.iter().copied().collect();
+    let mut roots: Vec<TyId> = live.held.roots.iter().copied().collect();
+    if texts {
+        roots.extend(&live.held.targs);
+    }
+    let types: Vec<TyId> = live.types.iter().copied().collect();
+    if all {
+        roots.extend(&types);
+    }
     let mut held = std::mem::take(&mut cx.lazy.live.held);
-    held.from = (todo.len(), all);
-    let mut members = vec![];
-    while let Some(t) = todo.pop() {
-        if !held.types.insert(t) {
-            continue;
-        }
-        let kind = cx.ty.kind(t).clone();
-        todo.extend(crate::types::contents(&kind));
-        let TyKind::Adt(d, args) = kind else { continue };
-        let payloads = class_methods::variant_payloads(cx, d, &args);
-        members.extend(&payloads);
-        todo.extend(payloads);
-        // A class's fields and its subclasses', as `live_types_of` follows them.
-        let mut adts = vec![d];
-        while let Some(d) = adts.pop() {
-            if held.adts.insert(d) {
-                if let Some(a) = cx.adt(d) {
-                    todo.extend(a.fields.iter().map(|f| f.ty).chain(a.base));
-                }
-                adts.extend(cx.lazy.subclasses.get(&d).into_iter().flatten());
-            }
+    held.from = from;
+    let mut members = held.held.follow(cx, roots);
+    for t in held.dropped.follow(cx, types) {
+        if (cx.class_of(t)).is_some_and(|(d, _)| class_methods::disposes(cx, d)) {
+            members.push(t);
         }
     }
     cx.lazy.live.held = held;

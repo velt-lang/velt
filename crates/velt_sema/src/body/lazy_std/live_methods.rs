@@ -256,6 +256,21 @@ fn to_string_of(cx: &Ctx, d: DefId) -> Option<DefId> {
     None
 }
 
+/// Has class `d` a `[Symbol.dispose]()` method, its own or a base class's?
+pub(super) fn disposes(cx: &Ctx, d: DefId) -> bool {
+    let mut cur = Some(d);
+    for _ in 0..64 {
+        let Some(a) = cur.and_then(|d| cx.adt(d)) else {
+            return false;
+        };
+        if a.methods.contains_key(velt_syntax::ast::SYMBOL_DISPOSE) {
+            return true;
+        }
+        cur = a.base.and_then(|b| cx.class_of(b)).map(|c| c.0);
+    }
+    false
+}
+
 /// Is `d` the prelude's `Error` or a class that extends it?
 fn is_error_class(cx: &Ctx, d: DefId) -> bool {
     let Some(error) = cx.prelude_adt("Error") else {
