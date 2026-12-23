@@ -112,8 +112,19 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// Is `e` a `string` that a predicate narrowed to string literals (`k is keyof T`)? Each read
+    /// of it is checked (`downcast_narrowed`), so an index is read once.
+    fn narrowed_string(&mut self, e: &ast::Expr) -> bool {
+        match &e.kind {
+            ast::ExprKind::Paren(x) => self.narrowed_string(x),
+            ast::ExprKind::Ident(id) => (self.peek_narrowed_class(&id.name))
+                .is_some_and(|t| self.string_literals(t).is_some()),
+            _ => false,
+        }
+    }
+
     /// The values of `t` when it is a string literal type or a union of them.
-    pub(super) fn string_literals(&mut self, t: TyId) -> Option<Vec<String>> {
+    pub(crate) fn string_literals(&mut self, t: TyId) -> Option<Vec<String>> {
         let members = self.cx.union_members(t).unwrap_or_else(|| vec![t]);
         members
             .into_iter()
@@ -366,7 +377,7 @@ impl FnCx<'_, '_> {
     /// Runs `body` with the keys of `object[index]` and the expression holding the key, when
     /// the index has literal keys that are all fields of the object (`None` otherwise, for the
     /// ordinary indexing rules). The object must be a path (evaluated once per key); an index
-    /// that is not (`o[key()]`, `o[ks[1]]`) is evaluated once, into a temporary. A key of a
+    /// that is not (`o[key()]`, `o[ks[1]]`), or a narrowed `string`, is evaluated once, into a temporary. A key of a
     /// type parameter's value known only per instantiation (`k: K`, `K extends keyof T`) is
     /// evaluated once too, and `redo` checks the access again with the temporary as the index
     /// (`key_index.rs`).
@@ -386,7 +397,7 @@ impl FnCx<'_, '_> {
         if self.record_args(t).is_some() || self.cx.dynamic(t).is_some() {
             return None;
         }
-        if repeatable(index) {
+        if repeatable(index) && !self.narrowed_string(index) {
             let keys = self.literal_keys(index).filter(|k| k.len() > 1)?;
             if !keys.iter().all(|k| self.field_ty(t, k).is_some()) {
                 return None;
