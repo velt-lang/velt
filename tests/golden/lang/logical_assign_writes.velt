@@ -1,0 +1,106 @@
+// `??=`, `||=` and `&&=` write only when they assign (#5801), as JavaScript does: on variables,
+// fields, elements, accessors, statics and records, each target evaluated once and before the
+// value, the value only when it is stored.
+const log: string[] = [];
+
+class C {
+  private _v: number | null = null;
+  private _t: string = "";
+  get v(): number | null {
+    log.push("get v");
+    return this._v;
+  }
+  set v(x: number | null) {
+    log.push("set v " + x);
+    this._v = x;
+  }
+  get t(): string {
+    log.push("get t");
+    return this._t;
+  }
+  set t(x: string) {
+    log.push("set t " + x);
+    this._t = x;
+  }
+  own: C | null = null;
+  list: number[] | undefined = undefined;
+  static shared: number[] | null = null;
+  add(n: number): number {
+    (this.list ??= []).push(n);
+    return this.list!.length;
+  }
+}
+
+function obj(c: C): C {
+  log.push("obj");
+  return c;
+}
+
+function val<T>(x: T): T {
+  log.push("val");
+  return x;
+}
+
+const c = new C();
+obj(c).v ??= val(3);
+obj(c).v ??= val(4);
+obj(c).v &&= val(0);
+obj(c).v ||= val(8);
+c.v &&= null;
+c.t ||= "a";
+c.t ||= "b";
+c.t &&= "";
+obj(c).own ??= val(new C());
+obj(c).own ??= val(new C());
+c.own &&= null;
+console.log(log.join("|"));
+console.log(c.add(1), c.add(2), c.own);
+C.shared ??= [1];
+C.shared!.push(2);
+console.log(C.shared!.length);
+C.shared &&= null;
+console.log(C.shared);
+const r: Record<string, number[]> = {};
+(r["a"] ??= []).push(1);
+(r["a"] ??= []).push(2);
+console.log(r["a"].length);
+const g: number[][] = [
+  [1, 0],
+  [0, 2],
+];
+g[0][1] ||= 7;
+g[1][0] ??= 9;
+g[1][1] &&= 5;
+console.log(g);
+
+function gen<T>(x: T | null, d: T): T {
+  x ??= d;
+  return x;
+}
+
+console.log(gen(null, 4), gen("s", "d"));
+
+async function later(n: number): Promise<number> {
+  log.push("later " + n);
+  return n;
+}
+
+async function main(): Promise<void> {
+  let a: number | null = null;
+  a ??= await later(1);
+  a ??= await later(2);
+  const o: { k: number; b: string | null } = { k: 0, b: "x" };
+  o.k ||= await later(3);
+  o.k &&= await later(4);
+  o.b &&= await later(5) > 4 ? null : "q";
+  console.log(a, o.k, o.b, log.filter((l) => l.startsWith("later")).join());
+}
+
+main();
+let cap: number[] | null = null;
+const add = (): void => {
+  (cap ??= []).push(1);
+};
+add();
+add();
+console.log(cap!.length);

@@ -42,7 +42,7 @@ impl FnCx<'_, '_> {
             return None;
         }
         // A `const` holding one literal key is that key (`o[K]` reads as `o.k`, `member`).
-        if let Some(name) = self.single_key(index) {
+        if let Some(name) = self.path_key(index) {
             let span = index.span;
             return Some((object, ast::Ident { name, span }));
         }
@@ -50,20 +50,21 @@ impl FnCx<'_, '_> {
         Some((object, prop))
     }
 
-    /// The path element of key `index` when it is a number or names a `const` local (`for (const k in r)`,
+    /// The one key `index` is: a string (`single_key`), or the text of an element's index (`p[0]`).
+    pub(crate) fn path_key(&mut self, index: &ast::Expr) -> Option<String> {
+        match &index.kind {
+            ast::ExprKind::Paren(inner) => self.path_key(inner),
+            ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => Some(value.to_string()),
+            _ => self.single_key(index),
+        }
+    }
+
+    /// The path element of key `index` when it names a `const` local (`for (const k in r)`,
     /// `const name = …`): nothing can make it another key between a test and a read.
     pub(crate) fn key_prop(&mut self, index: &ast::Expr) -> Option<ast::Ident> {
         let mut inner = index;
         while let ast::ExprKind::Paren(x) = &inner.kind {
             inner = x;
-        }
-        // An element at a fixed index (`es[0].kind === "file"`, #5632). As for a `const` key, a call
-        // or a write through another index may change it: its reads are checked again.
-        if let ast::ExprKind::Lit(ast::Lit::Int { value, .. }) = &inner.kind {
-            return Some(ast::Ident {
-                name: format!("\0#{value}"),
-                span: index.span,
-            });
         }
         if !matches!(inner.kind, ast::ExprKind::Ident(_)) {
             return None;
