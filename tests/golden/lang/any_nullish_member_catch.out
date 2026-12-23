@@ -16,6 +16,12 @@
 7 true Cannot read properties of undefined (reading 'a')
 true Cannot read properties of undefined (reading 'c')
 1a1!,a2!b1!,b2!|Cannot read properties of null (reading 'z')|
+Cannot read properties of null (reading 'q') read
+Cannot read properties of null (reading 'q') 1
+Cannot read properties of null (reading '3') undefined
+Cannot read properties of null (reading 'q') one
+Cannot read properties of null (reading 'q')
+Cannot read properties of undefined (reading '3') 4 Cannot read properties of null (reading 'a') Cannot read properties of null (reading '2') true
 finally
 finally
 -1

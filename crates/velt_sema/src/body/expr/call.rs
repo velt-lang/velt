@@ -193,8 +193,8 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// The string literal `index` as the key of `object`, a variable or a path of fields of type
-    /// `any`.
+    /// The string literal `index` as the member of `object`, a variable or a path of fields of type
+    /// `any`. Not an array index (`fs["1"](…)`), which reads an element.
     pub(super) fn literal_dynamic_key(
         &mut self,
         object: &ast::Expr,
@@ -203,6 +203,9 @@ impl FnCx<'_, '_> {
         let ast::ExprKind::Lit(ast::Lit::Str(key)) = &index.kind else {
             return None;
         };
+        if (key.parse::<u32>()).is_ok_and(|i| i.to_string() == *key) {
+            return None;
+        }
         let t = self.peek_ty(object)?;
         (self.cx.dynamic(t) == Some(crate::any::Dynamic::Any)).then(|| key.clone())
     }

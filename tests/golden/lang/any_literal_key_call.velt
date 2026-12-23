@@ -25,3 +25,7 @@ console.log(s["toUpperCase"](), s["slice"](1));
 const xs: any = [1, 2];
 xs["push"](5);
 console.log(xs, xs["map"]((v: number) => v * 2));
+// An array index is an element.
+const fs: any = [(n: number) => n + 1, (n: number) => n * 10];
+const holder: any = { fs, "7": (n: number) => -n };
+console.log(fs["1"](3), holder.fs["0"](3), holder["7"](4));
