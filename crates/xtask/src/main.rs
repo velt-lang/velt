@@ -426,9 +426,9 @@ fn precheck_paths(root: &Path, args: &Args) -> Result<(Vec<String>, String), Str
 /// OSes that run them, [`Plan::wasm_oses`]), nor how much of
 /// the VIR identity it compares (`vir_identity`, [`Plan::vir_identity_queue`]; a pull request's
 /// `golden` job: `vir_identity_pr`, [`Plan::vir_identity_pr`]). The goldens and
-/// the WebAssembly goldens run in shards per OS (`golden_shards`, `wasm_shards`), the queue's
-/// tests and lint in jobs of their own (`check_jobs`: [`queue_checks`]), and a pull
-/// request's in the queue's Linux shards when every golden is selected (`pr_parts`,
+/// the WebAssembly goldens run in shards per OS (`golden_shards`, `wasm_shards`), as do the queue's
+/// tests (`queue_test_shards`: [`queue_checks`]), and a pull
+/// request's goldens in Linux shards when every golden is selected (`pr_parts`,
 /// `pr_golden_shards`, `pr_wasm_shards`, `pr_identity_shards`: [`pr_golden`]); what a push to
 /// `main` runs is `cargo xtask main-plan`'s ([`main_plan`]). `c_headers` says
 /// whether the `c-headers` job runs ([`Plan::c_headers`]); `zig_tests` and `zig_goldens` whether
@@ -453,10 +453,10 @@ fn github_output_text(plan: &Plan) -> String {
     let (os, other_os) = (json(oses), json(&oses[1..]));
     let golden_shards = os_subset::golden_shards_json(oses, plan.os_layers.is_none());
     let wasm_shards = os::wasm_shards_json(oses);
-    let check_jobs = queue_checks::github_line(oses, plan.os_layers.is_none());
+    let test_shards = queue_checks::github_line(oses, plan.os_layers.is_none());
     let mut text = format!(
         "full={}\nlint={}\ntest={}\ngolden={}\nos={os}\nother_os={other_os}\n\
-         golden_shards={golden_shards}\nwasm_shards={wasm_shards}\n{check_jobs}",
+         golden_shards={golden_shards}\nwasm_shards={wasm_shards}\n{test_shards}",
         flag(plan.full),
         "true",
         flag(plan.needs_build() || !plan.own_crates.is_empty() || plan.vscode),
