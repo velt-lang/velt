@@ -1,0 +1,57 @@
+// check: no leaks
+// An object converted to one type and from there to another is one object, as in JavaScript: a
+// program with a `Proxy` that writes or shows it as the last type sees all of it (#5788).
+type M = { height: number; width?: number };
+type Style = { width?: number; height?: number };
+type Tall = { height?: number };
+
+const px = new Proxy({ a: 1 }, {});
+console.log(px.a);
+
+function three(): void {
+  const small = { height: 5, deep: 1 };
+  const m: M = small;
+  const st: Style = m;
+  const tall: Tall = st;
+  console.log(st);
+  console.log(JSON.stringify(tall), Object.keys(st).join());
+  tall.height = 8;
+  console.log(small.height, m.height, st.height, tall, small);
+  small.height = 9;
+  console.log(m.height, st.height, tall.height);
+}
+
+three();
+
+function asStyle(m: M): Style {
+  return m;
+}
+
+const list = [
+  { height: 1, name: "a" },
+  { height: 2, name: "b" },
+];
+const styles = list.map((x) => {
+  const m: M = x;
+  return asStyle(m);
+});
+for (const s of styles) {
+  s.height = (s.height ?? 0) * 10;
+}
+console.log(JSON.stringify(styles), JSON.stringify(list));
+
+const other = { height: 3, deep: 2 };
+const second: M = other;
+const one: Style = second;
+const two: Style = second;
+const held: any = two;
+console.log(one === two, held.deep, held);
+
+// A field the object doesn't have, written through types nothing shows: as before.
+type P = { a: number; b?: string };
+type Q = { b?: string; a?: number };
+const o = { a: 1, z: 2 };
+const p: P = o;
+const q: Q = p;
+q.b = "set";
+console.log(q.b, p.b, p.a, o.a);

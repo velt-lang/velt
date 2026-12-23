@@ -33,7 +33,9 @@
 //! copies, which cost a view's field access nothing. What prints, serializes or spreads a value
 //! goes by its static type, so a view would show too few fields: those stay as above, or
 //! `Conversion::ProxyOnly` where no object literal builds the source type (a proxy keeps its
-//! identity through it, a plain value throws a `TypeError`).
+//! identity through it, a plain value throws a `TypeError`). A copy whose object is then seen as
+//! another type through a view becomes a view for what is done through that one
+//! (`through_views`).
 //!
 //! A record has no view by a cast of a typed value: `x as Record<K, V>` of an object with fields
 //! is a copy too (`Copy::record`), an error once the program writes to such a record or to a field
@@ -65,6 +67,7 @@ mod added_hidden;
 mod derived;
 mod record_widen;
 mod report;
+mod through_views;
 pub(crate) mod units_reached;
 use report::{look_words, report_seen, report_write, with_notes};
 
@@ -451,6 +454,14 @@ pub(crate) fn check(cx: &mut Ctx) {
                 }
             }
         }
+    }
+    if !viewed.is_empty() {
+        let may = |cx: &Ctx, i: usize| !flagged[i] && views(cx, &copies[i]);
+        let more = through_views::through_views(cx, &copies, &viewed, may, &facts);
+        for (i, c) in copies.iter().enumerate() {
+            flagged[i] |= more.iter().any(|m| std::ptr::eq(m.0, c));
+        }
+        viewed.extend(more);
     }
     // The object literals copies were spread into, where the program looks at one.
     // A spread whose literal declares a field the copy left out (read there, it shows the copy).
