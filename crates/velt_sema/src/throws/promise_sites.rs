@@ -610,9 +610,13 @@ impl Ctx<'_> {
 
     /// Is the type written at site `s` a promise type?
     pub(super) fn is_promise_site(&self, s: Span) -> bool {
+        self.is_site_of(s, |t| matches!(self.ty.kind(t), TyKind::Promise(..)))
+    }
+
+    /// Is a type that `is` says yes to written at site `s`?
+    fn is_site_of(&self, s: Span, is: impl Fn(TyId) -> bool) -> bool {
         let ids = self.fn_sites.by_file.get(&s.file).into_iter().flatten();
-        (ids.map(|&i| self.fn_sites.sites[i]))
-            .any(|(at, t)| at == s && matches!(self.ty.kind(t), TyKind::Promise(..)))
+        (ids.map(|&i| self.fn_sites.sites[i])).any(|(at, t)| at == s && is(t))
     }
 
     /// The site of a `Promise<T>` written within `range` that a value of `promise` may have:
@@ -672,14 +676,7 @@ impl Ctx<'_> {
             }
             return;
         }
-        // A type alias written there (`const make: Make = …`): the sites are in its body.
-        let site = self.last_promise_site_in(to).or_else(|| {
-            let body = *self.fn_sites.alias_written.get(&to)?;
-            (body != to)
-                .then(|| self.last_promise_site_in(body))
-                .flatten()
-        });
-        if let Some(site) = site {
+        if let Some(site) = self.last_promise_site_in(to) {
             self.fn_sites.any_bound.extend(closure);
             for e in errs {
                 if !self.reject_into_site_var(site, e) {
@@ -689,13 +686,11 @@ impl Ctx<'_> {
         }
     }
 
-    /// The last site of a promise (or generator) type written within `range`.
+    /// The last site of a promise (or generator) type written within `range`, or in the body of an
+    /// alias named there (`const make: Make = …`, `() => MaybePromise<T>`).
     fn last_promise_site_in(&self, range: Span) -> Option<Span> {
-        let ids = self.fn_sites.by_file.get(&range.file)?;
-        (ids.iter().map(|&i| self.fn_sites.sites[i]))
-            .filter(|(s, g)| s.lo >= range.lo && s.hi <= range.hi && self.takes_rejections(*g))
-            .max_by_key(|(s, _)| s.lo)
-            .map(|(s, _)| s)
+        let within = self.sites_within(range, 0);
+        (within.into_iter().rev()).find(|s| self.is_site_of(*s, |t| self.takes_rejections(t)))
     }
 
     /// Where the type of the declaration named at `name` is written.

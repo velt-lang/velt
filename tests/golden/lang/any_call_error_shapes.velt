@@ -1,3 +1,4 @@
+// check: no leaks
 // The errors of calls through `any` in an arrow passed to a generic function reach the caller's
 // `catch` for every way the arrow's result type is written (#5845).
 const lib: any = {

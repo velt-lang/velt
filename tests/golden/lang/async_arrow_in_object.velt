@@ -1,3 +1,4 @@
+// check: no leaks
 // An `async` arrow in an object literal, where the field's type is `() => T | Promise<T>`: `T` is
 // the promise's value, and what the arrow throws reaches the caller's `catch` (#5845).
 class Refused extends Error {
