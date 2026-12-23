@@ -73,6 +73,8 @@ function main() {
   console.log(pushed(), walked(), assigned());
   const pick = words.map((w) => (w === "p" ? "x" : one));
   console.log(pick.join(" "), words.length > 5 ? "x" : one, one ?? "x");
+  const dirs = ["ltr", one];
+  console.log(dirs, dirs.includes(1), ["ltr", str].map((d) => d.length).join());
 }
 
 main();
