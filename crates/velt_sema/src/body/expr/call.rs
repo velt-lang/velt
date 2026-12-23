@@ -452,6 +452,9 @@ impl FnCx<'_, '_> {
             args,
         };
         let call = self.mk(kind, ck.ret, span);
+        if self.cx.gpu.code == Some(d) {
+            return self.gpu_code_call(call);
+        }
         self.guarded_call(call, ck.guard)
     }
 

@@ -51,6 +51,13 @@ macro_rules! with_decorator_hooks {
             /// `@export("c_name")` on a top-level function: an unmangled symbol of that name with the C
             /// calling convention, whose parameters and result cross as a `declare c` function's.
             decorator_export => ffi_export, "export", decorator;
+            // gpu/gpu.velt: `@gpu`, a function that can run on the graphics card (`velt_sema` `gpu/`).
+            /// `@gpu` on a top-level function: it and all it calls are checked to use only what a
+            /// graphics card has (docs/internals/design/gpu.md).
+            decorator_gpu => gpu_gpu, "gpu", decorator;
+            /// What sema makes of a call `gpuCode(f)`: `GpuCode` from the printed text and the
+            /// place of each of its lines.
+            gpu_code_of => gpu_code, "gpuCodeOf", sig(<A>(&string, &[string]) -> GpuCode(A));
         }
     };
 }

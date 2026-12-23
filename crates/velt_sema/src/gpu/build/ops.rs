@@ -1,0 +1,179 @@
+//! Operators on checked values, with what is known of them while compiling.
+
+use velt_common::{Diagnostic, Span};
+
+use super::constant::plain_op;
+use super::{Builder, Val, R};
+use crate::gpu::fold::{self, Folded, NoValue};
+use crate::gpu::ir::{BinOp, Expr, Lit, Ty, UnOp};
+use crate::hir;
+
+impl Builder<'_, '_> {
+    /// `made`, whose operands' values make `folded`: as it is written where the other side
+    /// evaluates it to the same.
+    fn folded(&mut self, made: Expr, folded: Folded, span: Span) -> R<Val> {
+        // Reports a value that can't be written.
+        let lit = self.lit(folded.value, span)?;
+        Ok(match folded.same {
+            true => Val { e: made, ..lit },
+            false => lit,
+        })
+    }
+
+    pub(super) fn unary(&mut self, op: UnOp, x: Val, span: Span) -> R<Val> {
+        let ty = x.ty;
+        let folded = x.known.and_then(|k| fold::unary(op, k));
+        let made = match (op, ty) {
+            // A `u32` has no minus there.
+            (UnOp::Neg, Ty::U32) => {
+                let zero = Box::new(Expr::Lit(Lit::U32(0)));
+                Expr::Binary(BinOp::Sub, zero, Box::new(x.e))
+            }
+            // `!(a < b)` stays: with a `NaN` it isn't `a >= b`.
+            _ => Expr::Unary(op, Box::new(x.e)),
+        };
+        match folded {
+            Some(f) => self.folded(made, f, span),
+            None => Ok(Val {
+                e: made,
+                ty,
+                known: None,
+            }),
+        }
+    }
+
+    /// `a op b`, both of one type.
+    pub(super) fn binary(&mut self, op: hir::BinOp, a: Val, b: Val, span: Span) -> R<Val> {
+        use hir::BinOp as B;
+        match (op, a.ty) {
+            (B::Pow, _) => return Err(self.refuse("uses `**`", span)),
+            // Shifted without its sign, the result taken as before.
+            (B::UShr, Ty::I32) => {
+                let bits = self.convert(Ty::U32, a, span)?;
+                let shifted = self.shift(BinOp::Shr, bits, b, span)?;
+                return self.convert(Ty::I32, shifted, span);
+            }
+            (B::UShr | B::Shr, _) => return self.shift(BinOp::Shr, a, b, span),
+            (B::Shl, _) => return self.shift(BinOp::Shl, a, b, span),
+            _ => {}
+        }
+        let op = plain_op(op).expect("ICE: the others are above");
+        self.plain_binary(op, a, b, span)
+    }
+
+    fn shift(&mut self, op: BinOp, a: Val, count: Val, span: Span) -> R<Val> {
+        let mut count = self.convert(Ty::U32, count, span)?;
+        if let Some(Lit::U32(n)) = count.known {
+            if n >= 32 || !matches!(count.e, Expr::Lit(_)) {
+                count = self.lit(Lit::U32(n % 32), span)?;
+            }
+        }
+        self.plain_binary(op, a, count, span)
+    }
+
+    pub(super) fn plain_binary(&mut self, op: BinOp, a: Val, b: Val, span: Span) -> R<Val> {
+        let ty = if op.compares() { Ty::Bool } else { a.ty };
+        if a.ty.is_int()
+            && matches!(op, BinOp::Div | BinOp::Rem)
+            && matches!(b.known, Some(Lit::I32(0) | Lit::U32(0)))
+        {
+            return Err(self.division_by_zero(span));
+        }
+        let folded = match (a.known, b.known) {
+            (Some(x), Some(y)) => fold::binary(op, x, y),
+            _ => None,
+        };
+        let (a, b) = (Box::new(a.e), Box::new(b.e));
+        let made = match (op, ty) {
+            // No `&` and `|` of a `bool` where one isn't evaluated: neither has an effect.
+            (BinOp::BitXor, Ty::Bool) => Expr::Binary(BinOp::NotEq, a, b),
+            _ => Expr::Binary(op, a, b),
+        };
+        match folded {
+            Some(Err(NoValue::DivisionByZero)) => Err(self.division_by_zero(span)),
+            Some(Ok(f)) => self.folded(made, f, span),
+            None => Ok(Val {
+                e: made,
+                ty,
+                known: None,
+            }),
+        }
+    }
+
+    fn division_by_zero(&mut self, span: Span) -> super::Reported {
+        let d = Diagnostic::error("this divides a whole number by zero", span).with_note(
+            "it stops the program on the processor, and has no meaning on the graphics card",
+        );
+        self.tell(d)
+    }
+
+    pub(super) fn convert(&mut self, ty: Ty, x: Val, span: Span) -> R<Val> {
+        if x.ty == ty {
+            return Ok(x);
+        }
+        if let Some(f) = x.known.and_then(|k| fold::convert(ty, k)) {
+            return self.lit(f.value, span);
+        }
+        let e = match (ty, x.e) {
+            // Back to where it came from, bits and all.
+            (Ty::I32 | Ty::U32, Expr::Convert(Ty::I32 | Ty::U32, inner))
+                if x.ty.is_int() && self.expr_ty(&inner) == ty =>
+            {
+                *inner
+            }
+            (_, e) => Expr::Convert(ty, Box::new(e)),
+        };
+        Ok(Val { e, ty, known: None })
+    }
+
+    /// The type of a checked expression.
+    pub(super) fn expr_ty(&self, e: &Expr) -> Ty {
+        use crate::gpu::ir::Array;
+        match e {
+            Expr::Lit(l) => l.ty(),
+            Expr::Const(c) => self.program.consts[c.0].ty,
+            Expr::Var(v) => self.f.vars[v.0].ty,
+            Expr::Elem(Array::Const(c), _) => self.program.consts[c.0].ty,
+            Expr::Elem(Array::Buffer(b), _) => super::buffer_ty(self.cx, *b),
+            Expr::Len(_) => Ty::U32,
+            Expr::Unary(_, x) => self.expr_ty(x),
+            Expr::Binary(op, a, _) => match op.compares() {
+                true => Ty::Bool,
+                false => self.expr_ty(a),
+            },
+            Expr::Convert(ty, _) => *ty,
+            Expr::Select(xs) => self.expr_ty(&xs[1]),
+            Expr::Builtin(..) => Ty::F32,
+            Expr::Call(f, _) => self.program.funcs[f.0].ret.unwrap_or(Ty::Bool),
+        }
+    }
+
+    /// Whole numbers of different types compared, as `i < xs.length` compares them: by value.
+    pub(super) fn compare_whole(&mut self, op: BinOp, a: Val, b: Val, span: Span) -> R<Val> {
+        match (a.ty, b.ty) {
+            (Ty::I32, Ty::U32) => {
+                // Below 0 it is less than any `u32`.
+                let zero = self.lit(Lit::I32(0), span)?;
+                let bits = self.convert(Ty::U32, a.clone(), span)?;
+                let rest = self.plain_binary(op, bits, b, span)?;
+                let (sign, join) = match op {
+                    BinOp::Lt | BinOp::LtEq | BinOp::NotEq => (BinOp::Lt, BinOp::Or),
+                    _ => (BinOp::GtEq, BinOp::And),
+                };
+                let sign = self.plain_binary(sign, a, zero, span)?;
+                self.plain_binary(join, sign, rest, span)
+            }
+            (Ty::U32, Ty::I32) => {
+                let op = match op {
+                    BinOp::Lt => BinOp::Gt,
+                    BinOp::LtEq => BinOp::GtEq,
+                    BinOp::Gt => BinOp::Lt,
+                    BinOp::GtEq => BinOp::LtEq,
+                    op => op,
+                };
+                self.compare_whole(op, b, a, span)
+            }
+            _ => self.plain_binary(op, a, b, span),
+        }
+    }
+}

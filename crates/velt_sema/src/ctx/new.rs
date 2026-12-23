@@ -192,6 +192,7 @@ impl<'m> Ctx<'m> {
             nested: vec![],
             nested_locals: FxHashMap::default(),
             decorator_uses: FxHashMap::default(),
+            gpu: Default::default(),
             c_exports: vec![],
             c_thunks: vec![],
             any_thread_callbacks: vec![],

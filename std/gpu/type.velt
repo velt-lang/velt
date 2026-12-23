@@ -1,0 +1,44 @@
+// velt/gpu (internal): the types of a `@gpu` function's parameters as the graphics card's memory
+// holds them.
+
+/** A type in the graphics card's memory. */
+export struct GpuType {
+  /** The type in the printed text: `"f32"`, `"i32"`, `"u32"` or `"bool"`. */
+  name: string;
+  /** The type it has in a buffer or a uniform block: `"u32"` for a `bool`, else `name`. */
+  stored: string;
+  /** The bytes of a `stored`. */
+  size: i64;
+  /** What its place in a buffer is a multiple of. */
+  align: i64;
+  /** The bytes from one element of an array to the next. */
+  stride: i64;
+  /** An array of it has the same bytes in Velt's memory, so it can be copied as it is. */
+  sameInMemory: bool;
+  /** A struct's fields; empty for a number. */
+  fields: GpuField[];
+}
+
+/** A field of a struct in the graphics card's memory. */
+export struct GpuField {
+  name: string;
+  type: GpuType;
+  /** Where it lies in the graphics card's layout, in bytes. */
+  offset: i64;
+  /** Where it lies in Velt's memory. */
+  memoryOffset: i64;
+}
+
+/** The type of a number or `bool` by its name in the text. */
+export function numberType(name: string): GpuType {
+  const isBool = name == "bool";
+  return {
+    name,
+    stored: isBool ? "u32" : name,
+    size: 4,
+    align: 4,
+    stride: 4,
+    sameInMemory: !isBool,
+    fields: [],
+  };
+}

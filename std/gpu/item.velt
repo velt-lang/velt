@@ -1,0 +1,30 @@
+// velt/gpu (internal): the functions and constants of a printed text.
+
+/** One function or constant of the printed text. */
+export struct GpuItem {
+  /** Its name in the text, which no other function or constant has. */
+  name: string;
+  text: string;
+  /** The Velt file it stands in, as a panic names it. */
+  file: string;
+  /** The line in `file` of each line of `text`. */
+  lines: u32[];
+}
+
+/**
+ * The items of several codes as one module (`gpuText([vertex.items, pixel.items])`): each once,
+ * where it first appears.
+ */
+export function gpuText(codes: readonly (readonly GpuItem[])[]): string {
+  const seen: string[] = [];
+  const parts: string[] = [];
+  for (const items of codes) {
+    for (const item of items) {
+      if (!seen.includes(item.name)) {
+        seen.push(item.name);
+        parts.push(item.text);
+      }
+    }
+  }
+  return parts.join("\n");
+}

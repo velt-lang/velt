@@ -1,0 +1,15 @@
+// velt/gpu (internal): `@gpu`, a function that can run on the graphics card
+// (docs/internals/design/gpu.md). The compiler finds the decorator through its role in
+// `velt_common::std_hooks` (`decorator_gpu`), never by its name.
+
+/**
+ * On a top-level function: it can run on the graphics card, and `gpuCode` takes it. The function,
+ * and everything it calls, uses only what a graphics card has: `f32`, `i32`, `u32` and `bool`,
+ * arrays of numbers as parameters, `if`, loops, `switch`, calls, and constants of the module. A
+ * string, a class, a closure, `throw`, recursion, an allocation or an `f64` in it is an error at
+ * its line. Functions it calls need no mark; one that has it is checked by itself too.
+ *
+ * It stays an ordinary function: called on the processor it means the same, so it can be tested
+ * without a graphics card.
+ */
+export declare decorator function gpu(): FunctionDecorator;
