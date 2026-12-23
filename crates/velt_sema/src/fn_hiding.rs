@@ -64,9 +64,11 @@ use velt_common::{Diagnostic, Span};
 use crate::ctx::Ctx;
 use crate::hir::{DefId, LocalId, TyId, TyKind};
 
+mod boxed;
 mod follow;
 mod instances;
 
+use boxed::{boxed_fns, may_hide};
 use follow::{closure_vals, resolve, stays, values, Arg, Calls, Follow, Val};
 
 /// What checking the bodies found (module docs), in order (`Ctx::fn_hiding`).
@@ -163,10 +165,10 @@ impl Ctx<'_> {
         self.push_hide(ty, span, None, true, Unwrap::Derived);
     }
 
-    /// A value widened to function type `ty` at `span` by a wrapper with a rest entry
-    /// (`Unwrap::Widened`).
-    pub(crate) fn note_widened(&mut self, ty: TyId, span: Span) {
-        self.push_hide(ty, span, None, true, Unwrap::Widened);
+    /// A value widened to function type `ty` at `span` by the wrapper `closure`, which has a rest
+    /// entry (`Unwrap::Widened`).
+    pub(crate) fn note_widened(&mut self, ty: TyId, span: Span, closure: Option<DefId>) {
+        self.push_hide(ty, span, closure, true, Unwrap::Widened);
     }
 
     fn push_hide(
@@ -358,7 +360,8 @@ pub(crate) fn check(cx: &mut Ctx) {
         widen_insts: None,
         boxed: None,
     };
-    let mut reported = rustc_hash::FxHashSet::default();
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut found: Vec<Widening> = vec![];
     let mut j = 0;
     for e in &events {
         let Event::Widen {
@@ -373,7 +376,7 @@ pub(crate) fn check(cx: &mut Ctx) {
             continue;
         };
         j += 1;
-        if !reported.insert(span) {
+        if !seen.insert(span) {
             continue;
         }
         // A widening in a generic body passes no arguments in a rest array at an instance where
@@ -402,28 +405,54 @@ pub(crate) fn check(cx: &mut Ctx) {
             }
             false => vec![from],
         };
-        let found = vals.iter().find_map(|v| {
-            // A rest wrapper's rest function gets every argument of a widening that unwraps it.
-            (hides.iter().enumerate()).find(|(k, h)| {
-                (h.unwrap == Unwrap::No || !unwraps)
-                    && match *v {
-                        Val::Fn(c) => h.closure == Some(c) && (h.rest || !void_only),
-                        Val::At(s) => {
-                            h.span == s
-                                && h.unwrap != Unwrap::Widened
-                                && m.hits(cx, *k, h, None, void_only)
-                        }
-                        Val::Unknown => {
-                            may_be_same(cx, h.ty, from, 0)
-                                && m.hits(cx, *k, h, Some(&froms), void_only)
-                        }
-                    }
-            })
+        found.push(Widening {
+            from,
+            to,
+            span,
+            within,
+            unwraps,
+            void_only,
+            vals,
+            froms,
         });
-        if let Some((_, h)) = found {
-            report(cx, (from, to, span, within), (h.ty, h.span, h.within));
+    }
+    // A widened value hides parameters where the value it was made of may.
+    let mut live: Vec<bool> = hides.iter().map(|h| !widened(h)).collect();
+    loop {
+        let mut grown = false;
+        for k in 0..hides.len() {
+            if live[k] {
+                continue;
+            }
+            let h = &hides[k];
+            let from = found.iter().find(|w| w.span == h.span && w.to == h.ty);
+            live[k] = from.is_none_or(|w| m.meets(cx, w, (&hides, &live), true).is_some());
+            grown |= live[k];
+        }
+        if !grown {
+            break;
         }
     }
+    for w in &found {
+        if let Some(h) = m.meets(cx, w, (&hides, &live), false) {
+            let at = (w.from, w.to, w.span, w.within);
+            report(cx, at, (h.ty, h.span, h.within));
+        }
+    }
+}
+
+/// A widening (`Event::Widen`) as the pass reads it, with what the widened value may be.
+struct Widening {
+    from: TyId,
+    to: TyId,
+    span: Span,
+    within: Option<DefId>,
+    unwraps: bool,
+    /// It adds only `void` parameters.
+    void_only: bool,
+    vals: Vec<Val>,
+    /// `from` at each instantiation of the body it is in.
+    froms: Vec<TyId>,
 }
 
 /// The types `check` matches hides and widenings at, computed on first use.
@@ -436,6 +465,42 @@ struct Matcher {
 }
 
 impl Matcher {
+    /// A hide of `hides` that is `live` and may have made the value `w` widens, when that loses
+    /// arguments; `any`: also when `w` passes every argument on to its rest entry.
+    fn meets<'h>(
+        &mut self,
+        cx: &mut Ctx,
+        w: &Widening,
+        (hides, live): (&'h [Hidden], &[bool]),
+        any: bool,
+    ) -> Option<&'h Hidden> {
+        let void_only = w.void_only && !any;
+        for v in &w.vals {
+            for (k, h) in hides.iter().enumerate().filter(|(k, _)| live[*k]) {
+                // A rest wrapper's rest function gets every argument of a widening that unwraps it.
+                if !any && h.unwrap != Unwrap::No && w.unwraps {
+                    continue;
+                }
+                let hit = match *v {
+                    Val::Fn(c) => h.closure == Some(c) && (h.rest || !void_only),
+                    Val::At(s) => {
+                        h.span == s
+                            && h.unwrap != Unwrap::Widened
+                            && self.hits(cx, k, h, None, void_only)
+                    }
+                    Val::Unknown => {
+                        may_be_same(cx, h.ty, w.from, 0)
+                            && self.hits(cx, k, h, Some(&w.froms), void_only)
+                    }
+                };
+                if hit {
+                    return Some(h);
+                }
+            }
+        }
+        None
+    }
+
     /// May the `k`th hide `h` make the widened value: a type it is made at may be one of
     /// `froms` (when the value isn't known to be what `h` makes), and a dynamic one may hold a
     /// function taking more parameters?
@@ -510,125 +575,6 @@ fn adds_only_void(cx: &Ctx, from: TyId, to: TyId) -> bool {
                 && cx.ty.opt_payload(p).is_none())
     };
     t.iter().skip(f.len()).all(|p| undefined(*p))
-}
-
-/// The function types of the values the program converts to a dynamic type (`ToDyn`), those in the
-/// members of an object among them (`Reflect.get` reads one), std's included: one in a generic
-/// body at each type its instantiations make (`instances`).
-fn boxed_fns(cx: &mut Ctx) -> Vec<TyId> {
-    let mut boxed = rustc_hash::FxHashSet::default();
-    for (i, d) in cx.defs.iter().enumerate() {
-        let Some(crate::hir::Def::Fn(f)) = d else {
-            continue;
-        };
-        crate::visit_ref::exprs(&f.body.block, &mut |e: &crate::hir::Expr| {
-            if let crate::hir::ExprKind::ToDyn { expr, .. } = &e.kind {
-                boxed.insert((expr.ty, Some(DefId(i as u32))));
-            }
-        });
-    }
-    let mut held: rustc_hash::FxHashMap<TyId, Vec<TyId>> = Default::default();
-    let mut found = rustc_hash::FxHashSet::default();
-    for (t, d) in boxed {
-        if !held.contains_key(&t) {
-            let fns = held_fns(cx, t);
-            held.insert(t, fns);
-        }
-        found.extend(held[&t].iter().map(|&f| (f, d)));
-    }
-    let mut items: Vec<(TyId, Option<DefId>)> = found.into_iter().collect();
-    items.sort_unstable_by_key(|(t, d)| (t.0, d.map(|d| d.0)));
-    let open = items.iter().any(|(t, _)| instances::has_param(cx, *t));
-    let insts = match open {
-        true => instances::of(cx, &items),
-        false => vec![None; items.len()],
-    };
-    let mut out = rustc_hash::FxHashSet::default();
-    for ((t, _), i) in items.into_iter().zip(insts) {
-        match i {
-            Some(ts) if instances::has_param(cx, t) => out.extend(ts),
-            _ => {
-                out.insert(t);
-            }
-        }
-    }
-    out.into_iter().collect()
-}
-
-/// The function types a value of type `t` holds: `t` itself, or those of its members, elements and
-/// the type arguments of a class (a `Map`'s values).
-fn held_fns(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
-    let mut out = vec![];
-    let mut seen = rustc_hash::FxHashSet::default();
-    let mut work = vec![t];
-    while let Some(t) = work.pop() {
-        if !seen.insert(t) || seen.len() > 64 {
-            continue;
-        }
-        out.extend(cx.fn_types_in(t));
-        if let TyKind::Adt(d, args) = cx.ty.kind(t).clone() {
-            work.extend(args.iter().copied());
-            let class = cx.class_of(t).is_some();
-            let fields = cx.adt(d).filter(|_| class).map(|a| {
-                let own = a.fields.iter().map(|f| f.ty);
-                own.collect::<Vec<_>>()
-            });
-            for f in fields.unwrap_or_default() {
-                work.push(cx.subst(f, &args));
-            }
-        }
-    }
-    out.retain(|&f| arity(cx, f).is_some());
-    out
-}
-
-/// May a function of type `f`, held as a dynamic value, be stored as a `t` that lists fewer
-/// parameters than it takes: a rest one or more of them, where its first ones may take what `t`
-/// passes and its result may convert to `t`'s? `rest_only`: a rest one (`adds_only_void`).
-fn may_hide(cx: &mut Ctx, f: TyId, t: TyId, rest_only: bool) -> bool {
-    let (Some((nf, rf)), Some((nt, rt))) = (arity(cx, f), arity(cx, t)) else {
-        return false;
-    };
-    if rt || (!rf && (rest_only || nf <= nt)) {
-        return false;
-    }
-    match (cx.ty.kind(f).clone(), cx.ty.kind(t).clone()) {
-        (
-            TyKind::FnPtr {
-                params: pf,
-                ret: ff,
-                ..
-            },
-            TyKind::FnPtr {
-                params: pt,
-                ret: ft,
-                ..
-            },
-        ) => {
-            pt.iter().zip(&pf).all(|(a, b)| may_convert(cx, *a, *b))
-                && (ft == cx.ty.unit || may_convert(cx, ff, ft))
-        }
-        // A generic function: any of its instantiations.
-        _ => true,
-    }
-}
-
-/// May a value of type `a` convert to `b` through `any`, when the program runs? Not one of a
-/// primitive type to another, or to an object; an object may be a view of another.
-fn may_convert(cx: &mut Ctx, a: TyId, b: TyId) -> bool {
-    let kind = |cx: &Ctx, t: TyId| match cx.ty.kind(cx.ty.core(t).unwrap_or(t)) {
-        TyKind::Str => 1,
-        TyKind::Bool => 2,
-        TyKind::Float(_) | TyKind::Int(_) => 3,
-        TyKind::Unit => 4,
-        TyKind::Array(_) => 5,
-        TyKind::FnPtr { .. } => 6,
-        TyKind::Promise(..) => 7,
-        // An object, a union, a dynamic value, a type parameter: may be any.
-        _ => 0,
-    };
-    let (x, y) = (kind(cx, a), kind(cx, b));
-    x == 0 || y == 0 || x == y
 }
 
 /// May function types `a` and `b` be one type: the same parameter and result types, error sets
