@@ -81,6 +81,8 @@ macro_rules! with_object_hooks {
             frozen_add_error => lang_hooks_frozen, "frozenAddError", sig((&string) -> void throws TypeError);
             /// `Object.defineProperty` of an absent optional field on a frozen object.
             frozen_define_add_error => lang_hooks_frozen, "frozenDefineAddError", sig((&string) -> void throws TypeError);
+            /// `delete` of an optional field a frozen object has: Node's `TypeError`.
+            frozen_delete_error => lang_hooks_frozen, "frozenDeleteError", sig((&string) -> void throws TypeError);
             /// A write of a frozen array (#3513): Node's `TypeError`, or nothing where Node's
             /// algorithm writes nothing (`velt_sema` `frozen_array.rs`).
             frozen_array_write => lang_hooks_frozen, "frozenArrayWrite", sig((&string, f64, f64, f64, f64, f64) -> void throws TypeError);

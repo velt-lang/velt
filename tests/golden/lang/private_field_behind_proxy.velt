@@ -1,0 +1,241 @@
+// What a class changes in its private fields is kept when a `Proxy` may stand for one of its
+// objects. The program makes such proxies (`wrap`), so a value of these classes may be one, and
+// `this.#xs` read an array that lies in the object as a copy: `this.#xs.push(v)` grew the copy, and
+// the field kept its length. A proxy has no private field, so the field itself is used.
+// Node twin: private_field_behind_proxy.mjs.
+
+/** An object read through a trap: from here on a `T` may be a proxy. */
+function wrap<T extends object>(of: T): T {
+  return new Proxy(of as any, { get: (o: any, k: any) => o[k] }) as T;
+}
+
+class Slots {
+  readonly #slots: (string | null)[] = [];
+  put(at: number, name: string): number {
+    let pushed = 0;
+    while (this.#slots.length <= at && pushed < 9) {
+      this.#slots.push(null);
+      pushed++;
+    }
+    this.#slots[at] = name;
+    return pushed;
+  }
+  get length(): number {
+    return this.#slots.length;
+  }
+  at(i: number): string {
+    return this.#slots[i] ?? "-";
+  }
+}
+
+/** Two arrays only the class changes, and every way it does. */
+class Stack {
+  #xs: number[] = [];
+  #names: string[] = ["a"];
+  seen = 0;
+  next(): number {
+    this.seen++;
+    return this.seen * 10;
+  }
+  grow(): void {
+    this.#xs.push(1);
+    this.#xs.push(this.#xs.length + 1);
+    this.#xs.push(this.seen, this.next());
+    this.#xs.push(7);
+  }
+  pop(): number {
+    return this.#xs.pop() ?? -1;
+  }
+  ends(): void {
+    this.#xs.shift();
+    this.#xs.unshift(4, 5);
+  }
+  splice(): number {
+    return this.#xs.splice(1, 2, 8, 9, 10).length;
+  }
+  order(): void {
+    this.#xs.sort((a, b) => b - a);
+    this.#xs.reverse();
+  }
+  elements(): void {
+    this.#xs[0] = 100;
+    this.#xs[1]! += 5;
+    this.#xs[2]!++;
+    [this.#xs[3], this.#xs[4]] = [this.#xs[4]!, this.#xs[3]!];
+  }
+  cut(n: number): void {
+    this.#xs.length = n;
+  }
+  name(s: string): void {
+    this.#names.push(s + this.#names.length);
+    this.#names[0]! += s;
+  }
+  closures(): void {
+    const add = (v: number): void => {
+      this.#xs.push(v);
+    };
+    add(20);
+    [21, 22].forEach((v) => {
+      this.#xs.push(v);
+    });
+  }
+  async later(v: number): Promise<number> {
+    this.#xs.push(v);
+    await null;
+    this.#xs.push(v + 1);
+    return this.#xs.length;
+  }
+  /** Another object's fields, not `this`'s. */
+  into(other: Stack): void {
+    other.#xs.push(this.#xs.length);
+  }
+  show(): string {
+    let s = `${this.#xs.length}:`;
+    for (let i = 0; i < this.#xs.length; i++) {
+      s += ` ${this.#xs[i]}`;
+    }
+    for (let i = 0; i < this.#names.length; i++) {
+      s += ` ${this.#names[i]}`;
+    }
+    return s;
+  }
+}
+
+interface Box {
+  count: number;
+  items: number[];
+}
+
+/** An object, a tuple, a map, a set and numbers in private fields, and a private accessor. */
+class Parts {
+  static #made: number[] = [];
+  static #total = 0;
+  #box: Box = { count: 0, items: [] };
+  #pair: [number, string] = [1, "p"];
+  #map = new Map<string, number>();
+  #set = new Set<number>();
+  #n = 0;
+  #s = "s";
+  #rows: number[][] = [[]];
+  constructor() {
+    Parts.#made.push(Parts.#made.length);
+    Parts.#total += 2;
+  }
+  get #items(): number[] {
+    return this.#box.items;
+  }
+  change(): void {
+    this.#box.count++;
+    this.#box.items.push(this.#box.count);
+    this.#items.push(this.#items.length);
+    this.#pair[0] += 2;
+    this.#pair[1] += "q";
+    this.#map.set("k" + this.#map.size, 1);
+    this.#set.add(this.#set.size);
+    this.#n++;
+    this.#n *= 2;
+    this.#s += this.#n;
+    this.#rows[0]!.push(this.#n);
+    this.#rows.push([this.#rows.length]);
+  }
+  show(): string {
+    const { count, items } = this.#box;
+    return `${count} ${items.length} ${this.#pair[0]}${this.#pair[1]} ${this.#map.size} ${this.#set.size} ${this.#n} ${this.#s} ${this.#rows.length} ${this.#rows[0]!.length}`;
+  }
+  static show(): string {
+    return `${Parts.#made.length} ${Parts.#total}`;
+  }
+}
+
+/** A subclass's private field beside its base class's, and one that is replaced. */
+class Base {
+  #xs: number[] = [1, 2];
+  drop(): number {
+    this.#xs.pop();
+    return this.#xs.length;
+  }
+}
+class Derived extends Base {
+  #xs: number[] = [];
+  #last: number[] | null = null;
+  add(v: number): string {
+    this.#xs.push(v);
+    this.#last = [v];
+    this.#last.push(v);
+    this.#last?.push(v);
+    return `${this.#xs.length} ${this.#last!.length}`;
+  }
+}
+
+/** Items that own something: each one comes out once. */
+class Item {
+  constructor(public name: string) {}
+}
+class Bag {
+  #texts: string[] = ["first".repeat(5), "second".repeat(5)];
+  #items: Item[] = [];
+  #runs: (() => number)[] = [];
+  text(): string {
+    return this.#texts.pop() ?? "none";
+  }
+  put(n: number): number {
+    this.#items.push(new Item("i" + n));
+    this.#runs.push(() => n);
+    return this.#items.length;
+  }
+  take(): string {
+    let s = "";
+    while (this.#items.length > 0) {
+      s += this.#items.pop()!.name + this.#runs.pop()!();
+    }
+    return s;
+  }
+}
+
+async function main(): Promise<void> {
+  const slots = new Slots();
+  console.log(slots.put(2, "c"), slots.length, slots.at(2), slots.at(0), slots.put(1, "b"), slots.length);
+
+  const s = new Stack();
+  s.grow();
+  console.log(s.show());
+  console.log(s.pop(), s.pop(), s.show());
+  s.ends();
+  console.log(s.show());
+  console.log(s.splice(), s.show());
+  s.order();
+  console.log(s.show());
+  s.elements();
+  console.log(s.show());
+  s.name("x");
+  s.name("y");
+  s.cut(2);
+  console.log(s.show());
+  s.closures();
+  console.log(s.show());
+  console.log(await s.later(30), s.show());
+  const t = new Stack();
+  s.into(t);
+  s.into(t);
+  console.log(t.show());
+
+  const p = new Parts();
+  p.change();
+  p.change();
+  console.log(p.show());
+  console.log(new Parts().show(), Parts.show());
+
+  const d = new Derived();
+  console.log(d.add(1), d.add(2), d.drop(), d.drop());
+
+  const some: any = new Bag();
+  const proxy = new Proxy(some, {});
+  const bag = some as Bag;
+  console.log(bag.text(), bag.text(), bag.text(), typeof proxy);
+  console.log(bag.put(1), bag.put(2), bag.put(3), bag.take(), bag.take() === "", bag.put(4));
+
+  // A proxy's own objects: what the target's methods changed is in the target.
+  const w = wrap(new Stack());
+  console.log(w.next(), w.seen, typeof wrap(new Slots()), typeof wrap(new Parts()), typeof wrap(new Derived()));
+}
+main();

@@ -142,7 +142,8 @@ pub fn class_order_slot_counts(hir: &crate::hir::Program) -> FxHashMap<DefId, us
         }
         _ => None,
     };
-    classes_of_ordered_roots(hir.defs.len(), class)
+    let ids: Vec<DefId> = (0..hir.defs.len() as u32).map(DefId).collect();
+    classes_of_ordered_roots(&ids, class)
 }
 
 /// [`ordered_classes`] while bodies are checked (`Ctx::ordered_classes`, found once): the same
@@ -168,7 +169,7 @@ pub(crate) fn find_ordered_classes(cx: &crate::ctx::Ctx) -> FxHashSet<DefId> {
         let declared = a.fields.iter().filter(|f| f.declared_only).count();
         Some((base, a.fields.len(), declared, cx.scopes[a.module].is_std))
     };
-    classes_of_ordered_roots(cx.info.len(), class)
+    classes_of_ordered_roots(&cx.adt_defs(), class)
         .into_keys()
         .collect()
 }
@@ -178,12 +179,12 @@ pub(crate) fn find_ordered_classes(cx: &crate::ctx::Ctx) -> FxHashSet<DefId> {
 /// class.
 type ClassOf = (Option<DefId>, usize, usize, bool);
 
-/// The classes of [`ordered_class_roots`]' hierarchies among the `n` definitions, `class`
+/// The classes of [`ordered_class_roots`]' hierarchies among the definitions `ids`, `class`
 /// giving what it reads of each, with their hierarchy's most rank slots. A hierarchy starts
 /// below the standard library's classes: their fields come first, as their constructors define
 /// them, and their layout stays.
 fn classes_of_ordered_roots(
-    n: usize,
+    ids: &[DefId],
     class: impl Fn(DefId) -> Option<ClassOf>,
 ) -> FxHashMap<DefId, usize> {
     let user_base = |d: DefId| {
@@ -212,7 +213,7 @@ fn classes_of_ordered_roots(
         out.reverse();
         out
     };
-    let ids = || (0..n as u32).map(DefId);
+    let ids = || ids.iter().copied();
     let roots = ordered_class_roots(ids().filter_map(|d| {
         class(d).map(|(_, _, declared, std)| ClassFacts {
             root: root(d),

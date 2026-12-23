@@ -67,7 +67,13 @@ fn infer_fns(cx: &mut Ctx, fns: &[DefId]) {
         }
     }
     cx.note_any_generators();
-    cx.record_recursion_hints(fns);
+    // The next check starts from clean seeds when this one counted the calls through `any` too
+    // early (`any_calls::note`): what this one's functions throw holds that `any`, which a
+    // `catch` variable thrown on would make the program's own.
+    let sites = &cx.fn_sites;
+    if sites.found.no_early == sites.seeds.no_early {
+        cx.record_recursion_hints(fns);
+    }
     if cx.make_std_known {
         crate::std_known::make(cx, fns);
     }

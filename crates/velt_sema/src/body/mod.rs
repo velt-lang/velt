@@ -103,6 +103,7 @@ pub(crate) use weak_copy::{weak_capture_error, weak_copy_error, weak_copy_error_
 mod chain_facts;
 mod literal_patterns;
 mod locals;
+mod loop_source;
 mod loops;
 pub(crate) mod moved_const;
 mod must_return;
@@ -408,6 +409,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The implementation's type parameters that call left unfixed although its result
     /// mentions them (`signature_slots`).
     pub signature_unfixed: Vec<String>,
+    /// What calls of overload sets with an `any` argument keep.
+    pub overload_any: expr::OverloadAny,
     /// While a signature's call of its implementation is checked (not its result's
     /// conversion): where `signature_part` notes a mismatch of an argument.
     pub in_signature_call: bool,
@@ -669,6 +672,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             explicit_type_spans: None,
             signature_result_hint: None,
             signature_unfixed: vec![],
+            overload_any: Default::default(),
             in_signature_call: false,
             optional_slots: vec![],
             refused_reads: vec![],
