@@ -63,9 +63,13 @@ impl FnLower<'_, '_> {
         if later.memory && self.reaches_objects(index) && self.base_replaceable(base, index) {
             return true;
         }
-        // The index assigns the variable the base is read from (`xs[(xs = ys).length - 1]`).
-        root_local(base).is_some_and(|l| later.may_write(l) && assigns_local(index, l))
-            && self.assigns_link(index, base)
+        let Some(l) = root_local(base).filter(|&l| later.may_write(l)) else {
+            return false;
+        };
+        // The index assigns the variable the base is read from (`xs[(xs = ys).length - 1]`), or a
+        // closure it runs does (`xs[swap()]`).
+        assigns_local(index, l) && self.assigns_link(index, base)
+            || self.closure_may_set(l, &[index], later)
     }
 
     /// The base of the assignment target `base[index]`, held before the index runs when it

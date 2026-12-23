@@ -109,6 +109,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             ctor_self: None,
             init_stack: vec![],
             frame_closures: FxHashSet::default(),
+            closure_written: FxHashSet::default(),
+            replacing: vec![],
+            const_closures: FxHashMap::default(),
             direct_siblings: FxHashMap::default(),
             called_here: FxHashSet::default(),
             caller_bound: FxHashSet::default(),
@@ -509,6 +512,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if let Some(env) = env {
             let env = self.wrapper_own_env(def, env);
             self.self_env = Some(env);
+            // Of a variable in a cell, another closure or the creator may assign it.
+            let cells = f.captures.iter().map(|c| c.inner);
+            self.closure_written = cells
+                .filter(|l| f.body.locals[l.0 as usize].boxed)
+                .collect();
             self.bind_captures(def, f, env, &mut info);
         }
         if let Some(r) = rest_tuple {
