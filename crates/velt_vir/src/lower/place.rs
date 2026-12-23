@@ -65,6 +65,10 @@ impl FnLower<'_, '_> {
         if let Some(v) = self.weak_field_expr(base, bty, index) {
             return v;
         }
+        if mode == UseMode::Move {
+            let fty = self.cx.member_ty(bty, index);
+            self.cx.note_part_out(bty, fty);
+        }
         if mode == UseMode::Move && (self.counted_part(base) || self.in_module_state(base)) {
             // Other owners still see the field (semantics stage 2): share it instead.
             let v = self.field_expr(base, index, UseMode::Borrow);
