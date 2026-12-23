@@ -126,8 +126,7 @@ impl FnLower<'_, '_> {
         let (some, done) = (self.new_block(), self.new_block());
         for p in parts {
             if let PlanPart::Proxy { proxy, .. } = p {
-                if let Some(proxy) = self.source_var(sources, *proxy) {
-                    let is = self.place_expr(&proxy);
+                if let Some((is, _)) = self.proxy_vars(sources, *proxy, *proxy) {
                     let next = self.new_block();
                     self.branch(Operand::Copy(is), some, next);
                     self.switch_to(next);
@@ -297,11 +296,10 @@ impl FnLower<'_, '_> {
                 } => {
                     let (plain, after) = rest.split_at(count.min(rest.len()));
                     parts = after;
-                    let vars = [proxy, word].map(|v| self.source_var(sources, v));
-                    let [Some(proxy), Some(word)] = vars else {
-                        ice("a spread plan's variable without storage");
+                    let Some((proxy, word)) = self.proxy_vars(sources, proxy, word) else {
+                        self.place_parts(words, plain, sources, None, fields, n);
+                        continue;
                     };
-                    let (proxy, word) = (self.place_expr(&proxy), self.place_expr(&word));
                     let (is, not, done) = (self.new_block(), self.new_block(), self.new_block());
                     self.branch(Operand::Copy(proxy), is, not);
                     self.switch_to(is);
@@ -679,6 +677,26 @@ impl FnLower<'_, '_> {
             e = self.synthetic(kind, ty);
         }
         Some(e)
+    }
+
+    /// Whether a plan's source is a proxy and the order of its entries, from its variables
+    /// `proxy` and `word` (indices in `sources`): one that may hold an object made of them says both
+    /// (spread_source.rs). `None`: it can't be a proxy.
+    fn proxy_vars(
+        &mut self,
+        sources: &[hir::LocalId],
+        proxy: u32,
+        word: u32,
+    ) -> Option<(Place, Place)> {
+        let local = *sources.get(proxy as usize)?;
+        if self.is_source_var(local) {
+            return self.made_source(local);
+        }
+        let vars = [proxy, word].map(|v| self.source_var(sources, v));
+        let [Some(proxy), Some(word)] = vars else {
+            ice("a spread plan's variable without storage");
+        };
+        Some((self.place_expr(&proxy), self.place_expr(&word)))
     }
 
     /// A read of variable `sources[at]`, when it has storage.

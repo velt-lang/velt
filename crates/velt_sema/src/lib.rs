@@ -187,6 +187,7 @@ mod script_tdz;
 mod solved_matches;
 mod source_module;
 mod source_scans;
+pub mod spread_sources;
 pub mod std_known;
 mod std_load;
 mod struct_tuples;

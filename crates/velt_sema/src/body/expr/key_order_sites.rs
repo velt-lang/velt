@@ -371,8 +371,6 @@ fn missing_source_read(h: &hir::Expr) -> Option<&hir::Expr> {
     loop {
         read = match &read.kind {
             H::WrapSome(x) => x,
-            // The read where the source is no proxy (`spread_proxy.rs`).
-            H::If { cond, els, .. } if matches!(cond.kind, H::Local(..)) => els,
             H::Call {
                 callee: hir::Callee::Intrinsic(Intrinsic::Share),
                 args,

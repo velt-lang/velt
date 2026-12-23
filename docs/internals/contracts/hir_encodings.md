@@ -1996,10 +1996,15 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   class instance or object `x` is `IsTypedProxy(x) ? proxyKeysOf(x) : Object.keys(x)`
   (`Intrinsic::IsTypedProxy`, made by sema: a test of the pointer's tag bit, `false` for a type that
   cannot hold a proxy). A spread `{ ...x }` (and an object pattern's `...rest`) of such an `x` makes
-  the same test: a proxy's entries are read once, by `proxySpread(x, taken)`, and each field, its
-  presence and the new object's key order come from them (`proxySpreadGet`, `proxySpreadHas`,
-  `proxySpreadOrder`; velt_sema's `spread_proxy.rs`, `key_order::PLAN_PROXY`); a plain `x` is read
-  as without proxies. Reflection on a
+  the same test, once: `const <source> = IsTypedProxy(x) ? proxySpreadFields(x, names, taken) as T :
+  x`, an `AnyTo` of a list, which no other `AnyTo` is (velt_sema's `spread_sources.rs`). Lowering
+  gives the variable `x` itself, not counted, or an object of the proxy's entries
+  (`Glue::SpreadCopy`, spread_source.rs), and the literal reads its fields either way as those of a
+  plain object. `FieldPresent` of a required field of it says whether the proxy has the key; the
+  key order comes from the entries (`key_order::PLAN_PROXY`). A class instance's entries are a list
+  instead (`proxySpread(x, taken)`), and each field, its presence and the order are looked up in it
+  (`proxySpreadGet`, `proxySpreadHas`, `proxySpreadOrder`; `spread_proxy.rs`).
+  Reflection on a
   proxy for `JSON.stringify` (`AnyReflect`'s hook operation) gives what `[PROXY_JSON](self)`
   returns. The prelude's own dynamic operations don't set `Program::dyn_members`; a `new Proxy` or a
   `Reflect.*` call in the program's own code does, and a `Reflect.set` call counts as a write of

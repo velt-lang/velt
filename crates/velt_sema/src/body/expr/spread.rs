@@ -15,7 +15,7 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
-use super::spread_proxy::ProxyOrder;
+use super::spread_proxy::{ProxyOrder, ProxyRead};
 use super::written_order::Part;
 use crate::body::places::{is_place, set_place_mode};
 use crate::body::{FnCx, LocalKind, Want};
@@ -341,8 +341,16 @@ impl FnCx<'_, '_> {
         };
         set_place_mode(&mut base, UseMode::Borrow);
         // A proxy's entries are its traps' (`spread_proxy.rs`).
-        let proxy = self.proxy_source(&base, None, e.span, lets);
-        let moves = moves && proxy.is_none();
+        let read = self.proxy_source(&base, None, e.span, lets);
+        let moves = moves && read.is_none();
+        let (proxy, object, order) = match read {
+            Some(ProxyRead::Object(source, order)) => {
+                base = source;
+                (None, true, order)
+            }
+            Some(ProxyRead::Entries(p)) => (Some(p), false, None),
+            None => (None, false, None),
+        };
         let (fields, kind) = self
             .cx
             .adt(d)
@@ -382,26 +390,21 @@ impl FnCx<'_, '_> {
                 proxy: None,
             };
             let read = match &proxy {
-                Some(p) => {
-                    if f.optional {
-                        let plain = match self.source_guard(&src, e.span) {
-                            Some(c) => c,
-                            None => self.mk(H::Lit(hir::Lit::Bool(true)), self.cx.ty.bool_, e.span),
-                        };
-                        src.guard = Some(self.proxy_spread_has(p, &f.name, plain, e.span));
-                        src.own = false;
-                    } else {
-                        let yes = self.mk(H::Lit(hir::Lit::Bool(true)), self.cx.ty.bool_, e.span);
-                        src.given = Some(self.proxy_spread_has(p, &f.name, yes, e.span));
+                Some(p) => self.proxy_entry(p, f, read, &mut src, e.span),
+                None => {
+                    if object && !f.optional {
+                        src.given = Some(self.source_gives(&base, i as u32, fty, e.span));
                     }
-                    self.proxy_spread_read(p, &f.name, read, e.span)
+                    read
                 }
-                None => read,
             };
             out.push((f.name.clone(), read, src));
         }
         if let Some(p) = &proxy {
             self.note_proxy_order(p, &mut out, e.span, lets);
+        }
+        if let (Some(f), Some(_)) = (out.first_mut(), &order) {
+            f.2.proxy = order;
         }
         out
     }

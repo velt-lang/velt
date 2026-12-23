@@ -56,13 +56,19 @@ macro_rules! with_object_hooks {
             // proxy_spread.velt: the spread of a typed proxy.
             /// `{ ...x }` of a typed proxy into an object of a fixed shape: its entries, read once
             /// but for the keys given (`velt_sema` `spread_proxy.rs`).
-            proxy_spread => lang_hooks_proxy_spread, "proxySpread", sig((move any, &[string]) -> [any]);
+            proxy_spread => lang_hooks_proxy_spread, "proxySpread", sig((move any, &string) -> [any]);
             /// The same where a trap's error has nowhere to go: it ends the process as uncaught.
-            proxy_spread_uncaught => lang_hooks_proxy_spread, "proxySpreadUncaught", sig((move any, &[string]) -> [any]);
+            proxy_spread_uncaught => lang_hooks_proxy_spread, "proxySpreadUncaught", sig((move any, &string) -> [any]);
             /// Is a key one of those entries?
             proxy_spread_has => lang_hooks_proxy_spread, "proxySpreadHas", sig((&[any], &string) -> bool);
             /// The value of a key in those entries.
             proxy_spread_get => lang_hooks_proxy_spread, "proxySpreadGet", sig((&[any], &string) -> any);
+            /// Those entries by the names given (then the keys left out): each one's place among
+            /// them and its value, for an object lowering makes of them (`velt_vir`
+            /// `spread_source.rs`).
+            proxy_spread_fields => lang_hooks_proxy_spread, "proxySpreadFields", sig((move any, &string, &string) -> [any]);
+            /// The same where a trap's error has nowhere to go.
+            proxy_spread_fields_uncaught => lang_hooks_proxy_spread, "proxySpreadFieldsUncaught", sig((move any, &string, &string) -> [any]);
             /// The order of those entries, as a key order word of the names given.
             proxy_spread_order => lang_hooks_proxy_spread, "proxySpreadOrder", sig((&[any], &[string]) -> u64);
 

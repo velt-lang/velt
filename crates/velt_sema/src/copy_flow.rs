@@ -225,7 +225,12 @@ fn reflect_static(cx: &Ctx, name: &str) -> Option<DefId> {
 /// (`body/expr/spread_proxy.rs`). They run only for a proxy, and a copy is a plain object: none
 /// goes on to a trap through them.
 fn proxy_readers(cx: &Ctx) -> Vec<DefId> {
-    let hooks = [std_hook!(proxy_spread), std_hook!(proxy_spread_uncaught)];
+    let hooks = [
+        std_hook!(proxy_spread),
+        std_hook!(proxy_spread_uncaught),
+        std_hook!(proxy_spread_fields),
+        std_hook!(proxy_spread_fields_uncaught),
+    ];
     (hooks.into_iter())
         .filter_map(|h| match cx.std_def(h) {
             Some(crate::ctx::Item::Def(d)) => Some(d),

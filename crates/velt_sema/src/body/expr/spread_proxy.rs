@@ -7,10 +7,14 @@
 //! as without proxies:
 //!
 //! ```text
-//! const <proxy> = IsTypedProxy(x);
-//! const <entries> = <proxy> ? proxySpread(x, []) : undefined;
-//! { f: <proxy> ? proxySpreadGet(<entries>, "f") as F : x.f, … }
+//! const <source> = IsTypedProxy(x) ? proxySpreadFields(x, "1:f…", "") as T : x;
+//! { f: <source>.f, … }
 //! ```
+//!
+//! `<source>` holds `x` itself, not counted, or an object lowering makes of the entries'
+//! fields (`crate::spread_sources`): one branch, and a plain object's fields are read as
+//! ever. No object of a class can be made so: a class instance's entries are a list, `<entries>`
+//! (std's `proxySpread`), and its fields each `<proxy> ? proxySpreadGet(<entries>, "f") as F : x.f`.
 //!
 //! A key the proxy doesn't have is absent in the literal where its type lets it, and the
 //! `TypeError` of an `undefined` in the field else. Keys the type of `x` doesn't name are left
@@ -34,6 +38,14 @@ pub(super) struct ProxySource {
     entries: hir::Expr,
 }
 
+/// How a spread reads a source that may be a proxy ([`FnCx::proxy_source`]).
+pub(super) enum ProxyRead {
+    /// A class instance: each field from the entries where it is one.
+    Entries(ProxySource),
+    /// Any other object: from this place, as if it were none (`crate::spread_sources`).
+    Object(hir::Expr, Option<ProxyOrder>),
+}
+
 /// The order of a proxy's entries among the fields a spread reads, for the literal's plan
 /// (`key_order::PLAN_PROXY`).
 #[derive(Clone)]
@@ -46,19 +58,86 @@ pub(crate) struct ProxyOrder {
 }
 
 impl FnCx<'_, '_> {
-    /// The temporaries for a spread of the place `x` (read where `there`, a source that may be
-    /// missing, says it is): `None` when it can't be a proxy.
+    /// How a spread of the place `x` reads it (where `there`, a source that may be missing, says
+    /// it is), its temporaries in `lets`: `None` when it can't be a proxy.
     pub(super) fn proxy_source(
         &mut self,
         x: &hir::Expr,
         there: Option<&hir::Expr>,
         span: Span,
         lets: &mut Vec<hir::Stmt>,
-    ) -> Option<ProxySource> {
-        match self.may_be_typed_proxy(x.ty) {
-            true => self.proxy_temps(x, there, span, lets),
-            false => None,
+    ) -> Option<ProxyRead> {
+        if !self.may_be_typed_proxy(x.ty) {
+            return None;
         }
+        let object = match self.adt_of(x.ty) {
+            Some((d, _)) => self.cx.adt(d).filter(|a| a.kind != hir::AdtKind::Class),
+            None => None,
+        };
+        let names = object.map(|a| a.fields.iter().map(|f| f.name.clone()).collect());
+        match names {
+            Some(names) => self.proxy_object(x, there, names, span, lets),
+            None => (self.proxy_temps(x, there, span, lets)).map(ProxyRead::Entries),
+        }
+    }
+
+    /// [`Self::proxy_source`] of an object of the fields `names`.
+    fn proxy_object(
+        &mut self,
+        x: &hir::Expr,
+        there: Option<&hir::Expr>,
+        names: Vec<String>,
+        span: Span,
+        lets: &mut Vec<hir::Stmt>,
+    ) -> Option<ProxyRead> {
+        let fields = self.read_entries(x, Some(&names), span)?;
+        let proxy = self.is_proxy(x, there, span);
+        let copy = self.intrinsic(Intrinsic::AnyTo, vec![fields], x.ty, span);
+        let source = match &x.kind {
+            // Told missing by the source itself.
+            H::UnwrapSome(whole, _) if there.is_some() => {
+                let copy = self.coerce(copy, whole.ty);
+                self.spread_if(proxy, copy, (**whole).clone(), span)
+            }
+            _ => self.spread_if(proxy, copy, x.clone(), span),
+        };
+        let whole = source.ty;
+        let mut source = self.temp(crate::spread_sources::NAME, source, lets);
+        // The variable says both (`crate::spread_sources`).
+        let names: Vec<String> = (names.into_iter())
+            .take(crate::key_order::MAX_PER_OBJECT_KEYS)
+            .collect();
+        let order = match source.kind {
+            H::Local(l, _) if !names.is_empty() => Some(ProxyOrder {
+                proxy: l,
+                word: l,
+                names,
+            }),
+            _ => None,
+        };
+        if whole != x.ty {
+            source = self.mk(H::UnwrapSome(Box::new(source), UseMode::Borrow), x.ty, span);
+        }
+        Some(ProxyRead::Object(source, order))
+    }
+
+    /// Whether `source` ([`ProxyRead::Object`]) has its field `index`, of type `fty`, which its type
+    /// requires: a proxy may lack it.
+    pub(super) fn source_gives(
+        &mut self,
+        source: &hir::Expr,
+        index: u32,
+        fty: TyId,
+        span: Span,
+    ) -> hir::Expr {
+        let field = H::Field {
+            base: Box::new(source.clone()),
+            index,
+            mode: UseMode::Borrow,
+        };
+        let field = self.mk(field, fty, span);
+        let bool_ = self.cx.ty.bool_;
+        self.intrinsic(Intrinsic::FieldPresent, vec![field], bool_, span)
     }
 
     /// Is the place `x` read out of an object that may be a proxy (`p.q`, `p.list[i]`), whose trap
@@ -80,8 +159,10 @@ impl FnCx<'_, '_> {
         span: Span,
         lets: &mut Vec<hir::Stmt>,
     ) -> Option<ProxySource> {
-        let read = self.read_entries(x, span)?;
-        let proxy = self.is_proxy_temp(x, there, span, lets);
+        let read = self.read_entries(x, None, span)?;
+        let proxy = self.is_proxy(x, there, span);
+        let mut proxy = self.temp("<proxy>", proxy, lets);
+        set_place_mode(&mut proxy, UseMode::Copy);
         let entries = self.only_if(&proxy, read, span);
         let entries = self.temp("<entries>", entries, lets);
         Some(ProxySource { proxy, entries })
@@ -96,27 +177,25 @@ impl FnCx<'_, '_> {
         self.spread_if(cond.clone(), v, none, span)
     }
 
-    /// Whether the place `x` is a proxy, where `there`, in a temporary.
-    fn is_proxy_temp(
-        &mut self,
-        x: &hir::Expr,
-        there: Option<&hir::Expr>,
-        span: Span,
-        lets: &mut Vec<hir::Stmt>,
-    ) -> hir::Expr {
+    /// Whether the place `x` is a proxy, where `there`.
+    fn is_proxy(&mut self, x: &hir::Expr, there: Option<&hir::Expr>, span: Span) -> hir::Expr {
         let bool_ = self.cx.ty.bool_;
         let mut is = self.intrinsic(Intrinsic::IsTypedProxy, vec![x.clone()], bool_, span);
         if let Some(there) = there {
             let no = self.mk(H::Lit(hir::Lit::Bool(false)), bool_, span);
             is = self.spread_if(there.clone(), is, no, span);
         }
-        let mut proxy = self.temp("<proxy>", is, lets);
-        set_place_mode(&mut proxy, UseMode::Copy);
-        proxy
+        is
     }
 
-    /// The entries of the place `x`, which is a proxy, read through its traps (`proxySpread`).
-    fn read_entries(&mut self, x: &hir::Expr, span: Span) -> Option<hir::Expr> {
+    /// The entries of the place `x`, which is a proxy, read through its traps: std's
+    /// `proxySpread` list, or for the fields `names`, `proxySpreadFields`'s.
+    fn read_entries(
+        &mut self,
+        x: &hir::Expr,
+        names: Option<&[String]>,
+        span: Span,
+    ) -> Option<hir::Expr> {
         let any = self.any_ty()?;
         // A proxy holds none of its type's fields, so it converts even where the type holds a
         // lock (`FnCx::typed_proxy_branch`).
@@ -126,8 +205,8 @@ impl FnCx<'_, '_> {
         self.typed_proxy_branch = outer;
         let boxed = ty::Any::of(boxed.ok()?);
         let taken = std::mem::take(&mut self.rest_taken);
-        let taken = taken.iter().map(|n| self.str_lit(n, span)).collect();
-        let taken = ty::Array::of(self.str_list(taken, span));
+        let taken = ty::Str::of(self.keys_lit(&taken, span));
+        let names = names.map(|names| ty::Str::of(self.keys_lit(names, span)));
         // A trap's error is never a compile error (`FnCx::proxy_field_src`).
         let goes = self.proxy_errors_count();
         if goes {
@@ -135,14 +214,48 @@ impl FnCx<'_, '_> {
             self.proxy_field_spans.insert(span);
         }
         let list = self.cx.ty.array(any);
-        Some(match goes {
-            true => hooks::proxy_spread(boxed, taken).emit(self, list, span),
-            false => hooks::proxy_spread_uncaught(boxed, taken).emit(self, list, span),
+        Some(match (names, goes) {
+            (Some(names), true) => {
+                hooks::proxy_spread_fields(boxed, names, taken).emit(self, list, span)
+            }
+            (Some(names), false) => {
+                hooks::proxy_spread_fields_uncaught(boxed, names, taken).emit(self, list, span)
+            }
+            (None, true) => hooks::proxy_spread(boxed, taken).emit(self, list, span),
+            (None, false) => hooks::proxy_spread_uncaught(boxed, taken).emit(self, list, span),
         })
     }
 
+    /// `keys` as one string, which std's hooks take apart (`keyList`): each with its length
+    /// before it.
+    fn keys_lit(&mut self, keys: &[String], span: Span) -> hir::Expr {
+        let one = |k: &String| format!("{}:{k}", k.encode_utf16().count());
+        self.str_lit(&keys.iter().map(one).collect::<String>(), span)
+    }
+
+    /// Field `f` of a spread source, `plain` where it is no proxy, and in `src` whether it is
+    /// there.
+    pub(super) fn proxy_entry(
+        &mut self,
+        p: &ProxySource,
+        f: &crate::defs::FieldInfo,
+        plain: hir::Expr,
+        src: &mut Src,
+        span: Span,
+    ) -> hir::Expr {
+        let yes = self.mk(H::Lit(hir::Lit::Bool(true)), self.cx.ty.bool_, span);
+        if f.optional {
+            let guard = self.source_guard(src, span).unwrap_or(yes);
+            src.guard = Some(self.proxy_spread_has(p, &f.name, guard, span));
+            src.own = false;
+        } else {
+            src.given = Some(self.proxy_spread_has(p, &f.name, yes, span));
+        }
+        self.proxy_spread_read(p, &f.name, plain, span)
+    }
+
     /// Field `name` of a spread source, `plain` where it is no proxy.
-    pub(super) fn proxy_spread_read(
+    fn proxy_spread_read(
         &mut self,
         p: &ProxySource,
         name: &str,
@@ -164,7 +277,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Whether a spread source has field `name`, `plain` where it is no proxy.
-    pub(super) fn proxy_spread_has(
+    fn proxy_spread_has(
         &mut self,
         p: &ProxySource,
         name: &str,

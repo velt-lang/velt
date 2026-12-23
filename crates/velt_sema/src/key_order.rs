@@ -432,7 +432,7 @@ pub const PLAN_SOURCE: u32 = u32::MAX - 3;
 /// whether it is one and the variable holding the order its entries come in, a key order word of
 /// key numbers (each an index in `SpreadLit::sources`), the number of following parts (the source
 /// as it is otherwise), a count and that many indices in the result, one per key number
-/// (`u32::MAX`: not in it).
+/// (`u32::MAX`: not in it). One variable twice is a source that says both (`crate::spread_sources`).
 pub const PLAN_PROXY: u32 = u32::MAX - 4;
 
 /// The name of the temporary a spread literal is built in when fields are set after it
