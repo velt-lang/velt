@@ -119,6 +119,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             joins: vec![],
             cancelling: false,
             proxy_routes: false,
+            held_orders: vec![],
             any_call_routes: false,
             cast_routes: false,
             slot_catch: false,

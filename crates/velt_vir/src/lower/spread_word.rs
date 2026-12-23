@@ -241,7 +241,7 @@ impl FnLower<'_, '_> {
         if !whole {
             return None;
         }
-        let wp = self.order_place(bp, *st)?;
+        let wp = self.source_order(bp, *st)?;
         Some(self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(wp))))
     }
 
@@ -352,12 +352,10 @@ impl FnLower<'_, '_> {
             let optional = matches!(self.cx.kind(st), TyKind::Adt(sd, _)
                 if self.cx.adt_def(sd).fields.get(p[1] as usize).is_some_and(|f| f.optional));
             let present = match optional {
-                true => {
-                    let t = self.cx.member_ty(st, p[1]);
-                    let fp = self.field_place(bp, st, p[1]);
-                    let v = self.field_present(&fp, st, p[1], t);
-                    Some(self.rvalue_temp(Ty::Bool, Rvalue::Use(v)))
-                }
+                true => Some(match self.held_present(bp, p[1]) {
+                    Some(held) => held,
+                    None => self.spread_has(bp, st, p[1]),
+                }),
                 false => None,
             };
             has.push((p[1], present));
@@ -374,7 +372,7 @@ impl FnLower<'_, '_> {
             });
             return;
         }
-        match self.order_place(bp, st) {
+        match self.source_order(bp, st) {
             // Its own word: the keys in its order, at run time, in one loop: `map` holds the
             // result's index of each source field (a nibble each, 15 for none), `mask` a bit for
             // each field the source gives now.

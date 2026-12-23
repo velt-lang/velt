@@ -322,6 +322,18 @@ impl FnCx<'_, '_> {
     }
 }
 
+/// The object the read `h` of a spread's field is from (`source_field`).
+pub(super) fn source_base(h: &hir::Expr) -> Option<&hir::Expr> {
+    match &h.kind {
+        H::Field { base, .. } => Some(base),
+        H::Call {
+            callee: hir::Callee::Intrinsic(Intrinsic::Share),
+            args,
+        } if args.len() == 1 => source_base(&args[0]),
+        _ => source_base(missing_source_read(h)?),
+    }
+}
+
 /// The read of its field that `h` makes when it is what a spread source that may be missing gives
 /// a key (`optional_source`: `there ? src.f : undefined`), the source's payload read from its
 /// variable.
