@@ -1,0 +1,122 @@
+// An array literal of literal types that becomes an `any` or `unknown`, seen or not where it is
+// written, takes any value, as in TypeScript (#5562).
+type Dir = "ltr" | "rtl";
+
+interface V {
+  kind: Dir;
+  n: 1 | 2;
+}
+
+const v: V = { kind: "ltr", n: 1 };
+
+function add(p: any): number {
+  p.push("other");
+  return p.length;
+}
+
+function made(): any {
+  return [v.kind];
+}
+
+function madeU(): unknown {
+  return ["x" as const];
+}
+
+console.log(add([v.kind]), add(["x" as const]));
+const u: unknown = [v.kind];
+const us = u as string[];
+us.push("more");
+console.log(us);
+const m1 = made();
+m1.push("m");
+console.log(m1);
+const m2 = madeU() as string[];
+m2.push("n");
+console.log(m2);
+const o = { xs: [v.kind], tag: "t" };
+const oa: any = o;
+oa.xs.push("w");
+console.log(oa.xs, o.xs.length);
+const nums: any = [v.n];
+nums.push(7);
+console.log(nums);
+const map = new Map([["k", [v.kind]]]);
+const ma: any = map;
+ma.get("k").push("z");
+console.log(ma.get("k"));
+const set = new Set([v.kind]);
+const sa: any = set;
+sa.add("q");
+console.log(set.size);
+const list: any[] = [v.kind];
+list.push(3);
+console.log(list);
+
+function addAll(xs: any[]): void {
+  xs.push("five");
+}
+
+const loose = [v.kind];
+addAll(loose);
+console.log(loose.length);
+const nested: any = [[v.kind], [v.kind]];
+nested[0].push("deep");
+nested.push(["row"]);
+console.log(nested);
+const held = [v.kind];
+const ha: any = held;
+ha[0] = "set";
+console.log(held[0], held);
+const rec: Record<string, any> = { a: [v.kind] };
+rec.a.push("r");
+console.log(rec.a);
+const cb = (x: unknown): void => {
+  (x as string[]).push("c");
+};
+const cl = [v.kind];
+cb(cl);
+console.log(cl);
+// printed, and still of its literal types
+const kept = [v.kind, "rtl" as const];
+console.log(kept, JSON.stringify(kept), `${kept}`, String(kept));
+const k0: Dir = kept[0];
+console.log(k0);
+// only the one made `any` is widened
+const aa = [v.kind];
+const bb = [v.kind];
+add(aa);
+const bd: Dir = bb[0];
+console.log(aa, bd);
+
+// made `any` where the literal is not seen
+function keep<T>(x: T): any {
+  return x;
+}
+
+const q = keep([v.kind]);
+q.push("g");
+console.log(q);
+const wrapped = keep({ xs: [v.kind] });
+wrapped.xs.push("h");
+console.log(wrapped);
+
+class Maker {
+  g() {
+    return [v.kind, v.kind];
+  }
+}
+
+const mk: any = new Maker();
+const mg = mk.g();
+mg.push("zz");
+console.log(mg);
+
+function give<T>(x: T, f: (y: any) => void): void {
+  f(x);
+}
+
+const given = [v.kind];
+give(given, (y) => {
+  y.push("i");
+});
+console.log(given);

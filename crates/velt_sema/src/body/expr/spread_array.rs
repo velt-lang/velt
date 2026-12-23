@@ -146,7 +146,10 @@ impl FnCx<'_, '_> {
             let et = self.cx.ty.array_elem(h.ty).expect("ICE: spread array");
             // Sources of promises join (`[...rejected, ...resolved]`, `promise_array`).
             elem = match elem {
-                Some(cur) if exp_elem.is_none() => Some(self.join_promises(cur, et).unwrap_or(cur)),
+                Some(cur) if exp_elem.is_none() => Some(match self.join_promises(cur, et) {
+                    Some(j) => j,
+                    None => self.join_literal_sources(cur, et, span),
+                }),
                 Some(cur) => Some(cur),
                 None => Some(et),
             };

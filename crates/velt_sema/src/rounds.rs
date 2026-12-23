@@ -11,8 +11,22 @@ use crate::ctx::Ctx;
 use crate::hir::DefId;
 use crate::{
     body, error_count, generated, generating, retry_sharing, script_locals, throws, timings,
-    union_views, Checked, FN_SITE_ROUNDS, VIEW_ROUNDS,
+    union_views, Checked,
 };
+
+/// How many times at most a program is checked again for the error types of function types
+/// written without `throws`. The sets are propagated within one check's inference, so one more
+/// check is usually enough (a `catch` that rethrows its variable throws what its `try` body's
+/// sources throw in that inference, `body::expr::errors`, so a chain of such closures needs no
+/// check per closure); another one is needed when the sets change what a check infers from them
+/// before inference (an async function's rejection type, a `catch` variable narrowed by its
+/// type).
+pub(crate) const FN_SITE_ROUNDS: usize = 8;
+
+/// Rounds of checking that add families of union views (`union_views`): one per family a
+/// view is first made of in a `<view>` arm (converting a view to a wider union) at most; after
+/// the last, a use without an arm is an error.
+const VIEW_ROUNDS: usize = 4;
 
 /// How a round starts: its name, whether borrows are held, the error-set seeds, whether it is
 /// the last, and the union-view families assumed.
@@ -48,6 +62,8 @@ pub(crate) fn run<'m>(
     let (mut rounds, mut held) = (0, true);
     // The round that takes views of objects found too late, once taken (`late_views_round`).
     let mut late_views = false;
+    // What the check without kept literal types reported, once there is one with them.
+    let mut before_kept = None;
     let generated = 'check: loop {
         loop {
             // A refused demand throws the check away (`Ctx::load_refused`): no more rounds.
@@ -139,6 +155,21 @@ pub(crate) fn run<'m>(
             continue 'check;
         }
         if recovered || cx.diags.iter().any(|d| d.is_error()) {
+            // Checked once more with the literal types some error asks for, whose errors are
+            // reported only when there are none (`crate::body::kept_literals`).
+            if let Some(kept) = crate::body::kept_literals::narrow(&mut cx) {
+                let refused = script_locals::refused(&cx, cx.root);
+                before_kept = Some((std::mem::take(&mut cx.diags), refused));
+                assumed.borrow_mut().kept_literals = kept;
+                (first, kept_first) = (None, false);
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: kept literals", held, &seeds, last, &views);
+                continue 'check;
+            }
+            if let Some((diags, refused)) = before_kept {
+                let diags = crate::body::kept_literals::reported(diags, cx.diags);
+                return Err(Box::new(((None, diags), refused)));
+            }
             let refused = script_locals::refused(&cx, cx.root);
             return Err(Box::new(((None, cx.diags), refused)));
         }
@@ -171,7 +202,11 @@ pub(crate) fn run<'m>(
             continue 'check;
         }
         if cx.diags.iter().any(|d| d.is_error()) {
-            return Err(Box::new(((None, cx.diags), Default::default())));
+            let (diags, refused) = match before_kept {
+                Some((d, refused)) => (crate::body::kept_literals::reported(d, cx.diags), refused),
+                None => (cx.diags, Default::default()),
+            };
+            return Err(Box::new(((None, diags), refused)));
         }
         break generated;
     };
