@@ -7,9 +7,9 @@ import { listen, reusePortSpreads } from "velt/net";
 import { platform } from "velt/os";
 
 // The code `listen` fails with on `addr` ("" when it binds; the listener is closed again).
-async function bindCode(addr: string, reusePort: bool): Promise<string> {
+async function bindCode(addr: string, reusePort: bool, exclusive: bool = false): Promise<string> {
   try {
-    const l = await listen(addr, { reusePort: reusePort });
+    const l = await listen(addr, { reusePort: reusePort, exclusive: exclusive });
     l.close();
     return "";
   } catch (e) {
@@ -27,6 +27,20 @@ describe("velt/net listen's reusePort", () => {
     } finally {
       first.close();
     }
+  });
+
+  it("with exclusive, takes no port a listener that shares it has", async () => {
+    const first = await listen("127.0.0.1:0", { reusePort: true, exclusive: true });
+    const addr = `127.0.0.1:${first.port}`;
+    try {
+      expect(first.port > 0).toBe(true);
+      expect(await bindCode(addr, true, true)).toBe("EADDRINUSE");
+      // The server's other listeners join it.
+      expect(await bindCode(addr, true)).toBe(platform() == "win32" ? "EADDRINUSE" : "");
+    } finally {
+      first.close();
+    }
+    expect(await bindCode(addr, true, true)).toBe("");
   });
 
   it("refuses a port a listener without it has", async () => {

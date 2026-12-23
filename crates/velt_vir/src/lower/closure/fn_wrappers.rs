@@ -89,7 +89,7 @@ impl Cx<'_> {
     /// captures that function value (or an `any`) by move, or calls a named function and
     /// captures nothing.
     pub(in crate::lower) fn fn_wrapper(&self, def: DefId) -> Option<Wrapper> {
-        let w = self.hir.fn_wrappers.get(&def)?;
+        let w = self.hir.fn_wrappers().get(&def)?;
         let f = self.fn_def(def);
         if f.is_async || f.is_generator {
             return None;
@@ -129,7 +129,7 @@ impl Cx<'_> {
     /// The rest entry of wrapper `def` of a function taking parameters its type doesn't list
     /// (`KIND_HIDDEN_WRAP`), in a program that tests for rest wrappers.
     pub(in crate::lower) fn wrapper_entry(&self, def: DefId) -> Option<DefId> {
-        let e = match self.hir.fn_wrappers.get(&def)? {
+        let e = match self.hir.fn_wrappers().get(&def)? {
             FnWrapped::HiddenLocal(_, e) | FnWrapped::HiddenFn(_, _, e) => *e,
             _ => return None,
         };
@@ -175,7 +175,7 @@ impl Cx<'_> {
     /// [`Cx::marked_wrapper`] whose environment layout closure `def` has: a hidden arrow's rest
     /// entry runs on that arrow's environment.
     fn layout_wrapper(&self, def: DefId) -> Option<Wrapper> {
-        match self.hir.fn_wrappers.get(&def) {
+        match self.hir.fn_wrappers().get(&def) {
             Some(FnWrapped::Entry(h)) => self.marked_wrapper(*h),
             _ => self.marked_wrapper(def),
         }
@@ -210,7 +210,7 @@ impl Cx<'_> {
             _ => vec![],
         };
         // A hidden wrapper's entry, after its one capture or named function's value.
-        let of = match self.hir.fn_wrappers.get(&def) {
+        let of = match self.hir.fn_wrappers().get(&def) {
             Some(FnWrapped::Entry(w)) => *w,
             _ => def,
         };
@@ -280,7 +280,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Some(_) => {
                 self.cx.note_fn_wrapper();
                 if matches!(
-                    self.cx.hir.fn_wrappers.get(&def),
+                    self.cx.hir.fn_wrappers().get(&def),
                     Some(FnWrapped::HiddenLocal(..) | FnWrapped::HiddenFn(..))
                 ) {
                     self.cx.note_rest_wrapper();
