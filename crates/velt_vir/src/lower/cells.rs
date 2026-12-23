@@ -78,7 +78,7 @@ impl FnLower<'_, '_> {
         let vt = self.cx.ty(ty);
         let q = ptr.clone();
         self.cell_check(CellCheck::Use, vec![ptr.clone()]);
-        let weak = self.cx.boxing.weak_envs;
+        let weak = self.cx.boxing.weak_envs.get();
         self.release_as(ptr.clone(), weak, |lw| {
             let p = lw.operand_place(q.clone(), Ty::Ptr);
             let value = super::operand::proj(&p, crate::vir::Proj::Deref(vt));

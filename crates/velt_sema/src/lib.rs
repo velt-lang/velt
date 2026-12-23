@@ -36,6 +36,7 @@ mod added_define_fns;
 mod analysis;
 mod ctx_lookup;
 mod lib_dom_names;
+mod literal_ifaces_via_any;
 mod not_found_notes;
 mod reserved;
 pub(crate) use reserved::{reserved_key, reserved_key_message, reserved_prefixes};
@@ -93,6 +94,7 @@ mod generic_fns;
 mod generic_override_sites;
 mod generic_spread;
 mod global_this;
+mod gpu;
 mod hand_back;
 #[cfg(test)]
 mod hasher_tests;
