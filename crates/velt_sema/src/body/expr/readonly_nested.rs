@@ -44,6 +44,12 @@ impl FnCx<'_, '_> {
         if !self.cx.ty.has_readonly_arrays() || self.cx.ty.has_error(h.ty) {
             return Err(h);
         }
+        // A tuple is a view as a read-only array, or refused (`tuple_to_array`): as a mutable one
+        // it would be copied.
+        let core = self.cx.ty.core(h.ty).unwrap_or(h.ty);
+        if matches!(self.cx.ty.kind(core), TyKind::Tuple(_)) {
+            return Err(h);
+        }
         // `readonly` fields, or a field-only interface: as the object type of its fields first
         // (`crate::readonly`).
         if let TyKind::Adt(d, args) = self.cx.ty.kind(exp).clone() {

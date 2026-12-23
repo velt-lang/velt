@@ -295,11 +295,11 @@ impl FnCx<'_, '_> {
             I::Sleep => (vec![(i64_, C)], ty.promise(unit), false),
             I::YieldNow => (vec![], ty.promise(unit), false),
             I::PromiseAll => {
-                let ps = ty.array(pt);
+                let ps = ty.readonly_array(pt);
                 let arr = ty.array(t);
                 (vec![(ps, O)], ty.promise_rejecting(arr, e), true)
             }
-            I::PromiseRace => (vec![(ty.array(pt), O)], pt, true),
+            I::PromiseRace => (vec![(ty.readonly_array(pt), O)], pt, true),
             I::PerfNow => (vec![], ty.f64, false),
             I::DateNow => (vec![], i64_, false),
             I::SharedAdd => (vec![(shared, B), (t, C)], t, true),
