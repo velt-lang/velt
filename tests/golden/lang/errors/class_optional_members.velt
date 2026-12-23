@@ -24,3 +24,15 @@ class Has extends Below {
 
 const all: A[] = [new WrongParameter(), new Has()];
 console.log(all.length);
+
+// Each read of a method through the interface is a new function, as from the class.
+class Fits implements A {
+  b = "";
+  go(): void {}
+  setup(n: number): string {
+    return "f" + n;
+  }
+}
+
+const f: A = new Fits();
+console.log(f.setup === f.setup, f.setup === undefined);

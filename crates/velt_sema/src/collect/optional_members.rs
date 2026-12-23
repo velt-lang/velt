@@ -55,6 +55,7 @@ pub(super) fn slots(
                 ty: want,
                 span,
             });
+            cx.method_filled.insert(f.span);
             cx.method_getters.push(MethodGetter {
                 getter,
                 class: d,
