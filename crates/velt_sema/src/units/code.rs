@@ -30,16 +30,21 @@ pub(crate) struct StdCode {
     pub(crate) copies: Option<crate::promise_copies::Facts>,
     /// The nothings it keeps apart of its type parameters (`undefined_args`).
     pub(crate) nothings: Option<crate::undefined_args::Keeps>,
+    /// The function values and dynamic values it makes (`local_async::targets`).
+    pub(crate) literals: Option<crate::ownership::Scanned>,
+    /// What it stores in fields (`local_async::fed`).
+    pub(crate) fed: Option<crate::ownership::Fed>,
     /// What it gives other threads (`weak_threads`).
     pub(crate) crossings: Option<crate::weak_threads::BodyCrossings>,
 }
 
 /// What is kept of the definitions of `cx`, std's unit as its stage ends.
-pub(super) fn keep(cx: &Ctx) -> DefTable<StdCode> {
+pub(super) fn keep(cx: &mut Ctx) -> DefTable<StdCode> {
     let mut conversions = crate::any_iface_sites::codes(cx).into_iter();
     let mut sites = crate::inst_sites::sites(cx).into_iter();
     let ctors = crate::promise_copies::Ctors::of(cx);
     let sends = cx.channel_sends();
+    let mut fed = crate::ownership::all_stores(cx).into_iter();
     (crate::body::lazy_std::std_walks(cx).into_iter().enumerate())
         .map(|(i, walk)| {
             let d = DefId(i as u32);
@@ -51,6 +56,8 @@ pub(super) fn keep(cx: &Ctx) -> DefTable<StdCode> {
                 cycles: crate::instantiation_cycles::body_sites(cx, d),
                 copies: crate::promise_copies::facts(cx, &ctors, d),
                 nothings: crate::undefined_args::keeps(cx, d),
+                literals: crate::ownership::scanned(cx, d),
+                fed: fed.next().flatten(),
                 crossings: crate::weak_threads::crossings(cx, &sends, d),
             }
         })
@@ -106,6 +113,6 @@ impl Ctx<'_> {
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
 super::codec::structs! {
     StdCode {
-        walk, conversions, sites, written, cycles, copies, nothings, crossings,
+        walk, conversions, sites, written, cycles, copies, nothings, literals, fed, crossings,
     }
 }

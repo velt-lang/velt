@@ -89,14 +89,9 @@ pub(in crate::ownership) struct Literals {
 }
 
 impl Literals {
-    /// Field `k` of object type `d` gets `v`: a closure or a named function is followed, any
-    /// other value makes the field's functions unknown.
-    fn store(&mut self, d: DefId, k: u32, v: &Expr) {
-        let f = match v.kind {
-            E::Closure(c) => Some(c),
-            E::FnRef(g, _) => Some(g),
-            _ => None,
-        };
+    /// Field `k` of object type `d` gets function `f`, or (`None`) a value that is neither a
+    /// closure nor a named function, which makes the field's functions unknown.
+    fn store(&mut self, d: DefId, k: u32, f: Option<DefId>) {
         let entry = self.fields.entry((d, k)).or_insert_with(|| Some(vec![]));
         match (entry.as_mut(), f) {
             (Some(list), Some(g)) => list.push(g),
@@ -104,69 +99,66 @@ impl Literals {
         }
     }
 
-    /// Scan the program's bodies (before any is taken out of `cx.defs`).
+    /// Scan the program's bodies (before any is taken out of `cx.defs`), then the initializers
+    /// of its classes' fields: they make function values and convert values too.
     pub(in crate::ownership) fn scan(cx: &Ctx) -> Literals {
+        use crate::units::kind::ADT;
         let mut out = Literals::default();
-        // In a check by units, std's code the program has (`lazy_std::walks`), asked before a
-        // definition is read (reading decodes it).
+        // In a check by units, std's code the program has (`lazy_std::walks`), and the classes
+        // of the modules it has (`lazy_std::defs_of`), asked before a definition is read
+        // (reading decodes it).
         for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
-            let def = DefId(i as u32);
-            let d = &cx.defs[i];
-            // Function values std makes reach the program only through std's API; they come
-            // with its declared effects (step 2), not with this join.
-            let std = match cx.try_fn(def) {
-                Some(info) => cx.scopes[info.module].is_std,
-                None => cx.global(def).is_some_and(|g| cx.scopes[g.module].is_std),
-            };
-            match d {
-                Some(Def::Fn(f)) => {
-                    let me = (!std).then_some(def);
-                    walk::block(&f.body.block, &mut Scan(cx, &mut out, std, me));
-                }
-                Some(Def::Global(g)) => walk::expr(&g.init, &mut Scan(cx, &mut out, std, None)),
-                // A module constant's initializer is kept with its info until the end.
-                _ => {
-                    if let Some(init) = cx.global(def).and_then(|g| g.init.as_ref()) {
-                        walk::expr(init, &mut Scan(cx, &mut out, std, None));
-                    }
-                    if let Some(Def::ExternFn(x)) = d {
-                        out.outside |= from_outside(cx, DefId(i as u32), x);
-                    }
-                }
+            if cx.kind_of(i) != ADT {
+                out.add(cx, DefId(i as u32));
             }
         }
-        out.scan_initializers(cx);
+        for i in crate::body::lazy_std::defs_of(cx, ADT) {
+            out.add(cx, DefId(i as u32));
+        }
         out.index = ValueIndex::of_values(cx, &out.values);
         out.made_as = ValueIndex::of_types(cx, &out.made);
-        // The classes, from sema's information: `cx.defs` holds no ADT yet at this point. Those
-        // of the modules the program has (`lazy_std::defs_of`: by units, std's unit holds every
-        // module, and reading a definition decodes it).
-        for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
-            let crate::defs::DefInfo::Adt(a) = &cx.info[i] else {
-                continue;
-            };
-            if let Some(TyKind::Adt(b, _)) = a.base.map(|b| cx.ty.kind(b).clone()) {
-                out.subclasses.entry(b).or_default().push(DefId(i as u32));
-            }
-        }
         out
     }
 
-    /// Scan the initializers each class gives its own fields (`setup: F = (xs) => …`), and those
-    /// it gives fields it inherits: they make function values and convert values too.
-    fn scan_initializers(&mut self, cx: &Ctx) {
-        // The classes of the modules the program has (`lazy_std::defs_of`).
-        for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
-            let crate::defs::DefInfo::Adt(a) = &cx.info[i] else {
-                continue;
-            };
-            let std = cx.scopes[a.module].is_std;
-            let own = (a.fields.iter().skip(a.own_fields_start)).filter_map(|f| f.default.as_ref());
-            let redefined = a.redefined.iter().filter_map(|r| r.init.as_ref());
-            for init in own.chain(redefined) {
-                walk::expr(init, &mut Scan(cx, self, std, None));
-            }
+    /// Adds what the code of definition `d` has ([`scanned`]).
+    fn add(&mut self, cx: &Ctx, d: DefId) {
+        let Some(one) = cx.code_answer(d, |k| &k.literals, |cx| scanned(cx, d)) else {
+            return;
+        };
+        let Scanned {
+            stores,
+            spread,
+            from_any,
+            values,
+            made,
+            to_any,
+            outside,
+            stores_by_key,
+            base,
+            calls,
+            dispatch,
+            through_values,
+            through_any,
+            store_sites,
+        } = one.into_owned();
+        for (of, k, f) in stores {
+            self.store(of, k, f);
         }
+        self.spread.extend(spread);
+        self.from_any.extend(from_any);
+        self.values.extend(values);
+        self.made.extend(made);
+        self.to_any.extend(to_any);
+        self.outside |= outside;
+        self.stores_by_key |= stores_by_key;
+        if let Some(b) = base {
+            self.subclasses.entry(b).or_default().push(d);
+        }
+        self.calls.extend(calls);
+        self.dispatch.extend(dispatch);
+        self.through_values.extend(through_values);
+        self.through_any.extend(through_any);
+        self.store_sites.extend(store_sites);
     }
 
     /// Class `d` and every class that extends it, directly or not.
@@ -199,9 +191,125 @@ impl Literals {
     }
 }
 
+/// What the code of one definition adds to [`Literals`], whose fields say what each is.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Scanned {
+    /// A function (`None`: another value) stored in a field of an object type.
+    stores: Vec<(DefId, u32, Option<DefId>)>,
+    spread: Vec<DefId>,
+    from_any: Vec<DefId>,
+    values: Vec<DefId>,
+    made: Vec<(DefId, TyId)>,
+    to_any: Vec<TyId>,
+    outside: bool,
+    stores_by_key: bool,
+    /// The class it extends.
+    base: Option<DefId>,
+    calls: Vec<(DefId, DefId)>,
+    dispatch: Vec<(DefId, Callee, Option<TyId>)>,
+    through_values: Vec<DefId>,
+    through_any: Vec<DefId>,
+    store_sites: Vec<DefId>,
+}
+
+impl Scanned {
+    /// This, unless it is nothing.
+    fn some(self) -> Option<Scanned> {
+        let Scanned {
+            stores,
+            spread,
+            from_any,
+            values,
+            made,
+            to_any,
+            outside,
+            stores_by_key,
+            base,
+            calls,
+            dispatch,
+            through_values,
+            through_any,
+            store_sites,
+        } = &self;
+        let nothing = stores.is_empty()
+            && spread.is_empty()
+            && from_any.is_empty()
+            && values.is_empty()
+            && made.is_empty()
+            && to_any.is_empty()
+            && !outside
+            && !stores_by_key
+            && base.is_none()
+            && calls.is_empty()
+            && dispatch.is_empty()
+            && through_values.is_empty()
+            && through_any.is_empty()
+            && store_sites.is_empty();
+        (!nothing).then_some(self)
+    }
+}
+
+/// Only for the comparison of what is kept (`Ctx::code_answer`): a call's callee has no equality.
+impl PartialEq for Scanned {
+    fn eq(&self, other: &Scanned) -> bool {
+        format!("{self:?}") == format!("{other:?}")
+    }
+}
+
+/// What the body or initializer of `d` has for [`Literals::scan`], or a class's initializers of
+/// its own fields (`setup: F = (xs) => …`) and of those it inherits; `None`: nothing.
+pub(crate) fn scanned(cx: &Ctx, d: DefId) -> Option<Scanned> {
+    let mut out = Scanned::default();
+    // The classes, from sema's information: `cx.defs` holds no ADT yet when a program's are read.
+    if let crate::defs::DefInfo::Adt(a) = &cx.info[d.0 as usize] {
+        let std = cx.scopes[a.module].is_std;
+        let own = (a.fields.iter().skip(a.own_fields_start)).filter_map(|f| f.default.as_ref());
+        let redefined = a.redefined.iter().filter_map(|r| r.init.as_ref());
+        for init in own.chain(redefined) {
+            walk::expr(init, &mut Scan(cx, &mut out, std, None));
+        }
+        if let Some(TyKind::Adt(b, _)) = a.base.map(|b| cx.ty.kind(b)) {
+            out.base = Some(*b);
+        }
+        return out.some();
+    }
+    // Function values std makes reach the program only through std's API; they come
+    // with its declared effects (step 2), not with this join.
+    let std = match cx.try_fn(d) {
+        Some(info) => cx.scopes[info.module].is_std,
+        None => cx.global(d).is_some_and(|g| cx.scopes[g.module].is_std),
+    };
+    match cx.defs.get(d.0 as usize).and_then(|x| x.as_ref()) {
+        Some(Def::Fn(f)) => {
+            let me = (!std).then_some(d);
+            walk::block(&f.body.block, &mut Scan(cx, &mut out, std, me));
+        }
+        Some(Def::Global(g)) => walk::expr(&g.init, &mut Scan(cx, &mut out, std, None)),
+        // A module constant's initializer is kept with its info until the end.
+        def => {
+            if let Some(init) = cx.global(d).and_then(|g| g.init.as_ref()) {
+                walk::expr(init, &mut Scan(cx, &mut out, std, None));
+            }
+            if let Some(Def::ExternFn(x)) = def {
+                out.outside |= from_outside(cx, d, x);
+            }
+        }
+    }
+    out.some()
+}
+
+/// The function `v` is, when it is a closure or a named function.
+fn function_of(v: &Expr) -> Option<DefId> {
+    match v.kind {
+        E::Closure(c) => Some(c),
+        E::FnRef(g, _) => Some(g),
+        _ => None,
+    }
+}
+
 /// The scan of one definition's body; `.2`: the definition is std's; `.3`: the function whose
 /// body it is, when it is the program's or a package's.
-struct Scan<'a>(&'a Ctx<'a>, &'a mut Literals, bool, Option<DefId>);
+struct Scan<'a>(&'a Ctx<'a>, &'a mut Scanned, bool, Option<DefId>);
 
 impl Visit for Scan<'_> {
     fn expr(&mut self, e: &Expr) {
@@ -244,7 +352,7 @@ impl Visit for Scan<'_> {
                     return;
                 }
                 for (k, v) in fields.iter().enumerate() {
-                    self.1.store(*def, k as u32, v);
+                    self.1.stores.push((*def, k as u32, function_of(v)));
                 }
             }
             // A field of an object type assigned later (`obj.render = (c) => …`).
@@ -258,7 +366,7 @@ impl Visit for Scan<'_> {
                 };
                 if let TyKind::Adt(d, _) = self.0.ty.kind(t) {
                     if self.0.adt(*d).is_some_and(object_type) {
-                        self.1.store(*d, *index, value);
+                        self.1.stores.push((*d, *index, function_of(value)));
                     }
                 }
             }
@@ -560,6 +668,10 @@ crate::units::codec::structs! {
         fields, spread, from_any, values, made, to_any, outside, stores_by_key, targets,
         subclasses, by_shape, index, made_as, held, calls, dispatch, through_values, through_any,
         store_sites,
+    }
+    Scanned {
+        stores, spread, from_any, values, made, to_any, outside, stores_by_key, base, calls,
+        dispatch, through_values, through_any, store_sites,
     }
 }
 crate::units::codec::enums! {

@@ -29,56 +29,115 @@ pub(super) fn fed_fields(cx: &mut Ctx, keyed: FxHashSet<Field>) -> Option<FxHash
     // definition is read (reading decodes it): the rest never runs for the program.
     crate::body::lazy_std::prepare_walk(cx);
     for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
-        // Asked before the definition is taken out of `cx.defs`.
-        let library = super::changes::in_library(cx, DefId(i as u32));
-        let Some(def) = &cx.defs[i] else {
+        let d = DefId(i as u32);
+        let kept = cx.kept_code(d).map(|k| k.fed.clone());
+        let found = match kept {
+            Some(kept) => {
+                if crate::body::lazy_std::kept_check() {
+                    let found = stores(cx, d, &mut memo);
+                    assert_eq!(
+                        format!("{kept:?}"),
+                        format!("{found:?}"),
+                        "ICE: the stores kept of std's definition {i}"
+                    );
+                }
+                kept
+            }
+            None => stores(cx, d, &mut memo),
+        };
+        let Some(found) = found else {
             continue;
         };
-        let mut stores = vec![];
-        match def {
-            Def::Fn(f) => walk::block(&f.body.block, &mut Stores(&mut stores)),
-            Def::Global(g) => walk::expr(&g.init, &mut Stores(&mut stores)),
-            Def::Adt(a) => {
-                let d = DefId(i as u32);
-                for (k, f) in a.fields.iter().enumerate() {
-                    if let Some(v) = &f.default {
-                        stores.push(Store::Field((d, k as u32), v.clone()));
-                        walk::expr(v, &mut Stores(&mut stores));
-                    }
-                }
-                for init in &a.inherited_inits {
-                    stores.push(Store::Field((d, init.field), init.init.clone()));
-                    walk::expr(&init.init, &mut Stores(&mut stores));
-                }
-            }
-            _ => {}
+        if found.any {
+            return None;
         }
-        for s in stores {
-            let (field, value) = match s {
-                Store::Field((d, k), value) => match declaring(cx, d, k) {
-                    Some(f) => (f, value),
-                    None => continue,
-                },
-                Store::Named(ty, k, value) => match field_of(cx, ty, k) {
-                    Some(f) => (f, value),
-                    // A store into a field of a type parameter: any field may be fed. Library
-                    // code is left out, as it stores into the program's types only through
-                    // values it was given.
-                    None if !library => return None,
-                    None => continue,
-                },
-                Store::Every(ty) => {
-                    let n = field_count(cx, ty);
-                    fed.extend((0..n).filter_map(|k| field_of(cx, ty, k)));
-                    continue;
-                }
-            };
-            if !fed.contains(&field) && !own(cx, &value, &mut memo) {
+        for (field, value) in found.stores {
+            let ours = |v: &Expr| own(cx, v, &mut memo);
+            if !fed.contains(&field) && !value.as_ref().is_some_and(ours) {
                 fed.insert(field);
             }
         }
     }
     Some(fed)
+}
+
+/// What the code of one definition stores in fields.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Fed {
+    /// It stores into a field of a type not followed here: any field may be fed.
+    any: bool,
+    /// The fields it stores a value in that is not new, or (`Some`) a value of a call that a
+    /// program may add methods to: whether that is a new one is the program's.
+    stores: Vec<(Field, Option<Expr>)>,
+}
+
+/// [`stores`] of every definition.
+pub(crate) fn all_stores(cx: &mut Ctx) -> Vec<Option<Fed>> {
+    let mut memo = Memo::default();
+    (0..cx.info.len() as u32)
+        .map(|i| stores(cx, DefId(i), &mut memo))
+        .collect()
+}
+
+/// What definition `d` stores in fields; `None`: nothing but new values.
+fn stores(cx: &mut Ctx, d: DefId, memo: &mut Memo) -> Option<Fed> {
+    let library = super::changes::in_library(cx, d);
+    let mut stores = vec![];
+    match cx.defs.get(d.0 as usize)?.as_ref()? {
+        Def::Fn(f) => walk::block(&f.body.block, &mut Stores(&mut stores)),
+        Def::Global(g) => walk::expr(&g.init, &mut Stores(&mut stores)),
+        Def::Adt(a) => {
+            for (k, f) in a.fields.iter().enumerate() {
+                if let Some(v) = &f.default {
+                    stores.push(Store::Field((d, k as u32), v.clone()));
+                    walk::expr(v, &mut Stores(&mut stores));
+                }
+            }
+            for init in &a.inherited_inits {
+                stores.push(Store::Field((d, init.field), init.init.clone()));
+                walk::expr(&init.init, &mut Stores(&mut stores));
+            }
+        }
+        _ => {}
+    }
+    let mut out = Fed::default();
+    for s in stores {
+        let (field, value) = match s {
+            Store::Field((d, k), value) => match declaring(cx, d, k) {
+                Some(f) => (f, value),
+                None => continue,
+            },
+            Store::Named(ty, k, value) => match field_of(cx, ty, k) {
+                Some(f) => (f, value),
+                // A store into a field of a type parameter: any field may be fed. Library
+                // code is left out, as it stores into the program's types only through
+                // values it was given.
+                None => {
+                    out.any |= !library;
+                    continue;
+                }
+            },
+            Store::Every(ty) => {
+                let n = field_count(cx, ty);
+                let fields = (0..n).filter_map(|k| field_of(cx, ty, k));
+                out.stores.extend(fields.map(|f| (f, None)));
+                continue;
+            }
+        };
+        let dispatched = matches!(
+            value.kind,
+            E::Call {
+                callee: Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. },
+                ..
+            }
+        );
+        if dispatched && !plain(cx, value.ty) {
+            out.stores.push((field, Some(value)));
+        } else if !own(cx, &value, memo) {
+            out.stores.push((field, None));
+        }
+    }
+    (out.any || !out.stores.is_empty()).then_some(out)
 }
 
 /// Is a value stored by `value` the request's own: one that holds no reference, or a new one?
@@ -160,4 +219,9 @@ impl Visit for Stores<'_> {
             _ => {}
         }
     }
+}
+
+// The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
+crate::units::codec::structs! {
+    Fed { any, stores, }
 }

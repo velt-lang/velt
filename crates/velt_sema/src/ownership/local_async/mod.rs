@@ -85,7 +85,9 @@ pub(in crate::ownership::local_async) use labels::{capture_ty, reaches, with_why
 use why::heap_reaches;
 
 pub(crate) use changes::check_crossing_changes;
+pub(crate) use fed::{all_stores, Fed};
 pub(crate) use record::record_changed_captures;
+pub(crate) use targets::{scanned, Scanned};
 
 /// A callback that a library runs on other threads: the closure, and where (with the label) the
 /// program hands it to the library.
