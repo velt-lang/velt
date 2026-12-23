@@ -13,7 +13,7 @@ use velt_common::{Diagnostic, Span};
 use crate::body::{FnCx, Frame};
 use crate::ctx::Ctx;
 use crate::defs::{FnKind, ThrowSrc};
-use crate::hir::{DefId, TyId};
+use crate::hir::{DefId, TyId, TyKind};
 
 /// Why a check that followed the errors of calls through `any` was given up, and the first `catch`
 /// of the program's own that takes one.
@@ -136,11 +136,23 @@ impl Ctx<'_> {
             return None;
         }
         let mut kept = std::mem::take(&mut self.any_kept_fns);
-        kept.retain(|&d| self.closure_clause(d).is_some());
+        kept.retain(|&d| {
+            self.closure_clause(d)
+                .is_some_and(|t| !self.takes_every_error(t))
+        });
         let (catch, from) = self.first_catch(&kept, |_| false)?;
         let from = from?;
         let allowed = self.closure_clause(from)?;
         Some(self.clause_cause(from, allowed).warning(catch, false))
+    }
+
+    /// Does a function that may throw `t` let every `Error` out, which is what is thrown but for a
+    /// value like `throw "text"`?
+    fn takes_every_error(&mut self, t: TyId) -> bool {
+        let error = self.prelude_adt("Error");
+        let members = self.error_members(t);
+        (members.into_iter())
+            .any(|m| matches!(self.ty.kind(m), TyKind::Adt(e, _) if Some(*e) == error))
     }
 
     /// The errors the closure `d`'s type names, if it names some.

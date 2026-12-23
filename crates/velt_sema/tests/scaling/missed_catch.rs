@@ -98,3 +98,16 @@ fn what_a_call_may_run_is_looked_at_once() {
         );
     }
 }
+
+/// Closures whose `throws` takes `Error` let every such error reach the `catch`: no warning.
+#[test]
+fn a_catch_that_misses_no_error_is_not_named() {
+    let _serial = serial();
+    let src = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/golden/lang/any_call_error_clause_closures.velt"
+    ));
+    assert_eq!(warnings_and_steps(src).0, 0);
+    let narrow = src.replace("number throws Error => ", "number throws RangeError => ");
+    assert_eq!(warnings_and_steps(&narrow).0, 1);
+}
