@@ -419,7 +419,7 @@ pub fn key_orders_with(
 /// type, in `hir::Program::literal_orders`, where lowering builds a per-object result's word):
 /// the keys the spread literal adds, in order, each a field index of the result, or
 /// [`PLAN_SOURCE`], a source type, the source's variable (its index in the literal's
-/// `hir::SpreadLit::sources`; [`NO_LOCAL`] when it is not one), the
+/// `hir::spread_lit::SpreadLit::sources`; [`NO_LOCAL`] when it is not one), the
 /// number of steps from it to the source and that many pairs, each `(type, field index)` (`h.p`:
 /// one) or `(STEP_INDEX, index variable)`, a count and that many `(index in the result, index in the source)` pairs: a source's
 /// keys, added in the order its object lists them.

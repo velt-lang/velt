@@ -43,7 +43,7 @@ mod numeric;
 mod object_views;
 mod ops;
 mod pattern;
-mod spread_lit;
+pub mod spread_lit;
 mod stmt;
 mod table;
 mod ty_op;
@@ -69,7 +69,6 @@ pub use numeric::{
 pub use object_views::ObjectViews;
 pub use ops::{BinOp, Lit, LogicOp, UnOp};
 pub use pattern::{Arm, Pat, PatKind};
-pub use spread_lit::SpreadLit;
 pub use stmt::{Block, Stmt, StmtKind};
 pub use table::TyTable;
 pub use ty_op::TyOp;
@@ -744,7 +743,7 @@ pub enum ExprKind {
         /// fields (hir_encodings.md "Object conversions").
         converted: Conversion,
         /// What only a spread literal (`{ ...a, k: v }`) has. Additive (#5565).
-        spread: Option<Box<SpreadLit>>,
+        spread: Option<Box<spread_lit::SpreadLit>>,
     },
     Variant {
         def: DefId,
