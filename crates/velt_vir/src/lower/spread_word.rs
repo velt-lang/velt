@@ -54,7 +54,7 @@ impl FnLower<'_, '_> {
     pub(super) fn made_word(
         &mut self,
         at: velt_common::Span,
-        spread: Option<&hir::SpreadLit>,
+        spread: Option<&hir::spread_lit::SpreadLit>,
         fields: &[hir::Expr],
         ty: TyId,
     ) -> Option<Operand> {

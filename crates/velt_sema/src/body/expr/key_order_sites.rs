@@ -251,7 +251,7 @@ impl FnCx<'_, '_> {
         &mut self,
         source: &hir::Expr,
         exp: TyId,
-    ) -> Option<Box<hir::SpreadLit>> {
+    ) -> Option<Box<hir::spread_lit::SpreadLit>> {
         if self.in_generated_code() {
             return None;
         }
@@ -260,7 +260,7 @@ impl FnCx<'_, '_> {
             return None;
         }
         self.cx.note_parts_order(&[source.ty], exp);
-        Some(Box::new(hir::SpreadLit {
+        Some(Box::new(hir::spread_lit::SpreadLit {
             sources: vec![hir::LocalId(at.local)],
             finished_later: false,
             copied: Some(at.path.iter().map(|&[d, i]| (DefId(d), i)).collect()),

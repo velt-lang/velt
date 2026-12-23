@@ -9,7 +9,7 @@ use super::{cint, ice, unit, FnLower, VtableKey};
 use crate::vir::{Const, Operand, Place, Proj, Rvalue, Stmt, Ty};
 
 /// Where a literal is and what it says of the objects it is made from (`AdtLit::spread`).
-pub(super) type LitAt<'e> = (velt_common::Span, Option<&'e hir::SpreadLit>);
+pub(super) type LitAt<'e> = (velt_common::Span, Option<&'e hir::spread_lit::SpreadLit>);
 
 impl FnLower<'_, '_> {
     /// `at`: the literal's span, which `hir::Program::literal_orders` gives the order it writes
