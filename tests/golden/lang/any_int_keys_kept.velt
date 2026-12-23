@@ -1,0 +1,52 @@
+// `set` and `add` through `any` of a number the collection's integer type holds: kept as it is
+// (#5563; one it can't hold stops, any_int_keys_*_stops).
+const map = new Map<i32, u8>();
+const m: any = map;
+m.set(2, 255).set(-0, 0).set(-7, 1).set(2, 254);
+console.log(m.size, m.get(2), m.get(0), m.get(-7));
+for (const [k, v] of map) {
+  console.log(k, v);
+}
+
+const set = new Set<u8>();
+const s: any = set;
+s.add(255).add(-0).add(255);
+console.log(s.size, [...set].join(","));
+
+const past: i64 = 9007199254740993;
+const longs = new Set<i64>();
+const l: any = longs;
+l.add(past).add(9007199254740992).add(-1);
+console.log(l.size, [...longs].join(","));
+
+const n: any = new Map<i32 | null, i32 | null>();
+n.set(null, 1).set(3, null);
+console.log(n.size, n.get(null), n.get(3), n.get(4));
+
+// A `number` collection keeps what is no integer.
+const f: any = new Map<number, number>();
+f.set(2.5, 0.1).set(NaN, -0);
+console.log(f.size, f.get(2.5), f.get(NaN), f.has(2));
+
+// A union with a `number` member holds it there; one with an integer member keeps an integer.
+class U {
+  v: i32 | number | string;
+  w: i32 | string | null;
+  constructor(v: i32 | number | string, w: i32 | string | null) {
+    this.v = v;
+    this.w = w;
+  }
+}
+const C: any = U;
+const c = new C(2.5, 7);
+console.log(c.v, c.w, new C("x", null).w, new C(3, "y").w);
+function mixed(v: any): i32 | number | string {
+  return v;
+}
+console.log(mixed(2.5), mixed(3 as i32), mixed("m"), mixed(-0.5));
+c.w = 8;
+console.log(c.v, c.w);
+
+// A parameter std declares an integer still cuts, as in JavaScript.
+const t: any = "velt";
+console.log(t.charAt(1.5), t.at(-1.5), t.slice(0.9, 2.9), t.repeat(1.9));

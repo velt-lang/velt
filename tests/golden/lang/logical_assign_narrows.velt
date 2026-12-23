@@ -1,0 +1,194 @@
+// What holds after `??=`, `||=` and `&&=`: what holds both where the target is kept and where it is
+// assigned. An object kept that way is one object, also in an element (#5801).
+type K = { kn: number };
+
+const slots: (K | null)[] = [null, null];
+
+function slot(i: number): K {
+  return (slots[i] ??= { kn: i });
+}
+
+console.log(slot(1) === slot(1));
+slot(1).kn = 7;
+console.log(slot(1).kn);
+let a: number | null = null;
+let b: number | null = null;
+const n: number = (a ??= b ??= 3);
+console.log(n, a, b);
+
+function lit(s: "" | "a" | "b"): string {
+  let x: "" | "a" | "b" | "c" = s;
+  x ||= "c";
+  switch (x) {
+    case "a":
+      return "A";
+    case "b":
+      return "B";
+    case "c":
+      return "C";
+    default:
+      return "?";
+  }
+}
+
+console.log(lit(""), lit("a"), lit("b"));
+type Sh = { kind: "c"; r: number } | { kind: "s"; w: number };
+
+function shape(x: Sh | null): number {
+  x ??= { kind: "c", r: 2 };
+  return x.kind === "c" ? x.r : x.w;
+}
+
+console.log(shape(null), shape({ kind: "s", w: 9 }));
+
+function loop(): string {
+  let cur: string | undefined;
+  const out: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    cur ??= "v" + i;
+    out.push(cur);
+    if (i === 1) {
+      cur = undefined;
+    }
+  }
+  return out.join();
+}
+
+console.log(loop());
+
+function thrower(): string {
+  throw new Error("bad");
+}
+
+function tries(): string {
+  let s: string | null = null;
+  try {
+    s ??= thrower();
+  } catch {
+    console.log("caught", s);
+  }
+  s ??= "end";
+  return s;
+}
+
+console.log(tries());
+
+class N {
+  next: N | null = null;
+  v: number;
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+function chain(x: N): number {
+  x.next ??= new N(5);
+  x.next.next ??= new N(6);
+  x.next.next.v ||= 9;
+  x.next.next.v &&= x.next.next.v + 1;
+  return x.next.next.v;
+}
+
+const root = new N(1);
+console.log(chain(root), chain(root));
+
+function narrowed(x: string | null): string | null {
+  if (x !== null) {
+    x &&= x + "!";
+    return x.toUpperCase();
+  }
+  x ||= "none";
+  return x;
+}
+
+console.log(narrowed("a"), narrowed(null), narrowed(""));
+let q: string[] = ["p"];
+const old = q;
+q &&= [...q, "r"];
+console.log(q.length, old.length, old === q);
+const objs: { name?: string; tags?: string[] }[] = [{}, { name: "x", tags: ["t"] }];
+for (const o of objs) {
+  o.name ??= "anon";
+  o.tags ??= [];
+  o.tags.push(o.name);
+  console.log(o.name, o.tags.join("+"));
+}
+const t: [number | null, string] = [null, ""];
+t[0] ??= 4;
+t[1] ||= "w";
+console.log(t[0], t[1]);
+
+let flag = false;
+flag ||= true;
+flag &&= !flag;
+console.log(flag);
+let nan = NaN;
+nan ||= 1;
+nan ??= 2;
+console.log(nan);
+const m = new Map<string, number[]>();
+
+function add(k: string, v: number): void {
+  let l = m.get(k);
+  l ??= [];
+  l.push(v);
+  m.set(k, l);
+}
+
+add("a", 1);
+add("a", 2);
+console.log(m.get("a")!.length);
+let und: string | null | undefined = undefined;
+und ??= null;
+console.log(und);
+und ??= "s";
+console.log(und.length);
+let arr: number[] = [1, 2, 3];
+
+function swap(): number {
+  arr = [9, 9, 9];
+  return 50;
+}
+
+const first = arr;
+arr[0] &&= swap();
+console.log(first[0], arr[0]);
+let idx = 0;
+const nums = [0, 0, 0];
+
+function bump(): number {
+  idx = 2;
+  return 8;
+}
+
+nums[idx] ||= bump();
+console.log(nums.join(), idx);
+let fnv: (() => number) | null = null;
+fnv ??= () => 3;
+console.log(fnv());
+fnv &&= null;
+console.log(fnv === null);
+
+function voidy(p: { x: number | null }): void {
+  p.x &&= null;
+}
+
+const px = { x: 3 as number | null };
+voidy(px);
+console.log(px.x);
+const nested: { a: { b: K[] | null } } = { a: { b: null } };
+(nested.a.b ??= []).push({ kn: 1 });
+nested.a.b?.push({ kn: 2 });
+console.log(nested.a.b!.length);
+nested.a.b &&= null;
+console.log(nested.a.b);
+const dt: Date | null = null;
+let d2: Date | null = dt;
+d2 &&= null;
+console.log(d2);
+let mp: Map<string, number> | null = new Map();
+mp &&= null;
+console.log(mp);
+let tp: [number, number] | null = [1, 2];
+tp &&= null;
+console.log(tp);

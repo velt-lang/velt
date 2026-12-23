@@ -36,12 +36,12 @@ pub fn compile_for_jit_warm(
     // The kept check moves to the pipeline thread and back (it is not `Sync`). A panic in the
     // warm path (an internal error) takes the cold front end instead, without the kept check,
     // which the panic may have left half-changed: the cold build keeps a new one.
-    let s = &mut *sess;
-    let (out, kept) = on_pipeline_thread(move || {
+    let (out, kept) = on_pipeline_thread(sess, move |s| {
         let run = std::panic::AssertUnwindSafe(|| warm_inner(s, opts, &kept, cold_files, edited));
         match std::panic::catch_unwind(run) {
             Ok(out) => Ok((out, Some(kept))),
             Err(panic) => {
+                velt_common::ice::take();
                 let why = (panic.downcast_ref::<String>().map(String::as_str))
                     .or_else(|| panic.downcast_ref::<&str>().copied())
                     .unwrap_or("a panic");

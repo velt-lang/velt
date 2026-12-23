@@ -4,7 +4,13 @@
 import { Model, Output, Type } from "velt/generate";
 import { hiddenKey, isIdentifier } from "velt/encoding/json/generate/facts";
 import { choices, messageQuote, recordKeys } from "velt/encoding/json/generate/choice";
-import { readInto, readNullable, utf8Length } from "velt/encoding/json/generate/read_value";
+import {
+  nullableExpr,
+  readExpr,
+  readInto,
+  readNullable,
+  utf8Length,
+} from "velt/encoding/json/generate/read_value";
 
 /** The body of `readJson<T>` for a `Map<string, V>`: each member `set` in document order. */
 export function readMap(out: Output, model: Model, t: Type): void {
@@ -146,9 +152,8 @@ export function readTuple(out: Output, model: Model, t: Type): void {
  * the end, a class or struct without running its constructor. One `try` adds the path of the
  * field being read (`at`) to any failure. When each object of the type lists its keys in an
  * order of its own (`Type.perObject`), the object lists them in the order the text first names
- * them, as Node's does: a word gathers the field indices as their keys are read (`ord`, the
- * next index's shift in `sh`, the fields seen in `got`), the rest follow in declaration order,
- * and `__setKeyOrder` stores it in the object built.
+ * them, as Node's does: `keys` notes the field of each key read (velt/encoding/json/key_order),
+ * the rest follow in declaration order, and `__setKeyOrder` stores that in the object built.
  */
 export function readObject(out: Output, model: Model, t: Type): void {
   out.line(`if (!r.openObject()) { throw jsonFailed("object"); }`);
@@ -156,9 +161,7 @@ export function readObject(out: Output, model: Model, t: Type): void {
   const n = fields.length as i64;
   const own = t.perObject && n > 0;
   if (own) {
-    out.line(`let ord: u64 = 0;`);
-    out.line(`let sh: u64 = 4;`);
-    out.line(`let got: u64 = 0;`);
+    out.line(`let keys = JsonKeys.none();`);
   }
   // A required field's local is empty (`null`) until its key is read; an option's starts as
   // the option's nothing, the value it keeps when the key is absent (an absent `a?: T`).
@@ -197,6 +200,9 @@ export function readObject(out: Output, model: Model, t: Type): void {
   if (n > 0) {
     out.line(`const len = r.keyLength();`);
   }
+  // One `if`/`else if` per key; a key read goes on to the key order's bookkeeping, written once
+  // after them (the field's index is in `at`).
+  let first = true;
   for (let i: i64 = 0; i < n; i++) {
     const f = fields[i];
     if (hiddenKey(f)) {
@@ -206,31 +212,49 @@ export function readObject(out: Output, model: Model, t: Type): void {
     const name = out.literal(f.name);
     // The key's length in UTF-8 bytes, as the reader counts it.
     const bytes = utf8Length(f.name);
-    out.line(`if (len == ${bytes} && r.keyIs(${name})) {`);
+    out.line(`${first ? "if" : "} else if"} (len == ${bytes} && r.keyIs(${name})) {`);
+    first = false;
     out.line(`at = ${i};`);
-    if (f.optional && model.type(f.type).kind != "option") {
+    const ft = model.type(f.type);
+    const read =
+      ft.kind == "option"
+        ? nullableExpr(out, model, ft.args[0], ft.literal == "undefined")
+        : f.optional ? nullableExpr(out, model, f.type, true) : readExpr(out, model, f.type);
+    if (read.length > 0) {
+      out.line(`f${i} = ${read};`);
+    } else if (f.optional && ft.kind != "option") {
       readNullable(out, model, f.type, true, `${out.typeName(f.type)} | undefined`, "v");
+      out.line(`f${i} = v;`);
     } else {
       readInto(out, model, f.type, "v");
+      out.line(empty[i] == "seen" ? `f${i} = true;` : `f${i} = v;`);
     }
-    out.line(empty[i] == "seen" ? `f${i} = true;` : `f${i} = v;`);
-    if (own) {
-      out.line(
-        `if ((got & ${1 << i}) == 0) { got = got | ${1 << i}; ord = ord | (${i} << sh); sh += 4; }`,
-      );
-    }
-    out.line(`continue;`);
-    out.line(`}`);
   }
   // An unknown key: its value is skipped (a malformed one fails at `.<key>`; with unknown keys
   // rejected, any does).
-  out.line(`if (!readerSkipUnknown(r)) { throw new JsonFail("value", "." + r.key()); }`);
+  const skip = `if (!readerSkipUnknown(r)) { throw new JsonFail("value", "." + r.key()); }`;
+  if (first) {
+    out.line(skip);
+  } else {
+    out.line(`} else {`);
+    out.line(skip);
+    if (own) {
+      out.line(`continue;`);
+    }
+    out.line(`}`);
+    if (own) {
+      out.line(`keys = keys.note(at);`);
+    }
+  }
   out.line(`}`);
   const props: string[] = [];
   const segs: string[] = [];
   const later: i64[] = [];
   // A required field a symbol keys: no key of a document names it, so decoding fails there.
   let dead = false;
+  // The required fields' tests (true: no key named the field) and what the failure expected.
+  const tests: string[] = [];
+  const names: string[] = [];
   for (let i: i64 = 0; i < n; i++) {
     const f = fields[i];
     segs.push(out.literal(`.${f.name}`));
@@ -241,6 +265,7 @@ export function readObject(out: Output, model: Model, t: Type): void {
     const missing = out.literal(`field "${shown}"`);
     if (hiddenKey(f)) {
       if (!f.optional) {
+        checkMissing(out, tests, names);
         out.line(`throw jsonFailed(${missing});`);
         dead = true;
       }
@@ -248,9 +273,11 @@ export function readObject(out: Output, model: Model, t: Type): void {
       continue;
     }
     if (empty[i] == "null") {
-      out.line(`if (f${i} == null) { throw jsonFailed(${missing}); }`);
+      tests.push(`f${i} == null`);
+      names.push(missing);
     } else if (empty[i] == "seen") {
-      out.line(`if (!f${i}) { throw jsonFailed(${missing}); }`);
+      tests.push(`!f${i}`);
+      names.push(missing);
     }
     const key = isIdentifier(f.name) ? f.name : out.literal(f.name);
     const value = empty[i] == "seen" ? model.type(f.type).literal : `f${i}`;
@@ -262,14 +289,11 @@ export function readObject(out: Output, model: Model, t: Type): void {
     }
     props.push(`${key}: ${value}`);
   }
+  if (!dead) {
+    checkMissing(out, tests, names);
+  }
   const obj = `{ ${props.join(", ")} }`;
   const made = t.kind == "object" ? obj : `__construct<${out.typeName(t.id)}>(${obj})`;
-  if (own && !dead) {
-    // The fields no key named, in declaration order (none when every key was read), then the
-    // count: std's loop, rather than a line per field (#5116).
-    out.line(`if (sh != ${4 + 4 * n}) { ord = jsonKeysFilled(ord, got, sh, ${n}); }`);
-    out.line(`ord = ord | ${n};`);
-  }
   if (dead) {
     // Nothing to build.
   } else if (own) {
@@ -279,7 +303,7 @@ export function readObject(out: Output, model: Model, t: Type): void {
       const target = isIdentifier(f.name) ? `o.${f.name}` : `o[${out.literal(f.name)}]`;
       out.line(`if (f${i} !== undefined) { ${target} = f${i}; }`);
     }
-    out.line(`__setKeyOrder(o, ord);`);
+    out.line(`__setKeyOrder(o, keys.word(${n}));`);
     out.line(`return o;`);
   } else if (later.length == 0) {
     out.line(`return ${made};`);
@@ -296,5 +320,19 @@ export function readObject(out: Output, model: Model, t: Type): void {
     out.line(`} catch (fail) { if (at >= 0) { fail.at([${segs.join(", ")}][at]); } throw fail; }`);
   } else {
     out.line(`} catch (fail) { throw fail; }`);
+  }
+}
+
+/**
+ * Writes the check that every required field was read: `tests[i]` holds when the `i`-th was not,
+ * and the first such field's `names[i]` is what the failure expected. One test of all of them,
+ * so a type has one failing branch here, not one per field.
+ */
+function checkMissing(out: Output, tests: string[], names: string[]): void {
+  if (tests.length == 1) {
+    out.line(`if (${tests[0]}) { throw jsonFailed(${names[0]}); }`);
+  } else if (tests.length > 1) {
+    const all = tests.join(", ");
+    out.line(`if (${tests.join(" || ")}) { throw jsonMissing([${all}], [${names.join(", ")}]); }`);
   }
 }

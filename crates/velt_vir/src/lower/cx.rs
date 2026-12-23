@@ -234,10 +234,15 @@ pub(super) struct Cx<'h> {
     pub(super) own_clones: Option<FxHashMap<DefId, DefId>>,
     /// Memoized `own_clone` answers per class type (only resource owners' are honoured).
     pub(super) honoured_clones: FxHashMap<TyId, Option<DefId>>,
+    /// Has the program a `[Symbol.dispose]` whose code may look at a container of its own
+    /// (`drop_may_dispose`, tuple_view.rs), found on first use.
+    pub(super) program_disposes: Option<bool>,
     /// Memoized `reaches_fn` and `walk_reenters` answers per type (transfer.rs): each walk glue
     /// of a type asks them again.
     pub(super) reaches_fn_memo: FxHashMap<TyId, bool>,
     pub(super) reenters_memo: FxHashMap<TyId, bool>,
+    /// Memoized `fn_replaceable_in` answers per type (param_attrs.rs).
+    pub(super) fn_replaceable_memo: FxHashMap<TyId, bool>,
     /// Memoized `dyn_modes` per (interface, slot).
     pub(super) dyn_modes_memo: FxHashMap<(DefId, u32), Option<Vec<hir::PassMode>>>,
     /// `holds_mutex` by type, depth and `atomic` (param_attrs.rs): a wide type repeats parts.

@@ -11,7 +11,11 @@
 //! Record<string, any>` for `props: PropsAccessor<{}>`, `renderFn: any` for
 //! `renderFn: ViewFn | null`) is read and written through `any` the same way: the getter
 //! converts the field's value to the interface field's type, checked at each read, and the
-//! setter the value written to the field's.
+//! setter the value written to the field's. So is a method called whose function takes or gives
+//! other types than the interface's (`match(arms: any): any` for `match<R>(arms: Arms<T, R>): R`):
+//! each argument is passed as the function's parameter type and the result is checked as the
+//! method's. A generic method is only filled this way, with its type parameters as they are: a
+//! value of type `R` goes into an `any` as the value it is, and one that comes out is checked.
 
 use crate::any::Dynamic;
 use crate::collect::getters::{value_getter, value_setter};
@@ -51,13 +55,184 @@ impl Ctx<'_> {
         let plain = |t: TyId| {
             self.dynamic(t).is_some()
                 || self.boxes_as_is(t)
-                || matches!(self.ty.kind(t), TyKind::Never)
+                || matches!(self.ty.kind(t), TyKind::Never | TyKind::Param(_))
         };
         let core = |t: TyId| match self.ty.kind(t) {
             TyKind::Option(p, _) => *p,
             _ => t,
         };
         self.any.is_some() && plain(core(from)) && plain(core(to))
+    }
+
+    /// The interface arguments and implementor `full` with the own type parameters of method `m`
+    /// (`Param(0)` on, in a method of an object type, which has none).
+    pub(crate) fn method_args(&mut self, full: &[TyId], m: &IfaceMethod) -> Vec<TyId> {
+        let own = m.generics.names.len() as u32;
+        let own: Vec<TyId> = (0..own).map(|i| self.ty.param(i)).collect();
+        full.iter().copied().chain(own).collect()
+    }
+
+    /// The number of arguments a field of type `f` takes when it fills method `m` (whose
+    /// interface arguments, implementor and own type parameters are `full`) through `any`
+    /// (module docs).
+    pub(crate) fn fn_fills_via_any(
+        &mut self,
+        f: TyId,
+        m: &IfaceMethod,
+        full: &[TyId],
+    ) -> Option<usize> {
+        let TyKind::FnPtr {
+            params,
+            ret,
+            throws,
+            rest,
+        } = self.ty.kind(f).clone()
+        else {
+            return None;
+        };
+        let throws_fit = throws == self.ty.never || m.throws.is_none();
+        if rest || m.rest || !throws_fit || params.len() > m.params.len() {
+            return None;
+        }
+        for (p, want) in params.iter().zip(&m.params) {
+            let want = self.subst(want.ty, full);
+            if *p != want && !self.converts_via_any(want, *p) {
+                return None;
+            }
+        }
+        let want = self.subst(m.ret, full);
+        let fits = want == self.ty.unit || want == ret || self.converts_via_any(ret, want);
+        fits.then_some(params.len())
+    }
+
+    /// Make the call in synthesized method `def`, whose arguments from `first` on are its
+    /// parameters, pass the first `takes` of them, each converted through `any` to the callee's
+    /// parameter type in `tys`, and convert the result `gives` to `ret` (module docs).
+    pub(crate) fn args_via_any(
+        &mut self,
+        def: DefId,
+        (first, takes): (usize, usize),
+        tys: &[TyId],
+        (gives, ret): (TyId, TyId),
+    ) {
+        let given: Vec<TyId> = self.fn_info(def).params.iter().map(|p| p.ty).collect();
+        let vias: Vec<Option<(bool, ViaAny)>> = (tys.iter().zip(&given))
+            .map(|(&to, &from)| {
+                (to != from).then(|| (self.is_copy(from), self.via_any_parts(from, to)))
+            })
+            .collect();
+        let Some(Def::Fn(f)) = &mut self.defs[def.0 as usize] else {
+            panic!("ICE: a synthesized method without a body");
+        };
+        for s in &mut f.body.block.stmts {
+            let (StmtKind::Expr(call) | StmtKind::Return(Some(call))) = &mut s.kind else {
+                continue;
+            };
+            let span = call.span;
+            call.ty = gives;
+            if let H::Call { args, .. } = &mut call.kind {
+                args.truncate(first + takes);
+                for (a, via) in args.iter_mut().skip(first).zip(&vias) {
+                    if let Some((copy, via)) = *via {
+                        *a = via_any(set_borrow(a.clone()), copy, via, span);
+                    }
+                }
+            }
+        }
+        if ret != self.ty.unit {
+            self.result_via_any(def, gives, ret);
+        }
+    }
+
+    /// Convert what synthesized function `def` returns, a `from`, to a `to` through `any`.
+    pub(crate) fn result_via_any(&mut self, def: DefId, from: TyId, to: TyId) {
+        if from == to {
+            return;
+        }
+        let via = self.via_any_parts(from, to);
+        let copied = via.option.is_some_and(|(_, copy, _)| copy);
+        let Some(Def::Fn(f)) = &mut self.defs[def.0 as usize] else {
+            panic!("ICE: a synthesized method without a body");
+        };
+        let l = LocalId(f.body.locals.len() as u32);
+        let block = &mut f.body.block;
+        let last = block
+            .stmts
+            .iter_mut()
+            .rev()
+            .find_map(|s| match &mut s.kind {
+                StmtKind::Return(Some(v)) => Some(v),
+                _ => None,
+            });
+        let Some(value) = last.or(block.value.as_deref_mut()) else {
+            panic!("ICE: a synthesized method that returns nothing");
+        };
+        let span = value.span;
+        let to_dyn = |e: hir::Expr| hir::Expr {
+            kind: H::ToDyn {
+                expr: Box::new(e),
+                impl_index: via.imp,
+            },
+            ty: via.any,
+            span,
+        };
+        let mut bound = None;
+        let boxed = match (via.boxed, via.option) {
+            (true, _) => value.clone(),
+            (false, None) => to_dyn(value.clone()),
+            (false, Some((payload, _, nothing))) => {
+                bound = Some(payload);
+                let none = hir::Expr {
+                    kind: H::Lit(hir::Lit::Null),
+                    ty: nothing,
+                    span,
+                };
+                let mode = if copied { UseMode::Copy } else { UseMode::Move };
+                let some = hir::Expr {
+                    kind: H::Local(l, mode),
+                    ty: payload,
+                    span,
+                };
+                let pat = |kind, ty| hir::Pat { kind, ty, span };
+                let bind = pat(hir::PatKind::Binding(l, mode), payload);
+                let arms = vec![
+                    hir::Arm {
+                        pat: pat(hir::PatKind::None, from),
+                        guard: None,
+                        body: to_dyn(none),
+                    },
+                    hir::Arm {
+                        pat: pat(hir::PatKind::Some(Box::new(bind)), from),
+                        guard: None,
+                        body: to_dyn(some),
+                    },
+                ];
+                hir::Expr {
+                    kind: H::Match {
+                        scrutinee: Box::new(value.clone()),
+                        arms,
+                    },
+                    ty: via.any,
+                    span,
+                }
+            }
+        };
+        *value = match boxed.ty == to {
+            true => boxed,
+            false => intrinsic(Intrinsic::AnyTo, boxed, to, span),
+        };
+        if let Some(ty) = bound {
+            f.body.locals.push(hir::LocalDef {
+                name: "<held>".into(),
+                ty,
+                mutable: false,
+                boxed: false,
+                weak: false,
+                cursor: false,
+                span,
+            });
+            (self.fn_info_mut(def).local_kinds).push(crate::body::LocalKind::Bind);
+        }
     }
 
     /// The getter of an interface field of type `want` reading field `index` (of type `ty`)
@@ -188,9 +363,21 @@ impl Ctx<'_> {
         })
     }
 
+    /// The value of type `from` at place `e` as a `to`: itself, or converted through `any`.
+    pub(crate) fn place_via_any(&mut self, e: hir::Expr, from: TyId, to: TyId) -> hir::Expr {
+        let copy = self.is_copy(from);
+        let via = self.via_any_parts(from, to);
+        let span = e.span;
+        via_any(set_borrow(e), copy, via, span)
+    }
+
     /// How a value of type `from` becomes a `to` through `any` ([`via_any`]).
     fn via_any_parts(&mut self, from: TyId, to: TyId) -> ViaAny {
         let defs = self.any.expect("ICE: any");
+        // As a conversion the program writes: an object that comes out as an interface, and one
+        // (or a function taking an interface) that goes in, may need an implementation.
+        self.note_dyn_object_source(from);
+        self.note_dyn_object_target(to);
         let option = match *self.ty.kind(from) {
             TyKind::Option(p, n) => Some((p, self.is_copy(p), self.dynamic_nothing_ty(n))),
             _ => None,
