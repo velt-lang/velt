@@ -646,9 +646,16 @@ fn check_override_sig(
     // and its errors are its `throws`, which the group bounds by the promise's error type
     // (`throws::groups`, as for an interface method's implementations): the results compare by
     // what the promises resolve with.
-    let br = match (cx.fn_info(m.def).is_async, cx.fn_info(base.def()).is_async) {
-        (true, false) => cx.ty.promise_payload(br).map_or(br, |v| cx.ty.promise(v)),
-        _ => br,
+    // The other way round, the errors an override that is not `async` was given for a `Promise<T>`
+    // written without any (`throws::conventions`) are its group's too.
+    let resolves = |cx: &mut Ctx, t: TyId| match cx.ty.promise_payload(t) {
+        Some(v) => cx.ty.promise(v),
+        None => t,
+    };
+    let (mr, br) = match (cx.fn_info(m.def).is_async, cx.fn_info(base.def()).is_async) {
+        (true, false) => (mr, resolves(cx, br)),
+        (false, true) if ms.is_some() => (resolves(cx, mr), br),
+        _ => (mr, br),
     };
     let narrower = super::narrow_overrides::narrower(cx, (d, m.def), base.def(), br);
     let narrower = narrower.filter(|_| !fills);

@@ -1,7 +1,10 @@
-k
-1 true 1 3 1 null 1
-5 true
-k 1 4
-9 true st,value,bump,plain
-z!
-y
+12 14 [ 1, 2 ] [ 's', 't' ]
+TypeError c.plain is not a function
+TypeError c.maybe is not a function
+RangeError inner
+RangeError getter
+x?
+a3 b3
+6 g,g,get,g
+4
+big 9

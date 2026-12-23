@@ -1,0 +1,88 @@
+// An array pattern over a conditional of array literals (#5569): the literals need no arrays, and
+// their elements are what an array of them would hold.
+let log: string[] = [];
+const say = <T>(n: string, v: T): T => {
+  log.push(n);
+  return v;
+};
+const flag = (n: number): boolean => {
+  log.push("test" + n);
+  return n > 0;
+};
+for (const n of [1, -1]) {
+  const [lo, hi] = flag(n) ? [say("a", 1), say("b", 2)] : [say("c", 3), say("d", 4)];
+  console.log(lo, hi, log.join());
+  log = [];
+  const [num, text] = n > 0 ? [n, "up"] : [n * 2, "down"];
+  console.log(num, text);
+  const [p, , q] = n > 0 ? [1, "x", true] : [2, "y", false];
+  console.log(p, q);
+  const [z] = n > 0 ? [1, "unused"] : [2, "u"];
+  console.log(z);
+  const [three] = n > 5 ? ["big"] : n > 0 ? ["mid"] : ["low"];
+  console.log(three.toUpperCase());
+  let x = 1;
+  let y = 2;
+  [x, y] = n > 0 ? [y, x] : [x, y];
+  console.log(x, y);
+  [x, y] = n > 0 ? [x + y, x] : [y, x - y];
+  console.log(x, y);
+  // Positions of different types: each a union, as in TypeScript.
+  const [u, v] = n > 0 ? [1, "a"] : ["b", 2];
+  console.log(typeof u, typeof v, u, v);
+  // Not literals of one length.
+  const [e, f] = n > 0 ? [1, 2] : [3, 4, 5];
+  console.log(e, f);
+  const more = [7, 8];
+  const [g, h] = n > 0 ? [...more] : [9, 10];
+  console.log(g, h);
+  const [first, ...rest] = n > 0 ? [1, 2, 3] : [4, 5, 6];
+  console.log(first, rest);
+  const [d1, d2 = 9] = n > 0 ? [1, undefined] : [2, 3];
+  console.log(d1, d2);
+}
+
+interface P {
+  a: number;
+  b: string;
+}
+
+const parts = (o: P | null): string => {
+  const [a, b] = o !== null ? [o.a, o.b] : [0, "none"];
+  return `${a}${b}`;
+};
+console.log(parts({ a: 3, b: "yes" }), parts(null));
+const objs = (c: boolean): number => {
+  const one = { n: 1 };
+  const two = { n: 2 };
+  const [a, b] = c ? [one, two] : [two, one];
+  a.n += 10;
+  return one.n * 100 + two.n + b.n;
+};
+console.log(objs(true), objs(false));
+const fs = (c: boolean): number => {
+  const [f, g] =
+    c ? [(x: number) => x + 1, (x: number) => x * 2] : [(x: number) => x - 1, (x: number) => x * 3];
+  return f(g(5));
+};
+console.log(fs(true), fs(false));
+const nul = (c: boolean): string => {
+  const [a, b] = c ? [null, "x"] : ["s", null];
+  return (a ?? "null") + (b ?? "null");
+};
+console.log(nul(true), nul(false));
+
+// A value of a literal kept past the pattern, and one that is left out.
+class Held {
+  constructor(readonly name: string) {}
+}
+
+const held = (c: boolean): Held[] => {
+  const [a, , b] =
+    c
+      ? [new Held("a"), new Held("b"), new Held("c")]
+      : [new Held("d"), new Held("e"), new Held("f")];
+  const later = () => [b, a];
+  return later();
+};
+console.log([...held(true), ...held(false)].map((h) => h.name).join());

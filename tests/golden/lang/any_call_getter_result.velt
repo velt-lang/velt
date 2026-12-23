@@ -1,103 +1,95 @@
-// A function whose result is an interface value, as an object literal with a getter is, called
-// through `any`: the result is the object itself (#5483).
-function serve(k: string) {
-  return {
-    get st() {
-      return k;
-    },
-  };
-}
+// check: no leaks
+// `o.g(x)` through `any` where `g` is a getter that returns a function (#5478).
+const log: string[] = [];
 
-const c: any = { use: serve };
-const r: any = c.use("k");
-console.log(r.st);
-
-interface M {
-  go(): number;
-  readonly n: number;
-}
-
-class A implements M {
-  n = 1;
-  go() {
-    return this.n;
+class C {
+  n = 2;
+  get plain() {
+    log.push("get");
+    return 5;
+  }
+  get g(): (x: number) => number {
+    log.push("g");
+    return (x) => x * this.n;
+  }
+  get dyn(): any {
+    return (a: any, ...rest: any[]) => [a, rest.length];
+  }
+  get maybe(): ((x: string) => string) | undefined {
+    return this.n > 2 ? (x) => x + "?" : undefined;
+  }
+  get asy() {
+    return async (x: number): Promise<number> => {
+      if (x > 3) {
+        throw new Error("big " + x);
+      }
+      return x + this.n;
+    };
+  }
+  get thrower(): () => number {
+    return () => {
+      throw new RangeError("inner");
+    };
+  }
+  get bad(): () => number {
+    throw new RangeError("getter");
   }
 }
 
-const inst = new A();
-const e: any = {
-  mk: (): M => inst,
-  m: inst as M,
-  lit: (): M => ({
-    n: 2,
-    go() {
-      return this.n + 1;
-    },
-  }),
-  opt: (b: boolean): M | null => b ? inst : null,
-  arr: (): M[] => [inst],
+class D<T> extends C {
+  constructor(public v: T) {
+    super();
+  }
+  get both(): (y: T) => T[] {
+    return (y) => [this.v, y];
+  }
+}
+
+const c: any = new C();
+const d: any = new D<string>("s") as C;
+console.log(c.g(6), d.g(7), c.dyn(1, 2, 3), d.both("t"));
+
+function kinds(i: number): string {
+  try {
+    if (i === 0) {
+      c.plain();
+    }
+    if (i === 1) {
+      return c.maybe("x");
+    }
+    if (i === 2) {
+      return c.thrower();
+    }
+    if (i === 3) {
+      return c.bad();
+    }
+    c.n = 3;
+    return c.maybe("x");
+  } catch (e) {
+    return (e as Error).name + " " + (e as Error).message;
+  }
+}
+
+for (let i = 0; i < 5; i++) {
+  console.log(kinds(i));
+}
+const o: any = {
+  k: 3,
+  get h() {
+    return (s: string) => s + this.k;
+  },
 };
-console.log(
-  e.mk().go(),
-  e.mk() === inst,
-  e.m.go(),
-  e.lit().go(),
-  e.opt(true).n,
-  e.opt(false),
-  e.arr()[0].go(),
-);
-e.mk().n = 5;
-console.log(inst.n, e.mk() instanceof A);
-
-function serve2(k: string) {
-  let v = 0;
-  return {
-    get st() {
-      return k;
-    },
-    get value() {
-      return v;
-    },
-    set value(x: number) {
-      v = x;
-    },
-    bump() {
-      v++;
-    },
-    plain: 4,
-  };
-}
-
-const c2: any = { use: serve2 };
-const r2: any = c2.use("k");
-r2.bump();
-console.log(r2.st, r2.value, r2.plain);
-r2.value = 9;
-console.log(r2.value, "st" in r2, Object.keys(r2).join());
-
-class P {
-  mk(k: string) {
-    return {
-      get st() {
-        return k + "!";
-      },
-    };
-  }
-  async am(k: string) {
-    return {
-      get st() {
-        return k;
-      },
-    };
-  }
-}
-
-const p: any = new P();
-console.log(p.mk("z").st);
+console.log(o.h("a"), o["h"]("b"));
+const key: string = "g";
+console.log(c[key](2), log.join());
 
 async function main() {
-  const q: any = await p.am("y");
-  console.log(q.st);
+  console.log(await c.asy(1));
+  try {
+    await c.asy(9);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
 }
 
 main();
