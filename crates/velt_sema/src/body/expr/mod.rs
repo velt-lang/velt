@@ -114,6 +114,7 @@ mod element_value;
 mod env_globals;
 mod generic_dynamic;
 mod identity_eq;
+mod kept_elems;
 mod native_callback;
 mod native_handle_args;
 mod overload_set_casts;
