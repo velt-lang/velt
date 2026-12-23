@@ -412,17 +412,23 @@ impl<'a> Parser<'a> {
     fn try_object_method(&mut self) -> PResult<Option<ObjectProp>> {
         let lo = self.cur_lo();
         // `get name() { … }` / `set name(v) { … }`: accessors (not `get(…)`, a method named `get`).
+        if self.at_word("get") || self.at_word("set") {
+            self.reject_run_time_accessor()?;
+        }
         if (self.at_word("get") || self.at_word("set"))
-            && (Self::is_name(self.nth(1))
-                || matches!(self.nth(1), Tok::Str(_) | Tok::Int(_) | Tok::Float(_)))
-            && self.nth(2) == Tok::LParen
+            && (self.nth(1) == Tok::LBracket
+                || (Self::is_name(self.nth(1))
+                    || matches!(self.nth(1), Tok::Str(_) | Tok::Int(_) | Tok::Float(_)))
+                    && self.nth(2) == Tok::LParen)
         {
             let kw = self.cur_span();
             let setter = self.at_word("set");
             self.bump();
+            let bracket = self.at(Tok::LBracket);
             let literal = self.at_literal_name();
             let name = self.parse_prop_key()?;
-            if literal {
+            // `get ["a"]()` is `get a()`.
+            if literal && !(bracket && plain_name(&name.name)) {
                 self.reject_literal_method_name(&name);
                 self.skip_rest_of_object();
                 return Err(Fail);
@@ -495,6 +501,41 @@ impl<'a> Parser<'a> {
             body,
             overloads: vec![],
         }))))
+    }
+
+    /// Reports an accessor whose key is an expression, known only at run time
+    /// (`get [prefix + name]() { … }`); a key the compiler knows is a constant's `[KEY]`, an enum
+    /// member's or a literal. One named by a well-known symbol is reported too: nothing that asks
+    /// for the symbol (`String(o)`) would find it, as sema says of such a property.
+    fn reject_run_time_accessor(&mut self) -> PResult<()> {
+        if self.nth(1) != Tok::LBracket {
+            return Ok(());
+        }
+        if self.symbol_word_len(2) > 0 {
+            let span = self.cur_span();
+            self.error(
+                "a getter or setter named by a well-known symbol is not supported in an object literal yet: declare a class with it",
+                span,
+            );
+            self.skip_rest_of_object();
+            return Err(Fail);
+        }
+        let len = self.member_key_len(1, true);
+        if len > 0 && self.nth(1 + len) == Tok::LParen {
+            return Ok(());
+        }
+        self.bump(); // get, set
+        let lo = self.cur_lo();
+        self.bump(); // [
+        self.allow_in(|p| p.parse_assign())?;
+        self.expect(Tok::RBracket)?;
+        let span = self.span_from(lo);
+        if self.speculating == 0 {
+            let e = velt_common::Diagnostic::error(RUN_TIME_ACCESSOR, span);
+            self.diags.push(e.with_note(RUN_TIME_ACCESSOR_NOTE));
+        }
+        self.skip_rest_of_object();
+        Err(Fail)
     }
 
     /// A getter takes no parameters and a setter one (as in TypeScript).
@@ -731,4 +772,12 @@ pub(super) fn number_key(lit: &Lit) -> Option<String> {
         } => Some(crate::js_number(*value)),
         _ => None,
     }
+}
+
+/// Can `name` be written as a member name without quotes?
+fn plain_name(name: &str) -> bool {
+    let mut cs = name.chars();
+    cs.next()
+        .is_some_and(|c| c.is_alphabetic() || matches!(c, '_' | '$'))
+        && cs.all(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
 }
