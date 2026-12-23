@@ -89,7 +89,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             share_binds: false,
             read_copy: false,
             binds_copy: false,
-            stable_binds: false,
+            ref_binds: Default::default(),
+            part_written: false,
+            part_stores: None,
+            instance: None,
             transfer_args: false,
             transfer_call: false,
             proxy_recv: None,
@@ -258,7 +261,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if f.is_async {
             return Self::build_async_new(cx, def, targs);
         }
+        let instance = (f.captures.is_empty()).then(|| cx.callee_id(def, targs));
         let mut lw = FnLower::bare(cx, targs.to_vec());
+        lw.instance = instance;
         // The prologue (binding params and captures, copying modified params, making cells) has
         // no source location: a debugger stopping at a function's first located code finds its
         // params and captures bound. `lower_body` locates the code from there on.

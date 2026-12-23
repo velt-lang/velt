@@ -153,7 +153,8 @@ pub fn reported(symbol: &str) -> String {
     let bytes = glue.as_bytes();
     let of = (1..bytes.len())
         .filter(|&i| bytes[i - 1] == b'_' && bytes[i].is_ascii_digit())
-        .find_map(|i| Some((&glue[..i - 1], read_segment(&glue[i..])?.0)));
+        .filter_map(|i| Some((&glue[..i - 1], read_segment(&glue[i..])?.0)))
+        .find(|(_, ty)| !ty.is_empty());
     match of {
         Some((what, ty)) => match String::from_utf8(ty) {
             Ok(ty) if is_declared_name(&ty) => format!("{what} of {ty}"),
