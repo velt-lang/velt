@@ -161,7 +161,8 @@ impl FnLower<'_, '_> {
             // A bigint by its value, as `KeyEq` compares it (bigint_eq.rs).
             _ if self.is_bigint(ty) => self.bigint_hash(place, ty),
             _ if self.cx.is_object(ty) && !self.cx.is_fn_or_dyn(ty) => {
-                self.identity_hash(place, ty)
+                let h = self.identity_hash(place, ty);
+                self.nothing_hash(place, ty, h)
             }
             // Agreeing with `ref_identity`: the boxed closure's env.
             TyKind::Dyn(..) if self.cx.is_generic_fn_value(ty) => {

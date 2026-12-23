@@ -423,7 +423,7 @@ impl FnCx<'_, '_> {
     /// `X` after `new` or `instanceof` naming a variable or module constant of a construct
     /// signature type, or a member of a value (`new reg.ctor(x)`, `new Reg.DEF(x)` of a static
     /// field: a value can't name a class): that value as an expression.
-    fn ctor_value_named(&mut self, ty: &ast::TypeExpr) -> Option<ast::Expr> {
+    pub(super) fn ctor_value_named(&mut self, ty: &ast::TypeExpr) -> Option<ast::Expr> {
         if let Some((e, _)) = self.ctor_value_sig(ty) {
             return Some(e);
         }

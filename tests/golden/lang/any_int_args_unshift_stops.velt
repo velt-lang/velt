@@ -1,0 +1,6 @@
+// `unshift` through `any` of `NaN` onto an integer array stops, as a write through `any` of it
+// does, instead of making it `0` (#5420; JavaScript keeps `NaN`).
+const xs: i64[] = [1];
+const a: any = xs;
+a.unshift(0 / 0);
+console.log(xs.join(","));

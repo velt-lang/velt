@@ -535,3 +535,19 @@ f(1, [2], 3);
         assert!(d.detail.ends_with(&format!(": {ty}")), "{}", d.detail);
     }
 }
+
+/// `filter` with a type guard gives the narrowed type where the program needs it
+/// (`asked_guards`), in the editor as in `velt check`.
+#[test]
+fn a_filter_with_a_guard_has_the_type_the_program_needs() {
+    let plain = "function main() {\n  const ns: (number | null)[] = [1, null];\n  const known = ns.filter((n) => n !== null);\n  console.log(known.length);\n}\n";
+    let (a, file) = analyze(plain);
+    assert!(a.diagnostics().is_empty(), "{:?}", a.diagnostics());
+    let t = a.type_at(file, at(plain, "known", 0, 1)).expect("type");
+    assert!(t.contains("null"), "{t}");
+    let needed = plain.replace("known.length", "known.map((k) => k + 1).length");
+    let (a, file) = analyze(&needed);
+    assert!(a.diagnostics().is_empty(), "{:?}", a.diagnostics());
+    let t = a.type_at(file, at(&needed, "known", 0, 1)).expect("type");
+    assert!(!t.contains("null"), "{t}");
+}
