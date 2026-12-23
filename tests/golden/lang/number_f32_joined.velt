@@ -67,6 +67,20 @@ function variables(f: f32, n: number): void {
   console.log(low, sum, late, xs, o, kept, a, b);
 }
 
+// Beside such a call, an `f32[]` given as a `readonly` one meets no number: `own` is an `f32`.
+function firstOf<T>(xs: readonly T[]): T {
+  return xs[0]!;
+}
+
+function joined<T>(a: readonly T[], b: readonly T[]): T[] {
+  return [...a, ...b];
+}
+
+function readonlys(f: f32, n: number): void {
+  const own: f32 = firstOf([f]);
+  console.log(own, joined([f], [n]), joined([n], [f]));
+}
+
 // Of a module, assigned in functions.
 const start: f32 = 0.1;
 let best = start;
@@ -82,5 +96,6 @@ function record(x: number): void {
 arrays(0.1, 0.1);
 containers(0.1, 0.1, true);
 variables(0.1, 0.1);
+readonlys(0.1, 0.1);
 record(0.7);
 console.log(best, seen);

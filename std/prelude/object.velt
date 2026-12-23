@@ -46,7 +46,7 @@ export class Object {
    * generator) through `Array.from` first.
    * @param entries - The `[key, value]` pairs.
    */
-  static fromEntries<V>(entries: [string, V][]): Record<string, V> {
+  static fromEntries<V>(entries: readonly (readonly [string, V])[]): Record<string, V> {
     const r: Record<string, V> = {};
     for (const [k, v] of entries) {
       r[RECORD_SET](k, v);
