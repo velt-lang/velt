@@ -1,0 +1,113 @@
+// JSON of types with optional fields, and of integers of several types, one row per run (the
+// program's argument):
+// - write_parsed, write_literal: `JSON.stringify` of one object, parsed or written as a literal;
+// - round: `JSON.stringify(JSON.parse(text))` of that object;
+// - absent, reversed, one_absent, present: `JSON.parse` of 1,000 objects whose text leaves the
+//   optional fields out, does and names the keys backwards, leaves one out, or names every key;
+// - integers: `JSON.parse` of 1,000 objects of an `i64` and narrower integers.
+// Such objects list their keys in an order of their own (#1593) and mostly lack some.
+interface Mixed {
+  a: number;
+  b?: number | null;
+  c?: string;
+  d?: boolean;
+  e: boolean;
+  f?: boolean;
+  g?: string | null;
+}
+
+interface Row {
+  id: number;
+  b?: number;
+  name: string;
+  d?: boolean;
+  e: boolean;
+  f?: string;
+  g: number;
+}
+
+interface Integers {
+  a: i32;
+  b: u8;
+  c: i64;
+  d: u16;
+}
+
+const TEXT = `{"a":1,"b":null,"d":true,"e":false,"g":"x"}`;
+
+function write(o: Mixed): number {
+  let n = 0;
+  for (let i = 0; i < 200000; i++) {
+    n += JSON.stringify(o).length;
+  }
+  return n;
+}
+
+function round(): number {
+  let n = 0;
+  for (let i = 0; i < 100000; i++) {
+    n += JSON.stringify(JSON.parse(TEXT) as Mixed).length;
+  }
+  return n;
+}
+
+function rows(keys: string[]): number {
+  const all: string[] = [];
+  for (let i = 0; i < 1000; i++) {
+    const values: Record<string, string> = {
+      id: `${i}`,
+      b: `${i % 10}`,
+      name: `"n${i}"`,
+      d: "true",
+      e: i % 2 == 0 ? "true" : "false",
+      f: `"f${i % 7}"`,
+      g: `${i}.5`,
+    };
+    all.push(`{${keys.map((k) => `"${k}":${values[k]}`).join(",")}}`);
+  }
+  const text = `[${all.join(",")}]`;
+  let n = 0;
+  for (let round = 0; round < 100; round++) {
+    const read = JSON.parse(text) as Row[];
+    // The keys' order is seen, so the reader keeps it.
+    n += JSON.stringify(read[round]).length + read.length;
+  }
+  return n;
+}
+
+function integers(): number {
+  const all: string[] = [];
+  for (let i = 0; i < 1000; i++) {
+    all.push(`{"a":${i - 500},"b":${i % 256},"c":${i * 1000003},"d":${i * 7}}`);
+  }
+  const text = `[${all.join(",")}]`;
+  let n = 0;
+  for (let round = 0; round < 100; round++) {
+    const read = JSON.parse<Integers[]>(text);
+    n += (read[round].a as number) + (read[999 - round].d as number) + read.length;
+  }
+  return n;
+}
+
+const row = process.argv[2] ?? "";
+let n = 0;
+if (row == "write_parsed") {
+  n = write(JSON.parse(TEXT) as Mixed);
+} else if (row == "write_literal") {
+  n = write({ a: 1, d: true, e: false, g: "x" });
+} else if (row == "round") {
+  n = round();
+} else if (row == "absent") {
+  n = rows(["id", "name", "e", "g"]);
+} else if (row == "reversed") {
+  n = rows(["g", "f", "e", "d", "name", "b", "id"]);
+} else if (row == "one_absent") {
+  n = rows(["id", "b", "name", "d", "e", "g"]);
+} else if (row == "present") {
+  n = rows(["id", "b", "name", "d", "e", "f", "g"]);
+} else if (row == "integers") {
+  n = integers();
+} else {
+  throw new Error("optional_fields: no such row");
+}
+console.log(row, n);
