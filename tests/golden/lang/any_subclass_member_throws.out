@@ -1,0 +1,16 @@
+0 1
+0 1 2
+undefined undefined
+undefined
+1 RangeError empty
+1 no item 0
+undefined undefined
+undefined
+2 p
+2 no item 1
+{ q: 4 } 4
+w
+3 7
+3 no item 1
+[ 'o' ] undefined
+w
