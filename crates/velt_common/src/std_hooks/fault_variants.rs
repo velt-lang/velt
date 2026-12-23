@@ -8,7 +8,7 @@
 //! `fault_variants.rs`), so the error reaches that `catch`.
 
 /// Each function's full name, and its variant's (a hook's).
-pub const FAULT_VARIANTS: [(&str, &str); 8] = [
+pub const FAULT_VARIANTS: [(&str, &str); 11] = [
     (
         "std/lang/hooks/proxy_delete::anyDeleteProxy",
         "std/lang/hooks/proxy_delete::anyDeleteProxyOrThrow",
@@ -24,6 +24,18 @@ pub const FAULT_VARIANTS: [(&str, &str); 8] = [
     (
         "std/lang/hooks/proxy::proxyNewAny",
         "std/lang/hooks/proxy::proxyNewAnyOrThrow",
+    ),
+    (
+        "std/lang/hooks/proxy_record::recordAssignProxy",
+        "std/lang/hooks/proxy_record::recordAssignProxyOrThrow",
+    ),
+    (
+        "std/lang/hooks/proxy_record::recordSetKeyProxy",
+        "std/lang/hooks/proxy_record::recordSetKeyProxyOrThrow",
+    ),
+    (
+        "std/lang/hooks/proxy_record::recordDeleteKeyProxy",
+        "std/lang/hooks/proxy_record::recordDeleteKeyProxyOrThrow",
     ),
     (
         "std/lang/proxy/reflect::Reflect.ownKeys",
@@ -45,9 +57,10 @@ pub const FAULT_VARIANTS: [(&str, &str); 8] = [
 
 /// The variant of the function named `name` (its full name), when it has one.
 pub fn fault_variant(name: &str) -> Option<&'static str> {
-    // Every name is in one of three modules: most calls are of none of them.
+    // Every name is in one of four modules: most calls are of none of them.
     if !name.starts_with("std/lang/hooks/proxy::")
         && !name.starts_with("std/lang/hooks/proxy_delete::")
+        && !name.starts_with("std/lang/hooks/proxy_record::")
         && !name.starts_with("std/lang/proxy/reflect::")
     {
         return None;
