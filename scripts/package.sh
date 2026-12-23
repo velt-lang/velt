@@ -131,8 +131,6 @@ if [ -d "$std_dir" ]; then
     env -u VELT_STD VELT_BUILD_CACHE=off "$out/bin/veltc" cache generator-host --out "$out/lib/generate-host"
     # std's parsed files (velt_loader std_snapshot.rs), so that a first build does not parse std.
     env -u VELT_STD VELT_BUILD_CACHE=off "$out/bin/veltc" cache std-snapshot --out "$out/lib/std-snapshot"
-    # std's checked unit (velt_sema units/disk.rs), which `VELT_UNITS=auto velt check` starts from.
-    env -u VELT_STD VELT_BUILD_CACHE=off "$out/bin/veltc" cache std-unit --out "$out/lib/std-unit"
 else
     echo "error: no std sources at $std_dir (pass --std-dir)" >&2
     exit 1

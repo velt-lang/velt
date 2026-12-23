@@ -43,7 +43,7 @@ pub(crate) fn path(opts: CheckOptions) -> Option<PathBuf> {
 
 /// [`path`] for the key of std's sources `key`.
 pub(crate) fn path_for(key: u64) -> Option<PathBuf> {
-    super::at::find(&format!("{key:016x}{}", suffix()))
+    super::at::path(&format!("{key:016x}{}", suffix()))
 }
 
 /// The end of the name of every facts file of this compiler's unit format: `-<format>.facts`.
@@ -54,12 +54,12 @@ fn suffix() -> String {
     format!("-{format:016x}.facts")
 }
 
-/// Does a directory of units (`super::at`) hold the facts of std's unit for any key of std's sources, in this
+/// Does the directory of units (`super::at`) hold the facts of std's unit for any key, in this
 /// compiler's format? Without any, no unit on disk can serve a check, whatever its key.
 pub(crate) fn any_kept() -> bool {
     let suffix = suffix();
     let kept = |e: std::fs::DirEntry| e.file_name().to_str().is_some_and(|n| n.ends_with(&suffix));
-    (super::at::dirs().iter())
+    (super::at::dir().iter())
         .filter_map(|dir| std::fs::read_dir(dir).ok())
         .any(|entries| entries.flatten().any(kept))
 }

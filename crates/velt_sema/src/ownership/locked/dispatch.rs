@@ -42,6 +42,8 @@ pub(super) struct Dispatch {
     /// The method each call with closures among its targets runs (`Firer.fire`), which a
     /// message names: an object literal's function has no name of its own.
     shown: FxHashMap<Span, String>,
+    /// The closures made in the bodies resolved, whose captures the summaries ask for.
+    pub(super) made: FxHashSet<DefId>,
 }
 
 impl Dispatch {
@@ -58,7 +60,7 @@ impl Dispatch {
             ..Dispatch::default()
         };
         let Some(from) = from else {
-            for d in cx.fn_defs.iter().copied() {
+            for d in super::program_fns(cx) {
                 out.resolve(cx, &lits, d, &mut |_| {});
             }
             return (None, out);
@@ -101,6 +103,10 @@ impl Dispatch {
                     self.ctors.insert(e.span, (c, this, ty));
                     found(c);
                 }
+                return;
+            }
+            if let E::Closure(c) = &e.kind {
+                self.made.insert(*c);
                 return;
             }
             let E::Call { callee, args } = &e.kind else {

@@ -85,7 +85,7 @@ fn files(disk: &Path, kind: &str) -> Vec<PathBuf> {
 const HELLO: &str = "console.log(\"hi\", new Map([[1, 2]]).size);\n";
 
 /// Errors of every stage of the check, in two functions, one in a call of std.
-const WRONG: &str = r#"import { parse } from "std/encoding/json";
+const WRONG: &str = r#"import { parse } from "velt/encoding/json";
 function a(): number {
   const x: number = "text";
   return missing + x;
@@ -117,10 +117,8 @@ fn a_unit_of_the_same_std_target_and_compiler_serves_a_check_and_no_other_does()
     assert_eq!(files(&disk, "unit").len(), 0);
 
     let made = on
-        .command(
-            &["cache", "std-unit", "--out", &disk.to_string_lossy()],
-            tmp.path(),
-        )
+        .command(&["cache", "warm"], tmp.path())
+        .env("VELT_UNITS", "auto")
         .output()
         .unwrap();
     let said = String::from_utf8_lossy(&made.stderr).into_owned();
@@ -144,7 +142,10 @@ fn a_unit_of_the_same_std_target_and_compiler_serves_a_check_and_no_other_does()
         .output()
         .unwrap();
     let said = String::from_utf8_lossy(&vir.stderr).into_owned();
-    assert!(vir.status.success() && !said.contains("velt-units"), "{said}");
+    assert!(
+        vir.status.success() && !said.contains("velt-units"),
+        "{said}"
+    );
 
     // Another target's std has other modules.
     let other = match cfg!(windows) {
@@ -178,7 +179,7 @@ fn a_unit_of_the_same_std_target_and_compiler_serves_a_check_and_no_other_does()
     let text = std::fs::read_to_string(&edited).unwrap();
     let more = format!("{text}\nexport function added(): number {{\n  return 1;\n}}\n");
     std::fs::write(&edited, more).unwrap();
-    let uses = "import { added } from \"std/path\";\nconsole.log(added());\n";
+    let uses = "import { added } from \"velt/path\";\nconsole.log(added());\n";
     let (served, ok, said) = on.check(uses, &[]);
     assert!(!served && ok, "{said}");
     std::fs::write(&edited, text).unwrap();
@@ -221,4 +222,70 @@ fn a_unit_made_by_another_build_of_the_compiler_serves_none() {
     };
     let (served, ok, said) = on.check(HELLO, &[]);
     assert!(!served && ok, "{said}");
+}
+
+/// `velt cache warm` makes the unit in the build cache, where a check finds it: two at once are
+/// one whole unit, what one that was stopped left behind is never read, and a cache that can't be
+/// written to makes a check whole-program.
+#[test]
+fn the_warm_up_makes_the_unit_in_the_build_cache() {
+    let tmp = test_dir::TestDir::new();
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    std::fs::write(tmp.path().join("main.velt"), HELLO).unwrap();
+    std::fs::create_dir(tmp.path().join("share")).unwrap();
+    // Without warm-up programs: the unit is made first, and only the rest fails.
+    let velt = |args: &[&str], cache: &Path| {
+        let mut cmd = no_window::command(Path::new(env!("CARGO_BIN_EXE_velt")));
+        cmd.args(args)
+            .current_dir(tmp.path())
+            .env("VELT_STD", &std)
+            .env("VELT_SHARE", tmp.path().join("share"))
+            .env("VELT_BUILD_CACHE", cache)
+            .env("VELT_UNITS", "auto")
+            .env("VELT_UNITS_SAY", "1")
+            .env_remove("VELT_UNITS_DISK")
+            .env_remove("VELT_UNITS_MAKE")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        cmd
+    };
+    let check = |cache: &Path| {
+        let out = velt(&["check", "main.velt"], cache).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{said}");
+        said.contains("std's unit loaded from disk")
+    };
+    let cache = tmp.path().join("cache");
+    assert!(!check(&cache), "none made yet");
+    let makers = [0, 1].map(|_| velt(&["cache", "warm"], &cache).spawn().unwrap());
+    for maker in makers {
+        let out = maker.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains("std's unit is on disk"), "{said}");
+    }
+    // Below the cache's layout version.
+    let kept = (std::fs::read_dir(&cache).unwrap().flatten())
+        .map(|e| e.path().join("std-unit/own"))
+        .find(|d| d.is_dir())
+        .expect("the cache's directory of units");
+    let units = files(&kept, "unit");
+    assert_eq!((units.len(), files(&kept, "tmp").len()), (1, 0));
+    assert!(check(&cache));
+
+    // Half a unit under the name it is written under, and no whole one.
+    let whole = std::fs::read(&units[0]).unwrap();
+    std::fs::write(units[0].with_extension("1.tmp"), &whole[..whole.len() / 2]).unwrap();
+    std::fs::remove_file(&units[0]).unwrap();
+    assert!(!check(&cache));
+
+    // The cache's place is a file: nothing can be made there.
+    let none = tmp.path().join("none");
+    std::fs::write(&none, "").unwrap();
+    let out = velt(&["cache", "warm"], &none).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !said.contains("panicked") && !said.contains("is on disk"),
+        "{said}"
+    );
+    assert!(!check(&none));
 }

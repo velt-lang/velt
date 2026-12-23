@@ -31,7 +31,6 @@ pub(crate) mod std_known;
 mod std_load;
 mod std_summary;
 mod units_key;
-pub(crate) use units_key::SHIPPED_KEY as SHIPPED_UNIT_KEY;
 mod units_lowering;
 mod vir_key;
 pub(crate) use debug_runtime::debug_runtime;

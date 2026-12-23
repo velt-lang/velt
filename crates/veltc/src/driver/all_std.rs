@@ -23,31 +23,22 @@ pub(crate) fn auto() -> bool {
     std::env::var_os("VELT_UNITS").is_some_and(|v| v == "auto")
 }
 
-/// The directories that keep std's unit, those of the units made on this machine first:
-/// `VELT_UNITS_DISK` alone when it is set; otherwise the build cache's (none with the cache off),
-/// then the toolchain's ([`SHIPPED`]).
-pub(crate) fn units_dirs() -> Vec<PathBuf> {
+/// The directory that keeps std's unit: `VELT_UNITS_DISK`, or the build cache's (none with the
+/// cache off), where `velt cache warm` makes it.
+pub(crate) fn units_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("VELT_UNITS_DISK") {
-        return vec![PathBuf::from(dir)];
+        return Some(PathBuf::from(dir));
     }
-    let Some(root) = crate::build_cache::root() else {
-        return vec![];
-    };
-    let mut dirs = vec![velt_build_cache::Cache::new(&root, u64::MAX).own_dir("std-unit")];
-    let std = velt_loader::std_root().and_then(|std| std::fs::canonicalize(std).ok());
-    dirs.extend(std.and_then(|std| Some(std.parent()?.join(SHIPPED))));
-    dirs
+    let root = crate::build_cache::root()?;
+    Some(velt_build_cache::Cache::new(&root, u64::MAX).own_dir("std-unit"))
 }
-
-/// Where a toolchain carries std's unit (`velt cache std-unit`), below its prefix.
-const SHIPPED: &str = "lib/std-unit";
 
 /// The scope of a `velt check` with [`auto`]: by units when a unit of std is on disk, which
 /// [`load`] or the check may still refuse for the whole-program check `scope` is (another std,
 /// target or compiler, a damaged file, a program that shapes std). It never makes one: `velt
 /// cache warm` does. Whichever check runs, it says the same.
 pub(crate) fn auto_units(scope: CheckScope) -> CheckScope {
-    velt_sema::units_auto(units_dirs());
+    velt_sema::units_auto(units_dir());
     if !velt_sema::units_kept_any() {
         return scope;
     }
@@ -110,8 +101,7 @@ pub(crate) fn for_units(
 
 /// Does this check make std's unit when none on disk serves it (`VELT_UNITS_MAKE`), checking std
 /// whole with the program and keeping the unit for the next check? Without it such a check is a
-/// whole-program check ([`CheckScope::whole`]): std's unit is made by `velt cache warm`, or ships
-/// with the toolchain.
+/// whole-program check ([`CheckScope::whole`]): std's unit is made by `velt cache warm`.
 pub(crate) fn making() -> bool {
     !auto() && std::env::var_os("VELT_UNITS_MAKE").is_some_and(|v| v != "0")
 }

@@ -353,7 +353,7 @@ impl FnCx<'_, '_> {
 
     /// Does a class extend class `c`?
     fn extended(&self, c: DefId) -> bool {
-        (0..self.cx.info.len() as u32).map(DefId).any(|d| {
+        (self.cx.adt_defs().iter().copied()).any(|d| {
             self.cx
                 .adt(d)
                 .and_then(|a| a.base)

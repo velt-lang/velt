@@ -19,8 +19,7 @@
 //! whose cache goes with the runner, and when `$VELT_CACHE_WARM` is `off`.
 //!
 //! With `VELT_UNITS` and `VELT_UNITS_DISK` set, or with `VELT_UNITS=auto` (in the build cache), it
-//! first makes std's unit on disk for the std it
-//! finds (velt_sema `units`, #2943), which a check by units that finds none doesn't make: it is a
+//! first makes std's unit on disk for the std it finds (velt_sema `units`, #2943), which a check by units that finds none doesn't make: it is a
 //! whole-program check instead (`all_std::making`). Made whether or not the build cache is warm:
 //! an edit of std needs a unit of its own.
 
@@ -36,7 +35,10 @@ pub fn warm_command(background: bool) -> Result<(), String> {
         return Ok(());
     }
     if !background {
-        make_std_unit()?;
+        // Without it checks are whole-program, as before: no reason to warm nothing else.
+        if let Err(e) = make_std_unit() {
+            eprintln!("velt: {e}");
+        }
     }
     let Some(root) = crate::build_cache::root() else {
         eprintln!("velt: the build cache is off ($VELT_BUILD_CACHE): nothing to warm");
@@ -279,7 +281,7 @@ fn make_std_unit() -> Result<(), String> {
     if disk.is_none() && !all_std::auto() {
         return Ok(());
     }
-    let Some(dir) = all_std::units_dirs().into_iter().next() else {
+    let Some(dir) = all_std::units_dir() else {
         return Ok(());
     };
     if disk.is_none() {
@@ -288,7 +290,7 @@ fn make_std_unit() -> Result<(), String> {
             let _ = cache.own_dir_for_write("std-unit");
         }
     }
-    std_unit(&dir, false)?;
+    std_unit(&dir)?;
     if disk.is_none() {
         keep_newest_units(&dir);
     }
@@ -319,17 +321,10 @@ fn keep_newest_units(dir: &Path) {
     }
 }
 
-/// `velt cache std-unit --out <dir>`: std's unit for its version, this machine's target and the
-/// std this `velt` finds, in `<dir>` (velt_sema `units::disk`).
-pub fn std_unit_command(out: &Path) -> Result<(), String> {
-    std_unit(out, true)
-}
-
 /// Make std's unit in `disk`: a check by units of a
 /// program that shapes nothing of std's unit (`units::disk::shaped_by_program`), allowed to make
-/// it (`VELT_UNITS_MAKE`). A unit there already serves the check, which then makes nothing. With
-/// `shipped`, under the key of a toolchain's unit (`units_key::SHIPPED_KEY`).
-fn std_unit(disk: &Path, shipped: bool) -> Result<(), String> {
+/// it (`VELT_UNITS_MAKE`). A unit there already serves the check, which then makes nothing.
+fn std_unit(disk: &Path) -> Result<(), String> {
     // The program, in a directory of this run's beside the units.
     let dir = disk.join(format!("warm-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create `{}`: {e}", dir.display()))?;
@@ -338,11 +333,7 @@ fn std_unit(disk: &Path, shipped: bool) -> Result<(), String> {
         .map_err(|e| format!("cannot write `{}`: {e}", program.display()))?;
     let exe = std::env::current_exe().map_err(|e| format!("cannot find this velt: {e}"))?;
     let started = std::time::Instant::now();
-    let mut check = Command::new(exe);
-    if shipped {
-        check.env(crate::driver::SHIPPED_UNIT_KEY, "1");
-    }
-    let made = check
+    let made = Command::new(exe)
         .arg("check")
         .arg(&program)
         .env("VELT_UNITS", "2")

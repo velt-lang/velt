@@ -90,12 +90,13 @@ frozen.
 
 `VELT_UNITS=auto` is for `velt check` alone (builds stay whole-program): it checks by units where
 a unit of std kept on disk serves the program, and as a whole program otherwise, with the same
-answer and without a word about it (`VELT_UNITS_SAY=1` says which). The unit is the build cache's
-(`velt cache warm` with `VELT_UNITS=auto` makes it) or the toolchain's (`lib/std-unit`, made by
-`velt cache std-unit` when a release is packaged); `VELT_UNITS_DISK` names another directory. A
-check never makes one. Its key has the contents of every std file, the build's conditions, what
-the source scans found and the unit's format, with the compiler's executable for a unit made on
-this machine and its version line for the toolchain's; a file that fails its checksum is none.
+answer and without a word about it (`VELT_UNITS_SAY=1` says which). The unit is made on the
+user's machine, by `velt cache warm`, which the installers start in the background; no release
+carries one. It is in the build cache (`std-unit/`, the newest three), or in `VELT_UNITS_DISK`. A
+check never makes one and never waits for one. Its key has the compiler's executable, the contents
+of every std file, the build's conditions, what the source scans found and the unit's format, so
+an upgrade makes its own; it is written beside its place and renamed there, and a file that fails
+its checksum is none.
 
 A check that nothing lowers decodes few of std's bodies, so a small program costs about what it
 does whole: a pass that looks for a rare thing in every body asks the unit instead, whose own

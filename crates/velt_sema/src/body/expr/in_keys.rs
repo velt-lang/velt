@@ -261,7 +261,7 @@ impl FnCx<'_, '_> {
         let TyKind::Dyn(i, _) = self.cx.ty.kind(t).clone() else {
             return None;
         };
-        for d in (0..self.cx.info.len() as u32).map(DefId) {
+        for d in (self.cx.unit_base..self.cx.info.len() as u32).map(DefId) {
             if let Some(x) = self.cx.iface(d) {
                 if d == i || self.cx.scopes[x.module].is_std {
                     continue;
@@ -297,7 +297,7 @@ impl FnCx<'_, '_> {
         let classes: Vec<DefId> = match self.cx.ty.kind(t).clone() {
             TyKind::Adt(..) => self.class_subclasses(t).unwrap_or_default(),
             TyKind::Dyn(i, _) => {
-                let user_classes: Vec<DefId> = (0..self.cx.info.len() as u32)
+                let user_classes: Vec<DefId> = (self.cx.unit_base..self.cx.info.len() as u32)
                     .map(DefId)
                     .filter(|&d| {
                         self.cx.adt(d).is_some_and(|a| {

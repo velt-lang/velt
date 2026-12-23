@@ -1,6 +1,6 @@
 //! std's unit kept on disk between processes (`VELT_UNITS=2` with `VELT_UNITS_DISK=<dir>`, or
-//! `VELT_UNITS=auto` with the directories of `super::at`, #2943): a check whose driver gives a key of the compiler and std's sources
-//! (`CheckOptions::std_key`) loads std's unit from `<dir>` instead of checking std, and saves the
+//! `VELT_UNITS=auto` with the directory of `super::at`, #2943): a check whose driver gives a key
+//! of the compiler and std's sources (`CheckOptions::std_key`) loads std's unit from `<dir>` instead of checking std, and saves the
 //! unit its std's stage made there when there was none. The key is the driver's with what std's
 //! stage takes of the program: the options it reads and the four flags of the source scans
 //! (`Found`), and the encoding's format. A unit that does not decode (another format, damaged
@@ -21,7 +21,7 @@ pub(crate) fn path(opts: CheckOptions, found: [bool; 4]) -> Option<PathBuf> {
     std::hash::Hash::hash(&(std_key, opts.eager_std, opts.jit, found), &mut h);
     std::hash::Hash::hash(codec::FORMAT.as_slice(), &mut h);
     let key = std::hash::Hasher::finish(&h);
-    super::at::find(&format!("{key:016x}.unit"))
+    super::at::path(&format!("{key:016x}.unit"))
 }
 
 /// Can the program change what std's stage makes of std's modules? Then its check neither loads
@@ -50,7 +50,7 @@ pub(crate) fn shaped_by_program(
 ) -> bool {
     let why = shaped_why(modules, brands, global_namespaces, facts);
     if let Some(why) = why {
-        if !super::at::dirs().is_empty() {
+        if super::at::dir().is_some() {
             units_say(format_args!(
                 "std's unit not kept on disk: the program {why}"
             ));
@@ -72,7 +72,7 @@ pub(crate) fn shapes_std(
 /// not served to this program, nor kept from its check ([`shaped_by_program`]).
 pub(crate) fn direct_writes_differ(cx: &Ctx, brands: &crate::defined_props::Brands) -> bool {
     let differ = cx.unit_sums.reads_direct_writes && !brands.direct.is_empty();
-    if differ && !super::at::dirs().is_empty() {
+    if differ && super::at::dir().is_some() {
         units_say(format_args!(
             "std's unit not kept on disk: std's check read the program's direct writes"
         ));

@@ -2,10 +2,6 @@
 
 use super::{loader, CheckScope, Session};
 
-/// Set by `velt cache std-unit` for the check that makes the unit a toolchain carries: its key is
-/// of the compiler's version alone.
-pub(crate) const SHIPPED_KEY: &str = "VELT_UNITS_SHIPPED_KEY";
-
 /// With std checked as a unit of its own (`VELT_UNITS=2`) and kept on disk (`VELT_UNITS_DISK`),
 /// the key of this compiler, the build's conditions and std's sources that std's unit and the
 /// facts with it are kept under (velt_sema `units::disk`): a build for another target has other
@@ -35,6 +31,7 @@ pub(super) fn units_std_key(
         None => HashMemo::in_dir(None),
     };
     let mut h = velt_build_cache::KeyHasher::new();
+    h.part(&crate::build_cache::compiler_identity().0);
     let conditions = loaded.state.conditions();
     h.part(&conditions.len().to_le_bytes());
     for condition in conditions {
@@ -65,29 +62,8 @@ pub(super) fn units_std_key(
         eprintln!("velt-units: key read {} std files", memo.read);
     }
     memo.save();
-    let sources = h.finish();
-    // The unit this compiler made, else the one its toolchain carries (`velt cache std-unit`),
-    // which is its version's: an install may change the executable's time, which the compiler's
-    // own identity has.
-    let of = |compiler: velt_build_cache::Key| {
-        let mut h = velt_build_cache::KeyHasher::new();
-        h.part(&compiler.0);
-        h.part(&sources.0);
-        Some(u64::from_le_bytes(h.finish().0[..8].try_into().ok()?))
-    };
-    let shipped = of(crate::build_cache::version_identity())?;
-    let key = match std::env::var_os(SHIPPED_KEY) {
-        Some(_) => shipped,
-        None => {
-            let own = of(crate::build_cache::compiler_identity())?;
-            let toolchain = !velt_sema::units_kept(own) && velt_sema::units_kept(shipped);
-            if toolchain {
-                shipped
-            } else {
-                own
-            }
-        }
-    };
+    let key = h.finish().0;
+    let key = u64::from_le_bytes(key[..8].try_into().ok()?);
     sess.units_key = Some(key);
     Some(key)
 }
@@ -114,9 +90,9 @@ struct HashMemo {
 const HASH_MEMO: &str = "std-file-hashes";
 
 impl HashMemo {
-    /// The memo beside the units made on this machine (`all_std::units_dirs`).
+    /// The memo beside std's unit (`all_std::units_dir`).
     fn open() -> HashMemo {
-        HashMemo::in_dir(super::all_std::units_dirs().into_iter().next())
+        HashMemo::in_dir(super::all_std::units_dir())
     }
 
     /// The memo in directory `dir`; with none, one that keeps nothing.
