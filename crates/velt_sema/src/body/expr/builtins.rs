@@ -259,6 +259,9 @@ impl FnCx<'_, '_> {
             if let Some(h) = self.promise_all_tuple(&prop.name, args, exp, span) {
                 return Some(h);
             }
+            if let Some(h) = self.promise_all_of_tuple(&prop.name, args, exp, span) {
+                return Some(h);
+            }
             if let Some(h) = self.promise_all_values(&prop.name, args, exp, span) {
                 return Some(h);
             }

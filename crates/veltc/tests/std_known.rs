@@ -323,9 +323,9 @@ fn diagnostics(t: &Toolchain, files: &[(&Path, &str)], of: &Path) -> String {
     shown
 }
 
-/// The goldens a check with the table first got wrong while it was made (what a callback of the
-/// program throws, a class it extends, a promise it settles, C code that calls back, a proxy),
-/// and every so many others.
+/// The goldens a check with the table got wrong, while it was made (what a callback of the program
+/// throws, a class it extends, a promise it settles, C code that calls back, a proxy) or since (a
+/// std class's `clone()`), and every so many others.
 fn sample(all: &[PathBuf]) -> Vec<PathBuf> {
     let every = |p: &PathBuf| {
         let rel = p.to_string_lossy().replace('\\', "/");
@@ -354,6 +354,7 @@ const KNOWN_HARD: &[&str] = &[
     "lang/errors/object_copies_keys.velt",
     "lang/errors/rwlock_read_probe_m10.velt",
     "lang/errors/shared_fn_changes_buffer_view.velt",
+    "std/http_server/handler_bigint_capture.velt",
 ];
 
 /// Every golden program, below `tests/golden`.

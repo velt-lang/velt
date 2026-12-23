@@ -77,7 +77,8 @@ impl FnLower<'_, '_> {
     /// the current block left in the proxy's arm, with the `Proxy` object's data pointer and
     /// type and the other arm's block. `None` (no code) in a program without proxies.
     fn view_proxy(&mut self, r: &Place, rty: TyId) -> Option<(Local, TyId, BlockId)> {
-        let (Some(sty), Some(_)) = (self.cx.view_source_ty(), self.cx.boxing.proxy_class) else {
+        let (Some(sty), Some(_)) = (self.cx.view_source_ty(), self.cx.boxing.proxy_class.get())
+        else {
             return None;
         };
         let target = self.view_target(r, rty, sty);

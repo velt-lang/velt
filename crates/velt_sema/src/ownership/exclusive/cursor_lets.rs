@@ -111,6 +111,9 @@ pub(super) fn mark(cx: &Ctx, disposes: &Disposes, f: &mut FnDef) {
 /// runs no code of the program (another reference may lead to the same place):
 /// what they point to stays where it is, so lowering needs no share of it even when the place is
 /// reached through a counted object or array, which other references could change.
+/// The same for the names a pattern binds (`const { a, b: [c] } = CFG`, `for (const { a } of xs)`),
+/// strings and arrays too, where the rest of the block or the body of the loop writes nothing they
+/// may refer to.
 fn borrowed_consts(cx: &Ctx, disposes: &Disposes, f: &mut FnDef) {
     struct Consts<'a, 'm>(&'a Ctx<'m>, Vec<LocalId>, &'a Disposes);
     impl Consts<'_, '_> {
@@ -119,13 +122,21 @@ fn borrowed_consts(cx: &Ctx, disposes: &Disposes, f: &mut FnDef) {
                 let S::LetPat { pat, .. } = &s.kind else {
                     continue;
                 };
-                let PatKind::Binding(l, UseMode::Borrow) = pat.kind else {
-                    continue;
+                let mut names = vec![];
+                let mut k = match pat.kind {
+                    PatKind::Binding(l, UseMode::Borrow) if class_like(self.0, pat.ty) => {
+                        names.push(l);
+                        Keeps::new(self.0, self.2, true)
+                    }
+                    PatKind::Binding(..) => continue,
+                    _ => {
+                        borrowed_names(pat, &mut names);
+                        Keeps::places(self.0, self.2)
+                    }
                 };
-                if !class_like(self.0, pat.ty) {
+                if names.is_empty() {
                     continue;
                 }
-                let mut k = Keeps::new(self.0, self.2, true);
                 for r in &b.stmts[i + 1..] {
                     visit_ref::stmt(r, &mut k);
                 }
@@ -133,7 +144,7 @@ fn borrowed_consts(cx: &Ctx, disposes: &Disposes, f: &mut FnDef) {
                     visit_ref::expr(v, &mut k);
                 }
                 if k.ok {
-                    self.1.push(l);
+                    self.1.extend(names);
                 }
             }
         }
@@ -147,7 +158,21 @@ fn borrowed_consts(cx: &Ctx, disposes: &Disposes, f: &mut FnDef) {
                         self.scan(b);
                     }
                 }
-                S::While { body, .. } | S::ForOf { body, .. } | S::Block(body) => self.scan(body),
+                S::ForOf { binding, body, .. } => {
+                    let mut names = vec![];
+                    if !matches!(binding.kind, PatKind::Binding(..)) {
+                        borrowed_names(binding, &mut names);
+                    }
+                    if !names.is_empty() {
+                        let mut k = Keeps::places(self.0, self.2);
+                        visit_ref::block(body, &mut k);
+                        if k.ok {
+                            self.1.extend(names);
+                        }
+                    }
+                    self.scan(body);
+                }
+                S::While { body, .. } | S::Block(body) => self.scan(body),
                 S::Try {
                     body,
                     catch,
@@ -176,7 +201,20 @@ fn borrowed_consts(cx: &Ctx, disposes: &Disposes, f: &mut FnDef) {
     visit_ref::block(&f.body.block, &mut c);
     for l in c.1 {
         let ld = &mut f.body.locals[l.0 as usize];
-        ld.cursor = !ld.boxed && !ld.weak;
+        ld.cursor = !ld.boxed && !ld.weak && !ld.mutable;
+    }
+}
+
+/// The names `p` binds by reference.
+fn borrowed_names(p: &Pat, out: &mut Vec<LocalId>) {
+    match &p.kind {
+        PatKind::Binding(l, UseMode::Borrow) => out.push(*l),
+        PatKind::Adt { fields } => fields.iter().for_each(|(_, q)| borrowed_names(q, out)),
+        PatKind::Array { elems: ps, .. } | PatKind::Tuple(ps) => {
+            ps.iter().for_each(|q| borrowed_names(q, out))
+        }
+        PatKind::Some(q) => borrowed_names(q, out),
+        _ => {}
     }
 }
 

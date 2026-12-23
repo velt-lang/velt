@@ -1,0 +1,21 @@
+object old | old item,second item | old part | old part tag
+renamed old | old item,second item
+let old | old item,second item
+let other | 
+nested old part | old part tag | row | other row | second
+defaults maybe | old | none
+rest old | old item,second item | old part | old item | second item
+array item | row
+shortened old item | second item
+pushed old item,second item,replaced,last | new tag,replaced,last
+literal old | old item | deep
+module let new | old item,second item
+arrow old
+loop old | old item
+loop new | new item
+for of new | new tag
+same array b,second item,a | b,second item,a
+method old item,second item
+generator old | old item,second item
+module level old | old item,second item | item
+async old | old part
