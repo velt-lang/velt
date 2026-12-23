@@ -90,6 +90,7 @@ mod late_consts;
 pub(crate) mod lazy_std;
 pub(crate) mod literal_hosts;
 pub(crate) mod literal_locals;
+mod local_kind;
 mod lock_copy;
 pub(crate) mod number_reads;
 mod type_guards;
@@ -171,6 +172,7 @@ pub(crate) use driver::{
 pub(crate) use expr::REPORTED;
 pub(crate) use frame::Frame;
 pub(crate) use generated_bodies::check_generated;
+pub(crate) use local_kind::LocalKind;
 pub(crate) use once_errors::field_defaults;
 pub(crate) use pattern_defaults::UNDEFINED_OR;
 pub(crate) use scopes::{Adopted, CaptureCx, LoopCx, Scope, ADOPT_LABEL};
@@ -181,25 +183,6 @@ pub(crate) enum Want {
     Move,
     Borrow,
     BorrowMut,
-}
-
-/// Role of a local in its function (drives mutability and move-out rules).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LocalKind {
-    Let,
-    Const,
-    /// `using` / `await using`: a `const` that stays in place until the end of its block (it
-    /// cannot be moved out; `crate::moves`).
-    Using,
-    Param,
-    This,
-    Temp,
-    /// Pattern binding of a `match` arm or destructuring `let` (binding mode is inferred).
-    Bind,
-    /// `for...of` element binding (borrows the element).
-    Elem,
-    /// A captured variable inside a closure body.
-    Capture,
 }
 
 /// What an `undefined` would be given for (`FnCx::optional_slots`).
@@ -347,6 +330,10 @@ pub(crate) struct FnCx<'a, 'm> {
     /// Node's `TypeError` (`expr::catch_any`): decided once, not once per trial check of an
     /// enclosing `catch` body (exponential in their nesting).
     pub catch_choices: FxHashMap<(Span, Vec<NamedLocal>), bool>,
+    /// What a `throw e` of such a `catch`, at its span, counts as thrown (`keep_rethrown`), and
+    /// the spans of those found.
+    pub rethrow_types: FxHashMap<Span, TyId>,
+    pub rethrow_spans: rustc_hash::FxHashSet<Span>,
     /// The spans of the typed proxy field reads and writes counted as throwing their trap's
     /// error (`expr::proxy_field_errors`): a `catch` taking Node's `TypeError` doesn't weigh
     /// them (`expr::catch_any`), as they are never a compile error.
@@ -654,6 +641,8 @@ impl<'a, 'm> FnCx<'a, 'm> {
             concat_trials: 0,
             concat_marks: Default::default(),
             catch_choices: FxHashMap::default(),
+            rethrow_types: FxHashMap::default(),
+            rethrow_spans: Default::default(),
             proxy_field_spans: Default::default(),
             differing: Default::default(),
             arrow_scans: Default::default(),

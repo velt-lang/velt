@@ -46,7 +46,8 @@ impl Builder<'_, '_> {
     pub(super) fn binary(&mut self, op: hir::BinOp, a: Val, b: Val, span: Span) -> R<Val> {
         use hir::BinOp as B;
         match (op, a.ty) {
-            (B::Pow, _) => return Err(self.refuse("uses `**`", span)),
+            (B::Pow, Ty::F32) => return self.power(a, b, span),
+            (B::Pow, _) => return Err(self.refuse("uses `**` on whole numbers", span)),
             // Shifted without its sign, the result taken as before.
             (B::UShr, Ty::I32) => {
                 let bits = self.convert(Ty::U32, a, span)?;
@@ -180,6 +181,7 @@ impl Builder<'_, '_> {
             },
             Expr::Convert(ty, _) | Expr::Bits(ty, _) => *ty,
             Expr::Select(xs) => self.expr_ty(&xs[1]),
+            Expr::Builtin(..) => Ty::F32,
             Expr::Call(f, _) => self.program.funcs[f.0].ret.unwrap_or(Ty::Bool),
         }
     }
