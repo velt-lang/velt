@@ -1,0 +1,66 @@
+// check: no leaks
+// A member several parts of an intersection have, or the bound of its type parameter, has the
+// intersection of their types, whatever their order; and an object made of a spread with the
+// member set again is its part's type. Expected output: Node's.
+function a<P>(x: P & { extra?: string } & { extra: string }): string {
+  return x.extra;
+}
+
+console.log(a<{ a: number }>({ a: 1, extra: "r" + 1 }));
+
+function b<P extends { extra: string }>(p: P & { extra?: string }): string {
+  return p.extra;
+}
+
+console.log(b<{ extra: string }>({ extra: "gg" }));
+
+function c<P>(x: P & { v: string | number } & { v: string | boolean }): string {
+  return x.v;
+}
+
+console.log(c<{ a: number }>({ a: 1, v: "both" }));
+
+function d<P extends { size: number }>(p: P & { extra?: string }): number {
+  return p.size;
+}
+
+console.log(d<{ size: number }>({ size: 4 }));
+
+function e<P>(x: P & { extra?: string } & { extra: string }): void {
+  x.extra = "set";
+}
+
+const held = { a: 1, extra: "r" };
+e<{ a: number }>(held);
+console.log(held.extra);
+type Q = { v?: string };
+
+function take(q: Q): string {
+  return ("v" in q) + ":" + (q.v ?? "none");
+}
+
+function spread<P>(p: P & Q): string {
+  return take({ ...p, v: p.v });
+}
+
+console.log(
+  spread<{ v: string }>({ v: "ab" + 1 }),
+  spread<{ v?: string }>({}),
+  spread<{ v?: string }>({ v: "q" }),
+);
+
+function bump<P extends { w: number }>(p: P & { w?: number; z?: string }): number {
+  p.w = 4;
+  p.w += 1;
+  return p.w;
+}
+
+const box: { w: number; z?: string } = { w: 1 };
+console.log(bump<{ w: number; z?: string }>(box), box.w);
+
+function width<P extends { w: number }>(p: P & { w?: number }): number {
+  const { w = 9 } = p;
+  return w;
+}
+
+console.log(width<{ w: number }>({ w: 2 }));

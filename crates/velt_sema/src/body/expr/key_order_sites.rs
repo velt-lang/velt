@@ -150,22 +150,40 @@ impl FnCx<'_, '_> {
     /// is each object's own when a source's is), and the same for the literal at `span`, from
     /// which lowering builds the word of an object that carries its own. A key an earlier source
     /// may lack and a later part adds goes where it is first present: the type's objects then
-    /// each carry their own order (an `OPTIONAL_WRITE` entry).
-    pub(super) fn note_spread_plan(&mut self, ty: TyId, plan: &[PlanItem], span: Span) {
-        use crate::key_order::{OPTIONAL_WRITE, PLAN_SOURCE, SPREAD_PLAN};
+    /// each carry their own order (an `OPTIONAL_WRITE` entry). Returns the variables the plan
+    /// reads, which it names by their index: the literal keeps them (`SpreadLit::sources`).
+    pub(super) fn note_spread_plan(
+        &mut self,
+        ty: TyId,
+        plan: &[PlanItem],
+        span: Span,
+    ) -> Vec<hir::LocalId> {
+        use crate::key_order::{NO_LOCAL, OPTIONAL_WRITE, PLAN_SOURCE, SPREAD_PLAN, STEP_INDEX};
+        let mut sources: Vec<hir::LocalId> = vec![];
         if self.in_generated_code() {
-            return;
+            return sources;
         }
         let TyKind::Adt(r, _) = self.cx.ty.kind(ty) else {
-            return;
+            return sources;
         };
         let r = *r;
         let Some(fields) = self.cx.adt(r).map(|a| a.fields.clone()) else {
-            return;
+            return sources;
         };
         if fields.len() < 2 || self.cx.adt(r).is_some_and(|a| a.kind == AdtKind::Class) {
-            return;
+            return sources;
         }
+        let mut source = |local: u32| -> u32 {
+            if local == NO_LOCAL {
+                return NO_LOCAL;
+            }
+            let l = hir::LocalId(local);
+            let i = sources.iter().position(|s| *s == l).unwrap_or_else(|| {
+                sources.push(l);
+                sources.len() - 1
+            });
+            i as u32
+        };
         let at = |name: &str| fields.iter().position(|f| f.name == name).map(|i| i as u32);
         let mut out = vec![SPREAD_PLAN];
         // The keys added so far, and those an earlier source may lack.
@@ -198,8 +216,10 @@ impl FnCx<'_, '_> {
                         added.push(n);
                     }
                     if !pairs.is_empty() {
-                        out.extend([PLAN_SOURCE, d.0, src.local, src.path.len() as u32]);
-                        out.extend(src.path.iter().flatten());
+                        out.extend([PLAN_SOURCE, d.0, source(src.local), src.path.len() as u32]);
+                        for &[t, i] in &src.path {
+                            out.extend([t, if t == STEP_INDEX { source(i) } else { i }]);
+                        }
                         out.extend([pairs.len() as u32 / 2]);
                         out.extend(pairs);
                     }
@@ -211,6 +231,7 @@ impl FnCx<'_, '_> {
         if varies {
             self.cx.key_orders.push((r, OPTIONAL_WRITE.to_vec()));
         }
+        sources
     }
 
     /// An assignment of an optional field of a struct or object type (`b.p = 2`, a `delete`):

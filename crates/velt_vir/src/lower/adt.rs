@@ -10,13 +10,14 @@ use crate::vir::{Const, Operand, Place, Proj, Rvalue, Stmt, Ty};
 
 impl FnLower<'_, '_> {
     /// `at`: the literal's span, which `hir::Program::literal_orders` gives the order it writes
-    /// its keys in by (key_order_word.rs).
+    /// its keys in by (key_order_word.rs), and its `SpreadLit::sources`, which a spread's plan reads.
     pub(super) fn adt_lit(
         &mut self,
         ty: TyId,
         fields: &[hir::Expr],
-        at: Option<velt_common::Span>,
+        at: Option<(velt_common::Span, &[hir::LocalId])>,
     ) -> Operand {
+        let (at, sources) = at.map_or((None, &[][..]), |(at, s)| (Some(at), s));
         let ty = self.sub(ty);
         if self.cx.is_class(ty) {
             let obj = self.alloc_object(ty);
@@ -47,7 +48,7 @@ impl FnLower<'_, '_> {
         let plan = at
             .and_then(|at| self.cx.spread_plan(at))
             .filter(|_| self.cx.order_slot(ty).is_some());
-        let spread = plan.map(|p| self.spread_word(&p, fields, ty));
+        let spread = plan.map(|p| self.spread_word((&p, sources), fields, ty));
         // A `presence` field given `FieldAbsent` is `null` with its flag clear; any other value
         // sets the flag (the flags are stored after the fields, `Cx::presence_slot`).
         let mut ops = match self.unread_set_fn(ty) {
