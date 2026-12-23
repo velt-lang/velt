@@ -15,6 +15,9 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> hir::Expr {
+        if let Some(h) = self.cast_null_value(expr, ty, span) {
+            return h;
+        }
         let outer = self.cx.objects.never_made.operand_keeps.take();
         let h = self.cast_value(expr, ty, want, span);
         // A cast to the program's interface that may make a value of it (`crate::never_made`):
@@ -43,7 +46,7 @@ impl FnCx<'_, '_> {
         if symbol_cast == Some(super::symbol_record::SymbolCast::Checked) {
             // The record a dynamic value holds, checked to be that value itself.
             return self.operand_once(expr, span, |cx, v| {
-                let h = cx.type_assertion(v, target, want, span);
+                let h = cx.type_assertion(v, (target, ty), want, span);
                 let source = v.clone();
                 cx.record_call(h, velt_common::std_key!(record_symbol_bag), &[source], span)
             });
@@ -68,8 +71,9 @@ impl FnCx<'_, '_> {
                 return h;
             }
             // Read (and cleared) by `type_assertion` before it checks `expr`.
+            let target = self.open_element_errors(expr, ty, target);
             self.open_promise_cast = super::any_promise_cast::rejects_anything(ty);
-            return self.type_assertion(expr, target, want, span);
+            return self.type_assertion(expr, (target, ty), want, span);
         }
         // An integer literal cast to an integer type is an exact integer first, so the cast
         // wraps it: `300 as u8` is `44`, `-1 as u8` is `255`.
@@ -78,7 +82,7 @@ impl FnCx<'_, '_> {
         // `u as number` of a union holding a `number` (`string | number`), which TypeScript
         // allows: the member, checked at run time as the other members' assertions are.
         // A `string | number | undefined`'s present value first, as `x!` reads it.
-        let core = self.cx.ty.opt_payload(inner.ty).unwrap_or(inner.ty);
+        let core = self.cx.ty.core(inner.ty).unwrap_or(inner.ty);
         let inner = match self.cx.union_members(core) {
             Some(ms) if ms.contains(&target) => {
                 let inner = match core == inner.ty {
@@ -113,7 +117,7 @@ impl FnCx<'_, '_> {
         }
         let scalar =
             |t: &crate::types::Types, p| t.is_numeric(p) || t.is_storage_float(p) || p == t.bool_;
-        let inner = match self.cx.ty.opt_payload(inner.ty) {
+        let inner = match self.cx.ty.core(inner.ty) {
             Some(p) if scalar(&self.cx.ty, p) && !self.cx.ty.has_error(inner.ty) => {
                 self.asserted_present(inner, span)
             }
@@ -195,7 +199,7 @@ impl FnCx<'_, '_> {
     fn type_assertion(
         &mut self,
         expr: &ast::Expr,
-        target: TyId,
+        (target, written): (TyId, &ast::TypeExpr),
         want: Want,
         span: Span,
     ) -> hir::Expr {
@@ -278,7 +282,19 @@ impl FnCx<'_, '_> {
         };
         // A cast the program tests for a nothing keeps the option (`kept_casts`).
         let kept = self.kept_option_cast(&inner, target, span);
-        let h = match kept.map_or_else(|| self.assert_value(inner, target, span), Ok) {
+        // A function value stored as the type written: what it throws that type doesn't say goes
+        // where it is written, as for a variable of that type (`throws::fn_flows`).
+        let site = match self.cx.ty.kind(target) {
+            TyKind::FnPtr { .. } => (self.cx.site_in(written.span, target)).or(Some(written.span)),
+            _ => None,
+        };
+        if site.is_some() {
+            self.flow_into(&inner, site);
+        }
+        let outer = self.set_target(site);
+        let asserted = kept.map_or_else(|| self.assert_value(inner, target, span), Ok);
+        self.set_target(outer);
+        let h = match asserted {
             Ok(h) => h,
             Err(h) => (self.present_cast(h, target, span))
                 .or_else(|h| self.related_iface_cast(h, target, span))
@@ -342,6 +358,7 @@ impl FnCx<'_, '_> {
             .or_else(|h| self.generic_assertion(h, target))
             .or_else(|h| self.comparable_cast(h, target, span))
             .or_else(|h| self.generic_fixed_assertion(h, target))
+            .or_else(|h| self.nothing_assertion(h, target, span))
     }
 
     /// `x as UserId`: brands a value of the brand's primitive `base` (or one that converts to

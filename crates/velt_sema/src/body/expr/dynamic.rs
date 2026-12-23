@@ -540,7 +540,12 @@ impl FnCx<'_, '_> {
             None => None,
         };
         if let Some(members) = members {
-            return self.dynamic_to_members(h, exp, members);
+            // Not in a union with a float member, which holds the number.
+            let keep = self.f.keep_ints && self.integer_or_null(exp);
+            let outer = std::mem::replace(&mut self.f.keep_ints, keep);
+            let v = self.dynamic_to_members(h, exp, members);
+            self.f.keep_ints = outer;
+            return v;
         }
         if let Some(def) = self.plain_enum(exp) {
             return self.dynamic_to_enum(h, def, exp);
@@ -577,7 +582,28 @@ impl FnCx<'_, '_> {
         self.note_fn_views(exp, span);
         self.cx.note_dyn_object_target(exp);
         let h = self.share_if_place(h);
-        self.intrinsic(Intrinsic::AnyTo, vec![h], exp, span)
+        self.any_to_kept(h, exp, span)
+    }
+
+    /// `AnyTo` the type `t` of the owned `h`: where a number is kept or stops (`Frame::keep_ints`)
+    /// and `t` is an integer type, with the literal `true`.
+    fn any_to_kept(&mut self, h: hir::Expr, t: TyId, span: Span) -> hir::Expr {
+        let mut args = vec![h];
+        if self.f.keep_ints && self.integer_or_null(t) {
+            let b = self.cx.ty.bool_;
+            args.push(self.mk(H::Lit(hir::Lit::Bool(true)), b, span));
+        }
+        self.intrinsic(Intrinsic::AnyTo, args, t, span)
+    }
+
+    /// Is `t` an integer type, a union a number becomes an integer in (`i32 | string`), or
+    /// one of these or-null?
+    fn integer_or_null(&mut self, t: TyId) -> bool {
+        let t = self.cx.ty.opt_payload(t).unwrap_or(t);
+        let int = |s: &Self, t: TyId| matches!(s.cx.ty.kind(t), TyKind::Int(_));
+        let float = |s: &Self, t: TyId| matches!(s.cx.ty.kind(t), TyKind::Float(_));
+        let members = self.cx.union_members(t).unwrap_or_else(|| vec![t]);
+        members.iter().any(|m| int(self, *m)) && !members.iter().any(|m| float(self, *m))
     }
 
     /// A variable keeps its value: a conversion out of it takes a share of it, reading the
@@ -606,7 +632,7 @@ impl FnCx<'_, '_> {
 
     /// The test that the dynamic value `x` holds a `m`, and `owned` (the same value, owned) as
     /// `m`.
-    pub(super) fn member_test_on(
+    pub(in crate::body) fn member_test_on(
         &mut self,
         x: hir::Expr,
         owned: hir::Expr,
@@ -667,6 +693,10 @@ impl FnCx<'_, '_> {
                 let x = read(self);
                 self.intrinsic(Intrinsic::AnyIsPromise, vec![x], b, span)
             }
+            _ if self.cx.class_of(m).is_none() => {
+                let x = read(self);
+                self.struct_test(x, m, span)?
+            }
             _ => {
                 let (class, _) = self.cx.class_of(m)?;
                 let arms = vec![
@@ -688,7 +718,7 @@ impl FnCx<'_, '_> {
                 self.mk(kind, b, span)
             }
         };
-        let value = self.intrinsic(Intrinsic::AnyTo, vec![owned], m, span);
+        let value = self.any_to_kept(owned, m, span);
         Some((test, value))
     }
 

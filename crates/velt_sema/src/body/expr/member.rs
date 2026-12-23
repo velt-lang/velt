@@ -317,6 +317,13 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> hir::Expr {
+        let obj = match want {
+            Want::BorrowMut => obj,
+            _ => match self.per_branch_member(obj, prop, span) {
+                Ok(h) => return h,
+                Err(obj) => obj,
+            },
+        };
         let obj = match self.dynamic_or_brand_get(obj, &prop.name, want, span) {
             Ok(h) => return h,
             Err(obj) => obj,
@@ -435,7 +442,7 @@ impl FnCx<'_, '_> {
         };
         let h = self.after_receiver(r.before, h);
         // `o["a"]` narrows like `o.a`: after `if (o["a"] !== null)` or `if (o.a !== null)`.
-        match self.single_key(index) {
+        match self.path_key(index) {
             Some(name) => {
                 let prop = ast::Ident {
                     name,

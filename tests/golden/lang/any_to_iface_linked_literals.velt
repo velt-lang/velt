@@ -1,0 +1,41 @@
+// Literals held as `any` whose methods give each other, cast to interfaces whose methods give
+// each other's interface or pass it to a callback.
+interface Even {
+  readonly v: number;
+  next(): Odd;
+  visit<R>(f: (x: Odd) => R): R;
+}
+interface Odd {
+  readonly v: number;
+  readonly twice: number;
+  next(): Even | null;
+}
+function even(n: number): any {
+  return {
+    get v() {
+      return n;
+    },
+    next(): any {
+      return odd(n + 1);
+    },
+    visit(f: any): any {
+      return f(odd(n + 1));
+    },
+  };
+}
+function odd(n: number): any {
+  return {
+    get v() {
+      return n;
+    },
+    twice: n * 2,
+    next(): any {
+      return n > 4 ? null : even(n + 1);
+    },
+  };
+}
+const a = even(0) as Even;
+console.log(a.v, a.next().v, a.next().twice);
+console.log(a.next().next()?.next().v);
+console.log(a.visit((x) => `odd ${x.v} ${x.next()?.v}`), a.visit((x) => x.twice));
+console.log((even(4) as Even).next().next());

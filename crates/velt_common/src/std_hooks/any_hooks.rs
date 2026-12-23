@@ -101,6 +101,8 @@ macro_rules! with_any_hooks {
             record_shaped => lang_hooks_record_shaped, "RecordShaped", class, lowered;
             /// A record literal of the program's code with a shape (`velt_sema` `record_literal.rs`).
             record_shaped_new => lang_hooks_record_shaped, "recordShapedNew", sig(<A>(u64, move [A]) -> Record(string, A));
+            /// `KEY in x` of a record held as an `any`, with a well-known symbol (`velt_vir` `any_has.rs`).
+            record_symbol_in => lang_record_symbol_in, "recordSymbolIn", sig(<A>(&Record(string, A), symbol) -> bool), lowered;
             /// A shaped record turned into a plain one, before glue reads its map.
             record_unshape => lang_hooks_record_shaped, "recordUnshape", sig(<A, B>(&mut Record(A, B)) -> void), lowered;
             /// The source of a record view (`velt_vir` `record_view.rs`): the object an `any` held.
@@ -117,6 +119,8 @@ macro_rules! with_any_hooks {
             record_view_in_one => lang_hooks_any_record, "recordViewInOne", sig((&RecordViewSource, &string) -> bool), lowered;
             /// A value written to a view's source under one key.
             record_view_set_one => lang_hooks_any_record, "recordViewSetOne", sig((&RecordViewSource, &string, move any) -> void), lowered;
+            /// The elements of the array, or the values of the object, a view's write is given.
+            record_view_items => lang_hooks_any_record, "recordViewItems", sig((&any) -> [any]), lowered;
             /// A key deleted from a view's source (a field of a fixed shape: Node's `TypeError`, #4472).
             record_view_delete_one => lang_hooks_any_record, "recordViewDeleteOne", sig((&mut RecordViewSource, move string) -> void), lowered;
             /// A view's mirror rebuilt from its source before a read of the whole record.

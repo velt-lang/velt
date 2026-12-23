@@ -392,10 +392,9 @@ impl FnCx<'_, '_> {
     /// The facts of a call of a predicate `(x: string) => x is Kind`.
     pub(crate) fn enum_predicate_facts(
         &mut self,
-        callee: &ast::Expr,
+        (target, index): (Option<TyId>, usize),
         args: &[ast::Expr],
     ) -> Option<(Vec<Fact>, Vec<Fact>)> {
-        let (target, index) = self.predicate_of(callee, false)?;
         let target = target.filter(|t| self.cx.enum_base(*t).is_some())?;
         let arg = args.get(index)?;
         let facts = self.enum_facts(arg, target)?;

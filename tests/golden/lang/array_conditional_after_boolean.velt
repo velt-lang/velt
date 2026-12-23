@@ -1,0 +1,95 @@
+// After a `boolean` element, `on && "y"` is a value of its own, not a condition (#5619).
+const on: boolean = Date.now() > 0;
+const off: boolean = Date.now() < 0;
+const s: string = String(on);
+const n: number = s.length;
+const flag = (b: boolean): boolean => b;
+
+console.log([on, on && "y"], [on, on && "y", "z"], [[on, on && 3]]);
+console.log([off, off && "y", on || "z", off || "w"], [true, flag(true) && "y"].filter(Boolean));
+console.log([on, s && n, n && s, s && on], [on, (on && "y")], [null, on, on && "q"]);
+console.log([on, on ? "y" : null], [on, off ? 1 : on && n]);
+console.log([...[on, off], on && "e", off && 1]);
+
+// Conditions stay a `boolean[]`.
+const checks = [n > 0, n > 1 && n < 3, s === "x" || on];
+const all: boolean[] = checks;
+const first: boolean = all[0];
+console.log(checks, first, [on, n > 2 && n < 9, !on || off].every((c) => c));
+
+// Twenty-four levels: checking each one twice for every time the one around it is takes hours.
+const deep = [
+  "x",
+  on && [
+      "x",
+      on && [
+          "x",
+          on && [
+              "x",
+              on && [
+                  "x",
+                  on && [
+                      "x",
+                      on && [
+                          "x",
+                          on && [
+                              "x",
+                              on && [
+                                  "x",
+                                  on && [
+                                      "x",
+                                      on && [
+                                          "x",
+                                          on && [
+                                              "x",
+                                              on && [
+                                                  "x",
+                                                  on && [
+                                                      "x",
+                                                      on && [
+                                                          "x",
+                                                          on && [
+                                                              "x",
+                                                              on && [
+                                                                  "x",
+                                                                  on && [
+                                                                      "x",
+                                                                      on && [
+                                                                          "x",
+                                                                          on && [
+                                                                              "x",
+                                                                              on && [
+                                                                                  "x",
+                                                                                  on && [
+                                                                                      "x",
+                                                                                      on && [
+                                                                                          "x",
+                                                                                          on && [
+                                                                                              "x",
+                                                                                              on &&
+                                                                                                "z",
+                                                                                            ],
+                                                                                        ],
+                                                                                    ],
+                                                                                ],
+                                                                            ],
+                                                                        ],
+                                                                    ],
+                                                                ],
+                                                            ],
+                                                        ],
+                                                    ],
+                                                ],
+                                            ],
+                                        ],
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ],
+];
+console.log(JSON.stringify(deep).length);

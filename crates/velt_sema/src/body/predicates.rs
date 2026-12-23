@@ -50,10 +50,23 @@ impl FnCx<'_, '_> {
         if let Some(facts) = self.dynamic_predicate_call(callee, args) {
             return facts;
         }
-        if let Some(facts) = self.enum_predicate_facts(callee, args) {
+        let guard = match self.guard_const(callee) {
+            // Narrows where the program needs it (`asked_guards`).
+            Some((t, index)) => {
+                let of = args.get(index).and_then(|a| match &a.kind {
+                    ast::ExprKind::Ident(x) => Some(x.name.as_str()),
+                    _ => None,
+                });
+                let asked = of.is_some_and(|x| self.cx.note_guard_call(span, Some(x)));
+                asked.then_some((Some(t), index))
+            }
+            None => self.predicate_of(callee, false),
+        };
+        if let Some(facts) = guard.and_then(|g| self.enum_predicate_facts(g, args)) {
             return facts;
         }
-        let Some(found) = self.predicate_facts_of(callee, args) else {
+        let found = guard.and_then(|g| self.predicate_facts_of(callee, args, g));
+        let Some(found) = found else {
             return (vec![], vec![]);
         };
         let out = (found.when_true.clone(), found.when_false.clone());
@@ -75,8 +88,8 @@ impl FnCx<'_, '_> {
         &mut self,
         callee: &ast::Expr,
         args: &[ast::Expr],
+        (target, index): (Option<TyId>, usize),
     ) -> Option<CheckedPredicate> {
-        let (target, index) = self.predicate_of(callee, false)?;
         let target = target?;
         let arg = args.get(index)?;
         // The variable itself (not `(x = next())`): the check reads it again after the call.
@@ -354,17 +367,49 @@ impl FnCx<'_, '_> {
         p.when_true.iter().for_each(|f| self.narrow(f));
     }
 
+    /// The type and the parameter's index of the predicate of the constant or function `callee`
+    /// names ([`Self::predicate_of`]).
+    pub(in crate::body) fn guard_of(
+        &mut self,
+        callee: &ast::Expr,
+    ) -> Option<(Option<TyId>, usize)> {
+        match self.guard_const(callee) {
+            Some((t, index)) => Some((Some(t), index)),
+            None => self.predicate_of(callee, false),
+        }
+    }
+
     /// The type predicate's type (`None` for `asserts v`) and parameter index of the function
-    /// `callee` names: of a predicate `v is T`, or with `asserts` of an assertion.
-    pub(crate) fn predicate_of(
+    /// `callee` names: of a predicate `v is T`, or with `asserts` of an assertion. `None` for a
+    /// generic function's.
+    fn predicate_of(&mut self, callee: &ast::Expr, asserts: bool) -> Option<(Option<TyId>, usize)> {
+        let (_, ty, index, generic) = self.declared_predicate(callee, asserts)?;
+        (!generic).then_some((ty, index))
+    }
+
+    /// The generic function `callee` names whose predicate `v is T` is one of its first
+    /// parameter, with `T` in terms of its type parameters.
+    pub(in crate::body) fn generic_predicate(
+        &mut self,
+        callee: &ast::Expr,
+    ) -> Option<(DefId, TyId)> {
+        match self.declared_predicate(callee, false)? {
+            (d, Some(ty), 0, true) => Some((d, ty)),
+            _ => None,
+        }
+    }
+
+    /// The function `callee` names, its predicate's type and parameter index, and whether it is
+    /// generic.
+    fn declared_predicate(
         &mut self,
         callee: &ast::Expr,
         asserts: bool,
-    ) -> Option<(Option<TyId>, usize)> {
+    ) -> Option<(DefId, Option<TyId>, usize, bool)> {
         let d = self.predicate_fn(callee)?;
-        let (decl, module) = match &self.cx.info[d.0 as usize] {
+        let (decl, module, generics) = match &self.cx.info[d.0 as usize] {
             DefInfo::Fn(f) => match f.source.get() {
-                Some(FnSource::Decl(decl)) => (decl, f.module),
+                Some(FnSource::Decl(decl)) => (decl, f.module, &f.generics.names),
                 _ => return None,
             },
             _ => return None,
@@ -380,22 +425,21 @@ impl FnCx<'_, '_> {
         if *a != asserts || (ty.is_none() && !asserts) {
             return None;
         }
-        if !decl.sig.generics.is_empty() {
-            return None;
-        }
         let index = decl
             .sig
             .params
             .iter()
             .position(|p| p.name.name == param.name)?;
+        let generic = !decl.sig.generics.is_empty();
         let Some(ty) = ty else {
-            return Some((None, index));
+            return Some((d, None, index, generic));
         };
         // Resolved again here (its errors were reported with the signature), quietly.
+        let env = TyEnv::new(module, generics);
         let mark = crate::body::recheck::Mark::here(self.cx);
-        let t = self.cx.resolve_type(ty, &TyEnv::new(module, &[]));
+        let t = self.cx.resolve_type(ty, &env);
         mark.rollback(self.cx);
-        (!self.cx.ty.has_error(t)).then_some((Some(t), index))
+        (!self.cx.ty.has_error(t)).then_some((d, Some(t), index, generic))
     }
 }
 

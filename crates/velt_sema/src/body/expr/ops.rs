@@ -196,7 +196,7 @@ impl FnCx<'_, '_> {
             }
         }
         // `===` is `==` except against `null` / `undefined` (`null_compare`).
-        let strict = op.is_strict();
+        let (strict, written) = (op.is_strict(), op);
         let op = op.loose();
         match op {
             B::And | B::Or => return self.logical(op, lhs, rhs, exp, want, span),
@@ -225,6 +225,11 @@ impl FnCx<'_, '_> {
                         return h;
                     }
                     return self.typeof_test(x, tag, op == B::NotEq, span);
+                }
+                if strict {
+                    if let Some(h) = self.cast_null_eq(op, lhs, rhs, span) {
+                        return h;
+                    }
                 }
                 if let Some(h) = self.method_value_identity(lhs, rhs, span) {
                     return h;
@@ -279,6 +284,10 @@ impl FnCx<'_, '_> {
         // An `any` or `unknown` operand, by its checked type (a variable, a field, an element,
         // a call, a capture).
         if self.cx.maybe_dynamic(l.ty) || self.cx.maybe_dynamic(r.ty) {
+            let (l, r) = match self.per_branch_binary(written, (l, r), (lhs, rhs), span) {
+                Ok(h) => return h,
+                Err(lr) => *lr,
+            };
             return match op {
                 B::Eq | B::NotEq => self.dynamic_eq(l, r, strict, op == B::NotEq, span),
                 B::Add => self.dynamic_concat(l, r, span),
