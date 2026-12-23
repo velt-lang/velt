@@ -32,6 +32,7 @@ pub(crate) const PORTABLE_CRATES: &[&str] = &[
     "velt_doc",
     "velt_tscompat",
     "velt_lint",
+    "velt_gpu_check",
 ];
 
 /// Paths outside `crates/` whose behavior differs by OS: the parts of the standard library that
@@ -204,14 +205,16 @@ pub const QUEUE_OSES: &[&str] = &["ubuntu-latest", "windows-latest", "macos-late
 /// How many jobs check the goldens in parallel on each OS in the merge queue
 /// (.github/workflows/queue-goldens.yml), after one job built them. A train ends with its longest
 /// job. With 6 shards on Linux, 4 on Windows and 2 on macOS the longest took 50, 56 and 62 minutes
-/// (the train of 2026-12-23 01:30); these halve that. A train's jobs stay at about 60, so two
-/// trains run side by side: 116 jobs ran at once on 2026-12-23 (71 Linux, 30 Windows, 14 macOS),
-/// and more waited for a runner.
+/// (the train of 2026-12-23 01:30); these halve that. macOS has 6 because with 4 its shards took
+/// 35 to 39 minutes and ended the train of 2026-12-23 10:15 at minute 49, when Linux's were done
+/// at 31. A train's jobs stay at about 60, so two trains run side by side: 116 jobs ran at
+/// once on 2026-12-23 (71 Linux, 30 Windows, 14 macOS; another time 26 on macOS), and more waited
+/// for a runner.
 /// Every runner in [`QUEUE_OSES`] needs an entry: the workflow fails when an OS has no shards.
 pub const GOLDEN_SHARDS: &[(&str, usize)] = &[
     ("ubuntu-latest", 10),
     ("windows-latest", 8),
-    ("macos-latest", 4),
+    ("macos-latest", 6),
 ];
 
 /// How many jobs check the WebAssembly goldens (crates/veltc/tests/wasm_goldens.rs) in parallel
@@ -289,7 +292,7 @@ mod tests {
             "{all}"
         );
         assert!(
-            all.contains(r#""macos-latest":["1/4","2/4","3/4","4/4"]"#),
+            all.contains(r#""macos-latest":["1/6","2/6","3/6","4/6","5/6","6/6"]"#),
             "{all}"
         );
         assert_eq!(golden_shards_json(&["other"]), "{}");

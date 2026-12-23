@@ -1,0 +1,28 @@
+// check: no leaks
+// A spread call of a proxy whose `apply` trap throws frees its argument array (#5478).
+async function add(a: number, b: number = 2): Promise<string> {
+  return `add ${a + b}`;
+}
+
+const px: any = new Proxy(add as any, {
+  apply(t: any, self: any, args: any[]): any {
+    if (args.length > 3) {
+      throw new Error("many");
+    }
+    return t(...args);
+  },
+});
+
+async function main() {
+  const xs: any[] = [1, 2, 3, 4, 5];
+  for (let i = 0; i < 3; i++) {
+    try {
+      console.log(await px(...xs));
+    } catch (e) {
+      console.log((e as Error).message);
+    }
+  }
+  console.log(await px(1, 2));
+}
+
+main();
