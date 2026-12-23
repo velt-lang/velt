@@ -16,9 +16,26 @@ use velt_common::Span;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::dispatch::{Dispatch, Rounds};
-use crate::hir::{DefId, TyId, TyKind};
+use crate::hir::{DefId, TyId, TyKind, TyOp};
 use crate::inst_sites::{self, carry_guard, resolve_param_calls, ParamCall};
 use crate::types::{children, collect_params};
+
+/// [`reach`] before the generators' models are made, in a program that spreads values known only per
+/// instantiation: the object types those spreads build take their key orders from the parts
+/// (`Ctx::note_parts_order`), which the models have. Not where the instantiations have no end,
+/// which is reported later.
+pub(crate) fn reach_spreads(cx: &mut Ctx) {
+    let spreads = |t: &TyId| matches!(cx.ty.kind(*t), TyKind::Op(TyOp::Spread | TyOp::Assign, _));
+    if !cx.type_level.op_sites.keys().any(spreads) {
+        return;
+    }
+    let told = cx.diags.len();
+    let endless = crate::instantiation_cycles::check(cx) || crate::expansive_types::check(cx);
+    cx.diags.truncate(told);
+    if !endless {
+        reach(cx);
+    }
+}
 
 /// Reduces every deferred type an instantiation reaches. Nothing to do (and no cost) in a
 /// program without deferred types.

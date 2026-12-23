@@ -283,6 +283,10 @@ pub(crate) struct Frame {
     /// Names of the variables that closures created in this function's body assign, with
     /// where (`closure_assigned`): they are not narrowed.
     pub closure_assigned: FxHashMap<String, Span>,
+    /// What the body writes into the objects its variables name (`record_writes`), and the
+    /// variable a record literal being checked initializes, with the literal's span.
+    pub record_writes: FxHashMap<String, super::record_writes::RecordWrites>,
+    pub literal_binding: Option<(String, Span)>,
     /// Untyped locals initialized from a narrowed module variable or field path: nullable,
     /// with a null check fact whose reads are checked (`checked_copies`).
     pub checked_copies: rustc_hash::FxHashSet<LocalId>,
@@ -447,6 +451,8 @@ impl Frame {
             mutable_tests: vec![],
             unnarrowed_reads: vec![],
             closure_assigned: FxHashMap::default(),
+            record_writes: FxHashMap::default(),
+            literal_binding: None,
             checked_copies: Default::default(),
             assign_ends: FxHashMap::default(),
             assigned_but_this: None,

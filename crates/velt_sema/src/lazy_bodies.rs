@@ -11,16 +11,18 @@
 //! arrows, return inference, the loader's JSX and (a1) checks) find nothing in them, so an
 //! empty body tells them what the whole one would.
 
+use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
 use velt_common::FileId;
 use velt_syntax::ast;
 use velt_syntax::visit::{walk_block, Visit};
 
-/// One kept body: where it starts and its encoding, decoded once.
+/// One kept body: where it starts and its encoding (a range of `all`), decoded once.
 pub struct LazyBody {
     lo: u32,
-    bytes: Vec<u8>,
+    all: Arc<Vec<u8>>,
+    at: Range<usize>,
     block: OnceLock<ast::Block>,
 }
 
@@ -47,6 +49,68 @@ impl LazyBodies {
     pub fn is_empty(&self) -> bool {
         self.bodies.is_empty()
     }
+
+    /// The bodies as bytes, for a cache that keeps them with their module's encoding
+    /// ([`LazyBodies::from_bytes`]): how many, where each starts and how long its encoding is,
+    /// then the encodings.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = (self.bodies.len() as u32).to_le_bytes().to_vec();
+        for b in self.bodies.iter() {
+            out.extend_from_slice(&b.lo.to_le_bytes());
+            out.extend_from_slice(&(b.at.len() as u32).to_le_bytes());
+        }
+        for b in self.bodies.iter() {
+            out.extend_from_slice(&b.all[b.at.clone()]);
+        }
+        out
+    }
+
+    /// The bodies [`LazyBodies::to_bytes`] wrote at the start of `bytes`, and how many bytes they
+    /// take there; `None` when `bytes` is cut short.
+    pub fn from_bytes(bytes: Vec<u8>) -> Option<(LazyBodies, Arc<Vec<u8>>, usize)> {
+        let word = |i: usize| {
+            let b = bytes.get(i * 4..i * 4 + 4)?;
+            Some(u32::from_le_bytes(b.try_into().ok()?))
+        };
+        let n = word(0)? as usize;
+        let mut end = n.checked_mul(8)?.checked_add(4)?;
+        let mut found = vec![];
+        for i in 0..n {
+            let (lo, len) = (word(1 + 2 * i)?, word(2 + 2 * i)? as usize);
+            let at = end..end.checked_add(len)?;
+            end = at.end;
+            found.push((lo, at));
+        }
+        if end > bytes.len() {
+            return None;
+        }
+        let all = Arc::new(bytes);
+        let bodies = (found.into_iter())
+            .map(|(lo, at)| LazyBody {
+                lo,
+                all: all.clone(),
+                at,
+                block: OnceLock::new(),
+            })
+            .collect();
+        let bodies = LazyBodies {
+            bodies: Arc::new(bodies),
+        };
+        Some((bodies, all, end))
+    }
+
+    /// Puts each kept body back in its function in `module` (of file `file`), whole.
+    pub fn put_back(&self, module: &mut ast::Module, file: FileId) {
+        for item in &mut module.items {
+            let ast::ItemKind::Function(f) = &mut item.kind else {
+                continue;
+            };
+            if let Some(b) = self.at(f.body.span.lo) {
+                f.body = velt_syntax::decode_fragment(&b.all[b.at.clone()], file, &[])
+                    .expect("ICE: a std function body kept encoded does not decode");
+            }
+        }
+    }
 }
 
 impl LazyBody {
@@ -59,7 +123,7 @@ impl LazyBody {
     pub fn block(&self, file: FileId) -> &ast::Block {
         self.block.get_or_init(|| {
             velt_syntax::with_stack_of(crate::SEMA_STACK_BYTES, || {
-                velt_syntax::decode_fragment::<ast::Block>(&self.bytes, file, &[])
+                velt_syntax::decode_fragment::<ast::Block>(&self.all[self.at.clone()], file, &[])
             })
             .expect("ICE: a std function body kept encoded does not decode")
         })
@@ -88,7 +152,8 @@ pub fn keep_lazy(module: &mut ast::Module, file: FileId) -> LazyBodies {
         };
         bodies.push(LazyBody {
             lo: span.lo,
-            bytes,
+            at: 0..bytes.len(),
+            all: Arc::new(bytes),
             block: OnceLock::new(),
         });
     }
