@@ -517,6 +517,7 @@ impl FnCx<'_, '_> {
     /// A dynamic value as `exp`: checked at run time (`Intrinsic::AnyTo`).
     pub(super) fn unbox_dynamic(&mut self, h: hir::Expr, exp: TyId) -> hir::Expr {
         let span = h.span;
+        self.overload_any.unboxed.push(span);
         // `Partial<I>` of an interface with methods: the value would be copied into a new
         // object, where JavaScript keeps the one value (`utility_partial.rs`).
         if let Some(iface) = self.cx.partial_target(exp) {

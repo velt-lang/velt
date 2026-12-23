@@ -187,6 +187,7 @@ impl FnCx<'_, '_> {
     /// holding one: recorded, so a use of `g` as a function of fixed types is that function
     /// (`named_fn_of`).
     pub(in crate::body) fn note_named_fn(&mut self, v: &ast::VarDecl, name: &ast::Ident) {
+        self.note_overload_any(v, name);
         let Some(ast::ExprKind::Ident(init)) = v.init.as_ref().map(|e| &e.kind) else {
             return;
         };
