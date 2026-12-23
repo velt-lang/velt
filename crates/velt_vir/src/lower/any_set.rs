@@ -154,11 +154,13 @@ impl FnLower<'_, '_> {
         Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(op, tag, own)))
     }
 
-    /// Is `t` an integer type, or that or-null?
-    pub(super) fn integer_number(&self, t: TyId) -> bool {
+    /// Is `t` an integer type, that or-null, or a union a number becomes an integer in
+    /// (`i32 | string`; not `i32 | number`)?
+    pub(super) fn integer_number(&mut self, t: TyId) -> bool {
         match self.cx.kind(t) {
             TyKind::Int(_) => true,
             TyKind::Option(x, _) => self.integer_number(x),
+            _ if self.cx.is_union(t) => self.union_integer(t).is_some(),
             _ => false,
         }
     }
@@ -602,8 +604,8 @@ impl FnLower<'_, '_> {
 }
 
 impl super::Cx<'_> {
-    /// Can glue convert an `any` to a value of `t` (`any_unbox`)? Unions, literal and enum
-    /// types (which sema converts member by member) and interface values are not reached yet.
+    /// Can glue convert an `any` to a value of `t` (`any_unbox`)? The types it boxes
+    /// (`any_boxable`), other than `void`.
     pub(super) fn any_unboxable(&self, t: TyId) -> bool {
         !matches!(self.raw_kind(t), TyKind::Unit) && self.any_boxable(t)
     }
@@ -616,6 +618,8 @@ impl FnLower<'_, '_> {
     pub(super) fn any_unbox_union(&mut self, p: &Place, from: TyId, ty: TyId) -> Operand {
         // A record member views an object of another type (union_record_view.rs).
         self.cx.note_inner_records(ty);
+        // Kept or refused, a number is (any_number.rs): its members' own conversions aren't.
+        let exact = std::mem::take(&mut self.any_write);
         let vt = self.cx.ty(ty);
         let out = Place::local(self.temp(vt));
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
@@ -628,16 +632,17 @@ impl FnLower<'_, '_> {
         // `string | "a" | "b"`, not its `string` one (#5045).
         let literal = |lw: &mut Self, v: u32| matches!(lw.cx.variant_tys(ty, v)[..], [pt] if matches!(lw.cx.kind(pt), TyKind::Literal(_)));
         let mut order: Vec<u32> = (0..n).filter(|&v| literal(self, v)).collect();
-        order.extend((0..n).filter(|&v| !literal(self, v)));
+        // An enum's after them: a number is the `number` member of `Mode | number`.
+        let named = |lw: &mut Self, v: u32| matches!(lw.cx.variant_tys(ty, v)[..], [pt] if lw.any_unboxes_enum(pt).is_some());
+        order.extend((0..n).filter(|&v| !literal(self, v) && !named(self, v)));
+        order.extend((0..n).filter(|&v| named(self, v)));
         for v in order {
             let [pt] = self.cx.variant_tys(ty, v)[..] else {
                 continue;
             };
-            // An enum's members have no descriptor of the enum (sema converts them one by one).
-            if self.any_unboxes_enum(pt).is_some() {
-                continue;
-            }
             let ok = match self.cx.kind(pt) {
+                // An enum's members have no descriptor of the enum: the number or string of one.
+                _ if self.any_unboxes_enum(pt).is_some() => self.any_holds_member(p, pt),
                 TyKind::Adt(class, args) if self.cx.is_class(pt) && args.is_empty() => {
                     let tag = self.any_tag_of(desc.clone());
                     let obj = super::cint(super::any::TAG_OBJECT as i128, Ty::U64);
@@ -661,7 +666,7 @@ impl FnLower<'_, '_> {
                 // A string literal member (`"a" | "b"`, a key type known per instantiation):
                 // the value held is a string with that content.
                 TyKind::Literal(LitValue::Str(lit)) => {
-                    let imp = self.cx.hir.any_impl.unwrap_or(0);
+                    let imp = self.cx.hir.any_impl().unwrap_or(0);
                     let str_ty = self.cx.str_ty();
                     let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, str_ty));
                     let is_str =
@@ -687,7 +692,7 @@ impl FnLower<'_, '_> {
                 }
                 // A `true` / `false` member: the value held is that boolean.
                 TyKind::Literal(LitValue::Bool(b)) => {
-                    let imp = self.cx.hir.any_impl.unwrap_or(0);
+                    let imp = self.cx.hir.any_impl().unwrap_or(0);
                     let bool_ty = self.cx.intern(TyKind::Bool);
                     let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, bool_ty));
                     let is_bool =
@@ -713,7 +718,7 @@ impl FnLower<'_, '_> {
                     Operand::Copy(r)
                 }
                 _ => {
-                    let imp = self.cx.hir.any_impl.unwrap_or(0);
+                    let imp = self.cx.hir.any_impl().unwrap_or(0);
                     let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, pt));
                     self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want))
                 }
@@ -741,10 +746,14 @@ impl FnLower<'_, '_> {
             self.goto(done);
             self.switch_to(next);
         }
+        if exact {
+            self.union_number_exact(p, from, ty, &out, done);
+        }
         // An object or array of another type: a view of it as the union's member, or the
         // `TypeError` (any_unbox_slow.rs).
         self.any_unbox_rest(p, from, ty, &out, done);
         self.switch_to(done);
+        self.any_write = exact;
         Operand::Copy(out)
     }
 }
