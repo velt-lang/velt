@@ -115,7 +115,10 @@ match JavaScript.
   slot in `shared<Mutex<…>>` plus a latch; `resolve` and `reject` are heap closures over
   it, which sema lets a literal executor keep (`FnInfo::keeps_fn_params`). A promise abandoned
   unsettled never settles, and a direct `await` of it is reported with the `new Promise` site
-  (`Intrinsic::SourceLocation`). `Promise.withResolvers<T, E>()` is the prelude's
+  (`Intrinsic::SourceLocation`). Written without an error type, it rejects with what `reject`
+  is called with and what the executor throws (ignored once the promise is settled), which
+  sema adds to the promise's site (`FnCx::open_reject`, `Ctx::throws_into_promise`).
+  `Promise.withResolvers<T, E>()` is the prelude's
   `promiseWithResolvers`: the same slot, with `resolve` and `reject` returned as fields.
 
 ### `null`, `undefined` and truthiness
@@ -276,7 +279,11 @@ object another way and replace or free what the borrow points to. Such borrows a
   reached by no other reference, but an argument may hand it to the function (`t.cb(t)`) or
   replace the function before the call (`t.cb(swap(t))`): a function read from a field or an
   element is also kept when an argument's type can lead to a function, or an argument runs code
-  that can reach the holder (`callee.rs` `callee_handed`).
+  that can reach the holder (`callee.rs` `callee_handed`). It is not when no function value of the
+  program writes the holder, an object the function is read through, or one on an argument's way
+  to a function (`kept_by_all`, by sema's `Program::code_written`, #5501): `this.ls[i](this)` of
+  listeners that only read costs no count. A kept function's share is released in the caller, by
+  a decrement of its environment's count unless it is the last (`release_held_fn`).
 
 Every stabilized borrow is a fact: a container that becomes counted makes the values borrowed
 through it counted too, so uncounted values stay reachable only through unique owners.

@@ -9,6 +9,17 @@ impl Parser<'_> {
     /// Full type including unions: `A | B | null` (a leading `|` is allowed), whose members may
     /// be intersections (`A & B | C` is `(A & B) | C`).
     pub(super) fn parse_type(&mut self) -> PResult<TypeExpr> {
+        self.parse_type_in(false)
+    }
+
+    /// [`Self::parse_type`]; `arrow`: at the end of an arrow's result type, where a `=>` may be
+    /// the arrow's (`result_types`).
+    pub(super) fn parse_type_in(&mut self, arrow: bool) -> PResult<TypeExpr> {
+        self.with_arrow_result(arrow, Self::parse_conditional_type)
+    }
+
+    /// A type at the cursor, a conditional one included.
+    fn parse_conditional_type(&mut self) -> PResult<TypeExpr> {
         self.guarded(|p| {
             let lo = p.cur_lo();
             let check = p.parse_union_type()?;
@@ -25,7 +36,7 @@ impl Parser<'_> {
             p.expect(Tok::Question)?;
             let then = p.parse_type()?;
             p.expect(Tok::Colon)?;
-            let else_ = p.parse_type()?;
+            let else_ = p.parse_type_in(p.arrow_result)?;
             Ok(TypeExpr {
                 kind: TypeExprKind::Conditional(Box::new(ConditionalType {
                     check,

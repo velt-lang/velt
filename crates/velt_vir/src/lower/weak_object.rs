@@ -360,7 +360,7 @@ impl Cx<'_> {
         if let Some(fns) = &self.refs.held_fns {
             return fns.clone();
         }
-        let mut fns: Vec<TyId> = (self.boxing.dyn_types.iter().copied())
+        let mut fns: Vec<TyId> = (self.boxing.dyn_types.all().copied())
             .filter(|&t| matches!(self.kind(t), TyKind::FnPtr { .. }))
             .collect();
         fns.sort_by_key(|t| t.0);
