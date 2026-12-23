@@ -205,6 +205,12 @@ export function request(
   return true;
 }
 
+/** The task polls on worker 0 so far (0 before the executor starts), from any thread. */
+export function polls(): i64 {
+  const g = t.main();
+  return g === 0 ? 0 : (m.loadRelaxed(g + t.E_POLLS) as i64);
+}
+
 /** Worker 0's reactor block (0 before the executor starts): where the relay and `fd()` look. */
 export function reactorBlock(): usize {
   const g = t.main();

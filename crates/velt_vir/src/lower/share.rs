@@ -10,8 +10,8 @@ use velt_sema::hir::{TyId, TyKind};
 use super::boxing::ShareKind;
 use super::glue::SLOT_SHARE;
 use super::operand::proj;
-use super::{unit, FnLower, Glue, Work};
-use crate::vir::{self, Operand, Place, Proj, Rvalue, Terminator, Ty};
+use super::{cint, unit, FnLower, Glue, Work};
+use crate::vir::{self, Local, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
     /// A new reference to the value `v` of concrete type `ty`, in a fresh (unregistered)
@@ -64,7 +64,7 @@ impl FnLower<'_, '_> {
                     self.assign(dst, Rvalue::Use(Operand::Copy(Place::local(t))));
                 }
             }
-            ShareKind::Closure => self.share_closure(&src, &dst),
+            ShareKind::Closure => self.share_closure(&src, &dst, None),
             ShareKind::Dyn => {
                 self.note_dyn_glue(SLOT_SHARE, ty);
                 self.share_dyn(&src, &dst)
@@ -113,7 +113,14 @@ impl FnLower<'_, '_> {
 
     /// `{ code, env }`: a heap env (it has a drop function) is counted and shared; a frame env
     /// with value captures is copied to the heap by its clone function.
-    fn share_closure(&mut self, src: &Place, dst: &Place) {
+    /// `held`: a local set to the counted environment shared, or null when there is none.
+    pub(super) fn share_closure(&mut self, src: &Place, dst: &Place, held: Option<Local>) {
+        let hold = |lw: &mut Self, env: Operand| {
+            if let Some(h) = held {
+                lw.assign(Place::local(h), Rvalue::Use(env));
+            }
+        };
+        hold(self, cint(0, Ty::Ptr));
         let hdr = self.cx.closure_agg();
         self.assign(dst.clone(), Rvalue::Use(Operand::Copy(src.clone())));
         let (env, bit) = self.closure_env(src);
@@ -131,6 +138,7 @@ impl FnLower<'_, '_> {
         self.branch(counted, heap, frame);
         self.switch_to(heap);
         self.retain(env.clone());
+        hold(self, env.clone());
         self.goto(done);
         self.switch_to(frame);
         let clone_fn = self.rvalue_temp(
@@ -140,6 +148,7 @@ impl FnLower<'_, '_> {
         let has = self.non_null(clone_fn.clone());
         self.when(has, done);
         let new = self.call_entry(clone_fn, vec![env], vec![Ty::Ptr], Ty::Ptr);
+        hold(self, new.clone());
         let new = self.retag_env(new, bit);
         self.assign(proj(dst, Proj::Field(1)), Rvalue::Use(new));
         self.goto(done);
