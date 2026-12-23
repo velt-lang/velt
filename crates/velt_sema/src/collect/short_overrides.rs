@@ -30,7 +30,7 @@ pub(super) fn takes_first(
     (m, mp): (DefId, &[TyId]),
     (b, bp): (DefId, &[TyId]),
 ) -> Option<usize> {
-    if mp.len() >= bp.len() || !cx.same_tys(mp, &bp[..mp.len()]) {
+    if mp.len() >= bp.len() || !cx.same_params(mp, &bp[..mp.len()]) {
         return None;
     }
     // A result of `this`: only where both hand back their receiver (`crate::hand_back`), so the
@@ -59,7 +59,7 @@ pub(super) fn implements_first(
     (m, mp): (DefId, &[TyId]),
     (im, want): (&IfaceMethod, &[TyId]),
 ) -> Option<usize> {
-    if mp.len() >= want.len() || !cx.same_tys(mp, &want[..mp.len()]) {
+    if mp.len() >= want.len() || !cx.same_params(mp, &want[..mp.len()]) {
         return None;
     }
     let class = (cx.fn_info(m).owner.and_then(|o| cx.adt(o))).is_some();

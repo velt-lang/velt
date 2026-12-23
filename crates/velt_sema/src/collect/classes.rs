@@ -560,6 +560,7 @@ fn check_override_sig(
     args.extend((0..own_m as u32).map(|k| cx.ty.param(nd as u32 + k)));
     let bp: Vec<TyId> = bp.into_iter().map(|t| cx.subst(t, &args)).collect();
     let br = cx.subst(br, &args);
+    let (mr, br) = cx.result_pair(mr, br);
     let message = format!(
         "method `{}` does not have the same signature as the base class method it overrides",
         name.name
@@ -606,13 +607,15 @@ fn check_override_sig(
     let ret_ok = cx.unify_promise_results((mr, ms), (br, bs))
         || super::ret_infer::override_ret(cx, (m.def, base.def()), &args, (mr, br), at);
     let shorter = super::short_overrides::takes_first(cx, (m.def, &mp), (base.def(), &bp));
-    let params_ok = shorter.is_some() || cx.same_tys(&mp, &bp);
+    let params_ok = shorter.is_some() || cx.same_params(&mp, &bp);
     if !params_ok || !ret_ok || mg != bg {
         let mut d = Diagnostic::error(message, name.span);
         if let Some(note) = crate::body::defaults::applied_default_note(
             cx,
             [(m.def, &mp, &bp), (base.def(), &bp, &mp)],
         ) {
+            d = d.with_note(note);
+        } else if let Some(note) = cx.mutable_param_note(&mp, &bp) {
             d = d.with_note(note);
         }
         cx.error(d);
