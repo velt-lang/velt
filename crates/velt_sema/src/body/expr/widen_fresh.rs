@@ -125,9 +125,6 @@ impl FnCx<'_, '_> {
         if d != e || xs == ys || self.cx.union_def(from).is_some() {
             return None;
         }
-        if self.other_gpu_code(d, &xs, &ys) {
-            return None;
-        }
         let a = self.cx.adt(d)?;
         let class = a.kind == AdtKind::Class;
         if a.base.is_some() || a.has_dispose {
