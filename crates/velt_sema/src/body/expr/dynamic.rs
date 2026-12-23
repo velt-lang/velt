@@ -606,7 +606,7 @@ impl FnCx<'_, '_> {
 
     /// The test that the dynamic value `x` holds a `m`, and `owned` (the same value, owned) as
     /// `m`.
-    pub(super) fn member_test_on(
+    pub(in crate::body) fn member_test_on(
         &mut self,
         x: hir::Expr,
         owned: hir::Expr,
@@ -666,6 +666,10 @@ impl FnCx<'_, '_> {
             TyKind::Promise(..) => {
                 let x = read(self);
                 self.intrinsic(Intrinsic::AnyIsPromise, vec![x], b, span)
+            }
+            _ if self.cx.class_of(m).is_none() => {
+                let x = read(self);
+                self.struct_test(x, m, span)?
             }
             _ => {
                 let (class, _) = self.cx.class_of(m)?;

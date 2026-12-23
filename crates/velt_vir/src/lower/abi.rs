@@ -27,10 +27,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
             many_strict: false,
             many_scoped: false,
             locals: vec![],
-            blocks: vec![],
+            // Most functions have a few blocks: room for them at once, not grown to in steps.
+            blocks: Vec::with_capacity(8),
             half_locals: Default::default(),
             inline_calls: vec![],
-            block_locs: vec![],
+            block_locs: Vec::with_capacity(8),
             loc: None,
             caller_loc: None,
             caller_arg: None,
@@ -44,6 +45,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             throws: None,
             div_zero_bbs: vec![],
             ref_bindings: FxHashSet::default(),
+            held_fns: FxHashMap::default(),
             frozen: FxHashSet::default(),
             frozen_args: false,
             proj_hold: None,
@@ -109,6 +111,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             direct_siblings: FxHashMap::default(),
             called_here: FxHashSet::default(),
             caller_bound: FxHashSet::default(),
+            closure_assigned: None,
             self_env: None,
             in_reflect: false,
             ref_loads: false,
@@ -121,12 +124,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cast_routes: false,
             slot_catch: false,
             finally_left: vec![],
+            carrying_exits: 0,
             held_targets: vec![],
             user_body: false,
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
             record_fill: 0,
             element: None,
             any_memo: None,
+            items_up: None,
             pads: Default::default(),
             never_clean: Default::default(),
             never_clean_added: Vec::new(),
@@ -139,14 +144,23 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw
     }
 
+    /// The function `work` asks for; an internal error of it names the function or type.
     pub(super) fn build(cx: &'c mut Cx<'h>, work: &Work) -> Function {
+        velt_common::ice::noting(
+            cx,
+            |cx| FnLower::build_work(cx, work),
+            |cx| cx.place_of(work),
+        )
+    }
+
+    fn build_work(cx: &'c mut Cx<'h>, work: &Work) -> Function {
         match work {
             // `Cx::build_now` builds the inner `Work` in checked mode.
             Work::Checked(w)
             | Work::Read(w)
             | Work::ReadOwn(w)
             | Work::ByMode(w)
-            | Work::Deferred(w) => Self::build(cx, w),
+            | Work::Deferred(w) => Self::build_work(cx, w),
             Work::Fn(def, targs) => Self::lower_fn(cx, *def, targs, None, 0, &[]),
             Work::Tracked(def, targs, at) => Self::lower_fn(cx, *def, targs, Some(*at), 0, &[]),
             Work::Frozen(def, targs, mask, at, fns) => {
@@ -560,6 +574,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.any_call_routes =
             self.user_body || in_module(&velt_common::std_modules::ANY_CALL_MODULES);
         self.cast_routes = in_module(&velt_common::std_modules::CAST_CATCH_MODULES);
+        // Before a param moves into its cell: a state dropped unstarted still holds the value.
+        if self.asyncx.is_some() {
+            self.cancel_before_start(f);
+        }
         // Outermost scope: owned params, dropped on every return.
         self.push_scope(ScopeKind::Block);
         for p in &f.params[f.captures.len()..] {
@@ -570,9 +588,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 self.mark_init(p.local);
                 self.register_local_drop(p.local);
             }
-        }
-        if self.asyncx.is_some() {
-            self.cancel_before_start(f);
         }
         self.push_scope(ScopeKind::Block);
         self.enter_span(f.span);
