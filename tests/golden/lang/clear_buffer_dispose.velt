@@ -185,8 +185,46 @@ function shelves(): void {
   }
 }
 
+// A variable's list or map, or a field's map, becomes `undefined` while it is emptied: it stays so.
+let listed: Unset[] | undefined = undefined;
+let mapped: Map<string, Unset> | undefined = undefined;
+
+class Index {
+  byName?: Map<string, Unset> = new Map<string, Unset>();
+}
+
+class Unset {
+  constructor(public at: Index | null) {}
+  [Symbol.dispose](): void {
+    listed = undefined;
+    mapped = undefined;
+    if (this.at !== null) {
+      this.at.byName = undefined;
+    }
+  }
+}
+
+function unsets(): void {
+  for (let i = 0; i < 2; i++) {
+    listed = [new Unset(null), new Unset(null)];
+    listed.length = 0;
+    console.log(listed === undefined);
+    mapped = new Map([["a", new Unset(null)]]);
+    mapped.clear();
+    console.log(mapped === undefined);
+    mapped = new Map([["a", new Unset(null)]]);
+    mapped.delete("a");
+    console.log(mapped === undefined);
+    const x = new Index();
+    x.byName!.set("a", new Unset(x));
+    x.byName!.clear();
+    console.log(x.byName === undefined);
+  }
+}
+
 lists();
 releases();
 maps();
 shapes();
 shelves();
+unsets();
