@@ -105,9 +105,10 @@ impl FnCx<'_, '_> {
     }
 
     /// Is `wide` the type `narrow` with a `number` for each `f32` that differs (`number[]` for
-    /// `f32[]`)?
+    /// `f32[]`)? One at least does: a `readonly f32[]` and an `f32[]` are two types with the same.
     pub(crate) fn reads_as_number(&self, narrow: TyId, wide: TyId) -> bool {
-        narrow != wide && self.same_but_floats(narrow, wide, 0)
+        let same = |a, b| a == b || self.same_but_floats(a, b, 0);
+        same(narrow, wide) && !same(wide, narrow)
     }
 
     fn same_but_floats(&self, a: TyId, b: TyId, depth: u32) -> bool {

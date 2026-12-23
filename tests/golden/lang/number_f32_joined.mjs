@@ -48,6 +48,13 @@ function variables(f, n) {
   console.log(low, sum, late, xs, o, kept, a, b);
 }
 
+const firstOf = (xs) => xs[0];
+const joined = (a, b) => [...a, ...b];
+function readonlys(f, n) {
+  const own = firstOf([f]);
+  console.log(own, joined([f], [n]), joined([n], [f]));
+}
+
 const start = Math.fround(0.1);
 let best = start;
 const seen = [start];
@@ -59,5 +66,6 @@ function record(x) {
 arrays(start, 0.1);
 containers(start, 0.1, true);
 variables(start, 0.1);
+readonlys(start, 0.1);
 record(0.7);
 console.log(best, seen);
