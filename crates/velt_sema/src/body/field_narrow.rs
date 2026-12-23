@@ -461,8 +461,8 @@ impl FnCx<'_, '_> {
     }
 
     /// The type of field `name` of a `t`, a step of a field path: also a member of an
-    /// intersection's part (`crate::part_access`), or the element at an index (`p[0]`) of a tuple
-    /// or an array.
+    /// intersection's part (`crate::part_access`), a named one of a record's view
+    /// (`crate::index_signatures`), or the element at an index (`p[0]`) of a tuple or an array.
     fn path_step_ty(&mut self, t: TyId, name: &str, owner: Option<hir::DefId>) -> Option<TyId> {
         // An element with a `const` as its index (`key_narrow`).
         if let (true, hir::TyKind::Array(e)) = (name.starts_with('\0'), self.cx.ty.kind(t)) {
@@ -477,10 +477,10 @@ impl FnCx<'_, '_> {
         }
         match self.cx.field_seen_from(t, name, owner) {
             Some((_, t)) => Some(t),
-            None => self
-                .iface_field_of(t, name)
+            None => (self.iface_field_of(t, name))
                 .filter(|f| f.part)
                 .map(|f| f.ty)
+                .or_else(|| self.cx.record_view_member(t, name))
                 // `r["a"]` of a record.
                 .or_else(|| {
                     let (_, v) = self.record_args(t)?;
@@ -568,13 +568,50 @@ impl FnCx<'_, '_> {
     fn tokens_from(&mut self, e: &ast::Expr) -> Vec<LocalId> {
         let Some((root, path)) = self.field_path(e, false) else {
             // Assigning a module variable drops its narrowing and its field paths'.
-            return self.existing_global_token(e).into_iter().collect();
+            let global = self.existing_global_token(e);
+            let mut tokens: Vec<LocalId> = global.into_iter().collect();
+            // `xs[i] = v` may be any of its elements.
+            if let ast::ExprKind::Index { object, .. } = &e.kind {
+                tokens.extend(self.element_tokens(object));
+            }
+            return tokens;
         };
         let tokens = self.f.field_tokens.iter();
         tokens
             .filter(|t| t.root == root && t.path.starts_with(&path))
             .map(|t| t.token)
             .collect()
+    }
+
+    /// Drops the narrowing of the elements of `array` read by literal indexes (`key_narrow`), and
+    /// of every path below them.
+    pub(super) fn unnarrow_elements(&mut self, array: &ast::Expr) {
+        for t in self.element_tokens(array) {
+            self.unnarrow(t);
+        }
+    }
+
+    /// The tokens of the elements of `array` read by literal indexes, and of every path below them.
+    fn element_tokens(&mut self, array: &ast::Expr) -> Vec<LocalId> {
+        let at = match self.named_local(array) {
+            Some(l) => Some((l, vec![])),
+            None => match self.existing_global_token(array) {
+                Some(t) => Some((t, vec![])),
+                None => self.field_path(array, false),
+            },
+        };
+        let Some((root, path)) = at else {
+            return vec![];
+        };
+        let element = |t: &&FieldToken| {
+            t.root == root
+                && t.path.starts_with(&path)
+                && t.path
+                    .get(path.len())
+                    .is_some_and(|p| p.starts_with(super::key_narrow::ELEMENT))
+        };
+        let tokens = self.f.field_tokens.iter();
+        tokens.filter(element).map(|t| t.token).collect()
     }
 
     /// A loop may run its body again after it writes a field path (`o.v = 5`, `delete r[k]`):
