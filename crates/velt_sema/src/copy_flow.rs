@@ -120,7 +120,7 @@ fn collect_sources(f: DefId, e: &Expr, copies: &[(Span, TyId)], out: &mut Vec<St
 }
 
 /// The locals a pattern binds.
-pub(crate) fn bindings(p: &Pat, out: &mut Vec<LocalId>) {
+fn bindings(p: &Pat, out: &mut Vec<LocalId>) {
     match &p.kind {
         PatKind::Binding(l, _) => out.push(*l),
         PatKind::Variant { args: ps, .. } | PatKind::Tuple(ps) | PatKind::Or(ps) => {
@@ -137,7 +137,7 @@ pub(crate) fn bindings(p: &Pat, out: &mut Vec<LocalId>) {
 }
 
 /// Intrinsics that neither keep their arguments nor give them back.
-fn keeps_nothing(i: Intrinsic) -> bool {
+pub(crate) fn keeps_nothing(i: Intrinsic) -> bool {
     matches!(
         i,
         Intrinsic::Print
