@@ -118,6 +118,10 @@ impl FnCx<'_, '_> {
         self.literal_use_number(&recv);
         // `s.replace(/a/g, "b")`: std/regex's method for a regex argument (`regex_args`).
         if recv.ty == self.cx.ty.str_ {
+            // `s.replace(p, …)` with a `p` that may be a string or a `RegExp` at run time.
+            if self.any_pattern(prop, args) {
+                return self.any_pattern_call(recv, prop, args, span);
+            }
             // `s.replace("a", (m, offset) => …)`: a function as the replacement of a string
             // pattern is std's hook too, called with the same arguments.
             let regex = self.regex_string_call(prop, args);
