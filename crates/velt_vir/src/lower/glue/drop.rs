@@ -359,8 +359,9 @@ impl FnLower<'_, '_> {
         self.call_dispose_hook(this, ty);
     }
 
-    /// What a value of type `ty` that is a view gives up before its fields drop, which runs no
-    /// code of the program.
+    /// What a value of type `ty` holds outside its fields and gives up before they drop: a view's
+    /// source, a shaped record's slots. A slot's value may run a dispose hook of the program, which
+    /// is held from collecting like any other (`call_dispose_hook`).
     pub(super) fn leave_views(&mut self, this: Operand, ty: TyId) {
         let TyKind::Adt(d, _) = self.cx.kind(ty) else {
             return;
@@ -369,8 +370,13 @@ impl FnLower<'_, '_> {
         self.proxy_unview(this.clone(), d);
         // A record view leaves it too, and releases its source (record_view.rs).
         if self.cx.record_view(ty) {
-            let r = self.record_place(this);
+            let r = self.record_place(this.clone());
             self.record_view_drop(&r, ty);
+        }
+        // A shaped record releases its shape and slots (record_shaped.rs).
+        if self.cx.record_shaped(ty) {
+            let r = self.record_place(this);
+            self.record_shaped_drop(&r, ty);
         }
     }
 
