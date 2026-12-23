@@ -1,0 +1,141 @@
+// `Math`'s functions as methods of `f32x4` and `f32x8` (#3375): each lane has the bits of the call
+// with that lane, for the edges (signed zeros, NaN, the infinities, past 800,000, where `exp`
+// overflows) in every lane. The Node twin is simd_math_f32.mjs.
+import { f32x4, f32x8 } from "velt/simd";
+
+const NAMES = ["exp", "expm1", "log", "log2", "log10", "sin", "cos", "tan", "sinh", "cosh", "tanh"];
+
+function four(name: string, v: f32x4): f32x4 {
+  switch (name) {
+    case "exp":
+      return v.exp();
+    case "expm1":
+      return v.expm1();
+    case "log":
+      return v.log();
+    case "log2":
+      return v.log2();
+    case "log10":
+      return v.log10();
+    case "sin":
+      return v.sin();
+    case "cos":
+      return v.cos();
+    case "tan":
+      return v.tan();
+    case "sinh":
+      return v.sinh();
+    case "cosh":
+      return v.cosh();
+    case "tanh":
+      return v.tanh();
+  }
+  return v;
+}
+
+function eight(name: string, v: f32x8): f32x8 {
+  switch (name) {
+    case "exp":
+      return v.exp();
+    case "expm1":
+      return v.expm1();
+    case "log":
+      return v.log();
+    case "log2":
+      return v.log2();
+    case "log10":
+      return v.log10();
+    case "sin":
+      return v.sin();
+    case "cos":
+      return v.cos();
+    case "tan":
+      return v.tan();
+    case "sinh":
+      return v.sinh();
+    case "cosh":
+      return v.cosh();
+    case "tanh":
+      return v.tanh();
+  }
+  return v;
+}
+
+function one(name: string, x: f32): f32 {
+  switch (name) {
+    case "exp":
+      return Math.exp(x);
+    case "expm1":
+      return Math.expm1(x);
+    case "log":
+      return Math.log(x);
+    case "log2":
+      return Math.log2(x);
+    case "log10":
+      return Math.log10(x);
+    case "sin":
+      return Math.sin(x);
+    case "cos":
+      return Math.cos(x);
+    case "tan":
+      return Math.tan(x);
+    case "sinh":
+      return Math.sinh(x);
+    case "cosh":
+      return Math.cosh(x);
+    case "tanh":
+      return Math.tanh(x);
+  }
+  return x;
+}
+
+function same(a: f32, b: f32): boolean {
+  return a.toBits() == b.toBits() || (a != a && b != b);
+}
+
+const xs: f32[] = [
+  0.1,
+  0.5,
+  1,
+  2.5,
+  10,
+  88.7,
+  88.8,
+  1e-30,
+  12,
+  1000.5,
+  800000,
+  800001,
+  3e9,
+  3.4e38,
+  1e-45,
+  0,
+];
+for (const x of [...xs]) {
+  xs.push(-x);
+}
+xs.push(NaN as f32, Infinity as f32, -Infinity as f32, 0.33333334);
+
+let wrong = 0;
+for (const name of NAMES) {
+  const out: f32[] = xs.map(() => 0 as f32);
+  for (let i: usize = 0; f32x4.fits(xs, i); i += 4) {
+    four(name, f32x4.load(xs, i)).store(out, i);
+  }
+  out.forEach((y, i) => {
+    if (!same(y, one(name, xs[i]))) {
+      wrong++;
+    }
+  });
+  // Every value in every lane.
+  for (let i: usize = 0; f32x8.fits(xs, i); i++) {
+    const v = eight(name, f32x8.load(xs, i));
+    for (let k: usize = 0; k < 8; k++) {
+      if (!same(v.lane(k), one(name, xs[i + k]))) {
+        wrong++;
+      }
+    }
+  }
+  console.log(name, out.map((y) => String(y)).join(" "));
+}
+console.log(wrong);
