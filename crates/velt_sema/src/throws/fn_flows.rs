@@ -98,6 +98,29 @@ impl Ctx<'_> {
         Some(false)
     }
 
+    /// `from`, a function returning a promise, is stored as a `to` whose parameters need a
+    /// wrapper: when its promise gives the same value and rejects with more than `to`'s says,
+    /// add those errors to the site `to` is written at, or, when that isn't known, to the sites
+    /// it may come from, as [`Self::fn_throws_differ`] does for a value that needs none. True when
+    /// a site took them.
+    pub(crate) fn seed_rejections(&mut self, from: TyId, to: TyId) -> bool {
+        let promise = |cx: &Self, t: TyId| match *cx.ty.kind(t) {
+            TyKind::FnPtr { ret, .. } => match *cx.ty.kind(ret) {
+                TyKind::Promise(v, e) => Some((v, e)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let (Some((v, e)), Some((w, f))) = (promise(self, from), promise(self, to)) else {
+            return false;
+        };
+        if v != w || self.error_outside(Some(f), Some(e)).is_none() {
+            return false;
+        }
+        let site = self.target_site(to);
+        self.seed_fn_sites(to, e, site, Some(from))
+    }
+
     /// The site whose error-set variable is function type `t`'s error type, if it is one
     /// (`throws::vars`). Not the second site of a function type returning a generator, which
     /// takes only what a call throws ([`Ctx::call_var_site`]).
