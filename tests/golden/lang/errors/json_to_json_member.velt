@@ -25,3 +25,32 @@ class P {
   toJSON: () => string = () => "P";
 }
 console.log(JSON.stringify(new P()));
+
+// The object has one, but the type it is held as doesn't name it.
+interface HasF {
+  v: number;
+  go(): void;
+}
+const src = { v: 1, go() {}, toJSON() { return "S"; } };
+const h: HasF = src;
+console.log(JSON.stringify(h));
+console.log(JSON.stringify([h]));
+console.log(JSON.stringify({ h }, (k: string, v: any): any => v));
+
+class D implements HasF {
+  v = 1;
+  go(): void {}
+  toJSON: () => string = () => "D";
+}
+const d: HasF = new D();
+console.log(JSON.stringify(d));
+
+class A {
+  v = 1;
+  f: () => number = () => 1;
+}
+class E extends A {
+  toJSON: () => string = () => "E";
+}
+const l: A[] = [new A(), new E()];
+console.log(JSON.stringify(l));
