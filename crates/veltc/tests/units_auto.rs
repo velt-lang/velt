@@ -302,6 +302,18 @@ fn the_warm_up_makes_the_unit_in_the_build_cache() {
     assert_eq!(left[1].exists(), cfg!(not(unix)));
     std::fs::remove_file(&writing).unwrap();
 
+    // Its name is taken by a directory, so it can't be written: the older unit beside it is not
+    // this std's.
+    let older = kept.join("older.unit");
+    std::fs::rename(&units[0], &older).unwrap();
+    std::fs::create_dir(&units[0]).unwrap();
+    let out = velt(&["cache", "warm"], &cache).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!said.contains("is on disk"), "{said}");
+    std::fs::remove_dir(&units[0]).unwrap();
+    std::fs::rename(&older, &units[0]).unwrap();
+    assert!(check(&cache));
+
     // Half a unit under the name it is written under, and no whole one.
     let whole = std::fs::read(&units[0]).unwrap();
     std::fs::write(units[0].with_extension("1.tmp"), &whole[..whole.len() / 2]).unwrap();

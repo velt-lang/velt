@@ -302,6 +302,11 @@ fn convert_op(e: &Expr, converts: &Converts) -> Option<TyId> {
             callee: crate::hir::Callee::Intrinsic(Intrinsic::SpreadObject),
             ..
         } => (e.ty, e.ty, e.span),
+        // A member of an intersection's part (`crate::part_access`).
+        H::Call {
+            callee: Callee::ParamMethod { .. },
+            args,
+        } => (args.first()?.ty, e.ty, e.span),
         _ => return None,
     };
     converts.get(&key).copied()

@@ -362,15 +362,19 @@ fn std_unit(disk: &Path) -> Result<(), String> {
         .env("VELT_UNITS", "2")
         .env("VELT_UNITS_DISK", disk)
         .env("VELT_UNITS_MAKE", "1")
+        .env("VELT_UNITS_SAY", "1")
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
+        .output();
     let _ = std::fs::remove_dir_all(&dir);
-    let is_unit = |e: std::fs::DirEntry| e.path().extension().is_some_and(|x| x == "unit");
-    let kept = std::fs::read_dir(disk).is_ok_and(|d| d.flatten().any(is_unit));
-    match made && kept {
+    // Another std's unit may be there too: the check says whether this one's is.
+    let kept = made.is_ok_and(|out| {
+        let said = String::from_utf8_lossy(&out.stderr);
+        out.status.success()
+            && ["loaded from disk", "written to disk"]
+                .iter()
+                .any(|how| said.contains(&format!("std's unit {how}")))
+    });
+    match kept {
         true => {
             eprintln!(
                 "velt: std's unit is on disk ({:.1}s)",
@@ -378,7 +382,7 @@ fn std_unit(disk: &Path) -> Result<(), String> {
             );
             Ok(())
         }
-        false => Err("std's unit could not be made: its check failed".into()),
+        false => Err("std's unit could not be made or written".into()),
     }
 }
 

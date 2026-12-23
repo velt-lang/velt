@@ -163,8 +163,9 @@ pub(crate) fn save(path: &Path, cx: &Ctx) -> Bytes {
         .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
         && std::fs::write(&tmp, bytes.as_slice()).is_ok()
         && std::fs::rename(&tmp, path).is_ok();
-    if !written {
-        let _ = std::fs::remove_file(&tmp);
+    match written {
+        true => super::at::units_say(format_args!("std's unit written to disk")),
+        false => _ = std::fs::remove_file(&tmp),
     }
     bytes
 }

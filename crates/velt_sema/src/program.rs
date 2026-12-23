@@ -230,6 +230,8 @@ fn build(
         cx.defs.absent_unread();
     }
     let type_names = readonly::erase(&mut cx, &mut generated);
+    let instances = crate::key_order_shapes::shape_orders(&cx, &cx.key_orders);
+    cx.key_orders.extend(instances);
     cx.debug_distinct_variants();
     let module_state = module_state::build(&mut cx, entry);
     let type_ops = type_level::lowered_ops(&mut cx);
