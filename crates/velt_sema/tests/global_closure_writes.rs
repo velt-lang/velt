@@ -1,13 +1,14 @@
 //! A call through a module-level `const` holding a closure changes what that closure changes
 //! (`ownership::evidence`, #1836), and so does a call handing that closure to std as a callback,
 //! whichever of the caller and the closure the ownership fixpoint visits first (#5345): the
-//! caller's param is written, so it is not passed read-only.
+//! caller's param is written, so it is not passed read-only. Where no mode says so, lowering has it
+//! from `Program::runs_code` and `code_written` (`ownership::exclusive` runs_code.rs, #5375).
 
 mod common;
 
 use common::fn_named;
 use common::programs::ok_src;
-use velt_sema::hir::PassMode;
+use velt_sema::hir::{Def, DefId, PassMode, Program};
 
 const CLASSES: &str = "\
 class I2 { s: string = \"a\"; }
@@ -32,15 +33,25 @@ function main() {
 }
 ";
 
-/// Whether `r2`'s and `r3`'s params are written: passed `BorrowMut`, or `Borrow` but written
-/// (`LocalDef::mutable`), which keeps lowering from marking them read-only.
+/// Whether function `name`'s object of `class` is written: its first param is passed `BorrowMut`,
+/// marked written (`LocalDef::mutable`), or the function may run code that writes the class. Each
+/// keeps lowering from marking the param read-only.
+fn is_written(p: &Program, name: &str, class: &str) -> bool {
+    let f = fn_named(p, name);
+    let q = &f.params[0];
+    let def = |named: &dyn Fn(&Def) -> bool| {
+        DefId(p.defs.iter().position(named).expect("a definition") as u32)
+    };
+    let d = def(&|d| matches!(d, Def::Fn(f) if f.name == name));
+    let c = def(&|d| matches!(d, Def::Adt(a) if a.name == class));
+    q.mode != PassMode::Borrow
+        || f.body.locals[q.local.0 as usize].mutable
+        || p.runs_code.contains(&d) && p.code_written.contains(&c)
+}
+
 fn written(src: &str) -> [bool; 2] {
     let p = ok_src(src);
-    ["r2", "r3"].map(|n| {
-        let f = fn_named(&p, n);
-        let q = &f.params[0];
-        q.mode != PassMode::Borrow || f.body.locals[q.local.0 as usize].mutable
-    })
+    ["r2", "r3"].map(|n| is_written(&p, n, "A2"))
 }
 
 #[test]
@@ -69,10 +80,7 @@ function main() {
 #[test]
 fn a_param_written_through_a_cycle_over_a_module_const_closure_is_written() {
     let p = ok_src(CYCLE);
-    let f = fn_named(&p, "r4");
-    let q = &f.params[0];
-    let written = q.mode != PassMode::Borrow || f.body.locals[q.local.0 as usize].mutable;
-    assert!(written, "r4's q: {:?}, not marked written", q.mode);
+    assert!(is_written(&p, "r4", "A2"), "r4's q");
 }
 
 /// The caller's caller (#5375): `run` hands its param to `step`, which writes it through a known
@@ -112,10 +120,7 @@ fn the_caller_of_a_param_written_through_a_known_callee_writes_it_too() {
         "runItself",
         "runLiteral",
     ] {
-        let f = fn_named(&p, name);
-        let q = &f.params[0];
-        let written = q.mode != PassMode::Borrow || f.body.locals[q.local.0 as usize].mutable;
-        assert!(written, "{name}'s b: {:?}, not marked written", q.mode);
+        assert!(is_written(&p, name, "Box"), "{name}'s b");
     }
 }
 
@@ -144,9 +149,6 @@ fn a_param_written_through_a_known_callee_still_takes_aliasing_arguments() {
         let f = fn_named(&p, name);
         let q = &f.params[1];
         assert_eq!(q.mode, PassMode::Borrow, "{name}'s q");
-        assert!(
-            f.body.locals[q.local.0 as usize].mutable,
-            "{name}'s q: not marked written"
-        );
+        assert!(is_written(&p, name, "A2"), "{name}'s q");
     }
 }

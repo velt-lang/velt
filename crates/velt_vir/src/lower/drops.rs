@@ -8,7 +8,7 @@ use velt_sema::hir::{LocalId, TyId, TyKind};
 
 use super::rt::Rt;
 use super::{ice, DropEntry, FnLower, Glue, LState, Scope, ScopeKind, Work};
-use crate::vir::{self, Const, Operand, Place, Rvalue, Ty};
+use crate::vir::{self, Const, Operand, Place, Proj, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
     pub(super) fn push_scope(&mut self, kind: ScopeKind) {
@@ -231,6 +231,19 @@ impl FnLower<'_, '_> {
         false
     }
 
+    /// Is `p` a part of a pending temporary, inside the value itself (not behind a pointer it
+    /// holds)? That drops with it, so a move out of it leaves nothing there (`take_part`).
+    pub(super) fn in_temp(&self, p: &Place) -> bool {
+        let part = |t: &Place| {
+            t.local == p.local
+                && t.proj.len() < p.proj.len()
+                && p.proj.starts_with(&t.proj)
+                && !(p.proj[t.proj.len()..].iter()).any(|x| matches!(x, Proj::Deref(_)))
+        };
+        (self.scopes.iter())
+            .any(|s| (s.drops.iter()).any(|d| matches!(d, DropEntry::Temp(t, _) if part(t))))
+    }
+
     /// Register `run` in the innermost scope, as what releases something on every exit from it
     /// (an unwind included) until [`take_run`](Self::take_run) with the same `key`.
     /// The pads of the polls a resume gives the children an inline `Promise.all` started
@@ -363,6 +376,7 @@ impl FnLower<'_, '_> {
                 self.drop_glue(fp, fty);
             }
         }
+        self.drop_extras(&place, ty);
         if self.cx.is_class(ty) {
             let ptr = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place)));
             self.object_free(ptr, ty);

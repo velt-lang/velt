@@ -537,14 +537,14 @@ impl FnCx<'_, '_> {
         let exp = self.member_fn_type(d, k, dyn_ty, takes_this(e));
         let mark = crate::body::recheck::Mark::here(self.cx);
         let frames = self.trial_frames();
-        let diags = self.cx.diags.len();
         let temps = self.call_temps.len();
         let saved = self.method_this.replace((e.span, dyn_ty));
+        self.cx.rec.keeping_tries += 1;
         let h = self.expr(e, Some(exp), Want::Move);
+        self.cx.rec.keeping_tries -= 1;
         self.method_this = saved;
         let failed = mark.own_failed(self.cx);
-        mark.rollback(self.cx);
-        self.cx.diags.truncate(diags);
+        mark.rollback_keeping_bodies(self.cx);
         self.call_temps.truncate(temps);
         self.restore_trial_frames(frames);
         let ret = match self.cx.ty.kind(h.ty) {

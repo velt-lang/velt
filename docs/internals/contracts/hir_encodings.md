@@ -1863,13 +1863,17 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   5 `AnyGet (data, key, out) -> u8`, 6 `AnyIndex (data, f64, out) -> u8`, 7 `AnyCall (data, key,
   argv, argc, out) -> u8`, 8 `AnyApply (data, argv, argc, out) -> u8`, returning 0 (the result
   is in `*out`), 1 (not supported yet: a `TypeError` naming #924) or 2 (not a function). Without
-  them the tables have no member slots. A function called through `any` may throw: when the
+  them the tables have no member slots. A promise a slot boxes as its result is started (a no-op
+  for one that was): an async function called through `any` runs at the call, as in JavaScript,
+  whether or not its promise is awaited (#5444). A call whose result goes straight into an
+  `await` sets bit 62 of `argc` instead, and its promise is left to that `await`
+  (velt_vir `any_awaited.rs`); only in a program that awaits an `any`. A function called through `any` may throw: when the
   program converts to `any` a value holding a function, method or accessor whose error type isn't
   empty (in the value, its fields, elements, options or results, through generic instantiations
   too; a standard library class counts only through its type arguments, not by its own
   methods), `Program::any_calls_throw` is set and every `AnyCall` and `AnyApply` in a user module
   throws `any` (sema counts it as a throw source of the enclosing `try` or function), except
-  outside a `try` with a `catch` in a closure whose function type allows no `any` error and in
+  outside a `try` with a `catch` in a closure whose function type can take no `any` error (one written with a `throws`, a typed `sort`) and in
   the methods glue calls (`toString`, `toJSON`, `get message()`), where it is reported as
   uncaught as in another program. A comparator of a typed array's `sort` or `toSorted` that
   throws `any` through what it calls sorts through `sortDynamic` / `toSortedDynamic`
@@ -2286,8 +2290,15 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   result type. Each returns the closure calling `f` through `any` that a conversion of an `any`
   to `F` makes in sema. Lowering calls the one whose result is the target when an `AnyTo` it
   makes inside another conversion (a field of an object type filled from a record or object, an
-  array view's element) meets a function of another type than `F`; it passes the `any`, which
-  the function takes. Empty in a program without such conversions.
+  array view's element) meets a function of another type than `F`, if only for what it throws;
+  it passes the `any`, which the function takes. The glue of a write or a call through `any`
+  (`AnySet`, `AnySetIndex`, `AnyCall`, `AnyApply`) converts a value to a member's or a parameter's
+  type the same way (#5444): sema lists those function types too, where they are written without
+  `throws` (`dynamic_write_views.rs`). A union with one function member converts such a function
+  to that member. For an `F` returning a `Generator<T, any>` or an `AsyncGenerator<T, any>` the
+  closure passes the result through std's `anyGenerator` or `anyAsyncGenerator`
+  (std/lang/hooks/any_generator_view.velt), as a generator's results are laid out by its error
+  type. Empty in a program without such conversions.
 
 ## Object built-ins (issue #925)
 
@@ -2460,7 +2471,11 @@ value is the C function's address as a `usize`.
   sema left open), from velt_sema
   `ownership/exclusive/runs_code.rs`. Lowering marks no param of such a function read-only or
   frozen when its value is or holds inline an object of such a class (velt_vir
-  `lower/param_attrs.rs`). Empty in a program without such code.
+  `lower/param_attrs.rs`). Empty in a program without such code. A known function that changes
+  a param or capture it only borrows (a closure's, one written through an upcast) counts as such
+  code here, and so does each function that may call it: another param of the caller may be the
+  same object, and no mode tells (#5375). `Program::code_writes_values`: such code may write an
+  array or a tuple, which have no definition to be in `code_written`.
 - `Program::glue_bodies`: the library functions whose checked bodies sema writes per program,
   a dispatch over the program's classes (`String(x)`, `x + ""`, `x.constructor`,
   `Object.prototype.toString` of an `any`). They differ in every program, so a cache of checked

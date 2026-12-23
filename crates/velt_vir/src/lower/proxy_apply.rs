@@ -25,6 +25,7 @@
 use velt_sema::hir::TyId;
 
 use super::any::{TAG_NULL, TAG_UNDEFINED};
+use super::any_awaited::Awaits;
 use super::any_member::{SLOT_APPLY, SLOT_CALL, ST_OK, ST_UNSUPPORTED};
 use super::glue::VtableKey;
 use super::operand::proj;
@@ -427,11 +428,11 @@ impl FnLower<'_, '_> {
         &mut self,
         (data, desc, key): (&Operand, &Operand, &Operand),
         (argv, argc, out): (&Operand, &Operand, vir::Local),
+        awaits: Awaits,
     ) -> Operand {
         let oa = self.addr(Place::local(out));
-        let a = [data, key, argv, argc, &oa].map(|x| x.clone()).to_vec();
-        let p = vec![Ty::Ptr, Ty::Ptr, Ty::Ptr, Ty::U64, Ty::Ptr];
-        let st = self.any_slot(desc.clone(), SLOT_CALL, a, p);
+        let receiver = (data.clone(), desc.clone(), Some(key.clone()));
+        let st = self.any_call_slot(receiver, (argv.clone(), argc.clone(), oa), awaits);
         self.proxy_trap_member((data, desc), st, (argv, argc, out))
     }
 

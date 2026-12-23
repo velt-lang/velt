@@ -107,6 +107,8 @@ fn check_on_current_thread(
         run,
         kept: &kept,
         prebuilt: None,
+        // The editor asks what a body holds: it checks them.
+        known: None,
     });
     // As in `crate::check_with`: script variables module state refused move into `main`.
     let mut analysis = crate::script_locals::check(modules, root, |m| {

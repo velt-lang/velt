@@ -13,12 +13,15 @@ mod cycles_keys;
 mod cycles_lint;
 mod cycles_scc;
 mod cycles_sites;
+mod dyn_to_any;
 mod kinds;
 mod locks;
 mod module_reach;
 mod notes;
+pub(in crate::lower) mod refs;
 mod replay;
 mod seed;
+mod shapes;
 mod transfers;
 mod tuples;
 mod weak;
@@ -510,6 +513,7 @@ impl Cx<'_> {
             .extend(self.facts.any_call_keys.iter().cloned());
         next.dyn_to_any
             .extend(self.facts.dyn_to_any.iter().copied());
+        self.close_dyn_to_any(&mut next);
         let dyns = self.facts.identity.iter().copied();
         let dyns: Vec<TyId> = dyns
             .filter(|t| matches!(self.kind(*t), TyKind::Dyn(..)))

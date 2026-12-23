@@ -1,0 +1,371 @@
+//! What the table says of a function, for each reason a body can matter to a program, what a
+//! program can bring that turns an answer off, and files that are no table.
+
+use std::cell::RefCell;
+
+use velt_syntax::ast;
+
+use super::file::{CLOSED, SKIPS};
+use super::{StdKnown, KEY_FOR_TESTS as KEY};
+use crate::script_locals::sema_tests::programs;
+use crate::{CheckOptions, Loads, SEMA_STACK_BUDGET, SEMA_STACK_BYTES};
+
+thread_local! {
+    /// The names of the functions the last check on this thread did without the bodies of.
+    static SKIPPED: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
+}
+
+/// The check on this thread is about to look at its bodies' modes (`apply::modes`).
+pub(super) fn note(names: Vec<String>) {
+    SKIPPED.set(names);
+}
+
+/// A std module of the tests, one function per reason.
+const PROBE: &str = r#"
+import { helperThrows, helperPlain } from "./probe_other";
+
+export class ProbeError extends Error {}
+
+export interface Thing { act(): void throws ProbeError }
+
+export class Base {
+  n = 0;
+  step(): number throws ProbeError { if (this.n > 3) { throw new ProbeError("n"); } return this.n; }
+  twice(): number throws ProbeError { return this.step() + this.step(); }
+}
+
+export function plain(n: number): number { return n + 1; }
+export function throwsOne(n: number): number { if (n > 3) { throw new ProbeError("n"); } return n; }
+export function callsOne(n: number): number { return throwsOne(n) + plain(n); }
+export function callsOther(n: number): number { return helperThrows(n) + helperPlain(n); }
+export function recursive(n: number): number { return n < 1 ? throwsOne(n) : recursive(n - 1); }
+export function usesBase(b: Base): number throws ProbeError { return b.step(); }
+export function changes(xs: number[]): void { xs.push(1); }
+
+export function throughInterface(t: Thing): void { t.act(); }
+export function throughValue(f: () => void): void { f(); }
+export function throughAny(a: any): any { return a.x(); }
+export function generic<T>(x: T): T { return x; }
+export function walks(xs: Iterable<number>): number { let n = 0; for (const x of xs) { n += x; } return n; }
+export function holdsCode(xs: (() => void)[]): number { return xs.length as number; }
+export function holdsPromise(p: Promise<number>[]): number { return p.length as number; }
+export async function awaits(p: Promise<number>): Promise<number> { return await p; }
+export async function awaitsOwn(): Promise<number> { return await one(); }
+async function one(): Promise<number> { return 1; }
+"#;
+
+const OTHER: &str = r#"
+export class OtherError extends Error {}
+export function helperThrows(n: number): number { if (n > 5) { throw new OtherError("n"); } return n; }
+export function helperPlain(n: number): number { return n; }
+"#;
+
+/// A module with nothing in it, of file `file`.
+fn blank(file: velt_common::FileId) -> crate::SourceModule {
+    crate::SourceModule {
+        path: String::new(),
+        is_std: false,
+        is_dependency: false,
+        extra: false,
+        worker_class: Default::default(),
+        file,
+        ast: velt_syntax::parse_file(file, "").0,
+        imports: vec![],
+        jsx_runtime: None,
+        lazy_bodies: Default::default(),
+    }
+}
+
+/// `src` with the std it reaches and std's modules of the tests, whose names it can use when it
+/// imports them.
+fn load(src: &str) -> programs::Loaded {
+    let mut l = programs::load_src(src);
+    let probe = [
+        (
+            "std/probe",
+            PROBE,
+            Some(("./probe_other", "std/probe_other")),
+        ),
+        ("std/probe_other", OTHER, None),
+    ];
+    for (path, text, import) in probe {
+        let file = l.sm.add(format!("{path}.velt"), text.to_string());
+        let (ast, errors) = velt_syntax::parse_file(file, text);
+        assert!(errors.is_empty(), "{errors:?}");
+        l.modules.push(crate::SourceModule {
+            path: path.to_string(),
+            is_std: true,
+            is_dependency: false,
+            extra: false,
+            worker_class: Default::default(),
+            file,
+            ast,
+            imports: (import.into_iter())
+                .map(|(spec, path)| (spec.to_string(), path.to_string()))
+                .collect(),
+            jsx_runtime: None,
+            lazy_bodies: Default::default(),
+        });
+    }
+    // The prelude's index, which a check of all of std has and the tests' loader leaves out.
+    let prelude: Vec<(String, String)> = (l.modules.iter())
+        .filter_map(|m| m.path.strip_prefix("std/prelude/"))
+        .filter(|name| !name.contains('/'))
+        .map(|name| (format!("./{name}"), format!("std/prelude/{name}")))
+        .collect();
+    let mut index = crate::SourceModule {
+        path: super::make::PRELUDE.to_string(),
+        imports: prelude,
+        ..blank(l.sm.add("index.velt", String::new()))
+    };
+    index.is_std = true;
+    l.modules.push(index);
+    let root = &mut l.modules[l.root];
+    let imports = (root.ast.items.iter()).filter_map(|i| match &i.kind {
+        ast::ItemKind::Import(i) => Some(i.from.clone()),
+        _ => None,
+    });
+    let probe = imports
+        .filter(|spec| spec == "velt/probe")
+        .collect::<Vec<_>>();
+    (root.imports).extend(
+        probe
+            .into_iter()
+            .map(|spec| (spec, "std/probe".to_string())),
+    );
+    l
+}
+
+/// Checks `l` on a thread with sema's stack: its errors, and what `read` reads there.
+fn checked<T: Send>(
+    l: &programs::Loaded,
+    opts: CheckOptions,
+    known: Option<&StdKnown>,
+    read: impl Fn() -> T + Send + Sync,
+) -> (Vec<String>, T) {
+    std::thread::scope(|s| {
+        let run = || {
+            let (none, kept) = (|_: &[String]| None, crate::StdLoads::default());
+            let loads = known.map(|_| Loads {
+                run: &none,
+                kept: &kept,
+                prebuilt: None,
+                known,
+            });
+            let (modules, budget) = (&l.modules, SEMA_STACK_BUDGET);
+            let (out, _) = crate::check_timed(modules, l.root, opts, &[], None, loads, budget);
+            let errors = out.1.iter().map(|d| d.render(&l.sm)).collect();
+            (errors, read())
+        };
+        let spawned = std::thread::Builder::new()
+            .stack_size(SEMA_STACK_BYTES)
+            .spawn_scoped(s, run);
+        spawned.expect("sema thread").join().expect("sema thread")
+    })
+}
+
+/// The table's bytes from a check of all the std `src` reaches and the tests' modules. One check
+/// at a time keeps its table (`make::MADE`).
+fn table(src: &str) -> Vec<u8> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let opts = CheckOptions {
+        require_main: false,
+        eager_std: true,
+        check_only: true,
+        make_std_known: true,
+        ..CheckOptions::default()
+    };
+    let l = load(src);
+    let (errors, ()) = checked(&l, opts, None, || ());
+    assert_eq!(errors, Vec::<String>::new());
+    let made = super::take_made().expect("a table");
+    made.encode(&KEY, |file| Some([file.0 as u8; 32]))
+}
+
+fn open(bytes: Vec<u8>) -> StdKnown {
+    StdKnown::open(bytes, &KEY).expect("a whole table")
+}
+
+/// What `known` says of function `name` of the tests' module: its flags and what it throws.
+fn says(known: &StdKnown, name: &str) -> (u16, Vec<String>) {
+    let at = PROBE
+        .find(&format!(" {name}("))
+        .or(PROBE.find(&format!(" {name}<")));
+    let functions = known.functions("std/probe");
+    let owner = ["step", "twice"].contains(&name).then_some("Base.");
+    let full = format!("std/probe::{}{name}", owner.unwrap_or_default());
+    let at = at.expect(name) as u32 + 1;
+    let record = (known.find(&functions, at, super::tag(&full), false))
+        .unwrap_or_else(|| panic!("no record of {full}"));
+    let throws = known.set(record.throws).expect("a set");
+    let short = |n: &str| n.rsplit("::").next().unwrap_or(n).to_string();
+    (record.flags, throws.into_iter().map(short).collect())
+}
+
+#[test]
+fn a_function_is_skipped_unless_a_program_could_tell() {
+    let known = open(table("function main() {}"));
+    let both = CLOSED | SKIPS;
+    for (name, flags, throws) in [
+        ("plain", both, &[][..]),
+        ("throwsOne", both, &["ProbeError"]),
+        ("callsOne", both, &["ProbeError"]),
+        ("callsOther", both, &["OtherError"]),
+        ("recursive", both, &["ProbeError"]),
+        ("usesBase", both, &["ProbeError"]),
+        ("changes", both, &[]),
+        ("awaitsOwn", both, &[]),
+        // What it throws is a program's to say.
+        ("throughInterface", 0, &["ProbeError"]),
+        ("throughValue", 0, &[]),
+        ("walks", 0, &[]),
+        ("awaits", 0, &[]),
+        // What it throws is known, but its body is looked at: it holds code of the program.
+        ("generic", CLOSED, &[]),
+        // In std, a call through `any` throws nothing but in the modules `any_calls` lists.
+        ("throughAny", CLOSED, &[]),
+        ("holdsCode", CLOSED, &[]),
+        ("holdsPromise", CLOSED, &[]),
+    ] {
+        let throws = throws.iter().map(|t| t.to_string()).collect();
+        assert_eq!(says(&known, name), (flags, throws), "{name}");
+    }
+}
+
+/// The functions of the tests' module a check of `src` with `known` does without the bodies of.
+fn skipped(src: &str, known: &StdKnown) -> Vec<String> {
+    let opts = CheckOptions {
+        check_only: true,
+        ..CheckOptions::default()
+    };
+    let (errors, names) = checked(&load(src), opts, Some(known), || SKIPPED.take());
+    assert_eq!(errors, Vec::<String>::new(), "{src}");
+    let mut names: Vec<String> = (names.iter())
+        .filter_map(|n| n.strip_prefix("std/probe::").map(str::to_string))
+        .collect();
+    names.sort();
+    names
+}
+
+/// What a program brings that std's own check hasn't seen turns the answers off: all of them, or
+/// those of the functions that call a class it extends.
+#[test]
+fn a_program_that_brings_code_std_runs_is_checked_with_the_bodies() {
+    let known = open(table("function main() {}"));
+    let all = skipped("function main() {}", &known);
+    let has = |names: &[String], name: &str| names.iter().any(|n| n == name);
+    assert!(has(&all, "plain") && has(&all, "usesBase"), "{all:?}");
+    assert!(
+        !has(&all, "holdsCode") && !has(&all, "throughValue"),
+        "{all:?}"
+    );
+    for (why, src) in [
+        (
+            "an `extend` block",
+            "extend string { shout(): string { return this + \"!\"; } }\nfunction main() { console.log(\"a\".shout()); }",
+        ),
+        (
+            "a call of a generator's `throw`",
+            "function* g(): Generator<number> { yield 1; }\nfunction main() { const i = g(); i.next(); try { i.throw(new Error(\"x\")); } catch (e) { console.log(\"caught\"); } }",
+        ),
+        (
+            "a read of `constructor`",
+            "class C {}\nfunction main() { const c = new C(); console.log(c.constructor === C); }",
+        ),
+        (
+            "an object without a prototype",
+            "function main() { const o: Record<string, number> = Object.create(null); o[\"a\"] = 1; console.log(o[\"a\"]); }",
+        ),
+    ] {
+        assert_eq!(skipped(src, &known), Vec::<String>::new(), "{why}");
+    }
+    // A class of the program that extends one of std's, wherever it is declared: what calls its
+    // methods is looked at.
+    let import = "import { Base } from \"velt/probe\";\n";
+    let body = "{ step(): number { return 1; } }";
+    for (why, src) in [
+        (
+            "a class of the module",
+            format!("class Mine extends Base {body}\nfunction main() {{ console.log(new Mine().twice()); }}"),
+        ),
+        (
+            "a class of a function",
+            format!("function main() {{ class Mine extends Base {body}\n console.log(new Mine().twice()); }}"),
+        ),
+        (
+            "a class expression",
+            format!("function main() {{ const Mine = class extends Base {body};\n console.log(new Mine().twice()); }}"),
+        ),
+    ] {
+        let some = skipped(&format!("{import}{src}"), &known);
+        assert!(has(&some, "plain") && has(&some, "callsOne"), "{why}: {some:?}");
+        for name in ["usesBase", "Base.step", "Base.twice"] {
+            assert!(has(&all, name), "{name}: {all:?}");
+            assert!(!has(&some, name), "{why}: {name}: {some:?}");
+        }
+    }
+}
+
+/// A build lowers the bodies, so it checks them.
+#[test]
+fn a_build_takes_nothing_from_the_table() {
+    let known = open(table("function main() {}"));
+    let l = load("function main() {}");
+    let (errors, names) = checked(&l, CheckOptions::default(), Some(&known), || SKIPPED.take());
+    assert_eq!((errors, names), (vec![], vec![]));
+}
+
+/// A table says the same whatever order it was found in, and one that is cut short, changed in
+/// any place, of another key or no table at all is none.
+#[test]
+fn a_file_that_is_not_whole_is_no_table() {
+    let bytes = table("function main() {}");
+    let known = open(bytes.clone());
+    assert!(known.module_hash("std/probe").is_some());
+    assert!(known.module_hash("std/probe_").is_none());
+    assert!(known.module_hash("std/prob").is_none());
+    assert_eq!(known.functions("std/none"), 0..0);
+    assert_eq!(known.set(u16::MAX), None);
+    assert_eq!(known.name(u32::MAX), None);
+    assert!(
+        StdKnown::open(bytes.clone(), &[1; 32]).is_none(),
+        "another key"
+    );
+    assert!(StdKnown::open(vec![], &KEY).is_none());
+    // Every length and every byte of the head, and some of the rest.
+    let places = || (0..200).chain((200..bytes.len()).step_by(9973));
+    for n in places() {
+        assert!(
+            StdKnown::open(bytes[..n].to_vec(), &KEY).is_none(),
+            "cut to {n}"
+        );
+        let mut changed = bytes.clone();
+        changed[n] ^= 0x10;
+        assert!(StdKnown::open(changed, &KEY).is_none(), "changed at {n}");
+    }
+    let mut longer = bytes.clone();
+    longer.push(0);
+    assert!(StdKnown::open(longer, &KEY).is_none());
+}
+
+/// A table whose numbers point anywhere (its checksum right) gives no answer, and no panic.
+#[test]
+fn a_table_that_points_outside_itself_answers_nothing() {
+    let bytes = table("function main() {}");
+    for at in (68..bytes.len() - 4).step_by(bytes.len() / 500) {
+        let mut b = bytes.clone();
+        b[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        let sum = crc32fast::hash(&b[44..]).to_le_bytes();
+        b[40..44].copy_from_slice(&sum);
+        let Some(known) = StdKnown::open(b, &KEY) else {
+            continue;
+        };
+        for i in known.functions("std/probe").chain([usize::MAX / 64]) {
+            let _ = known.find(&(i..i.saturating_add(1)), 0, 0, false);
+        }
+        for id in 0..200 {
+            let _ = (known.set(id), known.name(u32::from(id)));
+        }
+    }
+}

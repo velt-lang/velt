@@ -103,6 +103,23 @@ impl Ctx<'_> {
         new
     }
 
+    /// `errors` as what function `d`, or a call through slot `slot` of interface `d`, throws until
+    /// a check has inferred it (`std_known`): a hint an earlier check left stands.
+    pub(crate) fn first_guess(&mut self, d: DefId, slot: Option<u32>, errors: &[DefId]) {
+        if errors.is_empty() {
+            return;
+        }
+        let ms = (errors.iter())
+            .map(|e| Portable::Def(*e, self.def_spans[e.0 as usize], vec![]))
+            .collect();
+        let hint = (self.def_spans[d.0 as usize], ms);
+        let seeds = &mut self.fn_sites.seeds;
+        match slot {
+            Some(slot) => _ = seeds.slots.entry((d, slot)).or_insert(hint),
+            None => _ = seeds.hints.entry(d).or_insert(hint),
+        }
+    }
+
     /// What the previous check inferred function `d` throws (see [`FnTypeSeeds::hints`]).
     pub(crate) fn recursion_hint(&mut self, d: DefId) -> Option<TyId> {
         let (span, ms) = self.fn_sites.seeds.hints.get(&d)?.clone();

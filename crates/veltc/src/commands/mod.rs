@@ -7,7 +7,7 @@
 
 mod answers;
 mod build;
-mod check;
+pub(crate) mod check;
 mod clean;
 pub mod cpu;
 mod doc;

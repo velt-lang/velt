@@ -8,7 +8,6 @@ import { Ptr } from "velt/ffi/ptr";
 import { Stats } from "velt/fs/stats";
 import { Done } from "velt/fs/whole/done";
 import { readAll } from "velt/fs/whole/read_all";
-import { utf8Encode } from "velt/encoding/utf8";
 import { winError, winPath } from "velt/fs/whole/win_path";
 import { errnoOfWin32 } from "velt/os/win_error";
 import {
@@ -90,8 +89,15 @@ export function readText(c: readonly u8[], path: string): Done<string> {
   return { value: bytes.utf8Slice(), error: null };
 }
 
-/** Writes `data` as UTF-8 to the file at `path`, created if missing, truncated or `append`ed to. */
-export function writeText(c: readonly u8[], path: string, data: string, append: bool): Done<bool> {
+/** Writes `bytes[start..end]` to the file at `path`, created if missing, truncated or `append`ed to. */
+export function writeRange(
+  c: readonly u8[],
+  path: string,
+  bytes: readonly u8[],
+  start: usize,
+  end: usize,
+  append: bool,
+): Done<bool> {
   // `f\` writes `f`, made if missing, and `d\` is EISDIR, as in Node.
   const w = winPath(path);
   if (w === null) {
@@ -110,8 +116,7 @@ export function writeText(c: readonly u8[], path: string, data: string, append: 
     }
     return { value: null, error: winError(errnoOfWin32(code), "open", path) };
   }
-  const bytes = utf8Encode(data);
-  const error = writeAllWin(h, bytes, 0, bytes.length as usize);
+  const error = writeAllWin(h, bytes, start, end);
   close(h);
   if (error !== null) {
     return { value: null, error: error };

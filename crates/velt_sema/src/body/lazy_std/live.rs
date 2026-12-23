@@ -106,6 +106,12 @@ pub(crate) struct Live {
     pub(crate) finishing: bool,
     /// The constructs met in live code.
     pub(super) present: ConstructSet,
+    /// The object types (or type parameters) the program's own code converts an `any` to, and
+    /// the keys live code writes through one ([`extra_keys`]).
+    pub(super) extra_targets: Vec<TyId>,
+    pub(super) any_written: Vec<Option<String>>,
+    /// The program's own code makes a proxy: every conversion of an object to an object type is a view then.
+    pub(super) makes_proxies: bool,
     /// Definitions live from the start ([`assume`]), until they are declared.
     assumed: Vec<(DefId, String)>,
     /// What [`finish`] found too late, for the next round ([`too_late`]).
@@ -193,6 +199,8 @@ struct Walk {
     conversions: Vec<TyId>,
     /// The `(value, interface)` types of its conversions to an interface value (`ToDyn`).
     into_any: Vec<(TyId, TyId)>,
+    /// The keys it writes through `any`, `None` for one computed at run time.
+    any_written: Vec<Option<String>>,
     /// Values formatted as `console.log` prints them.
     formats: Vec<TyId>,
     /// `console.log` or `console.error` of a float.
@@ -333,6 +341,7 @@ pub(crate) fn live_defs(cx: &mut Ctx, unchecked: &FxHashSet<DefId>) -> Option<Fx
 pub(super) fn step(cx: &mut Ctx) -> Vec<TyId> {
     loop {
         walk_set(cx);
+        extra_keys::note_demand(cx);
         if !(demand_hooks(cx) | constructs::demand_gated(cx) | super::literal_method::demand(cx)) {
             return std::mem::take(&mut cx.lazy.live.texts);
         }
@@ -407,14 +416,16 @@ fn walk_set(cx: &mut Ctx) {
                 super::check_found(cx, d);
             }
             let start = w.start();
-            let thrown = w.thrown.len();
+            let (thrown, refs) = (w.thrown.len(), w.refs.len());
             let (formats, targs, prints) = (w.formats.len(), w.targs.len(), w.prints.len());
             if !walk_def(cx, d, &mut w) {
                 pending.push(d);
                 continue;
             }
+            crate::std_known::leave_out(cx, d, &mut w.refs, refs);
             roots::forget_own_atomic(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);
+            extra_keys::note_dynamic(cx, d, &mut w, start.2);
             let program = program_code(cx, d);
             let boxed = sets::boxed(cx, &w, (start.2, prints));
             sets::note_held(
@@ -736,26 +747,6 @@ pub(super) fn loaded_for(cx: &Ctx, m: DefId, owner: Option<DefId>) -> bool {
     owner_module == Some(module) || loaded.get(module).copied().unwrap_or(true)
 }
 
-/// The field defaults and redefined initializers of live class or struct `d` (its constructor
-/// runs them). Whether std's or the program's, their text conversions count for the float hooks.
-fn defaults(cx: &mut Ctx, d: DefId) {
-    let mut w = Walk::default();
-    let ty = &cx.ty;
-    if let DefInfo::Adt(a) = &cx.info[d.0 as usize] {
-        for e in a.fields.iter().filter_map(|f| f.default.as_ref()) {
-            crate::visit_ref::exprs_in(e, &mut |e| walk_expr(ty, e, &mut w));
-        }
-        for e in a.redefined.iter().filter_map(|r| r.init.as_ref()) {
-            crate::visit_ref::exprs_in(e, &mut |e| walk_expr(ty, e, &mut w));
-        }
-    }
-    cx.lazy.live.texts.extend(&w.texts);
-    let boxed = sets::boxed(cx, &w, (0, 0));
-    sets::note_held(cx, (&w.formats, &boxed), &w.targs, true);
-    evaluate(cx, &w);
-    add_walk(cx, w);
-}
-
 #[path = "live_again.rs"]
 mod again;
 #[path = "live_collections.rs"]
@@ -764,6 +755,8 @@ mod collections;
 mod constructs;
 #[path = "live_dynamic.rs"]
 mod dynamic;
+#[path = "live_extra_keys.rs"]
+mod extra_keys;
 #[path = "live_impls.rs"]
 mod impls;
 pub(crate) use again::reach_again;
@@ -775,6 +768,7 @@ mod roots;
 pub(super) use constructs::def_name;
 use constructs::{demanded_for, evaluate, format_bit, hook_class};
 pub(crate) use constructs::{too_late, Assumed};
+pub(crate) use extra_keys::has_keyed_types;
 use impls::live_impls;
 use roots::seed;
 use roots::{kind_bit, DYNAMIC};
@@ -788,7 +782,7 @@ pub(crate) use units_walk::{
     forget_walk, prepare_walk, program_walk, std_then_program, units_live_set, walk_base,
     walk_throws, walks, UnitsWalked,
 };
-use walk::{walk_def, walk_expr};
+use walk::{defaults, walk_def};
 
 #[cfg(test)]
 #[path = "live_tests.rs"]

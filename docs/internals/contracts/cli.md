@@ -889,6 +889,10 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   a note, exit 0; no warm-up directory → error. The launcher runs `velt cache warm --background`
   after installing a toolchain, as do `scripts/install.*` and `scripts/get-velt.*` (ignoring
   failures).
+  Not in the background, it first writes the cache's table of what std's functions throw
+  (`std-known`, as `cache std-snapshot` writes a toolchain's) when neither the cache's nor the
+  toolchain's is of the std as it is now, and prints `velt: std's functions are known (<s>s)`;
+  a std that doesn't check is only noted.
 - `cache hooks --out <dir> [--target <triple>]` (additive, #3262; for packaging a release, not in
   `velt help`): compiles the object of every prebuilt hook module from the std this `velt` finds,
   for `<triple>` (default: the host) and its default CPU, and writes `<dir>/<triple>/<module
@@ -925,6 +929,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   A load over `<prefix>/std` with the build cache on takes from it the std files the cache's own
   snapshot lacks, each only while the file's bytes are the entry's source, and the cache's
   snapshot keeps them from then on (velt_loader `std_snapshot.rs`).
+  It also checks that std and writes what its functions throw to `<dir>/std.known`, then `velt:
+  wrote what std's functions throw to <path> (<n> KB)`: `velt check` looks at fewer of std's
+  bodies with it ([lazy std](../design/lazy-std.md)). A std that doesn't check is an error, exit 1.
 - `completions <shell>`: prints a completion script for bash, zsh, fish or PowerShell
   (`pwsh` accepted) covering commands, options, `--template`/`--editor`/`--backend`/`--emit`
   values, the actions of `registry` and `owner`, and files. The scripts are generated from the

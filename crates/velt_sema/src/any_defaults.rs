@@ -62,12 +62,17 @@ pub(crate) fn default_entry(cx: &mut Ctx, def: DefId, called: bool) -> DefId {
     // The `any` table is made after `readonly::erase`, which gave the program's definitions
     // their final types (error-set variables solved: a closure parameter's `() => number`),
     // not `fn_info`: the entry's parameters take `def`'s.
+    // The defaults and the result are as they were checked: they get those types here.
     let mut fparams = fparams;
     if let Some(Def::Fn(fd)) = &cx.defs[def.0 as usize] {
         for (p, hp) in fparams.iter_mut().zip(fd.params.iter().skip(1)) {
             p.ty = hp.ty;
         }
     }
+    for d in fparams.iter_mut().filter_map(|p| p.default.as_mut()) {
+        cx.erase_expr(d);
+    }
+    let ret = cx.erase_type(ret);
     let (params, defaults) = entry_params(cx, fparams, &filled);
     let mut_this = this_mode == Some(PassMode::BorrowMut);
     let target = Target::Default(def, args);
@@ -93,6 +98,10 @@ pub(crate) fn value_entry(cx: &mut Ctx, def: DefId, ret: TyId) -> DefId {
     if let Some(&e) = cx.value_entries.get(&def) {
         return e;
     }
+    crate::body::recheck::made_once(cx, |cx| make_value_entry(cx, def, ret))
+}
+
+fn make_value_entry(cx: &mut Ctx, def: DefId, ret: TyId) -> DefId {
     // Its defaults may not be checked yet: a module constant's initializer is checked early.
     crate::body::defaults::param_defaults(cx, def);
     let filled = filled_params(cx, def);

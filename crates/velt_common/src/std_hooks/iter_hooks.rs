@@ -86,6 +86,12 @@ macro_rules! with_iter_hooks {
             /// `const [a, b] = v` of an `any` `v`: the reads of the pattern's elements, one at a
             /// time from a generator (closed after the last), by index from anything else.
             any_take => lang_hooks_any_generators, "anyTake", sig((move any) -> AnyTake);
+            // any_generator_view.velt: a generator held as `any` where one that may throw anything
+            // is expected (`velt_sema` `body/expr/dynamic_generator.rs`).
+            /// What a function held as `any` returns as a `Generator<T, E>`, `E` being `any`.
+            any_generator => lang_hooks_any_generator_view, "anyGenerator", sig(<A, B>(move any) -> Generator(A, B, never) throws B);
+            /// The same as an `AsyncGenerator<T, E>`.
+            any_async_generator => lang_hooks_any_generator_view, "anyAsyncGenerator", sig(async <A, B>(move any) -> AsyncGenerator(A, B) throws B);
         }
     };
 }

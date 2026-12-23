@@ -31,6 +31,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::time::Duration;
 
 use cranelift_jit::JITModule;
+use velt_vir::fingerprint::Fingerprint;
 use velt_vir::vir;
 
 use crate::module::DevFunction;
@@ -43,6 +44,9 @@ const MAX_SWAPS: u32 = 200;
 
 /// The symbol a version imports the running module state descriptor under (`Naming::Dev`).
 const SHARED_MODULE_DESC: &str = "velt_dev_module_desc";
+
+/// The start of the symbols a version imports earlier versions' tables under (`Naming::Dev`).
+const SHARED_TABLE: &str = "velt_dev_table_";
 
 /// A JIT session: owns every version it loaded, the slots and trampolines, and the facts of the
 /// running version. What the loaded code runs on is never freed, also when the session is
@@ -74,6 +78,12 @@ pub struct DevSession {
     /// its block by: a version whose module state has the same key imports it, so its code
     /// reads and writes the values the running code does (`classify::shares_module_state`).
     module_desc: Option<usize>,
+    /// The address of each table a version defined, by its contents (`Facts::tables`): a type's
+    /// `any` table, an interface's, a class's. Code tells the type of a value by comparing the
+    /// address of its table, and a value made by one version's code reaches another's (a request
+    /// waiting while its program is edited), so a version uses the copy there is of every table
+    /// that is the same, and defines only the others.
+    tables: FxHashMap<Fingerprint, usize>,
 }
 
 /// The order in which a version's slots are switched to its code (function indices; a store
@@ -94,6 +104,31 @@ pub(crate) fn store_order(trampolines: &[Option<usize>], desc_funcs: &[usize]) -
         .filter(|&i| trampolines.get(i) == Some(&None));
     let rest = all.filter(|i| trampolines[*i].is_none() && !desc_funcs.contains(i));
     new.chain(desc).chain(rest).collect()
+}
+
+/// Does static `i` of `program` point, itself or through the statics it points at, at a pinned
+/// function in `define`? An earlier version's copy points at that one's code.
+fn reaches_new_pinned(program: &vir::Program, i: usize, define: &FxHashSet<&str>) -> bool {
+    let mut seen = FxHashSet::default();
+    let mut todo = vec![i];
+    while let Some(i) = todo.pop() {
+        if !seen.insert(i) {
+            continue;
+        }
+        for (_, target) in program.statics.get(i).map_or(&[][..], |s| &s.relocs[..]) {
+            match target {
+                vir::Const::Static(s) => todo.push(s.0 as usize),
+                vir::Const::Func(f) => {
+                    let symbol = program.funcs.get(f.0 as usize).map(|f| f.symbol.as_str());
+                    if symbol.is_some_and(|s| roles::is_pinned(s) && define.contains(s)) {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    false
 }
 
 /// The functions the module state descriptor `desc` (a static of `program`) points at.
@@ -161,6 +196,7 @@ impl DevSession {
             tls_keys: FxHashMap::default(),
             static_atomics: FxHashMap::default(),
             module_desc: None,
+            tables: FxHashMap::default(),
         }
     }
 
@@ -291,26 +327,45 @@ impl DevSession {
         imports.extend(self.tls_key_slots(program));
         imports.extend(self.static_atomic_words(program));
         let desc = facts.module_state.as_ref().map(|m| m.desc.0 as usize);
-        let shared_static = match (desc, self.module_desc) {
-            (Some(desc), Some(address)) if share => {
-                imports.push((SHARED_MODULE_DESC.to_string(), address));
-                Some((desc, SHARED_MODULE_DESC))
+        let mut shared: FxHashMap<usize, String> = FxHashMap::default();
+        if let (Some(desc), Some(address), true) = (desc, self.module_desc, share) {
+            imports.push((SHARED_MODULE_DESC.to_string(), address));
+            shared.insert(desc, SHARED_MODULE_DESC.to_string());
+        }
+        let own_desc = desc.filter(|d| !shared.contains_key(d));
+        let mut own_tables: Vec<(Fingerprint, usize)> = vec![];
+        for (&print, &i) in (facts.tables.iter()).filter(|(_, i)| Some(**i) != desc) {
+            match self.tables.get(&print) {
+                Some(&address) if !reaches_new_pinned(program, i, define) => {
+                    let name = format!("{SHARED_TABLE}{i}");
+                    imports.push((name.clone(), address));
+                    shared.insert(i, name);
+                }
+                _ => own_tables.push((print, i)),
             }
-            _ => None,
-        };
+        }
+        let wanted: Vec<usize> = own_desc
+            .into_iter()
+            .chain(own_tables.iter().map(|t| t.1))
+            .collect();
         let inputs = version::Inputs {
             names: &names,
             imports: &imports,
             runtime: &self.runtime,
             first,
             debug_info: self.debug_info,
-            shared_static,
-            wanted_static: desc.filter(|_| shared_static.is_none()),
+            shared_statics: &shared,
+            wanted_statics: &wanted,
         };
         let version = version::compile(program, &inputs, timings)?;
         // A version with module state of its own: its descriptor keys the block from now on.
-        if shared_static.is_none() {
-            self.module_desc = version.wanted_static;
+        if desc.is_none() || own_desc.is_some() {
+            self.module_desc = own_desc.and_then(|d| version.statics.get(&d).copied());
+        }
+        for (print, i) in own_tables {
+            if let Some(&address) = version.statics.get(&i) {
+                self.tables.insert(print, address);
+            }
         }
         for (i, func) in program.funcs.iter().enumerate() {
             let Some(code) = version.code[i] else {
@@ -328,7 +383,6 @@ impl DevSession {
             }
         }
         // Slots last: from here on, calls reach the new code.
-        let own_desc = desc.filter(|_| shared_static.is_none());
         let desc_funcs = own_desc.map_or_else(Vec::new, |d| descriptor_functions(program, d));
         for i in store_order(&version.trampolines, &desc_funcs) {
             let func = &program.funcs[i];
