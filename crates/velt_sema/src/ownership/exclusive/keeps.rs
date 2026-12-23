@@ -163,6 +163,63 @@ impl<'a, 'm> Walk<'a, 'm> {
         found
     }
 
+    /// What the function value a call runs, one of the program's, does with argument `i`: those
+    /// whose param may be one of the objects on the way, and that give what the call does, a
+    /// value of type `ret`, are asked. `stored`: it is read from where it was kept, so it is no
+    /// closure that is only passed to a call (`Stores::passed`).
+    pub fn values(&mut self, i: usize, ret: TyId, stored: bool) -> Found {
+        let cx = self.cx;
+        let stores = self.stores;
+        let mut found = Found::default();
+        for d in &stores.values {
+            let info = cx.fn_info(*d);
+            if stored && stores.passed.contains(d) {
+                continue;
+            }
+            found |= match info.params.get(i) {
+                _ if info.rest && i + 1 >= info.params.len() => KEPT,
+                Some(p) if self.may_give(info.ret, ret) && self.may_take(p.ty) => {
+                    let this = usize::from(info.this.is_some());
+                    self.callees(&[*d], i + this, &Args::unknown())
+                }
+                // It takes no such argument, or drops it.
+                _ => Found::default(),
+            };
+            if found.keeps {
+                break;
+            }
+        }
+        found
+    }
+
+    /// May a function value with result `t` be called for a `ret`? One of nothing is not called
+    /// for a number, nor one of a number for text.
+    fn may_give(&self, t: TyId, ret: TyId) -> bool {
+        use TyKind::{Bool, Float, Int, Str, Unit};
+        let (t, ret) = (self.cx.ty.kind(t), self.cx.ty.kind(ret));
+        !(matches!(ret, Int(_) | Float(_) | Bool | Str)
+            && matches!(t, Int(_) | Float(_) | Bool | Str | Unit))
+            || t == ret
+    }
+
+    /// May a param of type `p`, of a function value, be given one of the objects on the way? One
+    /// of a class or interface may be of another it is given as.
+    fn may_take(&self, p: TyId) -> bool {
+        let strip = |t: TyId| match self.cx.ty.kind(t) {
+            TyKind::Option(x, _) => *x,
+            _ => t,
+        };
+        let p = strip(p);
+        let one = |w: TyId| match (self.cx.ty.kind(p), self.cx.ty.kind(strip(w))) {
+            (TyKind::Adt(..), TyKind::Adt(..)) => true,
+            (TyKind::Array(_) | TyKind::Tuple(_) | TyKind::Map(..) | TyKind::Adt(..), _) => {
+                Args::unknown().may_be(self.cx, p, strip(w))
+            }
+            _ => !primitive(self.cx, p),
+        };
+        !primitive(self.cx, p) && (self.on_way.as_ref()).is_none_or(|ws| ws.iter().any(|w| one(*w)))
+    }
+
     /// May a conversion hook of the program (`toString`, `valueOf`, …) keep the object it
     /// converts, or one on the way? Not std's, whose objects are its own.
     fn hooks_keep(&mut self) -> bool {
@@ -192,6 +249,17 @@ impl<'a, 'm> Walk<'a, 'm> {
             },
         }
     }
+}
+
+/// What a call runs.
+enum Ran<'a> {
+    /// One of these functions.
+    These(&'a [DefId]),
+    /// A function value not known where it is called, which gives this; and whether it is read
+    /// from a field, an element or a module variable.
+    AValue(TyId, bool),
+    /// Code nothing says anything about.
+    Unknown,
 }
 
 struct Uses<'w, 'a, 'm> {
@@ -239,6 +307,14 @@ fn base(e: &Expr) -> Option<&Expr> {
         | E::Downcast(base)
         | E::Upcast(base) => Some(base),
         _ => None,
+    }
+}
+
+/// Is the function value `e` read from a field, an element or a module variable?
+fn stored(e: &Expr) -> bool {
+    match &e.kind {
+        E::Field { .. } | E::Index { .. } | E::Global(_) => true,
+        _ => base(e).is_some_and(stored),
     }
 }
 
@@ -323,25 +399,28 @@ impl Uses<'_, '_, '_> {
     fn call(&mut self, callee: &Callee, args: &[Expr]) -> Found {
         let callees = self.walk.stores.callees(self.walk.cx, callee, args);
         let tys = callee_types(self.walk.cx, self.tys, callee);
-        self.given(callees.as_deref(), args, 0, &tys)
+        let ran = match (callees.as_deref(), callee) {
+            (Some(ds), _) => Ran::These(ds),
+            (None, Callee::Indirect(c)) => match self.walk.cx.ty.kind(c.ty) {
+                TyKind::FnPtr { ret, .. } => Ran::AValue(*ret, stored(c)),
+                _ => Ran::Unknown,
+            },
+            (None, _) => Ran::Unknown,
+        };
+        self.given(ran, args, 0, &tys)
     }
 
-    /// The arguments of a call of `callees` (`None`: code not known), the first one param `first`.
-    fn given(
-        &mut self,
-        callees: Option<&[DefId]>,
-        args: &[Expr],
-        first: usize,
-        tys: &Args,
-    ) -> Found {
+    /// The arguments of a call that runs `ran`, the first one param `first`.
+    fn given(&mut self, ran: Ran<'_>, args: &[Expr], first: usize, tys: &Args) -> Found {
         let mut found = Found::default();
         for (i, a) in args.iter().enumerate() {
             if !self.tracked(a) {
                 continue;
             }
-            let f = match callees {
-                Some(ds) => self.walk.callees(ds, i + first, tys),
-                None => KEPT,
+            let f = match &ran {
+                Ran::These(ds) => self.walk.callees(ds, i + first, tys),
+                Ran::AValue(ret, stored) => self.walk.values(i, *ret, *stored),
+                Ran::Unknown => KEPT,
             };
             if !f.keeps {
                 self.know(a);
@@ -445,7 +524,11 @@ impl Visit for Uses<'_, '_, '_> {
             } => {
                 let ctor = cx.adt(*def).and_then(|a| a.ctor);
                 let tys = self.tys.of_call(cx, type_args);
-                let f = self.given(ctor.as_ref().map(std::slice::from_ref), args, 1, &tys);
+                let ran = match &ctor {
+                    Some(c) => Ran::These(std::slice::from_ref(c)),
+                    None => Ran::Unknown,
+                };
+                let f = self.given(ran, args, 1, &tys);
                 self.found.keeps |= f.keeps;
             }
             _ => {}
