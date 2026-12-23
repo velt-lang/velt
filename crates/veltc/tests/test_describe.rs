@@ -646,6 +646,42 @@ fn filter_finds_tests_of_imported_modules() {
     }
 }
 
+/// A test file that names nothing of `velt/test` and doesn't build fails the run, whatever else is
+/// in the package: with a type error, and calling `describe` and `it` without importing them
+/// (#2374). It has no test to name, so the run passed.
+#[test]
+fn a_file_without_known_tests_that_does_not_build_fails() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let forgot = "describe(\"x\", () => {\n  it(\"y\", () => {});\n});\n";
+    for (file, text, error) in [
+        (
+            "a/a.test.velt",
+            "const x: i32 = \"s\";\n",
+            "mismatched types",
+        ),
+        ("b/b.test.velt", forgot, "cannot find `describe`"),
+    ] {
+        write(dir, file, text);
+        let folder = file.split_once('/').unwrap().0;
+        write(
+            dir,
+            &format!("{folder}/ok.test.velt"),
+            "export function test_ok() {}\n",
+        );
+        for args in [&[file][..], &[folder], &[folder, "--no-run"]] {
+            let o = velt_test(dir, args);
+            let text = String::from_utf8_lossy(&o.stdout).replace('\\', "/");
+            let stderr = String::from_utf8_lossy(&o.stderr);
+            assert_eq!(o.status.code(), Some(1), "{args:?}: {text}{stderr}");
+            assert!(stderr.contains(error), "{args:?}: {stderr}");
+            let run = !args.contains(&"--no-run");
+            let failed = format!("FAILED {file} (build failed)");
+            assert_eq!(text.contains(&failed), run, "{args:?}: {text}");
+        }
+    }
+}
+
 /// `toEqual` as Vitest's: class instances by their fields (also inside a `Map` and through a
 /// nullable field), a `Date` by its time, a `Set` by its members in any order, `0` unequal to
 /// `-0` and `NaN` equal to itself; cycles by Vitest's rule (the same pair met again is equal, an
