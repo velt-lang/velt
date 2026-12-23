@@ -116,6 +116,7 @@ pub(crate) mod pure_identity;
 pub(crate) mod pure_init;
 mod readonly_arrays;
 pub(crate) mod recheck;
+mod recheck_parts;
 pub(crate) mod recursion;
 pub(crate) mod returns;
 mod stmt;
