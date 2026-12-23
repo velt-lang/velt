@@ -79,6 +79,7 @@ pub mod ty {
         Iterable,
         IteratorHelper,
         NativeCallback,
+        GpuCode,
         Map,
         MapIterator,
         ObjectPrototype,

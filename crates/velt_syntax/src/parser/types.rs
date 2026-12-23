@@ -488,34 +488,6 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// A return type: a type, or a type predicate (`x is T`, `this is T`, `asserts x is T`,
-    /// `asserts x`).
-    pub(super) fn parse_ret_type(&mut self) -> PResult<TypeExpr> {
-        let lo = self.cur_lo();
-        let asserts = self.at_word("asserts")
-            && (Self::is_ident_like(self.nth(1)) || self.nth(1) == Tok::Kw(Kw::This))
-            && !matches!(self.nth(2), Tok::Lt | Tok::Dot | Tok::LBracket);
-        let off = usize::from(asserts);
-        let named = Self::is_ident_like(self.nth(off)) || self.nth(off) == Tok::Kw(Kw::This);
-        if !(named && (asserts || self.nth_word(off + 1, "is"))) {
-            return self.parse_type();
-        }
-        if asserts {
-            self.bump();
-        }
-        let param = Box::new(self.take_ident());
-        let ty = if self.at_word("is") {
-            self.bump();
-            Some(Box::new(self.parse_type()?))
-        } else {
-            None
-        };
-        Ok(TypeExpr {
-            kind: TypeExprKind::Predicate { param, ty, asserts },
-            span: self.span_from(lo),
-        })
-    }
-
     /// A method signature in an object type or an optional one in an interface (`m(x: T): R`,
     /// `m?(x: T): R`), after its name: a field of function type `(x: T) => R`; a generic one
     /// (`m<T>(x: T): T`, `m?<T>(x: T): T`) is a field of generic function type `<T>(x: T) => T`.
@@ -558,10 +530,14 @@ impl<'a> Parser<'a> {
     ///
     /// A `(` right after the `(` starts a parenthesized type even when `=>` follows, as in
     /// TypeScript (no parameter starts with `(`): in an arrow's return type,
-    /// `(): (() => void) => body` returns `() => void`.
+    /// `(): (() => void) => body` returns `() => void`. In an arrow's result type the `=>` may be
+    /// the arrow's own (`(): (string[]) => body`, `result_types`).
     fn parse_fn_or_paren_type(&mut self) -> PResult<TypeExpr> {
         let lo = self.cur_lo();
-        if self.nth(1) != Tok::LParen && self.after_matching_paren(0) == Some(Tok::FatArrow) {
+        if self.nth(1) != Tok::LParen
+            && self.after_matching_paren(0) == Some(Tok::FatArrow)
+            && (!self.arrow_result || self.starts_fn_type())
+        {
             return self.parse_fn_type(lo);
         }
         self.bump(); // (
@@ -635,8 +611,10 @@ impl<'a> Parser<'a> {
         }
         self.expect(Tok::RParen)?;
         self.expect(Tok::FatArrow)?;
-        let ret = self.parse_ret_type()?;
-        let throws = self.parse_throws_clause()?.map(Box::new);
+        let ret = self.parse_ret_type_in(self.arrow_result)?;
+        let throws = self
+            .parse_throws_clause_in(self.arrow_result)?
+            .map(Box::new);
         Ok(TypeExpr {
             kind: TypeExprKind::Function {
                 params,
@@ -769,7 +747,12 @@ impl Parser<'_> {
     /// `is_abstract`, its `abstract` consumed).
     fn parse_construct_type(&mut self, lo: u32, is_abstract: bool) -> PResult<TypeExpr> {
         self.bump(); // new
-        let ty = Box::new(self.parse_type_prim()?);
+                     // The `(` after `new` always starts the parameters.
+        let at = self.cur_lo();
+        let ty = Box::new(match self.after_matching_paren(0) {
+            Some(Tok::FatArrow) => self.parse_fn_type(at)?,
+            _ => self.parse_type_prim()?,
+        });
         Ok(TypeExpr {
             kind: TypeExprKind::Construct { ty, is_abstract },
             span: self.span_from(lo),

@@ -569,6 +569,9 @@ impl FnCx<'_, '_> {
             Ok(g) => return g,
             Err(back) => back,
         };
+        // A promise it holds may reject with anything (#5489).
+        let user = !self.cx.scopes[self.module].is_std;
+        self.cx.seed_any_promise(exp, user);
         self.note_dynamic_iface(exp, span);
         self.note_object_fill(exp);
         self.note_fn_views(exp, span);
@@ -603,7 +606,7 @@ impl FnCx<'_, '_> {
 
     /// The test that the dynamic value `x` holds a `m`, and `owned` (the same value, owned) as
     /// `m`.
-    pub(super) fn member_test_on(
+    pub(in crate::body) fn member_test_on(
         &mut self,
         x: hir::Expr,
         owned: hir::Expr,
@@ -663,6 +666,10 @@ impl FnCx<'_, '_> {
             TyKind::Promise(..) => {
                 let x = read(self);
                 self.intrinsic(Intrinsic::AnyIsPromise, vec![x], b, span)
+            }
+            _ if self.cx.class_of(m).is_none() => {
+                let x = read(self);
+                self.struct_test(x, m, span)?
             }
             _ => {
                 let (class, _) = self.cx.class_of(m)?;
