@@ -506,6 +506,7 @@ pub fn add_changed_tests(
         false => String::new(),
     };
     plan.os_extra = resolve_changed(root, changed_tests(graph, paths, &diff));
+    plan.changed_first = crate::changed_first::entries(root, graph, paths, &plan.os_extra);
     if plan.os_extra.len() > MAX_CHANGED_TESTS && plan.os_layers.is_none() {
         plan.os_layers = Some(format!(
             "{} changed goldens and tests: more than the subset takes ({MAX_CHANGED_TESTS})",
