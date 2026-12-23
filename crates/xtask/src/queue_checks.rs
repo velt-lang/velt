@@ -12,7 +12,7 @@
 pub const TEST_SHARDS: &[(&str, usize)] = &[
     ("ubuntu-latest", 5),
     ("windows-latest", 8),
-    ("macos-latest", 4),
+    ("macos-latest", 5),
 ];
 
 /// The counts where Windows and macOS check only the OS-sensitive subset
