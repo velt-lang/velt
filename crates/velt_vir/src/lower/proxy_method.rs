@@ -370,20 +370,20 @@ impl FnLower<'_, '_> {
     pub(super) fn converted_lit(
         &mut self,
         ty: TyId,
-        fields: &[hir::Expr],
+        (fields, at): (&[hir::Expr], super::adt::LitAt),
         strict: bool,
     ) -> Operand {
         let Some(base) = fields.iter().find_map(copied_source) else {
-            return self.adt_lit(ty, fields, None);
+            return self.adt_lit(ty, fields, at);
         };
         let (from, to) = (self.sub(base.ty), self.sub(ty));
         self.cx.note_proxy_cast(from, to);
         if self.dead() {
-            return self.adt_lit(ty, fields, None);
+            return self.adt_lit(ty, fields, at);
         }
         if !(self.cx.proxiable(from) && self.cx.proxiable(to)) {
             if !strict {
-                return self.adt_lit(ty, fields, None);
+                return self.adt_lit(ty, fields, at);
             }
             self.refuse_copy();
             return self.zero_value(Ty::Ptr);
@@ -405,7 +405,7 @@ impl FnLower<'_, '_> {
             self.push_scope(ScopeKind::Block);
             // The copy is registered as a temporary, as `adt_lit` leaves it: moved into `out`,
             // which is registered instead once both paths meet.
-            let c = self.adt_lit(ty, fields, None);
+            let c = self.adt_lit(ty, fields, at);
             if let Operand::Copy(p) = &c {
                 self.take_temp(&p.clone());
             }
