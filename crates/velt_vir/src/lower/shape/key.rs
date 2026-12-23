@@ -240,7 +240,6 @@ impl Cx<'_> {
             // only the array-view helpers are shared (`SHARED`), and sema refuses the view of a
             // pointer array (`any as Ptr<T>[]`); this keeps the two apart once more is shared.
             self.c_pointer(t),
-            self.may_be_nothing(t),
         ];
         answers
             .iter()

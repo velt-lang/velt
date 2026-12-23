@@ -11,17 +11,10 @@ use super::FnLower;
 use crate::vir::{BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
-    /// `Intrinsic::HoldsNull` of `t`: is `t` a `T | null`, or a type the program puts a nothing
-    /// into (`null!`)?
+    /// `Intrinsic::HoldsNull` of `t`: is `t` a `T | null`, or a type whose values may be a view
+    /// of a nothing (`null!`), which a `T | null` holds as its own?
     pub(super) fn holds_nothing(&mut self, t: TyId) -> bool {
-        matches!(self.cx.kind(t), TyKind::Option(..)) || self.nothing_view(t)
-    }
-
-    /// May a value of type `t` be a view of a nothing the program writes ([`Cx::may_be_nothing`])?
-    ///
-    /// [`Cx::may_be_nothing`]: super::Cx::may_be_nothing
-    pub(super) fn nothing_view(&mut self, t: TyId) -> bool {
-        self.holds_view(t) && self.cx.may_be_nothing(t)
+        matches!(self.cx.kind(t), TyKind::Option(..)) || self.holds_view(t)
     }
 
     /// Is `t` a pointer type that may hold a view, whose options this file keeps view-free?

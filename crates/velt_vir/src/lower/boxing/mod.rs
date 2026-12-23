@@ -181,9 +181,6 @@ pub(super) struct Boxing {
     /// program that creates no proxy.
     pub(super) proxy_roots: FxHashSet<DefId>,
     pub(super) proxy_types: FxHashSet<TyId>,
-    /// Of these, the ones a `null!` or `undefined!` of the program may be a value of.
-    pub(super) nothing_roots: FxHashSet<DefId>,
-    pub(super) nothing_types: FxHashSet<TyId>,
     /// The program constructs a proxy or puts a nothing in a slot: any conversion of an `any` to a
     /// proxiable type may give a tagged pointer. Otherwise only those of
     /// `Program::object_views` do (any_view.rs).
@@ -446,8 +443,6 @@ pub(super) struct Facts {
     pub(super) proxy_new: bool,
     /// Concrete targets of `AnyTo` in the program's own code (proxy_typed.rs).
     pub(super) proxy_targets: FxHashSet<TyId>,
-    /// Those of an `AnyTo` of a literal nothing (`null!`, `null as T`).
-    pub(super) nothing_targets: FxHashSet<TyId>,
     /// `(from, to)` of the `Upcast`s lowered: a proxiable `from` makes `to` proxiable.
     pub(super) proxy_casts: FxHashSet<(TyId, TyId)>,
     /// `(base, field)` types of the field values read in a program that makes proxies: on a

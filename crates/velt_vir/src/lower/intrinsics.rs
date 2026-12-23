@@ -540,11 +540,7 @@ impl FnLower<'_, '_> {
                 let b = self.cx.holds_dynamic_or_class(t);
                 Operand::Const(crate::vir::Const::Bool(b), Ty::Bool)
             }
-            (I::AnyTo, [a]) => {
-                let t = self.sub(ty);
-                self.cx.note_nothing_target(a, t);
-                self.any_to(a, ty)
-            }
+            (I::AnyTo, [a]) => self.any_to(a, ty),
             (I::AnyTo, [a, text]) => {
                 let text = match &text.kind {
                     hir::ExprKind::Lit(hir::Lit::Str(s)) => s.clone(),

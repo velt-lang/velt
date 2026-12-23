@@ -272,9 +272,6 @@ impl Cx<'_> {
             dyn_to_any,
             proxy_roots,
             proxy_types,
-            // As the types that may hold a proxy.
-            nothing_roots,
-            nothing_types,
             proxies_anywhere: _,
             proxy_class: _,
             proxy_traced: _,
@@ -339,16 +336,8 @@ impl Cx<'_> {
             ],
             flags: flags.to_vec(),
             any_call_keys: any_call_keys.clone(),
-            unseeded_types: vec![
-                types(&mut weak.iter()),
-                types(&mut proxy_types.iter()),
-                types(&mut nothing_types.iter()),
-            ],
-            unseeded_defs: vec![
-                defs(&mut weak_roots.iter()),
-                defs(&mut proxy_roots.iter()),
-                defs(&mut nothing_roots.iter()),
-            ],
+            unseeded_types: vec![types(&mut weak.iter()), types(&mut proxy_types.iter())],
+            unseeded_defs: vec![defs(&mut weak_roots.iter()), defs(&mut proxy_roots.iter())],
             unseeded_flags: vec![*weak_object],
             known: self.known_names(),
             shapes: self.shapes(),
