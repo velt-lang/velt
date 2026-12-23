@@ -32,7 +32,7 @@ impl FnCx<'_, '_> {
         let h = self.call_unnoted(callee, type_args, args, optional, exp, span);
         self.as_is_spans.truncate(mark);
         self.note_method_call(names, &h);
-        self.unnarrow_moved_elements(callee);
+        self.note_moved_elements(callee);
         h
     }
 
@@ -770,7 +770,8 @@ impl FnCx<'_, '_> {
             _ => {
                 // A narrowed union that may hold a view stays the union (`union_view`).
                 self.view_receiver = super::member::is_name(object);
-                let recv = self.receiver_expr(object);
+                let shared = self.shared_method_object(object, &prop.name);
+                let recv = shared.unwrap_or_else(|| self.receiver_expr(object));
                 self.view_receiver = false;
                 recv
             }

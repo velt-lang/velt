@@ -14,9 +14,11 @@ impl FnCx<'_, '_> {
     /// Is `l`, which a call may set to `null` again (`may_be_cleared`), not null only because a
     /// cast was assigned to it (`this.v = x as string`)? Its reads take the payload where only
     /// that will do (`this.v.length`), and the value as it is anywhere else (`String(this.v)`,
-    /// `{ v: this.v }`), which prints `null` after such a call, as in JavaScript.
+    /// `{ v: this.v }`), which prints `null` after such a call, as in JavaScript. So are those of
+    /// a moved element (`moved_elements`) and of a path tested through `x!`.
     pub(crate) fn cast_narrowed(&self, l: LocalId) -> bool {
-        self.is_narrowed(l) && !self.is_narrowed(tested(l)) && self.may_be_cleared(l)
+        let cast = self.is_narrowed(l) && !self.is_narrowed(tested(l)) && self.may_be_cleared(l);
+        cast || self.element_moved(l) || self.f.asserted_paths.contains(&l)
     }
 
     /// May a call set `l` to `null` after a test of it: is it the token of a field path or of a

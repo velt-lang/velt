@@ -66,10 +66,34 @@ impl FnCx<'_, '_> {
         Some(self.unnarrowed(object))
     }
 
+    /// `object`, whose method `name` is called, from the value as it is, when each member of its
+    /// union has the method and only a test through an assertion narrowed it (`xs[0]!.hi()` after
+    /// `xs[0]! instanceof C`).
+    pub(super) fn shared_method_object(
+        &mut self,
+        object: &ast::Expr,
+        name: &str,
+    ) -> Option<hir::Expr> {
+        if self.f.asserted_paths.is_empty() {
+            return None;
+        }
+        let ast::ExprKind::NonNull(path) = &strip_parens(object).kind else {
+            return None;
+        };
+        let token = self.existing_field_token(path)?;
+        if !self.f.asserted_paths.contains(&token) {
+            return None;
+        }
+        let (u, _) = self.narrowed_union_path(strip_parens(path))?;
+        let members = self.cx.union_members(u)?;
+        let all = members.iter().all(|&m| self.is_method_value(m, name));
+        all.then(|| self.unnarrowed(object))
+    }
+
     /// The operand `inner` of the assertion `inner!` at `span`, borrowed. A path that a test
-    /// narrowed to some members of its union is read as them only where that type is needed
-    /// (`xs[0]!.n`), and as the value that is there in an argument or a variable of the union's
-    /// type; an element's payload otherwise.
+    /// narrowed to some members of its union is read as them where that type is needed
+    /// (`xs[0]!.n`), and as the value that is there where the union will do: an argument, and any
+    /// use without a type when the test was one of `inner!` too.
     pub(super) fn asserted_read(
         &mut self,
         inner: &ast::Expr,
@@ -77,17 +101,18 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> hir::Expr {
-        if !self.f.field_tokens.is_empty() {
-            if let Some((u, _)) = self.narrowed_union_path(strip_parens(inner)) {
-                if !self.needs_payload(span, exp, want, true, u) {
-                    return self.unnarrowed(inner);
-                }
-            }
+        let narrowed = match self.f.field_tokens.is_empty() {
+            true => None,
+            false => self.narrowed_union_path(strip_parens(inner)),
+        };
+        let (Some((u, _)), Some(token)) = (narrowed, self.existing_field_token(inner)) else {
+            return self.expr(inner, None, Want::Borrow);
+        };
+        let soft = self.cast_narrowed(token);
+        if !self.needs_payload(span, exp, want, !soft, u) {
+            return self.unnarrowed(inner);
         }
-        match strip_parens(inner).kind {
-            ast::ExprKind::Index { .. } => self.payload_expr(inner, None, Want::Borrow),
-            _ => self.expr(inner, None, Want::Borrow),
-        }
+        self.payload_expr(inner, None, Want::Borrow)
     }
 
     /// Path `e` (or `e!`) read as the union it is declared as, whatever a test left of it.

@@ -494,6 +494,9 @@ impl FnCx<'_, '_> {
         if self.refuse_fact(fact) {
             return;
         }
+        let (Fact::NonNull(l) | Fact::Excludes(l, _) | Fact::Members(l, _) | Fact::Class(l, _)) =
+            fact;
+        self.f.moved_elements.remove(l);
         match fact {
             Fact::NonNull(l) => self.innermost_scope().narrowed.extend([*l, tested(*l)]),
             Fact::Excludes(l, crate::hir::Nothing::Both) => {

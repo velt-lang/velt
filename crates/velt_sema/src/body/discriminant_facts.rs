@@ -35,6 +35,7 @@ impl FnCx<'_, '_> {
     /// when each member the local may still hold has the field with a [`Disc`] type.
     fn field_discs(&mut self, e: &ast::Expr) -> Option<Discs> {
         let (mut object, prop) = super::expr::member::member_view(e)?;
+        let asserted = super::field_narrow::asserts(object);
         // `x!.kind` tells what `x` is.
         while let ast::ExprKind::NonNull(x) = &object.kind {
             object = x;
@@ -52,6 +53,10 @@ impl FnCx<'_, '_> {
             }
             None => {
                 let (token, nullable, u, _) = self.field_with_members(object)?;
+                match asserted {
+                    true => self.f.asserted_paths.insert(token),
+                    false => self.f.asserted_paths.remove(&token),
+                };
                 (token, nullable, u)
             }
         };

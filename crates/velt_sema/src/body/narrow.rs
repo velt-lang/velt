@@ -57,6 +57,7 @@ impl FnCx<'_, '_> {
                 rhs,
             } => {
                 let (mut t, lhs_f) = self.narrowing(lhs);
+                self.soften_moved(&mut t, rhs);
                 // `n instanceof Add && n.left instanceof Num`: the right side is read as narrowed
                 // by the left one. A variable the right side assigns no longer holds what the
                 // left side tested (`x instanceof D && (x = b) && …`).
