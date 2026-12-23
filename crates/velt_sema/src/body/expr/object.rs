@@ -74,7 +74,13 @@ impl FnCx<'_, '_> {
             .iter()
             .any(|e| matches!(e.kind, ast::ExprKind::Spread(_)))
         {
-            return self.spread_array(elems, exp_elem, span);
+            let reported = self.cx.diags.len();
+            let h = self.spread_array(elems, exp_elem, span);
+            if let Some(e) = exp_elem.filter(|_| self.cx.diags.len() > reported) {
+                let row = self.cx.ty.array(e);
+                self.note_kept_row(row);
+            }
+            return h;
         }
         if elems.is_empty() {
             // Nothing says what it holds (`JSON.stringify([])`, `[].length`): `never[]`, as in TS.
@@ -161,6 +167,7 @@ impl FnCx<'_, '_> {
         let literals = matches!(self.cx.ty.kind(elem), TyKind::Int(_) | TyKind::Float(_))
             && !self.cx.recording();
         let mut hs = vec![];
+        let reported = self.cx.diags.len();
         for (i, e) in elems.iter().enumerate() {
             let h = match out[i].take() {
                 Some(h) => self.coerce(h, elem),
@@ -178,6 +185,9 @@ impl FnCx<'_, '_> {
             hs.push(h);
         }
         let ty = self.cx.ty.array(elem);
+        if self.cx.diags.len() > reported {
+            self.note_kept_row(ty);
+        }
         self.mk(H::ArrayLit(hs), ty, span)
     }
 

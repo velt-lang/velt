@@ -197,7 +197,8 @@ impl FnCx<'_, '_> {
             tys.extend(self.cx.kept_literals_with(span));
         }
         let u = self.cx.union_of(&tys, false, span);
-        if kept {
+        // Not one that an `any` or a plain `string` among them made the element type.
+        if kept && self.cx.widened(u) != u {
             self.cx.note_kept_literals(span, u);
         }
         u

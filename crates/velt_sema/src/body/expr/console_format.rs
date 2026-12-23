@@ -342,7 +342,7 @@ impl FnCx<'_, '_> {
         match (dynamic, self.any_ty()) {
             (true, Some(any)) => {
                 let p = self.share_if_place(p);
-                let p = self.coerce(p, any);
+                let p = self.coerce_read(p, any);
                 // std calls the `toString()` of the class it holds through `any`, as `String(x)`
                 // of an `any` does: the classes' methods are callable through `any` then.
                 self.note_dyn_members();
@@ -401,7 +401,7 @@ impl FnCx<'_, '_> {
         let probe = v.clone();
         let boxed = self.trial_with(|lw| {
             let h = lw.share_if_place(probe);
-            lw.coerce(h, any).ty
+            lw.coerce_read(h, any).ty
         });
         match boxed {
             Some(_) => JsonPlan::Dynamic,
@@ -488,7 +488,7 @@ impl FnCx<'_, '_> {
             JsonPlan::Dynamic => match self.any_ty() {
                 Some(any) => {
                     let h = self.share_if_place(h);
-                    let h = self.coerce(h, any);
+                    let h = self.coerce_read(h, any);
                     self.note_dyn_members();
                     self.std_call(JSON_ANY_FN, h, span)
                 }

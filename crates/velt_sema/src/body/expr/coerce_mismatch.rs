@@ -52,8 +52,8 @@ impl FnCx<'_, '_> {
                 return;
             }
         }
-        let decl = self.value_decl(found);
-        self.cx.note_kept_mismatch(expected, found.ty, decl);
+        let value = self.kept_value(found);
+        self.cx.note_kept_mismatch(expected, found.ty, Some(value));
         if self.array_rest_error(expected, found) {
             return;
         }

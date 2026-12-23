@@ -383,6 +383,7 @@ impl FnCx<'_, '_> {
                 .or_else(|| self.readonly_element_shown(recv)),
         };
         if let Some(shown) = shown {
+            self.cx.note_kept_method(&[recv.ty]);
             if !array {
                 self.cx.error(
                     Diagnostic::error(

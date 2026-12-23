@@ -1,0 +1,17 @@
+2 2
+[ 'ltr', 'more' ]
+[ 'ltr', 'm' ]
+[ 'x', 'n' ]
+[ 'ltr', 'w' ] 2
+[ 1, 7 ]
+[ 'ltr', 'z' ]
+2
+[ 'ltr', 3 ]
+2
+[ [ 'ltr', 'deep' ], [ 'ltr' ], [ 'row' ] ]
+set [ 'set' ]
+[ 'ltr', 'r' ]
+[ 'ltr', 'c' ]
+[ 'ltr', 'rtl' ] ["ltr","rtl"] ltr,rtl ltr,rtl
+ltr
+[ 'ltr', 'other' ] ltr

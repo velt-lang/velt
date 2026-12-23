@@ -12,6 +12,7 @@ use super::object_builtins::strip_parens;
 use crate::body::narrow::{literal_of, nothing_word};
 use crate::body::{FnCx, Want};
 use crate::hir::{self, TyId};
+use crate::kept_literals::Held;
 
 impl FnCx<'_, '_> {
     /// The element type of array literal `elems` at `span` when all its elements keep their
@@ -125,9 +126,11 @@ impl FnCx<'_, '_> {
         }
         let parts: Vec<TyId> = rows.iter().map(|r| r.2).collect();
         let wide = self.cx.widened(*parts.first()?);
-        let literals = parts
-            .iter()
-            .all(|&p| p != wide && self.cx.widened(p) == wide);
+        let literals = parts.iter().all(|&p| self.cx.widened(p) == wide);
+        if literals && parts.contains(&wide) {
+            // `[[v.kind], ["none"]]`: plain strings in one row make it a `string[][]`.
+            return Some(self.cx.ty.array(wide));
+        }
         let elem = if literals {
             let u = self.join_kept(&parts, span);
             for (at, ..) in &rows {
@@ -144,6 +147,17 @@ impl FnCx<'_, '_> {
         Some(self.cx.ty.array(elem))
     }
 
+    /// An element of an array literal expected to be a `row` does not convert to its element
+    /// type: `row` may be the type of another literal (`c ? [v.kind] : ["none"]`), which then
+    /// is too narrow.
+    pub(super) fn note_kept_row(&mut self, row: TyId) {
+        let wide = (self.cx.ty.array_elem(row)).map(|e| self.cx.widened(e));
+        if let Some(w) = wide {
+            let found = self.cx.ty.array(w);
+            self.cx.note_kept_mismatch(row, found, None);
+        }
+    }
+
     /// The union of the literal types `tys`.
     pub(super) fn join_kept(&mut self, tys: &[TyId], span: Span) -> TyId {
         match tys {
@@ -152,16 +166,34 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// Where the variable that `h` is, is declared.
-    pub(super) fn value_decl(&self, h: &hir::Expr) -> Option<Span> {
-        match &h.kind {
+    /// `h` converts to `exp`, which may be an `any` or hold one (`Ctx::note_kept_dynamic`).
+    pub(super) fn note_kept_any(&mut self, h: &hir::Expr, exp: TyId) {
+        if h.ty != exp && self.cx.keeps_literals() {
+            let value = self.kept_value(h);
+            self.cx.note_kept_dynamic(h.ty, exp, value);
+        }
+    }
+
+    /// `h` made an `any` that is only read (printed): an array literal in it keeps its literal
+    /// types, as nothing is written to it (`Ctx::note_kept_dynamic`).
+    pub(super) fn coerce_read(&mut self, h: hir::Expr, any: TyId) -> hir::Expr {
+        let outer = self.cx.kept_literals_only_read(true);
+        let h = self.coerce(h, any);
+        self.cx.kept_literals_only_read(outer);
+        h
+    }
+
+    /// Where `h` is written, and where the variable that it is, is declared.
+    pub(super) fn kept_value(&self, h: &hir::Expr) -> Held {
+        let decl = match &h.kind {
             hir::ExprKind::Local(l, _) => Some(self.decl_span(*l)),
             hir::ExprKind::Global(d) => match self.cx.info.get(d.0 as usize) {
                 Some(crate::defs::DefInfo::Global(g)) => Some(g.span),
                 _ => None,
             },
             _ => None,
-        }
+        };
+        Held { at: h.span, decl }
     }
 
     /// The literal type of `"x" as const`, `1 as const` or `true as const`.
