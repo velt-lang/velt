@@ -407,6 +407,7 @@ impl FnLower<'_, '_> {
             I::ArraySwap
             | I::ArrayRemove
             | I::ArrayTruncate
+            | I::ArrayClearPair
             | I::ArrayMove
             | I::ArraySetLen
             | I::ArrayReserve
