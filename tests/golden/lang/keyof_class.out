@@ -1,0 +1,9 @@
+x [ 'x', 'y', 'tag', 'norm', 'len' ] z tag
+1 8
+N X
+count
+0
+true false
+b
+{ x: true, len: false }
+1 9
