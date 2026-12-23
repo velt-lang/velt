@@ -1,13 +1,7 @@
 // velt/gpu (internal): where the values of a call lie in a uniform block.
 
+import type { GpuBlockField } from "velt/gpu/block_field";
 import type { GpuParam } from "velt/gpu/param";
-
-/** One value of a uniform block. */
-export struct GpuBlockField {
-  param: GpuParam;
-  /** In bytes, from the start of the block. */
-  offset: i64;
-}
 
 /** Where the values of a call lie in one uniform block. */
 export struct GpuBlock {

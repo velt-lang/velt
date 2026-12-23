@@ -20,7 +20,11 @@ fn module(code: &Value) -> String {
     for p in list(&code["params"]) {
         let (symbol, stored) = (text(&p["symbol"]), text(&p["type"]["stored"]));
         if p["kind"] == "buffer" {
-            let mode = if p["written"] == true { "read_write" } else { "read" };
+            let mode = if p["written"] == true {
+                "read_write"
+            } else {
+                "read"
+            };
             writeln!(
                 out,
                 "@group(0) @binding({binding}) var<storage, {mode}> {symbol}: array<{stored}>;"

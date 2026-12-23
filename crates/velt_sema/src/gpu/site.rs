@@ -35,7 +35,8 @@ impl FnCx<'_, '_> {
                 return self.error_expr(span);
             }
         };
-        let wgsl = |t: &ast::Expr| matches!(&t.kind, ast::ExprKind::Lit(ast::Lit::Str(s)) if s == "wgsl");
+        let wgsl =
+            |t: &ast::Expr| matches!(&t.kind, ast::ExprKind::Lit(ast::Lit::Str(s)) if s == "wgsl");
         if let Some(t) = target.filter(|t| !wgsl(t)) {
             let d = Diagnostic::error("`gpuCode`'s target is written `\"wgsl\"`", t.span)
                 .with_note("the code is made while compiling, so the target must be known then");
@@ -65,6 +66,19 @@ impl FnCx<'_, '_> {
         ];
         let callee = Callee::Def(made, vec![fn_ty]);
         self.mk(H::Call { callee, args }, ty, span)
+    }
+
+    /// Reports function `d` used as a value when it is `gpuCode`; true when it is.
+    pub(crate) fn gpu_code_value(&mut self, d: DefId, span: Span) -> bool {
+        let is_code = self.cx.gpu.code == Some(d);
+        if is_code {
+            self.cx.error(
+                Diagnostic::error("`gpuCode` can't be used as a value", span).with_note(
+                    "the code is made while compiling, for the function each call names: call it directly",
+                ),
+            );
+        }
+        is_code
     }
 
     /// The marked function `f` names, or an error.

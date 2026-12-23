@@ -30,10 +30,10 @@ export type { GpuParam } from "velt/gpu/param";
 /** A type in the graphics card's memory. */
 export type { GpuType } from "velt/gpu/type";
 /** A field of a struct in the graphics card's memory. */
-export type { GpuField } from "velt/gpu/type";
+export type { GpuField } from "velt/gpu/field";
 /** Where the values of a call lie in one uniform block. */
 export { gpuBlock } from "velt/gpu/block";
 /** What `gpuBlock` gives. */
 export type { GpuBlock } from "velt/gpu/block";
 /** One value of a uniform block. */
-export type { GpuBlockField } from "velt/gpu/block";
+export type { GpuBlockField } from "velt/gpu/block_field";
