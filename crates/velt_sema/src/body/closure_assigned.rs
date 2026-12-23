@@ -59,6 +59,7 @@ impl FnCx<'_, '_> {
                 (*l, None)
             }
             Fact::Class(l, t) => (*l, Some(*t)),
+            Fact::Literals(l, _) => (*l, None),
         };
         // A `weak` local: no fact about it holds (`body::weak_locals`).
         if self.token_path(l).is_none() && self.is_weak_local(l) {
@@ -221,10 +222,10 @@ impl FnCx<'_, '_> {
         &mut self,
         inner: LocalId,
         name: &str,
-        n: (bool, Option<Vec<u32>>, Option<crate::hir::TyId>),
+        n: super::locals::Narrowing,
     ) {
         let fact = match n {
-            (_, _, Some(t)) => Fact::Class(inner, t),
+            (_, _, Some(k)) => k.fact(inner),
             (_, Some(vs), _) => Fact::Members(inner, vs),
             (true, _, _) => Fact::NonNull(inner),
             _ => return,
@@ -244,6 +245,7 @@ impl FnCx<'_, '_> {
         let target = match fact {
             Fact::Class(_, t) => Some(*t),
             Fact::NotBool(..) => None,
+            Fact::Literals(..) => None,
             Fact::NonNull(l) | Fact::Excludes(l, _) => self.cx.ty.opt_payload(self.local_ty(*l)),
             Fact::Members(l, vs) => match vs.as_slice() {
                 [v] => {

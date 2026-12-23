@@ -1,0 +1,65 @@
+// Values the copy holds and what frees it: awaits, generators, reassigned sources, throws.
+type P = { a: number; s: string; o: { v: number[] }; t?: string; f?: number[] };
+function mk(log: string[], miss: string[] = []): P {
+  const t: P = { a: 1, s: "a string longer than one word is", o: { v: [1, 2] }, t: "opt", f: [7] };
+  return new Proxy(t, {
+    ownKeys(x) { log.push("keys"); return Reflect.ownKeys(x).filter((k) => !miss.includes(k as string)).reverse(); },
+    get(x, k, r) { log.push(String(k)); return Reflect.get(x, k, r); },
+  });
+}
+const wait = (n: number) => new Promise<number>((r) => setTimeout(() => r(n), 1));
+async function asy(p: P): Promise<P> {
+  const r = { ...p, a: await wait(5) };
+  return { a: await wait(6), ...r, s: r.s + (await wait(7)) };
+}
+async function asy2(p: P): Promise<P> {
+  return { ...p, a: await wait(5), t: String(await wait(3)) };
+}
+function* gen(p: P): Generator<P> {
+  yield { ...p, a: 2 };
+  const q = { a: 9, ...p, s: "z" };
+  yield q;
+  yield { ...q, t: undefined };
+}
+function swap(p: P): string {
+  let x = p;
+  const r = { ...x, a: ((x = { a: 7, s: "other", o: { v: [] } }), 3) };
+  const xs = [p];
+  const r2 = { ...xs[0], a: (xs.pop(), xs.length) };
+  return JSON.stringify([r, r2, x]);
+}
+function thrower(p: P): string {
+  try {
+    const r = { ...p, a: ((): number => { throw new Error("mid"); })() };
+    return JSON.stringify(r);
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+function early(p: P, n: number): P | undefined {
+  for (let i = 0; i < 3; i++) {
+    const r = { ...p, a: i };
+    if (i === n) return r;
+    if (i === 1) continue;
+    if (i === 2) break;
+  }
+  return undefined;
+}
+async function main(): Promise<void> {
+  const log: string[] = [];
+  const p = mk(log);
+  console.log(await asy(p), log.splice(0).join());
+  console.log(await asy2(p), log.splice(0).join());
+  for (const g of gen(p)) console.log(g);
+  console.log(swap(p), thrower(p), early(p, 1), early(p, 5));
+  const plain: P = { a: 4, s: "pl", o: { v: [3] } };
+  console.log(await asy(plain), swap(plain), thrower(plain), early(plain, 0));
+  for (const g of gen(plain)) console.log(g);
+  const m = mk(log, ["s", "t"]);
+  console.log({ s: "default", ...m }, { ...m, s: "later" }, { t: "dt", s: "ds", ...m, a: 0 });
+  const fs = [1, 2].map((i) => ({ ...p, a: i, g: () => p.s + i }));
+  console.log(fs.map((f) => f.g()));
+  const { s, ...rest } = m as P;
+  console.log(s, rest);
+}
+main();

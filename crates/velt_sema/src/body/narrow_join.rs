@@ -1,6 +1,7 @@
 //! Joining narrowing facts (`narrow.rs`): what holds where either of two conditions does, for
 //! `||`'s true branch and `&&`'s false branch.
 
+use super::narrow::literal_facts::join_literals;
 use super::narrow::Fact;
 use super::FnCx;
 use crate::hir::{LocalId, TyId};
@@ -31,6 +32,16 @@ impl FnCx<'_, '_> {
                         vs.sort_unstable();
                         vs.dedup();
                         out.push(Fact::Members(*l, vs));
+                    }
+                }
+                Fact::Literals(l, va) => {
+                    let vb = b.iter().find_map(|f| match f {
+                        Fact::Literals(m, vs) if m == l => Some(vs),
+                        _ => None,
+                    });
+                    let done = (out.iter()).any(|f| matches!(f, Fact::Literals(m, _) if m == l));
+                    if let (Some(vb), false) = (vb, done) {
+                        out.push(Fact::Literals(*l, join_literals(va, vb)));
                     }
                 }
                 Fact::Class(l, ta) => {

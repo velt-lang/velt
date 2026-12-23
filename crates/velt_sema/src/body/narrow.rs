@@ -13,6 +13,9 @@ use velt_syntax::ast;
 use super::FnCx;
 use crate::hir::{DefId, LocalId, Nothing, TyId};
 
+#[path = "literal_facts.rs"]
+pub(crate) mod literal_facts;
+
 /// What a condition establishes about a local.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Fact {
@@ -30,6 +33,8 @@ pub(crate) enum Fact {
     /// of this class type (`instanceof` on a base class or interface value; read through
     /// `ExprKind::Downcast`).
     Class(LocalId, TyId),
+    /// The `string` local is one of these literals (`literal_facts`).
+    Literals(LocalId, std::rc::Rc<[String]>),
 }
 
 impl FnCx<'_, '_> {
@@ -182,6 +187,7 @@ impl FnCx<'_, '_> {
                 Fact::NonNull(l)
                 | Fact::Members(l, _)
                 | Fact::Class(l, _)
+                | Fact::Literals(l, _)
                 | Fact::Excludes(l, _)
                 | Fact::NotBool(l, _) => l,
             };
@@ -324,7 +330,10 @@ impl FnCx<'_, '_> {
                 .filter(|(_, _, u)| self.cx.union_def(*u).is_some()),
         };
         let Some((l, nullable, u)) = found else {
-            return (vec![], vec![]);
+            return match &lit.lit {
+                ast::Lit::Str(s) => (self.string_literal_facts(other, s), vec![]),
+                _ => (vec![], vec![]),
+            };
         };
         let bool_lit = match lit.lit {
             ast::Lit::Bool(b) => Some(b),

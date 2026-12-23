@@ -2,6 +2,7 @@
 
 use velt_syntax::ast;
 
+use super::narrow::literal_facts::{scope_known, Known};
 use super::narrow::Fact;
 
 /// Per open scope: its non-null locals, union member facts and subclass facts (see
@@ -9,12 +10,12 @@ use super::narrow::Fact;
 pub(crate) type NarrowState = Vec<(
     Vec<LocalId>,
     Vec<(LocalId, Vec<u32>)>,
-    Vec<(LocalId, TyId)>,
+    Vec<(LocalId, Known)>,
     Vec<(LocalId, Excluded)>,
 )>;
 
-/// What a local is narrowed to: non-null, union members, a subclass.
-pub(crate) type Narrowing = (bool, Option<Vec<u32>>, Option<TyId>);
+/// What a local is narrowed to: non-null, union members, a subclass (or string literals).
+pub(crate) type Narrowing = (bool, Option<Vec<u32>>, Option<Known>);
 use super::{CaptureCx, Excluded, FnCx, Frame, LocalKind, Scope};
 use crate::ctx::Item;
 use crate::hir::{LocalDef, LocalId, TyId};
@@ -37,18 +38,12 @@ fn frame_narrowing(f: &Frame, l: LocalId) -> Narrowing {
             .find(|(x, _)| *x == l)
             .map(|(_, vs)| vs.clone())
     });
-    (non_null, members, scope_class(&f.scopes, l))
+    (non_null, members, scope_known(&f.scopes, l).cloned())
 }
 
 /// The subclass local `l` is narrowed to in `scopes` (the innermost fact).
 fn scope_class(scopes: &[Scope], l: LocalId) -> Option<TyId> {
-    scopes.iter().rev().find_map(|s| {
-        s.classes
-            .iter()
-            .rev()
-            .find(|(x, _)| *x == l)
-            .map(|(_, t)| *t)
-    })
+    scope_known(scopes, l)?.class()
 }
 
 /// Capture `outer` into closure frame `f` with `outer`'s narrowing where the closure is created
@@ -99,6 +94,7 @@ fn add_capture(f: &mut Frame, name: &str, outer: LocalId, ty: TyId, span: Span) 
         inner,
         mutated: false,
         mutated_at: None,
+        replaced: false,
         narrowed: false,
         start: (false, None, None),
     });
@@ -266,6 +262,7 @@ impl FnCx<'_, '_> {
         let marks = self.outer[j].local_marks.get(&prev).copied();
         // A trusted local (`record_present`) is one in the closures that capture it too.
         let trusted = self.outer[j].trusted_locals.get(&prev).copied();
+        let late = super::expr::catch_any::late_in(&self.outer[j], prev);
         for idx in j + 1..self.outer.len() {
             let f = &mut self.outer[idx];
             prev = add_narrowed_capture(f, name, prev, ty, span, narrowing);
@@ -288,6 +285,9 @@ impl FnCx<'_, '_> {
             if let Some(v) = trusted {
                 f.trusted_locals.insert(prev, v);
             }
+            if late {
+                f.unset_lets.insert(prev);
+            }
             ty = f.locals[prev.0 as usize].ty;
             narrowing = match assigned {
                 true => none.clone(),
@@ -296,6 +296,9 @@ impl FnCx<'_, '_> {
         }
         let inner = add_narrowed_capture(&mut self.f, name, prev, ty, span, narrowing);
         self.f.locals[inner.0 as usize].weak = weak;
+        if late {
+            self.f.unset_lets.insert(inner);
+        }
         if let Some(n) = dropped {
             self.note_dropped_capture(inner, name, n);
         }
@@ -537,13 +540,24 @@ impl FnCx<'_, '_> {
                 };
                 self.innermost_scope().members.push((*l, vs));
             }
-            Fact::Class(l, t) => self.innermost_scope().classes.push((*l, *t)),
+            Fact::Class(l, t) => self.innermost_scope().classes.push((*l, Known::As(*t))),
+            Fact::Literals(l, vs) => {
+                let known = Known::Literals(self.still_literals(*l, vs));
+                self.innermost_scope().classes.push((*l, known));
+            }
         }
     }
 
     /// The subclass a local is narrowed to here by `instanceof` (`None`: not narrowed).
     pub fn narrowed_class(&self, l: LocalId) -> Option<TyId> {
         scope_class(&self.f.scopes, l)
+    }
+
+    /// What the visible local `name` is narrowed to where it is declared or captured
+    /// (`narrowed_class`), without recording a use.
+    pub(super) fn peek_known(&self, name: &str) -> Option<Known> {
+        let (f, l) = self.peek_local(name)?;
+        scope_known(&f.scopes, l).cloned()
     }
 
     /// Records that `l` holds only the union variants `vs` from here to the end of the scope.
@@ -653,7 +667,7 @@ impl FnCx<'_, '_> {
             .classes
             .iter()
             .filter(|(l, _)| outer(l))
-            .map(|(l, t)| Fact::Class(*l, *t));
+            .map(|(l, k)| k.fact(*l));
         narrowed
             .chain(excluded)
             .chain(members)
@@ -691,7 +705,7 @@ impl FnCx<'_, '_> {
             }
             if let Some(t) = class {
                 if !root.classes.iter().any(|(l, _)| *l == c.inner) {
-                    root.classes.push((c.inner, *t));
+                    root.classes.push((c.inner, t.clone()));
                 }
             }
         }
@@ -760,6 +774,14 @@ impl FnCx<'_, '_> {
                 "the closure relies on the check made outside it; copy `{name}` into a local of the closure first"
             )),
         );
+    }
+
+    /// Record that a captured variable is given a value inside the closure, itself and not a part
+    /// of what it holds.
+    pub fn mark_replaced(&mut self, l: LocalId) {
+        if let Some(c) = self.f.captures.iter_mut().find(|c| c.inner == l) {
+            c.replaced = true;
+        }
     }
 
     /// Record that a captured variable is mutated inside the closure.
