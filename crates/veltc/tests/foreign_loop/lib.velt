@@ -38,7 +38,8 @@ const steps = new Atomic<i64>(0);
 const missed = new Atomic<i64>(0);
 const quiet = new Atomic<i64>(0);
 
-/** A turn that may run the task of `step()`, then one with nothing ready, unless a timer is. */
+/** A turn that may run the task of `step()`, then turns until one has nothing ready: on a slow
+ * machine the next step's timer can be due already, but the steps come to an end. */
 function countedTurns(): i64 {
   const before = ForeignLoop.polls();
   const had = steps.load();
@@ -47,8 +48,13 @@ function countedTurns(): i64 {
   if (after < before || (steps.load() > had && after === before)) {
     missed.add(1);
   }
-  const next = ForeignLoop.runReady();
-  if (ForeignLoop.polls() === after) {
+  let last = after;
+  let next = ForeignLoop.runReady();
+  for (let i = 0; i < 100 && ForeignLoop.polls() !== last; i++) {
+    last = ForeignLoop.polls();
+    next = ForeignLoop.runReady();
+  }
+  if (ForeignLoop.polls() === last) {
     quiet.add(1);
   }
   return next;
