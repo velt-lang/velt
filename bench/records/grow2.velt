@@ -1,0 +1,17 @@
+// Row for #379 records part 1a (a 2-key literal, every second one given a new key). Count instructions (cachegrind), base and head compiler
+// with their std.
+type R = Record<string, number>;
+
+function main() {
+  let t = 0;
+  for (let i = 0; i < 100000; i++) {
+    const r: R = { a: i, b: 2 };
+    if (i % 2 == 0) {
+      r.extra = 1;
+    }
+    t += (r.a ?? 0) + Object.keys(r).length;
+  }
+  console.log(t);
+}
+
+main();
