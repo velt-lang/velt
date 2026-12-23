@@ -1,0 +1,65 @@
+// check: only with VELT_THREADS=1
+// check: also with VELT_THREADS=4 VELT_RESCUE=0
+// A round of yields that writes runs whole before a timer's wake, as Node's setImmediate queue
+// runs before its timers phase (#4630). Seven yielders on worker 0 yield in rounds, the fourth
+// writing a line each round (a write due in the middle of the round), the first spinning 1.2 ms
+// every fifth round; a 1 ms sleep loop on worker 0 counts its wakes that land in the middle of a
+// round. The look at the reactor the write's due flush forced came before the round was reached
+// and fired the timers due with it: 6 to 18 wakes in the middle of a round on every run before
+// the fix (Linux and Windows, one thread and four), none in Node. All tasks stay on worker 0 (a task not pinned may move to another worker at
+// an `await`, and its yields then run in that worker's rounds).
+// Node twin: task_yield_round_write_timer.mjs.
+function spin(ms: number): void {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {}
+}
+
+const N = 7;
+const ROUNDS = 100;
+// The yielders that have yielded in the round under way (0: between rounds).
+let inRound = 0;
+let midRound = 0;
+let fired = 0;
+let done = false;
+
+async function yielder(id: number): Promise<void> {
+  for (let r = 0; r < ROUNDS; r++) {
+    inRound++;
+    if (inRound === N) {
+      inRound = 0;
+    }
+    if (id === 3) {
+      console.log(`round ${r}`);
+    }
+    if (id === 0 && r % 5 === 0) {
+      spin(1.2);
+    }
+    await yieldNow();
+  }
+}
+
+async function timers(): Promise<void> {
+  while (!done) {
+    // timing: the timer's wakes are what the test checks; it prints only that none came in the
+    // middle of a round and that one came at all (the yielders' spins take 24 ms in all).
+    await sleep(1);
+    fired++;
+    if (inRound !== 0) {
+      midRound++;
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  const t = spawn(timers(), { worker: 0 });
+  const ys: Promise<void>[] = [];
+  for (let i = 0; i < N; i++) {
+    ys.push(spawn(yielder(i), { worker: 0 }));
+  }
+  for (const y of ys) {
+    await y;
+  }
+  done = true;
+  await t;
+  console.log(`timer wakes in the middle of a round: ${midRound}; the timer fired: ${fired > 0}`);
+}

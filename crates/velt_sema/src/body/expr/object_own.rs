@@ -626,15 +626,17 @@ fn std_string_tag(s: &FnCx<'_, '_>, d: DefId, name: &str) -> Option<&'static str
 /// value being printed (std/lang/hooks/inspect_layout_container.velt), a tuple view's state
 /// (std/lang/hooks/tuple_view.velt; a view converts to `any` as the value it views), the
 /// properties added to an object (std/lang/hooks/added_props.velt) and a function property's
-/// descriptor (std/lang/hooks/fn_props_define.velt; only std passes one through `any`). A
+/// descriptor (std/lang/hooks/fn_props_define.velt; only std passes one through `any`), and the
+/// keys an object has that its type lacks (std/lang/hooks/extra_keys.velt, #5360). A
 /// dispatch over the classes a dynamic value may hold leaves them out, so it is the same whether
 /// their modules were loaded when it was written or not.
-const NEVER_DYNAMIC: [&str; 5] = [
+const NEVER_DYNAMIC: [&str; 6] = [
     velt_common::std_hook!(record_view_source),
     velt_common::std_hooks::INSPECT_LAYOUT_STATE,
     velt_common::std_hook!(tuple_view),
     velt_common::std_hooks::ADDED_PROPS_ENTRY,
     velt_common::std_hooks::FN_PROP_DEFINE,
+    velt_common::std_hook!(extra_keys),
 ];
 
 /// A prelude class whose objects never reach an `any`: an array view's state

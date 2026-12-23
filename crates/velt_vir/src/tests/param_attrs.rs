@@ -18,9 +18,22 @@ const PROGRAM: &str = "class Res {\n  n: i64;\n  constructor(n: i64) {\n    this
     function main() {\n  const a: i64[] = [];\n  const b: i64[] = [1];\n  const r = new Res(1);\n  \
     console.log(describe(a, b, r));\n  r.bump();\n  peek(r);\n  console.log(a);\n}\n";
 
+/// With std's variants for every system: what one of them does on its own ways to print, run a
+/// process or wait must not cost a program's params their attributes (#5375).
 #[test]
 fn attributes_follow_pass_modes() {
-    let v = super::lower_src(PROGRAM);
+    for target in [
+        None,
+        Some("x86_64-pc-windows-msvc"),
+        Some("x86_64-unknown-linux-gnu"),
+        Some("aarch64-apple-darwin"),
+    ] {
+        attributes_for(target);
+    }
+}
+
+fn attributes_for(target: Option<&str>) {
+    let v = lower_ok(&super::std_src::check_src_for(PROGRAM, target));
     let attrs = |sym: &str| {
         let f = v.funcs.iter().find(|f| f.symbol.starts_with(sym));
         f.unwrap_or_else(|| panic!("no `{sym}…` in\n{v}"))
@@ -56,7 +69,8 @@ fn attributes_follow_pass_modes() {
     // `xs`, `ys`, `r` (modified), the string out-pointer.
     assert_eq!(
         attrs("_V8describe"),
-        vec![mutable, shared, object(true), out]
+        vec![mutable, shared, object(true), out],
+        "{target:?}"
     );
     assert_eq!(attrs("_V3ResM11constructor")[0], object(true));
     assert_eq!(attrs("_V3ResM4bump"), vec![object(false)]);
@@ -132,4 +146,93 @@ fn borrowed_locks_and_atomics_are_not_readonly() {
     assert!(!attr("peek0").frozen, "a Mutex's value changes in place");
     assert!(attr("peek1").frozen, "only an Atomic's word changes");
     assert!(attr("peek2").frozen, "a plain struct param does not change");
+}
+
+/// A loop's array is read again after each call where the function value it calls may own the same
+/// one, whatever way both came to have it: each a program of its own, since one array the program
+/// may write counts for all.
+#[test]
+fn an_array_a_function_value_took_with_it_may_be_the_params() {
+    let lengths = "function lengths(b: number[], g: () => void): number {
+  let t = 0;
+  for (let i = 0; i < 5; i++) { g(); t += b.length; }
+  return t;
+}
+class P { n: number = 0; }
+function sums(b: P, g: () => void): number {
+  let t = 0;
+  for (let i = 0; i < 5; i++) { g(); t += b.n; }
+  return t;
+}
+";
+    let read_only = |decls: &str, body: &str| {
+        let src = format!(
+            "{lengths}{decls}\nfunction run(): number {{ {body} }}\n\
+             function main() {{ console.log(run()); }}\n"
+        );
+        let v = super::lower_src(&src);
+        let name = if body.contains("sums(") {
+            "_V4sums"
+        } else {
+            "_V7lengths"
+        };
+        let f = v.funcs.iter().find(|f| f.symbol.starts_with(name));
+        let b = f.expect("a loop").param_attrs[0];
+        b.readonly || b.frozen
+    };
+    for (decls, body) in [
+        ("", "const xs = [1]; const g = () => { xs.push(1); }; return lengths(xs, g);"),
+        ("", "const xs = [1]; const ys = xs; return lengths(xs, () => { ys.push(1); });"),
+        (
+            "function both(): { xs: number[]; g: () => void } {
+               const xs = [1]; return { xs, g: () => { xs.push(1); } };
+             }",
+            "const { xs, g } = both(); return lengths(xs, g) + lengths(xs, g);",
+        ),
+        (
+            "const handed: number[][] = [];",
+            "const xs = [1]; const g = () => { handed.push(xs); xs.push(1); }; g();
+             return lengths(handed[0], g);",
+        ),
+        (
+            "class H { xs: number[] = [1]; }",
+            "const h = new H(); const g = () => { h.xs.push(1); }; return lengths(h.xs, g);",
+        ),
+        (
+            "",
+            "const xs = [1]; const o = () => () => { xs.push(1); }; return lengths(xs, o());",
+        ),
+        (
+            "",
+            "const xs = [1]; const a = async () => { await null; xs.push(1); };
+             const g = () => { void a(); }; return lengths(xs, g);",
+        ),
+        (
+            "function* steps(q: number[]): Generator<number> { while (true) { q.push(1); yield 1; } }",
+            "const xs = [1]; const it = steps(xs); return lengths(xs, () => { it.next(); });",
+        ),
+    ] {
+        assert!(!read_only(decls, body), "{decls}\n{body}");
+    }
+    // An object is given by its own pointer, counted or not, where a counted array is its box.
+    for body in [
+        "const p = new P(); const g = () => { p.n++; }; return sums(p, g);",
+        "const p = new P(); const q = p; const all = [() => { q.n++; }]; return sums(p, all[0]);",
+        "const all = [new P()]; const p = all[0]; const g = () => { p.n++; }; return sums(all[0], g);",
+    ] {
+        assert!(!read_only("", body), "{body}");
+    }
+    // The function value lends what it owns to the loop, which calls it again.
+    for body in [
+        "const p = new P(); let self = (deep: bool): number => 0;
+         self = (deep) => {
+           if (deep) { p.n++; return 0; }
+           return sums(p, () => { self(true); });
+         };
+         return self(false);",
+        "const p = new P(); let up = (): void => {}; const run = () => sums(p, up);
+         up = () => { p.n++; }; return run();",
+    ] {
+        assert!(!read_only("", body), "{body}");
+    }
 }
