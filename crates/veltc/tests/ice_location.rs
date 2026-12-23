@@ -27,6 +27,21 @@ class Counter {
 console.log(new Counter().text(2));
 ";
 
+const ASYNC: &str = "\
+async function load(i: i64): Promise<string> {
+  await Promise.resolve();
+  return `v${i}`;
+}
+
+console.log(await load(2));
+";
+
+const SECRET: &str = "\
+type User = { name: string; id: i64; role: \"s3cret\" | \"b\" };
+const u: User = { name: \"x\", id: 3, role: \"b\" };
+console.log(u);
+";
+
 /// Gives `name` another one in every file under `dir`.
 fn rename(dir: &Path, name: &str, to: &str) {
     for entry in std::fs::read_dir(dir).unwrap() {
@@ -41,19 +56,16 @@ fn rename(dir: &Path, name: &str, to: &str) {
     }
 }
 
-#[test]
-fn an_internal_error_names_the_function_and_line_it_was_at() {
-    let dir = test_dir::TestDir::new();
-    let std = std_copy::with_probe(dir.path(), "export const probe = 1;\n");
-    rename(&std, "intPush", "integerPushed");
-    let main = dir.path().join("main.velt");
-    std::fs::write(&main, MAIN).unwrap();
+/// What `velt build` of `main` prints with the std `std`: an internal error, from its note on.
+fn notes(dir: &Path, std: &Path, main: &str) -> String {
+    let path = dir.join("main.velt");
+    std::fs::write(&path, main).unwrap();
     let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
         .arg("build")
-        .arg(&main)
-        .current_dir(dir.path())
-        .env("VELT_STD", &std)
-        .env("VELT_HOME", dir.path().join("home"))
+        .arg(&path)
+        .current_dir(dir)
+        .env("VELT_STD", std)
+        .env("VELT_HOME", dir.join("home"))
         .env("VELT_BUILD_CACHE", "off")
         .output()
         .unwrap();
@@ -62,11 +74,29 @@ fn an_internal_error_names_the_function_and_line_it_was_at() {
     let (_, notes) = stderr
         .split_once("ICE: std hook")
         .expect("an internal error");
-    let note = notes.lines().find(|l| l.contains("= note: while "));
-    let note = note.unwrap_or_else(|| panic!("no note:\n{stderr}"));
-    assert!(
-        note.contains("while lowering `Counter.text`, at "),
-        "{note}"
-    );
+    let (_, note) = (notes.split_once("= note: while ")).expect("a note of the place");
+    note.to_string()
+}
+
+#[test]
+fn an_internal_error_names_the_function_and_line_it_was_at() {
+    let dir = test_dir::TestDir::new();
+    let std = std_copy::with_probe(dir.path(), "export const probe = 1;\n");
+    rename(&std, "intPush", "integerPushed");
+    let first = |main| {
+        let notes = notes(dir.path(), &std, main);
+        notes.lines().next().unwrap().to_string()
+    };
+    let note = first(MAIN);
+    assert!(note.starts_with("lowering `Counter.text`, at "), "{note}");
     assert!(note.ends_with("main.velt:10:7"), "{note}");
+    // The body of an async function is lowered as another kind of function.
+    let note = first(ASYNC);
+    assert!(note.starts_with("lowering `load`, at "), "{note}");
+    assert!(note.ends_with("main.velt:3:3"), "{note}");
+    // People paste the note into reports: a type is named only when it is declared, as the spelling of
+    // another one has the program's string literals in it.
+    let said = notes(dir.path(), &std, SECRET);
+    assert!(!said.contains("s3cret"), "{said}");
+    assert!(said.contains(" of a"), "{said}");
 }

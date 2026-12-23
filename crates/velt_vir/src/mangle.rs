@@ -143,6 +143,33 @@ pub fn demangle(symbol: &str) -> String {
     String::from_utf8_lossy(&name).into_owned() + rest
 }
 
+/// What a note for a report calls the function of `symbol`: [`demangle`]d (the note leaves out type
+/// arguments, `velt_common::ice`), or for glue what it does and to which declared type, without the
+/// spelling of any other type, which holds the string literals of the program's types.
+pub fn reported(symbol: &str) -> String {
+    let Some(glue) = symbol.strip_prefix("_G") else {
+        return demangle(symbol);
+    };
+    let bytes = glue.as_bytes();
+    let of = (1..bytes.len())
+        .filter(|&i| bytes[i - 1] == b'_' && bytes[i].is_ascii_digit())
+        .find_map(|i| Some((&glue[..i - 1], read_segment(&glue[i..])?.0)));
+    match of {
+        Some((what, ty)) => match String::from_utf8(ty) {
+            Ok(ty) if is_declared_name(&ty) => format!("{what} of {ty}"),
+            _ => format!("{what} of a type"),
+        },
+        None => glue.to_string(),
+    }
+}
+
+/// Is `name` a declared type's or function's (`Point`, `lib/shapes::Point`), not the spelling of a
+/// type without one (`{ kind: "a" }`, `"a" | "b"`, `Point[]`)?
+pub fn is_declared_name(name: &str) -> bool {
+    let of_name = |c: char| c.is_alphanumeric() || "_$:/.#-@".contains(c);
+    !name.is_empty() && name.chars().all(of_name)
+}
+
 /// A length-prefixed escaped segment at the start of `text`: its bytes and the rest.
 fn read_segment(text: &str) -> Option<(Vec<u8>, &str)> {
     let digits = text.bytes().take_while(u8::is_ascii_digit).count();
@@ -174,7 +201,7 @@ fn unescape(esc: &str) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{demangle, mangle, segment};
+    use super::{demangle, mangle, reported, segment};
 
     #[test]
     fn demangle_round_trips() {
@@ -204,6 +231,19 @@ mod tests {
         );
         assert_eq!(demangle(&mangle("lib/m::#main")), "lib/m::<top level>");
         assert_eq!(demangle("_V9broken"), "_V9broken");
+    }
+
+    /// The text of the program's types is in no note.
+    #[test]
+    fn a_report_names_declared_types_only() {
+        assert_eq!(reported("_V4load$poll"), "load$poll");
+        let glue = |ty: &str| reported(&format!("_Gobj_drop_{}", segment(ty)));
+        assert_eq!(glue("lib/shapes::Point"), "obj_drop of lib/shapes::Point");
+        for ty in ["{ role: \"s3cret\" }", "\"s3cret\" | \"b\"", "Point[]"] {
+            assert_eq!(glue(ty), "obj_drop of a type");
+        }
+        assert_eq!(reported("_Gmodule_init_0_4"), "module_init_0_4");
+        assert_eq!(reported("velt_main"), "velt_main");
     }
 
     #[test]

@@ -242,7 +242,7 @@ pub mod mangle;
 pub fn working_on(doing: &'static str, f: &vir::Function) -> velt_common::ice::Place {
     velt_common::ice::Place {
         doing,
-        name: mangle::demangle(&f.symbol),
+        name: mangle::reported(&f.symbol),
         span: velt_common::Span::DUMMY,
     }
 }

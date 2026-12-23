@@ -61,8 +61,24 @@ impl Drop for At {
     }
 }
 
+/// Function name `name` as a note may give it, which people paste into reports: without its type
+/// arguments, and none for a function named with the spelling of a type, as both hold the string
+/// literals of the program's types. `<top level>` is the name of a file's statements.
+fn reported(name: &str) -> String {
+    let args = name.match_indices('<').map(|(at, _)| at);
+    let args = args
+        .filter(|&at| !name[at..].starts_with("<top level>"))
+        .min();
+    let name = &name[..args.unwrap_or(name.len())];
+    match name.contains(['"', '\'', '`']) {
+        true => "a function without a name".to_string(),
+        false => name.to_string(),
+    }
+}
+
 #[cold]
-fn note(place: Place) {
+fn note(mut place: Place) {
+    place.name = reported(&place.name);
     let mut places = PLACES.lock().unwrap_or_else(PoisonError::into_inner);
     if places.len() < MOST {
         places.push(place);
@@ -75,10 +91,33 @@ pub fn take() -> Vec<Place> {
     std::mem::take(&mut *PLACES.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
+/// `catch_unwind` of `work` for who goes on without what panicked: its places are forgotten, or the
+/// next report would give them.
+pub fn caught<R>(work: impl FnOnce() -> R) -> std::thread::Result<R> {
+    let done = catch_unwind(AssertUnwindSafe(work));
+    if done.is_err() {
+        take();
+    }
+    done
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::FileId;
+
+    #[test]
+    fn a_name_is_noted_without_types() {
+        for (name, noted) in [
+            ("lib/a::User.greet", "lib/a::User.greet"),
+            ("pick<\"s3cret\", i64>$poll", "pick"),
+            ("<top level>::{closure#0}", "<top level>::{closure#0}"),
+            ("<top level>::f<\"s3cret\">", "<top level>::f"),
+            ("{ a: \"s3cret\" }.text", "a function without a name"),
+        ] {
+            assert_eq!(reported(name), noted);
+        }
+    }
 
     /// One test: the places are the process's.
     #[test]
@@ -107,5 +146,8 @@ mod tests {
         let found = [place("", "", span(3)), place("checking", "f2", span(1))];
         assert_eq!(take(), found);
         assert_eq!(take(), []);
+        let r = caught(|| noting(&mut 1, |_| panic!("ICE: y"), checking));
+        assert!(r.is_err());
+        assert_eq!(take(), [], "forgotten by who goes on");
     }
 }
