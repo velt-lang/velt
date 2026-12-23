@@ -239,7 +239,7 @@ pub use module_state::locked_access_work;
 pub use object_view_demand::object_views_module;
 pub use options::CheckOptions;
 pub use source_module::SourceModule;
-pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, StdBatch, StdLoads};
+pub use std_load::{iteration_module, LoadFn, Loads, PrebuiltFn, SameFn, StdBatch, StdLoads};
 pub use throws::closure_site_defs;
 pub use timings::check_rounds;
 pub use units::{set_program_load, take_stubs_refused, units_kept_any, units_std_modules};

@@ -68,6 +68,8 @@ pub(crate) fn make(cx: &mut Ctx, fns: &[DefId]) {
     for (i, m) in cx.modules.iter().enumerate().filter(|(_, m)| m.is_std) {
         let records = of_module.remove(&i).unwrap_or_default();
         made.modules.push((m.path.clone(), m.file, records));
+        let to = (cx.import_targets[i].values()).map(|&t| cx.modules[t].path.clone());
+        made.imports.insert(m.path.clone(), to.collect());
     }
     *MADE.lock().unwrap_or_else(|e| e.into_inner()) = Some(made);
 }

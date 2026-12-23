@@ -3,29 +3,33 @@
 //!
 //! ```text
 //! magic (8)  key (32)  CRC-32 of what follows (4)
-//! counts: modules, functions, sets, members, names, text bytes (4 each)
-//! modules    path (name), content hash (32), first and end function; sorted by path
+//! counts: modules, functions, sets, members, names, text bytes, imports (4 each)
+//! modules    path (name), content hash (32), first and end function, first and end import;
+//!            sorted by path
 //! functions  position, tag, throws (set), classes (set), modes (name), flags; by module, then
 //!            position and tag
 //! sets       first and end member
 //! members    name
 //! names      start and end in the text
 //! text       UTF-8
+//! imports    module, `NOT_KNOWN` for one that is none of these
 //! ```
 //!
 //! Numbers are little-endian. A file that is short, damaged, of another format or of another key
 //! is no table ([`StdKnown::open`]), and every read inside one is checked, so whatever the file
 //! holds costs a check its speed and nothing else.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
-const MAGIC: &[u8; 8] = b"VELTKNW1";
+const MAGIC: &[u8; 8] = b"VELTKNW2";
 const HEAD: usize = 8 + 32 + 4;
-const COUNTS: usize = 6 * 4;
-const MODULE: usize = 4 + 32 + 4 + 4;
+const COUNTS: usize = 7 * 4;
+const MODULE: usize = 4 + 32 + 4 + 4 + 4 + 4;
 const FUNCTION: usize = 4 + 4 + 2 + 2 + 2 + 2;
 const RANGE: usize = 4 + 4;
 const MEMBER: usize = 4;
+const IMPORT: usize = 4;
+const NOT_KNOWN: u32 = u32::MAX;
 
 /// The errors of the function are what they are in every program ([`super::make`]).
 pub(super) const CLOSED: u16 = 1;
@@ -38,9 +42,9 @@ pub(super) const SLOT: u16 = 4;
 /// look at, as a check of all of std found it (module docs of [`super`]).
 pub struct StdKnown {
     bytes: Vec<u8>,
-    counts: [usize; 6],
-    /// Where each part starts: modules, functions, sets, members, names, text.
-    parts: [usize; 6],
+    counts: [usize; 7],
+    /// Where each part starts: modules, functions, sets, members, names, text, imports.
+    parts: [usize; 7],
 }
 
 /// One function (or slot) of the table.
@@ -65,13 +69,13 @@ impl StdKnown {
         if crc32fast::hash(rest).to_le_bytes() != head[40..44] {
             return None;
         }
-        let mut counts = [0; 6];
+        let mut counts = [0; 7];
         for (i, n) in counts.iter_mut().enumerate() {
             *n = u32_at(&bytes, HEAD + i * 4)? as usize;
         }
-        let sizes = [MODULE, FUNCTION, RANGE, MEMBER, RANGE, 1];
-        let (mut parts, mut at) = ([0; 6], HEAD + COUNTS);
-        for i in 0..6 {
+        let sizes = [MODULE, FUNCTION, RANGE, MEMBER, RANGE, 1, IMPORT];
+        let (mut parts, mut at) = ([0; 7], HEAD + COUNTS);
+        for i in 0..7 {
             parts[i] = at;
             at = at.checked_add(counts[i].checked_mul(sizes[i])?)?;
         }
@@ -92,6 +96,30 @@ impl StdKnown {
     /// How many modules and functions it has.
     pub fn len(&self) -> (usize, usize) {
         (self.counts[0], self.counts[1])
+    }
+
+    /// Module `path` and every module its imports lead to; `None` when the table lacks one.
+    pub fn reached(&self, path: &str) -> Option<Vec<&str>> {
+        let (mut todo, mut seen) = (vec![self.module(path)?], FxHashSet::default());
+        let mut out = vec![];
+        while let Some(m) = todo.pop() {
+            if m >= self.counts[0] || !seen.insert(m) {
+                continue;
+            }
+            let at = self.parts[0] + m * MODULE;
+            out.push(self.name(u32_at(&self.bytes, at)?)?);
+            let (from, to) = (u32_at(&self.bytes, at + 44)?, u32_at(&self.bytes, at + 48)?);
+            if to as usize > self.counts[6] {
+                return None;
+            }
+            for i in from..to {
+                match u32_at(&self.bytes, self.parts[6] + i as usize * IMPORT)? {
+                    NOT_KNOWN => return None,
+                    m => todo.push(m as usize),
+                }
+            }
+        }
+        Some(out)
     }
 
     fn module(&self, path: &str) -> Option<usize> {
@@ -177,7 +205,7 @@ impl StdKnown {
         }
         let at = self.parts[4] + id * RANGE;
         let (from, to) = (u32_at(&self.bytes, at)?, u32_at(&self.bytes, at + 4)?);
-        let text = &self.bytes[self.parts[5]..];
+        let text = &self.bytes[self.parts[5]..self.parts[6]];
         std::str::from_utf8(text.get(from as usize..to as usize)?).ok()
     }
 }
@@ -191,6 +219,8 @@ fn u32_at(b: &[u8], at: usize) -> Option<u32> {
 pub struct Made {
     /// Per std module: its path, its file and its functions.
     pub(super) modules: Vec<(String, velt_common::FileId, Vec<Record>)>,
+    /// Per std module, by path: the paths of the modules it imports.
+    pub(super) imports: FxHashMap<String, Vec<String>>,
     pub(super) names: Interned<String>,
     pub(super) sets: Interned<Vec<u32>>,
 }
@@ -247,12 +277,20 @@ impl Made {
             .map(|w| w[0].0.clone())
             .collect();
         modules.retain(|m| !twice.contains(&m.0));
-        let (mut head, mut functions) = (vec![], vec![]);
-        let (mut n_modules, mut n_functions) = (0u32, 0u32);
-        for (path, file, mut records) in modules {
-            let Some(hash) = hash(file) else {
-                continue;
-            };
+        let modules: Vec<_> = (modules.into_iter())
+            .filter_map(|(path, file, records)| Some((path, hash(file)?, records)))
+            .collect();
+        let at: FxHashMap<String, u32> = (modules.iter().zip(0..))
+            .map(|(m, i)| (m.0.clone(), i))
+            .collect();
+        let (mut head, mut functions, mut imports) = (vec![], vec![], vec![]);
+        let (n_modules, mut n_functions, mut n_imports) = (modules.len() as u32, 0u32, 0u32);
+        for (path, hash, mut records) in modules {
+            let mut to: Vec<u32> = (self.imports.get(&path).into_iter().flatten())
+                .map(|p| at.get(p).copied().unwrap_or(NOT_KNOWN))
+                .collect();
+            to.sort_unstable();
+            to.dedup();
             let place = |r: &Record| (r.position, r.flags & SLOT != 0, r.tag);
             records.sort_by_key(place);
             // Two functions a check can't tell apart: it knows neither.
@@ -266,7 +304,12 @@ impl Made {
             put(&mut head, n_functions);
             n_functions += records.len() as u32;
             put(&mut head, n_functions);
-            n_modules += 1;
+            put(&mut head, n_imports);
+            n_imports += to.len() as u32;
+            put(&mut head, n_imports);
+            for m in to {
+                put(&mut imports, m);
+            }
             for r in records {
                 put(&mut functions, r.position);
                 put(&mut functions, r.tag);
@@ -298,10 +341,11 @@ impl Made {
             n_members,
             self.names.list.len() as u32,
             text.len() as u32,
+            n_imports,
         ] {
             put(&mut rest, n);
         }
-        for part in [head, functions, sets, members, names, text] {
+        for part in [head, functions, sets, members, names, text, imports] {
             rest.extend_from_slice(&part);
         }
         let mut out = MAGIC.to_vec();

@@ -123,6 +123,7 @@ fn check_recovering_once(
         kept: &kept,
         prebuilt,
         known: None,
+        same: None,
     });
     // The recovered trees can hold shapes no clean parse produces: a type checker failure on
     // them costs these findings only, never the syntax errors already reported.
