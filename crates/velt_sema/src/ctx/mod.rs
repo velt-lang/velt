@@ -226,6 +226,7 @@ pub(crate) struct Ctx<'m> {
     /// Fields that narrow an inherited one, checked once every interface has its fields
     /// (`collect::iface_extends`).
     pub narrowed_fields: Vec<crate::collect::iface_extends::NarrowedField>,
+    pub narrowed_methods: Vec<crate::collect::iface_extends::NarrowedMethod>,
     /// Every declared type's fields are resolved (`collect::shapes`); before that, a utility
     /// type (`crate::utility_types`) may only read the fields of types already shaped.
     pub shapes_done: bool,

@@ -65,6 +65,7 @@ pub(crate) fn erase(
             twins.insert(d, (twin, None));
         }
     }
+    follow_chains(&mut twins);
     follow_twins(cx, &twins);
     let mut cache: FxHashMap<TyId, TyId> = FxHashMap::default();
     // `unknown` is `any` for lowering (the same values, the same layout) where a container of
@@ -328,6 +329,33 @@ fn erase_instances(
         *kept = (*kept).min(body);
     }
     erased
+}
+
+/// A twin that has a twin itself (`{ f: () => void; xs: readonly T[] }`, whose form with mutable
+/// arrays is another def of the shape `{ f: () => void; xs: T[] }` that the program writes, once
+/// what `f` throws is known) gives way to that one: [`erase_ty`] looks up one step.
+fn follow_chains(twins: &mut FxHashMap<DefId, (DefId, Option<Vec<TyId>>)>) {
+    let next = |t: &FxHashMap<DefId, (DefId, Option<Vec<TyId>>)>, d: DefId| match t.get(&d) {
+        Some(&(x, None)) if x != d => Some(x),
+        _ => None,
+    };
+    let plain: Vec<DefId> = (twins.iter())
+        .filter(|(_, (_, template))| template.is_none())
+        .map(|(&d, _)| d)
+        .collect();
+    for d in plain {
+        let Some(mut to) = next(twins, d) else {
+            continue;
+        };
+        // A chain is as long as the kinds of twins there are; a ring would be an error of theirs.
+        for _ in 0..8 {
+            match next(twins, to).filter(|&x| x != d) {
+                Some(x) => to = x,
+                None => break,
+            }
+        }
+        twins.insert(d, (to, None));
+    }
 }
 
 /// `t` with every readonly object type replaced by its twin, at any depth.

@@ -263,7 +263,12 @@ pub(crate) fn accessor_slots(
     let def = get.def();
     let ret_ok = match super::ret_infer::is_pending(cx, def) {
         true => true,
-        false => cx.subst(cx.fn_info(def).ret, &get.owner_args()) == want,
+        false => {
+            // A mutable array for a read-only one, as a field may be (`readonly_field_fits`).
+            let have = cx.subst(cx.fn_info(def).ret, &get.owner_args());
+            let (have, want) = cx.result_pair(have, want);
+            have == want
+        }
     };
     if !ret_ok {
         return None;
