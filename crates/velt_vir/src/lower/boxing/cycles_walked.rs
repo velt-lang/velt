@@ -13,6 +13,7 @@ use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::cycles::{Graph, Node};
 use super::cycles_scc::cyclic_components;
+use super::refs::RefsWalk;
 use crate::lower::Cx;
 
 impl Cx<'_> {
@@ -33,7 +34,12 @@ impl Cx<'_> {
         let (comps, _) = cyclic_components(&starts, &mut |v| {
             let t = nodes[v];
             let children = match self.walks(t) {
-                true => self.weak_refs_exact(None, t),
+                // A walk of its own: the memo answers from the pass before.
+                true => {
+                    let mut w = RefsWalk::default();
+                    self.walk_object_refs(None, t, &mut w);
+                    w.found
+                }
                 false => vec![],
             };
             // A proxy's target is set as it is made, so it is an older object: proxies of proxies
