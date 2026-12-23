@@ -1,7 +1,7 @@
 //! The static description `OP_INFO` gives of a type (`"<kind>|<repr>|<name>|<hooks>"`), and the
 //! tests of which members reflection lists (`any_reflect.rs`).
 
-use velt_sema::hir::{self, TyId, TyKind};
+use velt_sema::hir::{self, Nothing, TyId, TyKind};
 
 use super::super::hooks::Hook;
 use super::super::FnLower;
@@ -151,10 +151,11 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Is `t` (or the payload of an option of it) a function, which entries leave out?
+    /// Is `t` a function, or a function or `undefined`, which entries leave out? One that may be
+    /// `null` is an entry, as a union with a function in it is: JavaScript writes the `null`.
     pub(super) fn reflect_function(&self, t: TyId) -> bool {
         let p = match self.cx.kind(t) {
-            TyKind::Option(e, _) => e,
+            TyKind::Option(e, Nothing::Undefined) => e,
             _ => t,
         };
         matches!(self.cx.kind(p), TyKind::FnPtr { .. } | TyKind::Closure(_)) || self.fn_props(p)

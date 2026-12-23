@@ -17,6 +17,7 @@ import {
   writable,
   writesEmpty,
 } from "velt/encoding/json/generate/facts";
+import { unwritten } from "velt/encoding/json/generate/unwritten";
 import { stringifyProblem } from "velt/encoding/json/generate/check";
 import { entryLoop, entryRead } from "velt/encoding/json/generate/entries";
 import { fieldRead, writtenFields } from "velt/encoding/json/generate/values";
@@ -92,7 +93,7 @@ function walkCall(
 /** Is a value of `t` walked as an object of its fields (once its `toJSON`, if any, has run)? */
 function hasFields(model: Model, t: Type): bool {
   const k = t.kind;
-  if (k != "object" && k != "struct" && k != "class") {
+  if (unwritten(t) || (k != "object" && k != "struct" && k != "class")) {
     return false;
   }
   return toJsonMethod(t) < 0 || !rawEmpty(model, t);
@@ -219,7 +220,7 @@ function body(req: InstanceRequest, out: Output, hook: bool): void {
     k == "enum" ||
     k == "void" ||
     k == "never" ||
-    k == "function" ||
+    unwritten(t) ||
     k == "opaque" ||
     k == "date" ||
     writesEmpty(t) ||
@@ -307,6 +308,10 @@ function body(req: InstanceRequest, out: Output, hook: bool): void {
     return;
   }
   out.line(`const out = JsonValue.object();`);
+  if (k == "record" && unwritten(model.type(t.args[1]))) {
+    out.line(`return out;`);
+    return;
+  }
   if (k == "record") {
     entryLoop(out, v, model.type(t.args[1]), true);
     const [ks, wid] = entryRead(out, model, model.type(t.args[0]), t.args[1]);

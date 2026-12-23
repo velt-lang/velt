@@ -12,6 +12,12 @@ import {
   needsKey,
   toJsonMethod,
 } from "velt/encoding/json/generate/facts";
+import {
+  held,
+  maybeUnwritten,
+  unwritten,
+  unwrittenArms,
+} from "velt/encoding/json/generate/unwritten";
 
 /**
  * In generated code, the condition under which the member named by the expression `name` is
@@ -100,7 +106,9 @@ export function writeValue(
 ): void {
   const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
   const t = model.type(id);
-  if (t.kind == "number") {
+  if (unwritten(t)) {
+    out.line(`w.append("null");`);
+  } else if (t.kind == "number") {
     if (t.repr == "f64" || t.repr == "f32" || t.repr == "f16" || t.repr == "bf16") {
       out.line(`appendJsonNumber(w, ${v} as f64);`);
     } else if (t.repr.startsWith("u")) {
@@ -112,7 +120,7 @@ export function writeValue(
     out.line(`appendJsonString(w, ${v});`);
   } else if (t.kind == "boolean") {
     out.line(`if (${v}) { w.append("true"); } else { w.append("false"); }`);
-  } else if (t.kind == "void" || t.kind == "never" || t.kind == "function") {
+  } else if (t.kind == "void" || t.kind == "never") {
     out.line(`w.append("null");`);
   } else if (t.kind == "literal") {
     writeLiteral(out, t);
@@ -143,21 +151,38 @@ export function writeEnum(out: Output, t: Type, v: string): void {
 }
 
 /**
- * The condition under which the dynamic value of type `t` in the local `x` is written as a
- * member (not `undefined`, a function or a symbol), or "" when it always is.
+ * The condition under which the value of type `t` in the local `x`, which may be dynamic or a
+ * function, is written as a member (not `undefined`, a function or a symbol), or "" when `t` is
+ * neither.
  */
 export function presentTest(out: Output, model: Model, t: Type, x: string): string {
   if (isDynamic(t)) {
     return `jsonPresent(${x})`;
   }
   const arms = dynamicArms(model, t);
-  if (arms.length == 0) {
+  const left = maybeUnwritten(model, t);
+  if (arms.length == 0 && !left) {
     return "";
   }
   const p = out.fresh("p");
   out.line(`let ${p} = true;`);
   for (const i of arms) {
     out.line(`if (__arm(${x}, ${i})) { ${p} = jsonPresent(${x}); }`);
+  }
+  if (left) {
+    const h = held(model, t);
+    if (t.kind == "option") {
+      out.line(`if (${x} == null) { ${p} = ${x} === null; } else {`);
+    }
+    if (unwritten(h)) {
+      out.line(`${p} = false;`);
+    }
+    for (const i of unwrittenArms(model, h)) {
+      out.line(`if (__arm(${x}, ${i})) { ${p} = false; }`);
+    }
+    if (t.kind == "option") {
+      out.line(`}`);
+    }
   }
   return p;
 }
@@ -174,10 +199,15 @@ export function writtenFields(model: Model, t: Type): Field[] {
   return out;
 }
 
-/** May field `f` be left out (a getter, a dynamic value, `x?: T`, `x: T | undefined`)? */
+/** Is it known only when it is written whether a value of type `t` is a member (`presentTest`)? */
+function testedAlways(model: Model, t: Type): bool {
+  return isDynamic(t) || dynamicArms(model, t).length > 0 || maybeUnwritten(model, t);
+}
+
+/** May field `f` be left out (a getter, a dynamic value, a function, `x?: T`, `x: T | undefined`)? */
 export function mayLeaveOut(model: Model, f: Field): bool {
   const ft = model.type(f.type);
-  const dynamic = isDynamic(ft) || dynamicArms(model, ft).length > 0;
+  const dynamic = testedAlways(model, ft);
   // `x?: T` and `x: T | undefined` are left out when absent, as JavaScript leaves out an
   // absent or `undefined` property; `x?: T | null` is written when present, `null` too.
   const omit = f.optional || (ft.kind == "option" && ft.literal.endsWith("undefined"));
@@ -198,7 +228,7 @@ export function fieldRead(out: Output, model: Model, f: Field, v: string): [stri
   let test = "";
   let wid = f.type;
   let x = read;
-  const dynamic = isDynamic(ft) || dynamicArms(model, ft).length > 0;
+  const dynamic = testedAlways(model, ft);
   const omit = f.optional || (ft.kind == "option" && ft.literal.endsWith("undefined"));
   if (f.isGetter) {
     // An object literal's getter: what it returns, written as a dynamic member.
@@ -210,6 +240,10 @@ export function fieldRead(out: Output, model: Model, f: Field, v: string): [stri
     x = out.fresh("f");
     out.line(`const ${x} = ${read};`);
     test = presentTest(out, model, ft, x);
+    if (f.optional && ft.kind == "option" && ft.literal == "null") {
+      // `x?: T | null` reads as one that may be `undefined`, which its type isn't.
+      test = `${x} !== undefined && ${test}`;
+    }
   } else if (omit) {
     x = out.fresh("f");
     out.line(`const ${x} = ${read};`);
