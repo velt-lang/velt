@@ -2330,12 +2330,16 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   them: a field index of the result for a key written, or `u32::MAX - 3` (`PLAN_SOURCE`), the
   source type, the variable the source is or is read from (its index in the literal's
   `SpreadLit::sources`, `u32::MAX` when none), the number of steps from it to the source and that
-  many pairs (a field `(type, field index)` or an array element `(u32::MAX, index variable)`, the
-  variable again an index in `sources`), a count and that
+  many pairs (a field `(type, field index)`, an array element `(u32::MAX, index variable)`, the
+  variable again an index in `sources`, or the object an option holds `(u32::MAX - 1, 0)`, whose
+  keys are added only while it holds one), a count and that
   many `(index in the result, index in the source)` pairs for a source's keys. Sema reads a
   spread source that is a call, an `await` or a module binding into a temporary, and an index
   of one that is not a variable into a temporary too, each once, so every source is such a
-  path.
+  path. An object made of another one (an object conversion, a fresh object widened) and a spread
+  of values known only per instantiation note a plan with those sources. An entry of an
+  anonymous object type under type parameters (`{ t: T }`) is also there for every type an
+  instance of it may be (`{ t: number }`; velt_sema `key_order_shapes`).
   Lowering (velt_sema `key_order`) merges them into one order per type (a plan expanded with
   its sources' orders, a key added again keeping its first place), or decides that each object
   of the type carries its own (literals that disagree, an optional field assigned, a spread of
@@ -2357,7 +2361,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   placing a default value in a body changes them with the rest (a plan is found by the literal's
   span, which every copy of a default shares). `finished_later`: fields are set after it is
   built, in the temporary above; a default's temporaries take their names from it where they
-  become locals of a body.
+  become locals of a body. `copied` (additive, #5592): no spread, but the object at these fields of
+  `sources[0]` as another type (`converted`, or a fresh object widened); the literal's word is
+  that object's, not one `literal_orders` has for the span.
 - `Intrinsic::KeyOrderWord(x)` (additive, #1593), `(borrow T) -> u64`: generated code's
   `__keyOrder(x)` (docs/internals/design/source-generators.md), the word of `x` described under
   `Program::key_orders`; the declaration order for a type whose objects carry none.

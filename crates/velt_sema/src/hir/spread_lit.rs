@@ -1,6 +1,6 @@
-//! What only a spread literal's `AdtLit` has.
+//! What only the `AdtLit` of a spread literal, or of an object made from another one, has.
 
-use super::{Expr, ExprKind, LocalId};
+use super::{DefId, Expr, ExprKind, LocalId};
 
 /// What a spread literal's `AdtLit` says besides its fields. Here, on the literal, so that
 /// whatever renumbers or copies a body's locals does these too.
@@ -12,6 +12,10 @@ pub struct SpreadLit {
     /// Fields are set after it is built, in the temporary its `let` declares
     /// (`key_order::SPREAD_RESULT`).
     pub finished_later: bool,
+    /// The literal is no spread the program wrote, but the object `sources[0]` holds as another
+    /// type (an object conversion, a fresh object widened): the fields read from that variable
+    /// to the object, each `(type, field index)`. It lists its keys as that object does.
+    pub copied: Option<Vec<(DefId, u32)>>,
 }
 
 impl Expr {
