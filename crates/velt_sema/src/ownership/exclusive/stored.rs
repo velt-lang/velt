@@ -72,36 +72,72 @@ pub(super) fn take_stored_captures(uses: &mut ArgUses) -> Vec<(usize, Use)> {
     out
 }
 
+/// Where a use is among a call's: the argument, whether it is made while the argument is
+/// evaluated, and its index there.
+#[derive(Clone, Copy)]
+pub(super) struct UseAt {
+    arg: usize,
+    nested: bool,
+    index: usize,
+}
+
+impl UseAt {
+    pub(super) fn of(self, uses: &mut ArgUses) -> &mut Use {
+        let (direct, nested) = &mut uses[self.arg];
+        match self.nested {
+            true => &mut nested[self.index],
+            false => &mut direct[self.index],
+        }
+    }
+}
+
 /// A closure argument that takes over a variable another argument of the call only borrows
 /// (`derive(parts, () => parts.length)`) shares it instead, as JavaScript refers to one value
 /// from both: the call's borrow stays valid, and the variable stays the caller's. Not when an
-/// argument may modify the variable, or takes it over too. Returns the captures to share, with
-/// where their uses are (argument, index).
-pub(super) fn share_borrowed_captures(uses: &mut ArgUses) -> Vec<(usize, usize, DefId, LocalId)> {
+/// argument may modify the variable, or takes it over too. So does a closure made inside an
+/// argument (`call(box, { inside: () => call(box, {}) })`, #5589): it holds a reference of its
+/// own from when it is made, whether the argument keeps it, runs it or drops it, so the call's
+/// borrow stays valid as well. Either way a closure that modifies the variable or takes the value
+/// out of it keeps the conflict (`modifies_capture`, after the call is checked). Returns the
+/// captures to share, with where their uses are.
+pub(super) fn share_borrowed_captures(uses: &mut ArgUses) -> Vec<(UseAt, DefId, LocalId)> {
     let mut out = vec![];
-    for i in 0..uses.len() {
-        for k in 0..uses[i].0.len() {
-            let u = &uses[i].0[k];
-            let Some((c, outer)) = u.capture else {
-                continue;
+    let sites = (uses.iter().enumerate())
+        .flat_map(|(i, (direct, nested))| {
+            let at = move |nested| {
+                move |index| UseAt {
+                    arg: i,
+                    nested,
+                    index,
+                }
             };
-            if u.access != Access::Move || !u.place.proj.is_empty() || u.place.root != outer {
-                continue;
-            }
-            let others = (uses.iter().enumerate())
-                .filter(|(j, _)| *j != i)
-                .flat_map(|(_, (direct, nested))| direct.iter().chain(nested))
-                .filter(|w| w.place.overlaps(&u.place));
-            let mut borrowed = false;
-            let mut only_borrows = true;
-            for w in others {
-                borrowed = true;
-                only_borrows &= w.access == Access::Shared;
-            }
-            if borrowed && only_borrows {
-                uses[i].0[k].access = Access::Shared;
-                out.push((i, k, c, outer));
-            }
+            (0..direct.len())
+                .map(at(false))
+                .chain((0..nested.len()).map(at(true)))
+        })
+        .collect::<Vec<UseAt>>();
+    for at in sites {
+        let i = at.arg;
+        let u = at.of(uses).clone();
+        let Some((c, outer)) = u.capture else {
+            continue;
+        };
+        if u.access != Access::Move || !u.place.proj.is_empty() || u.place.root != outer {
+            continue;
+        }
+        let others = (uses.iter().enumerate())
+            .filter(|(j, _)| *j != i)
+            .flat_map(|(_, (direct, nested))| direct.iter().chain(nested))
+            .filter(|w| w.place.overlaps(&u.place));
+        let mut borrowed = false;
+        let mut only_borrows = true;
+        for w in others {
+            borrowed = true;
+            only_borrows &= w.access == Access::Shared;
+        }
+        if borrowed && only_borrows {
+            at.of(uses).access = Access::Shared;
+            out.push((at, c, outer));
         }
     }
     out

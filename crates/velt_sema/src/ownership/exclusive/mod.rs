@@ -485,8 +485,8 @@ impl Checker<'_, '_> {
         };
         if !shared.is_empty() || !stored.is_empty() {
             // The conflict the shares resolve, for a closure that turns out to modify.
-            for &(i, k, ..) in &shared {
-                uses[i].0[k].access = Access::Move;
+            for &(at, ..) in &shared {
+                at.of(&mut uses).access = Access::Move;
             }
             let mut taken = vec![];
             for (i, u) in stored {
@@ -496,7 +496,7 @@ impl Checker<'_, '_> {
                 uses[i].0.push(u);
             }
             if let Some(err) = first_conflict(&uses, &skip) {
-                let caps = shared.into_iter().map(|(_, _, c, outer)| (c, outer));
+                let caps = shared.into_iter().map(|(_, c, outer)| (c, outer));
                 for (c, outer) in caps.chain(taken) {
                     self.shares
                         .push((c, outer, Some(err.clone()), false, false));
