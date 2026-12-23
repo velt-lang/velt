@@ -106,7 +106,8 @@ impl FnCx<'_, '_> {
             return h;
         }
         let s = self.type_test_operand(operand);
-        let mut s = self.param_as_any(s);
+        let s = self.param_as_any(s);
+        let mut s = self.missing_option(s);
         let bound = self.bind_base(&mut s);
         let Some(unset) = self.left_unset_test(&s, span) else {
             // An array may be the `undefined` box of an unset field (maybe_undefined.rs).

@@ -538,13 +538,16 @@ impl FnCx<'_, '_> {
                 self.record_index_read(obj, index, span)
             }
             TyKind::Array(elem) => self.array_index(obj, elem, index, want, span),
-            // `s[i]` is `s.charAt(i)` (a string, as in JS).
+            // `s[i]` is `s.charAt(i)`, whose `""` past the end is `undefined` (str_index.rs).
             TyKind::Str => {
                 let prop = ast::Ident {
                     name: "charAt".into(),
                     span,
                 };
-                self.method_call_on(obj, &prop, &[], std::slice::from_ref(index), None, span)
+                let args = std::slice::from_ref(index);
+                let read = self.method_call_on(obj, &prop, &[], args, None, span);
+                self.note_index_read(&read);
+                read
             }
             TyKind::Tuple(ts) => self.tuple_index(obj, &ts, index, want, span),
             TyKind::Error | TyKind::Never => {

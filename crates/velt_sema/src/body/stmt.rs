@@ -6,7 +6,7 @@ use velt_syntax::ast;
 
 use super::narrow::{literal_of, Fact};
 use super::pattern::BindCtx;
-use super::stmt_shapes::{closure_def, is_empty_array, is_super_call};
+use super::stmt_shapes::{closure_def, is_super_call};
 use super::{FnCx, LocalKind, Want};
 use crate::defs::FnKind;
 use crate::hir::{self, StmtKind as S};
@@ -475,7 +475,10 @@ impl FnCx<'_, '_> {
             }
         }
         // `const [a, b] = gen()`: the values the pattern needs, as an array.
-        let init = self.destructured(&v.pattern, init);
+        let init = match self.string_pattern_decl(v, init, out) {
+            Ok(()) => return,
+            Err(init) => self.destructured(&v.pattern, init),
+        };
         let place = super::places::is_place(&init);
         let ctx = BindCtx::Let {
             mutable: v.kind == ast::VarKind::Let,
@@ -491,19 +494,6 @@ impl FnCx<'_, '_> {
         if let Some((_, nested)) = split {
             self.nested_decls(v.kind, nested, out);
         }
-    }
-
-    /// An initializer of a variable without a type whose type cannot be inferred (`[]`):
-    /// reported. Shared by `let x = v` and the first assignment of `let x;` (`untyped_let`).
-    pub(super) fn reject_untyped_init(&mut self, e: &ast::Expr) -> bool {
-        if !is_empty_array(e) {
-            return false;
-        }
-        self.cx.error(
-            Diagnostic::error("cannot infer the element type of `[]`", e.span)
-                .with_note("annotate the variable, e.g. `const xs: i64[] = []`"),
-        );
-        true
     }
 
     pub(crate) fn simple_decl(
@@ -648,6 +638,7 @@ impl FnCx<'_, '_> {
             self.note_readonly_init(local, e, h);
         }
         self.note_as_const_array(local, v.init.as_ref());
+        self.note_index_local(local, v, init.as_ref());
         if let (LocalKind::Const, Some(h)) = (kind, &init) {
             self.note_const_init(local, v, h);
         }
