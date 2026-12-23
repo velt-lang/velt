@@ -44,6 +44,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             throws: None,
             div_zero_bbs: vec![],
             ref_bindings: FxHashSet::default(),
+            held_fns: FxHashMap::default(),
             frozen: FxHashSet::default(),
             frozen_args: false,
             proj_hold: None,
@@ -109,6 +110,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             direct_siblings: FxHashMap::default(),
             called_here: FxHashSet::default(),
             caller_bound: FxHashSet::default(),
+            closure_assigned: None,
             self_env: None,
             in_reflect: false,
             ref_loads: false,
@@ -121,6 +123,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cast_routes: false,
             slot_catch: false,
             finally_left: vec![],
+            carrying_exits: 0,
             held_targets: vec![],
             user_body: false,
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
@@ -554,6 +557,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.any_call_routes =
             self.user_body || in_module(&velt_common::std_modules::ANY_CALL_MODULES);
         self.cast_routes = in_module(&velt_common::std_modules::CAST_CATCH_MODULES);
+        // Before a param moves into its cell: a state dropped unstarted still holds the value.
+        if self.asyncx.is_some() {
+            self.cancel_before_start(f);
+        }
         // Outermost scope: owned params, dropped on every return.
         self.push_scope(ScopeKind::Block);
         for p in &f.params[f.captures.len()..] {
@@ -564,9 +571,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 self.mark_init(p.local);
                 self.register_local_drop(p.local);
             }
-        }
-        if self.asyncx.is_some() {
-            self.cancel_before_start(f);
         }
         self.push_scope(ScopeKind::Block);
         self.enter_span(f.span);

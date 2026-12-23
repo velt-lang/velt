@@ -37,6 +37,7 @@ impl FnCx<'_, '_> {
             true => self.void_as_undefined(v),
             false => v,
         };
+        let v = self.let_of_any(v, None);
         if self.cx.ty.is_bottom(v.ty) {
             if v.ty == self.cx.ty.never {
                 // `x = fail()` does not finish: the next assignment decides.
