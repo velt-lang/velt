@@ -34,6 +34,10 @@ const KNOWN: &[(&str, Kind)] = &[
     ),
     // The same VIR, found a round later: #5593.
     ("golden/lang/any_call_in_typed_closure.velt", Kind::Rounds),
+    // What the `async` arrow rejects with grows the set of a `Promise<number>` in a union, which
+    // no variable stands for: the check with variables finds it and hands it to one without
+    // (`FnSites::fallback`), a round later. The same VIR.
+    ("golden/lang/any_call_union_result_arg.velt", Kind::Rounds),
     // The two object types whose `next` is read through `any` are met in the other order, so
     // the arms of that read are too. The same types, tests and output (#2602).
     (
