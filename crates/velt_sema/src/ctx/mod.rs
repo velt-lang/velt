@@ -440,6 +440,8 @@ pub(crate) struct Ctx<'m> {
     pub nested_locals: FxHashMap<DefId, Vec<String>>,
     /// The compile-time decorators checked so far (`crate::decorators`).
     pub decorator_uses: FxHashMap<crate::hir::DecoratorTarget, Vec<crate::hir::Decorator>>,
+    /// The functions marked `@gpu` and the calls of `gpuCode` (`crate::gpu`).
+    pub gpu: crate::gpu::Gpu,
     /// The functions C calls (`@export`, `crate::decorators::export`) checked so far.
     pub c_exports: Vec<crate::hir::CExport>,
     /// The functions converted to C function pointers (`CFunction<F>`, #2187 step 5) and where:
@@ -472,6 +474,8 @@ pub(crate) struct Ctx<'m> {
     /// used, each with the function using it (`None`: outside any) (`body::static_copy_uses`).
     pub copy_diags: Vec<(DefId, Diagnostic)>,
     pub copy_uses: Vec<(Option<DefId>, DefId)>,
+    /// The diagnostics of what is checked once, at its first use (`body::once_errors`).
+    pub once_diags: FxHashMap<DefId, Vec<Diagnostic>>,
     /// Interface values converted to the object type of their shape, checked once the bodies are
     /// (`body::expr::iface_from_object::check_unwraps`).
     pub unwraps: Vec<crate::body::expr::iface_from_object::Unwrap>,
@@ -526,6 +530,8 @@ pub(crate) struct Ctx<'m> {
     pub reported_mutations: Vec<(String, velt_common::Span)>,
     /// Closures followed to a `shared(...)` by `ownership::local_async` (`ownership::many`).
     pub in_shared: Vec<DefId>,
+    /// The lists and unions whose text is being written in place (body/expr/to_primitive_text.rs).
+    pub texts_written: Vec<TyId>,
     /// Callbacks a library runs on other threads, checked for changes through calls once
     /// mutation inference is done (`ownership::local_async::changes`).
     pub crossing_callbacks: Vec<crate::ownership::Crossing>,

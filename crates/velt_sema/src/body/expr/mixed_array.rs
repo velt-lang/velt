@@ -73,8 +73,10 @@ impl FnCx<'_, '_> {
                 Some(m) if h.ty == m => m,
                 _ => self.cx.widened(h.ty),
             });
-            if self.own_object(e, h.ty, elem) {
-                mixed = true;
+            let own = self.own_object(e, h.ty, elem);
+            mixed |= own;
+            // Converted once the type is known: with elements of several types this is an `any[]`.
+            if own || self.is_any(h.ty) {
                 hs.push(h);
                 continue;
             }
@@ -95,7 +97,9 @@ impl FnCx<'_, '_> {
             hs = hs.into_iter().map(|h| self.coerce(h, u)).collect();
             u
         } else {
-            hs = hs.into_iter().map(|h| self.coerce(h, elem)).collect();
+            hs = (hs.into_iter())
+                .map(|h| self.elem_from_any(h, elem))
+                .collect();
             elem
         };
         let ty = self.cx.ty.array(elem);

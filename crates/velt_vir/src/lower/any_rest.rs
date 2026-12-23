@@ -48,8 +48,8 @@ impl FnLower<'_, '_> {
             let ap = lw.any_arg_place(argv, i);
             let avt = lw.cx.ty(any);
             let ap = Place::local(lw.copy_to_temp(vir::Operand::Copy(ap), avt));
-            // A program's own method takes a number in an integer element as a fixed parameter
-            // does (`any_method_params`).
+            // A number in an integer element is taken as a fixed parameter takes it
+            // (`any_method_params`).
             lw.any_write = lw.any_exact_args && lw.integer_number(elem);
             let v = lw.any_unbox(&ap, any, elem);
             lw.any_write = false;

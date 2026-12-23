@@ -306,7 +306,11 @@ impl FnCx<'_, '_> {
                 let h = self.object_lit(props, None, span);
                 return self.coerce(h, d);
             }
-            Ok(m) => m.or(exp),
+            Ok(Some(m)) => Some(m),
+            Ok(None) => {
+                self.note_union_context(props, exp);
+                exp
+            }
             Err(()) => return self.error_expr(span),
         };
         if let Some(target) = self.literal_iface(exp) {
