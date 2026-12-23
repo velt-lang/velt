@@ -263,7 +263,9 @@ impl FnLower<'_, '_> {
         };
         let v =
             (self.move_payload(inner, &p, &payload, pty, mode)).unwrap_or(Operand::Copy(payload));
-        self.unwrapped_view(v, pty, oty)
+        let taken = mode == UseMode::Move
+            && part_root(inner).is_some_and(|id| self.info[id.0 as usize].droppable);
+        self.unwrapped_view(v, pty, oty, taken)
     }
 
     /// Sema unwraps a narrowed local directly (nothing can change it unseen) and a narrowed
@@ -423,6 +425,10 @@ impl FnLower<'_, '_> {
 
     /// `place_expr` with the root and index operands `pre` evaluated by `place_indices`.
     pub(super) fn place_expr_with(&mut self, e: &hir::Expr, pre: &mut VecDeque<Operand>) -> Place {
+        let at = std::ptr::from_ref(e).addr();
+        if let Some((_, held)) = self.pinned_base.take_if(|(base, _)| *base == at) {
+            return held;
+        }
         use hir::ExprKind as K;
         match &e.kind {
             K::Local(id, _) => self
