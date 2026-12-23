@@ -298,7 +298,7 @@ impl FnCx<'_, '_> {
         frame.truthy_returns =
             std_callback.is_some() && ret.is_none() && ret_ty == Some(self.cx.ty.bool_);
         frame.trap_key = self.trap_key_of(e);
-        frame.truthy_any = self.trap_answers.contains(&span);
+        frame.truthy_any = self.f.trap_answers.contains(&span);
         frame.any_calls_kept = !self.dyn_fn.forwarding
             && declared_err.is_some_and(|t| self.allows_no_any(t))
             && !exp.is_some_and(|t| self.cx.infers_any_error(t))

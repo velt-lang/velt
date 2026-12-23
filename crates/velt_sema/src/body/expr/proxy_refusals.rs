@@ -115,7 +115,7 @@ impl FnCx<'_, '_> {
         };
         if trap {
             let span = value.map_or(name.span, |v| v.span);
-            self.trap_answers.insert(span);
+            self.f.trap_answers.insert(span);
         }
     }
 }
