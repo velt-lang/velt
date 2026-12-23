@@ -200,7 +200,7 @@ impl FnCx<'_, '_> {
             }
             None => self.nothing_value(Nothing::Undefined, exp, span),
         };
-        let e = self.choose(test, undefined, value);
+        let e = self.if_shown(test, undefined, value);
         Ok(self.with_temps_value(stmts, e))
     }
 
@@ -220,7 +220,7 @@ impl FnCx<'_, '_> {
         }
         let word = self.str_lit("undefined", h.span);
         let (stmts, test, value) = self.missing_test(h);
-        let e = self.choose(test, word, value);
+        let e = self.if_shown(test, word, value);
         self.with_temps_value(stmts, e)
     }
 
@@ -302,7 +302,7 @@ impl FnCx<'_, '_> {
         // holds: most characters of a text pay for it only then.
         let there = self.negated(test, true, span);
         let no = self.bool_lit(false, span);
-        let e = self.choose(compared, there, no);
+        let e = self.if_shown(compared, there, no);
         Ok(self.with_temps_value(stmts, e))
     }
 
@@ -412,7 +412,7 @@ impl FnCx<'_, '_> {
         let zero = self.mk(H::Lit(hir::Lit::Int(0)), word, span);
         let inline_none = self.eq(len, zero, b);
         let no = self.bool_lit(false, span);
-        let test = self.choose(inline_none, compared, no);
+        let test = self.if_shown(inline_none, compared, no);
         (stmts, test, value)
     }
 
@@ -455,12 +455,12 @@ impl FnCx<'_, '_> {
             self.mk(kind, unit, span)
         };
         let (missing, there) = (append(word), append(value));
-        let e = self.choose(test, missing, there);
+        let e = self.if_shown(test, missing, there);
         Ok(self.with_temps_value(stmts, e))
     }
 
     /// `test ? then : els`, of `els`'s type.
-    fn choose(&mut self, test: hir::Expr, then: hir::Expr, els: hir::Expr) -> hir::Expr {
+    fn if_shown(&mut self, test: hir::Expr, then: hir::Expr, els: hir::Expr) -> hir::Expr {
         let (ty, span) = (els.ty, els.span);
         let kind = H::If {
             cond: Box::new(test),

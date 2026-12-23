@@ -103,8 +103,8 @@ pub(crate) use weak_copy::{weak_capture_error, weak_copy_error, weak_copy_error_
 mod chain_facts;
 mod literal_patterns;
 mod locals;
+mod loop_source;
 mod loops;
-mod made;
 pub(crate) mod moved_const;
 mod must_return;
 pub(crate) mod narrow;
@@ -393,6 +393,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// `proxy_split`): `x`, a proxy, holds none of its type's fields, so it may become an `any`
     /// even when the type holds a lock.
     pub typed_proxy_branch: bool,
+    /// The keys the spread being checked leaves out, those an object pattern took before its
+    /// `...rest` (`object_rest.rs`): a proxy's traps don't run for them.
+    pub rest_taken: Vec<String>,
     /// How many `unsafe { … }` blocks and expressions lexically enclose the code being checked:
     /// closures inside one are unsafe code too, a nested `function` is not (`unsafe_code.rs`).
     pub unsafe_depth: u32,
@@ -406,6 +409,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The implementation's type parameters that call left unfixed although its result
     /// mentions them (`signature_slots`).
     pub signature_unfixed: Vec<String>,
+    /// What calls of overload sets with an `any` argument keep.
+    pub overload_any: expr::OverloadAny,
     /// While a signature's call of its implementation is checked (not its result's
     /// conversion): where `signature_part` notes a mismatch of an argument.
     pub in_signature_call: bool,
@@ -664,10 +669,12 @@ impl<'a, 'm> FnCx<'a, 'm> {
             c_handle_arg: None,
             proxy_keys_inner: false,
             typed_proxy_branch: false,
+            rest_taken: vec![],
             unsafe_depth: 0,
             explicit_type_spans: None,
             signature_result_hint: None,
             signature_unfixed: vec![],
+            overload_any: Default::default(),
             in_signature_call: false,
             optional_slots: vec![],
             refused_reads: vec![],
@@ -709,5 +716,18 @@ impl<'a, 'm> FnCx<'a, 'm> {
             tdz_thrown: Default::default(),
             printed_arg: None,
         }
+    }
+
+    pub fn mk(&self, kind: hir::ExprKind, ty: TyId, span: Span) -> hir::Expr {
+        hir::Expr { kind, ty, span }
+    }
+
+    /// Error-typed placeholder expression.
+    pub fn error_expr(&self, span: Span) -> hir::Expr {
+        self.mk(hir::ExprKind::Lit(hir::Lit::Unit), self.cx.ty.error, span)
+    }
+
+    pub fn unit_expr(&self, span: Span) -> hir::Expr {
+        self.mk(hir::ExprKind::Lit(hir::Lit::Unit), self.cx.ty.unit, span)
     }
 }
