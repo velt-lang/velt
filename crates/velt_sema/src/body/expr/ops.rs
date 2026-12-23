@@ -193,7 +193,11 @@ impl FnCx<'_, '_> {
         let (strict, written) = (op.is_strict(), op);
         let op = op.loose();
         match op {
-            B::And | B::Or => return self.logical(op, lhs, rhs, exp, want, span),
+            B::And => {
+                return self
+                    .with_shown_there(lhs, rhs, |s| s.logical(op, lhs, rhs, exp, want, span));
+            }
+            B::Or => return self.logical(op, lhs, rhs, exp, want, span),
             B::In => {
                 if let Some(h) = self.browser_global_in(lhs, rhs, span) {
                     return h;

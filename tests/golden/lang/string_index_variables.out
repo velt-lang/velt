@@ -19,3 +19,10 @@ false true true
 x undefined none true undefined
 x undefined none
 NaN 4
+false string []
+false string
+false true
+false string
+3:undefined 2:a 0:undefined
+p<dc.d.
+false false true true false false false

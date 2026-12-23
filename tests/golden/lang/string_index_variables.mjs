@@ -101,3 +101,78 @@ const nil = null;
 console.log(maybe?.[0], maybe?.[9], maybe?.[9] ?? "none", maybe?.[9] === undefined, nil?.[0]);
 console.log(n > 5 ? s[n] : "x", n < 5 ? s[n] : "x", (n < 5 ? s[n] : "x") ?? "none");
 console.log(Number(s[7]), Number("42"[0]));
+function shadowed(t, r) {
+    const s = "abc";
+    let a = s[0];
+    {
+        const s = [
+            "",
+            "x"
+        ];
+        a = s[0];
+    }
+    console.log(a === undefined, typeof a, `[${a}]`);
+    let b = s[1];
+    try {
+        throw new Error("");
+    } catch (s) {
+        b = s.message;
+    }
+    console.log(b === undefined, typeof b);
+    let d = s[2];
+    for (const s of [
+        [
+            "",
+            "y"
+        ]
+    ]){
+        d = s[0];
+    }
+    console.log(d === undefined, r["k"] === "");
+    if (typeof t.v === "string") {
+        let e = t.v[0];
+        t.v = [
+            "",
+            "z"
+        ];
+        if (typeof t.v !== "string") {
+            e = t.v[0];
+        }
+        console.log(e === undefined, typeof e);
+    }
+}
+shadowed({
+    v: "pq"
+}, {
+    k: ""
+});
+function digits(src) {
+    let i = 0;
+    let ch = src[0];
+    while(ch >= "0" && ch <= "9"){
+        ch = src[++i];
+    }
+    return `${i}:${ch}`;
+}
+console.log(digits("123"), digits("12a"), digits(""));
+function kinds(src) {
+    let out = "";
+    for(let i = 0; i <= src.length; i++){
+        const ch = src[i];
+        if (ch === "(") {
+            out += "p";
+        } else if (ch < "0") {
+            out += "<";
+        } else if (ch > "z" || "9" >= ch) {
+            out += "d";
+        } else if (ch !== undefined && ch < "q") {
+            out += "c";
+        } else {
+            out += ".";
+        }
+    }
+    return out;
+}
+console.log(kinds("(!5ax{"));
+const far = s[9];
+console.log(s[9] >= "", "" <= far, s[1] >= "", "" <= s[1], far <= "", "" >= far, far > "");

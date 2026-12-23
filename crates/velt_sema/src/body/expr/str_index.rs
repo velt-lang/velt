@@ -27,6 +27,8 @@ pub(crate) struct IndexReads {
     present: bool,
     /// The values of the literals being printed or given to `JSON.stringify`.
     shown: Vec<Span>,
+    /// Where a variable is known to be a character: the right side of `c >= "0" && …`.
+    there: Vec<(Span, LocalId)>,
     /// The optional chain being checked may give `undefined` where its object is missing.
     pub(super) chain: bool,
 }
@@ -47,8 +49,10 @@ impl FnCx<'_, '_> {
         init: Option<&hir::Expr>,
     ) {
         let str_ = self.cx.ty.str_;
-        let from_read = init.is_some_and(|h| self.maybe_missing(h));
-        if !from_read || self.f.locals[local.0 as usize].ty != str_ {
+        let Some(read) = init.filter(|h| self.maybe_missing(h)) else {
+            return;
+        };
+        if self.f.locals[local.0 as usize].ty != str_ {
             return;
         }
         let (ast::PatternKind::Ident(name), Some(e)) = (&v.pattern.kind, &v.init) else {
@@ -59,7 +63,11 @@ impl FnCx<'_, '_> {
             ast::VarKind::Let => {
                 !self.f.closure_assigned.contains_key(&name.name)
                     && match self.f.assign_ends.get(&name.name) {
-                        Some(a) => a.indexed.is_some() && a.indexed == indexed_path(e),
+                        Some(a) => {
+                            a.indexed.is_some()
+                                && a.indexed == indexed_path(e)
+                                && self.reads_plain_string(read)
+                        }
                         None => true,
                     }
             }
@@ -70,6 +78,63 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// Is the `s[i]` `read` one of a string whose declaration says `string`? Every other `s[k]`
+    /// of it is one then; a union narrowed to a string may be an array at another.
+    fn reads_plain_string(&self, read: &hir::Expr) -> bool {
+        let H::Call { args, .. } = &read.kind else {
+            return false;
+        };
+        let mut e = match args.first() {
+            Some(e) if e.ty == self.cx.ty.str_ => e,
+            _ => return false,
+        };
+        while let H::Field { base, .. } = &e.kind {
+            e = base;
+        }
+        match &e.kind {
+            H::Local(l, _) => self.f.locals[l.0 as usize].ty == e.ty,
+            H::Global(_) => true,
+            _ => false,
+        }
+    }
+
+    /// `check` of the right side of `lhs && rhs`, where a variable that `lhs` shows to be a
+    /// character ([`shown_there`]) needs no test, unless `rhs` assigns it.
+    pub(super) fn with_shown_there<R>(
+        &mut self,
+        lhs: &ast::Expr,
+        rhs: &ast::Expr,
+        check: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let mark = self.index_reads.there.len();
+        let mut sides = (!self.f.index_reads.is_empty()).then_some((lhs, rhs));
+        while let Some((lhs, rhs)) = sides.take() {
+            let mut names = vec![];
+            shown_there(lhs, &mut names);
+            let assigned = match names.is_empty() {
+                true => Default::default(),
+                false => crate::body::assign_ends::assignment_ends(&[], [rhs]),
+            };
+            for id in names.iter().filter(|id| !assigned.contains_key(&id.name)) {
+                if let Some(l) = self.lookup_local(&id.name, id.span) {
+                    self.index_reads.there.push((rhs.span, l));
+                }
+            }
+            // `a && b && c` is `(a && b) && c`.
+            if let ast::ExprKind::Binary {
+                op: ast::BinaryOp::And,
+                lhs,
+                rhs,
+            } = &super::object_builtins::strip_parens(lhs).kind
+            {
+                sides = Some((lhs, rhs));
+            }
+        }
+        let r = check(self);
+        self.index_reads.there.truncate(mark);
+        r
+    }
+
     /// May `h` be an `s[i]` past the end, which `""` stands for? A choice may (`c ? s[i] : "x"`)
     /// when neither branch can be a real `""`.
     pub(crate) fn maybe_missing(&self, h: &hir::Expr) -> bool {
@@ -77,7 +142,12 @@ impl FnCx<'_, '_> {
             return false;
         }
         match &h.kind {
-            H::Local(l, _) => self.f.index_reads.contains(l),
+            H::Local(l, _) => {
+                let at = h.span;
+                self.f.index_reads.contains(l)
+                    && !(self.index_reads.there.iter())
+                        .any(|(s, x)| x == l && s.file == at.file && s.lo <= at.lo && at.hi <= s.hi)
+            }
             H::Call { .. } => self.index_reads.reads.contains(&h.span),
             H::If { then, els, .. } => {
                 let text =
@@ -162,7 +232,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `l op r` where `""` would compare otherwise than the `undefined` it stands for: `s[i] < x`
-    /// and `x > s[i]` (`undefined` is before nothing), and `s[i] === ""`.
+    /// and `x > s[i]` (`undefined` is before nothing), `s[i] >= ""` and `s[i] === ""`.
     pub(super) fn missing_order(
         &mut self,
         op: ast::BinaryOp,
@@ -185,8 +255,13 @@ impl FnCx<'_, '_> {
             }
             _ => return Err(Box::new((l, r))),
         };
-        let left = matches!(op, B::Lt | B::LtEq);
-        if !self.maybe_missing(if left { &l } else { &r }) {
+        // `""` is before every other string and equal to itself.
+        let left = match op {
+            B::Lt | B::LtEq => !(op == B::LtEq && empty(&l)),
+            _ => op == B::GtEq && empty(&r),
+        };
+        let moves = left && crate::effects::may_change_memory(&r);
+        if !self.maybe_missing(if left { &l } else { &r }) || moves {
             return Err(Box::new((l, r)));
         }
         let b = self.cx.ty.bool_;
@@ -223,8 +298,11 @@ impl FnCx<'_, '_> {
             rhs: Box::new(r),
         };
         let compared = self.mk(kind, b, span);
+        // `""` is before every other string, so the test is only made where the comparison
+        // holds: most characters of a text pay for it only then.
+        let there = self.negated(test, true, span);
         let no = self.bool_lit(false, span);
-        let e = self.choose(test, no, compared);
+        let e = self.choose(compared, there, no);
         Ok(self.with_temps_value(stmts, e))
     }
 
@@ -425,6 +503,30 @@ impl FnCx<'_, '_> {
         let r = check(self);
         self.index_reads.shown.truncate(mark);
         r
+    }
+}
+
+/// The names `e` shows to hold a character when it is true: `c === "a"`, `c >= "0"`, `"0" <= c`,
+/// `c !== undefined`, or `c` itself, also of the sides of `&&`.
+fn shown_there<'a>(e: &'a ast::Expr, out: &mut Vec<&'a ast::Ident>) {
+    use ast::{BinaryOp as B, ExprKind as E};
+    let text = |e: &ast::Expr| matches!(&e.kind, E::Lit(ast::Lit::Str(s)) if !s.is_empty());
+    let nothing = |e: &ast::Expr| matches!(e.kind, E::Lit(ast::Lit::Undefined));
+    match &e.kind {
+        E::Paren(x) => shown_there(x, out),
+        E::Ident(id) => out.push(id),
+        E::Binary { op, lhs, rhs } => match (op, &lhs.kind, &rhs.kind) {
+            (B::And, ..) => {
+                shown_there(lhs, out);
+                shown_there(rhs, out);
+            }
+            (B::Eq | B::Gt | B::GtEq, E::Ident(id), _) if text(rhs) => out.push(id),
+            (B::Eq | B::Lt | B::LtEq, _, E::Ident(id)) if text(lhs) => out.push(id),
+            (B::NotEq, E::Ident(id), _) if nothing(rhs) => out.push(id),
+            (B::NotEq, _, E::Ident(id)) if nothing(lhs) => out.push(id),
+            _ => {}
+        },
+        _ => {}
     }
 }
 
