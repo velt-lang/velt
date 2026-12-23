@@ -33,6 +33,7 @@ use std::collections::BTreeSet;
 
 use velt_sema::hir::{self, AdtKind, DefId, TyId, TyKind};
 
+use super::ask::{Known, Set, Sorted};
 use super::Cx;
 
 pub(super) use cycles_keys::CycleKey;
@@ -41,109 +42,112 @@ pub(super) use seed::without_seed;
 pub use seed::CountedSeed;
 pub(super) use tuples::calls_back;
 
+/// `Boxing::env_traced`: closure instances per cycle key.
+type EnvTraced = FxHashMap<CycleKey, Vec<(DefId, Vec<TyId>)>>;
+
 /// The counted types of one lowering pass.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Boxing {
     /// Class hierarchies (by root class) whose objects carry a count in front of them.
-    pub(super) roots: FxHashSet<DefId>,
+    pub(super) roots: Set<DefId>,
     /// Arrays and object types whose values are counted boxes (`Ptr` to the inline value with
     /// the count in front) instead of inline values.
-    pub(super) boxes: FxHashSet<TyId>,
+    pub(super) boxes: Set<TyId>,
     /// Types of values borrowed in place inside a counted object: a pointer to one may have
     /// other owners, so params of these types are never `noalias`.
-    interior: FxHashSet<TyId>,
+    interior: Set<TyId>,
     /// Interface types whose values are compared by identity: an object type converted to one
     /// is counted, so the interface value points at the object itself (`make_dyn`).
-    identity_dyns: FxHashSet<TyId>,
+    identity_dyns: Set<TyId>,
     /// The program compares `any` values that may both be objects, or keys collections by
     /// them (any_eq.rs): every dynamic type holds objects by identity (#1256).
-    any_identity: bool,
+    any_identity: Known<bool>,
     /// The program compares function values: every evaluation of a closure without captures
     /// gets an environment of its own as its identity (closure.rs).
-    fn_identity: bool,
+    fn_identity: Known<bool>,
     /// The program compares function values and makes a closure wrapping another function
     /// value to fit a function type: wrappers lead to the function they wrap
     /// (closure/fn_wrappers.rs).
-    pub(super) fn_wrappers: bool,
+    pub(super) fn_wrappers: Known<bool>,
     /// The program makes a rest wrapper (`hir::FnWrapped::Rest`) and tests a function value for
     /// one (`Intrinsic::IsRestWrapper`): rest wrappers carry the wrapper bit and header
     /// (closure/fn_wrappers.rs) though function values are not compared.
-    pub(super) rest_wrappers: bool,
+    pub(super) rest_wrappers: Known<bool>,
     /// The program holds a generic closure as `unknown` (glue/vtable.rs `ClosureAny`): every
     /// function's `any` table has the slots that carry its table back.
-    pub(super) generic_any: bool,
+    pub(super) generic_any: Known<bool>,
     /// The program writes a member through `any` (`AnySet` / `AnySetIndex`): the `any` tables
     /// have the write slots (any_set.rs).
-    pub(super) any_writes: bool,
+    pub(super) any_writes: Known<bool>,
     /// A write through a record view tries its source's own write first (`AnyTrySet`,
     /// record_view.rs): the `any` tables have the try-write slot (any_set.rs).
-    pub(super) any_try_writes: bool,
+    pub(super) any_try_writes: Known<bool>,
     /// Code built in a program sema gave no member slots (`hir::Program::dyn_members`) reads or
     /// calls a member through `any`: a std hook a generic body reaches at a dynamic type
     /// argument (`a == b` with `T = unknown`, #2578). The `any` tables have the member slots,
     /// filled with fields only (any_member.rs `any_member_entries`).
-    pub(super) any_members: bool,
+    pub(super) any_members: Known<bool>,
     /// The program writes through `any` and holds functions there: a function may have
     /// properties (any_fn_props.rs), a declared function's are module state the runtime keeps,
     /// and every `with`, `read` and `write` takes the module lock first
     /// (std/lang/hooks/sched_module.velt `withStart`), since a callback may reach them.
-    pub(super) fn_props: bool,
+    pub(super) fn_props: Known<bool>,
     /// The program tests `key in x` on an `any` (`AnyHas`): the `any` tables have the `has`
     /// slot (any_has.rs).
-    pub(super) any_has: bool,
+    pub(super) any_has: Known<bool>,
     /// A function in `shared(...)` is made or called: only then do environments' transfer entries
     /// answer for a call's copy and the check's entries have a strict walk (glue/transfer_env.rs,
     /// glue/many.rs).
-    pub(super) shared_fns: bool,
+    pub(super) shared_fns: Known<bool>,
     /// A lock's `with` or `write`, or `shared(x)`, walks a value whose type can hold a cycle and
     /// reach a function: the check's entries have a scoped walk, which that walk falls back to
     /// past its budget (glue/many.rs, #2438).
-    pub(super) cycle_walks: bool,
+    pub(super) cycle_walks: Known<bool>,
     /// The prelude deletes a property of an `any` that is not a proxy (`AnyDelete`): the `any`
     /// tables have the delete slot (any_delete.rs).
-    pub(super) any_delete: bool,
+    pub(super) any_delete: Known<bool>,
     /// The program makes an array whose buffer has an owner (`addressArrayOwned`): an array's
     /// drop tests for one (lower/array `free_buffer`). Without, a drop frees a buffer of
     /// nonzero capacity, and nothing else (#4107).
-    pub(in crate::lower) array_owners: bool,
+    pub(in crate::lower) array_owners: Known<bool>,
     /// The program lists the keys of an `any` (`AnyKeys`): the `any` tables have the keys slot
     /// (any_keys.rs).
-    pub(super) any_keys: bool,
+    pub(super) any_keys: Known<bool>,
     /// The program reflects on `any` values (velt/reflect): the `any` tables have the
     /// reflection slot (any_reflect.rs).
-    pub(super) any_reflect: bool,
+    pub(super) any_reflect: Known<bool>,
     /// The program converts an `any` to a number (`Intrinsic::AnyToNumber`, an operator on
     /// `any`): every `any` table has the `ToNumber` slot, not only those of primitives
     /// (any_number.rs).
-    pub(super) any_number: bool,
+    pub(super) any_number: Known<bool>,
     /// The program enters an async context (`Intrinsic::ContextEnter`, velt/async_context):
     /// every async function's state captures the current frame and polls in it
     /// (async_context.rs). The type of a frame word (`Frame | null`).
-    pub(super) contexts: Option<TyId>,
+    pub(super) contexts: Known<Option<TyId>>,
     /// The program calls a value held as `any` (`SLOT_APPLY`, any_member.rs `any_slot`): only then
     /// does a function's apply slot call one that returns a promise, whose table, glue and
     /// executor a program that never calls it would carry for nothing (any_glue.rs).
-    pub(super) any_applies: bool,
+    pub(super) any_applies: Known<bool>,
     /// The overload set types whose function the program holds as `any` (set_identity.rs): only
     /// values of these keep it.
-    pub(super) set_fns: BTreeSet<TyId>,
+    pub(super) set_fns: Sorted<TyId>,
     /// The program holds promises of two or more types as `any` (a cast's `Promise<T, unknown>`
     /// and the promise it converts, any_promise_cast.rs): only then does `===` of two `any`s of
     /// different types look for one promise seen through two of them (any_eq.rs).
-    pub(super) any_promise_types: bool,
+    pub(super) any_promise_types: Known<bool>,
     /// The method names called through `any` with a key known at compile time (`""`: a key
     /// known only at run time, which may name any): the built-in methods the `AnyCall` slots
     /// of strings, arrays, numbers and booleans look for (any_builtin.rs).
-    pub(super) any_call_keys: BTreeSet<String>,
+    pub(super) any_call_keys: Sorted<String>,
     /// Object types that contain themselves by value (`interface Node { next?: Node }`, #376):
     /// every instance is a counted box, so the field holds a pointer and the size is finite.
-    recursive: FxHashSet<DefId>,
+    recursive: Set<DefId>,
     /// Counted types a transfer to another thread can copy (transfers.rs).
-    transferred: FxHashSet<TyId>,
+    transferred: Set<TyId>,
     /// Weak-capable class hierarchies (by root class) and other counted types: their release
     /// tells a weakly held object apart (weak.rs). Empty in a program without weak references.
-    weak_roots: FxHashSet<DefId>,
-    weak: FxHashSet<TyId>,
+    weak_roots: Set<DefId>,
+    weak: Set<TyId>,
     /// The cycle-capable blocks (cycles.rs), from the counted types and the facts of the pass
     /// that closed, in a build that asks for them (`ClosedCycles`), so that a pass's code can
     /// depend on them (the collector's release sequence, docs/internals/design/cycles.md "The
@@ -154,73 +158,73 @@ pub(super) struct Boxing {
     /// `object` (`dyn_types`) are counted and weak-capable, the `any` tables have the weak slot,
     /// and the trace glue looks into dynamic values (weak_object.rs). False in every other
     /// program, which compiles as before.
-    pub(super) weak_object: bool,
-    pub(super) dyn_types: FxHashSet<TyId>,
+    pub(super) weak_object: Known<bool>,
+    pub(super) dyn_types: Set<TyId>,
     /// In a program with weak references: the closures of the program by the key of the
     /// function type they were made at, whose environments the trace glue looks into
     /// (glue/trace_env.rs). Empty in every other program.
-    pub(super) env_traced: FxHashMap<CycleKey, Vec<(DefId, Vec<TyId>)>>,
+    pub(super) env_traced: Known<EnvTraced>,
     /// In a program with weak references: the classes whose tables the program builds (the
     /// objects a class value with a vtable may be), and each interface's implementation tables,
     /// `(index, concrete type)`: what the trace glue of a class or interface value dispatches on
     /// (glue/trace.rs). Both sorted; empty in every other program.
-    pub(super) built_classes: Vec<TyId>,
-    pub(super) iface_traced: FxHashMap<DefId, Vec<(u32, TyId)>>,
+    pub(super) built_classes: Known<Vec<TyId>>,
+    pub(super) iface_traced: Known<FxHashMap<DefId, Vec<(u32, TyId)>>>,
     /// In a program with weak references: for each generator class type, the types its objects'
     /// states may hold (every local of the generator functions made at it): what the trace glue
     /// of its objects visits (async_fn/gen_trace.rs). Empty in every other program.
-    pub(super) gen_types: FxHashMap<TyId, Vec<TyId>>,
+    pub(super) gen_types: Known<FxHashMap<TyId, Vec<TyId>>>,
     /// Environments and captured variables' cells may be weakly held (some are traced): their
     /// releases take the three-way sequence (rc.rs `release_weak`).
-    pub(super) weak_envs: bool,
+    pub(super) weak_envs: Known<bool>,
     /// Interfaces whose values are converted to `any` / `unknown`: their tables hold the
     /// `any` table of their concrete type (`Cx::vtable`, `make_dyn`).
-    pub(super) dyn_to_any: FxHashSet<DefId>,
+    pub(super) dyn_to_any: Set<DefId>,
     /// Typed proxies (#823, proxy_typed.rs): class hierarchies (by root class) and object types
     /// whose values may hold a tagged pointer to the prelude's `Proxy` object. Empty in a
     /// program that creates no proxy.
-    pub(super) proxy_roots: FxHashSet<DefId>,
-    pub(super) proxy_types: FxHashSet<TyId>,
+    pub(super) proxy_roots: Set<DefId>,
+    pub(super) proxy_types: Set<TyId>,
     /// The program constructs a proxy or puts a nothing in a slot: any conversion of an `any` to a
     /// proxiable type may give a tagged pointer. Otherwise only those of
     /// `Program::object_views` do (any_view.rs).
-    pub(super) proxies_anywhere: bool,
+    pub(super) proxies_anywhere: Known<bool>,
     /// The prelude's `Proxy` class, once the program creates a proxy.
-    pub(super) proxy_class: Option<DefId>,
+    pub(super) proxy_class: Known<Option<DefId>>,
     /// The types a `Proxy` object's target is traced as by weak maps (glue/trace.rs): the
     /// concrete `AnyTo` targets and `Proxy` itself. Others are opaque (a leak at worst).
-    pub(super) proxy_traced: BTreeSet<TyId>,
+    pub(super) proxy_traced: Sorted<TyId>,
     /// Array views (#1485, array_view.rs): the boxed array types whose header may point at an
     /// `ArrayView`. Empty in a program that converts no `any` to an array type.
-    pub(super) array_views: FxHashSet<TyId>,
+    pub(super) array_views: Set<TyId>,
     /// Record views (#379, record_view.rs): the record types whose values may be views of an
     /// object an `any` held. Empty in a program that converts no `any` to such a record type.
-    pub(super) record_views: FxHashSet<TyId>,
+    pub(super) record_views: Set<TyId>,
     /// Shaped records (#379, record_shaped.rs): the record types a record literal of the
     /// program's code builds with a shape. Empty in a program without such literals.
-    pub(super) record_shaped: FxHashSet<TyId>,
+    pub(super) record_shaped: Set<TyId>,
     /// Tuple views (#3055, tuple_view.rs): the boxed tuple types whose box may hold a
     /// `TupleView` after the elements. Empty in a program that converts no `any` (nor a
     /// tuple of other element types) to a tuple type.
-    pub(super) tuple_views: FxHashSet<TyId>,
+    pub(super) tuple_views: Set<TyId>,
     /// Frozen arrays (#3513, frozen_mark.rs): the array types `Object.freeze` is given a value
     /// of, counted, whose count word may carry the frozen mark. Empty in a program that freezes
     /// no array.
-    pub(super) frozen_arrays: FxHashSet<TyId>,
+    pub(super) frozen_arrays: Set<TyId>,
     /// The value types of the program's `RwLock`s, the lock set they reach (class hierarchies
     /// by root, other counted types), and those whose `read` is exclusive (locks.rs).
-    pub(super) lock_values: FxHashSet<TyId>,
-    pub(super) lock_roots: FxHashSet<DefId>,
-    pub(super) lock_boxes: FxHashSet<TyId>,
-    pub(super) lock_exclusive: FxHashSet<TyId>,
+    pub(super) lock_values: Set<TyId>,
+    pub(super) lock_roots: Set<DefId>,
+    pub(super) lock_boxes: Set<TyId>,
+    pub(super) lock_exclusive: Set<TyId>,
     /// Code that runs in a `read` callback calls a function value (or another function through
     /// a pointer): every type a shared read reaches is counted (locks.rs `count_reached`).
-    pub(super) read_indirect: bool,
+    pub(super) read_indirect: Known<bool>,
 }
 
 impl Boxing {
     /// The sets of types (not of class hierarchies) the counted types are made of (shape/).
-    pub(super) fn ty_sets(&self) -> [&FxHashSet<TyId>; 15] {
+    pub(super) fn ty_sets(&self) -> [&Set<TyId>; 15] {
         [
             &self.boxes,
             &self.interior,
@@ -267,9 +271,9 @@ impl Boxing {
         let roots = super::type_kinds::keeping_roots(hir);
         Boxing {
             any_call_keys: hir.any_call_names.iter().cloned().collect(),
-            recursive,
+            recursive: recursive.into(),
             boxes: hir.counted_objects.iter().copied().collect(),
-            roots,
+            roots: roots.into(),
             ..Boxing::default()
         }
     }
@@ -495,7 +499,7 @@ impl Cx<'_> {
             && (self.facts.dyn_types.iter())
                 .any(|t| matches!(self.kind(*t), TyKind::FnPtr { .. } | TyKind::Closure(_)));
         next.fn_identity |= self.facts.fn_compared || fn_props;
-        next.fn_wrappers |= next.fn_identity && self.facts.fn_wrapper;
+        next.fn_wrappers |= next.fn_identity.get() && self.facts.fn_wrapper;
         next.rest_wrappers |= self.facts.rest_wrapper && self.facts.rest_unwrap;
         next.fn_props |= fn_props;
         next.generic_any |= self.facts.generic_any;
@@ -511,7 +515,8 @@ impl Cx<'_> {
         next.any_keys |= self.facts.any_keys;
         next.any_reflect |= self.facts.any_reflect;
         next.any_number |= self.facts.any_number;
-        next.contexts = next.contexts.or(self.facts.contexts);
+        next.contexts
+            .set(next.contexts.get().or(self.facts.contexts));
         next.any_applies |= self.facts.any_applies;
         next.set_fns.extend(self.facts.set_fns.iter().copied());
         next.any_promise_types |= (self.facts.dyn_types.iter())
@@ -563,7 +568,7 @@ impl Cx<'_> {
         // A weak key of type `object` (issue #926) is any dynamic value's object: each type
         // dynamic values hold is counted, so its data pointer is the object itself.
         next.weak_object |= self.facts.weak_object;
-        if next.weak_object {
+        if next.weak_object.get() {
             // Only the types that reach `object` pay (all a dynamic value holds when an `any`,
             // `unknown` or interface value converts to `object`).
             let reach = match self.facts.object_from_dyn {
@@ -571,7 +576,7 @@ impl Cx<'_> {
                 false => &self.facts.object_types,
             };
             next.dyn_types.extend(reach.iter().copied());
-            work.extend(next.dyn_types.iter().copied());
+            work.extend(next.dyn_types.all().copied());
         }
         let mut seen = FxHashSet::default();
         loop {
