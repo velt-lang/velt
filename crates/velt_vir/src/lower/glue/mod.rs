@@ -170,6 +170,8 @@ pub(crate) enum Glue {
     ViewSetSlow,
     AnyHas,
     AnyDelete,
+    /// `(data, key: *string) -> u8`: what a key of the type is (extra_members.rs).
+    AnyMember,
     /// A promise held as `any`: the promise that awaits it (any_await.rs).
     AnyAwait,
     AnyKeys,
@@ -293,6 +295,7 @@ impl Glue {
             Glue::ViewSetSlow => "viewsetslow",
             Glue::AnyHas => "anyhas",
             Glue::AnyDelete => "anydelete",
+            Glue::AnyMember => "anymember",
             Glue::AnyAwait => "anyawait",
             Glue::AnyKeys => "anykeys",
             Glue::AnyReflect => "anyreflect",
@@ -370,7 +373,9 @@ impl Glue {
             Glue::AnySet | Glue::AnyTrySet => (vec![Ptr, Ptr, Ptr], U8),
             Glue::ViewSetSlow => (vec![Ptr, Ptr, Ptr, Ptr, I32], Unit),
             Glue::AnySetIndex => (vec![Ptr, F64, Ptr], U8),
-            Glue::AnyHas | Glue::AnyDelete | Glue::AnyKeys | Glue::AnyAwait => (vec![Ptr, Ptr], U8),
+            Glue::AnyHas | Glue::AnyDelete | Glue::AnyMember | Glue::AnyKeys | Glue::AnyAwait => {
+                (vec![Ptr, Ptr], U8)
+            }
             Glue::AnyReflect => (vec![Ptr, U64, U64, Ptr, Ptr], U64),
             Glue::ProxyGet | Glue::ProxySet => (vec![Ptr, Ptr, Ptr], Unit),
             Glue::AnyIface | Glue::AnyNumeric | Glue::AnyNumericFits => (vec![Ptr, Ptr, Ptr], Bool),
@@ -458,6 +463,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::ViewSetSlow => lw.view_set_slow_body(&args, ty),
             Glue::AnyHas => lw.any_has_glue(args[0], args[1], ty),
             Glue::AnyDelete => lw.any_delete_glue(args[0], args[1], ty),
+            Glue::AnyMember => lw.any_kept_member_glue(args[0], args[1], ty),
             Glue::AnyAwait => lw.any_await_glue(args[0], args[1], ty),
             Glue::AnyKeys => lw.any_keys_glue(args[0], args[1], ty),
             Glue::AnyReflect => lw.any_reflect_glue(&args, ty),

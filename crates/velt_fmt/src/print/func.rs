@@ -57,8 +57,8 @@ impl<'a> Printer<'a> {
             }
             out.push(hardline());
             for c in self.comments.take_before(next) {
-                out.push(text(c.text));
-                out.push(hardline());
+                let start = self.keep_after(Some(&c));
+                out.push(cat![c.text, hardline(), start]);
             }
         }
         let decorators = match early.take() {
@@ -96,6 +96,7 @@ impl<'a> Printer<'a> {
             (true, k) => format!("{}* ", k.trim_end()),
         };
         group(cat![
+            self.keep_until(sig.name.span.lo, sig.name.span.lo + 1),
             keyword,
             self.prop_key(&sig.name),
             generics,
@@ -244,7 +245,7 @@ impl<'a> Printer<'a> {
         };
         let list = self.list(
             params,
-            ret.map_or(body_lo, |r| r.span.lo),
+            ret.map_or_else(|| self.arrow_params_end(body, body_lo), |r| r.span.lo),
             |p| {
                 let hi = p.ty.as_ref().map_or(p.name.span.hi, |t| t.span.hi);
                 let hi = p.default.as_ref().map_or(hi, |d| d.span.hi.max(hi));
@@ -305,13 +306,29 @@ impl<'a> Printer<'a> {
         }
     }
 
+    /// Where the comments of an arrow's parameters end when it has no return type: at its body,
+    /// but at `=>` when the body has a safety comment, which stays right above it.
+    fn arrow_params_end(&self, body: &ArrowBody, body_lo: u32) -> u32 {
+        if !matches!(body, ArrowBody::Expr(_)) || !self.starts_kept_line(body_lo) {
+            return body_lo;
+        }
+        let mut before = self.src.get(..body_lo as usize).unwrap_or("");
+        while let Some(at) = before.rfind("=>") {
+            if !self.comments.covers(at as u32) {
+                return at as u32;
+            }
+            before = &before[..at];
+        }
+        body_lo
+    }
+
     /// `head body` where `body` is an expression after `=>`: on the same line if it breaks
     /// nicely by itself (calls, literals, blocks...), else indented on the next line when long.
     pub(super) fn body_after(&mut self, head: Doc, body: &Expr) -> Doc {
         if super::jsx::is_jsx_layout(body) {
             return cat![head, " ", self.expr_jsx_parens(body)];
         }
-        if breaks_itself(body) {
+        if breaks_itself(body) && !self.starts_kept_line(body.span.lo) {
             return cat![head, " ", self.expr(body)];
         }
         group(cat![head, indent(cat![line(), self.expr_no_indent(body)])])

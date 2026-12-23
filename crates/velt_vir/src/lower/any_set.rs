@@ -276,6 +276,11 @@ impl FnLower<'_, '_> {
             self.any_set_refuse(v, ST_UNSUPPORTED);
             self.switch_to(next);
         }
+        // A key the object has that its type lacks, or a new one, when its type keeps them
+        // (extra_keys.rs); where it keeps none, the fixed shape's `TypeError` (#924).
+        if self.cx.extras_slot(ty).is_some() {
+            return self.extras_set((data, key, v), ty);
+        }
         self.any_set_refuse(v, ST_MISSING);
     }
 
@@ -427,8 +432,10 @@ impl FnLower<'_, '_> {
             }
         }
         let TyKind::Array(elem) = self.cx.kind(ty) else {
-            // A number key names no field of a fixed shape; other values come later.
+            // A number key names a field or a kept key of an object (any_index_key.rs), or none of
+            // a fixed shape; other values come later.
             let st = if self.plain_adt(ty).is_some() && self.prelude_record(ty).is_none() {
+                self.any_index_as_key(Glue::AnySet, (data, i, v), ty);
                 ST_MISSING
             } else {
                 ST_UNSUPPORTED
