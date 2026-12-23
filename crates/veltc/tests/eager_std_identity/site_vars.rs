@@ -134,6 +134,19 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/proxy_trap_error_generic_callbacks.velt",
         Kind::Vir("tuple"),
     ),
+    // Closures stored in optional fields of object types and in the arms of a generic interface,
+    // one of which throws (`reduce`'s `TypeError`, an arm's `Error`; #5474): with variables each
+    // function type holds what its own closures throw, for the others nothing; without them all of
+    // the same shape hold that error, so there are more types and conversions (the output is the
+    // same).
+    (
+        "golden/lang/closure_in_literal_argument.velt",
+        Kind::Vir("fns::{closure#2} env"),
+    ),
+    (
+        "golden/lang/any_to_iface_generic_method.velt",
+        Kind::Vir("Result<Option<string>, std/prelude/errors::TypeError>::Ok"),
+    ),
     (
         "golden/std/bigint_errors.velt",
         Kind::Vir("Error | RangeError | PanicError::Error"),
