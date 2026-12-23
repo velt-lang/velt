@@ -1,6 +1,7 @@
 //! Loops in the moves dataflow: iterate silently to a fixpoint, then run one reporting pass.
 //! `break` / `continue` states are collected per loop and joined at the exit / back edge.
 
+use super::scopes::pat_indices;
 use super::state::{join, Flow, State};
 use super::Moves;
 use crate::hir::{Block, Expr, ExprKind, Lit, Pat, Stmt, StmtKind};
@@ -115,7 +116,8 @@ impl Moves<'_> {
             conts: None,
             depth: self.open.len(),
         });
-        self.block(p.body, &mut s);
+        let declared = p.binding.map(pat_indices).unwrap_or_default();
+        self.scope(declared, &mut s, |m, s| m.block(p.body, s));
         let conts = self.loops.last_mut().expect("ICE: loop stack").conts.take();
         let mut s = join(s, conts);
         self.next_iteration(p, &mut s);
@@ -152,6 +154,9 @@ impl Moves<'_> {
 
     /// Join `st` into loop `i`'s `break` or `continue` states.
     pub(super) fn jump_to(&mut self, i: usize, is_break: bool, st: &mut Flow) {
+        if let Some(s) = st {
+            self.forget_scopes(self.loops[i].depth, s);
+        }
         let f = st.take();
         let lp = &mut self.loops[i];
         if is_break {
