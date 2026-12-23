@@ -11,7 +11,7 @@
 /// fails when an OS has no shards.
 pub const TEST_SHARDS: &[(&str, usize)] = &[
     ("ubuntu-latest", 5),
-    ("windows-latest", 8),
+    ("windows-latest", 7),
     ("macos-latest", 4),
 ];
 
@@ -28,7 +28,7 @@ const SUBSET_TEST_SHARDS: &[(&str, usize)] = &[
 /// one more job per OS, so only where the build of both together is what the train waits for:
 /// 23.5 minutes on macOS, then 25 to 31 per shard, when Linux and Windows were done after 35 and
 /// 40 (2026-12-23).
-pub const UNIT_APART: &[&str] = &["macos-latest"];
+pub const UNIT_APART: &[&str] = &["windows-latest", "macos-latest"];
 
 /// The `queue_test_shards` and `queue_unit_apart` lines for `$GITHUB_OUTPUT`: the shards of each of `oses`, as
 /// `{"<os>":["1/n",…,"n/n"]}`. An OS without an entry in the table gets none, which fails the queue

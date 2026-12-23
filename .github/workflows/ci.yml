@@ -428,7 +428,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest]
+        os: [windows-latest]
     permissions:
       contents: read
       actions: write
