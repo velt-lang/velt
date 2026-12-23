@@ -151,8 +151,9 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
         .into_iter()
         .map(|tys| tys.into_iter().map(|t| cx.is_shared_value(t)).collect())
         .collect();
-    let (writers, own_writers) = writers(cx, &escaping);
-    let kept = kept::kept_captures(cx, &escaping, &captures);
+    let mut assigned = Assigned::default();
+    let (writers, own_writers) = writers(cx, &escaping, &mut assigned);
+    let (kept, keeps) = kept::kept_captures(cx, &escaping, &captures);
     // The variables only a closure created inside an escaping closure assigns: a cell the
     // enclosing function makes for them is checked below (`unshareable`).
     let nested_only: FxHashSet<LocalId> = writers
@@ -173,6 +174,8 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
         per_iteration: per_iteration(cx),
         ..Outcome::default()
     };
+    let once = (&async_captured, &out.per_iteration);
+    let cells = kept::rerun_cells(cx, &captures, &keeps, once, &mut assigned);
     let mut unshared = vec![];
     // What each function's check reads of the `Ctx`, gathered here: the checks themselves run
     // on several threads (`crate::par`) and only read the HIR and these tables.
@@ -212,6 +215,7 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
         writers: &writers,
         own_writers: &own_writers,
         kept: &kept,
+        cells: &cells,
         generators: &generators,
         nested_only: &nested_only,
         per_iteration: &out.per_iteration,
@@ -269,13 +273,15 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
 /// through a closure created in it (#904: `() => { const g = () => { last = v; }; g(); }`
 /// assigns `last` too). The second map holds those the closure assigns itself.
 type Writers = FxHashMap<DefId, FxHashSet<LocalId>>;
-fn writers(cx: &mut Ctx, escaping: &FxHashSet<DefId>) -> (Writers, Writers) {
-    let mut assigned = FxHashMap::default();
-    let mut direct = FxHashMap::default();
+fn writers(
+    cx: &mut Ctx,
+    escaping: &FxHashSet<DefId>,
+    assigned: &mut Assigned,
+) -> (Writers, Writers) {
     let (mut all, mut own) = (FxHashMap::default(), FxHashMap::default());
     for &c in escaping {
-        let mine = assigned_locals(cx, c, &mut assigned, &mut direct);
-        let itself = direct.get(&c).cloned().unwrap_or_default();
+        let mine = assigned.of(cx, c);
+        let itself = assigned.direct.get(&c).cloned().unwrap_or_default();
         let (mut a, mut o) = (FxHashSet::default(), FxHashSet::default());
         if let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] {
             for cap in f.captures.iter().filter(|cap| mine.contains(&cap.inner)) {
@@ -289,6 +295,19 @@ fn writers(cx: &mut Ctx, escaping: &FxHashSet<DefId>) -> (Writers, Writers) {
         own.insert(c, o);
     }
     (all, own)
+}
+
+/// The locals each function assigns ([`assigned_locals`]), as asked for so far.
+#[derive(Default)]
+struct Assigned {
+    memo: FxHashMap<DefId, FxHashSet<LocalId>>,
+    direct: FxHashMap<DefId, FxHashSet<LocalId>>,
+}
+
+impl Assigned {
+    fn of(&mut self, cx: &mut Ctx, d: DefId) -> FxHashSet<LocalId> {
+        assigned_locals(cx, d, &mut self.memo, &mut self.direct)
+    }
 }
 
 /// The local that a write to `place` changes the value of: itself, or a tuple in it, whose elements

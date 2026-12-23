@@ -125,7 +125,7 @@ pub(crate) fn unshareable_note(name: &str, why: Unshareable) -> String {
 }
 
 /// May local `l` of function `d` live in a cell (`crate::moves`: not a promise)?
-fn boxable_local(cx: &mut Ctx, d: DefId, l: LocalId) -> bool {
+pub(crate) fn boxable_local(cx: &mut Ctx, d: DefId, l: LocalId) -> bool {
     let ty = match &cx.defs[d.0 as usize] {
         Some(Def::Fn(f)) => f.body.locals[l.0 as usize].ty,
         _ => return false,
