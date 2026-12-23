@@ -31,6 +31,43 @@ export class SourceHold {
 }
 
 /**
+ * The holds of the bodies being streamed, by slot. Module state is per task, and a connection's
+ * responses are written in its own task, so its responses find their holds here. A response or a
+ * stream keeps only its slot: holding the hold itself, it would reach the request through the
+ * body's source while the body streams (an echo, `new Response(req.body)`), a reference cycle.
+ */
+let held: (SourceHold | null)[] = [];
+
+/** Keeps `hold` while its body is written; the slot to end or let go of it by. */
+export function holdSource(hold: SourceHold): i64 {
+  const n: i64 = held.length;
+  for (let i: i64 = 0; i < n; i++) {
+    if (held[i] == null) {
+      held[i] = hold;
+      return i;
+    }
+  }
+  held.push(hold);
+  return n;
+}
+
+/** The body of `slot` was written (or failed): its hold goes. */
+export function letGoSource(slot: i64) {
+  if (slot < held.length) {
+    held[slot] = null;
+  }
+}
+
+/** The client went away: ends the source of `slot` beside the wait for its next chunk. */
+export function endSource(slot: i64) {
+  const hold = slot < held.length ? held[slot] : null;
+  if (hold != null) {
+    held[slot] = null;
+    const ending = hold.end();
+  }
+}
+
+/**
  * Writes the chunks of `source` into `sink`. A write that throws (the client went away) ends the
  * source, then rethrows; so does nothing else, as the source's own end or error is its end.
  */
