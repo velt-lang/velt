@@ -164,3 +164,25 @@ function byCase(x) {
 console.log(new Cleared().go("abc"), new Cleared().fill("abcd"));
 console.log(closure("abc"), byCase("a"), byCase("bcd"));
 later("abc").then((s) => console.log(s));
+// A loop that assigns such a field keeps it so.
+class Looped {
+    v = null;
+    reset() {
+        this.v = null;
+    }
+    run(x) {
+        let out = "";
+        this.v = x;
+        for (let i = 0; i < 3; i++) {
+            out += `${this.v.length} `;
+            if (i === 1) {
+                this.reset();
+            }
+            out += String(this.v) + " ";
+            this.v = x;
+        }
+        this.reset();
+        return out + String(this.v) + JSON.stringify({ v: this.v });
+    }
+}
+console.log(new Looped().run("abc"));

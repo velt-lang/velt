@@ -13,11 +13,11 @@ use velt_syntax::ast;
 
 use super::assigned::{assigned_in_expr, assigned_in_stmt, Assigned};
 use super::expr::catch_kept::implies;
-use super::locals::{folded, NarrowState};
+use super::locals::{folded, tested, NarrowState};
 use super::narrow::Fact;
 use super::recheck::Mark;
 use super::FnCx;
-use crate::hir::LocalId;
+use crate::hir::{LocalId, Nothing};
 
 /// What was known where a loop went round and where it was left early.
 #[derive(Clone, Default)]
@@ -97,6 +97,13 @@ impl FnCx<'_, '_> {
         // A `finally` may change a variable after the jump out of its `try` was seen.
         if finally {
             assigned.iter().for_each(|&l| self.unnarrow(l));
+        }
+        // One a call may clear (`this.v`) reads as it is in the loop where a `null` will do, as
+        // after a cast was assigned to it: a method the loop called may have cleared it.
+        for &l in &assigned {
+            if self.may_be_cleared(l) {
+                (self.f.scopes.iter_mut()).for_each(|s| s.narrowed.retain(|x| *x != tested(l)));
+            }
         }
         let state = self.narrow_state();
         let known: Vec<LocalId> = (assigned.iter().copied())
@@ -232,7 +239,12 @@ impl FnCx<'_, '_> {
 /// What `st` knows of `l`.
 fn facts_of(st: &NarrowState, l: LocalId, out: &mut Vec<Fact>) {
     for (non_null, members, classes, excluded) in st {
-        out.extend((non_null.iter().filter(|x| **x == l)).map(|_| Fact::NonNull(l)));
+        out.extend((non_null.iter().filter(|x| **x == l)).map(|_| {
+            match non_null.contains(&tested(l)) {
+                true => Fact::NonNull(l),
+                false => Fact::Excludes(l, Nothing::Both),
+            }
+        }));
         out.extend(
             (members.iter().filter(|f| f.0 == l)).map(|(_, vs)| Fact::Members(l, vs.clone())),
         );
