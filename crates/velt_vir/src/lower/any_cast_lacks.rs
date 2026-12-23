@@ -193,7 +193,7 @@ impl FnLower<'_, '_> {
             return CastLack::Runtime;
         };
         if !(self.cx.mentions_params(written) || self.cx.mentions_params(expr.ty))
-            || self.cx.boxing.proxies_anywhere
+            || self.cx.boxing.proxies_anywhere.get()
         {
             return CastLack::Runtime;
         }

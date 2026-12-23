@@ -215,7 +215,7 @@ impl FnLower<'_, '_> {
         // An anonymous object type is one def per shape here, which may not be the def an
         // assignment's place names: count it as assigned.
         let anon = matches!(self.cx.hir.def(d), hir::Def::Adt(a) if a.kind == AdtKind::Anon);
-        if anon || self.cx.boxing.any_writes {
+        if anon || self.cx.boxing.any_writes.get() {
             return true;
         }
         let hir = self.cx.hir;
