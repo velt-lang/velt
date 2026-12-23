@@ -455,7 +455,7 @@ impl FnCx<'_, '_> {
         let guard = match crate::body::narrow::nothing_word(test) {
             Some(word) => self.dynamic_null_compare(cur, word, true, true, span),
             None => {
-                let v = self.expr(test, None, Want::Borrow);
+                let v = self.expr(test, Some(ty), Want::Borrow);
                 match self.reject_set_identity(&cur, &v) {
                     true => self.error_expr(span),
                     false => self.dynamic_eq(cur, v, true, false, span),
