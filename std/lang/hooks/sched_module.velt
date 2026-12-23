@@ -34,6 +34,13 @@ import * as m from "./sched_mem";
 import * as mh from "./mutex_held";
 import * as t from "./sched_task";
 
+/**
+ * In a worker's block, beside the 32 bits of its `E_QLOCK` (sched_task.velt): 1 while its thread
+ * sleeps until the lock is free (`lockSlow`). It uses no CPU time then, though its poll is as
+ * stalled as one that computes (sched_monitor.velt `computing`).
+ */
+export const E_LOCK_WAIT: usize = t.E_QLOCK + 4;
+
 /** The lock: 0 free, 1 held, 2 held with threads waiting. */
 const LOCK = new Atomic<u32>(0);
 
@@ -314,11 +321,19 @@ function lock(): void {
 
 @noInline
 function lockSlow(a: usize): void {
+  // Another worker's long poll may hold the lock: the monitor then moves the tasks queued here.
+  const e = t.here();
+  if (e !== 0) {
+    m.store32(e + E_LOCK_WAIT, 1);
+  }
   while (true) {
     const s = m.load32(a);
     if (s === 0) {
       // Taken as contended: the unlock wakes one waiter, which takes it the same way.
       if (m.cas32(a, 0, 2) === 0) {
+        if (e !== 0) {
+          m.store32(e + E_LOCK_WAIT, 0);
+        }
         return;
       }
     } else if (s === 2 || m.cas32(a, 1, 2) === 1) {

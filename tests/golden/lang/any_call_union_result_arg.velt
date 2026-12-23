@@ -1,0 +1,31 @@
+// An arrow whose only error is a call through `any`'s, passed where a `number | Promise<number>` is
+// returned, without a type parameter: the `catch` around the call takes the error (#5792).
+const lib: any = {
+  load(x: string): number {
+    if (x === "bad") {
+      throw new RangeError("load " + x);
+    }
+    return x.length;
+  },
+};
+
+async function numbers(body: () => number | Promise<number>): Promise<number> {
+  return await body();
+}
+
+async function main(): Promise<void> {
+  for (const key of ["fine", "bad"]) {
+    try {
+      console.log("async", await numbers(async () => lib.load(key) as number));
+    } catch (e) {
+      console.log("async caught", (e as Error).message);
+    }
+    try {
+      console.log("now", await numbers(() => lib.load(key) as number));
+    } catch (e) {
+      console.log("now caught", (e as Error).message);
+    }
+  }
+}
+
+main();

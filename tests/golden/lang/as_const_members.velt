@@ -1,0 +1,55 @@
+// A literal under an `as const` outside an array keeps its literal type where the program needs it
+// (#5558): on a property's value, in a nested object, in an object `as const`, in a `const`, returned
+// from functions, through generic calls and unions told apart by a literal.
+type P = { t: "b"; u: { t: "a" } | null };
+const f = (p: P): string => (p.u === null ? "n" : p.u.t);
+const v = { t: "b" as const, u: { t: "a" as const } };
+console.log(f(v));
+// Used as a string as well as as its literal.
+type Shape = { kind: "circle"; r: number } | { kind: "square"; side: number };
+
+function area(s: Shape): number {
+  return s.kind === "circle" ? s.r * 3 : s.side ** 2;
+}
+
+const c = { kind: "circle" as const, r: 2 };
+const sq = { kind: "square", side: 3 } as const;
+console.log(area(c), area(sq), c.kind.length, `${sq.kind}!`);
+
+function make(r: number) {
+  return { kind: "circle" as const, r };
+}
+
+console.log(area(make(1)), [1, 2].map((r) => make(r)).map(area));
+const shapes = [
+  { kind: "circle" as const, r: 1 },
+  { kind: "circle" as const, r: 4 },
+];
+console.log(shapes.map(area));
+const s = "b" as const;
+let y: "b" = s;
+const held = { s, n: 1 as const, on: true as const };
+const typed: { s: "b"; n: 1; on: true } = held;
+console.log(y, typed.s, typed.n, typed.on);
+
+class Node2 {
+  build() {
+    return { t: "b" as const, u: null };
+  }
+}
+
+console.log(f(new Node2().build()));
+
+async function later() {
+  return { t: "b" as const, u: { t: "a" as const } };
+}
+
+later().then((p) => console.log(f(p)));
+
+function id<T>(x: T): T {
+  return x;
+}
+
+console.log(f(id({ t: "b" as const, u: { t: "a" as const } })));
+const cond = { t: "b" as const, u: Math.random() > 2 ? null : { t: "a" as const } };
+console.log(f(cond));
