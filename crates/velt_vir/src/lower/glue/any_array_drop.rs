@@ -32,7 +32,7 @@ impl FnLower<'_, '_> {
         let any_elems = matches!(self.cx.kind(e), TyKind::Dyn(..));
         any_elems
             && self.cx.boxed(ty)
-            && self.cx.hir.any_impl.is_some()
+            && self.cx.hir.any_impl().is_some()
             && self.cx.facts.dyn_types.contains(&ty)
             && !self.cx.lock_counted(ty)
             && !self.cx.freezable(ty)

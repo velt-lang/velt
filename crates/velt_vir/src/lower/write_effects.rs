@@ -16,6 +16,7 @@ use velt_sema::hir::{self, AdtKind, Intrinsic, TyKind};
 
 use super::index_order::root_of;
 use super::module_state::{walk_expr_writes, walk_writes};
+use super::whole::Whole;
 use super::FnLower;
 
 /// What evaluating some code may store.
@@ -69,7 +70,7 @@ impl Writes {
     /// calls into `calls`; `captures`: the variables of an enclosing function it captured.
     fn direct(
         &mut self,
-        hir: &hir::Program,
+        hir: Whole<'_>,
         e: &hir::Expr,
         captures: &[hir::LocalId],
         calls: &mut Vec<hir::DefId>,
@@ -133,7 +134,7 @@ impl Writes {
     }
 
     /// A store into `place`.
-    fn place(&mut self, hir: &hir::Program, place: &hir::Expr, captures: &[hir::LocalId]) {
+    fn place(&mut self, hir: Whole<'_>, place: &hir::Expr, captures: &[hir::LocalId]) {
         use hir::ExprKind as H;
         let mut p = place;
         while let H::UnwrapSome(x, _) | H::UnwrapVariant { expr: x, .. } | H::Downcast(x) = &p.kind
@@ -145,7 +146,7 @@ impl Writes {
                 self.globals.insert(*d);
             }
             H::Local(l, _) => self.all |= captures.contains(l),
-            H::Field { base, index, .. } => match hir.types.kind(base.ty) {
+            H::Field { base, index, .. } => match hir.types().kind(base.ty) {
                 TyKind::Adt(d, _) if !matches!(hir.def(*d), hir::Def::Adt(a) if a.kind == AdtKind::Anon) =>
                 {
                     self.fields.insert((root_of(hir, *d), *index));
@@ -167,7 +168,7 @@ pub(super) struct FnWrites {
 }
 
 /// [`FnWrites`] of the program.
-pub(super) fn fn_writes(hir: &hir::Program) -> FnWrites {
+pub(super) fn fn_writes(hir: Whole<'_>) -> FnWrites {
     let mut writes: FxHashMap<hir::DefId, Writes> = FxHashMap::default();
     let mut calls: FxHashMap<hir::DefId, Vec<hir::DefId>> = FxHashMap::default();
     let captures = |d: hir::DefId| -> Vec<hir::LocalId> {
@@ -200,7 +201,7 @@ pub(super) fn fn_writes(hir: &hir::Program) -> FnWrites {
         }
     }
     let mut hooks = Writes::default();
-    for d in &hir.defs {
+    for d in hir.all_defs() {
         if let hir::Def::Adt(a) = d {
             for h in [a.dispose, a.to_string, a.to_json, a.inspect]
                 .into_iter()
