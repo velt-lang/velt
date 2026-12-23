@@ -121,7 +121,7 @@ pub(super) fn lower_program_kept<'h>(
     keep: bool,
 ) -> Kept<'h> {
     let mut types = hir.types.clone();
-    let mut counted = boxing::Boxing::initial(hir);
+    let mut counted = boxing::Boxing::initial(Whole::new(hir));
     let mut no_await_steps = false;
     let mut entry_no_steps = false;
     let mut handed = Handed::default();
@@ -140,7 +140,7 @@ pub(super) fn lower_program_kept<'h>(
         next_pass += 1;
         lower_profile::start_pass();
         let pass_start = std::time::Instant::now();
-        let mut cx = Cx::new(hir, types, counted.clone());
+        let mut cx = Cx::new(Whole::new(hir), types, counted.clone());
         let locs = std::mem::take(&mut handed).give(&mut cx);
         cx.cell_checks = opts.cell_checks;
         cx.heap_hooks = opts.heap_hooks;
@@ -269,7 +269,7 @@ pub(super) fn lower_program_kept<'h>(
                 .all(|s| *s == async_fn::await_order::INLINE_ALL)
                 && !cx.sched_observers.is_empty();
             let entry_poll =
-                (cx.hir.entry).and_then(|d| cx.asyncs.get(&(d, vec![])).map(|i| i.poll));
+                (cx.hir.entry()).and_then(|d| cx.asyncs.get(&(d, vec![])).map(|i| i.poll));
             let (program, cx) = match keep {
                 true => (cx.finish_copy(), Some(cx)),
                 false => (cx.finish(), None),

@@ -124,7 +124,7 @@ pub(super) fn conversion(cx: &mut Ctx, imp: Imp, want: TyId) -> Option<Conv> {
     // A declared result equal to the interface's needs no entry (an inherited `this` too).
     let declared = imp.declared(cx);
     let have = imp.result(cx);
-    if cx.same_ty(declared, want) || cx.same_ty(have, want) {
+    if cx.same_result(declared, want) || cx.same_result(have, want) {
         return None;
     }
     converts(cx, have, want)
@@ -132,7 +132,7 @@ pub(super) fn conversion(cx: &mut Ctx, imp: Imp, want: TyId) -> Option<Conv> {
 
 /// How `have` converts to `want` (`conversion`).
 fn converts(cx: &mut Ctx, have: TyId, want: TyId) -> Option<Conv> {
-    if cx.same_ty(have, want) {
+    if cx.same_result(have, want) {
         return Some(Conv::Same);
     }
     match (cx.ty.kind(have).clone(), cx.ty.kind(want).clone()) {

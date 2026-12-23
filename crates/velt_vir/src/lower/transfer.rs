@@ -118,7 +118,7 @@ impl Cx<'_> {
             return false;
         }
         let parts = match self.kind(t) {
-            TyKind::Dyn(d, _) if self.hir.function == Some(d) => vec![],
+            TyKind::Dyn(d, _) if self.hir.function() == Some(d) => vec![],
             TyKind::Closure(_) | TyKind::FnPtr { .. } => vec![],
             // `any`, `unknown` and `object` may hold any value.
             _ if self.is_dynamic(t) => return true,
@@ -158,7 +158,7 @@ impl Cx<'_> {
         let impls = self.impls_of(d);
         let mut tys = vec![];
         for &i in impls.iter() {
-            let imp = &self.hir.impls[i as usize];
+            let imp = self.hir.imp(i);
             if imp.generics != 0 {
                 return None;
             }
@@ -170,7 +170,7 @@ impl Cx<'_> {
     /// The types of the classes that extend class `d` directly, or `None` when one is generic.
     fn subclass_tys(&mut self, d: DefId) -> Option<Vec<TyId>> {
         let mut subs = vec![];
-        for (i, def) in self.hir.defs.iter().enumerate() {
+        for (i, def) in self.hir.all_defs().iter().enumerate() {
             let hir::Def::Adt(a) = def else { continue };
             if !matches!(a.base.map(|b| self.raw_kind(b)), Some(TyKind::Adt(b, _)) if *b == d) {
                 continue;
@@ -387,7 +387,7 @@ impl Cx<'_> {
     pub(super) fn clone_may_change(&mut self, t: TyId) -> bool {
         let exempt = self.is_regexp(t);
         self.own_clone(t)
-            .is_some_and(|m| !exempt || self.hir.changes_held.contains(&m))
+            .is_some_and(|m| !exempt || self.hir.changes_held().contains(&m))
     }
 
     /// Can a deep copy of a `t` call a class's own `clone()` (`own_clone`), or hold a promise?
@@ -529,7 +529,7 @@ impl Cx<'_> {
 
     fn find_own_clones(&self) -> FxHashMap<DefId, DefId> {
         let mut out = FxHashMap::default();
-        for (i, def) in self.hir.defs.iter().enumerate() {
+        for (i, def) in self.hir.all_defs().iter().enumerate() {
             let hir::Def::Fn(f) = def else { continue };
             let Some(TyKind::Adt(owner, _)) = f.self_ty.map(|t| self.raw_kind(t).clone()) else {
                 continue;
