@@ -24,9 +24,9 @@
 //! The errors that calls through `any` add are never a compile error, and never change where an
 //! error goes that a program without them catches. A report of the `any` is dropped
 //! ([`Ctx::any_call_report`]) where lowering can send what the `any` holds on as the allowed
-//! error type (objects of its classes); where it can't, or where the check has other errors (a
-//! `catch` variable that is an `any` now), the program is checked again without the flag
-//! ([`Ctx::without_any_calls`]), as it was before.
+//! error type; where it can't, or where the check has other errors (a `catch` variable that is
+//! an `any` now), the program is checked again without the flag, and then with it but for the
+//! functions the errors come from ([`Ctx::without_any_calls`], `any_call_fns`).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::std_modules::ANY_CALL_MODULES;
@@ -129,7 +129,10 @@ impl FnCx<'_, '_> {
             // a `catch` in it; else it is reported as uncaught where it is thrown, as in a
             // program that converts no throwing function (`any_threw_check`): such a closure
             // compiles as it does there.
-            let kept = self.f.any_calls_kept && self.f.catch_depth == 0;
+            // So is it in a function or a `try` whose calls through `any` are off
+            // (`throws::any_call_fns`).
+            let kept =
+                (self.f.any_calls_kept && self.f.catch_depth == 0) || self.any_calls_off_here();
             let off = self.cx.fn_sites.seeds.any_calls_off;
             if !off && !kept && self.cx.any_type().is_some() {
                 // One source per list: a body's calls through `any` throw the same `any`, or
@@ -301,31 +304,31 @@ impl Ctx<'_> {
     }
 
     /// Can lowering send an `any` that leaves for error type `t` on as a value of `t` when it
-    /// holds one (velt_vir `any_error_into`: an object of a class, by its class id)? Not a
-    /// string, a number, an array or an object type, nor a generic class, whose type arguments
-    /// its objects don't hold.
+    /// holds one (velt_vir `any_error_into`): an object of a class, by its class id, one of a
+    /// generic class nothing extends, a string, a number, a boolean, an enum's member, an array,
+    /// a tuple or a value of an object type, by the table of its type? Not a value of an
+    /// interface or a function type, nor `null`.
     fn any_error_sorted(&mut self, t: TyId) -> bool {
         self.error_members(t).into_iter().all(|m| {
-            let TyKind::Adt(d, args) = self.ty.kind(m) else {
-                return false;
+            let (d, args) = match self.ty.kind(m) {
+                TyKind::Str
+                | TyKind::Bool
+                | TyKind::Int(_)
+                | TyKind::Float(_)
+                | TyKind::Array(_)
+                | TyKind::Tuple(_) => return true,
+                TyKind::Adt(d, args) => (*d, args.is_empty()),
+                _ => return false,
             };
-            args.is_empty() && self.adt(*d).is_some_and(|a| a.kind == hir::AdtKind::Class)
+            let Some(a) = self.adt(d) else {
+                return matches!(
+                    self.info.get(d.0 as usize),
+                    Some(crate::defs::DefInfo::Enum(e)) if !e.is_union
+                );
+            };
+            // An object of a subclass has that one's table, not `MyErr<number>`'s.
+            a.kind != hir::AdtKind::Class || args || !self.has_subclass(d)
         })
-    }
-
-    /// The seeds to check the program with again when this check, of a program whose calls
-    /// through `any` throw, has errors, or dropped a report whose `any` can't leave as what it
-    /// holds ([`Ctx::any_call_report`]): the program's check is the one without the flag, as
-    /// before (module docs). What the checks so far found may rest on the `any` (the sets of
-    /// function types it was stored into), so the next check starts over.
-    pub(crate) fn without_any_calls(&self) -> Option<super::FnTypeSeeds> {
-        let sites = &self.fn_sites;
-        let off = sites.found.any_calls_off || crate::error_count(self) > 0;
-        let again = self.any_calls_flagged() && off;
-        if again {
-            crate::timings::mark("mark: any_calls started over without the flag");
-        }
-        again.then(|| super::FnTypeSeeds::without_any_calls(&sites.found))
     }
 }
 
