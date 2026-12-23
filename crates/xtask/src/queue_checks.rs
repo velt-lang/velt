@@ -123,3 +123,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(all(test, unix))]
+mod tree_check_tests;
