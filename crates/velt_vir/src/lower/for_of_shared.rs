@@ -127,14 +127,21 @@ impl FnLower<'_, '_> {
         let stores = self.stores_while_bound(binding, Some(body));
         if consume {
             self.bind_declared((binding, how, false), stores, &e, elem, true);
-            self.own_rest(e, elem, Rc::new(binding.clone()));
+            self.own_rest(e.clone(), elem, Rc::new(binding.clone()));
         } else {
             if !bare {
                 self.own_place(e.clone(), elem);
             }
             self.bind_declared((binding, how, share_elems), stores, &e, elem, false);
         }
+        // Given to the object its conversion makes, when that is its only use (loop_element.rs).
+        let element = match consume {
+            true => None,
+            false => self.takes_element(binding, &e, body),
+        };
+        let outer = std::mem::replace(&mut self.element, element);
         self.block(body);
+        self.element = outer;
         self.pop_scope();
         self.goto(cond_bb);
         self.pop_scope();
