@@ -143,7 +143,14 @@ impl FnLower<'_, '_> {
 
     /// The call of `Glue::AnyUnboxTry` of `ty` for the `any` at `p`, its message to `msg`: the
     /// value written to `out`, then on to `done`; the current block is then the one it failed in.
-    fn any_unbox_try_glue(&mut self, p: &Place, ty: TyId, msg: &Place, out: &Place, done: BlockId) {
+    pub(super) fn any_unbox_try_glue(
+        &mut self,
+        p: &Place,
+        ty: TyId,
+        msg: &Place,
+        out: &Place,
+        done: BlockId,
+    ) {
         let f = self
             .cx
             .func_direct(Work::Glue(Glue::AnyUnboxTry, ty), self.mode);

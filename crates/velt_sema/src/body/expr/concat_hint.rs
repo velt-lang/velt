@@ -52,6 +52,9 @@ impl FnCx<'_, '_> {
     /// `e`, an operand of a `+` (or `+=`) whose result is a string: checked without an
     /// expected type, or with `string` when that fails.
     pub(super) fn concat_side(&mut self, e: &ast::Expr, want: Want) -> hir::Expr {
+        if let Some(h) = self.shown_cast_null(e, |s, e| s.expr(e, None, Want::Borrow)) {
+            return h;
+        }
         if !takes_hint(e) {
             return self.expr(e, None, want);
         }
