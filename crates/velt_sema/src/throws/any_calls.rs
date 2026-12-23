@@ -159,6 +159,14 @@ impl FnCx<'_, '_> {
     }
 }
 
+impl super::FnSites {
+    /// Does user code call through `any`, or take a promise out of one, whose `await` then
+    /// throws what the promise rejects with?
+    fn uses_any(&self) -> bool {
+        self.any_calls || self.any_promises
+    }
+}
+
 impl Ctx<'_> {
     /// Do the calls through `any` throw `any` in this check's inference and the checks after
     /// it: its seeds say so, or its inference found it ([`note`]).
@@ -185,7 +193,7 @@ impl Ctx<'_> {
         // code calls through `any`, no call throws: a program that never does is not flagged.
         let looking = s.any_now.deciding;
         let new = s.any_now.held.len() > s.any_now.tried;
-        if !looking && !s.seeds.no_early && s.any_calls && new {
+        if !looking && !s.seeds.no_early && s.uses_any() && new {
             let new = s.any_now.held[s.any_now.tried..].to_vec();
             self.fn_sites.any_now.tried = self.fn_sites.any_now.held.len();
             self.fn_sites.any_now.deciding = true;
@@ -317,7 +325,7 @@ impl Ctx<'_> {
         if again {
             crate::timings::mark("mark: any_calls started over without the flag");
         }
-        again.then(|| super::FnTypeSeeds::without_any_calls(&sites.seeds))
+        again.then(|| super::FnTypeSeeds::without_any_calls(&sites.found))
     }
 }
 
@@ -338,7 +346,7 @@ pub(super) fn note(cx: &mut Ctx, dead: bool, saved: bool) -> bool {
         return false;
     }
     // A program whose own code calls nothing through `any` is not flagged, whatever it converts.
-    let throwing = sites.any_calls && {
+    let throwing = sites.uses_any() && {
         let held = crate::any_iface_sites::held_types(cx);
         holds_throwing(cx, &held, false)
     };
@@ -418,7 +426,7 @@ impl Before {
     pub(super) fn save(cx: &Ctx) -> Option<Before> {
         let s = &cx.fn_sites;
         let plain = !s.seeds.any_calls_off && !s.seeds.any_calls_throw && !s.any_now.flagged;
-        if !plain || !s.any_calls || s.any_now.dead || s.grew || cx.units {
+        if !plain || !s.uses_any() || s.any_now.dead || s.grew || cx.units {
             return None;
         }
         Some(Before {
@@ -477,6 +485,13 @@ fn holds_throwing(cx: &mut Ctx, held: &[TyId], now: bool) -> bool {
                     return true;
                 }
                 todo.push(cx.fn_info(*d).ret);
+            }
+            // A promise that rejects, in a program that takes one out of an `any`: awaiting it
+            // throws there (`Ctx::seed_any_promise`).
+            &TyKind::Promise(_, e) if cx.fn_sites.any_promises => {
+                if known_throwing(cx, Some(e), now) {
+                    return true;
+                }
             }
             // A generator runs the program's body: held as `any`, it throws only when the program
             // can reach its methods through `any` and one of them may throw (`generator_throws`).
