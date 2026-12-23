@@ -44,6 +44,7 @@ mod asked_guards;
 mod assign_ends;
 mod assign_narrow;
 pub(crate) mod assigned;
+mod capture_cx;
 mod checked_copies;
 pub(crate) mod closure_arrays;
 mod closure_assigned;
@@ -95,6 +96,7 @@ mod type_guards;
 mod weak_copy;
 mod weak_globals;
 mod weak_locals;
+pub(crate) use capture_cx::CaptureCx;
 pub(crate) use generators::GenCopy;
 pub(crate) use lock_copy::{
     captured_fn_lock_copy_error, copies_for_task, fn_lock_copy_error, lock_copy_error,
@@ -247,24 +249,6 @@ pub(crate) struct Scope {
     pub refused: Vec<(LocalId, closure_assigned::Refused)>,
     /// Source offset where the scope ends (its locals' visibility, for `crate::ide`).
     pub hi: u32,
-}
-
-/// A captured variable of a closure frame.
-#[derive(Clone)]
-pub(crate) struct CaptureCx {
-    pub outer: LocalId,
-    pub inner: LocalId,
-    pub mutated: bool,
-    /// Where the closure first mutates it (for async closures, where that is an error).
-    pub mutated_at: Option<Span>,
-    /// The variable itself is given a value, not only a part of what it holds.
-    pub replaced: bool,
-    /// The variable was narrowed where the closure was created, and the closure body starts
-    /// from that narrowing (so the body must not assign it).
-    pub narrowed: bool,
-    /// That narrowing: it holds in the whole body, also past branches that started before the
-    /// capture was made (`FnCx::restore_narrowing`).
-    pub start: locals::Narrowing,
 }
 
 /// A promise an async function returns (`expr::tasks`, `async_returned`): the `return` stores
