@@ -339,8 +339,12 @@ impl FnLower<'_, '_> {
         // Arguments moving a part a later one reads; the deferred ones (#4779, arg_moves.rs).
         let parts = self.part_moves_read_later(args);
         let mut deferred: Vec<(usize, usize)> = vec![];
+        let mut never = vec![];
         for (i, ((a, mode), later)) in args.iter().zip(modes).zip(later).enumerate() {
             starts.push(argv.len());
+            if self.never_arg(a, &mut never) {
+                continue;
+            }
             let part = parts[i].filter(|_| *mode == PassMode::Owned);
             match self.part_operand(args, i, part, later, recv.is_some(), &mut pending) {
                 PartOp::Here => {}
@@ -518,6 +522,7 @@ impl FnLower<'_, '_> {
             self.proxy_recv_lowered(r, &v.clone());
         }
         self.finish_borrows(outer);
+        self.keep_never(never);
         argv
     }
 
@@ -551,7 +556,11 @@ impl FnLower<'_, '_> {
         let any_mut = receiver_mut || modes.is_some_and(|m| m.contains(&PassMode::BorrowMut));
         let later = self.later_each(args);
         let outer = self.start_borrows();
+        let mut never = vec![];
         for (i, (a, later)) in args.iter().zip(later).enumerate() {
+            if self.never_arg(a, &mut never) {
+                continue;
+            }
             let t = self.vty(a.ty);
             let mode = modes.and_then(|m| m.get(i).copied());
             // A table (a module constant of number literals, #1334) to a param that only reads it:
@@ -626,6 +635,7 @@ impl FnLower<'_, '_> {
             }
         }
         self.finish_borrows(outer);
+        self.keep_never(never);
         (argv, params)
     }
 

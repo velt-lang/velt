@@ -540,6 +540,7 @@ impl FnCx<'_, '_> {
             };
             return self.simple_decl(&v, name, ann, span, out);
         }
+        let (ann, never_param) = self.never_param_copy(v, ann);
         let alias = self.note_using_alias(v); // `const s = m as Sub` of a `using` `m`
         let init = match self.borrowed_const(v, name, ann, span, out) {
             Ok(()) => return,
@@ -638,19 +639,17 @@ impl FnCx<'_, '_> {
             }
         }
         let local = self.declare_local(name, ty, kind);
-        if late {
-            self.f.late_lets.insert(local);
-        }
+        self.f.late_lets.extend(late.then_some(local));
+        self.f.never_params.extend(never_param.then_some(local));
         self.note_trusted_local(local, ann, init.as_ref());
         self.note_this_alias((local, name.span), kind, v.ty.as_ref(), init.as_ref());
         self.note_marks(local, v.ty.as_ref(), v.init.as_ref());
-        self.note_guard_const(local, kind, v);
         if let (None, Some(e), Some(h)) = (&v.ty, &v.init, &init) {
             self.note_readonly_init(local, e, h);
         }
         self.note_as_const_array(local, v.init.as_ref());
-        if let (LocalKind::Const, Some(e), Some(h)) = (kind, &v.init, &init) {
-            self.note_held_iter(local, e, h);
+        if let (LocalKind::Const, Some(h)) = (kind, &init) {
+            self.note_const_init(local, v, h);
         }
         if v.kind == ast::VarKind::AwaitUsing {
             self.f.await_using.insert(local);

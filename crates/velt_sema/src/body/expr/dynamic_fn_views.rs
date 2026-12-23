@@ -102,7 +102,7 @@ impl Ctx<'_> {
 
     /// The function types a value of type `t` converts to one of when it is converted from
     /// `any`: `t` itself, or those among its members (`note_fn_views`).
-    pub(super) fn fn_types_in(&mut self, t: TyId) -> Vec<TyId> {
+    pub(crate) fn fn_types_in(&mut self, t: TyId) -> Vec<TyId> {
         let (mut out, mut seen) = (vec![], vec![]);
         let mut work = vec![(t, 0)];
         while let Some((t, depth)) = work.pop() {
@@ -168,6 +168,14 @@ pub(crate) fn make_dynamic_impls(cx: &mut Ctx) {
     }
 }
 
+/// The function types of the program the conversion functions are made by.
+struct FnTypes {
+    /// Of the values the program widens (`crate::fn_hiding`).
+    widened: std::rc::Rc<[TyId]>,
+    /// Held as `any`, once a type needs them (`dynamic_same_fn`).
+    held: Option<Vec<TyId>>,
+}
+
 /// Make the conversion function of every function type noted (module docs), and of those the
 /// instantiations of generic targets give. Making one may note more (a result converted to an
 /// object type holding functions).
@@ -188,10 +196,16 @@ fn make_fn_views(cx: &mut Ctx) {
             }
         }
     }
-    // The function types held as `any`, once a type needs them (`dynamic_same_fn`).
-    let mut held = None;
+    let widened = match cx.fn_views.pending.is_empty() {
+        true => vec![],
+        false => cx.widened_fns(),
+    };
+    let mut fns = FnTypes {
+        widened: widened.into(),
+        held: None,
+    };
     while let Some((t, module, span)) = cx.fn_views.pending.pop() {
-        let made = make_view(cx, t, (module, span), &mut held);
+        let made = make_view(cx, t, (module, span), &mut fns);
         cx.fn_views.made.insert(t, made);
     }
 }
@@ -203,7 +217,7 @@ fn make_view(
     cx: &mut Ctx,
     t: TyId,
     (module, span): (usize, Span),
-    held_fns: &mut Option<Vec<TyId>>,
+    fns: &mut FnTypes,
 ) -> Option<DefId> {
     let defs = cx.any?;
     let any = cx.ty.intern(TyKind::Dyn(defs.any, vec![]));
@@ -228,6 +242,8 @@ fn make_view(
     let def = cx.alloc_def(span, DefInfo::Fn(Box::new(info)));
     let env = TyEnv::new(module, &[]);
     let mut g = FnCx::new(cx, module, env, Frame::new(FnKind::Free, Some(t)));
+    // A value widened later passes every argument on.
+    g.dyn_fn.widened = fns.widened.clone();
     g.fn_name = name.clone();
     g.body_def = Some(def);
     g.cx.checking.push(def);
@@ -237,8 +253,8 @@ fn make_view(
         Some(n) => match g.dynamic_as_fn(held, t, n) {
             Ok(v) => Some(v),
             Err(held) => {
-                let fns = held_fns.get_or_insert_with(|| g.cx.fns_held_as_any());
-                g.dynamic_as_same_fn(held, t, n, fns)
+                let from = fns.held.get_or_insert_with(|| g.cx.fns_held_as_any());
+                g.dynamic_as_same_fn(held, t, n, from)
             }
         },
         None if g.cx.is_generic_fn(t) => g.dynamic_as_generic(held, t),
