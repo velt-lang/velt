@@ -77,6 +77,7 @@ mod global_narrow;
 mod index_keys;
 mod inline_markers;
 pub(crate) mod iter_helpers;
+pub(crate) mod kept_literals;
 mod key_narrow;
 mod late_consts;
 pub(crate) mod lazy_std;

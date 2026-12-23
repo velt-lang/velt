@@ -1,0 +1,58 @@
+1,2 a1b2 a,b ab 12
+z,a,b0,1,2 a,b 1,2,s 1b z,a,b
+2 {"a":1,"b":2}
+values  1,2
+values ownKeys caught trap ownKeys
+values descriptor b caught trap descriptor b
+values get b caught trap get b
+entries  a1b2
+entries ownKeys caught trap ownKeys
+entries descriptor b caught trap descriptor b
+entries get b caught trap get b
+keys  a,b
+keys ownKeys caught trap ownKeys
+keys descriptor b caught trap descriptor b
+keys get b a,b
+forIn  ab
+forIn ownKeys caught trap ownKeys
+forIn descriptor b caught trap descriptor b
+forIn get b ab
+forInCalls  12
+forInCalls ownKeys caught trap ownKeys
+forInCalls descriptor b caught trap descriptor b
+forInCalls get b caught trap get b
+spread  z,a,b0,1,2
+spread ownKeys caught trap ownKeys
+spread descriptor b caught trap descriptor b
+spread get b caught trap get b
+spreadMaybe  a,b
+spreadMaybe ownKeys caught trap ownKeys
+spreadMaybe descriptor b caught trap descriptor b
+spreadMaybe get b caught trap get b
+spreadOther  1,2,s
+spreadOther ownKeys caught trap ownKeys
+spreadOther descriptor b caught trap descriptor b
+spreadOther get b caught trap get b
+rest  1b
+rest ownKeys caught trap ownKeys
+rest descriptor b caught trap descriptor b
+rest get b caught trap get b
+assignFrom  z,a,b
+assignFrom ownKeys caught trap ownKeys
+assignFrom descriptor b caught trap descriptor b
+assignFrom get b caught trap get b
+own  2
+own ownKeys caught trap ownKeys
+own descriptor b 2
+own get b 2
+json  {"a":1,"b":2}
+json ownKeys caught trap ownKeys
+json descriptor b caught trap descriptor b
+json get b caught trap get b
+assign trap set b set a,set b
+set c 3
+{"b":2,"1":1} {"in":{"b":2,"1":1}}
+b,1 b211
+replaced  {"b":2} {"b":2,"c":3}
+replaced ownKeys {"b":2} caught trap ownKeys
+replaced get b {"b":2} caught trap get b
