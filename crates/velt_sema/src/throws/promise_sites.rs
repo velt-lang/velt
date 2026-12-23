@@ -474,6 +474,17 @@ impl Ctx<'_> {
 }
 
 impl crate::body::FnCx<'_, '_> {
+    /// Function value `h` is about to be wrapped for the function type it is stored as: what an
+    /// `async` arrow rejects with goes into the promise type written there (`() => Promise<T |
+    /// null>`), since the wrapper, made at the arrow's span, takes its place.
+    pub(crate) fn bind_async_value(&mut self, h: &crate::hir::Expr) {
+        if let (crate::hir::ExprKind::Closure(c), Some(site)) = (&h.kind, self.cx.fn_sites.target) {
+            if self.cx.fn_info(*c).is_async {
+                self.cx.bind_async_fn(h.span, site);
+            }
+        }
+    }
+
     /// [`Self::note_value_args`] of a call of `f`, a local `const` holding an arrow (`const w =
     /// async (p: Promise<T>) => …; w(x)`): the arrow's parameters that take a promise, as a
     /// call of a declared function has them (#5489).
@@ -571,24 +582,37 @@ impl Ctx<'_> {
         self.fn_sites.closure_sites.insert(span, site);
     }
 
-    /// The argument at `arg` is stored into site `site`: when it is an async closure checked for
+    /// The value at `arg` is stored into site `site`: when it is an async closure checked for
     /// a function type with a promise member in its result (`() => T | Promise<T>`), what it
     /// rejects with goes into the site of that `Promise<T>` written in the site's type.
     pub(crate) fn bind_async_arg(&mut self, arg: Span, site: Span) {
         let Some(i) = self.fn_sites.async_args.iter().position(|(a, _)| *a == arg) else {
             return;
         };
-        let (_, at) = self.fn_sites.async_args.swap_remove(i);
-        let found = (self.fn_sites.by_file.get(&site.file).into_iter().flatten())
-            .map(|&i| self.fn_sites.sites[i])
-            .find(|(s, g)| {
-                s.lo >= site.lo
-                    && s.hi <= site.hi
-                    && matches!(self.ty.kind(*g), TyKind::Promise(..))
-            });
-        if let Some((s, _)) = found {
+        let (_, at) = self.fn_sites.async_args[i];
+        if self.bind_async_fn(at, site) {
+            self.fn_sites.async_args.swap_remove(i);
+        }
+    }
+
+    /// The async closure at `at` is stored into site `site` through a wrapper: what it rejects with
+    /// goes into the site of the promise type written in the site's type.
+    /// Returns whether there is one.
+    pub(crate) fn bind_async_fn(&mut self, at: Span, site: Span) -> bool {
+        // Also in the body of an alias named there (`() => MaybePromise<T>`).
+        let within = self.sites_within(site, 0);
+        let promise = within.into_iter().find(|s| self.is_promise_site(*s));
+        if let Some(s) = promise {
             self.fn_sites.closure_sites.insert(at, s);
         }
+        promise.is_some()
+    }
+
+    /// Is the type written at site `s` a promise type?
+    pub(super) fn is_promise_site(&self, s: Span) -> bool {
+        let ids = self.fn_sites.by_file.get(&s.file).into_iter().flatten();
+        (ids.map(|&i| self.fn_sites.sites[i]))
+            .any(|(at, t)| at == s && matches!(self.ty.kind(t), TyKind::Promise(..)))
     }
 
     /// The site of a `Promise<T>` written within `range` that a value of `promise` may have:
