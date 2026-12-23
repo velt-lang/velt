@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use velt_sema::hir::{self, Pat, TyId, UseMode};
 
+use super::pattern::{binds_by_ref, RefBinds};
 use super::stabilize::shared_place;
 use super::{FnLower, ScopeKind};
 use crate::vir::{BlockId, Local, Operand, Place, Terminator, Ty};
@@ -300,9 +301,22 @@ impl FnLower<'_, '_> {
         // A destructuring `const` of a place (`const { a } = o`) binds by reference into it.
         // When other owners or a closure may replace parts of it while the bindings live (it is,
         // or is reached through, a counted object, or lies in a shared cell), they take shares.
-        let stable = local_place(init)
-            && binds_by_ref(pat)
-            && (self.cx.counted(ty) || self.through_counted(init, ty) || self.in_shared_cell(init));
+        // A place in a module state slot is one every function reaches, but keeps its value.
+        // A share of the place (another name of the pattern is given away) is the same object.
+        let at = shared_place(init).unwrap_or(init);
+        let by_ref = binds_by_ref(pat);
+        let (how, written) = if by_ref && local_place(at) {
+            let others =
+                self.cx.counted(ty) || self.through_counted(at, ty) || self.in_shared_cell(at);
+            match others {
+                true => (RefBinds::Share, true),
+                false => (RefBinds::Proven, false),
+            }
+        } else if by_ref && self.rooted_in_slot(at) {
+            (RefBinds::Proven, !self.slot_place_stays(at))
+        } else {
+            (RefBinds::Proven, false)
+        };
         self.push_scope(ScopeKind::Temps);
         // Each binding records whether it names a tuple (pattern.rs `bind_local`).
         let v = self.consume_read(init);
@@ -323,11 +337,10 @@ impl FnLower<'_, '_> {
         if whole {
             self.own_place(sp.clone(), ty);
         }
-        let outer = std::mem::replace(&mut self.stable_binds, stable);
         let outer_copy = std::mem::replace(&mut self.binds_copy, true);
-        self.bind_pat(pat, &sp, ty, true);
+        let stores = self.stores_while_bound(pat, None);
+        self.bind_declared((pat, how, written), stores, &sp, ty, true);
         self.binds_copy = outer_copy;
-        self.stable_binds = outer;
         if whole {
             self.take_temp(&sp);
         }
@@ -346,16 +359,22 @@ impl FnLower<'_, '_> {
     }
 }
 
-/// Does `pat` bind a part of the value by reference?
-fn binds_by_ref(pat: &Pat) -> bool {
-    use hir::PatKind as P;
-    match &pat.kind {
-        P::Binding(_, mode) => *mode == UseMode::Borrow,
-        P::Variant { args: ps, .. } | P::Tuple(ps) => ps.iter().any(binds_by_ref),
-        P::Adt { fields } => fields.iter().any(|(_, p)| binds_by_ref(p)),
-        P::Array { elems, .. } => elems.iter().any(binds_by_ref),
-        P::Some(p) => binds_by_ref(p),
-        _ => false,
+impl FnLower<'_, '_> {
+    /// Does the place `e`, rooted in a module state slot, stay for good: no code reassigns the
+    /// slot, nor writes a field on the way? An element of an array may always be replaced.
+    fn slot_place_stays(&mut self, e: &hir::Expr) -> bool {
+        use hir::ExprKind as K;
+        match &e.kind {
+            K::Global(d) => !self.slot_reassigned(*d),
+            K::Field { base, index, .. } => {
+                let bty = self.sub(base.ty);
+                !self.cx.field_rewritten(bty, *index) && self.slot_place_stays(base)
+            }
+            K::UnwrapSome(base, _) | K::UnwrapVariant { expr: base, .. } | K::Downcast(base) => {
+                self.slot_place_stays(base)
+            }
+            _ => false,
+        }
     }
 }
 

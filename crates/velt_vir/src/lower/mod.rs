@@ -109,6 +109,7 @@ mod call;
 mod consts;
 use consts::{cfunc, cint, ice, unit};
 mod callee;
+mod callee_stores;
 mod caller_aliases;
 mod caller_stores;
 mod callers_own;
@@ -124,6 +125,7 @@ mod console;
 mod console_format;
 mod cpu_checks;
 mod ctor_init;
+mod ctor_writes;
 mod cursor_locals;
 mod cx;
 mod debug_vars;
@@ -144,6 +146,7 @@ mod for_of_shared;
 mod foreign;
 mod frame_envs;
 mod keep_pretest;
+mod known_calls;
 mod lent_read;
 mod lent_variant;
 mod loop_element;
@@ -473,9 +476,17 @@ struct FnLower<'c, 'h> {
     /// While binding a pattern to a copy of the value destructured (matching.rs `let_pat`): a
     /// binding by reference into it names a copy of the part (pattern.rs `bind_local`).
     binds_copy: bool,
-    /// While binding a destructuring `const` of a place others may change (matching.rs
-    /// `let_pat`): bindings by reference take owned shares instead (pattern.rs).
-    stable_binds: bool,
+    /// While binding a declaration's pattern: which bindings by reference take owned shares
+    /// instead (pattern.rs).
+    ref_binds: pattern::RefBinds,
+    /// While binding a pattern: does some code write a step on the way to the part?
+    part_written: bool,
+    /// While binding a pattern: what the code that runs while its names live writes (`None`:
+    /// anything, replaceable.rs).
+    part_stores: Option<std::rc::Rc<callee_stores::Stores>>,
+    /// The function instance lowered, for what it writes (none for a closure, an async function
+    /// or a generator, which others' code runs between the parts of).
+    instance: Option<replaceable::CalleeId>,
     /// While lowering the arguments of a spawned call: owned ones are transferred (transfer.rs).
     transfer_args: bool,
     /// The next call lowered is spawned through a function value, vtable or interface: its

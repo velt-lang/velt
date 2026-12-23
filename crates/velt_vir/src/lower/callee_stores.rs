@@ -1,0 +1,281 @@
+//! What a direct callee writes, with everything it calls (`Cx::stores_of`), and what the body of a
+//! loop does (replaceable.rs says what is asked of it). Each function is scanned once; the answer
+//! is the least fixpoint over the functions reached, so functions that call each other are told
+//! apart like any others. A function that calls a function it is given (`xs.map(f)`) says which
+//! argument that is, and each of its calls says what it gives (known_calls.rs).
+
+use std::collections::hash_map::Entry;
+use std::rc::Rc;
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use velt_sema::hir::{self, PassMode, TyId, TyKind};
+
+use super::known_calls::Held;
+use super::replaceable::{CalleeId, Scan};
+use super::Cx;
+
+/// std's functions that write only strings (the string core's hooks, std/lang/hooks/str_core.velt,
+/// and the builder's functions std code calls directly), by qualified name: each writes no field
+/// and runs no code of the program, though its body writes through addresses the scan can't name.
+const STRING_WRITERS: [&str; 14] = [
+    velt_common::std_hook!(str_append),
+    velt_common::std_hook!(str_concat),
+    velt_common::std_hook!(strbuf_new),
+    velt_common::std_hook!(strbuf_adopt),
+    velt_common::std_hook!(strbuf_finish),
+    velt_common::std_hook!(str_push_text),
+    velt_common::std_hook!(str_push_words),
+    velt_common::std_hook!(str_push_byte),
+    velt_common::std_hook!(inspect_str),
+    velt_common::std_hook!(inspect_key),
+    "std/lang/string/builder_push::pushText",
+    "std/lang/string/builder_push::pushU8s",
+    "std/lang/string/builder::commitBuilder",
+    "std/lang/string/append::appendBytes",
+];
+
+/// The modules of std's string core.
+const STRING_CORE: &str = "std/lang/string/";
+
+/// A callee that writes more field names than this counts as writing anything: it can hardly help,
+/// and each caller on a long chain would copy the names of those below it.
+const MAX_STORES: usize = 64;
+
+/// More functions reached than this, and the callee counts as writing anything.
+const MAX_REACHED: usize = 256;
+
+/// The id of a loop's body, which no call reaches.
+const BODY: u32 = u32::MAX;
+
+/// What a function writes, with what it calls.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct Stores {
+    names: FxHashSet<String>,
+    tuples: bool,
+    /// It calls a closure whose body is known, which may assign a variable it captures.
+    closures: bool,
+    /// The arguments of its own it calls, by position.
+    params: u64,
+}
+
+impl Stores {
+    pub(super) fn writes(&self, name: &str) -> bool {
+        self.names.contains(name)
+    }
+
+    pub(super) fn tuples(&self) -> bool {
+        self.tuples
+    }
+
+    pub(super) fn closures(&self) -> bool {
+        self.closures
+    }
+
+    /// Add what a callee writes; its arguments are the call's to tell.
+    fn add(&mut self, other: &Stores) -> bool {
+        let before = (self.names.len(), self.tuples, self.closures);
+        self.names.extend(other.names.iter().cloned());
+        self.tuples |= other.tuples;
+        self.closures |= other.closures;
+        before != (self.names.len(), self.tuples, self.closures)
+    }
+}
+
+/// A function reached: what it writes so far, and its calls with what each is given.
+struct Node {
+    stores: Stores,
+    calls: Vec<(CalleeId, Vec<Option<Held>>)>,
+}
+
+impl Cx<'_> {
+    /// What `callee` writes; `None` when it runs code the scan can't see, a function it is given
+    /// included.
+    pub(super) fn stores_of(&mut self, callee: CalleeId) -> Option<Rc<Stores>> {
+        self.summary_of(callee).filter(|s| s.params == 0)
+    }
+
+    /// The same with the arguments it calls (`Stores::params`). Memoized.
+    pub(super) fn summary_of(&mut self, callee: CalleeId) -> Option<Rc<Stores>> {
+        if let Some(s) = self.callee_stores.get(&callee.0) {
+            return s.clone();
+        }
+        let s = self
+            .scan_callee(callee)
+            .and_then(|n| self.reach(callee, n, &[]))
+            .map(Rc::new);
+        self.callee_stores.insert(callee.0, s.clone());
+        s
+    }
+
+    /// What the body of a loop writes, with what it calls; `None` as for [`Self::stores_of`]. A
+    /// value it drops may run a `dispose`, as in a callee. A function its own function was given
+    /// may be any.
+    pub(super) fn stores_of_block(&mut self, b: &hir::Block, targs: &[TyId]) -> Option<Rc<Stores>> {
+        if self.has_proxies() {
+            return None;
+        }
+        let mut s = Scan::of_callee(targs.to_vec());
+        self.scan_block(b, &mut s);
+        let node = self.node(s)?;
+        let s = self.reach(CalleeId::of(BODY), node, targs)?;
+        (s.params == 0).then(|| Rc::new(s))
+    }
+
+    /// The fixpoint for `root`, whose own scan is `node` (`targs`: a loop body's type arguments).
+    /// Every function reached is then known in full.
+    fn reach(&mut self, root: CalleeId, node: Node, targs: &[TyId]) -> Option<Stores> {
+        let mut nodes: FxHashMap<CalleeId, Node> = FxHashMap::default();
+        let mut order = vec![root];
+        nodes.insert(root, node);
+        loop {
+            let mut changed = false;
+            let mut at = 0;
+            while at < order.len() {
+                let id = order[at];
+                at += 1;
+                let mut calls = nodes[&id].calls.clone();
+                let mut k = 0;
+                while k < calls.len() {
+                    let (c, fns) = calls[k].clone();
+                    k += 1;
+                    if let Entry::Vacant(new) = nodes.entry(c) {
+                        // Known in full already: its calls are in what it writes.
+                        let n = match self.callee_stores.get(&c.0) {
+                            Some(s) => Node {
+                                stores: (**s.as_ref()?).clone(),
+                                calls: vec![],
+                            },
+                            None => self.scan_callee(c)?,
+                        };
+                        new.insert(n);
+                        order.push(c);
+                        changed = true;
+                        if order.len() > MAX_REACHED {
+                            return None;
+                        }
+                    }
+                    let inner = nodes[&c].stores.clone();
+                    let me = nodes.get_mut(&id)?;
+                    changed |= me.stores.add(&inner);
+                    if me.stores.names.len() > MAX_STORES {
+                        return None;
+                    }
+                    for i in (0..64).filter(|i| inner.params >> i & 1 == 1) {
+                        match fns.get(i).copied().flatten()? {
+                            Held::Param(j) if j < 64 => {
+                                changed |= me.stores.params >> j & 1 == 0;
+                                me.stores.params |= 1 << j;
+                            }
+                            Held::Param(_) => return None,
+                            // Run as a call of this function's, given what is not known.
+                            Held::Closure(d) => {
+                                me.stores.closures = true;
+                                // A closure has the type arguments of the function it is in.
+                                let of = match id.0 {
+                                    BODY => targs.to_vec(),
+                                    n => self.callees[n as usize].1.clone(),
+                                };
+                                let call = (self.callee_id(d, &of), vec![]);
+                                if !me.calls.contains(&call) {
+                                    me.calls.push(call.clone());
+                                    calls.push(call);
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !changed {
+                let out = nodes.remove(&root).map(|n| n.stores);
+                for (id, n) in nodes {
+                    let known = self.callee_stores.entry(id.0);
+                    known.or_insert_with(|| Some(Rc::new(n.stores)));
+                }
+                return out;
+            }
+        }
+    }
+
+    /// One function's own scan; `None` when it runs code the scan can't see.
+    fn scan_callee(&mut self, callee: CalleeId) -> Option<Node> {
+        let (def, targs) = self.callees[callee.0 as usize].clone();
+        // Asked by `drops_dispose` for the subclasses.
+        if self.field_writes.is_none() {
+            self.field_writes = Some(Rc::new(self.scan_field_writes()));
+        }
+        if self.has_proxies() {
+            return None;
+        }
+        let nothing = || Node {
+            stores: Stores::default(),
+            calls: vec![],
+        };
+        let f = match self.hir.def(def) {
+            // std's string core and builder: they write string buffers only, through the
+            // builder they are handed, and run none of the program's code (as the runtime's
+            // builder externs they replace).
+            hir::Def::Fn(f) if STRING_WRITERS.contains(&f.name.as_str()) => {
+                return Some(nothing());
+            }
+            // Nor can any other function of it that is given only texts and numbers.
+            hir::Def::Fn(f)
+                if f.name.starts_with(STRING_CORE)
+                    && f.captures.is_empty()
+                    && (f.params.iter()).all(|p| {
+                        let t = f.body.locals[p.local.0 as usize].ty;
+                        self.holds_text_or_number(t, &targs)
+                    }) =>
+            {
+                return Some(nothing());
+            }
+            hir::Def::Fn(f) if !f.is_async && !f.is_generator => f,
+            hir::Def::ExternFn(x) if !x.is_async => {
+                let takes_fn = x.params.iter().any(|&p| {
+                    matches!(self.raw_kind(p), TyKind::FnPtr { .. } | TyKind::Closure(_))
+                });
+                return (!takes_fn).then(nothing);
+            }
+            _ => return None,
+        };
+        let mut s = Scan::of_callee(targs);
+        // What it captured or was lent it does not drop.
+        let lent: FxHashSet<u32> = (f.captures.iter().map(|c| c.inner.0))
+            .chain(
+                f.params
+                    .iter()
+                    .filter(|p| matches!(p.mode, PassMode::Borrow | PassMode::BorrowMut))
+                    .map(|p| p.local.0),
+            )
+            .collect();
+        // A function value it makes is looked at where it is made (`scan_stmt`).
+        let taken = |i: usize| f.params.iter().any(|p| p.local.0 as usize == i);
+        for (i, l) in f.body.locals.iter().enumerate() {
+            let made = !taken(i) && matches!(self.raw_kind(l.ty), TyKind::FnPtr { .. });
+            if !made && !lent.contains(&(i as u32)) {
+                let t = self.subst(l.ty, &s.targs);
+                s.opaque |= self.drops_dispose(t);
+            }
+        }
+        self.scan_block(&f.body.block, &mut s);
+        self.node(s)
+    }
+
+    fn node(&mut self, s: Scan) -> Option<Node> {
+        if s.opaque || s.keyed {
+            return None;
+        }
+        let calls = (s.calls.into_iter())
+            .map(|c| (self.callee_id(c.def, &c.targs), c.fns))
+            .collect();
+        Some(Node {
+            stores: Stores {
+                names: s.names.into_iter().chain(s.moved).collect(),
+                tuples: s.tuples,
+                closures: s.closures,
+                params: s.params,
+            },
+            calls,
+        })
+    }
+}
