@@ -65,7 +65,7 @@ impl FnCx<'_, '_> {
     /// `raw` (`Box | null` where a `Box | null | undefined` or a `Base | null` is expected) and
     /// each of its value's members converts to `t`'s value (`string | number` where a `string |
     /// number | null` is, `S1 | S2` subclasses where a `Base | null` is)?
-    fn fits_as_is(&mut self, raw: TyId, t: TyId) -> bool {
+    pub(super) fn fits_as_is(&mut self, raw: TyId, t: TyId) -> bool {
         if raw == t {
             return true;
         }
@@ -422,15 +422,16 @@ impl FnCx<'_, '_> {
         token.filter(|t| self.is_narrowed(*t))
     }
 
-    /// The member a `typeof` test narrowed `inner` to, when it is a field path of a module
-    /// variable or an `r[k]` (a field path of a local is read as its payload, as before).
+    /// The members a test or an assignment narrowed `inner` to, when it is a module variable, a field path
+    /// of one or an `r[k]` (a field path of a local is read as its payload, as before).
     fn member_source(&mut self, inner: &ast::Expr) -> Option<Vec<u32>> {
-        // A copy of a copy (`const d = c`).
+        // A copy of a copy (`const d = c`), or of a module variable.
         if let ast::ExprKind::Ident(_) = &inner.kind {
-            let l = self
-                .named_local(inner)
-                .filter(|l| self.is_checked_copy(*l))?;
-            return self.allowed_members(l).filter(|vs| vs.len() == 1);
+            let copied = match self.named_local(inner) {
+                Some(l) => Some(l).filter(|l| self.is_checked_copy(*l)),
+                None => return self.narrowed_global_members(inner),
+            }?;
+            return self.allowed_members(copied).filter(|vs| !vs.is_empty());
         }
         if !matches!(
             inner.kind,
@@ -588,7 +589,8 @@ impl FnCx<'_, '_> {
     ) -> Option<hir::Expr> {
         if !self.is_checked_copy(l)
             || !(self.is_narrowed(l) || self.allowed_members(l).is_some())
-            || self.needs_payload(span, exp, want, false, self.local_ty(l))
+            || !self.shared_receivers.contains(&span)
+                && self.needs_payload(span, exp, want, false, self.local_ty(l))
         {
             return None;
         }
