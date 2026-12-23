@@ -335,6 +335,9 @@ jobs:
       os_scope: ${{ steps.plan.outputs.os_scope || 'full' }}
       # The goldens and tests the change adds or edits, which the subset runs too (`VELT_OS_EXTRA`).
       os_extra: ${{ steps.plan.outputs.os_extra }}
+      # The goldens and tests the change adds or edits, which run first in their shards
+      # (`VELT_CHANGED_TESTS`, crates/xtask/src/changed_first.rs).
+      changed_tests: ${{ steps.plan.outputs.changed_tests }}
     steps:
       # A queue entry that drops out (fails, is removed, or another one moves ahead of it) makes
       # the queue test the entries behind it again, under new branches, and deletes the old
@@ -427,6 +430,7 @@ jobs:
       # Windows and macOS: the OS-sensitive subset when no OS layer changed (`--full` reads it).
       VELT_OS_SCOPE: ${{ !startsWith(matrix.os, 'ubuntu') && needs.queue-plan.outputs.os_scope || 'full' }}
       VELT_OS_EXTRA: ${{ needs.queue-plan.outputs.os_extra }}
+      VELT_CHANGED_TESTS: ${{ needs.queue-plan.outputs.changed_tests }}
     # In one job per OS (until 2026-12) the slowest, Windows, took up to 160 minutes: a build of 15
     # to 24 and 72 to 129 of tests. A fifth of the tests after the same build is about 55, a macOS
     # half about 65; a slow runner takes half as long again.
@@ -437,11 +441,6 @@ jobs:
         with:
           fetch-depth: 2
       - uses: ./.github/actions/setup
-      # Every job of an OS compiles the same crates at the same time: one of them saves them.
-      - name: only the first test shard saves to sccache
-        if: ${{ !startsWith(matrix.shard, '1/') }}
-        shell: bash
-        run: echo "SCCACHE_GHA_RW_MODE=READ_ONLY" >> "$GITHUB_ENV"
       # `--full` runs every package's tests, the example apps' and the benchmarks', and those
       # build packages/sqlite's C sources: the plan selects zig for every such run
       # (crates/xtask/src/zig.rs).
@@ -513,6 +512,7 @@ jobs:
       vir_identity: ${{ needs.queue-plan.outputs.vir_identity }}
       scope: ${{ !startsWith(matrix.os, 'ubuntu') && needs.queue-plan.outputs.os_scope || 'full' }}
       extra: ${{ needs.queue-plan.outputs.os_extra }}
+      changed: ${{ needs.queue-plan.outputs.changed_tests }}
       wasm_shards: >-
         ${{ contains(fromJSON(needs.queue-plan.outputs.wasm_os), matrix.os)
         && toJSON(fromJSON(needs.queue-plan.outputs.wasm_shards)[matrix.os]) || '[]' }}
