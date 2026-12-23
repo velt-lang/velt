@@ -11,12 +11,19 @@ use super::checks::{short_name, site_of};
 use super::groups::{Group, GroupOwner};
 use super::infer::member_final;
 use crate::ctx::Ctx;
+use crate::defs::ThrowSrc;
 use crate::hir::DefId;
 
 /// Report the members of `g` that cannot follow its error convention.
 pub(super) fn check_group(cx: &mut Ctx, g: &Group) {
     let Some(owner) = &g.owner else { return };
     for &m in &g.members {
+        // An overridden method is called through an entry that dispatches to the overrides
+        // (`collect::forwarders`): the promise is the method's, which is in the group of its
+        // class. Its result takes the errors, and so do its overrides' (`site_flow`).
+        let entry = dispatched(cx, m).filter(|_| g.promise);
+        let member = m;
+        let m = entry.unwrap_or(m);
         let f = cx.fn_info(m);
         // Forwarders synthesized for async methods follow the convention of what they call.
         if !f.source.is_some() || f.is_async == g.promise {
@@ -29,7 +36,9 @@ pub(super) fn check_group(cx: &mut Ctx, g: &Group) {
         }
         let (is_getter, ret) = (f.is_getter, f.ret);
         // A finished unit's member as the app's passes raised it (`units::raised`).
-        let Some(e) = cx.fn_throws(m) else { continue };
+        let Some(e) = cx.fn_throws(member) else {
+            continue;
+        };
         // A synchronous member whose body throws nothing returns its errors in the promise it
         // returns (a `Promise<T>` written without an error type, `promise_sites`).
         let generic_ret = cx.ty.promise_payload(ret).is_none();
@@ -177,6 +186,18 @@ fn failing_member(cx: &mut Ctx, g: &Group, d: DefId) -> Option<(Span, String)> {
         return Some((at, format!("`{name}` fails with `{en}` here")));
     }
     None
+}
+
+/// The method that synthesized entry `m`, no async method, calls.
+fn dispatched(cx: &Ctx, m: DefId) -> Option<DefId> {
+    let f = cx.fn_info(m);
+    if f.source.is_some() || f.is_async {
+        return None;
+    }
+    match f.throw_srcs.as_slice() {
+        [ThrowSrc::Call(d, ..)] => Some(*d),
+        _ => None,
+    }
 }
 
 /// Does synchronous member `d`, whose result `ret` rejects with all of the group's errors `e`,
