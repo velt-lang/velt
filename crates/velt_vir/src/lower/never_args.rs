@@ -16,6 +16,31 @@ impl FnLower<'_, '_> {
         matches!(self.cx.kind(t), TyKind::Never) && self.cx.std_hook_if_loaded(hook).is_some()
     }
 
+    /// Which `params` of a call through `any` take their numbers as written (`any_method_params`):
+    /// all of the program's own function, and those of the std method `std` declared of a type
+    /// parameter's type, which keeps no `never` (`keep_any_never`).
+    pub(super) fn exact_params(&mut self, std: Option<hir::DefId>, params: &[TyId]) -> Vec<bool> {
+        let Some(d) = std else {
+            return vec![true; params.len()];
+        };
+        // The first parameter is `this`.
+        let own: Vec<bool> = (self.cx.fn_def(d).params[1..].iter())
+            .map(|p| self.takes_type_param(p.ty))
+            .collect();
+        (own.into_iter().zip(params))
+            .map(|(own, &t)| own && !self.takes_never(t))
+            .collect()
+    }
+
+    /// Is `t`, a parameter's declared type, a type parameter (`K`, `T | null`, a rest `...T[]`)?
+    fn takes_type_param(&self, t: TyId) -> bool {
+        match self.cx.raw_kind(t) {
+            TyKind::Param(_) => true,
+            TyKind::Option(x, _) | TyKind::Array(x) => self.takes_type_param(*x),
+            _ => false,
+        }
+    }
+
     /// Keep the arguments of a call's `argv` for those of `params` that take one.
     pub(super) fn keep_any_never(&mut self, argv: vir::Local, argc: vir::Local, params: &[TyId]) {
         let mut kept = vec![];

@@ -28,7 +28,8 @@ impl FnCx<'_, '_> {
         // (`crate::iface_method_values`); a class's own method is no literal's property.
         let names = self.method_call_names(callee);
         let outer = self.note_never_args(args);
-        let h = self.call_unnoted(callee, type_args, args, optional, exp, span);
+        let h = (self.never_callee(callee, span))
+            .unwrap_or_else(|| self.call_unnoted(callee, type_args, args, optional, exp, span));
         self.f.never_args = outer;
         self.note_method_call(names, &h);
         h
@@ -44,9 +45,6 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
-        if let Some(h) = self.never_callee(callee, span) {
-            return h;
-        }
         if optional {
             if let Some(h) = self.promise_member_optional_call(callee, args, span) {
                 return h;
@@ -453,6 +451,9 @@ impl FnCx<'_, '_> {
         };
         if let Some(decl) = self.cx.fn_info(d).intrinsic {
             return self.intrinsic_call(d, decl, type_args, args, exp, span);
+        }
+        if self.cx.gpu.code == Some(d) {
+            return self.gpu_code_call(d, type_args, args, span);
         }
         if self.takes_this(d) {
             return self.this_fn_call(d, name, None, type_args, args, exp, span);

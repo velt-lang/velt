@@ -50,7 +50,18 @@ impl Ctx<'_> {
     pub(crate) fn infers_any_error(&self, t: TyId) -> bool {
         // (An optional member's type, `f?: F`, is an option.)
         let f = self.ty.core(t).unwrap_or(t);
-        self.sites_may_grow() && self.takes_any_error(f)
+        // `() => T` of a generic function whose `T` this closure's result decides, or an instance
+        // of a `() => T | Promise<T>`.
+        let generic = |cx: &Self| {
+            let throws = |t: TyId| match cx.ty.kind(t) {
+                TyKind::FnPtr { throws, .. } => Some(*throws),
+                _ => None,
+            };
+            !cx.written_throws_fns.contains(&f)
+                && (cx.fn_sites.generic_sites.iter())
+                    .any(|&g| throws(g) == throws(f) && cx.site_matches_open(g, f))
+        };
+        self.sites_may_grow() && (self.takes_any_error(f) || generic(self))
     }
 
     /// May the sets of the program's sites still grow: is this not its last check?
