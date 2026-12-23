@@ -8,6 +8,8 @@
 //! The object gets no property for either, so a write through the interface stops with a
 //! `TypeError`, as one to an object type without the field does.
 
+use rustc_hash::{FxHashMap, FxHashSet};
+
 use super::getters::{absent_getter, fixed_shape_setter, value_getter};
 use super::lookup::{lookup_method, Found};
 use crate::ctx::Ctx;
@@ -35,6 +37,7 @@ pub(super) fn slots(
     (d, self_ty): (DefId, TyId),
     f: &crate::defs::FieldInfo,
     want: TyId,
+    below: &mut Below,
 ) -> Option<(DefId, SetterSrc)> {
     let name = &f.name;
     let args = match cx.ty.kind(self_ty) {
@@ -66,7 +69,10 @@ pub(super) fn slots(
             });
             getter
         }
-        None if f.optional && cx.ty.opt_payload(want).is_some() && !declared_below(cx, d, name) => {
+        None if f.optional
+            && cx.ty.opt_payload(want).is_some()
+            && below.declares(cx, d, name).is_none() =>
+        {
             absent_getter(cx, d, self_ty, name, want)
         }
         _ => return None,
@@ -76,17 +82,47 @@ pub(super) fn slots(
     Some((getter, SetterSrc::Method { def, d, name }))
 }
 
-/// Does class `d` or a class below it declare a member `name`? The implementation of `d` serves
-/// the objects of those too, whose member it would not read.
-fn declared_below(cx: &Ctx, d: DefId, name: &str) -> bool {
-    let setter = member_key(name, true);
-    (0..cx.info.len() as u32).map(DefId).any(|c| {
-        cx.adt(c).is_some_and(|a| {
-            a.fields.iter().any(|f| f.name == name)
-                || a.methods.contains_key(name)
-                || a.methods.contains_key(&setter)
-        }) && cx.class_extends(c, d)
-    })
+/// The classes that extend each class directly, found once for a batch of implementations.
+#[derive(Default)]
+pub(super) struct Below(Option<FxHashMap<DefId, Vec<DefId>>>);
+
+impl Below {
+    fn of(&mut self, cx: &Ctx, d: DefId) -> &[DefId] {
+        let map = self.0.get_or_insert_with(|| {
+            let mut map: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+            for c in (0..cx.info.len() as u32).map(DefId) {
+                let base = cx.adt(c).and_then(|a| a.base).and_then(|b| cx.class_of(b));
+                if let Some((base, _)) = base {
+                    map.entry(base).or_default().push(c);
+                }
+            }
+            map
+        });
+        map.get(&d).map_or(&[], |v| v)
+    }
+
+    /// The class below `d` (or `d`) that declares a member `name`, if one does: the
+    /// implementation of `d` serves its objects too, whose member it would not read.
+    pub(super) fn declares(&mut self, cx: &Ctx, d: DefId, name: &str) -> Option<DefId> {
+        let setter = member_key(name, true);
+        let mut seen: FxHashSet<DefId> = FxHashSet::default();
+        let mut work = vec![d];
+        while let Some(c) = work.pop() {
+            if !seen.insert(c) {
+                continue;
+            }
+            let declared = cx.adt(c).is_some_and(|a| {
+                a.fields.iter().any(|f| f.name == name)
+                    || a.methods.contains_key(name)
+                    || a.methods.contains_key(&setter)
+            });
+            if declared {
+                return Some(c);
+            }
+            work.extend(self.of(cx, c));
+        }
+        None
+    }
 }
 
 /// The bodies of the getters that read a method: `return this.<name>`, checked as in a method of
