@@ -171,8 +171,13 @@ fn make_fn_views(cx: &mut Ctx) {
             cx.note_fn_views_in(t, module, Span::DUMMY);
         }
     }
+    let widened = match cx.fn_views.pending.is_empty() {
+        true => vec![],
+        false => cx.widened_fns(),
+    };
+    let widened: std::rc::Rc<[TyId]> = widened.into();
     while let Some((t, module, span)) = cx.fn_views.pending.pop() {
-        let made = make_view(cx, t, module, span);
+        let made = make_view(cx, t, (module, span), &widened);
         cx.fn_views.made.insert(t, made);
     }
 }
@@ -180,7 +185,13 @@ fn make_fn_views(cx: &mut Ctx) {
 /// The function `(f: any) => T` for the function or overload set type `t`: the closure calling `f` through
 /// `any`. `None` when there is no `any` or `t` has no such conversion (a result of a promise
 /// type, which no `any` holds).
-fn make_view(cx: &mut Ctx, t: TyId, module: usize, span: Span) -> Option<DefId> {
+/// `widened`: the types of the values the program widens (`crate::fn_hiding`).
+fn make_view(
+    cx: &mut Ctx,
+    t: TyId,
+    (module, span): (usize, Span),
+    widened: &std::rc::Rc<[TyId]>,
+) -> Option<DefId> {
     let defs = cx.any?;
     let any = cx.ty.intern(TyKind::Dyn(defs.any, vec![]));
     let params = match cx.ty.kind(t) {
@@ -204,6 +215,8 @@ fn make_view(cx: &mut Ctx, t: TyId, module: usize, span: Span) -> Option<DefId> 
     let def = cx.alloc_def(span, DefInfo::Fn(Box::new(info)));
     let env = TyEnv::new(module, &[]);
     let mut g = FnCx::new(cx, module, env, Frame::new(FnKind::Free, Some(t)));
+    // A value widened later passes every argument on.
+    g.dyn_fn.widened = widened.clone();
     g.fn_name = name.clone();
     g.body_def = Some(def);
     g.cx.checking.push(def);
