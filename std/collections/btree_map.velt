@@ -23,7 +23,7 @@ export class BTreeMap<K extends Comparable<K>, V> implements Iterable<[K, V]> {
   private p: Pool<K, V>;
 
   /** A map holding `entries` (a later entry replaces an earlier one with the same key). */
-  constructor(entries: [K, V][] = []) {
+  constructor(entries: readonly (readonly [K, V])[] = []) {
     this.p = new Pool<K, V>();
     for (const [k, v] of entries) {
       insert(this.p, k, v);
@@ -70,7 +70,7 @@ export class BTreeMap<K extends Comparable<K>, V> implements Iterable<[K, V]> {
    * search theirs, so in a map larger than the CPU's caches a batch costs a fraction of as many
    * `get`s.
    */
-  getMany(keys: K[]): (V | undefined)[] {
+  getMany(keys: readonly K[]): (V | undefined)[] {
     const out: (V | undefined)[] = [];
     out.reserve(keys.length);
     if (this.p.size == 0) {

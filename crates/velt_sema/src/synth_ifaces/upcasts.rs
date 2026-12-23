@@ -88,16 +88,27 @@ impl Ctx<'_> {
             ours.iter().any(|(o, x)| {
                 o == n
                     && match (x, m) {
-                        (Member::Field(a, ra), Member::Field(b, rb)) => a == b && (*rb || !ra),
+                        // A mutable array gives a read-only one (`collect::readonly_sigs`), out
+                        // of a field nothing writes.
+                        (Member::Field(a, ra), Member::Field(b, rb)) => {
+                            a == b && (*rb || !ra) || *rb && self.same_result(*a, *b)
+                        }
                         // A getter fills a field's slot, as TypeScript allows; writing the
                         // field takes a setter `set k` (`upcast_setter`), which must take the
                         // field's type.
                         (Member::Method(ps, a, true, 0), Member::Field(b, rb)) => {
-                            ps.is_empty() && a == b && (*rb || setter_param(&ours, n, *b).is_none())
+                            ps.is_empty()
+                                && match *rb {
+                                    true => self.same_result(*a, *b),
+                                    false => a == b && setter_param(&ours, n, *b).is_none(),
+                                }
                         }
                         // A field holding a function fills a method's slot (`fn_field_method`).
                         (Member::Field(f, _), Member::Method(ps, r, false, 0)) => {
                             self.fn_fills(*f, ps, *r)
+                        }
+                        (Member::Method(ps, r, g, k), Member::Method(qs, s, h, l)) if x != m => {
+                            g == h && k == l && self.same_params(ps, qs) && self.same_result(*r, *s)
                         }
                         (a, b) => a == b,
                     }
