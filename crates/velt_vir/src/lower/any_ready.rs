@@ -350,6 +350,13 @@ impl FnLower<'_, '_> {
         args
     }
 
+    /// A place for a parameter's value of type `t`; a stand-in one where `t` has no storage (a
+    /// `void`, one literal), which `invoke_ready` passes nothing for.
+    pub(super) fn param_slot(&mut self, t: TyId) -> Place {
+        let vt = self.cx.ty(t);
+        Place::local(self.temp(if vt == Ty::Unit { Ty::U8 } else { vt }))
+    }
+
     /// Is the method `def`, with the parameters `params`, a lookup of a key in one of std's keyed
     /// collections ([`KEYED`])? A key the collection's type can't hold is not in it, so a call
     /// through `any` answers so, as JavaScript does (`has(2.5)` on a `Map<i32, …>`, a string
@@ -428,14 +435,13 @@ impl FnLower<'_, '_> {
         let any = self.cx.any_ty();
         let mut out = vec![];
         for (k, &p) in params.iter().enumerate() {
-            let vt = self.cx.ty(p);
             if exact.get(k) == Some(&true) && self.takes_never(p) {
                 // Kept once the others are converted (never_args.rs).
                 continue;
             }
-            // A `void` parameter (no argument passed): a stand-in place; a missing one is fine.
-            let unit = vt == Ty::Unit;
-            let slot = Place::local(self.temp(if unit { Ty::U8 } else { vt }));
+            // A missing argument of a `void` parameter is fine.
+            let unit = self.cx.is_unit(p);
+            let slot = self.param_slot(p);
             let has = self.rvalue_temp(
                 Ty::Bool,
                 Rvalue::Binary(

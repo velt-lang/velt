@@ -319,8 +319,7 @@ impl FnCx<'_, '_> {
             }
             // A record key has rules of its own (a key may be missing; `record_logical.rs`).
             if let Some(AssignTarget::Record(obj)) = checked {
-                let (object, key) = super::record::record_parts(target);
-                let e = self.record_logical(obj, object, key, op, value, as_value, span);
+                let e = self.record_logical(obj, target, op, value, as_value, span);
                 return (e, as_value);
             }
             if as_value && super::assign_paths::is_pure_place(target) {
@@ -458,6 +457,7 @@ impl FnCx<'_, '_> {
                     };
                     let v = s.expr(value, Some(s.store_hint(&place, None, value)), want);
                     let v = s.void_store(&place, v);
+                    let v = s.stored_overload(v, lty);
                     // A local declared from a literal takes the type of what it is assigned
                     // (`literal_locals`); other places are a typed position.
                     if s.literal_assign(&place, &v) {

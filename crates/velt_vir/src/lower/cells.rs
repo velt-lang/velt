@@ -17,8 +17,9 @@
 use velt_sema::hir::{self, FnDef, PassMode};
 
 use super::hook_calls::{self as hooks, ty, HookTy};
+use super::operand::proj;
 use super::FnLower;
-use crate::vir::{Operand, Place, Ty};
+use crate::vir::{Operand, Place, Proj, Ty};
 
 /// What a cell check reports of a cell ([`FnLower::cell_check`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +50,20 @@ impl FnLower<'_, '_> {
         let zero = self.zero_value(vt);
         let p = self.local_place(id);
         self.assign(p, crate::vir::Rvalue::Use(zero));
+    }
+
+    /// A new cell for a closure's capture of local `id`, holding `v`: a variable that is a cell
+    /// in the closure alone (sema `reentrant.rs`). The environment has the only reference.
+    pub(super) fn capture_cell(&mut self, id: hir::LocalId, v: Operand) -> Operand {
+        let info = &self.info[id.0 as usize];
+        let (l, vt) = (info.vir, self.cx.ty(info.ty));
+        let v = Operand::Copy(Place::local(self.copy_to_temp(v, vt)));
+        let c = self.counted_alloc(vt);
+        let name = l.and_then(|l| self.locals[l.0 as usize].name.clone());
+        self.cell_check_new(c.clone(), name.as_deref());
+        let at = self.operand_place(c.clone(), Ty::Ptr);
+        self.store(proj(&at, Proj::Deref(vt)), v);
+        c
     }
 
     /// Release the function's reference to the cell of local `id`.

@@ -32,6 +32,7 @@ impl FnCx<'_, '_> {
             .unwrap_or_else(|| self.call_unnoted(callee, type_args, args, optional, exp, span));
         self.f.never_args = outer;
         self.note_method_call(names, &h);
+        self.unnarrow_moved_elements(callee);
         h
     }
 
