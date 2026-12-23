@@ -539,6 +539,7 @@ pub(super) fn units_restart(cx: &mut Ctx) {
     (cx.lazy.record_hooks, cx.lazy.sched_hooks) = (false, false);
     cx.lazy.share_off_hooks = false;
     cx.lazy.literal_method_hook = false;
+    cx.lazy.float_text = false;
 }
 
 /// Adds [`SCHED_HOOKS`] to `found` the first time, when live code runs on the executor in Velt (`live::Live::tasks`: async code, or an extern the executor serves). A
