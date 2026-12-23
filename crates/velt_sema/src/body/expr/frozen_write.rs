@@ -111,7 +111,7 @@ impl FnCx<'_, '_> {
         };
         let (vty, vspan) = (value.ty, value.span);
         // A variable moved into the temporary would keep the `try` around the write from being
-        // plain (`catch_any::plain_try`), and its `catch` from taking the write's `TypeError`:
+        // plain (`plain_try`), and its `catch` from taking the write's `TypeError`:
         // in a `try` with a `catch`, the value is shared instead, as a dynamic one is
         // (`shares_in_catch`).
         let value = match value.kind {

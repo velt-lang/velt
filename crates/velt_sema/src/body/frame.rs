@@ -232,6 +232,9 @@ pub(crate) struct Frame {
     /// Each `catch` variable used only as `throw e`, with the throw sources of its `try` body:
     /// rethrowing it throws what they throw (`expr::errors`).
     pub caught: Vec<(LocalId, Vec<ThrowSrc>)>,
+    /// The `catch` variables whose type holds a `TypeError` for the errors of Velt's own checks
+    /// alone (`expr::catch_any`): thrown again, it is none of the function's errors.
+    pub fault_catch: Vec<LocalId>,
     /// The temporaries of optional chains on an `any` (`o.m?.()`), with how a `TypeError`
     /// names the value each holds (`o.m`; dynamic_member.rs `callee_text`).
     pub chain_texts: Vec<(LocalId, String)>,
@@ -432,6 +435,7 @@ impl Frame {
             member_props: Default::default(),
             tries: vec![],
             caught: vec![],
+            fault_catch: vec![],
             chain_texts: vec![],
             any_calls: 0,
             frozen_faults: 0,
