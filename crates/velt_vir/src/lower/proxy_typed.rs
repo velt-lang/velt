@@ -46,6 +46,26 @@ impl Cx<'_> {
         }
     }
 
+    /// Is field `index` of the class `ty` a private one (`#x`)? No trap answers for it: a proxy has
+    /// no such field, and a read or write through one is Node's `TypeError`.
+    pub(super) fn private_field(&self, ty: TyId, index: u32) -> bool {
+        match self.raw_kind(self.ph_rep(ty)) {
+            TyKind::Adt(d, _) => match self.hir.def(*d) {
+                hir::Def::Adt(a) => (a.fields.get(index as usize))
+                    .is_some_and(|f| f.name.starts_with('#') && !f.weak),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// Is field `index` of a `ty` read through a trap where the value is a typed proxy or a view?
+    /// A private one is read where it is, as in a program without proxies: what the program
+    /// changes in it (`this.#xs.push(v)`) is the field, not a copy of it.
+    pub(super) fn trapped_field(&self, ty: TyId, index: u32) -> bool {
+        self.proxiable(ty) && !self.private_field(ty, index)
+    }
+
     /// Are there proxiable types at all (so an interface value's data may be a tagged proxy)?
     pub(super) fn has_proxies(&self) -> bool {
         let b = &self.boxing;
@@ -180,7 +200,7 @@ impl FnLower<'_, '_> {
     /// The `any` table of the `Proxy` class.
     pub(super) fn proxy_table(&mut self) -> Operand {
         let pty = self.cx.proxy_class_ty();
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         self.vtable_addr(super::glue::VtableKey::Impl(imp, pty))
     }
 
@@ -624,7 +644,24 @@ impl FnLower<'_, '_> {
     /// In `field_place` on the proxiable `ty`: a tagged pointer reached by an operation that
     /// does not run traps yet stops with a `TypeError` rather than reading the `Proxy` object.
     pub(super) fn proxy_guard(&mut self, base: &Place) {
-        if self.dead() {
+        self.proxy_refused(base, |lw| {
+            lw.panic_msg("TypeError: this operation on a proxy is not supported yet (#823)");
+            lw.terminate(Terminator::Unreachable);
+        });
+    }
+
+    /// [`Self::proxy_guard`] of field `index` of the proxiable `ty`: Node's error for a private one.
+    pub(super) fn proxy_field_guard(&mut self, base: &Place, ty: TyId, index: u32) {
+        if !self.cx.private_field(ty, index) {
+            return self.proxy_guard(base);
+        }
+        let (name, _) = self.proxy_field(ty, index);
+        self.proxy_refused(base, |lw| lw.proxy_private(&name));
+    }
+
+    /// Where `base` holds a tagged pointer, `stop` ends the program.
+    fn proxy_refused(&mut self, base: &Place, stop: impl FnOnce(&mut Self)) {
+        if self.dead() || self.is_spread_place(base) {
             return;
         }
         let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(base.clone())));
@@ -632,8 +669,7 @@ impl FnLower<'_, '_> {
         let (c, h) = (self.new_block(), self.new_block());
         self.branch(t, c, h);
         self.switch_to(c);
-        self.panic_msg("TypeError: this operation on a proxy is not supported yet (#823)");
-        self.terminate(Terminator::Unreachable);
+        stop(self);
         self.switch_to(h);
     }
 

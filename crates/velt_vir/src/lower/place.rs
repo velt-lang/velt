@@ -20,7 +20,7 @@ impl FnLower<'_, '_> {
             TyKind::Adt(..) if self.cx.is_class(ty) => {
                 let obj = self.cx.obj_agg(ty);
                 if self.cx.proxiable(ty) {
-                    self.proxy_guard(base);
+                    self.proxy_field_guard(base, ty, index);
                 }
                 let base = self.retained_hop(base, ty);
                 let p = proj(&base, Proj::Deref(Ty::Agg(obj)));
@@ -28,7 +28,7 @@ impl FnLower<'_, '_> {
             }
             TyKind::Adt(..) | TyKind::Tuple(_) => {
                 if self.cx.proxiable(ty) {
-                    self.proxy_guard(base);
+                    self.proxy_field_guard(base, ty, index);
                 }
                 let value = self.field_content(base, ty, index);
                 proj(&value, Proj::Field(self.cx.vir_field(ty, index)))
@@ -56,7 +56,7 @@ impl FnLower<'_, '_> {
             return self.set_fn_read(base, bty);
         }
         self.cx.note_proxy_read(bty, index);
-        if self.cx.proxiable(bty) {
+        if self.cx.trapped_field(bty, index) && !self.is_spread_source(base) {
             return match self.is_unit_field(bty, index) {
                 true => self.proxy_unit_field_read(base, bty, index),
                 false => self.proxy_field_read(base, bty, index, mode),

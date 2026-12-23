@@ -1,0 +1,38 @@
+2 true
+2 b
+2 b
+a
+b
+2 b a
+z z
+3 ["z","b","c"]
+z
+b
+c
+z!,b!,c! true 1
+true true true
+4 d
+4 b-c-d
+3
+1 z
+true true
+3 6
+k 5
+1
+2
+3
+1x,2-
+9 2 2
+1
+2 2,1 2
+2 m+n 3
+d1 d2
+1,2,3 3,2,1 2 3,1
+9 8
+true
+2 [{"id":9,"name":"x"},{"id":2}] {"u":["q"],"sorted":[3,1]}
+2 first second true
+l49 l7 get 49, get 7
+set 50=last, set 51=more, set 52=still
+true true 53
+last l0 53

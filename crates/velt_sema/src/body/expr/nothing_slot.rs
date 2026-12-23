@@ -82,6 +82,31 @@ impl FnCx<'_, '_> {
         Some(self.asserted_nothing(e, Some(target), span))
     }
 
+    /// The type to check `e` at in `e as target`: with the nothings that are arms of `e`
+    /// (`(c ? x : undefined) as T`), which the cast then rules out as it does for a variable of
+    /// type `T | undefined`.
+    pub(super) fn with_arm_nothings(&mut self, e: &ast::Expr, target: TyId) -> TyId {
+        let Some(n) = arm_nothings(e) else {
+            return target;
+        };
+        // `(c ? undefined : undefined) as void`: a `void` is an `undefined`, nothing to rule out
+        // (`FnCx::assert_value`).
+        if target == self.cx.ty.unit && n == Nothing::Undefined {
+            return self.cx.ty.undefined();
+        }
+        if self.cx.dynamic(target).is_some() || self.cx.ty.has_error(target) {
+            return target;
+        }
+        match (
+            self.cx.ty.nothing_of(target),
+            self.cx.ty.opt_payload(target),
+        ) {
+            (Some(m), _) if n.within(m) => target,
+            (Some(m), Some(p)) => self.cx.ty.option_of(p, m.join(n)),
+            _ => self.cx.ty.option_of(target, n),
+        }
+    }
+
     /// `object?.rest` (`f` makes `rest`) where `exp` is expected: when `exp` takes `undefined`, a
     /// view of a nothing in `object` gives `undefined`, as `null` does in JavaScript.
     pub(super) fn chain_with(
@@ -332,6 +357,24 @@ impl FnCx<'_, '_> {
             return false;
         }
         matches!(self.cx.ty.kind(t), TyKind::FnPtr { .. } | TyKind::Array(_))
+    }
+}
+
+/// The literal nothings that `e`, a ternary or a `??`, `||` or `&&`, may give.
+fn arm_nothings(e: &ast::Expr) -> Option<Nothing> {
+    let arm = |x| nothing_lit(x).or_else(|| arm_nothings(x));
+    match &e.kind {
+        ast::ExprKind::Paren(x) => arm_nothings(x),
+        ast::ExprKind::Binary {
+            op: ast::BinaryOp::Nullish | ast::BinaryOp::Or | ast::BinaryOp::And,
+            rhs,
+            ..
+        } => arm(rhs),
+        ast::ExprKind::Cond { then, els, .. } => match (arm(then), arm(els)) {
+            (Some(a), Some(b)) => Some(a.join(b)),
+            (a, b) => a.or(b),
+        },
+        _ => None,
     }
 }
 
