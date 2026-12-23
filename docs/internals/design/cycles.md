@@ -416,7 +416,10 @@ Node runs no finalizers at exit.
       to objects of the set (an array two of them share now, `other.xs = this.xs` in a dispose) or
       is of a class that `hides` references (a closure a dispose made captures a member): those
       references count as from outside, so a live member may be garbage. The live members then
-      stay allocated, disposed of and pinned for good, and the rest is freed.
+      stay allocated, disposed of and pinned for good, and the rest is freed. So a dispose may hand
+      an array of the garbage, or a closure over a member, on to a live object. A `Map` or `Set`
+      that can hold members may not be handed on: it is an object of the garbage itself, and the
+      program stops.
    3. **Drop the fields** of each: references to other members only decrement (they are
       pinned); references out of the cycle are ordinary releases. Then free every block.
 
