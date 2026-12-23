@@ -18,6 +18,7 @@ use velt_sema::hir::{self, DefId, FnDef, PassMode, TyId, TyKind};
 
 use super::cells::CellCheck;
 use super::operand::proj;
+use super::whole::Whole;
 use super::{cfunc, cint, FnLower, LInfo, LState, LkMode, ThunkKind, Work};
 use crate::vir::{BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
@@ -717,7 +718,7 @@ impl FnLower<'_, '_> {
     }
 }
 
-pub(super) fn closure_name(hir: &hir::Program, def: DefId) -> String {
+pub(super) fn closure_name(hir: Whole<'_>, def: DefId) -> String {
     match hir.def(def) {
         hir::Def::Fn(f) => f.name.clone(),
         _ => format!("def{}", def.0),
