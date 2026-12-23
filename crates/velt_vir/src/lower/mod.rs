@@ -507,6 +507,8 @@ struct FnLower<'c, 'h> {
     frame_closures: FxHashSet<DefId>,
     /// The variables the closures made so far may assign outside a cell (assign_target.rs).
     closure_written: FxHashSet<LocalId>,
+    /// The `const`s that hold a closure made in this function (write_effects.rs).
+    const_closures: FxHashMap<LocalId, DefId>,
     /// `Intrinsic::ClosureSibling` locals only ever called: calls go straight to the member
     /// (frame_envs.rs).
     direct_siblings: FxHashMap<LocalId, DefId>,

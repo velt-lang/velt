@@ -107,7 +107,7 @@ impl FnLower<'_, '_> {
     /// a whole: in an assignment of its own, or in a closure ([`closure_may_set`])?
     ///
     /// [`closure_may_set`]: Self::closure_may_set
-    fn may_set(&self, l: hir::LocalId, rhs: &[&hir::Expr], later: Later) -> bool {
+    fn may_set(&mut self, l: hir::LocalId, rhs: &[&hir::Expr], later: Later) -> bool {
         let mut found = self.closure_may_set(l, rhs, later);
         for e in rhs {
             walk_expr_all(e, &mut |x| found |= sets(x, l));
@@ -117,12 +117,15 @@ impl FnLower<'_, '_> {
 
     /// The same in a closure `rhs` makes, or in one made before that a call in it may run.
     pub(super) fn closure_may_set(
-        &self,
+        &mut self,
         l: hir::LocalId,
         rhs: &[&hir::Expr],
         later: Later,
     ) -> bool {
-        if self.closure_written.contains(&l) && later.may_write(l) {
+        if self.closure_written.contains(&l)
+            && (later.may_write(l) || later.memory)
+            && rhs.iter().any(|e| self.variable_writes(e).all)
+        {
             return true;
         }
         let mut found = false;
@@ -178,11 +181,13 @@ impl FnLower<'_, '_> {
         let later = self.later_of(value);
         let replaced = later.any()
             && match e.kind {
-                hir::ExprKind::Local(l, _) if self.info[l.0 as usize].in_cell => {
-                    self.closure_written.contains(&l) || self.may_set(l, &[value], later)
-                }
                 hir::ExprKind::Local(l, _) => self.may_set(l, &[value], later),
-                hir::ExprKind::Global(d) => self.slot_reassigned(d),
+                hir::ExprKind::Global(d) => {
+                    self.slot_reassigned(d) && {
+                        let w = self.variable_writes(value);
+                        w.all || w.globals.contains(&d)
+                    }
+                }
                 _ => false,
             };
         if replaced {

@@ -104,6 +104,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             init_stack: vec![],
             frame_closures: FxHashSet::default(),
             closure_written: FxHashSet::default(),
+            const_closures: FxHashMap::default(),
             direct_siblings: FxHashMap::default(),
             called_here: FxHashSet::default(),
             caller_bound: FxHashSet::default(),

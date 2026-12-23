@@ -164,6 +164,9 @@ impl Writes {
 pub(super) struct FnWrites {
     fns: FxHashMap<hir::DefId, Writes>,
     hooks: Writes,
+    /// The same without std's inspect methods: they print what a value holds, by its own inspect
+    /// methods, and assign no variable of the program.
+    variable_hooks: Writes,
 }
 
 /// [`FnWrites`] of the program.
@@ -200,6 +203,7 @@ pub(super) fn fn_writes(hir: &hir::Program) -> FnWrites {
         }
     }
     let mut hooks = Writes::default();
+    let mut variable_hooks = Writes::default();
     for d in &hir.defs {
         if let hir::Def::Adt(a) = d {
             for h in [a.dispose, a.to_string, a.to_json, a.inspect]
@@ -208,17 +212,47 @@ pub(super) fn fn_writes(hir: &hir::Program) -> FnWrites {
             {
                 if let Some(w) = writes.get(&h) {
                     hooks.add(w);
+                    let std = a
+                        .name
+                        .starts_with(velt_common::std_modules::CANONICAL_PREFIX);
+                    if !(std && a.inspect == Some(h)) {
+                        variable_hooks.add(w);
+                    }
                 }
             }
         }
     }
-    FnWrites { fns: writes, hooks }
+    FnWrites {
+        fns: writes,
+        hooks,
+        variable_hooks,
+    }
 }
 
 impl FnLower<'_, '_> {
     /// What evaluating `e` may store (its own assignments to variables of this function aside:
     /// `index_base` looks at those itself).
     pub(super) fn writes_of(&mut self, e: &hir::Expr) -> Writes {
+        self.writes_with(e, false)
+    }
+
+    /// What evaluating `e` may store in variables of the program, as [`writes_of`]: a call of a
+    /// `const` that holds a closure of this function (`const next = () => …`) stores what the
+    /// closure's body does.
+    ///
+    /// [`writes_of`]: Self::writes_of
+    pub(super) fn variable_writes(&mut self, e: &hir::Expr) -> Writes {
+        self.writes_with(e, true)
+    }
+
+    /// `const f = () => …`: calls of `f` run that closure (`variable_writes`).
+    pub(super) fn note_const_closure(&mut self, l: hir::LocalId, init: &hir::Expr) {
+        if let (hir::ExprKind::Closure(d), false) = (&init.kind, !self.info[l.0 as usize].fixed) {
+            self.const_closures.insert(l, *d);
+        }
+    }
+
+    fn writes_with(&mut self, e: &hir::Expr, closures: bool) -> Writes {
         let hir = self.cx.hir;
         let mut w = Writes::default();
         // A field read of a proxy, or an element read of an array view, may run any code.
@@ -227,14 +261,32 @@ impl FnLower<'_, '_> {
             return w;
         }
         let mut calls = vec![];
-        walk_expr_writes(e, &mut |x| w.direct(hir, x, &[], &mut calls));
+        walk_expr_writes(e, &mut |x| {
+            let known = match &x.kind {
+                hir::ExprKind::Call {
+                    callee: hir::Callee::Indirect(f),
+                    ..
+                } if closures => match f.kind {
+                    hir::ExprKind::Local(l, _) => self.const_closures.get(&l),
+                    _ => None,
+                },
+                _ => None,
+            };
+            match known {
+                Some(&d) => calls.push(d),
+                None => w.direct(hir, x, &[], &mut calls),
+            }
+        });
         let table = self.cx.fn_writes.get_or_insert_with(|| fn_writes(hir));
         for c in calls {
             if let Some(cw) = table.fns.get(&c) {
                 w.add(cw);
             }
         }
-        w.add(&table.hooks);
+        w.add(match closures {
+            true => &table.variable_hooks,
+            false => &table.hooks,
+        });
         w
     }
 }
