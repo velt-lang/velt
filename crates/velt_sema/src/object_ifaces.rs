@@ -22,6 +22,8 @@
 //! of its own interface (`body/expr/literal_iface.rs`): it converts as that interface does
 //! (`crate::synth_ifaces` upcasts), so its methods get the object as `this`.
 
+pub(crate) mod literal_values;
+mod promise_slots;
 mod slots;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -200,11 +202,12 @@ impl Ctx<'_> {
                 TyKind::Array(e) | TyKind::Option(e, _) => todo.push(e),
                 TyKind::Map(k, v) => todo.extend([k, v]),
                 // A function called through `any` converts each argument to its parameter's
-                // type, as `x as T` does.
-                TyKind::FnPtr { params, .. } => {
+                // type, as `x as T` does, and gives its result as an `any`.
+                TyKind::FnPtr { params, ret, .. } => {
                     for p in params {
                         self.note_dyn_object_target(p);
                     }
+                    todo.push(ret);
                 }
                 _ => {}
             }
@@ -263,6 +266,10 @@ impl Ctx<'_> {
             self.object_impls.generic_targets.insert(t);
             return;
         }
+        // A union that may hold the object as its view (`crate::union_views`).
+        if let Some((_, _, view)) = self.union_view(t) {
+            t = view;
+        }
         let TyKind::Dyn(iface, args) = self.ty.kind(t).clone() else {
             return;
         };
@@ -284,7 +291,7 @@ impl Ctx<'_> {
     /// Only those are carried to their instantiations ([`make_dynamic_object_impls`]). A type
     /// parameter may become any interface: it is carried when a converted object may be some
     /// interface that needs an implementation (`param_fillable`).
-    pub(crate) fn may_fill_generic(&self, t: TyId) -> bool {
+    pub(crate) fn may_fill_generic(&mut self, t: TyId) -> bool {
         let mut t = self.ty.opt_payload(t).unwrap_or(t);
         if let TyKind::Array(e) = *self.ty.kind(t) {
             t = self.ty.opt_payload(e).unwrap_or(e);
@@ -292,6 +299,9 @@ impl Ctx<'_> {
         // A type parameter (`o as T` in `conv<T>`), which a call may give an interface.
         if let TyKind::Param(_) = self.ty.kind(t) {
             return self.object_impls.param_fillable;
+        }
+        if let Some((_, _, view)) = self.union_view(t) {
+            t = view;
         }
         let TyKind::Dyn(iface, args) = self.ty.kind(t) else {
             return false;
@@ -302,6 +312,17 @@ impl Ctx<'_> {
         (self.object_impls.sources.iter()).any(|s| match self.ty.kind(*s) {
             TyKind::Adt(d, _) => self.may_fill(*d, *iface),
             _ => true,
+        })
+    }
+
+    /// May an object literal the program converts to `any` be an `iface`, by its members' names?
+    pub(crate) fn any_source_may_fill(&self, iface: DefId) -> bool {
+        (self.object_impls.sources.iter()).any(|s| match *self.ty.kind(*s) {
+            TyKind::Adt(d, _) => self.may_fill(d, iface),
+            TyKind::Dyn(have, _) => {
+                self.literal_ifaces.contains(&have) && self.has_members_of(have, iface)
+            }
+            _ => false,
         })
     }
 
@@ -404,6 +425,11 @@ impl Ctx<'_> {
         let find = |name: &str| fields.iter().position(|(n, _)| n == name);
         let mut plan = vec![];
         for (j, m) in methods.iter().enumerate() {
+            if !m.is_getter
+                && find(&m.name).is_some_and(|i| !self.slot_rejects(fields[i].1, m, &full))
+            {
+                return None;
+            }
             // A generic method only through `any`: the object's function is no generic one.
             if !m.generics.names.is_empty() {
                 let i = find(&m.name).filter(|_| dynamic && !m.is_getter)?;
@@ -528,7 +554,10 @@ impl Ctx<'_> {
             return None;
         };
         // What it throws is what the method throws, unless the interface declares that.
-        let throws_fit = throws == self.ty.never || m.throws.is_none();
+        // A promise carries the method's errors (`slot_rejects` has seen to them).
+        let throws_fit = throws == self.ty.never
+            || m.throws.is_none()
+            || self.ty.promise_payload(m.ret).is_some();
         if rest || !throws_fit || params.len() > m.params.len() {
             return None;
         }
@@ -538,7 +567,7 @@ impl Ctx<'_> {
                 return None;
             }
         }
-        let want = self.subst(m.ret, full);
+        let want = self.slot_ret(m, full);
         let fits = want == self.ty.unit || self.assigns(ret, want, module).is_some();
         fits.then_some(params.len())
     }
@@ -663,7 +692,7 @@ pub(crate) fn make_dynamic_object_impls(cx: &mut Ctx) {
         .iter()
         .any(|t| matches!(cx.ty.kind(*t), TyKind::Param(_)));
     cx.object_impls.param_fillable = params && cx.some_iface_fillable();
-    if generic.iter().any(|t| cx.may_fill_generic(*t)) {
+    if (generic.into_iter()).any(|t| cx.may_fill_generic(t)) {
         for t in crate::any_iface_sites::instantiated_conversions(cx) {
             cx.note_dyn_object_target(t);
         }

@@ -328,6 +328,12 @@ impl FnLower<'_, '_> {
         {
             return;
         }
+        let other = self.iface_literals_hold(p, ty).map(|hold| {
+            let (fits, other) = (self.new_block(), self.new_block());
+            self.branch(hold, fits, other);
+            self.switch_to(fits);
+            other
+        });
         let f = self.cx.late_glue(Glue::AnyIface, ty);
         let vt = self.cx.ty(ty);
         let slot = Place::local(self.temp(vt));
@@ -344,6 +350,10 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(Operand::Copy(slot)));
         self.goto(done);
         self.switch_to(no);
+        if let Some(other) = other {
+            self.goto(other);
+            self.switch_to(other);
+        }
     }
 
     /// The `any` at `p` as the first member of the union `ty` (of `n` variants) that is an
@@ -359,7 +369,10 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: vir::BlockId,
     ) {
-        for v in 0..n {
+        // The union's view before its members (velt_sema `union_views.rs`): the object itself, whose
+        // fields may change, where a member is told by what they were.
+        let view = (0..n).rev().find(|&v| self.cx.is_view_variant(ty, v));
+        for v in view.into_iter().chain((0..n).filter(|&v| Some(v) != view)) {
             let [pt] = self.cx.variant_tys(ty, v)[..] else {
                 continue;
             };

@@ -780,3 +780,11 @@ pub(super) enum VariantAt {
 
 /// The name of a union view's variant (velt_sema `union_views.rs`).
 pub(super) const UNION_VIEW_VARIANT: &str = "<view>";
+
+impl Cx<'_> {
+    /// Is variant `v` of the union type `t` the one that holds its view?
+    pub(super) fn is_view_variant(&self, t: TyId, v: u32) -> bool {
+        matches!(self.kind(t), TyKind::Adt(d, _) if (self.enum_def(d).variants.get(v as usize))
+            .is_some_and(|x| x.name == UNION_VIEW_VARIANT))
+    }
+}

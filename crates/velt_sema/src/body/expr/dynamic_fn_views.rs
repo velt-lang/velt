@@ -65,7 +65,7 @@ impl FnCx<'_, '_> {
 }
 
 impl Ctx<'_> {
-    fn note_fn_views_in(&mut self, exp: TyId, module: usize, span: Span) {
+    pub(crate) fn note_fn_views_in(&mut self, exp: TyId, module: usize, span: Span) {
         for t in self.fn_members(exp) {
             if self.has_type_params(t) {
                 self.fn_views.generic.get_or_insert(module);
@@ -96,7 +96,7 @@ impl Ctx<'_> {
 
     /// The function types a value of type `t` converts to one of when it is converted from
     /// `any`: `t` itself, or those among its members (`note_fn_views`).
-    pub(super) fn fn_types_in(&mut self, t: TyId) -> Vec<TyId> {
+    pub(crate) fn fn_types_in(&mut self, t: TyId) -> Vec<TyId> {
         let (mut out, mut seen) = (vec![], vec![]);
         let mut work = vec![(t, 0)];
         while let Some((t, depth)) = work.pop() {

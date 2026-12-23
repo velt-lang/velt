@@ -702,6 +702,10 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   narrowed `UnwrapVariant` read of such a union as not supported. Only the families an earlier
   round of checking made views of get `<view>` arms: a round that makes a view of another family
   is checked again with it, so a program that makes no view has no `<view>` variants or arms.
+- An `any` converted to such a union (`x as U`, #5840) makes a view too when an object literal the
+  program holds as an `any` has the members the view interface requires, by name
+  (`Ctx::union_view_from_any`): the discriminant may change after the conversion. Lowering then
+  tries `<view>` before the members, which are told apart by their literal fields.
 
 ## switch
 - No HIR statement: sema desugars `switch` (`hir/mod.rs`, sema `body/switch`) into

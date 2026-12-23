@@ -34,7 +34,7 @@ impl FnCx<'_, '_> {
     /// has no such fields, or another member has them too.
     pub(super) fn discriminated_member_test(
         &mut self,
-        (tmp, dty): (LocalId, TyId),
+        (tmp, dty, u): (LocalId, TyId, TyId),
         m: TyId,
         members: &[TyId],
         reads: &mut Option<FieldReads>,
@@ -82,8 +82,20 @@ impl FnCx<'_, '_> {
         let share = self.intrinsic(Intrinsic::Share, vec![x], dty, span);
         // Converted as `x as M` converts it (an object of another object type is filled or
         // viewed, an interface value converts through its implementation).
-        let value = self.cast_dynamic(share, m);
+        // The union's view first, where it has one: the object whose fields may change.
+        let value = match self.view_from_any(u) {
+            true => self.intrinsic(Intrinsic::AnyTo, vec![share], u, span),
+            false => self.cast_dynamic(share, m),
+        };
         Some((test, value))
+    }
+
+    /// Converting an `any` to the union `u`: may what it holds be `u`'s view
+    /// (`crate::union_views`)? Known from the round after the one that found so.
+    fn view_from_any(&mut self, u: TyId) -> bool {
+        self.cx.union_view_from_any(u);
+        self.cx.note_dyn_object_target(u);
+        self.cx.union_view(u).is_some()
     }
 
     /// The reads the tests share (`FieldReads`): `typeof x === "object" && x !== null`, then

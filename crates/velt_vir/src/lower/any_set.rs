@@ -716,6 +716,8 @@ impl FnLower<'_, '_> {
                     self.switch_to(join);
                     Operand::Copy(r)
                 }
+                // A number member (`1 | 2`): the value held is that number, of any width.
+                TyKind::Literal(l) => self.holds_literal(p, &l),
                 _ => {
                     let imp = self.cx.hir.any_impl.unwrap_or(0);
                     let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, pt));

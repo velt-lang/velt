@@ -99,7 +99,7 @@ impl Ctx<'_> {
     }
 
     /// Has the literal's interface `have` a member of the name of each that `iface` requires?
-    fn has_members_of(&self, have: DefId, iface: DefId) -> bool {
+    pub(crate) fn has_members_of(&self, have: DefId, iface: DefId) -> bool {
         let (Some(h), Some(i)) = (self.iface(have), self.iface(iface)) else {
             return false;
         };

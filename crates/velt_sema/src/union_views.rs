@@ -61,6 +61,8 @@ pub(crate) struct UnionViews {
     pub(crate) assumed: Families,
     /// The families a view value is made of.
     made: Families,
+    /// The unions (and their views) an `any` is converted to ([`Ctx::union_view_from_any`]).
+    from_any: Vec<(DefId, TyId)>,
     /// Uses of a union value that have no `<view>` arm: union, where, why.
     unsupported: Vec<(DefId, Span, String)>,
     /// Narrowed reads of one member (`UnwrapVariant`) of a local that holds that member because
@@ -114,6 +116,29 @@ impl Ctx<'_> {
         da == db || self.family_key(da).is_some() && self.family_key(da) == self.family_key(db)
     }
 
+    /// Records that an `any` is converted to union type `u`: where the object it holds may be the
+    /// union's view (an object literal the program holds as `any` has the view interface's
+    /// members), its discriminant may change after, as Node's one object, so the union has one.
+    pub(crate) fn union_view_from_any(&mut self, u: TyId) {
+        if let Some((d, _, view)) = self.union_view_new(u) {
+            if !self.union_views.from_any.contains(&(d, view)) {
+                self.union_views.from_any.push((d, view));
+            }
+        }
+    }
+
+    /// Makes the views [`Self::union_view_from_any`] recorded that an object may be.
+    pub(crate) fn make_views_from_any(&mut self) {
+        for (d, view) in self.union_views.from_any.clone() {
+            let TyKind::Dyn(iface, _) = *self.ty.kind(view) else {
+                continue;
+            };
+            if self.any_source_may_fill(iface) {
+                self.union_view_made(d);
+            }
+        }
+    }
+
     /// Records that a view of union `d` is made: its family's unions get the `<view>` variant.
     pub(crate) fn union_view_made(&mut self, d: DefId) {
         if self.union_view_of(d).is_some() {
@@ -125,7 +150,8 @@ impl Ctx<'_> {
 
     /// The families made views of that this round did not assume: with them, the families
     /// the next round assumes. `None` when there are none.
-    pub(crate) fn union_views_grown(&self) -> Option<Families> {
+    pub(crate) fn union_views_grown(&mut self) -> Option<Families> {
+        self.make_views_from_any();
         let v = &self.union_views;
         if v.made.is_subset(&v.assumed) {
             return None;
@@ -457,7 +483,7 @@ fn is_view_pat(p: &hir::Pat, d: DefId, variant: u32) -> bool {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     UnionViews {
-        by_def, keys, assumed, made, unsupported, safe,
+        by_def, keys, assumed, made, from_any, unsupported, safe,
     }
     ViewInfo {
         iface, variant,

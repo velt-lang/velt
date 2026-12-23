@@ -144,6 +144,41 @@ impl FnLower<'_, '_> {
         self.switch_to(after);
     }
 
+    /// Has the `any` at `p` (borrowed), where it holds an object, each literal field of the
+    /// interface `ty` (`k: "a"`) as its type says? An object converts to an interface by its
+    /// members' names (any_iface.rs), so one whose `k` is another value would be a `ty` until `k`
+    /// is read. `None`: `ty` has no such field.
+    pub(in crate::lower) fn iface_literals_hold(&mut self, p: &Place, ty: TyId) -> Option<Operand> {
+        let fields = self.literal_fields_of(ty).filter(|fs| !fs.is_empty())?;
+        let desc = Operand::Copy(proj(p, Proj::Field(1)));
+        let data = Operand::Copy(proj(p, Proj::Field(0)));
+        let all = Place::local(self.temp(Ty::Bool));
+        let yes = Operand::Const(Const::Bool(true), Ty::Bool);
+        self.assign(all.clone(), Rvalue::Use(yes));
+        let tag = self.any_tag_of(desc.clone());
+        let obj = cint(TAG_OBJECT as i128, Ty::U64);
+        let is_obj = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, obj));
+        let (object, join) = (self.new_block(), self.new_block());
+        self.branch(is_obj, object, join);
+        self.switch_to(object);
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        for (f, l) in &fields {
+            let fp = Place::local(self.temp(avt));
+            let s = self.str_lit(f);
+            let key = self.operand_addr(s, Ty::Agg(STR_AGG));
+            let at = self.addr(fp.clone());
+            self.any_get_str(&data, &desc, key, at);
+            let is = self.any_is_lit(&fp, l);
+            self.drop_glue(fp, any);
+            let both = Rvalue::Binary(BinOp::BitAnd, Operand::Copy(all.clone()), is);
+            self.assign(all.clone(), both);
+        }
+        self.goto(join);
+        self.switch_to(join);
+        Some(Operand::Copy(all))
+    }
+
     /// The string and boolean literal fields of the object type or interface `t`, with their
     /// literals; `None` for another type (a class, a primitive, an array).
     fn literal_fields_of(&mut self, t: TyId) -> Option<Vec<(String, Lit)>> {
