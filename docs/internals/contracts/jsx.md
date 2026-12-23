@@ -21,7 +21,8 @@ A module that contains JSX implicitly imports `<source>/jsx-runtime` (a package 
 `sigx/jsx-runtime` or `std/jsx/jsx-runtime`). Its exports are visible in types as the namespace
 `JSX` (`JSX.Element`, `JSX.IntrinsicElements`, …) in that module, exactly as if the file had
 `import * as JSX from "<source>/jsx-runtime"`; the factory functions are called by generated
-code only. A file that never uses JSX does not load the runtime. A relative pragma source
+code only. The import runs the runtime module, before the file's own imports, as `tsc` writes it
+above them. A file that never uses JSX does not load the runtime. A relative pragma source
 (`./ui`) is relative to the file; a relative `importSource` in package.velt to the package root.
 A name `JSX` the module declares or imports itself wins over the implicit namespace.
 
