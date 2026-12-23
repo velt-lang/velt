@@ -46,21 +46,16 @@ impl FnCx<'_, '_> {
             }
             // A function declared to return `any`, or an arrow typed by its context to return
             // `any` or `unknown` (sigx's `WatchCallback` returns `any`), returns `undefined` at
-            // its end, as in TypeScript; a function declared `unknown` must return (TS2355).
+            // its end, as in TypeScript; a function declared `unknown` must have a `return`
+            // (TS2355), then its end gives `undefined` too.
             let dynamic = match self.cx.dynamic(ret) {
                 Some(crate::any::Dynamic::Any) => true,
-                Some(crate::any::Dynamic::Unknown) => from_context,
+                Some(crate::any::Dynamic::Unknown) => from_context || self.f.has_return,
                 _ => false,
             };
             if dynamic {
                 let end = Span::new(block.span.file, block.span.hi, block.span.hi);
-                let undefined = ast::Expr {
-                    id: ast::NodeId(u32::MAX),
-                    kind: ast::ExprKind::Lit(ast::Lit::Undefined),
-                    span: end,
-                };
-                let value = self.expr(&undefined, Some(ret), Want::Move);
-                let value = self.coerce(value, ret);
+                let value = self.undefined_as(ret, end);
                 block.stmts.push(hir::Stmt {
                     kind: hir::StmtKind::Return(Some(value)),
                     span: end,
@@ -77,5 +72,16 @@ impl FnCx<'_, '_> {
                 .with_note(format!("expected {rty}, found void")),
             );
         }
+    }
+
+    /// `undefined` as a `ret`, which is dynamic, at `end`.
+    pub(super) fn undefined_as(&mut self, ret: hir::TyId, end: Span) -> hir::Expr {
+        let undefined = ast::Expr {
+            id: ast::NodeId(u32::MAX),
+            kind: ast::ExprKind::Lit(ast::Lit::Undefined),
+            span: end,
+        };
+        let value = self.expr(&undefined, Some(ret), Want::Move);
+        self.coerce(value, ret)
     }
 }

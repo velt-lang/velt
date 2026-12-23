@@ -281,7 +281,7 @@ fn facts_of(st: &NarrowState, l: LocalId, out: &mut Vec<Fact>) {
         out.extend(
             (members.iter().filter(|f| f.0 == l)).map(|(_, vs)| Fact::Members(l, vs.clone())),
         );
-        out.extend((classes.iter().filter(|f| f.0 == l)).map(|(_, t)| Fact::Class(l, *t)));
+        out.extend((classes.iter().filter(|f| f.0 == l)).map(|(_, k)| k.fact(l)));
         out.extend((excluded.iter().filter(|f| f.0 == l)).map(|(_, n)| Fact::Excludes(l, *n)));
     }
 }
