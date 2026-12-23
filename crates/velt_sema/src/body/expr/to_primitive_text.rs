@@ -14,14 +14,21 @@
 //! ([`FnCx::note_primitive_elements`]). A `Date` is written by its own rules (`concat_value_of`, `own_to_string`).
 
 use velt_common::std_hooks::hook_index;
+use velt_common::Span;
 use velt_syntax::ast;
 
 use super::any_text::{method_call, text_site_arg, Hint};
 use super::setters::synth;
-use crate::body::FnCx;
+use crate::body::consume::Synth;
+use crate::body::{FnCx, LocalKind, Want};
 use crate::defs::DefInfo;
-use crate::hir::{self, AdtKind, DefId, TyId, TyKind};
+use crate::hir::{
+    self, AdtKind, DefId, ExprKind as H, Intrinsic, PatKind as P, TyId, TyKind, UseMode,
+};
 use crate::hook_calls::{self as hooks, ty, HookTy};
+
+/// Deeper than this, a type is not looked into (recursive types).
+const MAX_DEPTH: u32 = 16;
 
 /// How a class instance is written by a `[Symbol.toPrimitive]`.
 enum PrimWay {
@@ -103,6 +110,248 @@ impl FnCx<'_, '_> {
         }))
     }
 
+    /// May writing a value of type `t` call the `[Symbol.toPrimitive]` of a class named in the
+    /// type (its own or an inherited one): an instance, a list's element, a union's member? What
+    /// it throws leaves as from any call. (One a subclass declares, or a type parameter's, is
+    /// called by velt_vir through `any`, `note_primitive_elements`.)
+    fn calls_primitive(&mut self, t: TyId, depth: u32) -> bool {
+        if depth > MAX_DEPTH {
+            return false;
+        }
+        let t = self.without_nothing(t);
+        match self.cx.ty.kind(t).clone() {
+            TyKind::Array(e) => self.calls_primitive(e, depth + 1),
+            TyKind::Tuple(es) => es.into_iter().any(|e| self.calls_primitive(e, depth + 1)),
+            _ => match self.cx.union_members(t) {
+                Some(ms) => ms.into_iter().any(|m| self.calls_primitive(m, depth + 1)),
+                None => matches!(self.primitive_way(t), Some(PrimWay::Call(_))),
+            },
+        }
+    }
+
+    /// The text of the list `h` ([`Self::calls_primitive`]) with `sep` (`None`: ",") between its
+    /// elements, each written as `String(x)`, `null` and `undefined` as nothing. `Err` gives `h` back for other values.
+    pub(crate) fn primitive_list_text(
+        &mut self,
+        h: hir::Expr,
+        sep: Option<&ast::Expr>,
+    ) -> Result<hir::Expr, hir::Expr> {
+        if !self.writes_dynamic_text() || !self.program_to_primitive() {
+            return Err(h);
+        }
+        let inner = self.without_nothing(h.ty);
+        let kind = self.cx.ty.kind(inner).clone();
+        if !matches!(kind, TyKind::Array(_) | TyKind::Tuple(_)) || !self.calls_primitive(inner, 0) {
+            return Err(h);
+        }
+        if let Some(payload) = self.cx.ty.opt_payload(h.ty) {
+            return Ok(self.nothing_or_text(h, payload, |s, v| {
+                s.primitive_list_text(v, None)
+                    .unwrap_or_else(|v| s.error_expr(v.span))
+            }));
+        }
+        let span = h.span;
+        let h = self.share_if_place(h);
+        Ok(
+            self.with_temp("<list>", h, span, span, |cx, list| match kind {
+                TyKind::Tuple(es) => {
+                    let mut exprs = vec![];
+                    for (i, e) in es.iter().enumerate() {
+                        let index = ast::Lit::Int {
+                            value: i as u128,
+                            suffix: None,
+                        };
+                        let index = ast::ExprKind::Index {
+                            object: Box::new(list.clone()),
+                            index: Box::new(synth(ast::ExprKind::Lit(index), span)),
+                            more: vec![],
+                            optional: false,
+                        };
+                        let nullable = cx.cx.ty.opt_payload(*e).is_some();
+                        exprs.push(element_text(synth(index, span), nullable));
+                    }
+                    let mut quasis = vec![",".to_string(); exprs.len().saturating_sub(1)];
+                    quasis.insert(0, String::new());
+                    quasis.push(String::new());
+                    let text = ast::ExprKind::Template { quasis, exprs };
+                    cx.expr(&synth(text, span), None, Want::Move)
+                }
+                TyKind::Array(e) => {
+                    let nullable = cx.cx.ty.opt_payload(e).is_some();
+                    cx.array_text(list, sep, nullable, span)
+                }
+                _ => cx.error_expr(span),
+            }),
+        )
+    }
+
+    /// The text of the array in the variable `list`, as JavaScript's `join` writes it: as many
+    /// elements as there are at the start, one that is gone when its turn comes as nothing.
+    ///
+    /// ```text
+    /// { const <sep> = sep; const <n> = list.length; let <i> = 0; let <text> = "";
+    ///   while (<i> < <n>) {
+    ///     if (<i> > 0) <text> += <sep>;
+    ///     if (<i> < list.length) { const <element> = list[<i>]; <text> += `${<element>}`; }
+    ///     <i> = <i> + 1; }
+    ///   <text> }
+    /// ```
+    ///
+    /// A loop here and not in std: what a `[Symbol.toPrimitive]` throws, and the `TypeError` of one
+    /// that returns an object, reach this function's `catch`.
+    fn array_text(
+        &mut self,
+        list: &ast::Expr,
+        sep: Option<&ast::Expr>,
+        nullable: bool,
+        span: Span,
+    ) -> hir::Expr {
+        use ast::{BinaryOp as B, ExprKind as E, StmtKind as S, VarKind};
+        let syn = Synth::new(span, span.lo as usize);
+        let (sep_, n, i, text, x) = ("<sep>", "<n>", "<i>", "<text>", "<element>");
+        let string = |s: &str| syn.expr(E::Lit(ast::Lit::Str(s.to_string())));
+        let var = |kind, name: &str, init| {
+            syn.stmt(S::Var(ast::VarDecl {
+                kind,
+                pattern: syn.ident_pat(name),
+                ty: None,
+                init: Some(init),
+                span,
+                c_const: false,
+                c_global: None,
+            }))
+        };
+        let assign = |op, name: &str, value| {
+            syn.expr_stmt(syn.expr(E::Assign {
+                op,
+                target: Box::new(syn.name(name)),
+                value: Box::new(value),
+            }))
+        };
+        let when = |cond, body| {
+            syn.stmt(S::If {
+                cond,
+                then: syn.block(body),
+                els: None,
+            })
+        };
+        let length = || syn.member(list.clone(), "length");
+        let element = syn.expr(E::Index {
+            object: Box::new(list.clone()),
+            index: Box::new(syn.name(i)),
+            more: vec![],
+            optional: false,
+        });
+        let written = vec![
+            var(VarKind::Const, x, element),
+            assign(Some(B::Add), text, element_text(syn.name(x), nullable)),
+        ];
+        let body = vec![
+            when(
+                syn.binary(B::Gt, syn.name(i), syn.int(0)),
+                vec![assign(Some(B::Add), text, syn.name(sep_))],
+            ),
+            when(syn.binary(B::Lt, syn.name(i), length()), written),
+            assign(None, i, syn.binary(B::Add, syn.name(i), syn.int(1))),
+        ];
+        let stmts = [
+            var(
+                VarKind::Const,
+                sep_,
+                sep.cloned().unwrap_or_else(|| string(",")),
+            ),
+            var(VarKind::Const, n, length()),
+            var(VarKind::Let, i, syn.int(0)),
+            var(VarKind::Let, text, string("")),
+            syn.stmt(S::While {
+                cond: syn.binary(B::Lt, syn.name(i), syn.name(n)),
+                body: syn.block(body),
+            }),
+        ];
+        self.push_scope();
+        let mut out = vec![];
+        for s in &stmts {
+            self.stmt(s, &mut out);
+        }
+        let value = self.expr(&syn.name(text), None, Want::Move);
+        self.pop_scope();
+        let ty = value.ty;
+        let block = hir::Block {
+            stmts: out,
+            value: Some(Box::new(value)),
+            span,
+        };
+        self.mk(H::Block(block), ty, span)
+    }
+
+    /// The text of the union `h` with `hint`, whose members of a class with a
+    /// `[Symbol.toPrimitive]`, and lists of them, are written by its method and any other as
+    /// before. `Err` gives `h` back for other values.
+    pub(crate) fn primitive_union_text(
+        &mut self,
+        h: hir::Expr,
+        hint: Hint,
+    ) -> Result<hir::Expr, hir::Expr> {
+        if !self.writes_dynamic_text() || !self.program_to_primitive() {
+            return Err(h);
+        }
+        let inner = self.without_nothing(h.ty);
+        let Some((def, _)) = self.cx.union_def(inner) else {
+            return Err(h);
+        };
+        if !self.calls_primitive(inner, 0) {
+            return Err(h);
+        }
+        if let Some(payload) = self.cx.ty.opt_payload(h.ty) {
+            return Ok(self.nothing_or_text(h, payload, |s, v| {
+                s.primitive_union_text(v, hint)
+                    .unwrap_or_else(|v| s.error_expr(v.span))
+            }));
+        }
+        let (span, union, str_) = (h.span, h.ty, self.cx.ty.str_);
+        let h = self.share_if_place(h);
+        let held = self.new_local("<union>", union, false, span, LocalKind::Temp);
+        let mut arms = vec![];
+        let members = self.cx.union_members(union).unwrap_or_default();
+        for (v, m) in members.into_iter().enumerate() {
+            if !self.calls_primitive(m, 0) {
+                continue;
+            }
+            let b = self.new_local("<member>", m, false, span, LocalKind::Bind);
+            let pat = self.pat(P::Binding(b, UseMode::Borrow), m, span);
+            let (variant, args) = (v as u32, vec![pat]);
+            let pat = self.pat(P::Variant { def, variant, args }, union, span);
+            let value = self.mk(H::Local(b, UseMode::Borrow), m, span);
+            let body = match self.primitive_text(value, hint) {
+                Ok(text) => text,
+                Err(list) => self.js_text_static(list, "a string conversion"),
+            };
+            arms.push(hir::Arm {
+                pat,
+                guard: None,
+                body,
+            });
+        }
+        let pat = self.pat(P::Wildcard, union, span);
+        let rest = self.mk(H::Local(held, UseMode::Borrow), union, span);
+        let body = self.intrinsic(Intrinsic::ToString, vec![rest], str_, span);
+        arms.push(hir::Arm {
+            pat,
+            guard: None,
+            body,
+        });
+        let scrutinee = Box::new(self.mk(H::Local(held, UseMode::Borrow), union, span));
+        let text = self.mk(H::Match { scrutinee, arms }, str_, span);
+        let bind = hir::Stmt {
+            kind: hir::StmtKind::Let {
+                local: held,
+                init: Some(h),
+            },
+            span,
+        };
+        Ok(self.with_temps_value(vec![bind], text))
+    }
+
     /// Does a class of the program declare a `[Symbol.toPrimitive]`? Then a template literal or
     /// `String(x)` of a type parameter's value writes a class instance as `String(x)` of an
     /// `any` does (`param_text`), which calls it with the hint `"string"`; other programs keep
@@ -177,4 +426,27 @@ impl FnCx<'_, '_> {
         }
         Ok(self.nothing_or_text(h, payload, |s, v| s.concat_operand(v)))
     }
+}
+
+/// `String(x)` of the list element `x`; where it may be `null` or `undefined`, those as nothing.
+fn element_text(x: ast::Expr, nullable: bool) -> ast::Expr {
+    let span = x.span;
+    let syn = |kind| synth(kind, span);
+    let text = syn(ast::ExprKind::Template {
+        quasis: vec![String::new(), String::new()],
+        exprs: vec![x.clone()],
+    });
+    if !nullable {
+        return text;
+    }
+    let test = syn(ast::ExprKind::Binary {
+        op: ast::BinaryOp::Eq,
+        lhs: Box::new(x),
+        rhs: Box::new(syn(ast::ExprKind::Lit(ast::Lit::Null))),
+    });
+    syn(ast::ExprKind::Cond {
+        cond: Box::new(test),
+        then: Box::new(syn(ast::ExprKind::Lit(ast::Lit::Str(String::new())))),
+        els: Box::new(text),
+    })
 }

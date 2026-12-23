@@ -244,6 +244,13 @@ impl FnCx<'_, '_> {
             self.check_args_loose(args);
             return self.error_expr(span);
         }
+        let recv = match list_text && writes_list && !getter {
+            true => match self.primitive_list_text(recv, args.first()) {
+                Ok(text) => return text,
+                Err(recv) => recv,
+            },
+            false => recv,
+        };
         if writes_list {
             self.note_primitive_elements(recv.ty);
         }

@@ -12,7 +12,7 @@
 
 use super::any_text::Hint;
 use crate::body::FnCx;
-use crate::hir::{self, TyId, TyKind};
+use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// The text of `h`, which [`Self::printable`] refused (`what` names the site in errors):
@@ -91,6 +91,27 @@ impl FnCx<'_, '_> {
         let h = self.share_if_place(h);
         let a = self.try_coerce(h, any)?;
         Ok(self.implicit_any_text(a, "a string concatenation", Hint::Default))
+    }
+
+    /// `h` of `+` as `String(h)` writes it, a `ConcatToString` where it may be a view of an
+    /// object of another type (`crate::object_view_demand`): velt_vir writes the object it views
+    /// with the hint `"default"` (`valueOf()` first, #4795), any other object as `ToString` does.
+    pub(super) fn concat_object_text(&mut self, h: hir::Expr) -> hir::Expr {
+        let core = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
+        let view = self.cx.object_impls.views.expected && self.cx.view_object(core);
+        // A union's instance with a `[Symbol.toPrimitive]` takes the hint `"default"` too.
+        let hint = view || self.note_primitive_elements(h.ty);
+        let mut text = self.js_text(h, "a string concatenation");
+        if let H::Call {
+            callee: callee @ Callee::Intrinsic(Intrinsic::ToString),
+            args,
+        } = &mut text.kind
+        {
+            if hint && args.len() == 1 {
+                *callee = Callee::Intrinsic(Intrinsic::ConcatToString);
+            }
+        }
+        text
     }
 
     /// Is a value of type `t` one that isn't printable because it holds interface values, which
