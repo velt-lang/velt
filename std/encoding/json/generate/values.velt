@@ -115,7 +115,7 @@ export function writeValue(
   } else if (t.kind == "string") {
     out.line(`appendJsonString(w, ${v});`);
   } else if (t.kind == "boolean") {
-    out.line(`if (${v}) { w.append("true"); } else { w.append("false"); }`);
+    out.line(`appendJsonBool(w, ${v});`);
   } else if (t.kind == "void" || t.kind == "never" || t.kind == "function") {
     out.line(`w.append("null");`);
   } else if (t.kind == "literal") {

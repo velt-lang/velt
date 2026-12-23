@@ -96,6 +96,15 @@ export class ForeignLoop {
   }
 
   /**
+   * How many times a task ran on the first thread since the program started, from one `await` it
+   * waits at to the next: a count that only grows. Read before and after `runReady()`, it says
+   * whether that ran any task (and with it, code of the program), which the ms it returns don't.
+   */
+  static polls(): i64 {
+    return fl.polls();
+  }
+
+  /**
    * A descriptor a foreign loop may watch instead of a wake: readable when the first thread has
    * something to run (a socket of its tasks, another thread's wake). -1 where there is none
    * (Linux and macOS have one).
