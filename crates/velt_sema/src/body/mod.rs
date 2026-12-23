@@ -112,6 +112,7 @@ mod narrow_generic;
 mod narrow_join;
 mod nested_pattern;
 mod object_rest;
+mod once_errors;
 mod param_patterns;
 mod pattern;
 mod pattern_defaults;
@@ -162,12 +163,13 @@ use crate::resolve::TyEnv;
 pub(crate) use added_bodies::check_added;
 pub(crate) use defaults::param_defaults;
 pub(crate) use driver::{
-    check_bodies, ensure_body, ensure_global, field_defaults, finish_bodies,
-    holds_promise_by_value, printable, promise_in_state,
+    check_bodies, ensure_body, ensure_global, finish_bodies, holds_promise_by_value, printable,
+    promise_in_state,
 };
 pub(crate) use expr::REPORTED;
 pub(crate) use frame::Frame;
 pub(crate) use generated_bodies::check_generated;
+pub(crate) use once_errors::field_defaults;
 pub(crate) use pattern_defaults::UNDEFINED_OR;
 pub(crate) use scopes::{Adopted, CaptureCx, LoopCx, Scope, ADOPT_LABEL};
 
@@ -347,6 +349,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// error (`expr::proxy_field_errors`): a `catch` taking Node's `TypeError` doesn't weigh
     /// them (`expr::catch_any`), as they are never a compile error.
     pub proxy_field_spans: rustc_hash::FxHashSet<Span>,
+    /// The array literals of object literals that the first element's type did not fit
+    /// (`expr::differing_objects`).
+    pub differing: rustc_hash::FxHashSet<Span>,
     /// What scans of each arrow's syntax found (`arrow_scans`).
     pub arrow_scans: arrow_scans::ArrowScans,
     /// Checking an expression outside any body (a field initializer, a parameter default, a
@@ -640,6 +645,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             concat_marks: Default::default(),
             catch_choices: FxHashMap::default(),
             proxy_field_spans: Default::default(),
+            differing: Default::default(),
             arrow_scans: Default::default(),
             detached: false,
             immediate_hint: None,

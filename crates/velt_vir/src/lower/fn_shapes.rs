@@ -77,7 +77,7 @@ impl Cx<'_> {
             if !thunk && f.captures.is_empty() {
                 continue;
             }
-            let mut shape = self.hir.fn_shapes.get(&f.span);
+            let mut shape = self.hir.fn_shapes().get(&f.span);
             // A wrapper's own name (`bound f`) goes before the wrapped function's.
             let mut name = shape.and_then(|s| s.name.as_deref());
             while let Some(w) = shape.and_then(|s| s.wraps) {
@@ -85,7 +85,7 @@ impl Cx<'_> {
                     break;
                 };
                 f = inner;
-                shape = self.hir.fn_shapes.get(&f.span);
+                shape = self.hir.fn_shapes().get(&f.span);
                 name = name.or(shape.and_then(|s| s.name.as_deref()));
             }
             let name = name.unwrap_or(hir::declared_fn_name(&f.name));
