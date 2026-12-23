@@ -14,14 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, name: base }
-          - { os: ubuntu-latest, name: nodebug, debug: "0" }
-          - { os: macos-latest, name: base }
-          - { os: macos-latest, name: nodebug, debug: "0" }
-          - { os: windows-latest, name: base }
-          - { os: windows-latest, name: nodebug, debug: "0" }
-          - { os: windows-latest, name: lld, linker: rust-lld }
-          - { os: windows-latest, name: lld-nodebug, linker: rust-lld, debug: "0" }
+          - { os: windows-latest, name: one-call, debug: "0", linker: rust-lld }
+          - { os: windows-latest, name: unit, debug: "0", linker: rust-lld }
+          - { os: windows-latest, name: integration, debug: "0", linker: rust-lld }
+          - { os: macos-latest, name: one-call, debug: "0" }
+          - { os: macos-latest, name: unit, debug: "0" }
+          - { os: macos-latest, name: integration, debug: "0" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     steps:
@@ -33,67 +31,13 @@ jobs:
         env:
           DEBUG: ${{ matrix.debug }}
           LINKER: ${{ matrix.linker }}
+          WHAT: ${{ matrix.name }}
           SCCACHE_GHA_RW_MODE: READ_ONLY
           SCCACHE_IDLE_TIMEOUT: "0"
         run: bash scripts/measure-tests-build.sh
-      - name: upload
-        id: upload
-        uses: actions/upload-artifact@v4
-        with:
-          name: tests-${{ matrix.os }}-${{ matrix.name }}
-          path: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}/tests.tar.zst
-          compression-level: 0
-          retention-days: 1
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: timings-${{ matrix.os }}-${{ matrix.name }}
           path: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}/target/cargo-timings/*.html
           retention-days: 3
-  run:
-    name: run ${{ matrix.os }}
-    needs: build
-    if: always()
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
-        with:
-          cache: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: tests-${{ matrix.os }}-nodebug
-          path: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-      - uses: ./.github/actions/zig
-        with:
-          working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-      - name: one test in 8 from the archive
-        shell: bash
-        working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-        env:
-          VELT_MISSING_TOOLS: skip
-          VELT_WASM_PREBUILT: "1"
-        run: |
-          root=$(pwd -W 2>/dev/null || pwd)
-          df -h .
-          time cargo nextest list --archive-file tests.tar.zst --extract-to "$root" --extract-overwrite --workspace-remap "$root" > list.txt
-          wc -l list.txt
-          du -sh target
-          time cargo nextest run --archive-file tests.tar.zst --extract-to "$root" --extract-overwrite --workspace-remap "$root" \
-            --profile ci --partition slice:3/8 \
-            -E 'all() - binary_id(veltc::golden) - binary_id(veltc::wasm_goldens)'
-  # How many macOS jobs run at the same time: each prints when it started, and waits.
-  macos:
-    name: macos ${{ matrix.n }}
-    strategy:
-      fail-fast: false
-      matrix:
-        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
-    runs-on: macos-latest
-    timeout-minutes: 10
-    steps:
-      - run: date -u && sleep 240 && date -u
