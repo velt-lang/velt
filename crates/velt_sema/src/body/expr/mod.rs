@@ -261,6 +261,7 @@ mod ordering;
 mod overload_any;
 mod overload_arg;
 mod overload_call;
+mod overload_parts;
 mod param_member;
 mod per_use;
 mod primitive_statics;

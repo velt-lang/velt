@@ -210,7 +210,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `obj.name` / `obj["name"]` on an `any`: `Err(obj)` when `obj` is not dynamic.
-    pub(crate) fn dynamic_get(
+    pub(super) fn dynamic_get_plain(
         &mut self,
         obj: hir::Expr,
         name: &str,
@@ -244,7 +244,7 @@ impl FnCx<'_, '_> {
 
     /// `obj[index]` on an `any`: a string key reads the member it names, a number key the
     /// element, an `any` key either by its `typeof` at run time.
-    pub(crate) fn dynamic_index(
+    pub(super) fn dynamic_index_plain(
         &mut self,
         obj: hir::Expr,
         index: &ast::Expr,
@@ -337,7 +337,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `recv.name(args)` on an `any`: `Err(recv)` when `recv` is not dynamic.
-    pub(crate) fn dynamic_method_call(
+    pub(super) fn dynamic_method_call_plain(
         &mut self,
         recv: hir::Expr,
         prop: &ast::Ident,
