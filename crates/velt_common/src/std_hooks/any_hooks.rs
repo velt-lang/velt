@@ -95,6 +95,14 @@ macro_rules! with_any_hooks {
             extra_key_names => lang_hooks_extra_keys, "extraKeyNames", sig((&ExtraKeys, &[string], &[string]) -> [string]), lowered, constructs(ExtraKeys);
             /// `(n)`: the text of a number used as a key.
             extra_key_text => lang_hooks_extra_keys, "extraKeyText", sig((f64) -> string), lowered, constructs(ExtraKeys);
+            // record_shaped.velt: shaped records (#379 records part 1; `velt_vir`
+            // `record_shaped.rs`), loaded with the prelude's `Record`.
+            /// A shaped record's keys and values, which its field 4 holds (tagged).
+            record_shaped => lang_hooks_record_shaped, "RecordShaped", class, lowered;
+            /// A record literal of the program's code with a shape (`velt_sema` `record_literal.rs`).
+            record_shaped_new => lang_hooks_record_shaped, "recordShapedNew", sig(<A>(u64, move [A]) -> Record(string, A));
+            /// A shaped record turned into a plain one, before glue reads its map.
+            record_unshape => lang_hooks_record_shaped, "recordUnshape", sig(<A, B>(&mut Record(A, B)) -> void), lowered;
             /// The source of a record view (`velt_vir` `record_view.rs`): the object an `any` held.
             record_view_source => lang_hooks_any_record, "RecordViewSource", class, lowered;
             /// The source of a view of the object an `any` holds.

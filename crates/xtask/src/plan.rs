@@ -108,14 +108,14 @@ pub struct Plan {
     /// against head: the `pr-yardstick` job in ci.yml (crates/xtask/src/yardstick_gate.rs).
     /// `--full` knows no base to measure against, so it leaves it out; the nightly measures.
     pub yardstick: bool,
-    /// Why Windows and macOS check everything in a train or the queue; `None`: they check the
-    /// OS-sensitive subset ([`crate::os_subset::os_layer_reason`]).
+    /// Why Windows and macOS check everything in a train or the queue, not the OS-sensitive subset.
     pub os_layers: Option<String>,
     /// This is that subset ([`Plan::os_subset`]): the smoke test runs, as with `--full`.
     pub os_subset: bool,
-    /// The goldens and tests the change adds or edits, which the subset runs too
-    /// ([`crate::os_subset::changed_tests`]).
+    /// The goldens and tests the change adds or edits, for the subset (`os_subset::changed_tests`).
     pub os_extra: BTreeSet<String>,
+    /// The goldens and tests the queue's shards run first ([`crate::changed_first::entries`]).
+    pub changed_first: Vec<String>,
 }
 
 impl Plan {
@@ -153,6 +153,7 @@ impl Plan {
             yardstick: false,
             os_subset: false,
             os_extra: BTreeSet::new(),
+            changed_first: vec![],
         }
     }
 
@@ -195,6 +196,7 @@ impl Plan {
             os_layers: None,
             os_subset: false,
             os_extra: BTreeSet::new(),
+            changed_first: vec![],
         }
     }
 
@@ -488,7 +490,6 @@ impl Plan {
         Some(format!("({}) - {excluded}", parts.join(" | ")))
     }
 
-    /// Whether the WebAssembly goldens (`veltc::wasm_goldens`) run.
     /// Leaves the WebAssembly goldens out of the tests: another job runs them
     /// (`VELT_WASM_GOLDENS=skip`).
     pub fn skip_wasm_goldens(&mut self) {
@@ -498,6 +499,7 @@ impl Plan {
         }
     }
 
+    /// Whether the WebAssembly goldens (`veltc::wasm_goldens`) run.
     pub fn wasm_goldens(&self) -> bool {
         match &self.veltc {
             Veltc::All => self.wasm,

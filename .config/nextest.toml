@@ -81,14 +81,15 @@ binary(wasm_goldens) | binary(reload) | binary(debugger) \
 test-group = "end-to-end"
 
 # The slowest tests (a minute or more each; the parser's robustness shards with
-# VELT_ROBUSTNESS=full) start first, so they don't finish alone at the end.
+# VELT_ROBUSTNESS=full) start first, so they don't finish alone at the end:
+# before them only the tests a train's change adds or edits (100, crates/xtask/src/changed_first.rs).
 [[profile.default.overrides]]
 filter = """
 test(/^prefixes_never_panic_/) \
 | test(=examples_compile_and_run) | test(=random_programs_match_interpreter) | binary(reload) \
 | test(/^std_modules_pass_their_tests_shard_/) | (binary(packages) & test(=debug::sqlite))\
 """
-priority = 100
+priority = 90
 
 # The nightly's slowest tests (`[profile.nightly]`): 45 minutes each, and the debugger's run over
 # every golden (its shards) starts with the slowest instead of last. With 8 wasm32-wasip1 shards and

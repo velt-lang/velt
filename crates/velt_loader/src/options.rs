@@ -44,9 +44,8 @@ pub struct LoadOptions<'a> {
     /// Check that the variants of each `#name` import the program resolves export the same API
     /// ([`crate::variants`]): `velt check`, `velt test` and the language server ask for it.
     pub check_variants: bool,
-    /// With [`Self::check_variants`]: leave out std's own `#name` imports (a check by units, which
-    /// loads every std file: `velt check --std` compares std's variants, which a program can't
-    /// change).
+    /// With [`Self::check_variants`]: leave out std's own `#name` imports, which a program can't
+    /// change (`velt check --std` compares them).
     pub skip_std_variants: bool,
     /// Leave the std modules sema demands during the check (`velt_common::std_hooks::
     /// ON_DEMAND_MODULES`) to [`crate::load_more`]. Without it (a caller that gives the check no
