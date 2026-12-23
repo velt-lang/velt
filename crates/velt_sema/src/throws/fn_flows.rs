@@ -603,6 +603,7 @@ impl crate::body::FnCx<'_, '_> {
                 _ => None,
             };
             self.cx.bind_stored_fn(at, h.ty, to);
+            self.note_async_store(h, to);
         }
         if let (Some(to), Some(from)) = (to, self.site_of_value(h)) {
             self.cx.site_flow(from, to);

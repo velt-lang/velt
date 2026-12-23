@@ -59,6 +59,7 @@ mod discriminant_facts;
 mod driver;
 mod eq_local_facts;
 pub(crate) mod expr;
+mod field_inits;
 mod field_narrow;
 mod fn_cx_helpers;
 pub(crate) mod for_any;

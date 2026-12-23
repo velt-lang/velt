@@ -8,7 +8,7 @@ use velt_syntax::ast;
 use super::{literal_locals, recheck, recursion, FnCx, Frame, LocalKind, Want};
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind, FnSource, RetSource};
-use crate::hir::{self, Def, DefId, ExprKind as H, TyId, TyKind};
+use crate::hir::{self, Def, DefId, TyId, TyKind};
 use crate::resolve::TyEnv;
 
 /// How many times a body is checked again for the types of its locals declared from literals
@@ -79,80 +79,6 @@ pub(super) fn detached<'a, 'm>(
 /// Can values of type `t` be printed / formatted (`FnCx::printable`), checked outside a body?
 pub(crate) fn printable(cx: &mut Ctx, t: TyId) -> bool {
     detached(cx, 0, &[]).printable(t)
-}
-
-/// [`super::field_defaults`], which keeps what this reports.
-pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
-    if cx.adt(d).is_none_or(|a| a.decl.get().is_none()) || !cx.field_defaults_checked.insert(d) {
-        return;
-    }
-    let a = cx.adt(d).expect("ICE: adt");
-    let (decl, module, names, start, qual) = (
-        a.decl.get().expect("ICE: decl"),
-        a.module,
-        a.generics.names.clone(),
-        a.own_fields_start,
-        a.qual_name.clone(),
-    );
-    let fields = cx.adt(d).expect("ICE: adt").fields[start..].to_vec();
-    let saved = std::mem::replace(&mut cx.display_params, names.clone());
-    for (i, f) in fields.iter().enumerate() {
-        let Some(ast_field) = decl.fields.iter().find(|af| {
-            // A static field may have an instance field's name.
-            !af.is_static
-                && (af.name.name == f.name
-                    || cx.resolve_key(module, &af.name).ok() == Some(f.name.clone()))
-        }) else {
-            continue;
-        };
-        let mut throws = vec![];
-        let default = match &ast_field.default {
-            Some(e) => {
-                let mut fcx = detached(cx, module, &names);
-                fcx.owner = Some(d);
-                fcx.fn_name = format!("{qual}.{}", f.name);
-                let h = fcx.expr_coerce(e, f.ty, Want::Move);
-                throws = std::mem::take(&mut fcx.f.uncaught);
-                Some(h)
-            }
-            None if f.optional && cx.dynamic(f.ty).is_some() => {
-                // `q?: any` left out holds the dynamic `undefined`, as in JavaScript.
-                let mut fcx = detached(cx, module, &names);
-                Some(fcx.dynamic_nothing(hir::Nothing::Undefined, f.ty, f.span))
-            }
-            None if f.optional => Some(hir::Expr {
-                kind: H::Lit(hir::Lit::Null),
-                ty: f.ty,
-                span: f.span,
-            }),
-            None => None,
-        };
-        let field = &mut cx.adt_mut(d).fields[start + i];
-        field.default = default;
-        field.default_throws = throws;
-    }
-    // An inherited field given an initializer here (an error class's `name = "AppError"`).
-    let redefined = cx.adt(d).expect("ICE: adt").redefined.clone();
-    for (k, r) in redefined.iter().enumerate() {
-        let Some(e) = decl
-            .fields
-            .iter()
-            .find(|af| !af.is_static && af.name.name == r.name)
-            .and_then(|af| af.default.as_ref())
-        else {
-            continue;
-        };
-        let fty = cx.adt(d).expect("ICE: adt").fields[r.field].ty;
-        let mut fcx = detached(cx, module, &names);
-        fcx.owner = Some(d);
-        fcx.fn_name = format!("{qual}.{}", r.name);
-        let h = fcx.expr_coerce(e, fty, Want::Move);
-        let throws = std::mem::take(&mut fcx.f.uncaught);
-        let r = &mut cx.adt_mut(d).redefined[k];
-        r.init = Some(h);
-        r.throws = throws;
-    }
-    cx.display_params = saved;
 }
 
 /// Check a module-level constant (on first use or in declaration order).

@@ -28,7 +28,7 @@ pub(super) fn global_done(cx: &mut Ctx, d: DefId, from: usize) {
 /// Check the own field defaults of type `d` (once), recording what each may throw.
 pub(crate) fn field_defaults(cx: &mut Ctx, d: DefId) {
     let from = cx.diags.len();
-    super::driver::check_field_defaults(cx, d);
+    super::field_inits::check_field_defaults(cx, d);
     if cx.diags.len() <= from {
         return;
     }
