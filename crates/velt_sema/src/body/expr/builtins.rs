@@ -500,6 +500,11 @@ impl FnCx<'_, '_> {
         let recv_param = c.params.remove(0);
         let mut slots = vec![None; c.slot_names.len()];
         self.cx.match_ty(recv_param.ty, recv.ty, &mut slots);
+        // `never` binds no parameter (`match_ty`), but the elements of a `never[]` (`[].pop()`) are.
+        let never = self.cx.ty.never;
+        if self.cx.ty.array_elem(recv.ty) == Some(never) {
+            slots.iter_mut().for_each(|s| *s = s.or(Some(never)));
+        }
         // A promise pushed to an array of a `Promise<T>` written without an error type is
         // stored into that site (`throws::promise_sites`).
         let pushed = self.stored_arg_site(&recv, name, args);

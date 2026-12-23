@@ -1,0 +1,239 @@
+//! Array literals whose elements' literal types TypeScript does not widen (#5562):
+//! `["ltr" as const, "rtl" as const]` is a `("ltr" | "rtl")[]`, and so is `[a, b]` of two values
+//! declared so (`body/expr/kept_elems.rs` tells which).
+//!
+//! TypeScript also lets such an array be used as a `string[]`, and lets anything be written to
+//! it once it is an `any`, both of which stop a Velt array of literal types. So an array
+//! literal is of the wide type (`string[]`) until the program needs the other: each one that
+//! could keep its literal types is noted ([`Ctx::note_kept_candidate`]), and so is each
+//! mismatch that literal types would solve ([`Ctx::ask_literals`]: `string` where a `Dir` is
+//! expected). When a check ends with errors and some of them ask, the program is checked once
+//! more with the array literals those values come from (`flow`) keeping their literal types
+//! ([`narrow`]). If that check has errors too, the first one's are reported, or
+//! those of them it still has ([`only_fewer`]). A program without errors is checked as if this were not
+//! here.
+
+use rustc_hash::FxHashSet;
+use velt_common::{Diagnostic, Diagnostics, Span};
+
+use crate::ctx::Ctx;
+use crate::hir::{LitValue, TyId};
+
+#[path = "kept_literals_flow.rs"]
+mod flow;
+
+/// How deep the types of a mismatch are compared.
+const MAX_DEPTH: u32 = 8;
+
+/// This round's state (module docs).
+#[derive(Clone, Default)]
+pub(crate) struct KeptLiterals {
+    /// The array literals that keep their literal types in this round, each with the literals
+    /// its element type has besides its elements' (`["ltr" as const]` used as a `Dir[]`).
+    narrowed: Vec<(Span, Vec<LitValue>)>,
+    /// The array literals of this round that could, with their elements' literals (none: not
+    /// known).
+    candidates: Vec<(Span, Vec<LitValue>)>,
+    asked: Vec<Ask>,
+}
+
+/// A mismatch that literal types would solve.
+#[derive(Clone)]
+struct Ask {
+    /// Where the value is, if the array literal is to be found from it.
+    at: Option<Span>,
+    /// The literal types expected of it (none: some, not known which).
+    literals: Vec<LitValue>,
+    /// They are expected inside its type: an array literal needs all of them, as an array
+    /// converts to no other.
+    inside: bool,
+}
+
+crate::units::codec::structs! {
+    KeptLiterals { narrowed, candidates, asked, }
+    Ask { at, literals, inside, }
+}
+
+impl Ctx<'_> {
+    /// Does the array literal at `span` keep its elements' literal types in this round?
+    pub(crate) fn keeps_literals(&self, span: Span) -> bool {
+        self.objects.kept_literals.at(span).is_some()
+    }
+
+    /// The literal types the array literal at `span` has besides its elements'.
+    pub(crate) fn kept_literals_with(&mut self, span: Span) -> Vec<TyId> {
+        let more = self.objects.kept_literals.at(span).cloned();
+        (more.into_iter().flatten())
+            .map(|v| self.lit_type(v))
+            .collect()
+    }
+
+    /// The array literal at `span` could keep the literal types `literals` of its elements.
+    pub(crate) fn note_kept_candidate(&mut self, span: Span, literals: Vec<LitValue>) {
+        let k = &mut self.objects.kept_literals;
+        k.candidates.push((span, literals));
+    }
+
+    /// The value at `at`, a `found`, does not convert to `expected`: noted if it would with the
+    /// literal types it comes from.
+    pub(crate) fn ask_literals(&mut self, expected: TyId, found: TyId, at: Span) {
+        let value = self.literals_wanted(expected, found, 0);
+        // A function's parameter the other way (`dirs.forEach(run)` with `run(d: Dir)`): the
+        // array is not in the value.
+        let traced = value.is_some();
+        let asked = value.or_else(|| self.literals_wanted(found, expected, 0));
+        if let Some((literals, depth)) = asked {
+            self.objects.kept_literals.asked.push(Ask {
+                at: traced.then_some(at),
+                literals,
+                inside: depth > 0,
+            });
+        }
+    }
+
+    /// The value at `at` is a key or meets a bound that only a literal type can.
+    pub(crate) fn ask_some_literal(&mut self, at: Span) {
+        self.objects.kept_literals.asked.push(Ask {
+            at: Some(at),
+            literals: vec![],
+            inside: false,
+        });
+    }
+
+    /// Where `want` has literal types and `have`, a type of the same form, their base type: the
+    /// literals, and how deep they are.
+    fn literals_wanted(
+        &mut self,
+        want: TyId,
+        have: TyId,
+        depth: u32,
+    ) -> Option<(Vec<LitValue>, u32)> {
+        if want == have || depth > MAX_DEPTH {
+            return None;
+        }
+        let have = self.ty.core(have).unwrap_or(have);
+        let want = self.ty.core(want).unwrap_or(want);
+        if let Some(ls) = self.literals_of(want) {
+            // A number literal is an integer's or a float's; `number[]` holds either.
+            let base = self.widened(want);
+            let same = base == have || (self.ty.is_numeric(base) && self.ty.is_numeric(have));
+            return same.then_some((ls, depth));
+        }
+        let parts = |cx: &mut Self, t: TyId| match cx.kept_fields(t) {
+            Some(fields) => fields,
+            None => crate::types::contents(cx.ty.kind(t)),
+        };
+        let (w, h) = (parts(self, want), parts(self, have));
+        if w.len() != h.len() {
+            return None;
+        }
+        (w.into_iter().zip(h)).find_map(|(w, h)| self.literals_wanted(w, h, depth + 1))
+    }
+
+    /// The types of an object type's fields, by name.
+    fn kept_fields(&self, t: TyId) -> Option<Vec<TyId>> {
+        let crate::hir::TyKind::Adt(d, args) = self.ty.kind(t) else {
+            return None;
+        };
+        let a = self.adt(*d)?;
+        if !args.is_empty() || a.kind == crate::hir::AdtKind::Class {
+            return None;
+        }
+        let mut fields: Vec<(&str, TyId)> =
+            a.fields.iter().map(|f| (f.name.as_str(), f.ty)).collect();
+        fields.sort();
+        Some(fields.into_iter().map(|(_, t)| t).collect())
+    }
+
+    /// The values of literal type `t`, or of a union of literal types.
+    pub(crate) fn literals_of(&mut self, t: TyId) -> Option<Vec<LitValue>> {
+        let members = self.union_members(t).unwrap_or_else(|| vec![t]);
+        members.into_iter().map(|m| self.lit_value(m)).collect()
+    }
+}
+
+impl KeptLiterals {
+    fn at(&self, span: Span) -> Option<&Vec<LitValue>> {
+        self.narrowed
+            .iter()
+            .find(|(s, _)| *s == span)
+            .map(|(_, l)| l)
+    }
+}
+
+/// The array literals the next check keeps the literal types of (module docs), when this one
+/// ended with errors: those the values of the mismatches come from, whose literals are among
+/// the ones expected. `None` when no error asks, or this check has kept some already.
+pub(crate) fn narrow(cx: &mut Ctx) -> Option<Vec<(Span, Vec<LitValue>)>> {
+    let k = std::mem::take(&mut cx.objects.kept_literals);
+    if !k.narrowed.is_empty() || k.asked.is_empty() || k.candidates.is_empty() {
+        return None;
+    }
+    let flow = flow::Flow::of(cx);
+    let mut out: Vec<(Span, Vec<LitValue>)> = vec![];
+    for ask in &k.asked {
+        let fits = |ls: &[LitValue]| {
+            ask.literals.is_empty() || ls.iter().all(|l| ask.literals.contains(l))
+        };
+        // Whether each is a copy of what is asked for (`[...dirs, "up" as const]`), whose own
+        // type need not be the one expected.
+        let from = ask.at.map_or_else(Vec::new, |at| flow.sources(at));
+        let mut found: Vec<(Span, bool)> = vec![];
+        for (s, _) in k.candidates.iter().filter(|(_, ls)| fits(ls)) {
+            let holds = |f: &&(Span, bool)| flow::inside(*s, f.0);
+            if let Some((part, copied)) = from.iter().filter(holds).min_by_key(|f| f.1) {
+                found.push((*s, *copied || flow.copied(*s, *part)));
+            }
+        }
+        if found.is_empty() && !ask.literals.is_empty() {
+            // It comes from one in a way the walk does not follow.
+            let all = (k.candidates.iter()).filter(|(_, ls)| !ls.is_empty() && fits(ls));
+            found = all.map(|(s, _)| (*s, false)).collect();
+        }
+        for (s, copied) in found {
+            let at = match out.iter().position(|(x, _)| *x == s) {
+                Some(i) => i,
+                None => {
+                    out.push((s, vec![]));
+                    out.len() - 1
+                }
+            };
+            for l in ask.literals.iter().filter(|_| ask.inside && !copied) {
+                if !out[at].1.contains(l) {
+                    out[at].1.push(l.clone());
+                }
+            }
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// Of a program that has errors both without kept literal types (`before`) and `with` them: is
+/// each of the second's among the first's? Then those are reported, which leaves out the ones
+/// the literal types solved; else the first's.
+pub(crate) fn only_fewer(before: &[Diagnostic], with: &[Diagnostic]) -> bool {
+    let key = |d: &Diagnostic| {
+        let at = d.labels.first().map(|l| l.span);
+        (d.message.clone(), d.notes.clone(), at)
+    };
+    let known: FxHashSet<_> = before.iter().map(key).collect();
+    with.iter()
+        .filter(|d| d.is_error())
+        .all(|d| known.contains(&key(d)))
+}
+
+/// The diagnostics to report ([`only_fewer`]).
+pub(crate) fn reported(before: Diagnostics, with: Diagnostics) -> Diagnostics {
+    match only_fewer(&before, &with) {
+        true => with,
+        false => before,
+    }
+}
+
+/// Start a round with the array literals that keep their literal types.
+pub(crate) fn assume(cx: &mut Ctx, narrowed: &[(Span, Vec<LitValue>)]) {
+    cx.objects.kept_literals = KeptLiterals {
+        narrowed: narrowed.to_vec(),
+        ..KeptLiterals::default()
+    };
+}

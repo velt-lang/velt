@@ -182,6 +182,11 @@ const KNOWN: &[(&str, Kind)] = &[
     // for `fn_type_decided_rest` above; without them it is known in the first (#2602). The VIR
     // is the same.
     ("golden/lang/lock_walk_budget_finds.velt", Kind::Rounds),
+    // Callbacks passed through `any` to functions whose parameters are function types written
+    // without `throws`, one of them returning a promise: with variables, what a conversion's
+    // closure throws is solved in one more check (#2602). One round however many such callbacks
+    // there are (4 against 3 with 1, 5, 20 and 40 of them). The VIR is the same.
+    ("golden/lang/any_callback_params.velt", Kind::Rounds),
 ];
 
 /// Where the VIR starts in what [`vir`] returns for a program that builds.
