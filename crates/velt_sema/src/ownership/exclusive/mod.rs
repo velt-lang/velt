@@ -49,11 +49,14 @@ mod elems_stay;
 mod groups;
 pub(crate) mod intrinsic_code;
 mod iteration;
+mod keeps;
+mod keeps_types;
 mod let_borrow;
 mod may_dispose;
 pub(super) use may_dispose::Disposes;
 mod method_setter;
 mod overlap;
+mod reads;
 mod runs_code;
 pub(crate) use runs_code::code_written;
 mod share_value_reads;
@@ -109,6 +112,7 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
     let stores = stores::param_stores(cx);
     let replaced = overlap::Replaced::of(cx, &stores);
     let disposes = Disposes::default();
+    let written = runs_code::borrowed_code_written(cx);
     let value_params = {
         let cx = &*cx;
         // In a check by units, std's code the program has (`lazy_std::walks`, made ready by
@@ -173,6 +177,7 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
             stores: &stores,
             replaced: &replaced,
             disposes: &disposes,
+            written: &written,
             soft: &soft,
             param_groups: &groups,
             errors: vec![],
@@ -280,6 +285,8 @@ struct Checker<'a, 'm> {
     replaced: &'a overlap::Replaced,
     /// Which types' drops may run code (`may_dispose`).
     disposes: &'a Disposes,
+    /// What code that changes what it only borrows may write (`overlap::share_written`).
+    written: &'a runs_code::CodeWritten,
     /// The declared params that may be the same value, each with the first ([`alias_groups`]).
     param_groups: &'a FxHashMap<LocalId, LocalId>,
     /// The function's soft moves (`FnInfo::soft_moves`).
@@ -400,6 +407,8 @@ impl Checker<'_, '_> {
             usize::from(held.is_some()),
             false,
         );
+        let first = usize::from(held.is_some());
+        overlap::share_written(&col, callee, new_of, args, &mut uses, first, self.written);
         if overlap::call_runs_code(self.cx, self.stores, callee, new_of, args) {
             let first = usize::from(held.is_some());
             overlap::share_overlapping(&col, args, &mut uses, first, self.replaced);
