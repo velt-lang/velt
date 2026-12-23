@@ -34,6 +34,10 @@
 //! - **Ternary** → `ExprKind::If`. Statement `if` without braces is a one-statement block.
 
 mod added_bodies;
+mod any_branches;
+mod any_cases;
+pub(crate) mod any_fallback;
+mod any_loops;
 mod any_take;
 mod arrow_scans;
 mod assign_ends;
@@ -562,6 +566,8 @@ pub(crate) struct FnCx<'a, 'm> {
     pub forward: forward_trials::Trials,
     /// Locals declared from integer literals and their uses (`literal_locals`).
     pub literal: literal_locals::LiteralLocals,
+    /// The uses of an `any` that remembers a type (`any_fallback`).
+    pub any_uses: any_fallback::AnyUses,
     /// The span of the JSX element whose template may be its string (`expr/jsx/list_fold.rs`),
     /// and whether it was.
     pub jsx_list_fold: Option<Span>,
@@ -617,6 +623,7 @@ pub(crate) struct FnCx<'a, 'm> {
 
 impl<'a, 'm> FnCx<'a, 'm> {
     pub fn new(cx: &'a mut Ctx<'m>, module: usize, env: TyEnv, frame: Frame) -> Self {
+        let any_uses = any_fallback::AnyUses::of(cx, module);
         FnCx {
             cx,
             module,
@@ -725,6 +732,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             field_retag: false,
             view_receiver: false,
             literal: Default::default(),
+            any_uses,
             jsx_list_fold: None,
             jsx_list_folded: false,
             jsx_list_trial: false,
