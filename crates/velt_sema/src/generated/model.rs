@@ -448,8 +448,10 @@ impl Builder {
                     }
                 }
                 if kind == AdtKind::Class {
-                    let subs = subclasses(cx, d, args).into_iter();
-                    m.subclasses.extend(subs.map(|t| self.id(t)));
+                    for t in subclasses(cx, d, args) {
+                        let id = self.id(t);
+                        m.subclasses.push(id);
+                    }
                 }
             }
             DefInfo::Enum(e) if e.is_union => {
