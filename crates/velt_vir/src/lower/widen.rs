@@ -241,7 +241,12 @@ impl FnLower<'_, '_> {
         let any = self.cx.any_ty();
         let mut classes = vec![];
         self.error_classes(to, &mut classes);
-        if classes.is_empty() {
+        // What a proxy's trap throws may be any value (`throw "text"`): as the member of its type.
+        let mut values = vec![];
+        if self.cx.hir.proxy_field_errors {
+            self.error_values(to, &mut values);
+        }
+        if classes.is_empty() && values.is_empty() {
             self.uncaught_error(v, any);
             return unit();
         }
@@ -266,9 +271,35 @@ impl FnLower<'_, '_> {
             self.goto(join);
             self.switch_to(no);
         }
+        for t in values {
+            let hit = self.any_holds_own(&Place::local(src), any, t);
+            let (yes, no) = (self.new_block(), self.new_block());
+            self.branch(hit, yes, no);
+            self.switch_to(yes);
+            let v = self.any_unbox(&Place::local(src), any, t);
+            let w = self.widen_error(v, t, to);
+            self.assign(Place::local(dst), Rvalue::Use(w));
+            self.goto(join);
+            self.switch_to(no);
+        }
         self.uncaught_error(Operand::Copy(Place::local(src)), any);
         self.switch_to(join);
         Operand::Copy(Place::local(dst))
+    }
+
+    /// The strings, numbers and booleans error type `t` holds: itself, or its union's members.
+    fn error_values(&mut self, t: TyId, out: &mut Vec<TyId>) {
+        if self.cx.is_union(t) {
+            for k in 0..self.union_len(t) {
+                let m = self.cx.variant_tys(t, k)[0];
+                self.error_values(m, out);
+            }
+        } else if matches!(
+            self.cx.kind(t),
+            TyKind::Str | TyKind::Bool | TyKind::Int(_) | TyKind::Float(_)
+        ) {
+            out.push(t);
+        }
     }
 
     /// The classes error type `t` holds: itself, or its union's members.

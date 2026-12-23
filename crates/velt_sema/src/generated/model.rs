@@ -7,6 +7,7 @@ use rustc_hash::FxHashMap;
 use velt_common::Span;
 
 use super::fnv::Fnv128;
+use super::quote::json_quote;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, DefId, LitValue, Nothing, TyId, TyKind};
@@ -354,6 +355,9 @@ impl Builder {
             };
             m.qualified_name = cx.adt(d).map(|a| a.qual_name.clone()).unwrap_or_default();
             m.args = args.iter().map(|t| self.id(*t)).collect();
+            // A record with string keys may be a view of a proxy the program makes.
+            let strings = name == "Record" && args.first() == Some(&cx.ty.str_);
+            m.may_be_proxy = strings && cx.program_constructs_proxies();
             if name == "Set" {
                 m.private_field = std_private_field(cx, d).unwrap_or_default();
             }
@@ -777,24 +781,4 @@ impl Model {
         }
         order
     }
-}
-
-/// `s` as a JSON string (also a JavaScript string literal): what `JSON.stringify(s)` writes.
-fn json_quote(s: &str) -> String {
-    let mut out = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
 }
