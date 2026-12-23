@@ -575,6 +575,8 @@ struct FnLower<'c, 'h> {
     /// While the `finally` blocks of early-exit edges are lowered, the scopes each edge has left
     /// (`lo..hi`, drops.rs `run_finally`): none of them encloses the block's code.
     finally_left: Vec<(usize, usize)>,
+    /// How many exits that carry a value or an error were emitted (drops.rs `emit_exit`).
+    carrying_exits: u32,
     /// The held bases of the assignment target being formed, by the address of their HIR
     /// expression (index_order.rs `target_base`).
     held_targets: Vec<(usize, Operand)>,
