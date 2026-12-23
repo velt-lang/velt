@@ -248,7 +248,7 @@ impl<'h> Cx<'h> {
 
     /// Sema's anonymous def with exactly these (concrete) fields, if lowering sees one.
     fn concrete_anon(&self, key: &[(String, TyId, bool, bool)]) -> Option<DefId> {
-        self.hir.anon_shapes.get(key).copied()
+        self.hir.anon_shapes().get(key).copied()
     }
 
     /// Does `t` mention a type parameter?
@@ -281,11 +281,12 @@ impl<'h> Cx<'h> {
     /// reduces every one an instantiation reaches, except for a generic function value at other
     /// type arguments than its function's: an error, never a guessed layout.
     fn reduce_op(&mut self, op: TyId) -> TyId {
-        if let Some(&r) = self.hir.type_ops.get(&op) {
+        if let Some(&r) = self.hir.type_ops().get(&op) {
             return r;
         }
         if self.anon.ops.is_none() {
-            let keys: Vec<(TyId, TyId)> = self.hir.type_ops.iter().map(|(k, v)| (*k, *v)).collect();
+            let keys: Vec<(TyId, TyId)> =
+                self.hir.type_ops().all().map(|(k, v)| (*k, *v)).collect();
             let mut by_canon = FxHashMap::default();
             for (k, v) in keys {
                 let TyKind::Op(o, args) = self.kind(k) else {

@@ -36,10 +36,11 @@ impl FnCx<'_, '_> {
             }
             // A function declared to return `any`, or an arrow typed by its context to return
             // `any` or `unknown` (sigx's `WatchCallback` returns `any`), returns `undefined` at
-            // its end, as in TypeScript; a function declared `unknown` must return (TS2355).
+            // its end, as in TypeScript; a function declared `unknown` must have a `return`
+            // (TS2355), then its end gives `undefined` too.
             let dynamic = match self.cx.dynamic(ret) {
                 Some(crate::any::Dynamic::Any) => true,
-                Some(crate::any::Dynamic::Unknown) => from_context,
+                Some(crate::any::Dynamic::Unknown) => from_context || self.f.has_return,
                 _ => false,
             };
             if dynamic {
@@ -75,7 +76,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `undefined` as a `ret`, which takes it in a member or is dynamic, at `end`.
-    fn undefined_as(&mut self, ret: hir::TyId, end: Span) -> hir::Expr {
+    pub(super) fn undefined_as(&mut self, ret: hir::TyId, end: Span) -> hir::Expr {
         let undefined = ast::Expr {
             id: ast::NodeId(u32::MAX),
             kind: ast::ExprKind::Lit(ast::Lit::Undefined),

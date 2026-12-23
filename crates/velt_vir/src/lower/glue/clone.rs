@@ -357,7 +357,7 @@ impl FnLower<'_, '_> {
             return;
         }
         let name = format!("{MAP}.rehashCopied");
-        let found = self.cx.hir.defs.iter().position(|x| match x {
+        let found = self.cx.hir.all_defs().iter().position(|x| match x {
             hir::Def::Fn(f) => f.name == name && f.self_ty.is_some(),
             _ => false,
         });

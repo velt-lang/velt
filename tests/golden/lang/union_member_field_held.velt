@@ -1,0 +1,134 @@
+// check: no leaks
+// A field read of a union value asserted to a member, `(v as Pt).n`, where another member holds a
+// class instance that has the field: the instance's own field, or `undefined` where its class has
+// none and the read can be that.
+interface Loud {
+  cry(): string;
+}
+
+interface Pt {
+  n: number;
+}
+
+class Both implements Loud {
+  n = 4;
+
+  cry(): string {
+    return "both";
+  }
+}
+
+class Loudest extends Both {
+  extra = 1;
+}
+
+class Mute implements Loud {
+  cry(): string {
+    return "";
+  }
+}
+
+class Late extends Mute {
+  n = 9;
+  tags = ["a"];
+}
+
+const all: (Loud | Pt)[] = [new Both(), { n: 1 }, new Loudest(), new Late()];
+for (const v of all) {
+  console.log((v as Pt).n, (v as Pt).n > 3 ? "big" : "small", -(v as Pt).n);
+}
+
+let i = 0;
+console.log((all[i++] as Pt).n, (all[i++] as Pt).n, i);
+
+let calls = 0;
+
+function make(k: number): Loud | Pt {
+  calls++;
+  return k % 2 === 0 ? new Late() : { n: k };
+}
+
+console.log((make(2) as Pt).n, (make(3) as Pt).n, calls);
+const byName = new Map<string, Loud | Pt>([["late", new Late()]]);
+console.log((byName.get("late") as Pt).n);
+
+interface Tagged {
+  tags: string[];
+}
+
+const late = new Late();
+const tagged: (Loud | Tagged)[] = [late, { tags: [] }];
+for (const t of tagged) {
+  (t as Tagged).tags.push("b");
+}
+console.log(late.tags, (tagged[1] as Tagged).tags);
+
+interface Named {
+  n: number;
+  name?: string;
+}
+
+const named: (Loud | Named)[] = [new Both(), { n: 1 }, { n: 2, name: "two" }];
+for (const v of named) {
+  console.log((v as Named).name, (v as Named).name === undefined, (v as Named).n);
+}
+
+const some: (Loud | Pt)[] = [new Mute(), new Both()];
+for (const v of some) {
+  console.log((v as Pt).n === undefined, (v as Pt).n ?? "none", (v as Pt).n ? "yes" : "no");
+}
+
+class Base {
+  k = 1;
+}
+
+class Sub extends Base {
+  n = 3;
+}
+
+const bases: (Base | Pt)[] = [new Sub(), { n: 2 }];
+console.log(bases.map((b) => (b as Pt).n));
+
+// The one object, not a copy of it: also where the read's type adds `undefined` or `null`.
+class Box implements Loud {
+  inner: { a: number } = { a: 1 };
+  maybe: { a: number } | null = { a: 2 };
+  readonly twice: number;
+
+  constructor(n: number) {
+    this.twice = n * 2;
+  }
+
+  get n(): number {
+    return this.twice + this.inner.a;
+  }
+
+  cry(): string {
+    return "box";
+  }
+}
+
+interface Parts {
+  inner?: { a: number };
+  maybe: { a: number } | null;
+}
+
+const box = new Box(5);
+const parts: (Loud | Parts)[] = [box, { maybe: null }];
+const inner = (parts[0] as Parts).inner;
+if (inner) {
+  inner.a = 10;
+}
+const maybe = (parts[0] as Parts).maybe;
+if (maybe) {
+  maybe.a = 20;
+}
+console.log(box.inner, box.maybe, inner === box.inner, (parts[1] as Parts).inner);
+
+// A getter's value, and a field of a type the read's type includes.
+interface Wide {
+  n: number | string;
+}
+
+const wide: (Loud | Wide)[] = [box, { n: "text" }, new Both()];
+console.log(wide.map((w) => typeof (w as Wide).n), (wide[0] as Wide).n);

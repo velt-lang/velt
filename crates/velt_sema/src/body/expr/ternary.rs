@@ -23,6 +23,8 @@ impl FnCx<'_, '_> {
         let (when_true, when_false) = self.narrowing(cond);
         let c = self.cond(cond);
         let exp = exp.or_else(|| self.nothings_conditional_ty(then, els));
+        let exp =
+            exp.or_else(|| self.differing_branches(then, els, [&when_true, &when_false], span));
         let outer = exp;
         // The branch a condition constant while compiling never takes (`dead_code.rs`).
         let known = crate::body::dead_code::const_bool(cond);
@@ -159,6 +161,13 @@ impl FnCx<'_, '_> {
             (true, _) => t.ty,
             (_, true) => f.ty,
             _ => return (t, f, None),
+        };
+        // An overloaded function's result, which remembers its type, beside a value of another.
+        let any = match self.cx.ty.overload_first(any) {
+            Some(first) if ![t.ty, f.ty].iter().all(|&a| a == any || a == first) => {
+                self.cx.ty.without_fallbacks(any, false)
+            }
+            _ => any,
         };
         if t.ty == f.ty {
             return (t, f, Some(any));

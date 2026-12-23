@@ -96,7 +96,9 @@ impl Ctx<'_> {
             let (d, core, own) = self.new_recursive_union(a, &args, nothing);
             first.get_or_insert(d);
             self.remember_recursive(a, &args, own);
+            self.type_level.expanded.recursions += 1;
             let body = self.alias_body(a, args.clone(), span);
+            self.type_level.expanded.recursions -= 1;
             if again.is_some() {
                 break (d, core, body);
             }
