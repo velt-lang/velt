@@ -456,13 +456,14 @@ pub(crate) fn check(cx: &mut Ctx) {
             }
         }
     }
-    view_spreads::copies_seen_through_views(
-        cx,
-        (&copies, &mut flagged),
-        &view_casts,
-        &mut viewed,
-        (&generic, &views),
-    );
+    let uses = view_spreads::Uses {
+        casts: &view_casts,
+        generic: &generic,
+        writes: &writes,
+        looks: &looks,
+        views: &views,
+    };
+    view_spreads::copies_seen_through_views(cx, (&copies, &mut flagged), &mut viewed, &uses);
     if !viewed.is_empty() {
         let done = crate::object_views::convert_to_views(cx, &viewed);
         view_casts.extend(view_spreads::made(cx, &viewed, &done));
@@ -475,7 +476,6 @@ pub(crate) fn check(cx: &mut Ctx) {
             }
         }
     }
-    // The object literals copies were spread into, where the program looks at one.
     // A spread whose literal declares a field the copy left out (read there, it shows the copy).
     for (ci, c) in copies.iter().enumerate() {
         if let (false, Some((at, field))) = (flagged[ci], &spread_over[ci]) {

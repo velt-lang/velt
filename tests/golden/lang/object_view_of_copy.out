@@ -1,5 +1,7 @@
 { height: 5, deep: 1 }
-{ height: 5, deep: 1 } 5
-6 6 {"height":6,"deep":1} height,deep
-{ height: 7, deep: 1 } 7 {"height":7,"deep":1} height,deep
-{ height: 8, deep: 1 } 8 1
+7 1
+{"height":6,"deep":2} height,deep
+{ height: 9, deep: 3 } 9
+{ height: 8, deep: 2 }
+{ height: 8, deep: 2 }
+{ height: 6, deep: 2 }

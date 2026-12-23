@@ -12,12 +12,12 @@
 //! A spread in generic code doesn't read a view's keys yet (#4711): one of a type a cast makes a
 //! view of is refused.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::{Diagnostic, Span};
 
 use super::derived::{self, derived_targets, SpreadInto};
-use super::{look_words, related, Copy, Dynamic, Seen};
+use super::{look_words, related, Copy, Dynamic, Seen, Write};
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
 use crate::object_views::Why;
@@ -144,41 +144,79 @@ pub(super) fn check(
     );
 }
 
-/// Can a copy be made a view?
-type MakesView<'a> = &'a dyn Fn(&Ctx, &Copy) -> bool;
+/// What the program does with the objects of a copy ([`copies_seen_through_views`]).
+pub(super) struct Uses<'a> {
+    pub casts: &'a [ViewCast],
+    /// The spreads in generic code (`Spreads::generic`).
+    pub generic: &'a [(TyId, Span)],
+    pub writes: &'a [Write],
+    pub looks: &'a Dynamic<'a>,
+    /// Can a copy be made a view?
+    pub views: &'a dyn Fn(&Ctx, &Copy) -> bool,
+}
 
 /// Adds to `viewed` the copies that left fields out and whose objects a view sees as another type,
-/// also through further copies, of those nothing found yet (`flagged`) that can be views (`views`).
-/// One stays a copy where the program spreads its type in generic code or converts it to a record,
-/// which is refused of a view.
+/// also through further copies, of those nothing found yet (`flagged`) that can be views, where the
+/// program shows an object of a type a view has: it shows what the copy lacks, also where nothing
+/// uses the copy's source again (`Copy::fresh`). One stays a copy where the program spreads its
+/// type in generic code or converts it to a record, which is refused of a view, or writes a field
+/// its object lacks, which only the copy has room for (#5788).
 pub(super) fn copies_seen_through_views<'c>(
     cx: &mut Ctx,
     (copies, flagged): (&'c [Copy], &mut [bool]),
-    casts: &[ViewCast],
     viewed: &mut Vec<(&'c Copy, Why)>,
-    (generic, views): (&[(TyId, Span)], MakesView),
+    uses: &Uses,
 ) {
-    let mut seen: Vec<TyId> = (casts.iter().map(|v| v.from))
-        .chain(viewed.iter().map(|v| v.0.from))
+    let casts = uses.casts.iter().map(|v| (v.from, v.to));
+    let all: Vec<(TyId, TyId)> = casts
+        .chain(viewed.iter().map(|v| (v.0.from, v.0.to)))
         .collect();
+    let seen_as: Vec<TyId> = all.iter().map(|v| v.1).collect();
+    if copies.is_empty() || !seen_as.iter().any(|&t| shown(cx, t, uses.looks)) {
+        return;
+    }
+    let mut from: Vec<TyId> = all.iter().map(|v| v.0).collect();
     let mut at = 0;
-    while at < seen.len() {
-        let t = seen[at];
+    while at < from.len() {
+        let t = from[at];
         at += 1;
         for (ci, c) in copies.iter().enumerate() {
-            let known = flagged[ci] || c.fresh || !views(cx, c);
+            let known = flagged[ci] || !(uses.views)(cx, c);
             if known || !related(cx, c.to, t) || derived::lost_fields(cx, c).is_empty() {
                 continue;
             }
-            let copied = generic.iter().any(|g| related(cx, g.0, c.to))
+            let copied = uses.generic.iter().any(|g| related(cx, g.0, c.to))
                 || (copies.iter()).any(|r| r.record && related(cx, r.from, c.to));
-            if !copied {
+            if !copied && !writes_lacking(cx, c, &seen_as, uses.writes) {
                 flagged[ci] = true;
                 viewed.push((c, Why::Viewed));
-                seen.push(c.from);
+                from.push(c.from);
             }
         }
     }
+}
+
+/// Does the program print, serialize, list the keys of or convert to a dynamic type a value that
+/// may hold a `t`?
+fn shown(cx: &mut Ctx, t: TyId, looks: &Dynamic) -> bool {
+    (looks.seen.iter()).any(|&(x, _, how)| {
+        !matches!(
+            how,
+            Seen::Spread(_) | Seen::Identity | Seen::Key | Seen::FromDynamic
+        ) && looks.holds(cx, x, t)
+    })
+}
+
+/// Does the program write a field that the source of `c` lacks, of the copy's type, of a type a
+/// view sees it as (`seen_as`) or through `any`?
+fn writes_lacking(cx: &mut Ctx, c: &Copy, seen_as: &[TyId], writes: &[Write]) -> bool {
+    writes.iter().any(|w| {
+        let of = |cx: &mut Ctx, t: TyId| {
+            related(cx, t, c.to) || seen_as.iter().any(|&s| related(cx, t, s))
+        };
+        w.name.is_empty() && w.ty.is_none_or(|t| of(cx, t))
+            || !w.name.is_empty() && !names(cx, c.from, &w.name) && w.ty.is_none_or(|t| of(cx, t))
+    })
 }
 
 /// The views the conversions `viewed` were made, of those `done`.
@@ -264,6 +302,18 @@ fn fields_below(cx: &Ctx, d: DefId, out: &mut Vec<String>) {
     }
 }
 
+/// The names of object type `t`'s own fields, sorted.
+fn field_names(cx: &Ctx, t: TyId) -> Vec<String> {
+    let TyKind::Adt(d, _) = *cx.ty.kind(t) else {
+        return vec![];
+    };
+    let mut names: Vec<String> = (cx.adt(d).into_iter())
+        .flat_map(|a| a.fields.iter().map(|f| f.name.clone()))
+        .collect();
+    names.sort_unstable();
+    names
+}
+
 /// Does type `t` name field `f`?
 fn names(cx: &mut Ctx, t: TyId, f: &str) -> bool {
     (cx.declared_presence(t, f)).is_some_and(|p| p != crate::symbols::Presence::No)
@@ -277,18 +327,30 @@ fn lose_through(cx: &mut Ctx, casts: &mut [ViewCast], copied: &[Copy]) {
         before.push(ViewCast::of_copy(cx, c));
     }
     every_field(cx, &mut before[casts.len()..]);
+    // Per conversion, those into its source type. Related types have the same field names.
+    let mut by_names: FxHashMap<Vec<String>, Vec<usize>> = FxHashMap::default();
+    for (j, v) in before.iter().enumerate() {
+        by_names.entry(field_names(cx, v.to)).or_default().push(j);
+    }
+    let into: Vec<Vec<usize>> = (before.iter().enumerate())
+        .map(|(i, v)| {
+            let same = by_names.get(&field_names(cx, v.from));
+            (same.into_iter().flatten().copied())
+                .filter(|&j| i != j && related(cx, v.from, before[j].to))
+                .collect()
+        })
+        .collect();
     loop {
         let mut changed = false;
-        for i in 0..before.len() {
-            for j in 0..before.len() {
-                if i == j || before[i].lost.is_none() || !related(cx, before[i].from, before[j].to)
-                {
-                    continue;
+        for (i, js) in into.iter().enumerate() {
+            for &j in js {
+                if before[i].lost.is_none() {
+                    break;
                 }
                 let Some(more) = before[j].lost.clone() else {
                     before[i].lost = None;
                     changed = true;
-                    continue;
+                    break;
                 };
                 for f in more {
                     let to = before[i].to;

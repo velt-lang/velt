@@ -11,14 +11,47 @@ const small = {
 const m = small;
 const st = m;
 console.log(st);
-console.log(m, small.height);
-small.height = 6;
-console.log(st.height, m.height, JSON.stringify(m), Object.keys(m).join());
 set(st, 7);
-console.log(small, m.height, JSON.stringify(st), Object.keys(st).join());
-const ms = [
-    small
+console.log(small.height, made.a);
+function make() {
+    return {
+        height: 6,
+        deep: 2
+    };
+}
+function narrow() {
+    return make();
+}
+const from = narrow();
+console.log(JSON.stringify(from), Object.keys(from).join());
+class Holder {
+    m;
+    constructor(o){
+        this.m = o;
+    }
+    get style() {
+        return this.m;
+    }
+}
+const holder = new Holder({
+    height: 1,
+    deep: 3
+});
+holder.style.height = 9;
+console.log(holder.style, holder.m.height);
+const list = [
+    make(),
+    make()
 ];
-const first = ms[0];
-set(first, 8);
-console.log(first, small.height, made.a);
+for (const one of list){
+    const s = one;
+    s.height = 8;
+    console.log(s);
+}
+async function later() {
+    return make();
+}
+later().then((one)=>{
+    const s = one;
+    console.log(s);
+});
