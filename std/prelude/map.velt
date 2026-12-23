@@ -95,7 +95,7 @@ export class Map<K, V> implements ReadonlySetLike<K> {
    * the map shares their keys and values, like JS. `new Map(iterable)` also takes any iterable
    * of pairs (a generator, another map), which the compiler collects into an array first.
    */
-  constructor(entries: [K, V][] = []) {
+  constructor(entries: readonly (readonly [K, V])[] = []) {
     for (const [k, v] of entries) {
       this.set(k, v);
     }

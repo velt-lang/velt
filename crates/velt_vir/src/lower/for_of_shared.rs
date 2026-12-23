@@ -106,7 +106,8 @@ impl FnLower<'_, '_> {
         // program with proxies, whose traps a field access in the body may run.
         let mut bare = elems_stay && !consume && !is_view && !self.cx.has_proxies();
         // An `Atomic` is used where it is, not in a copy (atomic_held.rs).
-        let in_place = !consume && !is_view && self.atomics_stay(elem, body);
+        let stays = self.atomics_stay(elem, body) || self.std_keeps_atomics(elem);
+        let in_place = !consume && !is_view && stays;
         bare |= in_place;
         let s = match bare {
             true => Operand::Copy(ep.clone()),
