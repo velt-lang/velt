@@ -230,6 +230,7 @@ impl<'m> Ctx<'m> {
             reported_captures: vec![],
             reported_mutations: vec![],
             in_shared: vec![],
+            texts_written: vec![],
             crossing_callbacks: vec![],
             ide: None,
             recovered: FxHashMap::default(),

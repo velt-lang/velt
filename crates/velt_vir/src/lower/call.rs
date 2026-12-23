@@ -124,6 +124,8 @@ impl FnLower<'_, '_> {
         let f = self.cx.fn_def(def);
         let modes: Vec<PassMode> = f.params[pre.len()..].iter().map(|p| p.mode).collect();
         let (ret, throws) = self.cx.call_sig(f);
+        let lent = self.frozen_shares_lent(args, &modes);
+        let args = lent.as_deref().unwrap_or(args);
         // Frozen counted arguments and counted tables go to an instance that never counts them.
         let tables = self.table_mask(f, &modes, args, pre.len());
         let frozen = self.frozen_mask(&modes, args, pre.len()) | tables;

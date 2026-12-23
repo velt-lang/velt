@@ -12,6 +12,9 @@ use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{self, ExprKind as H, PatKind as P, TyId, UseMode};
 use crate::literals::{display_lit, lit_matches};
 
+/// A property, the literal written for it, which no member of the union has, and where.
+type WrongLiteral = (ast::Ident, ast::SignedLit, Span);
+
 impl FnCx<'_, '_> {
     /// `obj.prop` on a union value whose (possible) members all have field `prop`: a match on
     /// the member reading the field; its type is the union of the fields' types (a literal
@@ -339,29 +342,7 @@ impl FnCx<'_, '_> {
                     || self.cx.iface_member(*m).is_some()
             })
             .collect();
-        let mut cands = objects.clone();
-        let mut wrong = None;
-        for p in props {
-            let ast::ObjectProp::KeyValue(k, v) = p else {
-                continue;
-            };
-            let Some(l) = literal_of(v) else {
-                continue;
-            };
-            let lit_field = |cx: &mut crate::ctx::Ctx, m: TyId| {
-                cx.member_field_ty(m, &k.name).and_then(|t| cx.lit_value(t))
-            };
-            if !objects.iter().any(|m| lit_field(self.cx, *m).is_some()) {
-                continue;
-            }
-            cands.retain(|m| match self.cx.member_field_ty(*m, &k.name) {
-                Some(t) => self.cx.lit_value(t).is_none_or(|x| lit_matches(&x, &l)),
-                None => false,
-            });
-            if cands.is_empty() && wrong.is_none() {
-                wrong = Some((k.clone(), l, v.span));
-            }
-        }
+        let (mut cands, wrong) = self.left_by_literals(props, &objects);
         // A generic union at `T = any` / `unknown` (`T | Mod<T>`, which TypeScript reads as
         // that `any`) takes a literal of no member's shape as that member's (`{ a: 1 }`), also
         // one whose discriminant no member has (`{ kind: "no" }` of an `Ok | unknown`).
@@ -413,22 +394,118 @@ impl FnCx<'_, '_> {
                 ast::ObjectProp::Spread(_) | ast::ObjectProp::Method(_) => None,
             })
             .collect();
-        let mut exact: Vec<TyId> = cands
+        let holders = self.holders(props, &cands, &names);
+        let exact: Vec<TyId> = cands
             .into_iter()
             .filter(|m| {
                 self.field_names(*m)
                     .is_some_and(|fs| same_names(&fs, &names))
             })
             .collect();
-        // Beside a dynamic member, a struct member takes only a literal its fields can hold
-        // (`{ default: "s" }` of a `Mod<number> | unknown` is the `unknown`'s).
-        if dynamic.is_some() {
-            exact.retain(|m| self.literal_fields_fit(props, *m));
+        // A member takes only a literal its fields can hold: `{ w: null }` is the second's of
+        // `{ w?: number[] } | { w: string | null; g?: number }`, and `{ default: "s" }` of a
+        // `Mod<number> | unknown` is the `unknown`'s.
+        let mut fit = vec![];
+        for &m in &exact {
+            if self.literal_fields_fit(props, m) {
+                fit.push(m);
+            }
         }
-        if exact.len() == 1 {
-            return Ok(Some(exact[0]));
+        if let &[one] = &fit[..] {
+            return Ok(Some(one));
         }
-        Ok(self.only_record_member(u).or(dynamic))
+        if let Some(other) = self.only_record_member(u).or(dynamic) {
+            return Ok(Some(other));
+        }
+        Ok(match (&holders[..], &exact[..]) {
+            (&[one], _) => Some(one),
+            // For its message: which field cannot hold its value.
+            (&[], &[one]) => Some(one),
+            _ => None,
+        })
+    }
+
+    /// Those of `cands` that can hold a literal of `props`, named `names`: they have them all, for
+    /// such values, and their others are optional (`{ f: "s" }` for `{ f?: string | number; k?:
+    /// number }`).
+    fn holders(&mut self, props: &[ast::ObjectProp], cands: &[TyId], names: &[&str]) -> Vec<TyId> {
+        // What a spread adds is not known here.
+        if names.len() != props.len() {
+            return vec![];
+        }
+        let mut out = vec![];
+        for &m in cands {
+            if self.can_have_just(m, names) && self.literal_fields_fit(props, m) {
+                out.push(m);
+            }
+        }
+        out
+    }
+
+    /// Has type `m` members of all these names, and no other that must be there?
+    fn can_have_just(&self, m: TyId, names: &[&str]) -> bool {
+        let field = |f: &crate::defs::FieldInfo| (f.name.clone(), f.optional);
+        let (fields, methods): (Vec<(String, bool)>, Vec<String>) =
+            match self.cx.iface_member(m).and_then(|(d, _)| self.cx.iface(d)) {
+                Some(i) => (
+                    i.fields
+                        .iter()
+                        .map(|f| (f.name.clone(), f.optional))
+                        .collect(),
+                    i.methods.iter().map(|m| m.name.clone()).collect(),
+                ),
+                None => match self.adt_of(m).and_then(|(d, _)| self.cx.adt(d)) {
+                    Some(a) => (a.fields.iter().map(field).collect(), vec![]),
+                    None => return false,
+                },
+            };
+        let named = |n: &String| names.contains(&n.as_str());
+        (names.iter()).all(|n| fields.iter().any(|f| f.0 == *n) || methods.iter().any(|m| m == n))
+            && fields.iter().all(|f| f.1 || named(&f.0))
+            && methods.iter().all(named)
+    }
+
+    /// The members of `objects` the literals among `props` leave (`kind: "circle"`), and the first
+    /// one no member has.
+    fn left_by_literals(
+        &mut self,
+        props: &[ast::ObjectProp],
+        objects: &[TyId],
+    ) -> (Vec<TyId>, Option<WrongLiteral>) {
+        let mut cands = objects.to_vec();
+        let mut wrong = None;
+        for p in props {
+            let ast::ObjectProp::KeyValue(k, v) = p else {
+                continue;
+            };
+            let Some(l) = literal_of(v) else {
+                continue;
+            };
+            let lit_field = |cx: &mut crate::ctx::Ctx, m: TyId| {
+                cx.member_field_ty(m, &k.name).and_then(|t| cx.lit_value(t))
+            };
+            if !objects.iter().any(|m| lit_field(self.cx, *m).is_some()) {
+                continue;
+            }
+            cands.retain(|m| match self.cx.member_field_ty(*m, &k.name) {
+                Some(t) => self.cx.lit_value(t).is_none_or(|x| lit_matches(&x, &l)),
+                None => false,
+            });
+            if cands.is_empty() && wrong.is_none() {
+                wrong = Some((k.clone(), l, v.span));
+            }
+        }
+        (cands, wrong)
+    }
+
+    /// The members of union `u` that the literals among `props` leave.
+    pub(super) fn members_left_by_literals(
+        &mut self,
+        props: &[ast::ObjectProp],
+        u: TyId,
+    ) -> Vec<TyId> {
+        let members = self.cx.union_members(u).unwrap_or_default();
+        self.left_by_literals(props, &members).0
     }
 
     /// Do the fields of member `m` hold the values of `props`: literals (`"s"`, `1`, `true`,

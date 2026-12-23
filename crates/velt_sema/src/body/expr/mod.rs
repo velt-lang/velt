@@ -102,6 +102,7 @@ mod dynamic_discriminants;
 mod dynamic_enum;
 mod dynamic_fill;
 pub(crate) mod dynamic_fn_views;
+mod dynamic_in;
 mod dynamic_member;
 mod dynamic_members;
 mod dynamic_narrow;
@@ -111,6 +112,7 @@ mod dynamic_rmw;
 mod dynamic_whole;
 mod dynamic_write;
 mod dynamic_write_views;
+mod elem_from_any;
 mod element_store;
 mod element_value;
 mod env_globals;
@@ -214,6 +216,7 @@ mod literal_types;
 mod literal_union_cast;
 mod literal_union_compare;
 mod logical_stmt;
+mod logical_write;
 mod matching;
 mod math_minmax;
 mod maybe_undefined;
@@ -250,6 +253,7 @@ pub(crate) mod object_keys;
 mod object_method;
 mod object_own;
 mod object_prototypes;
+mod object_test;
 mod object_text;
 mod object_view_cast;
 mod operator_assign;
@@ -349,6 +353,7 @@ mod uninferred;
 mod union_array_view;
 mod union_coerce;
 mod union_compound;
+mod union_context;
 mod union_iface;
 mod union_text;
 mod union_view;
@@ -537,7 +542,7 @@ impl FnCx<'_, '_> {
                 type_args,
                 args,
                 optional,
-            } if self.this_fn_call_site(callee, type_args, *optional) => {
+            } if self.this_fn_call_site(callee, type_args, args, *optional) => {
                 // `o?.a.m?.(x)`: a `?.` link below the callee's object short-circuits the whole
                 // call (chain.rs); the callee's own (`o?.m?.(x)`) is this_fn_call.rs's.
                 if *optional {

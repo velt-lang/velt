@@ -34,6 +34,10 @@ const KNOWN: &[(&str, Kind)] = &[
     ),
     // The same VIR, found a round later: #5593.
     ("golden/lang/any_call_in_typed_closure.velt", Kind::Rounds),
+    // What the `async` arrow rejects with grows the set of a `Promise<number>` in a union, which
+    // no variable stands for: the check with variables finds it and hands it to one without
+    // (`FnSites::fallback`), a round later. The same VIR.
+    ("golden/lang/any_call_union_result_arg.velt", Kind::Rounds),
     // The two object types whose `next` is read through `any` are met in the other order, so
     // the arms of that read are too. The same types, tests and output (#2602).
     (
@@ -172,6 +176,22 @@ const KNOWN: &[(&str, Kind)] = &[
     (
         "golden/lang/fn_array_throws.velt",
         Kind::Vir("spreadAsync::{closure#4} env"),
+    ),
+    // Closures in object and array arguments are `() => number`, written without `throws`, and one
+    // of them calls `reduce`, which can throw a `TypeError`: with variables only that one's type
+    // holds it; without them the others' types do too, so there are more layouts (#2602; the
+    // output is the same).
+    (
+        "golden/lang/closure_in_literal_argument.velt",
+        Kind::Vir("fns::{closure#2} env"),
+    ),
+    // An `any` cast to an interface whose generic method takes an object of arms
+    // (`match<R>(arms: Arms<T, R>)`), one of which throws: without variables, the types of some
+    // of the arms' literals are there twice, so their layouts and glue are too (#2602; the output
+    // is the same).
+    (
+        "golden/lang/any_to_iface_generic_method.velt",
+        Kind::Vir("Result<Option<string>, std/prelude/errors::TypeError>::Ok"),
     ),
     // A class field `f: (() => Promise<i64>) | null` written without `throws`, given async
     // closures (#2438): with variables, what they reject with is solved in a second check, as

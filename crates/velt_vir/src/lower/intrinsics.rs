@@ -379,6 +379,12 @@ impl FnLower<'_, '_> {
                 unit()
             }
             (I::Panic, [a]) => {
+                // A union or enum no member of which an `any` holds: caught as an `AnyTo`'s is.
+                if let hir::ExprKind::Lit(hir::Lit::Str(s)) = &a.kind {
+                    if hir::failed_conversion(s).is_some_and(|m| self.throw_type_error(m)) {
+                        return unit();
+                    }
+                }
                 // A literal message shows a symbol key as Node does (`panic_lit`).
                 let v = match &a.kind {
                     hir::ExprKind::Lit(hir::Lit::Str(s)) => self.panic_lit(s),
@@ -494,13 +500,16 @@ impl FnLower<'_, '_> {
             (I::IsExactClass, [a]) => self.exact_class_test(a),
             (I::HoldsNull, [a]) => {
                 let t = self.sub(a.ty);
-                let holds = matches!(self.cx.kind(t), hir::TyKind::Option(..));
-                Operand::Const(crate::vir::Const::Bool(holds), Ty::Bool)
+                Operand::Const(crate::vir::Const::Bool(self.holds_nothing(t)), Ty::Bool)
             }
             (I::NullAs, []) => {
                 let t = self.sub(ty);
                 if matches!(self.cx.kind(t), hir::TyKind::Option(..)) {
                     return self.none_value(t);
+                }
+                if self.holds_nothing(t) {
+                    let view = self.null_view();
+                    return self.own_value(view, t);
                 }
                 // Behind a `HoldsNull` test that is false here: never runs.
                 self.panic_msg("ICE: null as a type without null");
@@ -546,6 +555,7 @@ impl FnLower<'_, '_> {
                 Operand::Const(crate::vir::Const::Bool(b), Ty::Bool)
             }
             (I::AnyTo, [a]) => self.any_to(a, ty),
+            (I::AnyTo, [a, kept]) if super::any_number::is_true(kept) => self.any_to_kept(a, ty),
             (I::AnyTo, [a, text]) => {
                 let text = match &text.kind {
                     hir::ExprKind::Lit(hir::Lit::Str(s)) => s.clone(),
@@ -568,7 +578,8 @@ impl FnLower<'_, '_> {
             }
             (I::AnySet, [o, k, v]) => self.any_set(o, k, v, false),
             (I::AnySetIndex, [o, i, v]) => self.any_set(o, i, v, true),
-            (I::AnyHas, [o, k]) => self.any_has(o, k),
+            (I::AnyHas, [o, k]) => self.any_has(o, k, None),
+            (I::AnyHas, [o, k, kind]) => self.any_has(o, k, Some(kind)),
             (I::AnyDelete, [o, k]) => self.any_delete(o, k),
             (I::AnyPromise, [x]) => self.any_promise(x, ty),
             (I::AnyIsPromise, [x]) => self.any_is_promise(x),

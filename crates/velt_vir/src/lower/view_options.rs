@@ -11,6 +11,12 @@ use super::FnLower;
 use crate::vir::{BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
+    /// `Intrinsic::HoldsNull` of `t`: is `t` a `T | null`, or a type whose values may be a view
+    /// of a nothing (`null!`), which a `T | null` holds as its own?
+    pub(super) fn holds_nothing(&mut self, t: TyId) -> bool {
+        matches!(self.cx.kind(t), TyKind::Option(..)) || self.holds_view(t)
+    }
+
     /// Is `t` a pointer type that may hold a view, whose options this file keeps view-free?
     fn view_option_payload(&mut self, t: TyId) -> bool {
         self.holds_view(t) && self.cx.ty(t) == Ty::Ptr
@@ -131,20 +137,21 @@ impl FnLower<'_, '_> {
             return false;
         }
         let t = self.sub(arg.ty);
-        // A class instance or an object type (sema's `may_hold_nothing`), never a union, whose
-        // members may hold a nothing of their own.
+        // A class instance, an object type or an interface (sema's `may_hold_nothing`), never a
+        // union, whose members may hold a nothing of their own.
         let plain = match self.cx.kind(t) {
             TyKind::Adt(d, _) => matches!(
                 self.cx.hir.def(d),
                 hir::Def::Adt(a) if matches!(a.kind, hir::AdtKind::Class | hir::AdtKind::Anon)
             ),
+            TyKind::Dyn(..) => true,
             _ => false,
         };
-        plain && !self.cx.is_dynamic(t) && !self.holds_view(t)
+        plain && !self.cx.is_dynamic(t) && !self.holds_view(t) && !self.iface_holds_view(t)
     }
 
     /// A new view of `null`, tagged (any_view.rs `any_nothing_view`).
-    fn null_view(&mut self) -> Operand {
+    pub(super) fn null_view(&mut self) -> Operand {
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let p = Place::local(self.temp(avt));
