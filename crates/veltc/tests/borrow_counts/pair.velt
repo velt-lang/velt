@@ -1,0 +1,12 @@
+// The literals of a conditional an array pattern takes apart are tuples (#5569).
+function pair(c: boolean, a: number, b: number): number {
+  const [x, y] = c ? [a, b] : [b, a];
+  return x * 2 + y;
+}
+function swap(c: boolean, a: number, b: number): number {
+  let x = a,
+    y = b;
+  [x, y] = c ? [y, x] : [x, y];
+  return x * 2 + y;
+}
+console.log(pair(true, 1, 2), swap(false, 1, 2));

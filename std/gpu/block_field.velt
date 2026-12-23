@@ -1,0 +1,10 @@
+// velt/gpu (internal): one value of a uniform block.
+
+import type { GpuParam } from "velt/gpu/param";
+
+/** One value of a uniform block. */
+export struct GpuBlockField {
+  param: GpuParam;
+  /** In bytes, from the start of the block. */
+  offset: i64;
+}

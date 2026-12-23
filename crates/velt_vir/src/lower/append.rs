@@ -291,11 +291,13 @@ impl FnLower<'_, '_> {
                 locals: true,
                 only: Some(*id),
                 memory: false,
+                converts: false,
             },
             _ => Later {
                 locals: false,
                 only: None,
                 memory: true,
+                converts: false,
             },
         };
         let values: Vec<_> = rest

@@ -222,6 +222,11 @@ not a reason for another round.
   `crates/xtask/src/queue_checks.rs`) make them end about when the golden shards do. On macOS the unit tests are a job of their own
   (`unit tests`; `UNIT_APART` there), because building them doubles the build. Each test and golden shard runs the goldens and tests the change adds or edits first
   (`VELT_CHANGED_TESTS`, `crates/xtask/src/changed_first.rs`), and stops when one fails.
+- A pull request that selects every test of `veltc` (a change to a compiler crate or std) runs its
+  tests the same way on Linux: one build, then the shards of `crates/xtask/src/pr_shards.rs`
+  (`tests / shard <i>/<n>`), and a `steps` job for the doctests, `velt fmt`, std-lint and the changed
+  tests under load. In the one `test` job, which a smaller change keeps, they took 57 to 109
+  minutes. A failed shard stops nothing: the author sees every failure.
 - `ci.yml`'s scheduled run checks the whole gate on Windows and macOS once a day (without the
   WebAssembly goldens, which the nightly's `wasm-goldens` runs there), and opens or updates the
   issue "main fails on <OS>" when that fails or doesn't finish in its jobs' time limits, with the
@@ -304,7 +309,7 @@ not a reason for another round.
   `throws/`, the test or its programs (`pr-site-vars` in ci.yml, 4 shards of about 16
   minutes; the paths in pr-plan's step `site_vars`): a change there broke programs outside
   the sample on 12-15 to 12-17 (#5337). A pull request that selects every golden runs them in the queue's
-  Linux shards instead of the one `golden` job (`pr-golden`, crates/xtask/src/pr_golden.rs:
+  Linux shards instead of the one `golden` job (`pr-golden`, crates/xtask/src/pr_shards.rs:
   goldens, WebAssembly goldens and the whole comparison together ran past the job's 210 minutes,
   #4672), the comparison of every golden in three shards of its own (`--part identity`). The queue's `--full` plan knows no changes, and until 2026-11-23 it ran
   all of it whenever that code changed anywhere in the train, which a train of ten pull requests
@@ -366,7 +371,11 @@ scheduled run that passed on that OS, which is where to bisect. The scripts are 
   has no passing `ci` check of its own (label it `ci:approved` at approval and wait for the run):
   on 2026-12-07 five trains failed on breaks that the PRs' own checks select (lang goldens,
   velt_rt's documented ABI test), because none of those PRs had run them. `--no-pr-ci` skips
-  that check, for emergencies only. Its record (branch,
+  that check, for emergencies only. Before it pushes, the merged tree must pass
+  `scripts/tree-check.sh`: what PRs that pass alone can break together, which `queue-plan` checks
+  again in the run's first minute. That is the size of every Rust file (50 lines over the limit
+  are allowed here, and named), and a `FORMAT` number (the version of what a cache keeps) that two
+  PRs raised to the same value. Its record (branch,
   base, each PR's head, the run id) goes in `$VELT_TRAINS_DIR` (default `~/.velt-trains`). Set
   `VELT_TRAIN_SSH` to build the merge on another machine where checking out the tree is slow.
 - `train-land.sh <train>` lands a green train: it squash-merges the PRs in order (admin: the full

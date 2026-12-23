@@ -263,7 +263,9 @@ impl FnLower<'_, '_> {
         };
         let v =
             (self.move_payload(inner, &p, &payload, pty, mode)).unwrap_or(Operand::Copy(payload));
-        self.unwrapped_view(v, pty, oty)
+        let taken = mode == UseMode::Move
+            && part_root(inner).is_some_and(|id| self.info[id.0 as usize].droppable);
+        self.unwrapped_view(v, pty, oty, taken)
     }
 
     /// Sema unwraps a narrowed local directly (nothing can change it unseen) and a narrowed

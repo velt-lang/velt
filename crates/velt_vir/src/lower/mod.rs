@@ -52,6 +52,7 @@ mod any_known_source;
 mod any_length;
 mod any_member;
 mod any_not_fn;
+mod any_nullish;
 mod any_number;
 mod any_object_fill;
 mod any_own;
@@ -63,6 +64,7 @@ mod any_reflect;
 mod any_rest;
 mod any_set;
 mod any_set_site;
+mod any_subclass;
 mod any_threw;
 mod any_to_record;
 mod any_try_set;
@@ -273,6 +275,7 @@ mod tuple_view;
 mod type_kinds;
 #[cfg(test)]
 pub(crate) use type_kinds::keeps_queries;
+mod ty_memo;
 mod type_spelling;
 mod type_tests;
 mod types;
@@ -597,6 +600,8 @@ struct FnLower<'c, 'h> {
     element: Option<loop_element::Element>,
     /// In `Glue::AnyUnbox`, the address of its memo's word (any_memo.velt), shared with callees.
     any_memo: Option<vir::Local>,
+    /// In `Glue::AnyItemsFit`, the address of its note of the value it looks into (any_fits.rs).
+    items_up: Option<vir::Local>,
     /// The cleanup pads of this function (cleanup.rs).
     pads: cleanup::Pads,
     /// The operands of the expressions being lowered that are known not to diverge, by the
