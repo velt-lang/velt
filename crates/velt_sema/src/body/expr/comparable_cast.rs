@@ -51,6 +51,9 @@ impl FnCx<'_, '_> {
         if !viewable || self.cx.ty.has_error(h.ty) || (!record && self.struct_value(h.ty)) {
             return Err(h);
         }
+        if self.is_generator(h.ty) {
+            return Err(h);
+        }
         if !record && !self.objects_overlap(h.ty, core, span, 0) {
             return Err(h);
         }
@@ -67,6 +70,15 @@ impl FnCx<'_, '_> {
             false => self.note_view(from, core, span),
         }
         Ok(view)
+    }
+
+    /// Is `t` a generator? It is an `Iterator` of its own element and error types only, by the
+    /// implementation its class has, so a view of one as another is none: one that throws isn't
+    /// an `Iterator<T>`, also in a program with proxies.
+    fn is_generator(&self, t: TyId) -> bool {
+        let t = self.cx.ty.core(t).unwrap_or(t);
+        let of = [self.cx.generator_class(), self.cx.async_generator_class()];
+        matches!(self.cx.ty.kind(t), TyKind::Adt(d, _) if of.contains(&Some(*d)))
     }
 
     /// Is `t` a declared `struct`, or that one or `null` / `undefined`?
@@ -151,7 +163,7 @@ impl FnCx<'_, '_> {
         exp: TyId,
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
-        if self.struct_value(h.ty) {
+        if self.struct_value(h.ty) || self.is_generator(h.ty) {
             return Err(h);
         }
         let core = self.cx.ty.core(exp).unwrap_or(exp);
@@ -416,6 +428,12 @@ impl FnCx<'_, '_> {
             let b = s.cx.brand_base(t).unwrap_or(t);
             s.cx.widened(b)
         };
+        // Two literal types share no value: `{ kind: "some" }` is no `{ kind: "none" }`.
+        if let (TyKind::Literal(x), TyKind::Literal(y)) = (self.cx.ty.kind(a), self.cx.ty.kind(b)) {
+            if x != y {
+                return false;
+            }
+        }
         let (x, y) = (base(self, a), base(self, b));
         if x != y && self.cx.ty.is_numeric(x) && self.cx.ty.is_numeric(y) {
             return false;

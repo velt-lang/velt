@@ -1,0 +1,13 @@
+// velt/gpu (internal): a field of a struct a `@gpu` function takes.
+
+import type { GpuType } from "velt/gpu/type";
+
+/** A field of a struct in the graphics card's memory. */
+export struct GpuField {
+  name: string;
+  type: GpuType;
+  /** Where it lies in the graphics card's layout, in bytes. */
+  offset: i64;
+  /** Where it lies in Velt's memory. */
+  memoryOffset: i64;
+}

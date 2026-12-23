@@ -1,0 +1,30 @@
+// A callback grows a second param that is the array it walks (#5472). A program of its own: an array of a type that another
+// reference may change protects every array of that type.
+const grow = (q: string[]): void => {
+  for (let i = 0; i < 40; i++) {
+    q.push("a text long enough for the heap " + i);
+  }
+};
+
+function f(b: string[], c: string[]): string {
+  let t = "";
+  b.forEach((x) => {
+    grow(c);
+    t += x.slice(-6);
+  });
+  return t;
+}
+
+function further(b: string[], c: string[]): string {
+  return f(b, c);
+}
+
+function main(): void {
+  const a: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    a.push("a text long enough for the heap " + i);
+  }
+  console.log(further(a, a), a.length);
+}
+
+main();
