@@ -137,3 +137,64 @@ const plain = rows();
 const count = (): number => plain.length;
 plain[1][0] = count();
 console.log(plain);
+
+// Class objects that nothing else refers to.
+class Item {
+  s: string;
+  n = 0;
+  pos: Pos = new Pos();
+  constructor(s: string) {
+    this.s = s;
+  }
+}
+
+class Pos {
+  x = 1;
+}
+
+const items = (): Item[] => [new Item("a"), new Item("b"), new Item("c")];
+const text = (xs: Item[]) => xs.map((x) => `${x.s}${x.n}${x.pos.x}`).join(" ");
+
+const left = items();
+left[2].s = left.pop()!.s + "!";
+console.log(text(left));
+const mirrored = items();
+mirrored[0].s = (mirrored.reverse(), "v");
+console.log(text(mirrored));
+const queue = items();
+const drop = (): number => {
+  queue.shift();
+  return 7;
+};
+queue[0].n = drop();
+queue[1].n += drop();
+queue[0].s += `${drop()}`;
+console.log(text(queue));
+const places = items();
+places[2].pos.x = (places.pop(), 5);
+places[0].pos.x = (places.reverse(), 6);
+console.log(text(places));
+const table: Item[][] = [items(), [new Item("z")]];
+table[0][0].s = (table.reverse(), "g");
+table[1][1].s = (table.pop(), "gone");
+console.log(table.map(text).join(" | "));
+const links: [number, Item][] = [
+  [1, new Item("p")],
+  [2, new Item("q")],
+];
+links[0][1].s = (links.reverse(), "r");
+console.log(links.map(([k, x]) => k + x.s).join(" "));
+
+class Shop {
+  list: Item[] = items();
+  sell(): string {
+    return this.list.splice(0, 1)[0].s;
+  }
+  run(): string {
+    this.list[0].s = this.sell() + "2";
+    this.list[1].s = this.sell() + "3";
+    return text(this.list);
+  }
+}
+
+console.log(new Shop().run());

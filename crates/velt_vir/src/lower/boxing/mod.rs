@@ -255,24 +255,32 @@ impl Boxing {
 
     pub(super) fn initial(hir: &hir::Program) -> Boxing {
         let mut recursive = recursive_objects(hir);
-        // A generic counted type (a generic interface adapter): every instance of it.
+        // A class whose dispose hook may keep `this` is counted: its drop gives the hook a
+        // reference of its own (glue/dispose_keeps.rs).
+        let mut roots = super::type_kinds::keeping_roots(hir);
+        let mut boxes = FxHashSet::default();
         for &t in &hir.counted_objects {
-            if let TyKind::Adt(d, args) = hir.types.kind(t) {
-                if args
-                    .iter()
-                    .any(|a| matches!(hir.types.kind(*a), TyKind::Param(_)))
+            match hir.types.kind(t) {
+                // One an assignment holds while its array moves it (sema's `replaced_holders`).
+                TyKind::Adt(d, _) if matches!(hir.def(*d), hir::Def::Adt(a) if a.kind == AdtKind::Class) =>
+                {
+                    roots.insert(hir_class_root(hir, *d));
+                    continue;
+                }
+                // A generic counted type (a generic interface adapter): every instance of it.
+                TyKind::Adt(d, args)
+                    if (args.iter()).any(|a| matches!(hir.types.kind(*a), TyKind::Param(_))) =>
                 {
                     recursive.insert(*d);
                 }
+                _ => {}
             }
+            boxes.insert(t);
         }
-        // A class whose dispose hook may keep `this` is counted: its drop gives the hook a
-        // reference of its own (glue/dispose_keeps.rs).
-        let roots = super::type_kinds::keeping_roots(hir);
         Boxing {
             any_call_keys: hir.any_call_names.iter().cloned().collect(),
             recursive: recursive.into(),
-            boxes: hir.counted_objects.iter().copied().collect(),
+            boxes: boxes.into_iter().collect(),
             roots: roots.into(),
             ..Boxing::default()
         }

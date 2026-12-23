@@ -165,10 +165,11 @@ impl Program {
             Some((key, loose)) => fx.fields.contains(&key) || fx.loose.contains(&loose),
             None => fx.assigns.contains(&l.ty),
         };
-        if path.iter().any(direct) {
+        let held: Vec<Layer> = path.iter().filter(|l| !l.moved_only).copied().collect();
+        if held.iter().any(direct) {
             return true;
         }
-        for l in path.iter().filter(|l| l.generic) {
+        for l in held.iter().filter(|l| l.generic) {
             let assigns: Vec<TyId> = fx.assigns.iter().copied().collect();
             if assigns.into_iter().any(|a| self.instance(cx, l.ty, a, 0)) {
                 return true;
@@ -181,7 +182,7 @@ impl Program {
         if self.hits_any(cx, &fx.moved, frame, &elements) {
             return true;
         }
-        self.hits_any(cx, &fx.generic, frame, path)
+        self.hits_any(cx, &fx.generic, frame, &held)
     }
 
     /// Is one of `types`, of a function run with type arguments `frame`, the type of one of
