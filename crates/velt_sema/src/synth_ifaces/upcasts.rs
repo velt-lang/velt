@@ -356,7 +356,7 @@ impl Ctx<'_> {
     }
 
     /// Is `base` a base class of class type `t`?
-    fn is_base_class(&mut self, base: TyId, t: TyId) -> bool {
+    pub(crate) fn is_base_class(&mut self, base: TyId, t: TyId) -> bool {
         let mut cur = self.base_of(t);
         for _ in 0..64 {
             match cur {

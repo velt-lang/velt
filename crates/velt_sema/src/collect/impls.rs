@@ -18,13 +18,19 @@ use crate::defs::{Bound, IfaceMethod};
 use crate::hir::{DefId, ImplDef, TyId};
 use crate::iface_writes::SetterSrc;
 
-pub(super) fn build_impls(cx: &mut Ctx, from: super::Added) {
+/// `narrowed`: the entries of overrides with a narrower result (`narrow_overrides`) that wait
+/// for the implementations built here, as those of implementing methods do.
+pub(super) fn build_impls(
+    cx: &mut Ctx,
+    from: super::Added,
+    narrowed: Vec<super::covariant::Pending>,
+) {
     let adts: Vec<DefId> = (from.defs..cx.info.len() as u32)
         .map(DefId)
         .filter(|d| cx.adt(*d).is_some_and(|a| !a.implements.is_empty()))
         .collect();
     let mut getters = Getters::default();
-    let mut pending = vec![];
+    let mut pending = narrowed;
     for d in adts {
         let implements = cx.adt(d).expect("ICE: adt").implements.clone();
         for b in implements {
