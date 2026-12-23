@@ -1,8 +1,8 @@
 // A function passed through `any` to a parameter of a function type, in a program with a `Proxy`
 // whose `get` trap may throw (#5901). What the function throws goes to the caller, or into the
 // promise it returns, as in a program without a proxy. The function made for the parameter's type
-// was taken for one that throws only what the trap throws. That has an adapter of its own, which
-// no type that returns a promise has: `go` below read the result where an error is told from one.
+// was taken for one that throws only what the trap throws, and `go` below read its result in
+// another way than it was returned.
 // Node twin: any_call_fn_argument_with_trap.mjs.
 
 const p = new Proxy({} as any, {

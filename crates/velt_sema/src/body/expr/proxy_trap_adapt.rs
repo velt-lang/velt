@@ -73,20 +73,14 @@ impl FnCx<'_, '_> {
     /// `(a, b) => byRank(a, b)` passed as a comparator. Typed by what its body throws instead,
     /// so that its conversion to the expected type goes through the adapter
     /// ([`Self::adapt_trap_uncaught`]). Any other closure keeps the expected type's, and so does
-    /// one checked against a type `exp` written without `throws`, which takes the errors. So does
-    /// the one a conversion from `any` makes (`dynamic_as_fn`): what the function it calls throws
-    /// is not a trap's, though both may be an `any` (#5901).
+    /// one checked against a type `exp` written without `throws`, which takes the errors.
     pub(super) fn trap_only_closure(
         &mut self,
         declared: Option<TyId>,
         exp: Option<TyId>,
         frame: &Frame,
     ) -> bool {
-        let forwarding = self.dyn_fn.forwarding;
-        if declared != Some(self.cx.ty.never)
-            || forwarding
-            || exp.is_some_and(|t| self.cx.infers_any_error(t))
-        {
+        if declared != Some(self.cx.ty.never) || exp.is_some_and(|t| self.cx.infers_any_error(t)) {
             return false;
         }
         match self.body_error_now(frame) {
