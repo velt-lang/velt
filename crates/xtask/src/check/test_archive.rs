@@ -67,9 +67,40 @@ pub(super) fn source_args(
     args
 }
 
+/// Makes `tmp` in the target directory, `CARGO_TARGET_TMPDIR` of the integration tests: cargo does
+/// when it builds them, and an archive doesn't have it. A test that takes the directory for granted
+/// (crates/veltc/tests/packages.rs) passed only when one that makes it ran before.
+pub(super) fn make_tmp_dir(target: &Path, dry_run: bool) -> Result<(), String> {
+    let dir = target.join("tmp");
+    if dry_run {
+        return Ok(());
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_from_an_archive_has_the_tests_tmp_directory() {
+        let target = std::env::temp_dir().join(format!("velt-xtask-tmp-{}", std::process::id()));
+        make_tmp_dir(&target, true).unwrap();
+        assert!(!target.exists());
+        // Twice: a target directory that has it stays as it is.
+        make_tmp_dir(&target, false).unwrap();
+        std::fs::write(target.join("tmp/kept"), "").unwrap();
+        make_tmp_dir(&target, false).unwrap();
+        assert!(target.join("tmp/kept").is_file());
+        std::fs::remove_dir_all(&target).unwrap();
+        // Only a run from an archive needs it, and it does so before the tests start.
+        let check = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/check.rs");
+        let check = std::fs::read_to_string(check).unwrap();
+        let call = check
+            .find("test_archive::make_tmp_dir(")
+            .expect("check.rs calls it");
+        assert!(call < check.find("self.step(&name, &mut tests)").unwrap());
+    }
 
     #[test]
     fn an_archive_replaces_the_build_and_goes_into_the_checkout() {
