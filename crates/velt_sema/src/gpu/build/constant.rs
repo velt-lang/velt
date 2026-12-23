@@ -237,12 +237,14 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// A whole number `n` as a literal of `ty`, if it is one.
-    pub(super) fn whole_as(n: i128, ty: Ty) -> Option<Lit> {
+    /// The whole number `n` as a literal to compare with a `ty`: of that type, or of the other one
+    /// where it has no such number (`-1 < xs.length`).
+    pub(super) fn whole_beside(n: i128, ty: Ty) -> Option<Lit> {
+        let signed = || i32::try_from(n).ok().map(Lit::I32);
+        let unsigned = || u32::try_from(n).ok().map(Lit::U32);
         match ty {
-            Ty::I32 => i32::try_from(n).ok().map(Lit::I32),
-            Ty::U32 => u32::try_from(n).ok().map(Lit::U32),
-            _ => None,
+            Ty::I32 => signed().or_else(unsigned),
+            _ => unsigned().or_else(signed),
         }
     }
 }

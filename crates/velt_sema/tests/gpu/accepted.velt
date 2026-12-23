@@ -166,6 +166,7 @@ function bits(o: i32[], u: u32[], a: readonly i32[], b: readonly u32[], @index i
   o[k + 5] = (n as i32) * -3 - -7;
   o[k + 6] = (x === LOW || !(x > 5)) !== (n > 9) ? 1 : 0;
   o[k + 7] = NEG[0] + NEG[3];
+  o[k + 7] += (LOW < b.length ? 1 : 0) + (-1 as i32 >= b.length ? 2 : 0) + (3 > a.length ? 4 : 0);
   u[k] = (n << n) | (n >> 35);
   u[k + 1] = n >>> 1 ^ (n >>> n);
   u[k + 2] = BIG * n + BIG + 2;
@@ -201,6 +202,5 @@ function numbers(o: f32[], w: i32[], a: readonly f32[], by: f32, on: boolean, @i
     w[i * 4 + 3] = (x >= by) as i32;
   }
 }
-
 
 function main(): void {}
