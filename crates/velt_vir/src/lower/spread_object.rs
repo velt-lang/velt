@@ -340,7 +340,9 @@ impl FnLower<'_, '_> {
         let (oty, fields) = self.key_fields(object, key);
         let vty = self.sub(value.ty);
         let ftys = self.cx.adt_field_tys(oty);
-        if fields.iter().any(|(_, k)| ftys[*k as usize] != vty) {
+        // An object that may be a proxy too: the value is evaluated once, before the trap, whose
+        // error goes where the function's do.
+        if self.cx.proxiable(oty) || fields.iter().any(|(_, k)| ftys[*k as usize] != vty) {
             return self.key_write_checked(object, key, value, (oty, vty), &fields);
         }
         self.expr(key);
@@ -357,7 +359,11 @@ impl FnLower<'_, '_> {
                 ty: value.ty,
                 span: value.span,
             };
+            // The value's temporaries are dropped in this key's arm: the other arms never set
+            // them.
+            self.push_scope(ScopeKind::Temps);
             self.assign_expr(&field, value);
+            self.pop_scope();
             self.goto(join);
         }
         self.switch_to(join);
@@ -367,7 +373,9 @@ impl FnLower<'_, '_> {
     /// `object[key]` (or `object[key] = value`) where `object` is an open record at this
     /// instantiation (`T extends Record<string, V>`, `K extends keyof T`, #4734): its keys are
     /// no fixed list, so the access is the record's own, as `r[k]` is written: `[RECORD_GET]`
-    /// read as `T[K]` (`ty`), and `[RECORD_SET]` for a write. `None` for another object type.
+    /// read as `T[K]` (`ty`), and `[RECORD_SET]` for a write. A key of another type than the
+    /// record's (`k as keyof T`, a `string | number`; a number) is its string, the property it
+    /// names. `None` for another object type.
     fn key_record(
         &mut self,
         object: &hir::Expr,
@@ -383,7 +391,9 @@ impl FnLower<'_, '_> {
             None => velt_common::std_key!(record_get),
         };
         let (def, targs, ret) = self.record_method(oty, name)?;
-        let mut args = vec![object.clone(), key.clone()];
+        let kty = self.cx.fn_def(def).params[1].ty;
+        let kty = self.cx.subst(kty, &targs);
+        let mut args = vec![object.clone(), self.key_as(key, kty)];
         args.extend(value.cloned());
         let v = self.call_def(def, targs, vec![], &args);
         if value.is_some() || ret == want || self.dead() {
@@ -414,6 +424,23 @@ impl FnLower<'_, '_> {
         self.switch_to(yes);
         let payload = self.some_payload(&rp, ret);
         Some(self.own_value(Operand::Copy(payload), pty))
+    }
+
+    /// The key `key` as one of type `to`: itself, or its text where `to` is a `string` and the
+    /// key is of another type.
+    pub(super) fn key_as(&mut self, key: &hir::Expr, to: TyId) -> hir::Expr {
+        let from = self.sub(key.ty);
+        if from == to || !matches!(self.cx.kind(to), TyKind::Str) {
+            return key.clone();
+        }
+        hir::Expr {
+            kind: hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::ToString),
+                args: vec![key.clone()],
+            },
+            ty: to,
+            span: key.span,
+        }
     }
 
     /// The method `name` of the record type `rty` (its definition, its owner's arguments and
@@ -486,7 +513,11 @@ impl FnLower<'_, '_> {
                     ty: fi,
                     span: value.span,
                 };
+                // The object held for the trap is dropped in this key's arm: the other arms never
+                // set it.
+                self.push_scope(ScopeKind::Temps);
                 self.proxy_store(&place, oty, *k, &target, stored);
+                self.pop_scope();
                 self.goto(join);
                 continue;
             };
