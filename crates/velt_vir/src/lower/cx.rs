@@ -85,6 +85,11 @@ pub(super) struct Cx<'h> {
     /// This pass only finds the counted types (`lower_program`): functions leave out the work
     /// that finds none, the versions of their view loops (view_unswitch/mod.rs).
     pub(super) facts_only: bool,
+    /// The pass may leave out what only the program needs once it can't be the last
+    /// ([`Cx::sketches`]).
+    pub(super) may_sketch: bool,
+    /// The functions built as their calls alone since then (`VELT_LOWER_PROFILE`).
+    pub(super) sketched: usize,
     /// Record where the values of each type are made (boxing/cycles_sites.rs), for the cycle
     /// report of `VELT_DEBUG_COUNTED` and the `perf/cycle-capable` lint. The other facts the
     /// cycle analysis reads (closure environments by key, interface tables, generator states)
