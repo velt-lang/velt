@@ -109,7 +109,8 @@ impl FnLower<'_, '_> {
         };
         let (before, after) = (lit(before), lit(after));
         let fid = self.cx.func_for(h, vec![]);
-        let unit = self.cx.intern(TyKind::Unit);
+        // (What its signature gives; it only throws.)
+        let any = self.cx.any_ty();
         let args = vec![before, key.clone(), after];
         // The key is dropped on the error's way out.
         self.push_scope(ScopeKind::Block);
@@ -117,11 +118,11 @@ impl FnLower<'_, '_> {
             let str_ty = self.cx.intern(TyKind::Str);
             self.own_place(Place::local(made), str_ty);
         }
-        self.finish_call(Callee::Func(fid), args, unit, Some(te));
-        self.pop_scope();
+        self.finish_call(Callee::Func(fid), args, any, Some(te));
         if !self.dead() {
             self.terminate(Terminator::Unreachable);
         }
+        self.pop_scope();
         true
     }
 
