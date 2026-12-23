@@ -17,7 +17,7 @@ pub(super) fn on_pipeline_thread<T: Send>(
     sess: &mut Session,
     stage: impl FnOnce(&mut Session) -> Result<T, BuildError> + Send,
 ) -> Result<T, BuildError> {
-    let _batch = crate::build_cache::cache().map(|c| c.batch());
+    let _batch = crate::build_cache::batch();
     std::thread::scope(|s| {
         let parse_here =
             || velt_syntax::with_stack_of(PIPELINE_STACK_BYTES, || located(sess, stage));

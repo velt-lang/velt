@@ -216,3 +216,48 @@ fn a_queue_entry_and_a_train_note_clangs_objects_and_leave_sccaches_alone() {
     assert!(setup
         .contains("merge_group | workflow_dispatch) echo \"SCCACHE_GHA_RW_MODE=READ_ONLY\" ;;"));
 }
+
+/// `clang-objects.sh trim`: the objects compiled last stay, up to the limit, and nothing else in
+/// the cache is touched. The script needs GNU's `stat` and `xargs`, and runs on Linux only.
+#[cfg(target_os = "linux")]
+#[test]
+fn trimming_clangs_objects_deletes_the_oldest() {
+    let dir = std::env::temp_dir().join(format!("xtask-clang-trim-{}", std::process::id()));
+    let llvm = dir.join("target/velt-build-cache/v1/llvm");
+    let write = |path: &str, age: u64| {
+        let path = llvm.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(400_000).unwrap();
+        let when = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+        file.set_modified(when).unwrap();
+        path
+    };
+    // Named so that the order of the names is not the order of the times.
+    let object = |first: &str, age| write(&format!("large/{first}/{}", first.repeat(31)), age);
+    let oldest = object("bb", 4000);
+    let old = object("dd", 3000);
+    let newer = object("aa", 2000);
+    let newest = object("cc", 1000);
+    let pack = write("packs/0", 9000);
+    let script =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/actions/setup/clang-objects.sh");
+    let trim = |limit: &str| {
+        let out = std::process::Command::new("bash")
+            .arg(&script)
+            .args(["trim", limit])
+            .current_dir(&dir)
+            .env("RUNNER_TEMP", &dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert_eq!(trim("2"), "0 objects deleted, 4 kept\n");
+    assert_eq!(trim("1"), "2 objects deleted, 2 kept\n");
+    let left = [&oldest, &old, &newer, &newest, &pack].map(|p| p.exists());
+    assert_eq!(left, [false, false, true, true, true]);
+    assert_eq!(trim("0"), "2 objects deleted, 0 kept\n");
+    assert_eq!(trim("1"), "0 objects deleted, 0 kept\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

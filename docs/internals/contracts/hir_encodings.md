@@ -1549,7 +1549,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   union of keys. When those fields have different types, `T[K]` is their union: a read wraps
   the field in its member's variant, and a write evaluates the value once and stores the
   value's member into the field when it is the field's type, else stops the program with a
-  `TypeError` (docs/internals/design/deferred-types.md).
+  `TypeError` (docs/internals/design/deferred-types.md). Of a `Record` they are its `[RECORD_GET]`
+  and `[RECORD_SET]`, and a key of another type than the record's is its text first: `k as keyof T`
+  is a `string | number` there. Of an `any`, a union of strings and numbers names a member the
+  same way.
 - `g(...args)` with `args` of a type known only per instantiation, a type parameter bounded by
   an array or tuple type (`A extends unknown[]`) or a deferred type (`[S] extends [void] ? [] :
   [S]`), spread into a call's rest parameter of `U[]` with `U` dynamic (`unknown`, `any`)
