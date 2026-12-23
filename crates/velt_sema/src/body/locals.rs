@@ -2,6 +2,7 @@
 
 use velt_syntax::ast;
 
+use super::literal_facts::{scope_known, Known};
 use super::narrow::Fact;
 
 /// Per open scope: its non-null locals, union member facts and subclass facts (see
@@ -9,12 +10,12 @@ use super::narrow::Fact;
 pub(crate) type NarrowState = Vec<(
     Vec<LocalId>,
     Vec<(LocalId, Vec<u32>)>,
-    Vec<(LocalId, TyId)>,
+    Vec<(LocalId, Known)>,
     Vec<(LocalId, crate::hir::Nothing)>,
 )>;
 
-/// What a local is narrowed to: non-null, union members, a subclass.
-pub(crate) type Narrowing = (bool, Option<Vec<u32>>, Option<TyId>);
+/// What a local is narrowed to: non-null, union members, a subclass (or string literals).
+pub(crate) type Narrowing = (bool, Option<Vec<u32>>, Option<Known>);
 use super::{CaptureCx, FnCx, Frame, LocalKind, Scope};
 use crate::ctx::Item;
 use crate::hir::{LocalDef, LocalId, TyId};
@@ -37,18 +38,12 @@ fn frame_narrowing(f: &Frame, l: LocalId) -> Narrowing {
             .find(|(x, _)| *x == l)
             .map(|(_, vs)| vs.clone())
     });
-    (non_null, members, scope_class(&f.scopes, l))
+    (non_null, members, scope_known(&f.scopes, l).cloned())
 }
 
 /// The subclass local `l` is narrowed to in `scopes` (the innermost fact).
 fn scope_class(scopes: &[Scope], l: LocalId) -> Option<TyId> {
-    scopes.iter().rev().find_map(|s| {
-        s.classes
-            .iter()
-            .rev()
-            .find(|(x, _)| *x == l)
-            .map(|(_, t)| *t)
-    })
+    scope_known(scopes, l)?.class()
 }
 
 /// Capture `outer` into closure frame `f` with `outer`'s narrowing where the closure is created
@@ -410,6 +405,20 @@ impl FnCx<'_, '_> {
         None
     }
 
+    /// The type predicate of the arrow the visible `const` local `name` holds
+    /// (`Frame::predicate_consts`), looking through captures, without recording a use.
+    pub(super) fn peek_predicate_const(&self, name: &str) -> Option<(TyId, usize)> {
+        let frames = std::iter::once(&self.f).chain(self.outer.iter().rev());
+        for f in frames {
+            if let Some(l) = frame_lookup(f, name) {
+                if f.kinds[l.0 as usize] != super::LocalKind::Capture {
+                    return f.predicate_consts.get(&l).copied();
+                }
+            }
+        }
+        None
+    }
+
     /// The class of the value the visible `const` local `name` holds, when it was initialized
     /// with `new C(…)` (see `Frame::new_consts`), looking through captures, without recording a
     /// use.
@@ -514,13 +523,24 @@ impl FnCx<'_, '_> {
                 };
                 self.innermost_scope().members.push((*l, vs));
             }
-            Fact::Class(l, t) => self.innermost_scope().classes.push((*l, *t)),
+            Fact::Class(l, t) => self.innermost_scope().classes.push((*l, Known::As(*t))),
+            Fact::Literals(l, vs) => {
+                let known = Known::Literals(self.still_literals(*l, vs));
+                self.innermost_scope().classes.push((*l, known));
+            }
         }
     }
 
     /// The subclass a local is narrowed to here by `instanceof` (`None`: not narrowed).
     pub fn narrowed_class(&self, l: LocalId) -> Option<TyId> {
         scope_class(&self.f.scopes, l)
+    }
+
+    /// What the visible local `name` is narrowed to where it is declared or captured
+    /// (`narrowed_class`), without recording a use.
+    pub(super) fn peek_known(&self, name: &str) -> Option<Known> {
+        let (f, l) = self.peek_local(name)?;
+        scope_known(&f.scopes, l).cloned()
     }
 
     /// Records that `l` holds only the union variants `vs` from here to the end of the scope.
@@ -627,7 +647,7 @@ impl FnCx<'_, '_> {
             .classes
             .iter()
             .filter(|(l, _)| outer(l))
-            .map(|(l, t)| Fact::Class(*l, *t));
+            .map(|(l, k)| k.fact(*l));
         narrowed
             .chain(excluded)
             .chain(members)
@@ -665,7 +685,7 @@ impl FnCx<'_, '_> {
             }
             if let Some(t) = class {
                 if !root.classes.iter().any(|(l, _)| *l == c.inner) {
-                    root.classes.push((c.inner, *t));
+                    root.classes.push((c.inner, t.clone()));
                 }
             }
         }

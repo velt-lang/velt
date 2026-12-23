@@ -81,6 +81,7 @@ pub(crate) mod kept_literals;
 mod key_narrow;
 mod late_consts;
 pub(crate) mod lazy_std;
+pub(crate) mod literal_facts;
 pub(crate) mod literal_hosts;
 pub(crate) mod literal_locals;
 mod lock_copy;
@@ -229,8 +230,9 @@ pub(crate) struct Scope {
     pub excluded: Vec<(LocalId, crate::hir::Nothing)>,
     /// Union locals narrowed to some of their variants inside this scope (see `narrow::Fact`).
     pub members: Vec<(LocalId, Vec<u32>)>,
-    /// Class (or interface) locals known by `instanceof` to hold this subclass inside this scope.
-    pub classes: Vec<(LocalId, TyId)>,
+    /// Class (or interface) locals known by `instanceof` to hold this subclass inside this scope,
+    /// and `string` locals known to be some literals (`literal_facts`).
+    pub classes: Vec<(LocalId, literal_facts::Known)>,
     /// Union locals that hold the member they are narrowed to because it was assigned to them
     /// (never a view, `crate::union_views`).
     pub held: Vec<LocalId>,
