@@ -19,6 +19,11 @@ impl FnCx<'_, '_> {
                 if matches!(index.kind, H::Lit(_)) {
                     return;
                 }
+                // JavaScript reads the array before the index, which may put another one in its
+                // place (a getter that assigns `this.xs`, #5549).
+                if self.may_replace_array(index, base) {
+                    self.share_object(base, stmts);
+                }
                 let (ty, span) = (index.ty, index.span);
                 let tmp = self.new_local("<index>", ty, false, span, LocalKind::Temp);
                 let init = std::mem::replace(
@@ -125,6 +130,24 @@ impl FnCx<'_, '_> {
                 _ => false,
             };
         }
+        self.share_object(e, stmts);
+        true
+    }
+
+    /// Bind the nearest object at or below the place `e` that is shared by reference to another
+    /// reference to it (the array that holds the tuple `e`).
+    fn share_object(&mut self, e: &mut hir::Expr, stmts: &mut Vec<hir::Stmt>) {
+        if !self.shared_object(e.ty) {
+            if let H::Field { base, .. }
+            | H::Index { base, .. }
+            | H::UnwrapSome(base, _)
+            | H::UnwrapVariant { expr: base, .. }
+            | H::Downcast(base) = &mut e.kind
+            {
+                self.share_object(base, stmts);
+            }
+            return;
+        }
         let (ty, span) = (e.ty, e.span);
         let tmp = self.new_local("<object>", ty, true, span, LocalKind::Temp);
         let mode = self.use_mode(ty, Want::BorrowMut);
@@ -135,7 +158,6 @@ impl FnCx<'_, '_> {
             init: Some(init),
         };
         stmts.push(hir::Stmt { kind, span });
-        true
     }
 
     /// Are `from` and `to` two object types (not classes) with the same field names, so that

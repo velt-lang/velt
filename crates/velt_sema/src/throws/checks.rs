@@ -63,6 +63,9 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
                 }
                 Some(m) => {
                     let m = reported_member(cx, d, (decl.ty, own), m);
+                    // Only this function's reads lose a proxy trap's error (`proxy_field_fns`).
+                    let at = cx.def_spans[d.0 as usize];
+                    cx.fn_sites.proxy_refused.insert(at);
                     clause_violation(cx, d, m, decl.ty, decl.span)
                 }
                 None => {}
@@ -94,6 +97,7 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
         iface_generator(cx, d, &what);
     }
     cx.flush_structural();
+    cx.seed_loose_promises();
     // The program is checked again with the solved sets also when this check grew a set
     // the variables don't hold (a closure's error a site's type can't keep): the next check
     // has no variables, and starts from what they found.
@@ -253,9 +257,17 @@ fn clause_violation(cx: &mut Ctx, d: DefId, m: TyId, allowed: Option<TyId>, clau
         let site = sites.first().copied();
         let own = own_final(cx, d);
         let stored_at = cx.fn_info(d).span;
-        let matched = own.is_some_and(|own| {
+        let mut matched = own.is_some_and(|own| {
             cx.storing_at(stored_at, |cx| seed_sites(cx, d, used_as, own, &sites))
         });
+        // An executor that calls a function value whose set, an error-set variable, holds the
+        // `any` of calls through `any`: the promise's site takes the solved set. (Any other
+        // error is reported, and the program checked again without variables.)
+        if !matched && !sites.is_empty() && cx.any_calls_flagged() && Some(m) == cx.any_type() {
+            matched = solved(cx, own).is_some_and(|own| {
+                cx.storing_at(stored_at, |cx| seed_sites(cx, d, used_as, own, &sites))
+            });
+        }
         // A std trap's type in the app's stage of a check by units keeps the error type std's
         // unit resolved it to; this round's seeds for its site already hold what the closure
         // throws, which is the round a whole-program check drops this report in.

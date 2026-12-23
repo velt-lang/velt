@@ -162,9 +162,12 @@ macro_rules! with_any_method_hooks {
             any_str_includes => lang_hooks_any_methods, "anyStr_includes", sig((&string, &[any]) -> any), lowered, method(Str);
             any_str_starts_with => lang_hooks_any_methods, "anyStr_startsWith", sig((&string, &[any]) -> any), lowered, method(Str);
             any_str_ends_with => lang_hooks_any_methods, "anyStr_endsWith", sig((&string, &[any]) -> any), lowered, method(Str);
-            any_str_split => lang_hooks_any_methods, "anyStr_split", sig((&string, &[any]) -> any), lowered, method(Str);
-            any_str_replace => lang_hooks_any_methods, "anyStr_replace", sig((&string, &[any]) -> any), lowered, method(Str);
-            any_str_replace_all => lang_hooks_any_methods, "anyStr_replaceAll", sig((&string, &[any]) -> any), lowered, method(Str);
+            any_str_split => lang_hooks_any_string_patterns, "anyStr_split", sig((&string, &[any]) -> any), lowered, method(Str);
+            any_str_replace => lang_hooks_any_string_patterns, "anyStr_replace", sig((&string, &[any]) -> any), lowered, method(Str);
+            any_str_replace_all => lang_hooks_any_string_patterns, "anyStr_replaceAll", sig((&string, &[any]) -> any), lowered, method(Str);
+            any_str_match => lang_hooks_any_string_patterns, "anyStr_match", sig((&string, &[any]) -> any), lowered, method(Str);
+            any_str_match_all => lang_hooks_any_string_patterns, "anyStr_matchAll", sig((&string, &[any]) -> any), lowered, method(Str);
+            any_str_search => lang_hooks_any_string_patterns, "anyStr_search", sig((&string, &[any]) -> any), lowered, method(Str);
             any_str_char_at => lang_hooks_any_methods, "anyStr_charAt", sig((&string, &[any]) -> any), lowered, method(Str);
             any_str_char_code_at => lang_hooks_any_methods, "anyStr_charCodeAt", sig((&string, &[any]) -> any), lowered, method(Str);
             any_str_code_point_at => lang_hooks_any_methods, "anyStr_codePointAt", sig((&string, &[any]) -> any), lowered, method(Str);

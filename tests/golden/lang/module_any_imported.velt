@@ -1,0 +1,16 @@
+// check: no leaks
+// Module state in an exported `any` constant or variable, written by its own module and by another
+// one. Expected output: Node's.
+import { ctx, lt, setM } from "./_module_any/ctx";
+import def from "./_module_any/ctx";
+
+function f(): void {
+  console.log(ctx.m, lt.m);
+  setM("a");
+  console.log(ctx.m, lt.m);
+  ctx.m = "b";
+  lt.m = "c";
+  console.log(ctx.m, lt.m, def.m);
+}
+
+f();
