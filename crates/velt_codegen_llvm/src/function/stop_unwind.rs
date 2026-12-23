@@ -2,10 +2,11 @@
 //! unwinds into one aborts the process, as clang does for a `noexcept` function and Rust for an
 //! `extern "C"` one. Each call in it that can unwind is an `invoke` whose unwind edge goes to one
 //! landing pad calling `abort`, for the Itanium unwinder of Linux and macOS a personality that
-//! runs a cleanup for any exception, Rust's panics among them. Against glibc and macOS it is the C
-//! library's (`__gcc_personality_v0`, libgcc's and libSystem's). The musl kit has no libgcc, so
-//! against musl the module defines its own ([`MUSL_PERSONALITY`]), which aborts itself when the
-//! unwind reaches the frame. On Windows a `cleanuppad`
+//! runs a cleanup for any exception, Rust's panics among them. On macOS it is libSystem's
+//! (`__gcc_personality_v0`). On Linux the module defines its own ([`OWN_PERSONALITY`]), which
+//! aborts itself when the unwind reaches the frame: the musl kit has no libgcc, and against glibc
+//! libgcc's would bring the whole unwinder into a program that never catches (#5514: std has
+//! functions C calls, a thread's entry for one). On Windows a `cleanuppad`
 //! under `__C_specific_handler`, a termination handler (`__finally`), which runs for every
 //! exception that unwinds the frame: Velt's
 //! (`RaiseException`) and Rust's panics (C++ exceptions) alike. (`__CxxFrameHandler3` skips its
@@ -23,10 +24,10 @@ use super::Emitter;
 /// The landing pad's label.
 const PAD: &str = "velt.abort";
 
-/// The personality of an export against musl. Every call that can unwind out of such a frame has
+/// The personality of an export on Linux. Every call that can unwind out of such a frame has
 /// the abort pad, so nothing is looked up: the search phase passes (`_URC_CONTINUE_UNWIND`, 8), to
 /// find the catch above, and the cleanup phase (`_UA_CLEANUP_PHASE`, 2) ends the process.
-const MUSL_PERSONALITY: &str = "\
+const OWN_PERSONALITY: &str = "\
 define linkonce_odr hidden i32 @velt_eh_stop_unwind(i32 %v, i32 %a, i64 %c, ptr %e, ptr %x) nounwind {
   %cleanup = and i32 %a, 2
   %here = icmp ne i32 %cleanup, 0
@@ -41,10 +42,10 @@ pass:
 /// How a function C calls stops an unwind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Pad {
-    /// Itanium: `landingpad … cleanup` with the C library's personality (glibc, macOS).
+    /// Itanium: `landingpad … cleanup` with libSystem's personality (macOS).
     Landing,
-    /// Itanium against musl: `landingpad … cleanup` with [`MUSL_PERSONALITY`].
-    LandingMusl,
+    /// Itanium on Linux: `landingpad … cleanup` with [`OWN_PERSONALITY`].
+    LandingOwn,
     /// Windows: `cleanuppad` under `__C_specific_handler`.
     Cleanup,
 }
@@ -54,7 +55,7 @@ impl Pad {
     pub(super) fn of(function: &velt_vir::vir::Function, target: &Target) -> Option<Pad> {
         function.stops_unwind.then_some(match target.os {
             Os::Windows => Pad::Cleanup,
-            _ if target.is_musl() => Pad::LandingMusl,
+            Os::Linux => Pad::LandingOwn,
             _ => Pad::Landing,
         })
     }
@@ -62,7 +63,7 @@ impl Pad {
     fn personality(self) -> &'static str {
         match self {
             Pad::Landing => "@__gcc_personality_v0",
-            Pad::LandingMusl => "@velt_eh_stop_unwind",
+            Pad::LandingOwn => "@velt_eh_stop_unwind",
             Pad::Cleanup => "@__C_specific_handler",
         }
     }
@@ -95,14 +96,14 @@ impl Emitter<'_> {
         };
         let p = pad.personality();
         self.intrinsics.need(match pad {
-            Pad::LandingMusl => MUSL_PERSONALITY.to_string(),
+            Pad::LandingOwn => OWN_PERSONALITY.to_string(),
             Pad::Landing | Pad::Cleanup => format!("declare i32 {p}(...)"),
         });
         self.intrinsics
             .need("declare void @abort() noreturn nounwind".to_string());
         self.label(PAD);
         match pad {
-            Pad::Landing | Pad::LandingMusl => {
+            Pad::Landing | Pad::LandingOwn => {
                 self.line("%velt.lp = landingpad { ptr, i32 } cleanup");
                 self.line("call void @abort() noreturn nounwind");
             }

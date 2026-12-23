@@ -104,6 +104,8 @@ impl FnLower<'_, '_> {
         }
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
+        let names: Vec<String> = fields.iter().map(|(n, _)| n.clone()).collect();
+        let known = self.known_source(&desc, ty, &names);
         let tys = self.cx.adt_field_tys(ty);
         let filling = self.record_fill;
         self.record_fill += 1;
@@ -121,6 +123,20 @@ impl FnLower<'_, '_> {
                 ops.push(self.any_unbox(&tmp, any, fty));
                 continue;
             }
+            // Read from an object of a known type without a box (any_known_source.rs).
+            let read = match &known {
+                Some(k)
+                    if src.is_none()
+                        && !self.cx.is_unit(fty)
+                        && self.cx.cell_field(ty, i as u32).is_none() =>
+                {
+                    let vt = self.cx.ty(fty);
+                    let (val, read) = (Place::local(self.temp(vt)), self.new_block());
+                    self.known_member((k, &data), (name, fty), &val, read)
+                        .then_some((val, read))
+                }
+                _ => None,
+            };
             let ta = self.addr(tmp.clone());
             let key = self.str_lit(name);
             let ka = self.operand_addr(key, Ty::Agg(crate::vir::STR_AGG));
@@ -138,7 +154,13 @@ impl FnLower<'_, '_> {
                 None => self.any_get_str(&data, &desc, ka, ta),
             }
             if !optional {
-                let v = self.any_unbox(&tmp, any, fty);
+                let mut v = self.any_unbox(&tmp, any, fty);
+                if let Some((val, read)) = read {
+                    self.assign(val.clone(), Rvalue::Use(v));
+                    self.goto(read);
+                    self.switch_to(read);
+                    v = Operand::Copy(val);
+                }
                 if !self.cx.is_unit(fty) {
                     let v = self.owe_value(v, fty, &mut owed);
                     ops.push(v);
@@ -147,10 +169,11 @@ impl FnLower<'_, '_> {
             }
             // An optional member: absent while the object's reads as `undefined`.
             let vt = self.cx.ty(fty);
-            let (val, flag) = (
-                Place::local(self.temp(vt)),
-                Place::local(self.temp(Ty::Bool)),
-            );
+            let flag = Place::local(self.temp(Ty::Bool));
+            let (val, direct) = match read {
+                Some((val, read)) => (val, Some(read)),
+                None => (Place::local(self.temp(vt)), None),
+            };
             let t = self.any_tag_of(Operand::Copy(proj(&tmp, Proj::Field(1))));
             let undef = cint(super::any::TAG_UNDEFINED as i128, Ty::U64);
             let missing = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, t, undef));
@@ -186,6 +209,14 @@ impl FnLower<'_, '_> {
                 Rvalue::Use(Operand::Const(Const::Bool(true), Ty::Bool)),
             );
             self.goto(join);
+            if let Some(read) = direct {
+                self.switch_to(read);
+                self.assign(
+                    flag.clone(),
+                    Rvalue::Use(Operand::Const(Const::Bool(true), Ty::Bool)),
+                );
+                self.goto(join);
+            }
             self.switch_to(join);
             if !self.cx.is_unit(fty) {
                 // A field held out of line holds its cell when present: not owed (it would leak on
@@ -203,14 +234,19 @@ impl FnLower<'_, '_> {
         self.proxy_routes = routes;
         ops.extend(flags);
         // The object's key order, when `ty`'s objects carry one (key_order_word.rs).
-        let names: Vec<String> = fields.iter().map(|(n, _)| n.clone()).collect();
         let keys_of = src.map(|(s, _)| s);
         ops.extend(self.fill_order_word((&data, &desc, keys_of), ty, &names));
+        // The keys the object has that `ty` lacks, when it keeps them (extra_keys.rs).
+        self.take_run(owed.remove(0));
+        let extras = self.fill_extras((p, from), ty, known.as_ref());
         for key in owed {
             self.take_run(key);
         }
         self.cast_fail.drop = held.or(self.cast_fail.drop.take());
-        self.drop_glue(p.clone(), from);
+        match extras {
+            Some(e) => ops.push(e),
+            None => self.drop_glue(p.clone(), from),
+        }
         let v = match made {
             Some((b, key)) => {
                 self.take_run(key);
@@ -331,7 +367,7 @@ impl FnLower<'_, '_> {
 
     /// Register the drop of the value at `place` (of type `t`) for a panic's way out of the
     /// conversion, until [`take_run`](Self::take_run) with the key returned.
-    fn owe_drop(&mut self, place: Place, t: TyId) -> vir::Local {
+    pub(super) fn owe_drop(&mut self, place: Place, t: TyId) -> vir::Local {
         let key = self.temp(Ty::Bool);
         let drop: super::cleanup::Awaited =
             std::rc::Rc::new(move |lw| lw.drop_glue(place.clone(), t));
@@ -341,7 +377,7 @@ impl FnLower<'_, '_> {
 
     /// The converted member `v` (of type `t`) in a local of its own, owed as
     /// [`owe_drop`](Self::owe_drop) says.
-    fn owe_value(&mut self, v: Operand, t: TyId, owed: &mut Vec<vir::Local>) -> Operand {
+    pub(super) fn owe_value(&mut self, v: Operand, t: TyId, owed: &mut Vec<vir::Local>) -> Operand {
         let vt = self.cx.ty(t);
         let l = self.copy_to_temp(v, vt);
         owed.push(self.owe_drop(Place::local(l), t));

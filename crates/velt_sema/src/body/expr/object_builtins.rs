@@ -35,8 +35,9 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::setters::synth;
+use crate::body::recheck::Mark;
 use crate::body::{FnCx, LocalKind, Want};
-use crate::ctx::Item;
+use crate::ctx::{Ctx, Item};
 use crate::hir::{self, DefId, ExprKind as H, Intrinsic, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
@@ -622,15 +623,22 @@ impl FnCx<'_, '_> {
 
     /// The type `check` gives, without keeping anything of the check (`None`: it has errors).
     pub(crate) fn trial_with(&mut self, check: impl FnOnce(&mut Self) -> TyId) -> Option<TyId> {
-        let mark = crate::body::recheck::Mark::here(self.cx);
+        self.trial_undone_by(Mark::rollback, check)
+    }
+
+    /// [`Self::trial_with`], its check undone by `undo`.
+    pub(crate) fn trial_undone_by(
+        &mut self,
+        undo: fn(&Mark, &mut Ctx),
+        check: impl FnOnce(&mut Self) -> TyId,
+    ) -> Option<TyId> {
+        let mark = Mark::here(self.cx);
         let frames = self.trial_frames();
-        let diags = self.cx.diags.len();
         let temps = self.call_temps.len();
         let ty = check(self);
         // Only its own: an error of a body it checked on demand is that body's (#4945).
         let failed = mark.own_failed(self.cx);
-        mark.rollback(self.cx);
-        self.cx.diags.truncate(diags);
+        undo(&mark, self.cx);
         self.call_temps.truncate(temps);
         self.restore_trial_frames(frames);
         (!failed).then_some(ty)

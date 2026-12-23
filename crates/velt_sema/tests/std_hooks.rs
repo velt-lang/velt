@@ -28,6 +28,8 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
     import \"velt/lang/record/reflect\";\nimport \"velt/lang/record/spread\";\n\
     import \"velt/lang/record/spread_takes\";\nimport \"velt/lang/record/spread_defined\";\n\
     import \"velt/lang/hooks/any_record\";\nimport \"velt/lang/hooks/number_text\";\n\
+    import \"velt/lang/hooks/proxy_record\";\n\
+    import \"velt/lang/hooks/proxy_json\";\n\
     import \"velt/lang/hooks/number_float\";\nimport \"velt/host\";\n\
     import \"velt/lang/hooks/tuple_elements\";\n\
     import \"velt/test/registry\";\nimport \"velt/test/run\";\nimport \"velt/host/promise\";\n\
@@ -53,7 +55,8 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
 const ITERATION: &str = "import \"velt/lang/map/iterator_helpers\";\n\
     import \"velt/lang/map/iterator_helpers_throwing\";\nimport \"velt/lang/map/iterator_slices\";\n\
     import \"velt/lang/hooks/any_walk\";\nimport \"velt/lang/hooks/any_values\";\n\
-    import \"velt/lang/hooks/any_generators\";\n";
+    import \"velt/lang/hooks/any_generators\";\n\
+    import \"velt/lang/hooks/any_generator_view\";\n";
 
 /// The prelude modules the driver's loader adds for what a program uses (a `Function` replacer
 /// of `JSON.stringify`, a `BigInt`) and this test's loader does not.
@@ -482,6 +485,18 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "ffi_callback_publish",
             // A thunk's wait for output (`Construct::CFunction`, `NativeCallback`).
             "await_output",
+            // The keys an object has that its type lacks (extra_keys.velt): the program converts
+            // no `any` to an object type (`Construct::ExtraKeys`, #5360).
+            "extra_from",
+            "extra_index",
+            "extra_get",
+            "extra_at",
+            "extra_read",
+            "extra_put",
+            "extra_new",
+            "extra_delete",
+            "extra_key_names",
+            "extra_key_text",
             "class_object",
             "class_object_statics",
             "rw_read",
@@ -684,6 +699,7 @@ fn check_renamed(src: &str, renamed: &[(&str, &str)]) -> String {
         run: &none,
         kept: &kept,
         prebuilt: None,
+        known: None,
     };
     let opts = velt_sema::CheckOptions::default();
     let gen = Default::default();

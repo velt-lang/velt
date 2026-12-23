@@ -157,6 +157,10 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     match g.state {
         BodyState::Done => return,
         BodyState::InProgress => {
+            if g.ty == cx.ty.error {
+                recheck::read_open(cx, 0);
+            }
+            let Some(g) = cx.global(d) else { return };
             // Read in a function value of its own initializer (`const r: R = { m() { return r; } }`):
             // the function runs once the constant is initialized, as in Node, so the constant is
             // kept in the module state (a read before its initialization throws Node's
@@ -298,6 +302,14 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     if let (Some(i), false) = (&init, stored) {
         let top_level = !cx.modules[module].is_std;
         if top_level && ty != cx.ty.error && crate::module_state::reads_state(cx, i) {
+            stored = true;
+        }
+    }
+    // An object, array or map an `any` in the constant holds is changed through the `any`, which
+    // no use of the constant shows (`ctx.m = v`, `const o = ctx.inner; o.x = 1`): evaluated at
+    // each use, the change would go to an object of its own.
+    if let (Some(i), false) = (&init, stored) {
+        if !cx.modules[module].is_std && super::pure_init::boxes_object(cx, i) {
             stored = true;
         }
     }
@@ -508,6 +520,7 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
     cx.defs[def.0 as usize] = Some(Def::Fn(fndef));
     cx.fn_info_mut(def).state = BodyState::Done;
     recursion::completed(cx, def, inferred);
+    recheck::settle_throws(cx, def);
 }
 
 /// The body of `d`, a function of module `m`: decoded the first time when the loader kept it
@@ -615,6 +628,7 @@ fn check_fn(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     }
     let assigned = super::assigned::assigned_by_closures(&body.stmts, defaults);
     frame.closure_assigned = super::closure_assigned::owned(assigned);
+    frame.record_writes = super::record_writes::record_writes(&body.stmts);
     let decided = cx.literal_types.get(&def).cloned().unwrap_or_default();
     let mut fcx = FnCx::new(cx, f.module, env, frame);
     fcx.literal.decided = decided;

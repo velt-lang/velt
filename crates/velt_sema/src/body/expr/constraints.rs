@@ -274,6 +274,7 @@ impl FnCx<'_, '_> {
             .iter()
             .find(|&&(p, a, _)| self.slot_param(p) == Some(k) && !self.constraint_holds(a, bound));
         let (t, span) = at.map_or((t, span), |&(_, a, s)| (a, s));
+        self.cx.ask_literals(bound, t, span);
         let tn = self.cx.display(t);
         let bn = self.cx.display(bound);
         self.cx.error(
@@ -506,7 +507,9 @@ impl FnCx<'_, '_> {
                     return self.cx.has_type_params(t) || self.cx.satisfies_constraint(t, bound);
                 }
                 None if self.bounds.get(n as usize).is_some_and(|b| !b.is_empty()) => {
-                    return true;
+                    // A `K extends object` is no `T extends string | number`: an overload of such
+                    // a signature is not the one a call takes.
+                    return !(self.primitives_only(bound) && self.object_params().contains(&n));
                 }
                 None => {}
             }
@@ -521,6 +524,19 @@ impl FnCx<'_, '_> {
                 && self.constraint_holds(part, bound);
         }
         self.cx.satisfies_constraint(t, bound)
+    }
+
+    /// Is `t` a primitive type, or a union of them only (`string | number | null`)?
+    fn primitives_only(&mut self, t: TyId) -> bool {
+        let t = self.cx.ty.opt_payload(t).unwrap_or(t);
+        let members = self.cx.union_members(t).unwrap_or_else(|| vec![t]);
+        members.into_iter().all(|m| {
+            self.cx.lit_value(m).is_some()
+                || matches!(
+                    self.cx.ty.kind(m),
+                    TyKind::Str | TyKind::Bool | TyKind::Int(_) | TyKind::Float(_) | TyKind::Symbol
+                )
+        })
     }
 
     /// Are `a` and `b` one type under this function's type-parameter bounds: deferred

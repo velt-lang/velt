@@ -474,14 +474,16 @@ impl Plan {
             Veltc::All => parts.push("package(veltc)".into()),
             Veltc::Some(binaries) => {
                 let mut kinds = vec!["kind(lib)".to_string(), "kind(bin)".to_string()];
-                // The coding standards (file sizes) are cheap and cover every crate.
-                kinds.push("binary(standards)".into());
                 kinds.extend(binaries.iter().map(|b| format!("binary({b})")));
                 parts.push(format!("(package(veltc) & ({}))", kinds.join(" | ")));
             }
         }
         if parts.is_empty() {
             return None;
+        }
+        // They run with any others, on Linux only: a file added anywhere can break one.
+        if !self.os_subset {
+            parts.extend(REPOSITORY_TESTS.iter().map(|t| t.to_string()));
         }
         Some(format!("({}) - {excluded}", parts.join(" | ")))
     }

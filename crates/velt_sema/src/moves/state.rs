@@ -91,6 +91,11 @@ impl State {
             + self.captured.len()
     }
 
+    /// Is any part of any local moved?
+    pub fn any_moved(&self) -> bool {
+        !self.moved.is_empty() || !self.partial.is_empty()
+    }
+
     /// Is any part of `path` of local `i` moved?
     pub fn overlaps(&self, i: usize, path: &[u32]) -> bool {
         self.moved.contains(&i)

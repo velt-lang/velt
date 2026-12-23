@@ -8,7 +8,7 @@ use crate::hir::{Arm, Callee, DefId, Expr, ExprKind, LocalId, PassMode, UseMode}
 
 /// `(local, path)` of a place made of `Local` / `Field` / `UnwrapSome` / `UnwrapVariant`
 /// projections.
-fn place_path(e: &Expr) -> Option<(LocalId, Path)> {
+pub(super) fn place_path(e: &Expr) -> Option<(LocalId, Path)> {
     match &e.kind {
         ExprKind::Local(l, _) => Some((*l, vec![])),
         ExprKind::Field { base, index, .. } => {
@@ -54,7 +54,7 @@ fn moved_place(e: &Expr) -> Option<(LocalId, Path, Span)> {
     }
 }
 
-fn outer_mode(e: &Expr) -> UseMode {
+pub(super) fn outer_mode(e: &Expr) -> UseMode {
     match e.kind {
         ExprKind::Local(_, m)
         | ExprKind::Field { mode: m, .. }
@@ -105,6 +105,8 @@ impl Moves<'_> {
                     self.expr(base, st);
                 }
                 self.expr(index, st);
+                // `xs[f(xs)]`: `xs` is held while the index is evaluated.
+                self.kept_base(base, st);
             }
             ExprKind::Unary { expr, .. }
             | ExprKind::Cast(expr)
@@ -124,6 +126,8 @@ impl Moves<'_> {
             ExprKind::Binary { lhs, rhs, .. } => {
                 self.expr(lhs, st);
                 self.expr(rhs, st);
+                // `s === f(s)`: `s` is read when both sides are evaluated.
+                self.kept_borrows(std::slice::from_ref(&**lhs), &[], st);
             }
             ExprKind::Logical { lhs, rhs, .. } => {
                 self.expr(lhs, st);
@@ -189,18 +193,20 @@ impl Moves<'_> {
     /// so `m.set(k, m.get(k) + 1)` and `P { a: s, n: s.length }` may still read it.
     fn operands(&mut self, xs: &[Expr], st: &mut Flow) {
         let mut deferred = vec![];
-        for x in xs {
+        for (i, x) in xs.iter().enumerate() {
             match moved_place(x) {
                 Some((l, path, span)) => {
                     self.use_path(l, &path, UseMode::Borrow, span, st, false);
-                    deferred.push((l, path, span));
+                    deferred.push((i, l, path, span));
                 }
                 None => self.expr(x, st),
             }
         }
-        for (l, path, span) in deferred {
-            self.use_path(l, &path, UseMode::Move, span, st, false);
+        for (_, l, path, span) in &deferred {
+            self.use_path(*l, path, UseMode::Move, *span, st, false);
         }
+        let moved: Vec<_> = deferred.iter().map(|(i, _, _, span)| (*i, *span)).collect();
+        self.kept_borrows(xs, &moved, st);
     }
 
     /// A read of a place (a projection of a local, or of a temporary).

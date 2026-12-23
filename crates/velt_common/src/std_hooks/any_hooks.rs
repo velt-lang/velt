@@ -69,6 +69,40 @@ macro_rules! with_any_hooks {
             any_to_record_any => lang_hooks_any_record, "anyToRecordAny", sig((&any) -> Record(string, any)), lowered;
             /// `x as Record<string, V>` of such an `any`: `any_to_record_any`, each value a `V`.
             any_to_record => lang_hooks_any_record, "anyToRecord", sig(<A>(&any) -> Record(string, A)), lowered;
+            // extra_keys.velt: the keys an object has that its type lacks, kept by the objects of
+            // the types a conversion from `any` builds (#5360, `velt_vir` `extra_keys.rs`).
+            /// The class of one object's keys its type lacks.
+            extra_keys => lang_hooks_extra_keys, "ExtraKeys", class, lowered;
+            /// `(src)`: the keys of the object `src` holds that its converted object's type lacks.
+            extra_from => lang_hooks_extra_keys, "extraFrom", sig((move any) -> ExtraKeys), lowered, constructs(ExtraKeys);
+            /// `(e, key)`: that key's index among those written, -2 for one of the source's, or -1.
+            extra_index => lang_hooks_extra_keys, "extraIndex", sig((&ExtraKeys, &string) -> i64), lowered, constructs(ExtraKeys);
+            /// `(e, key)`: a share of that key's value, `undefined` where there is none.
+            extra_get => lang_hooks_extra_keys, "extraGet", sig((&ExtraKeys, &string) -> any), lowered, constructs(ExtraKeys);
+            /// `(e, key, index)`: a share of that key's value.
+            extra_at => lang_hooks_extra_keys, "extraAt", sig((&ExtraKeys, &string, i64) -> any), lowered, constructs(ExtraKeys);
+            /// `(src, key)`: a share of the value of that key of the source object the object
+            /// keeps itself; `undefined` where it has none.
+            extra_read => lang_hooks_extra_keys, "extraRead", sig((&any, &string) -> any), lowered, constructs(ExtraKeys);
+            /// `(e, key, value)`: that key written through `any`, or added last.
+            extra_put => lang_hooks_extra_keys, "extraPut", sig((&mut ExtraKeys, move string, move any) -> void), lowered, constructs(ExtraKeys);
+            /// `(key, value)`: the keys of an object that had none its type lacks.
+            extra_new => lang_hooks_extra_keys, "extraNew", sig((move string, move any) -> ExtraKeys), lowered, constructs(ExtraKeys);
+            /// `(e, key)`: that key deleted through `any`.
+            extra_delete => lang_hooks_extra_keys, "extraDelete", sig((&mut ExtraKeys, move string) -> void), lowered, constructs(ExtraKeys);
+            /// `(e, own, have)`: all the keys of the object, whose type's fields are named `own`
+            /// and which has the fields `have`.
+            extra_key_names => lang_hooks_extra_keys, "extraKeyNames", sig((&ExtraKeys, &[string], &[string]) -> [string]), lowered, constructs(ExtraKeys);
+            /// `(n)`: the text of a number used as a key.
+            extra_key_text => lang_hooks_extra_keys, "extraKeyText", sig((f64) -> string), lowered, constructs(ExtraKeys);
+            // record_shaped.velt: shaped records (#379 records part 1; `velt_vir`
+            // `record_shaped.rs`), loaded with the prelude's `Record`.
+            /// A shaped record's keys and values, which its field 4 holds (tagged).
+            record_shaped => lang_hooks_record_shaped, "RecordShaped", class, lowered;
+            /// A record literal of the program's code with a shape (`velt_sema` `record_literal.rs`).
+            record_shaped_new => lang_hooks_record_shaped, "recordShapedNew", sig(<A>(u64, move [A]) -> Record(string, A));
+            /// A shaped record turned into a plain one, before glue reads its map.
+            record_unshape => lang_hooks_record_shaped, "recordUnshape", sig(<A, B>(&mut Record(A, B)) -> void), lowered;
             /// The source of a record view (`velt_vir` `record_view.rs`): the object an `any` held.
             record_view_source => lang_hooks_any_record, "RecordViewSource", class, lowered;
             /// The source of a view of the object an `any` holds.
@@ -109,8 +143,6 @@ macro_rules! with_any_hooks {
             any_primitive_plain => lang_hooks_any_ops, "anyPrimitivePlain", sig((move any, &string, &string) -> any throws TypeError), lowered;
             /// What a `valueOf()`, `toString()` or `[Symbol.toPrimitive]` returned, checked a primitive.
             any_prim_keep => lang_hooks_any_ops, "anyPrimKeep", sig((move any, &string) -> any throws TypeError), lowered;
-            /// A method's result when it is a primitive, else the next method's (`velt_sema` `any_prim.rs`).
-            any_prim_then => lang_hooks_any_ops, "anyPrimThen", sig((move any, &Fn(() -> any)) -> any);
             /// `ToNumber` of an object an `any` holds, for `-`, `*`, `<`, `+x` (`dynamic_arith.rs`).
             any_object_number => lang_hooks_any_ops, "anyObjectNumber", sig((&any, &string) -> f64 throws TypeError);
             /// `anyObjectNumber` of one operand of a binary `-`, `*`, `/`, ... beside the other, which tells a bigint's two errors apart (`dynamic_arith.rs`).

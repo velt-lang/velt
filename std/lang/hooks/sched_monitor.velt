@@ -34,7 +34,6 @@ import { exportedAddress, noInline } from "velt/lang/intrinsics";
 import * as r from "#reactor";
 import * as th from "#sched-thread";
 import * as dbg from "./sched_debug";
-import * as ex from "./sched_exit";
 import * as fl from "./sched_foreign_loop";
 import * as io from "./sched_io";
 import * as lk from "./sched_lock";
@@ -191,7 +190,7 @@ function hurry(g: usize): void {
 @noInline
 export function watch(e: usize, polls: usize, behind: usize): bool {
   const g = t.main();
-  if (sp.sleepingHelper(e) === 0) {
+  if (sp.sleepingHelper(e) === 0 && !sp.canStart()) {
     return false;
   }
   const word = ((polls & 0xffffffff) << 32) | (behind > WATCHED ? WATCHED : behind);
@@ -206,7 +205,8 @@ export function watch(e: usize, polls: usize, behind: usize): bool {
 function watching(g: usize): bool {
   const n = m.load(g + t.E_STARTED);
   let watched = false;
-  let sleeping = false;
+  // A worker not started yet helps as a sleeping one does (sched_workers.velt `startNext`).
+  let sleeping = sp.canStart();
   for (let i: usize = 0; i < n; i++) {
     const w = t.worker(i);
     const parked = m.load32(w + t.E_PARK) === 1;
@@ -237,7 +237,8 @@ function startFresh(g: usize): usize {
       m.cas(w + t.E_WATCH, word, word | SEEN);
       continue;
     }
-    let helpers: usize = 0;
+    // With the workers not started yet, which start for them (`sp.helperOrNew`).
+    let helpers: usize = m.ld(g + t.E_COUNT) > n ? m.ld(g + t.E_COUNT) - n : 0;
     for (let j: usize = 0; j < n; j++) {
       if (j !== i && m.load32(t.worker(j) + t.E_PARK) === 1) {
         helpers++;
@@ -259,7 +260,7 @@ function startFresh(g: usize): usize {
     let back: usize = 0;
     while (k !== 0) {
       const next = m.ld(k + t.T_NEXT);
-      const h = sp.sleepingHelper(w);
+      const h = sp.helperOrNew(w);
       if (h !== 0) {
         rb.handOver(h, k, moving);
       } else {
@@ -336,7 +337,7 @@ export const STALL_CPU: usize = 750000;
  * least, else the awake one not stalled with the shortest queue; 0 when every other is stalled.
  */
 export function helperFor(g: usize, w: usize, now: usize): usize {
-  const s = sp.sleepingHelper(w);
+  const s = sp.helperOrNew(w);
   if (s !== 0) {
     return s;
   }
@@ -345,7 +346,8 @@ export function helperFor(g: usize, w: usize, now: usize): usize {
   let least: usize = 0;
   for (let i: usize = 0; i < n; i++) {
     const h = t.worker(i);
-    if (h === w || stalled(h, now)) {
+    // Nor one whose thread is starting (sched_workers.velt `startOne`) or a spare retiring.
+    if (h === w || stalled(h, now) || (m.load32(h + t.E_RETIRED) & t.R_AWAY) !== 0) {
       continue;
     }
     const len = m.load(h + t.E_QUEUED);
@@ -359,24 +361,16 @@ export function helperFor(g: usize, w: usize, now: usize): usize {
 
 /** Starts the next spare worker at tick `now`: its block, or 0 once all have started. */
 export function startSpare(g: usize, now: usize): usize {
-  const i = m.load(g + t.E_STARTED);
-  if (i >= m.ld(g + t.E_COUNT) + SPARES) {
+  if (m.load(g + t.E_STARTED) >= m.ld(g + t.E_COUNT) + SPARES) {
     return 0;
   }
   // A second thread runs tasks: latches and join slots are locked from now on (sched_lock).
-  dbg.SPARES.add(1, "relaxed");
   lk.locksOn();
-  const w = t.worker(i);
-  m.st(w + t.E_PROGRESS, now);
-  m.store32(w + t.E_PARK, 0);
-  m.swap(g + t.E_STARTED, i + 1);
-  // Counted started, then the exit looked at, against the exit's store, then its read of the count
-  // (sched_exit.velt `handToMain`): either the spare gets `EXIT_DUE` or it never starts.
-  if (ex.exitDue() || !workers.startThread(w)) {
-    // No thread: asleep for good, as far as the others can tell.
-    m.store32(w + t.E_PARK, 1);
-    return 0;
+  // A configured worker not started yet comes first (sched_workers.velt `startNext`).
+  const w = workers.startNext(g, m.ld(g + t.E_COUNT) + SPARES, now, true);
+  if (w !== 0 && m.ld(w + t.E_INDEX) >= m.ld(g + t.E_COUNT)) {
+    dbg.SPARES.add(1, "relaxed");
+    st.spareStarted();
   }
-  st.spareStarted();
   return w;
 }

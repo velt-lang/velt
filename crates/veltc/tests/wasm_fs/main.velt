@@ -23,6 +23,8 @@ async function main() {
   });
   attempt("writeFileSync", () => fs.writeFileSync("a.txt", "x"));
   attempt("appendFileSync", () => fs.appendFileSync("a.txt", "x"));
+  attempt("writeFileSync of bytes", () => fs.writeFileSync("a.txt", [1, 2]));
+  attempt("appendFileSync of a view", () => fs.appendFileSync("a.txt", new Uint8Array([1])));
   attempt("statSync", () => {
     fs.statSync("a.txt");
   });
@@ -43,6 +45,11 @@ async function main() {
     await fs.readFile("b.txt");
   } catch (e) {
     console.log("readFile", (e as Error).message);
+  }
+  try {
+    await fs.writeFile("b.txt", [1, 2]);
+  } catch (e) {
+    console.log("writeFile of bytes", (e as Error).message);
   }
   try {
     await fs.mkdir("d");

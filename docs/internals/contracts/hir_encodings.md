@@ -1076,6 +1076,9 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
 - `==` / `!=` on non-primitive types are `Intrinsic::Same` (JS `===`: objects — class instances,
   arrays, object literals, interface and function values — by identity; `T | null`,
   unions and tuples part by part; a `struct` by content, see below; `!=` wraps it in `Not`).
+  Two members of a union that may hold one object (a class and its base class, a class or object
+  type and an interface, two interfaces) are equal when they hold the same one, and hash alike
+  (velt_vir `lower/glue/eq_objects.rs`), as two number members do by their numbers.
   Structural equality (`deepEqual`, `assertEq`, `velt/test`'s `toEqual`) is no intrinsic: std's
   `equalByContent` and `equalByFields` (velt/lang/equal) are generated per type by a source
   generator (design/source-generators.md). `Map` and `Set` keys compare with `Intrinsic::KeyEq`
@@ -1518,6 +1521,13 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   ones it names are. Forms written alike in one definition are one `n` (a key read's or write's
   requirement, below, is its own). Like `TyOp::Alias` it is reduced per instantiation
   (`Program::type_ops`).
+- `x.m` and `x.m = v` with `x: P & { m?: S }` are `ParamMethod` calls of the getter and setter slots
+  of an interface made of the object part, whose field has the type `m` reads as (`S | undefined`).
+  Sema records the requirement `TyOp::Convert(n)` from `x`'s type to that interface (with the
+  member's name as a string literal type for a write): at each instantiation `x`'s type implements
+  the interface, its getters converting the value where it holds the member as another type
+  (`crate::part_access`), or the access is an error. An interface value type may have such an
+  implementation too; lowering then calls it, not the value's own table.
 - `x[k]` and `x[k] = v` with `x` of a type parameter `T` and `k` of a key type known only per
   instantiation (a type parameter `K extends keyof T`, or `keyof T`) are `Call`s of
   `Intrinsic::KeyRead(x, k)` (type `T[K]`, the `TyOp::Inline` form the signature writes) and
@@ -1860,13 +1870,17 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   5 `AnyGet (data, key, out) -> u8`, 6 `AnyIndex (data, f64, out) -> u8`, 7 `AnyCall (data, key,
   argv, argc, out) -> u8`, 8 `AnyApply (data, argv, argc, out) -> u8`, returning 0 (the result
   is in `*out`), 1 (not supported yet: a `TypeError` naming #924) or 2 (not a function). Without
-  them the tables have no member slots. A function called through `any` may throw: when the
+  them the tables have no member slots. A promise a slot boxes as its result is started (a no-op
+  for one that was): an async function called through `any` runs at the call, as in JavaScript,
+  whether or not its promise is awaited (#5444). A call whose result goes straight into an
+  `await` sets bit 62 of `argc` instead, and its promise is left to that `await`
+  (velt_vir `any_awaited.rs`); only in a program that awaits an `any`. A function called through `any` may throw: when the
   program converts to `any` a value holding a function, method or accessor whose error type isn't
   empty (in the value, its fields, elements, options or results, through generic instantiations
   too; a standard library class counts only through its type arguments, not by its own
   methods), `Program::any_calls_throw` is set and every `AnyCall` and `AnyApply` in a user module
   throws `any` (sema counts it as a throw source of the enclosing `try` or function), except
-  outside a `try` with a `catch` in a closure whose function type allows no `any` error and in
+  outside a `try` with a `catch` in a closure whose function type can take no `any` error (one written with a `throws`, a typed `sort`) and in
   the methods glue calls (`toString`, `toJSON`, `get message()`), where it is reported as
   uncaught as in another program. A comparator of a typed array's `sort` or `toSorted` that
   throws `any` through what it calls sorts through `sortDynamic` / `toSortedDynamic`
@@ -1883,7 +1897,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   in a user body counts as throwing what its trap throws (#4396) only in a program whose own code
   makes a proxy with a handler other than an empty object literal; `Program::proxy_field_errors`
   is set when a body counted one, and velt_vir then routes those reads' and writes' errors
-  (`lower/proxy_routed.rs`). Without it they run through the glue, as before.
+  (`lower/proxy_routed.rs`). Without it they run through the glue, as before. An operation on a
+  record that may be a view of a proxy counts the same way ("Record views", below). A function
+  whose written `throws` clause doesn't allow such an error loses those of its own reads only
+  (`throws/proxy_field_fns.rs`).
 - Member writes: `x.f = v` / `x["f"] = v` / `x[k] = v` with a `string` or
   `any` key is `AnySet(x, key, v)`, with a number key `AnySetIndex(x, i as f64, v)`, of type
   `void`; `x` is borrowed and `v` boxed and moved in. Used as a value, the assignment is a block
@@ -2146,13 +2163,23 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `false`) and the others no code at all. The glue that
   reads field 0 directly (formatting, `AnyReflect`, deep copy) syncs a view first, and a deep copy
   or a view sent to another task is a plain record (field 4 zero).
+  std's `Record` methods throw nothing, so in a program whose proxies may have the trap an
+  operation runs, the program's own code runs it at the operation (#5424, velt_sema
+  `body/expr/proxy_record_errors.rs`), and the body throws what the trap throws. A keyed read,
+  write or test with a string key, and `Object.keys`, stay calls of the `Record` method, before
+  which velt_vir tests for a view of a proxy and calls the `Proxy` method
+  (`lower/record_routed.rs`), where that throws. Any other operation (a delete, `in` and a
+  symbol key, `Object.values` and `entries`, a spread, `Object.assign`, own keys and
+  descriptors, a `for...in` step) calls the hook of std/lang/hooks/proxy_record.velt that stands
+  for the method. `JSON.stringify` reads a view of a proxy, or a proxy held as `any`, as
+  it writes it, keeps the first error a trap throws and runs no trap after it
+  (std/encoding/json/generate/entries.velt, std/lang/hooks/proxy_json.velt); the calling function
+  throws that error, as any other operation's (`json_trap_src`). Node's own `TypeError`s, for a
+  `set` or `deleteProperty` trap that answers `false` too, stay faults: only a `catch` of the
+  function that holds the operation takes one. In glue and in std's code given a record (printing one, say) a trap's error still
+  ends the process, as does what a getter of a source that is no proxy throws in any view operation.
   Identity: std's table of object views (rt_abi.md "Views"), keyed by the source object's
   address with bit 0 set; the view's drop removes its entry and releases the source.
-  An error that a source's trap or getter throws during a view operation is uncaught (#5424;
-  Node's `catch` takes it): the intrinsics are in std's `Record` methods, which throw nothing,
-  and lowering calls their hooks as glue. Routing it needs per-instance throws for those methods
-  in view types, so that other record types' reads stay non-throwing and no `throws` clause
-  gains an error.
 - Tuple views (#3055, velt_vir `lower/tuple_view.rs`, std/lang/hooks/tuple_view.velt;
   additive): the tuple types that `AnyTo` targets in the program's own code, and the tuple types
   among their elements, are boxed *tuple view types*. Sema writes an existing tuple used where a
@@ -2273,7 +2300,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   type of another layout (velt_vir `lower/any_view.rs`): an `AnyTo` of a value at one of `casts`
   (the value's span), or in one of the interface-field getters `getters`, and a field read through
   such a view. It makes one of an object of type `s` converted to `t` for a pair `(s, t)` of
-  `pairs`, which velt_sema `view_refusal.rs` accepts. Any other conversion, and one of another
+  `pairs`, which velt_sema `view_refusal.rs` accepts; an object of class `s` held as a base class
+  of `s` is one too, told by its class id. Any other conversion, and one of another
   object, is what it is in a program without views, but that a view the program holds, converted
   to `any` and back, is that view. Where a program constructs a `Proxy` or puts a nothing in a
   slot, every conversion to a proxiable type makes a view instead (typed proxies).
@@ -2282,8 +2310,15 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   result type. Each returns the closure calling `f` through `any` that a conversion of an `any`
   to `F` makes in sema. Lowering calls the one whose result is the target when an `AnyTo` it
   makes inside another conversion (a field of an object type filled from a record or object, an
-  array view's element) meets a function of another type than `F`; it passes the `any`, which
-  the function takes. Empty in a program without such conversions.
+  array view's element) meets a function of another type than `F`, if only for what it throws;
+  it passes the `any`, which the function takes. The glue of a write or a call through `any`
+  (`AnySet`, `AnySetIndex`, `AnyCall`, `AnyApply`) converts a value to a member's or a parameter's
+  type the same way (#5444): sema lists those function types too, where they are written without
+  `throws` (`dynamic_write_views.rs`). A union with one function member converts such a function
+  to that member. For an `F` returning a `Generator<T, any>` or an `AsyncGenerator<T, any>` the
+  closure passes the result through std's `anyGenerator` or `anyAsyncGenerator`
+  (std/lang/hooks/any_generator_view.velt), as a generator's results are laid out by its error
+  type. Empty in a program without such conversions.
 
 ## Object built-ins (issue #925)
 
@@ -2313,13 +2348,18 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   assignment of an optional field; for a spread literal (`{ ...a, k: v }`) its plan,
   `[u32::MAX - 2, part...]` (`key_order::SPREAD_PLAN`), the parts in the order the literal adds
   them: a field index of the result for a key written, or `u32::MAX - 3` (`PLAN_SOURCE`), the
-  source type, the variable the source is or is read from (its `LocalId`, `u32::MAX` when
-  none), the number of steps from it to the source and that many pairs (a field
-  `(type, field index)` or an array element `(u32::MAX, index variable)`), a count and that
+  source type, the variable the source is or is read from (its index in the literal's
+  `SpreadLit::sources`, `u32::MAX` when none), the number of steps from it to the source and that
+  many pairs (a field `(type, field index)`, an array element `(u32::MAX, index variable)`, the
+  variable again an index in `sources`, or the object an option holds `(u32::MAX - 1, 0)`, whose
+  keys are added only while it holds one), a count and that
   many `(index in the result, index in the source)` pairs for a source's keys. Sema reads a
   spread source that is a call, an `await` or a module binding into a temporary, and an index
   of one that is not a variable into a temporary too, each once, so every source is such a
-  path.
+  path. An object made of another one (an object conversion, a fresh object widened) and a spread
+  of values known only per instantiation note a plan with those sources. An entry of an
+  anonymous object type under type parameters (`{ t: T }`) is also there for every type an
+  instance of it may be (`{ t: number }`; velt_sema `key_order_shapes`).
   Lowering (velt_sema `key_order`) merges them into one order per type (a plan expanded with
   its sources' orders, a key added again keeping its first place), or decides that each object
   of the type carries its own (literals that disagree, an optional field assigned, a spread of
@@ -2336,6 +2376,14 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   optional fields, read before the literal moves them. The fields a spread literal sets after it
   is built go to a temporary named `<spread result>` (`key_order::SPREAD_RESULT`), whose writes
   leave the word alone.
+- `ExprKind::AdtLit::spread` (additive, #5565): a spread literal's `SpreadLit`, `None` for any other
+  literal. `sources` are the variables its plan reads, so that renumbering a closure's locals or
+  placing a default value in a body changes them with the rest (a plan is found by the literal's
+  span, which every copy of a default shares). `finished_later`: fields are set after it is
+  built, in the temporary above; a default's temporaries take their names from it where they
+  become locals of a body. `copied` (additive, #5592): no spread, but the object at these fields of
+  `sources[0]` as another type (`converted`, or a fresh object widened); the literal's word is
+  that object's, not one `literal_orders` has for the span.
 - `Intrinsic::KeyOrderWord(x)` (additive, #1593), `(borrow T) -> u64`: generated code's
   `__keyOrder(x)` (docs/internals/design/source-generators.md), the word of `x` described under
   `Program::key_orders`; the declaration order for a type whose objects carry none.
@@ -2359,7 +2407,18 @@ by the members (`velt_sema` `callables.rs`). Values are built as ordinary `AdtLi
 `f()` is `Callee::Indirect` through a `Field` read of `#call`, and a conversion to the plain
 function type is that field read (shared). As for an ES private name, the `#` keeps the field
 out of `Object.keys`, `JSON.stringify` and printing. Held as `any` or `unknown`, its `typeof` tag
-is `function`.
+is `function`. With several call signatures `#call` holds an overload set (below).
+
+## Overload sets (issues #2617, #379, #5461)
+
+No new HIR form. A type of several call signatures (`interface F { (x: A): R; (x: B): S }`, or
+`typeof f` of an overloaded function) is an `AdtKind::Anon` object type of one field per
+signature, `#0`, `#1`, …, each of that signature's function type, and last `#fn`, an `any`: the
+function they were made from (`velt_sema` `typeof_generic.rs`). A set converted to `any` or
+`unknown`, by `ToDyn` or in glue, is the value of its `#fn` (`velt_vir` `set_identity.rs`), so
+`typeof`, `===` and calls there see the one function; `AnyTo` a set calls its conversion function
+in `Program::any_fn_views`. Where lowering converts no set so, `#fn` is zero-sized and an `AdtLit`
+doesn't evaluate its value, which has no effects.
 
 ## Classes as values (issue #943)
 
@@ -2445,7 +2504,11 @@ value is the C function's address as a `usize`.
   sema left open), from velt_sema
   `ownership/exclusive/runs_code.rs`. Lowering marks no param of such a function read-only or
   frozen when its value is or holds inline an object of such a class (velt_vir
-  `lower/param_attrs.rs`). Empty in a program without such code.
+  `lower/param_attrs.rs`). Empty in a program without such code. A known function that changes
+  a param or capture it only borrows (a closure's, one written through an upcast) counts as such
+  code here, and so does each function that may call it: another param of the caller may be the
+  same object, and no mode tells (#5375). `Program::code_writes_values`: such code may write an
+  array or a tuple, which have no definition to be in `code_written`.
 - `Program::glue_bodies`: the library functions whose checked bodies sema writes per program,
   a dispatch over the program's classes (`String(x)`, `x + ""`, `x.constructor`,
   `Object.prototype.toString` of an `any`). They differ in every program, so a cache of checked

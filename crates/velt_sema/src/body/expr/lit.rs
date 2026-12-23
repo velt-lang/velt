@@ -3,6 +3,7 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use super::any_hints::{holds_join, is_nothing};
 use super::any_text::Hint;
 use crate::any::Dynamic;
 use crate::body::{FnCx, Want};
@@ -136,11 +137,16 @@ impl FnCx<'_, '_> {
     }
 
     /// The element type of an array literal of `elems` where a `t` is expected: `t`'s, or for an
-    /// `any` (or `unknown`) `t` when an element is a conditional, `&&`, `||` or `??` (`[c ? 1 : a.q]`), or
+    /// `any` (or `unknown`) `t` when every element is `null` or `undefined`, or one is a conditional, `&&`, `||` or `??` (`[c ? 1 : a.q]`), or
     /// a literal holding or spreading one, whose `any` value stays one (`any_join`).
     pub(super) fn literal_elem(&mut self, t: TyId, elems: &[ast::Expr]) -> Option<TyId> {
         let elem = self.cx.ty.array_elem(t).or(self.cx.iterable_elem(t));
-        elem.or_else(|| (self.cx.dynamic(t).is_some() && elems.iter().any(holds_join)).then_some(t))
+        // `[null]` in an `any` takes any value later, as a field given `null` does.
+        let nothings = !elems.is_empty() && elems.iter().all(is_nothing);
+        elem.or_else(|| {
+            let any = self.cx.dynamic(t).is_some() && (nothings || elems.iter().any(holds_join));
+            any.then_some(t)
+        })
     }
 
     /// `null` takes its `T | null` type from context.
@@ -727,52 +733,6 @@ impl FnCx<'_, '_> {
         }
         acc.span = span;
         acc
-    }
-}
-
-/// Is `e` a conditional, `&&`, `||` or `??`, whose value that is an `any` stays one where an
-/// `any` is expected (`any_join`)?
-fn joins_any(e: &ast::Expr) -> bool {
-    match &e.kind {
-        ast::ExprKind::Paren(inner) => joins_any(inner),
-        ast::ExprKind::Cond { .. } => true,
-        ast::ExprKind::Binary { op, .. } => matches!(
-            op,
-            ast::BinaryOp::And | ast::BinaryOp::Or | ast::BinaryOp::Nullish
-        ),
-        _ => false,
-    }
-}
-
-/// Is `e` a [`joins_any`] expression, or a literal holding or spreading one?
-fn holds_join(e: &ast::Expr) -> bool {
-    match &e.kind {
-        _ if joins_any(e) => true,
-        ast::ExprKind::Paren(x) | ast::ExprKind::Spread(x) => holds_join(x),
-        ast::ExprKind::Array(xs) => xs.iter().any(holds_join),
-        ast::ExprKind::Object(props) => props.iter().any(|p| match p {
-            ast::ObjectProp::KeyValue(_, v) | ast::ObjectProp::Spread(v) => holds_join(v),
-            _ => false,
-        }),
-        _ => false,
-    }
-}
-
-/// Does the field value `e` of an object literal converted to an `any` take the `any` as its
-/// expected type: the literal `null` (in parentheses or not), a conditional, `&&`, `||` or `??`
-/// (whose `any` value stays one), or an object or array literal holding or spreading one?
-pub(super) fn dynamic_hinted(e: &ast::Expr) -> bool {
-    match &e.kind {
-        ast::ExprKind::Paren(inner) => dynamic_hinted(inner),
-        ast::ExprKind::Lit(ast::Lit::Null) => true,
-        _ if joins_any(e) => true,
-        ast::ExprKind::Array(xs) => xs.iter().any(dynamic_hinted),
-        ast::ExprKind::Spread(x) => dynamic_hinted(x),
-        ast::ExprKind::Object(props) => props.iter().any(|p| match p {
-            ast::ObjectProp::KeyValue(_, v) | ast::ObjectProp::Spread(v) => dynamic_hinted(v),
-            _ => false,
-        }),
-        _ => false,
     }
 }
 

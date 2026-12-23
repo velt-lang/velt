@@ -78,6 +78,25 @@ impl FnLower<'_, '_> {
     /// A reference type: the same counted object (count + 1). Types that cannot be counted yet
     /// keep today's deep copy.
     fn share_object(&mut self, src: Place, dst: Place, ty: TyId) {
+        if !self.cx.is_extra_keys(ty) {
+            return self.share_counted(src, dst, ty);
+        }
+        let done = self.new_block();
+        let at = dst.clone();
+        // The source object an object's extra keys are in (extra_tags.rs).
+        self.extras_split((&src, ty), done, |lw, held, tag, any| {
+            let vt = lw.cx.ty(any);
+            let out = Place::local(lw.copy_to_temp(Operand::Copy(held.clone()), vt));
+            lw.share_into(held, out.clone(), any);
+            lw.extras_put_back(&at, out, tag);
+        });
+        self.share_counted(src, dst, ty);
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// [`Self::share_object`] of a pointer to an object of `ty`.
+    fn share_counted(&mut self, src: Place, dst: Place, ty: TyId) {
         if self.cx.counted(ty) {
             let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(src)));
             self.assign(dst, Rvalue::Use(p.clone()));
@@ -159,8 +178,9 @@ impl FnLower<'_, '_> {
             d
         } else if self.cx.shared_dyn_box(ty) {
             // It never changes in place: its box is shared (any_borrowed.rs). The immortal
-            // `undefined` (`Cx::undefined_box`) has no count: the copy is the same pointer.
-            let skip = self.unless_undefined_box(d.clone(), ty);
+            // `undefined` or `null` (`Cx::immortal_box`) has no count: the copy is the same
+            // pointer.
+            let skip = self.unless_immortal_box(d.clone(), ty);
             self.retain(d.clone());
             if let Some(done) = skip {
                 self.goto(done);

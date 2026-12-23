@@ -5,8 +5,8 @@ commands are the Rust program `veltc` beside it, which `velt` becomes; how the t
 [install-record.md](install-record.md).
 
 ```
-velt build [<file.velt>] [-o <out>] [--release] [-g] [--backend cranelift|llvm] [--target <triple> | --host <package>] [--cpu <name>] [--emit vir|llvm|obj|exe] [--report numbers] [--locked] [--no-generators] [--json] [-v] [--timings]
-velt run   [<file.velt>] [--release] [-g] [--target <triple>] [--cpu <name>] [--backend cranelift|llvm] [--report numbers] [--locked] [--no-generators] [-v] [--timings] [-- <program args>...]
+velt build [<file.velt>] [-o <out>] [--release] [-g] [--backend cranelift|llvm] [--target <triple> | --host <package>] [--static] [--cpu <name>] [--emit vir|llvm|obj|exe] [--report numbers] [--locked] [--no-generators] [--json] [-v] [--timings]
+velt run   [<file.velt>] [--release] [-g] [--target <triple>] [--static] [--cpu <name>] [--backend cranelift|llvm] [--report numbers] [--locked] [--no-generators] [-v] [--timings] [-- <program args>...]
 velt check [<file.velt>] [--target <triple>] [--perf [--deps]] [--fix[=safe|review]] [--json] [--locked] [--no-generators] [-v]
 velt check --ts-compat [<file|dir>...] [--fix[=safe|review]] [--json] [--locked] [-v]
 velt check --std [--json] [-v]
@@ -230,6 +230,12 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   the glue (`velt:…`, declared only by std) nor exactly one package declaring it provides is an
   error. `velt run --host` is an error ("`velt run` cannot run a `--host` build: …").
   `-p <member> --host <p>` takes `<p>` as the option's value.
+- **`--static`** (`velt build`, `velt run`): a static Linux executable: the target becomes
+  `<arch>-unknown-linux-musl`, of `--target <arch>-unknown-linux-gnu|musl`, else of this machine on
+  Linux ([linking.md](../linking.md)). Needs that target's pack (`velt target add`). Errors:
+  another OS without `--target` ("add `--target <arch>-unknown-linux-musl`"; `velt run` names
+  `velt build --static --target …`), a target that isn't
+  Linux, with `--host`. `velt dev` doesn't take it.
 - `playground`: serves a page where programs are edited, compiled
   on the server to `wasm32-unknown-unknown` (`POST /api/compile[?release=1]`, body = source →
   `200 application/wasm` or `422` diagnostics text with paths as `main.velt`; another method on
@@ -883,6 +889,10 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   a note, exit 0; no warm-up directory → error. The launcher runs `velt cache warm --background`
   after installing a toolchain, as do `scripts/install.*` and `scripts/get-velt.*` (ignoring
   failures).
+  Not in the background, it first writes the cache's table of what std's functions throw
+  (`std-known`, as `cache std-snapshot` writes a toolchain's) when neither the cache's nor the
+  toolchain's is of the std as it is now, and prints `velt: std's functions are known (<s>s)`;
+  a std that doesn't check is only noted.
 - `cache hooks --out <dir> [--target <triple>]` (additive, #3262; for packaging a release, not in
   `velt help`): compiles the object of every prebuilt hook module from the std this `velt` finds,
   for `<triple>` (default: the host) and its default CPU, and writes `<dir>/<triple>/<module
@@ -919,6 +929,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   A load over `<prefix>/std` with the build cache on takes from it the std files the cache's own
   snapshot lacks, each only while the file's bytes are the entry's source, and the cache's
   snapshot keeps them from then on (velt_loader `std_snapshot.rs`).
+  It also checks that std and writes what its functions throw to `<dir>/std.known`, then `velt:
+  wrote what std's functions throw to <path> (<n> KB)`: `velt check` looks at fewer of std's
+  bodies with it ([lazy std](../design/lazy-std.md)). A std that doesn't check is an error, exit 1.
 - `completions <shell>`: prints a completion script for bash, zsh, fish or PowerShell
   (`pwsh` accepted) covering commands, options, `--template`/`--editor`/`--backend`/`--emit`
   values, the actions of `registry` and `owner`, and files. The scripts are generated from the

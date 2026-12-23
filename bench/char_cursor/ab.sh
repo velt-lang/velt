@@ -9,6 +9,7 @@
 #   bench/char_cursor/ab.sh ... bench/char_cursor/scan.velt bench/char_cursor/scan_param.velt \
 #     bench/char_cursor/scan_wide.velt bench/strings.velt bench/stdport/url_parse.velt
 set -u
+. "$(dirname "${BASH_SOURCE[0]}")/../pinned_zig.sh"
 if [ $# -lt 6 ]; then
   sed -n '2,10p' "$0"
   exit 2

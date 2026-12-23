@@ -76,4 +76,31 @@ fn flagged_in_one_round_when_converted_first() {
     let (n, p) = checked(&unconverted);
     assert_eq!((n, p.any_calls_throw), (1, false));
     assert_eq!(dynamic_sorts(&p), Vec::<String>::new());
+    // Generic methods called through `any`, one that throws next to one that takes an `async`
+    // callback: the callback types whose throws aren't known yet are one type, whose one
+    // conversion settles all of them at once, not one in each round.
+    let generic = [5, 20, 40].map(|n| rounds(&generic_methods(n)).0);
+    assert_eq!(generic, [3; 3]);
+}
+
+/// A class with `n` generic methods that throw and `n` that await a callback, each called
+/// through `any`.
+fn generic_methods(n: usize) -> String {
+    let methods: String = (0..n)
+        .map(|i| {
+            format!(
+                "  async load{i}<T>(f: () => Promise<T>): Promise<T> {{\n    return await f();\n  }}\n  \
+                 fail{i}<T>(f: () => T): T {{\n    throw new Error(\"no\");\n  }}\n"
+            )
+        })
+        .collect();
+    let calls: String = (0..n)
+        .map(|i| {
+            format!(
+                "  try {{\n    r.fail{i}(() => 1);\n  }} catch (e) {{\n    console.log(\"f\");\n  }}\n  \
+                 try {{\n    await r.load{i}(async () => {{}});\n  }} catch (e) {{\n    console.log(\"l\");\n  }}\n"
+            )
+        })
+        .collect();
+    format!("class P {{\n{methods}}}\nasync function main() {{\n  const r: any = new P();\n{calls}}}\nmain();\n")
 }

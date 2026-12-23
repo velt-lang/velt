@@ -346,6 +346,10 @@ impl FnLower<'_, '_> {
         ty: TyId,
     ) -> Vec<(Place, Place, TyId)> {
         let mut tys = self.cx.part_types(ty);
+        // The keys an object has that its type lacks come last (extra_keys.rs): not compared.
+        if self.cx.extras_slot(ty).is_some() {
+            tys.pop();
+        }
         // An object's key order (the last part, `order_slot`) is no part of its content: Node's
         // deep equality ignores the order of keys.
         if self.cx.order_slot(ty).is_some() {
@@ -379,6 +383,13 @@ impl FnLower<'_, '_> {
                 }
             }
             TyKind::Adt(..) => {
+                if let Some(e) = self.all_objects_eq(&a, &b, ty) {
+                    self.terminate(Terminator::Return(e));
+                    self.switch_to(no);
+                    let no = Operand::Const(Const::Bool(false), Ty::Bool);
+                    self.terminate(Terminator::Return(no));
+                    return;
+                }
                 let (ta, tb) = (
                     Operand::Copy(proj(&a, Proj::Field(0))),
                     Operand::Copy(proj(&b, Proj::Field(0))),
@@ -386,7 +397,12 @@ impl FnLower<'_, '_> {
                 let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, ta, tb));
                 // Different members of `f64 | u8` can still hold equal numbers (eq_numbers.rs).
                 let numbers = self.several_numbers(ty);
-                let other = if numbers { self.new_block() } else { no };
+                // So can those of `Animal | Dog` hold one object (eq_objects.rs).
+                let objects = !self.shared_object_members(ty).is_empty();
+                let other = match numbers || objects {
+                    true => self.new_block(),
+                    false => no,
+                };
                 self.when(same, other);
                 let bb = b.clone();
                 self.for_each_variant(&a, ty, |lw, v, parts| {
@@ -398,11 +414,19 @@ impl FnLower<'_, '_> {
                         lw.when(e, no);
                     }
                 });
-                if numbers {
+                if numbers || objects {
                     let done = self.new_block();
                     self.goto(done);
                     self.switch_to(other);
-                    let e = self.numbers_eq(&a, &b, ty);
+                    let e = match (numbers, objects) {
+                        (true, false) => self.numbers_eq(&a, &b, ty),
+                        (false, _) => self.objects_eq(&a, &b, ty),
+                        (true, true) => {
+                            let n = self.numbers_eq(&a, &b, ty);
+                            let o = self.objects_eq(&a, &b, ty);
+                            self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, n, o))
+                        }
+                    };
                     self.when(e, no);
                     self.goto(done);
                     self.switch_to(done);
@@ -492,12 +516,21 @@ impl FnLower<'_, '_> {
                     add(self, v);
                 }
             }
-            TyKind::Adt(..) if self.several_numbers(ty) => {
+            TyKind::Adt(..)
+                if self.several_numbers(ty) || !self.shared_object_members(ty).is_empty() =>
+            {
+                let numbers = self.several_numbers(ty);
+                let objects = self.shared_object_members(ty);
                 self.for_each_variant(&place, ty, |lw, v, parts| {
-                    if let Some(n) = lw.number_hash(ty, v, &parts) {
-                        return add(lw, n);
+                    if numbers {
+                        if let Some(n) = lw.number_hash(ty, v, &parts) {
+                            return add(lw, n);
+                        }
                     }
-                    add(lw, cint(v as i128, Ty::U64));
+                    // A member that may hold another's object hashes without its tag.
+                    if objects.get(v as usize) != Some(&true) {
+                        add(lw, cint(v as i128, Ty::U64));
+                    }
                     for (x, t) in parts {
                         let v = lw.hash_value(&x, t);
                         add(lw, v);

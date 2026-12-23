@@ -1,0 +1,135 @@
+// Every kind of callee an `any` may hold, called and awaited at once, in a function with a `catch`
+// and in one without (#5444): each gets the arguments it is called with, and as many of them.
+// Functions with fewer, more, defaulted and rest parameters, spread arguments, methods, members
+// that hold a function, bound functions, built-in methods, and proxies whose `apply` or `get`
+// trap may throw, called and as members.
+class Base {
+  held: any = async (...xs: any[]): Promise<string> => "held " + xs.length;
+  async m(a: number, b: number = 7): Promise<string> {
+    return `base ${a} ${b}`;
+  }
+  plain(...xs: number[]): number {
+    return xs.length;
+  }
+}
+
+class Derived extends Base {
+  override async m(a: number, b: number = 8): Promise<string> {
+    return "derived " + (await super.m(a, b));
+  }
+}
+
+type Optional = { f?: (n: number, m?: number) => Promise<string> };
+
+async function add(a: number, b: number = 2): Promise<string> {
+  await null;
+  return `add ${a + b}`;
+}
+
+function traps(limit: number): any {
+  return new Proxy(add as any, {
+    apply(t: any, self: any, args: any[]): any {
+      if (args.length > limit) throw new Error("args " + args.length);
+      return t(...args);
+    },
+  });
+}
+
+function getter(limit: number): any {
+  const target: any = { run: add, many: async (...xs: any[]): Promise<number> => xs.length };
+  return new Proxy(target, {
+    get(t: any, k: any): any {
+      if (String(k).length > limit) throw new Error("get " + String(k));
+      return t[k];
+    },
+  });
+}
+
+const plain: any = add;
+const rest: any = async (...xs: any[]): Promise<string> => `rest ${xs.length} ${xs.join()}`;
+const none: any = async (): Promise<string> => "none";
+const sync: any = (a: number, b?: number): string => `sync ${a} ${b}`;
+const base: any = new Base();
+const derived: any = new Derived();
+const literal: any = {
+  f: add,
+  n: 5,
+  async own(this: any, a: number): Promise<number> {
+    return this.n + a;
+  },
+};
+const optional: Optional = { f: async (n, m) => `optional ${n} ${m}` };
+const opt: any = optional;
+const fns: any[] = [add, rest];
+const list: any = fns;
+const px: any = traps(1);
+const holder: any = { p: px };
+const gx: any = getter(3);
+const xs: any[] = [1, 2, 3];
+
+async function outside(): Promise<void> {
+  console.log(await plain(1), await plain(1, 1), await plain(1, 1, 1));
+  console.log(await rest(), await rest(1), await rest(1, "b"));
+  console.log(await none(), await none(1), await sync(1), await sync(1, 2));
+  console.log(await base.m(1), await base.m(1, 1), await base.held(), await base.held(1, 2));
+  console.log(await base.plain(), await base.plain(1, 2), await derived.m(1), await derived.m(1, 1));
+  console.log(await literal.f(1), await literal.own(1), await opt.f(1), await opt.f(1, 2));
+  console.log(await list[0](1), await list[1](1, 2), await list["1"](3));
+  console.log(await px(5), await holder.p(5), await gx.run(5), await gx.run(5, 5));
+  console.log(await "abc".at(1), await (literal.n as any).toFixed(1), await list.slice(1).length);
+}
+
+async function inside(): Promise<void> {
+  try {
+    console.log(await plain(1), await plain(1, 1), await plain(1, 1, 1));
+    console.log(await rest(), await rest(1), await rest(1, "b"));
+    console.log(await none(), await none(1), await sync(1), await sync(1, 2));
+    console.log(await base.m(1), await base.m(1, 1), await base.held(), await base.held(1, 2));
+    console.log(await base.plain(), await base.plain(1, 2), await derived.m(1), await derived.m(1, 1));
+    console.log(await literal.f(1), await literal.own(1), await opt.f(1), await opt.f(1, 2));
+    console.log(await list[0](1), await list[1](1, 2), await list["1"](3));
+    console.log(await px(5), await holder.p(5), await gx.run(5), await gx.run(5, 5));
+  } catch (e) {
+    console.log("not reached " + String(e));
+  }
+  try {
+    console.log(await px(1, 2));
+  } catch (e) {
+    console.log("caught " + String(e));
+  }
+  try {
+    console.log(await gx.many(1));
+  } catch (e) {
+    console.log("caught " + String(e));
+  }
+}
+
+// Spread arguments, in functions of their own: next to one spread call, WebAssembly needs so many
+// locals for each other awaited call that the functions above would pass its limit.
+async function spreadOutside(): Promise<void> {
+  console.log(await rest(...xs), await rest(0, ...xs));
+}
+
+async function spreadInside(): Promise<void> {
+  try {
+    console.log(await rest(...xs), await rest(0, ...xs));
+    console.log(await holder.p(...xs));
+  } catch (e) {
+    console.log("caught " + String(e));
+  }
+}
+
+async function main(): Promise<void> {
+  await outside();
+  await inside();
+  await spreadOutside();
+  await spreadInside();
+  try {
+    console.log(await px(3), await holder.p(4), await gx.run(1));
+    console.log(await px(1, 2, 3));
+  } catch (e) {
+    console.log("caught " + String(e));
+  }
+}
+
+main();

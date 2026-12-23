@@ -209,6 +209,16 @@ impl FnCx<'_, '_> {
         has
     }
 
+    /// Checks statement `s` as a node of its own, and notes the variables it declares from such an
+    /// `any`.
+    pub(super) fn stmt_noting_any(&mut self, s: &ast::Stmt, out: &mut Vec<hir::Stmt>) {
+        let node = (!self.any_uses.off).then(|| self.any_node(s.span, always_converted_in(s)));
+        self.stmt_inner(s, out);
+        if node.is_some_and(|node| self.any_node_end(s.span, node)) {
+            self.any_origin(s);
+        }
+    }
+
     /// Notes that the statement `s` declares its variables from such an `any`.
     pub(super) fn any_origin(&mut self, s: &ast::Stmt) {
         if let ast::StmtKind::Var(v) = &s.kind {

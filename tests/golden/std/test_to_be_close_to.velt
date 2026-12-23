@@ -1,0 +1,75 @@
+// `toBeCloseTo` passes, fails and reports as Vitest's (the messages are Vitest 3's for the same
+// calls): less than `10 ** -digits / 2` apart, 2 digits by default, zero and negative digits, an
+// infinity close to itself only and `NaN` to nothing. An `f32` or an integer is compared as the
+// number it is. (V8 computes `10 ** -5` and `10 ** -4` one unit in the last place too low, so
+// those two messages end in `0.0000049999999999999996` and `0.000049999999999999996` there.)
+import { expect } from "velt/test";
+
+function attempt(name: string, check: () => void) {
+  try {
+    check();
+    console.log(`${name}: pass`);
+  } catch (e) {
+    console.log(`${name}: ${(e as Error).message}`);
+  }
+}
+
+function main() {
+  attempt("0.1 + 0.2, 0.3", () => expect(0.1 + 0.2).toBeCloseTo(0.3));
+  attempt("not 0.1 + 0.2, 0.3", () => expect(0.1 + 0.2).not.toBeCloseTo(0.3));
+  attempt("1, 1.01", () => expect(1).toBeCloseTo(1.01));
+  attempt("not 1, 1.01", () => expect(1).not.toBeCloseTo(1.01));
+  attempt("1, 1.005", () => expect(1).toBeCloseTo(1.005));
+  attempt("not 1, 1.005", () => expect(1).not.toBeCloseTo(1.005));
+  attempt("1, 1.0049", () => expect(1).toBeCloseTo(1.0049));
+  attempt("not 1, 1.0049", () => expect(1).not.toBeCloseTo(1.0049));
+  attempt("1.5, 1.1, 0", () => expect(1.5).toBeCloseTo(1.1, 0));
+  attempt("not 1.5, 1.1, 0", () => expect(1.5).not.toBeCloseTo(1.1, 0));
+  attempt("1.6, 1.1, 0", () => expect(1.6).toBeCloseTo(1.1, 0));
+  attempt("not 1.6, 1.1, 0", () => expect(1.6).not.toBeCloseTo(1.1, 0));
+  attempt("12, 16, -1", () => expect(12).toBeCloseTo(16, -1));
+  attempt("not 12, 16, -1", () => expect(12).not.toBeCloseTo(16, -1));
+  attempt("12, 17, -1", () => expect(12).toBeCloseTo(17, -1));
+  attempt("not 12, 17, -1", () => expect(12).not.toBeCloseTo(17, -1));
+  attempt("0.1, 0.1, 400", () => expect(0.1).toBeCloseTo(0.1, 400));
+  attempt("not 0.1, 0.1, 400", () => expect(0.1).not.toBeCloseTo(0.1, 400));
+  attempt("Infinity, Infinity", () => expect(Infinity).toBeCloseTo(Infinity));
+  attempt("not Infinity, Infinity", () => expect(Infinity).not.toBeCloseTo(Infinity));
+  attempt("Infinity, Infinity, 400", () => expect(Infinity).toBeCloseTo(Infinity, 400));
+  attempt("not Infinity, Infinity, 400", () => expect(Infinity).not.toBeCloseTo(Infinity, 400));
+  attempt("-Infinity, -Infinity", () => expect(-Infinity).toBeCloseTo(-Infinity));
+  attempt("not -Infinity, -Infinity", () => expect(-Infinity).not.toBeCloseTo(-Infinity));
+  attempt("Infinity, -Infinity", () => expect(Infinity).toBeCloseTo(-Infinity));
+  attempt("not Infinity, -Infinity", () => expect(Infinity).not.toBeCloseTo(-Infinity));
+  attempt("Infinity, 1", () => expect(Infinity).toBeCloseTo(1));
+  attempt("not Infinity, 1", () => expect(Infinity).not.toBeCloseTo(1));
+  attempt("1, Infinity", () => expect(1).toBeCloseTo(Infinity));
+  attempt("not 1, Infinity", () => expect(1).not.toBeCloseTo(Infinity));
+  attempt("NaN, NaN", () => expect(NaN).toBeCloseTo(NaN));
+  attempt("not NaN, NaN", () => expect(NaN).not.toBeCloseTo(NaN));
+  attempt("NaN, 1", () => expect(NaN).toBeCloseTo(1));
+  attempt("not NaN, 1", () => expect(NaN).not.toBeCloseTo(1));
+  attempt("1, NaN", () => expect(1).toBeCloseTo(NaN));
+  attempt("not 1, NaN", () => expect(1).not.toBeCloseTo(NaN));
+  attempt("1.23456, 1.23457, 5", () => expect(1.23456).toBeCloseTo(1.23457, 5));
+  attempt("not 1.23456, 1.23457, 5", () => expect(1.23456).not.toBeCloseTo(1.23457, 5));
+  attempt("1.23456, 1.23457, 4", () => expect(1.23456).toBeCloseTo(1.23457, 4));
+  attempt("not 1.23456, 1.23457, 4", () => expect(1.23456).not.toBeCloseTo(1.23457, 4));
+  attempt("1, 1, NaN", () => expect(1).toBeCloseTo(1, NaN));
+  attempt("not 1, 1, NaN", () => expect(1).not.toBeCloseTo(1, NaN));
+  attempt("1, 9, -Infinity", () => expect(1).toBeCloseTo(9, -Infinity));
+  attempt("not 1, 9, -Infinity", () => expect(1).not.toBeCloseTo(9, -Infinity));
+  attempt("0.5, 1, 1.5", () => expect(0.5).toBeCloseTo(1, 1.5));
+  attempt("not 0.5, 1, 1.5", () => expect(0.5).not.toBeCloseTo(1, 1.5));
+
+  const tenth: f32 = 0.1;
+  attempt("f32", () => expect(tenth).toBeCloseTo(0.1));
+  attempt("f32, 6", () => expect(tenth).toBeCloseTo(0.1, 6));
+  attempt("f32, 9", () => expect(tenth).not.toBeCloseTo(0.1, 9));
+  attempt("f32 far", () => expect(tenth).toBeCloseTo(0.5));
+  const count: i64 = 3;
+  attempt("i64", () => expect(count).toBeCloseTo(3.004));
+  attempt("i64 far", () => expect(count).toBeCloseTo(3.25));
+  const small: u8 = 3;
+  attempt("u8", () => expect(small).toBeCloseTo(4, 0));
+}

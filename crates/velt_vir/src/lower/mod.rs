@@ -24,8 +24,10 @@ mod any_added_props;
 mod any_args;
 mod any_array_proto;
 mod any_await;
+mod any_awaited;
 mod any_borrowed;
 mod any_builtin;
+mod any_call_field;
 mod any_cast_lacks;
 mod any_checks;
 mod any_delete;
@@ -42,8 +44,10 @@ mod any_glue;
 mod any_has;
 mod any_has_builtin;
 mod any_iface;
+mod any_index_key;
 mod any_index_match;
 mod any_keys;
+mod any_known_source;
 mod any_length;
 mod any_member;
 mod any_not_fn;
@@ -141,6 +145,7 @@ mod foreign;
 mod frame_envs;
 mod keep_pretest;
 mod lent_variant;
+mod loop_element;
 mod lower_profile;
 mod moved_args;
 mod native_threads;
@@ -155,6 +160,9 @@ use state::{DropEntry, LInfo, LState, Scope, ScopeKind};
 mod arg_moves;
 mod compound_assign;
 mod extern_args;
+mod extra_keys;
+mod extra_members;
+mod extra_tags;
 mod fn_rest_tuple;
 mod fn_shapes;
 mod fresh_fns;
@@ -185,6 +193,7 @@ mod literal_method;
 mod literal_moves;
 mod match_switch;
 mod matching;
+mod math;
 mod module_lock;
 mod module_state;
 mod narrowed_paths;
@@ -209,7 +218,10 @@ mod proxy_write;
 mod quiet;
 mod rc;
 mod receiver;
+mod record_routed;
+mod record_shaped;
 mod record_view;
+mod record_view_any;
 mod record_view_drop;
 mod record_view_own;
 mod reg_args;
@@ -254,6 +266,7 @@ mod tuple_view;
 mod type_kinds;
 #[cfg(test)]
 pub(crate) use type_kinds::keeps_queries;
+mod type_spelling;
 mod type_tests;
 mod types;
 mod undefined_array;
@@ -438,6 +451,10 @@ struct FnLower<'c, 'h> {
     lazy_call: bool,
     /// The return values of this synchronous function left unstarted (async_fn/lazy_return.rs).
     lazy_returns: Vec<*const hir::Expr>,
+    /// The next call through `any` lowered is awaited at once, and, in its slot, whether the call
+    /// is (any_awaited.rs).
+    awaited_call: bool,
+    awaited_result: Option<Operand>,
     /// The next promise conversion lowered is an operand's before a later one that awaits: its
     /// wrapper awaits a view of the promise (async_fn/widen.rs, all_early.rs `converted_early`).
     view_widen: bool,
@@ -550,6 +567,9 @@ struct FnLower<'c, 'h> {
     /// Objects built from members around this conversion (`any_record_fill`, `any_object_fill`):
     /// a member is filled so up to `any_record::FILL_DEPTH` deep, so a type holding itself ends.
     record_fill: u32,
+    /// The element of the innermost loop over a shared array its conversion may take
+    /// (loop_element.rs).
+    element: Option<loop_element::Element>,
     /// In `Glue::AnyUnbox`, the address of its memo's word (any_memo.velt), shared with callees.
     any_memo: Option<vir::Local>,
     /// The cleanup pads of this function (cleanup.rs).

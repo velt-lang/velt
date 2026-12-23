@@ -32,7 +32,7 @@ use super::glue::VtableKey;
 use super::operand::proj;
 use super::{cint, Cx};
 use crate::lower::FnLower;
-use crate::vir::{BinOp, BlockId, Const, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{BinOp, BlockId, Const, Operand, Place, Proj, Rvalue, StaticId, Ty};
 
 impl Cx<'_> {
     /// Is an interface value's box of a `ty` value counted and shared by copies (module docs)?
@@ -50,7 +50,7 @@ impl Cx<'_> {
                 // environment, so the copies are the same function (`f === g`). Not one whose
                 // environment the weak-capable trace visits: that trace counts a function's box
                 // as the `any`'s alone (weak_object.rs `trace_dyn_fn`).
-                ShareKind::Closure => self.weak_refs_inline(None, ty).is_empty(),
+                ShareKind::Closure => !self.refers(ty),
                 ShareKind::Plain => self.immutable_plain(ty),
                 _ => false,
             },
@@ -66,23 +66,50 @@ impl Cx<'_> {
             && self.in_place_parts(ty).is_empty()
     }
 
-    /// Is `ty` `boolean | undefined`, the type of the immortal `undefined` box
-    /// (`Cx::undefined_box`), which has no count?
-    fn holds_undefined_box(&mut self, ty: TyId) -> bool {
+    /// The immortal box of `null` as an `any` (an `Option<bool>` that holds nothing, under the
+    /// `null` table), as [`undefined_box`](Self::undefined_box) is `undefined`'s: every `null`
+    /// made into an `any` points at it instead of a heap box of its own (#379). Its bytes past
+    /// the payload differ from `undefined`'s, so the two never have one content (std code served
+    /// from the std cache names a static by its content).
+    pub(super) fn null_box(&mut self) -> StaticId {
+        let key = (b"null box".to_vec(), 0);
+        if let Some(&id) = self.static_map.get(&key) {
+            return id;
+        }
+        let id = StaticId(self.statics.len() as u32);
+        let mut bytes = vec![0; 16];
+        bytes[2..6].copy_from_slice(b"null");
+        self.statics.push(crate::vir::StaticData {
+            bytes,
+            align: 8,
+            relocs: vec![(8, Const::Static(id))],
+            mutable: None,
+            ..Default::default()
+        });
+        self.static_map.insert(key, id);
+        id
+    }
+
+    /// The immortal box a box of type `ty` may be: `undefined`'s (`Cx::undefined_box`) for
+    /// `boolean | undefined`, `null`'s (`Cx::null_box`) for `boolean | null`. Neither has a count.
+    pub(super) fn immortal_box(&mut self, ty: TyId) -> Option<StaticId> {
         let bool_ = self.intern(TyKind::Bool);
-        matches!(self.kind(ty), TyKind::Option(b, n) if b == bool_ && n == Nothing::Undefined)
+        match self.kind(ty) {
+            TyKind::Option(b, Nothing::Undefined) if b == bool_ => Some(self.undefined_box()),
+            TyKind::Option(b, Nothing::Null) if b == bool_ => Some(self.null_box()),
+            _ => None,
+        }
     }
 }
 
 impl FnLower<'_, '_> {
-    /// For an interface value's box of type `boolean | undefined`: branches to the returned
-    /// block when `data` is the immortal `undefined` (`Cx::undefined_box`: static, never freed,
-    /// no count) and goes on in a new block otherwise. `None` (nothing emitted) for other types.
-    pub(super) fn unless_undefined_box(&mut self, data: Operand, ty: TyId) -> Option<BlockId> {
-        if !self.cx.holds_undefined_box(ty) {
-            return None;
-        }
-        let s = Operand::Const(Const::Static(self.cx.undefined_box()), Ty::Ptr);
+    /// For an interface value's box of type `boolean | undefined` or `boolean | null`: branches
+    /// to the returned block when `data` is the immortal `undefined` or `null` (`Cx::immortal_box`:
+    /// static, never freed, no count) and goes on in a new block otherwise. `None` (nothing
+    /// emitted) for other types.
+    pub(super) fn unless_immortal_box(&mut self, data: Operand, ty: TyId) -> Option<BlockId> {
+        let s = self.cx.immortal_box(ty)?;
+        let s = Operand::Const(Const::Static(s), Ty::Ptr);
         let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, data, s));
         let (undefined, other) = (self.new_block(), self.new_block());
         self.branch(is, undefined, other);
@@ -100,6 +127,37 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// A heap box for an interface value's data holding `v` of type `ty` (`dyn_box_alloc`), or
+    /// the immortal box (`Cx::immortal_box`) where `ty` is `boolean | undefined` or
+    /// `boolean | null` and `v` holds nothing: a `null` field of an object literal typed `any`
+    /// allocates nothing (#379). The test folds away for a literal.
+    pub(super) fn dyn_box_new(&mut self, v: Operand, ty: TyId) -> Operand {
+        let vt = self.cx.ty(ty);
+        let Some(s) = self.cx.immortal_box(ty) else {
+            let b = self.dyn_box_alloc(ty);
+            let bp = self.operand_place(b.clone(), Ty::Ptr);
+            self.store(proj(&bp, Proj::Deref(vt)), v);
+            return b;
+        };
+        let p = self.place_of(v, ty);
+        let out = Place::local(self.temp(Ty::Ptr));
+        let some = self.option_is_some(&p, ty);
+        let (yes, no, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(some, yes, no);
+        self.switch_to(yes);
+        let b = self.dyn_box_alloc(ty);
+        let bp = self.operand_place(b.clone(), Ty::Ptr);
+        self.store(proj(&bp, Proj::Deref(vt)), Operand::Copy(p));
+        self.assign(out.clone(), Rvalue::Use(b));
+        self.goto(done);
+        self.switch_to(no);
+        let s = Operand::Const(Const::Static(s), Ty::Ptr);
+        self.assign(out.clone(), Rvalue::Use(s));
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(out)
+    }
+
     /// The value of type `ty` held by the box `data` of an interface value given up here (not
     /// a class or a boxed type): moved out of a box this was the only reference to, which is
     /// freed, and shared out of a shared box another value still references.
@@ -109,11 +167,17 @@ impl FnLower<'_, '_> {
         let held = Operand::Copy(proj(&dp, Proj::Deref(vt)));
         if !self.cx.shared_dyn_box(ty) {
             let v = self.copy_to_temp(held, vt);
+            // The immortal `undefined` or `null` (a program with a lock set) is never freed.
+            let skip = self.unless_immortal_box(data.clone(), ty);
             self.free(data, vt);
+            if let Some(done) = skip {
+                self.goto(done);
+                self.switch_to(done);
+            }
             return Operand::Copy(Place::local(v));
         }
         let out = Place::local(self.temp(vt));
-        let undefined = self.unless_undefined_box(data.clone(), ty);
+        let undefined = self.unless_immortal_box(data.clone(), ty);
         let c = self.count_place(data.clone());
         let n = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(c.clone())));
         let one = Rvalue::Binary(BinOp::Eq, n.clone(), cint(1, Ty::U64));
@@ -145,8 +209,8 @@ impl FnLower<'_, '_> {
     pub(super) fn unshare_dyn_box(&mut self, data: crate::vir::Local, ty: TyId) {
         let vt = self.cx.ty(ty);
         let d = Operand::Copy(Place::local(data));
-        // The immortal `undefined` stays where it is: no thread frees or writes it.
-        let undefined = self.unless_undefined_box(d.clone(), ty);
+        // The immortal `undefined` or `null` stays where it is: no thread frees or writes it.
+        let undefined = self.unless_immortal_box(d.clone(), ty);
         let c = self.count_place(d.clone());
         let n = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(c.clone())));
         let one = Rvalue::Binary(BinOp::Eq, n.clone(), cint(1, Ty::U64));
