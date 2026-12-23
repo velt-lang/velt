@@ -30,6 +30,7 @@ mod call;
 mod dynamic;
 mod fields;
 mod fn_fields;
+mod spawned;
 mod untyped;
 mod wire;
 
@@ -112,6 +113,8 @@ pub(super) struct Graph {
     pub srcs: Vec<Vec<(usize, Site)>>,
     /// Per node: may it hold a value of unknown origin?
     pub unknown: Vec<bool>,
+    /// The variables of the `catch` clauses: each holds what the program threw.
+    pub caught: rustc_hash::FxHashSet<usize>,
     /// Per node: the types of the values of unknown origin flowing into it, as written where
     /// they flow in (a generic parameter's node gets its callers' concrete types).
     pub inflows: Vec<Vec<(TyId, Site)>>,
@@ -456,6 +459,7 @@ impl Walk<'_, '_> {
                         self.g.unknown[n] = true;
                         self.g.fn_fields.loosen(n);
                         self.g.opaque[n] = true;
+                        self.g.caught.insert(n);
                     }
                     self.block(b, To::Drop);
                 }

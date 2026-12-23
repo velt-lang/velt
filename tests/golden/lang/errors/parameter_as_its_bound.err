@@ -1,0 +1,14 @@
+parameter_as_its_bound.velt:3:10: error: mismatched types
+  = note: expected keyof N, found K
+
+parameter_as_its_bound.velt:6:10: error: mismatched types
+  = note: expected K, found keyof M
+
+parameter_as_its_bound.velt:9:10: error: mismatched types
+  = note: expected string, found K
+
+parameter_as_its_bound.velt:12:10: error: mismatched types
+  = note: expected string | null, found K
+
+parameter_as_its_bound.velt:15:10: error: mismatched types
+  = note: expected U, found K

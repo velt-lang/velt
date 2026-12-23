@@ -308,6 +308,15 @@ impl FnCx<'_, '_> {
         target: TyId,
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
+        // An `undefined` value as a `void`: evaluated, and nothing to rule out.
+        if target == self.cx.ty.unit && inner.ty == self.cx.ty.undefined() {
+            let stmt = hir::Stmt {
+                span: inner.span,
+                kind: hir::StmtKind::Expr(inner),
+            };
+            let unit = self.unit_expr(span);
+            return Ok(self.with_temps_value(vec![stmt], unit));
+        }
         if self.cx.dynamic(inner.ty).is_some() {
             if let Ok(h) = self.coerce_dynamic(inner.clone(), target, true) {
                 return Ok(h);
