@@ -322,6 +322,37 @@ function ofAModule() {
   return o.join(" ");
 }
 
+// The right side itself replaces the literal: by a spread of the old one, twice, before it throws,
+// with a text and an array that go nowhere.
+function replacedInPlace(n) {
+  let q = { flag: 1, s: "a", l: ["a"] };
+  const o = [];
+  for (let i = 0; i < n; i++) {
+    q.flag = c(i % 2 === 0) ? (q = { ...q, s: `b${i}` }).flag + 10 : q.flag + 1;
+    o.push(q.flag, q.s);
+    q.flag =
+      c(i % 2 === 1)
+        ? (q = { flag: 5, s: "c", l: ["c"] }).flag + (q = { flag: 6, s: "d", l: ["d"] }).flag
+        : 7;
+    o.push(q.flag);
+    q.s += c(i % 2 === 0) ? (q = { flag: 8, s: `e${i}`, l: ["e"] }).s : "f";
+    o.push(q.s);
+    q.l = c(i % 2 === 0) ? [(q = { flag: 9, s: "g", l: [`g${i}`] }).s] : [`h${i}`];
+    o.push(q.l.join());
+    try {
+      q.flag = c(i % 2 === 0) ? fails((q = { flag: 40, s: "i", l: ["i"] }).flag) : 3;
+    } catch {
+      q.flag += 100;
+    }
+    o.push(q.flag);
+  }
+  return o.join(" ");
+}
+
+function fails(n) {
+  throw new Error(String(n));
+}
+
 console.log(sometimes());
 console.log(maybe());
 console.log(calledLiteral({ v: 1, w: 1 }));
@@ -340,3 +371,4 @@ console.log(throws());
 console.log(ownParam());
 console.log(inACell(9));
 console.log(ofAModule());
+console.log(replacedInPlace(4));
