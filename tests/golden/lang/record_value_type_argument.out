@@ -1,0 +1,11 @@
+1 2 0
+[ 1, 2 ] [ [ 1 ], undefined ]
+1 null { n: 1 }
+1 2
+2 [ 1, 2 ]
+5 undefined
+1
+1 2
+4 undefined
+[ 1, 2 ] [ true ] 1
+2

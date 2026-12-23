@@ -208,6 +208,7 @@ impl<'m> Ctx<'m> {
             static_copy_of: FxHashMap::default(),
             copy_diags: vec![],
             copy_uses: vec![],
+            once_diags: FxHashMap::default(),
             unwraps: vec![],
             generic_arrow_fns: FxHashSet::default(),
             unsafe_arrow_fns: FxHashSet::default(),
