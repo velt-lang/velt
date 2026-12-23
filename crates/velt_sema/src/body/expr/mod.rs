@@ -173,6 +173,7 @@ mod generic_spread;
 mod generic_values;
 mod guard_callback;
 mod hand_back;
+mod held_order;
 mod hidden_nothings;
 mod hoist;
 mod hook_call;

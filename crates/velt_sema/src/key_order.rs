@@ -492,6 +492,10 @@ pub const PLAN_PROXY: u32 = u32::MAX - 4;
 /// alone, as the word the literal got from its plan already places those keys.
 pub const SPREAD_RESULT: &str = "<spread result>";
 
+/// The name of the variable that holds a spread's source for the plan alone, where a later part of
+/// the literal may replace it (`body/expr/held_order.rs`).
+pub const HELD_SOURCE: &str = "<held source>";
+
 /// A step of a [`PLAN_SOURCE`]'s path: an element of an array, at the index in a variable
 /// (`(STEP_INDEX, index in SpreadLit::sources)`).
 pub const STEP_INDEX: u32 = u32::MAX;

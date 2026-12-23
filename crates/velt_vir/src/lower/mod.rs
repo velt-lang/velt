@@ -184,6 +184,7 @@ mod generic_lock_store;
 mod glue;
 mod half;
 mod hand_result;
+mod held_order;
 pub(crate) mod hook_calls;
 mod hooks;
 mod host;
@@ -588,6 +589,8 @@ struct FnLower<'c, 'h> {
     /// The body of a function of a user module or of std/proxy: its operations on `any` throw
     /// what a proxy's trap throws, as velt_sema counts them (proxy_throws.rs).
     proxy_routes: bool,
+    /// The spread sources whose key order was read early (held_order.rs).
+    held_orders: Vec<held_order::HeldOrder>,
     /// How the spread source the next statement declares is read (spread_source.rs).
     spread_reads: Option<velt_sema::spread_sources::Reads>,
     /// The spreads' source variables declared so far.

@@ -144,7 +144,8 @@ impl FnLower<'_, '_> {
         if self.init_local(local) {
             self.declare_init_local(local, init);
         }
-        if init.is_some_and(|e| self.let_spread_source(local, e)) {
+        if init.is_some_and(|e| self.let_held_source(local, e) || self.let_spread_source(local, e))
+        {
             return;
         }
         if let Some(place) = init.and_then(|e| self.lent_read(local, e)) {
