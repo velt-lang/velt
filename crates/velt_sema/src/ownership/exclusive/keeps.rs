@@ -171,6 +171,10 @@ impl<'a, 'm> Walk<'a, 'm> {
         let cx = self.cx;
         let stores = self.stores;
         let mut found = Found::default();
+        // std checked before the program is known (`crate::units`): the value may be any of its.
+        if cx.units_stage == crate::units::Stage::Std {
+            return KEPT;
+        }
         for d in &stores.values {
             let info = cx.fn_info(*d);
             if stored && stores.passed.contains(d) {
