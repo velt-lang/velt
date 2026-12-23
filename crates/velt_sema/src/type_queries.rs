@@ -626,7 +626,10 @@ impl Ctx<'_> {
         let mut names = vec![];
         let mut seen = vec![];
         let mut class = Some(d);
-        while let Some(a) = class.filter(|c| !seen.contains(c)).and_then(|c| self.adt(c)) {
+        while let Some(a) = class
+            .filter(|c| !seen.contains(c))
+            .and_then(|c| self.adt(c))
+        {
             seen.extend(class);
             let methods = a.decl.get().into_iter().flat_map(|d| &d.methods);
             names.extend(

@@ -12,6 +12,10 @@
 //! ([`narrow`]). If that check has errors too, the first one's are reported, or
 //! those of them it still has ([`only_fewer`]). A program without errors is checked as if this were not
 //! here.
+//!
+//! A literal under an `as const` outside an array (`{ t: "b" as const }`, `{ t: "b" } as const`,
+//! `const s = "b" as const`) goes the same way: a `string`, as an object of a `"b"` doesn't convert
+//! to one of a `string`, until a mismatch asks for the `"b"`.
 
 use rustc_hash::FxHashSet;
 use velt_common::{Diagnostic, Diagnostics, Span};
@@ -49,6 +53,15 @@ struct Ask {
     inside: bool,
 }
 
+/// The places of a type where another of the same form has literal types.
+#[derive(Default)]
+struct Wanted {
+    /// The literals of each, and how deep it is.
+    places: Vec<(Vec<LitValue>, u32)>,
+    /// The pairs of types looked at: a recursive type refers to itself.
+    seen: FxHashSet<(TyId, TyId)>,
+}
+
 crate::units::codec::structs! {
     KeptLiterals { narrowed, candidates, asked, }
     Ask { at, literals, inside, }
@@ -77,12 +90,16 @@ impl Ctx<'_> {
     /// The value at `at`, a `found`, does not convert to `expected`: noted if it would with the
     /// literal types it comes from.
     pub(crate) fn ask_literals(&mut self, expected: TyId, found: TyId, at: Span) {
-        let value = self.literals_wanted(expected, found, 0);
+        let mut asked = Wanted::default();
+        self.literals_wanted(expected, found, 0, &mut asked);
         // A function's parameter the other way (`dirs.forEach(run)` with `run(d: Dir)`): the
         // array is not in the value.
-        let traced = value.is_some();
-        let asked = value.or_else(|| self.literals_wanted(found, expected, 0));
-        if let Some((literals, depth)) = asked {
+        let traced = !asked.places.is_empty();
+        if !traced {
+            asked.seen.clear();
+            self.literals_wanted(found, expected, 0, &mut asked);
+        }
+        for (literals, depth) in asked.places {
             self.objects.kept_literals.asked.push(Ask {
                 at: traced.then_some(at),
                 literals,
@@ -101,48 +118,61 @@ impl Ctx<'_> {
     }
 
     /// Where `want` has literal types and `have`, a type of the same form, their base type: the
-    /// literals, and how deep they are.
-    fn literals_wanted(
-        &mut self,
-        want: TyId,
-        have: TyId,
-        depth: u32,
-    ) -> Option<(Vec<LitValue>, u32)> {
-        if want == have || depth > MAX_DEPTH {
-            return None;
+    /// literals of each such place, and how deep it is.
+    fn literals_wanted(&mut self, want: TyId, have: TyId, depth: u32, out: &mut Wanted) {
+        if want == have || depth > MAX_DEPTH || !out.seen.insert((want, have)) {
+            return;
         }
         let have = self.ty.core(have).unwrap_or(have);
         let want = self.ty.core(want).unwrap_or(want);
         if let Some(ls) = self.literals_of(want) {
             // A number literal is an integer's or a float's; `number[]` holds either.
             let base = self.widened(want);
-            let same = base == have || (self.ty.is_numeric(base) && self.ty.is_numeric(have));
-            return same.then_some((ls, depth));
+            if base == have || (self.ty.is_numeric(base) && self.ty.is_numeric(have)) {
+                out.places.push((ls, depth));
+            }
+            return;
         }
-        let parts = |cx: &mut Self, t: TyId| match cx.kept_fields(t) {
-            Some(fields) => fields,
-            None => crate::types::contents(cx.ty.kind(t)),
-        };
+        // A union of object types told apart by a literal: whichever the value is of.
+        if let Some(members) = self.union_members(want) {
+            for m in members {
+                self.literals_wanted(m, have, depth, out);
+            }
+            return;
+        }
+        if let (Some(w), Some(h)) = (self.kept_fields(want), self.kept_fields(have)) {
+            for (name, w) in w {
+                if let Some((_, h)) = h.iter().find(|(n, _)| *n == name) {
+                    self.literals_wanted(w, *h, depth + 1, out);
+                }
+            }
+            return;
+        }
+        let parts = |cx: &Self, t: TyId| crate::types::contents(cx.ty.kind(t));
         let (w, h) = (parts(self, want), parts(self, have));
-        if w.len() != h.len() {
-            return None;
+        if w.len() == h.len() {
+            for (w, h) in w.into_iter().zip(h) {
+                self.literals_wanted(w, h, depth + 1, out);
+            }
         }
-        (w.into_iter().zip(h)).find_map(|(w, h)| self.literals_wanted(w, h, depth + 1))
     }
 
-    /// The types of an object type's fields, by name.
-    fn kept_fields(&self, t: TyId) -> Option<Vec<TyId>> {
-        let crate::hir::TyKind::Adt(d, args) = self.ty.kind(t) else {
+    /// The names and types of an object type's fields.
+    fn kept_fields(&mut self, t: TyId) -> Option<Vec<(String, TyId)>> {
+        let crate::hir::TyKind::Adt(d, args) = self.ty.kind(t).clone() else {
             return None;
         };
-        let a = self.adt(*d)?;
-        if !args.is_empty() || a.kind == crate::hir::AdtKind::Class {
+        let a = self.adt(d)?;
+        if a.kind == crate::hir::AdtKind::Class {
             return None;
         }
-        let mut fields: Vec<(&str, TyId)> =
-            a.fields.iter().map(|f| (f.name.as_str(), f.ty)).collect();
-        fields.sort();
-        Some(fields.into_iter().map(|(_, t)| t).collect())
+        let fields: Vec<(String, TyId)> = a.fields.iter().map(|f| (f.name.clone(), f.ty)).collect();
+        Some(
+            fields
+                .into_iter()
+                .map(|(n, t)| (n, self.subst(t, &args)))
+                .collect(),
+        )
     }
 
     /// The values of literal type `t`, or of a union of literal types.
