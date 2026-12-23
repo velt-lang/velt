@@ -104,7 +104,7 @@ impl FnLower<'_, '_> {
         };
         let vt = self.cx.ty(ty);
         let v = Operand::Copy(Place::local(self.copy_to_temp(v, vt)));
-        let p = self.place_expr_with(place, &mut pre);
+        let p = self.place_after(pin.as_ref(), place, &mut pre);
         self.held_targets.truncate(held);
         let unstored = v.clone();
         let write = |this: &mut Self, p: Place| {

@@ -1,0 +1,30 @@
+// As any_call_error_here.velt, in a program that makes a `Proxy`: a generator that calls through
+// `any` and is held as an `Iterator` or an `Iterable` is no view of one (#5681). The program ended
+// with a `TypeError` where the generator is stored.
+// Node twin: any_call_generator_proxy.mjs.
+function boom(n: number): number {
+  if (n > 1) throw new Error("boom " + n);
+  return n;
+}
+const table: any = { boom };
+const unrelated = new Proxy({ a: 1 }, {});
+
+function* from(x: number): Generator<number> {
+  yield table.boom(x) as number;
+  yield 0;
+}
+const it: Iterator<number> = from(1);
+console.log(it.next().value, unrelated.a);
+const all: Iterable<number> = from(1);
+console.log([...all].join());
+class Numbers implements Iterable<number> {
+  *[Symbol.iterator](): Iterator<number> {
+    yield table.boom(1) as number;
+  }
+}
+console.log([...new Numbers()].join());
+try {
+  table.boom(2);
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}

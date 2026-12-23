@@ -23,6 +23,7 @@ use super::index_order::root_of;
 use super::module_state::{
     reassigned_slots, walk_block_all, walk_expr_all, walk_expr_writes, walk_writes,
 };
+use super::whole::Whole;
 use super::FnLower;
 
 /// What evaluating some code may store.
@@ -86,7 +87,7 @@ impl Writes {
     /// `asked`: what the writes are asked for.
     fn direct(
         &mut self,
-        (hir, asked): (&hir::Program, Asked<'_>),
+        (hir, asked): (Whole<'_>, Asked<'_>),
         e: &hir::Expr,
         captures: &[hir::LocalId],
         calls: &mut Vec<hir::DefId>,
@@ -164,7 +165,7 @@ impl Writes {
     }
 
     /// A store into `place`.
-    fn place(&mut self, hir: &hir::Program, place: &hir::Expr, captures: &[hir::LocalId]) {
+    fn place(&mut self, hir: Whole<'_>, place: &hir::Expr, captures: &[hir::LocalId]) {
         use hir::ExprKind as H;
         let mut p = place;
         while let H::UnwrapSome(x, _) | H::UnwrapVariant { expr: x, .. } | H::Downcast(x) = &p.kind
@@ -176,7 +177,7 @@ impl Writes {
                 self.globals.insert(*d);
             }
             H::Local(l, _) => self.all |= captures.contains(l),
-            H::Field { base, index, .. } => match hir.types.kind(base.ty) {
+            H::Field { base, index, .. } => match hir.types().kind(base.ty) {
                 TyKind::Adt(d, _) if !matches!(hir.def(*d), hir::Def::Adt(a) if a.kind == AdtKind::Anon) =>
                 {
                     self.fields.insert((root_of(hir, *d), *index));
@@ -215,9 +216,9 @@ struct Fixed {
 }
 
 impl Fixed {
-    fn of(hir: &hir::Program) -> Fixed {
+    fn of(hir: Whole<'_>) -> Fixed {
         let mut uses = FxHashMap::default();
-        for def in &hir.defs {
+        for def in hir.all_defs() {
             let mut f = |e: &hir::Expr| other_uses(e, &mut uses);
             match def {
                 hir::Def::Fn(d) => walk_block_all(&d.body.block, &mut f),
@@ -244,7 +245,7 @@ impl Fixed {
     /// The function a call of `f` runs, where `f` reads a module variable that holds an arrow
     /// (`const next = (i: number) => …`), or a field of the object literal one holds
     /// (`const ops = { next }`).
-    fn called(&self, hir: &hir::Program, f: &hir::Expr) -> Option<hir::DefId> {
+    fn called(&self, hir: Whole<'_>, f: &hir::Expr) -> Option<hir::DefId> {
         let mut at = f;
         // A constant initialized with another: each step goes to one written before.
         for _ in 0..8 {
@@ -262,7 +263,7 @@ impl Fixed {
     }
 
     /// The expression whose value `e` reads, where no code changes it.
-    fn value<'h>(&self, hir: &'h hir::Program, e: &hir::Expr) -> Option<&'h hir::Expr> {
+    fn value<'h>(&self, hir: Whole<'h>, e: &hir::Expr) -> Option<&'h hir::Expr> {
         let (d, fields) = path(e)?;
         let hir::Def::Global(g) = hir.def(d) else {
             return None;
@@ -331,7 +332,7 @@ struct Summary {
 }
 
 /// [`FnWrites`] of the program.
-pub(super) fn fn_writes(hir: &hir::Program) -> FnWrites {
+pub(super) fn fn_writes(hir: Whole<'_>) -> FnWrites {
     let fixed = Fixed::of(hir);
     FnWrites {
         places: summary(hir, Asked::Places),
@@ -340,7 +341,7 @@ pub(super) fn fn_writes(hir: &hir::Program) -> FnWrites {
     }
 }
 
-fn summary(hir: &hir::Program, asked: Asked<'_>) -> Summary {
+fn summary(hir: Whole<'_>, asked: Asked<'_>) -> Summary {
     let mut writes: FxHashMap<hir::DefId, Writes> = FxHashMap::default();
     let mut calls: FxHashMap<hir::DefId, Vec<hir::DefId>> = FxHashMap::default();
     let captures = |d: hir::DefId| -> Vec<hir::LocalId> {
@@ -373,7 +374,7 @@ fn summary(hir: &hir::Program, asked: Asked<'_>) -> Summary {
         }
     }
     let mut hooks = Writes::default();
-    for d in &hir.defs {
+    for d in hir.all_defs() {
         if let hir::Def::Adt(a) = d {
             let std = a
                 .name

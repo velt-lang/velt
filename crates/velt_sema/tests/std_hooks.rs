@@ -25,7 +25,7 @@ use velt_sema::hir::{Def, DefId, FloatTy, IntTy, Nothing, PassMode, Program, TyI
 /// as every program that calls an iterator helper does ([`ITERATION`]): without one, std's helper
 /// modules checked up front fail the exclusive-access check (#4399).
 const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_fn/declared\";\n\
-    import \"velt/lang/record/reflect\";\nimport \"velt/lang/record/spread\";\n\
+    import \"velt/lang/record/reflect\";\nimport \"velt/lang/record/symbol_in\";\nimport \"velt/lang/record/spread\";\n\
     import \"velt/lang/record/spread_takes\";\nimport \"velt/lang/record/spread_defined\";\n\
     import \"velt/lang/hooks/any_record\";\nimport \"velt/lang/hooks/number_text\";\n\
     import \"velt/lang/hooks/proxy_record\";\n\
@@ -34,7 +34,7 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
     import \"velt/lang/hooks/tuple_elements\";\n\
     import \"velt/test/registry\";\nimport \"velt/test/run\";\nimport \"velt/host/promise\";\n\
     import \"velt/ffi/ptr\";\nimport \"velt/ffi/str_bytes\";\nimport \"velt/ffi/c_string\";\n\
-    import \"velt/ffi/export\";\nimport \"velt/ffi/c_function\";\n\
+    import \"velt/ffi/export\";\nimport \"velt/gpu/code\";\nimport \"velt/gpu/gpu\";\nimport \"velt/ffi/c_function\";\n\
     import \"velt/ffi/native_callback\";\nimport \"velt/ffi/c_str\";\n\
     import \"velt/lang/hooks/locale_compare\";\nimport \"velt/lang/hooks/sched\";\n\
     import \"velt/lang/hooks/locale_case\";\n\

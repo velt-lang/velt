@@ -268,6 +268,7 @@ impl Cx<'_> {
             weak_envs: _,
             built_classes: _,
             iface_traced: _,
+            class_instances: _,
             gen_types: _,
             dyn_types: _,
             dyn_to_any,
@@ -353,7 +354,9 @@ impl Cx<'_> {
             .filter(|&i| !stale.get(i).copied().unwrap_or(true))
             .map(|i| self.type_key(TyId(i as u32)))
             .collect();
-        known.extend((0..self.hir.defs.len()).filter_map(|i| self.seed_def_name(DefId(i as u32))));
+        known.extend(
+            (0..self.hir.all_defs().len()).filter_map(|i| self.seed_def_name(DefId(i as u32))),
+        );
         known
     }
 
@@ -369,7 +372,7 @@ impl Cx<'_> {
                 (self.type_key(t), t)
             })
             .collect();
-        let defs: FxHashMap<String, DefId> = (0..self.hir.defs.len())
+        let defs: FxHashMap<String, DefId> = (0..self.hir.all_defs().len())
             .filter_map(|i| {
                 let d = DefId(i as u32);
                 self.seed_def_name(d).map(|n| (n, d))
@@ -430,7 +433,7 @@ impl Cx<'_> {
     /// (not an anonymous object type, which is structural and `recursive_objects` finds again).
     fn seed_def_name(&self, d: DefId) -> Option<String> {
         use velt_sema::hir::{AdtKind, Def};
-        match self.hir.defs.get(d.0 as usize)? {
+        match self.hir.all_defs().get(d.0 as usize)? {
             Def::Adt(a) if a.kind == AdtKind::Anon => None,
             Def::Adt(a) => Some(format!("adt {}", a.name)),
             Def::Enum(e) => Some(format!("enum {}", e.name)),

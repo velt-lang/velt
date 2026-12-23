@@ -63,11 +63,13 @@ mod callback_sig;
 mod callback_wrap;
 mod cast_errors;
 mod cast_member;
+mod cast_member_held;
 mod cast_null;
 mod chain;
 mod class_bound;
 pub(super) mod closure;
 mod closure_captures;
+mod closure_finish;
 mod closure_members;
 mod closure_sig;
 mod coerce;
@@ -88,6 +90,7 @@ mod ctor_name;
 mod ctor_objects;
 mod ctor_values;
 pub(super) mod default_args;
+mod differing_objects;
 mod discriminated;
 mod discriminated_cast;
 mod dispose_call;
@@ -103,6 +106,7 @@ mod dynamic_discriminants;
 mod dynamic_enum;
 mod dynamic_fill;
 pub(crate) mod dynamic_fn_views;
+mod dynamic_in;
 mod dynamic_member;
 mod dynamic_members;
 mod dynamic_narrow;
@@ -112,6 +116,7 @@ mod dynamic_rmw;
 mod dynamic_whole;
 mod dynamic_write;
 mod dynamic_write_views;
+mod elem_from_any;
 mod element_store;
 mod element_value;
 mod env_globals;
@@ -144,6 +149,7 @@ mod eval_effects;
 mod fn_array;
 mod fn_bind;
 mod fn_casts;
+mod fn_refs;
 mod fn_shape;
 mod fn_union_call;
 mod fn_widen;
@@ -159,6 +165,7 @@ mod generic_conversions;
 mod generic_member;
 mod generic_spread;
 mod generic_values;
+mod guard_callback;
 mod hand_back;
 mod hidden_nothings;
 mod hoist;
@@ -190,6 +197,7 @@ mod index_keys;
 mod indexers;
 mod int32;
 mod intrinsics;
+mod joined_nothings;
 mod js_list;
 mod json_callbacks;
 mod json_layout;
@@ -213,6 +221,7 @@ mod literal_types;
 mod literal_union_cast;
 mod literal_union_compare;
 mod logical_stmt;
+mod logical_write;
 mod matching;
 mod math_minmax;
 mod maybe_undefined;
@@ -232,6 +241,7 @@ mod narrowing_casts;
 mod never_fns;
 mod never_null;
 mod never_operand;
+mod nothing_casts;
 mod nothing_slot;
 mod num_array;
 mod number_records;
@@ -248,6 +258,7 @@ pub(crate) mod object_keys;
 mod object_method;
 mod object_own;
 mod object_prototypes;
+mod object_test;
 mod object_text;
 mod object_view_cast;
 mod operator_assign;
@@ -334,6 +345,7 @@ mod this_type;
 mod three_state;
 mod throws_mismatch;
 mod top_level_await;
+pub(crate) mod trial_frames;
 pub(super) mod trial_memo;
 mod truthiness;
 mod truthiness_errors;
@@ -347,6 +359,7 @@ mod uninferred;
 mod union_array_view;
 mod union_coerce;
 mod union_compound;
+mod union_context;
 mod union_iface;
 mod union_text;
 mod union_view;
@@ -535,7 +548,7 @@ impl FnCx<'_, '_> {
                 type_args,
                 args,
                 optional,
-            } if self.this_fn_call_site(callee, type_args, *optional) => {
+            } if self.this_fn_call_site(callee, type_args, args, *optional) => {
                 // `o?.a.m?.(x)`: a `?.` link below the callee's object short-circuits the whole
                 // call (chain.rs); the callee's own (`o?.m?.(x)`) is this_fn_call.rs's.
                 if *optional {
@@ -584,7 +597,13 @@ impl FnCx<'_, '_> {
                 optional,
             } => {
                 let outer = std::mem::take(&mut self.fresh_call);
-                let call = self.call(callee, type_args, args, *optional, exp, span);
+                let called = self.generic_guard_called(callee, args, span);
+                let given = called.as_ref().map_or(&args[..], std::slice::from_ref);
+                let call = self.call(callee, type_args, given, *optional, exp, span);
+                let call = match *optional {
+                    true => call,
+                    false => self.narrowed_by_guard(callee, args, exp, call, span),
+                };
                 let inferred = std::mem::replace(&mut self.fresh_call, outer);
                 self.note_widening_call(e, callee, inferred && type_args.is_empty());
                 self.predicate_checked(call, span)

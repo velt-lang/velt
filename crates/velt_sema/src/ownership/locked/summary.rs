@@ -384,6 +384,7 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
                     | Intrinsic::LockRead
                     | Intrinsic::NeedsTransfer
                     | Intrinsic::NeedsDrop
+                    | Intrinsic::DropMayDispose
                     | Intrinsic::ModuleStateUsed
                     | Intrinsic::MayAlias
                     | Intrinsic::IsUnique

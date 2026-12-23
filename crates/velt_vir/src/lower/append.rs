@@ -253,7 +253,7 @@ impl FnLower<'_, '_> {
                 // Formed again: the text may have replaced objects along the path. When it
                 // replaced the object the target lies in, the text goes to a string of its
                 // own, dropped with it.
-                let p = self.place_expr(place);
+                let p = self.place_after(pin.as_ref(), place, &mut VecDeque::new());
                 let (o, t) = (old.clone(), text.clone());
                 let write = |this: &mut Self, p: Place| {
                     let prev = this.copy_to_temp(Operand::Copy(p.clone()), STR);
@@ -299,11 +299,13 @@ impl FnLower<'_, '_> {
                 locals: true,
                 only: Some(*id),
                 memory: false,
+                converts: false,
             },
             _ => Later {
                 locals: false,
                 only: None,
                 memory: true,
+                converts: false,
             },
         };
         let values: Vec<_> = rest
@@ -330,7 +332,7 @@ impl FnLower<'_, '_> {
         }
         // Formed again: the text may have replaced objects along the path. When it replaced
         // the object the target lies in, the old value is dropped and the text goes nowhere.
-        let p = self.place_expr(place);
+        let p = self.place_after(pin.as_ref(), place, &mut VecDeque::new());
         let o = old.clone();
         let write = |this: &mut Self, p: Place| {
             let prev = this.copy_to_temp(Operand::Copy(p.clone()), STR);
