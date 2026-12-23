@@ -21,7 +21,6 @@ const KEPT: usize = 8;
 /// What one silent walk of a statement did.
 pub(super) struct Walked {
     entry: State,
-    in_step: bool,
     /// How many variables were known to live in a cell: more of them change what a use does.
     boxed: usize,
     after: Flow,
@@ -54,7 +53,7 @@ impl Moves<'_> {
         let boxed = self.boxed.len();
         let known = self.walked.get(&at).and_then(|ws| {
             let same =
-                |w: &&Walked| w.boxed == boxed && w.in_step == self.in_step && w.entry == entry;
+                |w: &&Walked| w.boxed == boxed && w.entry == entry;
             ws.iter().rev().find(same)
         });
         if let Some(w) = known {
@@ -77,7 +76,6 @@ impl Moves<'_> {
         }
         ws.push(Walked {
             entry,
-            in_step: self.in_step,
             boxed,
             after: st.clone(),
             left,
