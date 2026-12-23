@@ -180,6 +180,8 @@ pub(crate) struct Ctx<'m> {
     pub array_twins: FxHashMap<DefId, DefId>,
     /// What `crate::readonly::erase` replaced, once it ran.
     pub erasure: Option<crate::readonly::Erasure>,
+    /// The entries of generic methods called through `any` (`crate::any_defaults::method_calls`).
+    pub any_generic_entries: FxHashMap<DefId, DefId>,
     /// The last answer of `key_order_seen::observed`, with the sizes it was computed at.
     pub(crate) key_order_seen: Option<(
         (usize, usize, usize, usize),
@@ -649,6 +651,13 @@ pub(crate) struct Ctx<'m> {
     pub literal_types: FxHashMap<DefId, FxHashMap<Span, TyId>>,
     /// What the last check of a body found about those locals.
     pub literal_found: FxHashMap<DefId, crate::body::literal_locals::LiteralLocals>,
+    /// The type each field of an anonymous object type falls back to that holds the `any` of an
+    /// `x || a` (`body::any_fallback`), by the field's name.
+    pub any_fields: FxHashMap<(DefId, String), TyId>,
+    /// The expressions and statements of a function whose operands convert to what their `any`
+    /// remembers, and those its last check found.
+    pub any_uses: FxHashMap<DefId, FxHashSet<Span>>,
+    pub any_uses_found: FxHashMap<DefId, Vec<Span>>,
     /// Modules whose parse reported errors (`velt check` goes on with the recovered syntax
     /// trees, [`crate::check_recovered`]), with the words of their source: a name missing from
     /// one may be a declaration the parser dropped (`collect::exports::maybe_dropped`).

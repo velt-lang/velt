@@ -317,6 +317,13 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> hir::Expr {
+        let obj = match want {
+            Want::BorrowMut => obj,
+            _ => match self.per_branch_member(obj, prop, span) {
+                Ok(h) => return h,
+                Err(obj) => obj,
+            },
+        };
         let obj = match self.dynamic_or_brand_get(obj, &prop.name, want, span) {
             Ok(h) => return h,
             Err(obj) => obj,
@@ -577,6 +584,7 @@ impl FnCx<'_, '_> {
                 self.param_key_read(obj, index, span)
             }
             _ => {
+                self.cx.ask_some_literal(index.span);
                 self.cannot_index(&obj);
                 self.expr(index, None, Want::Borrow);
                 self.error_expr(span)

@@ -34,6 +34,10 @@
 //! - **Ternary** → `ExprKind::If`. Statement `if` without braces is a one-statement block.
 
 mod added_bodies;
+mod any_branches;
+mod any_cases;
+pub(crate) mod any_fallback;
+mod any_loops;
 mod any_take;
 mod arrow_scans;
 mod assign_ends;
@@ -77,6 +81,7 @@ mod global_narrow;
 mod index_keys;
 mod inline_markers;
 pub(crate) mod iter_helpers;
+pub(crate) mod kept_literals;
 mod key_narrow;
 mod late_consts;
 pub(crate) mod lazy_std;
@@ -118,6 +123,7 @@ pub(crate) mod pure_init;
 mod readonly_arrays;
 pub(crate) mod recheck;
 mod recheck_parts;
+mod record_writes;
 pub(crate) mod recursion;
 pub(crate) mod returns;
 mod stmt;
@@ -354,6 +360,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The span of the callback arrow of a timer call (`setTimeout(() => …, ms)`) that is not
     /// `async`: it is checked as an async arrow (`expr/timer_task.rs`).
     pub void_task: Option<Span>,
+    /// The executor of the `new Promise` being checked, when what it throws adds to the errors
+    /// the promise rejects with (`expr/promise_new.rs`).
+    pub open_executor: Option<Span>,
     /// An arrow whose rest parameter is checked as an ordinary last parameter holding the
     /// packed arguments (`expr/rest_shapes.rs`).
     pub packed_rest: Option<Span>,
@@ -527,6 +536,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// That declaration is a `const`: arms that are plain string literals keep them too
     /// (`const m = c ? "a" : "b"` is `"a" | "b"`; a `let` widens to `string`, as in TypeScript).
     pub kept_plain_arms: bool,
+    /// A conditional in a branch of another, whose expected type is only what the other branch is:
+    /// it may have another (`expr/ternary.rs`).
+    pub soft_cond: Option<Span>,
     /// Checking code under a condition that is `false` while compiling (`false && e`, `true ||
     /// e`, a branch of `false ? a : b` or `if (false)`; a package's `define`, `__DEV__: "false"`,
     /// makes one): it never runs, so what only its compiled code would refuse ("cannot tell")
@@ -554,6 +566,8 @@ pub(crate) struct FnCx<'a, 'm> {
     pub forward: forward_trials::Trials,
     /// Locals declared from integer literals and their uses (`literal_locals`).
     pub literal: literal_locals::LiteralLocals,
+    /// The uses of an `any` that remembers a type (`any_fallback`).
+    pub any_uses: any_fallback::AnyUses,
     /// The span of the JSX element whose template may be its string (`expr/jsx/list_fold.rs`),
     /// and whether it was.
     pub jsx_list_fold: Option<Span>,
@@ -609,6 +623,7 @@ pub(crate) struct FnCx<'a, 'm> {
 
 impl<'a, 'm> FnCx<'a, 'm> {
     pub fn new(cx: &'a mut Ctx<'m>, module: usize, env: TyEnv, frame: Frame) -> Self {
+        let any_uses = any_fallback::AnyUses::of(cx, module);
         FnCx {
             cx,
             module,
@@ -634,6 +649,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             open_promise_cast: false,
             kept_arms: None,
             kept_plain_arms: false,
+            soft_cond: None,
             dead: 0,
             in_as_const: false,
             fresh_call: false,
@@ -659,6 +675,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             held_recheck: Vec::new(),
             callee_effects: None,
             void_task: None,
+            open_executor: None,
             packed_rest: None,
             rest_entry: None,
             wrap_entry: None,
@@ -715,6 +732,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             field_retag: false,
             view_receiver: false,
             literal: Default::default(),
+            any_uses,
             jsx_list_fold: None,
             jsx_list_folded: false,
             jsx_list_trial: false,

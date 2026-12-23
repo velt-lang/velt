@@ -267,6 +267,7 @@ fn void_fields_are_zero_sized() {
                 type_args: vec![t.unit],
                 fields: vec![int(0, t.i32), s(msg, t), unit()],
                 converted: velt_sema::hir::Conversion::No,
+                spread: None,
             },
             rv,
         )

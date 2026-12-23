@@ -84,6 +84,7 @@ impl<'m> Ctx<'m> {
             readonly_twins: FxHashMap::default(),
             array_twins: FxHashMap::default(),
             erasure: None,
+            any_generic_entries: FxHashMap::default(),
             key_order_seen: None,
             erase_twins: Default::default(),
             readonly_widening: vec![],
@@ -279,6 +280,9 @@ impl<'m> Ctx<'m> {
             decorator_scopes: Default::default(),
             literal_types: FxHashMap::default(),
             literal_found: FxHashMap::default(),
+            any_fields: FxHashMap::default(),
+            any_uses: FxHashMap::default(),
+            any_uses_found: FxHashMap::default(),
         }
     }
 }

@@ -1,0 +1,55 @@
+// An object converted from an `any` before a hot swap keeps the keys its type lacks in code
+// swapped in after it, and an `any` made before it is converted by that code, to the same object
+// where it holds the type converted to: the conversion tells the types it knows by their tables
+// (#5360, #5220).
+import { channel } from "velt/sync";
+import { serve } from "http-server";
+
+interface Narrow {
+  a?: number;
+}
+type Wide = { a: number; b: string };
+
+function wide(): any {
+  const w: Wide = { a: 1, b: "kept" };
+  return w;
+}
+
+function keys(n: Narrow): string {
+  const x: any = n;
+  return `one ${x.b} ${Object.keys(x).join()}`;
+}
+
+function convert(x: any): string {
+  const n: Narrow = x;
+  return keys(n);
+}
+
+// The same object, when what `x` holds is a `Narrow`: the write is seen through its other names.
+function write(x: any): string {
+  const n: Narrow = x;
+  n.a = 5;
+  return keys(n);
+}
+
+async function main() {
+  const gate = channel<bool>();
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const path = new URL(req.url).pathname;
+    if (path == "/slow") {
+      const source = wide();
+      const converted: Narrow = wide();
+      const held: any = converted;
+      console.log("waiting");
+      await gate.receive();
+      return new Response(`${keys(converted)} / ${convert(source)} / ${write(held)} ${converted.a}`);
+    }
+    if (path == "/release") {
+      await gate.send(true);
+      return new Response("released");
+    }
+    return new Response(convert(wide()));
+  });
+  console.log(`listening on ${server.port}`);
+  await sleep(1000000000);
+}

@@ -184,10 +184,27 @@ impl FnCx<'_, '_> {
             return self.error_expr(span);
         }
         let Some(op) = op else {
-            if as_value {
-                return self.accessor_assign_value(obj, object, prop, value, span);
+            let part = self
+                .iface_field_of(obj.ty, &prop.name)
+                .is_some_and(|f| f.part);
+            let e = match as_value {
+                true => self.accessor_assign_value(obj, object, prop, value, span),
+                false => self.setter_call(obj, prop, value, span),
+            };
+            if part {
+                let cast = crate::body::assign_narrow::is_cast(value);
+                let present = !cast
+                    && match as_value {
+                        true => self.cx.ty.opt_payload(e.ty).is_none(),
+                        false => self.narrowed_copy(value),
+                    };
+                let stored = match &e.kind {
+                    hir::ExprKind::Call { args, .. } if !as_value && !cast => args.get(1),
+                    _ => None,
+                };
+                self.part_member_assigned(object, prop, present, stored);
             }
-            return self.setter_call(obj, prop, value, span);
+            return e;
         };
         if !self.readable(obj.ty, prop) {
             self.check_args_loose(std::slice::from_ref(value));

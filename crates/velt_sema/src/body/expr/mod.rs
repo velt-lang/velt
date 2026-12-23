@@ -6,6 +6,7 @@ mod access;
 mod accessor_rmw;
 mod added_props;
 mod any_apply;
+mod any_hints;
 pub(crate) mod any_nested_unions;
 mod any_prim;
 mod any_promise_cast;
@@ -63,7 +64,7 @@ mod cast_errors;
 mod cast_member;
 mod chain;
 mod class_bound;
-mod closure;
+pub(super) mod closure;
 mod closure_captures;
 mod closure_members;
 mod closure_sig;
@@ -114,6 +115,7 @@ mod element_value;
 mod env_globals;
 mod generic_dynamic;
 mod identity_eq;
+mod kept_elems;
 mod native_callback;
 mod native_handle_args;
 mod overload_set_casts;
@@ -122,6 +124,7 @@ mod proxy_getters;
 mod static_call;
 mod storage_floats;
 mod to_primitive_text;
+pub(crate) use dynamic_arith::TAG_NUMBER;
 pub(crate) use env_globals::NODE_GLOBALS;
 pub(crate) use primitive_statics::primitive_this;
 pub(crate) use printable::note_printable;
@@ -174,7 +177,7 @@ mod iface_object_throws;
 mod iface_overload_impls;
 mod iface_param_links;
 mod iface_slot;
-mod iface_write;
+pub(crate) mod iface_write;
 mod in_any_key;
 mod in_keys;
 mod in_member_keys;
@@ -272,6 +275,7 @@ pub(crate) mod proxy;
 mod proxy_call;
 mod proxy_field_errors;
 pub(crate) mod proxy_method_values;
+mod proxy_record_errors;
 mod proxy_trap_adapt;
 mod push_held;
 mod push_items;
@@ -283,6 +287,7 @@ mod record_literal;
 mod record_logical;
 mod record_present;
 mod record_props;
+mod record_shaped;
 mod record_view;
 mod record_view_cast;
 mod regex_args;
@@ -355,7 +360,7 @@ mod written_order;
 use velt_common::Span;
 use velt_syntax::ast;
 
-use super::{FnCx, Want};
+use super::{any_fallback, FnCx, Want};
 use crate::hir::{self, TyId, TyKind};
 pub(crate) use args::deferred;
 pub(crate) use async_defaults::set_throw_srcs;
@@ -390,7 +395,11 @@ impl FnCx<'_, '_> {
     pub fn expr(&mut self, e: &ast::Expr, exp: Option<TyId>, want: Want) -> hir::Expr {
         crate::check_work::add_expr_check();
         let outer = std::mem::take(&mut self.call_temps);
+        // The standard library's own code has no such `any` (`any_fallback`).
+        let node =
+            (!self.any_uses.off).then(|| self.any_node(e.span, any_fallback::always_converted(e)));
         let h = self.expr_kind(e, exp, want);
+        let made = node.map(|node| self.any_node_end(e.span, node));
         // A value typed by error-set variables (a rejection reason): its set must be known
         // (`throws::var_known`).
         self.cx.value_typed_by_vars(h.ty);
@@ -424,7 +433,10 @@ impl FnCx<'_, '_> {
             let shown = self.shown_ty(&h);
             self.cx.rec_ty(e.span, shown);
         }
-        h
+        match made {
+            Some(made) => self.any_operand(h, e.span, want, made),
+            None => h,
+        }
     }
 
     fn expr_kind(&mut self, e: &ast::Expr, exp: Option<TyId>, want: Want) -> hir::Expr {
@@ -453,6 +465,9 @@ impl FnCx<'_, '_> {
         }
         self.void_pushes.extend(pushes);
         if let Some(h) = self.short_circuit(e, exp, want) {
+            return h;
+        }
+        if let Some(h) = self.per_branch_expr(e, span) {
             return h;
         }
         match &e.kind {

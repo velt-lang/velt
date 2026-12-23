@@ -22,6 +22,9 @@ static MEMO_TRIALS: AtomicU64 = AtomicU64::new(0);
 static DECORATOR_SCOPE_STEPS: AtomicU64 = AtomicU64::new(0);
 static LOCAL_CLOSURE_STEPS: AtomicU64 = AtomicU64::new(0);
 static MOVE_LOOP_STATE: AtomicU64 = AtomicU64::new(0);
+static MOVE_BRANCH_STATE: AtomicU64 = AtomicU64::new(0);
+static TRIAL_LOCALS: AtomicU64 = AtomicU64::new(0);
+static PART_IMPL_STEPS: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
 fn add(counter: &AtomicU64, n: u64) {
@@ -76,6 +79,22 @@ pub(crate) fn add_move_loop_state(n: u64) {
     add(&MOVE_LOOP_STATE, n);
 }
 
+/// Adds `n` entries of the move check's state copied for a branch (`moves`).
+pub(crate) fn add_move_branch_state(n: u64) {
+    add(&MOVE_BRANCH_STATE, n);
+}
+
+/// Adds `n` locals of a function copied to undo a trial (`FnCx::trial_frames`).
+pub(crate) fn add_trial_locals(n: u64) {
+    add(&TRIAL_LOCALS, n);
+}
+
+/// Adds `n` implementations the lookup for an intersection's member looked at, or tried to make
+/// (`part_access`).
+pub(crate) fn add_part_impl_steps(n: u64) {
+    add(&PART_IMPL_STEPS, n);
+}
+
 /// The work of these kinds done in this process so far (checks run at the same time may lose
 /// counts). A deterministic cost measure, like [`crate::InstantiationWork`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -103,6 +122,13 @@ pub struct CheckWork {
     pub local_closure_steps: u64,
     /// Entries of the move check's state that its passes over loops started from (`moves`).
     pub move_loop_state: u64,
+    /// Entries of the move check's state copied for the branches of an `if` or a `match`.
+    pub move_branch_state: u64,
+    /// Locals of a function copied to undo a trial (`FnCx::trial_frames`).
+    pub trial_locals: u64,
+    /// Implementations looked at, or tried to make, for the accesses of an intersection's member
+    /// at each instantiation (`part_access`).
+    pub part_impl_steps: u64,
 }
 
 /// See [`CheckWork`].
@@ -117,5 +143,8 @@ pub fn check_work() -> CheckWork {
         decorator_scope_steps: DECORATOR_SCOPE_STEPS.load(Ordering::Relaxed),
         local_closure_steps: LOCAL_CLOSURE_STEPS.load(Ordering::Relaxed),
         move_loop_state: MOVE_LOOP_STATE.load(Ordering::Relaxed),
+        move_branch_state: MOVE_BRANCH_STATE.load(Ordering::Relaxed),
+        trial_locals: TRIAL_LOCALS.load(Ordering::Relaxed),
+        part_impl_steps: PART_IMPL_STEPS.load(Ordering::Relaxed),
     }
 }
