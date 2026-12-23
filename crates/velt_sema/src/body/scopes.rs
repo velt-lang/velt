@@ -40,13 +40,28 @@ impl LoopCx {
     }
 }
 
+/// One value a local is known not to hold ([`Scope::excluded`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Excluded {
+    Nothing(crate::hir::Nothing),
+    Bool(bool),
+}
+
+impl Excluded {
+    /// Does a null check that holds say so too?
+    pub(crate) fn by_non_null(self) -> bool {
+        matches!(self, Excluded::Nothing(_))
+    }
+}
+
 #[derive(Default, Clone)]
 pub(crate) struct Scope {
     pub names: FxHashMap<String, LocalId>,
     /// Option locals narrowed to their payload inside this scope.
     pub narrowed: Vec<LocalId>,
-    /// `T | null | undefined` locals known not to hold this nothing inside this scope.
-    pub excluded: Vec<(LocalId, crate::hir::Nothing)>,
+    /// `T | null | undefined` locals known not to hold this nothing inside this scope, and union
+    /// locals known not to be `true`, or not `false`.
+    pub excluded: Vec<(LocalId, Excluded)>,
     /// Union locals narrowed to some of their variants inside this scope (see `narrow::Fact`).
     pub members: Vec<(LocalId, Vec<u32>)>,
     /// Class (or interface) locals known by `instanceof` to hold this subclass inside this scope.

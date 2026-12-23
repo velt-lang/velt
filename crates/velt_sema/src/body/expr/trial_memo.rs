@@ -20,8 +20,8 @@ use velt_syntax::ast;
 
 use crate::body::frame::Frame;
 use crate::body::recheck::Mark;
-use crate::body::{FnCx, LocalId, Want};
-use crate::hir::{self, Nothing, TyId, TyKind};
+use crate::body::{Excluded, FnCx, LocalId, Want};
+use crate::hir::{self, TyId, TyKind};
 
 /// A local an expression names, as it reads at that point: what decides how the expression checks.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -29,7 +29,7 @@ pub(crate) struct NamedLocal {
     ty: TyId,
     /// Narrowed to its payload.
     payload: bool,
-    excluded: Vec<Nothing>,
+    excluded: Vec<Excluded>,
     members: Option<Vec<u32>>,
     class: Option<TyId>,
 }
