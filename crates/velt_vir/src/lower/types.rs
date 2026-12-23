@@ -229,7 +229,7 @@ impl<'h> Cx<'h> {
             let m = self.canon(m);
             let plain = !matches!(
                 self.kind(m),
-                TyKind::Option(..) | TyKind::Unit | TyKind::Never | TyKind::Error
+                TyKind::Option(..) | TyKind::Never | TyKind::Error
             ) && !self.is_union(m);
             if !plain {
                 return None;
@@ -240,6 +240,29 @@ impl<'h> Cx<'h> {
         }
         if members.len() == 1 {
             return Some(members[0]);
+        }
+        // A `void` member is the union's `undefined`, as sema has it.
+        let void = |cx: &Self, m: TyId| matches!(cx.kind(m), TyKind::Unit);
+        if members.iter().any(|&m| void(self, m)) {
+            if self.hir.void_members_kept {
+                return None;
+            }
+            let mut rest: Vec<TyId> = vec![];
+            for m in members {
+                if !void(self, m) {
+                    rest.push(m);
+                }
+            }
+            rest.sort_by_key(|t| t.0);
+            let inner = match rest[..] {
+                [m] => m,
+                // Sema made this instance's type where the program has one, and its union with it.
+                _ => {
+                    let u = *self.hir.union_shapes.get(&rest)?;
+                    self.intern(TyKind::Adt(u, vec![]))
+                }
+            };
+            return Some(self.intern(TyKind::Option(inner, Nothing::Undefined)));
         }
         members.sort_by_key(|t| t.0);
         let t = self.intern(TyKind::Adt(d, args.to_vec()));
@@ -261,6 +284,9 @@ impl<'h> Cx<'h> {
         variant: u32,
         ty: TyId,
     ) -> VariantAt {
+        if let Some(at) = self.void_union_variant(hir_ty, targs, variant, ty) {
+            return at;
+        }
         let is_enum = match self.kind(ty) {
             TyKind::Adt(d, _) => matches!(self.hir.def(d), hir::Def::Enum(_)),
             TyKind::Result(..) => true,
@@ -282,6 +308,48 @@ impl<'h> Cx<'h> {
         if m == ty {
             return VariantAt::Whole;
         }
+        VariantAt::Index(self.member_index(m, ty))
+    }
+
+    /// Where the variant lives when `ty` is the option a union with a `void` member is
+    /// (`canon_union`); `None` for any other union.
+    fn void_union_variant(
+        &mut self,
+        hir_ty: TyId,
+        targs: &[TyId],
+        variant: u32,
+        ty: TyId,
+    ) -> Option<VariantAt> {
+        let TyKind::Option(inner, _) = self.kind(ty) else {
+            return None;
+        };
+        let raw = self.subst_raw(hir_ty, targs);
+        let TyKind::Adt(d, args) = self.kind(raw) else {
+            return None;
+        };
+        let hir::Def::Enum(e) = self.hir.def(d) else {
+            return None;
+        };
+        let payloads: Vec<TyId> = e.variants.iter().map(|v| v.payload[0]).collect();
+        let mut members = vec![];
+        for p in payloads {
+            let m = self.subst_raw(p, &args);
+            members.push(self.canon(m));
+        }
+        let void = |cx: &Self, m: TyId| matches!(cx.kind(m), TyKind::Unit);
+        if !members.iter().any(|&m| void(self, m)) {
+            return None;
+        }
+        let m = members[variant as usize];
+        Some(match m {
+            m if void(self, m) => VariantAt::Nothing,
+            m if m == inner => VariantAt::Present(None),
+            m => VariantAt::Present(Some(self.member_index(m, inner))),
+        })
+    }
+
+    /// The variant of canonical union `ty` that holds the (canonical) member `m`.
+    fn member_index(&mut self, m: TyId, ty: TyId) -> u32 {
         let TyKind::Adt(cd, cargs) = self.kind(ty) else {
             ice("union variant of a non-union type")
         };
@@ -294,7 +362,7 @@ impl<'h> Cx<'h> {
         for (i, p) in cps.into_iter().enumerate() {
             let p = self.subst_raw(p, &cargs);
             if self.canon(p) == m {
-                return VariantAt::Index(i as u32);
+                return i as u32;
             }
         }
         ice("union variant not in its canonical union")
@@ -794,6 +862,19 @@ pub(super) enum VariantAt {
     Index(u32),
     /// The union collapsed to this member: the value itself.
     Whole,
+    /// The union has a `void` member, which makes it an option (`Cx::canon_union`), and this is
+    /// that member: the option holding nothing.
+    Nothing,
+    /// Another member of such a union: in the option's payload, a variant of the union there, or
+    /// the payload itself (`None`).
+    Present(Option<u32>),
+}
+
+impl VariantAt {
+    /// Where a [`VariantAt::Present`] variant lives in the option's payload.
+    pub(super) fn in_payload(index: Option<u32>) -> VariantAt {
+        index.map_or(VariantAt::Whole, VariantAt::Index)
+    }
 }
 
 /// The name of a union view's variant (velt_sema `union_views.rs`).

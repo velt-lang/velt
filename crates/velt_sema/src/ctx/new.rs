@@ -222,6 +222,7 @@ impl<'m> Ctx<'m> {
             has_overloads: false,
             overload_sets: false,
             gen_throw: false,
+            void_members_kept: false,
             overloaded_methods: FxHashSet::default(),
             jsx_providers: FxHashMap::default(),
             jsx_refusals: FxHashMap::default(),
