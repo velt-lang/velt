@@ -9,6 +9,7 @@ mod test_dir;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, SystemTime};
 
 /// The tests' module of std: `careful` throws what `inner` does, which nothing says.
 const PROBE: &str = "\
@@ -229,6 +230,17 @@ fn a_warm_cache_has_the_table_of_an_edited_std() {
         trace.ends_with("used") && trace.contains("std-known"),
         "{trace}"
     );
+    // Each check that takes it marks it used, or the cache drops it as old while it is.
+    let table = trace.lines().last().unwrap();
+    let table = table.trim_start_matches("velt-std-known: ");
+    let table = Path::new(table.trim_end_matches(": used"));
+    let time = || std::fs::metadata(table).unwrap().modified().unwrap();
+    let week_ago = SystemTime::now() - Duration::from_secs(7 * 24 * 3600);
+    let file = std::fs::File::options().write(true).open(table).unwrap();
+    file.set_modified(week_ago).unwrap();
+    drop(file);
+    t.same(&main);
+    assert!(time() > week_ago);
     assert!(!warm().contains(made), "it is there");
 }
 
@@ -311,9 +323,9 @@ fn diagnostics(t: &Toolchain, files: &[(&Path, &str)], of: &Path) -> String {
     shown
 }
 
-/// The goldens a check with the table first got wrong while it was made (what a callback of the
-/// program throws, a class it extends, a promise it settles, C code that calls back, a proxy),
-/// and every so many others.
+/// The goldens a check with the table got wrong, while it was made (what a callback of the program
+/// throws, a class it extends, a promise it settles, C code that calls back, a proxy) or since (a
+/// std class's `clone()`), and every so many others.
 fn sample(all: &[PathBuf]) -> Vec<PathBuf> {
     let every = |p: &PathBuf| {
         let rel = p.to_string_lossy().replace('\\', "/");
@@ -342,6 +354,7 @@ const KNOWN_HARD: &[&str] = &[
     "lang/errors/object_copies_keys.velt",
     "lang/errors/rwlock_read_probe_m10.velt",
     "lang/errors/shared_fn_changes_buffer_view.velt",
+    "std/http_server/handler_bigint_capture.velt",
 ];
 
 /// Every golden program, below `tests/golden`.

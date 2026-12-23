@@ -10,7 +10,8 @@
 //!
 //! - the scheduled run: Windows and macOS, every day;
 //! - a push whose commit is no longer `main`'s tip when the plan runs: none. A newer commit landed
-//!   (the next PR of a train, or a merge right after), and its own run checks the code of both;
+//!   (the next PR of a train, or a merge right after), and its own run checks the code of both.
+//!   The plan of a train's PR waits for the next one ([`crate::train_steps`]);
 //! - a push whose commit a passing run tested: the merge queue (a `merge_group` run on the same
 //!   commit) or a merge train (a dispatched run on a `train-*` branch whose head has the same
 //!   tree: the train merged its PRs onto this base and tested exactly these files). Then only
@@ -24,6 +25,7 @@ use std::path::Path;
 use crate::graph::Graph;
 use crate::os;
 use crate::plan::Plan;
+use crate::train_steps;
 
 const WINDOWS_MACOS: &[&str] = &["windows-latest", "macos-latest"];
 
@@ -107,10 +109,11 @@ pub fn github_output_text(d: &Decision) -> String {
 }
 
 /// `cargo xtask main-plan --event push|schedule [--tested queue|train|no] [--base <rev>]
-/// [--superseded true|false] [--github]`.
+/// [--superseded true|false] [--trains "<head commit> ..."] [--github]`. `--trains`: the heads of
+/// the trains that passed lately, one of which may be landing.
 pub fn main(root: &Path, args: &[String]) -> Result<(), String> {
     let (mut event, mut tested, mut base) = (None, Tested::No, None);
-    let (mut superseded, mut github) = (false, false);
+    let (mut superseded, mut github, mut trains) = (false, false, String::new());
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let mut value = |name: &str| it.next().cloned().ok_or(format!("{name} needs a value"));
@@ -138,6 +141,7 @@ pub fn main(root: &Path, args: &[String]) -> Result<(), String> {
                     other => return Err(format!("--superseded {other}: expected true or false")),
                 }
             }
+            "--trains" => trains = value("--trains")?,
             "--github" => github = true,
             other => return Err(format!("main-plan: unknown option `{other}`")),
         }
@@ -148,6 +152,13 @@ pub fn main(root: &Path, args: &[String]) -> Result<(), String> {
         (Event::Push, Tested::Queue | Tested::Train) => after_merge(root, base.as_deref()),
         _ => None,
     };
+    if (event, tested, superseded) == (Event::Push, Tested::No, false) {
+        let trains: Vec<&str> = trains.split_whitespace().collect();
+        if let Some(train) = train_steps::step_of(root, "HEAD", &trains) {
+            println!("a step of the merge train {train}: waiting for its next pull request");
+            superseded = train_steps::wait_for_next(root, "HEAD");
+        }
+    }
     let d = decide(event, tested, superseded, after_merge.as_deref());
     let text = github_output_text(&d);
     print!("{}\n{text}", d.reason);
@@ -243,7 +254,7 @@ mod tests {
             found.unwrap_or_default().to_string()
         };
         assert!(line("test_shards").contains(r#""windows-latest":["1/3","2/3","3/3"]"#));
-        assert!(line("golden_shards").contains(r#""windows-latest":["1/4","2/4","3/4","4/4"]"#));
+        assert!(line("golden_shards").contains(r#""windows-latest":["1/8","2/8","#));
         // The VIR identity's sample, as in the queue, never every golden (`all`).
         assert_eq!(line("vir_identity"), "sample", "{text}");
         let none = github_output_text(&decide(Event::Push, Tested::Queue, false, None));

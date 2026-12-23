@@ -35,7 +35,7 @@ impl FnLower<'_, '_> {
         };
         let trap = record_trap_method(&name)?;
         let rty = self.sub(args.first()?.ty);
-        if !self.cx.record_view(rty) || self.cx.boxing.proxy_class.is_none() {
+        if !self.cx.record_view(rty) || self.cx.boxing.proxy_class.get().is_none() {
             return None;
         }
         let (pty, r) = self.proxy_route(trap)?;

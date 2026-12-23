@@ -10,7 +10,8 @@
 //!
 //! `instanceof` narrows a field path to a subclass only when every field on it is `readonly`
 //! (`node.left instanceof Num`): the read is not checked again, so the object must not change
-//! between the test and the read.
+//! between the test and the read. A union field is narrowed to its members that may be instances
+//! of the class either way (`x.t: C | { c: number }`): which member it holds is checked again.
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -25,6 +26,9 @@ pub(crate) struct FieldToken {
     path: Vec<String>,
     pub(super) token: LocalId,
 }
+
+/// What holds where a test is true, and where it is false.
+type TestFacts = (Vec<super::narrow::Fact>, Vec<super::narrow::Fact>);
 
 impl FnCx<'_, '_> {
     /// The token of field path `e` (`x.a.b` on a local `x`), created when missing.
@@ -397,6 +401,34 @@ impl FnCx<'_, '_> {
         yes.then(|| self.field_token(e)).flatten()
     }
 
+    /// The facts of `e instanceof C` on a field path of a union type that is not all `readonly`:
+    /// the members it may be, checked again where the field is read, and whether they say all the
+    /// test does (not for a subclass of a member, as which the field is not read).
+    pub(super) fn union_instance_field(
+        &mut self,
+        e: &ast::Expr,
+        class: hir::DefId,
+    ) -> Option<(TestFacts, bool)> {
+        use super::expr::downcast::Instance;
+        use super::narrow::Fact;
+        let (token, nullable, u, _) = self.field_with_members(e)?;
+        let members = self.cx.union_members(u)?;
+        let kinds: Vec<Instance> = (members.iter())
+            .map(|m| self.instance_kind(*m, class).unwrap_or(Instance::No))
+            .collect();
+        let those = |not: Instance| {
+            let at = (0..kinds.len() as u32).filter(|&i| kinds[i as usize] != not);
+            Fact::Members(token, at.collect())
+        };
+        let mut t = vec![those(Instance::No)];
+        let f = vec![those(Instance::Yes)];
+        if nullable && kinds.iter().any(|k| *k != Instance::No) {
+            t.push(Fact::NonNull(token));
+        }
+        let whole = !kinds.iter().any(|k| matches!(k, Instance::Maybe(_)));
+        Some(((t, f), whole))
+    }
+
     /// The type local `l` reads as here (null, union member and subclass narrowing applied).
     pub(crate) fn narrowed_local_ty(&mut self, l: LocalId) -> TyId {
         let t = match self.token_global_ty(l) {
@@ -427,9 +459,16 @@ impl FnCx<'_, '_> {
     }
 
     /// The type of field `name` of a `t`, a step of a field path: also a member of an
-    /// intersection's part (`crate::part_access`), or a named one of a record's view
-    /// (`crate::index_signatures`).
+    /// intersection's part (`crate::part_access`), a named one of a record's view
+    /// (`crate::index_signatures`), or the element at an index (`p[0]`) of a tuple or an array.
     fn path_step_ty(&mut self, t: TyId, name: &str, owner: Option<hir::DefId>) -> Option<TyId> {
+        if let Ok(n) = name.parse::<usize>() {
+            match self.cx.ty.kind(t) {
+                hir::TyKind::Tuple(ts) => return ts.get(n).copied(),
+                hir::TyKind::Array(elem) => return Some(*elem),
+                _ => {}
+            }
+        }
         match self.cx.field_seen_from(t, name, owner) {
             Some((_, t)) => Some(t),
             None => (self.iface_field_of(t, name))

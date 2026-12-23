@@ -52,12 +52,21 @@ impl FnCx<'_, '_> {
             return None;
         }
         // A `const` holding one literal key is that key (`o[K]` reads as `o.k`, `member`).
-        if let Some(name) = self.single_key(index) {
+        if let Some(name) = self.path_key(index) {
             let span = index.span;
             return Some((object, ast::Ident { name, span }));
         }
         let prop = self.key_prop(index)?;
         Some((object, prop))
+    }
+
+    /// The one key `index` is: a string (`single_key`), or the text of an element's index (`p[0]`).
+    pub(crate) fn path_key(&mut self, index: &ast::Expr) -> Option<String> {
+        match &index.kind {
+            ast::ExprKind::Paren(inner) => self.path_key(inner),
+            ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => Some(value.to_string()),
+            _ => self.single_key(index),
+        }
     }
 
     /// The path element of key `index` when it names a `const` local (`for (const k in r)`,

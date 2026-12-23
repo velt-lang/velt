@@ -22,7 +22,7 @@ use std::collections::VecDeque;
 
 use velt_sema::hir::{self, TyId, TyKind};
 
-use super::sequence::Later;
+use super::sequence::{root_local, Later};
 use super::{ice, FnLower};
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
 
@@ -32,6 +32,8 @@ pub(super) struct Pinned {
     object: crate::vir::Local,
     /// Retained for the statement: the write goes through `object`.
     counted: bool,
+    /// The address of the HIR expression whose value `object` is ([`FnLower::place_after`]).
+    base: usize,
     /// Projections of the target place up to the pointer (the place `object` was read from).
     depth: usize,
     /// For an uncounted object: the nearest counted object on the path, retained for the
@@ -55,9 +57,13 @@ impl FnLower<'_, '_> {
         // The objects (class or boxed) above the target's: `hops` (the target's own pointer is `bp`).
         let (bp, hops) = self.class_path(base, &mut pre.clone());
         // A variable that is not in a cell changes only by a direct assignment in the
-        // right-hand side (`o.v = (o = p).v`), which is left as it was.
+        // right-hand side (`o.v = (o = p).v`), which is left as it was, or by a closure of this
+        // function's that the right-hand side runs.
         if bp.proj.is_empty() {
-            return None;
+            let l = root_local(base)?;
+            if !(later.may_write(l) && self.closure_assigns(l)) {
+                return None;
+            }
         }
         self.test_pinned(place, base, &bp);
         let depth = bp.proj.len();
@@ -86,12 +92,30 @@ impl FnLower<'_, '_> {
         Some(Pinned {
             object,
             counted,
+            base: std::ptr::from_ref(base).addr(),
             depth,
             owner,
         })
     }
 
-    /// Store into the target place `p` (formed after the right-hand side) with `write`, in the
+    /// The target `place` after the right-hand side: in the object `pin` retained, else formed
+    /// again. An element the right-hand side took out of its array is not there to be read again
+    /// (`xs[1][1] = xs.pop()![1]`, #5688).
+    pub(super) fn place_after(
+        &mut self,
+        pin: Option<&Pinned>,
+        place: &hir::Expr,
+        pre: &mut VecDeque<Operand>,
+    ) -> Place {
+        self.pinned_base = pin
+            .filter(|p| p.counted)
+            .map(|p| (p.base, Place::local(p.object)));
+        let p = self.place_expr_with(place, pre);
+        self.pinned_base = None;
+        p
+    }
+
+    /// Store into the target place `p` ([`Self::place_after`]) with `write`, in the
     /// object `pin` read before it; `skip` disposes of the new value when that object was
     /// replaced.
     pub(super) fn write_pinned(
@@ -104,6 +128,9 @@ impl FnLower<'_, '_> {
         let Some(pin) = pin else {
             return write(self, p);
         };
+        if pin.counted {
+            return write(self, p);
+        }
         if !matches!(p.proj.get(pin.depth), Some(Proj::Deref(_))) {
             ice("an assignment target formed again without its object pointer");
         }
@@ -121,7 +148,7 @@ impl FnLower<'_, '_> {
             local: pin.object,
             proj: p.proj[pin.depth..].to_vec(),
         };
-        if pin.counted || self.dead() {
+        if self.dead() {
             return write(self, inside);
         }
         let old = Operand::Copy(Place::local(pin.object));
