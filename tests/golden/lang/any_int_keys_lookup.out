@@ -69,6 +69,8 @@ u64 number 18446744073709551615 true true 0
 false undefined false 1
 false true k true 0
 false undefined false
+false false false true 2
+true 7 false true 0
 false undefined false true
 true weak false true false
 2.5 false -1 -1

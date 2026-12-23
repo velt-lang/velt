@@ -55,6 +55,10 @@ console.log(objects.has(new Key(1)), objects.has(k), objects.get(k), objects.del
 
 const m = new Map([[2, "two"]]);
 console.log(m.has(), m.get(), m.delete());
+const nulls = new Set([null, 1]);
+console.log(nulls.has(), nulls.delete(), nulls.has(undefined), nulls.has(null), nulls.size);
+const gaps = new Map([[undefined, 7]]);
+console.log(gaps.has(), gaps.get(), gaps.has(null), gaps.delete(), gaps.size);
 console.log(m.has(2.5, "a" + m.size), m.get("z", [1], 3), m.delete(2.5, {}), m.has(2, "more"));
 
 const w = new WeakMap();

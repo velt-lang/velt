@@ -382,6 +382,15 @@ impl FnLower<'_, '_> {
         Some(miss)
     }
 
+    /// Is an argument not passed for a parameter of type `t` its nothing? `null` too for a
+    /// `T | null`, but a lookup's missing key is `undefined`, which `null` is not.
+    fn takes_missing(&self, t: TyId) -> bool {
+        match self.cx.kind(t) {
+            TyKind::Option(_, n) => n != Nothing::Null || self.cast_fail.miss.is_none(),
+            _ => false,
+        }
+    }
+
     /// Does every value of `t` held as `any` convert to `t` in glue? A number literal type and a
     /// union's enum member don't yet (`any_unbox_union`): a value refused may then be one of `t`.
     fn converts_all_held(&mut self, t: TyId) -> bool {
@@ -461,7 +470,7 @@ impl FnLower<'_, '_> {
             if unit {
             } else if self.cx.is_dynamic(p) {
                 self.any_nothing_into(Nothing::Undefined, &slot);
-            } else if matches!(self.cx.kind(p), TyKind::Option(..)) {
+            } else if self.takes_missing(p) {
                 let none = self.none_value(p);
                 self.store(slot.clone(), none);
             } else if self.cast_missed() {
