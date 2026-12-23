@@ -1117,9 +1117,9 @@ records a view just made, copied or transferred, unless `obj` has one already;
 `viewRemove(obj, view)` forgets the entry if it is `view`'s. A view's transfer glue removes its
 entry before its `#target` may be replaced by a copy for another thread and puts it under the new
 `#target` afterwards; its clone glue puts the copy under the copied target. One table for the
-process, behind a lock (a task moves between worker threads at an `await`): two address maps
-(std/lang/hooks/fn_props_map.velt) in static atomics' words, whose blocks are freed as they
-empty.
+process, behind a lock (a task moves between worker threads at an `await`): two maps in static
+atomics' words (this one an address map, std/lang/hooks/fn_props_map.velt; the array views' one
+below keyed by pairs, std/lang/hooks/views_map.velt), whose blocks are freed as they empty.
 
 Record views (velt_vir `lower/record_view.rs`) use the array views' table below, one per object
 and record type (records of two value types are laid out differently, so one object's views as
@@ -1132,13 +1132,14 @@ header, as `arrayViewRemove` does), before it releases the source.
 
 The `arrayView*` hooks keep a second table the same way for array views (velt_vir
 `lower/array_view.rs`, hir_encodings.md "Array views"): from (`arr`, the data pointer of the
-`any` holding the original array; `ty`, a number the compiler gives the view type, unique
-within the program) to `view`, the view's box: per array, a map of its views by `ty + 1`. A
-conversion asks it first and records the view it makes; the view's drop glue removes the entry,
-and so does a transfer that turns the view into a plain array in place. `arrayViewRemove` takes
-the view's view object (the `ArrayView`, untagged) and removes the entry if it is that object's
-view: if the entry's box header holds `object | 1`. So the view's own box is never an argument,
-and the backend need not assume that a call may change a box of a view type.
+`any` holding the original array; `ty`, a number the compiler gives the view type, unique within
+the program) to `view`, the view's box: one map for all arrays, keyed by (`arr`, `ty + 1`). The
+map keeps the size its most entries at once needed until the last one goes. A conversion asks it
+first and records the view it makes; the view's drop glue removes the entry, and so does a
+transfer that turns the view into a plain array in place. `arrayViewRemove` takes the view's
+view object (the `ArrayView`, untagged) and removes the entry if it is that object's view: if
+the entry's box header holds `object | 1`. So the view's own box is never an argument, and the
+backend need not assume that a call may change a box of a view type.
 
 Tuple views (velt_vir `lower/tuple_view.rs`, hir_encodings.md "Tuple views") use the same
 table, with the view's box as `view` and the tuple view type's number as `ty`. The box's first
