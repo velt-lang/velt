@@ -216,7 +216,7 @@ impl FnCx<'_, '_> {
             Ok(h) => return Ok(h),
             Err(h) => h,
         };
-        let h = match self.class_bound_value(h, exp) {
+        let h = match (self.class_bound_value(h, exp)).or_else(|h| self.exact_bound_value(h, exp)) {
             Ok(h) => return Ok(h),
             Err(h) => h,
         };

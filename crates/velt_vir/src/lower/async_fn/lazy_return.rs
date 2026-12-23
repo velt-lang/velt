@@ -35,7 +35,7 @@ impl Cx<'_> {
         let hir::Def::Fn(f) = hir.def(d) else {
             return false;
         };
-        if f.is_async || f.is_generator || hir.entry == Some(d) || !self.raw_promise(f.ret) {
+        if f.is_async || f.is_generator || hir.entry() == Some(d) || !self.raw_promise(f.ret) {
             return false;
         }
         self.lazy_returns.insert(d, false);

@@ -665,7 +665,7 @@ impl FnLower<'_, '_> {
                 // held is that one.
                 TyKind::Literal(l) => self.any_holds_literal_member(p, &l),
                 _ => {
-                    let imp = self.cx.hir.any_impl.unwrap_or(0);
+                    let imp = self.cx.hir.any_impl().unwrap_or(0);
                     let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, pt));
                     self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want))
                 }

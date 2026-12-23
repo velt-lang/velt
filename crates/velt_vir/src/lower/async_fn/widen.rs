@@ -304,7 +304,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             self.push_scope(crate::lower::ScopeKind::Temps);
         }
         // The `any` of a call through `any` (velt_sema `rejects_any_call`): as the errors `E2` holds.
-        let less = self.cx.hir.any_impl.is_some() && e1 == self.cx.any_ty();
+        let less = self.cx.hir.any_impl().is_some() && e1 == self.cx.any_ty();
         let widened = match less && !self.takes_error(e2, e1) {
             true => self.any_error_into(e, e2),
             false => self.widen_error(e, e1, e2),

@@ -184,7 +184,7 @@ impl FnLower<'_, '_> {
             self.branch(missing, absent, present);
             self.switch_to(absent);
             self.drop_glue(tmp.clone(), any);
-            let none = match self.cx.hir.any_impl.filter(|_| self.cx.is_dynamic(fty)) {
+            let none = match self.cx.hir.any_impl().filter(|_| self.cx.is_dynamic(fty)) {
                 Some(imp) => self.dynamic_undefined_moved(imp, fty),
                 None => self.none_value(fty),
             };
@@ -430,7 +430,7 @@ impl FnLower<'_, '_> {
         // trap's error would need a route out of the conversion. A function with properties
         // has no view (`add_proxiable`): it is filled from the function.
         let viewless = value || function || self.cx.is_function_object(ty);
-        !((self.cx.hir.dyn_members.is_none() && !direct)
+        !((self.cx.hir.dyn_members().is_none() && !direct)
             || (self.cx.boxing.proxies_anywhere.get() && !viewless)
             || self.record_fill >= super::any_record::FILL_DEPTH
             || !(a.kind == hir::AdtKind::Anon || value)
