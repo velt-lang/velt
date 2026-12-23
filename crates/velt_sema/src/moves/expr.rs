@@ -168,10 +168,15 @@ impl Moves<'_> {
                 *st = join(st.take(), other);
             }
             ExprKind::Block(b) => self.block(b, st),
-            ExprKind::AdtLit { fields: xs, .. }
-            | ExprKind::Variant { args: xs, .. }
-            | ExprKind::ArrayLit(xs)
-            | ExprKind::Tuple(xs) => self.operands(xs, st),
+            ExprKind::AdtLit { fields, spread, .. } => {
+                self.operands(fields, st);
+                if let Some(s) = spread {
+                    self.spread_sources(&s.sources, e.span, st);
+                }
+            }
+            ExprKind::Variant { args: xs, .. } | ExprKind::ArrayLit(xs) | ExprKind::Tuple(xs) => {
+                self.operands(xs, st)
+            }
             ExprKind::New { args, .. } => {
                 self.operands(args, st);
                 self.record_throw(st);
@@ -207,6 +212,17 @@ impl Moves<'_> {
         }
         let moved: Vec<_> = deferred.iter().map(|(i, _, _, span)| (*i, *span)).collect();
         self.kept_borrows(xs, &moved, st);
+    }
+
+    /// A spread literal reads the key order of its `sources` once its fields are made, also of
+    /// one whose every field a later key replaces (`{ ...o, a, b }`): no field value reads that
+    /// one. Fields moved out of a source are no matter, the object is still there.
+    fn spread_sources(&mut self, sources: &[LocalId], span: Span, st: &mut Flow) {
+        for l in sources {
+            if (st.as_ref()).is_some_and(|s| s.is_moved(l.0 as usize)) {
+                self.use_path(*l, &[], UseMode::Borrow, span, st, false);
+            }
+        }
     }
 
     /// A read of a place (a projection of a local, or of a temporary).
