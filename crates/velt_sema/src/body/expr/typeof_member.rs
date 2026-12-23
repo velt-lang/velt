@@ -179,6 +179,23 @@ impl FnCx<'_, '_> {
         self.view_target(target).then_some(Fact::Class(l, target))
     }
 
+    /// Where `l` (a local or field token of union `u`) is narrowed to members `vs`, an enum and the
+    /// `string` or `number` its members are, as thrown errors have them: the fact reading it as that.
+    pub(crate) fn enum_view(&mut self, l: LocalId, u: TyId, vs: &[u32]) -> Option<Fact> {
+        let members = self.cx.union_members(u)?;
+        let live = || vs.iter().filter_map(|v| members.get(*v as usize));
+        let base = live().find_map(|m| self.cx.enum_base(*m))?;
+        if live().any(|m| self.open_member(*m)) {
+            return None;
+        }
+        let tag = self.cx.typeof_tag(base);
+        // The cases that share a `switch` body may name a member each.
+        let mut vs = vs.to_vec();
+        vs.sort_unstable();
+        vs.dedup();
+        self.typeof_view(l, u, &vs, tag)
+    }
+
     /// Is `m` a union member whose `typeof` the instantiation decides (a type parameter, `any`
     /// or `unknown`)?
     pub(crate) fn open_member(&self, m: TyId) -> bool {

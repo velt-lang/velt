@@ -345,7 +345,10 @@ impl FnCx<'_, '_> {
         };
         // `x === "a"` on `Kind | "a"`: the enum's member may be it too.
         vs.extend(enums.into_iter().map(|(v, ..)| v));
+        // Either way it reads as the string or number it is, as after a `typeof` test.
+        let view = self.enum_view(l, u, &vs);
         let mut t = vec![Fact::Members(l, vs)];
+        t.extend(view);
         if nullable {
             t.push(Fact::NonNull(l));
         }

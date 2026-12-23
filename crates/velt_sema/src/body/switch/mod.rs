@@ -238,8 +238,10 @@ impl FnCx<'_, '_> {
         if self.cx.union_def(inner).is_some() {
             let scrut = self.cx.ty.core(s.expr.ty).unwrap_or(s.expr.ty);
             if self.cx.union_def(scrut).is_some() {
-                let vs = reach.iter().filter_map(|&k| s.slots[k].variant).collect();
+                let vs: Vec<u32> = (reach.iter()).filter_map(|&k| s.slots[k].variant).collect();
+                let view = self.enum_view(l, inner, &vs);
                 facts.push(Fact::Members(l, vs));
+                facts.extend(view);
             } else if reach.is_empty() {
                 facts.push(Fact::Members(l, vec![]));
             }

@@ -201,10 +201,15 @@ impl FnCx<'_, '_> {
         let found = match self.number_lit_members(u, lit) {
             Some(found) => found,
             None if enums.is_empty() => return None,
-            // `"a"` of `Kind | "a"`, `1` of `Level | 1`: a literal-type member too.
+            // `"a"` of `Kind | "a"`, `1` of `Level | 1`: a literal-type member too, or the plain
+            // `string` (`number`) beside the enum in a set of thrown types.
             None => match self.lit_member_quiet(u, lit.clone()) {
                 Some((v, m)) if self.cx.lit_value(m).is_some() => vec![(v, m, None)],
-                _ => vec![],
+                Some((v, m)) => {
+                    let l = self.pat_lit(lit, m, lit_span);
+                    l.map(|l| (v, m, Some(l))).into_iter().collect()
+                }
+                None => vec![],
             },
         };
         let (def, _) = self.cx.union_def(u)?;
