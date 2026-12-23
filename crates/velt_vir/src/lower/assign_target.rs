@@ -43,7 +43,7 @@ pub(super) struct PinnedObject {
 /// What keeps an assignment's target while the right-hand side runs.
 pub(super) enum Pinned {
     Object(PinnedObject),
-    /// The target lies in an object literal stored inline in a variable that only assignments of
+    /// The target lies in an object literal or a tuple stored inline in a variable that only assignments of
     /// the right-hand side itself replace: this is set where one runs. Nothing else refers to the
     /// old object (another name would make it a counted box), so its write is left out then.
     Replaced(crate::vir::Local),
@@ -114,7 +114,7 @@ impl FnLower<'_, '_> {
         }))
     }
 
-    /// [`Pinned::Replaced`] for a target in an object literal stored inline in a variable that
+    /// [`Pinned::Replaced`] for a target in an object literal or a tuple stored inline in a variable that
     /// `rhs` itself assigns (one a closure assigns is a counted object: `note_replaced_owner`).
     fn note_replacing(&mut self, place: &hir::Expr, rhs: &[&hir::Expr]) -> Option<Pinned> {
         let (l, _) = self.inline_owner(place)?;
@@ -144,7 +144,7 @@ impl FnLower<'_, '_> {
     /// The variable that holds field `place` in an object literal stored inline, with the
     /// literal's type.
     fn inline_owner(&mut self, place: &hir::Expr) -> Option<(hir::LocalId, TyId)> {
-        let (e, owner) = self.inline_root(place)?;
+        let (e, owner) = self.inline_root(place, true)?;
         match e.kind {
             hir::ExprKind::Local(l, _) => Some((l, owner)),
             _ => None,
@@ -152,12 +152,22 @@ impl FnLower<'_, '_> {
     }
 
     /// What field `place` of an object literal stored inline starts from, with its type.
-    fn inline_root<'e>(&mut self, place: &'e hir::Expr) -> Option<(&'e hir::Expr, TyId)> {
+    /// `tuples`: or of a tuple.
+    fn inline_root<'e>(
+        &mut self,
+        place: &'e hir::Expr,
+        tuples: bool,
+    ) -> Option<(&'e hir::Expr, TyId)> {
         let mut e = place;
         let mut owner = None;
         while let hir::ExprKind::Field { base, .. } = &e.kind {
             let bty = self.sub(base.ty);
-            if self.holder(bty) || !matches!(self.cx.kind(bty), TyKind::Adt(..)) {
+            let inline = match self.cx.kind(bty) {
+                TyKind::Adt(..) => true,
+                TyKind::Tuple(_) => tuples,
+                _ => false,
+            };
+            if self.holder(bty) || !inline {
                 return None;
             }
             owner = Some(bty);
@@ -185,7 +195,7 @@ impl FnLower<'_, '_> {
         rhs: &[&hir::Expr],
         later: Later,
     ) -> bool {
-        if self.closure_written.contains(&l)
+        if (self.closure_written.contains(&l) || self.closure_assigns(l))
             && (later.may_write(l) || later.memory)
             && rhs.iter().any(|e| self.variable_writes(e).all)
         {
@@ -228,7 +238,7 @@ impl FnLower<'_, '_> {
     /// stored inline in a variable (also a module's) that a call in `value` may replace (`o.v = reset()`) is a
     /// counted object of its own from the next pass on, so that the one to write to can be kept.
     pub(super) fn note_replaced_owner(&mut self, place: &hir::Expr, value: &hir::Expr) {
-        let Some((e, owner)) = self.inline_root(place) else {
+        let Some((e, owner)) = self.inline_root(place, false) else {
             return;
         };
         let later = self.later_of(value);

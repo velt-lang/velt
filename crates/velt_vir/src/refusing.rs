@@ -23,7 +23,10 @@ pub fn refusing<T>(f: impl FnOnce() -> T) -> Result<T, Refusal> {
     match r {
         Ok(x) => Ok(x),
         Err(payload) => match payload.downcast::<Refusal>() {
-            Ok(refusal) => Err(*refusal),
+            Ok(refusal) => {
+                velt_common::ice::take();
+                Err(*refusal)
+            }
             Err(other) => std::panic::resume_unwind(other),
         },
     }

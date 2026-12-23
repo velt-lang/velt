@@ -56,6 +56,8 @@
 //! - `ext_memo`, `exists_memo`, `own_clones`, `honoured_clones`, `dispose_types`, `value_ids`,
 //!   `anon`, `shapes`, `reaches_fn_memo`, `reenters_memo`: from types, `extend` blocks and class
 //!   methods.
+//! - `fn_replaceable_memo`: from types and `hir::Program::code_written`, which the interface check
+//!   compares with the declarations.
 //! - `generated_canon`: `hir::Program::generated`, which warm sema keeps equal.
 //! - `glue_slots`: a dev build keeps every table entry (`GlueSlots::keep_all`).
 //! - `lay` but the three above: layouts per type and class hierarchy (`value`, `views`,
@@ -69,7 +71,7 @@
 //!   splice starts them again, as it does `fn_views`, the program's callback conversions.)
 //! - `c_symbols`, `c_globals`, `reg_slot_agg`, `fut_header`:
 //!   `declare` items and C layouts.
-//! - `types`, `aggs`, `externs`, `extern_map`, `statics`, `static_map`, `str_objects`,
+//! - `types`, `aggs`, `externs`, `extern_map`, `statics`, `static_map`, `str_objects`, `shapes_made`,
 //!   `symbol_records`, `numbered`, `callees`, `callee_ids`: tables keyed by content, which only
 //!   grow.
 //! - `cell_checks`, `heap_hooks`, `heap_checks`, `target`, `jit`, `facts_only`: the options and the pass.
@@ -124,7 +126,7 @@ struct Whole {
     fn_writes: Option<write_effects::FnWrites>,
     field_writes: Option<std::rc::Rc<replaceable::FieldWrites>>,
     value_params: Option<std::rc::Rc<velt_sema::value_params::ValueParams>>,
-    callee_stores: FxHashMap<u32, Option<std::rc::Rc<replaceable::Stores>>>,
+    callee_stores: FxHashMap<u32, Option<std::rc::Rc<super::super::callee_stores::Stores>>>,
     refs: RefsMemo,
 }
 
@@ -345,7 +347,7 @@ impl Cx<'_> {
             self.value_params = Some(now);
         }
         for (callee, was) in was.callee_stores {
-            let now = self.stores_of(replaceable::CalleeId::of(callee));
+            let now = self.summary_of(replaceable::CalleeId::of(callee));
             if now.as_deref() != was.as_deref() {
                 let def = self.callees[callee as usize].0;
                 let name = self.fn_def(def).name.clone();

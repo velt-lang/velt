@@ -176,7 +176,10 @@ impl FnLower<'_, '_> {
     fn base_replaceable(&mut self, base: &hir::Expr, index: &hir::Expr) -> bool {
         use hir::ExprKind as K;
         match &base.kind {
-            K::Local(l, _) => self.info[l.0 as usize].in_cell && self.writes_of(index).all,
+            K::Local(l, _) => {
+                (self.info[l.0 as usize].in_cell || self.closure_assigns(*l))
+                    && self.writes_of(index).all
+            }
             K::Global(d) => self.slot_reassigned(*d) && self.writes_link(index, base),
             K::Field { base: c, .. } | K::Index { base: c, .. } => {
                 self.path_written(base)
@@ -196,7 +199,7 @@ impl FnLower<'_, '_> {
     fn path_written(&mut self, e: &hir::Expr) -> bool {
         use hir::ExprKind as K;
         match &e.kind {
-            K::Local(l, _) => self.info[l.0 as usize].in_cell,
+            K::Local(l, _) => self.info[l.0 as usize].in_cell || self.closure_assigns(*l),
             K::Global(d) => self.slot_reassigned(*d),
             K::Field { base, index, .. } => {
                 self.field_assigned(base, *index) || self.path_written(base)
@@ -219,7 +222,7 @@ impl FnLower<'_, '_> {
         // An anonymous object type is one def per shape here, which may not be the def an
         // assignment's place names: count it as assigned.
         let anon = matches!(self.cx.hir.def(d), hir::Def::Adt(a) if a.kind == AdtKind::Anon);
-        if anon || self.cx.boxing.any_writes {
+        if anon || self.cx.boxing.any_writes.get() {
             return true;
         }
         let hir = self.cx.hir;
@@ -243,7 +246,9 @@ impl FnLower<'_, '_> {
         }
         match &c.kind {
             K::Local(l, _) => {
-                self.info[l.0 as usize].in_cell || self.passes_changeable(index, base)
+                self.info[l.0 as usize].in_cell
+                    || self.closure_assigns(*l)
+                    || self.passes_changeable(index, base)
             }
             K::Global(d) => self.slot_of(*d).is_some(),
             K::Field { base: x, .. }

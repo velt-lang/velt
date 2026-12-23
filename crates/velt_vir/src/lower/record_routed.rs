@@ -11,7 +11,6 @@ use velt_sema::record_traps::record_trap_method;
 
 use super::any_proxy::ProxyKey;
 use super::operand::proj;
-use super::record_view::VIEW_FIELD;
 use super::{FnLower, ScopeKind};
 use crate::vir::{BinOp, BlockId, Const, Operand, Place, Proj, Rvalue, Ty};
 
@@ -36,7 +35,7 @@ impl FnLower<'_, '_> {
         };
         let trap = record_trap_method(&name)?;
         let rty = self.sub(args.first()?.ty);
-        if !self.cx.record_view(rty) || self.cx.boxing.proxy_class.is_none() {
+        if !self.cx.record_view(rty) || self.cx.boxing.proxy_class.get().is_none() {
             return None;
         }
         let (pty, r) = self.proxy_route(trap)?;
@@ -54,7 +53,7 @@ impl FnLower<'_, '_> {
             self.new_block(),
         );
         let rec = self.record_place(argv[0].clone());
-        let word = Operand::Copy(self.field_place(&rec, rty, VIEW_FIELD));
+        let word = self.view_word(&rec, rty);
         let zero = super::cint(0, Ty::U64);
         let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, word, zero));
         self.branch(is, view, no);

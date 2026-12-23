@@ -85,6 +85,11 @@ pub(super) struct Cx<'h> {
     /// This pass only finds the counted types (`lower_program`): functions leave out the work
     /// that finds none, the versions of their view loops (view_unswitch/mod.rs).
     pub(super) facts_only: bool,
+    /// The pass may leave out what only the program needs once it can't be the last
+    /// ([`Cx::sketches`]).
+    pub(super) may_sketch: bool,
+    /// The functions built as their calls alone since then (`VELT_LOWER_PROFILE`).
+    pub(super) sketched: usize,
     /// Record where the values of each type are made (boxing/cycles_sites.rs), for the cycle
     /// report of `VELT_DEBUG_COUNTED` and the `perf/cycle-capable` lint. The other facts the
     /// cycle analysis reads (closure environments by key, interface tables, generator states)
@@ -193,14 +198,18 @@ pub(super) struct Cx<'h> {
     pub(super) value_params: Option<std::rc::Rc<velt_sema::value_params::ValueParams>>,
     /// Whether dropping a value of each type can run a `dispose` (replaceable.rs).
     pub(super) dispose_types: FxHashMap<TyId, bool>,
-    /// What direct callees write, once asked (replaceable.rs).
-    pub(super) callee_stores: FxHashMap<u32, Option<std::rc::Rc<replaceable::Stores>>>,
+    /// The function values whose body is known (known_calls.rs), once asked for.
+    pub(super) known_calls: Option<std::rc::Rc<super::known_calls::KnownCalls>>,
+    /// What direct callees write, once asked (callee_stores.rs).
+    pub(super) callee_stores: FxHashMap<u32, Option<std::rc::Rc<super::callee_stores::Stores>>>,
     /// Direct callees asked about, by `replaceable::CalleeId`.
     pub(super) callees: Vec<(DefId, Vec<TyId>)>,
     /// Their ids, by definition and type arguments.
     pub(super) callee_ids: FxHashMap<DefId, Vec<(Vec<TyId>, replaceable::CalleeId)>>,
     /// Interned static `VeltStr` objects (`static_str_object`).
     pub(super) str_objects: FxHashMap<String, StaticId>,
+    /// The static shapes of record literals, by their keys (record_shaped.rs).
+    pub(super) shapes_made: FxHashMap<Vec<String>, StaticId>,
     /// The records of the compiler's symbols (`Intrinsic::SymbolStatic`, symbols.rs).
     pub(super) symbol_records: symbols::SymbolRecords,
     /// Types whose values carry a reference count in this pass (boxing/).
@@ -229,6 +238,8 @@ pub(super) struct Cx<'h> {
     /// of a type asks them again.
     pub(super) reaches_fn_memo: FxHashMap<TyId, bool>,
     pub(super) reenters_memo: FxHashMap<TyId, bool>,
+    /// Memoized `fn_replaceable_in` answers per type (param_attrs.rs).
+    pub(super) fn_replaceable_memo: FxHashMap<TyId, bool>,
     /// Memoized `dyn_modes` per (interface, slot).
     pub(super) dyn_modes_memo: FxHashMap<(DefId, u32), Option<Vec<hir::PassMode>>>,
     /// `holds_mutex` by type, depth and `atomic` (param_attrs.rs): a wide type repeats parts.
