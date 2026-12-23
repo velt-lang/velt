@@ -28,6 +28,11 @@ impl FnCx<'_, '_> {
         let span = h.span;
         let dty = h.ty;
         let init = self.share_if_place(h);
+        // `typeof` doesn't tell an integer member from a float one (`i32 | number`, where `2.5`
+        // became the `i32` 2): lowering tells them apart by the type the number is held as.
+        if self.mixes_numbers(&members) {
+            return self.intrinsic(Intrinsic::AnyTo, vec![init], exp, span);
+        }
         let tmp = self.new_local("<any>", dty, false, span, LocalKind::Temp);
         let name = self.cx.display(exp);
         let msg = self.str_lit(&format!("TypeError: the value is not a {name}"), span);
@@ -118,6 +123,19 @@ impl FnCx<'_, '_> {
             span,
         };
         self.mk(H::Block(block), exp, span)
+    }
+
+    /// Are `members` primitives, with an integer and a float type among them?
+    fn mixes_numbers(&self, members: &[TyId]) -> bool {
+        let is = |f: fn(&TyKind) -> bool| members.iter().any(|m| f(self.cx.ty.kind(*m)));
+        is(|k| matches!(k, TyKind::Int(_)))
+            && is(|k| matches!(k, TyKind::Float(_)))
+            && !is(|k| {
+                !matches!(
+                    k,
+                    TyKind::Int(_) | TyKind::Float(_) | TyKind::Str | TyKind::Bool
+                )
+            })
     }
 
     /// The function type member of `members` with the most parameters, when no other has as
