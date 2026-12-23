@@ -40,9 +40,11 @@ pub(crate) mod any_fallback;
 mod any_loops;
 mod any_take;
 mod arrow_scans;
+mod asked_guards;
 mod assign_ends;
 mod assign_narrow;
 pub(crate) mod assigned;
+mod cast_narrowed;
 mod checked_copies;
 pub(crate) mod closure_arrays;
 mod closure_assigned;
@@ -78,6 +80,7 @@ mod gated;
 mod generated_bodies;
 mod generators;
 mod global_narrow;
+mod guard_consts;
 mod index_keys;
 mod inline_markers;
 pub(crate) mod iter_helpers;
@@ -90,6 +93,7 @@ pub(crate) mod literal_hosts;
 pub(crate) mod literal_locals;
 mod lock_copy;
 mod loop_facts;
+use loop_facts::LoopCx;
 mod type_guards;
 mod weak_copy;
 mod weak_globals;
@@ -114,6 +118,7 @@ mod object_rest;
 mod param_patterns;
 mod pattern;
 mod pattern_defaults;
+mod pattern_tuples;
 pub(crate) mod places;
 mod predicate_covers;
 mod predicate_unrelated;
@@ -193,38 +198,6 @@ pub(crate) enum LocalKind {
     Capture,
 }
 
-/// An enclosing loop or `switch` (a `break` target).
-#[derive(Clone)]
-pub(crate) struct LoopCx {
-    pub label: Option<String>,
-    pub has_continue: bool,
-    /// A `switch` (`break` exits it; `continue` skips it and targets the loop around it).
-    pub is_switch: bool,
-    /// Some `break` targets this entry.
-    pub has_break: bool,
-    /// A `continue` from inside a `switch` targets this loop: its HIR loop needs a label.
-    pub needs_label: bool,
-    /// Label given to the HIR loop when the source has none but one is needed.
-    pub synth_label: String,
-    /// The number of scopes open where the entry starts.
-    pub depth: usize,
-    /// What is known at each `break` out of a `switch` (`case_bodies`) or a loop that is asked.
-    pub break_states: Vec<locals::NarrowState>,
-    /// What is known at each `continue` of the loop, where that is asked (`loop_facts`).
-    pub continue_states: Option<Vec<locals::NarrowState>>,
-}
-
-impl LoopCx {
-    /// The label of the HIR loop built for this entry.
-    pub fn hir_label(&self) -> Option<String> {
-        match &self.label {
-            Some(l) => Some(l.clone()),
-            None if self.needs_label || self.is_switch => Some(self.synth_label.clone()),
-            None => None,
-        }
-    }
-}
-
 #[derive(Default, Clone)]
 pub(crate) struct Scope {
     pub names: FxHashMap<String, LocalId>,
@@ -295,6 +268,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// What checking the arguments of calls in std's bodies by units noted, by the call's span
     /// (`expr::default_args::ArgNote`, #3789), until their call takes them.
     pub undefined_args: Vec<(velt_common::Span, expr::default_args::ArgNote)>,
+    /// The type a union gives a literal's property value, by its span (`expr/union_context.rs`).
+    value_context: FxHashMap<Span, TyId>,
     /// Type whose body is being checked (methods, constructors, defaults, field initializers):
     /// its `private` members are accessible.
     pub owner: Option<DefId>,
@@ -492,6 +467,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The next loop entered leaves what its `continue`s and `break`s know in `loop_exits`.
     pub asks_exits: bool,
     pub loop_exits: Option<loop_facts::LoopExits>,
+    /// The array elements that did not fit the type the first one gave, with that type
+    /// (`mixed_elem`).
+    pub checked_alone: rustc_hash::FxHashSet<(Span, TyId)>,
     /// The optional chain being checked may give `undefined` for a view of a nothing in a slot
     /// whose type has none (`nothing_slot.rs`): its value is expected where `undefined` fits.
     pub chain_nothing: bool,
@@ -646,6 +624,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             constraints: vec![],
             fn_name: String::new(),
             undefined_args: vec![],
+            value_context: FxHashMap::default(),
             owner: None,
             body_def: None,
             asked_proxy: Default::default(),
@@ -740,6 +719,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             widened_loops: Default::default(),
             asks_exits: false,
             loop_exits: None,
+            checked_alone: Default::default(),
             chain_nothing: false,
             test_span: None,
             chain_span: None,

@@ -13,12 +13,45 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use super::assigned::{assigned_in_expr, assigned_in_stmt, Assigned};
+use super::cast_narrowed::tested;
 use super::expr::catch_kept::implies;
-use super::locals::{folded, tested, NarrowState};
+use super::locals::{folded, NarrowState};
 use super::narrow::Fact;
 use super::recheck::Mark;
 use super::FnCx;
 use crate::hir::{LocalId, Nothing};
+
+/// An enclosing loop or `switch` (a `break` target).
+#[derive(Clone)]
+pub(crate) struct LoopCx {
+    pub label: Option<String>,
+    pub has_continue: bool,
+    /// A `switch` (`break` exits it; `continue` skips it and targets the loop around it).
+    pub is_switch: bool,
+    /// Some `break` targets this entry.
+    pub has_break: bool,
+    /// A `continue` from inside a `switch` targets this loop: its HIR loop needs a label.
+    pub needs_label: bool,
+    /// Label given to the HIR loop when the source has none but one is needed.
+    pub synth_label: String,
+    /// The number of scopes open where the entry starts.
+    pub depth: usize,
+    /// What is known at each `break` out of a `switch` (`case_bodies`) or a loop that is asked.
+    pub break_states: Vec<NarrowState>,
+    /// What is known at each `continue` of the loop, where that is asked (`loop_facts`).
+    pub continue_states: Option<Vec<NarrowState>>,
+}
+
+impl LoopCx {
+    /// The label of the HIR loop built for this entry.
+    pub fn hir_label(&self) -> Option<String> {
+        match &self.label {
+            Some(l) => Some(l.clone()),
+            None if self.needs_label || self.is_switch => Some(self.synth_label.clone()),
+            None => None,
+        }
+    }
+}
 
 /// What was known where a loop went round and where it was left early.
 #[derive(Clone, Default)]

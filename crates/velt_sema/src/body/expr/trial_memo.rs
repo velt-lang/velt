@@ -18,8 +18,8 @@
 
 use velt_syntax::ast;
 
+use crate::body::cast_narrowed::tested;
 use crate::body::frame::Frame;
-use crate::body::locals::tested;
 use crate::body::recheck::Mark;
 use crate::body::{FnCx, LocalId, Want};
 use crate::hir::{self, Nothing, TyId, TyKind};

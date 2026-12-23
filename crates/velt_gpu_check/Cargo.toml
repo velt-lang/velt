@@ -1,0 +1,12 @@
+[package]
+name = "velt_gpu_check"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Test only: what `gpuCode` prints (the goldens of velt/gpu) through naga, wgpu's validator of WGSL."
+
+# A crate of its own, so no other test build compiles naga; nothing of Velt depends on it.
+[dev-dependencies]
+naga = { version = "31.0.1", default-features = false, features = ["wgsl-in"] }
+serde_json = "1.0.151"
