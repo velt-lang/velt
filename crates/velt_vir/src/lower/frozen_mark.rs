@@ -140,9 +140,11 @@ impl FnLower<'_, '_> {
         let inner = Place::local(self.temp(avt));
         let held = ty::Any::arg(self.addr(held));
         hooks::proxy_innermost(self, held).emit_to(self, inner.clone());
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
-        let mut defs: Vec<hir::DefId> = self.cx.hir.freezable.iter().copied().collect();
-        defs.sort_unstable();
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
+        let defs: Vec<hir::DefId> = (0..self.cx.hir.all_defs().len() as u32)
+            .map(hir::DefId)
+            .filter(|d| self.cx.hir.freezable().contains(d))
+            .collect();
         let done = self.new_block();
         for d in defs {
             let m = self.cx.intern(TyKind::Adt(d, vec![]));
