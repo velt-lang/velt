@@ -36,6 +36,9 @@ pub(crate) struct Views {
     /// The type and the field's name, as in `writes`, of those writes
     /// (`crate::element_flow::element_writes`).
     pub element_writes: Vec<(Option<TyId>, String)>,
+    /// Where an element is converted as it is read, by the span of the value converted
+    /// (`FnCx::note_element_cast`).
+    pub element_casts: Vec<Span>,
     /// A cast's type, or its value's, mentions type parameters (`u as Box<T>`, `a as A & B`,
     /// `v as Holder` of a `v: T`): what it becomes is found where its function is instantiated.
     pub generic: bool,
@@ -97,7 +100,7 @@ impl Views {
 }
 
 crate::units::codec::structs! {
-    Views { targets, elements, element_writes, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
+    Views { targets, elements, element_writes, element_casts, generic, expected, refused, pairs, fields, writes, write_backs, casts, getters, accepted, classes, frozen, spreads }
 }
 
 /// Is `path` (a canonical std module path) the one that declares `Proxy`, which a check that
@@ -287,6 +290,24 @@ impl FnCx<'_, '_> {
         if !self.cx.object_impls.views.casts.contains(&value.span) {
             self.cx.object_impls.views.casts.push(value.span);
         }
+    }
+
+    /// `h`, what `(x as Record<K, V>)[k]` of an `any` makes of the value `x[k]`: an element of
+    /// that record.
+    pub(crate) fn note_element_cast(&mut self, h: &hir::Expr) {
+        let H::Call { args, .. } = &h.kind else {
+            return;
+        };
+        let [value] = args.as_slice() else {
+            return;
+        };
+        if self.cx.scopes[self.module].is_std || value.span == Span::DUMMY {
+            return;
+        }
+        self.cx.note_element_target(h.ty);
+        let views = &mut self.cx.object_impls.views;
+        views.casts.push(value.span);
+        views.element_casts.push(value.span);
     }
 
     /// The types of the elements of `t`, an array, a tuple or a record (or an optional one), and

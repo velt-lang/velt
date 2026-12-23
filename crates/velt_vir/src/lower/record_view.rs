@@ -452,7 +452,7 @@ impl FnLower<'_, '_> {
     /// #2623): the `any` at `v` dropped, Node's `TypeError` thrown here (frozen_mark.rs
     /// `frozen_key_fault`). Goes on in the block of any other status.
     fn view_frozen_field(&mut self, st: &Operand, kp: &Place, v: &Operand) {
-        if self.cx.hir.freezable.is_empty() {
+        if self.cx.hir.freezable().is_empty() {
             return;
         }
         let frozen = Rvalue::Binary(BinOp::Eq, st.clone(), cint(ST_FROZEN_FIELD, Ty::U8));

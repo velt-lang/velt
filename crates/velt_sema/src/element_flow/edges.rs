@@ -6,6 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::FileId;
 
+use super::runs::{arguments, peel, Run, Table};
 use super::{shape, Flow, Place};
 use crate::body::lazy_std::record_args;
 use crate::copy_flow::keeps_nothing;
@@ -18,17 +19,19 @@ use crate::hir::{
 };
 use crate::visit_ref::{self as visit, Visit};
 
-struct Edges<'a, 'm> {
-    cx: &'a Ctx<'m>,
+pub(super) struct Edges<'a, 'm> {
+    pub cx: &'a Ctx<'m>,
     std: &'a FxHashSet<FileId>,
     /// The fields' names of the object types an element may have ([`super::element_shapes`]).
     shapes: FxHashSet<Vec<String>>,
-    /// The function walked; `None` in a module variable's initializer or a field's default.
-    f: Option<DefId>,
-    /// The parameters of the program's own functions.
-    params: FxHashMap<DefId, Vec<LocalId>>,
-    /// The function expressions given to a call of std, which passes them what it is given.
-    callbacks: FxHashSet<DefId>,
+    /// The run walked.
+    pub f: Run,
+    /// The program's own functions.
+    pub fns: FxHashMap<DefId, &'a FnDef>,
+    pub runs: Table,
+    /// The function values whose calls are followed: given to std or to a run of its own, called
+    /// where they stand, or held by a `const`.
+    followed: FxHashSet<*const Expr>,
     /// The object types asked about ([`super::held_written`]), and which of them a value of a type
     /// holds.
     held: &'a [DefId],
@@ -46,51 +49,29 @@ pub(super) fn flow(
     shapes: FxHashSet<Vec<String>>,
     held: &[DefId],
 ) -> Flow {
-    let fns: Vec<(DefId, &FnDef)> = (cx.defs.iter().enumerate())
+    let fns: FxHashMap<DefId, &FnDef> = (cx.defs.iter().enumerate())
         .filter_map(|(i, d)| match d {
             Some(Def::Fn(f)) if !std.contains(&f.span.file) => Some((DefId(i as u32), f)),
             _ => None,
         })
         .collect();
-    let params = (fns.iter()).map(|(d, f)| (*d, f.params.iter().map(|p| p.local).collect()));
     let mut edges = Edges {
         cx,
         std,
         shapes,
-        f: None,
-        params: params.collect(),
-        callbacks: FxHashSet::default(),
+        f: (DefId(0), 0),
+        fns,
+        runs: Table::default(),
+        followed: FxHashSet::default(),
         held,
         holding: RefCell::default(),
         names: RefCell::default(),
         carries: RefCell::default(),
         flow: Flow::default(),
     };
-    let mut outer: FxHashMap<DefId, DefId> = FxHashMap::default();
-    for &(d, f) in &fns {
-        edges.f = Some(d);
-        visit::block(&f.body.block, &mut edges);
-        if let Some(v) = &f.body.block.value {
-            edges.flow(v, Place::Ret(d));
-        }
-        visit::exprs(&f.body.block, &mut |e: &Expr| {
-            if let E::Closure(c) = e.kind {
-                outer.insert(c, d);
-            }
-        });
-    }
-    // A closure's captures are its enclosing function's variables.
-    for (d, f) in &fns {
-        for c in &f.captures {
-            let inner = Place::Local(*d, c.inner);
-            let of = outer.get(d).map(|&o| Place::Local(o, c.outer));
-            edges.flow.link(of.unwrap_or(Place::Heap), inner);
-            edges.flow.link(inner, of.unwrap_or(Place::Heap));
-        }
-    }
-    edges.f = None;
     for (i, info) in cx.info.iter().enumerate() {
         let d = DefId(i as u32);
+        edges.f = (d, 0);
         match info {
             DefInfo::Global(g) => {
                 if let Some(e) = g.init.as_ref().filter(|e| !std.contains(&e.span.file)) {
@@ -111,13 +92,42 @@ pub(super) fn flow(
             _ => {}
         }
     }
-    edges.flow
+    // The closures are walked where they are made.
+    let mut closures: FxHashSet<DefId> = FxHashSet::default();
+    for f in edges.fns.values() {
+        visit::exprs(&f.body.block, &mut |e: &Expr| {
+            if let E::Closure(c) = e.kind {
+                closures.insert(c);
+            }
+        });
+    }
+    let mut named: Vec<DefId> = (edges.fns.keys().copied())
+        .filter(|d| !closures.contains(d))
+        .collect();
+    named.sort_unstable();
+    for d in named {
+        edges.runs.borrow_mut().queue((d, 0));
+    }
+    loop {
+        let Some(r) = edges.runs.borrow_mut().next() else {
+            return edges.flow;
+        };
+        let Some(&f) = edges.fns.get(&r.0) else {
+            continue;
+        };
+        edges.f = r;
+        visit::block(&f.body.block, &mut edges);
+        if let Some(v) = &f.body.block.value {
+            edges.flow(v, Place::Ret(r));
+        }
+    }
 }
 
 impl<'a> Edges<'a, '_> {
-    /// Can a value of type `t` be an element, or hold one as a container does? A class's object
-    /// or one of another shape holds it in a field, which has a place of its own.
-    fn carries(&self, t: TyId) -> bool {
+    /// Can a value of type `t` be an element, or hold one as a container does, which an object of a
+    /// generic class is (`Repo<Row>`)? Another class's object or one of another shape holds it in a
+    /// field, which has a place of its own.
+    pub(super) fn carries(&self, t: TyId) -> bool {
         if let Some(&known) = self.carries.borrow().get(&t) {
             return known;
         }
@@ -135,6 +145,7 @@ impl<'a> Edges<'a, '_> {
             TyKind::Adt(d, args) => {
                 args.iter().any(|&x| self.carries(x))
                     || shape(self.cx, t).is_some_and(|s| self.shapes.contains(&s))
+                    || (self.cx.adt(*d).and_then(|a| a.base)).is_some_and(|b| self.carries(b))
                     || (self.cx.enum_info(*d)).is_some_and(|e| {
                         (e.variants.iter()).any(|v| v.payload.iter().any(|&p| self.carries(p)))
                     })
@@ -173,14 +184,19 @@ impl<'a> Edges<'a, '_> {
         out
     }
 
-    /// The place of field `at` of `d` (`None`: a tuple's or another type's part).
+    /// The place of field `at` of `d`. `None` for a tuple's part, and for a field whose type has a
+    /// type parameter in it (`items: T[]`): the object is a container, and holds it itself.
     fn field(&self, mut d: DefId, at: usize) -> Option<Place> {
-        let name = &self.cx.adt(d)?.fields.get(at)?.name;
+        let f = self.cx.adt(d)?.fields.get(at)?;
         let class = self.cx.adt(d)?.kind == crate::hir::AdtKind::Class;
+        let mut generic = self.cx.has_type_params(f.ty);
         while let Some(TyKind::Adt(b, _)) = (self.cx.adt(d)?.base).map(|b| self.cx.ty.kind(b)) {
             d = *b;
+            let inherited = self.cx.adt(d)?.fields.iter().find(|x| x.name == f.name);
+            generic |= inherited.is_some_and(|x| self.cx.has_type_params(x.ty));
         }
-        Some(Place::Field(class.then_some(d), self.name(name)))
+        let place = Place::Field(class.then_some(d), self.name(&f.name));
+        (!generic).then_some(place)
     }
 
     fn name(&self, name: &str) -> u32 {
@@ -214,13 +230,18 @@ impl<'a> Edges<'a, '_> {
             }
         };
         match &e.kind {
-            E::Local(l, _) => add(self.f.map_or(Place::Heap, |f| Place::Local(f, *l))),
+            E::Local(l, _) => add(Place::Local(self.f, *l)),
             E::Global(d) => add(Place::Global(*d)),
             E::Field { base, index, .. } => {
-                if let TyKind::Adt(d, _) = *self.cx.ty.kind(self.core(base.ty)) {
-                    self.field(d, *index as usize).into_iter().for_each(add);
+                let place = match *self.cx.ty.kind(self.core(base.ty)) {
+                    TyKind::Adt(d, _) => self.field(d, *index as usize),
+                    _ => None,
+                };
+                place.into_iter().for_each(add);
+                // A class's object holds in its other fields what has their places.
+                if !matches!(place, Some(Place::Field(Some(_), _))) {
+                    self.sources(base, out);
                 }
-                self.sources(base, out);
             }
             E::Index { base, .. } => self.sources(base, out),
             E::Call { callee, args } => self.result(callee, args, e, out),
@@ -237,13 +258,23 @@ impl<'a> Edges<'a, '_> {
             E::Variant { args: xs, .. } | E::ArrayLit(xs) | E::Tuple(xs) => {
                 xs.iter().for_each(|x| self.sources(x, out))
             }
-            E::New { def, args, .. } => {
-                if self
-                    .cx
-                    .adt(*def)
-                    .is_some_and(|a| self.std.contains(&a.span.file))
-                {
-                    self.given(args, out);
+            E::New { def, args, .. } => match self.cx.adt(*def) {
+                Some(a) if self.std.contains(&a.span.file) => self.given(args, out),
+                Some(a) => {
+                    // The new object is the constructor's first parameter.
+                    if let Some(c) = a.ctor.filter(|c| self.fns.contains_key(c)) {
+                        let run = self.called(e, c, args);
+                        let this = self.fns[&c].params.first().map(|p| p.local);
+                        this.into_iter().for_each(|l| add(Place::Local(run, l)));
+                    }
+                }
+                None => {}
+            },
+            E::AdtLit { def, fields, .. } => {
+                for (at, x) in fields.iter().enumerate() {
+                    if self.field(*def, at).is_none() {
+                        self.sources(x, out);
+                    }
                 }
             }
             E::Assign { value: x, .. }
@@ -267,12 +298,16 @@ impl<'a> Edges<'a, '_> {
     /// Where the result of a call may come from.
     fn result(&self, callee: &Callee, args: &[Expr], e: &Expr, out: &mut Vec<Place>) {
         match callee {
-            Callee::Def(d, _) if self.params.contains_key(d) => out.push(Place::Ret(*d)),
+            Callee::Def(d, _) if self.fns.contains_key(d) => {
+                out.push(Place::Ret(self.called(e, *d, args)))
+            }
             Callee::Def(..) => self.given(args, out),
             Callee::Intrinsic(Intrinsic::Clone) => {}
             Callee::Intrinsic(i) => {
                 match i {
-                    Intrinsic::AnyTo | Intrinsic::AnyToExact if self.container(e.ty) => {
+                    Intrinsic::AnyTo | Intrinsic::AnyToExact
+                        if self.container(e.ty) || self.element_cast(args) =>
+                    {
                         out.push(Place::Converted)
                     }
                     // An object an `any` holds, whatever fields it has.
@@ -285,7 +320,7 @@ impl<'a> Edges<'a, '_> {
             }
             Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. } => {
                 let methods = self.methods(callee, args);
-                out.extend(methods.into_iter().map(Place::Ret));
+                out.extend(methods.into_iter().map(|m| Place::Ret((m, 0))));
                 if let Some(p) = self.slot_field(callee, args) {
                     out.push(p);
                 }
@@ -310,18 +345,6 @@ impl<'a> Edges<'a, '_> {
         }
     }
 
-    /// The function `e` is, where that is known.
-    fn function(&self, mut e: &Expr) -> Option<DefId> {
-        while let E::ToDyn { expr: x, .. } | E::Upcast(x) | E::Cast(x) | E::WrapSome(x) = &e.kind {
-            e = x;
-        }
-        let d = match (&e.kind, self.cx.ty.kind(e.ty)) {
-            (E::Closure(d) | E::FnRef(d, _), _) | (_, TyKind::Closure(d)) => *d,
-            _ => return None,
-        };
-        self.params.contains_key(&d).then_some(d)
-    }
-
     /// The program's methods a call through a class's table or an interface may run.
     fn methods(&self, callee: &Callee, args: &[Expr]) -> Vec<DefId> {
         match callee {
@@ -343,7 +366,7 @@ impl<'a> Edges<'a, '_> {
                         DefInfo::Adt(a) => a.methods.get(&m.name).map(|m| m.def),
                         _ => None,
                     })
-                    .filter(|d| self.params.contains_key(d))
+                    .filter(|d| self.fns.contains_key(d))
                     .collect()
             }
             _ => vec![],
@@ -371,6 +394,12 @@ impl<'a> Edges<'a, '_> {
         Some(Place::Field(None, self.name(&f.name)))
     }
 
+    /// Is a conversion of `args` one of an element (`Views::element_casts`)?
+    fn element_cast(&self, args: &[Expr]) -> bool {
+        let casts = &self.cx.object_impls.views.element_casts;
+        (args.first()).is_some_and(|a| casts.contains(&a.span))
+    }
+
     /// Is `t` an array, a tuple or a record, or an optional one?
     fn container(&self, t: TyId) -> bool {
         let t = self.core(t);
@@ -392,15 +421,17 @@ impl<'a> Edges<'a, '_> {
         }
     }
 
-    /// Function `d` is called with `args`, its receiver first where it has one.
-    fn call(&mut self, d: DefId, args: &[Expr]) {
-        let Some(params) = self.params.get(&d).cloned() else {
+    /// Run `r` is given `args`, its receiver first where it has one.
+    fn call(&mut self, r: Run, args: &[Expr]) {
+        let Some(&f) = self.fns.get(&r.0) else {
             return;
         };
-        // A constructor's own first parameter is the new object.
-        let skip = params.len().saturating_sub(args.len());
-        for (a, p) in args.iter().zip(params.into_iter().skip(skip)) {
-            self.flow(a, Place::Local(d, p));
+        for (a, l) in arguments(f, args) {
+            self.flow(a, Place::Local(r, l));
+            // The run has the function by name.
+            if r.1 > 0 && self.function(a).is_some() {
+                self.followed.insert(peel(a));
+            }
         }
     }
 
@@ -411,11 +442,11 @@ impl<'a> Edges<'a, '_> {
         self.given(args, &mut all);
         for a in args {
             match self.function(a) {
-                Some(d) => {
-                    self.callbacks.insert(d);
-                    for l in self.params.get(&d).cloned().unwrap_or_default() {
-                        for &p in &all {
-                            self.flow.link(p, Place::Local(d, l));
+                Some(r) => {
+                    self.followed.insert(peel(a));
+                    for p in self.fns.get(&r.0).into_iter().flat_map(|f| &f.params) {
+                        for &from in &all {
+                            self.flow.link(from, Place::Local(r, p.local));
                         }
                     }
                 }
@@ -432,17 +463,17 @@ impl<'a> Edges<'a, '_> {
         }
     }
 
-    /// `d` may be called where the flow can't follow, through a value.
-    fn called_anywhere(&mut self, d: DefId) {
-        self.flow.link(Place::Ret(d), Place::Heap);
-        for p in self.params.get(&d).cloned().unwrap_or_default() {
-            self.flow.link(Place::Heap, Place::Local(d, p));
+    /// Run `r` may be called where the flow can't follow, through a value.
+    fn called_anywhere(&mut self, r: Run) {
+        self.flow.link(Place::Ret(r), Place::Heap);
+        for p in self.fns.get(&r.0).into_iter().flat_map(|f| &f.params) {
+            self.flow.link(Place::Heap, Place::Local(r, p.local));
         }
     }
 
     /// Pattern `p` is given a value from `from`.
     fn bind(&mut self, p: &Pat, from: &[Place]) {
-        let Some(f) = self.f else { return };
+        let f = self.f;
         let to = |s: &mut Self, l: LocalId| {
             (from.iter()).for_each(|&p| s.flow.link(p, Place::Local(f, l)))
         };
@@ -476,18 +507,18 @@ impl<'a> Edges<'a, '_> {
             at = x;
         }
         match &at.kind {
-            E::Local(l, _) => {
-                if let Some(f) = self.f {
-                    self.flow(value, Place::Local(f, *l));
-                }
-            }
+            E::Local(l, _) => self.flow(value, Place::Local(self.f, *l)),
             E::Global(d) => self.flow(value, Place::Global(*d)),
             E::Field { base, index, .. } => {
                 let of = self.of(base);
                 self.flow.written.push((at.span, of));
                 if let TyKind::Adt(d, _) = *self.cx.ty.kind(self.core(base.ty)) {
-                    if let Some(p) = self.field(d, *index as usize) {
-                        self.flow(value, p);
+                    match self.field(d, *index as usize) {
+                        Some(p) => self.flow(value, p),
+                        None => {
+                            let values = self.of(value);
+                            self.store(values, base);
+                        }
                     }
                 }
             }
@@ -502,12 +533,21 @@ impl<'a> Edges<'a, '_> {
 
 impl Visit for Edges<'_, '_> {
     fn stmt(&mut self, s: &Stmt) {
-        let Some(f) = self.f else { return };
+        let f = self.f;
         match &s.kind {
             S::Let {
                 local,
                 init: Some(e),
-            } => self.flow(e, Place::Local(f, *local)),
+            } => {
+                self.flow(e, Place::Local(f, *local));
+                let fixed = (self.fns.get(&f.0))
+                    .and_then(|d| d.body.locals.get(local.0 as usize))
+                    .is_some_and(|l| !l.mutable);
+                if let (true, Some(g)) = (fixed, self.function(e)) {
+                    self.runs.borrow_mut().bind(f, *local, g);
+                    self.followed.insert(peel(e));
+                }
+            }
             S::LetPat { pat, init: e }
             | S::ForOf {
                 binding: pat,
@@ -532,7 +572,10 @@ impl Visit for Edges<'_, '_> {
                 self.assign(place, value)
             }
             E::Call { callee, args } => match callee {
-                Callee::Def(d, _) if self.params.contains_key(d) => self.call(*d, args),
+                Callee::Def(d, _) if self.fns.contains_key(d) => {
+                    let r = self.called(e, *d, args);
+                    self.call(r, args)
+                }
                 Callee::Def(d, _) => {
                     let method = matches!(self.cx.defs.get(d.0 as usize), Some(Some(Def::Fn(f))) if f.self_ty.is_some());
                     // `Reflect.set(x, k, v)` and the like write to their first argument, and a
@@ -549,8 +592,8 @@ impl Visit for Edges<'_, '_> {
                     self.call_std(args, method)
                 }
                 Callee::Intrinsic(Intrinsic::Yield) => {
-                    if let (Some(f), Some(v)) = (self.f, args.first()) {
-                        self.flow(v, Place::Ret(f));
+                    if let Some(v) = args.first() {
+                        self.flow(v, Place::Ret(self.f));
                     }
                 }
                 Callee::Intrinsic(i) => {
@@ -564,7 +607,7 @@ impl Visit for Edges<'_, '_> {
                 }
                 Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. } => {
                     for d in self.methods(callee, args) {
-                        self.call(d, args);
+                        self.call((d, 0), args);
                     }
                     if let Some(x) = args.first() {
                         let of = self.of(x);
@@ -577,7 +620,10 @@ impl Visit for Edges<'_, '_> {
                     }
                 }
                 Callee::Indirect(f) => match self.function(f) {
-                    Some(d) => self.call(d, args),
+                    Some(r) => {
+                        self.followed.insert(peel(f));
+                        self.call(r, args)
+                    }
                     None => args.iter().for_each(|a| self.flow(a, Place::Heap)),
                 },
             },
@@ -590,8 +636,9 @@ impl Visit for Edges<'_, '_> {
                     self.call_std(args, false)
                 }
                 Some(a) => {
-                    if let Some(c) = a.ctor {
-                        self.call(c, args);
+                    if let Some(c) = a.ctor.filter(|c| self.fns.contains_key(c)) {
+                        let r = self.called(e, c, args);
+                        self.call(r, args);
                     }
                 }
                 None => {}
@@ -604,8 +651,23 @@ impl Visit for Edges<'_, '_> {
                 }
             }
             E::Throw(x) => self.flow(x, Place::Heap),
-            E::Closure(d) if self.callbacks.contains(d) => {}
-            E::Closure(d) | E::FnRef(d, _) => self.called_anywhere(*d),
+            E::Closure(d) => {
+                // Its captures are this function's variables.
+                let r = self.closure(*d);
+                for c in self.fns.get(d).into_iter().flat_map(|f| &f.captures) {
+                    let (outer, inner) = (Place::Local(self.f, c.outer), Place::Local(r, c.inner));
+                    self.flow.link(outer, inner);
+                    self.flow.link(inner, outer);
+                }
+                if !self.followed.contains(&(e as *const Expr)) {
+                    self.called_anywhere(r);
+                }
+            }
+            E::FnRef(..) | E::Local(..) if !self.followed.contains(&(e as *const Expr)) => {
+                if let Some(r) = self.function(e) {
+                    self.called_anywhere(r);
+                }
+            }
             E::Match { scrutinee, arms } => {
                 let from = self.of(scrutinee);
                 for a in arms {

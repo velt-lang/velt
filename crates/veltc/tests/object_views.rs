@@ -106,7 +106,6 @@ fn a_refused_program_is_the_program_without_views() {
         "object_view_refused_any_delete",
         "object_view_refused_any_held",
         "object_view_refused_class_delete",
-        "object_view_refused_class_enum",
         "object_view_refused_class_literal",
         "object_view_refused_class_throws",
         "object_view_refused_delete",
@@ -220,7 +219,7 @@ fn plain_objects_beside_a_view_are_written_without_any() {
 
 /// Reads the elements of cast arrays, also through fields and callbacks, and writes other objects
 /// of their type: a parameter's, those a class, an object, an array and a `Map` hold beside them,
-/// and a callback's.
+/// a callback's, and those of helpers and of a generic class used for both.
 const READS: &str = r#"interface User { name: string; age: number }
 class Store {
   list: User[] = [];
@@ -265,6 +264,41 @@ byName.set("a", mine[0]);
 byName.get("a")!.age = 9;
 const total = (us: User[]) => us.map((u) => u.age).reduce((a, b) => a + b, 0);
 console.log(total(store.users) + total(state.users) + total(mine));
+function each<T>(xs: T[], f: (x: T) => void): void {
+  for (const x of xs) f(x);
+}
+function first<T>(xs: T[]): T {
+  return xs[0];
+}
+class Repo<T> {
+  private items: T[] = [];
+  load(xs: T[]): void {
+    this.items = xs;
+  }
+  each(f: (x: T) => void): void {
+    this.items.forEach((x) => f(x));
+  }
+  get(i: number): T {
+    return this.items[i];
+  }
+}
+let sum = 0;
+each(db.rows as User[], (u) => {
+  sum += u.age;
+});
+each(mine, (m) => {
+  m.age++;
+});
+first(mine).age = first(db.rows as User[]).age;
+const people = new Repo<User>();
+people.load(db.rows as User[]);
+people.each((u) => {
+  sum += u.age;
+});
+const drafts = new Repo<User>();
+drafts.load(mine);
+drafts.get(0).age = 3;
+console.log(sum);
 console.log(older(db.rows as User[]), (db.rows as User[])[0].age, me.age);
 "#;
 
