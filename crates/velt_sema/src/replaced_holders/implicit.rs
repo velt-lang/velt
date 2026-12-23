@@ -185,17 +185,14 @@ impl Implicit {
         let mut captures = Vec::new();
         // In a check by units, std's code the program has (`lazy_std::walks`).
         for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
-            let Some(Def::Fn(f)) = &cx.defs[i] else {
+            let d = DefId(i as u32);
+            let Some(own) = cx.code_answer(d, |k| &k.captured, |cx| captured(cx, d)) else {
                 continue;
             };
-            if f.is_generator {
-                generators.push(DefId(i as u32));
+            if own.generator {
+                generators.push(d);
             }
-            for c in &f.captures {
-                if let Some(l) = f.body.locals.get(c.inner.0 as usize) {
-                    captures.push(l.ty);
-                }
-            }
+            captures.extend(&own.types);
         }
         captures.sort();
         captures.dedup();
@@ -477,10 +474,35 @@ impl Implicit {
     }
 }
 
-/// The key and value types of every `new WeakMap<K, V>()` in the program (8), also of a
-/// subclass (`new Cache()` with `class Cache extends WeakMap<K, V>`); a key `None` for one that
-/// mentions a type parameter.
-pub(crate) fn weak_entries(cx: &mut Ctx) -> Vec<(Option<TyId>, TyId)> {
+/// What a function captures, and whether it makes a generator.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Captured {
+    generator: bool,
+    types: Vec<TyId>,
+}
+
+/// [`Captured`] of `d`; `None`: neither.
+pub(crate) fn captured(cx: &Ctx, d: DefId) -> Option<Captured> {
+    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+        return None;
+    };
+    let locals = &f.body.locals;
+    let of = |c: &crate::hir::Capture| Some(locals.get(c.inner.0 as usize)?.ty);
+    let types: Vec<TyId> = f.captures.iter().filter_map(of).collect();
+    (f.is_generator || !types.is_empty()).then_some(Captured {
+        generator: f.is_generator,
+        types,
+    })
+}
+
+// The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
+crate::units::codec::structs! {
+    Captured { generator, types, }
+}
+
+/// The types that are `map` (`WeakMap`) or extend it which the body of `d` makes with `new`;
+/// `None`: none.
+pub(crate) fn weak_maps(cx: &Ctx, map: DefId, d: DefId) -> Option<Vec<TyId>> {
     struct Find<'a, 'm> {
         cx: &'a Ctx<'m>,
         map: DefId,
@@ -496,24 +518,40 @@ pub(crate) fn weak_entries(cx: &mut Ctx) -> Vec<(Option<TyId>, TyId)> {
             }
         }
     }
+    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+        return None;
+    };
+    let mut found = Find {
+        cx,
+        map,
+        made: vec![],
+    };
+    crate::visit_ref::block(&f.body.block, &mut found);
+    (!found.made.is_empty()).then_some(found.made)
+}
+
+/// The key and value types of every `new WeakMap<K, V>()` in the program (8), also of a
+/// subclass (`new Cache()` with `class Cache extends WeakMap<K, V>`); a key `None` for one that
+/// mentions a type parameter.
+pub(crate) fn weak_entries(cx: &mut Ctx) -> Vec<(Option<TyId>, TyId)> {
     let Some(map) = cx.prelude_adt("WeakMap") else {
         return vec![];
     };
     // Read in place (`crate::visit_ref`): a check by units reads a finished unit's bodies and
     // never writes them (`crate::units`).
     let made = {
-        let mut f = Find {
-            cx,
-            map,
-            made: vec![],
-        };
+        let mut made = vec![];
         // In a check by units, std's code the program has (`lazy_std::walks`).
         for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
-            if let Some(Def::Fn(fd)) = cx.defs.get(i).and_then(|d| d.as_ref()) {
-                crate::visit_ref::block(&fd.body.block, &mut f);
+            let d = DefId(i as u32);
+            let new = cx.code_answer(d, |k| &k.weak_maps, |cx| weak_maps(cx, map, d));
+            for &t in new.iter().flat_map(|n| n.iter()) {
+                if !made.contains(&t) {
+                    made.push(t);
+                }
             }
         }
-        f.made
+        made
     };
     let mut out = vec![];
     for t in made {

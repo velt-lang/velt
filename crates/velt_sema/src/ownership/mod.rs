@@ -41,7 +41,10 @@ pub(crate) use cells::{
     assignment_in, box_cells, enclosing_fns_in, unshareable_nested, unshareable_note, Unshareable,
     NESTED_ASSIGN,
 };
-pub(crate) use exclusive::check_exclusive;
+pub(crate) use exclusive::{
+    all_body_stores, borrowed_written, check_exclusive, passes, value_writes, BodyStores,
+    ValueWrites,
+};
 pub(crate) use hidden_entries::sync_hidden_entries;
 pub(crate) use infer::infer_modes;
 pub(crate) use kept_fns::KeptFns;

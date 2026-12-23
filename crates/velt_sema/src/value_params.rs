@@ -12,6 +12,8 @@
 //! Asked by the exclusivity check (`const`s, loops) and by lowering (`stable_borrow`); one scan of
 //! every body, then a walk up the callers from what changed.
 
+use std::borrow::Cow;
+
 use rustc_hash::FxHashMap;
 
 use crate::replaced_holders::member;
@@ -80,12 +82,14 @@ pub trait Calls<'n> {
 }
 
 /// A param's reach passed on: to `param` of a callee, or argument `from_end` from its end.
+#[derive(Clone, Debug, PartialEq)]
 struct Edge {
     caller: DefId,
     bits: u64,
     param: Param,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Param {
     At(usize),
     FromEnd(usize),
@@ -97,7 +101,7 @@ struct Scan<'s, 'n> {
     calls: &'s dyn Calls<'n>,
     ctors: FxHashMap<DefId, DefId>,
     /// Each closure's captures, in the order of the params that hold them.
-    captures: &'s FxHashMap<DefId, Vec<LocalId>>,
+    captures: &'s dyn Fn(DefId) -> Vec<LocalId>,
     /// Per local: the params its value comes from.
     roots: FxHashMap<LocalId, u64>,
     direct: u64,
@@ -108,13 +112,92 @@ struct Scan<'s, 'n> {
     methods: Vec<(&'n str, Edge)>,
 }
 
+/// What one function passes on of its params, for [`compute`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Passes {
+    /// How many params it has.
+    params: usize,
+    /// Its name as a method ([`member`]).
+    name: String,
+    /// The params that reach a function value in its body.
+    direct: u64,
+    edges: Vec<(DefId, Edge)>,
+    /// To every method of a name.
+    methods: Vec<(String, Edge)>,
+    /// The constructors its `new`s run, by class.
+    ctors: Vec<(DefId, DefId)>,
+}
+
+/// What the body of `def` passes on; `captures`: the enclosing function's variables a closure
+/// captures, in the order of the params that hold them.
+pub fn passes<'a>(
+    (def, f): (DefId, &'a FnDef),
+    calls: &dyn Calls<'a>,
+    captures: &dyn Fn(DefId) -> Vec<LocalId>,
+) -> Passes {
+    let mut s = Scan {
+        def,
+        calls,
+        ctors: FxHashMap::default(),
+        captures,
+        roots: FxHashMap::default(),
+        direct: 0,
+        grew: false,
+        edges: vec![],
+        methods: vec![],
+    };
+    for (i, p) in f.params.iter().enumerate().take(64) {
+        s.roots.insert(p.local, 1 << i);
+        if p.mode == PassMode::Borrow && f.body.locals[p.local.0 as usize].mutable {
+            s.direct |= 1 << i;
+        }
+    }
+    let direct = s.direct;
+    s.block(&f.body.block);
+    // An assignment reaches uses before it in a loop, and ones scanned before it was.
+    while std::mem::take(&mut s.grew) {
+        s.direct = direct;
+        s.edges.clear();
+        s.methods.clear();
+        s.block(&f.body.block);
+    }
+    let mut ctors: Vec<(DefId, DefId)> = s.ctors.drain().collect();
+    ctors.sort_unstable_by_key(|(c, _)| c.0);
+    let of_name = |(n, e): (&str, Edge)| (member(n).to_string(), e);
+    Passes {
+        params: f.params.len(),
+        name: member(&f.name).to_string(),
+        direct: s.direct,
+        edges: s.edges,
+        methods: s.methods.into_iter().map(of_name).collect(),
+        ctors,
+    }
+}
+
+// The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
+crate::units::codec::structs! {
+    Passes { params, name, direct, edges, methods, ctors, }
+    Edge { caller, bits, param, }
+}
+crate::units::codec::enums! {
+    @fielded Param {
+        0 => At(f0),
+        1 => FromEnd(f0),
+    }
+}
+
 /// [`compute`] of a finished program.
 pub fn of_program(hir: &Program) -> ValueParams {
     let fns = hir.defs.iter().enumerate().filter_map(|(i, d)| match d {
         Def::Fn(f) => Some((DefId(i as u32), f)),
         _ => None,
     });
-    compute(fns, &Lowered(hir))
+    let captures = |d: DefId| match hir.def(d) {
+        Def::Fn(f) => f.captures.iter().map(|c| c.outer).collect(),
+        _ => vec![],
+    };
+    let calls = Lowered(hir);
+    compute(fns.map(|(d, f)| (d, Cow::Owned(passes((d, f), &calls, &captures)))))
 }
 
 /// [`Calls`] of a finished program.
@@ -162,61 +245,28 @@ impl<'h> Calls<'h> for Lowered<'h> {
     }
 }
 
-/// Every function's params that may reach a function value.
-pub fn compute<'a>(
-    fns: impl Iterator<Item = (DefId, &'a FnDef)>,
-    calls: &dyn Calls<'a>,
-) -> ValueParams {
+/// Every function's params that may reach a function value, from what each passes on.
+pub fn compute<'a>(fns: impl Iterator<Item = (DefId, Cow<'a, Passes>)>) -> ValueParams {
     let mut out: FxHashMap<DefId, u64> = FxHashMap::default();
     let mut params: FxHashMap<DefId, usize> = FxHashMap::default();
-    let mut names: FxHashMap<DefId, &str> = FxHashMap::default();
+    let mut names: FxHashMap<DefId, String> = FxHashMap::default();
     let mut callers: FxHashMap<DefId, Vec<Edge>> = FxHashMap::default();
-    let mut method_callers: FxHashMap<&str, Vec<Edge>> = FxHashMap::default();
+    let mut method_callers: FxHashMap<String, Vec<Edge>> = FxHashMap::default();
     let mut ctors: FxHashMap<DefId, DefId> = FxHashMap::default();
     let mut work = vec![];
-    let fns: Vec<(DefId, &FnDef)> = fns.collect();
-    let captures: FxHashMap<DefId, Vec<LocalId>> = (fns.iter())
-        .filter(|(_, f)| !f.captures.is_empty())
-        .map(|(d, f)| (*d, f.captures.iter().map(|c| c.outer).collect()))
-        .collect();
-    for (def, f) in fns {
-        params.insert(def, f.params.len());
-        names.insert(def, member(&f.name));
-        let mut s = Scan {
-            def,
-            calls,
-            ctors: FxHashMap::default(),
-            captures: &captures,
-            roots: FxHashMap::default(),
-            direct: 0,
-            grew: false,
-            edges: vec![],
-            methods: vec![],
-        };
-        for (i, p) in f.params.iter().enumerate().take(64) {
-            s.roots.insert(p.local, 1 << i);
-            if p.mode == PassMode::Borrow && f.body.locals[p.local.0 as usize].mutable {
-                s.direct |= 1 << i;
-            }
-        }
-        let direct = s.direct;
-        s.block(&f.body.block);
-        // An assignment reaches uses before it in a loop, and ones scanned before it was.
-        while std::mem::take(&mut s.grew) {
-            s.direct = direct;
-            s.edges.clear();
-            s.methods.clear();
-            s.block(&f.body.block);
-        }
-        ctors.extend(s.ctors.drain());
-        for (callee, e) in s.edges {
+    for (def, p) in fns {
+        let p = p.into_owned();
+        params.insert(def, p.params);
+        names.insert(def, p.name);
+        ctors.extend(p.ctors);
+        for (callee, e) in p.edges {
             callers.entry(callee).or_default().push(e);
         }
-        for (name, e) in s.methods {
-            method_callers.entry(member(name)).or_default().push(e);
+        for (name, e) in p.methods {
+            method_callers.entry(name).or_default().push(e);
         }
-        if s.direct != 0 {
-            out.insert(def, s.direct);
+        if p.direct != 0 {
+            out.insert(def, p.direct);
             work.push(def);
         }
     }
@@ -437,7 +487,7 @@ impl Scan<'_, '_> {
                 }
             }
             E::Closure(d) => {
-                let outers = self.captures.get(d).cloned().unwrap_or_default();
+                let outers = (self.captures)(*d);
                 for (k, outer) in outers.into_iter().enumerate() {
                     let bits = self.roots.get(&outer).copied().unwrap_or(0);
                     if bits != 0 {

@@ -34,6 +34,14 @@ pub(crate) fn walked(cx: &Ctx, n: usize) -> Vec<usize> {
     }
 }
 
+/// The definitions of [`walked`] with code outside every function body: all but the functions,
+/// told without reading them (`Ctx::kind_of`).
+pub(crate) fn walked_outside(cx: &Ctx, n: usize) -> Vec<usize> {
+    let mut all = walked(cx, n);
+    all.retain(|&i| cx.kind_of(i) != crate::units::kind::FN);
+    all
+}
+
 /// Is definition `d` one the program has: in the app's stage of a check by units, one of a
 /// module lazy std would have loaded ([`defs_of`]), told by the unit's summary without reading
 /// it; otherwise every definition.

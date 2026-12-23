@@ -178,7 +178,7 @@ fn value_types(
 /// (`send: (f: () => void) => void = sendIt`) or a module constant's.
 fn outside_values(cx: &Ctx) -> FxHashMap<DefId, Vec<TyId>> {
     let mut out = OutsideValues(FxHashMap::default());
-    for i in crate::body::lazy_std::walked(cx, cx.info.len()) {
+    for i in crate::body::lazy_std::walked_outside(cx, cx.info.len()) {
         match &cx.info[i] {
             DefInfo::Global(gi) => {
                 if let Some(init) = &gi.init {

@@ -371,7 +371,12 @@ fn any_candidate(cx: &mut Ctx) -> bool {
     // In a check by units, std's code the program has (`lazy_std::walks`), asked before a
     // definition is read (reading decodes it): the rest never runs for the program.
     crate::body::lazy_std::prepare_walk(cx);
+    // Std's unit had this check when it was made: only the program's own code is looked at.
+    let unit = |i: usize| cx.is_std_code(DefId(i as u32)) && !crate::body::lazy_std::kept_check();
     for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+        if unit(i) {
+            continue;
+        }
         let Some(Def::Fn(f)) = &cx.defs[i] else {
             continue;
         };

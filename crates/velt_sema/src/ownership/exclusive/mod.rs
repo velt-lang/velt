@@ -75,6 +75,9 @@ use crate::hir::{
 use crate::ownership::validate::place_text;
 use crate::visit::{self, VisitMut};
 
+pub(crate) use runs_code::{borrowed_written, value_writes, ValueWrites};
+pub(crate) use stores::{all_body_stores, BodyStores};
+
 use captures::{alias_root, modifies_capture};
 use conflict::first_conflict;
 use stored::{
@@ -100,6 +103,21 @@ pub(super) fn cursor_param_moves(cx: &Ctx, disposes: &Disposes, f: &FnDef) -> Fx
     cursor_params::param_moves(cx, disposes, f)
 }
 
+/// What the body of `d` passes on of its params ([`crate::value_params`]).
+pub(crate) fn passes(cx: &Ctx, d: DefId) -> Option<crate::value_params::Passes> {
+    let captures = |c: DefId| match &cx.defs[c.0 as usize] {
+        Some(Def::Fn(f)) => f.captures.iter().map(|c| c.outer).collect(),
+        _ => vec![],
+    };
+    match &cx.defs[d.0 as usize] {
+        Some(Def::Fn(f)) => {
+            let calls = let_borrow::Checking(cx);
+            Some(crate::value_params::passes((d, f), &calls, &captures))
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn check_exclusive(cx: &mut Ctx) {
     let fns: Vec<DefId> = cx.unit_fns();
     // Which closure a local names, for the closures and functions used as values of the
@@ -114,11 +132,11 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
         // In a check by units, std's code the program has (`lazy_std::walks`, made ready by
         // `param_stores`), asked before a definition is read (reading decodes it).
         let walked = crate::body::lazy_std::walked(cx, cx.defs.len());
-        let fns = walked.into_iter().filter_map(|i| match &cx.defs[i] {
-            Some(Def::Fn(f)) => Some((DefId(i as u32), f)),
-            _ => None,
-        });
-        crate::value_params::compute(fns, &let_borrow::Checking(cx))
+        crate::value_params::compute(walked.into_iter().filter_map(|i| {
+            let d = DefId(i as u32);
+            let passes = cx.code_answer(d, |k| &k.passes, |cx| passes(cx, d))?;
+            Some((d, passes))
+        }))
     };
     for d in fns {
         if closures.is_none() && !cx.modules[cx.fn_info(d).module].is_std && as_value(cx, d) {

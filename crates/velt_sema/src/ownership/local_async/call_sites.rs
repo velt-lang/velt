@@ -329,7 +329,7 @@ pub(super) fn named_outside_bodies(
         news,
         owner: DefId(0),
     };
-    for i in crate::body::lazy_std::walked(cx, cx.info.len()) {
+    for i in crate::body::lazy_std::walked_outside(cx, cx.info.len()) {
         let info = &cx.info[i];
         named.owner = DefId(i as u32);
         match info {
@@ -347,7 +347,7 @@ pub(super) fn named_outside_bodies(
             _ => {}
         }
     }
-    for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+    for i in crate::body::lazy_std::walked_outside(cx, cx.defs.len()) {
         let def = &cx.defs[i];
         named.owner = DefId(i as u32);
         match def {

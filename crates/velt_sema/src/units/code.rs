@@ -11,7 +11,7 @@ use std::borrow::Cow;
 use crate::any_iface_sites::Code;
 use crate::body::lazy_std::Walk;
 use crate::ctx::{Ctx, DefTable};
-use crate::hir::DefId;
+use crate::hir::{DefId, TyId};
 use crate::inst_sites::Sites;
 
 #[derive(Clone, Debug, Default)]
@@ -32,6 +32,18 @@ pub(crate) struct StdCode {
     pub(crate) nothings: Option<crate::undefined_args::Keeps>,
     /// The function values and dynamic values it makes (`local_async::targets`).
     pub(crate) literals: Option<crate::ownership::Scanned>,
+    /// What it replaces and runs (`exclusive::stores`).
+    pub(crate) stores: Option<crate::ownership::BodyStores>,
+    /// The types it writes of what it only borrows (`exclusive::runs_code`).
+    pub(crate) borrowed: Option<Vec<TyId>>,
+    /// What it writes when it is called as a value (`exclusive::runs_code`).
+    pub(crate) value_writes: Option<crate::ownership::ValueWrites>,
+    /// What it captures (`replaced_holders::implicit`).
+    pub(crate) captured: Option<crate::replaced_holders::implicit::Captured>,
+    /// The weak maps it makes (`replaced_holders::implicit`).
+    pub(crate) weak_maps: Option<Vec<TyId>>,
+    /// Where its params go (`value_params`).
+    pub(crate) passes: Option<crate::value_params::Passes>,
     /// What it stores in fields (`local_async::fed`).
     pub(crate) fed: Option<crate::ownership::Fed>,
     /// What it gives other threads (`weak_threads`).
@@ -44,6 +56,8 @@ pub(super) fn keep(cx: &mut Ctx) -> DefTable<StdCode> {
     let mut sites = crate::inst_sites::sites(cx).into_iter();
     let ctors = crate::promise_copies::Ctors::of(cx);
     let sends = cx.channel_sends();
+    let weak_map = cx.prelude_adt("WeakMap");
+    let mut stores = crate::ownership::all_body_stores(cx).into_iter();
     let mut fed = crate::ownership::all_stores(cx).into_iter();
     (crate::body::lazy_std::std_walks(cx).into_iter().enumerate())
         .map(|(i, walk)| {
@@ -58,6 +72,13 @@ pub(super) fn keep(cx: &mut Ctx) -> DefTable<StdCode> {
                 nothings: crate::undefined_args::keeps(cx, d),
                 literals: crate::ownership::scanned(cx, d),
                 fed: fed.next().flatten(),
+                stores: stores.next().flatten(),
+                borrowed: crate::ownership::borrowed_written(cx, d),
+                value_writes: crate::ownership::value_writes(cx, d),
+                captured: crate::replaced_holders::implicit::captured(cx, d),
+                weak_maps: weak_map
+                    .and_then(|m| crate::replaced_holders::implicit::weak_maps(cx, m, d)),
+                passes: crate::ownership::passes(cx, d),
                 crossings: crate::weak_threads::crossings(cx, &sends, d),
             }
         })
@@ -113,6 +134,7 @@ impl Ctx<'_> {
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
 super::codec::structs! {
     StdCode {
-        walk, conversions, sites, written, cycles, copies, nothings, literals, fed, crossings,
+        walk, conversions, sites, written, cycles, copies, nothings, literals, fed, crossings, stores, borrowed,
+        value_writes, captured, weak_maps, passes,
     }
 }

@@ -22,10 +22,19 @@ use crate::ownership::validate::place_text;
 /// One step from a place to a part of it. `Index` stands for any element, `Elem` for the
 /// element at a known position (one an array pattern binds: `const [a, b] = xs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Proj {
+pub(crate) enum Proj {
     Field(u32),
     Index,
     Elem(u32),
+}
+
+// The encoding of a finished unit (`units::codec`): every variant, so a new one fails to build.
+crate::units::codec::enums! {
+    @fielded Proj {
+        0 => Field(f0),
+        1 => Index,
+        2 => Elem(f0),
+    }
 }
 
 impl Proj {

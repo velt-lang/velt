@@ -8,7 +8,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::stores::{primitive, Runs};
+use super::stores::primitive;
 use crate::ctx::Ctx;
 use crate::defs::FnKind;
 use crate::hir::{Def, DefId, PassMode, TyId, TyKind};
@@ -81,8 +81,14 @@ pub(crate) struct CodeWritten {
 /// function value: what those write counts on its own ([`fn_value_writes`]), and a value that only
 /// reads its param leaves it read-only.
 fn borrowed_writes(cx: &Ctx, d: DefId) -> Vec<TyId> {
+    cx.code_answer(d, |k| &k.borrowed, |cx| borrowed_written(cx, d))
+        .map_or_else(Vec::new, |t| t.into_owned())
+}
+
+/// [`borrowed_writes`] as the body of `d` has them; `None`: none.
+pub(crate) fn borrowed_written(cx: &Ctx, d: DefId) -> Option<Vec<TyId>> {
     let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
-        return vec![];
+        return None;
     };
     let info = cx.fn_info(d);
     let captures = f.captures.len();
@@ -94,11 +100,12 @@ fn borrowed_writes(cx: &Ctx, d: DefId) -> Vec<TyId> {
         // One past the bits may be.
         k >= 64 || bits & (1 << k) != 0
     };
-    (f.params.iter().enumerate())
+    let written: Vec<TyId> = (f.params.iter().enumerate())
         .filter(|(_, p)| p.mode == PassMode::Borrow)
         .filter(|(i, _)| changed(*i))
         .map(|(_, p)| p.ty)
-        .collect()
+        .collect();
+    (!written.is_empty()).then_some(written)
 }
 
 /// [`code_written`] of the hooks and function values that write and `keep` says (`keep` is asked of
@@ -269,7 +276,7 @@ fn fn_value_writes(
     };
     for i in all {
         let d = DefId(i as u32);
-        let Some(Def::Fn(f)) = &cx.defs[i] else {
+        let Some(own) = cx.code_answer(d, |k| &k.value_writes, |cx| value_writes(cx, d)) else {
             continue;
         };
         let instances = match named.get(&d) {
@@ -277,20 +284,8 @@ fn fn_value_writes(
             None if cx.fn_info(d).kind == FnKind::Closure => vec![vec![]],
             None => continue,
         };
-        // Written: marked `mutable` when its function was demoted for being a value, or still
-        // `BorrowMut` (a generic function's value goes through a wrapper, which keeps it).
-        let locals = &f.body.locals;
-        let modes = &cx.fn_info(d).params;
-        let first = f.params.len().saturating_sub(modes.len());
-        let written: Vec<TyId> = (f.params.iter().enumerate())
-            .filter(|(k, p)| {
-                locals.get(p.local.0 as usize).is_some_and(|l| l.mutable)
-                    || (k.checked_sub(first).and_then(|k| modes.get(k)))
-                        .is_some_and(|m| m.mode == PassMode::BorrowMut)
-            })
-            .map(|(_, p)| p.ty)
-            .chain(f.self_ty.filter(|_| writes_this(d)))
-            .collect();
+        let this = own.this.filter(|_| writes_this(d));
+        let written: Vec<TyId> = own.params.iter().copied().chain(this).collect();
         if written.is_empty() || !keep(d) {
             continue;
         }
@@ -300,6 +295,44 @@ fn fn_value_writes(
         }
     }
     (out, ifaces)
+}
+
+/// What function `d` writes when it is called as a value ([`fn_value_writes`]).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ValueWrites {
+    /// The types of the params it writes.
+    params: Vec<TyId>,
+    /// The type of its `this`, when it writes that.
+    this: Option<TyId>,
+}
+
+/// [`ValueWrites`] of `d`; `None`: nothing.
+pub(crate) fn value_writes(cx: &Ctx, d: DefId) -> Option<ValueWrites> {
+    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+        return None;
+    };
+    // Written: marked `mutable` when its function was demoted for being a value, or still
+    // `BorrowMut` (a generic function's value goes through a wrapper, which keeps it).
+    let locals = &f.body.locals;
+    let info = cx.fn_info(d);
+    let modes = &info.params;
+    let first = f.params.len().saturating_sub(modes.len());
+    let params: Vec<TyId> = (f.params.iter().enumerate())
+        .filter(|(k, p)| {
+            locals.get(p.local.0 as usize).is_some_and(|l| l.mutable)
+                || (k.checked_sub(first).and_then(|k| modes.get(k)))
+                    .is_some_and(|m| m.mode == PassMode::BorrowMut)
+        })
+        .map(|(_, p)| p.ty)
+        .collect();
+    let writes_this = (info.this.as_ref()).is_some_and(|t| t.mode == PassMode::BorrowMut);
+    let this = f.self_ty.filter(|_| writes_this);
+    (!params.is_empty() || this.is_some()).then_some(ValueWrites { params, this })
+}
+
+// The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
+crate::units::codec::structs! {
+    ValueWrites { params, this, }
 }
 
 /// The types function values write, each with its instance's type arguments, and the interfaces
@@ -393,12 +426,13 @@ fn classes_with(cx: &Ctx, counts: impl Fn(DefId) -> bool) -> FxHashSet<DefId> {
 }
 
 /// Every function that may run code not known where it is called, from what each walked body
-/// says ([`super::stores::Runs`], found by `param_stores`' walk of the same bodies); and every
+/// says (it runs such code itself, and the functions it may run, found by `param_stores`' walk of
+/// the same bodies); and every
 /// one that may run that or a function that changes what it only borrows ([`borrowed_writes`]),
 /// for lowering (`Ctx::reaches_writes`).
 pub(super) fn runs_code(
     cx: &Ctx,
-    found: Vec<(DefId, Runs)>,
+    found: Vec<(DefId, bool, Vec<DefId>)>,
 ) -> (FxHashSet<DefId>, FxHashSet<DefId>) {
     let mut runs: FxHashSet<DefId> = FxHashSet::default();
     let mut callers: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
@@ -406,16 +440,16 @@ pub(super) fn runs_code(
     // In a check by units, a function of std's past `lazy_std::walks` may run anything, as one
     // not known (`Stores::runs_code_fn`).
     let unknown = |c: &DefId| !crate::body::lazy_std::walks(cx, *c);
-    for (d, r) in found {
+    for (d, itself, callees) in found {
         if !borrowed_writes(cx, d).is_empty() {
             writers.push(d);
         }
-        match r.runs || r.callees.iter().any(unknown) {
+        match itself || callees.iter().any(unknown) {
             true => {
                 runs.insert(d);
             }
             false => {
-                for c in r.callees {
+                for c in callees {
                     callers.entry(c).or_default().push(d);
                 }
             }

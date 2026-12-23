@@ -109,7 +109,7 @@ impl DynCalls {
         let mut outside = Outside(&mut tys);
         // In a check by units, std's code the program has (`lazy_std::walks`), asked before a
         // definition is read (reading decodes it).
-        for i in crate::body::lazy_std::walked(cx, cx.info.len()) {
+        for i in crate::body::lazy_std::walked_outside(cx, cx.info.len()) {
             match &cx.info[i] {
                 DefInfo::Global(gi) => {
                     if let Some(init) = &gi.init {
@@ -127,7 +127,7 @@ impl DynCalls {
                 _ => {}
             }
         }
-        for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+        for i in crate::body::lazy_std::walked_outside(cx, cx.defs.len()) {
             let Some(def) = &cx.defs[i] else {
                 continue;
             };
