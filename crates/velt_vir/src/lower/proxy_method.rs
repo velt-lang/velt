@@ -73,7 +73,7 @@ impl Cx<'_> {
         };
         let root = self.class_root(d);
         let mut tys = vec![cls];
-        for i in 0..self.hir.defs.len() as u32 {
+        for i in 0..self.hir.all_defs().len() as u32 {
             let x = DefId(i);
             let class = matches!(self.hir.def(x), hir::Def::Adt(a)
                 if a.kind == AdtKind::Class && a.generics == 0);
@@ -313,7 +313,7 @@ impl FnLower<'_, '_> {
             ok.clone(),
             Rvalue::Use(Operand::Const(Const::Bool(false), Ty::Bool)),
         );
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         for (def, targs) in cands {
             let Some(fty) = self.cx.method_value_ty(*def, targs) else {
                 continue;

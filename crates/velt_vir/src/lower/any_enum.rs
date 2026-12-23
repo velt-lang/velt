@@ -4,6 +4,7 @@
 
 use velt_sema::hir::{DefId, FloatTy, TyId, TyKind};
 
+use super::any::{TAG_NUMBER, TAG_STRING};
 use super::glue::VtableKey;
 use super::operand::proj;
 use super::{cint, FnLower};
@@ -22,58 +23,59 @@ impl FnLower<'_, '_> {
         e.variants.iter().all(|v| v.payload.is_empty()).then_some(d)
     }
 
-    /// Does the `any` at `p` (of type `from`, kept) hold the string or number of a member of the
-    /// enum type `ty` ([`Self::any_unboxes_enum`])?
-    pub(super) fn any_is_enum_member(&mut self, p: &Place, from: TyId, ty: TyId) -> Operand {
-        let Some(d) = self.any_unboxes_enum(ty) else {
-            return Operand::Const(Const::Bool(false), Ty::Bool);
+    /// Does the `any` at `p` (kept) hold the number or string of a member of the enum `ty`?
+    pub(super) fn any_holds_member(&mut self, p: &Place, ty: TyId) -> Operand {
+        let members: Vec<(i64, Option<String>)> = match self.cx.kind(ty) {
+            TyKind::Adt(d, _) => (self.cx.enum_def(d).variants.iter())
+                .map(|m| (m.discriminant, m.str_value.clone()))
+                .collect(),
+            _ => vec![],
         };
-        let members: Vec<(i64, Option<String>)> = (self.cx.enum_def(d).variants.iter())
-            .map(|m| (m.discriminant, m.str_value.clone()))
-            .collect();
-        let r = Place::local(self.temp(Ty::Bool));
-        let truth = |b: bool| Rvalue::Use(Operand::Const(Const::Bool(b), Ty::Bool));
-        self.assign(r.clone(), truth(false));
+        let out = Place::local(self.temp(Ty::Bool));
+        let no = Rvalue::Use(Operand::Const(Const::Bool(false), Ty::Bool));
+        self.assign(out.clone(), no);
+        let desc = Operand::Copy(proj(p, Proj::Field(1)));
+        let tag = self.any_tag_of(desc);
         let done = self.new_block();
-        let found = |lw: &mut Self, eq: Operand| {
-            let (hit, next) = (lw.new_block(), lw.new_block());
-            lw.branch(eq, hit, next);
-            lw.switch_to(hit);
-            lw.assign(r.clone(), truth(true));
-            lw.goto(done);
-            lw.switch_to(next);
-        };
-        let is_str = self.any_holds_str(p);
-        let (text, other, number) = (self.new_block(), self.new_block(), self.new_block());
-        self.branch(is_str, text, other);
-        self.switch_to(text);
-        let data = Operand::Copy(proj(p, Proj::Field(0)));
-        for s in members.iter().filter_map(|(_, s)| s.as_deref()) {
-            let lit = self.str_lit(s);
-            let la = self.operand_addr(lit, Ty::Agg(STR_AGG));
-            let eq = self.str_eq(data.clone(), la);
-            found(self, eq);
-        }
-        self.goto(done);
-        self.switch_to(other);
-        let tag = self.any_tag_of(Operand::Copy(proj(p, Proj::Field(1))));
-        let want = cint(super::any::TAG_NUMBER as i128, Ty::U64);
-        let is_num = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, want));
-        self.branch(is_num, number, done);
-        self.switch_to(number);
-        let avt = self.cx.ty(from);
-        let kept = Place::local(self.temp(avt));
-        self.clone_into(p.clone(), kept.clone(), from);
-        let f64_ty = self.cx.intern(TyKind::Float(FloatTy::F64));
-        let n = self.any_unbox(&kept, from, f64_ty);
-        for (disc, _) in members.iter().filter(|(_, s)| s.is_none()) {
-            let value = Operand::Const(Const::Float(*disc as f64), Ty::F64);
-            let eq = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, n.clone(), value));
-            found(self, eq);
+        let strings = members.iter().any(|(_, s)| s.is_some());
+        let numbers = members.iter().any(|(_, s)| s.is_none());
+        for (held, tag_of) in [(strings, TAG_STRING), (numbers, TAG_NUMBER)] {
+            if !held {
+                continue;
+            }
+            let want = cint(tag_of as i128, Ty::U64);
+            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag.clone(), want));
+            let (test, next) = (self.new_block(), self.new_block());
+            self.branch(is, test, next);
+            self.switch_to(test);
+            let number = (tag_of == TAG_NUMBER).then(|| self.any_key_number(p));
+            for (disc, text) in &members {
+                let eq = match (text, &number) {
+                    (Some(s), None) => {
+                        let lit = self.str_lit(s);
+                        let lit = self.operand_addr(lit, Ty::Agg(STR_AGG));
+                        self.str_eq(Operand::Copy(proj(p, Proj::Field(0))), lit)
+                    }
+                    (None, Some(n)) => {
+                        let value = Operand::Const(Const::Float(*disc as f64), Ty::F64);
+                        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, n.clone(), value))
+                    }
+                    _ => continue,
+                };
+                let (hit, other) = (self.new_block(), self.new_block());
+                self.branch(eq, hit, other);
+                self.switch_to(hit);
+                let yes = Rvalue::Use(Operand::Const(Const::Bool(true), Ty::Bool));
+                self.assign(out.clone(), yes);
+                self.goto(done);
+                self.switch_to(other);
+            }
+            self.goto(done);
+            self.switch_to(next);
         }
         self.goto(done);
         self.switch_to(done);
-        Operand::Copy(r)
+        Operand::Copy(out)
     }
 
     /// The member of enum `d` (type `ty`) the `any` at `p` (of type `from`, owned, consumed
@@ -88,7 +90,7 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(zero));
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
         let done = self.new_block();
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let str_ty = self.cx.str_ty();
         let want = self.vtable_addr(VtableKey::Impl(imp, str_ty));
         let is_str = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));
