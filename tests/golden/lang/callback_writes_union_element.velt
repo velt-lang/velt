@@ -1,0 +1,31 @@
+// A callback grows the array while the callee holds an element of it, of a union type (#5472). A
+// program of its own: an array of a type that another reference may change protects every array
+// of that type.
+type E = string | number;
+
+const grow = (q: E[]): void => {
+  for (let i = 0; i < 40; i++) {
+    q.push("a text long enough for the heap " + i);
+  }
+};
+
+function one(g: () => void, x: E): string {
+  g();
+  return `${x}`;
+}
+
+function f(b: E[]): string {
+  return one(
+    () => {
+      grow(b);
+    },
+    b[0],
+  );
+}
+
+function main(): void {
+  const a: E[] = ["first, long enough for the heap", 2];
+  console.log(f(a), a.length);
+}
+
+main();

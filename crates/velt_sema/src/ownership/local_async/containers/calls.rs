@@ -128,6 +128,7 @@ impl Flow<'_, '_> {
                 | I::ArrayPop
                 | I::ArrayRemove
                 | I::ArrayTruncate
+                | I::ArrayClearPair
                 | I::ArraySwap
                 | I::ArrayReserve
                 | I::Print
