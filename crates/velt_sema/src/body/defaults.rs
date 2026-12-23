@@ -306,6 +306,23 @@ pub(crate) fn undefined_test(x: ast::Expr, span: velt_common::Span) -> ast::Expr
     })
 }
 
+/// The type of an arrow parameter written with only a default (`(digits = 2) => …`), for its
+/// callers: `T | undefined` for the `T` TypeScript infers, as the parser makes the type of one
+/// written `digits: T = 2` (`check_param_defaults`), so the arrow applies the default itself and a
+/// call through `any` may leave the argument out. A `T` that holds a `null` or an `undefined`, or
+/// is dynamic, stays.
+pub(crate) fn untyped_param(cx: &mut Ctx, module: usize, e: &ast::Expr) -> TyId {
+    let t = default_type(cx, module, e);
+    let plain = cx.dynamic(t).is_none()
+        && cx.ty.nothing_of(t).is_none()
+        && !cx.ty.is_bottom(t)
+        && !cx.ty.has_error(t);
+    match plain && !is_undefined(e) {
+        true => cx.ty.option_of(t, crate::hir::Nothing::Undefined),
+        false => t,
+    }
+}
+
 /// The type of an arrow parameter written with only a default (`(digits = 2) => …`), as TS
 /// infers it.
 pub(crate) fn default_type(cx: &mut Ctx, module: usize, e: &ast::Expr) -> TyId {

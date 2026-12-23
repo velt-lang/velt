@@ -298,7 +298,7 @@ impl FnCx<'_, '_> {
                 (None, Some(t)) => t,
                 (None, None) if p.default.is_some() => {
                     let e = p.default.as_ref().expect("ICE: checked above");
-                    crate::body::defaults::default_type(self.cx, self.module, e)
+                    crate::body::defaults::untyped_param(self.cx, self.module, e)
                 }
                 (None, None) if untyped.is_some() => untyped.expect("ICE: checked above"),
                 (None, None) => {
