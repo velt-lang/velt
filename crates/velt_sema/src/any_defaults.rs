@@ -352,11 +352,11 @@ fn fill_defaults(
         let mut d = d;
         let declared = crate::visit::detached_locals(&mut d);
         let map: Vec<LocalId> = (declared.into_iter())
-            .map(|(ty, mutable)| {
+            .map(|d| {
                 f.body.locals.push(hir::LocalDef {
-                    name: "<default>".into(),
-                    ty: ty.unwrap_or(cx.ty.error),
-                    mutable,
+                    name: d.name().into(),
+                    ty: d.ty.unwrap_or(cx.ty.error),
+                    mutable: d.mutable,
                     boxed: false,
                     weak: false,
                     cursor: false,
