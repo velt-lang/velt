@@ -4,6 +4,7 @@
 #   clang-objects.sh list         note what the job restored (setup does this)
 #   clang-objects.sh pack <tar>   pack what was added since, if anything
 #   clang-objects.sh unpack <dir> add the objects in every tar under <dir> to the cache
+#   clang-objects.sh trim <MB>    delete the objects compiled longest ago until <MB> megabytes stay
 # Only `large/`, a file per object: small entries live in packs that can't be merged (1.8% of the
 # bytes), and without them a job only compiles those again.
 set -euo pipefail
@@ -44,5 +45,14 @@ case "${1:-}" in
     for tar in "${tars[@]}"; do tar -xf "$tar" --skip-old-files; done
     echo "${#tars[@]} tars unpacked"
     ;;
-  *) echo "usage: clang-objects.sh list | pack <tar> | unpack <dir>" >&2; exit 2 ;;
+  trim)
+    # Newest first by the file's time, which tar and the cache keep: from where the sum passes the
+    # limit, every object goes. One a program still uses is compiled and added again.
+    old="$RUNNER_TEMP/clang-objects.old"
+    objects | xargs -r stat -c '%Y %s %n' | LC_ALL=C sort -k1,1nr -k3 |
+      awk -v max="$2" '{ sum += $2 } sum > max * 1000000 { print $3 }' > "$old"
+    xargs -r rm -f < "$old"
+    echo "$(wc -l < "$old") objects deleted, $(objects | wc -l) kept"
+    ;;
+  *) echo "usage: clang-objects.sh list | pack <tar> | unpack <dir> | trim <MB>" >&2; exit 2 ;;
 esac
