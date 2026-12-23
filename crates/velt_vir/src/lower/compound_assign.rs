@@ -60,7 +60,7 @@ impl FnLower<'_, '_> {
         // On strings (`s += t`) this is a concat into a fresh temp that replaces the old value.
         let v = self.binop(op, l, r, place.ty, place.ty);
         let ty = self.sub(place.ty);
-        let owns = self.cx.needs_drop(ty);
+        let owns = self.cx.tracked(ty);
         let v = if owns { self.take_owned(v) } else { v };
         match local {
             Some(id) => {
@@ -97,7 +97,7 @@ impl FnLower<'_, '_> {
         let l = self.own_value(l, ty);
         let r = self.expr(value);
         let v = self.binop(op, l, r, place.ty, place.ty);
-        let v = match self.cx.needs_drop(ty) {
+        let v = match self.cx.tracked(ty) {
             true => self.take_owned(v),
             false => v,
         };

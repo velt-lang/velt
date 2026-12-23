@@ -87,7 +87,7 @@ impl FnLower<'_, '_> {
         later: Later,
         pending: &mut Vec<Place>,
     ) {
-        if !later.memory || self.dead() || !self.needs_drop(ty) {
+        if !later.memory || self.dead() || !self.tracked(ty) {
             return;
         }
         let ty = self.sub(ty);
@@ -104,7 +104,7 @@ impl FnLower<'_, '_> {
         later: Later,
         pending: &mut Vec<Place>,
     ) -> Operand {
-        if !later.memory || self.dead() || !self.needs_drop(ty) {
+        if !later.memory || self.dead() || !self.tracked(ty) {
             return v;
         }
         let vt = self.vty(ty);
@@ -124,7 +124,7 @@ impl FnLower<'_, '_> {
         pending: &mut Vec<Place>,
     ) -> Operand {
         match self.vty(ty) {
-            Ty::Agg(_) if !later.memory || self.dead() || !self.needs_drop(ty) => v,
+            Ty::Agg(_) if !later.memory || self.dead() || !self.tracked(ty) => v,
             vt @ Ty::Agg(_) => {
                 let tmp = self.copy_to_temp(v, vt);
                 self.pending_owned(Place::local(tmp), ty, later, pending);
