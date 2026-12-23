@@ -613,9 +613,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.push_scope(ScopeKind::Block);
         self.enter_span(f.span);
         self.note_scope_ends(&f.body.block, true);
+        let block = &f.body.block;
+        let taken = self.never_params_taken(&block.stmts);
         self.ctor_entry_inits();
         let unit_super = self.unit_super_at(f);
-        let block = &f.body.block;
         // `return <union holding the promise of the body's only call>;` as the whole body: that
         // promise is left unstarted for the caller (async_fn/lazy_union.rs).
         let lazy_return = match (&block.stmts[..], &block.value) {
@@ -627,7 +628,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             },
             _ => false,
         };
-        for (i, s) in block.stmts.iter().enumerate() {
+        for (i, s) in block.stmts.iter().enumerate().skip(taken) {
             if lazy_return {
                 self.lazy_call = true;
             }

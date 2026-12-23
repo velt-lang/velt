@@ -632,12 +632,26 @@ impl FnCx<'_, '_> {
                 self.predicate_checked(call, span)
             }
             A::New { class, args } => {
+                let outer = self.note_never_args(args);
                 let h = self.new_expr(class, args, exp, span);
+                self.f.never_args = outer;
                 // Keys holding an overload set would compare by identity (`overload_sets.rs`).
                 match self.reject_set_keys(h.ty, span) {
                     true => self.error_expr(span),
                     false => h,
                 }
+            }
+            // `x as never` and `x!` of a parameter declared `never` (never_params.rs).
+            A::Cast { expr, .. } | A::NonNull(expr) if self.is_never_param(e) => {
+                self.expr(expr, None, want)
+            }
+            A::Member { object, prop, .. } if self.is_never_param(object) => {
+                self.never_member(&prop.name, prop.span)
+            }
+            A::Index { object, index, .. } if self.is_never_param(object) => {
+                self.cx
+                    .err("a value of type `never` has no elements", index.span);
+                self.error_expr(span)
             }
             A::Member {
                 object,
