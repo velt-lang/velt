@@ -4,9 +4,11 @@
 
 import { anyArg, anyFnArg, anyIntArg } from "./any_methods";
 import { anyJoin, anyString, anyText } from "./any_text";
+import { anyToKept } from "velt/lang/intrinsics";
 
 // Arrays: `T` is the element type of the array held; arguments are converted to it as
-// `x as T` converts them (a value of another type is a `TypeError`), elements go to callbacks
+// `x as T` converts them (a value of another type is a `TypeError`; a number for an integer `T`
+// is kept or stops, as a write through `any` keeps it: `anyToKept`), elements go to callbacks
 // and back as `any`.
 
 /** The position `i` (`ToIntegerOrInfinity`, negative from the end) clamped to `0..=n`. */
@@ -19,7 +21,7 @@ function anyPos(i: i64, n: i64): i64 {
 
 export function anyArr_push<T>(a: T[], args: any[]): any {
   for (let k: i64 = 0; k < (args.length as i64); k++) {
-    a.push(args[k as usize] as T);
+    a.push(anyToKept<T>(args[k as usize], true));
   }
   return a.length as number;
 }
@@ -35,7 +37,7 @@ export function anyArr_shift<T>(a: T[], args: any[]): any {
 export function anyArr_unshift<T>(a: T[], args: any[]): any {
   const items: T[] = [];
   for (let k: i64 = 0; k < (args.length as i64); k++) {
-    items.push(args[k as usize] as T);
+    items.push(anyToKept<T>(args[k as usize], true));
   }
   a.unshift(...items);
   return a.length as number;
@@ -49,7 +51,7 @@ export function anyArr_splice<T>(a: T[], args: any[]): any {
   count = count < 0 ? 0 : count > n - start ? n - start : count;
   const items: T[] = [];
   for (let k: i64 = 2; k < (args.length as i64); k++) {
-    items.push(args[k as usize] as T);
+    items.push(anyToKept<T>(args[k as usize], true));
   }
   return a.splice(start, count, ...items);
 }

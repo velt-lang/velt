@@ -61,7 +61,7 @@ impl FnCx<'_, '_> {
         Ok(r)
     }
 
-    /// [`Self::promise_retype`]'s `h.then(…)`.
+    /// [`Self::promise_retype`]'s `h.then(…)`; a `Promise<void>` settles with `undefined`.
     pub(super) fn promise_then(
         &mut self,
         h: hir::Expr,
@@ -79,7 +79,12 @@ impl FnCx<'_, '_> {
             name: "<v>".into(),
             span,
         };
+        let from_void = self.cx.ty.promise_payload(h.ty) == Some(self.cx.ty.unit);
         let (params, body) = match to_void {
+            _ if from_void => (
+                vec![],
+                ast::ArrowBody::Expr(Box::new(syn(ast::ExprKind::Lit(ast::Lit::Undefined)))),
+            ),
             true => (
                 vec![],
                 ast::ArrowBody::Block(ast::Block {

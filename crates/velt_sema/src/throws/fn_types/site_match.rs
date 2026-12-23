@@ -9,16 +9,28 @@ impl Ctx<'_> {
     /// parameters (and deferred types) matching anything, and error types ignored. A part of
     /// `used` that is a reported type error matches nothing: it would match every site.
     pub(in crate::throws) fn site_matches(&self, g: TyId, used: TyId, depth: u32) -> bool {
+        self.matches_site(g, used, false, depth)
+    }
+
+    /// [`Self::site_matches`] for the type an argument is checked against while the call's type
+    /// arguments are inferred: a part of `used` not known yet matches a type parameter of `g`.
+    /// A union of `g` with a type parameter (`T | Promise<T>`) matches its instances.
+    pub(in crate::throws) fn site_matches_open(&self, g: TyId, used: TyId) -> bool {
+        self.matches_site(g, used, true, 0)
+    }
+
+    fn matches_site(&self, g: TyId, used: TyId, open: bool, depth: u32) -> bool {
         if g == used {
             return true;
         }
         if depth > 32 {
             return false;
         }
-        let m = |a: TyId, b: TyId| self.site_matches(a, b, depth + 1);
+        let m = |a: TyId, b: TyId| self.matches_site(a, b, open, depth + 1);
         let all =
             |a: &[TyId], b: &[TyId]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| m(*x, *y));
         match (self.ty.kind(g), self.ty.kind(used)) {
+            (TyKind::Param(_), TyKind::Error) => open,
             (_, TyKind::Error) => false,
             (TyKind::Param(_) | TyKind::Op(..) | TyKind::Error, _) => true,
             (
@@ -41,6 +53,12 @@ impl Ctx<'_> {
             {
                 self.generator_site_matches(g, used, m) == Some(true)
             }
+            (TyKind::Adt(d, _), TyKind::Adt(e, _)) if open && d != e => {
+                let (Some(gs), Some(us)) = (self.union_parts(g), self.union_parts(used)) else {
+                    return false;
+                };
+                us.iter().all(|u| gs.iter().any(|g| m(*g, *u)))
+            }
             (TyKind::Adt(d, xs), TyKind::Adt(e, ys)) | (TyKind::Dyn(d, xs), TyKind::Dyn(e, ys)) => {
                 d == e && all(xs, ys)
             }
@@ -52,6 +70,14 @@ impl Ctx<'_> {
             (TyKind::Tuple(xs), TyKind::Tuple(ys)) => all(xs, ys),
             _ => false,
         }
+    }
+
+    /// The members of union `t` as its definition has them: its own type parameters, where its
+    /// type arguments are, match as any type does.
+    fn union_parts(&self, t: TyId) -> Option<Vec<TyId>> {
+        let (d, _) = self.union_def(t)?;
+        let variants = &self.enum_info(d)?.variants;
+        Some(variants.iter().map(|v| v.payload[0]).collect())
     }
 
     /// Can a closure of function type `used` be stored where site type `g` is written, as

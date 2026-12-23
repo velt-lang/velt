@@ -1,0 +1,4 @@
+array_conditional_elements_errors.velt:4:23: error: cannot find `missing` in this scope
+array_conditional_elements_errors.velt:5:27: error: mismatched types
+  = note: expected string, found boolean
+array_conditional_elements_errors.velt:6:28: error: cannot find `other` in this scope

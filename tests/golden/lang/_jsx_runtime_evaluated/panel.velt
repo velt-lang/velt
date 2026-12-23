@@ -1,0 +1,8 @@
+// @jsxImportSource .
+console.log("panel");
+
+export const made = <line side={1} />;
+
+export function panel(name: string) {
+  return `${name}(${<line side={3} />})`;
+}
