@@ -542,6 +542,31 @@ pub(super) fn pure_indexes(e: &ast::Expr) -> bool {
     }
 }
 
+/// Does every index of `e` read variables and literals only? One read from an object
+/// (`q[q.length]`, `a[a[0]]`) may be another one after a write into `e`.
+pub(super) fn fixed_indexes(e: &ast::Expr) -> bool {
+    fn fixed(k: &ast::Expr) -> bool {
+        match &strip_parens(k).kind {
+            ast::ExprKind::Lit(_) | ast::ExprKind::Ident(_) | ast::ExprKind::This => true,
+            ast::ExprKind::Unary { expr, .. } => fixed(expr),
+            ast::ExprKind::Binary { lhs, rhs, .. } => fixed(lhs) && fixed(rhs),
+            _ => false,
+        }
+    }
+    match &strip_parens(e).kind {
+        ast::ExprKind::Member { object, .. }
+        | ast::ExprKind::NonNull(object)
+        | ast::ExprKind::Cast { expr: object, .. } => fixed_indexes(object),
+        ast::ExprKind::Index {
+            object,
+            index,
+            more,
+            ..
+        } => fixed(index) && more.iter().all(fixed) && fixed_indexes(object),
+        _ => true,
+    }
+}
+
 /// Has the held target `e` an index that is not a literal or a bound temporary?
 fn has_path_index(e: &ast::Expr) -> bool {
     match &strip_parens(e).kind {

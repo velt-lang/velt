@@ -398,7 +398,7 @@ impl FnCx<'_, '_> {
 
     /// Is `obj` a `const` of this function? Nothing evaluated later can make it name another
     /// object, so it needs no temporary (one would count a reference per statement).
-    fn const_local(&self, obj: &hir::Expr) -> bool {
+    pub(super) fn const_local(&self, obj: &hir::Expr) -> bool {
         let H::Local(l, _) = obj.kind else {
             return false;
         };
