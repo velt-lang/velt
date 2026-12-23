@@ -97,7 +97,10 @@ pub(crate) fn field_defaults(cx: &mut Ctx, d: DefId) {
     let saved = std::mem::replace(&mut cx.display_params, names.clone());
     for (i, f) in fields.iter().enumerate() {
         let Some(ast_field) = decl.fields.iter().find(|af| {
-            af.name.name == f.name || cx.resolve_key(module, &af.name).ok() == Some(f.name.clone())
+            // A static field may have an instance field's name.
+            !af.is_static
+                && (af.name.name == f.name
+                    || cx.resolve_key(module, &af.name).ok() == Some(f.name.clone()))
         }) else {
             continue;
         };
@@ -133,7 +136,7 @@ pub(crate) fn field_defaults(cx: &mut Ctx, d: DefId) {
         let Some(e) = decl
             .fields
             .iter()
-            .find(|af| af.name.name == r.name)
+            .find(|af| !af.is_static && af.name.name == r.name)
             .and_then(|af| af.default.as_ref())
         else {
             continue;
