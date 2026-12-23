@@ -16,7 +16,7 @@
 //! written (`const l = [x, n]; const u: (f32 | number)[] | null = l`): when errors are left, a
 //! later check (`kept_literals::retries`) keeps the `f32`s of the literals the errors come from.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use super::FnCx;
@@ -198,6 +198,9 @@ impl FnCx<'_, '_> {
         }
         let mut from = vec![];
         self.f32_sources(init, &mut from);
+        // Each once: `[a, a]` has those of `a` twice, and is itself in the next one twice.
+        let mut seen = FxHashSet::default();
+        from.retain(|&at| seen.insert(at));
         if !from.is_empty() {
             self.cx.number_joins.decls.insert(decl, from);
         }
