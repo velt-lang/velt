@@ -12,7 +12,6 @@
 
 use velt_sema::hir::{self, TyId};
 
-use super::super::async_fn::BoxHold;
 use super::super::operand::proj;
 use super::super::{cint, FnLower};
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
@@ -20,9 +19,9 @@ use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
 impl FnLower<'_, '_> {
     /// Are the arrays `args` still where they are once their elements have run a dispose? A
     /// method's `this` is: its caller holds it for the call (stabilize.rs). So is an array in a
-    /// field of `this`; one in a box of its own, which the field may be given another in place
-    /// of, is held here for the statement.
-    pub(super) fn outlives_drops(&mut self, args: &[hir::Expr]) -> bool {
+    /// field of `this`: its place starts at `this`, so given another array meanwhile, the field
+    /// is read again and that one is looked at.
+    pub(super) fn outlives_drops(&self, args: &[hir::Expr]) -> bool {
         use hir::ExprKind as K;
         let this = (self.cx.cur_def)
             .map(|d| self.cx.fn_def(d))
@@ -30,19 +29,7 @@ impl FnLower<'_, '_> {
             .and_then(|f| f.params.first().map(|p| p.local));
         let is_this = |e: &hir::Expr| matches!(e.kind, K::Local(l, _) if Some(l) == this);
         let in_this = |e: &hir::Expr| matches!(&e.kind, K::Field { base, .. } if is_this(base));
-        if !args.iter().all(|a| is_this(a) || in_this(a)) {
-            return false;
-        }
-        for a in args {
-            let ty = self.sub(a.ty);
-            let elem = self.elem_ty(ty);
-            if in_this(a) && self.cx.counted(ty) && self.cx.drop_may_dispose(elem) {
-                let v = self.projection_base(a, BoxHold::No);
-                let held = self.share_value(v, ty);
-                self.own_value(held, ty);
-            }
-        }
-        true
+        args.iter().all(|a| is_this(a) || in_this(a))
     }
 
     /// Drop elements `n..len` and set `len = n` (when `n < len`; module docs). `outlives`:

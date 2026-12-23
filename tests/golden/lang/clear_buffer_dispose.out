@@ -27,3 +27,22 @@ z false
 z false
 owner of a long enough name to be on the heap 20 20 00 00 [ 'added while it was emptied' ]
 [ 0 ]
+1
+gone 0 undefined undefined 0 2
+x
+gone 1 undefined undefined 0 2
+x
+gone 2 undefined undefined 0 2
+x
+other 0 1 0 0 2
+x
+other 1 1 1 0 2
+x
+other 2 1 1 1 2
+x
+ 0 0 0 0 2
+x
+ 1 0 0 0 2
+x
+ 2 0 0 0 2
+x

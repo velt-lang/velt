@@ -122,7 +122,71 @@ function shapes(): void {
   console.log(o.mixed);
 }
 
+// The field's list goes, or becomes another, while a method of the object empties it; one list
+// has two names, so such lists are objects of their own.
+class Shelf {
+  acts?: Taken[] = [];
+  more: Taken[] | null = [];
+  own: Taken[] = [];
+  n = 0;
+  clear(): void {
+    if (this.acts !== undefined) {
+      this.acts.length = 0;
+    }
+    if (this.more) {
+      this.more.length = 0;
+    }
+    this.own.length = 0;
+  }
+}
+
+class Taken {
+  constructor(public s: Shelf | null, public what: string) {}
+  [Symbol.dispose](): void {
+    const s = this.s;
+    if (s === null) {
+      return;
+    }
+    s.n++;
+    if (this.what === "gone") {
+      s.acts = undefined;
+      s.more = null;
+      s.own = [];
+    } else if (this.what === "other") {
+      s.acts = [new Taken(null, "")];
+      s.more = [new Taken(null, "")];
+      s.own = [new Taken(null, "")];
+    }
+  }
+}
+
+function shelves(): void {
+  const both = new Shelf();
+  const named = new Shelf();
+  named.own = both.own;
+  named.own.push(new Taken(null, ""));
+  console.log(both.own.length);
+  for (const what of ["gone", "other", ""]) {
+    for (let at = 0; at < 3; at++) {
+      const s = new Shelf();
+      const t = [new Taken(s, what), new Taken(s, "")];
+      if (at === 0) {
+        s.acts = t;
+      } else if (at === 1) {
+        s.more = t;
+      } else {
+        s.own = t;
+      }
+      s.clear();
+      console.log(what, at, s.acts?.length, s.more?.length, s.own.length, s.n);
+      s.own.push(new Taken(null, "x"));
+      console.log(s.own[s.own.length - 1]!.what);
+    }
+  }
+}
+
 lists();
 releases();
 maps();
 shapes();
+shelves();

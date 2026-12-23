@@ -101,3 +101,74 @@ const m = new Map<number, Disposed>();";
 m.set(1, x); m.delete(1);";
     keeps(before, round);
 }
+
+/// A dispose gives the field of `this` another list while its own is emptied. The first is in a box
+/// of its own, as two fields name one such list, and goes with it: only the other is looked at.
+#[test]
+fn a_list_replaced_while_it_is_emptied_is_not_written_to_after_it_is_freed() {
+    let src = "
+import { arrayTruncate } from \"velt/lang/intrinsics\";
+class Item {
+  constructor(public of: Box | null) {}
+  [Symbol.dispose](): void {
+    const of = this.of;
+    if (of !== null) of.items = [new Item(null)];
+  }
+}
+class Box {
+  items: Item[] = [];
+  clear(): void { arrayTruncate(this.items, 0); }
+}
+function main() {
+  const b = new Box(), other = new Box();
+  other.items = b.items;
+  other.items.push(new Item(null));
+  console.log(b.items.length);
+  other.items = [];
+  for (let i = 0; i < 3; i++) {
+    b.items = [new Item(b)];
+    b.clear();
+    console.log(b.items.length);
+  }
+}
+";
+    let v = crate::lower(&std_src::check_std_src("clear_probe", src));
+    if let Err(errs) = crate::verify(&v) {
+        panic!("verify failed:\n{}", errs.join("\n"));
+    }
+    let out = interp::run(&v);
+    assert_eq!(out.stdout, "1\n1\n1\n1\n", "{}", out.stderr);
+    assert_eq!(out.allocations, out.frees);
+}
+
+/// A dispose makes a list of lists grow while one in it is emptied, where no method's `this` keeps
+/// that one in its place: the place is not looked at again.
+#[test]
+fn a_list_moved_while_it_is_emptied_is_not_looked_at_again() {
+    let src = "
+import { arrayTruncate } from \"velt/lang/intrinsics\";
+class Item {
+  constructor(public of: Rows) {}
+  [Symbol.dispose](): void {
+    for (let i = 0; i < 20; i++) this.of.rows.push([]);
+  }
+}
+class Rows { rows: Item[][] = []; }
+function clear(r: Rows): void { arrayTruncate(r.rows[r.rows.length - 1]!, 0); }
+function main() {
+  const r = new Rows();
+  for (let i = 0; i < 2; i++) {
+    r.rows.push([new Item(r)]);
+    clear(r);
+    console.log(r.rows.length);
+  }
+}
+";
+    let v = crate::lower(&std_src::check_std_src("clear_probe", src));
+    if let Err(errs) = crate::verify(&v) {
+        panic!("verify failed:\n{}", errs.join("\n"));
+    }
+    let out = interp::run(&v);
+    assert_eq!(out.stdout, "21\n42\n", "{}", out.stderr);
+    assert_eq!(out.allocations, out.frees);
+}
