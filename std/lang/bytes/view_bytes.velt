@@ -1,14 +1,15 @@
 // velt/lang/bytes (internal): `ViewBytes`, what `Buffer.from` (std/prelude/bytes.velt) copies the
-// bytes of besides strings and byte arrays: the base class of the buffer views (typed arrays and
+// bytes of, and `writeFile` (std/fs/files.velt) writes, besides strings and byte arrays: the base class of the buffer views (typed arrays and
 // `DataView`, std/lang/typed_array/buffer_view.velt). A class of its own, with no fields, so
 // that the prelude names it without loading the typed arrays (which would add to every
 // program's build); a program that makes a view loads them.
 
-import { VIEW_BYTES } from "velt/lang/hooks/keys";
+import { VIEW_BYTES, VIEW_RANGE } from "velt/lang/hooks/keys";
+import { ViewRange } from "velt/lang/bytes/view_range";
 
 /**
- * A buffer view (std only: what `BufferView` extends), as `Buffer.from` reads it: the bytes
- * `[VIEW_BYTES]()` makes of it.
+ * A buffer view (std only: what `BufferView` extends): as `Buffer.from` reads it, the bytes
+ * `[VIEW_BYTES]()` makes of it, and as a file is written, those it views (`[VIEW_RANGE]()`).
  */
 export class ViewBytes {
   /**
@@ -18,5 +19,10 @@ export class ViewBytes {
    */
   [VIEW_BYTES](): u8[] {
     return Buffer.alloc(0);
+  }
+
+  /** The bytes the view views, in place. */
+  [VIEW_RANGE](): ViewRange {
+    return { bytes: [], start: 0, end: 0 };
   }
 }

@@ -90,8 +90,9 @@ impl FnLower<'_, '_> {
         match self.cx.kind(ty) {
             TyKind::Str => self.str_drop(place.clone()),
             TyKind::Adt(d, _) if self.cx.is_class(ty) => {
-                let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
                 let done = self.new_block();
+                self.extras_split((place, ty), done, |lw, src, _, any| lw.drop_glue(src, any));
+                let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
                 let nn = self.non_null(obj.clone());
                 self.when(nn, done);
                 if self.cx.counted(ty) {

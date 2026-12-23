@@ -282,8 +282,10 @@ function has a case `TRACE_BIT | k` (`0x2000_0000`) for each `yield` `k` and one
 before the start, which visits what the close path of `k` would drop (the same drop entries and
 flags), with `cx` pointing to the glue's `(visit, ctx)`; `f$trace` skips a running, finished or
 closing generator (one whose tag has `DROP_BIT` or `CLOSE_BIT`). `shared` values are not looked
-into. So a glue never reads a field the dynamic type does not have. `lower/weak.rs` lowers the weak
-intrinsics and map value words.
+into. So a glue never reads a field the dynamic type does not have. A glue asks of each part
+whether it refers to a counted object at all; `lower/boxing/refs.rs` answers each type once per
+lowering pass, since a dynamic value's glue asks about every function type one may hold.
+`lower/weak.rs` lowers the weak intrinsics and map value words.
 
 ### Threads and `shared`
 

@@ -166,6 +166,10 @@ pub enum Construct {
     /// classes it finds through std's cycle collector (std/lang/hooks/cycles.velt) only in such a
     /// program (velt_vir `rc.rs` `release_cycle`); a program of numbers and strings never loads it.
     Cycles,
+    /// A conversion of an `any` to an object type in the program's own code (#5360): std's
+    /// keys of an object its type lacks (std/lang/hooks/extra_keys.velt), which the objects of
+    /// the types such a conversion builds keep (velt_vir `extra_keys.rs`).
+    ExtraKeys,
 }
 
 impl Construct {
@@ -200,6 +204,7 @@ impl Construct {
         Construct::FormatHidden,
         Construct::AddedProps,
         Construct::Cycles,
+        Construct::ExtraKeys,
     ];
 
     /// The construct as the ICE names it.
@@ -238,6 +243,7 @@ impl Construct {
             Construct::FormatHidden => "FormatHidden (%o in a format string)",
             Construct::AddedProps => "AddedProps (defineProperty of a property a type lacks)",
             Construct::Cycles => "Cycles (a class whose objects may form a cycle)",
+            Construct::ExtraKeys => "ExtraKeys (an any converted to an object type)",
         }
     }
 

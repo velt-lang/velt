@@ -644,7 +644,8 @@ pub(super) fn demanded_for(present: ConstructSet) -> ConstructSet {
         | Construct::CFunction.bit()
         | Construct::FormatHidden.bit()
         | Construct::AddedProps.bit()
-        | Construct::Cycles.bit();
+        | Construct::Cycles.bit()
+        | Construct::ExtraKeys.bit();
     let (text, write) = (Construct::TextFloat.bit(), Construct::WriteFloat.bit());
     let own = alone | text | write;
     let integer = match present & !own {
@@ -750,6 +751,7 @@ pub(super) fn note_program_code(
     if may_view(cx, &w.conversions[conversions..], &w.into_any[into_any..]) {
         cx.lazy.live.present |= Construct::View.bit();
     }
+    super::extra_keys::note_targets(cx, &w.conversions[conversions..]);
     super::super::tuple_conversions::note_tuple_conversions(
         cx,
         &w.conversions[conversions..],

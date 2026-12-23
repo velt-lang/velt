@@ -124,6 +124,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
     fn transfer_object(&mut self, place: &Place, ty: TyId, d: DefId) {
         let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
         let done = self.new_block();
+        self.extras_split((place, ty), done, |lw, src, tag, any| {
+            lw.transfer_in_place(src.clone(), any);
+            lw.extras_put_back(place, src, tag);
+        });
         let nn = self.non_null(obj.clone());
         self.when(nn, done);
         if self.cx.has_header(d) {

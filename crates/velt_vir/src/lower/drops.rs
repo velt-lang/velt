@@ -376,6 +376,7 @@ impl FnLower<'_, '_> {
                 self.drop_glue(fp, fty);
             }
         }
+        self.drop_extras(&place, ty);
         if self.cx.is_class(ty) {
             let ptr = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place)));
             self.object_free(ptr, ty);

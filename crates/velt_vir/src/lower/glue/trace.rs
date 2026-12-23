@@ -28,7 +28,7 @@ use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 impl FnLower<'_, '_> {
     /// Trace glue of the counted type `ty`, or null when its objects are opaque.
     pub(in crate::lower) fn trace_fn(&mut self, ty: TyId) -> Operand {
-        if self.cx.weak_refs_of(None, ty).is_empty() {
+        if !self.cx.object_refers(ty) {
             return cint(0, Ty::Ptr);
         }
         cfunc(self.cx.func(Work::Glue(Glue::Trace, ty)))
@@ -105,7 +105,7 @@ impl FnLower<'_, '_> {
 
     /// Does a `t` value stored inline refer to counted objects the trace glue visits?
     fn refers(&mut self, t: TyId) -> bool {
-        !self.cx.weak_refs_inline(None, t).is_empty()
+        self.cx.refers(t)
     }
 
     /// The parts of the inline (uncounted) `ty` value at `place`, for an object's payload or
@@ -130,7 +130,12 @@ impl FnLower<'_, '_> {
                 let done = self.new_block();
                 let some = self.option_is_some(&place, ty);
                 self.when(some, done);
-                self.trace_part(proj(&place, Proj::Field(1)), e, tv);
+                // A nullable reference is the pointer itself, with no tag before it.
+                let held = match self.cx.ty(ty) {
+                    Ty::Ptr => place,
+                    _ => proj(&place, Proj::Field(1)),
+                };
+                self.trace_part(held, e, tv);
                 self.goto(done);
                 self.switch_to(done);
             }
@@ -174,9 +179,12 @@ impl FnLower<'_, '_> {
     /// once. One with a vtable is opaque (`Cx::traceable`). The pointer is null in an object
     /// whose constructor has not stored it yet.
     fn trace_uncounted(&mut self, place: Place, ty: TyId, tv: (vir::Local, vir::Local)) {
+        let done = self.new_block();
+        self.extras_split((&place, ty), done, |lw, src, _, any| {
+            lw.trace_part(src, any, tv)
+        });
         let obj = self.temp(Ty::Ptr);
         self.assign(Place::local(obj), Rvalue::Use(Operand::Copy(place)));
-        let done = self.new_block();
         let nn = self.non_null(Operand::Copy(Place::local(obj)));
         self.when(nn, done);
         let o = Place::local(obj);
@@ -217,8 +225,11 @@ impl FnLower<'_, '_> {
             _ => None,
         };
         if let Some(c) = target {
-            let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place)));
             let done = self.new_block();
+            self.extras_split((&place, c), done, |lw, src, _, any| {
+                lw.trace_part(src, any, tv)
+            });
+            let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place)));
             let nn = self.non_null(p.clone());
             self.when(nn, done);
             let (p, tf) = match self.cx.proxiable(c) {

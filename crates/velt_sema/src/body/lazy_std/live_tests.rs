@@ -427,7 +427,7 @@ fn each_intrinsic_that_starts_a_transfer_demands_the_transfer_map() {
             span: velt_common::Span::default(),
         };
         let mut w = super::Walk::default();
-        super::walk_expr(&ty, &call, &mut w);
+        super::walk::walk_expr(&ty, &call, &mut w);
         assert!(
             w.constructs & Construct::Transfer.bit() != 0,
             "{i:?} starts a transfer but the walk does not mark `Construct::Transfer`"

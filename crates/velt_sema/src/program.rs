@@ -100,6 +100,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         changes_held,
         runs_code,
         code_written,
+        code_writes_values,
         weak_crossed,
         glue_bodies,
         null_proto_records,
@@ -143,6 +144,9 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         literal_orders,
         fn_wrappers,
         added_keys,
+        extra_keys,
+        extra_sources,
+        source_members,
     } = p;
     let n = types.len() as u32;
     let kinds: Vec<_> = (0..n).map(|t| types.kind(hir::TyId(t))).collect();
@@ -161,6 +165,7 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("changes_held", set(changes_held)),
         ("runs_code", set(runs_code)),
         ("code_written", set(code_written)),
+        ("code_writes_values", one(code_writes_values)),
         ("weak_crossed", set(weak_crossed)),
         ("glue_bodies", set(glue_bodies)),
         ("null_proto_records", one(null_proto_records)),
@@ -201,6 +206,9 @@ fn parts(p: &hir::Program) -> Vec<(&'static str, String)> {
         ("literal_orders", one(literal_orders)),
         ("fn_wrappers", set(fn_wrappers)),
         ("added_keys", one(added_keys)),
+        ("extra_keys", one(extra_keys)),
+        ("extra_sources", one(extra_sources)),
+        ("source_members", one(source_members)),
     ]
 }
 
@@ -239,6 +247,11 @@ fn build(
     let any_generators = cx.any_generators();
     let c_callbacks = c_callbacks(&cx);
     let code_written = crate::ownership::code_written(&cx);
+    let (extra_keys, extra_sources) = crate::extra_keys::program_types(&mut cx, &hooks_demanded);
+    let source_members = match (&dyn_members, extra_keys.is_empty()) {
+        (Some(m), false) => crate::extra_keys::source_members(&cx, m, &extra_keys),
+        _ => vec![],
+    };
     // The walks above substitute the arguments of the types they reach, which interns records
     // no code has (#4883): they get their definitions too.
     finalize::build_late_adts(&mut cx, built);
@@ -252,7 +265,7 @@ fn build(
         disposed_explicitly,
         unset_fields,
         changes_held,
-        runs_code,
+        reaches_writes,
         weak_crossed,
         glue_bodies,
         objects,
@@ -286,8 +299,9 @@ fn build(
         freezable: objects.freezable.iter().copied().collect(),
         disposed_explicitly: disposed_explicitly.into_iter().collect(),
         changes_held: changes_held.into_iter().collect(),
-        runs_code: runs_code.into_iter().collect(),
-        code_written: code_written.into_iter().collect(),
+        runs_code: reaches_writes.into_iter().collect(),
+        code_written: code_written.classes.into_iter().collect(),
+        code_writes_values: code_written.values,
         weak_crossed: weak_crossed.into_iter().collect(),
         glue_bodies: glue_bodies.into_iter().collect(),
         fn_shapes: fn_shapes.into_iter().collect(),
@@ -334,6 +348,9 @@ fn build(
             k.dedup();
             k
         },
+        extra_keys,
+        extra_sources,
+        source_members,
         added_keys: {
             let mut k = cx.added_hidden.clone();
             k.sort_unstable();

@@ -25,6 +25,8 @@ pub(super) struct Cx<'h> {
     /// The class roots of the targets of `weak` fields, built on first use (weak_fields.rs
     /// `slot_target`).
     pub(super) weak_targets: std::cell::OnceCell<FxHashSet<DefId>>,
+    /// Which types' values refer to counted objects, as the trace glue asks (boxing/refs.rs).
+    pub(super) refs: boxing::refs::RefsMemo,
     /// The classes declaring a `[Symbol.toPrimitive]` method, built on first use (`%s` of one,
     /// console_format.rs `own_to_primitive`).
     pub(super) to_primitive_classes: std::cell::OnceCell<FxHashSet<DefId>>,

@@ -180,6 +180,14 @@ impl FnCx<'_, '_> {
         let payload = self.cx.ty.opt_payload(read.ty).unwrap_or(read.ty);
         if self.cx.dynamic(payload).is_some() {
             let read = self.collapse_dynamic_option(read);
+            // A function: checked at the read, as an object type's member is, so that one that
+            // isn't there throws here (`cast_dynamic` would check at the call only).
+            let function = matches!(self.cx.ty.kind(member), hir::TyKind::FnPtr { .. });
+            if function && !self.cx.has_type_params(member) {
+                self.note_cast_fault();
+                self.cx.note_fn_view(member, self.module, span);
+                return Ok(self.intrinsic(hir::Intrinsic::AnyTo, vec![read], member, span));
+            }
             return Ok(self.cast_dynamic(read, member));
         }
         // `V | undefined` to the member's narrower type, checked as `read as T` is.

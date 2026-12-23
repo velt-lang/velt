@@ -37,6 +37,8 @@ fn files_fail_on_js_hosts() {
         ("readFileBytesSync", "open", "a.txt"),
         ("writeFileSync", "open", "a.txt"),
         ("appendFileSync", "open", "a.txt"),
+        ("writeFileSync of bytes", "open", "a.txt"),
+        ("appendFileSync of a view", "open", "a.txt"),
         ("statSync", "stat", "a.txt"),
         ("lstatSync", "lstat", "a.txt"),
         ("readDirSync", "scandir", "d"),
@@ -48,7 +50,8 @@ fn files_fail_on_js_hosts() {
         want += &format!("{what} ENOTSUP {}\n", e(call, path));
     }
     want += &format!(
-        "existsSync false\nreadFile {}\nmkdir {}\nexists false\n",
+        "existsSync false\nreadFile {}\nwriteFile of bytes {}\nmkdir {}\nexists false\n",
+        e("open", "b.txt"),
         e("open", "b.txt"),
         e("mkdir", "d")
     );

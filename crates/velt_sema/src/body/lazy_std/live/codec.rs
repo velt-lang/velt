@@ -8,7 +8,7 @@ crate::units::codec::structs! {
         check, seeded, live, todo, types, adts, methods, all_methods, impl_methods,
         impl_methods_of, methods_opened, text_types, texts_generic, impls, kinds, ifaces, gated,
         ref_atomic, opened,
-        waiting, texts, dynamic_classes, finishing, present, assumed, late, demanded, int_text,
+        waiting, texts, dynamic_classes, finishing, present, extra_targets, any_written, makes_proxies, assumed, late, demanded, int_text,
         prints_float, prints_containers, tasks, module_state, promises, host_text, std_noted,
         std_guarded, acyclic, sets_held, sets_generic, sets_left,
         units, units_loaded,
