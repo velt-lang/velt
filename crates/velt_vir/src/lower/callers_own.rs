@@ -379,8 +379,8 @@ impl FnLower<'_, '_> {
     /// modules loaded, which differs between std loaded up front and on demand.
     fn own_class_roots(&mut self) -> Vec<velt_sema::hir::DefId> {
         let added = (self.cx).std_hook_if_loaded(velt_common::std_hooks::ADDED_PROPS_ENTRY);
-        let roots: Vec<velt_sema::hir::DefId> = (self.cx.boxing.roots.iter())
-            .filter(|r| !self.cx.boxing.lock_roots.contains(r) && Some(**r) != added)
+        let roots: Vec<velt_sema::hir::DefId> = (self.cx.boxing.roots.all())
+            .filter(|r| !self.cx.boxing.lock_roots.contains(*r) && Some(**r) != added)
             .copied()
             .collect();
         let mut keyed: Vec<(u64, velt_sema::hir::DefId)> = roots

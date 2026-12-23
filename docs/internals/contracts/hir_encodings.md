@@ -128,7 +128,8 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
 - Class vtable entries are always class methods (sema synthesizes a forwarder `C.m` when a
   subclass overrides an interface default that `C` inherits). An `ImplDef` entry whose method has
   a vtable slot in the implementing class is a synthesized trampoline `C.<dyn m>` doing a
-  `Callee::Virtual` call.
+  `Callee::Virtual` call; its promise is a `PromiseWiden` of the call's when the interface's other
+  implementations reject with more than the class's methods.
 - `Match` in statement position has type `Unit` and arms of any type.
 - Borrow-mode pattern bindings refer into the scrutinee place; when any binding moves, the
   scrutinee place is `Move`. Partial moves: `Field { mode: Move }` / `UnwrapSome(_, Move)` out of a
@@ -1549,7 +1550,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   union of keys. When those fields have different types, `T[K]` is their union: a read wraps
   the field in its member's variant, and a write evaluates the value once and stores the
   value's member into the field when it is the field's type, else stops the program with a
-  `TypeError` (docs/internals/design/deferred-types.md).
+  `TypeError` (docs/internals/design/deferred-types.md). Of a `Record` they are its `[RECORD_GET]`
+  and `[RECORD_SET]`, and a key of another type than the record's is its text first: `k as keyof T`
+  is a `string | number` there. Of an `any`, a union of strings and numbers names a member the
+  same way.
 - `g(...args)` with `args` of a type known only per instantiation, a type parameter bounded by
   an array or tuple type (`A extends unknown[]`) or a deferred type (`[S] extends [void] ? [] :
   [S]`), spread into a call's rest parameter of `U[]` with `U` dynamic (`unknown`, `any`)
@@ -1698,7 +1702,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
 - `TyKind::Option(T, Nothing)`: `Nothing::Null` is `T | null`, `Nothing::Undefined` is
   `T | undefined`, and `Nothing::Both` is `T | null | undefined`. A union `A | B | undefined` is
   `Option(union, Undefined)`. `undefined` alone as a type is `Option(never, Undefined)` (its one
-  value is the nothing).
+  value is the nothing), `null` alone `Option(never, Null)`, and `null | undefined` (also what
+  `await` gives for a `Promise<void> | null`) `Option(never, Both)`.
 - `T | null | undefined` is an option of a `T | null` whose own nothing is
   `undefined`: its payload (`TyTable::payload`, what `WrapSome`, `UnwrapSome` and
   `PatKind::Some` hold) is `Option(T, Null)`, which `TyTable::intern` interns with it. A present
@@ -1818,6 +1823,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `match AnyToExact(x) { Some(f) => f, None => <closure calling x through any> }`, so a
   function of exactly `T` stays the one value (identity, `Set` / `Map` keys, round trips) and
   costs no call through `any`.
+  With a struct type `T` (additive) it is a copy of the struct `x` holds, of exactly that type:
+  the test of a struct member of a union an `any` converts to, beside another member without one.
 - A union with a dynamic member is that member (`any | null`, `any | string` are `any`; an
   `unknown` likewise unless `any` is also a member). An `any | null` / `unknown | null` that
   still arises (a generic `T | null` with `T = any`: `Map.get`, `find`, `Channel.receive`, a
