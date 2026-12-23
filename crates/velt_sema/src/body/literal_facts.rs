@@ -116,9 +116,20 @@ impl FnCx<'_, '_> {
         Some(Fact::Literals(l, values?))
     }
 
-    /// `h`, a read of `string` local `l`, where `exp` is expected: when that is a type of
-    /// string literals with all that `l` is known to be, the literal.
-    pub(super) fn literal_read(&mut self, l: LocalId, h: hir::Expr, exp: TyId) -> hir::Expr {
+    /// `h`, a read of the `string` local (or field with token) `l`: the literal, when `exp` is a
+    /// type of string literals with all that `l` is known to be. Elsewhere it is read as it is: a
+    /// call since the test may have changed a field, and Node goes on with what it holds.
+    pub(super) fn string_read(
+        &mut self,
+        l: LocalId,
+        h: hir::Expr,
+        exp: Option<TyId>,
+        want: Want,
+    ) -> hir::Expr {
+        let test = self.field_test == Some(h.span) || self.raw_read == Some(h.span);
+        let Some(exp) = exp.filter(|_| want != Want::BorrowMut && !test) else {
+            return h;
+        };
         if h.ty != self.cx.ty.str_ {
             return h;
         }
@@ -135,23 +146,6 @@ impl FnCx<'_, '_> {
         let span = h.span;
         self.literal_union_cast(h, target, span)
             .unwrap_or_else(|h| h)
-    }
-
-    /// `h`, a read of the `string` field with token `t`: the literal, where one is expected that
-    /// a predicate or comparisons narrowed it to. Elsewhere it is read as it is: a call since
-    /// the test may have changed the field, and Node goes on with what it holds.
-    pub(super) fn string_field_read(
-        &mut self,
-        t: LocalId,
-        h: hir::Expr,
-        exp: Option<TyId>,
-        want: Want,
-    ) -> hir::Expr {
-        let test = self.field_test == Some(h.span) || self.raw_read == Some(h.span);
-        match exp {
-            Some(x) if want != Want::BorrowMut && !test => self.literal_read(t, h, x),
-            _ => h,
-        }
     }
 
     /// The strings that `e`, a variable or a field path, is known to be one of.

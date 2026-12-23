@@ -315,10 +315,7 @@ impl FnCx<'_, '_> {
                 Some(e) => e,
                 None => self.local_expr(l, want, id.span),
             };
-            let e = match exp {
-                Some(x) if want != Want::BorrowMut => self.literal_read(l, e, x),
-                _ => e,
-            };
+            let e = self.string_read(l, e, exp, want);
             self.view_receiver = false;
             return self.late_checked_read(e, checks);
         }

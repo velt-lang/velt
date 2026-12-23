@@ -115,7 +115,7 @@ impl FnCx<'_, '_> {
         // note (`refuse_fact`).
         self.note_refused_read(t, h.span);
         if h.ty == self.cx.ty.str_ {
-            return self.string_field_read(t, h, exp, want);
+            return self.string_read(t, h, exp, want);
         }
         // A field path of a local (not of a module variable, without a `r[k]` key).
         let local_path =
@@ -198,9 +198,9 @@ impl FnCx<'_, '_> {
                     mode,
                 };
                 let h = self.mk(kind, m, span);
-                self.string_field_read(t, h, exp, want)
+                self.string_read(t, h, exp, want)
             }
-            None => self.string_field_read(t, h, exp, want),
+            None => self.string_read(t, h, exp, want),
         }
     }
 
@@ -285,7 +285,7 @@ impl FnCx<'_, '_> {
         prop: &ast::Ident,
         h: hir::Expr,
     ) -> hir::Expr {
-        // The literals of a `string` field: `string_field_read`.
+        // The literals of a `string` field: `string_read`.
         if h.ty == self.cx.ty.str_ {
             return h;
         }
