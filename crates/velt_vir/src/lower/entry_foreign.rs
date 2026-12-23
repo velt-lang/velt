@@ -59,7 +59,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn build_main_failed(cx: &'c mut super::Cx<'h>) -> Function {
         let mut lw = FnLower::bare(cx, vec![]);
         let state = lw.new_local(Ty::Ptr, Some("state".into()));
-        let def = (lw.cx.hir.entry).unwrap_or_else(|| super::ice("a main root without a main"));
+        let def = (lw.cx.hir.entry()).unwrap_or_else(|| super::ice("a main root without a main"));
         lw.push_scope(ScopeKind::Block);
         let f = lw.cx.fn_def(def);
         let throws = f.throws;
