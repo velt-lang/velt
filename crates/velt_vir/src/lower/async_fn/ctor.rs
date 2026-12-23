@@ -198,7 +198,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     Operand::Copy(proj(&pp, Proj::Deref(s)))
                 }
             },
-            PassMode::Copy => Operand::Copy(slot),
+            PassMode::Copy => self.capture_copy(Operand::Copy(slot), ty),
             // A resource that cannot be copied is shared with the state instead (#122): the
             // call runs on the task that owns the environment, and a call spawned through a
             // function value works on a copy of the closure made for the task (callee.rs
@@ -241,6 +241,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 Operand::Copy(Place::local(l))
             }
             PassMode::Owned if borrowed && self.cx.needs_drop(ty) => self.share_value(value, ty),
+            PassMode::Copy => self.capture_copy(value, ty),
             _ => value,
         }
     }
@@ -344,7 +345,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                         self.maybe_transfer(v, ty)
                     }
                     PassMode::Owned => self.maybe_transfer(Operand::Copy(outer), ty),
-                    _ => Operand::Copy(outer),
+                    PassMode::Copy => self.capture_copy(Operand::Copy(outer), ty),
                 })
             });
             if let Some(c) = cap.filter(|c| c.mode == PassMode::Owned && !c.share) {

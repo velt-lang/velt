@@ -223,7 +223,7 @@ macro_rules! with_any_method_hooks {
             // lang/record/reflect.velt: a record's, keyed by std's symbols (`Receiver::Rec`).
             any_rec_sym_get => lang_record_reflect, "anyRec_symGet", sig(<A>(&Record(string, A), &[any]) -> any), lowered, method(Rec);
             any_rec_sym_set => lang_record_reflect, "anyRec_symSet", sig(<A>(&mut Record(string, A), &[any]) -> any), lowered, method(Rec);
-            any_rec_sym_has => lang_record_reflect, "anyRec_symHas", sig(<A>(&Record(string, A), &[any]) -> any), lowered, method(Rec);
+            any_rec_sym_has => lang_record_symbol_in, "anyRec_symHas", sig(<A>(&Record(string, A), &[any]) -> any), lowered, method(Rec);
             any_rec_sym_delete => lang_record_reflect, "anyRec_symDelete", sig(<A>(&mut Record(string, A), &[any]) -> any), lowered, method(Rec);
             any_rec_own_keys => lang_record_reflect, "anyRec_ownKeys", sig(<A>(&Record(string, A), &[any]) -> any), lowered, method(Rec);
             any_rec_descriptor => lang_record_reflect, "anyRec_descriptor", sig(<A>(&Record(string, A), &[any]) -> any), lowered, method(Rec);
