@@ -128,7 +128,8 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
 - Class vtable entries are always class methods (sema synthesizes a forwarder `C.m` when a
   subclass overrides an interface default that `C` inherits). An `ImplDef` entry whose method has
   a vtable slot in the implementing class is a synthesized trampoline `C.<dyn m>` doing a
-  `Callee::Virtual` call.
+  `Callee::Virtual` call; its promise is a `PromiseWiden` of the call's when the interface's other
+  implementations reject with more than the class's methods.
 - `Match` in statement position has type `Unit` and arms of any type.
 - Borrow-mode pattern bindings refer into the scrutinee place; when any binding moves, the
   scrutinee place is `Move`. Partial moves: `Field { mode: Move }` / `UnwrapSome(_, Move)` out of a
