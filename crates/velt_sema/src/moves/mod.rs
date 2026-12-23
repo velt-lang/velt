@@ -48,9 +48,9 @@ struct Moves<'a> {
     open: Vec<Vec<usize>>,
     /// Inside a `for` loop's step (`i++`): each iteration has its own binding of a variable the
     /// loop's head declares (`per_iteration`) in JS, so a closure's copy of one is what JS sees
-    /// too.
+    /// too (one the closure assigns is in a cell of the iteration's, velt_vir loop_cells.rs).
     in_step: bool,
-    /// Per local: declared by the head of a `for (let …)` loop ([`Outcome::per_iteration`]).
+    /// Per local: declared by the head of a `for (let …)` loop ([`per_iteration`]).
     per_iteration: Vec<bool>,
     never: TyId,
     /// Per local of the function: is its value shared (`Ctx::is_shared_value`) rather than
@@ -105,10 +105,6 @@ pub(crate) struct Outcome {
     pub reused: FxHashMap<DefId, FxHashSet<(Span, LocalId)>>,
     /// Per function: the variables that need a shared cell (`crate::ownership::cells`).
     pub boxed: FxHashMap<DefId, FxHashSet<LocalId>>,
-    /// The `for (let …)` variables the loop's update assigns: JS gives each iteration its own,
-    /// which the update copies into the next one, so none of them may be one cell for all
-    /// iterations (`crate::ownership::cells`).
-    pub per_iteration: FxHashSet<(DefId, LocalId)>,
 }
 
 /// Check every function body.
@@ -152,14 +148,8 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
         .map(|tys| tys.into_iter().map(|t| cx.is_shared_value(t)).collect())
         .collect();
     let mut assigned = Assigned::default();
-    let (writers, own_writers) = writers(cx, &escaping, &mut assigned);
+    let writers = writers(cx, &escaping, &mut assigned);
     let (kept, keeps) = kept::kept_captures(cx, &escaping, &captures);
-    // The variables only a closure created inside an escaping closure assigns: a cell the
-    // enclosing function makes for them is checked below (`unshareable`).
-    let nested_only: FxHashSet<LocalId> = writers
-        .iter()
-        .flat_map(|(c, a)| a.difference(&own_writers[c]).copied())
-        .collect();
     let async_captured = async_captured(cx);
     let generators: FxHashMap<DefId, bool> = escaping
         .iter()
@@ -170,13 +160,9 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
         .collect();
     let mut all = vec![];
     let mut nested = vec![];
-    let mut out = Outcome {
-        per_iteration: per_iteration(cx),
-        ..Outcome::default()
-    };
-    let once = (&async_captured, &out.per_iteration);
-    let cells = kept::rerun_cells(cx, &captures, &keeps, once, &mut assigned);
-    let mut unshared = vec![];
+    let mut out = Outcome::default();
+    let per_iteration = per_iteration(cx);
+    let cells = kept::rerun_cells(cx, &captures, &keeps, &async_captured, &mut assigned);
     // What each function's check reads of the `Ctx`, gathered here: the checks themselves run
     // on several threads (`crate::par`) and only read the HIR and these tables.
     let held = |c: DefId| cx.try_fn(c).is_some_and(|i| !i.escaping);
@@ -213,12 +199,10 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
         captures: &captures,
         escaping: &escaping,
         writers: &writers,
-        own_writers: &own_writers,
         kept: &kept,
         cells: &cells,
         generators: &generators,
-        nested_only: &nested_only,
-        per_iteration: &out.per_iteration,
+        per_iteration: &per_iteration,
         async_captured: &async_captured,
         shared: &shared,
         copy: &copy,
@@ -229,7 +213,6 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
     for (input, c) in inputs.iter().zip(checked) {
         let def = input.def;
         all.extend(c.errors);
-        unshared.extend(c.unshared.into_iter().map(|l| (def, l)));
         // The closure that captured the variable is reported for it: its creator's use of the
         // variable after moving it into the closure is no second error.
         let closure = cx.def_spans.get(def.0 as usize).copied();
@@ -255,9 +238,6 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
             cx.reported_captures.push((name, span));
         }
     }
-    if !unshared.is_empty() {
-        crate::ownership::unshareable_nested(cx, &unshared, &writers, &own_writers);
-    }
     all.retain(|d| !follows_capture_error(cx, d));
     let mut seen = FxHashSet::default();
     for d in all {
@@ -271,42 +251,29 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
 
 /// Per escaping closure: the enclosing variables it captures by value and assigns, itself or
 /// through a closure created in it (#904: `() => { const g = () => { last = v; }; g(); }`
-/// assigns `last` too). The second map holds those the closure assigns itself.
+/// assigns `last` too).
 type Writers = FxHashMap<DefId, FxHashSet<LocalId>>;
-fn writers(
-    cx: &mut Ctx,
-    escaping: &FxHashSet<DefId>,
-    assigned: &mut Assigned,
-) -> (Writers, Writers) {
-    let (mut all, mut own) = (FxHashMap::default(), FxHashMap::default());
+fn writers(cx: &mut Ctx, escaping: &FxHashSet<DefId>, assigned: &mut Assigned) -> Writers {
+    let mut all = FxHashMap::default();
     for &c in escaping {
         let mine = assigned.of(cx, c);
-        let itself = assigned.direct.get(&c).cloned().unwrap_or_default();
-        let (mut a, mut o) = (FxHashSet::default(), FxHashSet::default());
+        let mut a = FxHashSet::default();
         if let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] {
-            for cap in f.captures.iter().filter(|cap| mine.contains(&cap.inner)) {
-                a.insert(cap.outer);
-                if itself.contains(&cap.inner) {
-                    o.insert(cap.outer);
-                }
-            }
+            let caps = f.captures.iter().filter(|cap| mine.contains(&cap.inner));
+            a.extend(caps.map(|cap| cap.outer));
         }
         all.insert(c, a);
-        own.insert(c, o);
     }
-    (all, own)
+    all
 }
 
 /// The locals each function assigns ([`assigned_locals`]), as asked for so far.
 #[derive(Default)]
-struct Assigned {
-    memo: FxHashMap<DefId, FxHashSet<LocalId>>,
-    direct: FxHashMap<DefId, FxHashSet<LocalId>>,
-}
+struct Assigned(FxHashMap<DefId, FxHashSet<LocalId>>);
 
 impl Assigned {
     fn of(&mut self, cx: &mut Ctx, d: DefId) -> FxHashSet<LocalId> {
-        assigned_locals(cx, d, &mut self.memo, &mut self.direct)
+        assigned_locals(cx, d, &mut self.0)
     }
 }
 
@@ -330,12 +297,11 @@ fn written_local(cx: &Ctx, place: &crate::hir::Expr) -> Option<LocalId> {
 }
 
 /// The locals of function `d` it assigns, itself or through the closures created in it (which
-/// assign their captures of them), memoized in `memo`; those it assigns itself go to `direct`.
+/// assign their captures of them), memoized in `memo`.
 fn assigned_locals(
     cx: &mut Ctx,
     d: DefId,
     memo: &mut FxHashMap<DefId, FxHashSet<LocalId>>,
-    direct: &mut FxHashMap<DefId, FxHashSet<LocalId>>,
 ) -> FxHashSet<LocalId> {
     if let Some(s) = memo.get(&d) {
         return s.clone();
@@ -358,9 +324,8 @@ fn assigned_locals(
             _ => {}
         }
     });
-    direct.insert(d, assigned.clone());
     for c in closures {
-        let inner = assigned_locals(cx, c, memo, direct);
+        let inner = assigned_locals(cx, c, memo);
         if inner.is_empty() {
             continue;
         }
@@ -377,7 +342,7 @@ fn assigned_locals(
     assigned
 }
 
-/// The `for (let …)` variables of each function ([`Outcome::per_iteration`]): JS copies every
+/// The `for (let …)` variables of each function: JS copies every
 /// variable the head declares into each iteration, whether the update assigns it or not. A
 /// `for` loop with a `let` head is a block of the `let`s and a `while` with the update as its
 /// step, both spanning the whole loop (`crate::body::loops`); a block written as such ends
@@ -515,7 +480,7 @@ impl Moves<'_> {
         let Some(at) = s.captured(i).map(|c| c.at) else {
             return;
         };
-        if self.in_step && self.per_iteration[i] {
+        if self.in_step && self.per_iteration[i] && !s.closure_writes(i) {
             s.forget_captured(i);
             return;
         }

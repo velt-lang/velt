@@ -151,6 +151,7 @@ mod frame_envs;
 mod keep_pretest;
 mod known_calls;
 mod lent_variant;
+mod loop_cells;
 mod loop_element;
 mod lower_profile;
 mod moved_args;
@@ -582,6 +583,8 @@ struct FnLower<'c, 'h> {
     /// The held bases of the assignment target being formed, by the address of their HIR
     /// expression (index_order.rs `target_base`).
     held_targets: Vec<(usize, Operand)>,
+    /// The `for (let …)` loops around the code (loop_cells.rs).
+    for_heads: Vec<loop_cells::ForHead>,
     /// The body of a function of a user module (not the standard library's).
     user_body: bool,
     /// How an uncaught error is reported (frozen_mark.rs `UncaughtVia`).
