@@ -63,6 +63,9 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
                 }
                 Some(m) => {
                     let m = reported_member(cx, d, (decl.ty, own), m);
+                    // Only this function's reads lose a proxy trap's error (`proxy_field_fns`).
+                    let at = cx.def_spans[d.0 as usize];
+                    cx.fn_sites.proxy_refused.insert(at);
                     clause_violation(cx, d, m, decl.ty, decl.span)
                 }
                 None => {}

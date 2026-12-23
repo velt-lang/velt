@@ -1,0 +1,12 @@
+// An array literal needed both as a `Dir[]` and as a `string[]` is a `string[]`, and the error is
+// the one of that (#5562).
+type Dir = "ltr" | "rtl";
+
+function add(xs: string[]): void {
+  xs.push("up");
+}
+
+const dirs = ["ltr" as const, "rtl" as const];
+add(dirs);
+const d: Dir = dirs[0];
+console.log(d);
