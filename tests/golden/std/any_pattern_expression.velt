@@ -65,3 +65,8 @@ console.log(
   [...s.matchAll(mk())].length,
 );
 console.log(s.replace(s.length < 9 ? /b/ : /a/, (m) => m + m), s.replaceAll(mk(), "$1$1"));
+
+function clean(name: string, dflt: any): string {
+  return (name || dflt).replace(/-/g, "_");
+}
+console.log(clean("", "a-b-c"), clean("x-y", 1), clean("", "p-q").split(/_/));
