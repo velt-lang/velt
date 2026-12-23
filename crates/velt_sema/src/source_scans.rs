@@ -89,9 +89,7 @@ pub(crate) fn nullable_generic_unions(module: &velt_syntax::ast::Module) -> bool
                 }
                 I::Interface(t) => {
                     self.declare(&t.generics);
-                    t.methods
-                        .iter()
-                        .for_each(|m| self.declare(&m.sig.generics));
+                    t.methods.iter().for_each(|m| self.declare(&m.sig.generics));
                 }
                 I::TypeAlias(t) => self.declare(&t.generics),
                 _ => {}
@@ -117,15 +115,66 @@ pub(crate) fn nullable_generic_unions(module: &velt_syntax::ast::Module) -> bool
     }
     let mut u = Unions::default();
     walk_module(module, &mut u);
-    let named = |t: &ast::TypeExpr| matches!(&t.kind, K::Named { path, args }
-        if path.len() == 1 && args.is_empty() && u.params.contains(path[0].name.as_str()));
-    let applied = |t: &ast::TypeExpr| matches!(&t.kind, K::Named { args, .. } if args.iter().any(named));
+    let named = |t: &ast::TypeExpr| {
+        matches!(&t.kind, K::Named { path, args }
+        if path.len() == 1 && args.is_empty() && u.params.contains(path[0].name.as_str()))
+    };
+    let applied =
+        |t: &ast::TypeExpr| matches!(&t.kind, K::Named { args, .. } if args.iter().any(named));
     u.nullable.iter().any(|ms| {
         let values = (ms.iter())
             .filter(|m| !matches!(m.kind, K::Null | K::Undefined | K::Void))
             .count();
         ms.iter().any(applied) || values > 1 && ms.iter().any(named)
     })
+}
+
+/// The string keys `module` tests with `in` (`"stamp" in f`), each with whether the module writes
+/// a member of that name (`x.stamp = …`): a function converted to a type without its properties
+/// keeps the tested ones (`body::expr::fn_keys`).
+pub(crate) fn in_keys(module: &velt_syntax::ast::Module) -> Vec<(String, bool)> {
+    use velt_syntax::ast::{self, BinaryOp, ExprKind as E, Lit};
+    #[derive(Default)]
+    struct Keys<'a> {
+        tested: std::collections::BTreeSet<&'a str>,
+        written: rustc_hash::FxHashSet<&'a str>,
+    }
+    impl<'a> velt_syntax::visit::Visit<'a> for Keys<'a> {
+        fn expr(&mut self, e: &'a ast::Expr) {
+            match &e.kind {
+                E::Binary {
+                    op: BinaryOp::In,
+                    lhs,
+                    ..
+                } => {
+                    let mut k = lhs;
+                    while let E::Paren(inner) = &k.kind {
+                        k = inner;
+                    }
+                    if let E::Lit(Lit::Str(s)) = &k.kind {
+                        self.tested.insert(s);
+                    }
+                }
+                E::Assign { target, .. } => match &target.kind {
+                    E::Member { prop, .. } => {
+                        self.written.insert(&prop.name);
+                    }
+                    E::Index { index, .. } => {
+                        if let E::Lit(Lit::Str(s)) = &index.kind {
+                            self.written.insert(s);
+                        }
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+    }
+    let mut k = Keys::default();
+    velt_syntax::visit::walk_module(module, &mut k);
+    (k.tested.iter())
+        .map(|t| (t.to_string(), k.written.contains(t)))
+        .collect()
 }
 
 /// What [`program`] found in the program's own modules (std is left out).
@@ -141,6 +190,8 @@ pub(crate) struct Found {
     pub gen_throw: bool,
     /// Some module writes `R | Promise<R> | null` ([`nullable_generic_unions`]).
     pub void_members_kept: bool,
+    /// The keys the modules test with `in`, and whether one writes such a member ([`in_keys`]).
+    pub in_keys: std::collections::BTreeMap<String, bool>,
 }
 
 /// Scan the program's own modules once for every round of the check, each module on its own
@@ -150,20 +201,27 @@ pub(crate) fn program(modules: &[crate::SourceModule]) -> Found {
     let own: Vec<&crate::SourceModule> = modules.iter().filter(|m| !m.is_std).collect();
     let weight = crate::par::module_weight(own.iter().copied());
     let scans = crate::par::map(&own, weight, |m| {
-        [
+        let flags = [
             calls_object_create_null(&m.ast),
             reads_constructor(&m.ast),
             crate::defined_accessors::defines_accessors(&m.ast),
             crate::ts_protocol::calls_throw(std::slice::from_ref(*m)),
             nullable_generic_unions(&m.ast),
-        ]
+        ];
+        (flags, in_keys(&m.ast))
     });
-    let any = |k: usize| scans.iter().any(|s| s[k]);
+    let any = |k: usize| scans.iter().any(|(s, _)| s[k]);
+    let mut keys = std::collections::BTreeMap::new();
+    for (k, written) in scans.iter().flat_map(|(_, keys)| keys) {
+        *keys.entry(k.clone()).or_insert(false) |= written;
+    }
+    // Known once every module is: a key one module tests, another may write.
     Found {
         null_proto: any(0),
         ctor_reads: any(1),
         record_accessors: any(2),
         gen_throw: any(3),
         void_members_kept: any(4),
+        in_keys: keys,
     }
 }

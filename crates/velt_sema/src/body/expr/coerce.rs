@@ -288,7 +288,7 @@ impl FnCx<'_, '_> {
         // callable object type at other type arguments, #379) can still take it.
         if self.cx.is_callable_object(h.ty) && matches!(self.cx.ty.kind(exp), TyKind::FnPtr { .. })
         {
-            let f = self.callable_as_fn(h.clone());
+            let f = self.callable_as_plain_fn(h.clone());
             return self.try_coerce(f, exp).map_err(|_| h);
         }
         // A function with properties as an object type with no call signature (`const o: O =
