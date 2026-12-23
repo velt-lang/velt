@@ -32,27 +32,28 @@ impl FnLower<'_, '_> {
         shared: bool,
         drops: bool,
     ) {
-        let flag = match is_field_absent(value) {
-            true => self.presence_place(place, &p),
-            false => None,
-        };
-        // A class's declared field: its rank goes (class_order.rs).
-        let class = match (is_field_absent(value), &place.kind) {
-            (true, hir::ExprKind::Field { base, index, .. }) => {
-                let bt = self.sub(base.ty);
-                self.cx.is_class(bt).then_some((bt, *index, p.clone()))
-            }
-            _ => None,
-        };
+        let absent = is_field_absent(value).then(|| p.clone());
         self.store_assigned(place, p, v, ty, shared, drops);
-        if let Some(fp) = flag {
+        if let Some(p) = absent {
+            self.field_deleted(place, &p);
+        }
+    }
+
+    /// After the store of `Intrinsic::FieldAbsent` into the HIR `place` (at VIR place `p`): the
+    /// field is no key of its object any more.
+    pub(super) fn field_deleted(&mut self, place: &hir::Expr, p: &Place) {
+        if let Some(fp) = self.presence_place(place, p) {
             self.assign(
                 fp,
                 Rvalue::Use(Operand::Const(Const::Bool(false), Ty::Bool)),
             );
         }
-        if let Some((bt, index, fp)) = class {
-            self.class_order_deleted(&fp, bt, index);
+        // A class's declared field: its rank goes (class_order.rs).
+        if let hir::ExprKind::Field { base, index, .. } = &place.kind {
+            let bt = self.sub(base.ty);
+            if self.cx.is_class(bt) {
+                self.class_order_deleted(p, bt, *index);
+            }
         }
     }
 

@@ -54,6 +54,7 @@ mod atomic_copies;
 mod augment_scope;
 pub mod back_links;
 mod body;
+mod bound_fields;
 mod brands;
 mod c_memory;
 mod call_sigs;
