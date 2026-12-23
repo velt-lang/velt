@@ -80,3 +80,15 @@ const loose = {
 };
 loose.a = 10;
 console.log(free.a, loose.a, Object.isFrozen(free), Object.isFrozen(loose));
+const named = {
+    name: "n",
+    size: 1
+};
+Object.freeze(named);
+console.log(Object.isFrozen(named));
+try {
+    named.size = 2;
+} catch (e) {
+    console.log(message(e));
+}
+console.log(named.size);

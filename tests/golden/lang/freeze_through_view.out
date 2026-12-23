@@ -14,3 +14,6 @@ Cannot assign to read only property 'a' of object '#<Object>'
 Cannot assign to read only property 'a' of object '#<Object>'
 1 true true
 9 10 false false
+true
+Cannot assign to read only property 'size' of object '#<Object>'
+1

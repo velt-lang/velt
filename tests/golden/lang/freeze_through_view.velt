@@ -49,6 +49,7 @@ console.log(two.a);
 function lock(p: Part): Part {
   return Object.freeze(p);
 }
+
 const three: Full = { a: 1, b: "x" };
 const locked = lock(three as unknown as Part);
 console.log(Object.isFrozen(locked), Object.isFrozen(three));
@@ -78,3 +79,19 @@ free.a = 9;
 const loose = { a: 1, b: "z" } as unknown as Part;
 loose.a = 10;
 console.log(free.a, loose.a, Object.isFrozen(free), Object.isFrozen(loose));
+
+// An object of an interface with only fields is one too.
+interface Named {
+  name: string;
+  size: number;
+}
+
+const named: Named = { name: "n", size: 1 };
+Object.freeze(named as unknown as { size: number });
+console.log(Object.isFrozen(named));
+try {
+  named.size = 2;
+} catch (e) {
+  console.log(message(e));
+}
+console.log(named.size);

@@ -156,10 +156,10 @@ pub(crate) fn frozen_peers(cx: &mut Ctx, t: TyId, dynamic: &[TyId]) -> Vec<TyId>
     out
 }
 
-/// Record `peers` as freezable for the next round, apart from the types the program itself
-/// freezes (module docs).
+/// Record `peers`, with the types sharing their storage, as freezable for the next round, apart
+/// from the types the program itself freezes (module docs).
 pub(crate) fn found_peers(cx: &mut Ctx, peers: &[TyId]) {
-    for &t in peers {
+    for t in with_related(cx, peers) {
         let TyKind::Adt(d, _) = *cx.ty.kind(t) else {
             continue;
         };
@@ -169,11 +169,19 @@ pub(crate) fn found_peers(cx: &mut Ctx, peers: &[TyId]) {
     }
 }
 
-/// Close the freezable types found this round over the object types sharing their storage
-/// (`object_copies::related`), for the next round (module docs).
+/// Close the freezable types found this round over the object types sharing their storage, for
+/// the next round (module docs).
 pub(crate) fn close_over_views(cx: &mut Ctx, found: &[TyId]) {
-    if found.is_empty() {
-        return;
+    for t in with_related(cx, found) {
+        cx.found_freezable(t);
+    }
+}
+
+/// `types`, and the object types sharing the storage of one (`object_copies::related`).
+fn with_related(cx: &mut Ctx, types: &[TyId]) -> Vec<TyId> {
+    let mut out = types.to_vec();
+    if types.is_empty() {
+        return out;
     }
     let defs: Vec<DefId> = (crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT)
         .into_iter())
@@ -191,14 +199,14 @@ pub(crate) fn close_over_views(cx: &mut Ctx, found: &[TyId]) {
             objects.push(t);
         }
     }
-    for &f in found {
-        cx.found_freezable(f);
+    for &f in types {
         for &o in &objects {
             if o != f && crate::object_copies::related(cx, o, f) {
-                cx.found_freezable(o);
+                out.push(o);
             }
         }
     }
+    out
 }
 
 /// The program's freezable types (`hir::Program::freezable`): the object types whose keys this
