@@ -19,7 +19,7 @@
 //! replaces is not known field by field, the classes it may reach count instead. A program with no
 //! hook or function value that replaces anything has none.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -28,6 +28,7 @@ use crate::hir::{Block, Callee, DefId, Expr, ExprKind as E, PassMode, TyId, TyKi
 use crate::visit::{self, VisitMut};
 use crate::visit_ref::{self, Visit};
 
+use super::fitting;
 use super::iteration::contains;
 use super::keeps;
 use super::keeps_types::Args;
@@ -421,6 +422,12 @@ pub(super) fn share_written(
             None => return,
         },
     };
+    // A call of a function value runs one of the program's that fits its type.
+    let by_value: OnceCell<Option<Vec<DefId>>> = OnceCell::new();
+    let run_by_value = || match callee {
+        Some(Callee::Indirect(f)) => fitting::run_by_call(cx, col.stores, f),
+        _ => None,
+    };
     let inside = args
         .iter()
         .map(|a| captured_inside(col, a))
@@ -469,7 +476,10 @@ pub(super) fn share_written(
                     _ if !reached || !written_on_the_way(cx, written, inner, steps) => false,
                     (Some((c, _)), _) => reaches(c) && by(&c),
                     (None, Some(ds)) => ds.iter().any(by),
-                    (None, None) => true,
+                    (None, None) => {
+                        let values = by_value.get_or_init(run_by_value);
+                        values.as_ref().is_none_or(|ds| ds.iter().any(by))
+                    }
                 };
                 // The params the two are given to: a constructor's follow `this`.
                 let param = |k: usize| Some(k.checked_sub(first)? + usize::from(new_of.is_some()));

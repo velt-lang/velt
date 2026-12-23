@@ -46,6 +46,7 @@ mod conflict;
 mod cursor_lets;
 mod cursor_params;
 mod elems_stay;
+mod fitting;
 mod groups;
 pub(crate) mod intrinsic_code;
 mod iteration;
