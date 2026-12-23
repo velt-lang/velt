@@ -128,6 +128,46 @@ impl Cx<'_> {
         self.drop_runs_no_code_in(t, &mut vec![])
     }
 
+    /// May a drop of a value of `t` run a `[Symbol.dispose]` of the program's, or one of the
+    /// standard library's that calls a function it holds (a `DisposableStack`'s), or a `finally` of
+    /// a generator of the program's, which a drop closes? Such code may read or change the
+    /// container the value is dropped from.
+    pub(super) fn drop_may_dispose(&mut self, t: TyId) -> bool {
+        if !self.needs_drop(t) {
+            return false;
+        }
+        let any = match self.program_disposes {
+            Some(any) => any,
+            None => {
+                let any = self.program_has_dispose();
+                self.program_disposes = Some(any);
+                any
+            }
+        };
+        any && !self.drop_runs_no_code(t)
+    }
+
+    /// Has the program a class or struct whose drop runs such code, or a generator?
+    fn program_has_dispose(&mut self) -> bool {
+        let hir = self.hir;
+        let is_std = |f: &hir::FnDef| (self.locs.as_ref()).is_some_and(|l| l.is_std(f.span));
+        hir.defs.iter().any(|d| {
+            let a = match d {
+                hir::Def::Adt(a) => a,
+                hir::Def::Fn(f) if f.is_generator => return !is_std(f),
+                _ => return false,
+            };
+            let Some(m) = a.dispose.filter(|_| !a.absent) else {
+                return false;
+            };
+            let std = match hir.def(m) {
+                hir::Def::Fn(f) => is_std(f),
+                _ => false,
+            };
+            !std || a.name.ends_with("DisposableStack")
+        })
+    }
+
     fn drop_runs_no_code_in(&mut self, t: TyId, seen: &mut Vec<TyId>) -> bool {
         let t = self.ph_rep(t);
         if !self.needs_drop(t) || seen.contains(&t) {

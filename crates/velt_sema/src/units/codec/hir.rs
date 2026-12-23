@@ -653,7 +653,9 @@ enums! {
         263 => NativeThreads,
         264 => RecordShapeTag,
         265 => RecordShapeKeyStr,
-        // Free: 175; the next new one is 266 (a tag is a `u16`, #4702).
+        266 => ArrayClearPair,
+        267 => DropMayDispose,
+        // Free: 175; the next new one is 268 (a tag is a `u16`, #4702).
     }
 }
 

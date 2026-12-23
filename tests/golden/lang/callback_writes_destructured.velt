@@ -1,0 +1,29 @@
+// A callback gives the array it walks to a destructured param (#5472). A program of its own: an array of a type that another
+// reference may change protects every array of that type.
+const grow = (q: string[]): void => {
+  for (let i = 0; i < 40; i++) {
+    q.push("a text long enough for the heap " + i);
+  }
+};
+const w = ({ b }: { b: string[] }): void => {
+  grow(b);
+};
+
+function f(b: string[]): string {
+  let t = "";
+  b.forEach((x) => {
+    w({ b });
+    t += x.slice(-6);
+  });
+  return t;
+}
+
+function main(): void {
+  const a: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    a.push("a text long enough for the heap " + i);
+  }
+  console.log(f(a), a.length);
+}
+
+main();

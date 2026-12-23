@@ -21,6 +21,8 @@ results of the suites at this level and the lessons from past optimization work;
 | `listener_calls.sh` | instructions and wall time of `listeners.velt` and `listeners_writer.velt` (stored functions called with their owner) built by two compilers |
 | `rc_stats.ps1` | reference-count operations of each benchmark (`VELT_RC_STATS=1`, debug runtime) |
 | `debug_alloc_runs.sh`, `debug_goldens_time.sh` | the cost of the checking allocator (`VELT_DEBUG_ALLOC=1`) |
+| `sigx_counts/` | instructions and allocations per request of a page server, and an instruction A/B of three compilers (valgrind): [README](sigx_counts/README.md) |
+| `alloc_sites/` | the allocations of a release build by call site (macOS): [README](alloc_sites/README.md) |
 | `symbols.sh`, `extended_layouts_mem.sh` | single-question measurements (symbols; memory of extended layouts) |
 
 ## Suites
