@@ -1,0 +1,47 @@
+// A large `async` function that awaits in a loop, on WebAssembly in a debug build (#5540): the loop
+// is entered where it stopped too, and nearly every value of the function took a local then, more
+// than the 50,000 a WebAssembly function may have.
+async function add(a: number, b: number = 2): Promise<number> {
+  await null;
+  return a + b;
+}
+const f: any = add;
+// Calls through `any` in a program with these take the most code: a proxy whose trap throws, and a
+// function with a `this`.
+const limited: any = new Proxy(add as any, {
+  apply(t: any, self: any, args: any[]): any {
+    if (args.length > 2) throw new Error("args " + args.length);
+    return t(...args);
+  },
+});
+const counter: any = {
+  n: 5,
+  async own(this: any, a: number): Promise<number> {
+    return this.n + a;
+  },
+};
+
+async function large(rounds: number): Promise<string> {
+  const out: string[] = [];
+  for (let i = 0; i < rounds; i++) {
+    out.push(`0: ${await f(i)} ${await f(i, 0)} ${await limited(i, 0)} ${await counter.own(i)}`);
+    out.push(`1: ${await f(i)} ${await f(i, 1)} ${await limited(i, 1)} ${await counter.own(i)}`);
+    out.push(`2: ${await f(i)} ${await f(i, 2)} ${await limited(i, 2)} ${await counter.own(i)}`);
+    out.push(`3: ${await f(i)} ${await f(i, 3)} ${await limited(i, 3)} ${await counter.own(i)}`);
+    out.push(`4: ${await f(i)} ${await f(i, 4)} ${await limited(i, 4)} ${await counter.own(i)}`);
+    out.push(`5: ${await f(i)} ${await f(i, 5)} ${await limited(i, 5)} ${await counter.own(i)}`);
+    out.push(`6: ${await f(i)} ${await f(i, 6)} ${await limited(i, 6)} ${await counter.own(i)}`);
+  }
+  try {
+    out.push(await limited(1, 2, 3));
+  } catch (e) {
+    out.push(String(e));
+  }
+  return out.join("\n");
+}
+
+async function main(): Promise<void> {
+  console.log(await large(2));
+}
+
+main();

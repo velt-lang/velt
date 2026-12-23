@@ -143,6 +143,9 @@ impl Cx<'_> {
         if self.boxing.any_delete {
             slots.push((super::any_delete::SLOT_DELETE, Glue::AnyDelete));
         }
+        if self.member_slot() {
+            slots.push((super::extra_members::SLOT_MEMBER, Glue::AnyMember));
+        }
         slots
             .into_iter()
             .map(|(s, g)| (s, Const::Func(self.func(Work::Glue(g, ty)))))
@@ -237,9 +240,8 @@ impl FnLower<'_, '_> {
         self.any_box_with(v, t, out, false);
     }
 
-    /// `any_box_into`; `std_result`: an absent `T | null` is JavaScript's `undefined`: the
-    /// result of a standard library function (`Map.get`, `find`, as sema does) or a left-out
-    /// optional field.
+    /// `any_box_into`; `std_result`: an absent `T | null` is JavaScript's `undefined`: a
+    /// left-out optional field, or the result of a `Proxy` trap's helper.
     pub(super) fn any_box_with(&mut self, v: Operand, t: TyId, out: &Place, std_result: bool) {
         self.any_box_declared(v, t, out, std_result, None);
     }
@@ -605,6 +607,7 @@ impl FnLower<'_, '_> {
         } else {
             "' through `any` is not supported for this value yet (#924)"
         };
+        self.uses_this_check(&st, None, true);
         self.any_status_check(st, ("TypeError: reading '", Some(&key), tail), None, None);
         self.proxy_join(done);
     }

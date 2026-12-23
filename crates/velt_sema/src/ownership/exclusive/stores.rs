@@ -164,7 +164,7 @@ pub(super) fn param_stores(cx: &mut Ctx) -> Stores {
             }
         }
     }
-    cx.runs_code = super::runs_code::runs_code(cx, runs);
+    (cx.runs_code, cx.reaches_writes) = super::runs_code::runs_code(cx, runs);
     stores
 }
 
