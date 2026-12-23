@@ -383,9 +383,14 @@ impl FnCx<'_, '_> {
     fn predicate_of(&mut self, callee: &ast::Expr, asserts: bool) -> Option<(Option<TyId>, usize)> {
         if let ast::ExprKind::Ident(id) = &callee.kind {
             if self.is_local_name(&id.name) {
-                let found = self.peek_predicate_const(&id.name).filter(|_| !asserts);
+                let found = self
+                    .peek_predicate_const(&id.name, &id.name)
+                    .filter(|_| !asserts);
                 return found.map(|(t, index)| (Some(t), index));
             }
+        }
+        if let Some(found) = self.held_predicate(callee).filter(|_| !asserts) {
+            return Some(found);
         }
         let d = self.predicate_fn(callee)?;
         let (ret, params, module) = match &self.cx.info[d.0 as usize] {
@@ -540,28 +545,81 @@ impl FnCx<'_, '_> {
         r.is_static.then_some(r.def)
     }
 
-    /// Notes the type predicate of the arrow `init` that `const` local `l` holds, or the strings
-    /// it is known to be.
-    pub(super) fn note_predicate_const(&mut self, l: LocalId, init: &ast::Expr) {
-        self.note_const_strings(l, init);
-        let Some((ret, params)) = arrow_result(init) else {
-            return;
+    /// The predicate `callee` names as a property of a `const` object (`checks.isA`).
+    fn held_predicate(&mut self, callee: &ast::Expr) -> Option<(Option<TyId>, usize)> {
+        let ast::ExprKind::Member {
+            object,
+            prop,
+            optional: false,
+        } = &callee.kind
+        else {
+            return None;
         };
+        let ast::ExprKind::Ident(id) = &object.kind else {
+            return None;
+        };
+        if self.is_local_name(&id.name) {
+            let key = format!("{}.{}", id.name, prop.name);
+            let (t, index) = self.peek_predicate_const(&id.name, &key)?;
+            return Some((Some(t), index));
+        }
+        let Item::Def(d) = self.cx.lookup_item_at(self.module, &id.name, id.span)? else {
+            return None;
+        };
+        let g = self.cx.global(d).filter(|g| !g.mutable)?;
+        let (init, module) = (g.src.init?, g.module);
+        // The object's own module, where a name in it is looked up.
+        let value = property(init, &prop.name).filter(|_| module == self.module)?;
+        self.predicate_value(&value).map(|(t, i)| (Some(t), i))
+    }
+
+    /// The type and parameter index of the predicate that expression `e` is: an arrow, or the
+    /// name of one.
+    fn predicate_value(&mut self, e: &ast::Expr) -> Option<(TyId, usize)> {
+        if let ast::ExprKind::Ident(_) = &e.kind {
+            let (t, index) = self.predicate_of(e, false)?;
+            return Some((t?, index));
+        }
+        let (ret, params) = arrow_result(e)?;
         let ast::TypeExprKind::Predicate {
             param,
             ty: Some(ty),
             asserts: false,
         } = &ret.kind
         else {
+            return None;
+        };
+        let index = params.iter().position(|p| p.name == param.name)?;
+        // Its errors were reported with the arrow.
+        let mark = crate::body::recheck::Mark::here(self.cx);
+        let t = self.resolve(ty);
+        mark.rollback(self.cx);
+        (!self.cx.ty.has_error(t)).then_some((t, index))
+    }
+
+    /// Notes the type predicates of what `const` local `l` holds: an arrow or the name of
+    /// one, or an object with some; and the strings it is known to be.
+    pub(super) fn note_predicate_const(&mut self, l: LocalId, init: &ast::Expr) {
+        self.note_const_strings(l, init);
+        let name = self.f.locals[l.0 as usize].name.clone();
+        if arrow_result(init).is_some() || matches!(init.kind, ast::ExprKind::Ident(_)) {
+            if let Some(found) = self.predicate_value(init) {
+                self.f.predicate_consts.insert((l, name), found);
+            }
+            return;
+        }
+        let ast::ExprKind::Object(props) = &init.kind else {
             return;
         };
-        if let Some(index) = params.iter().position(|p| p.name == param.name) {
-            // Its errors were reported with the arrow.
-            let mark = crate::body::recheck::Mark::here(self.cx);
-            let t = self.resolve(ty);
-            mark.rollback(self.cx);
-            if !self.cx.ty.has_error(t) {
-                self.f.predicate_consts.insert(l, (t, index));
+        for p in props {
+            let (key, found) = match p {
+                ast::ObjectProp::KeyValue(k, v) => (k, self.predicate_value(v)),
+                ast::ObjectProp::Shorthand(k) => (k, self.predicate_value(&named(k))),
+                _ => continue,
+            };
+            if let Some(found) = found {
+                let key = format!("{name}.{}", key.name);
+                self.f.predicate_consts.insert((l, key), found);
             }
         }
     }
@@ -590,6 +648,27 @@ fn arrow_result(e: &ast::Expr) -> Option<(&ast::TypeExpr, Vec<&ast::Ident>)> {
             ..
         } if type_params.is_empty() => Some((ret, params.iter().map(|p| &p.name).collect())),
         _ => None,
+    }
+}
+
+/// The value written for property `name` of object literal `e`.
+fn property(e: &ast::Expr, name: &str) -> Option<ast::Expr> {
+    let ast::ExprKind::Object(props) = &e.kind else {
+        return None;
+    };
+    props.iter().rev().find_map(|p| match p {
+        ast::ObjectProp::KeyValue(k, v) if k.name == name => Some(v.clone()),
+        ast::ObjectProp::Shorthand(k) if k.name == name => Some(named(k)),
+        _ => None,
+    })
+}
+
+/// The expression that is the name `id`.
+fn named(id: &ast::Ident) -> ast::Expr {
+    ast::Expr {
+        id: ast::NodeId(u32::MAX),
+        kind: ast::ExprKind::Ident(id.clone()),
+        span: id.span,
     }
 }
 
