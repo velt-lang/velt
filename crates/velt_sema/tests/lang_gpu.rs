@@ -247,6 +247,11 @@ fn a_conversion_that_loses_a_run_is_no_run() {
         let got = err(&loops(typed, cond, "y[0] = 1;"));
         assert!(got.contains(want), "{typed} {cond}: {got}");
     }
+    // From 2^31 on the largest `i32` on the processor.
+    let got = err(&loops("", all, "y[i] = ((i + 2147483647) as i32) as f32;"));
+    assert!(got.contains("uses `i` as the `f64` it is"), "{got}");
+    let below = loops("", all, "y[i] = ((i + 1073741824) as i32) as f32;");
+    ok_src(&format!("{HEAD}{below}\nfunction main() {{}}\n"));
     // The same number each time.
     let kept = loops(
         "",
