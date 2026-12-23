@@ -46,7 +46,7 @@ impl Cx<'_> {
 
     /// Is `object` a weak key or `WeakRef` target in this program (see `Boxing::weak_object`)?
     pub(in crate::lower) fn weak_object(&self) -> bool {
-        self.boxing.weak_object
+        self.boxing.weak_object.get()
     }
 
     /// Can a dynamic value holding a `t` be a weak key: is its data pointer a counted,
@@ -91,7 +91,7 @@ impl Cx<'_> {
         let TyKind::Adt(d, _) = self.kind(t) else {
             return vec![];
         };
-        let built = b.unwrap_or(&self.boxing).built_classes.clone();
+        let built = b.unwrap_or(&self.boxing).built_classes.whole().clone();
         (built.into_iter())
             .filter(|&c| {
                 c == t
@@ -109,7 +109,7 @@ impl Cx<'_> {
         b: Option<&Boxing>,
         i: DefId,
     ) -> Vec<(u32, TyId)> {
-        let all = (b.unwrap_or(&self.boxing).iface_traced.get(&i).cloned()).unwrap_or_default();
+        let all = (b.unwrap_or(&self.boxing).iface_traced.of(&i).cloned()).unwrap_or_default();
         (all.into_iter())
             .filter(|&(_, t)| {
                 let counted = match b {
@@ -125,11 +125,11 @@ impl Cx<'_> {
     /// `Boxing::proxy_traced`); none for any other type.
     pub(in crate::lower) fn proxy_traced_as(&mut self, b: Option<&Boxing>, t: TyId) -> Vec<TyId> {
         let bx = b.unwrap_or(&self.boxing);
-        let is_proxy = matches!(self.kind(t), TyKind::Adt(d, _) if Some(d) == bx.proxy_class);
+        let is_proxy = matches!(self.kind(t), TyKind::Adt(d, _) if Some(d) == bx.proxy_class.get());
         if !is_proxy {
             return vec![];
         }
-        let cands: Vec<TyId> = bx.proxy_traced.iter().copied().collect();
+        let cands: Vec<TyId> = bx.proxy_traced.all().copied().collect();
         cands
             .into_iter()
             .filter(|&c| self.counted_in(b.unwrap_or(&self.boxing), c) && self.traceable(c))
@@ -141,12 +141,12 @@ impl Cx<'_> {
         let roots = self
             .boxing
             .weak_roots
-            .iter()
+            .all()
             .map(|d| match self.hir.def(*d) {
                 velt_sema::hir::Def::Adt(a) => format!("class {}", a.name),
                 _ => "?".into(),
             });
-        let tys = self.boxing.weak.iter().map(|&t| self.type_name(t));
+        let tys = self.boxing.weak.all().map(|&t| self.type_name(t));
         let mut out: Vec<String> = roots.chain(tys).collect();
         out.sort();
         out
@@ -158,21 +158,22 @@ impl Cx<'_> {
         // closures made at each function type (glue/trace_env.rs), and every environment and
         // captured variable's cell may then be weakly held: their releases take the three-way
         // sequence (`Boxing::weak_envs`, program-wide, so no shape question depends on it).
-        if !self.facts.weak_seeds.is_empty() || next.weak_object {
-            next.env_traced = self.closures_by_key();
-            next.weak_envs = !next.env_traced.is_empty();
+        if !self.facts.weak_seeds.is_empty() || next.weak_object.get() {
+            next.env_traced.set(self.closures_by_key());
+            let envs = !next.env_traced.whole().is_empty();
+            next.weak_envs.set(envs);
             let mut classes: Vec<TyId> = (self.facts.vtable_types.iter().copied())
                 .filter(|&t| self.is_class(t))
                 .collect();
             classes.sort_by_key(|t| t.0);
-            next.built_classes = classes;
-            next.iface_traced = self.iface_tables();
-            next.gen_types = self.gen_frame_types();
+            next.built_classes.set(classes);
+            next.iface_traced.set(self.iface_tables());
+            next.gen_types.set(self.gen_frame_types());
         }
         let mut seeds: Vec<TyId> = self.facts.weak_seeds.iter().copied().collect();
-        if next.weak_object {
+        if next.weak_object.get() {
             // Every type converted to a dynamic type may reach a weak `object` key.
-            seeds.extend(next.dyn_types.iter().copied());
+            seeds.extend(next.dyn_types.all().copied());
         }
         // One walk for all of them: what it met before is in `work` already.
         let mut walk = RefsWalk::default();

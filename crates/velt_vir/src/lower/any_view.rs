@@ -184,7 +184,7 @@ impl FnLower<'_, '_> {
     /// The object types whose objects may be a view at `ty` (`Program::object_views`); none
     /// where every conversion makes views.
     fn view_sources(&mut self, ty: TyId) -> Vec<TyId> {
-        if self.cx.boxing.proxies_anywhere || !self.cx.proxiable(ty) {
+        if self.cx.boxing.proxies_anywhere.get() || !self.cx.proxiable(ty) {
             return vec![];
         }
         let mut pairs = self.cx.object_view_pairs();
@@ -420,7 +420,9 @@ impl FnLower<'_, '_> {
     /// drop: a view of a `Proxy`, in a program with views, leaves std's table of live views
     /// (view_table.rs), keyed by what the fields themselves hold (`#view`, `#target`).
     pub(in crate::lower) fn proxy_unview(&mut self, this: Operand, d: DefId) {
-        if self.cx.boxing.proxy_class != Some(d) || self.cx.view_fn().is_none() || !self.views_on()
+        if self.cx.boxing.proxy_class.get() != Some(d)
+            || self.cx.view_fn().is_none()
+            || !self.views_on()
         {
             return;
         }
@@ -443,7 +445,9 @@ impl FnLower<'_, '_> {
     /// `#target` is still the sender's object), since it may replace `#target` by a copy: the
     /// sender's next conversion of its object then makes a view of its own.
     pub(in crate::lower) fn proxy_review(&mut self, this: Operand, d: DefId) {
-        if self.cx.boxing.proxy_class != Some(d) || self.cx.view_fn().is_none() || !self.views_on()
+        if self.cx.boxing.proxy_class.get() != Some(d)
+            || self.cx.view_fn().is_none()
+            || !self.views_on()
         {
             return;
         }
