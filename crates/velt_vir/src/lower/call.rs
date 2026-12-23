@@ -43,7 +43,7 @@ impl FnLower<'_, '_> {
                     }
                     // A `TypeError` of `Proxy` or `Reflect` a `catch` here takes
                     // (fault_variants.rs).
-                    if let Some(v) = self.fault_variant_call(*def, &f.name, args) {
+                    if let Some(v) = self.fault_variant_call(*def, &targs, &f.name, args) {
                         return v;
                     }
                     let v = self.call_def(*def, targs, vec![], args);
@@ -74,7 +74,12 @@ impl FnLower<'_, '_> {
                     .first()
                     .unwrap_or_else(|| ice("method call without receiver"));
                 let recv_ty = self.sub(recv.ty);
-                if let Some(slot) = self.dyn_slot_for(*iface, *slot, recv_ty) {
+                let iargs: Vec<TyId> = iface_args.iter().map(|&t| self.sub(t)).collect();
+                let own = self.cx.dyn_own_impl(*iface, &iargs, recv_ty);
+                if let Some(slot) = (!own)
+                    .then(|| self.dyn_slot_for(*iface, *slot, recv_ty))
+                    .flatten()
+                {
                     // An interface value instantiating a type parameter bound by an
                     // interface its interface is or extends (#1368): through its table.
                     return self.call_dyn(slot, method_type_args, args, ty, transfer);
@@ -100,7 +105,6 @@ impl FnLower<'_, '_> {
                     // A typed proxy's field written, its trap's error routed.
                     return v;
                 }
-                let iargs: Vec<TyId> = iface_args.iter().map(|&t| self.sub(t)).collect();
                 let (def, mut targs) = self.resolve_param_method(*iface, &iargs, *slot, recv_ty);
                 // A generic method's own type args follow its owner's.
                 targs.extend(method_type_args.iter().map(|&t| self.sub(t)));
@@ -209,6 +213,7 @@ impl FnLower<'_, '_> {
         let throws = throws.map(|e| self.cx.subst(e, &targs));
         let throws = self.cx.error_ty(throws);
         let view_sort = self.view_sort_branch(def, &targs, &argv);
+        let routed = self.record_routed(def, &modes, args, &argv, ret);
         let callee = vir::Callee::Func(fid);
         // A frozen write's error, `ToString`'s or `JSON.stringify`'s, outside typed throw sets
         // (frozen_mark.rs): the call's own, not its arguments'.
@@ -218,6 +223,7 @@ impl FnLower<'_, '_> {
             true => self.frozen_fault(|lw| lw.finish_call(callee, argv, ret, throws)),
             false => self.finish_call(callee, argv, ret, throws),
         };
+        let r = self.record_routed_join(routed, r, ret);
         if let Some(join) = view_sort {
             self.goto(join);
             self.switch_to(join);

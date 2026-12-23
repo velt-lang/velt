@@ -1,0 +1,13 @@
+undefined 2 e 2
+{ size: 1 } { size: 1, extra: 'e' } { size: 1, extra: undefined }
+false true true
+[ 'size' ] [ 'size', 'extra' ] {"size":1} {"size":1,"extra":"e"}
+undefined e
+written,undefined { size: 1, extra: undefined } true
+1 2 2
+ret 4 undefined 4
+c3p-qp noxy
+4
+<->l:undefined <0>l:cc
+[ undefined, 'z' ]
+3

@@ -388,17 +388,18 @@ impl Printer<'_> {
             mods.push_str("readonly ");
         }
         let name = &m.decl.sig.name;
+        let end = self.keep_until(name.span.lo, name.span.lo + 1);
         let after = self.src.get(name.span.hi as usize..).unwrap_or("");
         let optional = after.trim_start().starts_with('?');
         let Some(ty) = &m.decl.sig.ret else {
-            return cat![mods, name.name.clone(), ";"];
+            return cat![end, mods, name.name.clone(), ";"];
         };
         let ty = match optional {
             true => written_optional(ty),
             false => ty.clone(),
         };
         let mark = if optional { "?" } else { "" };
-        cat![mods, name.name.clone(), mark, ": ", self.ty(&ty), ";"]
+        cat![end, mods, name.name.clone(), mark, ": ", self.ty(&ty), ";"]
     }
 }
 

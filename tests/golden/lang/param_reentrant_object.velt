@@ -1,0 +1,36 @@
+// As param_reentrant_parser.velt: a recursive closure writes the object it owns while a loop reads it
+// through a param (#5375). A program of its own: another write of the type would cover it.
+
+class Point {
+  x: number = 0;
+  tag: string = "a";
+}
+
+function sum(p: Point, f: (n: number) => number): number {
+  let t = 0;
+  for (let i = 0; i < 5; i++) {
+    f(0);
+    t += p.x;
+  }
+  return t;
+}
+
+function make(k: number): (n: number) => number {
+  const own = new Point();
+  own.x = k;
+  const g = (n: number): number => {
+    if (n === 0) {
+      own.x++;
+      return 0;
+    }
+    return sum(own, g);
+  };
+  return g;
+}
+
+function main(): void {
+  const g = make(1);
+  console.log(g(1), g(1));
+}
+
+main();

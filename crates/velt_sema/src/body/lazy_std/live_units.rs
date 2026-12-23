@@ -29,6 +29,7 @@ pub(crate) fn walk_units_program(cx: &mut Ctx, entry: Option<DefId>) -> FxHashSe
     // what it loaded; a module live code reaches into is loaded then too (`Ctx::demand_std`).
     let loaded = units_loaded_modules(cx);
     cx.lazy.live.units_loaded = loaded.clone();
+    note_std_subclasses(cx, &loaded);
     // The module state of the modules loaded: a std module lazy std does not load has none
     // (`module_state::build` keeps the live slots). A std module that is only imported by one of
     // them, with no live code of its own, has state nothing can read: none here, where a
@@ -67,7 +68,7 @@ fn walk_units_more(cx: &mut Ctx, from: usize) -> FxHashSet<DefId> {
 
 /// Notes the subclasses among the program's definitions from `from` on (`Lazy::subclasses`, which
 /// lazy std fills as it plans the check): live with their base, as what a value of its type may be.
-/// Not std's: most are of modules the program doesn't load.
+/// Not std's: most are of modules the program doesn't load ([`note_std_subclasses`]).
 fn note_subclasses(cx: &mut Ctx, from: usize) {
     for i in from..cx.info.len() {
         let DefInfo::Adt(a) = &cx.info[i] else {
@@ -80,6 +81,31 @@ fn note_subclasses(cx: &mut Ctx, from: usize) {
         let subclasses = cx.lazy.subclasses.entry(base).or_default();
         subclasses.push(DefId(i as u32));
     }
+}
+
+/// Notes std's subclasses in the `new` modules the walk loaded, as [`note_subclasses`] does the
+/// program's: `DOMException` is live with `Error` in a program that loads its module, whose
+/// members the glue of an `Error` held as `any` asks each subclass for. Gives those
+/// whose base is live already, which the walk is past.
+fn note_std_subclasses(cx: &mut Ctx, new: &[bool]) -> Vec<DefId> {
+    let mut late = vec![];
+    for (base, subclasses) in &cx.unit_sums.subclasses {
+        let of_new = (subclasses.iter().copied()).filter(|s| {
+            (cx.unit_sums.places.get(s.0 as usize))
+                .is_some_and(|p| new.get(p.1 as usize).copied().unwrap_or(false))
+        });
+        let of_new: Vec<DefId> = of_new.collect();
+        if of_new.is_empty() {
+            continue;
+        }
+        if cx.lazy.live.adts.contains(base) {
+            late.extend(&of_new);
+        }
+        let noted = cx.lazy.subclasses.entry(*base).or_default();
+        noted.extend(of_new);
+    }
+    late.sort();
+    late
 }
 
 /// The loop of [`walk_units_program`] from its seeds, with the modules `loaded` so far.
@@ -660,4 +686,6 @@ fn units_loaded_more(cx: &mut Ctx, loaded: &[bool], new: &[bool]) {
     for m in found {
         mark(cx, m);
     }
+    let late = note_std_subclasses(cx, new);
+    super::live_types_of(cx, vec![], late);
 }
