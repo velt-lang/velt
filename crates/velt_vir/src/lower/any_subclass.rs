@@ -44,7 +44,7 @@ impl Cx<'_> {
     /// The instantiations of generic class `d` the program makes objects of that are a `base`.
     fn instances_as(&mut self, d: DefId, base: TyId) -> Vec<TyId> {
         self.note_instances_asked(d);
-        let mut found = self.boxing.class_instances.clone();
+        let mut found: Vec<TyId> = self.boxing.class_instances.all().copied().collect();
         found.retain(|&t| {
             matches!(self.kind(t), TyKind::Adt(c, _) if c == d)
                 && self.self_and_bases(t).contains(&base)

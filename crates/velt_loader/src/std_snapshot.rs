@@ -252,6 +252,7 @@ impl StdSnapshot {
         }
         let own = Source::Cache(snap.shipped_id);
         if let Some((file, size, _, entries)) = open_index(&snap.path, &cache.compiler, own) {
+            cache.cache.used_own(&snap.path);
             snap.entries = entries;
             (snap.file, snap.file_size) = (Some(Arc::new(file)), size);
         } else {
