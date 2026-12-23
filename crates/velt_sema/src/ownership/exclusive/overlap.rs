@@ -453,13 +453,13 @@ pub(super) fn share_written(
                 }
         };
         // Each other name for it, and what may write through that one.
-        let inside = inside.iter().enumerate().map(|(j, ws)| (j + first, ws));
+        let inside = inside.iter().enumerate();
         let hit = (uses.iter().enumerate())
-            .map(|(j, (direct, _))| (j, direct))
-            .chain(inside)
-            .flat_map(|(j, ws)| ws.iter().map(move |w| (j, w)))
-            .filter(|(j, w)| same(*j, w))
-            .any(|(j, w)| {
+            .map(|(j, (direct, _))| (j, direct, true))
+            .chain(inside.map(|(j, ws)| (j + first, ws, false)))
+            .flat_map(|(j, ws, checked)| ws.iter().map(move |w| (j, w, checked)))
+            .filter(|(j, w, _)| same(*j, w))
+            .any(|(j, w, checked)| {
                 let steps = p.proj.len() - w.place.proj.len();
                 let by = |d: &DefId| match runs_code::written_by(cx, col.stores, *d) {
                     Some(own) => written_on_the_way(cx, &own, inner, steps),
@@ -473,15 +473,18 @@ pub(super) fn share_written(
                 };
                 // The params the two are given to: a constructor's follow `this`.
                 let param = |k: usize| Some(k.checked_sub(first)? + usize::from(new_of.is_some()));
+                // What the call changes itself is refused beside another holder of it, where the
+                // check for that sees one (`checked`).
                 writes
-                    || kept(
-                        col,
-                        (callee, callees.as_deref()),
-                        w,
-                        [param(j), param(k)],
-                        inner,
-                        steps,
-                    )
+                    || (mode == UseMode::Borrow || !checked)
+                        && kept(
+                            col,
+                            (callee, callees.as_deref()),
+                            w,
+                            [param(j), param(k)],
+                            inner,
+                            steps,
+                        )
             });
         if !hit {
             continue;
