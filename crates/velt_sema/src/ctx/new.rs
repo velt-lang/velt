@@ -149,6 +149,7 @@ impl<'m> Ctx<'m> {
             union_written: FxHashMap::default(),
             decl_spelling: 0,
             canon_keys: FxHashMap::default(),
+            open_unions: Default::default(),
             recursive_unions: FxHashMap::default(),
             generic_recursive: FxHashMap::default(),
             recursive_union_insts: FxHashMap::default(),

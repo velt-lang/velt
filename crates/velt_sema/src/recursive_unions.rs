@@ -92,10 +92,12 @@ impl Ctx<'_> {
         let mut nothing = written_nothing(members);
         let mut again = None;
         let mut first = None;
+        let mut known = vec![];
         let (d, core, body) = loop {
             let (d, core, own) = self.new_recursive_union(a, &args, nothing);
             first.get_or_insert(d);
             self.remember_recursive(a, &args, own);
+            self.open_alias(d, std::mem::take(&mut known));
             let body = self.alias_body(a, args.clone(), span);
             if again.is_some() {
                 break (d, core, body);
@@ -106,13 +108,16 @@ impl Ctx<'_> {
                 (None, Some(f)) => Some(f),
                 (Some(n), Some(f)) => (n.join(f) != n).then(|| n.join(f)),
             };
-            match wider {
-                Some(w) => {
-                    nothing = Some(w);
-                    again = Some(self.diags.len());
-                }
-                None => break (d, core, body),
+            // `T | string` inside `type T = string | …` is `T` (`crate::open_unions`).
+            let inner = self.ty.opt_payload(body).unwrap_or(body);
+            let members = self.union_members(inner).unwrap_or_default();
+            if wider.is_none() && !self.open_union_is_alias(d, &members) {
+                break (d, core, body);
             }
+            nothing = wider.or(nothing);
+            again = Some(self.diags.len());
+            known = members;
+            self.drop_alias(d);
         };
         if let Some(n) = again {
             self.diags.truncate(n);
@@ -124,6 +129,7 @@ impl Ctx<'_> {
         if let Some(other) = self.holds_expanding(a, members) {
             let error = self.ty.error;
             self.remember_recursive(a, &args, error);
+            self.close_alias(d);
             let d = velt_common::Diagnostic::error(
                 format!("type alias `{name}` refers to itself"),
                 decl.name.span,
@@ -132,7 +138,9 @@ impl Ctx<'_> {
             self.error(d);
             return Some(self.ty.error);
         }
-        if self.adopt_members(d, core, body, nothing) {
+        let adopted = self.adopt_members(d, core, body, nothing);
+        self.close_alias(d);
+        if adopted {
             let own = match nothing {
                 Some(n) => self.ty.option_of(core, n),
                 None => core,
@@ -265,6 +273,10 @@ impl Ctx<'_> {
             _ => body,
         };
         let n = self.body_nothing(body);
+        // `type B = string | B`: the union itself.
+        if self.open_union_holds(inner, core) {
+            return false;
+        }
         let Some((found, args)) = self.union_def(inner) else {
             return false;
         };
@@ -304,7 +316,7 @@ impl Ctx<'_> {
 
     /// Does a value of type `t` hold a `core` by value (not behind a heap indirection)?
     fn inline_in(&self, t: TyId, core: TyId, depth: u32) -> bool {
-        if t == core {
+        if t == core || self.open_union_holds(t, core) {
             return true;
         }
         if depth > 16 {

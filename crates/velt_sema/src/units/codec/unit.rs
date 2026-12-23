@@ -115,7 +115,7 @@ unit_fields! {
         make_std_known,
         loads_added, unit_base, both_std_end, program_walk, copies_checked, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
-        never_call_memo,
+        never_call_memo, open_unions,
         missing_hooks,
         kept_demand,
         // What the source rewrites found, installed again by every check.

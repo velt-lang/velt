@@ -162,6 +162,7 @@ mod object_ifaces;
 mod object_view_demand;
 mod object_views;
 mod object_widen;
+mod open_unions;
 mod options;
 mod overload_adapter;
 mod overload_erasure;

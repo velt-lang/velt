@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::programs::err_src;
+use common::programs::{err_src, ok_src};
 
 /// How many times `alias` is reported as referring to itself.
 fn reported(e: &str, alias: &str) -> usize {
@@ -38,4 +38,42 @@ fn an_alias_named_by_a_member_keeps_its_own_error() {
     assert_eq!(reported(&e, "B"), 1, "{e}");
     let e = err_src("type A = number | Nope | A[]; const a: A = 1;");
     assert!(e.contains("cannot find type `Nope`"), "{e}");
+}
+
+/// Behind no indirection, such a union would hold itself by value: an error, as without the other
+/// members.
+#[test]
+fn an_alias_in_a_union_held_by_value_is_an_error() {
+    for ty in [
+        "string | (T | number)",
+        "string | [T | number]",
+        "string | { next: T | number }",
+        "string | [T | number][] | [[T | null | number]]",
+    ] {
+        let e = err_src(&format!(
+            "type T = {ty}; function main() {{ const t: T = \"a\"; }}"
+        ));
+        assert_eq!(reported(&e, "T"), 1, "{ty}: {e}");
+    }
+}
+
+/// An alias inside another union in its own body (`(T | number)[]`) keeps its members there
+/// (#5837).
+#[test]
+fn an_alias_in_a_union_of_its_own_body() {
+    for (ty, value) in [
+        ("string | (T | number)[]", "[\"s\", 1, [2, \"t\"]]"),
+        (
+            "string | { [k: string]: T | number }",
+            "{ a: \"s\", b: 1, c: { d: 2 } }",
+        ),
+        ("string | null | (T | number)[]", "[null, 1, [\"s\"]]"),
+        ("string | number | (T | string)[]", "[\"s\", 1, [\"t\"]]"),
+        ("string | ((x: T | number) => T | number)", "(x) => 1"),
+        ("string | Map<string, T | number>", "\"s\""),
+    ] {
+        ok_src(&format!(
+            "type T = {ty}; function main() {{ const t: T = {value}; console.log(typeof t); }}"
+        ));
+    }
 }
