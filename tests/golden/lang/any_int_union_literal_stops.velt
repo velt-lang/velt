@@ -1,0 +1,19 @@
+// So does one to a union of an integer type and a literal, through a cast or a setter (#5420).
+class Box {
+  got: string = "";
+  size: i32 | "auto" = "auto";
+  set wide(v: i32 | "auto") {
+    this.got += v + ";";
+  }
+}
+const b = new Box();
+const held: any = b;
+const r = held as Record<string, any>;
+r["size"] = 7;
+r["wide"] = 8;
+console.log(b.size, b.got);
+r["size"] = "auto";
+r["wide"] = "auto";
+console.log(b.size, b.got);
+r["size"] = 2.5;
+console.log(b.size);

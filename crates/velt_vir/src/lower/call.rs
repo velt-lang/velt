@@ -124,6 +124,8 @@ impl FnLower<'_, '_> {
         let f = self.cx.fn_def(def);
         let modes: Vec<PassMode> = f.params[pre.len()..].iter().map(|p| p.mode).collect();
         let (ret, throws) = self.cx.call_sig(f);
+        let lent = self.frozen_shares_lent(args, &modes);
+        let args = lent.as_deref().unwrap_or(args);
         // Frozen counted arguments and counted tables go to an instance that never counts them.
         let tables = self.table_mask(f, &modes, args, pre.len());
         let frozen = self.frozen_mask(&modes, args, pre.len()) | tables;
@@ -433,7 +435,7 @@ impl FnLower<'_, '_> {
                     let reg = self
                         .arg_reg(callee, a.ty, *mode)
                         .unwrap_or_else(|| ice("reg"));
-                    let v = self.consume_read(a);
+                    let v = self.copy_arg(a);
                     let ops = self.reg_arg(v, &reg);
                     argv.extend(ops);
                     in_reg.push(i);
@@ -447,7 +449,7 @@ impl FnLower<'_, '_> {
                     // A fresh copy the callee now owns (Owned) or only reads (Copy structs).
                     let v = match mode {
                         PassMode::Owned => self.owned_arg(a),
-                        _ => self.consume_read(a),
+                        _ => self.copy_arg(a),
                     };
                     let tmp = self.copy_to_temp(v, t);
                     if *mode == PassMode::Owned {
@@ -462,8 +464,11 @@ impl FnLower<'_, '_> {
                     argv.push(self.pending_scalar(v, a.ty, later, &mut pending));
                 }
                 (_, m) => {
-                    let v = match m {
-                        PassMode::Borrow | PassMode::BorrowMut if how != Stabilize::No => {
+                    // A `Copy` parameter's tuple that is a counted object (boxing/tuples.rs) is
+                    // lent, as an object is.
+                    let lent = *m != PassMode::Copy || self.needs_drop(a.ty);
+                    let v = match how {
+                        _ if lent && how != Stabilize::No => {
                             let share = how != Stabilize::Facts;
                             let reach = self.arg_reach(how, args, modes, i, changed);
                             let v = self.stable_borrow_in(a, &args[i + 1..], share, reach);
@@ -528,6 +533,19 @@ impl FnLower<'_, '_> {
     /// argument (or the receiver: `receiver_mut`) is borrowed mutably, so no pointer argument
     /// aliases a `noalias` one. `transfer` (the call starts a spawned task): each argument is a
     /// copy for the task (transfer.rs).
+    /// The aggregate `a` for a `Copy` parameter, which only reads it: a share of a counted tuple
+    /// in it is this scope's.
+    fn copy_arg(&mut self, a: &hir::Expr) -> Operand {
+        let v = self.consume_read(a);
+        match self.dead() || !self.needs_drop(a.ty) {
+            true => v,
+            false => {
+                let ty = self.sub(a.ty);
+                self.own_value(v, ty)
+            }
+        }
+    }
+
     pub(super) fn borrow_args(
         &mut self,
         args: &[hir::Expr],

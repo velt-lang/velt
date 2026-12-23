@@ -1,0 +1,3 @@
+find: nothing, seen 2: the first text, on the heap; the second text, on the heap
+find in what is left: the second text, on the heap, seen 2: the first text, on the heap; the second text, on the heap
+findIndex: -1, seen 1: the first text, on the heap

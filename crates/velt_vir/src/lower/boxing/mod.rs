@@ -180,6 +180,9 @@ pub(super) struct Boxing {
     /// Interfaces whose values are converted to `any` / `unknown`: their tables hold the
     /// `any` table of their concrete type (`Cx::vtable`, `make_dyn`).
     pub(super) dyn_to_any: Set<DefId>,
+    /// The instantiations, among the objects the program makes, of the generic classes code looks
+    /// for by their tables (any_subclass.rs): a class id doesn't tell the type arguments.
+    pub(super) class_instances: Sorted<TyId>,
     /// Typed proxies (#823, proxy_typed.rs): class hierarchies (by root class) and object types
     /// whose values may hold a tagged pointer to the prelude's `Proxy` object. Empty in a
     /// program that creates no proxy.
@@ -255,24 +258,32 @@ impl Boxing {
 
     pub(super) fn initial(hir: &hir::Program) -> Boxing {
         let mut recursive = recursive_objects(hir);
-        // A generic counted type (a generic interface adapter): every instance of it.
+        // A class whose dispose hook may keep `this` is counted: its drop gives the hook a
+        // reference of its own (glue/dispose_keeps.rs).
+        let mut roots = super::type_kinds::keeping_roots(hir);
+        let mut boxes = FxHashSet::default();
         for &t in &hir.counted_objects {
-            if let TyKind::Adt(d, args) = hir.types.kind(t) {
-                if args
-                    .iter()
-                    .any(|a| matches!(hir.types.kind(*a), TyKind::Param(_)))
+            match hir.types.kind(t) {
+                // One an assignment holds while its array moves it (sema's `replaced_holders`).
+                TyKind::Adt(d, _) if matches!(hir.def(*d), hir::Def::Adt(a) if a.kind == AdtKind::Class) =>
+                {
+                    roots.insert(hir_class_root(hir, *d));
+                    continue;
+                }
+                // A generic counted type (a generic interface adapter): every instance of it.
+                TyKind::Adt(d, args)
+                    if (args.iter()).any(|a| matches!(hir.types.kind(*a), TyKind::Param(_))) =>
                 {
                     recursive.insert(*d);
                 }
+                _ => {}
             }
+            boxes.insert(t);
         }
-        // A class whose dispose hook may keep `this` is counted: its drop gives the hook a
-        // reference of its own (glue/dispose_keeps.rs).
-        let roots = super::type_kinds::keeping_roots(hir);
         Boxing {
             any_call_keys: hir.any_call_names.iter().cloned().collect(),
             recursive: recursive.into(),
-            boxes: hir.counted_objects.iter().copied().collect(),
+            boxes: boxes.into_iter().collect(),
             roots: roots.into(),
             ..Boxing::default()
         }
@@ -427,6 +438,8 @@ pub(super) struct Facts {
     any_call_keys: BTreeSet<String>,
     /// Capture types of the closure environments built (transfers.rs).
     captures: FxHashSet<TyId>,
+    /// The generic classes whose instantiations are looked for (`Boxing::class_instances`).
+    instances_asked: FxHashSet<DefId>,
     /// Concrete types a vtable was built for: interface implementors and classes in a
     /// hierarchy (transfers.rs).
     vtable_types: FxHashSet<TyId>,
@@ -529,6 +542,7 @@ impl Cx<'_> {
         next.dyn_to_any
             .extend(self.facts.dyn_to_any.iter().copied());
         self.close_dyn_to_any(&mut next);
+        self.close_class_instances(&mut next);
         let dyns = self.facts.identity.iter().copied();
         let dyns: Vec<TyId> = dyns
             .filter(|t| matches!(self.kind(*t), TyKind::Dyn(..)))
@@ -741,6 +755,7 @@ impl Boxing {
             weak_object,
             dyn_types,
             dyn_to_any,
+            class_instances,
             proxy_roots,
             proxy_types,
             proxies_anywhere,

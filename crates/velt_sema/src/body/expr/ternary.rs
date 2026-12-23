@@ -63,8 +63,13 @@ impl FnCx<'_, '_> {
             s.pop_scope();
             h
         };
+        let open = exp.is_none_or(|t| self.cx.ty.has_error(t));
         let late = |e: &ast::Expr| {
-            untyped(e) || only_nothings(e) || super::nothing_slot::is_asserted_nothing(e)
+            untyped(e)
+                || only_nothings(e)
+                || super::nothing_slot::is_asserted_nothing(e)
+                // `[]` says nothing of its elements either: `c ? [] : [1]` is `c ? [1] : []`.
+                || open && only_empty_arrays(e)
         };
         // `c ? ("a" as const) : ("b" as const)`, or `c ? "a" : "b"` initializing a `const`:
         // each arm its own literal (below).
@@ -382,6 +387,16 @@ impl FnCx<'_, '_> {
         }
         let span = t.span.to(f.span);
         self.union_join(t, f, span)
+    }
+}
+
+/// Is `e` the literal `[]`, an array literal of such ones (`[[], []]`), or a conditional of such
+/// arms (`c ? [] : []`)?
+fn only_empty_arrays(e: &ast::Expr) -> bool {
+    match &super::object_builtins::strip_parens(e).kind {
+        ast::ExprKind::Cond { then, els, .. } => only_empty_arrays(then) && only_empty_arrays(els),
+        ast::ExprKind::Array(xs) => xs.iter().all(only_empty_arrays),
+        _ => false,
     }
 }
 

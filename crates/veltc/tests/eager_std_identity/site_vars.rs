@@ -34,15 +34,22 @@ const KNOWN: &[(&str, Kind)] = &[
     ),
     // The same VIR, found a round later: #5593.
     ("golden/lang/any_call_in_typed_closure.velt", Kind::Rounds),
+    // What the `async` arrow rejects with grows the set of a `Promise<number>` in a union, which
+    // no variable stands for: the check with variables finds it and hands it to one without
+    // (`FnSites::fallback`), a round later. The same VIR.
+    ("golden/lang/any_call_union_result_arg.velt", Kind::Rounds),
     // The two object types whose `next` is read through `any` are met in the other order, so
     // the arms of that read are too. The same types, tests and output (#2602).
     (
         "golden/lang/any_literal_chain.velt",
         Kind::Vir("_Ganyget_116_7b_20next_3a_20dyn_20std_2fprelude_2fdynamic_3a_3aany_3b_20step_3a_20fn_28_29_20_3d_3e_20f64_20throws_20never_20_7d"),
     ),
+    // Functions held as `any` become a type whose method returns a promise: with variables, that
+    // promise may reject with anything, without them with nothing, so the layouts come in another
+    // order (#2602; the output is the same).
     (
         "golden/lang/any_method_named_record.velt",
-        Kind::Vir("fn wrapper env"),
+        Kind::Vir("Result<void, dyn std/prelude/dynamic::any>::Ok"),
     ),
     (
         "golden/lang/ctor_value_identity.velt",
@@ -191,6 +198,22 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/fn_array_throws.velt",
         Kind::Vir("spreadAsync::{closure#4} env"),
     ),
+    // Closures in object and array arguments are `() => number`, written without `throws`, and one
+    // of them calls `reduce`, which can throw a `TypeError`: with variables only that one's type
+    // holds it; without them the others' types do too, so there are more layouts (#2602; the
+    // output is the same).
+    (
+        "golden/lang/closure_in_literal_argument.velt",
+        Kind::Vir("fns::{closure#2} env"),
+    ),
+    // An `any` cast to an interface whose generic method takes an object of arms
+    // (`match<R>(arms: Arms<T, R>)`), one of which throws: without variables, the types of some
+    // of the arms' literals are there twice, so their layouts and glue are too (#2602; the output
+    // is the same).
+    (
+        "golden/lang/any_to_iface_generic_method.velt",
+        Kind::Vir("Result<Option<string>, std/prelude/errors::TypeError>::Ok"),
+    ),
     // A class field `f: (() => Promise<i64>) | null` written without `throws`, given async
     // closures (#2438): with variables, what they reject with is solved in a second check, as
     // for `fn_type_decided_rest` above; without them it is known in the first (#2602). The VIR
@@ -201,6 +224,22 @@ const KNOWN: &[(&str, Kind)] = &[
     // closure throws is solved in one more check (#2602). One round however many such callbacks
     // there are (4 against 3 with 1, 5, 20 and 40 of them). The VIR is the same.
     ("golden/lang/any_callback_params.velt", Kind::Rounds),
+    // An `async` closure held as `any` becomes an overload set of signatures that return promises:
+    // with variables these may reject with anything, without them with nothing (#2602, as
+    // `any_method_named_record.velt`; the output is the same).
+    (
+        "golden/lang/overload_set_casts_async.velt",
+        Kind::Vir(
+            "Result<Promise<f64, dyn std/prelude/dynamic::any>, dyn std/prelude/dynamic::any>::Ok",
+        ),
+    ),
+    // `down`, a module constant holding an arrow, and the function `up` call each other: a check
+    // without variables reports that `down` depends on itself. With variables it builds, and
+    // prints what Node does (#2602).
+    (
+        "golden/lang/pattern_names_loop.velt",
+        Kind::Builds(true),
+    ),
 ];
 
 /// Where the VIR starts in what [`vir`] returns for a program that builds.

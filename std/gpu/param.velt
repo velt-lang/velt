@@ -1,0 +1,19 @@
+// velt/gpu (internal): a parameter of a `@gpu` function.
+
+import type { GpuType } from "velt/gpu/type";
+
+/** A parameter of a `@gpu` function, as the library binds or passes it. */
+export struct GpuParam {
+  /** Its name in Velt, for messages. */
+  name: string;
+  /** Its name in the text: a buffer's variable, which the library declares, or a parameter. */
+  symbol: string;
+  /** `"buffer"`: a `T[]`, in a storage buffer. `"value"`: a number or `bool`, passed in the call. */
+  kind: "buffer" | "value";
+  /** The function, or one it calls, writes to the buffer: `read_write`; otherwise `read`. */
+  written: bool;
+  /** Marked `@index`: the graphics card gives it, not the caller. */
+  index: bool;
+  /** A value's type; for a buffer, that of its elements. */
+  type: GpuType;
+}

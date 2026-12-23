@@ -88,11 +88,12 @@ impl FnLower<'_, '_> {
     /// [`key_message`](Self::key_message) shows it) to the `catch` of this function that takes
     /// it (module docs), ending the block; `false`, with nothing emitted, where none does. A
     /// `TypeError` Node raises itself whose message names a key known only when the program
-    /// runs (a proxy's `set` trap answering `false`, #3917).
+    /// runs (a proxy's `set` trap answering `false`, #3917). `made`: the string local `key` is in
+    /// where it was made for the message, dropped here.
     pub(super) fn throw_type_error_key(
         &mut self,
         before: &str,
-        key: &Operand,
+        (key, made): (&Operand, Option<vir::Local>),
         after: &str,
     ) -> bool {
         let hook = velt_common::std_hook!(key_type_error);
@@ -110,7 +111,14 @@ impl FnLower<'_, '_> {
         let fid = self.cx.func_for(h, vec![]);
         let unit = self.cx.intern(TyKind::Unit);
         let args = vec![before, key.clone(), after];
+        // The key is dropped on the error's way out.
+        self.push_scope(ScopeKind::Block);
+        if let Some(made) = made {
+            let str_ty = self.cx.intern(TyKind::Str);
+            self.own_place(Place::local(made), str_ty);
+        }
         self.finish_call(Callee::Func(fid), args, unit, Some(te));
+        self.pop_scope();
         if !self.dead() {
             self.terminate(Terminator::Unreachable);
         }

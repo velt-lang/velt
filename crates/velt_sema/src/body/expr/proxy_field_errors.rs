@@ -204,10 +204,12 @@ impl FnCx<'_, '_> {
     /// closure it is in?
     pub(crate) fn proxy_fields_off_here(&self) -> bool {
         let off_in = &self.cx.fn_sites.seeds.proxy_fields_off_in;
-        if off_in.is_empty() {
-            return false;
-        }
-        let off = |s: Option<Span>| s.is_some_and(|s| off_in.contains(&s));
+        !off_in.is_empty() && self.checked_in(off_in)
+    }
+
+    /// Is the declaration being checked, or a closure the code is in, one of `fns` (by span)?
+    pub(crate) fn checked_in(&self, fns: &rustc_hash::FxHashSet<Span>) -> bool {
+        let off = |s: Option<Span>| s.is_some_and(|s| fns.contains(&s));
         let def = self
             .cx
             .checking

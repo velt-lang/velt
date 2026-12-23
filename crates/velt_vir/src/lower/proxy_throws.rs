@@ -269,7 +269,7 @@ impl FnLower<'_, '_> {
         };
         let msg = "'set' on proxy: trap returned falsish for property '";
         let saved = std::mem::replace(&mut self.refusing, true);
-        let thrown = self.throw_type_error_key(msg, &ka, "'");
+        let thrown = self.throw_type_error_key(msg, (&ka, None), "'");
         self.refusing = saved;
         if !thrown {
             self.panic_with_key(&format!("TypeError: {msg}"), &ka, "'");

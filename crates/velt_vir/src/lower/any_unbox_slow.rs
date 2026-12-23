@@ -50,6 +50,9 @@ impl FnLower<'_, '_> {
         done: BlockId,
     ) {
         if self.unbox_outlined(from, ty) {
+            if self.cast_fail.miss.is_some() {
+                return self.any_unbox_try_miss(p, ty, out, done);
+            }
             if self.routes_type_error() {
                 return self.any_unbox_try_call(p, ty, out, done);
             }
@@ -139,6 +142,18 @@ impl FnLower<'_, '_> {
             }
         }
         self.emit_return(Some(Operand::Const(vir::Const::Bool(false), Ty::Bool)));
+    }
+
+    /// As [`Self::any_unbox_try_pass`] for a lookup's key (any_errors.rs `cast_missed`): one that
+    /// doesn't convert is not there, and its message is dropped.
+    fn any_unbox_try_miss(&mut self, p: &Place, ty: TyId, out: &Place, done: BlockId) {
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let msg = Place::local(self.temp(avt));
+        self.any_unbox_try_glue(p, ty, &msg, out, done);
+        let held = self.cast_fail.drop.take_if(|(q, _)| q == p);
+        self.cast_failed_with(msg);
+        self.cast_fail.drop = held.or(self.cast_fail.drop.take());
     }
 
     /// The call of `Glue::AnyUnboxTry` of `ty` for the `any` at `p`, its message to `msg`: the
