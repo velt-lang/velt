@@ -151,8 +151,10 @@ impl FnLower<'_, '_> {
         let elem = self.elem_ty(bty);
         // A string for a view type: the append adds an empty one, whose place the store then goes
         // to, so that the value has one use. With another on the append's path LLVM moves it into
-        // the element word by word (5% of a loop that copies strings).
-        let slot = match hdr.is_none() && matches!(self.cx.kind(elem), TyKind::Str) {
+        // the element word by word (5% of a loop that copies strings). A constant is moved so
+        // anyway, and is better stored on each path.
+        let moved = matches!(self.cx.kind(elem), TyKind::Str) && !constant_text(value);
+        let slot = match hdr.is_none() && moved {
             true => Some(Place::local(p.local)),
             false => {
                 self.store_assigned_absent(value, place, p.clone(), v.clone(), ty, shared, drops);
@@ -301,5 +303,14 @@ impl FnLower<'_, '_> {
             }
             v => v,
         }
+    }
+}
+
+/// Is `e` a string literal, or one of several (`c ? "a" : "b"`)?
+fn constant_text(e: &hir::Expr) -> bool {
+    match &e.kind {
+        hir::ExprKind::Lit(hir::Lit::Str(_)) => true,
+        hir::ExprKind::If { then, els, .. } => constant_text(then) && constant_text(els),
+        _ => false,
     }
 }
