@@ -11,9 +11,9 @@ use super::accessor_rmw::{block, stmt};
 use super::assign_paths::is_pure_value;
 use super::record::{record_parts, RecordKey};
 use super::setters::synth;
-use crate::body::places::{quiet_place, set_place_mode};
-use crate::body::{FnCx, Want};
-use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyId, UseMode};
+use crate::body::places::{is_place, quiet_place, set_place_mode};
+use crate::body::{FnCx, LocalKind, Want};
+use crate::hir::{self, Callee, ExprKind as H, Intrinsic, LocalId, TyId, UseMode};
 
 const RECORD: &str = "<any-key record>";
 const KEY: &str = "<any-key key>";
@@ -228,7 +228,19 @@ impl FnCx<'_, '_> {
             true => obj,
             false => self.any_key_record(obj, false, &mut stmts),
         };
+        // An element (`r[ks[i]]`) is found once, and read where it is: what runs code for its text
+        // takes a share first (`any_key_of`).
+        let key = unshared_place(key);
+        let mut element = None;
         let key = match quiet_place(&key) {
+            _ if is_place(&key) && through_element(&key) => {
+                let ty = key.ty;
+                let l = self.new_local(KEY, ty, false, span, LocalKind::Bind);
+                let mut at = key;
+                set_place_mode(&mut at, UseMode::Borrow);
+                element = Some((l, at));
+                self.mk(H::Local(l, UseMode::Borrow), ty, span)
+            }
             true => key,
             false => {
                 let ty = key.ty;
@@ -236,15 +248,49 @@ impl FnCx<'_, '_> {
                 self.mk(H::Local(l, UseMode::Borrow), ty, span)
             }
         };
-        if !self.has_record_method(velt_common::std_key!(record_in_keyed)) {
-            let text = self.any_property_key(key);
-            let (rest, checked) = value;
-            let text = (written, Some(text));
-            let call = self.record_call_text(obj, method, text, rest, checked, span);
-            self.pop_scope();
-            let ty = call.ty;
-            return self.mk(H::Block(block(stmts, Some(call), span)), ty, span);
+        let call = match self.has_record_method(velt_common::std_key!(record_in_keyed)) {
+            true => {
+                let call = self.any_key_call(obj, method, (written, key), value, span);
+                self.bound_to(element, call)
+            }
+            false => {
+                let text = self.any_property_key(key);
+                let text = (written, Some(self.bound_to(element, text)));
+                self.record_call_text(obj, method, text, value.0, value.1, span)
+            }
+        };
+        self.pop_scope();
+        // No scope of its own where nothing is bound: the key's text is freed with the statement,
+        // after `r[k]!` tested the entry.
+        if stmts.is_empty() {
+            return call;
         }
+        let ty = call.ty;
+        self.mk(H::Block(block(stmts, Some(call), span)), ty, span)
+    }
+
+    /// `body` with the variable of `element` naming the place there.
+    fn bound_to(&mut self, element: Option<(LocalId, hir::Expr)>, body: hir::Expr) -> hir::Expr {
+        let Some((l, at)) = element else {
+            return body;
+        };
+        let (ty, span) = (body.ty, body.span);
+        let pat = self.pat(hir::PatKind::Binding(l, UseMode::Borrow), at.ty, span);
+        let (scrutinee, guard) = (Box::new(at), None);
+        let arms = vec![hir::Arm { pat, guard, body }];
+        self.mk(H::Match { scrutinee, arms }, ty, span)
+    }
+
+    /// The calls of [`Self::any_key_split`], of a record and a key that are places, in a program
+    /// whose records take symbols.
+    fn any_key_call(
+        &mut self,
+        obj: hir::Expr,
+        method: &str,
+        (written, key): (RecordKey<'_>, hir::Expr),
+        value: (&[ast::Expr], Option<hir::Expr>),
+        span: Span,
+    ) -> hir::Expr {
         let test = self.holds_string(&key);
         let str_ = self.cx.ty.str_;
         let mut place = key.clone();
@@ -258,10 +304,7 @@ impl FnCx<'_, '_> {
             let name = RecordKey::Index(name);
             cx.record_call_at(obj, method, name, rest, checked, span)
         });
-        let call = self.pick(test, then, els);
-        self.pop_scope();
-        let ty = call.ty;
-        self.mk(H::Block(block(stmts, Some(call), span)), ty, span)
+        self.pick(test, then, els)
     }
 
     /// The record `obj` held for the statement in [`RECORD`], or itself where it stays the same
@@ -298,6 +341,27 @@ impl FnCx<'_, '_> {
         let h = self.share_if_place(h);
         self.bind_temp(KEY, h, stmts);
         named(KEY, k.span)
+    }
+}
+
+/// The place `e` is a share of, else `e`.
+fn unshared_place(e: hir::Expr) -> hir::Expr {
+    match e.kind {
+        H::Call {
+            callee: Callee::Intrinsic(Intrinsic::Share),
+            mut args,
+        } if args.len() == 1 && is_place(&args[0]) => args.remove(0),
+        kind => hir::Expr { kind, ..e },
+    }
+}
+
+/// Does the place `e` go through an element (`xs[i]`, `xs[i].f`), which is looked up at each read?
+fn through_element(e: &hir::Expr) -> bool {
+    match &e.kind {
+        H::Index { .. } => true,
+        H::Field { base, .. } | H::UnwrapSome(base, _) | H::Downcast(base) => through_element(base),
+        H::UnwrapVariant { expr: base, .. } => through_element(base),
+        _ => false,
     }
 }
 
