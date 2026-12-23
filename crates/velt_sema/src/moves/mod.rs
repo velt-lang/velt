@@ -85,6 +85,9 @@ struct Moves<'a> {
     own_captures: FxHashSet<LocalId>,
     /// The open `try` bodies and handlers (innermost last), see [`tries`].
     tries: Vec<tries::TryFrame>,
+    /// The operands taken so far of the calls and literals being evaluated in a `try`, each with
+    /// how many were open: moved in `st` only once all operands are evaluated ([`expr`]).
+    taken: Vec<(usize, LocalId, state::Path, Span)>,
     /// Per local: a `const` that closures in its initializer capture before it is assigned
     /// (`body::late_consts`; they check that it is assigned when they read it).
     late: Vec<bool>,
