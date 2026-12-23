@@ -1,0 +1,30 @@
+// A `catch` that can't take what a function called through `any` throws is named at compile time,
+// with what stood in the way (#5629): here a `throws` that names a type an `any` can't be told
+// from. The program compiles, and prints what it can.
+function check(x: number): number {
+  if (x < 0) {
+    throw new RangeError("neg " + x);
+  }
+  return x;
+}
+
+const table: any = { check };
+
+enum Code {
+  A,
+  B,
+}
+
+function via(x: number): number throws Code {
+  if (x > 10) {
+    throw Code.B;
+  }
+  return table.check(x) as number;
+}
+
+try {
+  console.log(via(1));
+  via(11);
+} catch (e) {
+  console.log("caught", e);
+}

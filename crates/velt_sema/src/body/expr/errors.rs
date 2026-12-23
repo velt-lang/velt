@@ -129,6 +129,9 @@ impl FnCx<'_, '_> {
             let caught = &mut self.cx.unit_sums.caught;
             caught.entry(d).or_default().extend(srcs.iter().cloned());
         }
+        if !self.cx.scopes[self.module].is_std {
+            self.cx.catch_spans.insert(span);
+        }
         let ety = self.catch_type(srcs.clone(), span);
         let calls = (calls_any, widens, json);
         let ety = self.not_fn_catch_type(ety, calls, pat, blk, &srcs, span);

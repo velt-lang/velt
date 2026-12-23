@@ -89,6 +89,7 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
         super::conventions::check_group(cx, g);
     }
     let mut checks = std::mem::take(&mut cx.throw_checks);
+    cx.note_catches(&checks);
     checks.append(&mut cx.object_impls.throw_checks);
     for c in checks {
         observed(cx, &c, &mut late);
