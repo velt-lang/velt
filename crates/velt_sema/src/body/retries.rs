@@ -1,0 +1,121 @@
+//! The checks after one that ended with errors, which read some expressions otherwise: array
+//! literals that keep their literal types (`super`), calls of type guards, and `f32`s beside numbers
+//! (`body/number_reads.rs`). A program whose first check is clean is not checked again.
+//!
+//! Nothing that compiled when each `f32` beside a number kept its type may be refused, and what
+//! that takes must not reach further than it has to: an `f32` that becomes a number elsewhere
+//! prints other digits. So the checks go from the least to the most, each while errors are left:
+//! 1. with the literal types the errors ask for, and with the `f32`s read as numbers that they
+//!    ask for or come from;
+//! 2. with the `f32`s kept in the places whose values reach an error that is left ([`flow`]);
+//! 3. the same along the names of members;
+//! 4. for a value that reaches an error in a way the walk does not see: with every `f32` of the
+//!    program kept, and each one joined with a number read as one; then without the reads, which
+//!    is how a program was checked before there were any.
+
+use velt_common::Span;
+
+use super::super::number_reads::{self, keeps_f32s, ALL_KEEP_F32S};
+use super::Kept;
+use crate::ctx::Ctx;
+use flow::{sources, Reach};
+
+#[path = "number_flow.rs"]
+mod flow;
+
+/// The step after the last check made (module docs).
+#[derive(Clone, Copy, Default)]
+enum Step {
+    #[default]
+    Asked,
+    Flow(Reach),
+    All,
+    AllAlone,
+    Done,
+}
+
+#[derive(Default)]
+pub(crate) struct Retries {
+    step: Step,
+    /// What the first check's errors ask for.
+    asked: Kept,
+    numbers: Vec<Span>,
+    /// The `f32`s joined with numbers that no error comes from.
+    joined: Vec<Span>,
+    /// The places that keep their `f32`s.
+    places: Vec<Span>,
+}
+
+impl Retries {
+    /// The check to make after the one that ended in `cx`, with errors: its name, and what it
+    /// assumes.
+    pub(crate) fn next(&mut self, cx: &mut Ctx) -> Option<(&'static str, Kept)> {
+        loop {
+            match self.step {
+                Step::Asked => {
+                    self.step = Step::Flow(Reach::Variables);
+                    self.asked = super::asked(cx);
+                    self.numbers = number_reads::found(cx);
+                    self.joined = number_reads::joined(cx);
+                    let more = sources(cx, &errors(cx), &self.joined, Reach::Members);
+                    self.joined.retain(|s| !more.contains(s));
+                    self.numbers.extend(more);
+                    let asked = !self.asked.literals.is_empty() || !self.asked.guards.is_empty();
+                    if asked || !self.numbers.is_empty() {
+                        return Some(("round: kept literals", self.kept(&[])));
+                    }
+                }
+                Step::Flow(reach) => {
+                    self.step = match reach {
+                        Reach::Variables => Step::Flow(Reach::Members),
+                        Reach::Members => Step::All,
+                    };
+                    let more = sources(cx, &errors(cx), &number_reads::places(cx), reach);
+                    if !more.is_empty() {
+                        self.places.extend(more);
+                        let places: Vec<Span> =
+                            self.places.iter().map(|&s| keeps_f32s(s)).collect();
+                        return Some(("round: kept f32s", self.kept(&places)));
+                    }
+                }
+                Step::All => {
+                    self.step = Step::Done;
+                    let joined = !self.joined.is_empty();
+                    self.numbers.append(&mut self.joined);
+                    if self.places.is_empty() && number_reads::places(cx).is_empty() {
+                        return joined.then(|| ("round: kept literals", self.kept(&[])));
+                    }
+                    if !self.numbers.is_empty() {
+                        self.step = Step::AllAlone;
+                    }
+                    return Some(("round: every f32 kept", self.kept(&[ALL_KEEP_F32S])));
+                }
+                Step::AllAlone => {
+                    self.step = Step::Done;
+                    self.numbers.clear();
+                    return Some(("round: every f32 kept", self.kept(&[ALL_KEEP_F32S])));
+                }
+                Step::Done => return None,
+            }
+        }
+    }
+
+    fn kept(&self, places: &[Span]) -> Kept {
+        let others = self.numbers.iter().chain(places);
+        let mut kept = self.asked.clone();
+        for &at in others {
+            if !kept.literals.iter().any(|(s, _)| *s == at) {
+                kept.literals.push((at, vec![]));
+            }
+        }
+        kept
+    }
+}
+
+/// Where the errors of the check that ended in `cx` are.
+fn errors(cx: &Ctx) -> Vec<Span> {
+    let errors = cx.diags.iter().filter(|d| d.is_error());
+    errors
+        .filter_map(|d| Some(d.labels.first()?.span))
+        .collect()
+}
