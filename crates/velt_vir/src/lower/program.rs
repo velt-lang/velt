@@ -92,6 +92,7 @@ impl<'h> Cx<'h> {
             statics_table: None,
             cycle_descs: Default::default(),
             cycle_table: None,
+            cycle_blocks: Default::default(),
             value_ids: FxHashMap::default(),
             reassigned_slots: None,
             assigned_fields: None,

@@ -4,7 +4,9 @@
 //
 // Trace glue reports a child with the child's trace glue (rt_abi.md "Weak references"), so the
 // collector finds a child's descriptor here, by that address, and a child whose glue has no entry
-// is not of a cycle-capable type: the collector leaves it out of its graph. The table is the
+// is not of a cycle-capable type: the collector leaves it out of its graph. The glue of a counted
+// block that is no object of a tracked class (a shared array, an object of an object type) has the
+// word `BLOCK` for a descriptor: the collector looks through it (cycles_blocks.velt). The table is the
 // program's, copied and sorted once before the first collection (cycles.velt `cycleTableSet`: lowering emits
 // it as read-only data in no order of addresses), and read with no lock.
 //
@@ -21,6 +23,9 @@ export const D_DROP: usize = 16;
 export const D_FREE: usize = 24;
 /** Not 0: an object may hold references its trace glue does not report (a function's captures). */
 export const D_HIDES: usize = 32;
+
+/** What the table has for a block to look through, in place of a descriptor's address. */
+export const BLOCK: usize = 1;
 
 /** The table's address, and its entries (pairs of words: trace glue, descriptor). */
 const TABLE = new Atomic<u64>(0);
@@ -59,7 +64,7 @@ export function setTable(src: usize, n: usize): void {
   }
 }
 
-/** The descriptor of objects whose trace glue is `t`; 0 when `t` is no cycle-capable type's. */
+/** The descriptor of objects whose trace glue is `t`, or `BLOCK`; 0: no cycle-capable type's. */
 export function descOf(t: usize): usize {
   const at = TABLE.load() as usize;
   if (at === 0 || t === 0) {

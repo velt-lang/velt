@@ -11,10 +11,9 @@
 // A dispose may change the graph: rewire the garbage, attach new objects to it, or store or move a
 // member where the program still reaches it. So after the disposes the references are counted
 // again, as they are then: garbage they added joins the rest (its disposes run too), and a member
-// that is no longer garbage (resurrection) stops the program. A block the collector doesn't follow
-// (an array two references lead to, a closure's environment) counts as a reference from outside,
-// so where a dispose put a member into one that the garbage holds, whether the program reaches it
-// can't be told: such members stay allocated, disposed of once.
+// that is no longer garbage (resurrection) stops the program. But a dispose may hand
+// an array of its object on to a live one, and what a closure captures the collector can't see: where
+// the garbage holds a block with members in it, those found live stay allocated, disposed of once.
 
 import { addressCall3, addressCallWord, fnAddress, noInline } from "velt/lang/intrinsics";
 import {
@@ -31,7 +30,16 @@ import {
   vset,
   vtruncate,
 } from "./weak_mem";
-import { D_DISPOSE, D_DROP, D_FREE, D_HIDES, D_TRACE, descOf } from "./cycles_table";
+import { BLOCK, D_DISPOSE, D_DROP, D_FREE, D_HIDES, D_TRACE, descOf } from "./cycles_table";
+import {
+  OUTSIDE,
+  blockAdd,
+  blockAt,
+  blockCount,
+  blocksDrop,
+  blocksLeft,
+  blocksNew,
+} from "./cycles_blocks";
 import * as ts from "./cycles_roots";
 
 /** Collections run and objects they freed, on every thread (`VELT_RC_STATS`, tests). */
@@ -53,16 +61,19 @@ const LIVE: usize = 0xffff_ffff_ffff_ffff;
 const DEAD: usize = 0xffff_ffff_ffff_fffe;
 
 // A collection's state, passed to trace glue as its context: the set, the mode, the stack of
-// live slots to trace, and the objects in no set it added.
+// slots to trace (the live ones; while subtracting, blocks met), and the objects in no set it
+// added.
 const C_SET: usize = 0;
 const C_MODE: usize = 8;
 const C_STACK: usize = 16;
 const C_ADDED: usize = 24;
 /** The objects the set held when it was last counted again (`recount`; 0: never). */
 const C_HELD: usize = 32;
-/** A block the garbage holds, no object of the set, refers to objects of the set (`inBlock`). */
+/** A block the garbage holds refers to objects of the set (`inBlock`). */
 const C_BLOCK: usize = 40;
-const C: usize = 48;
+/** The blocks the counting looked through (cycles_blocks.velt; 0: none), while `findLive` runs. */
+const C_BLOCKS: usize = 48;
+const C: usize = 56;
 const SUBTRACT: usize = 0;
 const MARK: usize = 1;
 
@@ -82,6 +93,10 @@ function visit(ctx: u64, child: u64, t: u64): void {
   }
   const c = ctx as usize;
   const o = child as usize;
+  if (d === BLOCK) {
+    visitBlock(c, o, t as usize);
+    return;
+  }
   const set = ld(c + C_SET);
   const s = ts.slotOfObject(o);
   if (s === 0) {
@@ -106,6 +121,47 @@ function visit(ctx: u64, child: u64, t: u64): void {
   } else if (r !== LIVE) {
     st(s + ts.S_REFS, LIVE);
     st(c + C_STACK, vpush(ld(c + C_STACK), s));
+  }
+}
+
+/**
+ * `visit` of a block that is no object of a tracked class: what it holds counts as references from
+ * inside once each of its own references is one. One with other marks or an immortal count is left
+ * out, so what it holds stays referenced from outside.
+ */
+function visitBlock(c: usize, o: usize, t: usize): void {
+  let b = ld(c + C_BLOCKS);
+  if (ld(c + C_MODE) === MARK) {
+    const e = b === 0 ? 0 : blockAt(b, o);
+    if (e !== 0 && ld(e + ts.S_REFS) !== LIVE) {
+      st(e + ts.S_REFS, LIVE);
+      st(c + C_STACK, vpush(ld(c + C_STACK), e));
+    }
+    return;
+  }
+  let e = b === 0 ? 0 : blockAt(b, o);
+  if (e === 0) {
+    const k = blockCount(o);
+    if (k === OUTSIDE) {
+      return;
+    }
+    if (b === 0) {
+      b = blocksNew();
+      st(c + C_BLOCKS, b);
+    }
+    e = blockAdd(b, o, t, k);
+    st(c + C_STACK, vpush(ld(c + C_STACK), e));
+  }
+  const r = ld(e + ts.S_REFS);
+  if (r !== 0) {
+    st(e + ts.S_REFS, r - 1);
+  }
+}
+
+/** Traces the slots on the stack, and those that puts there. */
+function traceStack(c: usize): void {
+  while (vlen(ld(c + C_STACK)) !== 0) {
+    trace(c, vecPop(c + C_STACK));
   }
 }
 
@@ -151,6 +207,7 @@ function run(set: usize, compacted: usize): usize {
   st(c + C_STACK, 0);
   st(c + C_ADDED, 0);
   st(c + C_HELD, 0);
+  st(c + C_BLOCKS, 0);
   findLive(c, set);
   // The rest is cyclic garbage.
   let dead = gather(set, 0);
@@ -186,7 +243,7 @@ function run(set: usize, compacted: usize): usize {
  */
 function findLive(c: usize, set: usize): void {
   // 1. Less the references from other objects of the set; an object in no set that it reaches
-  // joins it (`visit`, at the set's end) and is traced in its turn.
+  // joins it (`visit`, at the set's end) and is traced in its turn, and so is a block.
   st(c + C_MODE, SUBTRACT);
   let ch = ld(set + ts.TS_FIRST);
   let s = ch === 0 ? 0 : ch + ts.CH_SLOTS;
@@ -195,6 +252,7 @@ function findLive(c: usize, set: usize): void {
     let lim = ts.limitOf(ch, ld(set + ts.TS_END));
     while (s !== lim) {
       trace(c, s);
+      traceStack(c);
       s += ts.SLOT;
       if (s === lim) {
         lim = ts.limitOf(ch, ld(set + ts.TS_END));
@@ -219,9 +277,15 @@ function findLive(c: usize, set: usize): void {
     }
     ch = lim === end ? 0 : ld(ch + ts.CH_NEXT);
   }
+  const blocks = ld(c + C_BLOCKS);
+  if (blocks !== 0) {
+    stack = blocksLeft(blocks, LIVE, stack);
+  }
   st(c + C_STACK, stack);
-  while (vlen(ld(c + C_STACK)) !== 0) {
-    trace(c, vecPop(c + C_STACK));
+  traceStack(c);
+  if (blocks !== 0) {
+    blocksDrop(blocks);
+    st(c + C_BLOCKS, 0);
   }
 }
 
@@ -336,7 +400,7 @@ function inBlock(c: usize, dead: usize, n: usize): bool {
     if (t !== 0) {
       // SAFETY: the object's trace glue; every member is alive.
       unsafe {
-        addressCall3(t, vat(dead, j * 2), fnAddress(visitBlock), c);
+        addressCall3(t, vat(dead, j * 2), fnAddress(seekBlock), c);
       }
     }
   }
@@ -344,22 +408,22 @@ function inBlock(c: usize, dead: usize, n: usize): bool {
 }
 
 /** `inBlock`'s visit of what a member refers to: a block is looked into. */
-function visitBlock(ctx: u64, child: u64, t: u64): void {
-  if (child !== 0 && t !== 0 && descOf(t as usize) === 0) {
+function seekBlock(ctx: u64, child: u64, t: u64): void {
+  if (child !== 0 && t !== 0 && descOf(t as usize) <= BLOCK) {
     // SAFETY: a block's own trace glue, called with it.
     unsafe {
-      addressCall3(t as usize, child as usize, fnAddress(visitInBlock), ctx as usize);
+      addressCall3(t as usize, child as usize, fnAddress(seekInBlock), ctx as usize);
     }
   }
 }
 
 /** `inBlock`'s visit of what a block refers to. */
-function visitInBlock(ctx: u64, child: u64, t: u64): void {
+function seekInBlock(ctx: u64, child: u64, t: u64): void {
   if (child === 0 || t === 0) {
     return;
   }
   const c = ctx as usize;
-  if (descOf(t as usize) === 0) {
+  if (descOf(t as usize) <= BLOCK) {
     st(c + C_BLOCK, 1);
     return;
   }

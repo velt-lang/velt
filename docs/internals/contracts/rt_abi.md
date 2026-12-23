@@ -277,8 +277,10 @@ slot is four words: object, descriptor, a count used by collections, and the set
 word for `T`'s address, which std sets before it hands out a number, and again when it replaces
 a full `T` by a larger copy (the old one stays allocated).
 The collector finds a child's descriptor by its trace glue in the program's table
-(`cycleTableSet(at, n, slots)`: `n` pairs `(trace, descriptor)` sorted by trace; `slots`: the
-program's word for `T`). A descriptor is five
+(`cycleTableSet(at, n, slots)`: `n` pairs `(trace, descriptor)`, which the first collection copies
+and sorts by trace; `slots`: the program's word for `T`); the word 1 for a descriptor is a counted
+block of no class (a shared array, an object of an object type), which has no slot and which a
+collection looks through. A descriptor is five
 words: trace glue, dispose glue (0: the class has no `[Symbol.dispose]()`), field drop glue, free
 glue (the last three take the object as one 64-bit word), and 1 where an object may hold
 references its trace glue does not report (a function's captures, an `any`), else 0. Not tracked,

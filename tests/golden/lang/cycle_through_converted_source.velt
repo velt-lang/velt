@@ -1,0 +1,35 @@
+// check: no leaks
+// An object converted from `any` keeps the object it was converted from (#5360), so a source that
+// holds the converted object is a cycle: the collector frees it (#3119). The count of disposes
+// shows it on targets without a leak check too. Node runs no dispose at a collection: there is no
+// Node twin.
+type Part = { a: number };
+
+let gone = 0;
+
+class Source {
+  a = 1;
+  b = 2;
+  back: Part | null = null;
+  [Symbol.dispose](): void {
+    gone++;
+  }
+}
+
+function pass(v: any): any {
+  return v;
+}
+
+function ring(): number {
+  const s = new Source();
+  s.back = pass(s) as Part;
+  return s.back!.a;
+}
+
+function main() {
+  let sum = 0;
+  for (let i = 0; i < 5000; i++) {
+    sum += ring();
+  }
+  console.log(sum, gone >= 4000);
+}

@@ -1,0 +1,153 @@
+// velt/lang/hooks (internal): the counted blocks a collection of the cycle collector looks through
+// (cycles_collect.velt; docs/internals/design/cycles.md "Blocks"): shared arrays and objects of
+// object types. They are of no tracked class: no slot word, no set, no descriptor, only an entry
+// in the program's table that says so (`BLOCK`, cycles_table.velt). Trace glue reports each with
+// its own trace glue, which is all a collection needs to count what it holds.
+//
+// A collection keeps them in a table of its own, by address, made when it reaches the first one and
+// freed at its end. An entry is a slot like a tracked object's (`S_OBJ`, `S_DESC`, `S_REFS`), its
+// descriptor being its own last word, the trace glue, so the collection traces both the same way.
+// Entries never move: they are in chunks, and the table holds their addresses.
+//
+// A block is never freed by the collection. The garbage objects that hold it release it as their
+// fields drop, and its last release frees it.
+
+import {
+  RC_COUNT,
+  RC_FROZEN,
+  RC_GATED,
+  RC_IMMORTAL,
+  RC_WEAK,
+  alloc,
+  free,
+  ld,
+  ld64,
+  slotOf,
+  st,
+  vpush,
+} from "./weak_mem";
+import { SLOT, S_DESC, S_OBJ, S_REFS } from "./cycles_roots";
+
+/** An entry's last word, its trace glue: where a tracked object's slot has its set. */
+const S_TRACE: usize = 24;
+
+/** The table: buckets (a power of two of them), entries, the last chunk and its used entries. */
+const B_AT: usize = 0;
+const B_CAP: usize = 8;
+const B_N: usize = 16;
+const B_CHUNK: usize = 24;
+const B_USED: usize = 32;
+const B: usize = 40;
+
+/** A chunk: the chunk before it, then its entries. */
+const PER_CHUNK: usize = 127;
+const CHUNK: usize = 8 + 127 * 32;
+const FIRST_CAP: usize = 64;
+
+/** A count that no internal reference brings to 0 (referenced from outside). */
+export const OUTSIDE: usize = 0x7fff_ffff_ffff_ffff;
+
+/** Block `o`'s count, or `OUTSIDE` for a word with a mark or an immortal one. */
+export function blockCount(o: usize): usize {
+  const w = ld64(o - 8);
+  const marks = (w & (RC_WEAK | RC_GATED | RC_FROZEN)) !== 0;
+  const k = w & RC_COUNT;
+  return marks || k >= RC_IMMORTAL ? OUTSIDE : (k as usize);
+}
+
+/** A new, empty table. */
+export function blocksNew(): usize {
+  const b = alloc(B);
+  st(b + B_AT, alloc(FIRST_CAP * 8));
+  st(b + B_CAP, FIRST_CAP);
+  st(b + B_N, 0);
+  st(b + B_CHUNK, 0);
+  st(b + B_USED, PER_CHUNK);
+  return b;
+}
+
+/** Frees table `b`; the blocks stay. */
+export function blocksDrop(b: usize): void {
+  let ch = ld(b + B_CHUNK);
+  while (ch !== 0) {
+    const before = ld(ch);
+    free(ch);
+    ch = before;
+  }
+  free(ld(b + B_AT));
+  free(b);
+}
+
+/** The bucket of `at` (of `cap`) that holds block `o`, or the empty one it goes to. */
+function bucketOf(at: usize, cap: usize, o: usize): usize {
+  let i = slotOf(o, cap);
+  while (true) {
+    const e = ld(at + i * 8);
+    if (e === 0 || ld(e + S_OBJ) === o) {
+      return at + i * 8;
+    }
+    i = (i + 1) & (cap - 1);
+  }
+}
+
+function grow(b: usize): void {
+  const cap = ld(b + B_CAP);
+  const old = ld(b + B_AT);
+  const at = alloc(cap * 16);
+  for (let i: usize = 0; i < cap; i++) {
+    const e = ld(old + i * 8);
+    if (e !== 0) {
+      st(bucketOf(at, cap * 2, ld(e + S_OBJ)), e);
+    }
+  }
+  free(old);
+  st(b + B_AT, at);
+  st(b + B_CAP, cap * 2);
+}
+
+/** The entry of block `o`, or 0. */
+export function blockAt(b: usize, o: usize): usize {
+  return ld(bucketOf(ld(b + B_AT), ld(b + B_CAP), o));
+}
+
+/** Adds block `o`, which is not in the table, with trace glue `t` and `refs` references. */
+export function blockAdd(b: usize, o: usize, t: usize, refs: usize): usize {
+  if ((ld(b + B_N) + 1) * 2 > ld(b + B_CAP)) {
+    grow(b);
+  }
+  let used = ld(b + B_USED);
+  if (used === PER_CHUNK) {
+    const ch = alloc(CHUNK);
+    st(ch, ld(b + B_CHUNK));
+    st(b + B_CHUNK, ch);
+    used = 0;
+  }
+  const e = ld(b + B_CHUNK) + 8 + used * SLOT;
+  st(b + B_USED, used + 1);
+  st(b + B_N, ld(b + B_N) + 1);
+  st(e + S_OBJ, o);
+  st(e + S_DESC, e + S_TRACE);
+  st(e + S_REFS, refs);
+  st(e + S_TRACE, t);
+  st(bucketOf(ld(b + B_AT), ld(b + B_CAP), o), e);
+  return e;
+}
+
+/** The entries of `b` still referenced from outside (`S_REFS`), marked `mark`, onto `stack`. */
+export function blocksLeft(b: usize, mark: usize, stack: usize): usize {
+  let out = stack;
+  let end = ld(b + B_USED);
+  let ch = ld(b + B_CHUNK);
+  while (ch !== 0) {
+    for (let i: usize = 0; i < end; i++) {
+      const e = ch + 8 + i * SLOT;
+      if (ld(e + S_REFS) !== 0) {
+        st(e + S_REFS, mark);
+        out = vpush(out, e);
+      }
+    }
+    end = PER_CHUNK;
+    ch = ld(ch);
+  }
+  return out;
+}

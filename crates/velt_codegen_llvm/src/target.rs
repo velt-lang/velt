@@ -239,6 +239,9 @@ impl Target {
     /// Whether an optimized object gets a section per function (clang's `-ffunction-sections`):
     /// on Linux, where the release link puts the functions a program runs to start and idle first
     /// (velt_link `startup_order`), which it can do only with a section of each function's own.
+    /// Not on Windows, whose release link folds the identical functions that have one (`/OPT:ICF`):
+    /// the cycle collector tells the types of objects apart by the addresses of their trace glue
+    /// (velt_vir `glue/cycle_desc.rs`), and two types' may be the same code.
     pub fn function_sections(&self) -> bool {
         self.os == Os::Linux
     }

@@ -167,6 +167,7 @@ impl Cx<'_> {
         };
         if counted {
             w.found(t);
+            self.extra_source_refs(b, t, w);
             // A typed proxy (#823) is its `Proxy` object, which the trace glue visits instead.
             let proxy = b.unwrap_or(&self.boxing).proxy_class.get();
             if let Some(d) = proxy.filter(|_| self.proxiable_in(b.unwrap_or(&self.boxing), t)) {
@@ -232,6 +233,7 @@ impl Cx<'_> {
                         self.walk_refs(b, f, w);
                     }
                 }
+                self.extra_source_refs(b, t, w);
             }
             TyKind::Adt(..) | TyKind::Tuple(_) | TyKind::Result(..) => {
                 for p in self.part_types(t) {
@@ -239,6 +241,23 @@ impl Cx<'_> {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// For std's `ExtraKeys` as `t`: the counted types of the objects the pointer to one may lead
+    /// to instead (extra_tags.rs), which the trace glue visits as such.
+    fn extra_source_refs(&mut self, b: Option<&Boxing>, t: TyId, w: &mut RefsWalk) {
+        if !self.is_extra_keys(t) {
+            return;
+        }
+        for (_, s) in self.extra_tags() {
+            let counted = match b {
+                Some(b) => self.counted_in(b, s),
+                None => self.counted(s),
+            };
+            if counted {
+                w.found(s);
+            }
         }
     }
 
