@@ -51,16 +51,17 @@ impl FnCx<'_, '_> {
         });
         let after_write = self.narrow_state();
         self.restore_narrowing(&before);
-        let (keep, kept) = self.ending_in(&keeps, |s| {
-            // A constructor's field is assigned either way: its slot holds what it keeps.
-            match s.ctor_target(target.span) {
-                true => vec![stmt(
-                    hir::StmtKind::Expr(s.assign(None, target, target, span)),
-                    span,
-                )],
-                false => vec![],
+        // A constructor's field is assigned either way: its slot holds what it keeps.
+        let keep = match self.ctor_target(target.span) {
+            true => {
+                let same = self.assign(None, target, target, span);
+                // It is what it was.
+                self.restore_narrowing(&before);
+                vec![stmt(hir::StmtKind::Expr(same), span)]
             }
-        });
+            false => vec![],
+        };
+        let ((), kept) = self.ending_in(&keeps, |_| ());
         // What was known before the assignment holds where `a` is kept.
         let known: Vec<Fact> = written.iter().filter_map(|f| self.known_fact(f)).collect();
         self.meet_narrowing(&after_write);
