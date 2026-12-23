@@ -144,6 +144,16 @@ export {
   recordViewSet,
   recordViewSync,
 } from "velt/lang/intrinsics/record_view";
+export {
+  recordShapeKey,
+  recordShapeKeyStr,
+  recordShapeLen,
+  recordShapeTag,
+  recordShapedClear,
+  recordShapedIs,
+  recordShapedOf,
+  recordShapedPut,
+} from "velt/lang/intrinsics/record_shaped";
 export { frameAddress } from "velt/lang/intrinsics/stack";
 export { symbolAddress, symbolAt, symbolRegistry, symbolStatic } from "velt/lang/intrinsics/symbol";
 export {

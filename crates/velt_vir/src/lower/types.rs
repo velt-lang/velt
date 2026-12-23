@@ -17,10 +17,11 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use velt_sema::hir::{self, AdtKind, DefId, FloatTy, IntTy, Nothing, TyId, TyKind};
+use velt_sema::hir::{self, AdtKind, DefId, Nothing, TyId, TyKind};
 
+use super::scalar_ty::scalar_ty;
 use super::{ice, Cx};
-use crate::vir::{Ty, STR_AGG};
+use crate::vir::Ty;
 
 impl<'h> Cx<'h> {
     /// Errors for `nothing_clashes`, one per function.
@@ -471,21 +472,15 @@ impl<'h> Cx<'h> {
     /// an option of such a type to `Bool`.
     pub(super) fn ty(&mut self, t: TyId) -> Ty {
         let t = self.ph_rep(t);
+        if let Some(ty) = scalar_ty(self.raw_kind(t)) {
+            return ty;
+        }
         match self.kind(t) {
-            TyKind::Int(i) => int_ty(i),
-            TyKind::Float(FloatTy::F32) => Ty::F32,
-            TyKind::Float(FloatTy::F64) => Ty::F64,
-            // A storage float is its bit pattern (#2049, `half.rs`).
-            TyKind::Float(FloatTy::F16 | FloatTy::BF16) => Ty::U16,
-            TyKind::Bool => Ty::Bool,
-            TyKind::Str => Ty::Agg(STR_AGG),
             // The address of a symbol record (rt_abi.md "Symbols"), never null.
             TyKind::Symbol => Ty::Ptr,
             // A C pointer (#3094), never `NULL`: `Ptr<T> | null` is the same word, 0 for `null`.
             TyKind::Ptr(_) => Ty::Ptr,
             TyKind::Simd(_) => Ty::V128,
-            // Literal types are zero-sized: the type is the value.
-            TyKind::Unit | TyKind::Never | TyKind::Literal(_) => Ty::Unit,
             _ if self.boxed(t) => Ty::Ptr,
             TyKind::Adt(d, _) => match self.hir.def(d) {
                 hir::Def::Adt(a) if a.kind == AdtKind::Class => Ty::Ptr,
@@ -559,6 +554,10 @@ impl<'h> Cx<'h> {
                     // (`order_slot`).
                     if self.per_object(d) && a.kind != AdtKind::Class {
                         tys.push(self.intern(TyKind::Int(hir::IntTy::U64)));
+                    }
+                    // Then the keys its type lacks, when it keeps them (extra_keys.rs).
+                    if let Some(e) = self.extras_part(t) {
+                        tys.push(e);
                     }
                     tys
                 }
@@ -754,19 +753,6 @@ impl<'h> Cx<'h> {
 
     pub(super) fn str_ty(&mut self) -> TyId {
         self.intern(TyKind::Str)
-    }
-}
-
-pub(super) fn int_ty(i: IntTy) -> Ty {
-    match i {
-        IntTy::I8 => Ty::I8,
-        IntTy::I16 => Ty::I16,
-        IntTy::I32 => Ty::I32,
-        IntTy::I64 | IntTy::ISize => Ty::I64,
-        IntTy::U8 => Ty::U8,
-        IntTy::U16 => Ty::U16,
-        IntTy::U32 => Ty::U32,
-        IntTy::U64 | IntTy::USize => Ty::U64,
     }
 }
 

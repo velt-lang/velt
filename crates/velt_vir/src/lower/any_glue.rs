@@ -158,7 +158,7 @@ impl FnLower<'_, '_> {
         if !velt_common::std_modules::is_std(&class) {
             return vec![];
         }
-        let keys: Vec<String> = (self.cx.boxing.any_call_keys.iter())
+        let keys: Vec<String> = (self.cx.boxing.any_call_keys.all())
             .filter(|k| k.starts_with('\u{FFFF}'))
             .cloned()
             .collect();
@@ -213,7 +213,7 @@ impl FnLower<'_, '_> {
         // A function that never returns (`() => { throw e; }`) has no result to box.
         let never = matches!(self.cx.kind(ret), TyKind::Never);
         let unboxable = !never && !self.cx.any_boxable(ret);
-        if unboxable || (promise && !field && !self.cx.boxing.any_applies) {
+        if unboxable || (promise && !field && !self.cx.boxing.any_applies.get()) {
             self.any_drop_args(argv, 0, argc);
             return self.ret_status(ST_UNSUPPORTED);
         }
@@ -425,10 +425,8 @@ impl FnLower<'_, '_> {
             }
             // `Array.prototype`'s methods (any_array_proto.rs).
             self.array_prototype_member(data, key, &outp, ty);
-            // A property `defineProperty` added (any_added_props.rs).
-            if self.added_props() {
-                self.added_get(data, key, &outp);
-            }
+            // A key its type lacks, a property `defineProperty` added (extra_keys.rs).
+            self.extra_or_added_get((data, key), &outp, ty);
             return self.any_get_fallback(key, &outp);
         }
         match self.cx.kind(ty) {
@@ -540,9 +538,10 @@ impl FnLower<'_, '_> {
                 self.any_nothing_into(Nothing::Undefined, &outp);
                 self.ret_status(ST_OK);
             }
-            // A record's key "0" (later); no field of a fixed shape is named by a number.
+            // A record's key "0" comes later.
             TyKind::Adt(..) if self.prelude_record(ty).is_some() => self.ret_status(ST_UNSUPPORTED),
             TyKind::Adt(..) if self.plain_adt(ty).is_some() => {
+                self.any_index_as_key(Glue::AnyGet, (data, i, out), ty);
                 self.any_nothing_into(Nothing::Undefined, &outp);
                 self.ret_status(ST_OK);
             }
@@ -680,6 +679,8 @@ impl FnLower<'_, '_> {
             }
             self.switch_to(next);
         }
+        // A key the object has that its type lacks (extra_keys.rs).
+        self.extras_call((data, key, argv, argc, out), ty);
         // A property `defineProperty` added, before `Object.prototype`'s (any_added_props.rs).
         self.added_call((data, key, argv, argc, out), ty);
         for name in OBJECT_PROTO {

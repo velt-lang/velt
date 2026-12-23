@@ -67,7 +67,7 @@ impl FnCx<'_, '_> {
                 set_place_mode(&mut obj, UseMode::Borrow);
                 let any = match d {
                     Dynamic::Function => self.any_ty(),
-                    _ => Some(obj.ty),
+                    _ => Some(self.cx.ty.without_fallbacks(obj.ty, false)),
                 };
                 self.note_dyn_members();
                 Ok((obj, any))
@@ -349,7 +349,10 @@ impl FnCx<'_, '_> {
                 return Ok(h);
             }
         }
-        let typed_callbacks = self.narrowed_dynamic_instance(&recv);
+        // A string's `replace` with a pattern of type `any` (`any_pattern_call`): its function's
+        // parameters need no types either.
+        let text = matches!(&recv.kind, H::ToDyn { expr, .. } if expr.ty == self.cx.ty.str_);
+        let typed_callbacks = text || self.narrowed_dynamic_instance(&recv);
         let promise_member = self.promise_member_named(&prop.name, &recv);
         let (recv, any) = self.dynamic_receiver(recv, Some(Some(&prop.name)))?;
         let Some(any) = any else {

@@ -1,0 +1,61 @@
+// A function kept in a key an object's type lacks is called through `any` with that object as
+// `this`, and reads its other keys there: the object a server renderer casts to a component's
+// context (#5360). Its Node twin is the `.mjs`.
+
+interface Ctx {
+  props: Record<string, any>;
+  parent: Ctx | null;
+}
+
+let current: Ctx | null = null;
+
+function useAsyncOnServer(this: any, key: string): string {
+  const loads: string[] = this._loads;
+  loads.push(key);
+  return `${this.__id}:${key}:${loads.length}`;
+}
+
+function make(id: number): Ctx {
+  const init = {
+    props: {} as Record<string, any>,
+    parent: null as Ctx | null,
+    _loads: [] as string[],
+    __id: id,
+    _useAsync: useAsyncOnServer,
+  };
+  return init as unknown as Ctx;
+}
+
+function useData(key: string): string {
+  const instance = current;
+  if ((instance as any)._useAsync) {
+    return (instance as any)._useAsync(key) as string;
+  }
+  return "client";
+}
+
+current = make(7);
+console.log(useData("a"), useData("b"));
+const v: any = make(8);
+current = v as Ctx;
+console.log(useData("c"));
+
+// Converted by a typed parameter, which builds another object; `this` is that one.
+function use(c: Ctx): void {
+  current = c;
+}
+const source: any = {
+  props: {},
+  parent: null,
+  _loads: [] as string[],
+  __id: 9,
+  _useAsync: useAsyncOnServer,
+  _count: function (this: any): number {
+    this.__id++;
+    return this.__id;
+  },
+};
+use(source);
+console.log(useData("d"), useData("e"));
+const held: any = current;
+console.log(held._count(), held.__id, useData("f"));

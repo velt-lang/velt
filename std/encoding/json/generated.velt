@@ -6,9 +6,10 @@
 // `parseJsonTop` (std/prelude/json/json.velt).
 
 import { StringBuilder } from "velt/text/string_builder";
-import { jsonKeysFilled } from "velt/encoding/json/key_order";
+import { JsonKeys } from "velt/encoding/json/key_order";
 import { modifies } from "velt/lang/intrinsics/decorators";
 import {
+  appendJsonBool,
   appendJsonNumber,
   appendJsonString,
   appendJsonUint,
@@ -29,8 +30,6 @@ import {
   readerFinish,
   readerMessage,
   readerReadBool,
-  readerReadI64,
-  readerReadU64,
   readerReset,
   readerSkipLookahead,
   readerSkipUnknown,
@@ -45,8 +44,18 @@ import {
   jsonThrew,
 } from "velt/lang/hooks/json_fault";
 import { jsonValueFromReader } from "velt/encoding/json/value_ops";
-import { JsonFail, jsonFailed } from "velt/encoding/json/fail";
-import { JSON_FROM_READER } from "velt/lang/hooks/keys";
+import { JsonFail, jsonFailed, jsonMissing } from "velt/encoding/json/fail";
+import {
+  readJsonAbsent,
+  readJsonBool,
+  readJsonF64,
+  readJsonInt,
+  readJsonNull,
+  readJsonString,
+  readJsonU64,
+  readJsonValue,
+} from "velt/encoding/json/read_scalar";
+import { JSON_FROM_READER, RECORD_JSON_AT, RECORD_JSON_KEYS } from "velt/lang/hooks/keys";
 import { recordFromMap } from "velt/lang/hooks/record";
 
 /** Appends what `JSON.stringify(value)` writes to `w` (one function per type, generated). */

@@ -10,6 +10,8 @@ pub(super) struct Cx<'h> {
     pub(super) prelude_proxy: Option<Option<TyId>>,
     /// The prelude's `Proxy.__view` (any_view.rs), once looked up.
     pub(super) view_fn: Option<Option<DefId>>,
+    /// The conversion function per function type (any_generic_fn.rs), once looked up.
+    pub(super) fn_views: Option<rustc_hash::FxHashMap<TyId, DefId>>,
     /// The roots of the class hierarchies whose dispose hooks may keep `this`
     /// (`type_kinds::keeping_roots`), found on first use.
     pub(super) keeps_roots: std::cell::OnceCell<rustc_hash::FxHashSet<velt_sema::hir::DefId>>,
@@ -25,6 +27,8 @@ pub(super) struct Cx<'h> {
     /// The class roots of the targets of `weak` fields, built on first use (weak_fields.rs
     /// `slot_target`).
     pub(super) weak_targets: std::cell::OnceCell<FxHashSet<DefId>>,
+    /// Which types' values refer to counted objects, as the trace glue asks (boxing/refs.rs).
+    pub(super) refs: boxing::refs::RefsMemo,
     /// The classes declaring a `[Symbol.toPrimitive]` method, built on first use (`%s` of one,
     /// console_format.rs `own_to_primitive`).
     pub(super) to_primitive_classes: std::cell::OnceCell<FxHashSet<DefId>>,
@@ -81,6 +85,11 @@ pub(super) struct Cx<'h> {
     /// This pass only finds the counted types (`lower_program`): functions leave out the work
     /// that finds none, the versions of their view loops (view_unswitch/mod.rs).
     pub(super) facts_only: bool,
+    /// The pass may leave out what only the program needs once it can't be the last
+    /// ([`Cx::sketches`]).
+    pub(super) may_sketch: bool,
+    /// The functions built as their calls alone since then (`VELT_LOWER_PROFILE`).
+    pub(super) sketched: usize,
     /// Record where the values of each type are made (boxing/cycles_sites.rs), for the cycle
     /// report of `VELT_DEBUG_COUNTED` and the `perf/cycle-capable` lint. The other facts the
     /// cycle analysis reads (closure environments by key, interface tables, generator states)
@@ -189,14 +198,18 @@ pub(super) struct Cx<'h> {
     pub(super) value_params: Option<std::rc::Rc<velt_sema::value_params::ValueParams>>,
     /// Whether dropping a value of each type can run a `dispose` (replaceable.rs).
     pub(super) dispose_types: FxHashMap<TyId, bool>,
-    /// What direct callees write, once asked (replaceable.rs).
-    pub(super) callee_stores: FxHashMap<u32, Option<std::rc::Rc<replaceable::Stores>>>,
+    /// The function values whose body is known (known_calls.rs), once asked for.
+    pub(super) known_calls: Option<std::rc::Rc<super::known_calls::KnownCalls>>,
+    /// What direct callees write, once asked (callee_stores.rs).
+    pub(super) callee_stores: FxHashMap<u32, Option<std::rc::Rc<super::callee_stores::Stores>>>,
     /// Direct callees asked about, by `replaceable::CalleeId`.
     pub(super) callees: Vec<(DefId, Vec<TyId>)>,
     /// Their ids, by definition and type arguments.
     pub(super) callee_ids: FxHashMap<DefId, Vec<(Vec<TyId>, replaceable::CalleeId)>>,
     /// Interned static `VeltStr` objects (`static_str_object`).
     pub(super) str_objects: FxHashMap<String, StaticId>,
+    /// The static shapes of record literals, by their keys (record_shaped.rs).
+    pub(super) shapes_made: FxHashMap<Vec<String>, StaticId>,
     /// The records of the compiler's symbols (`Intrinsic::SymbolStatic`, symbols.rs).
     pub(super) symbol_records: symbols::SymbolRecords,
     /// Types whose values carry a reference count in this pass (boxing/).
@@ -225,12 +238,16 @@ pub(super) struct Cx<'h> {
     /// of a type asks them again.
     pub(super) reaches_fn_memo: FxHashMap<TyId, bool>,
     pub(super) reenters_memo: FxHashMap<TyId, bool>,
+    /// Memoized `fn_replaceable_in` answers per type (param_attrs.rs).
+    pub(super) fn_replaceable_memo: FxHashMap<TyId, bool>,
     /// Memoized `dyn_modes` per (interface, slot).
     pub(super) dyn_modes_memo: FxHashMap<(DefId, u32), Option<Vec<hir::PassMode>>>,
     /// `holds_mutex` by type, depth and `atomic` (param_attrs.rs): a wide type repeats parts.
     pub(super) mutex_memo: FxHashMap<(TyId, u32, bool), bool>,
     /// One type per anonymous object shape (types.rs `canon`).
     pub(super) anon: types::AnonShapes,
+    /// The types spelled for symbols (type_spelling.rs).
+    pub(super) spellings: super::type_spelling::Spellings,
     /// `hir::Program::generated` by work items' canonical type arguments (made on first use).
     pub(super) generated_canon: Option<FxHashMap<(DefId, Vec<TyId>), DefId>>,
     /// The function whose instance is being built (for `nothing_clashes`).

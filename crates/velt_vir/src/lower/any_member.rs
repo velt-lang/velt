@@ -123,7 +123,7 @@ impl Cx<'_> {
 
     /// The member slots of the `any` table of `ty` (module docs), when the program has them.
     pub(super) fn any_member_entries(&mut self, ty: TyId) -> Vec<(i128, Const)> {
-        if self.hir.dyn_members.is_none() && !self.boxing.any_members {
+        if self.hir.dyn_members.is_none() && !self.boxing.any_members.get() {
             return vec![];
         }
         let mut slots = vec![
@@ -133,15 +133,18 @@ impl Cx<'_> {
             (SLOT_APPLY, Glue::AnyApply),
         ];
         // The write slots only when the program writes through `any` (from the pass before).
-        if self.boxing.any_writes {
+        if self.boxing.any_writes.get() {
             slots.push((super::any_set::SLOT_SET, Glue::AnySet));
             slots.push((super::any_set::SLOT_SET_INDEX, Glue::AnySetIndex));
         }
-        if self.boxing.any_has {
+        if self.boxing.any_has.get() {
             slots.push((super::any_has::SLOT_HAS, Glue::AnyHas));
         }
-        if self.boxing.any_delete {
+        if self.boxing.any_delete.get() {
             slots.push((super::any_delete::SLOT_DELETE, Glue::AnyDelete));
+        }
+        if self.member_slot() {
+            slots.push((super::extra_members::SLOT_MEMBER, Glue::AnyMember));
         }
         slots
             .into_iter()
@@ -237,9 +240,8 @@ impl FnLower<'_, '_> {
         self.any_box_with(v, t, out, false);
     }
 
-    /// `any_box_into`; `std_result`: an absent `T | null` is JavaScript's `undefined`: the
-    /// result of a standard library function (`Map.get`, `find`, as sema does) or a left-out
-    /// optional field.
+    /// `any_box_into`; `std_result`: an absent `T | null` is JavaScript's `undefined`: a
+    /// left-out optional field, or the result of a `Proxy` trap's helper.
     pub(super) fn any_box_with(&mut self, v: Operand, t: TyId, out: &Place, std_result: bool) {
         self.any_box_declared(v, t, out, std_result, None);
     }
@@ -605,6 +607,7 @@ impl FnLower<'_, '_> {
         } else {
             "' through `any` is not supported for this value yet (#924)"
         };
+        self.uses_this_check(&st, None, true);
         self.any_status_check(st, ("TypeError: reading '", Some(&key), tail), None, None);
         self.proxy_join(done);
     }

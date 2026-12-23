@@ -146,7 +146,10 @@ impl FnCx<'_, '_> {
             let et = self.cx.ty.array_elem(h.ty).expect("ICE: spread array");
             // Sources of promises join (`[...rejected, ...resolved]`, `promise_array`).
             elem = match elem {
-                Some(cur) if exp_elem.is_none() => Some(self.join_promises(cur, et).unwrap_or(cur)),
+                Some(cur) if exp_elem.is_none() => Some(match self.join_promises(cur, et) {
+                    Some(j) => j,
+                    None => self.join_literal_sources(cur, et, span),
+                }),
                 Some(cur) => Some(cur),
                 None => Some(et),
             };
@@ -213,12 +216,14 @@ impl FnCx<'_, '_> {
                     let f64 = Some(self.cx.ty.f64);
                     et == elem
                         || (self.cx.ty.is_int(et) && self.float_elem(elem).is_some())
+                        || self.float_spread(et, elem)
                         // A number literal is a `number` (`literal_as_number`, #3867).
                         || (self.number_literal_type(et) && self.float_elem(elem) == f64)
                         || self.cx.unify_err_vars(et, elem)
                         || self.widens_at_run_time(et, elem)
                 }
             };
+            self.note_f32_spread(et, elem, e.span);
             if !fits {
                 // With the sets written in: the source's errors are added to the sites of the
                 // element type, and the program is checked again with them.
@@ -476,6 +481,7 @@ impl FnCx<'_, '_> {
     pub(super) fn spread_fits(&mut self, et: TyId, elem: TyId) -> bool {
         et == elem
             || (self.cx.ty.is_int(et) && self.float_elem(elem).is_some())
+            || self.float_spread(et, elem)
             || self.cx.unify_err_vars(et, elem)
             || self.converts_to(et, elem)
             || self.widens(et, elem)
@@ -570,7 +576,7 @@ impl FnCx<'_, '_> {
         let span = read.span;
         let float = self
             .float_elem(elem)
-            .filter(|_| self.cx.ty.is_int(src_elem));
+            .filter(|_| self.cx.ty.is_int(src_elem) || self.float_spread(src_elem, elem));
         let value = if let Some(f) = float {
             // Into `number[]` or `(number | null)[]`: the number, then wrapped.
             self.mk(H::Cast(Box::new(read)), f, span)

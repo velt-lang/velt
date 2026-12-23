@@ -35,6 +35,8 @@ pub(crate) struct Returns {
     values: Vec<Value>,
     /// `return null` / `return undefined` (typed once the result is known).
     nulls: Vec<Span>,
+    /// Those of them that give `undefined`.
+    undefined: Vec<Span>,
     /// Which nothings those `return`s give (`None` while there are none).
     nothing: Option<Nothing>,
     /// `return;`
@@ -280,6 +282,7 @@ impl FnCx<'_, '_> {
             .then_some(self.f.return_site.closure_at)
             .flatten();
         let outer = std::mem::replace(&mut self.cx.fn_sites.closure_return, at);
+        self.null_place(e);
         let h = self.stored_into(site, |s| s.expr_coerce(e, ret, Want::Move));
         self.cx.fn_sites.closure_return = outer;
         h
@@ -427,8 +430,11 @@ impl FnCx<'_, '_> {
         };
         if let Some(n) = nothing_of_lit(e) {
             self.cx.writes_undefined |= n.has_undefined() && !self.cx.scopes[self.module].is_std;
-            self.f.returns.nulls.push(e.span);
             let r = &mut self.f.returns;
+            r.nulls.push(e.span);
+            if n.has_undefined() {
+                r.undefined.push(e.span);
+            }
             r.nothing = Some(r.nothing.map_or(n, |m| m.join(n)));
             return Some(self.mk(H::Lit(hir::Lit::Null), self.cx.ty.error, e.span));
         }
@@ -461,7 +467,13 @@ impl FnCx<'_, '_> {
                 self.f.returns.promises = true;
                 (t, true)
             }
-            None => (h.ty, false),
+            None => match self.union_value(h.ty, h.span) {
+                Some(t) => {
+                    self.f.returns.promises = true;
+                    (t, true)
+                }
+                None => (h.ty, false),
+            },
         };
         // An `any` or `unknown` an async body returns may hold a promise to adopt (#924,
         // `CoerceReturns`).
@@ -492,6 +504,14 @@ impl FnCx<'_, '_> {
         self.cx.ty.promise_payload(t)
     }
 
+    /// [`Self::promise_value`] of a promise that may be missing, or among other values.
+    pub(crate) fn union_value(&mut self, t: TyId, span: Span) -> Option<TyId> {
+        if !self.f.is_async || self.f.yield_ty.is_some() {
+            return None;
+        }
+        self.awaited_union(t, span)
+    }
+
     /// The promise `h` returned where an async body's inferred result is its value type `t`
     /// (`promise_value`): adopted like one returned with a written result type
     /// (`async_returned`), so the `return` becomes the statement that stores it.
@@ -510,7 +530,15 @@ impl FnCx<'_, '_> {
         let ty = self.common_ret(&r, block);
         self.f.ret = Some(ty);
         if r.promises || !r.nulls.is_empty() || r.values.iter().any(|v| v.ty != ty) {
-            visit::block(block, &mut CoerceReturns { fcx: self, to: ty });
+            let undefined = r.undefined;
+            visit::block(
+                block,
+                &mut CoerceReturns {
+                    fcx: self,
+                    to: ty,
+                    undefined,
+                },
+            );
         }
         ty
     }
@@ -539,6 +567,7 @@ impl FnCx<'_, '_> {
                 .push(Span::new(block.span.file, block.span.hi, block.span.hi));
             return;
         }
+        r.undefined.extend(&r.bare);
         r.nulls.append(&mut r.bare);
         visit::block(block, &mut BareReturns { fcx: self });
     }
@@ -686,6 +715,8 @@ impl FnCx<'_, '_> {
 struct CoerceReturns<'f, 'a, 'm> {
     fcx: &'f mut FnCx<'a, 'm>,
     to: TyId,
+    /// The `return`s that give `undefined`, by the place of their value.
+    undefined: Vec<Span>,
 }
 
 impl VisitMut for CoerceReturns<'_, '_, '_> {
@@ -694,7 +725,14 @@ impl VisitMut for CoerceReturns<'_, '_, '_> {
             return;
         };
         if matches!(e.kind, H::Lit(hir::Lit::Null)) && e.ty == self.fcx.cx.ty.error {
-            e.ty = self.to;
+            let which = match self.undefined.contains(&e.span) {
+                true => Nothing::Undefined,
+                false => Nothing::Null,
+            };
+            *e = match self.fcx.cx.dynamic(self.to) {
+                Some(_) => self.fcx.dynamic_nothing(which, self.to, e.span),
+                None => self.fcx.nothing_value(which, self.to, e.span),
+            };
             return;
         }
         if self.fcx.promise_value(e.ty).is_some() && self.fcx.promise_value(self.to).is_none() {
@@ -703,6 +741,14 @@ impl VisitMut for CoerceReturns<'_, '_, '_> {
             let stored = self.fcx.inferred_promise_return(h, self.to);
             self.fcx.f.adopt_stmt = false;
             s.kind = S::Expr(stored);
+            return;
+        }
+        if self.fcx.union_value(e.ty, e.span).is_some()
+            && self.fcx.union_value(self.to, e.span).is_none()
+        {
+            let placeholder = self.fcx.mk(H::Lit(hir::Lit::Unit), self.to, e.span);
+            let h = std::mem::replace(e, placeholder);
+            *e = self.fcx.inferred_union_return(h, self.to);
             return;
         }
         // An `any` or `unknown` returned from an async body whose inferred result is one: the

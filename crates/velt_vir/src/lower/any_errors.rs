@@ -53,6 +53,11 @@ impl FnLower<'_, '_> {
                     false => format!("{e}[]"),
                 }
             }
+            // `undefined` or `null` alone.
+            TyKind::Option(x, n) if matches!(self.cx.kind(x), TyKind::Never) => match n {
+                velt_sema::hir::Nothing::Both => "null | undefined".to_string(),
+                n => n.word().to_string(),
+            },
             TyKind::Option(x, n) => {
                 let x = self.ts_name(x, open);
                 match x.contains("=>") {
@@ -468,7 +473,12 @@ impl FnLower<'_, '_> {
         slot: Place,
         (depth, handler): (usize, vir::BlockId),
     ) {
-        self.emit_drops_from(depth + 1);
+        let carried = super::drops::Carried {
+            place: slot.clone(),
+            ty: self.cx.any_ty(),
+            tag: None,
+        };
+        self.emit_exit(depth + 1, Some(carried));
         let known = (self.cast_fail.throws.iter()).find(|t| t.0 == depth && t.1 == handler);
         if let Some(&(_, _, b)) = known {
             return self.goto(b);

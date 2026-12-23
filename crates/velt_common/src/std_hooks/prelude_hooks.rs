@@ -3,8 +3,9 @@
 //! std/prelude/json), `JSON.stringify` with a replacer, a replacer array or `space`, and a
 //! replacer that returns `any` (std/prelude/json/this_walk.velt, layout.velt), `BigInt(x)` and a
 //! comparison of a `BigInt` with a number (std/prelude/bigint/convert.velt), `Math.min` and
-//! `Math.max` of plain arguments (std/prelude/math.velt), and a generator widened to a wider
-//! error type (std/prelude/iter.velt, async_generator.velt). They are prelude functions no program
+//! `Math.max` of plain arguments (std/prelude/math.velt; of `f32`s, and `Math.sign` of one,
+//! std/lang/hooks/math_f32.velt),
+//! and a generator widened to a wider error type (std/prelude/iter.velt, async_generator.velt). They are prelude functions no program
 //! can name, not exported; sema finds each by its row (`Ctx::hook_fn`), so renaming or changing
 //! one in std fails `velt_sema`'s test of the table.
 //! Not rows, on purpose: the prelude's exported functions sema also calls (`promiseResolve`,
@@ -87,6 +88,12 @@ macro_rules! with_prelude_hooks {
             math_min2 => prelude_math, "min2", sig((f64, f64) -> f64);
             /// `Math.max(a, b, …)` of two or more numbers.
             math_max2 => prelude_math, "max2", sig((f64, f64) -> f64);
+            /// `Math.min(a, b, …)` whose result is an `f32` (body/expr/math_f32.rs): as `math_min2`.
+            math_min_f32 => lang_hooks_math_f32, "minF32", sig((f32, f32) -> f32);
+            /// `Math.max(a, b, …)` whose result is an `f32`.
+            math_max_f32 => lang_hooks_math_f32, "maxF32", sig((f32, f32) -> f32);
+            /// `Math.sign(x)` of an `f32`.
+            math_sign_f32 => lang_hooks_math_f32, "signF32", sig((f32) -> f32);
             /// A `Generator<T, E>` where a `Generator<T, F>` is expected: what it throws widened.
             generator_widen => prelude_iter, "generatorWiden", sig(<A, B, C>(move Generator(A, B, never)) -> Generator(A, C, never) throws C);
             /// An `AsyncGenerator<T, E>` where an `AsyncGenerator<T, F>` is expected.

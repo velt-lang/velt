@@ -24,6 +24,9 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> Option<(hir::Expr, bool)> {
+        if let Some(r) = self.cast_null_assign(op, target, value, as_value, span) {
+            return Some(r);
+        }
         self.hoisted_logical(op, target, value, as_value, span)
             .or_else(|| self.ctor_logical(op, target, value, as_value, span))
     }
@@ -43,6 +46,14 @@ impl FnCx<'_, '_> {
         let Some(ast::BinaryOp::And | ast::BinaryOp::Or | ast::BinaryOp::Nullish) = op else {
             return None;
         };
+        self.push_scope();
+        let mut stmts = vec![];
+        let bound = self.read_twice(target, &mut stmts);
+        let r = bound.map(|t| self.assign_as(op, &t, value, as_value, span));
+        self.pop_scope();
+        if let Some((h, valued)) = r {
+            return Some((self.with_temps_value(stmts, h), valued));
+        }
         if is_pure_place(target) {
             return None;
         }

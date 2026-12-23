@@ -35,6 +35,7 @@ pub(crate) struct TrialFrames {
     outer: Vec<Frame>,
     refused_reads: Vec<(Span, crate::body::closure_assigned::Refused)>,
     literal: crate::body::literal_locals::LiteralLocals,
+    any_uses: crate::body::any_fallback::AnyUses,
     std_callback: Option<Vec<bool>>,
     void_task: Option<Span>,
 }
@@ -71,11 +72,13 @@ impl FnCx<'_, '_> {
     /// restores the context): locals, captures, throws, moves, literal-local uses and the
     /// pending callback notes of the call being checked.
     pub(crate) fn trial_frames(&self) -> TrialFrames {
+        crate::check_work::add_trial_locals(self.f.locals.len() as u64);
         TrialFrames {
             f: self.f.clone(),
             outer: self.outer.clone(),
             refused_reads: self.refused_reads.clone(),
             literal: self.literal.clone(),
+            any_uses: self.any_uses.clone(),
             std_callback: self.std_callback.clone(),
             void_task: self.void_task,
         }
@@ -86,6 +89,7 @@ impl FnCx<'_, '_> {
         self.outer = t.outer;
         self.refused_reads = t.refused_reads;
         self.literal = t.literal;
+        self.any_uses = t.any_uses;
         self.std_callback = t.std_callback;
         self.void_task = t.void_task;
     }
@@ -296,7 +300,8 @@ impl FnCx<'_, '_> {
         frame.trap_key = self.trap_key_of(e);
         frame.any_calls_kept = !self.dyn_fn.forwarding
             && declared_err.is_some_and(|t| self.allows_no_any(t))
-            && !exp.is_some_and(|t| self.cx.infers_any_error(t));
+            && !exp.is_some_and(|t| self.cx.infers_any_error(t))
+            && !(self.open_executor == Some(span) && self.cx.sites_may_grow());
         frame.err_fixed = declared_err.is_some_and(|t| !self.cx.mentions_err_var(t));
         frame.proxy_kept = exp_throws.is_some() && throws.is_none();
         // A typed sort's comparator throws the error instead: the check that finds it has the
@@ -613,6 +618,13 @@ impl FnCx<'_, '_> {
                         self.f.ret = Some(t);
                         self.inferred_promise_return(h, t)
                     }
+                    (None, None) => match self.union_value(h.ty, h.span) {
+                        Some(t) => {
+                            self.f.ret = Some(t);
+                            self.inferred_union_return(h, t)
+                        }
+                        None => h,
+                    },
                     _ => h,
                 };
                 if self.f.ret.is_none() {
@@ -682,6 +694,7 @@ impl FnCx<'_, '_> {
                 }
             }
         }
+        self.drop_unread_wholes(&frame.typed_cases, &mut block);
         let order = local_order(&frame, &captures, &declared);
         let mut map = vec![LocalId(0); order.len()];
         for (new, old) in order.iter().enumerate() {

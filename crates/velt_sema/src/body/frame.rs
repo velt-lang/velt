@@ -283,9 +283,16 @@ pub(crate) struct Frame {
     /// Names of the variables that closures created in this function's body assign, with
     /// where (`closure_assigned`): they are not narrowed.
     pub closure_assigned: FxHashMap<String, Span>,
+    /// What the body writes into the objects its variables name (`record_writes`), and the
+    /// variable a record literal being checked initializes, with the literal's span.
+    pub record_writes: FxHashMap<String, super::record_writes::RecordWrites>,
+    pub literal_binding: Option<(String, Span)>,
     /// Untyped locals initialized from a narrowed module variable or field path: nullable,
     /// with a null check fact whose reads are checked (`checked_copies`).
     pub checked_copies: rustc_hash::FxHashSet<LocalId>,
+    /// Variables a cast to `T | undefined` initialized that a test told apart from `undefined`,
+    /// which a `null` passes (`expr::cast_null`).
+    pub null_kept: rustc_hash::FxHashSet<LocalId>,
     /// Where this function's own code last assigns each variable (`assign_ends`): closures
     /// created before that do not see the variable's narrowing.
     pub assign_ends: FxHashMap<String, u32>,
@@ -328,6 +335,9 @@ pub(crate) struct Frame {
     /// a `T | undefined` that starts `undefined`, and read through a check
     /// ([`FnCx::late_let_read`]).
     pub late_lets: rustc_hash::FxHashSet<LocalId>,
+    /// For a `const` of an `x || a` (`x: T`, `a: any`), the local holding its value as a `T`,
+    /// `null` when it is none, and the one holding that other value (any_cases.rs).
+    pub typed_cases: rustc_hash::FxHashMap<LocalId, (LocalId, LocalId)>,
     /// `const { value, done } = r` of a union discriminated by the `bool` field `done`
     /// (`IteratorResult<T>`): per `done` binding, the other bindings of the pattern that are not
     /// null when `done` holds the given value (`property_pattern.rs`, issue #1114).
@@ -447,7 +457,10 @@ impl Frame {
             mutable_tests: vec![],
             unnarrowed_reads: vec![],
             closure_assigned: FxHashMap::default(),
+            record_writes: FxHashMap::default(),
+            literal_binding: None,
             checked_copies: Default::default(),
+            null_kept: Default::default(),
             assign_ends: FxHashMap::default(),
             assigned_but_this: None,
             destructured_only: Default::default(),
@@ -464,6 +477,7 @@ impl Frame {
             new_consts: FxHashMap::default(),
             untyped_lets: FxHashMap::default(),
             late_lets: Default::default(),
+            typed_cases: Default::default(),
             destructured_discriminants: FxHashMap::default(),
             groups: Default::default(),
             late: Default::default(),

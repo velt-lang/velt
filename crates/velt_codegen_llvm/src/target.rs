@@ -168,11 +168,6 @@ impl Target {
         })
     }
 
-    /// Whether the target's C library is musl (`*-linux-musl`, `*-musleabi…`).
-    pub fn is_musl(&self) -> bool {
-        self.os == Os::Linux && self.triple.contains("-musl")
-    }
-
     /// Whether code for this target must be position independent (PIE executables).
     pub fn pic(&self) -> bool {
         !matches!(self.os, Os::Windows | Os::Wasi | Os::WasmBrowser)
@@ -224,6 +219,13 @@ impl Target {
     pub fn rounds_by_conversion(&self) -> bool {
         const SSE41: u32 = 1 << 2;
         self.triple.starts_with("x86_64") && self.cpu_features & SSE41 == 0
+    }
+
+    /// Whether the target has a float minimum and maximum as JS defines them (arm64's `fmin` and
+    /// `fmax`, WebAssembly's `f32.min` and `f32.max`): x86-64's `minss` gives its second operand
+    /// for a NaN and for two zeros.
+    pub fn float_minimum(&self) -> bool {
+        !self.triple.starts_with("x86_64")
     }
 
     /// Whether read-modify-writes call libgcc's / compiler-rt's `__aarch64_*` helpers, which use

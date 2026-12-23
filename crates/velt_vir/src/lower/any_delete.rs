@@ -148,6 +148,8 @@ impl FnLower<'_, '_> {
                     self.switch_to(next);
                 }
             }
+            // A key the object has that its type lacks (extra_keys.rs).
+            self.extras_delete((data, key), ty, DEL_TRUE);
             // A property `defineProperty` added (any_added_props.rs).
             if self.added_props() {
                 self.added_delete(data, key, DEL_TRUE);
