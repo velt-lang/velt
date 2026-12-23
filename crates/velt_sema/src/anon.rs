@@ -60,8 +60,8 @@ pub(crate) struct ObjectState {
     pub frozen_found: FxHashSet<String>,
     /// The interfaces the program never makes a value of (`crate::never_made`).
     pub never_made: crate::never_made::NeverMade,
-    /// Array literals that keep their elements' literal types (`crate::kept_literals`).
-    pub kept_literals: crate::kept_literals::KeptLiterals,
+    /// Array literals that keep their elements' literal types (`crate::body::kept_literals`).
+    pub kept_literals: crate::body::kept_literals::KeptLiterals,
     /// The types of the values given to `Object.isFrozen` (`freezable` module docs).
     pub is_frozen_types: Vec<TyId>,
     /// `Partial<I>` types of interfaces `I` with methods, to `I`'s value type (`utility_partial`).

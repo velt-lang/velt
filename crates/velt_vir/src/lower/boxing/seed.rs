@@ -44,6 +44,7 @@ use std::collections::BTreeSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{DefId, TyId};
 
+use super::shapes::Shapes;
 use super::Boxing;
 use crate::lower::Cx;
 
@@ -68,6 +69,8 @@ pub struct CountedSeed {
     /// counting differs between two versions matters only when both have it (a new class has no
     /// live objects yet).
     known: FxHashSet<String>,
+    /// The program's types and signatures, compared only.
+    shapes: Shapes,
 }
 
 /// What each of [`CountedSeed::types`] decides about values of its types, for
@@ -135,7 +138,8 @@ impl CountedSeed {
     /// versions have that one counts and the other does not (the old code frees or reads an
     /// object by a count that is not there), or a program-wide choice such as whether closures
     /// carry an identity (`fn_identity`, which decides whether a closure has an environment to
-    /// drop). `None` when every value of the running program is represented the same in `next`.
+    /// drop), or a type whose values one version made and the other reads: a class with a field of
+    /// another type, a function with another signature (shapes.rs). `None` when every value of the running program is represented the same in `next`.
     pub fn representation_change(&self, next: &CountedSeed) -> Option<String> {
         let both = |name: &&String| self.known.contains(*name) && next.known.contains(*name);
         let sets = (self.types.iter().zip(&next.types).zip(TYPE_SETS))
@@ -175,6 +179,7 @@ impl CountedSeed {
         (self.flags.iter().zip(&next.flags).zip(FLAGS))
             .find(|((a, b), _)| a != b)
             .map(|(_, what)| format!("{what} changed"))
+            .or_else(|| self.shapes.change(&next.shapes))
     }
 
     /// Names nothing (the first version's, or a program that counts nothing): nothing to add.
@@ -333,6 +338,7 @@ impl Cx<'_> {
             unseeded_defs: vec![defs(&mut weak_roots.iter()), defs(&mut proxy_roots.iter())],
             unseeded_flags: vec![*weak_object],
             known: self.known_names(),
+            shapes: self.shapes(),
         }
     }
 

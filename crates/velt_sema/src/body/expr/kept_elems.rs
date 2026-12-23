@@ -1,5 +1,5 @@
 //! The element type of an array literal with no type from context whose elements all have
-//! literal types that TypeScript does not widen (#5562, `crate::kept_literals`): their union,
+//! literal types that TypeScript does not widen (#5562, `crate::body::kept_literals`): their union,
 //! where the program needs it. `"x" as const` is such an element, and so is a value whose
 //! declared type is a literal type or a union of them (`[v.kind]`). One plain literal (`"x"`),
 //! or a `const` declared from one (`widening_consts`), widens the whole array: `["ltr" as
@@ -158,7 +158,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Notes the array literal at `span` if its elements could keep literal types
-    /// ([`Self::kept_beside`], `crate::kept_literals`).
+    /// ([`Self::kept_beside`], `crate::body::kept_literals`).
     pub(super) fn note_kept(&mut self, kept: Option<Vec<hir::LitValue>>, span: Span) {
         if let Some(ls) = kept.filter(|ls| !ls.is_empty()) {
             self.cx.note_kept_candidate(span, ls);

@@ -21,7 +21,7 @@ use crate::SourceModule;
 
 /// The version of the encoding: the first bytes of every encoded unit, before the checksum of
 /// the rest ([`checksum`]).
-pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x25";
+pub(crate) const FORMAT: &[u8; 8] = b"vunit\x00\x00\x27";
 
 /// The fields of `Ctx` a unit saves (`save`), in order, then those it does not: `skip` (the
 /// caller's, what every check installs again), `memo` (built again on demand: one built over a
@@ -131,7 +131,7 @@ unit_fields! {
         // Read only by the check of the constructor that made the closure, in the same unit.
         this_free_closures,
         // Found again over every function by each check's `ownership::exclusive` pass.
-        runs_code, hooked_classes,
+        runs_code, reaches_writes, hooked_classes,
     ],
     memo: [
         marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,

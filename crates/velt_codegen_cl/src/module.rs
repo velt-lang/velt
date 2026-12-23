@@ -77,10 +77,10 @@ pub(crate) struct Declarations {
 pub(crate) enum Naming<'a> {
     /// Every function is defined under its symbol with its VIR linkage (objects, tests).
     Program,
-    /// A `velt dev` version: one entry per VIR function, and a static the version imports
-    /// under a symbol instead of defining it (the module state's descriptor of an earlier
-    /// version, dev/mod.rs).
-    Dev(&'a [DevFunction], Option<(usize, &'a str)>),
+    /// A `velt dev` version: one entry per VIR function, and the statics the version imports
+    /// under a symbol instead of defining them, by index (the module state's descriptor and the
+    /// tables of an earlier version, dev/mod.rs).
+    Dev(&'a [DevFunction], &'a FxHashMap<usize, String>),
 }
 
 /// How a `velt dev` version declares one function.
@@ -493,8 +493,8 @@ pub(crate) fn declare_all<M: Module>(
         // every version changes the same one.
         let declared = match (s.mutable, naming, &s.symbol) {
             // An earlier version's copy, which this one uses instead of its own.
-            (_, Naming::Dev(_, Some((shared, sym))), _) if *shared == i => {
-                module.declare_data(sym, Linkage::Import, false, false)
+            (_, Naming::Dev(_, shared), _) if shared.contains_key(&i) => {
+                module.declare_data(&shared[&i], Linkage::Import, false, false)
             }
             (Some(id), Naming::Dev(..), _) => {
                 let sym = velt_vir::atomic::static_symbol(id);
@@ -521,7 +521,7 @@ pub(crate) fn declare_all<M: Module>(
     // Defined after all declarations: relocations may point at any function, extern or static.
     for (i, s) in program.statics.iter().enumerate() {
         let dev_word = s.mutable.is_some() && matches!(naming, Naming::Dev(..));
-        let shared = matches!(naming, Naming::Dev(_, Some((shared, _))) if *shared == i);
+        let shared = matches!(naming, Naming::Dev(_, shared) if shared.contains_key(&i));
         if !dev_word && !shared && s.linkage != vir::Linkage::Import {
             define_static(module, &targets, i, s)?;
         }

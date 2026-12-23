@@ -1,0 +1,104 @@
+// check: no leaks
+// The element of a loop converted from `any` to a type that keeps the keys it lacks (#5360): the
+// object made takes over the loop's reference to it. With a `continue`, a `break` and a `return`
+// before and after the conversion, one that fails, the element used again, and a nested loop.
+
+type P = { a: number; d: string };
+
+function text(i: number): string {
+  return "a string long enough for the heap, number " + i;
+}
+
+function make(n: number): any[] {
+  const xs: any[] = [];
+  for (let i = 0; i < n; i++) {
+    xs.push({ a: i, d: text(i), b: text(i + 100) });
+  }
+  return xs;
+}
+
+function extra(p: P): string {
+  const v: any = p;
+  return v.b;
+}
+
+function plain(xs: any[]): number {
+  let n = 0;
+  for (const s of xs) {
+    const p: P = s;
+    n += p.a + extra(p).length;
+  }
+  return n;
+}
+
+function leaving(xs: any[], last: number): string {
+  let i = 0;
+  const seen: string[] = [];
+  for (const s of xs) {
+    i++;
+    if (i === 1) continue;
+    if (i === last) break;
+    const p: P = s;
+    if (p.a === 3) return seen.join() + " returned " + extra(p);
+    if (p.a === 1) continue;
+    seen.push(p.d);
+  }
+  return seen.join();
+}
+
+function again(xs: any[]): string {
+  let out = "";
+  for (const s of xs) {
+    const p: P = s;
+    s.b = "written";
+    out += extra(p) + s.a;
+  }
+  return out;
+}
+
+type Holder = { xs: any[] };
+
+function kept(h: Holder): P[] {
+  const out: P[] = [];
+  for (const s of h.xs) {
+    const p: P = s;
+    out.push(p);
+  }
+  return out;
+}
+
+function nested(xs: any[]): number {
+  let n = 0;
+  for (const s of xs) {
+    for (const t of xs) {
+      const p: P = t;
+      n += p.a;
+    }
+    const q: P = s;
+    n += extra(q).length;
+  }
+  return n;
+}
+
+function failing(xs: any[]): string {
+  let n = 0;
+  try {
+    for (const s of xs) {
+      const p: P = s;
+      n += p.a;
+    }
+  } catch (e) {
+    return "failed after " + n;
+  }
+  return "all " + n;
+}
+
+const xs = make(5);
+const also = xs;
+console.log(plain(xs), leaving(xs, 9), "|", leaving(xs, 3), "|", leaving(also, 4));
+console.log(nested(xs), again(xs));
+for (const p of kept({ xs: make(3) })) console.log(p.a, p.d, extra(p));
+console.log(failing(xs));
+// Without its string the conversion fails, where Node's has no check.
+xs.push({ a: 1 });
+console.log(failing(xs));

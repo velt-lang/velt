@@ -11,8 +11,22 @@ use crate::ctx::Ctx;
 use crate::hir::DefId;
 use crate::{
     body, error_count, generated, generating, retry_sharing, script_locals, throws, timings,
-    union_views, Checked, FN_SITE_ROUNDS, VIEW_ROUNDS,
+    union_views, Checked,
 };
+
+/// How many times at most a program is checked again for the error types of function types
+/// written without `throws`. The sets are propagated within one check's inference, so one more
+/// check is usually enough (a `catch` that rethrows its variable throws what its `try` body's
+/// sources throw in that inference, `body::expr::errors`, so a chain of such closures needs no
+/// check per closure); another one is needed when the sets change what a check infers from them
+/// before inference (an async function's rejection type, a `catch` variable narrowed by its
+/// type).
+pub(crate) const FN_SITE_ROUNDS: usize = 8;
+
+/// Rounds of checking that add families of union views (`union_views`): one per family a
+/// view is first made of in a `<view>` arm (converting a view to a wider union) at most; after
+/// the last, a use without an arm is an error.
+const VIEW_ROUNDS: usize = 4;
 
 /// How a round starts: its name, whether borrows are held, the error-set seeds, whether it is
 /// the last, and the union-view families assumed.
@@ -142,8 +156,8 @@ pub(crate) fn run<'m>(
         }
         if recovered || cx.diags.iter().any(|d| d.is_error()) {
             // Checked once more with the literal types some error asks for, whose errors are
-            // reported only when there are none (`crate::kept_literals`).
-            if let Some(kept) = crate::kept_literals::narrow(&mut cx) {
+            // reported only when there are none (`crate::body::kept_literals`).
+            if let Some(kept) = crate::body::kept_literals::narrow(&mut cx) {
                 let refused = script_locals::refused(&cx, cx.root);
                 before_kept = Some((std::mem::take(&mut cx.diags), refused));
                 assumed.borrow_mut().kept_literals = kept;
@@ -153,7 +167,7 @@ pub(crate) fn run<'m>(
                 continue 'check;
             }
             if let Some((diags, refused)) = before_kept {
-                let diags = crate::kept_literals::reported(diags, cx.diags);
+                let diags = crate::body::kept_literals::reported(diags, cx.diags);
                 return Err(Box::new(((None, diags), refused)));
             }
             let refused = script_locals::refused(&cx, cx.root);
@@ -189,7 +203,7 @@ pub(crate) fn run<'m>(
         }
         if cx.diags.iter().any(|d| d.is_error()) {
             let (diags, refused) = match before_kept {
-                Some((d, refused)) => (crate::kept_literals::reported(d, cx.diags), refused),
+                Some((d, refused)) => (crate::body::kept_literals::reported(d, cx.diags), refused),
                 None => (cx.diags, Default::default()),
             };
             return Err(Box::new(((None, diags), refused)));

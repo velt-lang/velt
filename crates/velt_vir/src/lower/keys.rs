@@ -217,7 +217,7 @@ impl Cx<'_> {
             if a.kind == velt_sema::hir::AdtKind::Anon)
     }
 
-    fn def_name(&self, d: velt_sema::hir::DefId) -> String {
+    pub(super) fn def_name(&self, d: velt_sema::hir::DefId) -> String {
         use velt_sema::hir::Def;
         match self.hir.def(d) {
             Def::Adt(a) => a.name.clone(),

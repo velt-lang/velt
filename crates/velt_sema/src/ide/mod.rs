@@ -133,7 +133,7 @@ fn analyze(
     let modules = overloaded.as_ref().map_or(modules, |o| &o.modules[..]);
     let closures = crate::nested_closures::rewrite(modules);
     let modules = closures.as_ref().map_or(modules, |c| &c.modules[..]);
-    // The array literals that keep their literal types (`crate::kept_literals`).
+    // The array literals that keep their literal types (`crate::body::kept_literals`).
     let kept = std::cell::RefCell::new(vec![]);
     let new_cx = |held_borrows: bool, seeds: &crate::throws::FnTypeSeeds, last: bool| {
         let mut cx = crate::ctx::Ctx::new(modules, root.min(modules.len().saturating_sub(1)));
@@ -159,7 +159,7 @@ fn analyze(
             cx.kept_nested = c.kept.clone();
             cx.set_closure_groups(&c.groups);
         }
-        crate::kept_literals::assume(&mut cx, &kept.borrow());
+        crate::body::kept_literals::assume(&mut cx, &kept.borrow());
         cx.ide = Some(Box::default());
         if !modules.is_empty() {
             crate::analyze_bodies(&mut cx);
@@ -196,12 +196,13 @@ fn analyze(
             let errors = crate::error_count(&cx) > 0;
             if let Some((c, r)) = before_kept.take() {
                 // With kept literal types it has other errors: the check without them.
-                if errors && !crate::kept_literals::only_fewer(&c.diags, &cx.diags) {
+                if errors && !crate::body::kept_literals::only_fewer(&c.diags, &cx.diags) {
                     (cx, retried) = (c, r);
                 }
                 break;
             }
-            let Some(k) = (errors.then(|| crate::kept_literals::narrow(&mut cx))).flatten() else {
+            let Some(k) = (errors.then(|| crate::body::kept_literals::narrow(&mut cx))).flatten()
+            else {
                 break;
             };
             *kept.borrow_mut() = k;
