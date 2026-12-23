@@ -108,13 +108,6 @@ export function promiseNew<T, E>(
   return settlement<T, E>(b);
 }
 
-/** `new Promise<T>((resolve) => ...)`: an executor that only resolves. */
-export function promiseNewResolveOnly<T>(
-  executor: (resolve: (value: T) => void) => void,
-): Promise<T> {
-  return promiseNew<T, never>((resolve, reject) => executor(resolve));
-}
-
 /**
  * What `Promise.withResolvers<T, E>()` returns (ES2024): a pending promise and the functions
  * that settle it.
