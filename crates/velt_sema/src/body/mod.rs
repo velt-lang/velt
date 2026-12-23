@@ -360,6 +360,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The span of the callback arrow of a timer call (`setTimeout(() => …, ms)`) that is not
     /// `async`: it is checked as an async arrow (`expr/timer_task.rs`).
     pub void_task: Option<Span>,
+    /// The executor of the `new Promise` being checked, when what it throws adds to the errors
+    /// the promise rejects with (`expr/promise_new.rs`).
+    pub open_executor: Option<Span>,
     /// An arrow whose rest parameter is checked as an ordinary last parameter holding the
     /// packed arguments (`expr/rest_shapes.rs`).
     pub packed_rest: Option<Span>,
@@ -672,6 +675,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             held_recheck: Vec::new(),
             callee_effects: None,
             void_task: None,
+            open_executor: None,
             packed_rest: None,
             rest_entry: None,
             wrap_entry: None,
