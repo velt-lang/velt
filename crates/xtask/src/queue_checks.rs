@@ -7,18 +7,22 @@
 /// How many jobs run the tests on each OS. A train ends with its longest job, and these counts
 /// make the test shards end about when the golden shards do ([`crate::os::GOLDEN_SHARDS`]): in one
 /// job the tests alone took 71 (Linux), 129 (Windows) and 89 minutes (macOS) in the train of
-/// 2026-12-22 12:19. Every runner in [`crate::os::QUEUE_OSES`] needs an entry: queue-tests.yml
-/// fails when an OS has no shards.
+/// 2026-12-22 12:19. Linux has 7 because a runner can be half as slow again as the others: with 5,
+/// one shard took 30 minutes and the others 20 in the train of 2026-12-23 10:15, with tests that
+/// weigh the same in other runs, and smaller shards lose less to it. macOS has 7 because its 5 took
+/// 17 to 26 minutes in the train of 2026-12-23 15:55 and ended at 48.9, when Linux was done after
+/// 39. Every runner in [`crate::os::QUEUE_OSES`] needs an entry: queue-tests.yml fails when an OS
+/// has no shards.
 pub const TEST_SHARDS: &[(&str, usize)] = &[
-    ("ubuntu-latest", 5),
+    ("ubuntu-latest", 7),
     ("windows-latest", 8),
-    ("macos-latest", 5),
+    ("macos-latest", 7),
 ];
 
 /// The counts where Windows and macOS check only the OS-sensitive subset
 /// (`crates/xtask/src/os_subset.rs`), whose tests are fewer.
 const SUBSET_TEST_SHARDS: &[(&str, usize)] = &[
-    ("ubuntu-latest", 5),
+    ("ubuntu-latest", 7),
     ("windows-latest", 3),
     ("macos-latest", 2),
 ];
@@ -76,7 +80,7 @@ mod tests {
         let none = "queue_test_shards={}\nqueue_unit_apart=[]\n";
         assert_eq!(github_line(&[], false), none);
         let linux = github_line(&["ubuntu-latest"], true);
-        assert!(!linux.contains("windows") && linux.contains(r#""5/5""#));
+        assert!(!linux.contains("windows") && linux.contains(r#""7/7""#));
         // No entry in the table: no shard, which queue-tests.yml refuses.
         assert_eq!(github_line(&["other"], false), none);
         let mac = github_line(&["ubuntu-latest", "macos-latest"], false);
@@ -115,7 +119,7 @@ mod tests {
             "[ \"$UNIT\" = \"$UNIT_WANTED\" ]",
             "--part \"$PART\" --pack tests.tar.zst",
             "--part \"$PART\" --archive tests.tar.zst",
-            "run: cargo xtask check --full --part unit\n",
+            "run: cargo xtask check $SELECT --part unit\n",
         ] {
             assert_eq!(tests.matches(want).count(), 1, "queue-tests.yml: `{want}`");
         }
