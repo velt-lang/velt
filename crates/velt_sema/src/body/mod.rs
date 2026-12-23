@@ -119,6 +119,7 @@ pub(crate) mod pure_init;
 mod readonly_arrays;
 pub(crate) mod recheck;
 mod recheck_parts;
+mod record_writes;
 pub(crate) mod recursion;
 pub(crate) mod returns;
 mod stmt;
