@@ -2,6 +2,7 @@
 
 use velt_syntax::ast;
 
+use super::cast_narrowed::tested;
 use super::narrow::Fact;
 
 /// Per open scope: its non-null locals, union member facts and subclass facts (see
@@ -25,12 +26,6 @@ pub(in crate::body) fn frame_lookup(f: &Frame, name: &str) -> Option<LocalId> {
         .iter()
         .rev()
         .find_map(|s| s.names.get(name).copied())
-}
-
-/// The mark in a scope's `narrowed` that `l`, which is there too, was tested (or assigned a value
-/// that shows it is not null), not only assigned a cast (`FnCx::cast_narrowed`): no local's id.
-pub(crate) fn tested(l: LocalId) -> LocalId {
-    LocalId(u32::MAX - l.0)
 }
 
 /// Narrowing of local `l` in frame `f`: (non-null, union members, subclass).
@@ -487,22 +482,6 @@ impl FnCx<'_, '_> {
 
     pub fn is_narrowed(&self, l: LocalId) -> bool {
         self.f.scopes.iter().any(|s| s.narrowed.contains(&l))
-    }
-
-    /// Is `l`, which a call may set to `null` again (`may_be_cleared`), not null only because a
-    /// cast was assigned to it (`this.v = x as string`)? Its reads take the payload where only
-    /// that will do (`this.v.length`), and the value as it is anywhere else (`String(this.v)`,
-    /// `{ v: this.v }`), which prints `null` after such a call, as in JavaScript.
-    pub(crate) fn cast_narrowed(&self, l: LocalId) -> bool {
-        self.is_narrowed(l) && !self.is_narrowed(tested(l)) && self.may_be_cleared(l)
-    }
-
-    /// May a call set `l` to `null` after a test of it: is it the token of a field path or of a
-    /// module variable, or a variable a closure assigns?
-    pub(crate) fn may_be_cleared(&self, l: LocalId) -> bool {
-        self.token_path(l).is_some()
-            || self.f.global_tokens.iter().any(|t| t.token == l)
-            || self.closure_assignment(l).is_some()
     }
 
     /// Is `T | null | undefined` local `l` known not to hold nothing `n` here?

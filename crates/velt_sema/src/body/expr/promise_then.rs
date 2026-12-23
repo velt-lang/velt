@@ -405,6 +405,8 @@ impl FnCx<'_, '_> {
                         false => self.cx.ty.option(t),
                     }
                 }
+                // `p.then(() => null)`: a `Promise<null>`.
+                (_, Some(arrow)) if nothing_body(arrow) == Some(true) => self.cx.ty.null_alone(),
                 _ => error,
             };
             let hint = self.cx.ty.intern(TyKind::FnPtr {

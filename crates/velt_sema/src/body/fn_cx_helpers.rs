@@ -79,6 +79,9 @@ impl<'a, 'm> FnCx<'a, 'm> {
     /// Record something that may throw at this point (caught by the innermost `try`, else
     /// propagated by the function).
     pub fn throw_src(&mut self, s: ThrowSrc) {
+        if self.any_calls_only_in(&s) {
+            return;
+        }
         match self.f.tries.last_mut() {
             Some(t) => t.push(s),
             None => self.f.uncaught.push(s),
