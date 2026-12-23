@@ -131,6 +131,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             record_fill: 0,
             element: None,
             any_memo: None,
+            items_up: None,
             pads: Default::default(),
             never_clean: Default::default(),
             never_clean_added: Vec::new(),
