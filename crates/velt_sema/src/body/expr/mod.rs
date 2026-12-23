@@ -109,6 +109,7 @@ mod dynamic_rmw;
 mod dynamic_whole;
 mod dynamic_write;
 mod dynamic_write_views;
+mod elem_from_any;
 mod element_store;
 mod element_value;
 mod env_globals;

@@ -1,0 +1,12 @@
+0 head a longer text than fits in a string itself|a longer text than fits in a string itself
+1 true TypeError: an array literal has the type of its other elements (write `const xs: any[] = [...]` for one that holds any value): the value is not a string (it is a number)
+2 true TypeError: an array literal has the type of its other elements (write `const xs: any[] = [...]` for one that holds any value): the value is not a string (it is an object)
+3 true TypeError: an array literal has the type of its other elements (write `const xs: any[] = [...]` for one that holds any value): the value is not a string | f64
+4 true TypeError: an array literal has the type of its other elements (write `const xs: any[] = [...]` for one that holds any value): the value is not a Color
+5 true TypeError: an array literal has the type of its other elements (write `const xs: any[] = [...]` for one that holds any value): the value is not a Node2 (it is an object)
+6 true TypeError: an array literal has the type of its other elements (write `const xs: any[] = [...]` for one that holds any value): the value is not a string[] (it is a number)
+7 3 a longer text than fits in a string itself
+8 true TypeError: the value is not a string | f64
+9 true TypeError: the value is not a Dir
+caught caught caught
+4 true a,1,5 a,5,true

@@ -1,0 +1,108 @@
+// check: no leaks
+// An array literal with an `any` among elements of one type has their type (#4427): when the
+// `any` holds another kind of value, making the array throws a `TypeError` that says what to
+// write. With elements of several types it is an `any[]`, as in JavaScript, and so is one that is
+// written as such. A union's failed conversion can be caught wherever it is.
+type Dir = "left" | "right";
+
+enum Color {
+  Red = "red",
+}
+
+class Node2 {
+  name = "n";
+}
+
+const five: any = 5;
+const word: any = "a longer text than fits in a string itself";
+const object: any = { k: 1 };
+const on: boolean = five === 5;
+const dir: Dir = on ? "left" : "right";
+const either: string | number = on ? "e" : 1;
+const maybe: string | null = on ? null : "m";
+
+function make(which: number): string {
+  const head = "head " + word;
+  try {
+    switch (which) {
+      case 0:
+        return [head, word].join("|");
+      case 1: {
+        const xs = [head, five];
+        return xs.join();
+      }
+      case 2: {
+        const xs = [head, maybe, object];
+        return `${xs.length}`;
+      }
+      case 3: {
+        const xs = [either, word, object];
+        return `${xs.length}`;
+      }
+      case 4: {
+        const xs = [dir, word];
+        const ys = [Color.Red, word];
+        return `${xs[1]} ${ys.length}`;
+      }
+      case 5: {
+        const xs = [new Node2(), object];
+        return `${xs.length}`;
+      }
+      case 6: {
+        const xs = [[head], five];
+        return `${xs.length}`;
+      }
+      case 7: {
+        const xs = [1, 2, word];
+        return `${xs.length} ${xs[2]}`;
+      }
+      case 8: {
+        const to: string | number = object;
+        return `${to}`;
+      }
+      default: {
+        const to: Dir = word;
+        return to;
+      }
+    }
+  } catch (e) {
+    return `${e instanceof TypeError} ${e}`;
+  }
+}
+
+// What was made before the conversion that fails is freed: elements, fields, arguments.
+function held(which: number): string {
+  const head = "head " + word;
+  try {
+    if (which === 0) {
+      const o = { a: head + "z", b: five as string };
+      return o.a;
+    }
+    if (which === 1) {
+      const t: [string, string[], string] = [head + "z", [head], five];
+      return t[0];
+    }
+    const xs = [head + "a", word, head + "b", [head].join() + word, five];
+    return xs.join();
+  } catch (e) {
+    return "caught";
+  }
+}
+
+function several(): string {
+  const xs = ["a", five, 1, object];
+  const ys = ["a", 1, five];
+  const zs: any[] = ["a", five];
+  zs.push(on);
+  return `${xs.length} ${xs[1] === 5} ${ys} ${zs}`;
+}
+
+function main() {
+  for (let i = 0; i < 10; i++) {
+    console.log(i, make(i));
+  }
+  console.log(held(0), held(1), held(2));
+  console.log(several());
+}
+
+main();

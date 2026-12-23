@@ -39,3 +39,10 @@ pub enum PassMode {
     /// Ownership moves into the callee (callee drops it).
     Owned,
 }
+
+/// What the message of a `Panic` says failed when it is the one of an `any` converted to a union,
+/// a literal or an enum type none of whose members it holds (`body/expr/dynamic_members.rs`).
+pub fn failed_conversion(message: &str) -> Option<&str> {
+    let text = message.strip_prefix("TypeError: ")?;
+    text.contains("the value is not a").then_some(text)
+}
