@@ -77,6 +77,11 @@
 //!     backend-defined noreturn extern), which continues that unwind and never has an unwind
 //!     edge itself (checked by `verify`). The edge is a CFG successor like `next`. Backends
 //!     without unwinding treat it as absent.
+//! 15. Lent locals (additive, optional, #5633): `LocalDecl::lent` marks a pointer to a counted
+//!     object read out of another (`m = (*o).mid`) that holds no reference: `o` keeps the object
+//!     alive. An increment made through it is for what takes the value (stored, captured), never
+//!     its own. A pass that gives up a reference of `o` must see the uses of such a local as uses
+//!     of `o`; without the mark it can't tell the two apart.
 
 use std::fmt;
 
@@ -415,6 +420,9 @@ pub struct LocalDecl {
     pub name: Option<String>,
     /// The source variable this local holds, for debuggers (invariant 10).
     pub debug: Option<LocalDebug>,
+    /// A pointer to a counted object it holds no reference of: the object it was read from keeps
+    /// it alive (invariant 15).
+    pub lent: bool,
 }
 
 impl LocalDecl {
@@ -424,6 +432,7 @@ impl LocalDecl {
             ty,
             name,
             debug: None,
+            lent: false,
         }
     }
 }
