@@ -504,7 +504,8 @@ const ALONE: &[(&str, &str, &str)] = &[
     ),
     (
         "lang_string_join",
-        "console.log([text, text].join(\"-\"));",
+        // Kept in a variable: a literal joined in place needs no `join`.
+        "const both = [text, text];\n  console.log(both.join(\"-\"));",
         "été-été\n",
     ),
     (
@@ -547,7 +548,8 @@ fn a_program_reaching_one_module_links_its_object() {
             _ => "",
         };
         let src = format!(
-            "{import}function word(): string {{\n  return [\"é\", \"t\", \"é\"].join(\"\");\n}}\n\
+            "{import}function word(): string {{\n  const parts = [\"é\", \"t\", \"é\"];\n  \
+             return parts.join(\"\");\n}}\n\
              function main() {{\n  const text = word();\n  {body}\n}}\n"
         );
         let both = *module == "lang_hooks_mutex_slow";

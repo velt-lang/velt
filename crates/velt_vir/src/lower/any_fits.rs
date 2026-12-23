@@ -1,0 +1,382 @@
+//! Does a field take the value of an `any`? What the write through a record view asks before it
+//! writes to the source (any_try_set.rs): a value that fits must not be lost in a copy (#5655), and
+//! one that doesn't must not stop a later read. By the kind of the field's type:
+//!
+//! - `any`, `unknown`: every value;
+//! - `boolean`, `string`, `symbol`: a value of that type;
+//! - a number type: a number. An integer type inside another type (a union's member, an array's
+//!   element) takes only a number it holds exactly; a field of one is asked by its write
+//!   (`any_set_value`), which stops with the `TypeError`;
+//! - a literal type: that value; an enum: the string or number of one of its members;
+//! - `T | null`, `T | undefined`: that nothing, or what `T` takes;
+//! - a union: what one of its members takes;
+//! - an array, a `Record<string, V>`: an array, an object, each element or entry of which its type
+//!   takes. Their conversion looks at an element only when it is read (array_view.rs), so they are
+//!   looked at here (std's `recordViewItems`), unless the value is of the field's own type;
+//! - anything else (an object type, a class, an interface, a tuple, a function): what `AnyTo` of
+//!   the type converts (`Glue::AnyUnboxTry`, which checks an object's members).
+//!
+//! [`FnLower::fit_value`] takes the value out for the types `any_unbox` has no conversion to: a
+//! literal type that is no string's, an enum, and a union or option of them.
+
+use velt_sema::hir::{LitValue, TyId, TyKind};
+
+use super::any::{
+    SLOT_NUMBER, TAG_ARRAY_BIT, TAG_BOOLEAN, TAG_FUNCTION, TAG_NULL, TAG_NUMBER, TAG_OBJECT,
+    TAG_STRING, TAG_UNDEFINED,
+};
+use super::hook_calls::{self as hooks, ty, HookTy};
+use super::operand::proj;
+use super::{cint, FnLower};
+use crate::vir::{BinOp, BlockId, Const, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
+
+/// What [`FnLower::when_fits`] is asked about.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Fits {
+    /// A field's or parameter's own type, whose write converts the number.
+    Field,
+    /// A type inside another one.
+    Inner,
+    /// A value of the type itself, its number type aside: no conversion of an object, an array or
+    /// a function (the value sent into a generator).
+    Own,
+}
+
+impl FnLower<'_, '_> {
+    /// Is the `any` at `vp` one a `yield` of type `t` takes ([`Fits::Own`])?
+    pub(super) fn value_accepts(&mut self, vp: &Place, t: TyId) -> Operand {
+        let out = Place::local(self.temp(Ty::Bool));
+        let (yes, done) = (self.new_block(), self.new_block());
+        self.when_fits(vp, t, Fits::Own, yes);
+        let no = Rvalue::Use(Operand::Const(Const::Bool(false), Ty::Bool));
+        self.assign(out.clone(), no);
+        self.goto(done);
+        self.switch_to(yes);
+        self.assign(out.clone(), Rvalue::Use(Self::ctrue()));
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(out)
+    }
+
+    /// Goes to `yes` when a field of type `t` takes the `any` at `vp` (module docs), which is only
+    /// read; on in the current block when not.
+    pub(super) fn when_fits(&mut self, vp: &Place, t: TyId, ask: Fits, yes: BlockId) {
+        if self.cx.is_dynamic(t) {
+            self.goto(yes);
+            let next = self.new_block();
+            return self.switch_to(next);
+        }
+        let any = self.cx.any_ty();
+        if self.any_unboxes_enum(t).is_some() {
+            return self.when_enum_member(vp, t, yes);
+        }
+        if self.cx.is_union(t) {
+            let member = match ask {
+                Fits::Own => Fits::Own,
+                _ => Fits::Inner,
+            };
+            for (_, pt) in self.fit_order(t) {
+                self.when_fits(vp, pt, member, yes);
+            }
+            return;
+        }
+        let desc = Operand::Copy(proj(vp, Proj::Field(1)));
+        match self.cx.kind(t) {
+            TyKind::Never => {}
+            TyKind::Literal(l) => self.when_literal(vp, &l, yes),
+            TyKind::Option(inner, n) => {
+                for (has, tag) in [(n.has_null(), TAG_NULL), (n.has_undefined(), TAG_UNDEFINED)] {
+                    if has {
+                        self.when_tag(&desc, tag, yes);
+                    }
+                }
+                self.when_fits(vp, inner, ask, yes);
+            }
+            TyKind::Int(_) if ask == Fits::Inner => self.when_integer_holds(vp, t, yes),
+            TyKind::Int(_) | TyKind::Float(_) => self.when_tag(&desc, TAG_NUMBER, yes),
+            TyKind::Unit => self.when_tag(&desc, TAG_UNDEFINED, yes),
+            _ => {
+                let own = self.any_holds_own(vp, any, t);
+                let other = self.new_block();
+                self.branch(own, yes, other);
+                self.switch_to(other);
+                if ask != Fits::Own {
+                    self.when_converts(vp, t, yes);
+                }
+            }
+        }
+    }
+
+    /// [`Self::when_fits`] of a value that is not of the type `t`'s own descriptor.
+    fn when_converts(&mut self, vp: &Place, t: TyId, yes: BlockId) {
+        let kind = self.cx.kind(t);
+        if matches!(kind, TyKind::Bool | TyKind::Str | TyKind::Symbol) {
+            return;
+        }
+        // Only an object, an array or a function converts to one of these.
+        let desc = Operand::Copy(proj(vp, Proj::Field(1)));
+        let tag = self.any_tag_of(desc.clone());
+        let least = cint(TAG_FUNCTION as i128, Ty::U64);
+        let made = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ge, tag, least));
+        let (test, no) = (self.new_block(), self.new_block());
+        self.branch(made, test, no);
+        self.switch_to(test);
+        let items = match kind {
+            TyKind::Array(e) => Some((e, TAG_OBJECT | TAG_ARRAY_BIT)),
+            _ => self.prelude_record(t).map(|(_, v)| (v, TAG_OBJECT)),
+        };
+        match items {
+            Some((e, want)) => {
+                if self.converts_when_read(e) {
+                    let word = self.any_tag_word(desc);
+                    let want = cint(want as i128, Ty::U64);
+                    let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, word, want));
+                    let look = self.new_block();
+                    self.branch(is, look, no);
+                    self.switch_to(look);
+                    let ok = self.items_fit(vp, e);
+                    self.branch(ok, yes, no);
+                } else {
+                    self.goto(no);
+                }
+            }
+            None => {
+                let any = self.cx.any_ty();
+                let avt = self.cx.ty(any);
+                let share = self.share_value(Operand::Copy(vp.clone()), any);
+                let p = Place::local(self.copy_to_temp(share, avt));
+                let msg = Place::local(self.temp(avt));
+                let vt = self.cx.ty(t);
+                let out = Place::local(self.temp(vt));
+                let done = self.new_block();
+                self.any_unbox_try_glue(&p, t, &msg, &out, done);
+                self.drop_glue(msg, any);
+                self.goto(no);
+                self.switch_to(done);
+                self.drop_glue(out, t);
+                self.goto(yes);
+            }
+        }
+        self.switch_to(no);
+    }
+
+    /// Does an element of type `t`, converted when it is read, take what [`Self::when_fits`]
+    /// says it does?
+    fn converts_when_read(&mut self, t: TyId) -> bool {
+        self.cx.any_unboxable(t) || self.str_literals(t).is_some()
+    }
+
+    /// Does type `e` take each element of the array, or entry of the object, the `any` at `vp`
+    /// holds?
+    fn items_fit(&mut self, vp: &Place, e: TyId) -> Operand {
+        let any = self.cx.any_ty();
+        let list = self.cx.intern(TyKind::Array(any));
+        let lvt = self.cx.ty(list);
+        let lp = Place::local(self.temp(lvt));
+        let v = ty::Any::arg(self.addr(vp.clone()));
+        hooks::record_view_items(self, v).emit_to(self, lp.clone());
+        let arr = self.content(&lp, list);
+        let ok = Place::local(self.temp(Ty::Bool));
+        self.assign(ok.clone(), Rvalue::Use(Self::ctrue()));
+        let k = self.temp(Ty::U64);
+        self.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
+        let len = Operand::Copy(proj(&arr, Proj::Field(1)));
+        self.count_loop(k, len, |lw, k| {
+            let p = lw.elem_place(&arr, k, any);
+            let next = lw.new_block();
+            lw.when_fits(&p, e, Fits::Inner, next);
+            lw.assign(
+                ok.clone(),
+                Rvalue::Use(Operand::Const(Const::Bool(false), Ty::Bool)),
+            );
+            lw.goto(next);
+            lw.switch_to(next);
+        });
+        self.drop_glue(lp, list);
+        Operand::Copy(ok)
+    }
+
+    /// Goes to `yes` when the descriptor `desc` is of a value of the `typeof` tag `tag`.
+    fn when_tag(&mut self, desc: &Operand, tag: u64, yes: BlockId) {
+        let held = self.any_tag_of(desc.clone());
+        let is = Rvalue::Binary(BinOp::Eq, held, cint(tag as i128, Ty::U64));
+        let is = self.rvalue_temp(Ty::Bool, is);
+        let next = self.new_block();
+        self.branch(is, yes, next);
+        self.switch_to(next);
+    }
+
+    /// The number the `any` at `vp` holds, of whatever number type.
+    fn held_number(&mut self, vp: &Place) -> Operand {
+        let data = Operand::Copy(proj(vp, Proj::Field(0)));
+        let desc = Operand::Copy(proj(vp, Proj::Field(1)));
+        self.any_slot_call(desc, SLOT_NUMBER, vec![data], Ty::F64)
+    }
+
+    /// Goes to `yes` when the `any` at `vp` holds the value of the literal `l`.
+    fn when_literal(&mut self, vp: &Place, l: &LitValue, yes: BlockId) {
+        let desc = Operand::Copy(proj(vp, Proj::Field(1)));
+        let data = Operand::Copy(proj(vp, Proj::Field(0)));
+        let (test, no) = (self.new_block(), self.new_block());
+        let tag = match l {
+            LitValue::Str(_) => TAG_STRING,
+            LitValue::Bool(_) => TAG_BOOLEAN,
+            LitValue::Int(..) | LitValue::Float(..) => TAG_NUMBER,
+        };
+        self.when_tag(&desc, tag, test);
+        self.goto(no);
+        self.switch_to(test);
+        let ok = match l {
+            LitValue::Str(s) => self.held_string_is(data, s),
+            LitValue::Bool(b) => {
+                let dp = self.operand_place(data, Ty::Ptr);
+                let held = Operand::Copy(proj(&dp, Proj::Deref(Ty::Bool)));
+                let want = Operand::Const(Const::Bool(*b), Ty::Bool);
+                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, held, want))
+            }
+            LitValue::Int(_, i) => self.held_number_is(vp, *i as f64),
+            LitValue::Float(_, bits) => self.held_number_is(vp, f64::from_bits(*bits)),
+        };
+        self.branch(ok, yes, no);
+        self.switch_to(no);
+    }
+
+    /// Is the string of the `any` data `data` the text `s`?
+    fn held_string_is(&mut self, data: Operand, s: &str) -> Operand {
+        let lit = self.str_lit(s);
+        let la = self.operand_addr(lit, Ty::Agg(STR_AGG));
+        self.str_eq(data, la)
+    }
+
+    /// Is the number the `any` at `vp` holds `n`?
+    fn held_number_is(&mut self, vp: &Place, n: f64) -> Operand {
+        let f = self.held_number(vp);
+        let want = Operand::Const(Const::Float(n), Ty::F64);
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, f, want))
+    }
+
+    /// Goes to `yes` when the `any` at `vp` holds the string or number of a member of enum `t`.
+    fn when_enum_member(&mut self, vp: &Place, t: TyId, yes: BlockId) {
+        let TyKind::Adt(d, _) = self.cx.kind(t) else {
+            return;
+        };
+        let members: Vec<LitValue> = (self.cx.enum_def(d).variants.iter())
+            .map(|m| match &m.str_value {
+                Some(s) => LitValue::Str(s.clone()),
+                None => LitValue::Float(
+                    velt_sema::hir::FloatTy::F64,
+                    (m.discriminant as f64).to_bits(),
+                ),
+            })
+            .collect();
+        for m in &members {
+            self.when_literal(vp, m, yes);
+        }
+    }
+
+    /// The members of the union `t` in the order they are tried, each with its number: the literal
+    /// ones first (`true` is the `true` of `true | string`).
+    fn fit_order(&mut self, t: TyId) -> Vec<(u32, TyId)> {
+        let TyKind::Adt(d, _) = self.cx.kind(t) else {
+            return vec![];
+        };
+        let n = self.cx.enum_def(d).variants.len() as u32;
+        let mut out: Vec<(u32, TyId)> = (0..n)
+            .filter_map(|k| match self.cx.variant_tys(t, k)[..] {
+                [pt] => Some((k, pt)),
+                _ => None,
+            })
+            .collect();
+        out.sort_by_key(|&(_, pt)| !matches!(self.cx.kind(pt), TyKind::Literal(_)));
+        out
+    }
+
+    /// Does [`Self::fit_value`] take a `t` out of an `any`, where `any_unbox` has no conversion?
+    pub(super) fn fit_only(&mut self, t: TyId) -> bool {
+        if self.cx.is_dynamic(t) || self.cx.any_unboxable(t) {
+            return false;
+        }
+        if self.any_unboxes_enum(t).is_some() {
+            return true;
+        }
+        if self.cx.is_union(t) {
+            let TyKind::Adt(d, _) = self.cx.kind(t) else {
+                return false;
+            };
+            let members = self.fit_order(t);
+            return members.len() == self.cx.enum_def(d).variants.len()
+                && (members.into_iter())
+                    .all(|(_, pt)| self.cx.any_unboxable(pt) || self.fit_only(pt));
+        }
+        match self.cx.kind(t) {
+            TyKind::Literal(_) => true,
+            TyKind::Option(inner, _) => self.fit_only(inner),
+            _ => false,
+        }
+    }
+
+    /// The `t` the `any` at `p` (owned, consumed here) holds, which [`Self::when_fits`] found it
+    /// does.
+    pub(super) fn fit_value(&mut self, p: &Place, t: TyId) -> Operand {
+        let any = self.cx.any_ty();
+        if !self.fit_only(t) {
+            return self.any_unbox(p, any, t);
+        }
+        let vt = self.cx.ty(t);
+        let done = self.new_block();
+        if self.cx.is_union(t) {
+            let out = Place::local(self.temp(vt));
+            for (k, pt) in self.fit_order(t) {
+                let (yes, next) = (self.new_block(), self.new_block());
+                self.when_fits(p, pt, Fits::Inner, yes);
+                self.goto(next);
+                self.switch_to(yes);
+                let val = self.fit_value(p, pt);
+                let view = self.cx.view(t, k);
+                let vp = proj(&out, Proj::Cast(view));
+                let tag = Rvalue::Use(cint(k as i128, Ty::U32));
+                self.assign(proj(&vp, Proj::Field(0)), tag);
+                if !self.cx.is_unit(pt) {
+                    self.assign(proj(&vp, Proj::Field(1)), Rvalue::Use(val));
+                }
+                self.goto(done);
+                self.switch_to(next);
+            }
+            self.terminate(Terminator::Unreachable);
+            self.switch_to(done);
+            return Operand::Copy(out);
+        }
+        let TyKind::Option(inner, n) = self.cx.kind(t) else {
+            if self.any_unboxes_enum(t).is_some() {
+                return self.any_unbox(p, any, t);
+            }
+            // A literal type has no storage.
+            self.drop_glue(p.clone(), any);
+            return super::unit();
+        };
+        let out = Place::local(self.temp(vt));
+        let desc = Operand::Copy(proj(p, Proj::Field(1)));
+        let nothing = self.new_block();
+        for (has, tag) in [(n.has_null(), TAG_NULL), (n.has_undefined(), TAG_UNDEFINED)] {
+            if has {
+                self.when_tag(&desc, tag, nothing);
+            }
+        }
+        let v = self.fit_value(p, inner);
+        let some = match vt {
+            Ty::Ptr => v,
+            Ty::Bool => Self::ctrue(),
+            Ty::Agg(a) => self.rvalue_temp(vt, Rvalue::Aggregate(a, vec![Self::ctrue(), v])),
+            _ => super::ice(format_args!("option of type {vt:?}")),
+        };
+        self.assign(out.clone(), Rvalue::Use(some));
+        self.goto(done);
+        self.switch_to(nothing);
+        self.drop_glue(p.clone(), any);
+        let none = self.none_value(t);
+        self.assign(out.clone(), Rvalue::Use(none));
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(out)
+    }
+}

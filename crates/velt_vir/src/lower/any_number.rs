@@ -159,6 +159,32 @@ impl FnLower<'_, '_> {
         stops
     }
 
+    /// Goes to `yes` when the `any` at `vp` holds a number the integer type `ty` holds exactly
+    /// (`Numeric::Fits`); on in the current block when not. The `any` is only read.
+    pub(super) fn when_integer_holds(&mut self, vp: &Place, ty: TyId, yes: BlockId) {
+        let any = self.cx.any_ty();
+        let (avt, vt) = (self.cx.ty(any), self.cx.ty(ty));
+        let own = self.any_holds_own(vp, any, ty);
+        let (other, no) = (self.new_block(), self.new_block());
+        self.branch(own, yes, other);
+        self.switch_to(other);
+        // The glue takes the `any` it converts and leaves the one it doesn't.
+        let share = self.share_value(Operand::Copy(vp.clone()), any);
+        let held = Place::local(self.copy_to_temp(share, avt));
+        let out = Place::local(self.temp(vt));
+        let args = vec![
+            Operand::Copy(super::operand::proj(&held, Proj::Field(0))),
+            Operand::Copy(super::operand::proj(&held, Proj::Field(1))),
+            self.rvalue_temp(Ty::Ptr, Rvalue::AddrOf(out)),
+        ];
+        let f = self.cx.late_glue(Glue::AnyNumericFits, ty);
+        let ok = Place::local(self.temp(Ty::Bool));
+        self.call(Callee::Func(f), args, Some(ok.clone()), false);
+        self.branch(Operand::Copy(ok), yes, no);
+        self.switch_to(no);
+        self.drop_glue(held, any);
+    }
+
     /// `AnyTo(a, true)`: a number converted to an integer type is kept or stops, as an argument
     /// passed through `any` (#5420).
     pub(super) fn any_to_kept(&mut self, a: &hir::Expr, ty: TyId) -> Operand {
@@ -325,26 +351,27 @@ impl FnLower<'_, '_> {
         self.terminate(Terminator::Return(r));
     }
 
+    /// Is `kept`, the `f64` number `f` as the integer type `ty`, `f`? (`-0` is `0`.) Past the top a
+    /// 64-bit integer saturates to a value that reads back as `f`.
+    fn float_kept(&mut self, f: &Operand, kept: &Operand, ty: TyId) -> Operand {
+        let back = self.rvalue_temp(Ty::F64, Rvalue::Cast(kept.clone(), Ty::F64));
+        let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, back, f.clone()));
+        let top = match self.cx.ty(ty) {
+            Ty::I64 => 9_223_372_036_854_775_808.0,
+            Ty::U64 => 18_446_744_073_709_551_616.0,
+            _ => return same,
+        };
+        let top = Operand::Const(Const::Float(top), Ty::F64);
+        let under = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, f.clone(), top));
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, same, under))
+    }
+
     /// Stops unless `kept`, the `f64` number `f` as the integer type `ty`, is `f`. Past the top
     /// a 64-bit integer saturates to a value that reads back as `f`, and an integer has no `-0`
     /// (an argument's `-0` is `0`).
     fn any_write_keeps_float(&mut self, f: &Operand, kept: &Operand, (ty, how): (TyId, Numeric)) {
         let vt = self.cx.ty(ty);
-        let back = self.rvalue_temp(Ty::F64, Rvalue::Cast(kept.clone(), Ty::F64));
-        let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, back, f.clone()));
-        let limit = match vt {
-            Ty::I64 => Some(9_223_372_036_854_775_808.0),
-            Ty::U64 => Some(18_446_744_073_709_551_616.0),
-            _ => None,
-        };
-        let ok = match limit {
-            Some(top) => {
-                let top = Operand::Const(Const::Float(top), Ty::F64);
-                let under = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, f.clone(), top));
-                self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, same, under))
-            }
-            None => same,
-        };
+        let ok = self.float_kept(f, kept, ty);
         if how != Numeric::Exact {
             return self.any_write_fits(ok, ty, how);
         }
