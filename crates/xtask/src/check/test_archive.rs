@@ -26,14 +26,11 @@ impl Gate<'_> {
         if !self.dry_run && !has_nextest() {
             return Err("--pack needs cargo-nextest (its `archive`)".into());
         }
-        // The libraries, `velt` and the tests in one call: in two, no test binary starts to build
-        // before the last library is done. (`cargo nextest archive` alone would leave out the
-        // runtime library, which the tests' programs link and no test depends on; it builds what
-        // is left, xtask's tests: this running program can't be replaced on Windows.)
-        let mut build = cargo(&["build"]);
-        build.args(ws).args(["--exclude", "xtask"]);
-        build.args(["--lib", "--bins", "--tests"]);
-        self.step("build", &mut build)?;
+        // The runtime library is linked by the programs the tests build, not by the tests.
+        let mut libraries = cargo(&["build"]);
+        libraries.args(ws).args(["--exclude", "xtask"]);
+        libraries.args(["--lib", "--bins"]);
+        self.step("the libraries and programs", &mut libraries)?;
         for (target, _) in golden_archive::WASM_RUNTIMES {
             let mut runtime = cargo(&["build", "-p", "velt_support", "--target", target]);
             self.step(&format!("the WebAssembly runtime ({target})"), &mut runtime)?;
