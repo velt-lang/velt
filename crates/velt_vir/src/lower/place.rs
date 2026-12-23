@@ -52,6 +52,9 @@ impl FnLower<'_, '_> {
     ) -> Operand {
         let bty = self.sub(base.ty);
         let write = std::mem::take(&mut self.owner_write);
+        if self.cx.is_set_fn(bty, index) {
+            return self.set_fn_read(base, bty);
+        }
         self.cx.note_proxy_read(bty, index);
         if self.cx.proxiable(bty) {
             return match self.is_unit_field(bty, index) {
@@ -61,6 +64,10 @@ impl FnLower<'_, '_> {
         }
         if let Some(v) = self.weak_field_expr(base, bty, index) {
             return v;
+        }
+        if mode == UseMode::Move {
+            let fty = self.cx.member_ty(bty, index);
+            self.cx.note_part_out(bty, fty);
         }
         if mode == UseMode::Move && (self.counted_part(base) || self.in_module_state(base)) {
             // Other owners still see the field (semantics stage 2): share it instead.
@@ -117,6 +124,11 @@ impl FnLower<'_, '_> {
             let fty = self.cx.member_ty(bty, index);
             self.own_rest(bp, bty, Rc::new(moved_field_pat(index, bty)));
             self.own_place(p.clone(), fty);
+        } else if mode == UseMode::Move && self.in_temp(&p) {
+            // Out of a part of one (`f().a.b`): the rest is dropped with the temporary.
+            let fty = self.cx.member_ty(bty, index);
+            let v = self.take_part(p, fty);
+            return self.own_value(v, fty);
         }
         Operand::Copy(p)
     }
@@ -251,7 +263,9 @@ impl FnLower<'_, '_> {
         };
         let v =
             (self.move_payload(inner, &p, &payload, pty, mode)).unwrap_or(Operand::Copy(payload));
-        self.unwrapped_view(v, pty, oty)
+        let taken = mode == UseMode::Move
+            && part_root(inner).is_some_and(|id| self.info[id.0 as usize].droppable);
+        self.unwrapped_view(v, pty, oty, taken)
     }
 
     /// Sema unwraps a narrowed local directly (nothing can change it unseen) and a narrowed
@@ -360,6 +374,13 @@ impl FnLower<'_, '_> {
             None => {
                 if self.take_temp(p) {
                     self.own_place(payload.clone(), pty);
+                } else if self.in_temp(p) {
+                    // An option or union in a part of a temporary (`f().a!`), as one in a local.
+                    let vt = self.cx.ty(pty);
+                    let out = self.copy_to_temp(Operand::Copy(payload.clone()), vt);
+                    let ot = self.vty(inner.ty);
+                    self.zero_slot(p, ot);
+                    return Some(self.own_value(Operand::Copy(Place::local(out)), pty));
                 }
             }
         }
@@ -381,6 +402,7 @@ impl FnLower<'_, '_> {
             // A view's (or a typed proxy's) field holding an object: read once, through the
             // trap, and written into (`proxy_field_root`).
             K::Field { .. } if self.proxy_field_root(e) => self.proxy_root_index(e, out),
+            K::Field { .. } if self.tuple_rest_array_indices(e, out) => {}
             K::Field { base, .. }
             | K::UnwrapSome(base, _)
             | K::UnwrapVariant { expr: base, .. }
@@ -403,6 +425,10 @@ impl FnLower<'_, '_> {
 
     /// `place_expr` with the root and index operands `pre` evaluated by `place_indices`.
     pub(super) fn place_expr_with(&mut self, e: &hir::Expr, pre: &mut VecDeque<Operand>) -> Place {
+        let at = std::ptr::from_ref(e).addr();
+        if let Some((_, held)) = self.pinned_base.take_if(|(base, _)| *base == at) {
+            return held;
+        }
         use hir::ExprKind as K;
         match &e.kind {
             K::Local(id, _) => self
@@ -416,9 +442,7 @@ impl FnLower<'_, '_> {
                 .static_atomic(*d)
                 .unwrap_or_else(|| ice("static atomic")),
             K::Field { .. } if self.proxy_field_root(e) => self.proxy_root_place(e, pre),
-            K::Field { base, .. } if self.tuple_rest_union(base).is_some() => {
-                self.tuple_rest_union_place(e, pre)
-            }
+            K::Field { base, .. } if self.tuple_rest_part(base) => self.tuple_rest_place(e, pre),
             K::Field { base, index, .. } => {
                 let bty = self.sub(base.ty);
                 self.cx.note_tuple_write(bty);

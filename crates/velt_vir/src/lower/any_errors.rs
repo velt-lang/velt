@@ -3,7 +3,7 @@
 
 use velt_sema::hir::{AdtKind, Def, DefId, LitValue, TyId, TyKind};
 
-use super::any::{FOUND, TAG_OBJECT};
+use super::any::{FOUND, TAG_FUNCTION, TAG_OBJECT};
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Rvalue, Terminator, Ty};
 
@@ -14,6 +14,9 @@ pub(super) struct CastFail {
     pub drop: Option<(Place, TyId)>,
     /// In `Glue::AnyUnboxTry`: where its message goes (any_unbox_slow.rs).
     pub msg: Option<Place>,
+    /// While the key of a lookup is converted (any_ready.rs `any_lookup`): the depth of its
+    /// scopes and the block a key that doesn't convert goes to, with no error.
+    pub miss: Option<(usize, vir::BlockId)>,
     /// The function's one `any` local a failed conversion's message is put in, and the block
     /// throwing it at each `try` (its scope's depth and handler): one throw per `try`, not one
     /// per conversion site (`throw_cast_error`).
@@ -53,6 +56,11 @@ impl FnLower<'_, '_> {
                     false => format!("{e}[]"),
                 }
             }
+            // `undefined` or `null` alone.
+            TyKind::Option(x, n) if matches!(self.cx.kind(x), TyKind::Never) => match n {
+                velt_sema::hir::Nothing::Both => "null | undefined".to_string(),
+                n => n.word().to_string(),
+            },
             TyKind::Option(x, n) => {
                 let x = self.ts_name(x, open);
                 match x.contains("=>") {
@@ -235,6 +243,9 @@ impl FnLower<'_, '_> {
     /// Stop with `TypeError: the value is not <ty> (it is <found>)`, after the `AnyTo` text
     /// being lowered when there is one.
     pub(super) fn any_type_error(&mut self, desc: Operand, ty: TyId) {
+        if self.cast_missed() {
+            return;
+        }
         let want = self.any_target_name(ty);
         let an = article_of(&want);
         // A value of the expected generic class (or an array) with other type arguments is
@@ -284,6 +295,13 @@ impl FnLower<'_, '_> {
                 self.any_context_words(),
                 FOUND[k]
             );
+            if let (true, Some(e)) = (k == TAG_FUNCTION as usize, self.fn_errors_name(ty)) {
+                // The two may differ in what they throw alone, which neither name says.
+                msg = format!(
+                    "{}the value is not {an} {want} throws {e} (it is a function of other parameter or result types, or one that throws something else)",
+                    self.any_context_words(),
+                );
+            }
             if k == TAG_OBJECT as usize && self.prelude_record(ty).is_some() {
                 // Node reads any object as a record; Velt's objects of a fixed shape are not one.
                 msg.push_str(": only a Record converts to a Record (an object of a fixed shape does not yet, #1219)");
@@ -292,16 +310,45 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// What the function type `ty` throws, as its `throws` clause names it (`never`: nothing).
+    fn fn_errors_name(&mut self, ty: TyId) -> Option<String> {
+        match self.cx.kind(ty) {
+            TyKind::FnPtr { throws, .. } => Some(self.any_target_name(throws)),
+            _ => None,
+        }
+    }
+
     /// Does a conversion's `TypeError` here go somewhere other than the program's end: a `catch`
     /// of this function, or (in `Glue::AnyUnboxTry`) the caller, which throws it to its own?
     pub(super) fn cast_error_caught(&mut self) -> bool {
-        self.cast_fail.msg.is_some() || self.routes_type_error()
+        self.cast_fail.miss.is_some() || self.cast_fail.msg.is_some() || self.routes_type_error()
+    }
+
+    /// A failed conversion of a lookup's key (`cast_fail.miss`): what the conversion owes goes,
+    /// then on to the block of a key that isn't there. Returns whether this is one; it then ends
+    /// the block.
+    pub(super) fn cast_missed(&mut self) -> bool {
+        let Some((depth, miss)) = self.cast_fail.miss else {
+            return false;
+        };
+        if let Some((p, t)) = self.cast_fail.drop.clone() {
+            self.drop_glue(p, t);
+        }
+        self.emit_drops_from(depth);
+        self.goto(miss);
+        true
     }
 
     /// [`cast_failed`](Self::cast_failed) where [`cast_error_caught`](Self::cast_error_caught),
     /// with a message made at run time, held as a string in the `any` at `msg` (owned, moved
     /// here): given back by `Glue::AnyUnboxTry`, or thrown to the `catch`. Ends the block.
     pub(super) fn cast_failed_with(&mut self, msg: Place) {
+        if self.cast_fail.miss.is_some() {
+            let any = self.cx.any_ty();
+            self.drop_glue(msg, any);
+            self.cast_missed();
+            return;
+        }
         if let Some((p, t)) = self.cast_fail.drop.clone() {
             self.drop_glue(p, t);
         }
@@ -321,6 +368,9 @@ impl FnLower<'_, '_> {
     /// function that takes it (any_not_fn.rs `throw_type_error`; sema counts the conversion as a
     /// fault of its `try`, #4712), else the program stops with it as before. Ends the block.
     pub(super) fn cast_failed(&mut self, msg: &str) {
+        if self.cast_missed() {
+            return;
+        }
         // `Glue::AnyUnboxTry`: the message goes to the caller, which throws it.
         if let Some(out) = self.cast_fail.msg.clone() {
             if let Some((p, t)) = self.cast_fail.drop.clone() {
@@ -453,7 +503,12 @@ impl FnLower<'_, '_> {
         slot: Place,
         (depth, handler): (usize, vir::BlockId),
     ) {
-        self.emit_drops_from(depth + 1);
+        let carried = super::drops::Carried {
+            place: slot.clone(),
+            ty: self.cx.any_ty(),
+            tag: None,
+        };
+        self.emit_exit(depth + 1, Some(carried));
         let known = (self.cast_fail.throws.iter()).find(|t| t.0 == depth && t.1 == handler);
         if let Some(&(_, _, b)) = known {
             return self.goto(b);

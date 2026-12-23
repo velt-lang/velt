@@ -48,8 +48,11 @@ function checkCodings(te: i64, length: i64, http11: bool) {
 const TOKEN: u8 = 1;
 const AUTHORITY: u8 = 2;
 
-/// For each byte value, its `TOKEN` and `AUTHORITY` bits: a scan takes one load a byte.
-function byteClasses(): u8[] {
+/**
+ * For each byte value, its `TOKEN` and `AUTHORITY` bits: a scan takes one load a byte. Made once
+ * per server (`Limits.classes`) and read by all its connections' parsers.
+ */
+export function byteClasses(): u8[] {
   const t: u8[] = Buffer.alloc(256);
   for (let c: i64 = 0; c < 256; c++) {
     t[c] = (isTchar(c as u8) ? TOKEN : 0) | (isAuthorityByte(c as u8) ? AUTHORITY : 0);
@@ -81,15 +84,16 @@ export class HeadParser {
   private close: u8x16 = nameVector("close");
   private keepAlive: u8x16 = nameVector("keep-alive");
   private continue_: u8x16 = nameVector("100-continue");
-  private classes: u8[] = byteClasses();
+  private classes: shared<u8[]>;
   private space: u8x16 = u8x16.splat(SP);
   private del: u8x16 = u8x16.splat(DEL);
   private question: u8x16 = u8x16.splat(63);
   private chunked: u8x16 = nameVector("chunked");
 
-  constructor(maxBody: i64, maxHeaders: i64) {
+  constructor(maxBody: i64, maxHeaders: i64, classes: shared<u8[]>) {
     this.maxBody = maxBody;
     this.maxHeaders = maxHeaders;
+    this.classes = classes;
   }
 
   /**
@@ -99,13 +103,12 @@ export class HeadParser {
    * is not a request, framed as RFC 9112 asks (§2.2, §3, §5, §6).
    */
   parse(b: u8[], start: i64, headEnd: i64, end: i64, req: Head): i64 {
-    const classes = this.classes;
     // The request line: method SP target SP HTTP/1.x CR LF. The head ends in CR LF CR LF, so
     // every scan below stops by then.
     let p = start;
     req.buf = b;
     req.methodStart = p;
-    while ((classes[b[p]] & TOKEN) != 0) {
+    while ((this.classes[b[p]] & TOKEN) != 0) {
       p++;
     }
     req.methodEnd = p;
@@ -175,7 +178,7 @@ export class HeadParser {
       const nameStart = p;
       // Letters, digits and `-` 16 at a time (http1/byte_runs.velt), then any rarer ones.
       p = wordEnd(b, p);
-      while ((classes[b[p]] & TOKEN) != 0) {
+      while ((this.classes[b[p]] & TOKEN) != 0) {
         p++;
       }
       if (p == nameStart || b[p] != COLON) {
@@ -226,7 +229,7 @@ export class HeadParser {
         // The handler's URL is built from it: `/`, `?`, `#`, `\` or `@` would change the path.
         // Letters, digits, `-`, `.` and `:` 16 at a time; the table judges the other bytes.
         for (let i = hostRunEnd(b, valueStart, valueEnd); i < valueEnd;) {
-          if ((classes[b[i]] & AUTHORITY) == 0) {
+          if ((this.classes[b[i]] & AUTHORITY) == 0) {
             throw new BadRequest(400);
           }
           i = hostRunEnd(b, i + 1, valueEnd);

@@ -1,0 +1,21 @@
+s
+false 1
+c c
+d d
+s
+4
+3 [ 0, 1, 2 ] 7 deep 3
+d 4 { m: 3, l: [ 0, 1, 2 ], o: {}, n: 7, d: { x: { y: 'deep' } } }
+arrow
+via
+40 [ 1, 7 ]
+cls
+[ { n: 5 }, null ] [ 9, 2, 3 ] { a: { q: 8 } } { k: { z: 4 }, nn: 1 } { w: 6 } { w: 7 }
+x x
+3 { m: 3, n: 1 }
+s
+undefined { m: undefined }
+5
+async
+1 gen
+key

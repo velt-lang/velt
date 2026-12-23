@@ -1,0 +1,83 @@
+// check: no leaks
+// A tuple with an array rest whose types by position are a class and its subclass, or a class
+// and an interface it implements (#4885): the array holds the base class or the interface, so
+// one object is one element value wherever it is, and a read by position as the class is a
+// checked downcast. The output is Node's.
+class Animal {
+  constructor(readonly name: string) {}
+}
+class Dog extends Animal {
+  bark(): string {
+    return this.name + " woofs";
+  }
+}
+class Puppy extends Dog {}
+const d = new Dog("rex");
+const cat = new Animal("tom");
+
+// A base class first, its subclass in the rest.
+const z: readonly [Animal, ...Dog[]] = [d, d];
+console.log(z[0] === d, z[1] === z[0], z[0] instanceof Dog, z[1].bark());
+console.log(z.indexOf(d), z.lastIndexOf(d), z.includes(d), z.length);
+// (As a written `readonly (Animal | Dog)[]` its `indexOf` misses: #5379.)
+const wide: readonly Animal[] = z;
+console.log(wide.indexOf(d), wide.lastIndexOf(z[1]), wide.includes(z[1]));
+
+// A subclass first, its base class in the rest.
+const zz: readonly [Dog, ...Animal[]] = [d, cat, d];
+console.log(zz.indexOf(d), zz.lastIndexOf(d), zz.indexOf(cat), zz.includes(cat));
+console.log(zz[0] === zz[2], zz[2] === d, zz[0].bark(), zz[1].name);
+
+// Two levels down, and a subclass of the rest's class first.
+const deep: readonly [Puppy, Animal, ...Dog[]] = [new Puppy("bo"), d, d];
+console.log(deep.indexOf(d), deep.lastIndexOf(d), deep[0].bark(), deep[1] === deep[2]);
+const p = deep[0];
+console.log(deep.indexOf(p), deep.includes(p), p instanceof Puppy);
+
+// A class next to an interface it implements: the array holds the interface, and a position of
+// the class reads with the checked cast.
+interface Pet {
+  call(): string;
+}
+class Hound extends Dog implements Pet {
+  call(): string {
+    return this.name + "!";
+  }
+}
+class Cat implements Pet {
+  call(): string {
+    return "meow";
+  }
+}
+const h = new Hound("ace");
+const kit: Pet = new Cat();
+const hp: readonly [Hound, ...Pet[]] = [h, kit, h];
+console.log(hp.indexOf(h), hp.lastIndexOf(h), hp.includes(h), hp[0] === hp[2], hp.indexOf(kit));
+console.log(hp[0].bark(), hp[1].call(), hp[2].call(), hp.length);
+const ph: readonly [Pet, ...Hound[]] = [h, h];
+console.log(ph.indexOf(h), ph.lastIndexOf(h), ph.includes(h), ph[0] === ph[1], ph[1].bark());
+const asPet: Pet = h;
+console.log(hp.indexOf(asPet), ph.lastIndexOf(asPet), ph.includes(kit));
+
+// Tuples viewed as such a type: the view reads the same objects.
+const dogs: [Dog, Dog] = [d, new Dog("max")];
+const overlap: readonly [Dog, ...Animal[]] = dogs;
+console.log(overlap.indexOf(d), overlap.indexOf(dogs[1]), overlap[0] === dogs[0], overlap[0].bark());
+const down: [Dog, Animal] = [d, cat];
+const down1: readonly [Dog, ...Animal[]] = down;
+console.log(down1.indexOf(cat), down1.lastIndexOf(d), down1[0] === d, down1[0].bark(), down1[1].name);
+down[1] = d;
+console.log(down1[1] === d, down1.lastIndexOf(d), down1.indexOf(cat));
+const up: [Animal, Dog] = [cat, d];
+const up1: readonly [Animal, ...Dog[]] = up;
+console.log(up1.indexOf(d), up1.includes(cat), up1[1] === d, up1[1].bark(), up1[0] === cat);
+const loud: [Pet, Hound] = [h, h];
+const loud1: readonly [Pet, ...Hound[]] = loud;
+console.log(loud1.indexOf(h), loud1.lastIndexOf(h), loud1[0] === loud1[1], loud1[1].bark());
+
+// In a function that takes the tuple type.
+function find(t: readonly [Animal, ...Dog[]], a: Animal): string {
+  return t.indexOf(a) + "/" + t.lastIndexOf(a) + " " + t[0].name;
+}
+console.log(find(z, d), find([cat, d], cat), find([cat, d], d));
+export {};

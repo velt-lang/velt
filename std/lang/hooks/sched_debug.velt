@@ -75,8 +75,8 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
  * Windows of a race held open for tests: with the block counters on (`VELT_RC_STATS=1`) and
  * `VELT_SCHED_HANDLE_PAUSE` set to `drop`, `count`, `wake`, `adopt`, `end`, `spare`, `moving`,
  * `listing`, `give`, `landing`, `flipped`, `ordered`, `opening`, `hosting`, `deciding`, `relay`,
- * `origdrop` or `exiting`, `handlePause(window)` holds the calling thread for 50 ms there (`adopt`
- * and `exiting` for 200 ms, computing; `hosting` wakes instead):
+ * `origdrop`, `exiting`, `starting`, `acked` or `looked`, `handlePause(window)` holds the calling
+ * thread for 50 ms there (`adopt` and `exiting` for 200 ms, computing; `hosting` wakes instead):
  * - `drop` (1): sched_join.velt `dropRunning`, after the slot's unlock (a join handle's drop
  *   races its task's last park, #3438);
  * - `count` (2): sched_task_lost.velt `counts`, between its loads of the slot's word and the count;
@@ -129,11 +129,19 @@ function debugMain(arg: Ptr<u8> | null): Ptr<u8> | null {
  *   with no task left, held computing, as the end's own work and the process's exit run on a
  *   loaded machine: the monitor took it for stalled and turned its reactor at every tick until
  *   the exit (#5206). It prints the monitor's turns during the hold (`exiting hold: turns=N`).
+ * - `starting` (20): sched_workers.velt `startOne`, a worker counted as started before its thread
+ *   is asked for, and again once it runs: a task pinned to it meanwhile waits for the start to
+ *   succeed or fail (#5224).
+ * - `acked` (21): sched_turn_work.velt `runningSlow`, a worker about to run old work, its
+ *   acknowledgement of a flip just stored: another worker may decide meanwhile, so the task it is
+ *   about to run must be marked already (#4293).
+ * - `looked` (22): sched_turn_ack.velt `parkedEmpty`, a decision between its looks at a worker's
+ *   queues and at its park word: the worker may wake meanwhile and take its queued work (#4293).
  *
  * Without the counters it is never on; each window then costs one relaxed load.
  * crates/veltc/tests/std_scheduler_handle_drop.rs, std_scheduler_rescue.rs,
  * std_scheduler_false_end.rs and foreign_loop_windows.rs run the programs that failed through
- * them.
+ * them; std_scheduler_handed_promises.rs sets `acked` and `looked` itself.
  */
 export const HANDLE_PAUSE = new Atomic<u64>(0);
 
@@ -204,6 +212,15 @@ export const RELAY: u64 = 17;
 
 /** The window `exiting`. */
 export const EXITING: u64 = 19;
+
+/** The window `starting`. */
+export const STARTING: u64 = 20;
+
+/** The window `acked`. */
+export const ACKED: u64 = 21;
+
+/** The window `looked`. */
+export const LOOKED: u64 = 22;
 
 /**
  * The window `checkpoint` (sched_node_report.velt `report`): until the flags at `at` have `bit`,
@@ -333,6 +350,12 @@ export function handlePauseSetup(): void {
     HANDLE_PAUSE.store(ORIG_DROP, "relaxed");
   } else if (v === "exiting") {
     HANDLE_PAUSE.store(EXITING, "relaxed");
+  } else if (v === "starting") {
+    HANDLE_PAUSE.store(STARTING, "relaxed");
+  } else if (v === "acked") {
+    HANDLE_PAUSE.store(ACKED, "relaxed");
+  } else if (v === "looked") {
+    HANDLE_PAUSE.store(LOOKED, "relaxed");
   }
 }
 

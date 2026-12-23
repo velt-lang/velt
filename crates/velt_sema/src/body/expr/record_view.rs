@@ -180,12 +180,38 @@ impl FnCx<'_, '_> {
         let payload = self.cx.ty.opt_payload(read.ty).unwrap_or(read.ty);
         if self.cx.dynamic(payload).is_some() {
             let read = self.collapse_dynamic_option(read);
+            // A function: checked at the read, as an object type's member is, so that one that
+            // isn't there throws here (`cast_dynamic` would check at the call only).
+            let function = matches!(self.cx.ty.kind(member), hir::TyKind::FnPtr { .. });
+            if function && !self.cx.has_type_params(member) {
+                self.note_cast_fault();
+                self.cx.note_fn_view(member, self.module, span);
+                return Ok(self.intrinsic(hir::Intrinsic::AnyTo, vec![read], member, span));
+            }
             return Ok(self.cast_dynamic(read, member));
         }
         // `V | undefined` to the member's narrower type, checked as `read as T` is.
         Ok(self
             .narrowing_assertion(read, member, span)
             .unwrap_or_else(|h| self.cast_dynamic(h, member)))
+    }
+
+    /// `recv.name(args)` of a named member that holds a function (`{ f: (x: number) => number } &
+    /// Record<string, unknown>`): a call of the member as `recv.name` reads it. `Err(recv)` for
+    /// any other call.
+    pub(super) fn record_view_call(
+        &mut self,
+        recv: hir::Expr,
+        prop: &ast::Ident,
+        args: &[ast::Expr],
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let member = self.cx.record_view_member(recv.ty, &prop.name);
+        if !member.is_some_and(|m| self.callable_value(m)) {
+            return Err(recv);
+        }
+        let f = self.record_member_read(recv, prop, span);
+        Ok(self.call_value(f, args, span))
     }
 
     /// A record of another value type where a record view is expected (`Record<string, unknown>`
@@ -212,7 +238,7 @@ impl FnCx<'_, '_> {
 impl FnCx<'_, '_> {
     /// The key of `r["name"]` (or `r[k]` with a variable `k` of a string literal type), as the
     /// identifier `r.name` would have, when `t` is a record view.
-    fn view_key(&mut self, t: TyId, index: &ast::Expr) -> Option<ast::Ident> {
+    pub(super) fn view_key(&mut self, t: TyId, index: &ast::Expr) -> Option<ast::Ident> {
         self.cx.record_view(t)?;
         if let Some(id) = literal_key(index) {
             return Some(id);

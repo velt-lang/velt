@@ -50,9 +50,19 @@ impl FnCx<'_, '_> {
             if self.has_mutable_array(exp) {
                 return ReadonlyCast::Refused(h);
             }
+            if self.cx.dynamic(exp).is_some() && self.reject_array_rest_dynamic(&h, exp) {
+                return ReadonlyCast::Done(self.error_expr(h.span));
+            }
             let mut h = h;
             h.ty = self.cx.ty.mutable_twin(h.ty);
             return ReadonlyCast::Other(h);
+        }
+        // A tuple with an array rest: position by position.
+        if self.cx.ty.array_rest_of(core).is_some() {
+            return match self.as_array_rest(h, core) {
+                ReadonlyCast::Done(c) => self.readonly_from(c, core, exp),
+                refused => refused,
+            };
         }
         // `exp` (or its payload) is `readonly U[]`.
         let TyKind::Array(u) = *self.cx.ty.kind(core) else {
@@ -122,7 +132,8 @@ impl FnCx<'_, '_> {
     /// stops a wider element with the view's run-time `TypeError`, as `xs as U[]` does.) Only the
     /// cast's own conversion is affected: the operand's own expressions are checked already.
     pub(super) fn readonly_cast_operand(&mut self, mut h: hir::Expr, target: TyId) -> hir::Expr {
-        if !self.has_mutable_array(target) {
+        // Not off a tuple with an array rest, whose positions a write would break.
+        if !self.has_mutable_array(target) || self.cx.ty.mentions_array_rest(h.ty) {
             return h;
         }
         let ty = &mut self.cx.ty;

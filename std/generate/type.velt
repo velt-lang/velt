@@ -64,6 +64,7 @@ export class Type {
   /**
    * The value of a literal type as JavaScript source (`"a"`, `1`, `true`); a string is also its
    * JSON text. For an `option`: what it holds when empty (`null`, `undefined` or `null | undefined`).
+   * For an `array`: `rest` when it is a tuple with an array rest (`readonly [X, ...T[]]`).
    */
   literal: string = "";
   /**

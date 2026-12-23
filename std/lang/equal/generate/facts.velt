@@ -231,3 +231,20 @@ export function inlineable(model: Model, t: Type): bool {
   }
   return true;
 }
+
+/**
+ * The type two members `x` and `y` of a union compare as when they may hold one object (#5379):
+ * the base class of two related classes, whose comparison goes by the objects' own class, or
+ * the interface of the two, compared by what it holds. -1 when they hold no common object.
+ */
+export function comparedAs(model: Model, x: i64, y: i64): i64 {
+  const a = model.type(x);
+  const b = model.type(y);
+  if (a.kind == "class" && b.kind == "class") {
+    return extendsClass(model, x, y) ? y : extendsClass(model, y, x) ? x : -1;
+  }
+  if (a.kind == "interface" && (b.kind == "interface" || b.kind == "class" || b.kind == "object")) {
+    return x;
+  }
+  return b.kind == "interface" && (a.kind == "class" || a.kind == "object") ? y : -1;
+}

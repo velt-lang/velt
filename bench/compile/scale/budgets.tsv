@@ -37,8 +37,8 @@ budget	debug	10000	peak_mb	317
 budget	debug	10000	functions	9046
 budget	debug	10000	statements	217322
 budget	debug	10000	functions_final	4464
-budget	debug	10000	statements_final	116830
-budget	debug	10000	ir_lines	348159
+budget	debug	10000	statements_final	118095
+budget	debug	10000	ir_lines	352772
 budget	debug	100000	instr:parse	13968
 budget	debug	100000	instr:sema	181747
 budget	debug	100000	instr:lower	69925

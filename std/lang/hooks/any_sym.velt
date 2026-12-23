@@ -1,10 +1,10 @@
 // velt/lang/hooks (internal): `o[KEY]`, `o[KEY] = v`, `KEY in o` and `delete o[KEY]` of an `any`
 // `o` with a symbol constant `KEY` that names the member `name`, in a program without `Proxy`
-// (velt_sema `dynamic_member.rs`, `dynamic_write.rs`, `proxy.rs`; #5353). A record keeps its symbol
-// keys in a table of its own (std/lang/record/symbols.velt), apart from its string keys, so
-// `Object.keys`, `for...in` and `JSON.stringify` leave them out, as Node's object does; any other
-// value has the member the symbol names. With `Proxy` loaded, std/lang/hooks/proxy.velt's
-// `anyGetSym` and the rest ask a proxy first, then these.
+// (velt_sema `dynamic_member.rs`, `dynamic_write.rs`, `dynamic_in.rs`, `dynamic_delete.rs`; #5353).
+// A record keeps its symbol keys in a table of its own (std/lang/record/symbols.velt), apart from
+// its string keys, so `Object.keys`, `for...in` and `JSON.stringify` leave them out, as Node's
+// object does; any other value has the member the symbol names. With `Proxy` loaded,
+// std/lang/hooks/proxy.velt's `anyGetSym` and the rest ask a proxy first, then these.
 
 import { anyDeleteChecked, anyDeleteFault } from "velt/lang/hooks/any_object";
 import {

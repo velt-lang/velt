@@ -10,7 +10,8 @@
 //!
 //! `instanceof` narrows a field path to a subclass only when every field on it is `readonly`
 //! (`node.left instanceof Num`): the read is not checked again, so the object must not change
-//! between the test and the read.
+//! between the test and the read. A union field is narrowed to its members that may be instances
+//! of the class either way (`x.t: C | { c: number }`): which member it holds is checked again.
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -26,6 +27,9 @@ pub(crate) struct FieldToken {
     pub(super) token: LocalId,
 }
 
+/// What holds where a test is true, and where it is false.
+type TestFacts = (Vec<super::narrow::Fact>, Vec<super::narrow::Fact>);
+
 impl FnCx<'_, '_> {
     /// The token of field path `e` (`x.a.b` on a local `x`), created when missing.
     pub(crate) fn field_token(&mut self, e: &ast::Expr) -> Option<LocalId> {
@@ -40,6 +44,45 @@ impl FnCx<'_, '_> {
         let token = self.new_local("<narrowed field>", unit, false, e.span, LocalKind::Temp);
         self.f.field_tokens.push(FieldToken { root, path, token });
         Some(token)
+    }
+
+    /// `object.prop`, a member of an intersection's part (`crate::part_access`), was assigned:
+    /// what was known of it no longer holds, and it is not null when `present` is, or holds
+    /// what the checked value `stored` (of the member's type) is.
+    pub(crate) fn part_member_assigned(
+        &mut self,
+        object: &ast::Expr,
+        prop: &ast::Ident,
+        present: bool,
+        stored: Option<&hir::Expr>,
+    ) {
+        let Some((root, path)) = self.member_path(object, prop, true) else {
+            return;
+        };
+        let below: Vec<LocalId> = (self.f.field_tokens.iter())
+            .filter(|t| t.root == root && t.path.starts_with(&path))
+            .map(|t| t.token)
+            .collect();
+        for t in below {
+            self.unnarrow(t);
+        }
+        if !present && stored.is_none() {
+            return;
+        }
+        let token = match self.find_token(root, &path) {
+            Some(t) => t,
+            None => {
+                let unit = self.cx.ty.unit;
+                let token =
+                    self.new_local("<narrowed field>", unit, false, prop.span, LocalKind::Temp);
+                self.f.field_tokens.push(FieldToken { root, path, token });
+                token
+            }
+        };
+        match stored {
+            Some(v) if !present => self.narrow_to_assigned(token, v.ty, v),
+            _ => self.narrow(&super::narrow::Fact::NonNull(token)),
+        }
     }
 
     /// `h`, the value of `object.prop`, as its payload if a condition proved it non-null, and
@@ -348,7 +391,7 @@ impl FnCx<'_, '_> {
         let mut t = self.narrowed_local_ty(root);
         for name in &path {
             let t0 = self.cx.ty.core(t).unwrap_or(t);
-            t = self.cx.field_seen_from(t0, name, None)?.1;
+            t = self.path_step_ty(t0, name, None)?;
         }
         let p = self.cx.ty.core(t)?;
         let yes = matches!(
@@ -356,6 +399,34 @@ impl FnCx<'_, '_> {
             Ok(super::expr::downcast::Instance::Yes)
         );
         yes.then(|| self.field_token(e)).flatten()
+    }
+
+    /// The facts of `e instanceof C` on a field path of a union type that is not all `readonly`:
+    /// the members it may be, checked again where the field is read, and whether they say all the
+    /// test does (not for a subclass of a member, as which the field is not read).
+    pub(super) fn union_instance_field(
+        &mut self,
+        e: &ast::Expr,
+        class: hir::DefId,
+    ) -> Option<(TestFacts, bool)> {
+        use super::expr::downcast::Instance;
+        use super::narrow::Fact;
+        let (token, nullable, u, _) = self.field_with_members(e)?;
+        let members = self.cx.union_members(u)?;
+        let kinds: Vec<Instance> = (members.iter())
+            .map(|m| self.instance_kind(*m, class).unwrap_or(Instance::No))
+            .collect();
+        let those = |not: Instance| {
+            let at = (0..kinds.len() as u32).filter(|&i| kinds[i as usize] != not);
+            Fact::Members(token, at.collect())
+        };
+        let mut t = vec![those(Instance::No)];
+        let f = vec![those(Instance::Yes)];
+        if nullable && kinds.iter().any(|k| *k != Instance::No) {
+            t.push(Fact::NonNull(token));
+        }
+        let whole = !kinds.iter().any(|k| matches!(k, Instance::Maybe(_)));
+        Some(((t, f), whole))
     }
 
     /// The type local `l` reads as here (null, union member and subclass narrowing applied).
@@ -387,6 +458,26 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// The type of field `name` of a `t`, a step of a field path: also a member of an
+    /// intersection's part (`crate::part_access`), or the element at an index (`p[0]`) of a tuple
+    /// or an array.
+    fn path_step_ty(&mut self, t: TyId, name: &str, owner: Option<hir::DefId>) -> Option<TyId> {
+        if let Ok(n) = name.parse::<usize>() {
+            match self.cx.ty.kind(t) {
+                hir::TyKind::Tuple(ts) => return ts.get(n).copied(),
+                hir::TyKind::Array(elem) => return Some(*elem),
+                _ => {}
+            }
+        }
+        match self.cx.field_seen_from(t, name, owner) {
+            Some((_, t)) => Some(t),
+            None => self
+                .iface_field_of(t, name)
+                .filter(|f| f.part)
+                .map(|f| f.ty),
+        }
+    }
+
     /// `typeof x.f === tag` on field path `e` of a local (#1264): its token, whether its type is
     /// nullable, the type without the nothings, and the nothings.
     pub(super) fn field_with_members(
@@ -405,7 +496,7 @@ impl FnCx<'_, '_> {
             // Through a nullable step (`typeof c?.headers`, tested as `c.headers` where `c` is
             // known to hold a value: `typeof_split`).
             let step = self.cx.ty.core(t).unwrap_or(t);
-            (_, t) = self.cx.field_seen_from(step, &path[k], owner)?;
+            t = self.path_step_ty(step, &path[k], owner)?;
         }
         let token = self.field_token(e)?;
         let nothing = self.cx.ty.nothing_of(t);

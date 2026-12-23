@@ -1,0 +1,18 @@
+// velt/lang/record (internal): `s in r` of a record held as an `any` with a symbol `s`, which
+// `Symbol.iterator in x` asks in the record's `has` slot, and a proxy's operations and
+// `Reflect.has` through `any` (`r[RECORD_SYM_HAS](s)`: velt_vir `any_builtin.rs`). Loaded with
+// a record's symbol keys (std/prelude/global/record_symbols.velt); the other such functions are
+// in any_syms.velt and reflect.velt.
+
+import "velt/lang/record/symbols";
+import { RECORD_HAS_SYM } from "velt/lang/hooks/keys";
+
+/** `KEY in x` of an `any` `x` holding the record `r`, with a well-known symbol (velt_vir `any_has.rs`). */
+export function recordSymbolIn<V>(r: Record<string, V>, key: symbol): bool {
+  return r[RECORD_HAS_SYM](key);
+}
+
+/** Whether the record has the symbol key `args[0]`. */
+export function anyRec_symHas<V>(r: Record<string, V>, args: any[]): any {
+  return r[RECORD_HAS_SYM](args[0] as symbol);
+}

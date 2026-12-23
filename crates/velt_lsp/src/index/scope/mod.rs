@@ -321,7 +321,7 @@ impl<'a> Walker<'a> {
                 self.ty(object);
                 self.ty(key);
             }
-            ast::TypeExprKind::Tuple(tys)
+            ast::TypeExprKind::Tuple { elems: tys, .. }
             | ast::TypeExprKind::Union(tys)
             | ast::TypeExprKind::Intersection(tys) => tys.iter().for_each(|t| self.ty(t)),
             ast::TypeExprKind::Function {

@@ -23,14 +23,14 @@
 
 use velt_sema::hir::{self, Nothing, TyId, TyKind};
 
-use super::any::{SLOT_NUMBER, TAG_NULL, TAG_NUMBER, TAG_STRING, TAG_UNDEFINED};
+use super::any::{SLOT_NUMBER, TAG_NUMBER, TAG_STRING};
+use super::any_awaited::Awaits;
+use super::any_nullish::NullKey;
 use super::any_proxy::ProxyKey;
 use super::glue::{Glue, VtableKey};
 use super::operand::proj;
 use super::{cint, ice, Cx, FnLower, Work};
-use crate::vir::{
-    self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG,
-};
+use crate::vir::{self, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 pub(super) const SLOT_GET: i128 = 5;
 pub(super) const SLOT_INDEX: i128 = 6;
@@ -122,7 +122,7 @@ impl Cx<'_> {
 
     /// The member slots of the `any` table of `ty` (module docs), when the program has them.
     pub(super) fn any_member_entries(&mut self, ty: TyId) -> Vec<(i128, Const)> {
-        if self.hir.dyn_members.is_none() && !self.boxing.any_members {
+        if self.hir.dyn_members.is_none() && !self.boxing.any_members.get() {
             return vec![];
         }
         let mut slots = vec![
@@ -132,15 +132,18 @@ impl Cx<'_> {
             (SLOT_APPLY, Glue::AnyApply),
         ];
         // The write slots only when the program writes through `any` (from the pass before).
-        if self.boxing.any_writes {
+        if self.boxing.any_writes.get() {
             slots.push((super::any_set::SLOT_SET, Glue::AnySet));
             slots.push((super::any_set::SLOT_SET_INDEX, Glue::AnySetIndex));
         }
-        if self.boxing.any_has {
+        if self.boxing.any_has.get() {
             slots.push((super::any_has::SLOT_HAS, Glue::AnyHas));
         }
-        if self.boxing.any_delete {
+        if self.boxing.any_delete.get() {
             slots.push((super::any_delete::SLOT_DELETE, Glue::AnyDelete));
+        }
+        if self.member_slot() {
+            slots.push((super::extra_members::SLOT_MEMBER, Glue::AnyMember));
         }
         slots
             .into_iter()
@@ -149,7 +152,7 @@ impl Cx<'_> {
     }
 
     /// Can glue box a value of `t` (`any_box_into`)? Types sema unpacks before boxing (unions,
-    /// literal and enum types) and interface values are not reached yet.
+    /// literal and enum types) and generic function values are not reached yet.
     pub(super) fn any_boxable(&self, t: TyId) -> bool {
         if self.is_dynamic(t) {
             return true;
@@ -181,6 +184,9 @@ impl Cx<'_> {
             // A promise, boxed as it is (any_await.rs): a field, element or result read through
             // `any` (#924). Only where the executor runs: a program with no async code holds none.
             TyKind::Promise(..) => self.executor_loaded(),
+            // An interface value (`{ get st() { … } }` of an object type is one too): the object
+            // it holds.
+            TyKind::Dyn(..) => !self.is_dynamic(t) && !self.is_generic_fn_value(t),
             TyKind::Adt(d, args) => match self.hir.def(*d) {
                 hir::Def::Adt(_) => true,
                 // A union whose members are boxable (`string | symbol`, an element of the keys
@@ -233,9 +239,8 @@ impl FnLower<'_, '_> {
         self.any_box_with(v, t, out, false);
     }
 
-    /// `any_box_into`; `std_result`: an absent `T | null` is JavaScript's `undefined`: the
-    /// result of a standard library function (`Map.get`, `find`, as sema does) or a left-out
-    /// optional field.
+    /// `any_box_into`; `std_result`: an absent `T | null` is JavaScript's `undefined`: a
+    /// left-out optional field, or the result of a `Proxy` trap's helper.
     pub(super) fn any_box_with(&mut self, v: Operand, t: TyId, out: &Place, std_result: bool) {
         self.any_box_declared(v, t, out, std_result, None);
     }
@@ -252,8 +257,10 @@ impl FnLower<'_, '_> {
     ) {
         // Kept as an `any` (a call through `any` boxes its result here): a sync-or-async
         // result's promise runs now, as at a call that keeps the union (async_fn/lazy_union.rs).
+        // So does an async function's promise, which nobody may await (`f()` as a statement).
         if !self.dead() {
             self.start_union_promises(&v, t);
+            self.start_boxed_promise(&v, t);
         }
         if self.cx.is_dynamic(t) {
             self.assign(out.clone(), Rvalue::Use(v));
@@ -317,6 +324,13 @@ impl FnLower<'_, '_> {
                     _ => ice(format_args!("a union member without one payload boxed")),
                 });
             }
+            // The object an interface value holds, as `ToDyn` of one.
+            TyKind::Dyn(..) => {
+                let any = self.cx.any_ty();
+                let v = self.make_dyn_any(v, t, any);
+                let v = self.take_owned(v);
+                self.assign(out.clone(), Rvalue::Use(v));
+            }
             _ => self.any_box_raw(v, t, out),
         }
     }
@@ -330,21 +344,20 @@ impl FnLower<'_, '_> {
             Nothing::Undefined
         };
         let t = self.cx.intern(TyKind::Option(b, n));
-        if n == Nothing::Undefined {
-            // One immortal box for every `undefined` (`Cx::undefined_box`): no allocation, and
-            // its drop frees nothing.
-            let imp = self.cx.hir.any_impl.unwrap_or(0);
-            let data = Operand::Const(Const::Static(self.cx.undefined_box()), Ty::Ptr);
-            let desc = self.vtable_addr(VtableKey::Impl(imp, t));
-            let any = self.cx.any_ty();
-            let Ty::Agg(a) = self.cx.ty(any) else {
-                ice("an `any` is an aggregate")
-            };
-            self.assign(out.clone(), Rvalue::Aggregate(a, vec![data, desc]));
-            return;
-        }
-        let none = self.none_value(t);
-        self.any_box_raw(none, t, out);
+        // One immortal box for every `undefined` (`Cx::undefined_box`) and one for every `null`
+        // (`Cx::null_box`, #379): no allocation, and their drops free nothing.
+        let s = match n {
+            Nothing::Undefined => self.cx.undefined_box(),
+            _ => self.cx.null_box(),
+        };
+        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let data = Operand::Const(Const::Static(s), Ty::Ptr);
+        let desc = self.vtable_addr(VtableKey::Impl(imp, t));
+        let any = self.cx.any_ty();
+        let Ty::Agg(a) = self.cx.ty(any) else {
+            ice("an `any` is an aggregate")
+        };
+        self.assign(out.clone(), Rvalue::Aggregate(a, vec![data, desc]));
     }
 
     fn any_box_raw(&mut self, v: Operand, t: TyId, out: &Place) {
@@ -357,6 +370,12 @@ impl FnLower<'_, '_> {
             self.switch_to(next);
             return;
         }
+        if self.cx.is_overload_set(t) {
+            let f = self.set_as_any(v, t);
+            let f = self.take_owned(f);
+            self.assign(out.clone(), Rvalue::Use(f));
+            return;
+        }
         // An object type is one counted object when the program writes through `any`
         // (`any_set`), so the box holds the object itself, not a copy.
         let any = self.cx.any_ty();
@@ -364,11 +383,7 @@ impl FnLower<'_, '_> {
         let data = if self.cx.is_class(t) || self.cx.boxed(t) {
             v
         } else {
-            let vt = self.cx.ty(t);
-            let b = self.dyn_box_alloc(t);
-            let bp = self.operand_place(b.clone(), Ty::Ptr);
-            self.store(proj(&bp, Proj::Deref(vt)), v);
-            b
+            self.dyn_box_new(v, t)
         };
         let imp = self.cx.hir.any_impl.unwrap_or(0);
         let table = self.vtable_addr(VtableKey::Impl(imp, t));
@@ -443,49 +458,6 @@ impl FnLower<'_, '_> {
             self.rvalue_temp(Ty::Ptr, Rvalue::Use(data)),
             self.rvalue_temp(Ty::Ptr, Rvalue::Use(desc)),
         )
-    }
-
-    /// `TypeError: Cannot read properties of undefined (reading 'k')` (Node's text) when the
-    /// descriptor `desc` holds `null` / `undefined`; `key` is the key string's address, or a
-    /// number key (formatted only on that path).
-    pub(super) fn any_nullish_check(&mut self, desc: &Operand, key: NullKey<'_>) {
-        self.any_nullish_check_as(desc, key, false);
-    }
-
-    /// `any_nullish_check`; `setting`: for a write (`Cannot set properties of undefined
-    /// (setting 'k')`).
-    pub(super) fn any_nullish_check_as(&mut self, desc: &Operand, key: NullKey<'_>, setting: bool) {
-        let tag = self.any_tag_of(desc.clone());
-        let one = cint(TAG_NULL as i128, Ty::U64);
-        let nil = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Le, tag.clone(), one));
-        let (bad, ok) = (self.new_block(), self.new_block());
-        self.branch(nil, bad, ok);
-        self.switch_to(bad);
-        let undef = cint(TAG_UNDEFINED as i128, Ty::U64);
-        let is_undef = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, undef));
-        let (u, n) = (self.new_block(), self.new_block());
-        self.branch(is_undef, u, n);
-        for (b, word) in [(u, "undefined"), (n, "null")] {
-            self.switch_to(b);
-            let (verb, ing) = if setting {
-                ("set", "setting")
-            } else {
-                ("read", "reading")
-            };
-            let head = format!("TypeError: Cannot {verb} properties of {word}");
-            let k = match key {
-                NullKey::Str(k) => k.clone(),
-                NullKey::Num(i) => {
-                    let ks = self.temp(Ty::Agg(STR_AGG));
-                    let ka = self.addr(Place::local(ks));
-                    self.float_text_into(i.clone(), Place::local(ks));
-                    ka
-                }
-            };
-            self.panic_with_key(&format!("{head} ({ing} '"), &k, "')");
-            self.terminate(Terminator::Unreachable);
-        }
-        self.switch_to(ok);
     }
 
     /// Stop with `before` + the string at address `key` + `after`.
@@ -591,6 +563,7 @@ impl FnLower<'_, '_> {
         } else {
             "' through `any` is not supported for this value yet (#924)"
         };
+        self.uses_this_check(&st, None, true);
         self.any_status_check(st, ("TypeError: reading '", Some(&key), tail), None, None);
         self.proxy_join(done);
     }
@@ -660,6 +633,8 @@ impl FnLower<'_, '_> {
         ty: TyId,
     ) -> Operand {
         let ty = self.sub(ty);
+        // Not a call in the receiver or an argument.
+        let awaited = std::mem::take(&mut self.awaited_call);
         if let Some(k) = key {
             // The built-in methods the `AnyCall` slots look for (any_builtin.rs).
             match &k.kind {
@@ -705,7 +680,6 @@ impl FnLower<'_, '_> {
             _ => "the value".to_string(),
         };
         let avt = self.cx.ty(ty);
-        let mut list = None;
         let (argv, argc) = match spread {
             Some(at) => {
                 let v = vals
@@ -716,8 +690,12 @@ impl FnLower<'_, '_> {
                 let held = Place::local(self.copy_to_temp(v, vt));
                 let arr = self.content(&held, at);
                 let argv = Operand::Copy(proj(&arr, Proj::Field(0)));
-                let argc = Operand::Copy(proj(&arr, Proj::Field(1)));
-                list = Some((held, arr, at));
+                let argc = Rvalue::Use(Operand::Copy(proj(&arr, Proj::Field(1))));
+                let argc = self.rvalue_temp(Ty::U64, argc);
+                // The call owns the elements: the array keeps none of them, and its buffer is
+                // freed after the call, also when it throws.
+                self.assign(proj(&arr, Proj::Field(1)), Rvalue::Use(cint(0, Ty::U64)));
+                self.own_place(held, at);
                 (argv, argc)
             }
             None if vals.is_empty() => (cint(0, Ty::Ptr), cint(0, Ty::U64)),
@@ -731,12 +709,12 @@ impl FnLower<'_, '_> {
             }
         };
         let out = self.temp(avt);
-        let st = self.any_call_status((key, ka.as_ref(), this), (data, desc), (argv, argc, out));
-        if let Some((held, arr, at)) = list {
-            // The call owns the elements now: the array keeps none of them.
-            self.assign(proj(&arr, Proj::Field(1)), Rvalue::Use(cint(0, Ty::U64)));
-            self.drop_glue(held, at);
-        }
+        let awaits = match awaited {
+            true => Awaits::Yes,
+            false => Awaits::No,
+        };
+        let call = (argv, argc, out);
+        let st = self.any_call_status((key, ka.as_ref(), this), (data, desc), call, awaits);
         self.class_call_check(&st, Place::local(out), ty);
         let what = "TypeError: calling '";
         let tail = "' through `any` is not supported for this value yet (#924)";
@@ -756,13 +734,4 @@ impl FnLower<'_, '_> {
         }
         self.own_value(Operand::Copy(Place::local(out)), ty)
     }
-}
-
-/// The key a `TypeError` for a `null` / `undefined` receiver names.
-#[derive(Clone, Copy)]
-pub(super) enum NullKey<'a> {
-    /// The address of the key string.
-    Str(&'a Operand),
-    /// A number key (an `f64`).
-    Num(&'a Operand),
 }

@@ -1,0 +1,293 @@
+//! Giving a check the table's answers ([`super`]'s rules).
+
+use std::ops::Range;
+
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use super::file::{Record, CLOSED, SKIPS};
+use super::{set_modes, tag, StdKnown};
+use crate::ctx::{Ctx, Item};
+use crate::defs::{BodyState, DeclaredThrows, DefInfo, RetSource};
+use crate::hir::{DefId, TyId, TyKind};
+use crate::{CheckOptions, Loads, SourceModule};
+
+/// What a check has from the table so far.
+#[derive(Clone, Default)]
+pub(crate) struct Applied {
+    /// The program can use the table ([`plan`]).
+    on: bool,
+    /// Per function whose body needn't be checked: its modes, a name of the table.
+    skips: FxHashMap<DefId, u32>,
+    /// The std classes a class of the program extends, through any number of classes, by name.
+    extended: FxHashSet<String>,
+    /// Per set of the table asked for: whether [`Applied::extended`] has a name of it.
+    has_extended: FxHashMap<u16, bool>,
+    /// Per set of error classes asked for: the classes, and their type; `None` when the check
+    /// lacks one.
+    errors: FxHashMap<u16, Option<Errors>>,
+}
+
+/// Error classes, and what throwing any of them is (`None`: nothing is thrown).
+type Errors = (Vec<DefId>, Option<TyId>);
+
+/// What a program's source tells of it: its modules, the brands and global namespaces it defines,
+/// and whether it has an object without a prototype, `constructor` reads, accessors in objects
+/// and calls of a generator's `throw`.
+type Source<'a> = (
+    &'a [SourceModule],
+    &'a crate::defined_props::Brands,
+    &'a crate::namespaces::GlobalNamespaces,
+    [bool; 4],
+);
+
+/// Gives check `cx` its `loads`, with the table only when the program can use it as far as its
+/// source tells: not when it changes what std's own check makes of std
+/// (`units::disk::shaped_by_program`), or gives values std works on code of its own.
+pub(crate) fn install<'m>(
+    cx: &mut Ctx<'m>,
+    loads: Option<Loads<'m>>,
+    opts: CheckOptions,
+    (modules, brands, global_namespaces, found): Source<'_>,
+) {
+    let usable = || {
+        opts.check_only
+            && !found.contains(&true)
+            && !crate::units::disk::shapes_std(modules, brands, global_namespaces)
+    };
+    cx.loads = loads.map(|l| Loads {
+        known: l.known.filter(|_| usable()),
+        ..l
+    });
+    cx.make_std_known = opts.make_std_known;
+}
+
+/// Take the table's answers for the definitions from `from` on (`lazy_std::plan`).
+pub(crate) fn plan(cx: &mut Ctx, from: u32) {
+    let Some(table) = cx.loads.and_then(|l| l.known) else {
+        return;
+    };
+    if from == 0 {
+        cx.std_known = Applied {
+            on: !crate::body::lazy_std::lowers(cx) && !brings_code(cx),
+            extended: extended(cx),
+            ..Applied::default()
+        };
+    }
+    if !cx.std_known.on {
+        return;
+    }
+    let mut functions: FxHashMap<usize, Range<usize>> = FxHashMap::default();
+    for i in from as usize..cx.info.len() {
+        let d = DefId(i as u32);
+        let (module, position, name) = match &cx.info[i] {
+            DefInfo::Fn(f) if f.source.is_some() => (f.module, f.name_span.lo, Some(tag(&f.name))),
+            DefInfo::Iface(f) => (f.module, f.span.lo, None),
+            _ => continue,
+        };
+        if !cx.modules[module].is_std {
+            continue;
+        }
+        let of = (functions.entry(module))
+            .or_insert_with(|| table.functions(&cx.modules[module].path))
+            .clone();
+        if of.is_empty() {
+            continue;
+        }
+        match name {
+            Some(tag) if owned_by_std(cx, d) => {
+                if let Some(r) = table.find(&of, position, tag, false) {
+                    function(cx, table, d, r);
+                }
+            }
+            Some(_) => {}
+            None => slots(cx, table, d, (&of, position)),
+        }
+    }
+}
+
+/// Does the program bring code std runs without naming it: a C function that may call back, an
+/// `extend` block, whose methods std's code could find, or `Proxy`, whose traps any access of a
+/// value can run?
+fn brings_code(cx: &Ctx) -> bool {
+    let own = |module: usize| !cx.modules[module].is_std;
+    let c = (cx.info.iter()).any(
+        |d| matches!(d, DefInfo::Fn(f) if (f.c.is_some() || f.host.is_some()) && own(f.module)),
+    );
+    let extends = (cx.extensions.iter())
+        .flat_map(|x| x.methods.values())
+        .any(|m| cx.try_fn(m.def).is_some_and(|f| own(f.module)));
+    c || extends || cx.wasm32 || cx.prelude_adt("Proxy").is_some()
+}
+
+/// `Proxy`'s module came in while the program was checked with the table: it is refused, so the
+/// driver loads it up front and the check starts again, without the table ([`brings_code`]).
+pub(crate) fn refuse_proxy(cx: &Ctx) {
+    if !cx.std_known.on {
+        return;
+    }
+    let module = (cx.prelude_adt("Proxy").and_then(|d| cx.adt(d))).map(|a| a.module);
+    if let (Some(m), Some(loads)) = (module, cx.loads) {
+        loads.kept.refuse_served(&cx.modules[m].path);
+    }
+}
+
+/// The std classes the program's classes extend, with the classes those extend.
+fn extended(cx: &Ctx) -> FxHashSet<String> {
+    let mut out = FxHashSet::default();
+    for d in cx.info.iter() {
+        let DefInfo::Adt(a) = d else {
+            continue;
+        };
+        if cx.modules[a.module].is_std {
+            continue;
+        }
+        let mut base = a.base;
+        while let Some(TyKind::Adt(b, _)) = base.map(|b| cx.ty.kind(b)) {
+            let Some(b) = cx.adt(*b) else {
+                break;
+            };
+            if !out.insert(b.qual_name.clone()) {
+                break;
+            }
+            base = b.base;
+        }
+    }
+    out
+}
+
+/// Is `d` a function of std's own, not a copy of one for a class of the program?
+fn owned_by_std(cx: &Ctx, d: DefId) -> bool {
+    let owner = cx.try_fn(d).and_then(|f| f.owner);
+    let std = |module: usize| cx.modules[module].is_std;
+    owner.is_none_or(|o| match &cx.info[o.0 as usize] {
+        DefInfo::Adt(a) => std(a.module),
+        DefInfo::Iface(i) => std(i.module),
+        // Nothing copies an enum's functions.
+        DefInfo::Enum(_) => true,
+        _ => false,
+    })
+}
+
+/// Std function `d` is as `r` says.
+fn function(cx: &mut Ctx, table: &StdKnown, d: DefId, r: Record) {
+    let Some((classes, thrown)) = errors(cx, table, r.throws) else {
+        return;
+    };
+    if r.flags & CLOSED == 0 || is_extended(cx, table, r.classes) {
+        if cx.fn_info(d).declared_throws.is_none() {
+            cx.first_guess(d, None, &classes);
+        }
+        return;
+    }
+    let f = cx.fn_info_mut(d);
+    match f.declared_throws {
+        // As the inference would give it, had the body been checked.
+        Some(t) => f.throws = t.ty,
+        None => {
+            f.declared_throws = Some(DeclaredThrows {
+                ty: thrown,
+                span: f.name_span,
+                from_body: false,
+            });
+            f.throws = thrown;
+        }
+    }
+    if r.flags & SKIPS != 0 {
+        cx.std_known.skips.insert(d, u32::from(r.modes));
+    }
+}
+
+/// First guesses for the calls through the slots of interface `d`.
+fn slots(cx: &mut Ctx, table: &StdKnown, d: DefId, (of, position): (&Range<usize>, u32)) {
+    let DefInfo::Iface(i) = &cx.info[d.0 as usize] else {
+        return;
+    };
+    for slot in 0..i.methods.len() as u32 {
+        let known = table.find(of, position, slot, true);
+        if let Some((classes, _)) = known.and_then(|r| errors(cx, table, r.throws)) {
+            cx.first_guess(d, Some(slot), &classes);
+        }
+    }
+}
+
+/// Set `id` of the table as error classes of this check; `None` when it lacks one.
+fn errors(cx: &mut Ctx, table: &StdKnown, id: u16) -> Option<Errors> {
+    if let Some(known) = cx.std_known.errors.get(&id) {
+        return known.clone();
+    }
+    let class = |cx: &Ctx, name: &str| match cx.std_def(name) {
+        Some(Item::Def(d)) if cx.adt(d).is_some() => Some(d),
+        _ => None,
+    };
+    let classes: Option<Vec<DefId>> =
+        (table.set(id)).and_then(|names| names.into_iter().map(|n| class(cx, n)).collect());
+    let found = classes.map(|classes| {
+        let types: Vec<TyId> = (classes.iter())
+            .map(|&d| cx.ty.intern(TyKind::Adt(d, vec![])))
+            .collect();
+        let thrown = cx.error_union(&types);
+        (classes, thrown)
+    });
+    cx.std_known.errors.insert(id, found.clone());
+    found
+}
+
+/// Does the program extend a class of set `id`? A set that can't be read counts as one with such
+/// a class.
+fn is_extended(cx: &mut Ctx, table: &StdKnown, id: u16) -> bool {
+    let known = &mut cx.std_known;
+    if known.extended.is_empty() {
+        return false;
+    }
+    let extended = &known.extended;
+    *(known.has_extended.entry(id)).or_insert_with(|| {
+        (table.set(id)).is_none_or(|names| names.into_iter().any(|n| extended.contains(n)))
+    })
+}
+
+/// Can the check do without std function `d`'s body?
+pub(crate) fn skips(cx: &Ctx, d: DefId) -> bool {
+    cx.std_known.skips.contains_key(&d)
+}
+
+/// Leaves out of `refs`, from `from` on what the live code of definition `d` calls, the functions
+/// the check can do without, when `d` is std's: they stay unchecked. The program's own calls of
+/// one have its body checked (`returns::ret_of`), as has one whose result comes from its body.
+pub(crate) fn leave_out(cx: &Ctx, d: DefId, refs: &mut Vec<DefId>, from: usize) {
+    let module = match &cx.info[d.0 as usize] {
+        DefInfo::Fn(f) => f.module,
+        DefInfo::Global(g) => g.module,
+        _ => return,
+    };
+    if !cx.std_known.on || !cx.modules[module].is_std {
+        return;
+    }
+    let written = |r: DefId| {
+        let known = |f: &crate::defs::FnInfo<'_>| matches!(f.ret_source, RetSource::Known);
+        cx.try_fn(r).is_some_and(known)
+    };
+    let called = refs.split_off(from);
+    refs.extend((called.into_iter()).filter(|&r| !(skips(cx, r) && written(r))));
+}
+
+/// Gives the functions whose bodies were not checked the modes theirs would have
+/// (`ownership::infer_modes`, before the bodies that call them are looked at).
+pub(crate) fn modes(cx: &mut Ctx) {
+    let Some(table) = cx.loads.and_then(|l| l.known) else {
+        return;
+    };
+    #[cfg(test)]
+    super::tests::note(
+        (cx.std_known.skips.keys())
+            .map(|&d| cx.fn_info(d).name.clone())
+            .collect(),
+    );
+    let skips: Vec<(DefId, u32)> = cx.std_known.skips.iter().map(|(&d, &m)| (d, m)).collect();
+    for (d, modes) in skips {
+        let text = table.name(modes).unwrap_or_default();
+        let f = cx.fn_info_mut(d);
+        if f.state == BodyState::Unchecked {
+            set_modes(f, text);
+        }
+    }
+}

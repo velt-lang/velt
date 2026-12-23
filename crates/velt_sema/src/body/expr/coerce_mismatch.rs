@@ -52,6 +52,10 @@ impl FnCx<'_, '_> {
                 return;
             }
         }
+        self.cx.ask_literals(expected, found.ty, found.span);
+        if self.array_rest_error(expected, found) {
+            return;
+        }
         // A read-only array where a mutable one is expected (#3061): TypeScript's TS4104 (also
         // the elaboration of its TS2322 and TS2345). Before the widening report, which says
         // TypeScript allows a conversion it refuses here.
@@ -110,6 +114,13 @@ impl FnCx<'_, '_> {
         }
         if self.partial_conversion_error(expected, found.ty, found.span) {
             return;
+        }
+        // Which member an array would be isn't kept (`crate::array_rest`).
+        if !self.cx.array_rests_union(found.ty) && self.cx.array_rests_union(expected) {
+            let advice = "give the value one member's type first (a `const` annotated with that tuple type), then use the `const`";
+            return self
+                .cx
+                .array_rests_union_error("converting to", expected, advice, found.span);
         }
         let e = self.cx.display(expected);
         let f = self.cx.display(found.ty);
@@ -171,6 +182,7 @@ impl FnCx<'_, '_> {
                 }
             }
         }
+        d = self.gpu_number_note(expected, found, d);
         if self.numbers_for_bytes(expected, found.ty) {
             d = d.with_note(
                 "a `number[]` is not a byte array (`u8[]`): `Uint8Array.from(xs)` converts its numbers to bytes as JavaScript does (256 is 0, -1 is 255), or declare the array `u8[]`",

@@ -1,0 +1,317 @@
+//! The file of [`StdKnown`]: fixed-size records read at their offsets, so a check that opens it
+//! decodes only what it asks for.
+//!
+//! ```text
+//! magic (8)  key (32)  CRC-32 of what follows (4)
+//! counts: modules, functions, sets, members, names, text bytes (4 each)
+//! modules    path (name), content hash (32), first and end function; sorted by path
+//! functions  position, tag, throws (set), classes (set), modes (name), flags; by module, then
+//!            position and tag
+//! sets       first and end member
+//! members    name
+//! names      start and end in the text
+//! text       UTF-8
+//! ```
+//!
+//! Numbers are little-endian. A file that is short, damaged, of another format or of another key
+//! is no table ([`StdKnown::open`]), and every read inside one is checked, so whatever the file
+//! holds costs a check its speed and nothing else.
+
+use rustc_hash::FxHashMap;
+
+const MAGIC: &[u8; 8] = b"VELTKNW1";
+const HEAD: usize = 8 + 32 + 4;
+const COUNTS: usize = 6 * 4;
+const MODULE: usize = 4 + 32 + 4 + 4;
+const FUNCTION: usize = 4 + 4 + 2 + 2 + 2 + 2;
+const RANGE: usize = 4 + 4;
+const MEMBER: usize = 4;
+
+/// The errors of the function are what they are in every program ([`super::make`]).
+pub(super) const CLOSED: u16 = 1;
+/// A check needn't look at the function's body either.
+pub(super) const SKIPS: u16 = 2;
+/// The record is of an interface's slot: `tag` is the slot, `position` the interface's.
+pub(super) const SLOT: u16 = 4;
+
+/// What std's functions throw, how they take their parameters, and whose bodies a check needn't
+/// look at, as a check of all of std found it (module docs of [`super`]).
+pub struct StdKnown {
+    bytes: Vec<u8>,
+    counts: [usize; 6],
+    /// Where each part starts: modules, functions, sets, members, names, text.
+    parts: [usize; 6],
+}
+
+/// One function (or slot) of the table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Record {
+    pub position: u32,
+    pub tag: u32,
+    pub throws: u16,
+    pub classes: u16,
+    pub modes: u16,
+    pub flags: u16,
+}
+
+impl StdKnown {
+    /// The table in `bytes`, when it is whole and was written under `key`.
+    pub fn open(bytes: Vec<u8>, key: &[u8; 32]) -> Option<StdKnown> {
+        let head = bytes.get(..HEAD)?;
+        if &head[..8] != MAGIC || &head[8..40] != key {
+            return None;
+        }
+        let rest = &bytes[HEAD..];
+        if crc32fast::hash(rest).to_le_bytes() != head[40..44] {
+            return None;
+        }
+        let mut counts = [0; 6];
+        for (i, n) in counts.iter_mut().enumerate() {
+            *n = u32_at(&bytes, HEAD + i * 4)? as usize;
+        }
+        let sizes = [MODULE, FUNCTION, RANGE, MEMBER, RANGE, 1];
+        let (mut parts, mut at) = ([0; 6], HEAD + COUNTS);
+        for i in 0..6 {
+            parts[i] = at;
+            at = at.checked_add(counts[i].checked_mul(sizes[i])?)?;
+        }
+        (at == bytes.len()).then_some(StdKnown {
+            bytes,
+            counts,
+            parts,
+        })
+    }
+
+    /// The content hash of the source the table knows module `path` by; `None` for a module it
+    /// lacks.
+    pub fn module_hash(&self, path: &str) -> Option<&[u8; 32]> {
+        let at = self.parts[0] + self.module(path)? * MODULE + 4;
+        self.bytes.get(at..at + 32)?.try_into().ok()
+    }
+
+    /// How many modules and functions it has.
+    pub fn len(&self) -> (usize, usize) {
+        (self.counts[0], self.counts[1])
+    }
+
+    fn module(&self, path: &str) -> Option<usize> {
+        let (mut lo, mut hi) = (0, self.counts[0]);
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            let name = self.name(u32_at(&self.bytes, self.parts[0] + mid * MODULE)?)?;
+            match name.cmp(path) {
+                std::cmp::Ordering::Equal => return Some(mid),
+                std::cmp::Ordering::Less => lo = mid + 1,
+                std::cmp::Ordering::Greater => hi = mid,
+            }
+        }
+        None
+    }
+
+    /// The functions of module `path`, as indices for [`Self::find`].
+    pub(super) fn functions(&self, path: &str) -> std::ops::Range<usize> {
+        let range = || {
+            let at = self.parts[0] + self.module(path)? * MODULE + 36;
+            let (from, to) = (u32_at(&self.bytes, at)?, u32_at(&self.bytes, at + 4)?);
+            (from <= to && to as usize <= self.counts[1]).then_some(from as usize..to as usize)
+        };
+        range().unwrap_or(0..0)
+    }
+
+    fn record(&self, i: usize) -> Option<Record> {
+        let at = self.parts[1].checked_add(i.checked_mul(FUNCTION)?)?;
+        let b = self.bytes.get(at..at + FUNCTION)?;
+        let short = |i: usize| u16::from_le_bytes([b[i], b[i + 1]]);
+        Some(Record {
+            position: u32_at(b, 0)?,
+            tag: u32_at(b, 4)?,
+            throws: short(8),
+            classes: short(10),
+            modes: short(12),
+            flags: short(14),
+        })
+    }
+
+    /// The record at `position` with `tag` among `functions` (of one module).
+    pub(super) fn find(
+        &self,
+        functions: &std::ops::Range<usize>,
+        position: u32,
+        tag: u32,
+        slot: bool,
+    ) -> Option<Record> {
+        let (mut lo, mut hi) = (functions.start, functions.end);
+        let want = (position, slot, tag);
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            let r = self.record(mid)?;
+            match (r.position, r.flags & SLOT != 0, r.tag).cmp(&want) {
+                std::cmp::Ordering::Equal => return Some(r),
+                std::cmp::Ordering::Less => lo = mid + 1,
+                std::cmp::Ordering::Greater => hi = mid,
+            }
+        }
+        None
+    }
+
+    /// The names in set `id`.
+    pub(super) fn set(&self, id: u16) -> Option<Vec<&str>> {
+        let at = self.parts[2] + usize::from(id) * RANGE;
+        if usize::from(id) >= self.counts[2] {
+            return None;
+        }
+        let (from, to) = (u32_at(&self.bytes, at)?, u32_at(&self.bytes, at + 4)?);
+        if to as usize > self.counts[3] {
+            return None;
+        }
+        (from..to)
+            .map(|i| self.name(u32_at(&self.bytes, self.parts[3] + i as usize * MEMBER)?))
+            .collect()
+    }
+
+    /// Name `id`.
+    pub(super) fn name(&self, id: u32) -> Option<&str> {
+        let id = id as usize;
+        if id >= self.counts[4] {
+            return None;
+        }
+        let at = self.parts[4] + id * RANGE;
+        let (from, to) = (u32_at(&self.bytes, at)?, u32_at(&self.bytes, at + 4)?);
+        let text = &self.bytes[self.parts[5]..];
+        std::str::from_utf8(text.get(from as usize..to as usize)?).ok()
+    }
+}
+
+fn u32_at(b: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
+}
+
+/// What a check of all of std found, before it is a file ([`Made::encode`]).
+#[derive(Default)]
+pub struct Made {
+    /// Per std module: its path, its file and its functions.
+    pub(super) modules: Vec<(String, velt_common::FileId, Vec<Record>)>,
+    pub(super) names: Interned<String>,
+    pub(super) sets: Interned<Vec<u32>>,
+}
+
+/// Values by the order they were first seen in.
+pub(super) struct Interned<T> {
+    ids: FxHashMap<T, u32>,
+    list: Vec<T>,
+}
+
+impl<T> Default for Interned<T> {
+    fn default() -> Self {
+        Interned {
+            ids: FxHashMap::default(),
+            list: vec![],
+        }
+    }
+}
+
+impl<T: Clone + Eq + std::hash::Hash> Interned<T> {
+    pub(super) fn id(&mut self, value: T) -> u32 {
+        if let Some(&id) = self.ids.get(&value) {
+            return id;
+        }
+        let id = self.list.len() as u32;
+        self.list.push(value.clone());
+        self.ids.insert(value, id);
+        id
+    }
+}
+
+impl Made {
+    /// The set of `names`, whatever their order; `None` when there are more sets than a record
+    /// can name.
+    pub(super) fn set(&mut self, mut names: Vec<String>) -> Option<u16> {
+        names.sort();
+        names.dedup();
+        let ids = names.into_iter().map(|n| self.names.id(n)).collect();
+        u16::try_from(self.sets.id(ids)).ok()
+    }
+
+    /// The file of this table under `key`; `hash` gives the content hash of a module's file, and
+    /// a module without one is left out.
+    pub fn encode(
+        mut self,
+        key: &[u8; 32],
+        hash: impl Fn(velt_common::FileId) -> Option<[u8; 32]>,
+    ) -> Vec<u8> {
+        let mut modules = std::mem::take(&mut self.modules);
+        modules.sort_by(|a, b| a.0.cmp(&b.0));
+        // Two modules of one path: neither is known by it.
+        let twice: Vec<String> = (modules.windows(2))
+            .filter(|w| w[0].0 == w[1].0)
+            .map(|w| w[0].0.clone())
+            .collect();
+        modules.retain(|m| !twice.contains(&m.0));
+        let (mut head, mut functions) = (vec![], vec![]);
+        let (mut n_modules, mut n_functions) = (0u32, 0u32);
+        for (path, file, mut records) in modules {
+            let Some(hash) = hash(file) else {
+                continue;
+            };
+            let place = |r: &Record| (r.position, r.flags & SLOT != 0, r.tag);
+            records.sort_by_key(place);
+            // Two functions a check can't tell apart: it knows neither.
+            let twice: Vec<_> = (records.windows(2))
+                .filter(|w| place(&w[0]) == place(&w[1]))
+                .map(|w| place(&w[0]))
+                .collect();
+            records.retain(|r| !twice.contains(&place(r)));
+            put(&mut head, self.names.id(path));
+            head.extend_from_slice(&hash);
+            put(&mut head, n_functions);
+            n_functions += records.len() as u32;
+            put(&mut head, n_functions);
+            n_modules += 1;
+            for r in records {
+                put(&mut functions, r.position);
+                put(&mut functions, r.tag);
+                for n in [r.throws, r.classes, r.modes, r.flags] {
+                    functions.extend_from_slice(&n.to_le_bytes());
+                }
+            }
+        }
+        let (mut sets, mut members, mut names, mut text) = (vec![], vec![], vec![], vec![]);
+        let mut n_members = 0u32;
+        for set in &self.sets.list {
+            put(&mut sets, n_members);
+            n_members += set.len() as u32;
+            put(&mut sets, n_members);
+            for &name in set {
+                put(&mut members, name);
+            }
+        }
+        for name in &self.names.list {
+            put(&mut names, text.len() as u32);
+            text.extend_from_slice(name.as_bytes());
+            put(&mut names, text.len() as u32);
+        }
+        let mut rest = vec![];
+        for n in [
+            n_modules,
+            n_functions,
+            self.sets.list.len() as u32,
+            n_members,
+            self.names.list.len() as u32,
+            text.len() as u32,
+        ] {
+            put(&mut rest, n);
+        }
+        for part in [head, functions, sets, members, names, text] {
+            rest.extend_from_slice(&part);
+        }
+        let mut out = MAGIC.to_vec();
+        out.extend_from_slice(key);
+        put(&mut out, crc32fast::hash(&rest));
+        out.extend_from_slice(&rest);
+        out
+    }
+}
+
+fn put(out: &mut Vec<u8>, n: u32) {
+    out.extend_from_slice(&n.to_le_bytes());
+}

@@ -1,0 +1,52 @@
+// `deepEqual` of union values whose members may hold one object (#5379): by the objects' own
+// classes, as `util.isDeepStrictEqual`, whichever members hold them.
+class A {
+  n = 1;
+}
+
+class B extends A {
+  m = 2;
+}
+
+const b = new B();
+const x: A | B = b as A;
+const y: A | B = b;
+const z: A | B = new B();
+console.log(
+  deepEqual(x, y),
+  deepEqual(x, z),
+  deepEqual(y, z),
+  deepEqual([x], [y]),
+  deepEqual({ k: x }, { k: z }),
+  deepEqual(x, new A() as (A | B)),
+);
+
+interface P {
+  call(): string;
+}
+
+class C implements P {
+  k = 1;
+  call(): string {
+    return "c";
+  }
+}
+
+class D extends C {
+  d = 4;
+}
+
+const c = new C();
+const p1: C | P = c;
+const p2: C | P = c as P;
+const p3: C | P = new C() as P;
+const p4: C | P = new D() as P;
+const eq = (l: C | P, r: C | P): boolean => deepEqual(l, r);
+console.log(eq(p1, p2), eq(p1, p3), eq(p3, p1), eq(p1, p4), eq(new D(), p4));
+const s1 = new Set<A | B>([b]);
+const s2 = new Set<A | B>([b as A]);
+console.log(deepEqual(s1, s2));
+const m1 = new Map<A | B, A | B>([[b, b]]);
+const m2 = new Map<A | B, A | B>([[b as A, new B() as A]]);
+console.log(deepEqual(m1, m2));
+assertEq(x, y);

@@ -1,0 +1,93 @@
+// check: no leaks
+// Functions that return what another function returned: the inner call may write straight to the
+// outer one's result (velt_opt `return_slots`). What it reads meanwhile must be what it was:
+// arguments that hold the caller's old value, values dropped after the call, the same function
+// again, a throw, a closure's captures.
+type Pair = { a: string; b: string };
+
+function join(x: string, y: string): string {
+  return x + "-" + y;
+}
+
+function outer(x: string, y: string): string {
+  if (x.length > 30) {
+    return x;
+  }
+  return join(y, x);
+}
+
+function swap(p: Pair): Pair {
+  return { a: p.b + "!", b: p.a };
+}
+
+function swapUnless(p: Pair, same: boolean): Pair {
+  if (same) {
+    return { a: p.a, b: p.b };
+  }
+  return swap(p);
+}
+
+// Its result is built from itself, one call deeper each time.
+function grow(s: string, n: number): string {
+  if (n <= 0) {
+    return s;
+  }
+  return grow(s + n + ",", n - 1);
+}
+
+// `long` is dropped after the call that reads it.
+function withLocal(n: number): string {
+  const long = "local".repeat(n);
+  return join(long, long.slice(0, 7));
+}
+
+function firstOf(xs: string[], i: number): string {
+  if (i >= xs.length) {
+    throw new Error("none at " + i);
+  }
+  return outer(xs[i], xs[0]);
+}
+
+function orElse(xs: string[], i: number): string {
+  try {
+    return firstOf(xs, i);
+  } catch (e) {
+    return join("caught", e instanceof Error ? e.message : "?");
+  }
+}
+
+function counter(prefix: string): (s: string) => string {
+  let last = prefix;
+  return (s) => {
+    last = outer(last, s);
+    return join(last, s);
+  };
+}
+
+function main() {
+  // The variable a call assigns is also what it reads.
+  let s = "start";
+  for (let i = 0; i < 6; i++) {
+    s = outer(s, "step " + i);
+  }
+  console.log(s);
+
+  let p: Pair = { a: "first".repeat(6), b: "second" };
+  for (let i = 0; i < 5; i++) {
+    p = swapUnless(p, i === 2);
+  }
+  console.log(p.a, p.b);
+
+  s = grow(s, 12);
+  console.log(s);
+  console.log(withLocal(9));
+
+  const xs = ["zero", "one".repeat(12), "two"];
+  for (let i = 0; i < 4; i++) {
+    xs[0] = orElse(xs, i);
+  }
+  console.log(xs[0]);
+
+  const next = counter("c");
+  console.log(next("x"), next("y".repeat(20)), next("z"));
+}

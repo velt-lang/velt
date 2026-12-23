@@ -1,0 +1,44 @@
+// check: no leaks
+// Defaults in patterns of `P & { extra?: string }`, in parameters and declarations: they apply
+// where the member is `undefined` or absent, not where it is `null`. Expected output: Node's.
+function f<P>({ extra = "def" }: P & { extra?: string }): string {
+  return extra;
+}
+
+function g<P>(p: P & { n?: number }): number {
+  const { n = 3 } = p;
+  return n * 2;
+}
+
+function h<P>(p: P & { extra?: string }): string {
+  const { extra: e = "d" } = p;
+  return e;
+}
+
+const k = <P>({ extra = "arrow", n }: P & { extra?: string; n?: number }): string => extra + n;
+console.log(
+  f<{ extra: string }>({ extra: "a" + 1 }),
+  f<{ s: number }>({ s: 1 }),
+  g<{ s: number }>({ s: 1 }),
+  g<{ s: number }>({ s: 1, n: 5 }),
+  h<{ s: number }>({ s: 1 }),
+  k<{ s: number }>({ s: 1 }),
+);
+type N = { a?: number | null; s?: string; u?: string | number };
+
+function nul<P>({ a = 5, s = "d" }: P & N): string {
+  return `${a} ${s}`;
+}
+
+console.log(
+  nul<{ k: number }>({ k: 1 }),
+  nul<{ k: number }>({ k: 1, a: null, s: "x" }),
+  nul<{ k: number }>({ k: 1, a: 2 }),
+);
+
+function deep<P>(p: P & { d?: { a?: string } }): string {
+  const { d: { a = "da" } = {} } = p;
+  return a;
+}
+
+console.log(deep<{ k: number }>({ k: 1 }), deep<{ k: number }>({ k: 1, d: { a: "x" } }));
