@@ -140,3 +140,53 @@ held.rows = src;
 held.last = held.rows[0];
 held.last.o.k = 5;
 console.log(JSON.stringify(src), mixed[0].n);
+function eachOf(xs, f) {
+    for (const x of xs){
+        f(x);
+    }
+}
+class Box {
+    items = [];
+    add(x) {
+        this.items.push(x);
+        return this;
+    }
+    each(f) {
+        this.items.forEach((x)=>f(x));
+    }
+}
+const others = [
+    {
+        n: 0,
+        o: {
+            k: 0
+        }
+    }
+];
+eachOf(others, (r)=>{
+    r.n = -1;
+});
+eachOf(src, (r)=>{
+    r.n = 70;
+});
+new Box().add(others[0]).each((r)=>{
+    r.o.k = -2;
+});
+new Box().add(src[1]).each((r)=>{
+    r.o.k = 71;
+});
+const table = {
+    p: {
+        n: 1,
+        o: {
+            k: 1
+        },
+        x: 1
+    }
+};
+const held2 = table;
+class Statics {
+    static one = held2["p"];
+}
+Statics.one.n = 72;
+console.log(JSON.stringify(src), JSON.stringify(others), table.p.n);

@@ -116,3 +116,44 @@ held.rows = src as Row[];
 held.last = held.rows[0];
 held.last.o.k = 5;
 console.log(JSON.stringify(src), mixed[0].n);
+
+// Through helpers that other calls give other objects, a generic class's object, static fields.
+function eachOf<T>(xs: T[], f: (x: T) => void): void {
+  for (const x of xs) {
+    f(x);
+  }
+}
+
+class Box<T> {
+  private items: T[] = [];
+  add(x: T): this {
+    this.items.push(x);
+    return this;
+  }
+  each(f: (x: T) => void): void {
+    this.items.forEach((x) => f(x));
+  }
+}
+
+const others: Row[] = [{ n: 0, o: { k: 0 } }];
+eachOf(others, (r) => {
+  r.n = -1;
+});
+eachOf(src as Row[], (r) => {
+  r.n = 70;
+});
+new Box<Row>().add(others[0]).each((r) => {
+  r.o.k = -2;
+});
+new Box<Row>().add((src as Row[])[1]).each((r) => {
+  r.o.k = 71;
+});
+const table = { p: { n: 1, o: { k: 1 }, x: 1 } };
+const held2: any = table;
+
+class Statics {
+  static one: Row = (held2 as Record<string, Row>)["p"]!;
+}
+
+Statics.one.n = 72;
+console.log(JSON.stringify(src), JSON.stringify(others), table.p.n);

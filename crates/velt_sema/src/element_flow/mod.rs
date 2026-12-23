@@ -9,10 +9,12 @@
 //! value it came from, so a place is reached by an element where the value in it may be one or
 //! hold one. What is stored into a container (`xs.push(row)`) reaches the places the container
 //! came from as well. A call of std gives back, keeps in its receiver and passes to its callbacks
-//! what it is given: std's own bodies aren't walked. What can't be followed goes to one place, the
+//! what it is given: std's own bodies aren't walked. The program's functions are walked once for
+//! each call that gives them such a value ([`runs`]). What can't be followed goes to one place, the
 //! heap. A path it misses leaves a copy, as without views.
 
 mod edges;
+mod runs;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -22,20 +24,22 @@ use crate::ctx::Ctx;
 use crate::hir::{DefId, LocalId, TyId, TyKind};
 use crate::object_copies::{holds_by, Write};
 
+use runs::Run;
+
 /// Where a value may be.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Place {
-    /// A local or parameter of a function.
-    Local(DefId, LocalId),
-    /// What a function returns or yields.
-    Ret(DefId),
+    /// A local or parameter of a run of a function ([`runs`]).
+    Local(Run, LocalId),
+    /// What a run of a function returns or yields.
+    Ret(Run),
     /// A module variable or a static field.
     Global(DefId),
     /// A field of the classes with this root, or of the object types (`None`), by its name.
     Field(Option<DefId>, u32),
     /// Everything not followed.
     Heap,
-    /// An array, a tuple or a record made from a dynamic value.
+    /// An array, a tuple or a record made from a dynamic value, or an element of one.
     Converted,
 }
 
