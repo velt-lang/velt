@@ -33,7 +33,7 @@ impl FnLower<'_, '_> {
             return false;
         };
         self.cx.note_rest_unwrap();
-        if !self.cx.boxing.rest_wrappers {
+        if !self.cx.boxing.rest_wrappers.get() {
             return true;
         }
         let ty = self.sub(ty);
@@ -71,7 +71,7 @@ impl FnLower<'_, '_> {
             return;
         };
         self.cx.note_rest_unwrap();
-        if !self.cx.boxing.rest_wrappers {
+        if !self.cx.boxing.rest_wrappers.get() {
             return;
         }
         let elem = self.cx.intern(TyKind::Dyn(unknown, vec![]));
@@ -139,7 +139,7 @@ impl FnLower<'_, '_> {
     pub(in crate::lower) fn is_rest_wrapper(&mut self, f: &hir::Expr) -> Operand {
         self.cx.note_rest_unwrap();
         let no = Operand::Const(Const::Bool(false), Ty::Bool);
-        if !self.cx.boxing.rest_wrappers {
+        if !self.cx.boxing.rest_wrappers.get() {
             let _ = self.expr(f);
             return no;
         }
@@ -192,7 +192,7 @@ impl FnLower<'_, '_> {
     pub(in crate::lower) fn rest_of(&mut self, f: &hir::Expr, ty: TyId) -> Operand {
         let place = self.place_expr(f);
         let ca = self.cx.closure_agg();
-        if self.dead() || !self.cx.boxing.rest_wrappers {
+        if self.dead() || !self.cx.boxing.rest_wrappers.get() {
             // No value is a rest wrapper: never reached.
             return self.rvalue_temp(
                 Ty::Agg(ca),

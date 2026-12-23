@@ -1,0 +1,10 @@
+1 2 5 1 2 4 undefined
+4 4 4 5 6 4 5
+d text
+3 3
+3 3 3 3 [ 3 ] 3
+set { id: 3, name: 'set' }
+set
+set 3
+2 3
+2 undefined
