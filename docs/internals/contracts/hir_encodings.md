@@ -1690,7 +1690,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
 - `TyKind::Option(T, Nothing)`: `Nothing::Null` is `T | null`, `Nothing::Undefined` is
   `T | undefined`, and `Nothing::Both` is `T | null | undefined`. A union `A | B | undefined` is
   `Option(union, Undefined)`. `undefined` alone as a type is `Option(never, Undefined)` (its one
-  value is the nothing).
+  value is the nothing), `null` alone `Option(never, Null)`, and `null | undefined` (also what
+  `await` gives for a `Promise<void> | null`) `Option(never, Both)`.
 - `T | null | undefined` is an option of a `T | null` whose own nothing is
   `undefined`: its payload (`TyTable::payload`, what `WrapSome`, `UnwrapSome` and
   `PatKind::Some` hold) is `Option(T, Null)`, which `TyTable::intern` interns with it. A present

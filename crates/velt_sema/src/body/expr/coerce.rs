@@ -421,6 +421,9 @@ impl FnCx<'_, '_> {
         }
         // `undefined` alone (an option of `never`): always its nothing, which is `exp`'s.
         if let (Some(n), Some(_)) = (self.cx.ty.nothing_of(h.ty), self.cx.ty.nothing_of(exp)) {
+            if self.cx.ty.core(h.ty) == Some(self.cx.ty.never) && n == Nothing::Both {
+                return Ok(self.nothings_as(h, exp));
+            }
             if self.cx.ty.core(h.ty) == Some(self.cx.ty.never) {
                 let span = h.span;
                 let value = self.nothing_value(n, exp, span);
