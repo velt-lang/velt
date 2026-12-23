@@ -1,0 +1,135 @@
+// A string that spells the name a well-known symbol's member is kept under is no such member
+// (#5612): `"[Symbol.iterator]" in xs` is `false`, `Symbol.iterator in xs` is `true`. An `any`, a key
+// known at run time, a generic function, a typed object, `Reflect.has`; a record's own key.
+// Node twin: in_symbol_text.mjs.
+class Items {
+  x = 1;
+  *[Symbol.iterator](): Generator<number> {
+    yield this.x;
+  }
+}
+
+const iter: string = "[Symbol.iterator]";
+const items = new Items();
+const w: any = items;
+const xs: any = [1];
+const map: any = new Map<string, number>([["x", 1]]);
+const date: any = new Date(0);
+const p: any = Promise.resolve(1);
+console.log("[Symbol.iterator]" in w, "[Symbol.iterator]" in xs, "[Symbol.iterator]" in map);
+console.log("[Symbol.toPrimitive]" in date, "[Symbol.toStringTag]" in p);
+console.log(iter in w, iter in xs, iter in map, "x" in w, "nope" in w);
+console.log(Symbol.iterator in w, Symbol.iterator in xs, Symbol.toPrimitive in date);
+console.log("[Symbol.iterator]" in items, iter in items, Symbol.iterator in items, "x" in items);
+for (const k of [iter, "x", "0"] as any[]) {
+  console.log(k in w, k in xs);
+}
+
+function has<T extends object>(t: T, k: string): boolean {
+  return k in t;
+}
+
+console.log(has(items, iter), has(items, "x"), has([1], iter), has([1], "length"));
+const rec: Record<string, number> = {};
+rec[iter] = 1;
+const held: any = rec;
+console.log(iter in rec, "[Symbol.iterator]" in held, iter in held, Symbol.iterator in held);
+let order = "";
+
+function key(): string {
+  order += "k";
+  return iter;
+}
+
+function target(): any {
+  order += "o";
+  return xs;
+}
+
+console.log(key() in target(), order);
+// The key and the object are each evaluated once, the key first.
+const seen: string[] = [];
+let at = "a";
+const box: any = { a: 1, b: 2 };
+
+function keyOf(s: string): string {
+  seen.push("key " + s);
+  return s;
+}
+
+function objOf(next: string): any {
+  seen.push("object");
+  at = next;
+  return box;
+}
+
+console.log(keyOf("a") in objOf("a"), keyOf("[Symbol.iterator]") in objOf("a"), seen.join());
+console.log(at in objOf("zz"), at, at in box);
+const names = ["a", "zz", "[Symbol.iterator]", "b"];
+let found = 0;
+for (let i = 0; i < 8; i++) {
+  if (names[i % 4] in box) {
+    found++;
+  }
+}
+
+class Named {
+  reads = 0;
+  held: any = [1, 2];
+  get name(): string {
+    this.reads++;
+    return "length";
+  }
+}
+
+const named = new Named();
+console.log(found, named.name in named.held, named.reads);
+
+// The same of a type parameter's value, a parameter, a `const`, a field, an assignment written there.
+function inMade<T extends object>(mk: () => T): boolean {
+  let k = "a";
+  const made = (): T => {
+    k = "b";
+    return mk();
+  };
+  return k in made();
+}
+
+function inCalled(get: () => any, k: string): boolean {
+  const fixed = k;
+  return k in get() && fixed in get();
+}
+
+const spot = { key: "a" };
+const moved = (): any => {
+  spot.key = "b";
+  return box;
+};
+let part = "a";
+console.log(inMade(() => ({ a: 1 })), inMade(() => ({ b: 1 })), inCalled(() => box, "b"));
+console.log(spot.key in moved(), spot.key, part in ((part = "zz"), box), part);
+
+// A captured variable another closure of the function around assigns, directly or through a third.
+function captured(third: boolean): boolean {
+  let k = "a";
+  const set = (): void => {
+    k = "b";
+  };
+  const made = (): any => {
+    if (third) {
+      set();
+    } else {
+      k = "zz";
+    }
+    return { a: 1 };
+  };
+  const test = (): boolean => k in made();
+  const nested = (): boolean => (() => k in made())();
+  return test() && !nested();
+}
+
+console.log(captured(true), captured(false));
+
+// Text that has such a key makes a record with it.
+const parsed: any = JSON.parse('{"[Symbol.iterator]": 1, "b": 2}') as Record<string, number>;
+console.log("[Symbol.iterator]" in parsed, iter in parsed, Symbol.iterator in parsed);
