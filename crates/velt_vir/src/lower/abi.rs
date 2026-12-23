@@ -57,6 +57,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             frozen_binds: false,
             read_target: false,
             owner_write: false,
+            outlives_drops: false,
             view_writes: None,
             mirror_drop: false,
             any_context: None,

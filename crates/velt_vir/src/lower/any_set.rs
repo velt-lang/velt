@@ -474,7 +474,7 @@ impl FnLower<'_, '_> {
         let (cut, grow) = (self.new_block(), self.new_block());
         self.branch(fits, cut, grow);
         self.switch_to(cut);
-        self.truncate(&arr, elem, idx.clone());
+        self.truncate(&arr, elem, idx.clone(), false);
         self.ret_status(ST_OK);
         self.switch_to(grow);
         let limit = super::cint(i128::from(crate::MAX_ARRAY_LEN), Ty::U64);
