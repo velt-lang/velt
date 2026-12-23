@@ -21,6 +21,7 @@ mod notes;
 pub(in crate::lower) mod refs;
 mod replay;
 mod seed;
+mod shapes;
 mod transfers;
 mod tuples;
 mod weak;
