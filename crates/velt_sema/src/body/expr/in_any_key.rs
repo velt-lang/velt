@@ -85,13 +85,19 @@ impl FnCx<'_, '_> {
         let test = self.holds_string(&h);
         let str_ = self.cx.ty.str_;
         let text = self.coerce(h.clone(), str_);
-        let h = self.share_if_place(h);
-        let span = h.span;
-        let other = self.with_temp("<any key>", h, span, span, |cx, k| {
-            cx.any_other_key(k, symbols)
-        });
+        let other = self.any_converted_key(h, symbols);
         let text = self.coerce(text, other.ty);
         self.pick(test, text, other)
+    }
+
+    /// [`any_property_key`](Self::any_property_key) of the `any` at the place `h`, which holds no
+    /// string (`symbols`: a symbol as it is).
+    pub(super) fn any_converted_key(&mut self, h: hir::Expr, symbols: bool) -> hir::Expr {
+        let h = self.share_if_place(h);
+        let span = h.span;
+        self.with_temp("<any key>", h, span, span, |cx, k| {
+            cx.any_other_key(k, symbols)
+        })
     }
 
     /// Does the `any` at the place `h` (which running again has no effect) hold a string?

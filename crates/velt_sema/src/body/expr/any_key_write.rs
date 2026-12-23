@@ -8,7 +8,6 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use super::accessor_rmw::{block, stmt};
-use super::args::want_of;
 use super::assign_paths::is_pure_value;
 use super::record::{record_parts, RecordKey};
 use super::setters::synth;
@@ -215,15 +214,14 @@ impl FnCx<'_, '_> {
         }
         let mut bound = None;
         if element {
-            let l = self.new_local(KEY, held.ty, false, span, LocalKind::Bind);
+            let l = self.new_local(KEY, held.ty, false, span, LocalKind::Elem);
             let at = self.mk(H::Local(l, UseMode::Borrow), held.ty, span);
             bound = Some((l, std::mem::replace(&mut held, at)));
         }
         let test = self.holds_string(&held);
         let text = self.mk(H::Downcast(Box::new(held)), str_, span);
         self.push_scope();
-        // As a `for…of` variable, it never owns what it names: other values may share the box.
-        let l = self.new_local(NAME, str_, false, span, LocalKind::Elem);
+        let l = self.text_name(span);
         let scope = self.f.scopes.last_mut().expect("ICE: no scope");
         scope.names.insert(NAME.to_string(), l);
         let name = named(NAME, span);
@@ -239,10 +237,10 @@ impl FnCx<'_, '_> {
         self.bound_to(string.bound, picked)
     }
 
-    /// The call of `Record`'s `method` on `obj` under the `any` `key` (checked, and as written),
-    /// the string it holds read in place. In a program whose records take symbols, one call with
-    /// that string and one with any other property key, which may be a symbol. `value`: the value
-    /// written, as written or checked, which runs nothing.
+    /// The call of `Record`'s `method` on `obj` under the `any` `key` (checked, and as written):
+    /// one with the string it holds, read in place, and one with any other property key, which may
+    /// be a symbol in a program whose records take them. `value`: the value written, as written or
+    /// checked, which runs nothing.
     pub(super) fn any_key_split(
         &mut self,
         obj: hir::Expr,
@@ -264,7 +262,7 @@ impl FnCx<'_, '_> {
         let key = match quiet_place(&key) {
             _ if is_place(&key) && through_element(&key) => {
                 let ty = key.ty;
-                let l = self.new_local(KEY, ty, false, span, LocalKind::Bind);
+                let l = self.new_local(KEY, ty, false, span, LocalKind::Elem);
                 let mut at = key;
                 set_place_mode(&mut at, UseMode::Borrow);
                 element = Some((l, at));
@@ -277,17 +275,8 @@ impl FnCx<'_, '_> {
                 self.mk(H::Local(l, UseMode::Borrow), ty, span)
             }
         };
-        let call = match self.has_record_method(velt_common::std_key!(record_in_keyed)) {
-            true => {
-                let call = self.any_key_call(obj, method, (written, key), value, span);
-                self.bound_to(element, call)
-            }
-            false => {
-                let text = self.any_property_key(key);
-                let text = (written, Some(self.bound_to(element, text)));
-                self.record_call_text(obj, method, text, value.0, value.1, span)
-            }
-        };
+        let call = self.any_key_call(obj, method, (written, key), value, span);
+        let call = self.bound_to(element, call);
         self.pop_scope();
         // No scope of its own where nothing is bound: the key's text is freed with the statement,
         // after `r[k]!` tested the entry.
@@ -296,6 +285,13 @@ impl FnCx<'_, '_> {
         }
         let ty = call.ty;
         self.mk(H::Block(block(stmts, Some(call), span)), ty, span)
+    }
+
+    /// A variable for the string in an `any`'s box: as a `for…of` variable, it never owns what it
+    /// names, which other values may hold too.
+    fn text_name(&mut self, span: Span) -> LocalId {
+        let str_ = self.cx.ty.str_;
+        self.new_local(NAME, str_, false, span, LocalKind::Elem)
     }
 
     /// `body` with the variable of `element` naming the place there.
@@ -310,8 +306,7 @@ impl FnCx<'_, '_> {
         self.mk(H::Match { scrutinee, arms }, ty, span)
     }
 
-    /// The calls of [`Self::any_key_split`], of a record and a key that are places, in a program
-    /// whose records take symbols.
+    /// The calls of [`Self::any_key_split`], of a record and a key that are places.
     fn any_key_call(
         &mut self,
         obj: hir::Expr,
@@ -324,17 +319,28 @@ impl FnCx<'_, '_> {
         let str_ = self.cx.ty.str_;
         let mut place = key.clone();
         set_place_mode(&mut place, UseMode::Borrow);
-        let (def, ..) = self.record_method(obj.ty, method);
-        let c = self.fn_callable(def, format!("method `{method}`"), span);
-        let text = match want_of(c.params[0].mode) {
-            // A key only looked up is read in the box holding it.
-            Want::Borrow => self.mk(H::Downcast(Box::new(place)), str_, span),
-            _ => self.coerce(place, str_),
-        };
+        let text = self.mk(H::Downcast(Box::new(place)), str_, span);
         let (rest, checked) = value;
+        // By the method: a parameter's mode is inferred later.
+        let looked_up = method != velt_common::std_key!(record_set);
+        // A key only looked up is read in the box holding it; one that is written is a share of the
+        // text there, by a name that never owns it (`text_name`): the box may have other owners.
+        let text = match looked_up {
+            true => text,
+            false => {
+                let l = self.text_name(span);
+                let name = self.mk(H::Local(l, UseMode::Borrow), str_, span);
+                let name = self.share_if_place(name);
+                self.bound_to(Some((l, text)), name)
+            }
+        };
+        let other = self.any_converted_key(key, true);
+        if !looked_up && other.ty == str_ {
+            let text = (written, Some(self.pick(test, text, other)));
+            return self.record_call_text(obj, method, text, rest, checked, span);
+        }
         let text = (written, Some(text));
         let then = self.record_call_text(obj.clone(), method, text, rest, checked.clone(), span);
-        let other = self.any_property_key(key);
         let els = self.with_temp(NAME, other, span, span, |cx, name| {
             let name = RecordKey::Index(name);
             cx.record_call_at(obj, method, name, rest, checked, span)
