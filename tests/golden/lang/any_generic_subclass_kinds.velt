@@ -1,0 +1,59 @@
+// check: no leaks
+// Objects of several instantiations of generic classes held as one base class, through `any` (#5504).
+class B {
+  k = 1;
+}
+
+class G<T> extends B {
+  constructor(public v: T) {
+    super();
+  }
+}
+
+class H<T> extends G<T> {
+  h = "h";
+}
+
+class Fixed<U> extends G<number> {
+  constructor(public u: U) {
+    super(3);
+  }
+}
+
+function pick(i: number): B {
+  if (i === 0) {
+    return new G<number>(1);
+  }
+  if (i === 1) {
+    return new H<number>(2);
+  }
+  if (i === 2) {
+    return new Fixed<string>("u");
+  }
+  if (i === 3) {
+    return new H<number>(8);
+  }
+  return new B();
+}
+
+for (let i = 0; i < 5; i++) {
+  const x: any = pick(i);
+  if (x instanceof G) {
+    const g = x as G<number>;
+    console.log(i, g.v, g.k);
+    g.k = 5;
+    console.log(x.k, x.h, x.u);
+  } else {
+    console.log(i, "no");
+  }
+}
+const m = new Map<any, string>();
+const b0 = pick(0);
+m.set(b0 as any, "zero");
+console.log(m.get(b0), m.get(pick(0)));
+const { v, ...rest } = pick(1) as any;
+console.log(v, rest);
+const copy = { ...(pick(2) as any) };
+console.log(copy);
+const arr: any[] = [pick(0), pick(3)];
+console.log(arr.map((x) => x.v).join(), structuredClone({ a: 1 }).a);

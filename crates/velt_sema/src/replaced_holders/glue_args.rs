@@ -122,6 +122,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::ArraySwap
         | I::ArrayRemove
         | I::ArrayTruncate
+        | I::ArrayClearPair
         | I::ArrayMove
         | I::ArrayCopyBytes
         | I::ArrayDataAddress
@@ -162,6 +163,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::KeyWrite
         | I::NeedsTransfer
         | I::NeedsDrop
+        | I::DropMayDispose
         | I::ModuleStateUsed
         | I::MayAlias
         | I::IsUnique
