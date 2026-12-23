@@ -2,8 +2,8 @@
 //! types stop growing only find them and leave out the versions of view loops, which are made
 //! once the last pass is done (deferred_versions.rs), with no pass more. The VIR is the VIR of
 //! lowering every pass whole (`VELT_LOWER_WHOLE`), and the view loops are versioned in the last
-//! pass only. A pass that has met a type to count, so another follows, builds no bodies from there
-//! on.
+//! pass only. A pass that has met a type to count, so another follows, builds only the calls of a
+//! body from there on.
 
 mod no_window;
 mod test_dir;
@@ -119,10 +119,10 @@ fn a_program_without_view_loops_is_lowered_as_before() {
     );
 }
 
-/// Per pass of the profile, how many functions it left without a body.
-fn without_body(stderr: &str) -> Vec<usize> {
+/// Per pass of the profile, how many functions it built as their calls alone.
+fn calls_alone(stderr: &str) -> Vec<usize> {
     (stderr.lines())
-        .filter_map(|l| l.strip_suffix(" functions left without a body"))
+        .filter_map(|l| l.strip_suffix(" functions built as their calls alone"))
         .filter_map(|l| l.rsplit_once(": ")?.1.parse().ok())
         .collect()
 }
@@ -160,9 +160,9 @@ console.log(sum, log.lines.length);
 "#;
 
 #[test]
-fn a_pass_that_another_follows_builds_no_bodies() {
+fn a_pass_that_another_follows_builds_only_the_calls_of_bodies() {
     let (vir, err) = lower(TASKS, &[("VELT_LOWER_PROFILE", "1")]);
-    let left = without_body(&err);
+    let left = calls_alone(&err);
     assert!(
         left.len() >= 2,
         "expected passes that grow the counted types:\n{err}"
@@ -171,7 +171,47 @@ fn a_pass_that_another_follows_builds_no_bodies() {
     assert_eq!(left.last(), Some(&0), "the program lacks bodies:\n{err}");
     let whole_env = [("VELT_LOWER_WHOLE", "1"), ("VELT_LOWER_PROFILE", "1")];
     let (all_whole, err_whole) = lower(TASKS, &whole_env);
-    assert_eq!(without_body(&err_whole), vec![0; left.len()], "{err_whole}");
+    assert_eq!(calls_alone(&err_whole), vec![0; left.len()], "{err_whole}");
+    assert!(
+        vir == all_whole,
+        "the VIR differs from lowering every pass whole"
+    );
+}
+
+/// Shared classes, so the first pass is not the last, and a tuple parameter whose callee writes
+/// the tuple: that the type is counted is known from the calls of functions already built.
+const TUPLE_PARAM: &str = "
+class D {
+  n = 1;
+}
+class S {
+  p: [number, number] = [1, 2];
+  w(): void {
+    this.p[0] += 10;
+  }
+}
+function r(s: S, p: [number, number]): number {
+  s.w();
+  return p[0];
+}
+const d = new D();
+const e = d;
+e.n++;
+const s = new S();
+console.log(r(s, s.p), d.n);
+";
+
+#[test]
+fn a_tuple_a_callee_writes_is_found_in_a_pass_that_another_follows() {
+    let (vir, err) = lower(TUPLE_PARAM, &[("VELT_LOWER_PROFILE", "1")]);
+    assert!(calls_alone(&err)[0] > 0, "the pass was whole:\n{err}");
+    let whole_env = [("VELT_LOWER_WHOLE", "1"), ("VELT_LOWER_PROFILE", "1")];
+    let (all_whole, err_whole) = lower(TUPLE_PARAM, &whole_env);
+    assert_eq!(
+        passes(&err).len(),
+        passes(&err_whole).len(),
+        "a pass more:\n{err}\n{err_whole}"
+    );
     assert!(
         vir == all_whole,
         "the VIR differs from lowering every pass whole"

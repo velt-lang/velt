@@ -19,7 +19,7 @@ const MAX_PASSES: usize = MAX_BOXING_PASSES + 1;
 /// The passes until the counted types stop growing only find them (`Cx::facts_only`): their
 /// functions leave out the versions of view loops, which find no shares and were most of a
 /// pass's time in large programs with array views. Once a pass meets a type to count it can't be
-/// the last, and what it builds from there on has no body at all (`Cx::sketches`). The pass that
+/// the last, and what it builds from there on is its calls alone (`Cx::sketches`). The pass that
 /// finds no more is the program: the functions it left unversioned are versioned then
 /// (deferred_versions.rs), each as its own `finish` would have.
 pub(crate) fn lower_program(
@@ -204,10 +204,8 @@ pub(super) fn lower_program_kept<'h>(
             );
         }
         if profile {
-            let n = (cx.funcs.iter().flatten())
-                .filter(|f| f.linkage != vir::Linkage::Import && f.blocks.is_empty())
-                .count();
-            eprintln!("velt-lower: pass {pass}: {n} functions left without a body");
+            let n = cx.sketched;
+            eprintln!("velt-lower: pass {pass}: {n} functions built as their calls alone");
         }
         if let Some(mb) = lower_profile::peak_mb().filter(|_| profile) {
             eprintln!("velt-lower: peak {mb} MB after pass {pass}");

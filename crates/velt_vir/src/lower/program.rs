@@ -66,6 +66,7 @@ impl<'h> Cx<'h> {
             entry_no_steps: false,
             facts_only: false,
             may_sketch: false,
+            sketched: 0,
             cycle_facts: false,
             deferred: FxHashMap::default(),
             deferred_new: vec![],

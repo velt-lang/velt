@@ -195,8 +195,9 @@ impl Cx<'_> {
     }
 
     /// Is what is being built thrown away? The pass met a shared type that isn't counted yet, so
-    /// another pass follows, and the functions built from here on only tell their facts: they
-    /// get no body, and a poll function's state holds its inputs alone (async_fn/spill).
+    /// another pass follows, and the functions built from here on only tell their facts: a body is
+    /// its calls alone, which `close_boxing` follows (tuples.rs), and a poll function's state holds
+    /// its inputs alone (async_fn/spill).
     pub(in crate::lower) fn sketches(&self) -> bool {
         self.may_sketch && self.facts.unmet
     }

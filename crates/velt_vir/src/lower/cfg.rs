@@ -248,7 +248,12 @@ impl FnLower<'_, '_> {
         }
         self.build_div_zero_blocks();
         if self.cx.sketches() {
-            return Function::new(symbol, params, ret, Linkage::Internal);
+            self.cx.sketched += 1;
+            return Function {
+                blocks: self.calls_alone(),
+                locals: self.locals,
+                ..Function::new(symbol, params, ret, Linkage::Internal)
+            };
         }
         if !self.cx.facts_only || self.asyncx.is_some() {
             // A poll function's body is analysed for its state (async_fn/spill), which the
