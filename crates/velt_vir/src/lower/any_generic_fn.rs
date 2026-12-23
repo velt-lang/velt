@@ -101,6 +101,12 @@ impl FnLower<'_, '_> {
         let Some(view) = self.cx.fn_view(ty) else {
             return;
         };
+        // A program whose generators are all taken as they are has no use for the conversion.
+        if matches!(self.cx.kind(ty), TyKind::Adt(d, _) if self.is_generator_class(d))
+            && !self.holds_other_generator(ty)
+        {
+            return;
+        }
         let is = match self.cx.kind(ty) {
             TyKind::Adt(d, _) if self.is_generator_class(d) => {
                 let any = self.cx.any_ty();

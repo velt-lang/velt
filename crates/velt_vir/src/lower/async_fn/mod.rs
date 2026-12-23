@@ -31,6 +31,7 @@ pub(crate) mod await_order;
 mod context;
 mod ctor;
 mod foreign_promise;
+mod gen_error;
 mod gen_object;
 mod gen_send;
 mod gen_trace;

@@ -57,7 +57,7 @@ impl FnLower<'_, '_> {
         let vt = self.cx.ty(pt);
         let val = Place::local(self.temp(vt));
         let (made, other) = (self.new_block(), self.new_block());
-        self.any_to_calm_generator(p, pt, &val, made);
+        self.any_to_generator(p, pt, &val, made);
         self.any_to_fn_view(p, pt, desc, &val, made);
         self.goto(other);
         self.switch_to(made);

@@ -98,9 +98,8 @@ impl Cx<'_> {
     }
 
     /// The error type a generator's result slot is laid out with: `e`, or where the body throws
-    /// nothing, any other, so the value is in the same place whatever the error type. A
-    /// `Generator<T>` then is a `Generator<T, E>` too, that never throws (any_generator.rs
-    /// `any_to_calm_generator`).
+    /// nothing, any other, so the value is in the same place whatever the error type
+    /// (gen_error.rs).
     pub(in crate::lower) fn gen_slot_error(&mut self, e: Option<TyId>) -> TyId {
         match self.error_ty(e) {
             Some(e) => e,
@@ -432,18 +431,16 @@ impl FnLower<'_, '_> {
             let (err_bb, ok_bb) = (self.new_block(), self.new_block());
             self.branch(threw, err_bb, ok_bb);
             self.switch_to(err_bb);
-            let state = self.gen_state(gr);
-            let rty = self.cx.intern(TyKind::Result(t, e));
-            let rv = self.cx.ty(rty);
-            let sp = self.operand_place(state, Ty::Ptr);
-            let ev = self.cx.view(rty, 1);
-            let payload = proj(
-                &proj(&proj(&sp, Proj::Deref(rv)), Proj::Cast(ev)),
-                Proj::Field(1),
-            );
-            let et = self.cx.ty(e);
-            let err = self.copy_to_temp(Operand::Copy(payload), et);
-            self.route_error(Operand::Copy(Place::local(err)), e);
+            let err = match self.gen_error_as_any(gr, e) {
+                Some(err) => err,
+                None => {
+                    let state = self.gen_state(gr);
+                    let at = self.gen_error_slot(state, (t, e));
+                    let et = self.cx.ty(e);
+                    Operand::Copy(Place::local(self.copy_to_temp(Operand::Copy(at), et)))
+                }
+            };
+            self.route_error(err, e);
             self.switch_to(ok_bb);
         }
         yielded

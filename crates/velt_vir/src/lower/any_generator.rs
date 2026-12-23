@@ -11,6 +11,44 @@ use super::types::VariantAt;
 use super::{cint, ice, Cx, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty};
 
+impl Cx<'_> {
+    /// Of a generator type that throws `any`: its class and type arguments.
+    fn caught_generator(&mut self, ty: TyId) -> Option<(DefId, Vec<TyId>)> {
+        match self.kind(ty) {
+            TyKind::Adt(d, args)
+                if args.len() >= 2 && self.is_generator(d) && self.is_dynamic(args[1]) =>
+            {
+                Some((d, args))
+            }
+            _ => None,
+        }
+    }
+
+    /// The types of generator class `d` that this program has tables of, as an `any` that holds
+    /// one does (all of them from the next pass on).
+    fn held_generators(&mut self, d: DefId) -> Vec<TyId> {
+        self.note_instances_asked(d);
+        let all: Vec<TyId> = self.boxing.class_instances.all().copied().collect();
+        (all.into_iter())
+            .filter(|&t| matches!(self.kind(t), TyKind::Adt(c, _) if c == d))
+            .collect()
+    }
+
+    /// Has the generator type `t` the values, given and taken, of one with the arguments `args`?
+    fn same_values(&mut self, t: TyId, args: &[TyId]) -> bool {
+        matches!(self.kind(t), TyKind::Adt(_, a) if a[0] == args[0] && a[2..] == args[2..])
+    }
+
+    /// Is `d` std's `Generator` or `AsyncGenerator` class?
+    pub(in crate::lower) fn is_generator(&self, d: DefId) -> bool {
+        let generator = [
+            velt_common::std_item!(prelude_iter, "Generator"),
+            velt_common::std_item!(prelude_async_generator, "AsyncGenerator"),
+        ];
+        generator.contains(&self.adt_def(d).name.as_str())
+    }
+}
+
 impl FnLower<'_, '_> {
     /// In a call slot, before member `name` of class `d` (the `any`'s value, of type `ty` at
     /// `data`) is called with the `argc` arguments at `argv`: a generator's `return(v)` finishes
@@ -206,53 +244,58 @@ impl FnLower<'_, '_> {
         self.ready_with(ty, &m, true)
     }
 
-    /// `x as Generator<T, E>` where the `any` at `p` holds a `Generator<T>` that throws nothing: the
-    /// same object, written to `out`, then `done`; else on to the next test. Both keep their value
-    /// in the same place (async_fn/generator.rs `gen_slot_error`), and what else depends on the
-    /// error type is the generator's own, reached through its table. Both are counted, as the
-    /// object is: from the next pass on where one wasn't.
-    pub(super) fn any_to_calm_generator(
+    /// `x as Generator<T, any>` where the `any` at `p` holds a generator of the same values with
+    /// another error type: the same object (async_fn/gen_error.rs), written to `out`, then `done`;
+    /// else on to the next test. All of them are counted, as an object an `any` holds is.
+    pub(super) fn any_to_generator(
         &mut self,
         p: &Place,
         ty: TyId,
         out: &Place,
         done: vir::BlockId,
     ) {
-        let TyKind::Adt(d, mut args) = self.cx.kind(ty) else {
+        let Some((d, args)) = self.cx.caught_generator(ty) else {
             return;
         };
-        if !self.cx.is_class(ty) || !self.is_generator_class(d) {
-            return;
-        }
-        if args.len() < 2 || self.cx.error_ty(Some(args[1])).is_none() {
-            return;
-        }
-        args[1] = self.cx.intern(TyKind::Never);
-        let calm = self.cx.intern(TyKind::Adt(d, args));
-        for t in [ty, calm] {
+        let held = self.cx.held_generators(d);
+        let same: Vec<TyId> = (held.into_iter())
+            .filter(|&t| t != ty && self.cx.same_values(t, &args))
+            .collect();
+        self.cx.note_share(ty);
+        for &t in &same {
             self.cx.note_share(t);
         }
-        if !(self.cx.counted(ty) && self.cx.counted(calm)) {
-            return;
-        }
         let any = self.cx.any_ty();
-        let is = self.any_holds_own(p, any, calm);
-        let (yes, no) = (self.new_block(), self.new_block());
-        self.branch(is, yes, no);
-        self.switch_to(yes);
-        let v = self.any_take_own(p, calm);
-        self.assign(out.clone(), Rvalue::Use(v));
-        self.goto(done);
-        self.switch_to(no);
+        for t in same {
+            if self.cx.counted(ty) != self.cx.counted(t) {
+                continue;
+            }
+            let is = self.any_holds_own(p, any, t);
+            let (yes, no) = (self.new_block(), self.new_block());
+            self.branch(is, yes, no);
+            self.switch_to(yes);
+            let v = self.any_take_own(p, t);
+            self.assign(out.clone(), Rvalue::Use(v));
+            self.goto(done);
+            self.switch_to(no);
+        }
+    }
+
+    /// May an `any` hold a generator of the class of `ty`, a generator type, that isn't one of
+    /// `ty`'s values as it is ([`any_to_generator`](Self::any_to_generator))? One of other values
+    /// passes them through a generator that converts them (any_generic_fn.rs `any_to_fn_view`).
+    pub(super) fn holds_other_generator(&mut self, ty: TyId) -> bool {
+        let TyKind::Adt(d, args) = self.cx.kind(ty) else {
+            return true;
+        };
+        let caught = self.cx.caught_generator(ty).is_some();
+        (self.cx.held_generators(d).into_iter())
+            .any(|t| t != ty && !(caught && self.cx.same_values(t, &args)))
     }
 
     /// Is `d` std's `Generator` or `AsyncGenerator` class?
     pub(super) fn is_generator_class(&self, d: DefId) -> bool {
-        let generator = [
-            velt_common::std_item!(prelude_iter, "Generator"),
-            velt_common::std_item!(prelude_async_generator, "AsyncGenerator"),
-        ];
-        generator.contains(&self.cx.adt_def(d).name.as_str())
+        self.cx.is_generator(d)
     }
 }
 
