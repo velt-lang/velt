@@ -9,7 +9,8 @@
 //! of the `any`'s descriptor per type converting to `I<B>`, each with that type's own
 //! implementation and arguments. A value of another type converts through none of them (the
 //! caller then reports a `TypeError`). The types are those the program's `any` values may hold
-//! (`facts.dyn_types`), which are known only once everything else is lowered: the glue is
+//! (`facts.dyn_types`), and, for a class that doesn't implement the interface, its subclasses that
+//! do, whose objects it may be holding (told by their own table, any_subclass.rs, #5673). They are known only once everything else is lowered: the glue is
 //! built last and again whenever more such types appeared ([`Cx::build_iface_glues`]).
 
 use velt_sema::hir::{DefId, TyId, TyKind};
@@ -19,11 +20,16 @@ use super::operand::proj;
 use super::{Cx, FnLower, ScopeKind, VtableKey, Work};
 use crate::vir::{self, BinOp, Callee, Const, Operand, Place, Rvalue, Terminator, Ty};
 
+/// The most types converting without an adapter that each get code of their own.
+const SHARED_FROM: usize = 8;
+
 /// How a value of one concrete type converts to the target: its implementation and the type
 /// (it or a base class) the implementation is for, and the adapter to the target's arguments
 /// (its implementation, its instance, the wrapped interface type).
 struct Source {
     desc_ty: TyId,
+    /// The subclass of `desc_ty` the object must be of, where `desc_ty` itself doesn't convert.
+    object: Option<TyId>,
     imp: u32,
     imp_ty: TyId,
     adapter: Option<(u32, TyId, TyId)>,
@@ -253,23 +259,31 @@ impl Cx<'_> {
             if self.is_adapter(t) || self.is_dynamic(t) || !self.closed(t, 0) {
                 continue;
             }
-            let Some((imp, imp_ty, from)) = self.iface_impl_of(t, iface, &to) else {
-                continue;
-            };
-            let adapter = match (from == to, adapter) {
-                (true, _) => None,
-                (false, Some(a)) => match self.adapter_instance(a, &from) {
-                    Some((aty, wrapped)) => Some((a.0, aty, wrapped)),
-                    None => continue,
-                },
-                (false, None) => continue,
-            };
-            out.push(Source {
-                desc_ty: t,
-                imp,
-                imp_ty,
-                adapter,
-            });
+            let mut objects = vec![(None, t)];
+            if self.iface_impl_of(t, iface, &to).is_none() {
+                let subs = self.subclass_types(t);
+                objects = subs.into_iter().map(|s| (Some(s), s)).collect();
+            }
+            for (object, c) in objects {
+                let Some((imp, imp_ty, from)) = self.iface_impl_of(c, iface, &to) else {
+                    continue;
+                };
+                let adapter = match (from == to, adapter) {
+                    (true, _) => None,
+                    (false, Some(a)) => match self.adapter_instance(a, &from) {
+                        Some((aty, wrapped)) => Some((a.0, aty, wrapped)),
+                        None => continue,
+                    },
+                    (false, None) => continue,
+                };
+                out.push(Source {
+                    desc_ty: t,
+                    object,
+                    imp,
+                    imp_ty,
+                    adapter,
+                });
+            }
         }
         out
     }
@@ -388,13 +402,33 @@ impl FnLower<'_, '_> {
             // A generic closure's table is per instance: `any_to_generic_fn` finds it.
             .filter(|s| !matches!(self.cx.kind(s.imp_ty), TyKind::Closure(_)))
             .collect();
-        if self.cx.boxing.proxies_anywhere || self.cx.facts.proxy_new {
+        if self.cx.boxing.proxies_anywhere.get() || self.cx.facts.proxy_new {
             self.proxy_to_iface(data, desc, &dest, ty, &sources);
         }
+        // Many types that differ only in their tables share the code that takes one: with a copy
+        // for each, `n` literals cast to `n` interfaces cost `n * n` of them.
+        let plain = sources.iter().filter(|s| s.adapter.is_none()).count();
+        let shared =
+            (plain > SHARED_FROM).then(|| (Place::local(self.temp(Ty::Ptr)), self.new_block()));
         for s in &sources {
             let d = Operand::Copy(Place::local(desc));
             let data = Operand::Copy(Place::local(data));
-            self.iface_source_test(d, s, |lw| lw.iface_from_source(data, s, &dest, ty));
+            self.iface_source_test((data.clone(), d), s, |lw| match &shared {
+                Some((table, take)) if s.adapter.is_none() => {
+                    let own = lw.vtable_addr(VtableKey::Impl(s.imp, s.imp_ty));
+                    lw.assign(table.clone(), Rvalue::Use(own));
+                    lw.goto(*take);
+                }
+                _ => lw.iface_from_source(data, s, &dest, ty),
+            });
+        }
+        if let Some((table, take)) = shared {
+            let no = self.new_block();
+            self.goto(no);
+            self.switch_to(take);
+            let data = Operand::Copy(Place::local(data));
+            self.iface_from_table(data, Operand::Copy(table), None, &dest, ty);
+            self.switch_to(no);
         }
         self.terminate(Terminator::Return(Operand::Const(
             Const::Bool(false),
@@ -402,15 +436,27 @@ impl FnLower<'_, '_> {
         )));
     }
 
-    /// When the `any`'s descriptor `desc` is the table of the source `s`'s type: `hit` (which
-    /// returns from the glue); otherwise on in the current block.
-    fn iface_source_test(&mut self, desc: Operand, s: &Source, hit: impl FnOnce(&mut Self)) {
+    /// When the `any` of data `data` and descriptor `desc` holds a value of the source `s`'s type:
+    /// `hit` (which returns from the glue); otherwise on in the current block.
+    fn iface_source_test(
+        &mut self,
+        (data, desc): (Operand, Operand),
+        s: &Source,
+        hit: impl FnOnce(&mut Self),
+    ) {
         let any_imp = self.cx.hir.any_impl.unwrap_or(0);
         let own = self.vtable_addr(VtableKey::Impl(any_imp, s.desc_ty));
         let hit_now = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, own));
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(hit_now, yes, no);
         self.switch_to(yes);
+        if let Some(object) = s.object {
+            let vt = self.obj_vtable(data, s.desc_ty);
+            let is = self.table_of_class(vt, object);
+            let own = self.new_block();
+            self.branch(is, own, no);
+            self.switch_to(own);
+        }
         hit(self);
         self.switch_to(no);
     }
@@ -418,12 +464,25 @@ impl FnLower<'_, '_> {
     /// The data `data` of a value of the source `s`'s type as the interface type `ty` into
     /// `dest`, and `true` returned.
     fn iface_from_source(&mut self, data: Operand, s: &Source, dest: &Place, ty: TyId) {
-        self.push_scope(ScopeKind::Temps);
-        let mid = s.adapter.map_or(ty, |a| a.2);
         let table = self.vtable_addr(VtableKey::Impl(s.imp, s.imp_ty));
+        self.iface_from_table(data, table, s.adapter, dest, ty);
+    }
+
+    /// [`Self::iface_from_source`] with the type's `table` for the interface (that `adapter`
+    /// wraps).
+    fn iface_from_table(
+        &mut self,
+        data: Operand,
+        table: Operand,
+        adapter: Option<(u32, TyId, TyId)>,
+        dest: &Place,
+        ty: TyId,
+    ) {
+        self.push_scope(ScopeKind::Temps);
+        let mid = adapter.map_or(ty, |a| a.2);
         let v = self.build_agg(mid, vec![data, table]);
         let mut v = self.take_owned(v);
-        if let Some((k, aty, wrapped)) = s.adapter {
+        if let Some((k, aty, wrapped)) = adapter {
             // Values of the wrapped type are compared by identity (adapters.rs).
             self.cx.note_identity(wrapped);
             let w = self.build_agg(aty, vec![v]);
@@ -488,7 +547,9 @@ impl FnLower<'_, '_> {
         self.switch_to(found);
         let target = self.proxy_hot_place(&Operand::Copy(cur), pty, 0);
         for s in sources {
-            let td = Operand::Copy(proj(&target, vir::Proj::Field(1)));
+            let td = [0, 1]
+                .map(|k| Operand::Copy(proj(&target, vir::Proj::Field(k))))
+                .into();
             if self.cx.method_fields(s.desc_ty) {
                 // Its methods are function values read through the proxy, which can't be called
                 // as the interface's methods yet: a `TypeError` naming that, not a later one.
