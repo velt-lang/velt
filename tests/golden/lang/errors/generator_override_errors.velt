@@ -1,0 +1,50 @@
+// The errors of an overriding generator have to be those of the generator it overrides (#5935):
+// they are part of its type, and a call through the base class reads the result of either.
+// TypeScript, which has no error types, accepts these.
+class Quiet {
+  *all(): Generator<string> {
+    yield "a";
+  }
+}
+class Throws extends Quiet {
+  override *all(): Generator<string> {
+    yield "b";
+    throw new Error("b");
+  }
+}
+class Loud {
+  *all(): Generator<string> {
+    yield "a";
+    throw new RangeError("a");
+  }
+}
+class Nothing extends Loud {
+  override *all(): Generator<string> {
+    yield "b";
+  }
+}
+class Between extends Loud {}
+class Other extends Between {
+  override *all(): Generator<string> {
+    yield "b";
+    throw new TypeError("b");
+  }
+}
+abstract class Shape {
+  abstract parts(): Generator<string>;
+  abstract later(): AsyncGenerator<string>;
+  each(): Iterable<string> {
+    return ["base"];
+  }
+}
+class Square extends Shape {
+  *parts(): Generator<string> {
+    throw new Error("parts");
+  }
+  async *later(): AsyncGenerator<string> {
+    throw new Error("later");
+  }
+  override *each(): Iterable<string> {
+    throw new Error("each");
+  }
+}
