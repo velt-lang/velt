@@ -111,7 +111,7 @@ impl FnCx<'_, '_> {
         self.f.super_ok = site && !self.f.super_called && is_super_call(s);
         self.f.stmt_depth += 1;
         let (at, checks) = (out.len(), self.f.late.checks.len());
-        self.stmt_inner(s, out);
+        self.stmt_noting_any(s, out);
         if self.f.late.checks.len() > checks {
             // Reads of a `const` whose initializer may still run (`late_consts`).
             let late = self.f.late.checks.split_off(checks);
@@ -122,7 +122,7 @@ impl FnCx<'_, '_> {
         self.f.super_ok = false;
     }
 
-    fn stmt_inner(&mut self, s: &ast::Stmt, out: &mut Vec<hir::Stmt>) {
+    pub(super) fn stmt_inner(&mut self, s: &ast::Stmt, out: &mut Vec<hir::Stmt>) {
         use ast::StmtKind as A;
         let span = s.span;
         match &s.kind {
@@ -241,7 +241,7 @@ impl FnCx<'_, '_> {
     /// Expression in statement position (value discarded).
     pub fn expr_stmt(&mut self, e: &ast::Expr) -> hir::Expr {
         // `a && f();`: `if (a) f();` (`expr::logical_stmt`).
-        if let Some(h) = self.logical_stmt(e) {
+        if let Some(h) = (self.logical_stmt(e)).or_else(|| self.per_branch_statement(e)) {
             return h;
         }
         let unit = Some(self.cx.ty.unit);
@@ -706,6 +706,7 @@ impl FnCx<'_, '_> {
             self.narrow_to_assigned(local, ty, h);
         }
         self.note_checked_copy(local, v.ty.is_none(), v.init.as_ref());
+        let init = init.map(|h| self.held_in_cases(local, h, out));
         Self::push(out, S::Let { local, init }, span);
     }
 

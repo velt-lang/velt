@@ -36,6 +36,7 @@ mod any_eq;
 mod any_eq_unboxed;
 mod any_errors;
 mod any_exact;
+mod any_fits;
 mod any_fn_props;
 mod any_generator;
 mod any_generic_fn;
@@ -121,6 +122,7 @@ mod class_order;
 mod class_test;
 mod cleanup;
 mod closure;
+mod closure_assigns;
 mod console;
 mod console_format;
 mod cpu_checks;
@@ -536,6 +538,8 @@ struct FnLower<'c, 'h> {
     /// Variables of a `read` callback bound to what a captured variable of the caller holds and
     /// never assigned: dropped by the counts outside read mode (stmt.rs `let_stmt`).
     caller_bound: FxHashSet<LocalId>,
+    /// The variables its closures assign by address, once asked (closure_assigns.rs).
+    closure_assigned: Option<FxHashSet<LocalId>>,
     /// The env param of the closure being lowered (`Intrinsic::ClosureSibling`).
     self_env: Option<Local>,
     /// This function loads an `Atomic` of a `shared` value, so it runs in an epoch section
