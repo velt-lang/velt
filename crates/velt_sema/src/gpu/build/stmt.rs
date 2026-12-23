@@ -177,6 +177,15 @@ impl Builder<'_, '_> {
                 }),
             );
         }
+        // An index evaluated once for a place that is read and written: `ns[f(k)] <<= 1`.
+        if let ("<index>", Some(e)) = (local.name.as_str(), init) {
+            let i = self.index_value(e)?;
+            let v = self.var("", i.ty, false, i.known);
+            self.is_line(v, &i.e);
+            self.emit(StmtKind::Let(v, Some(i.e)));
+            self.f.slots.insert(l, Slot::Var(v));
+            return Ok(());
+        }
         let ty = match self.plain_ty(local.ty) {
             Some(ty) => ty,
             None => return Err(self.other_variable(&local, init)),
@@ -187,10 +196,9 @@ impl Builder<'_, '_> {
         };
         let known = init.as_ref().and_then(|v| v.known);
         let mutable = local.mutable || init.is_none();
-        let same = init.as_ref().and_then(|v| self.same_as(&v.e));
         let v = self.var(&local.name, ty, mutable, known);
-        if let Some(same) = same.filter(|_| !mutable) {
-            self.f.same[v.0] = same;
+        if let Some(e) = init.as_ref().filter(|_| !mutable) {
+            self.is_line(v, &e.e);
         }
         self.emit(StmtKind::Let(v, init.map(|v| v.e)));
         self.f.slots.insert(l, Slot::Var(v));

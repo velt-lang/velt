@@ -125,8 +125,8 @@ export struct GpuParam {
   kind: "buffer" | "value";
   /** The function, or one it calls, writes to the buffer: `read_write`; otherwise `read`. */
   written: bool;
-  /** A buffer that is read or written at the number of the run: it needs an element for each. */
-  perRun: bool;
+  /** The elements of a buffer that belong to each run: 1, or `N` for `xs[i * N + c]`; else 0. */
+  perRun: u32;
   /** Marked `@index`. */
   index: bool;
   /** A value's type; for a buffer, that of its elements. */
@@ -202,10 +202,12 @@ out of the block and passes the builtin. On the processor it is an ordinary para
 without one has a loop (below), or is a library's to refuse, or to run once.
 
 **A buffer that is too short.** On the processor an index outside an array stops the program; there
-it reads or writes something else and says nothing. So `GpuParam.perRun` tells which buffers are
-read or written at the number of the run, by the function or one it calls: the library compares
-their lengths with the number of runs before it starts. A buffer read at other places only is a
-table, which may have any length.
+it reads or writes something else and says nothing. So `GpuParam.perRun` tells how many elements of
+a buffer belong to each run: 1 where the function, or one it calls, uses `xs[i]`, and `N` for `xs[i
+* N + c]` with whole numbers `c < N`, written out or constants; the largest where there are several.
+The library compares `perRun` times the number of runs with the buffer's length before it starts, in
+64 bits. That also keeps `i * N` within 32 bits. A buffer that is used at other places only is a
+table (0), which may have any length.
 
 **`bool`** can't lie in a buffer in WGSL. A `bool` parameter is a `u32` in the block, 0 or 1
 (`stored`), and the entry point passes `gpu_block.on != 0u`. A `bool[]` parameter is an error that
@@ -247,8 +249,8 @@ own statements. Called by another marked function it is an ordinary function wit
 **It means what it means without the mark**, so the loop is split only where nobody can tell in
 which order its turns ran. These are errors, each at its line with what to write instead:
 
-- a write to another element than the turn's own, `y[i]`, also in a function the loop calls with
-  `y`. `const k = i` and `put(y, i)` are followed;
+- a write to another element than the turn's own, `y[i]`, or `y[i * N + c]` with the same `N`
+  wherever the loop uses `y`. `const k = i * 4` and `put(y, k + 1)` are followed;
 - a read of another element of an array that is written: the processor sees what an earlier turn
   wrote there;
 - a change of a variable declared outside the loop, a sum among them, or of `i` itself;
@@ -259,8 +261,8 @@ which order its turns ran. These are errors, each at its line with what to write
   `i < n`, or a `const` made of either.
 
 **`let i = 0` is a `number`**, an `f64`, and the run's number is a `u32`. They mean the same as an
-index (`y[i]`, and `x[i + 1]` with a whole number added), beside a whole number in a comparison, and
-in `i as u32`, `i as i32` and `i as f32`, so nothing has to be written there: no buffer has 2^31
+index (`y[i]`, and `x[i * 4 + 1]` with whole numbers from 0), beside a whole number in a comparison,
+and in `i as u32`, `i as i32` and `i as f32`, so nothing has to be written there: no buffer has 2^31
 elements. Any other use (`x[i - 1]`, `i % 2`, `i * 0.1`) asks for one of these conversions or for
 `let i: u32 = 0`.
 

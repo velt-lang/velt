@@ -33,8 +33,8 @@ pub(crate) struct Root {
     /// Split at its loop: the parameter for the number of the run, the name of the loop's variable
     /// in Velt being the parameter's, and which parameter of `def` gives how many there are.
     pub split: Option<(VarId, u32)>,
-    /// The arrays read or written at the number of the run, by their place in `def`.
-    pub per_run: Vec<u32>,
+    /// The elements for each run in the arrays that have some, by their place in `def`.
+    pub per_run: FxHashMap<u32, u32>,
 }
 
 /// A function on the way from the marked one to the code being checked.
@@ -90,8 +90,8 @@ struct Body {
     writes: bool,
     /// Where the statement being checked stands.
     at: Option<Span>,
-    /// The variable each variable is equal to: itself, or for `const k = i`, `i`.
-    same: Vec<VarId>,
+    /// What each variable is: itself, or for `const k = i * 4`, that of `i`.
+    lines: Vec<own::Line>,
     touched: own::Touched,
     split: Option<split::Split>,
 }
@@ -162,7 +162,7 @@ impl<'c, 'm> Builder<'c, 'm> {
                 let name = split.as_ref().map(|s| s.name.clone());
                 self.own(root, func, run, name).ok()?
             }
-            None => vec![],
+            None => FxHashMap::default(),
         };
         Some(Root {
             def: d,
@@ -305,7 +305,7 @@ impl<'c, 'm> Builder<'c, 'm> {
         });
         self.f.known.push(known.filter(|_| !mutable));
         let var = VarId(self.f.vars.len() - 1);
-        self.f.same.push(var);
+        self.f.lines.push(own::Line::of(var));
         var
     }
 
@@ -422,9 +422,7 @@ impl<'c, 'm> Builder<'c, 'm> {
     /// `v` in a variable of its own, declared before statement `at`; gives the place after it.
     fn keep(&mut self, v: &mut Val, at: usize) -> usize {
         let var = self.var("", v.ty, false, v.known);
-        if let Some(same) = self.same_as(&v.e) {
-            self.f.same[var.0] = same;
-        }
+        self.is_line(var, &v.e);
         let e = std::mem::replace(&mut v.e, Expr::Var(var));
         let span = self.f.at.unwrap_or(Span::DUMMY);
         let kind = StmtKind::Let(var, Some(e));

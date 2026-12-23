@@ -75,15 +75,11 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
                 root: root.def,
                 param,
             };
-            let own = root.per_run.contains(&param);
-            let mode = match (written.contains(&b), own) {
-                (true, true) => "wr",
-                (true, false) => "w",
-                (false, true) => "r",
-                (false, false) => "",
-            };
+            // Written or read, and the elements for each run.
+            let mode = if written.contains(&b) { "w" } else { "r" };
+            let mode = format!("{mode}{}", root.per_run.get(&param).unwrap_or(&0));
             let ty = super::build::buffer_ty(cx, b);
-            parts.extend([names.buffer(b), "buffer".into(), mode.into()]);
+            parts.extend([names.buffer(b), "buffer".into(), mode]);
             parts.push(ty_name(ty).into());
         } else if let Some((v, name)) = values.next() {
             let symbol = match v.mutable {

@@ -8,7 +8,9 @@
 
 use velt_common::{Diagnostic, Span};
 
+use super::expr::keeps_whole;
 use super::{Builder, Reported, Slot, Target, Val, R};
+use crate::ctx::Ctx;
 use crate::gpu::ir::{Expr, Stmt, StmtKind, Ty, VarId};
 use crate::hir::{self, ExprKind as H, LocalId, StmtKind as S, TyKind};
 
@@ -54,7 +56,7 @@ struct For<'h> {
     local: LocalId,
 }
 
-fn for_parts(s: &hir::Stmt) -> Option<For<'_>> {
+fn for_parts<'h>(cx: &Ctx, s: &'h hir::Stmt) -> Option<For<'h>> {
     let S::Block(b) = &s.kind else {
         return None;
     };
@@ -68,7 +70,7 @@ fn for_parts(s: &hir::Stmt) -> Option<For<'_>> {
     else {
         return None;
     };
-    let local = counted(step)?;
+    let local = counted(cx, step)?;
     Some(For {
         lets,
         label: label.as_ref(),
@@ -78,28 +80,29 @@ fn for_parts(s: &hir::Stmt) -> Option<For<'_>> {
     })
 }
 
-/// `e` without the conversions around it.
-fn bare(e: &hir::Expr) -> &hir::Expr {
+/// `e` without the conversions around it that keep the number of a run: `(i as u8) as u32` is
+/// another number from 256 on.
+pub(super) fn bare<'e>(cx: &Ctx, e: &'e hir::Expr) -> &'e hir::Expr {
     match &e.kind {
-        H::Cast(x) => bare(x),
+        H::Cast(x) if keeps_whole(cx, e.ty) => bare(cx, x),
         _ => e,
     }
 }
 
-fn is_number(e: &hir::Expr, want: i128) -> bool {
-    match &bare(e).kind {
+fn is_number(cx: &Ctx, e: &hir::Expr, want: i128) -> bool {
+    match &bare(cx, e).kind {
         H::Lit(hir::Lit::Int(n)) => *n as i128 == want,
         H::Lit(hir::Lit::Float(x)) => *x == want as f64,
         _ => false,
     }
 }
 
-fn is_local(e: &hir::Expr, l: LocalId) -> bool {
-    matches!(&bare(e).kind, H::Local(x, _) if *x == l)
+fn is_local(cx: &Ctx, e: &hir::Expr, l: LocalId) -> bool {
+    matches!(&bare(cx, e).kind, H::Local(x, _) if *x == l)
 }
 
 /// The variable `step` adds 1 to and does nothing else.
-fn counted(step: &hir::Expr) -> Option<LocalId> {
+fn counted(cx: &Ctx, step: &hir::Expr) -> Option<LocalId> {
     let of = |place: &hir::Expr| match &place.kind {
         H::Local(l, _) => Some(*l),
         _ => None,
@@ -109,24 +112,24 @@ fn counted(step: &hir::Expr) -> Option<LocalId> {
             op: hir::BinOp::Add,
             place,
             value,
-        } if is_number(value, 1) => of(place),
+        } if is_number(cx, value, 1) => of(place),
         H::Assign { place, value } => match &value.kind {
             H::Binary {
                 op: hir::BinOp::Add,
                 lhs,
                 rhs,
-            } if is_number(rhs, 1) => of(place).filter(|l| is_local(lhs, *l)),
+            } if is_number(cx, rhs, 1) => of(place).filter(|l| is_local(cx, lhs, *l)),
             _ => None,
         },
         H::Block(b) => match (&b.stmts[..], &b.value) {
             ([one], None) => match &one.kind {
-                S::Expr(e) => counted(e),
+                S::Expr(e) => counted(cx, e),
                 _ => None,
             },
-            ([], Some(e)) => counted(e),
+            ([], Some(e)) => counted(cx, e),
             // `i++` whose value is dropped.
             ([one], Some(v)) if matches!(v.kind, H::Lit(hir::Lit::Unit)) => match &one.kind {
-                S::Expr(e) => counted(e),
+                S::Expr(e) => counted(cx, e),
                 _ => None,
             },
             _ => None,
@@ -152,7 +155,7 @@ impl Builder<'_, '_> {
     pub(super) fn run_param(&mut self, def: &hir::FnDef) -> VarId {
         let mut stmts = def.body.block.stmts.iter();
         let found = stmts.find(|s| has_loop(s, &def.body.locals));
-        let name = match found.and_then(for_parts) {
+        let name = match found.and_then(|s| for_parts(self.cx, s)) {
             Some(f) => def.body.locals[f.local.0 as usize].name.clone(),
             None => "i".into(),
         };
@@ -219,7 +222,7 @@ impl Builder<'_, '_> {
     }
 
     fn split_loop(&mut self, def: &hir::FnDef, s: &hir::Stmt, run: VarId) -> R<()> {
-        let Some(f) = for_parts(s) else {
+        let Some(f) = for_parts(self.cx, s) else {
             return Err(self.other_loop(s.span));
         };
         let name = def.body.locals[f.local.0 as usize].name.clone();
@@ -266,7 +269,8 @@ impl Builder<'_, '_> {
     fn run_variable(&mut self, l: LocalId, init: &hir::Expr, run: VarId) -> R<(VarId, bool)> {
         let local = self.f.locals[l.0 as usize].clone();
         self.f.slots.insert(l, Slot::Bad);
-        if self.value(init).and_then(super::constant::Value::whole) != Some(0) {
+        let is_run = keeps_whole(self.cx, local.ty);
+        if is_run && self.value(init).and_then(super::constant::Value::whole) != Some(0) {
             return Err(self.refuse_with(
                 "starts its loop at another number than 0",
                 init.span,
@@ -278,14 +282,26 @@ impl Builder<'_, '_> {
             Some(Ty::U32) => (run, false),
             Some(Ty::I32) => {
                 let v = self.var(&local.name, Ty::I32, false, None);
-                self.f.same[v.0] = run;
                 let e = Expr::Convert(Ty::I32, Box::new(Expr::Var(run)));
+                self.is_line(v, &e);
                 self.emit(StmtKind::Let(v, Some(e)));
                 (v, false)
             }
-            None if matches!(self.cx.ty.kind(t), TyKind::Float(_) | TyKind::Int(_)) => (run, true),
+            None if keeps_whole(self.cx, t) => (run, true),
             None if matches!(self.cx.ty.kind(t), TyKind::Error) => return Err(Reported),
-            _ => return Err(self.other_loop(local.span)),
+            _ => {
+                let does = format!(
+                    "counts its loop with `{}`, of type `{}`",
+                    local.name,
+                    self.cx.display(t)
+                );
+                return Err(self.refuse_with(&does, local.span, |d| {
+                    d.with_note(format!(
+                        "the runs are numbered with a `u32`: write `let {} = 0`",
+                        local.name
+                    ))
+                }));
+            }
         };
         self.f.slots.insert(l, Slot::Var(var));
         Ok((var, wide))
@@ -301,7 +317,7 @@ impl Builder<'_, '_> {
         else {
             return Err(self.other_loop(f.cond.span));
         };
-        if !is_local(lhs, f.local) {
+        if !is_local(self.cx, lhs, f.local) {
             return Err(self.other_loop(f.cond.span));
         }
         let v = match self.plain_ty(rhs.ty) {
@@ -349,7 +365,7 @@ impl Builder<'_, '_> {
     /// `i` or `i + 1` for such a variable: a whole number from 0, which a `u32` holds as well, as no
     /// array has 2^31 elements there.
     pub(super) fn wide_run(&mut self, e: &hir::Expr) -> Option<Val> {
-        let of = |s: &Self, e: &hir::Expr| match &bare(e).kind {
+        let of = |s: &Self, e: &hir::Expr| match &bare(s.cx, e).kind {
             H::Local(l, _) if s.is_wide_run(*l) => s.f.split.as_ref().map(|s| Val {
                 e: Expr::Var(s.run),
                 ty: Ty::U32,
@@ -357,7 +373,7 @@ impl Builder<'_, '_> {
             }),
             _ => None,
         };
-        let e = bare(e);
+        let e = bare(self.cx, e);
         if let Some(v) = of(self, e) {
             return Some(v);
         }

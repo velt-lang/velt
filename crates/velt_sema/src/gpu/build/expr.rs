@@ -6,9 +6,9 @@ use velt_common::{Diagnostic, Span};
 
 use super::constant::{plain_op, un_op, Value};
 use super::{Builder, Reported, Slot, Val, R};
-use crate::ctx::Item;
+use crate::ctx::{Ctx, Item};
 use crate::gpu::ir::{Array, BinOp, Expr, Lit, Place, StmtKind, Ty, UnOp};
-use crate::hir::{self, Callee, ExprKind as H, FloatTy, Intrinsic, LogicOp, TyKind};
+use crate::hir::{self, Callee, ExprKind as H, FloatTy, IntTy, Intrinsic, LogicOp, TyKind};
 
 impl Builder<'_, '_> {
     pub(super) fn expr(&mut self, e: &hir::Expr) -> R<Val> {
@@ -191,15 +191,40 @@ impl Builder<'_, '_> {
             return Ok(v);
         }
         match &e.kind {
-            H::Cast(x) => match self.plain_ty(x.ty) {
-                Some(t) if t.is_int() => self.expr(x),
-                Some(_) => Err(self.refuse_value(e)),
-                None => self.whole(x),
-            },
+            H::Cast(x) if keeps_whole(self.cx, e.ty) => {
+                let v = match self.plain_ty(x.ty) {
+                    Some(t) if t.is_int() => self.expr(x)?,
+                    Some(_) => return Err(self.refuse_value(e)),
+                    None => self.whole(x)?,
+                };
+                // Below 0 it is a very large number there.
+                let unsigned = matches!(
+                    self.cx.ty.kind(e.ty),
+                    TyKind::Int(IntTy::U64 | IntTy::USize)
+                );
+                match unsigned && v.ty == Ty::I32 {
+                    true => Err(self.refuse_value(e)),
+                    false => Ok(v),
+                }
+            }
             H::Call {
                 callee: Callee::Intrinsic(Intrinsic::ArrayLen),
                 args,
             } => self.length(args, e.span),
+            // An index sema keeps in a variable of its own (`Builder::declare`).
+            H::Local(l, _) => self.local(*l, e),
+            _ => Err(self.refuse_value(e)),
+        }
+    }
+
+    /// The low 32 bits of `e`, a `number` made of a whole number, as an integer: what JavaScript's
+    /// operators on 32 bits and a store into an integer array take (`ns[i] <<= 1`).
+    pub(super) fn low_bits(&mut self, e: &hir::Expr) -> R<Val> {
+        if let Some(n) = self.value(e).and_then(Value::whole) {
+            return self.lit(Lit::U32(n as u32), e.span);
+        }
+        match &e.kind {
+            H::Cast(x) if self.plain_ty(x.ty).is_some_and(Ty::is_int) => self.expr(x),
             _ => Err(self.refuse_value(e)),
         }
     }
@@ -241,6 +266,9 @@ impl Builder<'_, '_> {
             // `xs.length as u32`. No other: a wider number may have more bits than it keeps.
             let mut inner = x;
             while let H::Cast(i) = &inner.kind {
+                if !keeps_whole(self.cx, inner.ty) {
+                    break;
+                }
                 inner = i;
             }
             if let H::Call {
@@ -348,6 +376,18 @@ impl Builder<'_, '_> {
 
     /// The index `e` into `array`.
     pub(super) fn index(&mut self, array: Array, e: &hir::Expr) -> R<Val> {
+        let v = self.index_value(e)?;
+        if !v.ty.is_int() {
+            return Err(self.refuse("indexes an array with no whole number", e.span));
+        }
+        match v.known.and_then(|l| Value::Lit(l).whole()) {
+            Some(n) => self.known_index(array, n, e.span),
+            None => Ok(v),
+        }
+    }
+
+    /// The whole number an index is, whatever type it passes through.
+    pub(super) fn index_value(&mut self, e: &hir::Expr) -> R<Val> {
         // A `number` as an index goes through std's check that it is whole.
         if let H::Call {
             callee: Callee::Def(d, _),
@@ -355,23 +395,37 @@ impl Builder<'_, '_> {
         } = &e.kind
         {
             if let ([x], true) = (&args[..], self.is_float_index(*d)) {
-                return self.index(array, x);
+                return self.index_value(x);
             }
         }
-        let v = match self.value(e).and_then(Value::whole) {
-            Some(n) => return self.known_index(array, n, e.span),
-            None => match self.plain_ty(e.ty) {
-                Some(_) => self.expr(e)?,
-                None => self.whole(e)?,
-            },
+        if let Some(v) = self.wide_index(e) {
+            return Ok(v);
+        }
+        // As a `usize` a number below 0 is outside every array, as it is itself.
+        let e = match &e.kind {
+            H::Cast(x) if matches!(self.cx.ty.kind(e.ty), TyKind::Int(IntTy::USize)) => x,
+            _ => e,
         };
-        if !v.ty.is_int() {
-            return Err(self.refuse("indexes an array with no whole number", e.span));
+        if self.plain_ty(e.ty).is_some() {
+            return self.expr(e);
         }
-        if let Some(n) = v.known.and_then(|l| Value::Lit(l).whole()) {
-            return self.known_index(array, n, e.span);
+        match self.value(e).and_then(Value::whole) {
+            Some(n) => match i32::try_from(n) {
+                Ok(n) if n < 0 => self.lit(Lit::I32(n), e.span),
+                _ => match u32::try_from(n) {
+                    Ok(n) => self.lit(Lit::U32(n), e.span),
+                    Err(_) => Err(self.no_index(n, e.span)),
+                },
+            },
+            None => self.whole(e),
         }
-        Ok(v)
+    }
+
+    fn no_index(&mut self, n: i128, span: Span) -> Reported {
+        self.tell(Diagnostic::error(
+            format!("no array has an index {n}"),
+            span,
+        ))
     }
 
     fn is_float_index(&self, d: hir::DefId) -> bool {
@@ -386,13 +440,11 @@ impl Builder<'_, '_> {
             Array::Buffer(_) => 1 << 32,
         };
         if n < 0 || n >= len {
-            let msg = match array {
-                Array::Const(c) => format!(
-                    "index {n} is outside `{}`, which has {len} elements",
-                    self.program.consts[c.0].name
-                ),
-                Array::Buffer(_) => format!("no array has an index {n}"),
+            let Array::Const(c) = array else {
+                return Err(self.no_index(n, span));
             };
+            let name = &self.program.consts[c.0].name;
+            let msg = format!("index {n} is outside `{name}`, which has {len} elements");
             return Err(self.tell(Diagnostic::error(msg, span)));
         }
         self.lit(Lit::U32(n as u32), span)
@@ -461,6 +513,18 @@ impl Builder<'_, '_> {
         };
         self.refuse(does, e.span)
     }
+}
+
+/// Does `t` hold every whole number from 0 below 2^31, the most elements an array has? A small
+/// integer cuts it off: `(xs.length as u8) as u32` isn't the length.
+pub(super) fn keeps_whole(cx: &Ctx, t: hir::TyId) -> bool {
+    matches!(
+        cx.ty.kind(t),
+        TyKind::Float(FloatTy::F64)
+            | TyKind::Int(
+                IntTy::I32 | IntTy::U32 | IntTy::I64 | IntTy::U64 | IntTy::ISize | IntTy::USize
+            )
+    )
 }
 
 /// Is an array's `length` part of `e`?

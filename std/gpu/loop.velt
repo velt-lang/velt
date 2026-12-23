@@ -12,7 +12,7 @@ export struct GpuLoop {
   symbol: string;
   /**
    * The place in `GpuCode.params` of what counts the runs: a buffer gives its number of elements, a
-   * value itself, and one below 0 none.
+   * value itself. That value may be an `i32` below 0, which is no run at all, as in the loop.
    */
   count: u32;
 }

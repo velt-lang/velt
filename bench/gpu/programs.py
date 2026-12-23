@@ -13,6 +13,7 @@ import sys
 
 HEAD = """import { gpu, gpuCode, index } from "velt/gpu";
 import { job, words, ints } from "./_job";
+const FOUR: u32 = 4;
 const TABLE: readonly u32[] = [1, 4294967295, 77, 31];
 const LESS: i32 = -7;
 function write_u(xs: u32[], i: u32, v: u32): u32 { xs[i] = xs[i] * 3 + v; return xs[i] ^ v; }
@@ -79,9 +80,14 @@ class Function:
             return self.rng.choice(["n", self.i, number] if t == "u" else ["LESS", "m", number])
         more = ["n", self.i, "U[k + 1]", "TABLE[n & 3]"] if t == "u" else ["I[k]", "LESS", "m"]
         if self.looped:
-            at = self.rng.choice(["i", "i + 7", "(k * 5) & 255"])
-            more = ["n", self.i, "U[i]", f"A[{at}]"] if t == "u" else ["I[i]", f"B[{at}]", "m"]
+            at = self.rng.choice(["i", "i + 7", "(k * 5) & 255", "i * 3 + 2"])
+            more = ["n", self.i, self.own("U"), f"A[{at}]"] if t == "u" else [self.own("I"), f"B[{at}]", "m"]
         return self.rng.choice(more + [number])
+
+    def own(self, array):
+        """One of the four elements of a written array that are the turn's."""
+        c = self.rng.randrange(4)
+        return self.rng.choice([f"{array}[i * 4 + {c}]", f"{array}[k + {c}]", f"{array}[{c} + i * FOUR]"])
 
     def condition(self, depth):
         def part(t):
@@ -130,7 +136,7 @@ class Function:
             self.bufferless += 1
             value = part()
             self.bufferless -= 1
-            at = self.i if self.looped else f"k + {self.rng.randrange(4)}"
+            at = f"k + {self.rng.randrange(4)}"
             return f"write_{t}({t.upper()}, {at}, {value})"
         return f"({'~' if form == 'invert' else '-'}{part()})"
 
@@ -177,10 +183,12 @@ class Function:
             t = self.rng.choice("ui")
             place = f"{t.upper()}[k + ({self.expr('u', 1)} & 3)]"
             if self.looped:
-                place = f"{t.upper()}[i]"
+                place = self.own(t.upper())
             if self.vars[t] and self.rng.random() < 0.5:
                 place = self.rng.choice(self.vars[t])
             op = self.rng.choice(["=", "=", "+=", "-=", "*=", "^=", "<<=", ">>="])
+            if op in ("<<=", ">>=") and self.rng.random() < 0.5:
+                return [f"{place} {self.rng.choice([op, '>>>='])} {self.rng.randrange(40)};"]
             return [f"{place} {op} {self.expr(t, 3)};"]
         if kind < 0.78:
             lines = [f"if ({self.expr('b', 2)}) {{", *self.block(depth - 1, 2)]

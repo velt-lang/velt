@@ -152,7 +152,7 @@ fn the_index_is_a_marked_u32() {
     )));
     let parts: Vec<&str> = codes[0].split('\u{1}').collect();
     let marks: Vec<&str> = (0..4).map(|k| parts[8 + 5 * k + 3]).collect();
-    assert_eq!(marks, ["", "i", "wr", ""]);
+    assert_eq!(marks, ["", "i", "w1", ""]);
     let of = "`@index` applies to a parameter of a function marked `@gpu`";
     let got = err("function f(@g.index i: u32): void {}");
     assert!(got.contains(of), "{got}");
@@ -176,7 +176,29 @@ fn an_array_used_at_the_run_is_told_apart_from_a_table() {
     let codes = printed(&ok_src(&format!("{HEAD}{src}")));
     let (of, marks) = runs(&codes[0], 5);
     assert_eq!(of, ["k", "k", "0"]);
-    assert_eq!(marks, ["", "wr", "r", "", ""]);
+    assert_eq!(marks, ["", "w1", "r1", "r0", "r0"]);
+}
+
+#[test]
+fn an_array_has_several_elements_for_each_run() {
+    let src = "const N: u32 = 4;\nfunction get(xs: readonly f32[], at: u32): f32 { return xs[at * 2 + 1]; }\n\
+        @gpu\nfunction f(@g.index i: u32, a: f32[], b: readonly f32[], c: readonly f32[], d: f32[], e: readonly f32[]): void {\n\
+        const k = i * N; a[k + 3] = b[i << 3] + b[i]; a[k + 2] = get(c, i * 3 + 1); d[k + 4] = e[(i as i32) * 5 + 4]; }\n\
+        function main() { const c = gpuCode(f); }\n";
+    let codes = printed(&ok_src(&format!("{HEAD}{src}")));
+    // `c` at `(i * 3 + 1) * 2 + 1`; `d` at another run's.
+    assert_eq!(runs(&codes[0], 6).1, ["i", "w4", "r8", "r6", "w0", "r5"]);
+}
+
+#[test]
+fn a_chain_of_calls_with_many_numbers_ends() {
+    let mut src = String::from("function f0(y: f32[], i: u32): void { y[i] = 1; }\n");
+    for k in 1..=30 {
+        let below = k - 1;
+        src += &format!("function f{k}(y: f32[], i: u32): void {{ f{below}(y, i * 2); f{below}(y, i * 2 + 1); }}\n");
+    }
+    src += "@gpu\nfunction f(y: f32[]): void { for (let i: u32 = 0; i < y.length; i++) { f30(y, i); } }";
+    assert!(err(&src).contains("this writes `y` at another place than `i`"));
 }
 
 #[test]
@@ -187,11 +209,51 @@ fn a_loop_is_split_only_in_the_function_that_is_run() {
         @gpu\nfunction both(z: f32[], n: u32): void { fill(z); wait(n); }\n\
         function main() { const a = gpuCode(fill); const b = gpuCode(wait); const c = gpuCode(both); }\n";
     let codes = printed(&ok_src(&format!("{HEAD}{src}")));
-    assert_eq!(runs(&codes[0], 1), (vec!["i", "i", "0"], vec!["wr"]));
+    assert_eq!(runs(&codes[0], 1), (vec!["i", "i", "0"], vec!["w1"]));
     assert!(!codes[0].contains("for ("), "{}", codes[0]);
     assert_eq!(runs(&codes[1], 1).0, ["", "", ""]);
-    assert_eq!(runs(&codes[2], 2), (vec!["", "", ""], vec!["w", ""]));
+    assert_eq!(runs(&codes[2], 2), (vec!["", "", ""], vec!["w0", ""]));
     assert_eq!(codes[2].matches("for (").count(), 2, "{}", codes[2]);
+}
+
+/// `x as u8` is another number than `x` from 256 on, and `x as f32` from 2^24.
+#[test]
+fn a_conversion_that_loses_a_run_is_no_run() {
+    let loops = |typed: &str, cond: &str, body: &str| {
+        format!(
+            "@gpu\nfunction f(y: f32[], x: readonly f32[]): void {{ \
+             for (let i{typed} = 0; {cond}; i++) {{ {body} }} }}"
+        )
+    };
+    let all = "i < y.length";
+    for body in [
+        "y[(i as u8) as u32] = 1;",
+        "y[(i as i16) as u32] = 1;",
+        "y[(i as f32) as u32] = 1;",
+        "y[i] = x[(i as i32 as u8) as u32];",
+        "y[i] = (i as u8) as f32;",
+        "y[i] = (i as i8) as f32;",
+    ] {
+        let got = err(&loops("", all, body));
+        assert!(got.contains("can't"), "{body}: {got}");
+        let got = err(&loops(": u32", all, body));
+        assert!(got.contains("can't"), "{body} with a `u32`: {got}");
+    }
+    for (typed, cond, want) in [
+        ("", "(i as u8) < y.length", "has a loop that can't be split"),
+        (": u8", all, "counts its loop with `i`, of type `u8`"),
+        (": f32", all, "counts its loop with `i`, of type `f32`"),
+    ] {
+        let got = err(&loops(typed, cond, "y[0] = 1;"));
+        assert!(got.contains(want), "{typed} {cond}: {got}");
+    }
+    // The same number each time.
+    let kept = loops(
+        "",
+        all,
+        "y[(i as i32) as u32] = x[i as i64] + (i as i64 as f32);",
+    );
+    ok_src(&format!("{HEAD}{kept}\nfunction main() {{}}\n"));
 }
 
 #[test]
@@ -317,6 +379,31 @@ fn a_code_is_of_its_functions_type() {
     }
     let any = "function show(c: g.GpuCode<any>): void {}\nfunction main() { show(gpuCode(f)); }\n";
     ok_src(&format!("{HEAD}{src}{any}"));
+}
+
+#[test]
+fn a_conversion_that_changes_a_number_is_kept_or_refused() {
+    let table = "const LESS: i32 = -7;";
+    for body in [
+        "n[i as u8] = 1;",
+        "n[i] = n[(i as u16) as u32];",
+        "if ((i as u8) < x.length) { n[i] = 2; }",
+        "if ((x.length as i16) > 4) { n[i] = 6; }",
+        "const s = i as i32; if ((s as u64) > (i as u64)) { n[i] = 3; }",
+        "const s = i as i32; if ((s as usize) > x.length) { n[i] = 4; }",
+        "if ((LESS as usize) > x.length) { n[i] = 4; }",
+    ] {
+        let got = err_in(table, body);
+        assert!(
+            got.contains("this can't run on the graphics card"),
+            "{body}: {got}"
+        );
+    }
+    let kept = "const s = i as i32; n[s] = 1; n[s as usize] = 2; n[s as i64] = 3; \
+        n[(i as i64) as usize] = x.length as i64 as u32; if ((s as i64) < (i as i64)) { n[i] = 4; }";
+    ok_src(&format!(
+        "{HEAD}@gpu\nfunction f(x: f32[], n: u32[], i: u32): void {{ {kept} }}\nfunction main() {{}}\n"
+    ));
 }
 
 #[test]

@@ -70,6 +70,19 @@ function other(y: u32[], x: readonly u32[]): void {
   }
 }
 
+// Three elements for each turn: written out, by a constant, in a variable and in a function.
+const PARTS: u32 = 3;
+
+@gpu
+function points(to: f32[], from: readonly f32[], ends: readonly f32[], high: f32): void {
+  for (let i = 0; i < from.length; i++) {
+    to[i * 3] = from[i];
+    to[1 + i * PARTS] = high;
+    const at = (i as u32) * PARTS;
+    put(to, at + 2, to[at] + to[at + 1] + ends[i * 2 + 1]);
+  }
+}
+
 // Without an array of its own to write to, or without a loop, nothing is split.
 @gpu
 function once(y: f32[]): void {
@@ -95,8 +108,12 @@ console.log(s);
 const u: u32[] = [0, 0, 0];
 other(u, [5, 6, 7]);
 console.log(u);
+const to: f32[] = [0, 0, 0, 0, 0, 0];
+points(to, [1, 2], [10, 20, 30, 40], 0.5);
+console.log(to);
 show(gpuCode(rise));
 show(gpuCode(all));
 show(gpuCode(signed));
 show(gpuCode(other));
+show(gpuCode(points));
 show(gpuCode(once));

@@ -169,6 +169,29 @@ function rows(y: f32[], wide: u32, high: u32): void {
   }
 }
 
+@gpu
+function twoSizes(y: f32[], x: readonly f32[]): void {
+  for (let i = 0; i < x.length; i++) {
+    y[i * 3 + 1] = x[i];
+    y[i * 2] = x[i];
+    y[i * 3 + 3] = 1;
+  }
+}
+
+@gpu
+function threeAgain(y: f32[], x: readonly f32[]): void {
+  for (let i = 0; i < x.length; i++) {
+    y[i * 3] = y[i] + x[i * 4 + 9];
+  }
+}
+
+@gpu
+function tooFar(y: f32[], x: readonly f32[]): void {
+  for (let i = 0; i < x.length; i++) {
+    y[i * 65536 * 65536] = x[i];
+  }
+}
+
 // With an `@index` the function is one run, and its loops are its own.
 @gpu
 function numbered(y: f32[], n: u32, @index i: u32): void {

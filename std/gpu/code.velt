@@ -71,7 +71,7 @@ export function gpuCodeOf<F>(parts: string, places: string[], call: F): GpuCode<
       symbol: all[at + 1],
       kind: buffer ? "buffer" : "value",
       written: buffer && all[at + 3].startsWith("w"),
-      perRun: buffer && all[at + 3].endsWith("r"),
+      perRun: buffer ? Number(all[at + 3].slice(1)) as u32 : 0,
       index: all[at + 3] == "i",
       type: numberType(all[at + 4]),
     });
