@@ -106,3 +106,45 @@ fn record_internals_are_not_methods() {
     assert!(!e.contains("__"), "{e}");
     assert!(e.contains("delete r[k]"), "{e}");
 }
+
+/// The number of shaped record literals `main` builds (`recordShapedNew` calls).
+fn shaped_literals(body: &str) -> usize {
+    let p = ok_src(&format!(
+        "type R = Record<string, i64>;\nfunction main() {{ {body} }}"
+    ));
+    let shaped = |c: &&Callee| matches!(c, Callee::Def(d, _) if matches!(p.def(*d), Def::Fn(f) if f.name.ends_with("recordShapedNew")));
+    calls(func(&p, "main"))
+        .iter()
+        .filter(|(c, _)| shaped(c))
+        .count()
+}
+
+#[test]
+fn a_literal_whose_variable_gets_other_keys_keeps_its_map() {
+    // Written only by its own keys: shaped.
+    assert_eq!(
+        shaped_literals(
+            "const r: R = { a: 1, b: 2, c: 0 }; r.a = 3; r[\"b\"] = 4; console.log(r.a);"
+        ),
+        1
+    );
+    // Fewer than 3 keys: a map (a callee growing it would pay for the shape and the map).
+    assert_eq!(
+        shaped_literals("const r: R = { a: 1, b: 2 }; console.log(r.a);"),
+        0
+    );
+    for grow in [
+        "r.d = 3;",
+        "r[\"d\"] = 3;",
+        "r.d ??= 3;",
+        "delete r.a;",
+        "const k = \"a\"; r[k] = 3;",
+        "Object.assign(r, JSON.parse<R>(\"{}\"));",
+        "const f = () => { r.d = 3; }; f();",
+    ] {
+        let n = shaped_literals(&format!(
+            "const r: R = {{ a: 1, b: 2, c: 0 }}; {grow} console.log(r.a);"
+        ));
+        assert_eq!(n, 0, "{grow}");
+    }
+}

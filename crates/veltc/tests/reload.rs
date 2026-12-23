@@ -356,6 +356,7 @@ reload_goldens! {
     hello_server
     imported_module
     in_flight
+    kept_keys_across_swap
     logging_server
     module_state_kept
     mutex_module_state

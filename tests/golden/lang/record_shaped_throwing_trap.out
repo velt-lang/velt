@@ -1,0 +1,9 @@
+own a plain key undefined
+true true false
+written written written
+a,b,c a,b
+1 get bad undefined
+true has bad false
+written set bad written
+delete bad a
+two true {"a":1,"b":"two"}
