@@ -594,6 +594,10 @@ impl FnCx<'_, '_> {
             }
             _ => unreachable!("ICE: record source is a temporary"),
         };
+        let target = match self.record_trap_assign(target, &arg, span) {
+            Ok(h) => return h,
+            Err(target) => target,
+        };
         self.record_call(target, velt_common::std_key!(record_extend), &[arg], span)
     }
 
