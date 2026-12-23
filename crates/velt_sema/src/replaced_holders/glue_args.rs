@@ -121,6 +121,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::ArrayPop
         | I::ArraySwap
         | I::ArrayRemove
+        | I::ArrayTake
         | I::ArrayTruncate
         | I::ArrayClearPair
         | I::ArrayMove
