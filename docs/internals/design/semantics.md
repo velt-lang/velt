@@ -231,7 +231,10 @@ In `crates/velt_vir/src/lower/rc.rs`, `boxes.rs` and `share.rs`:
 - **share**: `count += 1`, non-atomic, inline, no runtime call;
 - **release**: `if count == 1 { drop the contents; free } else { count -= 1 }`: the unique case
   reads the count and never writes it; `[Symbol.dispose]()` runs as part of dropping the
-  contents;
+  contents. A container is without an element before the element's drop runs (#5714): a dispose
+  may read and change it. An assignment stores before it drops the old value, and `length = n`,
+  `clear` and `delete` take the elements out first (`array/clear.rs`; std's `Map` drops last,
+  when its table is whole again);
 - **deep clone** (`x.clone()`): a fresh box (count 1) with a deep copy of the contents; shared
   substructures are duplicated (`structuredClone` keeps the aliasing within the copy);
 - **move**: copies the pointer.

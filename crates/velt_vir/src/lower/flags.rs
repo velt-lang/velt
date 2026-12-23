@@ -30,6 +30,7 @@ pub(super) struct FlagScan<'h, 'p> {
     /// A field moved out of the local inside a conditional region.
     cond_part: Vec<bool>,
     ref_bindings: Vec<LocalId>,
+    assigned: Vec<bool>,
     awaits: bool,
     /// An async generator's `yield` (`Intrinsic::Yield`) seen.
     yields: bool,
@@ -53,6 +54,9 @@ pub(super) struct Scan {
     /// Per HIR local, whether it holds the value it is given to the end of its scope
     /// ([`PARTED`], [`GOES`]). See lent_read.rs.
     pub fate: Vec<u8>,
+    /// Per HIR local: may it be given another value (`l = …`) after its declaration, also by a
+    /// closure that borrows it?
+    pub assigned: Vec<bool>,
     /// The body has an `await` (one lowering takes): an async function without one never
     /// suspends (async_fn/context.rs).
     pub awaits: bool,
@@ -79,6 +83,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             fate: vec![0; n],
             cond_part: vec![false; n],
             ref_bindings: vec![],
+            assigned: vec![false; n],
             awaits: false,
             yields: false,
         };
@@ -92,6 +97,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             fate: s.fate,
             ref_bindings: s.ref_bindings,
             zero_parts,
+            assigned: s.assigned,
             awaits: s.awaits,
         }
     }
@@ -242,6 +248,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             fate: vec![0; locals],
             cond_part: vec![false; locals],
             ref_bindings: vec![],
+            assigned: vec![false; locals],
             awaits: false,
             yields: false,
         };
@@ -305,6 +312,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
                         let i = id.0 as usize;
                         self.fate[i] |= GOES;
                         self.cond_assign[i] |= self.depth > self.decl[i];
+                        self.assigned[i] = true;
                     }
                     _ => self.expr(place),
                 }
@@ -386,13 +394,17 @@ impl<'h, 'p> FlagScan<'h, 'p> {
         }
     }
 
-    /// Owned captures move the captured local into the closure environment.
+    /// Owned captures move the captured local into the closure environment; one captured by a
+    /// mutable reference may be assigned.
     fn closure(&mut self, def: hir::DefId) {
         if let hir::Def::Fn(f) = self.hir.def(def) {
             for c in &f.captures {
                 self.fate[c.outer.0 as usize] |= GOES;
-                if c.mode == PassMode::Owned {
-                    self.move_local(c.outer);
+                match c.mode {
+                    PassMode::Owned => self.move_local(c.outer),
+                    // One that stays in the frame writes through to the variable.
+                    PassMode::BorrowMut => self.assigned[c.outer.0 as usize] = true,
+                    PassMode::Borrow | PassMode::Copy => {}
                 }
             }
         }

@@ -1,0 +1,98 @@
+// `gpuCode` (velt/gpu): the printed text and description, and the function run on the processor.
+import { gpu, gpuCode, index } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+/** The primes below 64: a table in a module constant. */
+const PRIMES: readonly u32[] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61];
+
+/** How many different primes divide `n`, which is below 67 * 67. */
+function different(n: u32): u32 {
+  let rest = n;
+  let found: u32 = 0;
+  for (let k: u32 = 0; k < 18; k++) {
+    const p = PRIMES[k];
+    if (p * p > rest) {
+      break;
+    }
+    if (rest % p !== 0) {
+      continue;
+    }
+    found += 1;
+    while (rest % p === 0) {
+      rest = rest / p;
+    }
+  }
+  return rest > 1 ? found + 1 : found;
+}
+
+/** The steps from `n` down to 1, halving what is even and taking 3 n + 1 of what is odd; 0 if it takes more than `most`. */
+function steps(n: u32, most: u32): u32 {
+  let at = n;
+  for (let k: u32 = 0; k <= most; k++) {
+    if (at === 1) {
+      return k; // out of the middle of a loop
+    }
+    at = (at & 1) === 0 ? at >> 1 : at * 3 + 1;
+  }
+  return 0;
+}
+
+/** The bits of `n` that are set. */
+function bits(n: u32): u32 {
+  let rest = n;
+  let count: u32 = 0;
+  while (rest !== 0) {
+    rest = rest & (rest - 1);
+    count += 1;
+  }
+  return count;
+}
+
+@gpu
+function count(primes: u32[], falls: u32[], mixed: i32[], @index i: u32): void {
+  const n = i + 1;
+  primes[i] = different(n);
+  falls[i] = steps(n, 200);
+  // With a sign: division goes towards 0, and what is left has the sign of the first number.
+  const signed = (bits(n * 0x9e3779b1) as i32) - 16;
+  mixed[i] = signed * 1000 / 7 + signed % 5;
+}
+
+// ---- On the processor
+
+const COUNT: u32 = 4096;
+
+function run(backwards: bool, show: bool): u32 {
+  const primes: u32[] = [];
+  const falls: u32[] = [];
+  const mixed: i32[] = [];
+  for (let i: u32 = 0; i < COUNT; i++) {
+    primes.push(0);
+    falls.push(0);
+    mixed.push(0);
+  }
+  for (let k: u32 = 0; k < COUNT; k++) {
+    count(primes, falls, mixed, backwards ? COUNT - 1 - k : k);
+  }
+  let sum: u32 = 0x811c9dc5;
+  for (let i: u32 = 0; i < COUNT; i++) {
+    sum = (sum ^ primes[i]) * 0x01000193;
+    sum = (sum ^ falls[i]) * 0x01000193;
+    sum = (sum ^ (mixed[i] as u32)) * 0x01000193;
+  }
+  if (show) {
+    for (const n of [1, 27, 2310, 4096]) {
+      console.log(`${n}: ${primes[n - 1]} primes, ${falls[n - 1]} steps, ${mixed[n - 1]}`);
+    }
+  }
+  return sum;
+}
+
+function main(): void {
+  const sum = run(false, true);
+  console.log(`checksum ${sum.toString(16)}`);
+  console.log(`the order matters: ${run(true, false) !== sum}`);
+}
+
+main();
+show(gpuCode(count));
