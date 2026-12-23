@@ -1,5 +1,6 @@
 //! Counted work of the parts of a check that once grew faster than the program: the
-//! breadth-first type searches (`type_reach`, #859), the checks of arrow functions
+//! breadth-first type searches (`type_reach`, #859), the functions that make literals the
+//! interfaces an `any` is cast to (`literal_ifaces_via_any`), the checks of arrow functions
 //! (`body::expr::closure`, #859), of expressions (`FnCx::expr`, spread operands checked again
 //! per operator), the resolution of exports (`collect::exports`, barrels walked again per
 //! imported name), the check of stores by key (`ownership::local_async::keyed`) and the walk of a
@@ -16,6 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static TYPE_SEARCH: AtomicU64 = AtomicU64::new(0);
 static CLOSURE_CHECKS: AtomicU64 = AtomicU64::new(0);
 static EXPR_CHECKS: AtomicU64 = AtomicU64::new(0);
+static LITERAL_SLOTS: AtomicU64 = AtomicU64::new(0);
 static EXPORTS: AtomicU64 = AtomicU64::new(0);
 static KEYED: AtomicU64 = AtomicU64::new(0);
 static MEMO_TRIALS: AtomicU64 = AtomicU64::new(0);
@@ -45,6 +47,12 @@ pub(crate) fn add_closure_check() {
 /// Counts one check of an expression (trials included).
 pub(crate) fn add_expr_check() {
     add(&EXPR_CHECKS, 1);
+}
+
+/// Counts one function made for a literal held as `any` to be an interface
+/// (`literal_ifaces_via_any`).
+pub(crate) fn add_literal_slot() {
+    add(&LITERAL_SLOTS, 1);
 }
 
 /// Adds `n` module items or export names the resolution of exports looked at.
@@ -106,6 +114,9 @@ pub struct CheckWork {
     pub closure_checks: u64,
     /// Expressions checked, trials included.
     pub expr_checks: u64,
+    /// Functions made for literals held as `any` to be the interfaces cast to
+    /// (`literal_ifaces_via_any`).
+    pub literal_slots: u64,
     /// Module items and export names the resolution of exports looked at (`export *` chains,
     /// export lists, export tables).
     pub exports: u64,
@@ -137,6 +148,7 @@ pub fn check_work() -> CheckWork {
         type_search: TYPE_SEARCH.load(Ordering::Relaxed),
         closure_checks: CLOSURE_CHECKS.load(Ordering::Relaxed),
         expr_checks: EXPR_CHECKS.load(Ordering::Relaxed),
+        literal_slots: LITERAL_SLOTS.load(Ordering::Relaxed),
         exports: EXPORTS.load(Ordering::Relaxed),
         keyed: KEYED.load(Ordering::Relaxed),
         memo_trials: MEMO_TRIALS.load(Ordering::Relaxed),
