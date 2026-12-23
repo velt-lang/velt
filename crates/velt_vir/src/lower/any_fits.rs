@@ -12,7 +12,9 @@
 //! - a union: what one of its members takes;
 //! - an array, a `Record<string, V>`: an array, an object, each element or entry of which its type
 //!   takes. Their conversion looks at an element only when it is read (array_view.rs), so they are
-//!   looked at here (std's `recordViewItems`), unless the value is of the field's own type;
+//!   looked at here (std's `recordViewItems`), unless the value is of the field's own type. A type
+//!   may hold itself this way (`type Json = string | Json[]`), so the test of an element type is a
+//!   function of its own (`Glue::AnyItemsFit`);
 //! - anything else (an object type, a class, an interface, a tuple, a function): what `AnyTo` of
 //!   the type converts (`Glue::AnyUnboxTry`, which checks an object's members).
 //!
@@ -25,10 +27,13 @@ use super::any::{
     SLOT_NUMBER, TAG_ARRAY_BIT, TAG_BOOLEAN, TAG_FUNCTION, TAG_NULL, TAG_NUMBER, TAG_OBJECT,
     TAG_STRING, TAG_UNDEFINED,
 };
+use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
-use super::{cint, FnLower};
-use crate::vir::{BinOp, BlockId, Const, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
+use super::{cint, FnLower, Work};
+use crate::vir::{
+    self, BinOp, BlockId, Const, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG,
+};
 
 /// What [`FnLower::when_fits`] is asked about.
 #[derive(Clone, Copy, PartialEq)]
@@ -186,8 +191,81 @@ impl FnLower<'_, '_> {
     }
 
     /// Does type `e` take each element of the array, or entry of the object, the `any` at `vp`
-    /// holds?
+    /// holds (`Glue::AnyItemsFit`)?
     fn items_fit(&mut self, vp: &Place, e: TyId) -> Operand {
+        let up = match self.items_up {
+            Some(l) => Operand::Copy(Place::local(l)),
+            None => cint(0, Ty::Ptr),
+        };
+        let v = self.addr(vp.clone());
+        self.call_glue(Glue::AnyItemsFit, e, vec![v, up])
+    }
+
+    /// `Glue::AnyItemsFit` of the element type `e`, for the `any` at `v`. Each call notes the value
+    /// it looks into, this function and the note of the call it was made from (`up`; null in the
+    /// outermost): a value that holds itself (`a.push(a)`) meets its own note, and fits there if
+    /// everything else in it does.
+    pub(super) fn items_fit_body(&mut self, v: vir::Local, up: vir::Local, e: TyId) {
+        let any = self.cx.any_ty();
+        let vp = self.deref_param(v, any);
+        // Three words, as a string's: the value, the function, the note above.
+        let note = Ty::Agg(STR_AGG);
+        let held = Operand::Copy(proj(&vp, Proj::Field(0)));
+        let held = self.rvalue_temp(Ty::U64, Rvalue::Cast(held, Ty::U64));
+        let me = (self.cx).func_direct(Work::Glue(Glue::AnyItemsFit, e), self.mode);
+        let me = Operand::Const(Const::Func(me), Ty::Ptr);
+        let me = self.rvalue_temp(Ty::U64, Rvalue::Cast(me, Ty::U64));
+        let at = self.temp(Ty::Ptr);
+        let first = Rvalue::Use(Operand::Copy(Place::local(up)));
+        self.assign(Place::local(at), first);
+        let (head, look, same_value, above, found, test) = (
+            self.new_block(),
+            self.new_block(),
+            self.new_block(),
+            self.new_block(),
+            self.new_block(),
+            self.new_block(),
+        );
+        self.goto(head);
+        self.switch_to(head);
+        let none = Rvalue::Binary(BinOp::Eq, Operand::Copy(Place::local(at)), cint(0, Ty::Ptr));
+        let none = self.rvalue_temp(Ty::Bool, none);
+        self.branch(none, test, look);
+        let word = |i: u32| {
+            Operand::Copy(Place {
+                local: at,
+                proj: vec![Proj::Deref(note), Proj::Field(i)],
+            })
+        };
+        self.switch_to(look);
+        let same = Rvalue::Binary(BinOp::Eq, word(0), held.clone());
+        let same = self.rvalue_temp(Ty::Bool, same);
+        self.branch(same, same_value, above);
+        self.switch_to(same_value);
+        let same = Rvalue::Binary(BinOp::Eq, word(1), me.clone());
+        let same = self.rvalue_temp(Ty::Bool, same);
+        self.branch(same, found, above);
+        self.switch_to(above);
+        self.assign(Place::local(at), Rvalue::Cast(word(2), Ty::Ptr));
+        self.goto(head);
+        self.switch_to(found);
+        self.terminate(Terminator::Return(Self::ctrue()));
+        self.switch_to(test);
+        let mine = Place::local(self.temp(note));
+        let up = Operand::Copy(Place::local(up));
+        let up = self.rvalue_temp(Ty::U64, Rvalue::Cast(up, Ty::U64));
+        for (i, w) in [held, me, up].into_iter().enumerate() {
+            self.assign(proj(&mine, Proj::Field(i as u32)), Rvalue::Use(w));
+        }
+        let mine_at = self.temp(Ty::Ptr);
+        self.assign(Place::local(mine_at), Rvalue::AddrOf(mine));
+        self.items_up = Some(mine_at);
+        let ok = self.each_item_fits(&vp, e);
+        self.terminate(Terminator::Return(ok));
+    }
+
+    /// The body of [`Self::items_fit_body`] once the value is noted.
+    fn each_item_fits(&mut self, vp: &Place, e: TyId) -> Operand {
         let any = self.cx.any_ty();
         let list = self.cx.intern(TyKind::Array(any));
         let lvt = self.cx.ty(list);
