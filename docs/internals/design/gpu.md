@@ -203,11 +203,11 @@ without one has a loop (below), or is a library's to refuse, or to run once.
 
 **A buffer that is too short.** On the processor an index outside an array stops the program; there
 it reads or writes something else and says nothing. So `GpuParam.perRun` tells how many elements of
-a buffer belong to each run: 1 where the function, or one it calls, uses `xs[i]`, and `N` for `xs[i
-* N + c]` with whole numbers `c < N`, written out or constants; the largest where there are several.
-The library compares `perRun` times the number of runs with the buffer's length before it starts, in
-64 bits. That also keeps `i * N` within 32 bits. A buffer that is used at other places only is a
-table (0), which may have any length.
+a buffer belong to each run: 1 where the function, or one it calls, uses `xs[i]`, and `N` for
+`xs[i * N + c]` with whole numbers `c < N`, written out or constants. Where there are several it is
+the largest. The library compares `perRun` times the number of runs with the buffer's length before
+it starts, in 64 bits, which also keeps `i * N` within 32 bits. A buffer that is used at other
+places only is a table (0) and may have any length.
 
 **`bool`** can't lie in a buffer in WGSL. A `bool` parameter is a `u32` in the block, 0 or 1
 (`stored`), and the entry point passes `gpu_block.on != 0u`. A `bool[]` parameter is an error that
