@@ -34,6 +34,13 @@ impl Nothing {
         self == other || other == Nothing::Both
     }
 
+    /// The nothings of `self`, one by one.
+    pub fn each(self) -> impl Iterator<Item = Nothing> {
+        [Nothing::Null, Nothing::Undefined]
+            .into_iter()
+            .filter(move |n| n.within(self))
+    }
+
     pub fn has_null(self) -> bool {
         self != Nothing::Undefined
     }

@@ -247,6 +247,15 @@ function ordered(): bool {
   return stdUsed("handedRejections") && tw.waiting() && hr.unclaimed();
 }
 
+/** The fair pass on worker `e`, with `left` tasks to go, takes one; the next waits `FAIR` again. */
+@inline("always")
+export function passTook(e: usize, left: usize): void {
+  m.st(e + t.E_FAIR_LEFT, left - 1);
+  if (left === 1) {
+    m.st(e + t.E_FAIR_DUE, m.ld(e + t.E_NOW) + FAIR);
+  }
+}
+
 /** The next task of the two queues: input, but every `TRICKLE`th from the second. */
 @inline("always")
 function popPlain(e: usize, mode: u32): usize {
@@ -279,10 +288,7 @@ function popSlow(e: usize, mode: u32): usize {
   }
   const left = m.ld(e + t.E_FAIR_LEFT);
   if (left > 0) {
-    m.st(e + t.E_FAIR_LEFT, left - 1);
-    if (left === 1) {
-      m.st(e + t.E_FAIR_DUE, m.ld(e + t.E_NOW) + FAIR);
-    }
+    passTook(e, left);
     const k = popRest(e, mode);
     if (k !== 0) {
       return k;
