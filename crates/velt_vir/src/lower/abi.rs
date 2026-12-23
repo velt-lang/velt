@@ -123,6 +123,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cast_routes: false,
             slot_catch: false,
             finally_left: vec![],
+            carrying_exits: 0,
             held_targets: vec![],
             user_body: false,
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
