@@ -32,13 +32,12 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
-use super::any_set_site::ARRAY_ID;
 use super::array_view::{ViewFlush, ViewSync};
 use super::boxing::Boxing;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, ice, Cx, FnLower};
-use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{self, Const, Operand, Place, Proj, Rvalue, Ty};
 
 const VIEW_CLASS: &str = velt_common::std_hook!(tuple_view);
 const VIEW_NEW: &str = velt_common::std_hook!(tuple_view_new);
@@ -311,9 +310,7 @@ impl FnLower<'_, '_> {
         out: &Place,
         done: vir::BlockId,
     ) {
-        let id = self.vtable_class_id(desc);
-        let want = cint(ARRAY_ID as i128, Ty::U64);
-        let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, id, want));
+        let is = self.holds_array(p, desc);
         let (yes, no) = (self.new_block(), self.new_block());
         self.branch(is, yes, no);
         self.switch_to(yes);

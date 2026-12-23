@@ -497,7 +497,7 @@ fn compile_to_vir_linking(
     // are built from the whole-program check's std, so such a build compiles std with the program.
     // A source generator's host is built apart, as a check by units builds it (`all_std`).
     let whole = scope.clone();
-    if std::env::var_os("VELT_UNITS").is_some() && !sess.generator_build {
+    if all_std::by_units() && !sess.generator_build {
         scope = all_std::for_units(scope, opts)?;
         scope.prebuilt = false;
     }
