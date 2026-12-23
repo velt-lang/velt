@@ -6,9 +6,13 @@ use velt_common::Span;
 use velt_syntax::ast::{self, BinaryOp as B, ExprKind as E, UnaryOp as U};
 
 use super::setters::synth;
+use crate::body::places::{quiet_place, set_place_mode};
 use crate::body::{FnCx, Want};
-use crate::hir::{self, Intrinsic, TyId, TyKind};
+use crate::hir::{self, ExprKind as H, Intrinsic, TyId, TyKind, UseMode};
 use crate::hook_calls::{self as hooks, ty, HookTy};
+
+/// `Intrinsic::AnyTag` of a string (velt_vir any.rs `TAG_STRING`).
+const TAG_STRING: u128 = 4;
 
 impl FnCx<'_, '_> {
     /// `k in r` (`lhs`, `rhs`) with a key typed `any`. JavaScript evaluates the key, then the
@@ -61,30 +65,69 @@ impl FnCx<'_, '_> {
     /// `ToPropertyKey` makes of what it holds: a `string`, or in a program whose records take
     /// symbols a `string | symbol`.
     pub(super) fn any_property_key(&mut self, h: hir::Expr) -> hir::Expr {
-        let h = self.share_if_place(h);
-        let span = h.span;
-        self.with_temp("<any key>", h, span, span, |cx, k| {
-            cx.any_key_named(k, true)
-        })
+        self.any_key_of(h, true)
     }
 
     /// [`any_property_key`](Self::any_property_key) of the `any` `h` as a string: a computed key
     /// of an object literal, which no symbol known only at run time can be (a `TypeError`).
     pub(super) fn any_string_key(&mut self, h: hir::Expr) -> hir::Expr {
-        let h = self.share_if_place(h);
-        let span = h.span;
-        self.with_temp("<any key>", h, span, span, |cx, k| {
-            cx.any_key_named(k, false)
-        })
+        self.any_key_of(h, false)
     }
 
-    /// The property key the `any` variable `k` names: an object's primitive first, which a
-    /// `[Symbol.toPrimitive]` may give as a symbol, then a symbol as it is (where `symbols`; else
-    /// it stops) and any other value as its string.
+    fn any_key_of(&mut self, h: hir::Expr, symbols: bool) -> hir::Expr {
+        if !quiet_place(&h) {
+            let span = h.span;
+            return self.with_temp("<any key>", h, span, span, |cx, k| {
+                cx.any_key_named(k, symbols)
+            });
+        }
+        // The common key, a string, is read out of its place as it is.
+        let test = self.holds_string(&h);
+        let str_ = self.cx.ty.str_;
+        let text = self.coerce(h.clone(), str_);
+        let h = self.share_if_place(h);
+        let span = h.span;
+        let other = self.with_temp("<any key>", h, span, span, |cx, k| {
+            cx.any_other_key(k, symbols)
+        });
+        let text = self.coerce(text, other.ty);
+        self.pick(test, text, other)
+    }
+
+    /// Does the `any` at the place `h` (which running again has no effect) hold a string?
+    pub(super) fn holds_string(&mut self, h: &hir::Expr) -> hir::Expr {
+        let mut h = h.clone();
+        set_place_mode(&mut h, UseMode::Borrow);
+        let (span, i64_, bool_) = (h.span, self.cx.ty.i64, self.cx.ty.bool_);
+        let tag = self.intrinsic(Intrinsic::AnyTag, vec![h], i64_, span);
+        let string = self.mk(H::Lit(hir::Lit::Int(TAG_STRING)), i64_, span);
+        let kind = H::Binary {
+            op: hir::BinOp::Eq,
+            lhs: Box::new(tag),
+            rhs: Box::new(string),
+        };
+        self.mk(kind, bool_, span)
+    }
+
+    /// The property key the `any` variable `k` names (`symbols`: a symbol as it is, else it
+    /// stops): the string it holds, the common key, first.
     pub(super) fn any_key_named(&mut self, k: &ast::Expr, symbols: bool) -> hir::Expr {
+        let held = self.expr(k, None, Want::Borrow);
+        let test = self.holds_string(&held);
+        let str_ = self.cx.ty.str_;
+        let text = self.any_variable_as(k, str_);
+        let other = self.any_other_key(k, symbols);
+        let text = self.coerce(text, other.ty);
+        self.pick(test, text, other)
+    }
+
+    /// [`any_key_named`](Self::any_key_named) of a `k` that holds no string: an object's
+    /// primitive first, which a `[Symbol.toPrimitive]` may give as a symbol, then a symbol, and
+    /// any other value as its string.
+    fn any_other_key(&mut self, k: &ast::Expr, symbols: bool) -> hir::Expr {
         // A program that has symbols loads the methods taking one (std/lang/record/symbols.velt).
         if !self.has_record_method(velt_common::std_key!(record_in_keyed)) {
-            return self.any_key_text(k);
+            return self.string_call(std::slice::from_ref(k), k.span);
         }
         let at = k.span;
         let object = binary(
@@ -143,7 +186,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `test ? then : els`, of one type.
-    fn pick(&mut self, test: hir::Expr, then: hir::Expr, els: hir::Expr) -> hir::Expr {
+    pub(super) fn pick(&mut self, test: hir::Expr, then: hir::Expr, els: hir::Expr) -> hir::Expr {
         let (t, span) = (then.ty, then.span);
         let kind = hir::ExprKind::If {
             cond: Box::new(test),

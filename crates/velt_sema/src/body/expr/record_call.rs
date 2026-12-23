@@ -229,65 +229,26 @@ impl FnCx<'_, '_> {
         self.record_call_at(obj, method, key, rest, checked, span)
     }
 
-    /// The value type of the record `obj` where this is a write `obj[k] = v` with a key `k` typed
-    /// `any` whose value runs something: JavaScript converts the key (a `toString()` of the
-    /// object held) only after the value.
-    fn converts_after_value(
-        &mut self,
-        obj: &hir::Expr,
-        method: &str,
-        k: &ast::Expr,
-        rest: &[ast::Expr],
-        checked: Option<&hir::Expr>,
-    ) -> Option<TyId> {
-        let runs = match checked {
-            Some(v) => !matches!(v.kind, H::Lit(_) | H::Local(..)),
-            None => rest.iter().any(|v| !super::assign_paths::is_pure_value(v)),
-        };
-        let (key, v) = self.record_args(obj.ty)?;
-        let write = method == velt_common::std_key!(record_set) && key == self.cx.ty.str_;
-        let late = write && runs && self.trial_type(k).is_some_and(|t| self.any_key_type(t));
-        late.then_some(v)
-    }
-
-    /// A write [`Self::converts_after_value`] found: the record, the key and the value (of type
-    /// `v`) are evaluated first, then the key converted and the entry written.
-    fn any_key_after_value(
-        &mut self,
-        obj: hir::Expr,
-        k: &ast::Expr,
-        v: TyId,
-        rest: &[ast::Expr],
-        checked: Option<hir::Expr>,
-        span: Span,
-    ) -> hir::Expr {
-        let obj = self.unview(obj);
-        let obj = self.share_if_place(obj);
-        self.with_temp("<record>", obj, span, span, |cx, r| {
-            let kh = cx.expr(k, None, Want::Borrow);
-            let kh = cx.share_if_place(kh);
-            cx.with_temp("<key>", kh, k.span, span, |cx, key| {
-                let value = match (checked, rest) {
-                    (None, [value]) => cx.expr_coerce(value, v, Want::Move),
-                    (checked, _) => checked.expect("ICE: a record write without a value"),
-                };
-                let at = value.span;
-                cx.with_temp("<value>", value, at, span, |cx, value| {
-                    let obj = cx.expr(r, None, Want::Borrow);
-                    let value = cx.expr(value, None, Want::Move);
-                    let set = velt_common::std_key!(record_set);
-                    cx.record_call_at(obj, set, RecordKey::Index(key), &[], Some(value), span)
-                })
-            })
-        })
-    }
-
     /// The call of [`Self::record_call_keyed_with`].
-    fn record_call_at(
+    pub(super) fn record_call_at(
         &mut self,
         obj: hir::Expr,
         method: &str,
         key: RecordKey<'_>,
+        rest: &[ast::Expr],
+        checked: Option<hir::Expr>,
+        span: Span,
+    ) -> hir::Expr {
+        self.record_call_text(obj, method, (key, None), rest, checked, span)
+    }
+
+    /// [`Self::record_call_at`], `text` the string the key `key` holds where that is known (the
+    /// common case of an `any` key, `any_key_split`).
+    pub(super) fn record_call_text(
+        &mut self,
+        obj: hir::Expr,
+        method: &str,
+        (key, text): (RecordKey<'_>, Option<hir::Expr>),
         rest: &[ast::Expr],
         checked: Option<hir::Expr>,
         span: Span,
@@ -317,7 +278,12 @@ impl FnCx<'_, '_> {
                 };
                 self.coerce(h, kty)
             }
+            None if text.is_some() => text.expect("ICE: checked above"),
             None => match self.symbolic_key(kty, method, &key, want_of(kp.mode)) {
+                // An `any`: the string it holds as any string key, else what it names.
+                Err(Some(h)) if self.any_key_type(h.ty) => {
+                    return self.any_key_split(obj, method, (key, h), (rest, checked), span);
+                }
                 // A symbol or `string | symbol` key: the method that also reaches the symbol table.
                 Ok((h, keyed)) => {
                     called = keyed;
@@ -412,10 +378,12 @@ impl FnCx<'_, '_> {
         let mut h = self.payload_expr(e, None, want);
         // An `any`: the key it names, converted at each read and write, as in JavaScript.
         if self.any_key_type(h.ty) {
-            h = match key {
-                RecordKey::Computed(_) => self.any_string_key(h),
-                _ => self.any_property_key(h),
-            };
+            match key {
+                RecordKey::Computed(_) => h = self.any_string_key(h),
+                // Its kind picks the method (`any_key_split`).
+                _ if !self.cx.objects.record_accessors => return Err(Some(h)),
+                _ => h = self.any_property_key(h),
+            }
         }
         let mut symbolic = self.symbolic_key_type(h.ty);
         // `PropertyKey` (`string | number | symbol`): a number as its string.

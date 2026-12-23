@@ -1,0 +1,277 @@
+//! Reads and writes of a record under a key typed `any` (`in_any_key.rs` converts the key), where
+//! more than the key's conversion is needed: a write converts the key after its value has run, as
+//! JavaScript does; the value of an assignment is the value assigned, not the entry read again,
+//! which would convert the key once more; and what the key holds picks the call, so that a string
+//! costs what a string key does.
+
+use velt_common::Span;
+use velt_syntax::ast;
+
+use super::accessor_rmw::{block, stmt};
+use super::assign_paths::is_pure_value;
+use super::record::{record_parts, RecordKey};
+use super::setters::synth;
+use crate::body::places::{quiet_place, set_place_mode};
+use crate::body::{FnCx, Want};
+use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyId, UseMode};
+
+const RECORD: &str = "<any-key record>";
+const KEY: &str = "<any-key key>";
+const VALUE: &str = "<any-key value>";
+const NAME: &str = "<any-key name>";
+
+impl FnCx<'_, '_> {
+    /// The value type of the record `obj` where this is a write `obj[k] = v` with a key `k` typed
+    /// `any` whose value runs something: JavaScript converts the key (a `toString()` of the
+    /// object held) only after the value.
+    pub(super) fn converts_after_value(
+        &mut self,
+        obj: &hir::Expr,
+        method: &str,
+        k: &ast::Expr,
+        rest: &[ast::Expr],
+        checked: Option<&hir::Expr>,
+    ) -> Option<TyId> {
+        let runs = match checked {
+            Some(v) => !runs_nothing(v),
+            None => rest.iter().any(|v| !is_pure_value(v)),
+        };
+        let (key, v) = self.record_args(obj.ty)?;
+        let write = method == velt_common::std_key!(record_set) && key == self.cx.ty.str_;
+        let late = write && runs && self.trial_type(k).is_some_and(|t| self.any_key_type(t));
+        late.then_some(v)
+    }
+
+    /// A write [`Self::converts_after_value`] found: the record, the key and the value (of type
+    /// `v`) are evaluated first, then the key converted and the entry written.
+    pub(super) fn any_key_after_value(
+        &mut self,
+        obj: hir::Expr,
+        k: &ast::Expr,
+        v: TyId,
+        rest: &[ast::Expr],
+        checked: Option<hir::Expr>,
+        span: Span,
+    ) -> hir::Expr {
+        self.push_scope();
+        let mut stmts = vec![];
+        let fixed = !rest.is_empty() && rest.iter().all(assigns_nothing);
+        let obj = self.any_key_record(obj, fixed, &mut stmts);
+        let key = self.any_key_held(k, fixed, &mut stmts);
+        let value = match (checked, rest) {
+            (None, [value]) => self.expr_coerce(value, v, Want::Move),
+            (checked, _) => checked.expect("ICE: a record write without a value"),
+        };
+        let ty = value.ty;
+        let l = self.bind_temp(VALUE, value, &mut stmts);
+        let value = self.read_temp(l, ty, span);
+        let set = velt_common::std_key!(record_set);
+        let set = self.record_call_at(obj, set, RecordKey::Index(&key), &[], Some(value), span);
+        self.pop_scope();
+        let ty = set.ty;
+        self.mk(H::Block(block(stmts, Some(set), span)), ty, span)
+    }
+
+    /// `target = value` / `target op= value` (`op` not logical) for a key of the checked record
+    /// `obj`, and whether the result is the assignment's value: under a key typed `any` it is,
+    /// where a value is wanted (`as_value`), as reading the entry back would convert the key again.
+    pub(super) fn record_assign_as(
+        &mut self,
+        obj: hir::Expr,
+        op: Option<ast::BinaryOp>,
+        target: &ast::Expr,
+        value: &ast::Expr,
+        as_value: bool,
+        span: Span,
+    ) -> (hir::Expr, bool) {
+        let obj = match as_value {
+            true => match self.any_key_assign_value(obj, op, target, value, span) {
+                Ok(h) => return (h, true),
+                Err(obj) => obj,
+            },
+            false => obj,
+        };
+        let (object, key) = record_parts(target);
+        let set = self.record_assign(obj, object, key, op, target, value, span);
+        (set, false)
+    }
+
+    /// `r[k] = v` or `r[k] op= v` used as a value, `k` typed `any`: the value assigned (module
+    /// docs). `Err` gives the checked record `obj` back for any other target.
+    fn any_key_assign_value(
+        &mut self,
+        obj: hir::Expr,
+        op: Option<ast::BinaryOp>,
+        target: &ast::Expr,
+        value: &ast::Expr,
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let (_, RecordKey::Index(k)) = record_parts(target) else {
+            return Err(obj);
+        };
+        let Some((key, v)) = self.record_args(obj.ty) else {
+            return Err(obj);
+        };
+        if key != self.cx.ty.str_
+            || (op.is_some() && !self.open_compound_reads(v))
+            || !(self.trial_type(k)).is_some_and(|t| self.any_key_type(t))
+        {
+            return Err(obj);
+        }
+        if !self.require_mutable(&obj, "assign to a key of") {
+            self.check_args_loose(std::slice::from_ref(value));
+            return Ok(self.error_expr(span));
+        }
+        let site = self.site_of_value(&obj).map(|s| (value.span, s));
+        self.push_scope();
+        let mut stmts = vec![];
+        let fixed = assigns_nothing(value);
+        let named_record = op.is_some();
+        let obj = self.any_key_record(obj, fixed && !named_record, &mut stmts);
+        let key = self.any_key_held(k, fixed, &mut stmts);
+        let new = match op {
+            None => value.clone(),
+            Some(op) => {
+                let old = ast::ExprKind::Index {
+                    object: Box::new(named(RECORD, span)),
+                    index: Box::new(key.clone()),
+                    more: vec![],
+                    optional: false,
+                };
+                let kind = ast::ExprKind::Binary {
+                    op,
+                    lhs: Box::new(synth(old, target.span)),
+                    rhs: Box::new(value.clone()),
+                };
+                synth(kind, span)
+            }
+        };
+        let outer = std::mem::replace(&mut self.cx.fn_sites.push, site);
+        let new = self.expr_coerce(&new, v, Want::Move);
+        let l = self.bind_temp(VALUE, new, &mut stmts);
+        let mut stored = self.mk(H::Local(l, UseMode::Borrow), v, span);
+        stored = self.share_if_place(stored);
+        let set = self.record_set_checked(obj, RecordKey::Index(&key), stored, span);
+        self.cx.fn_sites.push = outer;
+        stmts.push(stmt(hir::StmtKind::Expr(set), span));
+        let value = self.read_temp(l, v, span);
+        self.pop_scope();
+        self.unnarrow_fields(target);
+        Ok(self.mk(H::Block(block(stmts, Some(value), span)), v, span))
+    }
+
+    /// The call of `Record`'s `method` on `obj` under the `any` `key` (checked, and as written):
+    /// one call with the string it holds, the common key, read in place, else one with the
+    /// property key it names, which may be a symbol. `value`: the value written, as written or
+    /// checked, which runs nothing.
+    pub(super) fn any_key_split(
+        &mut self,
+        obj: hir::Expr,
+        method: &str,
+        (written, key): (RecordKey<'_>, hir::Expr),
+        value: (&[ast::Expr], Option<hir::Expr>),
+        span: Span,
+    ) -> hir::Expr {
+        self.push_scope();
+        let mut stmts = vec![];
+        let obj = match quiet_place(&obj) {
+            true => obj,
+            false => self.any_key_record(obj, false, &mut stmts),
+        };
+        let key = match quiet_place(&key) {
+            true => key,
+            false => {
+                let ty = key.ty;
+                let l = self.bind_temp(KEY, key, &mut stmts);
+                self.mk(H::Local(l, UseMode::Borrow), ty, span)
+            }
+        };
+        let test = self.holds_string(&key);
+        let str_ = self.cx.ty.str_;
+        let mut place = key.clone();
+        set_place_mode(&mut place, UseMode::Borrow);
+        let text = self.coerce(place, str_);
+        let (rest, checked) = value;
+        let text = (written, Some(text));
+        let then = self.record_call_text(obj.clone(), method, text, rest, checked.clone(), span);
+        let other = self.any_property_key(key);
+        let els = self.with_temp(NAME, other, span, span, |cx, name| {
+            let name = RecordKey::Index(name);
+            cx.record_call_at(obj, method, name, rest, checked, span)
+        });
+        let call = self.pick(test, then, els);
+        self.pop_scope();
+        let ty = call.ty;
+        self.mk(H::Block(block(stmts, Some(call), span)), ty, span)
+    }
+
+    /// The record `obj` held for the statement in [`RECORD`], or itself where it stays the same
+    /// one: a variable, where the value to come assigns none (`fixed`) and no call can.
+    fn any_key_record(
+        &mut self,
+        obj: hir::Expr,
+        fixed: bool,
+        stmts: &mut Vec<hir::Stmt>,
+    ) -> hir::Expr {
+        let obj = self.unview(obj);
+        if fixed && self.only_written_here(&obj) {
+            return obj;
+        }
+        let obj = self.share_if_place(obj);
+        let (ty, span) = (obj.ty, obj.span);
+        let l = self.bind_temp(RECORD, obj, stmts);
+        self.mk(H::Local(l, UseMode::Borrow), ty, span)
+    }
+
+    /// The key `k`, an `any`, held in [`KEY`], or itself where it stays the same value, as
+    /// [`any_key_record`](Self::any_key_record).
+    fn any_key_held(
+        &mut self,
+        k: &ast::Expr,
+        fixed: bool,
+        stmts: &mut Vec<hir::Stmt>,
+    ) -> ast::Expr {
+        let mut h = self.expr(k, None, Want::Borrow);
+        set_place_mode(&mut h, UseMode::Borrow);
+        if fixed && self.only_written_here(&h) {
+            return k.clone();
+        }
+        let h = self.share_if_place(h);
+        self.bind_temp(KEY, h, stmts);
+        named(KEY, k.span)
+    }
+}
+
+/// Does evaluating `v` run nothing: a literal, a variable, or a share of one?
+fn runs_nothing(v: &hir::Expr) -> bool {
+    match &v.kind {
+        H::Lit(_) | H::Local(..) => true,
+        H::Call {
+            callee: Callee::Intrinsic(Intrinsic::Share),
+            args,
+        } => args.iter().all(runs_nothing),
+        _ => false,
+    }
+}
+
+/// The variable `name`.
+fn named(name: &str, span: Span) -> ast::Expr {
+    let name = name.into();
+    synth(ast::ExprKind::Ident(ast::Ident { name, span }), span)
+}
+
+/// Does `e` assign no variable (nor a nested function in it, which may run in it)?
+fn assigns_nothing(e: &ast::Expr) -> bool {
+    struct Assigns(bool);
+    impl<'a> velt_syntax::visit::Visit<'a> for Assigns {
+        fn expr(&mut self, e: &'a ast::Expr) {
+            self.0 |= matches!(
+                e.kind,
+                ast::ExprKind::Assign { .. } | ast::ExprKind::Update { .. }
+            );
+        }
+    }
+    let mut found = Assigns(false);
+    velt_syntax::visit::walk_expr(e, &mut found);
+    !found.0
+}
