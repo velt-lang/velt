@@ -30,6 +30,7 @@ use velt_syntax::ast;
 
 pub(crate) use portable::Portable;
 
+use super::any_off::AnyOff;
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
 
@@ -79,6 +80,9 @@ pub(crate) struct FnTypeSeeds {
     /// The program is checked as one that converts no throwing function to `any`, whatever it
     /// converts (`Ctx::without_any_calls`).
     pub(super) any_calls_off: bool,
+    /// The calls through `any` that throw nothing, their error ending the process as uncaught:
+    /// those around a place the check that follows them reports an error at (`throws::any_off`).
+    pub(crate) any_off: AnyOff,
     /// A typed proxy's field reads throw nothing, their trap's error ending the process as
     /// uncaught (`Ctx::without_proxy_fields`).
     pub(crate) proxy_fields_off: bool,
@@ -173,6 +177,9 @@ pub(crate) struct FnSites {
     /// A value refused where a function type allows no throw that `FnCx::proxy_fn_refused`
     /// could not trace to its function (a parameter, a property, a call's result).
     pub(crate) proxy_refused_unknown: bool,
+    /// The functions whose `throws` can't take the `any` of a call through `any` in them, by
+    /// span (`Ctx::any_call_report`).
+    pub(crate) any_refused: FxHashSet<Span>,
     /// The comparators of typed arrays' `sort` / `toSorted` calls in user modules of this
     /// check, by span, that sort as before: one found to throw `any` is added to the seeds'
     /// `any_sorts` ([`Ctx::any_sort_found`]).

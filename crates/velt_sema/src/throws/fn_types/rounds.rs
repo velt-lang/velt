@@ -21,6 +21,7 @@ impl FnSites {
         // What this round refuses (`FnCx::proxy_fn_refused`) is this round's.
         self.proxy_refused.clear();
         self.proxy_refused_unknown = false;
+        self.any_refused.clear();
         self.indirect.clear();
         self.indirect_sites.clear();
         // What the variables solved to is this round's: a type solved in an earlier round (a
@@ -45,6 +46,15 @@ impl FnTypeSeeds {
         }
         FnTypeSeeds {
             any_calls_off: true,
+            ..Self::proxy_fields_of(now)
+        }
+    }
+
+    /// The seeds of a check that starts over with the errors of the calls through `any` of `off`
+    /// not followed (`throws::any_off`).
+    pub(in crate::throws) fn with_any_off(now: &FnTypeSeeds, off: AnyOff) -> Self {
+        FnTypeSeeds {
+            any_off: off,
             ..Self::proxy_fields_of(now)
         }
     }
@@ -80,6 +90,7 @@ impl FnTypeSeeds {
     fn proxy_fields_of(now: &FnTypeSeeds) -> Self {
         FnTypeSeeds {
             any_loose_off: now.any_loose_off,
+            any_off: now.any_off.clone(),
             proxy_fields_off: now.proxy_fields_off,
             proxy_fields_off_in: now.proxy_fields_off_in.clone(),
             ..Default::default()

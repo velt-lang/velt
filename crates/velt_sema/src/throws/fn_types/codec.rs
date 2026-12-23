@@ -13,14 +13,17 @@ crate::units::codec::structs! {
         vars, solved_anons, solved, var_sets, stored, thrown, reject_values, sets_empty,
         site_closures, closure_defs, target_defs, shared_closures, structural, var_values, any_calls,
         any_promises, any_loose, any_bound, proxy_fields, proxy_refused,
-        proxy_refused_unknown, sort_cmps,
+        proxy_refused_unknown, any_refused, sort_cmps,
         any_now, tdz_thrown, tdz_reads, tdz_strip, fn_value_seeded, any_patterns,
     }
     FnTypeSeeds {
         sites, hints, slots, no_vars, proxy_sites, exact, closure_targets, methods,
-        any_calls_throw, any_sorts, std_catches, base_reported, any_calls_off, proxy_fields_off,
+        any_calls_throw, any_sorts, std_catches, base_reported, any_calls_off, any_off, proxy_fields_off,
         proxy_fields_off_in, no_early, any_loose, any_loose_off, tdz_stops, any_generators, origins,
         program_from,
+    }
+    AnyOff {
+        fns, tries,
     }
     AnyNow {
         live, dead, held, tried, flagged, deciding, unclear,

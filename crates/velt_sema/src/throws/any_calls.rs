@@ -26,7 +26,8 @@
 //! ([`Ctx::any_call_report`]) where lowering can send what the `any` holds on as the allowed
 //! error type (an object of its classes, a string, a number, an enum's member); where it can't, or where the check has other errors (a
 //! `catch` variable that is an `any` now), the program is checked again without the flag
-//! ([`Ctx::without_any_calls`]), as it was before.
+//! ([`Ctx::without_any_calls`]), as it was before: first only without the calls around the place
+//! that can't take them (`throws::any_off`).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::std_modules::ANY_CALL_MODULES;
@@ -130,7 +131,8 @@ impl FnCx<'_, '_> {
             // program that converts no throwing function (`any_threw_check`): such a closure
             // compiles as it does there.
             let kept = self.f.any_calls_kept && self.f.catch_depth == 0;
-            let off = self.cx.fn_sites.seeds.any_calls_off;
+            let seeds = &self.cx.fn_sites.seeds;
+            let off = seeds.any_calls_off || seeds.any_off.has(span, self.f.catch_depth > 0);
             if !off && !kept && self.cx.any_type().is_some() {
                 // One source per list: a body's calls through `any` throw the same `any`, or
                 // all nothing ([`Ctx::any_calls_now`]).
@@ -296,6 +298,12 @@ impl Ctx<'_> {
         }
         if !allowed.is_none_or(|t| self.any_error_sorted(t)) {
             self.fn_sites.found.any_calls_off = true;
+            // The function's end, which its body holds.
+            let end = Span {
+                lo: key.hi.saturating_sub(1),
+                ..key
+            };
+            self.fn_sites.any_refused.insert(end);
         }
         true
     }
@@ -330,11 +338,19 @@ impl Ctx<'_> {
     pub(crate) fn without_any_calls(&self) -> Option<super::FnTypeSeeds> {
         let sites = &self.fn_sites;
         let off = sites.found.any_calls_off || crate::error_count(self) > 0;
-        let again = self.any_calls_flagged() && off;
-        if again {
-            crate::timings::mark("mark: any_calls started over without the flag");
+        if !self.any_calls_flagged() || !off {
+            return None;
         }
-        again.then(|| super::FnTypeSeeds::without_any_calls(&sites.found))
+        // First only around the places that can't take them (`throws::any_off`).
+        if !sites.found.any_loose {
+            if let Some(places) = self.any_off_places() {
+                crate::timings::mark("mark: any_calls started over without some of them");
+                let seeds = super::FnTypeSeeds::with_any_off(&sites.found, places);
+                return Some(seeds);
+            }
+        }
+        crate::timings::mark("mark: any_calls started over without the flag");
+        Some(super::FnTypeSeeds::without_any_calls(&sites.found))
     }
 }
 
