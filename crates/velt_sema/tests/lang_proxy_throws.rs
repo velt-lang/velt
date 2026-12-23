@@ -198,3 +198,88 @@ fn a_refused_comparator_passed_any_way_keeps_the_other_reads_errors() {
         assert!(p.proxy_field_errors, "{sort}");
     }
 }
+
+/// A proxy viewed as a record, with a handler holding `trap`, and each of `ops` of it in a
+/// function of its own (`op0`, …). It imports the hooks the driver's loader adds for a program that
+/// names `Proxy`.
+fn record_program(trap: &str, ops: &[&str]) -> velt_sema::hir::Program {
+    let numbered = || ops.iter().enumerate();
+    let fns: String = numbered()
+        .map(|(i, op)| format!("function op{i}(r: Rec, k: string): void {{ {op} }}\n"))
+        .collect();
+    let calls: String = numbered()
+        .map(|(i, _)| format!("op{i}(make() as Rec, \"a\");"))
+        .collect();
+    ok_src(&format!(
+        "import \"velt/lang/hooks/proxy_record\";
+         import \"velt/lang/hooks/proxy_json\";
+         class TrapError extends Error {{}}
+         type Rec = Record<string, number>;
+         function make(): any {{ return new Proxy({{ a: 1 }}, {{ {trap} }}); }}
+         {fns}
+         function main() {{ try {{ {calls} }} catch (e) {{ console.log(e instanceof TrapError); }} }}"
+    ))
+}
+
+#[test]
+fn a_record_operation_throws_what_the_trap_it_runs_throws() {
+    let get = "get(t: any, k: any, r: any): any { throw new TrapError(\"t\"); }";
+    let set = "set(t: any, k: any, v: any): boolean { throw new TrapError(\"t\"); }";
+    let has = "has(t: any, k: any): boolean { throw new TrapError(\"t\"); }";
+    let delete = "deleteProperty(t: any, k: any): boolean { throw new TrapError(\"t\"); }";
+    let keys = "ownKeys(t: any): (string | symbol)[] { throw new TrapError(\"t\"); }";
+    let own = "getOwnPropertyDescriptor(t: any, k: any): any { throw new TrapError(\"t\"); }";
+    // Each operation, and the traps it runs.
+    let cases = [
+        ("console.log(r[k]);", vec![get]),
+        ("r[k] = 1;", vec![set, own]),
+        ("console.log(k in r);", vec![has]),
+        ("console.log(Object.hasOwn(r, k));", vec![own]),
+        ("delete r[k];", vec![delete]),
+        ("console.log(Object.keys(r).length);", vec![keys, own]),
+        (
+            "console.log(Object.values(r).length);",
+            vec![keys, own, get],
+        ),
+        (
+            "console.log(Object.entries(r).length);",
+            vec![keys, own, get],
+        ),
+        (
+            "const c: Rec = { ...r }; console.log(c.a);",
+            vec![keys, own, get],
+        ),
+        ("for (const x in r) { console.log(x); }", vec![keys, own]),
+        ("console.log(JSON.stringify(r));", vec![keys, own, get]),
+        ("console.log(JSON.stringify(k));", vec![]),
+    ];
+    let ops = cases.each_ref().map(|(op, _)| *op);
+    // A trap that throws nothing: nothing to throw.
+    let quiet = "get(t: any, k: any, r: any): any { return 1; }";
+    for trap in [get, set, has, delete, keys, own, quiet] {
+        let p = record_program(trap, &ops);
+        for (i, (op, runs)) in cases.iter().enumerate() {
+            let throws = func(&p, &format!("op{i}")).throws.is_some();
+            assert_eq!(throws, runs.contains(&trap), "{op} with {trap}");
+        }
+    }
+}
+
+#[test]
+fn a_narrower_throws_clause_turns_off_only_its_own_functions_reads() {
+    let p = ok_src(
+        "class TrapError extends Error {}
+         class Mine extends Error {}
+         type Rec = Record<string, number>;
+         function make(): any { return new Proxy({ a: 1 }, { get(t: any, k: any, r: any): any { throw new TrapError(\"t\"); } }); }
+         function narrow(r: Rec): number throws Mine { if (r.a == 7) { throw new Mine(\"m\"); } return 1; }
+         function read(r: Rec): number { return r.a; }
+         function main() {
+           const r = make() as Rec;
+           try { console.log(narrow({ a: 7 })); } catch (e) { console.log(e.message); }
+           try { console.log(read(r)); } catch (e) { console.log(e instanceof TrapError); }
+         }",
+    );
+    assert!(func(&p, "read").throws.is_some());
+    assert!(p.proxy_field_errors);
+}
