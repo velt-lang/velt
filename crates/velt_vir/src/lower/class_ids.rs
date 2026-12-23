@@ -72,7 +72,7 @@ impl Cx<'_> {
     fn class_keys(&self) -> FxHashMap<DefId, ClassKey> {
         let mut named: Vec<(DefId, String)> = vec![];
         let mut seen: FxHashMap<&str, u32> = FxHashMap::default();
-        for i in 0..self.hir.defs.len() {
+        for i in 0..self.hir.all_defs().len() {
             let d = DefId(i as u32);
             // A `declare c type` is never an object with a class header: no id (#4125).
             if let hir::Def::Adt(a) = self.hir.def(d) {
