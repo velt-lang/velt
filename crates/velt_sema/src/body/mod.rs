@@ -91,6 +91,7 @@ pub(crate) mod lazy_std;
 pub(crate) mod literal_hosts;
 pub(crate) mod literal_locals;
 mod lock_copy;
+pub(crate) mod number_reads;
 mod type_guards;
 mod weak_copy;
 mod weak_globals;
@@ -516,6 +517,9 @@ pub(crate) struct FnCx<'a, 'm> {
     pub forward: forward_trials::Trials,
     /// Locals declared from integer literals and their uses (`literal_locals`).
     pub literal: literal_locals::LiteralLocals,
+    /// What gives a method's receiver, and the values before this one, their `f32`s (`number_reads`).
+    pub f32_receiver: Vec<Span>,
+    pub f32_beside: Vec<Span>,
     /// The uses of an `any` that remembers a type (`any_fallback`).
     pub any_uses: any_fallback::AnyUses,
     /// The span of the JSX element whose template may be its string (`expr/jsx/list_fold.rs`),
@@ -692,6 +696,8 @@ impl<'a, 'm> FnCx<'a, 'm> {
             field_retag: false,
             view_receiver: false,
             literal: Default::default(),
+            f32_receiver: vec![],
+            f32_beside: vec![],
             any_uses,
             jsx_list_fold: None,
             jsx_list_folded: false,
