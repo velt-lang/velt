@@ -1,9 +1,8 @@
 // A program that gives a declared function properties through `any` keeps a server's connections
 // on one worker: the runtime keeps those properties under a lock only worker 0 holds, so a
 // connection served on another worker that reaches them would never answer (#3174's review).
-// Every connection is answered, one after another, as many as there are workers, and each finds
-// the property as the one before it left it. (`main` doesn't see those changes, which Node's would:
-// the handler's worker has its own copy of the property, and no error says so yet, #5423.)
+// Every connection is answered, one after another, as many as there are workers, and each reads
+// the property as it was when the handler was installed (a handler that changes it is an error).
 import { HttpRequest, HttpResponse, serveHttp } from "http-server";
 import { connect, spreadsConnections, TcpStream } from "velt/net";
 import { workerCount } from "velt/task";
@@ -29,7 +28,6 @@ async function main() {
   console.log(`spreads connections: ${spreadsConnections()}`);
   const server = await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
     const d: any = decl;
-    d.x = d.x + 1;
     res.send(`ok ${d.x}`);
   });
   let answered = 0;
@@ -46,6 +44,6 @@ async function main() {
     }
   }
   console.log(`every connection answered: ${answered == n}`);
-  console.log(`properties written: ${last == `ok ${1 + n}`}`);
+  console.log(`property read: ${last == "ok 1"}`);
   await server.shutdown();
 }

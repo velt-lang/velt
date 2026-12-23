@@ -136,7 +136,7 @@ fn read(root: &Path, opts: OpenOptions, loc: &Locations) -> Option<Opened> {
     }
     let mut graph = PackageGraph::default();
     for (i, package) in record.packages.iter().enumerate() {
-        let manifest = Manifest::from_dir(&path(&package.root)).ok()?;
+        let manifest = Manifest::from_dependency(&path(&package.root)).ok()?;
         if i == 0 {
             let allowed: Vec<String> = (manifest.allow_native.iter())
                 .map(|a| a.name.clone())

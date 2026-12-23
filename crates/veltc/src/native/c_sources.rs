@@ -32,7 +32,7 @@ fn bundle_of(package: &GraphPackage, target: &str) -> Result<NativeLib, String> 
     match &package.c_bundle {
         Some(CBundle::Prebuilt(lib)) => Ok((**lib).clone()),
         Some(CBundle::FromSource(out)) => {
-            let manifest = Manifest::from_dir(&package.root)?;
+            let manifest = Manifest::from_dependency(&package.root)?;
             c_build::build(CBuildRequest {
                 root: &package.root,
                 manifest: &manifest,
