@@ -161,6 +161,55 @@ impl FnCx<'_, '_> {
         Ok(self.mk(H::Block(block(stmts, Some(value), span)), v, span))
     }
 
+    /// `r[k] op= n` for a key variable typed `any` and a number: whether `k` holds a string, and
+    /// the assignment under that string, read once for the read and the write. (Any other key is
+    /// converted for each of them, as JavaScript does.) `None` where something else runs or `k`
+    /// may be assigned meanwhile.
+    pub(super) fn string_key_compound(
+        &mut self,
+        obj: &hir::Expr,
+        object: &ast::Expr,
+        key: &RecordKey<'_>,
+        op: ast::BinaryOp,
+        value: &ast::Expr,
+        span: Span,
+    ) -> Option<(hir::Expr, hir::Expr)> {
+        let RecordKey::Index(k) = key else {
+            return None;
+        };
+        let (str_, f64_) = (self.cx.ty.str_, self.cx.ty.f64);
+        let number = match &value.kind {
+            ast::ExprKind::Lit(ast::Lit::Int { .. } | ast::Lit::Float { .. }) => true,
+            ast::ExprKind::Ident(_) => self.trial_type(value) == Some(f64_),
+            _ => false,
+        };
+        if !number
+            || !matches!(k.kind, ast::ExprKind::Ident(_))
+            || self.record_args(obj.ty) != Some((str_, f64_))
+            || !(self.trial_type(k)).is_some_and(|t| self.any_key_type(t))
+        {
+            return None;
+        }
+        let mut held = self.expr(k, None, Want::Borrow);
+        set_place_mode(&mut held, UseMode::Borrow);
+        if !self.only_written_here(&held) {
+            return None;
+        }
+        let test = self.holds_string(&held);
+        let text = self.coerce(held, str_);
+        let set = self.with_temp(NAME, text, span, span, |cx, name| {
+            let index = ast::ExprKind::Index {
+                object: Box::new(object.clone()),
+                index: Box::new(name.clone()),
+                more: vec![],
+                optional: false,
+            };
+            let (target, name) = (synth(index, span), RecordKey::Index(name));
+            cx.record_assign(obj.clone(), object, name, Some(op), &target, value, span)
+        });
+        Some((test, set))
+    }
+
     /// The call of `Record`'s `method` on `obj` under the `any` `key` (checked, and as written),
     /// the string it holds read in place. In a program whose records take symbols, one call with
     /// that string and one with any other property key, which may be a symbol. `value`: the value

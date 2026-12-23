@@ -180,6 +180,7 @@ impl FnCx<'_, '_> {
             let h = self.coerce(h, m);
             return self.record_set_checked(obj, key, h, span);
         }
+        let mut string = None;
         let value = match op {
             None => value.clone(),
             Some(op) => {
@@ -194,6 +195,7 @@ impl FnCx<'_, '_> {
                     self.check_args_loose(std::slice::from_ref(value));
                     return self.error_expr(span);
                 }
+                string = self.string_key_compound(&obj, object, &key, op, value, span);
                 let kind = ast::ExprKind::Binary {
                     op,
                     lhs: Box::new(target.clone()),
@@ -215,6 +217,9 @@ impl FnCx<'_, '_> {
         self.cx.fn_sites.push = outer;
         // The key holds a value now: `r[k]` reads it until the next change (`key_narrow`).
         self.unnarrow_fields(target);
+        if let Some((test, string)) = string {
+            return self.pick(test, string, set);
+        }
         if op.is_none() && self.cx.ty.nothing_of(v).is_none() {
             if let Some(t) = self.field_token(target) {
                 self.narrow(&crate::body::narrow::Fact::NonNull(t));
