@@ -233,7 +233,7 @@ pub(super) fn note_texts(cx: &mut Ctx, texts: &[TyId]) {
 
 /// The payload types of the variants of enum `d<args>` (a union's members); none for any other
 /// definition.
-fn variant_payloads(cx: &mut Ctx, d: DefId, args: &[TyId]) -> Vec<TyId> {
+pub(super) fn variant_payloads(cx: &mut Ctx, d: DefId, args: &[TyId]) -> Vec<TyId> {
     let Some(e) = cx.enum_info(d) else {
         return vec![];
     };

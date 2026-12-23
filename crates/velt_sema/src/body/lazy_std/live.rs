@@ -102,6 +102,8 @@ pub(crate) struct Live {
     texts: Vec<TyId>,
     /// [`dynamic::dynamic_classes`] ran.
     dynamic_classes: bool,
+    /// What an `any` may hold, as far as [`dynamic::held_members`] followed it.
+    held: dynamic::Held,
     /// [`finish`] began: no std module can be added any more (`Ctx::demand_std`).
     pub(crate) finishing: bool,
     /// The constructs met in live code.
@@ -595,6 +597,7 @@ fn open(cx: &mut Ctx) {
     if cx.lazy.live.kinds & DYNAMIC != 0 {
         dynamic::dynamic_classes(cx);
     }
+    dynamic::held_members(cx);
     class_methods::open_methods(cx);
     let live = &cx.lazy.live;
     let now = (
