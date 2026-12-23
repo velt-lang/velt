@@ -318,7 +318,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 Ty::Agg(_) if by_ref => (Some(self.new_local(Ty::Ptr, Some(name))), true),
                 t => (Some(self.new_local(t, Some(name))), false),
             };
-            let droppable = mode == PassMode::Owned && vir.is_some() && self.cx.needs_drop(ty);
+            // A copy with a counted tuple in it holds a share (ctor.rs `capture_copy`).
+            let droppable = !by_ref && vir.is_some() && self.cx.needs_drop(ty);
             let mut li = LInfo::new(vir, ty, indirect, droppable, LState::Init);
             li.weak = weak;
             info[p.local.0 as usize] = Some(li);
