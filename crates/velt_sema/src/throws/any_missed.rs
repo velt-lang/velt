@@ -30,37 +30,52 @@ enum Cause {
     Error { message: String, at: Span },
 }
 
+/// A `catch` clause of the program's own code.
+#[derive(Clone)]
+pub(crate) struct OwnCatch {
+    at: Span,
+    srcs: Vec<ThrowSrc>,
+    /// The error of a call through `any` is among what it takes.
+    takes_any: bool,
+}
+
 impl Ctx<'_> {
-    /// The `catch` clauses among `checks` in the program's own code, not std's or a package's,
-    /// kept in a check that follows the errors of calls through `any`.
-    pub(super) fn note_catches(&mut self, checks: &[super::ThrowCheck]) {
-        if !self.any_calls_flagged() {
+    /// Keeps `check` if it is a `catch` clause's in the program's own code, not std's or a
+    /// package's, in a check that follows the errors of calls through `any`. `takes`: what the
+    /// clause takes, as inference has it.
+    pub(super) fn note_catch(&mut self, check: &super::ThrowCheck, takes: Option<TyId>) {
+        let at = check.span;
+        if at == Span::DUMMY || !self.catch_spans.contains(&at) || !self.any_calls_flagged() {
             return;
         }
-        let own = |s: Span| {
-            let m = self.modules.iter().find(|m| m.file == s.file);
-            s != Span::DUMMY && m.is_some_and(|m| !m.is_std && !m.is_dependency)
-        };
-        let catches = (checks.iter()).filter(|c| self.catch_spans.contains(&c.span) && own(c.span));
-        self.own_catches = catches.cloned().collect();
-        self.own_catches.sort_by_key(|c| (c.span.file, c.span.lo));
+        let module = self.modules.iter().find(|m| m.file == at.file);
+        if module.is_none_or(|m| m.is_std || m.is_dependency) {
+            return;
+        }
+        let any = self.any_type();
+        let takes_any = takes
+            .zip(any)
+            .is_some_and(|(t, any)| t == any || self.error_members(t).contains(&any));
+        self.own_catches.push(OwnCatch {
+            at,
+            srcs: check.srcs.clone(),
+            takes_any,
+        });
     }
 
     /// In a check about to be given up for following the errors of calls through `any`: the
     /// first `catch` of the program's own code that takes one, with what stood in the way.
     pub(crate) fn missed_catch(&mut self) -> Option<MissedCatch> {
-        let any = self.any_type()?;
         let (cause, stop) = self.any_calls_cause()?;
-        let catches = std::mem::take(&mut self.own_catches);
+        let mut catches = std::mem::take(&mut self.own_catches);
+        catches.sort_by_key(|c| (c.at.file, c.at.lo));
         // The functions found not to lead to `stop`, for all the `catch` clauses together.
         let mut seen = FxHashSet::default();
         let catch = catches.into_iter().find(|c| {
-            let t = super::srcs_now(self, &c.srcs);
-            t.is_some_and(|t| t == any || self.error_members(t).contains(&any))
-                || stop.is_some_and(|d| self.comes_from(&c.srcs, d, &mut seen))
+            c.takes_any || stop.is_some_and(|d| self.comes_from(&c.srcs, d, &mut seen))
         })?;
         Some(MissedCatch {
-            catch: catch.span,
+            catch: catch.at,
             cause,
         })
     }
@@ -126,7 +141,7 @@ impl MissedCatch {
             Cause::Error { message, at } => d
                 .with_label(*at, message.clone())
                 .with_note(ends)
-                .with_note("with such errors followed, the caught value is an `any` and the code marked above does not compile: write it so that it does for an `any` (`e as MyError`)"),
+                .with_note("a check that follows such errors reports the error marked above, so they are left out: change that code so that it compiles with them (a caught value is an `any` then: `e as MyError`)"),
         }
     }
 }

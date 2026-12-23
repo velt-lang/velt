@@ -89,7 +89,7 @@ pub(super) fn check_all(cx: &mut Ctx, fns: &[DefId], groups: &Groups) {
         super::conventions::check_group(cx, g);
     }
     let mut checks = std::mem::take(&mut cx.throw_checks);
-    cx.note_catches(&checks);
+    cx.own_catches.clear();
     checks.append(&mut cx.object_impls.throw_checks);
     for c in checks {
         observed(cx, &c, &mut late);
@@ -584,6 +584,7 @@ fn observed(cx: &mut Ctx, c: &ThrowCheck, late: &mut LateWalks) {
         let plain_obs = obs.map(|t| cx.plain_type(t));
         obs = cx.canon_error(plain_obs);
     }
+    cx.note_catch(c, fin);
     let ok = if c.exact {
         fin == obs
     } else {

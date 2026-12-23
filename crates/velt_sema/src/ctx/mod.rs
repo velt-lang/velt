@@ -412,7 +412,7 @@ pub(crate) struct Ctx<'m> {
     pub any_calls_off_at: Option<(Span, TyId)>,
     /// The `catch` clauses of the program's own code, in a check that follows the errors of calls
     /// through `any` (`throws::any_missed`).
-    pub own_catches: Vec<crate::throws::ThrowCheck>,
+    pub own_catches: Vec<crate::throws::any_missed::OwnCatch>,
     /// Where the `catch` clauses checked are, but for std's.
     pub catch_spans: FxHashSet<Span>,
     /// The function types a program's module writes with `throws` (`throws::fn_types`).
