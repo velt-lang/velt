@@ -103,12 +103,12 @@ Options:
   --fast               Goldens in debug mode only, no smoke test
   --golden-modes <m>   debug or release (default: both, or debug with --fast)
   --no-smoke           Skip the smoke test (it runs only with --full, on Linux and macOS)
-  --pack <file>        (--part golden, wasm, identity) Build what those goldens run and pack it
-                       into a tar instead of running them; the path is relative to the
+  --pack <file>        (--part nextest; golden, wasm, identity) Build what those run and pack it
+                       into a file instead of running them; the path is relative to the
                        repository root
-  --archive <file>     (--part golden, wasm, identity) Run those goldens from a `--pack` tar,
+  --archive <file>     (--part nextest; golden, wasm, identity) Run those from a `--pack` file,
                        unpacked into a checkout at the same path, without building
-                       (VELT_GOLDEN_SHARD=<i>/<n>, VELT_WASM_SHARD=<i>/<n>: one of n shards)
+                       (VELT_TEST_SHARD, VELT_GOLDEN_SHARD, VELT_WASM_SHARD=<i>/<n>: one of n shards)
   --dry-run            Print the commands without running them
   --github             (affected) Write the plan to $GITHUB_OUTPUT and $GITHUB_STEP_SUMMARY
   --times <n>          (repeat) Runs per file (default 20, or VELT_REPEAT_TIMES)
@@ -210,9 +210,9 @@ fn run() -> Result<(), String> {
             print!("{}", plan.describe());
             let part = args.part.as_deref().unwrap_or("all");
             let parts = Parts::parse(part)?;
-            if (args.pack.is_some() || args.archive.is_some()) && !parts.only_goldens() {
+            if (args.pack.is_some() || args.archive.is_some()) && !parts.packable() {
                 return Err(
-                    "--pack and --archive take only the parts golden, wasm and identity".into(),
+                    "--pack and --archive take nextest, or golden, wasm and identity".into(),
                 );
             }
             if args.pack.is_some() && args.archive.is_some() {
