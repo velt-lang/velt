@@ -5,96 +5,193 @@
 //! to be the same (#5935).
 //!
 //! Where the types are written without errors, as in TypeScript, the generators of a slot share
-//! one `E`, what any of them throws ([`share`]): each counts the others' errors among its own.
+//! one `E`, what any of them throws ([`share`]): each counts the others' errors beside its own.
 //! An abstract method's `Generator<T>` takes the errors of what implements it, as such a type
-//! takes those of any generator stored there (`generator_sites`). What is written differently
-//! is reported ([`check`]).
+//! takes those of any generator stored there (`generator_sites`). A generator whose `E` is
+//! fixed, written or by an interface it implements, takes none. What differs then is reported
+//! where the program reads an override's result through a base class ([`check`]).
+//!
+//! An error type is said in the type parameters of the class whose method it is given to; one
+//! that mentions a parameter that class hasn't is left out, and so differs.
 
+use rustc_hash::FxHashSet;
 use velt_common::Diagnostic;
 
 use super::groups::Groups;
-use super::infer::member_final;
+use super::infer::{own_final, srcs_final};
+use super::slot_reads::read_as_base;
 use crate::ctx::Ctx;
-use crate::defs::{DeclaredThrows, ThrowSrc};
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind, LocalDef, LocalId, Stmt, StmtKind, TyId};
-use crate::ownership::local_closures::walk;
+use crate::defs::ThrowSrc;
+use crate::hir::{DefId, TyId};
 
-/// Generator `over` (result `ret`) overrides `base` (result `want`), whose type parameters are
-/// `args` in its class: gives them one error type, and returns `ret` to compare with `want`.
+/// The result `ret` of `over` to compare with `want`, that of `base`, which it overrides.
 ///
 /// A generator's signature keeps its result with `E = never` and a written `E` as its `throws`
-/// (`generator_sig`), so against a method that is none it is the result as written.
-pub(crate) fn share(
+/// (`generator_sig`): against a method that is none it is the result as written, or, with no
+/// error type written, whatever that method's says ([`share`], [`check`]).
+pub(crate) fn compared_result(
     cx: &mut Ctx,
     (over, ret): (DefId, TyId),
     (base, want): (DefId, TyId),
-    args: &[TyId],
 ) -> TyId {
-    let (o, b) = (cx.fn_info(over), cx.fn_info(base));
-    if !o.is_generator {
+    if !cx.fn_info(over).is_generator || cx.fn_info(base).is_generator {
         return ret;
     }
-    let (written, span) = (o.declared_throws, o.name_span);
-    if !b.is_generator {
-        let e = match written {
-            Some(t) => t.ty,
-            None => {
+    let e = match cx.fn_info(over).declared_throws {
+        Some(t) => t.ty,
+        None => cx
+            .generator_result_kind(want)
+            .and_then(|(_, a, _)| a.get(1).copied()),
+    };
+    cx.with_generator_error(ret, e.unwrap_or(cx.ty.never))
+}
+
+/// Gives the generators that share a slot of the classes from `from` on each other's errors
+/// (`Ctx::slot_errors`), once it is known which of them implement an interface method.
+pub(crate) fn share(cx: &mut Ctx, from: u32) {
+    let fixed: FxHashSet<DefId> = cx.iface_generators.iter().map(|(d, _)| *d).collect();
+    for i in from..cx.info.len() as u32 {
+        let d = DefId(i);
+        let Some(base) = cx.adt(d).and_then(|a| a.base).and_then(|b| cx.class_of(b)) else {
+            continue;
+        };
+        let (own, inherited) = (cx.vtable_entries(d), cx.vtable_entries(base.0));
+        for (over, base) in own.into_iter().zip(inherited) {
+            let (Some(over), Some(base)) = (over, base) else {
+                continue;
+            };
+            if over != base && generator(cx, over) && !fixed.contains(&over) {
+                share_pair(cx, base, over, fixed.contains(&base));
+            }
+        }
+    }
+}
+
+fn generator(cx: &Ctx, d: DefId) -> bool {
+    cx.try_fn(d).is_some_and(|f| f.is_generator)
+}
+
+/// [`share`] for generator `over` and the method `base` it overrides, whose `E` is `fixed` by
+/// an interface or not.
+fn share_pair(cx: &mut Ctx, base: DefId, over: DefId, fixed: bool) {
+    let Some(args) = base_args(cx, over, base) else {
+        return;
+    };
+    let span = |cx: &Ctx, d: DefId| cx.fn_info(d).name_span;
+    let written = |cx: &Ctx, d: DefId| cx.fn_info(d).declared_throws;
+    let (over_span, base_span) = (span(cx, over), span(cx, base));
+    let give = |cx: &mut Ctx, to: DefId, src: ThrowSrc| {
+        cx.slot_errors.entry(to).or_default().push(src);
+    };
+    if written(cx, over).is_none() {
+        // What `base` says or is written to throw, in the terms of `over`'s class.
+        let says = match (generator(cx, base), written(cx, base)) {
+            (true, None) => None,
+            (true, Some(t)) => t.ty,
+            (false, _) => {
+                let ret = cx.fn_info(base).ret;
                 let e = cx
-                    .generator_result_kind(want)
+                    .generator_result_kind(ret)
                     .and_then(|(_, a, _)| a.get(1).copied());
-                let e = cx.canon_error(e);
-                let src = e.map(|e| ThrowSrc::Direct(e, span));
-                cx.fn_info_mut(over).throw_srcs.extend(src);
-                e
+                cx.canon_error(e)
             }
         };
-        return cx.with_generator_error(ret, e.unwrap_or(cx.ty.never));
-    }
-    // A finished unit's generator is final: `check` compares the two.
-    if cx.is_frozen(base) {
-        return ret;
-    }
-    match (written, b.declared_throws) {
-        (Some(_), Some(_)) => {}
-        (None, Some(t)) => {
-            let ty = t.ty.map(|t| cx.subst(t, args));
-            cx.fn_info_mut(over).declared_throws = Some(DeclaredThrows { ty, ..t });
-        }
-        (Some(t), None) => {
-            let src = t.ty.map(|e| ThrowSrc::Direct(e, span));
-            cx.fn_info_mut(base).throw_srcs.extend(src);
-        }
-        (None, None) => {
-            // `over`'s type parameters as `base` has them, where it does.
-            let n = cx.fn_info(over).generics.len() as u32;
-            let back = (0..n)
-                .map(|k| {
-                    let p = cx.ty.param(k);
-                    let at = args.iter().position(|a| *a == p);
-                    at.map_or(cx.ty.never, |i| cx.ty.param(i as u32))
-                })
-                .collect();
-            let base_span = cx.fn_info(base).name_span;
-            let src = ThrowSrc::Call(base, args.to_vec(), span);
-            cx.fn_info_mut(over).throw_srcs.push(src);
-            let src = ThrowSrc::Call(over, back, base_span);
-            cx.fn_info_mut(base).throw_srcs.push(src);
+        if let Some(e) = says {
+            let e = cx.subst(e, &args);
+            give(cx, over, ThrowSrc::Direct(e, over_span));
         }
     }
-    ret
+    // A finished unit's generator is final.
+    if !generator(cx, base) || written(cx, base).is_some() || fixed || cx.is_frozen(base) {
+        return;
+    }
+    match written(cx, over) {
+        Some(t) => {
+            if let Some(e) = t.ty.and_then(|e| in_base_terms(cx, over, e, &args)) {
+                give(cx, base, ThrowSrc::Direct(e, base_span));
+            }
+        }
+        None => {
+            give(cx, over, ThrowSrc::Call(base, args.clone(), over_span));
+            let back = params_back(cx, over, &args);
+            give(cx, base, ThrowSrc::Call(over, back, base_span));
+        }
+    }
+}
+
+/// The type arguments of the class of `base`, a method that `over` overrides, in the terms of
+/// `over`'s class.
+fn base_args(cx: &mut Ctx, over: DefId, base: DefId) -> Option<Vec<TyId>> {
+    let (of, owner) = (cx.fn_info(over).owner?, cx.fn_info(base).owner?);
+    let mut cur = cx.adt(of)?.base;
+    while let Some((d, args)) = cur.and_then(|c| cx.class_of(c)) {
+        if d == owner {
+            return Some(args);
+        }
+        cur = cur.and_then(|c| cx.base_of(c));
+    }
+    None
+}
+
+/// The type parameters of `over`'s class in the terms of the class it extends at `args`:
+/// `never` for one that class hasn't.
+fn params_back(cx: &mut Ctx, over: DefId, args: &[TyId]) -> Vec<TyId> {
+    let n = cx.fn_info(over).generics.len() as u32;
+    (0..n)
+        .map(|k| {
+            let p = cx.ty.param(k);
+            let at = args.iter().position(|a| *a == p);
+            at.map_or(cx.ty.never, |i| cx.ty.param(i as u32))
+        })
+        .collect()
+}
+
+/// Error type `e` of `over` in the terms of the class it extends at `args`; `None` when it
+/// can't be said there.
+fn in_base_terms(cx: &mut Ctx, over: DefId, e: TyId, args: &[TyId]) -> Option<TyId> {
+    let back = params_back(cx, over, args);
+    let members = cx.error_members(e);
+    if members.into_iter().any(|m| unsayable(cx, over, m, &back)) {
+        return None;
+    }
+    let e = cx.subst(e, &back);
+    cx.canon_error(Some(e))
+}
+
+/// Does error `m` of generator `g` mention a type parameter that has no type in `targs`
+/// ([`params_back`])? No program calls a generator there: only [`share`] makes such sources.
+pub(super) fn unsayable(cx: &Ctx, g: DefId, m: TyId, targs: &[TyId]) -> bool {
+    if !targs.contains(&cx.ty.never) || !generator(cx, g) {
+        return false;
+    }
+    let mut params = vec![];
+    crate::types::collect_params(&cx.ty, m, &mut params);
+    (params.iter()).any(|&k| targs.get(k as usize) == Some(&cx.ty.never))
+}
+
+/// Error type `t` of `g` without what can't be said at `targs` ([`unsayable`]).
+pub(super) fn sayable(cx: &mut Ctx, g: DefId, t: Option<TyId>, targs: &[TyId]) -> Option<TyId> {
+    let e = t?;
+    let members = cx.error_members(e);
+    if !members.iter().any(|&m| unsayable(cx, g, m, targs)) {
+        return t;
+    }
+    let kept: Vec<TyId> = (members.into_iter())
+        .filter(|&m| !unsayable(cx, g, m, targs))
+        .collect();
+    cx.error_union(&kept)
 }
 
 /// Reports each override of a slot whose generator throws other errors than the method it
-/// overrides gives. `solved` writes the solved error-set variables into an error type.
+/// overrides gives, where the program reads its result as that method's. `solved` writes the
+/// solved error-set variables into an error type.
 pub(super) fn check(
     cx: &mut Ctx,
     groups: &Groups,
     solved: impl Fn(&mut Ctx, Option<TyId>) -> Option<TyId>,
 ) {
     for &(slot, base, over) in &groups.overrides {
-        let generator = |d: DefId| cx.try_fn(d).is_some_and(|f| f.is_generator);
-        let made = generator(over);
-        if !generator(base) && !made {
+        if !generator(cx, base) && !generator(cx, over) {
             continue;
         }
         // Refused for its signature already (`collect::classes`).
@@ -107,12 +204,16 @@ pub(super) fn check(
         let (Some(b), Some(o)) = (value_errors(cx, base), value_errors(cx, over)) else {
             continue;
         };
-        let b = b.and_then(|t| in_class_of(cx, over, base, t));
-        let (b, o) = (solved(cx, b), solved(cx, o));
-        if b == o || (made && seed(cx, base, (b, o))) || subclass(cx, (b, o)) {
+        let Some(args) = base_args(cx, over, base) else {
+            continue;
+        };
+        let said = b.map(|t| cx.subst(t, &args));
+        let said = cx.canon_error(said);
+        let (b, o) = (solved(cx, said), solved(cx, o));
+        if b == o || subclass(cx, (b, o)) || !read_as_base(cx, slot, over) {
             continue;
         }
-        if read_as_base(cx, slot, over) {
+        if !seed(cx, (base, b), (over, o), &args) {
             report(cx, (base, b), (over, o));
         }
     }
@@ -134,83 +235,21 @@ fn subclass(cx: &mut Ctx, (b, o): (Option<TyId>, Option<TyId>)) -> bool {
     false
 }
 
-/// Does the program call vtable slot `slot` on a value typed as a base class of the class of
-/// `over`, which may be an `over`'s? Without such a call nothing reads its result as the overridden method's.
-fn read_as_base(cx: &Ctx, slot: u32, over: DefId) -> bool {
-    let mut bases = vec![];
-    let mut cur = (cx.fn_info(over).owner.and_then(|d| cx.adt(d))).and_then(|a| a.base);
-    while let Some((d, _)) = cur.and_then(|t| cx.class_of(t)) {
-        bases.push(d);
-        cur = cx.adt(d).and_then(|a| a.base);
-    }
-    let mut calls = Calls {
-        cx,
-        slot,
-        bases,
-        locals: &[],
-        exact: vec![],
-        found: false,
-    };
-    for def in cx.defs.iter() {
-        let Some(Def::Fn(f)) = def else { continue };
-        calls.locals = &f.body.locals;
-        calls.exact.clear();
-        walk::block(&f.body.block, &mut calls);
-    }
-    calls.found
-}
-
-/// Finds the calls of vtable slot `slot` on a value of one of the classes `bases` that may be
-/// of a subclass.
-struct Calls<'a, 'c> {
-    cx: &'a Ctx<'c>,
-    slot: u32,
-    bases: Vec<DefId>,
-    locals: &'a [LocalDef],
-    /// The body's constants that hold a `new C(…)`: of class `C` itself.
-    exact: Vec<LocalId>,
-    found: bool,
-}
-
-impl walk::Visit for Calls<'_, '_> {
-    fn stmt(&mut self, s: &Stmt) {
-        if let StmtKind::Let { local, init } = &s.kind {
-            let new = (init.as_ref()).is_some_and(|e| matches!(e.kind, ExprKind::New { .. }));
-            let kept = self.locals.get(local.0 as usize);
-            if new && kept.is_some_and(|l| !l.mutable) {
-                self.exact.push(*local);
-            }
-        }
-    }
-
-    fn expr(&mut self, e: &Expr) {
-        let ExprKind::Call { callee, args } = &e.kind else {
-            return;
-        };
-        if !matches!(callee, Callee::Virtual { slot } if *slot == self.slot) {
-            return;
-        }
-        let Some(on) = args.first() else { return };
-        let exact = match &on.kind {
-            ExprKind::New { .. } => true,
-            ExprKind::Local(l, _) => self.exact.contains(l),
-            _ => false,
-        };
-        // A receiver that is no class (a type parameter's value) may be of any.
-        let class = self.cx.class_of(on.ty);
-        self.found |= !exact && class.is_none_or(|(d, _)| self.bases.contains(&d));
-    }
-}
-
 /// Method `base`, no generator, gives a `Generator<T>` written without an error type: it takes
-/// the errors `o` of the override beside its own `b`, and the program is checked again. False
-/// when it can't.
-fn seed(cx: &mut Ctx, base: DefId, (b, o): (Option<TyId>, Option<TyId>)) -> bool {
-    if cx.fn_info(base).is_generator || cx.error_outside(b, o).is_none() {
+/// the errors `o` of the override `over` beside its own `b`, and the program is checked again.
+/// False when it can't.
+fn seed(
+    cx: &mut Ctx,
+    (base, b): (DefId, Option<TyId>),
+    (over, o): (DefId, Option<TyId>),
+    args: &[TyId],
+) -> bool {
+    if generator(cx, base) || !generator(cx, over) || cx.error_outside(b, o).is_none() {
         return false;
     }
     let f = cx.fn_info(base);
     let site = f.ret_span.and_then(|s| cx.site_in(s, f.ret));
+    let o = o.and_then(|e| in_base_terms(cx, over, e, args));
     match (site, o) {
         (Some(site), Some(o)) => cx.seed_site_with(site, o),
         _ => false,
@@ -218,34 +257,30 @@ fn seed(cx: &mut Ctx, base: DefId, (b, o): (Option<TyId>, Option<TyId>)) -> bool
 }
 
 /// What the values of the generator or iterator method `d` returns throw (`Some(None)`:
-/// nothing); `None` when it returns neither.
+/// nothing), in its class's terms; `None` when it returns neither.
 fn value_errors(cx: &mut Ctx, d: DefId) -> Option<Option<TyId>> {
     let f = cx.fn_info(d);
-    let (generator, ret) = (f.is_generator, f.ret);
+    let (generator, declared, ret) = (f.is_generator, f.declared_throws, f.ret);
     if generator {
-        return Some(member_final(cx, d));
+        return Some(match declared {
+            Some(t) => cx.canon_error(t.ty),
+            None => own_final(cx, d),
+        });
     }
     let (_, args, _) = cx.generator_result_kind(ret)?;
     let e = args.get(1).copied();
     Some(cx.canon_error(e))
 }
 
-/// Error type `t` of method `base`, which may mention its class's type parameters, as the class
-/// of its override `over` has it.
-fn in_class_of(cx: &mut Ctx, over: DefId, base: DefId, t: TyId) -> Option<TyId> {
-    if !cx.mentions_params(t) {
-        return Some(t);
+/// What generator `d` throws itself, without what it shares; `e` when it is written.
+fn unshared(cx: &mut Ctx, d: DefId, e: Option<TyId>) -> Option<TyId> {
+    let shared = cx.slot_errors.get(&d).map_or(0, Vec::len);
+    if shared == 0 || cx.fn_info(d).declared_throws.is_some() {
+        return e;
     }
-    let (of, owner) = (cx.fn_info(over).owner?, cx.fn_info(base).owner?);
-    let mut cur = cx.adt(of)?.base;
-    while let Some((d, args)) = cur.and_then(|c| cx.class_of(c)) {
-        if d == owner {
-            let t = cx.subst(t, &args);
-            return cx.canon_error(Some(t));
-        }
-        cur = cur.and_then(|c| cx.base_of(c));
-    }
-    Some(t)
+    let mut srcs = cx.fn_info(d).throw_srcs.clone();
+    srcs.truncate(srcs.len().saturating_sub(shared));
+    srcs_final(cx, &srcs)
 }
 
 fn report(cx: &mut Ctx, (base, b): (DefId, Option<TyId>), (over, o): (DefId, Option<TyId>)) {
@@ -253,6 +288,7 @@ fn report(cx: &mut Ctx, (base, b): (DefId, Option<TyId>), (over, o): (DefId, Opt
         let n = &cx.fn_info(d).name;
         n.rsplit("::").next().unwrap_or(n).to_string()
     };
+    let o = unshared(cx, over, o);
     let params = cx.fn_info(over).generics.names.clone();
     let throws = |cx: &Ctx, e: Option<TyId>| match e {
         Some(e) => format!("throws `{}`", cx.display_in(e, &params)),

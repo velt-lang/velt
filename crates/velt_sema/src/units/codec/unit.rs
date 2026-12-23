@@ -132,6 +132,8 @@ unit_fields! {
         gpu,
         // Read only by the check of the constructor that made the closure, in the same unit.
         this_free_closures,
+        // Read only by the check of the bodies of the same unit's generators.
+        slot_errors,
         // Found again over every function by each check's `ownership::exclusive` pass.
         runs_code, reaches_writes, hooked_classes,
     ],

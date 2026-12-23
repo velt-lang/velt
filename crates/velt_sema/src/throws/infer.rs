@@ -350,6 +350,9 @@ impl Guarded {
                 ThrowSrc::Call(g, targs, _) if self.ranges.contains_key(g) => {
                     let callee = self.members.get(g).cloned().unwrap_or_default();
                     for (m, need) in callee {
+                        if super::slot_generators::unsayable(cx, *g, m, targs) {
+                            continue;
+                        }
                         let Some(bits) = crate::inst_sites::carry_guard(cx, need, targs, site)
                         else {
                             continue;
@@ -463,7 +466,11 @@ fn src_final_in(cx: &mut Ctx, s: &ThrowSrc, visited: &mut InitsSeen) -> Option<T
         }
         // A finished unit's function as the app's passes raised it (`units::raised`).
         ThrowSrc::Call(g, targs, _) => {
-            (cx.try_fn(*g).and_then(|_| cx.fn_throws(*g)), targs.clone())
+            let t = cx.try_fn(*g).and_then(|_| cx.fn_throws(*g));
+            (
+                super::slot_generators::sayable(cx, *g, t, targs),
+                targs.clone(),
+            )
         }
         ThrowSrc::Slot {
             iface, slot, args, ..

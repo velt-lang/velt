@@ -53,3 +53,58 @@ function read(w: Written, b: Base, p: Pair<string, string>): void {
 }
 read(new Other(), new Over(), new Two("a", "b"));
 read(new More(), new Base(), new Pair("a", "b"));
+// Through an interface the base class implements: by a value, a bound and a dynamic value.
+interface Source {
+  all(): Generator<string>;
+}
+class Quiet implements Source {
+  *all(): Generator<string> {
+    yield "quiet";
+  }
+}
+class Loud extends Quiet {
+  override *all(): Generator<string> {
+    throw new Error("loud");
+  }
+}
+function run(s: Source): void {
+  for (const x of s.all()) console.log(x);
+}
+run(new Loud());
+interface Bound {
+  each(): Generator<string>;
+}
+class Still implements Bound {
+  *each(): Generator<string> {
+    yield "still";
+  }
+}
+class Noisy extends Still {
+  override *each(): Generator<string> {
+    throw new Error("noisy");
+  }
+}
+function first<T extends Bound>(x: T): void {
+  console.log(x.each().next());
+}
+first(new Noisy());
+class Bad<T> extends Error {
+  constructor(public v: T) {
+    super("bad");
+  }
+}
+class Plain {
+  *one(): Generator<string> {
+    yield "one";
+  }
+}
+class With<S> extends Plain {
+  constructor(public s: S) {
+    super();
+  }
+  override *one(): Generator<string> {
+    throw new Bad<S>(this.s);
+  }
+}
+const plain: Plain = new With(3);
+console.log(plain.one().next());

@@ -162,6 +162,7 @@ fn collect_items(cx: &mut Ctx, items: &ItemDefs, from: Added) {
     comparable::extension_impls(cx, from.extensions);
     iterable::extension_impls(cx, from.extensions);
     operators::check(cx, from);
+    crate::throws::slot_generators::share(cx, from.defs);
 }
 
 /// Collect std modules `ms`, added to the check once its bodies are being reached
