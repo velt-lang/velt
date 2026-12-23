@@ -1,12 +1,14 @@
-//! The VIR types of the types that need no lookup: most of what `Cx::ty` is asked for, read
-//! from the type table in place, without a copy of the kind.
+//! The VIR types of the HIR types with nothing in them: numbers, `boolean`, `string`, `void` and
+//! literals. They are most of what lowering asks the type of (`Cx::ty`), and are told from the
+//! kind in place, without a copy of it.
 
 use velt_sema::hir::{FloatTy, IntTy, TyKind};
 
 use crate::vir::{Ty, STR_AGG};
 
-/// The VIR type of a type of kind `k`, when the kind alone says it.
-pub(super) fn plain_ty(k: &TyKind) -> Option<Ty> {
+/// The VIR type of `k`, `None` when it isn't one of these.
+#[inline]
+pub(super) fn scalar_ty(k: &TyKind) -> Option<Ty> {
     Some(match k {
         TyKind::Int(i) => int_ty(*i),
         TyKind::Float(FloatTy::F32) => Ty::F32,
@@ -15,11 +17,6 @@ pub(super) fn plain_ty(k: &TyKind) -> Option<Ty> {
         TyKind::Float(FloatTy::F16 | FloatTy::BF16) => Ty::U16,
         TyKind::Bool => Ty::Bool,
         TyKind::Str => Ty::Agg(STR_AGG),
-        // The address of a symbol record (rt_abi.md "Symbols"), never null.
-        TyKind::Symbol => Ty::Ptr,
-        // A C pointer (#3094), never `NULL`: `Ptr<T> | null` is the same word, 0 for `null`.
-        TyKind::Ptr(_) => Ty::Ptr,
-        TyKind::Simd(_) => Ty::V128,
         // Literal types are zero-sized: the type is the value.
         TyKind::Unit | TyKind::Never | TyKind::Literal(_) => Ty::Unit,
         _ => return None,

@@ -221,12 +221,12 @@ impl FnLower<'_, '_> {
             _ => {}
         }
         let Some(lits) = self.key_literals(key) else {
-            return AnyKey::Other;
+            return self.any_union_key(key, kty);
         };
         let strs = lits.iter().all(|(_, l)| matches!(l, LitValue::Str(_)));
         let nums = lits.iter().all(|(_, l)| num_lit(l).is_some());
         if !strs && !nums {
-            return AnyKey::Other;
+            return self.any_union_key(key, kty);
         }
         let slot = Place::local(self.temp(if strs { Ty::Ptr } else { Ty::F64 }));
         let join = self.new_block();
@@ -246,6 +246,54 @@ impl FnLower<'_, '_> {
             true => AnyKey::Str(Operand::Copy(slot)),
             false => AnyKey::Num(Operand::Copy(slot)),
         }
+    }
+}
+
+impl FnLower<'_, '_> {
+    /// The key `key` of the union type `kty` (`k as keyof T`, of an `any` a
+    /// `string | number | symbol`): the name of the member it holds. A symbol stops the program
+    /// where it is one: the access has no member to name (module docs).
+    fn any_union_key(&mut self, key: &hir::Expr, kty: TyId) -> AnyKey {
+        if !self.cx.is_union(kty) {
+            return AnyKey::Other;
+        }
+        let members: Vec<TyId> = (0..self.union_len(kty))
+            .map(|k| self.cx.variant_tys(kty, k)[0])
+            .collect();
+        let named = |lw: &Self, m: TyId| {
+            use TyKind as T;
+            matches!(lw.cx.kind(m), T::Str | T::Float(_) | T::Int(_))
+                || matches!(lw.cx.kind(m), T::Literal(LitValue::Str(_)))
+                || matches!(lw.cx.kind(m), T::Literal(l) if num_lit(&l).is_some())
+        };
+        let symbol = |lw: &Self, m: TyId| matches!(lw.cx.kind(m), TyKind::Symbol);
+        if !members.iter().all(|&m| named(self, m) || symbol(self, m)) {
+            return AnyKey::Other;
+        }
+        let str_ = self.cx.intern(TyKind::Str);
+        if members.iter().any(|&m| symbol(self, m)) {
+            let kp = self.place_expr(key);
+            let tag = Operand::Copy(super::operand::proj(&kp, vir::Proj::Field(0)));
+            let tag = self.rvalue_temp(Ty::U32, Rvalue::Use(tag));
+            for (k, &m) in members.iter().enumerate() {
+                if !symbol(self, m) {
+                    continue;
+                }
+                let at = super::cint(k as i128, Ty::U32);
+                let is = Rvalue::Binary(vir::BinOp::Eq, tag.clone(), at);
+                let is = self.rvalue_temp(Ty::Bool, is);
+                let (stop, next) = (self.new_block(), self.new_block());
+                self.branch(is, stop, next);
+                self.switch_to(stop);
+                self.panic_msg(KEY_OTHER);
+                self.terminate(Terminator::Unreachable);
+                self.switch_to(next);
+            }
+        }
+        let text = self.key_as(key, str_);
+        let kv = self.expr(&text);
+        let kp = self.place_of(kv, str_);
+        AnyKey::Str(self.addr(kp))
     }
 }
 

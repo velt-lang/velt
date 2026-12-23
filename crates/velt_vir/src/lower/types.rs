@@ -19,7 +19,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::hir::{self, AdtKind, DefId, Nothing, TyId, TyKind};
 
-use super::plain_ty::plain_ty;
+use super::scalar_ty::scalar_ty;
 use super::{ice, Cx};
 use crate::vir::Ty;
 
@@ -472,10 +472,15 @@ impl<'h> Cx<'h> {
     /// an option of such a type to `Bool`.
     pub(super) fn ty(&mut self, t: TyId) -> Ty {
         let t = self.ph_rep(t);
-        if let Some(plain) = plain_ty(self.raw_kind(t)) {
-            return plain;
+        if let Some(ty) = scalar_ty(self.raw_kind(t)) {
+            return ty;
         }
         match self.kind(t) {
+            // The address of a symbol record (rt_abi.md "Symbols"), never null.
+            TyKind::Symbol => Ty::Ptr,
+            // A C pointer (#3094), never `NULL`: `Ptr<T> | null` is the same word, 0 for `null`.
+            TyKind::Ptr(_) => Ty::Ptr,
+            TyKind::Simd(_) => Ty::V128,
             _ if self.boxed(t) => Ty::Ptr,
             TyKind::Adt(d, _) => match self.hir.def(d) {
                 hir::Def::Adt(a) if a.kind == AdtKind::Class => Ty::Ptr,
