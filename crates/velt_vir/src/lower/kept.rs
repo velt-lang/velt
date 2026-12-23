@@ -165,6 +165,8 @@ impl KeptLowering {
         cx.hir = unsafe { &*(program.as_ref() as *const hir::Program) };
         cx.std_fns = std::cell::OnceCell::new();
         cx.prelude_defs = std::cell::OnceCell::new();
+        // Keyed by this program's types and definitions.
+        cx.fn_views = None;
         cx.hook_externs = std::cell::OnceCell::new();
         drop(self.hir.replace(program));
         cx.locs = (opts.source_map).map(|sm| super::srcloc::LocMap::new(sm, opts.std_root));

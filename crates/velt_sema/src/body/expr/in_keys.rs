@@ -456,14 +456,27 @@ impl FnCx<'_, '_> {
             KeyKind::Converted => syn.call(syn.name("String"), vec![lhs.clone()]),
             _ => lhs.clone(),
         };
+        let test = self.record_in_call(key, rhs, syn.at);
+        self.expr(&test, None, Want::Move)
+    }
+
+    /// `key in r` of a record with string keys and the string `key`.
+    pub(super) fn record_in_call(
+        &mut self,
+        key: ast::Expr,
+        r: &ast::Expr,
+        span: Span,
+    ) -> ast::Expr {
+        if let Some(call) = self.record_trap_in(&key, r, span) {
+            return call;
+        }
         // A record made by `Object.create(null)` inherits nothing (`hir::Program::null_proto_records`).
-        let (key, r) = (ty::Str::of(key), ty::Record::of(rhs.clone()));
-        let test = match self.cx.objects.null_proto_records {
+        let (key, r) = (ty::Str::of(key), ty::Record::of(r.clone()));
+        match self.cx.objects.null_proto_records {
             true => hooks::record_in_maybe_null_proto(vec![], key, r),
             false => hooks::record_in(vec![], key, r),
-        };
-        let test = test.ast(syn.at);
-        self.expr(&test, None, Want::Move)
+        }
+        .ast(span)
     }
 }
 

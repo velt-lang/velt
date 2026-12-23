@@ -708,6 +708,14 @@ impl FnLower<'_, '_> {
         let (iv, it) = (self.expr(idx), self.vty(idx.ty));
         let p = self.elem_place_checked(arr, aty, iv.clone(), it);
         let vt = self.cx.ty(elem);
+        // Elements without a value (`[].shift()`, of a `never[]`): the length alone changes.
+        if vt == Ty::Unit {
+            let last = Self::arr_field(arr, 1);
+            let last =
+                self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Sub, last, cint(1, Ty::U64)));
+            self.assign(proj(arr, Proj::Field(1)), Rvalue::Use(last));
+            return unit();
+        }
         let res = self.copy_to_temp(Operand::Copy(p), vt);
         let iu = self.cast_to(iv, it, Ty::U64);
         let iu = self.rvalue_temp(Ty::U64, Rvalue::Use(iu));

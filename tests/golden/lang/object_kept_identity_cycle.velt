@@ -1,0 +1,35 @@
+// check: no leaks
+// Object types that hold each other through `| null`, one of numbers only at the end, kept and
+// compared: each is itself however often it is reached (#5602).
+type A = { an: number; b: B | null };
+type B = { bn: number; a: A | null; leaf: Leaf | null };
+type Leaf = { ln: number };
+
+let root: A | null = null;
+
+function made(): A {
+  const inner: A = { an: 2, b: { bn: 3, a: null, leaf: { ln: 4 } } };
+  return { an: 0, b: { bn: 1, a: inner, leaf: { ln: 5 } } };
+}
+
+const get = (): A => (root ??= made());
+
+function deepest(a: A): Leaf | null {
+  let at: A = a;
+  while (at.b !== null && at.b.a !== null) {
+    at = at.b.a;
+  }
+  return at.b === null ? null : at.b.leaf;
+}
+
+function main() {
+  const x = get();
+  const y = get();
+  console.log(x === y, x.b === y.b, x.b?.a === y.b?.a, x.b?.leaf === y.b?.leaf);
+  const xb = x.b;
+  const yb = y.b;
+  console.log(xb === yb, xb?.a === yb?.a, xb?.a?.b === yb?.a?.b);
+  console.log(deepest(x) === deepest(y), deepest(x) === x.b?.leaf);
+}
+
+main();

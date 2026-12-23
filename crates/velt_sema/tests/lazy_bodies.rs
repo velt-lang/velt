@@ -4,7 +4,7 @@
 
 mod common;
 
-use velt_sema::lazy_bodies::keep_lazy;
+use velt_sema::lazy_bodies::{keep_lazy, LazyBodies};
 use velt_syntax::ast;
 
 /// The probe's lazy module: re-exported by `velt/zzlazy`, which the program imports, so it is
@@ -130,4 +130,24 @@ export function generic(n: number): number { const id = <T>(x: T): T => x; retur
 export function empty(): void {}
 ";
     assert_eq!(kept_names(src), ["kept"]);
+}
+
+/// The bodies as a cache keeps them: each comes back where it was, whole, with what follows them
+/// left; bytes cut short anywhere are none.
+#[test]
+fn kept_bodies_come_back_from_their_bytes() {
+    let file = velt_common::FileId(1);
+    let mut module = velt_syntax::parse_file(file, IMPL).0;
+    let whole = velt_syntax::dump(&module);
+    let mut bytes = keep_lazy(&mut module, file).to_bytes();
+    assert_ne!(velt_syntax::dump(&module), whole);
+    let end = bytes.len();
+    for n in 0..end {
+        assert!(LazyBodies::from_bytes(bytes[..n].to_vec()).is_none(), "{n}");
+    }
+    bytes.extend_from_slice(b"rest");
+    let (back, all, at) = LazyBodies::from_bytes(bytes).expect("whole");
+    assert_eq!((back.len(), &all[at..]), (3, &b"rest"[..]));
+    back.put_back(&mut module, file);
+    assert_eq!(velt_syntax::dump(&module), whole);
 }
