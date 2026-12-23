@@ -241,6 +241,7 @@ impl FnCx<'_, '_> {
             type_args,
             fields: hs,
             converted: hir::Conversion::No,
+            spread: None,
         };
         Some(self.mk(kind, ty, span))
     }
