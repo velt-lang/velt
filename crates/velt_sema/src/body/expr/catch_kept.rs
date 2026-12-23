@@ -25,7 +25,8 @@
 //! The `catch` and the code after the `try` are checked with it, so a `catch` may take a call
 //! through `any`'s `TypeError` when the body only loses facts ([`only_lost`]).
 
-use crate::body::locals::{tested, NarrowState};
+use crate::body::cast_narrowed::tested;
+use crate::body::locals::NarrowState;
 use crate::body::FnCx;
 use crate::hir::LocalId;
 

@@ -11,12 +11,13 @@
 //! Otherwise they return an operand like JS: `a || b` is `a` when `a` is truthy, else `b`; `a &&
 //! b` is `b` when `a` is truthy, else `a`. The type is TypeScript's: the left side's (without
 //! `null` for `||`) joined with the right side's, a union when they differ. On a nullable object
-//! `a || b` is `a ?? b`, and `a && b` is `b` (as `B | null`) when `a` is not null, else `null`.
+//! `a || b` is `a ?? b`, and `a && b` is `b` when `a` is there, else the `null` or `undefined`
+//! that `a` is.
 
 use velt_common::Span;
 use velt_syntax::ast;
 
-use crate::body::narrow::Fact;
+use crate::body::narrow::{nothing_word, Fact};
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{
     self, BinOp, DefId, ExprKind as H, Intrinsic, LitValue, LogicOp, PatKind as P, TyId, TyKind,
@@ -406,11 +407,14 @@ impl FnCx<'_, '_> {
             return self.logic_op(is_and, l, r, span);
         }
         let l = renullable_object(self, l);
-        if !is_and && self.cx.ty.opt_payload(l.ty) == Some(self.cx.ty.never) {
-            // `r || x` with `r` always `null` / `undefined` (a variable holding a `void`
-            // result): `x`, after `r`. (`r && x` is `r`'s nothing, below.)
+        if self.cx.ty.core(l.ty) == Some(self.cx.ty.never) {
+            // `r` is always `null` or `undefined` (a variable holding a `void` result): `r || x`
+            // is `x`, after `r`, and `r && x` is `r`.
             let r = self.scoped(&facts, |s| s.expr(rhs, exp, Want::Move));
-            return self.after_effects(l, r);
+            return match is_and {
+                true => l,
+                false => self.after_effects(l, r),
+            };
         }
         let test = self.test_of(l.ty);
         if let Test::Option(p) = test {
@@ -418,7 +422,7 @@ impl FnCx<'_, '_> {
                 return if is_and {
                     // `a && b` is `b` or `a`'s nothing: `a` is only tested.
                     self.array_used_in_place(&l);
-                    self.and_value(l, rhs, &facts, span)
+                    self.and_value(l, rhs, exp, &facts, span)
                 } else {
                     self.nullish_checked(l, rhs, exp, span)
                 };
@@ -471,7 +475,13 @@ impl FnCx<'_, '_> {
         self.operand_value(is_and, l, r, exp, rhs, span)
     }
 
-    fn logic_op(&self, is_and: bool, l: hir::Expr, r: hir::Expr, span: Span) -> hir::Expr {
+    pub(super) fn logic_op(
+        &self,
+        is_and: bool,
+        l: hir::Expr,
+        r: hir::Expr,
+        span: Span,
+    ) -> hir::Expr {
         let op = if is_and { LogicOp::And } else { LogicOp::Or };
         let kind = H::Logical {
             op,
@@ -535,6 +545,7 @@ impl FnCx<'_, '_> {
         // The left side is the value only when truthy (`||`) / falsy (`&&`): a union with a falsy
         // literal member is then only some members (`s || "c"` with `s: "" | "a"` is `"a" | "c"`).
         let left = self.narrow_operand(left, !is_and);
+        let left = self.boolean_operand(left, !is_and, exp);
         let (left, r) = match exp {
             None if super::ops::untyped(rhs) => self.number_operand(left, r),
             // `n || d` with `d: number`: the integer literal type is that `number` too.
@@ -698,30 +709,30 @@ impl FnCx<'_, '_> {
         r
     }
 
-    /// `a && b` on a nullable object `a`: `b` (narrowed by `a`, as `B | null`) or `null`.
+    /// `a && b` on a nullable object `a`: `b` (narrowed by `a`), or the nothing `a` is. The type
+    /// is `b`'s with the nothings of `a`, so `null` and `undefined` stay apart.
     fn and_value(
         &mut self,
         s: hir::Expr,
         rhs: &ast::Expr,
+        exp: Option<TyId>,
         when_true: &[Fact],
         span: Span,
     ) -> hir::Expr {
-        let r = self.scoped(when_true, |f| f.expr(rhs, None, Want::Move));
-        if self.cx.ty.is_bottom(r.ty) {
+        // `a && null`: a `null` alone, whose type nothing else gives.
+        let hint = match nothing_word(rhs) {
+            Some("null") => Some(self.cx.ty.null_alone()),
+            Some(_) => None,
+            None => exp.filter(|e| self.cx.ty.core(*e).is_some()),
+        };
+        let r = self.scoped(when_true, |f| f.expr(rhs, hint, Want::Move));
+        if r.ty == self.cx.ty.error {
             return r;
         }
-        let (ty, body) = if r.ty == self.cx.ty.unit || self.cx.ty.opt_payload(r.ty).is_some() {
-            (r.ty, r)
-        } else {
-            let t = self.cx.ty.option(r.ty);
-            (t, self.mk(H::WrapSome(Box::new(r)), t, span))
-        };
-        let none_body = if ty == self.cx.ty.unit {
-            self.unit_expr(span)
-        } else {
-            self.mk(H::Lit(hir::Lit::Null), ty, span)
-        };
         let sty = s.ty;
+        let missing = (self.cx.ty.nothing_of(sty)).expect("ICE: nullable `&&` operand");
+        let ty = self.type_or_nothing(r.ty, missing);
+        let body = self.beside_nothing(r, ty);
         let payload = self
             .present_payload(sty)
             .expect("ICE: nullable `&&` operand");
@@ -731,40 +742,13 @@ impl FnCx<'_, '_> {
             guard: None,
             body,
         }];
-        if self.is_three_state(sty) {
-            // `null && b` is `null`, `undefined && b` is `undefined`.
-            let (ty, body) = (
-                arms[0].body.ty,
-                std::mem::replace(&mut arms[0].body, none_body),
-            );
-            let ty3 = match self.cx.ty.core(ty) {
-                Some(c) => self.cx.ty.option_of(c, crate::hir::Nothing::Both),
-                None => self.cx.ty.option_of(ty, crate::hir::Nothing::Both),
-            };
-            arms[0].body = self.coerce(body, ty3);
-            let null = self.nothing_value(crate::hir::Nothing::Null, ty3, span);
-            let undefined = self.nothing_value(crate::hir::Nothing::Undefined, ty3, span);
+        for n in missing.each() {
             arms.push(hir::Arm {
-                pat: self.one_nothing_pat(crate::hir::Nothing::Null, sty, span),
+                pat: self.one_nothing_pat(n, sty, span),
                 guard: None,
-                body: null,
+                body: self.nothing_beside(n, ty, span),
             });
-            arms.push(hir::Arm {
-                pat: self.pat(P::Wildcard, sty, span),
-                guard: None,
-                body: undefined,
-            });
-            let kind = H::Match {
-                scrutinee: Box::new(s),
-                arms,
-            };
-            return self.mk(kind, ty3, span);
         }
-        arms.push(hir::Arm {
-            pat: self.pat(P::None, sty, span),
-            guard: None,
-            body: none_body,
-        });
         let kind = H::Match {
             scrutinee: Box::new(s),
             arms,
