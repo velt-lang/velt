@@ -258,6 +258,7 @@ mod special {
                 alias_site: _,
                 ptr_site: _,
                 open_union: _,
+                keeps_enums: _,
                 ptr_refused,
                 ptr_refusals,
                 ptr_refused_types,

@@ -30,8 +30,8 @@ enum Source {
 }
 
 impl FnCx<'_, '_> {
-    /// `(inner as T)` with `T` a union of string literals (no `null`): `inner`, the written
-    /// type and `T`'s literals, when `inner` may be a `string`.
+    /// `(inner as T)` with `T` a union of string literals or a string enum (no `null`): `inner`,
+    /// the written type and `T`'s strings, when `inner` may be a `string`.
     fn string_as_literals<'e>(
         &mut self,
         e: &'e ast::Expr,
@@ -63,7 +63,11 @@ impl FnCx<'_, '_> {
         if self.cx.ty.core(target).is_some() {
             return None;
         }
-        let values = self.string_literals(target)?;
+        let values = match self.string_literals(target) {
+            Some(values) => values,
+            // A string enum's members too (`s as Kind`).
+            None => self.enum_strings(target)?,
+        };
         if matches!(source, Source::Path) && self.peek_ty(expr) != Some(self.cx.ty.str_) {
             return None;
         }
@@ -73,6 +77,9 @@ impl FnCx<'_, '_> {
     /// `s` for a `switch (s as Route)` discriminant of a `string` `s` (module docs): the cases
     /// compare the string, and one that matches no case goes to `default`, as in Node.
     pub(crate) fn switch_string_operand(&mut self, disc: &ast::Expr) -> Option<ast::Expr> {
+        if let Some(n) = self.number_as_enum(disc) {
+            return Some(n.clone());
+        }
         let (inner, _, _, source) = self.string_as_literals(disc)?;
         let string = match source {
             Source::Path => true,
@@ -142,7 +149,8 @@ impl FnCx<'_, '_> {
             return Err(recv);
         };
         let plain_key = key == self.cx.ty.str_;
-        if !plain_key && self.string_literals(key).is_none() {
+        let strings = |s: &mut Self| s.string_literals(key).or_else(|| s.enum_strings(key));
+        if !plain_key && strings(self).is_none() {
             return Err(recv);
         }
         let Some((first, rest)) = args.split_first() else {

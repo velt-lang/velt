@@ -300,6 +300,7 @@ impl FnCx<'_, '_> {
             _ => {
                 let facts = self.unique_symbol_facts(lhs, rhs);
                 return facts
+                    .or_else(|| self.enum_test_facts(lhs, rhs))
                     .or_else(|| self.local_eq_facts(lhs, rhs))
                     .unwrap_or_default();
             }
@@ -323,8 +324,9 @@ impl FnCx<'_, '_> {
             return (vec![], vec![]);
         };
         let numbers = self.number_lit_members(u, &lit).filter(|f| !f.is_empty());
+        let enums = self.enum_lit_members(u, &lit);
         let mut f = vec![];
-        let vs = match numbers {
+        let mut vs: Vec<u32> = match numbers {
             // `x === 1` on `f64 | u8`: either number member may hold the 1.
             Some(found) => found.into_iter().map(|(v, ..)| v).collect(),
             None => match self.lit_member_quiet(u, lit) {
@@ -337,9 +339,12 @@ impl FnCx<'_, '_> {
                     }
                     vec![v]
                 }
-                None => return (vec![], vec![]),
+                None if enums.is_empty() => return (vec![], vec![]),
+                None => vec![],
             },
         };
+        // `x === "a"` on `Kind | "a"`: the enum's member may be it too.
+        vs.extend(enums.into_iter().map(|(v, ..)| v));
         let mut t = vec![Fact::Members(l, vs)];
         if nullable {
             t.push(Fact::NonNull(l));

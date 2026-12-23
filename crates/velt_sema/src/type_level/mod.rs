@@ -89,6 +89,9 @@ pub(crate) struct State {
     /// How many alias expansions in progress have an argument that is a type parameter: a form
     /// that needs that argument defers the alias (`TyKind::Op`) instead of failing.
     pub(crate) deferring: u32,
+    /// A union keeps its enums beside their own type (`Kind | string`): a type parameter's bound
+    /// (`collect::shapes::resolve_bounds`), a generic union at an enum (`Ctx::canon_union`).
+    pub(crate) keeps_enums: bool,
     /// The alias being expanded needs an argument that is still a type parameter.
     pub(crate) stuck: bool,
     /// While a callable alias is expanded again (`Ctx::alias_body`): a parameter type of a

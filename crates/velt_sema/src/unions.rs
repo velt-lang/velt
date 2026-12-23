@@ -106,6 +106,12 @@ impl Ctx<'_> {
         }
         let never = self.ty.never;
         flat.retain(|t| *t != never);
+        // `Kind | string` is `string`, as in TypeScript: an enum's members are strings or numbers.
+        for base in [self.ty.str_, self.ty.f64] {
+            if flat.contains(&base) && !self.type_level.keeps_enums {
+                flat.retain(|t| self.enum_base(*t) != Some(base));
+            }
+        }
         let mut members: Vec<TyId> = vec![];
         for t in flat {
             if !members.contains(&t) && !self.err_var_twin(t, &members) {
@@ -208,6 +214,21 @@ impl Ctx<'_> {
             }
             None => out.push(t),
         }
+    }
+
+    /// What the values of the declared enum `t` are: `string` or `number` (`f64`). `None` for
+    /// another type. Asked while the enum's members may not be collected yet (`Kind | string` in
+    /// an interface before it), so by its declaration then.
+    pub(crate) fn enum_base(&self, t: TyId) -> Option<TyId> {
+        let TyKind::Adt(d, _) = self.ty.kind(t) else {
+            return None;
+        };
+        let e = self.enum_info(*d).filter(|e| !e.is_union)?;
+        let string = match (e.variants.is_empty(), e.decl) {
+            (true, Some(decl)) => crate::collect::is_string_enum(decl),
+            _ => e.variants.iter().any(|v| v.str_value.is_some()),
+        };
+        Some(if string { self.ty.str_ } else { self.ty.f64 })
     }
 
     /// `(union enum, type args)` if `t` is a union type.

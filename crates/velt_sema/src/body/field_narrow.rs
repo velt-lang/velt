@@ -560,6 +560,15 @@ impl FnCx<'_, '_> {
             .map(|t| (t.root, t.path.as_slice()))
     }
 
+    /// The local or the token of the field path `e` names, when a test made one.
+    pub(crate) fn known_token(&mut self, e: &ast::Expr) -> Option<LocalId> {
+        if let Some(l) = self.named_local(e) {
+            return Some(l);
+        }
+        let (root, path) = self.field_path(e, false)?;
+        self.find_token(root, &path)
+    }
+
     fn find_token(&self, root: LocalId, path: &[String]) -> Option<LocalId> {
         let mut tokens = self.f.field_tokens.iter();
         tokens

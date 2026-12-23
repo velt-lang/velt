@@ -499,6 +499,9 @@ impl FnCx<'_, '_> {
         if exp == self.cx.ty.str_ && self.is_string_enum(h.ty) {
             return Ok(self.string_enum_to_str(h));
         }
+        if exp == self.cx.ty.f64 && self.cx.enum_base(h.ty) == Some(exp) {
+            return Ok(self.enum_number(h));
+        }
         if self.cx.same_layout(h.ty, exp) {
             // Object types that differ only in `readonly`, or containers of a base and its
             // extension (`collect::extended_layouts`, also `Map`s): the same object, seen through

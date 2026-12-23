@@ -188,6 +188,11 @@ impl FnCx<'_, '_> {
             if let Some(h) = self.literal_cast_compare(op, lhs, rhs, exp, span) {
                 return h;
             }
+            // So does `x === (n as Level)` of a number `n`.
+            let (l, r) = (self.number_as_enum(lhs), self.number_as_enum(rhs));
+            if l.is_some() || r.is_some() {
+                return self.binary(op, l.unwrap_or(lhs), r.unwrap_or(rhs), exp, want, span);
+            }
         }
         // `===` is `==` except against `null` / `undefined` (`null_compare`).
         let strict = op.is_strict();
@@ -299,6 +304,8 @@ impl FnCx<'_, '_> {
         // So are values of a type parameter bounded by a primitive (`a + b` with `T extends
         // number`, #4025).
         let (l, r) = (self.bound_operand(l), self.bound_operand(r));
+        // An enum value beside a value of its type is that string or number (`enum_values.rs`).
+        let (l, r) = self.enum_operands(l, r, matches!(op, B::Eq | B::NotEq));
         // A class, struct, vector or type parameter: its operator method (`operators.rs`).
         let (l, r) = match self.may_call_operator(op, &l, &r) {
             true => match self.binary_operator(op, (lhs, rhs), l, r, exp, span) {

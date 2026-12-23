@@ -167,6 +167,7 @@ pub(crate) fn resolve_bounds(cx: &mut Ctx, gs: &[ast::GenericParam], env: &TyEnv
         let mut bounds = vec![];
         for b in &g.bounds {
             let ty = cx.resolve_type(b, env);
+            let ty = with_enum_members(cx, ty, b, env);
             match as_bound(cx, ty) {
                 Some(Ok(bound)) => bounds.push(bound),
                 Some(Err(ty)) => {
@@ -195,6 +196,23 @@ pub(crate) fn resolve_bounds(cx: &mut Ctx, gs: &[ast::GenericParam], env: &TyEnv
         out.constraints.resize(gs.len(), None);
     }
     out
+}
+
+/// The bound `b`, resolved to `ty`, with the enums that a union reduces to their `string` or
+/// `number` (`T extends Kind | string`): a type argument `Kind` is a type of its own.
+fn with_enum_members(cx: &mut Ctx, ty: TyId, b: &ast::TypeExpr, env: &TyEnv) -> TyId {
+    let (str_, f64_) = (cx.ty.str_, cx.ty.f64);
+    let core = cx.ty.core(ty).unwrap_or(ty);
+    let parts = cx.union_members(core).unwrap_or_else(|| vec![core]);
+    let primitive = matches!(&b.kind, ast::TypeExprKind::Named { path, args }
+        if args.is_empty() && matches!(&path[..], [p] if matches!(p.name.as_str(), "string" | "number")));
+    if primitive || !(parts.contains(&str_) || parts.contains(&f64_)) {
+        return ty;
+    }
+    cx.type_level.keeps_enums = true;
+    let whole = cx.resolve_type(b, env);
+    cx.type_level.keeps_enums = false;
+    whole
 }
 
 /// `ty` written as a bound: `Ok` with an interface bound, `Err` with a type that is no
@@ -422,14 +440,19 @@ fn base_class(cx: &mut Ctx, t: &ast::TypeExpr, kind: AdtKind, env: &TyEnv) -> Op
     Some(bt)
 }
 
-fn enum_shape(cx: &mut Ctx, d: DefId) {
-    let info = cx.enum_info(d).expect("ICE: enum");
-    let decl = info.decl.expect("ICE: enum decl");
-    let is_string = decl.variants.iter().any(|v| {
+/// Is `decl` a string enum: has a member a string value?
+pub(crate) fn is_string_enum(decl: &ast::EnumDecl) -> bool {
+    decl.variants.iter().any(|v| {
         v.discriminant
             .as_ref()
             .is_some_and(|e| const_str(e).is_some())
-    });
+    })
+}
+
+fn enum_shape(cx: &mut Ctx, d: DefId) {
+    let info = cx.enum_info(d).expect("ICE: enum");
+    let decl = info.decl.expect("ICE: enum decl");
+    let is_string = is_string_enum(decl);
     let mut variants: Vec<VariantInfo> = vec![];
     let mut next = 0i64;
     for v in &decl.variants {

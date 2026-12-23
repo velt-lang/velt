@@ -272,7 +272,11 @@ impl FnCx<'_, '_> {
                     Some(d) => self.default_where_undefined(h, target, d, &type_args),
                     None => Err(h),
                 };
-                match h {
+                let tested = |cx: &mut Self, h| match args.get(hargs.len()) {
+                    Some(a) => cx.tested_enum(a, h, target),
+                    None => h,
+                };
+                match h.map_err(|h| tested(self, h)) {
                     Ok(h) => h,
                     Err(h) if p.mode != PassMode::Owned => self.object_arg_coerce(h, target),
                     Err(h) => self.coerce(h, target),

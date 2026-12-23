@@ -101,7 +101,7 @@ impl FnLower<'_, '_> {
             TyKind::Option(inner, _) => inner,
             _ => ty,
         };
-        if !self.is_enum(inner) {
+        if !self.cx.is_union(inner) {
             return same;
         }
         // A union (`f64 | u8`, `f64 | string`): two values that each hold a `NaN` in a float

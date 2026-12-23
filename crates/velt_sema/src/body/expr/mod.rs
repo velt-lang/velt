@@ -111,6 +111,7 @@ mod dynamic_write;
 mod dynamic_write_views;
 mod element_store;
 mod element_value;
+mod enum_values;
 mod env_globals;
 mod generic_dynamic;
 mod identity_eq;
@@ -377,6 +378,7 @@ impl FnCx<'_, '_> {
             Some(h) => h,
             None => self.expr(e, Some(exp), want),
         };
+        let h = self.tested_enum(e, h, exp);
         self.coerce(h, exp)
     }
 

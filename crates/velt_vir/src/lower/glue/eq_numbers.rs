@@ -4,7 +4,8 @@
 //! above 2^53 equals no `f64` it only rounds to) and keeps the glue's mode: `Object.is` tells
 //! `-0` from `0` (SameValue), keys do not (SameValueZero). The hash agrees: a number member hashes
 //! its value as a key `f64`, without the member's tag. A numeric literal-type member (`1` in
-//! `1 | 2 | u8`) is a number member holding its constant.
+//! `1 | 2 | u8`) is a number member holding its constant, and a numeric enum one holding its
+//! member's number.
 
 use velt_sema::hir::{FloatTy, LitValue, TyId, TyKind};
 
@@ -36,6 +37,10 @@ impl FnLower<'_, '_> {
             .filter(|&t| !self.cx.is_unit(t))
             .collect();
         if let [t] = parts[..] {
+            // A numeric enum is held as its member's number.
+            if self.any_unboxes_enum(t).is_some() && self.enum_strings(t).is_none() {
+                return Some((self.cx.ty(t), None));
+            }
             // An `f16`/`bf16` is a number member too, held as its bits: `number_value` widens it
             // to the `f32` it is (#2049), exactly.
             if self.half_of(t).is_some() {
