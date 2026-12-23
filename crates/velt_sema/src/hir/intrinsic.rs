@@ -53,6 +53,9 @@ pub enum Intrinsic {
     ArraySwap,
     /// `(xs (modified), i: usize) -> T` remove + shift left, bounds-checked
     ArrayRemove,
+    /// std only: `(xs (modified), i: usize) -> T` the element, its slot left all zeros (a `T` that
+    /// holds nothing, which dropping and copying take), bounds-checked
+    ArrayTake,
     /// `(xs (modified), len: usize)` drop elements past `len`
     ArrayTruncate,
     /// std only: `(a: A[] (modified), b: B[] (modified))` both arrays emptied, then the elements

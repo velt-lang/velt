@@ -287,7 +287,9 @@ impl Scan<'_> {
             return false;
         };
         let takes = match callee {
-            Callee::Intrinsic(Intrinsic::ArrayPop | Intrinsic::ArrayRemove) => true,
+            Callee::Intrinsic(
+                Intrinsic::ArrayPop | Intrinsic::ArrayRemove | Intrinsic::ArrayTake,
+            ) => true,
             Callee::Def(d, _) => matches!(self.hir.def(*d), hir::Def::Fn(f)
                 if [".shift", ".splice", ".pop"].iter().any(|m| f.name.ends_with(m))),
             _ => false,
