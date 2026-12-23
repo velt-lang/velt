@@ -357,3 +357,35 @@ fn a_parenthesized_function_type_is_no_parameter_list() {
         "fn(fn() => void) => void"
     );
 }
+
+/// The result type of arrow `src`.
+fn arrow_ret(src: &str) -> String {
+    let m = parse_ok(&format!("const f = {src};"));
+    let ItemKind::Var(c) = &m.items[0].kind else {
+        panic!()
+    };
+    let Some(init) = &c.init else { panic!() };
+    let ExprKind::Arrow { ret: Some(t), .. } = &init.kind else {
+        panic!("not an arrow with a result type")
+    };
+    ty(t)
+}
+
+/// In an arrow's result type, `(…) =>` is a type in parentheses and the arrow's own `=>`, except
+/// where TypeScript sees a function type's parameters.
+#[test]
+fn arrow_result_types_in_parentheses() {
+    assert_eq!(arrow_ret("(): (string[]) => x"), "string[]");
+    assert_eq!(arrow_ret("(): (string | null) => x"), "(string | null)");
+    assert_eq!(arrow_ret("(): A | (B[]) => x"), "(A | B[])");
+    assert_eq!(arrow_ret("(): ((n: A) => B) => x"), "fn(A) => B");
+    assert_eq!(arrow_ret("(): (n: A) => (B[]) => x"), "fn(A) => B[]");
+    assert_eq!(arrow_ret("(): (n: A) => B => x"), "fn(A) => B");
+    assert_eq!(arrow_ret("(): ({ a }: A) => B => x"), "fn(A) => B");
+    assert_eq!(arrow_ret("(): () => B => x"), "fn() => B");
+    assert_eq!(arrow_ret("(): (...a: A[]) => B => x"), "fn(A[]) => B");
+    // An unnamed parameter's type, anywhere but at the end of the arrow's result type.
+    assert_eq!(arrow_ret("(): ((A[]) => B) => x"), "fn(A[]) => B");
+    assert_eq!(arrow_ret("(): Box<(A[]) => B> => x"), "Box<fn(A[]) => B>");
+    assert_eq!(arrow_ret("(): A throws (E | F) => x"), "A");
+}

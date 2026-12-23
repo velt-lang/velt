@@ -60,6 +60,10 @@ impl FnCx<'_, '_> {
             (ScrutKind::Plain, Some(_)) if self.cx.ty.is_storage_float(s.expr.ty) => {
                 self.guard_sel(s, test)
             }
+            // An `any` or `unknown` compares as `===` does.
+            (ScrutKind::Plain, Some(_)) if self.cx.dynamic(s.expr.ty).is_some() => {
+                self.guard_sel(s, test)
+            }
             (ScrutKind::Plain, Some(l)) => self.plain_lit_sel(s, &l, test.span),
             (ScrutKind::Enum(d), _) => match self.enum_member_of(*d, test) {
                 Some(v) => self
