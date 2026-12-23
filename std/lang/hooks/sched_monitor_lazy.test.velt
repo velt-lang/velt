@@ -1,5 +1,5 @@
 // velt/lang/hooks (tests): what a rescue takes of a lazy worker 0's spawns (sched_monitor_lazy.velt
-// `halfOfStack`, #4492). The monitor takes the tasks that may move of the older half of the stack
+// `halfOfStack`, #4492). The monitor takes the older half of the tasks that may move on the stack
 // the poll spawned onto; pinned and anchored spawns stay on the stack in their order, so the
 // worker joins them to its queue as they were spawned. Sent back through the inbox, a pinned spawn
 // came in as input after the poll, and the fair pass of the spawns (sched_spawn_first.velt) ran the
@@ -67,14 +67,26 @@ describe("a rescue's take of a lazy worker 0's spawns (#4492)", () => {
     }
   });
 
-  it("takes the movable spawns of the older half; the others keep their order", () => {
+  it("takes the older half of the movable spawns; the others keep their order", () => {
     const head = m.zeroed(8);
-    // The older half is 0, 1 and 2: 1 and 2 may move, 0 is pinned; 3 is anchored, 4 newer.
+    // 1, 2 and 4 may move, and 1 and 2 are the older half; 0 is pinned, 3 anchored.
     const ks = tasks([t.PINNED, 0, 0, t.ANCHORED, 0]);
     try {
       spawnAll(head, ks);
       expect(order(ml.halfOfStack(head), ks)).toEqual([1, 2]);
       expect(stackOrder(head, ks)).toEqual([0, 3, 4]);
+    } finally {
+      releaseAll(head, ks);
+    }
+  });
+
+  it("takes a spawn from behind a pinned one that would be the whole half (#5785)", () => {
+    const head = m.zeroed(8);
+    const ks = tasks([t.PINNED, 0]);
+    try {
+      spawnAll(head, ks);
+      expect(order(ml.halfOfStack(head), ks)).toEqual([1]);
+      expect(stackOrder(head, ks)).toEqual([0]);
     } finally {
       releaseAll(head, ks);
     }
