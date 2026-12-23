@@ -1,0 +1,43 @@
+// An array literal whose later elements are conditionals of other types is an array of the union
+// (#5619): `["x", on && "y"]`, as class names are put together.
+const on: boolean = Date.now() > 0;
+const off = !on;
+const s: string | undefined = on ? "s" : undefined;
+const n: number | null = off ? 1 : null;
+console.log(["x", on && "y"].filter(Boolean).join(" "));
+console.log(
+  ["x", off && "y"],
+  ["x", off && "y"].join("-"),
+  [on && "a", "b"],
+  [off && "a", "b", off ? 1 : null],
+);
+console.log(["x", on ? "y" : null], ["x", off ? "y" : null].join(","), [
+  "x",
+  off ? "y" : undefined,
+]);
+console.log(["x", s || "d"], ["x", n ?? "none"], ["x", n ?? 5], [1, on ? "q" : 2]);
+console.log(["x", on && (off ? "deep" : null)], ["x", (on && "p")], ["x", on ? ["in"] : "out"]);
+console.log(["x", on && { k: 1 }], [{ k: 1 }, on ? { k: 2 } : null], [{ k: 1 }, off && { k: 2 }]);
+
+function cx(xs: (string | boolean | null | undefined)[]): string {
+  return xs.filter(Boolean).join(" ");
+}
+
+console.log(cx(["x", on && "y"]), cx(["x", off && "y", on ? "z" : null]));
+
+function made() {
+  return ["x", on && "y"];
+}
+
+console.log(made());
+console.log([...["x", on && "y"], "z"], ["a", ...["b", off && "c"]], ["a", ...(on ? ["b"] : [])]);
+const m = ["x", on && "y", n, off || 7];
+console.log(m, m.length);
+for (const v of m) {
+  console.log(typeof v);
+}
+const cls = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" ");
+console.log(cls("a", off && "b", on && "c"));
+const w = ["x", on ? "y" : "z"];
+w.push("k");
+console.log(w.map((x) => x.toUpperCase()).join());
