@@ -190,6 +190,9 @@ impl FnCx<'_, '_> {
             // `Array.isArray(x)` on a value of a type parameter: the value, as an `any`.
             return self.generic_as_any(e).unwrap_or_else(|e| e);
         }
+        if self.cx.enum_base(target) == Some(e.ty) {
+            return self.enum_read(l, target, e);
+        }
         if !self.downcast_applies(e.ty, target) {
             // `typeof x === "string"` on a `T | string` (`typeof_facts`).
             return self.open_view(l, e, target).unwrap_or_else(|e| e);

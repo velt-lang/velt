@@ -1,0 +1,3 @@
+enum_flags_cast.velt:8:14: error: a combination of flags can't be a `Flag` yet
+a `Flag` holds one of its members; keep the combination a `number`
+enum_flags_cast.velt:9:14: error: a combination of flags can't be a `Flag` yet

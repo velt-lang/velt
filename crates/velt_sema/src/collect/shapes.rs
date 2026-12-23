@@ -204,9 +204,7 @@ fn with_enum_members(cx: &mut Ctx, ty: TyId, b: &ast::TypeExpr, env: &TyEnv) -> 
     let (str_, f64_) = (cx.ty.str_, cx.ty.f64);
     let core = cx.ty.core(ty).unwrap_or(ty);
     let parts = cx.union_members(core).unwrap_or_else(|| vec![core]);
-    let primitive = matches!(&b.kind, ast::TypeExprKind::Named { path, args }
-        if args.is_empty() && matches!(&path[..], [p] if matches!(p.name.as_str(), "string" | "number")));
-    if primitive || !(parts.contains(&str_) || parts.contains(&f64_)) {
+    if crate::unions::is_primitive_name(b) || !(parts.contains(&str_) || parts.contains(&f64_)) {
         return ty;
     }
     cx.type_level.keeps_enums = true;

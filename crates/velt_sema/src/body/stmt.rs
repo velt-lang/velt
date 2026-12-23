@@ -702,6 +702,7 @@ impl FnCx<'_, '_> {
         // `let u: string | number = "x"` holds a `string` until it is assigned (TS).
         let cast = v.init.as_ref().is_some_and(super::assign_narrow::is_cast)
             && !init.as_ref().is_some_and(|h| self.never_comes(h));
+        self.note_enum_local(local, v.ty.as_ref(), ty);
         if let (Some(_), Some(h), false) = (ann, &init, cast) {
             self.narrow_to_assigned(local, ty, h);
         }

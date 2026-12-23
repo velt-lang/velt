@@ -1,1 +1,1 @@
-TypeError: type assertion failed: the value is not of type `Kind`
+TypeError: type assertion failed: the value is no member of `Kind`

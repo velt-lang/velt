@@ -298,6 +298,13 @@ impl Ctx<'_> {
         if self.is_bigint_ty(t) {
             return "bigint";
         }
+        if let Some(base) = self.enum_base(t) {
+            return if base == self.ty.str_ {
+                "string"
+            } else {
+                "number"
+            };
+        }
         match self.ty.kind(t) {
             TyKind::Int(_) | TyKind::Float(_) => "number",
             TyKind::Str => "string",
@@ -499,4 +506,13 @@ pub(crate) fn typeof_exact(cx: &Ctx, t: TyId) -> bool {
         TyKind::Adt(d, _) => cx.adt(*d).is_some(),
         _ => false,
     }
+}
+
+/// Is `t` written `string` or `number`?
+pub(crate) fn is_primitive_name(t: &velt_syntax::ast::TypeExpr) -> bool {
+    let velt_syntax::ast::TypeExprKind::Named { path, args } = &t.kind else {
+        return false;
+    };
+    let named = matches!(&path[..], [p] if matches!(p.name.as_str(), "string" | "number"));
+    named && args.is_empty()
 }

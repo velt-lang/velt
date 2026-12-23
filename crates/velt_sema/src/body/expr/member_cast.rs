@@ -201,6 +201,9 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         // Taken before the operand is checked: a cast within it is its own.
         let open = std::mem::take(&mut self.open_promise_cast);
+        if self.reject_flags_cast(expr, target, span) {
+            return self.error_expr(span);
+        }
         if let Some(h) = self.fn_through_top(expr, target, want) {
             return h;
         }

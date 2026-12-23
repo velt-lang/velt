@@ -3,21 +3,25 @@
 //! union with an enum's own type (`Kind | string`) is that type (`Ctx::enum_base`,
 //! `crate::unions`), so what it holds is compared, narrowed and stored as any string.
 
-use velt_common::Span;
+use velt_common::{Diagnostic, Span};
 
 use velt_syntax::ast;
 
+use super::literal_union_compare::synthetic;
 use super::object_builtins::strip_parens;
+use super::setters::synth;
+use super::union_coerce::outer_mode;
 use crate::body::narrow::Fact;
 use crate::body::places::is_place;
 use crate::body::{FnCx, LocalKind};
 use crate::ctx::Item;
-use crate::hir::{self, ExprKind as H, Intrinsic, PatKind as P, TyId, TyKind, UseMode};
+use crate::hir::{self, ExprKind as H, Intrinsic, LocalId, PatKind as P, TyId, TyKind, UseMode};
 
 impl FnCx<'_, '_> {
     /// The value of the numeric enum value `h`, as a `number`.
     pub(super) fn enum_number(&mut self, h: hir::Expr) -> hir::Expr {
         let (span, i64_, f64_) = (h.span, self.cx.ty.i64, self.cx.ty.f64);
+        self.f.enum_values.insert(span, h.ty);
         if let (H::Variant { variant, .. }, TyKind::Adt(d, _)) = (&h.kind, self.cx.ty.kind(h.ty)) {
             // `Level.Low`: its number.
             if let Some(v) = (self.cx.enum_info(*d)).and_then(|e| e.variants.get(*variant as usize))
@@ -27,6 +31,141 @@ impl FnCx<'_, '_> {
         }
         let n = self.mk(H::Cast(Box::new(h)), i64_, span);
         self.mk(H::Cast(Box::new(n)), f64_, span)
+    }
+
+    /// A numeric enum value `h` as its number (the operand of `-`, `+=` or an index); any other
+    /// value as it is.
+    pub(super) fn enum_as_number(&mut self, h: hir::Expr) -> hir::Expr {
+        match self.cx.enum_base(h.ty) == Some(self.cx.ty.f64) {
+            true => self.enum_number(h),
+            false => h,
+        }
+    }
+
+    /// A string enum value `h` as its string (the operand of `+`); any other value as it is.
+    pub(super) fn enum_as_text(&mut self, h: hir::Expr) -> hir::Expr {
+        match self.is_string_enum(h.ty) {
+            true => self.string_enum_to_str(h),
+            false => h,
+        }
+    }
+
+    /// The variable `l`, declared with the type `written`, which is `ty`: noted when that is a
+    /// union that reduces an enum.
+    pub(crate) fn note_enum_local(
+        &mut self,
+        l: LocalId,
+        written: Option<&ast::TypeExpr>,
+        ty: TyId,
+    ) {
+        let Some(written) = written else {
+            return;
+        };
+        let core = self.cx.ty.core(ty).unwrap_or(ty);
+        let parts = (self.cx.union_members(core)).unwrap_or_else(|| vec![core]);
+        let bases = [self.cx.ty.str_, self.cx.ty.f64];
+        if crate::unions::is_primitive_name(written) || !parts.iter().any(|p| bases.contains(p)) {
+            return;
+        }
+        // Its errors were reported where the type was resolved.
+        let mark = self.cx.diags.len();
+        let outer = std::mem::replace(&mut self.cx.type_level.keeps_enums, true);
+        let whole = self.resolve(written);
+        self.cx.type_level.keeps_enums = outer;
+        self.cx.diags.truncate(mark);
+        let whole = self.cx.ty.core(whole).unwrap_or(whole);
+        let mut enums = self.cx.union_members(whole).unwrap_or_default();
+        enums.retain(|t| self.cx.enum_base(*t).is_some() && !parts.contains(t));
+        if !enums.is_empty() {
+            self.f.enum_locals.insert(l, enums);
+        }
+    }
+
+    /// Variable `l` was assigned the checked value `v`: it reads as the enum that value is of,
+    /// when `l` is declared with it ([`Self::note_enum_local`]).
+    pub(crate) fn narrow_to_enum(&mut self, l: LocalId, v: &hir::Expr) {
+        if !self.f.enum_locals.contains_key(&l) {
+            return;
+        }
+        if let Some(t) = self.enum_of_value(v) {
+            if self.f.enum_locals[&l].contains(&t) {
+                self.narrow(&Fact::Class(l, t));
+            }
+        }
+    }
+
+    /// After `x op= v` or `x++` (`changed`): `x` may be no member of the enum any more it was found
+    /// or assigned to be one of.
+    pub(super) fn enum_changed(&mut self, changed: bool, target: &ast::Expr) {
+        let l = match changed {
+            true => self.known_token(target),
+            false => None,
+        };
+        if let Some(l) = l.filter(|l| self.narrowed_class(*l).is_some()) {
+            let cx = &self.cx;
+            for s in &mut self.f.scopes {
+                (s.classes).retain(|(x, t)| *x != l || cx.enum_base(*t).is_none());
+            }
+        }
+    }
+
+    /// The enum every branch of the converted value `v` is of.
+    fn enum_of_value(&self, v: &hir::Expr) -> Option<TyId> {
+        match &v.kind {
+            H::WrapSome(x) => return self.enum_of_value(x),
+            H::Variant { args, .. } if args.len() == 1 => return self.enum_of_value(&args[0]),
+            _ => {}
+        }
+        if let Some(t) = self.f.enum_values.get(&v.span) {
+            if self.cx.enum_base(*t) == Some(v.ty) {
+                return Some(*t);
+            }
+        }
+        match &v.kind {
+            H::If { then, els, .. } => {
+                let t = self.enum_of_value(then)?;
+                (self.enum_of_value(els) == Some(t)).then_some(t)
+            }
+            H::Match { arms, .. } => {
+                let t = self.enum_of_value(&arms.first()?.body)?;
+                let same = arms.iter().all(|a| self.enum_of_value(&a.body) == Some(t));
+                same.then_some(t)
+            }
+            H::Block(b) => self.enum_of_value(b.value.as_deref()?),
+            _ => None,
+        }
+    }
+
+    /// Does `l`, known to hold a member of enum `to`, read as one: a variable it was assigned to
+    /// ([`Self::note_enum_local`], also through a capture), or any variable of a string enum's? Not
+    /// a field, which a call may change after the test, nor a number, which `n + 1` goes on with.
+    pub(crate) fn reads_enum(&self, l: LocalId, to: TyId) -> bool {
+        if self.token_path(l).is_some() || self.token_global_ty(l).is_some() {
+            return false;
+        }
+        if self.is_string_enum(to) {
+            return true;
+        }
+        let mut l = l;
+        for f in std::iter::once(&self.f).chain(self.outer.iter().rev()) {
+            match f.captures.iter().find(|c| c.inner == l) {
+                Some(c) => l = c.outer,
+                None => return f.enum_locals.contains_key(&l),
+            }
+        }
+        false
+    }
+
+    /// The read `e` of `l`, a string or number found or assigned to be a member of enum `to`: that
+    /// member where `l` reads as one ([`Self::reads_enum`]); else as it is, and the member where
+    /// one is wanted ([`Self::tested_enum`]).
+    pub(super) fn enum_read(&mut self, l: LocalId, to: TyId, e: hir::Expr) -> hir::Expr {
+        let written = outer_mode(&e) == Some(UseMode::BorrowMut);
+        if written || self.raw_read == Some(e.span) || !self.reads_enum(l, to) {
+            return e;
+        }
+        let span = e.span;
+        self.value_as_enum(e, to, span).unwrap_or_else(|e| e)
     }
 
     /// The operands of a comparison (`eq`: `===` and its like) or of arithmetic where one is an
@@ -106,7 +245,7 @@ impl FnCx<'_, '_> {
             });
         }
         let name = self.cx.display(target);
-        let msg = format!("TypeError: type assertion failed: the value is not of type `{name}`");
+        let msg = format!("TypeError: type assertion failed: the value is no member of `{name}`");
         let msg = self.str_lit(&msg, span);
         let never = self.cx.ty.never;
         arms.push(hir::Arm {
@@ -141,13 +280,18 @@ impl FnCx<'_, '_> {
         strings.filter(|s| !s.is_empty())
     }
 
-    /// `n` of `n as Level`, a number asserted to a numeric enum: where it is compared, one that is
-    /// no member equals none, as in Node (`literal_union_compare.rs` has it for strings).
-    pub(super) fn number_as_enum<'e>(&mut self, e: &'e ast::Expr) -> Option<&'e ast::Expr> {
+    /// `n as Level`, a number asserted to a numeric enum: `n`, the written type and the members'
+    /// numbers. Where it is compared or searched for, one that is no member equals none, as in Node
+    /// (`literal_union_compare.rs` has it for strings).
+    #[allow(clippy::type_complexity)]
+    pub(super) fn number_as_enum<'e>(
+        &mut self,
+        e: &'e ast::Expr,
+    ) -> Option<(&'e ast::Expr, &'e ast::TypeExpr, Vec<ast::Expr>)> {
         let ast::ExprKind::Cast { expr, ty } = &strip_parens(e).kind else {
             return None;
         };
-        if super::member::is_as_const(ty) {
+        if super::member::is_as_const(ty) || synthetic(expr) || flags(expr) {
             return None;
         }
         // Resolved again (with its errors) where the assertion is checked.
@@ -155,8 +299,30 @@ impl FnCx<'_, '_> {
         let target = self.resolve(ty);
         self.cx.diags.truncate(mark);
         let f64_ = self.cx.ty.f64;
-        let number = self.cx.enum_base(target) == Some(f64_) && self.trial_type(expr) == Some(f64_);
-        number.then_some(&**expr)
+        if self.cx.enum_base(target) != Some(f64_) || self.trial_type(expr) != Some(f64_) {
+            return None;
+        }
+        let TyKind::Adt(d, _) = self.cx.ty.kind(target) else {
+            return None;
+        };
+        let values = (self.cx.enum_info(*d)?.variants.iter())
+            .map(|v| int_lit(v.discriminant, e.span))
+            .collect();
+        Some((expr, ty, values))
+    }
+
+    /// `(a | b) as Flags`: the numbers flags make are mostly no member, which an enum's value can't
+    /// be (it is held as one of its members). Reported here, where the program
+    /// would stop each time it ran. Whether it is that.
+    pub(super) fn reject_flags_cast(&mut self, e: &ast::Expr, target: TyId, span: Span) -> bool {
+        if self.cx.enum_base(target) != Some(self.cx.ty.f64) || !flags(e) {
+            return false;
+        }
+        let name = self.cx.display(target);
+        let msg = format!("a combination of flags can't be a `{name}` yet");
+        let note = format!("a `{name}` holds one of its members; keep the combination a `number`");
+        self.cx.error(Diagnostic::error(msg, span).with_note(note));
+        true
     }
 
     /// The enum `Kind` of an expression `Kind.A` that names one of its members.
@@ -246,7 +412,15 @@ impl FnCx<'_, '_> {
 
     /// `h`, read from the path `e`, where an `exp` is wanted: a string or number that a test found
     /// to be a member of the enum `exp` ([`Self::enum_facts`]) as that member.
-    pub(crate) fn tested_enum(&mut self, e: &ast::Expr, h: hir::Expr, exp: TyId) -> hir::Expr {
+    pub(crate) fn tested_enum(
+        &mut self,
+        e: &ast::Expr,
+        h: hir::Expr,
+        exp: Option<TyId>,
+    ) -> hir::Expr {
+        let Some(exp) = exp else {
+            return h;
+        };
         let to = self.cx.ty.core(exp).unwrap_or(exp);
         if h.ty == exp || self.cx.enum_base(to) != Some(h.ty) {
             return h;
@@ -258,5 +432,37 @@ impl FnCx<'_, '_> {
             }
             _ => h,
         }
+    }
+}
+
+/// Is `e` a combination of bits (`a | b`, `a & ~b`)?
+fn flags(e: &ast::Expr) -> bool {
+    use ast::BinaryOp as B;
+    match &strip_parens(e).kind {
+        ast::ExprKind::Binary { op, .. } => matches!(
+            op,
+            B::BitOr | B::BitAnd | B::BitXor | B::Shl | B::Shr | B::UShr
+        ),
+        ast::ExprKind::Unary { op, .. } => *op == ast::UnaryOp::BitNot,
+        _ => false,
+    }
+}
+
+/// The integer `n` as an expression.
+fn int_lit(n: i64, span: Span) -> ast::Expr {
+    let value = u128::from(n.unsigned_abs());
+    let lit = synth(
+        ast::ExprKind::Lit(ast::Lit::Int {
+            value,
+            suffix: None,
+        }),
+        span,
+    );
+    match n < 0 {
+        true => {
+            let (op, expr) = (ast::UnaryOp::Neg, Box::new(lit));
+            synth(ast::ExprKind::Unary { op, expr }, span)
+        }
+        false => lit,
     }
 }

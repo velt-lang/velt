@@ -271,6 +271,11 @@ pub(crate) struct Frame {
     pub stmt_depth: u32,
     /// Field paths that conditions narrow (`field_narrow`).
     pub field_tokens: Vec<field_narrow::FieldToken>,
+    /// Variables declared as a union that reduces an enum (`x: Kind | string`), with the enums:
+    /// one assigned a `Kind` reads as that until the next assignment (`expr::enum_values`).
+    pub enum_locals: FxHashMap<LocalId, Vec<TyId>>,
+    /// The enum each value converted to its string or number had, by its span.
+    pub enum_values: FxHashMap<Span, TyId>,
     /// Module variables that conditions narrow (`global_narrow`).
     pub global_tokens: Vec<global_narrow::GlobalToken>,
     /// `const`s bound by reference (`const_borrow`).
@@ -446,6 +451,8 @@ impl Frame {
             before_super: false,
             stmt_depth: 0,
             field_tokens: vec![],
+            enum_locals: FxHashMap::default(),
+            enum_values: FxHashMap::default(),
             global_tokens: vec![],
             const_refs: Default::default(),
             mutable_tests: vec![],

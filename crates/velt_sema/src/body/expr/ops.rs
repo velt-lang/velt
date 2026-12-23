@@ -191,7 +191,8 @@ impl FnCx<'_, '_> {
             // So does `x === (n as Level)` of a number `n`.
             let (l, r) = (self.number_as_enum(lhs), self.number_as_enum(rhs));
             if l.is_some() || r.is_some() {
-                return self.binary(op, l.unwrap_or(lhs), r.unwrap_or(rhs), exp, want, span);
+                let (l, r) = (l.map_or(lhs, |n| n.0), r.map_or(rhs, |n| n.0));
+                return self.binary(op, l, r, exp, want, span);
             }
         }
         // `===` is `==` except against `null` / `undefined` (`null_compare`).
@@ -306,6 +307,11 @@ impl FnCx<'_, '_> {
         let (l, r) = (self.bound_operand(l), self.bound_operand(r));
         // An enum value beside a value of its type is that string or number (`enum_values.rs`).
         let (l, r) = self.enum_operands(l, r, matches!(op, B::Eq | B::NotEq));
+        let (l, r) = match op {
+            // `kind + 1` is text.
+            B::Add => (self.enum_as_text(l), self.enum_as_text(r)),
+            _ => (l, r),
+        };
         // A class, struct, vector or type parameter: its operator method (`operators.rs`).
         let (l, r) = match self.may_call_operator(op, &l, &r) {
             true => match self.binary_operator(op, (lhs, rhs), l, r, exp, span) {

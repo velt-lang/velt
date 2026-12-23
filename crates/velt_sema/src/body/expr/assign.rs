@@ -268,13 +268,12 @@ impl FnCx<'_, '_> {
             return r;
         }
         // The target's hidden statements (`assign_receiver`) run before the assignment.
-        let rmw = !matches!(
-            op,
-            None | Some(ast::BinaryOp::And | ast::BinaryOp::Or | ast::BinaryOp::Nullish)
-        );
+        use ast::BinaryOp::{And, Nullish, Or};
+        let rmw = !matches!(op, None | Some(And | Or | Nullish));
         let ((h, valued), mut temps) = self.with_asserted(rmw, span, |cx| {
             cx.target_scope(|cx| cx.assign_as_here(op, target, value, as_value, span))
         });
+        self.enum_changed(op.is_some(), target);
         let h = self.frozen_after_value(target.span, h, &mut temps);
         (self.with_lets(temps, h), valued)
     }
@@ -558,6 +557,10 @@ impl FnCx<'_, '_> {
         // extends number`, #4025), as its primitive, as for `s - x`.
         let v = self.unbrand(v);
         let v = self.bound_operand(v);
+        let v = match self.cx.ty.is_numeric(lty) {
+            true => self.enum_as_number(v),
+            false => v,
+        };
         // An `any` on the right needs `as`, as for `=`.
         if storage && self.cx.dynamic(v.ty).is_some() {
             return self.any_as_storage(lty, span);
@@ -630,6 +633,7 @@ impl FnCx<'_, '_> {
         let (h, temps) = self.with_asserted(true, span, |cx| {
             cx.target_scope(|cx| cx.update_here(op, prefix, target, as_value, span))
         });
+        self.enum_changed(true, target);
         self.with_lets(temps, h)
     }
 

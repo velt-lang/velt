@@ -422,6 +422,7 @@ impl FnCx<'_, '_> {
         }
         match self.narrowed_class(l) {
             Some(c) if self.downcast_applies(t, c) => c,
+            Some(c) if self.cx.enum_base(c) == Some(t) && self.reads_enum(l, c) => c,
             _ => t,
         }
     }
