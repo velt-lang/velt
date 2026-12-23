@@ -12,7 +12,7 @@ const PIPELINE_STACK_BYTES: usize = 256 << 20;
 pub(super) fn on_pipeline_thread<T: Send>(
     stage: impl FnOnce() -> Result<T, BuildError> + Send,
 ) -> Result<T, BuildError> {
-    let _batch = crate::build_cache::cache().map(|c| c.batch());
+    let _batch = crate::build_cache::batch();
     std::thread::scope(|s| {
         let parse_here = || velt_syntax::with_stack_of(PIPELINE_STACK_BYTES, stage);
         let spawned = std::thread::Builder::new()
