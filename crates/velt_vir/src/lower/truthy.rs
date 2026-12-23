@@ -116,6 +116,11 @@ impl FnLower<'_, '_> {
             self.assign(out.clone(), Rvalue::Use(bool_const(false)));
             return;
         }
+        // `void` at a type parameter: `undefined`, the one value it has.
+        if matches!(self.cx.kind(t), TyKind::Unit) {
+            self.assign(out.clone(), Rvalue::Use(bool_const(loose)));
+            return;
+        }
         if self.cx.is_dynamic(t) {
             let v = self.any_null(p, loose);
             self.assign(out.clone(), Rvalue::Use(v));
@@ -180,6 +185,7 @@ impl FnLower<'_, '_> {
         }
         match self.cx.kind(t) {
             TyKind::Option(e, n) => loose || n.has_null() || self.may_be_null(e, loose),
+            TyKind::Unit => loose,
             TyKind::Adt(d, _) if self.cx.is_union(t) => {
                 let n = self.cx.enum_def(d).variants.len() as u32;
                 (0..n).any(|v| {
