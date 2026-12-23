@@ -342,6 +342,7 @@ mod this_type;
 mod three_state;
 mod throws_mismatch;
 mod top_level_await;
+pub(crate) mod trial_frames;
 pub(super) mod trial_memo;
 mod truthiness;
 mod truthiness_errors;
