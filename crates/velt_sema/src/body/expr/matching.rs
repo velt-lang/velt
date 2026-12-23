@@ -369,7 +369,7 @@ impl FnCx<'_, '_> {
         if nothing_lit(inner).is_some() {
             return self.asserted_nothing(inner, exp, span);
         }
-        let mut h = self.asserted_read(inner);
+        let mut h = self.asserted_read(inner, exp, want, span);
         let payload = self.cx.ty.opt_payload(h.ty);
         if let (Want::Move, H::Global(d)) = (want, &h.kind) {
             // `const v = K!` takes over what `K` names, as `const v = K` does (a table is

@@ -257,7 +257,9 @@ impl FnCx<'_, '_> {
             ast::ExprKind::Ident(_) | ast::ExprKind::Member { .. } | ast::ExprKind::Index { .. }
         );
         match as_is {
-            true if path => self.as_is_spans.push(inner.span),
+            true if path || matches!(inner.kind, ast::ExprKind::NonNull(_)) => {
+                self.as_is_spans.push(inner.span)
+            }
             false if path => self.payload_spans.push(inner.span),
             _ => {}
         }

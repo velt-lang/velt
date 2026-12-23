@@ -14,9 +14,7 @@
 
 use velt_syntax::ast;
 
-use super::switch::cases::strip_parens;
-use super::{FnCx, Want};
-use crate::hir;
+use super::FnCx;
 
 /// What the path element of a literal index starts with.
 pub(super) const ELEMENT: &str = "\0#";
@@ -35,15 +33,6 @@ const MOVES_ELEMENTS: &[&str] = &[
 ];
 
 impl FnCx<'_, '_> {
-    /// The operand `inner` of `inner!`, borrowed. `xs[0]!` needs the value, so an element is read
-    /// as what a test narrowed it to.
-    pub(crate) fn asserted_read(&mut self, inner: &ast::Expr) -> hir::Expr {
-        match strip_parens(inner).kind {
-            ast::ExprKind::Index { .. } => self.payload_expr(inner, None, Want::Borrow),
-            _ => self.expr(inner, None, Want::Borrow),
-        }
-    }
-
     /// `object[k]` where `k` names a `const` local (in parentheses or not): the object and the
     /// path element that stands for the key (the key itself when `k` holds one literal).
     pub(crate) fn keyed_view<'e>(

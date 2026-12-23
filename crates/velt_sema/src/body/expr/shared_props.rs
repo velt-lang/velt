@@ -36,7 +36,15 @@ impl FnCx<'_, '_> {
         if !(as_is || known || receiver && exp.is_none()) {
             return None;
         }
-        let u = self.narrowed_union_path(strip_parens(object))?;
+        // `x!.kind`: the value is there, or the read stops.
+        let (path, asserted) = match &strip_parens(object).kind {
+            ast::ExprKind::NonNull(x) => (strip_parens(x), true),
+            _ => (strip_parens(object), false),
+        };
+        let (u, nullable) = self.narrowed_union_path(path)?;
+        if nullable && !asserted {
+            return None;
+        }
         let mut tys = vec![];
         for m in self.cx.union_members(u)? {
             let field = self.cx.field_seen_from(m, &prop.name, None);
@@ -55,10 +63,39 @@ impl FnCx<'_, '_> {
         if !shared {
             return None;
         }
-        let test = self.field_test.replace(strip_parens(object).span);
-        let h = self.as_is_expr(object, None, Want::Borrow);
+        Some(self.unnarrowed(object))
+    }
+
+    /// The operand `inner` of the assertion `inner!` at `span`, borrowed. A path that a test
+    /// narrowed to some members of its union is read as them only where that type is needed
+    /// (`xs[0]!.n`), and as the value that is there in an argument or a variable of the union's
+    /// type; an element's payload otherwise.
+    pub(super) fn asserted_read(
+        &mut self,
+        inner: &ast::Expr,
+        exp: Option<TyId>,
+        want: Want,
+        span: Span,
+    ) -> hir::Expr {
+        if !self.f.field_tokens.is_empty() {
+            if let Some((u, _)) = self.narrowed_union_path(strip_parens(inner)) {
+                if !self.needs_payload(span, exp, want, true, u) {
+                    return self.unnarrowed(inner);
+                }
+            }
+        }
+        match strip_parens(inner).kind {
+            ast::ExprKind::Index { .. } => self.payload_expr(inner, None, Want::Borrow),
+            _ => self.expr(inner, None, Want::Borrow),
+        }
+    }
+
+    /// Path `e` (or `e!`) read as the union it is declared as, whatever a test left of it.
+    fn unnarrowed(&mut self, e: &ast::Expr) -> hir::Expr {
+        let test = self.field_test.replace(strip_parens(e).span);
+        let h = self.as_is_expr(e, None, Want::Borrow);
         self.field_test = test;
-        Some(h)
+        h
     }
 
     /// Is `t` a string, a number or a `boolean`, not a literal type of one?

@@ -128,3 +128,36 @@ if (t5[0] !== null) {
 if (t5[1].kind === "file") {
     console.log(t5[1].size);
 }
+const both = () => [
+    { kind: "a", n: 1 },
+    { kind: "b", s: "x" },
+];
+const show = (s) => console.log(s.kind);
+const as1 = both();
+while (as1[0].kind === "a") {
+    as1.shift();
+    show(as1[0]);
+}
+const as2 = both();
+if (as2[0].kind === "a") {
+    as2.reverse();
+    console.log(as2[0], as2[0].kind);
+    const any = as2[0];
+    console.log(any);
+}
+const held = { x: both()[0] };
+const replace = () => {
+    held.x = both()[1];
+};
+if (held.x.kind === "a") {
+    console.log(held.x.n);
+    replace();
+    console.log(held.x.kind);
+    show(held.x);
+}
+const as3 = both();
+if (as3[0].kind === "a") {
+    const first = as3[0];
+    as3[0].n++;
+    console.log(first.n, as3[0].n);
+}
