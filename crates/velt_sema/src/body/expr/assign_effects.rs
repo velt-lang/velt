@@ -363,7 +363,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `e`, a pure value, checked an extra time to look at.
-    fn peeked(&mut self, e: &ast::Expr) -> hir::Expr {
+    pub(super) fn peeked(&mut self, e: &ast::Expr) -> hir::Expr {
         let mark = self.cx.diags.len();
         let h = self.expr(e, None, Want::Borrow);
         self.cx.diags.truncate(mark);

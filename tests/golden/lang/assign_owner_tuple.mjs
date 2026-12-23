@@ -45,7 +45,31 @@ function inside() {
   return `${one} ${q.p[1]} ${q.n}`;
 }
 
+// The variable's old object is handed to a literal first: the assignment still writes into it.
+const named = (n) => ({ list: [n], s: `s${n}` });
+const size = (xs) => xs.length;
+
+function handed() {
+  let t = named(1);
+  const n = size([t]);
+  t.s = (t = named(2)).s;
+  let p = [[1], "p"];
+  const text = JSON.stringify([p, p]);
+  p[1] += (p = [[2], "q"])[1];
+  return `${n} ${text}`;
+}
+
+// The assignment is a value itself.
+function valued() {
+  let t = [1, 2];
+  const y = (t[0] = (t = [3, 4], 5));
+  t[1] = t[0] = (t = [6, 7], 8);
+  return `${y} ${t.join()}`;
+}
+
 console.log(numbers());
 console.log(texts());
 console.log(arrays());
 console.log(inside());
+console.log(handed());
+console.log(valued());

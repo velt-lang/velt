@@ -50,7 +50,13 @@ impl FnCx<'_, '_> {
                 out
             }
             ast::ExprKind::Paren(x) => self.bind_start(x, stmts),
-            _ => self.bind_hoisted(t, stmts),
+            _ => {
+                let ty = self.peeked(t).ty;
+                match self.cx.ty.kind(ty) {
+                    hir::TyKind::Tuple(_) => self.bind_tuple(t, stmts),
+                    _ => self.bind_hoisted(t, stmts),
+                }
+            }
         }
     }
 }
