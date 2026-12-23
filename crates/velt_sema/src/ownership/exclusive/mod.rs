@@ -211,7 +211,8 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
     }
 }
 
-/// [`uses::captured_names`] of the closures of the program's functions.
+/// [`uses::captured_names`] of the program's closures. One in a class's field initializer or a
+/// `static` block is made by no function: the walk starts at it.
 fn captured_names(
     cx: &Ctx,
     fns: &[DefId],
@@ -228,21 +229,36 @@ fn captured_names(
     if !two {
         return out;
     }
-    for &d in fns.iter().filter(|&&d| !closure(d)) {
-        let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
-            continue;
-        };
-        let col = Collector {
-            cx,
-            locals: &f.body.locals,
-            aliases: &Aliases::default(),
-            held: &FxHashMap::default(),
-            value_params,
-            stores,
-            params: &FxHashMap::default(),
-            names: false,
-        };
-        uses::captured_names(&col, &f.body.block, &mut out);
+    let (outer, made): (Vec<DefId>, Vec<DefId>) = fns.iter().partition(|&&d| !closure(d));
+    let walk = |from: Vec<DefId>, out: &mut FxHashMap<DefId, Aliases>| {
+        let mut inside = FxHashSet::default();
+        for d in from {
+            let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+                continue;
+            };
+            let col = Collector {
+                cx,
+                locals: &f.body.locals,
+                aliases: &Aliases::default(),
+                held: &FxHashMap::default(),
+                value_params,
+                stores,
+                params: &FxHashMap::default(),
+                names: false,
+            };
+            uses::captured_names(&col, &f.body.block, out, &mut inside);
+        }
+        inside
+    };
+    let reached = walk(outer, &mut out);
+    let left: Vec<DefId> = made.into_iter().filter(|d| !reached.contains(d)).collect();
+    if !left.is_empty() {
+        // Each of these alone knows nothing of what is around it: only the outermost count.
+        let inner = walk(left.clone(), &mut FxHashMap::default());
+        walk(
+            left.into_iter().filter(|d| !inner.contains(d)).collect(),
+            &mut out,
+        );
     }
     out
 }
