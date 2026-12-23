@@ -22,7 +22,7 @@ use std::collections::VecDeque;
 
 use velt_sema::hir::{self, TyId, TyKind};
 
-use super::sequence::Later;
+use super::sequence::{root_local, Later};
 use super::{ice, FnLower};
 use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Ty};
 
@@ -55,9 +55,13 @@ impl FnLower<'_, '_> {
         // The objects (class or boxed) above the target's: `hops` (the target's own pointer is `bp`).
         let (bp, hops) = self.class_path(base, &mut pre.clone());
         // A variable that is not in a cell changes only by a direct assignment in the
-        // right-hand side (`o.v = (o = p).v`), which is left as it was.
+        // right-hand side (`o.v = (o = p).v`), which is left as it was, or by a closure of this
+        // function's that the right-hand side runs.
         if bp.proj.is_empty() {
-            return None;
+            let l = root_local(base)?;
+            if !(later.may_write(l) && self.closure_assigns(l)) {
+                return None;
+            }
         }
         self.test_pinned(place, base, &bp);
         let depth = bp.proj.len();

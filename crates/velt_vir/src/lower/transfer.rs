@@ -298,7 +298,7 @@ impl Cx<'_> {
     /// and its fields are followed in turn (#4154: a walk that took any class with a subclass for
     /// one reaching a function followed a cycle back through it). `None` when a subclass is
     /// generic: its fields depend on type arguments `t` doesn't give.
-    fn class_family_fields(&mut self, t: TyId) -> Option<Vec<TyId>> {
+    pub(super) fn class_family_fields(&mut self, t: TyId) -> Option<Vec<TyId>> {
         let TyKind::Adt(d, _) = self.kind(t) else {
             return Some(self.part_types(t));
         };

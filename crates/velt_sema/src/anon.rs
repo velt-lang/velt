@@ -176,7 +176,7 @@ impl Ctx<'_> {
         // Instances of object types that reach themselves are left as they are
         // (`reaches_itself`), so this only guards against an ICE elsewhere. Should it fire, the
         // callers memoize a form that is canonical only above this depth; nothing reaches it.
-        if depth > 64 {
+        if depth > 64 || self.ty.any_fallbacks.contains_key(&t) {
             return t;
         }
         let c = |cx: &mut Self, x: TyId| cx.canon_depth(x, depth + 1);
@@ -375,16 +375,6 @@ impl Ctx<'_> {
         self.canon(ea) == self.canon(eb) || self.family_layout(a, b)
     }
 
-    /// Are `a` and `b` anonymous defs with the same field names, in order?
-    pub(crate) fn same_anon_shape(&self, a: DefId, b: DefId) -> bool {
-        let names = |d: DefId| {
-            self.adt(d)
-                .filter(|x| x.kind == AdtKind::Anon)
-                .map(|x| x.fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>())
-        };
-        a != b && names(a).is_some_and(|n| Some(n) == names(b))
-    }
-
     /// Field types of anonymous def `d`, over its own parameters.
     pub(crate) fn anon_field_tys(&self, d: DefId) -> Vec<TyId> {
         self.adt(d)
@@ -424,6 +414,9 @@ impl Ctx<'_> {
     /// The anonymous object def of this shape (declared types and flags) and its type
     /// arguments.
     pub fn anon_def_with(&mut self, fields: &[ShapeField], module: usize) -> (DefId, Vec<TyId>) {
+        if let Some(plain) = self.anon_def_of_any(fields, module) {
+            return plain;
+        }
         let mut params: Vec<u32> = vec![];
         for f in fields {
             crate::types::collect_params(&self.ty, f.ty, &mut params);
