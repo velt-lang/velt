@@ -11,8 +11,8 @@ import type { GpuType } from "velt/gpu/type";
 export type GpuTarget = "wgsl";
 
 /**
- * The printed code of a `@gpu` function and of all it calls. `F` is the function's type, for a
- * library that checks what the function is run with: no field uses it.
+ * The printed code of a `@gpu` function and of all it calls, and the function itself, `F` being its
+ * type: a library runs either with the same arguments.
  */
 export struct GpuCode<F> {
   target: GpuTarget;
@@ -26,6 +26,9 @@ export struct GpuCode<F> {
   result: GpuType | null;
   /** The constants and helpers it uses, and last the function itself. */
   items: GpuItem[];
+
+  /** The function, to be called on the processor. */
+  call: F;
 
   /** All items as one module, without the buffers' declarations and an entry point. */
   get text(): string {
@@ -50,9 +53,10 @@ const PART = "\u0001";
  * function's name and symbol, its result's type (empty for `void`), the number of parameters, five
  * parts for each (name, symbol, kind, `w` if written or `i` for the index, type), and for each item
  * its name, symbol and text. `places`
- * has the place in Velt, `file:line:column`, of each line of the items' texts, in order.
+ * has the place in Velt, `file:line:column`, of each line of the items' texts, in order;
+ * `call` is the function.
  */
-export function gpuCodeOf<F>(parts: string, places: string[]): GpuCode<F> {
+export function gpuCodeOf<F>(parts: string, places: string[], call: F): GpuCode<F> {
   const all = parts.split(PART);
   const count = Number(all[4]);
   const params: GpuParam[] = [];
@@ -85,7 +89,7 @@ export function gpuCodeOf<F>(parts: string, places: string[]): GpuCode<F> {
     at += 3;
   }
   const result = all[3] == "" ? null : numberType(all[3]);
-  return { target: "wgsl", name: all[1], symbol: all[2], params, result, items };
+  return { target: "wgsl", name: all[1], symbol: all[2], params, result, items, call };
 }
 
 struct Place {

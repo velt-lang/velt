@@ -4,6 +4,7 @@
 
 use velt_sema::hir::{self, AdtKind, DefId, TyId, TyKind};
 
+use super::whole::Whole;
 use super::{ice, Cx};
 
 impl<'h> Cx<'h> {
@@ -121,14 +122,14 @@ impl<'h> Cx<'h> {
 }
 
 /// Does class `d` have a `[Symbol.dispose]()` hook (its own or inherited)?
-pub(super) fn has_class_dispose(hir: &hir::Program, d: DefId) -> bool {
+pub(super) fn has_class_dispose(hir: Whole<'_>, d: DefId) -> bool {
     matches!(hir.def(d), hir::Def::Adt(a) if a.kind == AdtKind::Class && a.dispose.is_some())
 }
 
 /// The classes of each class hierarchy of the program, by its root.
-fn classes_by_root(hir: &hir::Program) -> rustc_hash::FxHashMap<DefId, Vec<DefId>> {
+fn classes_by_root(hir: Whole<'_>) -> rustc_hash::FxHashMap<DefId, Vec<DefId>> {
     let mut out: rustc_hash::FxHashMap<DefId, Vec<DefId>> = Default::default();
-    for i in 0..hir.defs.len() {
+    for i in 0..hir.all_defs().len() {
         let c = DefId(i as u32);
         if matches!(hir.def(c), hir::Def::Adt(a) if a.kind == AdtKind::Class) {
             out.entry(super::boxing::hir_class_root(hir, c))
@@ -144,7 +145,7 @@ fn classes_by_root(hir: &hir::Program) -> rustc_hash::FxHashMap<DefId, Vec<DefId
 #[cfg(test)]
 pub(crate) fn keeps_queries(hir: &hir::Program, queries: &[(DefId, usize)]) -> Vec<bool> {
     let mut k = Keeps {
-        hir,
+        hir: Whole::new(hir),
         memo: rustc_hash::FxHashMap::default(),
         visited: rustc_hash::FxHashSet::default(),
         cut: false,
@@ -162,7 +163,7 @@ pub(crate) fn keeps_queries(hir: &hir::Program, queries: &[(DefId, usize)]) -> V
 /// borrows it for an overridden or an interface's method) does not decide it. The hierarchies
 /// of the classes the program disposes of explicitly (`Program::disposed_explicitly`) are
 /// handled the same way.
-pub(super) fn keeping_roots(hir: &hir::Program) -> rustc_hash::FxHashSet<DefId> {
+pub(super) fn keeping_roots(hir: Whole<'_>) -> rustc_hash::FxHashSet<DefId> {
     let mut out = rustc_hash::FxHashSet::default();
     let mut keeps = Keeps {
         hir,
@@ -172,7 +173,7 @@ pub(super) fn keeping_roots(hir: &hir::Program) -> rustc_hash::FxHashSet<DefId> 
         classes: None,
         slots: rustc_hash::FxHashMap::default(),
     };
-    for i in 0..hir.defs.len() {
+    for i in 0..hir.all_defs().len() {
         let d = DefId(i as u32);
         let hir::Def::Adt(a) = hir.def(d) else {
             continue;
@@ -194,7 +195,7 @@ pub(super) fn keeping_roots(hir: &hir::Program) -> rustc_hash::FxHashSet<DefId> 
         // Code the program doesn't have never runs: a hook left unchecked, or one of a std module
         // the program doesn't load (a build by units with std's unit from disk has no body of it,
         // and one that checked std has a stub, so either would answer otherwise).
-        if hir.unchecked.contains(&m) || matches!(hir.def(m), hir::Def::Absent) {
+        if hir.unchecked().contains(&m) || matches!(hir.def(m), hir::Def::Absent) {
             continue;
         }
         // A hierarchy found to keep `this` already needs no other hook walked. A class the
@@ -205,7 +206,7 @@ pub(super) fn keeping_roots(hir: &hir::Program) -> rustc_hash::FxHashSet<DefId> 
         if out.contains(&root) {
             continue;
         }
-        if hir.disposed_explicitly.contains(&d) || hook_keeps(&mut keeps, m) {
+        if hir.disposed_explicitly().contains(&d) || hook_keeps(&mut keeps, m) {
             out.insert(root);
         }
     }
@@ -221,7 +222,7 @@ fn hook_keeps(k: &mut Keeps<'_>, m: DefId) -> bool {
 /// whether that parameter may be kept. "May keep" is reachability over the calls the walk
 /// follows, so each query walks each parameter once.
 struct Keeps<'h> {
-    hir: &'h hir::Program,
+    hir: Whole<'h>,
     memo: rustc_hash::FxHashMap<(DefId, usize), bool>,
     /// Parameters this query has walked or is walking: met again (recursion, or another path
     /// to one), it adds nothing, since a keeping use under it reaches the query's root anyway.
@@ -310,7 +311,7 @@ impl Keeps<'_> {
         match callee {
             hir::Callee::Def(f, _) => self.param_keeps(*f, i),
             hir::Callee::Virtual { slot } => {
-                let Some(TyKind::Adt(c, _)) = args.first().map(|r| self.hir.types.kind(r.ty))
+                let Some(TyKind::Adt(c, _)) = args.first().map(|r| self.hir.types().kind(r.ty))
                 else {
                     return true;
                 };
