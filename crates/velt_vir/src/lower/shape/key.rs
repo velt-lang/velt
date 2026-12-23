@@ -213,11 +213,11 @@ impl Cx<'_> {
         }
     }
 
-    /// The yes/no answers lowering may depend on for `t` (`Key::bits`).
+    /// The yes/no answers lowering may depend on for `t` (`Key::bits`). A new one goes last: the
+    /// test hook (`dropped`) names the others by their position.
     fn bits(&mut self, t: TyId) -> u32 {
         let answers = [
             self.needs_drop(t),
-            self.tracked(t),
             self.has_null_niche(t),
             self.is_class(t),
             self.boxed(t),
@@ -241,6 +241,7 @@ impl Cx<'_> {
             // only the array-view helpers are shared (`SHARED`), and sema refuses the view of a
             // pointer array (`any as Ptr<T>[]`); this keeps the two apart once more is shared.
             self.c_pointer(t),
+            self.tracked(t),
         ];
         answers
             .iter()
