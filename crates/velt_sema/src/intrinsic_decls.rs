@@ -45,6 +45,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("anyZeroSign", Op(I::AnyZeroSign)),
     ("anyMethodCalled", Op(I::AnyMethodCalled)),
     ("anyToPrimitive", AnyToPrimitive),
+    ("anyToKept", Op(I::AnyTo)),
     ("noteStdUse", Op(I::NoteStdUse)),
     ("stdUsed", Op(I::StdUsed)),
     // array.velt
