@@ -168,6 +168,18 @@ impl FnCx<'_, '_> {
                 _ => !n.has_null(),
             });
         if self.cx.ty.opt_payload(s.expr.ty).is_none() || lacks {
+            // A variable that holds another value here, of a type that has this nothing
+            // (`v = x as string` for a `string | null`): TypeScript accepts the `case`.
+            let declared = s.local.and_then(|l| {
+                let ty = self.local_ty(l);
+                self.cx.ty.nothing_of(ty)
+            });
+            if declared.is_some_and(|n| match word {
+                "undefined" => n.has_undefined(),
+                _ => n.has_null(),
+            }) {
+                return self.never_sel(s, span);
+            }
             let tn = self.cx.display(s.expr.ty);
             let mut d = Diagnostic::error(
                 format!("`case {word}` on a value of type `{tn}`, which is never {word}"),

@@ -58,7 +58,9 @@ impl FnCx<'_, '_> {
     }
 
     /// `token` (of type `ty`) was just assigned `v`, a value cast to the type `cast`: the facts
-    /// that type establishes, whatever the value is.
+    /// that type establishes, whatever the value is. A field, a module variable and a variable a
+    /// closure assigns may be cleared by a call: they are not null only where that is needed
+    /// (`cast_narrowed`).
     pub(crate) fn narrow_to_cast(
         &mut self,
         token: LocalId,
@@ -73,6 +75,12 @@ impl FnCx<'_, '_> {
             return;
         }
         let core = self.cx.ty.core(to).unwrap_or(to);
+        if self.may_be_cleared(token) {
+            if self.cx.ty.nothing_of(to).is_none() && self.cx.ty.core(ty).is_some() {
+                self.narrow(&Fact::Excludes(token, Nothing::Both));
+            }
+            return;
+        }
         if self.cx.ty.nothing_of(to).is_some() {
             if let (Some(n), true) = (self.cx.ty.nothing_of(to), self.is_three_state(ty)) {
                 match n {
@@ -95,10 +103,7 @@ impl FnCx<'_, '_> {
             self.narrow(&Fact::NonNull(token));
         }
         let union = self.cx.ty.core(ty).unwrap_or(ty);
-        if self.token_path(token).is_some()
-            || self.token_global_ty(token).is_some()
-            || self.cx.union_view_new(union).is_some()
-        {
+        if self.cx.union_view_new(union).is_some() {
             return;
         }
         let (Some(all), Some(some)) = (self.cx.union_members(union), self.cx.union_members(core))

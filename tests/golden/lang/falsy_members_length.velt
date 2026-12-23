@@ -119,3 +119,28 @@ console.log(
   p("abc"),
   p(false),
 );
+
+class Named {
+  n = 4;
+}
+
+// `a && b` is `a` only where `a` is falsy: no object or array.
+function lengthOr(v: string | number[] | null): string | number | null {
+  return v && v.length;
+}
+
+function memberOr(v: Named | string | undefined): string | number | undefined {
+  return v && (typeof v === "string" ? v.length : v.n);
+}
+
+function bigOr(v: bigint | number[] | null): bigint | number | null {
+  return v && 3;
+}
+
+function nullOr(v: Named | number[] | null): number | null {
+  return v && 3;
+}
+
+console.log(lengthOr(""), lengthOr("ab"), lengthOr([1]), lengthOr(null));
+console.log(memberOr(undefined), memberOr(""), memberOr("abc"), memberOr(new Named()));
+console.log(bigOr(BigInt(0)), bigOr(BigInt(1)), bigOr([1]), bigOr(null), nullOr(null), nullOr([]));

@@ -137,3 +137,72 @@ function union(k: number): string {
 }
 
 console.log(union(0), union(1));
+
+// A method or a closure clears what the cast set: a read that takes a `null` gives it, as in
+// JavaScript.
+class Cleared {
+  v: string | null = null;
+  reset(): void {
+    this.v = null;
+  }
+  go(x: unknown): string {
+    this.v = x as string;
+    const before = this.v.length;
+    this.reset();
+    const copy = this.v;
+    return `${before} ${this.v} ${String(this.v)} ${JSON.stringify({ v: this.v })} ${copy} ${typeof this.v}`;
+  }
+  // The same after a join.
+  fill(x: unknown): string {
+    if (!this.v) {
+      this.v = x as string;
+    }
+    const before = this.v.length;
+    this.reset();
+    return `${before} ${[this.v].length} ` + this.v + (this.v ?? " none");
+  }
+}
+
+function same<T>(v: T): T {
+  return v;
+}
+
+function closure(x: unknown): string {
+  let v: string | undefined;
+  const clear = (): void => {
+    v = undefined;
+  };
+  v = x as string;
+  const before = v.length;
+  clear();
+  return `${before} ${v} ` + String(v) + ` ${same(v)} ` + (v === undefined);
+}
+
+async function later(x: unknown): Promise<string> {
+  let c: string | null = null;
+  const clear = async (): Promise<void> => {
+    await null;
+    c = null;
+  };
+  const p = clear();
+  c = x as string;
+  await p;
+  return "c is " + c;
+}
+
+function byCase(x: unknown): string {
+  let v: string | null = null;
+  v = x as string;
+  switch (v) {
+    case null:
+      return "null";
+    case "a":
+      return "is a";
+    default:
+      return `other ${v.length}`;
+  }
+}
+
+console.log(new Cleared().go("abc"), new Cleared().fill("abcd"));
+console.log(closure("abc"), byCase("a"), byCase("bcd"));
+later("abc").then((s) => console.log(s));

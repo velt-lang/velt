@@ -101,3 +101,66 @@ function union(k) {
     return `${n} ${m} ${typeof whole === "number" ? "number" : whole.length}`;
 }
 console.log(union(0), union(1));
+// A method or a closure clears what the cast set: a read that takes a `null` gives it, as in
+// JavaScript.
+class Cleared {
+    v = null;
+    reset() {
+        this.v = null;
+    }
+    go(x) {
+        this.v = x;
+        const before = this.v.length;
+        this.reset();
+        const copy = this.v;
+        return `${before} ${this.v} ${String(this.v)} ${JSON.stringify({ v: this.v })} ${copy} ${typeof this.v}`;
+    }
+    // The same after a join.
+    fill(x) {
+        if (!this.v) {
+            this.v = x;
+        }
+        const before = this.v.length;
+        this.reset();
+        return `${before} ${[this.v].length} ` + this.v + (this.v ?? " none");
+    }
+}
+function same(v) {
+    return v;
+}
+function closure(x) {
+    let v;
+    const clear = () => {
+        v = undefined;
+    };
+    v = x;
+    const before = v.length;
+    clear();
+    return `${before} ${v} ` + String(v) + ` ${same(v)} ` + (v === undefined);
+}
+async function later(x) {
+    let c = null;
+    const clear = async () => {
+        await null;
+        c = null;
+    };
+    const p = clear();
+    c = x;
+    await p;
+    return "c is " + c;
+}
+function byCase(x) {
+    let v = null;
+    v = x;
+    switch (v) {
+        case null:
+            return "null";
+        case "a":
+            return "is a";
+        default:
+            return `other ${v.length}`;
+    }
+}
+console.log(new Cleared().go("abc"), new Cleared().fill("abcd"));
+console.log(closure("abc"), byCase("a"), byCase("bcd"));
+later("abc").then((s) => console.log(s));
