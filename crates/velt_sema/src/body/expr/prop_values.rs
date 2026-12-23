@@ -18,7 +18,7 @@ impl FnCx<'_, '_> {
         value: Option<&ast::Expr>,
         dynamic: bool,
     ) -> hir::Expr {
-        let any = match value.is_some_and(|v| dynamic && super::lit::dynamic_hinted(v)) {
+        let any = match value.is_some_and(|v| dynamic && super::any_hints::dynamic_hinted(v)) {
             true => self.any_ty(),
             false => None,
         };

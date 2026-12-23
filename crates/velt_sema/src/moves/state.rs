@@ -153,6 +153,13 @@ impl State {
         }
     }
 
+    /// Local `i` left its block: nothing reads it again (its `let` sets it anew), so what is
+    /// known of it isn't carried through every branch after the block.
+    pub fn forget(&mut self, i: usize) {
+        self.clear(i);
+        self.uninit.remove(&i);
+    }
+
     /// Local `holder` left its block: captures by the closure it held no longer count.
     pub fn drop_holder(&mut self, holder: usize) {
         self.captured.retain(|_, (_, h, _)| *h != Some(holder));

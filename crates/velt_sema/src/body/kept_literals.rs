@@ -26,6 +26,17 @@ use crate::hir::{LitValue, TyId};
 #[path = "kept_literals_flow.rs"]
 mod flow;
 
+use super::asked_guards::{self, GuardCalls};
+
+/// What the next check of a program with errors assumes: the array literals that keep their
+/// literal types ([`KeptLiterals::narrowed`]), and the calls of type guards that narrow
+/// (`asked_guards`).
+#[derive(Clone, Default)]
+pub(crate) struct Kept {
+    literals: Vec<(Span, Vec<LitValue>)>,
+    guards: Vec<Span>,
+}
+
 /// How deep the types of a mismatch are compared.
 const MAX_DEPTH: u32 = 8;
 
@@ -39,6 +50,8 @@ pub(crate) struct KeptLiterals {
     /// known).
     candidates: Vec<(Span, Vec<LitValue>)>,
     asked: Vec<Ask>,
+    /// The calls of type guards (`asked_guards`).
+    pub(crate) guards: GuardCalls,
 }
 
 /// A mismatch that literal types would solve.
@@ -63,7 +76,8 @@ struct Wanted {
 }
 
 crate::units::codec::structs! {
-    KeptLiterals { narrowed, candidates, asked, }
+    Kept { literals, guards, }
+    KeptLiterals { narrowed, candidates, asked, guards, }
     Ask { at, literals, inside, }
 }
 
@@ -191,12 +205,22 @@ impl KeptLiterals {
     }
 }
 
-/// The array literals the next check keeps the literal types of (module docs), when this one
-/// ended with errors: those the values of the mismatches come from, whose literals are among
-/// the ones expected. `None` when no error asks, or this check has kept some already.
-pub(crate) fn narrow(cx: &mut Ctx) -> Option<Vec<(Span, Vec<LitValue>)>> {
+/// What the next check assumes when this one ended with errors that ask for it; `None` when
+/// none does, or this check assumed something already.
+pub(crate) fn narrow(cx: &mut Ctx) -> Option<Kept> {
     let k = std::mem::take(&mut cx.objects.kept_literals);
-    if !k.narrowed.is_empty() || k.asked.is_empty() || k.candidates.is_empty() {
+    if !k.narrowed.is_empty() || !k.guards.narrowed.is_empty() {
+        return None;
+    }
+    let guards = asked_guards::chosen(cx, &k.guards);
+    let literals = literals(cx, &k).unwrap_or_default();
+    (!literals.is_empty() || !guards.is_empty()).then_some(Kept { literals, guards })
+}
+
+/// The array literals the next check keeps the literal types of (module docs): those the values
+/// of the mismatches come from, whose literals are among the ones expected.
+fn literals(cx: &Ctx, k: &KeptLiterals) -> Option<Vec<(Span, Vec<LitValue>)>> {
+    if k.asked.is_empty() || k.candidates.is_empty() {
         return None;
     }
     let flow = flow::Flow::of(cx);
@@ -260,10 +284,12 @@ pub(crate) fn reported(before: Diagnostics, with: Diagnostics) -> Diagnostics {
     }
 }
 
-/// Start a round with the array literals that keep their literal types.
-pub(crate) fn assume(cx: &mut Ctx, narrowed: &[(Span, Vec<LitValue>)]) {
+/// Start a round with the array literals that keep their literal types and the guards that
+/// narrow.
+pub(crate) fn assume(cx: &mut Ctx, kept: &Kept) {
     cx.objects.kept_literals = KeptLiterals {
-        narrowed: narrowed.to_vec(),
+        narrowed: kept.literals.clone(),
+        guards: GuardCalls::assuming(kept.guards.clone()),
         ..KeptLiterals::default()
     };
 }

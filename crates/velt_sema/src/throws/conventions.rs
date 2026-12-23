@@ -36,6 +36,11 @@ pub(super) fn check_group(cx: &mut Ctx, g: &Group) {
         if g.promise && !is_getter && !generic_ret && returns_errors(cx, m, ret, e) {
             continue;
         }
+        // What only its calls through `any` throw is no error: it ends the program where it
+        // leaves the member, as in a program that converts no throwing function.
+        if g.promise && !is_getter && !generic_ret && throws_only_any(cx, m, ret, e) {
+            continue;
+        }
         let diag = match g.promise {
             true if is_getter => getter_cannot_reject(cx, m, e, owner),
             true if generic_ret => generic_cannot_reject(cx, m, e, owner),
@@ -167,6 +172,18 @@ fn failing_member(cx: &mut Ctx, g: &Group, d: DefId) -> Option<(Span, String)> {
         return Some((at, format!("`{name}` fails with `{en}` here")));
     }
     None
+}
+
+/// Does synchronous member `d`, whose result `ret` rejects with all of the group's errors `e`,
+/// throw nothing but the `any` its calls through `any` add (`Ctx::any_call_report`)?
+fn throws_only_any(cx: &mut Ctx, d: DefId, ret: crate::hir::TyId, e: crate::hir::TyId) -> bool {
+    let (Some(rejects), Some(any)) = (cx.ty.promise_error(ret), cx.any_type()) else {
+        return false;
+    };
+    let at = cx.fn_info(d).name_span;
+    super::infer::own_final(cx, d) == Some(any)
+        && cx.error_outside(Some(rejects), Some(e)).is_none()
+        && cx.any_call_report(at, any, None)
 }
 
 /// Does synchronous member `d`, whose result is `ret`, report the group's errors `e` through

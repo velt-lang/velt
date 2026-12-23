@@ -128,7 +128,8 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
 - Class vtable entries are always class methods (sema synthesizes a forwarder `C.m` when a
   subclass overrides an interface default that `C` inherits). An `ImplDef` entry whose method has
   a vtable slot in the implementing class is a synthesized trampoline `C.<dyn m>` doing a
-  `Callee::Virtual` call.
+  `Callee::Virtual` call; its promise is a `PromiseWiden` of the call's when the interface's other
+  implementations reject with more than the class's methods.
 - `Match` in statement position has type `Unit` and arms of any type.
 - Borrow-mode pattern bindings refer into the scrutinee place; when any binding moves, the
   scrutinee place is `Move`. Partial moves: `Field { mode: Move }` / `UnwrapSome(_, Move)` out of a
@@ -184,7 +185,7 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   `Promise.any(ps)` are `Call { Def(promiseAllSettled / promiseAny, [T]) }` of the prelude's
   async functions (std/prelude/promise.velt), so a directly awaited `Promise.any` throws its
   `AggregateError` like any async call. `new Promise<T, E>(arrow)` is a `Call` of the prelude's
-  `promiseNew` (or `promiseNewResolveOnly`) with two more arguments: the compiler-internal
+  `promiseNew` (an executor without a `reject` parameter too) with two more arguments: the compiler-internal
   `Intrinsic::SourceLocation` (no arguments; lowered to the `"path:line:col"` string of its
   span) and a `bool` literal, true when the `new Promise` is the direct operand of `Await`.
   `Promise.withResolvers<T, E>()` is `Call { Def(promiseWithResolvers, [T, E]) }`.
@@ -317,9 +318,17 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   class instance (`LetPat` binding by `UseMode::Borrow`, `const cur = queue[head]`) is marked
   too when the rest of its block writes no field or element of a non-scalar type and runs no
   code of the program, in a function without closures: lowering then takes no share of it even
-  through a counted object or array. The check reads the whole function (a `let`) or the rest
-  of the block (a `const`): one call anywhere in it, a `console.log` included, leaves every
-  variable counted.
+  through a counted object or array. So are the names a pattern of a `const` or of a `for...of`
+  binds by `UseMode::Borrow` (`const { name, list } = CFG`), of any type, when the rest of the block
+  or the body also writes no string and grows no array of non-scalars; otherwise lowering gives each
+  name a share of its own, unless it can prove that nothing writes a field on the way to its part:
+  no code of the program does once others may see the object, or neither the function (the body of
+  the loop) nor what it calls does; code it can't see through may write anything (`velt_vir`
+  `lower/replaceable.rs`, `ctor_writes.rs`). A binding by `UseMode::BorrowMut` is one whose part of
+  the value the rest of its block may change through the value itself (`const { name } = o; o.name =
+  v`, `ownership/exclusive/pattern_borrow.rs`): it refers to a share of its own. The check reads the
+  whole function (a `let`) or the rest of the block (a `const`): one call anywhere in it, a
+  `console.log` included, leaves every variable counted.
 - `for...of` over an iterable (a type with `[Symbol.iterator]()`, docs/internals/design/
   iteration.md) has no HIR form of its own: sema emits a `Block` with `let <iterator@N> =
   src[Symbol.iterator]()`, a `<open@N>` flag and a `Try { finally }` around a `While` that calls
@@ -1541,7 +1550,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   union of keys. When those fields have different types, `T[K]` is their union: a read wraps
   the field in its member's variant, and a write evaluates the value once and stores the
   value's member into the field when it is the field's type, else stops the program with a
-  `TypeError` (docs/internals/design/deferred-types.md).
+  `TypeError` (docs/internals/design/deferred-types.md). Of a `Record` they are its `[RECORD_GET]`
+  and `[RECORD_SET]`, and a key of another type than the record's is its text first: `k as keyof T`
+  is a `string | number` there. Of an `any`, a union of strings and numbers names a member the
+  same way.
 - `g(...args)` with `args` of a type known only per instantiation, a type parameter bounded by
   an array or tuple type (`A extends unknown[]`) or a deferred type (`[S] extends [void] ? [] :
   [S]`), spread into a call's rest parameter of `U[]` with `U` dynamic (`unknown`, `any`)
@@ -1690,7 +1702,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
 - `TyKind::Option(T, Nothing)`: `Nothing::Null` is `T | null`, `Nothing::Undefined` is
   `T | undefined`, and `Nothing::Both` is `T | null | undefined`. A union `A | B | undefined` is
   `Option(union, Undefined)`. `undefined` alone as a type is `Option(never, Undefined)` (its one
-  value is the nothing).
+  value is the nothing), `null` alone `Option(never, Null)`, and `null | undefined` (also what
+  `await` gives for a `Promise<void> | null`) `Option(never, Both)`.
 - `T | null | undefined` is an option of a `T | null` whose own nothing is
   `undefined`: its payload (`TyTable::payload`, what `WrapSome`, `UnwrapSome` and
   `PatKind::Some` hold) is `Option(T, Null)`, which `TyTable::intern` interns with it. A present
@@ -1810,6 +1823,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `match AnyToExact(x) { Some(f) => f, None => <closure calling x through any> }`, so a
   function of exactly `T` stays the one value (identity, `Set` / `Map` keys, round trips) and
   costs no call through `any`.
+  With a struct type `T` (additive) it is a copy of the struct `x` holds, of exactly that type:
+  the test of a struct member of a union an `any` converts to, beside another member without one.
 - A union with a dynamic member is that member (`any | null`, `any | string` are `any`; an
   `unknown` likewise unless `any` is also a member). An `any | null` / `unknown | null` that
   still arises (a generic `T | null` with `T = any`: `Map.get`, `find`, `Channel.receive`, a
@@ -1882,7 +1897,13 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   throws `any` (sema counts it as a throw source of the enclosing `try` or function), except
   outside a `try` with a `catch` in a closure whose function type can take no `any` error (one written with a `throws`, a typed `sort`) and in
   the methods glue calls (`toString`, `toJSON`, `get message()`), where it is reported as
-  uncaught as in another program. A comparator of a typed array's `sort` or `toSorted` that
+  uncaught as in another program. A program that converts an `any` to a promise type is one too when a
+  value converted to `any` holds a promise that rejects; the `Promise<T>` written without an
+  error type an `any` is stored into then takes `any`'s errors (`Ctx::seed_any_promise`,
+  #5489). Where the type that takes the promise is not known (a field of a returned object, the
+  right side of `??`, a closure in a field or an array), every `Promise<T>` of that type written
+  without an error type does (`Ctx::seed_loose_promises`); where that gives a compile error, the
+  program is checked again without it. A comparator of a typed array's `sort` or `toSorted` that
   throws `any` through what it calls sorts through `sortDynamic` / `toSortedDynamic`
   (std/prelude/sort.velt), found by a check of the program and applied by the next one. The call
   slots then return 4 (the function threw; `*out` holds its error boxed as an `any`), which a

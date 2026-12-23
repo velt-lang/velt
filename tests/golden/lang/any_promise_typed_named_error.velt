@@ -1,0 +1,40 @@
+// Where the type that takes a promise held as `any` is not known, every `Promise<number>` written
+// without an error type may reject with anything (`any_promise_typed_places`). Here that would be
+// a compile error: `x` is passed where a `Promise<number, RangeError>` is expected. The program
+// then compiles as it did without that rule, and the rejection in `reply(9)` ends it, where Node
+// catches it. With `x: Promise<number, RangeError>` it is caught.
+const api: any = {
+  load: async (n: number): Promise<number> => {
+    if (n > 5) throw new RangeError("load " + n);
+    return n;
+  },
+};
+
+interface Reply {
+  body: Promise<number>;
+  status: number;
+}
+
+function reply(n: number): Reply {
+  return { body: api.load(n), status: 200 };
+}
+
+async function one(): Promise<number> {
+  return 1;
+}
+
+async function strict(p: Promise<number, RangeError>): Promise<number> {
+  return await p;
+}
+
+async function main(): Promise<void> {
+  const x: Promise<number> = one();
+  console.log(await strict(x), await reply(2).body);
+  try {
+    console.log(await reply(9).body);
+  } catch (e) {
+    console.log("caught", String(e));
+  }
+}
+
+main();
