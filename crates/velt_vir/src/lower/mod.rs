@@ -247,6 +247,7 @@ mod record_view_drop;
 mod record_view_own;
 mod reg_args;
 mod replaceable;
+mod rest_tuple_args;
 mod rest_tuple_params;
 mod ret_abi;
 mod rt;
@@ -492,6 +493,9 @@ struct FnLower<'c, 'h> {
     /// The next promise conversion lowered is an operand's before a later one that awaits: its
     /// wrapper awaits a view of the promise (async_fn/widen.rs, all_early.rs `converted_early`).
     view_widen: bool,
+    /// The last argument of the call lowered next is a generic rest's tuple, passed as its
+    /// elements (`rest_tuple_args.rs`).
+    spread_last: bool,
     /// While lowering a stabilized borrow (stabilize.rs): every counted object a place
     /// projection goes through is retained until the end of the statement.
     retain_hops: bool,
