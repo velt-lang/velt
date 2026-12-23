@@ -137,7 +137,8 @@ pub(crate) type ExpandedType = (TyId, Vec<velt_common::Span>);
 /// (`Ctx::alias_once`).
 #[derive(Clone, Default)]
 pub(crate) struct Expanded {
-    pub(crate) types: rustc_hash::FxHashMap<(u32, Vec<TyId>), ExpandedType>,
+    /// By alias, whether its unions keep an enum beside its base (`keeps_enums`), and arguments.
+    pub(crate) types: rustc_hash::FxHashMap<(u32, bool, Vec<TyId>), ExpandedType>,
     /// How many modules there were: a std module loaded since may declare a name one uses.
     pub(crate) modules: usize,
     /// How many recursive union aliases are being resolved: their unions have no members yet.

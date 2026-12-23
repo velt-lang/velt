@@ -111,7 +111,9 @@ impl FnCx<'_, '_> {
         if let Some(l) = l.filter(|l| self.narrowed_class(*l).is_some()) {
             let cx = &self.cx;
             for s in &mut self.f.scopes {
-                (s.classes).retain(|(x, t)| *x != l || cx.enum_base(*t).is_none());
+                (s.classes).retain(|(x, k)| {
+                    *x != l || k.class().and_then(|t| cx.enum_base(t)).is_none()
+                });
             }
         }
     }
