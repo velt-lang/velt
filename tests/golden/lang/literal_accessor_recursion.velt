@@ -1,0 +1,66 @@
+// Functions that call each other through members of literals with an accessor, one of them a
+// constant whose type comes from its initializer: a member is tried before that type is known.
+class Bad extends Error {}
+
+function check(n: number): number {
+  if (n > 90) {
+    throw new Bad("big");
+  }
+  return n <= 0 ? 0 : size(n - 1);
+}
+
+function total(n: number) {
+  return {
+    get b() {
+      return 1;
+    },
+    add(q: number) {
+      return q + check(n);
+    },
+  }.add(1);
+}
+
+const size = (n: number) => {
+  return {
+    get v() {
+      return total(n - 1);
+    },
+  }.v;
+};
+console.log(size(2), total(1), check(2));
+
+function check2(n: number): number {
+  if (n === 3) {
+    throw new Bad("three");
+  }
+  try {
+    return size2(n - 1);
+  } catch (e) {
+    return -1;
+  }
+}
+
+function total2(n: number) {
+  const o = {
+    a: 1,
+    get b() {
+      return this.a;
+    },
+    add(q: number) {
+      return q + check2(n);
+    },
+  };
+  return o.add(o.b);
+}
+
+const size2 = (n: number) => {
+  if (n <= 0) {
+    return 0;
+  }
+  return {
+    get v() {
+      return total2(n - 1);
+    },
+  }.v;
+};
+console.log(size2(2), total2(1), check2(2));
