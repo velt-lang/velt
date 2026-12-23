@@ -157,7 +157,6 @@ export function mapCompact<K, V>(m: Map<K, V>) {
 }
 
 /** Compacts `m`, which has more deleted entries than live ones. */
-@noInline
 export function mapCompactSparse<K, V>(m: Map<K, V>) {
   // Compacting renumbers every slot, so shrink an index that has become mostly empty first: that
   // keeps repeated compactions of a draining map proportional to its size.
