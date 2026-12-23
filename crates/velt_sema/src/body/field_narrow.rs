@@ -505,36 +505,43 @@ impl FnCx<'_, '_> {
     /// Assigning field path `e` (or its root local) drops the narrowing of it and every path
     /// below it.
     pub(crate) fn unnarrow_fields(&mut self, e: &ast::Expr) {
-        let Some((root, path)) = self.field_path(e, false) else {
-            // Assigning a module variable drops its narrowing and its field paths'.
-            if let Some(t) = self.existing_global_token(e) {
-                self.unnarrow(t);
-            }
-            return;
-        };
-        let hit: Vec<LocalId> = self
-            .f
-            .field_tokens
-            .iter()
-            .filter(|t| t.root == root && t.path.starts_with(&path))
-            .map(|t| t.token)
-            .collect();
-        for t in hit {
+        for t in self.tokens_from(e) {
             self.unnarrow(t);
         }
+    }
+
+    /// The tokens of field path `e` (or of a module variable `e`) and of every path below it.
+    fn tokens_from(&mut self, e: &ast::Expr) -> Vec<LocalId> {
+        let Some((root, path)) = self.field_path(e, false) else {
+            // Assigning a module variable drops its narrowing and its field paths'.
+            return self.existing_global_token(e).into_iter().collect();
+        };
+        let tokens = self.f.field_tokens.iter();
+        tokens
+            .filter(|t| t.root == root && t.path.starts_with(&path))
+            .map(|t| t.token)
+            .collect()
     }
 
     /// A loop may run its body again after it writes a field path (`o.v = 5`, `delete r[k]`):
     /// the narrowing of what `s` writes does not hold inside (or after) it (#1280).
     pub(crate) fn unnarrow_written_in(&mut self, s: &ast::Stmt) {
+        for t in self.tokens_written_in(s) {
+            self.unnarrow(t);
+        }
+    }
+
+    /// The tokens of the field paths `s` writes, and of those below them.
+    pub(super) fn tokens_written_in(&mut self, s: &ast::Stmt) -> Vec<LocalId> {
         if self.f.field_tokens.is_empty() {
-            return;
+            return vec![];
         }
         let mut paths = vec![];
         super::assigned::written_paths(s, &mut paths);
-        for p in paths {
-            self.unnarrow_fields(p);
-        }
+        paths
+            .into_iter()
+            .flat_map(|p| self.tokens_from(p))
+            .collect()
     }
 
     /// The token of field path `e` if a test in this function made one.

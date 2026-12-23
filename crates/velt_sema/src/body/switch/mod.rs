@@ -529,7 +529,7 @@ fn has_break(s: &ast::Stmt) -> bool {
 }
 
 /// Does `s` contain a `try` with a `finally` block at any depth (within this function)?
-fn has_finally(s: &ast::Stmt) -> bool {
+pub(super) fn has_finally(s: &ast::Stmt) -> bool {
     use ast::StmtKind as A;
     let any = |b: &ast::Block| b.stmts.iter().any(has_finally);
     match &s.kind {

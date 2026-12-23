@@ -145,7 +145,7 @@ impl FnCx<'_, '_> {
             A::Break(label) => {
                 if let Some(i) = self.loop_target(label.as_ref(), "break", span) {
                     self.f.loops[i].has_break = true;
-                    if self.f.loops[i].is_switch {
+                    if self.f.loops[i].is_switch || self.f.loops[i].continue_states.is_some() {
                         let st = self.narrow_state_at(self.f.loops[i].depth);
                         self.f.loops[i].break_states.push(st);
                     }
