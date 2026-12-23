@@ -23,6 +23,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         disposed_explicitly,    // "declarations" (with `assigned_objects`)
         changes_held: _,        // Per function (`Hashing::function`).
         runs_code: _,           // Per function (`Hashing::function`).
+        code_writes_values,     // "declarations" (with `code_written`)
         code_written,           // "declarations" (a flag sema infers from the hooks' bodies)
         weak_crossed: _,        // The lint's, read by no lowering.
         glue_bodies: _,         // Bodies, which summaries leave to the per-function hashes.
@@ -88,7 +89,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<(&'static str, u64)> {
         assigned,
         freezable,
         disposed,
-        code_written,
+        (code_written, code_writes_values),
         unset,
     ));
     // An implementation stands for itself by its content: its index moves.

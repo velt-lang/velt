@@ -1,0 +1,32 @@
+// The callback of an array method changes the array the method runs over, through an arrow
+// function known where it is called. The method would read the buffer that `add` freed (#5472).
+const add = (xs: string[], k: string): void => {
+  for (let i = 0; i < 20; i++) {
+    xs.push(k + " a long text on the heap");
+  }
+};
+
+function mapped(b: string[]): string {
+  return b
+    .map((x) => {
+      add(b, x);
+      return x.slice(0, 2);
+    })
+    .join();
+}
+
+function each(b: string[]): string {
+  let t = "";
+  b.forEach((x) => {
+    add(b, x);
+    t += x;
+  });
+  return t;
+}
+
+function main(): void {
+  console.log(mapped(["aa text long enough for the heap", "bb text long enough for the heap"]));
+  console.log(each(["aa text long enough for the heap"]));
+}
+
+main();

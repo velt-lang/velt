@@ -28,7 +28,7 @@ use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 impl FnLower<'_, '_> {
     /// Trace glue of the counted type `ty`, or null when its objects are opaque.
     pub(in crate::lower) fn trace_fn(&mut self, ty: TyId) -> Operand {
-        if self.cx.weak_refs_of(None, ty).is_empty() {
+        if !self.cx.object_refers(ty) {
             return cint(0, Ty::Ptr);
         }
         cfunc(self.cx.func(Work::Glue(Glue::Trace, ty)))
@@ -105,7 +105,7 @@ impl FnLower<'_, '_> {
 
     /// Does a `t` value stored inline refer to counted objects the trace glue visits?
     fn refers(&mut self, t: TyId) -> bool {
-        !self.cx.weak_refs_inline(None, t).is_empty()
+        self.cx.refers(t)
     }
 
     /// The parts of the inline (uncounted) `ty` value at `place`, for an object's payload or

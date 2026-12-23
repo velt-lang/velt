@@ -157,6 +157,10 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     match g.state {
         BodyState::Done => return,
         BodyState::InProgress => {
+            if g.ty == cx.ty.error {
+                recheck::read_open(cx, 0);
+            }
+            let Some(g) = cx.global(d) else { return };
             // Read in a function value of its own initializer (`const r: R = { m() { return r; } }`):
             // the function runs once the constant is initialized, as in Node, so the constant is
             // kept in the module state (a read before its initialization throws Node's
@@ -490,6 +494,7 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
     cx.defs[def.0 as usize] = Some(Def::Fn(fndef));
     cx.fn_info_mut(def).state = BodyState::Done;
     recursion::completed(cx, def, inferred);
+    recheck::settle_throws(cx, def);
 }
 
 /// The body of `d`, a function of module `m`: decoded the first time when the loader kept it

@@ -252,13 +252,6 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> Option<hir::Expr> {
-        // `Promise.all(ps)` and the others take any iterable, as in TypeScript: a `Map`'s or a
-        // `Set`'s iterator (or a generator) is collected into the array they take.
-        if crate::global_this::global_spelling(&ns.name) == "Promise"
-            && matches!(prop.name.as_str(), "all" | "race" | "allSettled" | "any")
-        {
-            self.collect_iterable_args = true;
-        }
         // `Promise.all([a, b])` of different value types: a tuple (`promise_tuple`).
         if crate::global_this::global_spelling(&ns.name) == "Promise"
             && matches!(prop.name.as_str(), "all" | "allSettled" | "race" | "any")
@@ -266,6 +259,17 @@ impl FnCx<'_, '_> {
             if let Some(h) = self.promise_all_tuple(&prop.name, args, exp, span) {
                 return Some(h);
             }
+            if let Some(h) = self.promise_all_values(&prop.name, args, exp, span) {
+                return Some(h);
+            }
+        }
+        // `Promise.all(ps)` and the others take any iterable, as in TypeScript: a `Map`'s or a
+        // `Set`'s iterator (or a generator) is collected into the array they take. (Set after the forms
+        // above looked at the argument, whose check would take it.)
+        if crate::global_this::global_spelling(&ns.name) == "Promise"
+            && matches!(prop.name.as_str(), "all" | "race" | "allSettled" | "any")
+        {
+            self.collect_iterable_args = true;
         }
         let simple = match (
             crate::global_this::global_spelling(&ns.name),

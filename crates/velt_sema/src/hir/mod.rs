@@ -221,8 +221,14 @@ pub struct Program {
     /// runs_code.rs `code_written`). Such a function may change an object of such a class it
     /// borrows through that code, while sema infers the parameter unchanged: lowering marks no
     /// such parameter read-only (velt_vir `param_attrs.rs`, #4475, #4580).
+    ///
+    /// Code known where it is called counts too when it changes a param it only borrows (a
+    /// closure's, one written through an upcast): the caller may hold the same object in another
+    /// param, and no mode tells it (#5375).
     pub runs_code: HashSet<DefId>,
     pub code_written: HashSet<DefId>,
+    /// Such code may write an array or a tuple, which no definition names in `code_written`.
+    pub code_writes_values: bool,
     /// The classes and interfaces whose values a value crossing to another task, a lock or a
     /// copy may hold (`crate::weak_threads`): a `weak` field in one of them would not check. For
     /// the `perf/cycle-capable` lint's fix (velt_vir `CycleEdge::Field`); nothing lowers by it.

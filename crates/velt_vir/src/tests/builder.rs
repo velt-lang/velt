@@ -538,6 +538,7 @@ impl PB {
             changes_held: Default::default(),
             runs_code: Default::default(),
             code_written: Default::default(),
+            code_writes_values: false,
             weak_crossed: Default::default(),
             key_orders: Default::default(),
             literal_orders: Default::default(),

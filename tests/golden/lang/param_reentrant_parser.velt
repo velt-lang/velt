@@ -1,0 +1,42 @@
+// A closure lends the object it owns to a function that calls the closure again, which writes it: a
+// release build reads the param again after each call (#5375). A recursive-descent parser with a
+// position object; read once, the position never reaches the end.
+
+class Pos {
+  at: number = 0;
+}
+
+function list(p: Pos, src: string, item: () => number): number {
+  let sum = 0;
+  let rounds = 0;
+  while (p.at < src.length && src[p.at] !== ")") {
+    sum += item();
+    rounds++;
+    if (rounds > 99) {
+      console.log("the position did not move");
+      break;
+    }
+  }
+  return sum;
+}
+
+function parse(src: string): number {
+  const p = new Pos();
+  const item = (): number => {
+    const c = src[p.at];
+    p.at++;
+    if (c === "(") {
+      const s = list(p, src, item);
+      p.at++;
+      return s;
+    }
+    return Number(c);
+  };
+  return item();
+}
+
+function main(): void {
+  console.log(parse("(12(34)5)"));
+}
+
+main();
