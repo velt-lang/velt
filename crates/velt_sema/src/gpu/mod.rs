@@ -18,6 +18,7 @@ mod fold;
 mod ir;
 mod mark;
 mod names;
+mod note;
 mod site;
 mod target;
 mod wgsl;

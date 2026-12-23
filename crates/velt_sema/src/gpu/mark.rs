@@ -1,7 +1,7 @@
 //! `@gpu` where it is written: a top-level function with a body, not generic, async or a
 //! generator; and `@index` on a `u32` parameter of one. What the function does is checked after every body is ([`super::check`]).
 
-use velt_common::{std_hook, std_item, Span};
+use velt_common::{std_hook, std_item, Diagnostic, Span};
 use velt_syntax::ast;
 
 use crate::ctx::{Ctx, Item};
@@ -47,14 +47,29 @@ pub(crate) fn check(cx: &mut Ctx, roles: Option<Roles>, d: DefId, sig: &ast::FnS
         return;
     };
     let marked = mark(cx, roles.gpu, DecoratorTarget::Def(d));
+    let mut first = None;
     for i in 0..sig.params.len() as u32 {
-        if let Some(at) = mark(cx, roles.index, DecoratorTarget::Param(d, i)) {
-            check_index(cx, marked.is_some(), (d, i), at);
+        let Some(at) = mark(cx, roles.index, DecoratorTarget::Param(d, i)) else {
+            continue;
+        };
+        match first {
+            Some(first) => cx.error(
+                Diagnostic::error("a function has one `@index`: a run has one number", at)
+                    .with_label(first, "the first is here"),
+            ),
+            None => check_index(cx, marked.is_some(), (d, i), at),
         }
+        first = first.or(Some(at));
     }
     let Some(span) = marked else {
         return;
     };
+    if let Some((p, e)) = (sig.params.iter()).find_map(|p| p.default.as_ref().map(|e| (p, e))) {
+        let msg = format!("`{}` of a `@gpu` function has a default value", p.name.name);
+        let d = Diagnostic::error(msg, e.span)
+            .with_note("whoever runs the function on the graphics card gives each value: leave the default out, or give it in a function that calls this one");
+        cx.error(d);
+    }
     let f = cx.fn_info(d);
     let nested = cx.nested.iter().any(|n| n.item == Item::Def(d));
     let why = match f.kind {

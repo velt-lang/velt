@@ -8,11 +8,13 @@ import numpy as np, wgpu
 DT = {"f32": np.float32, "i32": np.int32, "u32": np.uint32}
 
 def module(job):
-    out, call, fields, k = [job["text"]], [], [], 0
+    out, call, fields, use, k = [job["text"]], [], [], [], 0
     for name, sym, kind, written, ty in job["params"]:
         if kind == "buffer":
             mode = "read_write" if written else "read"
             out.append(f"@group(0) @binding({k}) var<storage, {mode}> {sym}: array<{ty}>;"); k += 1
+            # An array the function doesn't read has no place in an automatic layout.
+            use.append(f"_ = &{sym}; ")
         elif written == "i":
             call.append("gpu_id.x")
         else:
@@ -22,7 +24,7 @@ def module(job):
         out.append("struct gpu_Block { " + ", ".join(f"{s}: {'u32' if t == 'bool' else t}" for _, s, t in fields) + " }")
         out.append(f"@group(0) @binding({k}) var<uniform> gpu_block: gpu_Block;")
     out.append("@compute @workgroup_size(64)\nfn gpu_main(@builtin(global_invocation_id) gpu_id: vec3<u32>) {\n"
-               f"  if (gpu_id.x < {job['count']}u) {{ {job['symbol']}({', '.join(call)}); }}\n}}")
+               f"  {''.join(use)}\n  if (gpu_id.x < {job['count']}u) {{ {job['symbol']}({', '.join(call)}); }}\n}}")
     return "\n".join(out), fields
 
 def run(job, device):

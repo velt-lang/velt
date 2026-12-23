@@ -156,14 +156,14 @@ impl Builder<'_, '_> {
             }
             (Some(n), None) => {
                 let b = self.whole(rhs)?;
-                let Some(l) = Self::whole_as(n, b.ty) else {
+                let Some(l) = Self::whole_beside(n, b.ty) else {
                     return Err(self.refuse_value(lhs));
                 };
                 (self.lit(l, lhs.span)?, b)
             }
             (None, Some(n)) => {
                 let a = self.whole(lhs)?;
-                let Some(l) = Self::whole_as(n, a.ty) else {
+                let Some(l) = Self::whole_beside(n, a.ty) else {
                     return Err(self.refuse_value(rhs));
                 };
                 let l = self.lit(l, rhs.span)?;

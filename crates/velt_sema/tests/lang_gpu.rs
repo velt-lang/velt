@@ -147,12 +147,12 @@ fn the_mark_goes_on_a_plain_top_level_function() {
 fn the_index_is_a_marked_u32() {
     let codes = printed(&ok_src(&format!(
         "{HEAD}import {{ index }} from \"velt/gpu\";\n@gpu\n\
-         function f(n: u32, @index i: u32, xs: u32[], @g.index j: u32): void {{ xs[i] = n + j; }}\n\
+         function f(n: u32, @index i: u32, xs: u32[], j: u32): void {{ xs[i] = n + j; }}\n\
          function main() {{ const c = gpuCode(f); }}\n"
     )));
     let parts: Vec<&str> = codes[0].split('\u{1}').collect();
     let marks: Vec<&str> = (0..4).map(|k| parts[5 + 5 * k + 3]).collect();
-    assert_eq!(marks, ["", "i", "w", "i"]);
+    assert_eq!(marks, ["", "i", "w", ""]);
     let of = "`@index` applies to a parameter of a function marked `@gpu`";
     let got = err("function f(@g.index i: u32): void {}");
     assert!(got.contains(of), "{got}");

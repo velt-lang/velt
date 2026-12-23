@@ -11,3 +11,9 @@ library would, and compares the results.
 Mesa's software Vulkan (llvmpipe; `mesa-vulkan-drivers` on Ubuntu) is one, so no graphics card is needed.
 Whole numbers must be the same. `f32` results may differ by 0.001, and a job may allow for a few
 elements that took another way.
+
+`programs.py` writes random functions over whole numbers in place of `compare.velt`: declarations,
+loops, `switch`, nested expressions, and helpers that write to a buffer in the middle of one.
+
+    python programs.py 1 20 > bench/gpu/random.velt
+    velt run bench/gpu/random.velt > jobs.txt && python card.py jobs.txt
