@@ -1,0 +1,45 @@
+// A `null` in a value cast from an `any` still stops with a `TypeError` where an `undefined`
+// would be taken for a missing value (#5572): in a field, an element or a parameter of the cast
+// type. (Node goes on with the `null`.)
+type Opts = { x?: number };
+const held: any = { x: null, xs: [null, 2], o: { x: null } };
+
+function name(e: unknown): string {
+  return (e as Error).name;
+}
+
+function param({ x = 5 }: Opts): number {
+  return x;
+}
+
+try {
+  const { x = 5 } = held as Opts;
+  console.log(x);
+} catch (e) {
+  console.log("field", name(e));
+}
+try {
+  const [a = 5] = held.xs as (number | undefined)[];
+  console.log(a);
+} catch (e) {
+  console.log("element", name(e));
+}
+try {
+  console.log(param(held as Opts));
+} catch (e) {
+  console.log("parameter pattern", name(e));
+}
+try {
+  console.log(held.x as number);
+} catch (e) {
+  console.log("a type without undefined", name(e));
+}
+try {
+  const o = held.o as (Opts | undefined);
+  if (o) {
+    const { x = 5 } = o;
+    console.log(x);
+  }
+} catch (e) {
+  console.log("field of an optional", name(e));
+}
