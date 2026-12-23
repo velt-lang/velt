@@ -70,7 +70,7 @@ mod start_up_allocs;
 mod static_address;
 mod statics_table;
 mod std_defs;
-mod std_src;
+pub(crate) mod std_src;
 mod transfer_passes;
 mod transfer_sites;
 mod verifier;

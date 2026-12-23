@@ -10,6 +10,8 @@ pub(super) struct Cx<'h> {
     pub(super) prelude_proxy: Option<Option<TyId>>,
     /// The prelude's `Proxy.__view` (any_view.rs), once looked up.
     pub(super) view_fn: Option<Option<DefId>>,
+    /// The conversion function per function type (any_generic_fn.rs), once looked up.
+    pub(super) fn_views: Option<rustc_hash::FxHashMap<TyId, DefId>>,
     /// The roots of the class hierarchies whose dispose hooks may keep `this`
     /// (`type_kinds::keeping_roots`), found on first use.
     pub(super) keeps_roots: std::cell::OnceCell<rustc_hash::FxHashSet<velt_sema::hir::DefId>>,
@@ -25,6 +27,8 @@ pub(super) struct Cx<'h> {
     /// The class roots of the targets of `weak` fields, built on first use (weak_fields.rs
     /// `slot_target`).
     pub(super) weak_targets: std::cell::OnceCell<FxHashSet<DefId>>,
+    /// Which types' values refer to counted objects, as the trace glue asks (boxing/refs.rs).
+    pub(super) refs: boxing::refs::RefsMemo,
     /// The classes declaring a `[Symbol.toPrimitive]` method, built on first use (`%s` of one,
     /// console_format.rs `own_to_primitive`).
     pub(super) to_primitive_classes: std::cell::OnceCell<FxHashSet<DefId>>,
@@ -231,6 +235,8 @@ pub(super) struct Cx<'h> {
     pub(super) mutex_memo: FxHashMap<(TyId, u32, bool), bool>,
     /// One type per anonymous object shape (types.rs `canon`).
     pub(super) anon: types::AnonShapes,
+    /// The types spelled for symbols (type_spelling.rs).
+    pub(super) spellings: super::type_spelling::Spellings,
     /// `hir::Program::generated` by work items' canonical type arguments (made on first use).
     pub(super) generated_canon: Option<FxHashMap<(DefId, Vec<TyId>), DefId>>,
     /// The function whose instance is being built (for `nothing_clashes`).

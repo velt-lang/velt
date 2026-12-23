@@ -342,6 +342,7 @@ macro_rules! reload_goldens {
 }
 
 reload_goldens! {
+    any_across_swap
     closed_server_exits
     closure_captures
     compile_error
@@ -367,6 +368,7 @@ reload_goldens! {
     shared_counter
     signature_change
     struct_field
+    type_changes
     view_shapes
 }
 

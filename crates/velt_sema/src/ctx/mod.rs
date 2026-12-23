@@ -180,6 +180,8 @@ pub(crate) struct Ctx<'m> {
     pub array_twins: FxHashMap<DefId, DefId>,
     /// What `crate::readonly::erase` replaced, once it ran.
     pub erasure: Option<crate::readonly::Erasure>,
+    /// The entries of generic methods called through `any` (`crate::any_defaults::method_calls`).
+    pub any_generic_entries: FxHashMap<DefId, DefId>,
     /// The last answer of `key_order_seen::observed`, with the sizes it was computed at.
     pub(crate) key_order_seen: Option<(
         (usize, usize, usize, usize),
@@ -286,6 +288,10 @@ pub(crate) struct Ctx<'m> {
     /// `[Symbol.toPrimitive]`, `toJSON`, inspect) of theirs, a base's or a subclass's: found by
     /// `ownership::exclusive` (runs_code.rs) for it and for lowering.
     pub runs_code: FxHashSet<DefId>,
+    /// `runs_code`, and the functions that may run a known one changing a param it only borrows,
+    /// which another param of its caller may be too: `hir::Program::runs_code`, for lowering only
+    /// (no check refuses a program for them).
+    pub reaches_writes: FxHashSet<DefId>,
     pub hooked_classes: FxHashSet<DefId>,
     pub glue_bodies: FxHashSet<DefId>, // `hir::Program::glue_bodies` (body/expr/object_own.rs)
     pub replaced_unions: FxHashSet<DefId>, // union defs readonly erasure replaced (union_layouts)
