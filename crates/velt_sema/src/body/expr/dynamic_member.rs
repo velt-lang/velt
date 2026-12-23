@@ -352,7 +352,8 @@ impl FnCx<'_, '_> {
         // A string's `replace` with a pattern of type `any` (`any_pattern_call`): its function's
         // parameters need no types either.
         let text = matches!(&recv.kind, H::ToDyn { expr, .. } if expr.ty == self.cx.ty.str_);
-        let typed_callbacks = text || self.narrowed_dynamic_instance(&recv);
+        let typed_callbacks =
+            text || self.narrowed_dynamic_instance(&recv) || self.read_from_any_caught(&recv);
         let promise_member = self.promise_member_named(&prop.name, &recv);
         let (recv, any) = self.dynamic_receiver(recv, Some(Some(&prop.name)))?;
         let Some(any) = any else {
@@ -404,6 +405,33 @@ impl FnCx<'_, '_> {
             return Ok(self.promise_member_call(recv, &prop.name, boxed, any, span, call));
         }
         Ok(call(self, recv, boxed))
+    }
+
+    /// Is `recv` read out of a `catch` variable that calls through `any` may have made an `any`
+    /// (`Frame::any_caught`)? `e.items.map((i) => …)` compiles where the variable has the type of
+    /// what the `try` throws itself, so the arrow takes `any` parameters here.
+    fn read_from_any_caught(&self, recv: &hir::Expr) -> bool {
+        let mut inner = recv;
+        while !self.f.any_caught.is_empty() {
+            inner = match &inner.kind {
+                H::Local(l, _) => return self.f.any_caught.contains(l),
+                H::Downcast(x) => x.as_ref(),
+                H::Call {
+                    callee:
+                        hir::Callee::Intrinsic(
+                            Intrinsic::AnyGet
+                            | Intrinsic::AnyIndex
+                            | Intrinsic::AnyCall
+                            | Intrinsic::AnyTo
+                            | Intrinsic::Share,
+                        ),
+                    args,
+                } if !args.is_empty() => &args[0],
+                H::Block(hir::Block { value: Some(v), .. }) => v.as_ref(),
+                _ => return false,
+            };
+        }
+        false
     }
 
     /// Is `recv` a variable declared `object` or `unknown` that a test narrowed to an instance
