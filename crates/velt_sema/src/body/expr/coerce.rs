@@ -626,24 +626,6 @@ impl FnCx<'_, '_> {
         value && (e != f || x != y) && self.cx.error_outside(Some(f), Some(e)).is_none()
     }
 
-    fn upcast(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
-        let mut cur = h.ty;
-        for _ in 0..64 {
-            match self.cx.base_of(cur) {
-                Some(b) if b == exp => {
-                    let span = h.span;
-                    return Ok(self.mk(H::Upcast(Box::new(h)), exp, span));
-                }
-                Some(b) => {
-                    self.cx.note_wider_base(b, exp);
-                    cur = b
-                }
-                None => break,
-            }
-        }
-        Err(h)
-    }
-
     fn dyn_value(
         &mut self,
         h: hir::Expr,

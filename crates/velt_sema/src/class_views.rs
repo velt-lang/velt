@@ -21,9 +21,10 @@ use velt_common::Span;
 use velt_syntax::ast::{self, TypeExprKind as K};
 
 use crate::any::Dynamic;
+use crate::body::FnCx;
 use crate::ctx::{Ctx, Item};
 use crate::defs::DefInfo;
-use crate::hir::{DefId, Nothing, TyId, TyKind};
+use crate::hir::{self, DefId, ExprKind, Nothing, TyId, TyKind};
 use crate::script_locals::Refused;
 use crate::SourceModule;
 
@@ -381,5 +382,27 @@ impl Ctx<'_> {
         (base != expected).then(|| {
             format!("`{f}` is a `{b}`, and not every use of a `{e}` works on one yet: declare an interface with the methods they share, which the class implements, and use its type instead (`interface I<T> {{ … }}`, `I<any>`)")
         })
+    }
+}
+
+impl FnCx<'_, '_> {
+    /// `h`, an object of a subclass of the class type `exp`, as an `exp`. `Err(h)` for another; a
+    /// subclass of `exp`'s class at other type arguments is noted ([`Ctx::note_wider_base`]).
+    pub(crate) fn upcast(&mut self, h: hir::Expr, exp: TyId) -> Result<hir::Expr, hir::Expr> {
+        let mut cur = h.ty;
+        for _ in 0..64 {
+            match self.cx.base_of(cur) {
+                Some(b) if b == exp => {
+                    let span = h.span;
+                    return Ok(self.mk(ExprKind::Upcast(Box::new(h)), exp, span));
+                }
+                Some(b) => {
+                    self.cx.note_wider_base(b, exp);
+                    cur = b
+                }
+                None => break,
+            }
+        }
+        Err(h)
     }
 }
