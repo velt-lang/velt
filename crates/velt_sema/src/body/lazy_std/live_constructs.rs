@@ -368,7 +368,7 @@ pub(super) fn hook_class(cx: &Ctx, index: usize) -> Option<DefId> {
 }
 
 /// Demands hook `index`'s module and marks the hook live: whether it wasn't.
-fn mark_hook(cx: &mut Ctx, index: usize) -> bool {
+pub(crate) fn mark_hook(cx: &mut Ctx, index: usize) -> bool {
     // A check nothing lowers demands no hook (`crate::body::lazy_std::lowers`).
     if !crate::body::lazy_std::lowers(cx) {
         return false;
