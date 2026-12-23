@@ -60,6 +60,7 @@ impl FnLower<'_, '_> {
                     locals: true,
                     only: None,
                     memory: true,
+                    converts: false,
                 },
             );
             self.operand_addr(v, STR)
