@@ -64,6 +64,9 @@ pub(crate) fn run<'m>(
     let mut late_views = false;
     // What the check without kept literal types reported, once there is one with them.
     let mut before_kept = None;
+    // The `catch` that misses errors of calls through `any`, not followed any more
+    // (`throws::any_missed`).
+    let mut missed = None;
     let generated = 'check: loop {
         loop {
             // A refused demand throws the check away (`Ctx::load_refused`): no more rounds.
@@ -137,7 +140,12 @@ pub(crate) fn run<'m>(
         // and turning them off keeps calls through `any` throwing what they throw, which a
         // `catch` around one needs (a callback's error from `p["map"](cb)`); only errors left
         // without them turn those calls off.
-        if let Some(s) = cx.without_proxy_fields().or_else(|| cx.without_any_calls()) {
+        let off = cx.without_proxy_fields().or_else(|| {
+            let s = cx.without_any_calls()?;
+            missed = cx.missed_catch();
+            Some(s)
+        });
+        if let Some(s) = off {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
             (cx, entry) = new_cx("round: without any_calls", held, &seeds, false, &views);
@@ -190,7 +198,12 @@ pub(crate) fn run<'m>(
                 )))
             }
         };
-        if let Some(s) = cx.without_proxy_fields().or_else(|| cx.without_any_calls()) {
+        let off = cx.without_proxy_fields().or_else(|| {
+            let s = cx.without_any_calls()?;
+            missed = cx.missed_catch();
+            Some(s)
+        });
+        if let Some(s) = off {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
             (cx, entry) = new_cx("round: without any_calls", held, &seeds, false, &views);
@@ -210,6 +223,9 @@ pub(crate) fn run<'m>(
         }
         break generated;
     };
+    if let Some(m) = missed {
+        cx.diags.push(m.warning());
+    }
     Ok((cx, entry, generated))
 }
 

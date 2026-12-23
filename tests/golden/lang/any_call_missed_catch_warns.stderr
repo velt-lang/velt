@@ -1,0 +1,2 @@
+warning: this `catch` misses what a function called through `any` throws
+`via` may throw only `Code`

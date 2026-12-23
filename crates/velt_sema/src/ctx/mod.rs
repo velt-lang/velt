@@ -407,6 +407,14 @@ pub(crate) struct Ctx<'m> {
     /// The closures calling a value held as `any` as a function type (`dynamic_as_fn`): what
     /// that call throws is theirs, never a dropped report (`throws::checks`).
     pub dynamic_fn_closures: FxHashSet<DefId>,
+    /// The first function (by span) whose `throws` can't take the `any` of a call through `any`,
+    /// and what it names (`throws::any_missed`).
+    pub any_calls_off_at: Option<(Span, TyId)>,
+    /// The `catch` clauses of the program's own code, in a check that follows the errors of calls
+    /// through `any` (`throws::any_missed`).
+    pub own_catches: Vec<crate::throws::any_missed::OwnCatch>,
+    /// Where the `catch` clauses checked are, but for std's.
+    pub catch_spans: FxHashSet<Span>,
     /// The function types a program's module writes with `throws` (`throws::fn_types`).
     pub written_throws_fns: FxHashSet<TyId>,
     /// The literal interfaces being displayed (`display.rs`): one inside its own members
