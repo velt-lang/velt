@@ -67,6 +67,7 @@ mod chain;
 mod class_bound;
 pub(super) mod closure;
 mod closure_captures;
+mod closure_finish;
 mod closure_members;
 mod closure_sig;
 mod coerce;
