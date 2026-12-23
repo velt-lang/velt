@@ -20,7 +20,7 @@ impl FnLower<'_, '_> {
             return false;
         };
         let bty = self.sub(base.ty);
-        if !self.cx.proxiable(bty) || self.is_unit_field(bty, *index) {
+        if !self.cx.trapped_field(bty, *index) || self.is_unit_field(bty, *index) {
             return false;
         }
         let fty = self.sub(e.ty);
@@ -107,7 +107,7 @@ impl FnLower<'_, '_> {
     /// Is field `index` of `base` read through a trap where `base` is a view?
     fn reads_proxy(&mut self, base: &hir::Expr, index: u32) -> bool {
         let t = self.sub(base.ty);
-        self.cx.proxiable(t) && !self.is_unit_field(t, index)
+        self.cx.trapped_field(t, index) && !self.is_unit_field(t, index)
     }
 
     /// Is a field of the place `e` one of those?
