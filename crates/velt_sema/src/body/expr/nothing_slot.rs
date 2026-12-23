@@ -10,7 +10,7 @@ use velt_syntax::ast;
 
 use super::matching::nothing_lit;
 use crate::body::{FnCx, Want};
-use crate::hir::{self, AdtKind, Nothing, TyId, TyKind};
+use crate::hir::{self, AdtKind, DefId, Nothing, TyId, TyKind};
 
 /// Is `e` a literal nothing asserted non-null (`null!`, in parentheses or not)?
 pub(super) fn is_asserted_nothing(e: &ast::Expr) -> bool {
@@ -77,6 +77,7 @@ impl FnCx<'_, '_> {
     /// (`(c ? x : undefined) as T`), which the cast then rules out as it does for a variable of
     /// type `T | undefined`.
     pub(super) fn with_arm_nothings(&mut self, e: &ast::Expr, target: TyId) -> TyId {
+        let target = self.arms_base_class(e, target).unwrap_or(target);
         let Some(n) = arm_nothings(e) else {
             return target;
         };
@@ -96,6 +97,41 @@ impl FnCx<'_, '_> {
             (Some(m), Some(p)) => self.cx.ty.option_of(p, m.join(n)),
             _ => self.cx.ty.option_of(target, n),
         }
+    }
+
+    /// The base class an arm of `e` has in `e as Sub` (`(c ? base : undefined) as Sub`), which
+    /// the arms are checked at: the cast then tests the class of the value (#6001).
+    fn arms_base_class(&mut self, e: &ast::Expr, target: TyId) -> Option<TyId> {
+        let core = self.cx.ty.core(target).unwrap_or(target);
+        let mut classes = vec![];
+        for m in (self.cx.union_members(core)).unwrap_or_else(|| vec![core]) {
+            let (class, _) = self.cx.class_of(m)?;
+            self.cx.adt(class)?.base?;
+            classes.push(class);
+        }
+        let mut arms = vec![];
+        value_arms(e, &mut arms);
+        let mut found: Option<(DefId, TyId)> = None;
+        for arm in arms {
+            let Some(t) = self.remembered_type(arm) else {
+                continue;
+            };
+            let t = self.cx.ty.core(t).unwrap_or(t);
+            let Some((d, _)) = self.cx.class_of(t) else {
+                continue;
+            };
+            // The one all the others extend.
+            if (classes.iter()).all(|&c| c != d && self.cx.class_extends(c, d))
+                && found.is_none_or(|(b, _)| self.cx.class_extends(b, d))
+            {
+                found = Some((d, t));
+            }
+        }
+        let (_, base) = found?;
+        Some(match self.cx.ty.nothing_of(target) {
+            Some(n) => self.cx.ty.option_of(base, n),
+            None => base,
+        })
     }
 
     /// `object?.rest` (`f` makes `rest`) where `exp` is expected: when `exp` takes `undefined`, a
@@ -348,6 +384,39 @@ impl FnCx<'_, '_> {
             return false;
         }
         matches!(self.cx.ty.kind(t), TyKind::FnPtr { .. } | TyKind::Array(_))
+    }
+}
+
+/// The arms of `e`, a ternary or a `??`, `||` or `&&`, that are not literal nothings; none for
+/// another expression.
+fn value_arms<'e>(e: &'e ast::Expr, out: &mut Vec<&'e ast::Expr>) {
+    let mut arm = |x: &'e ast::Expr| {
+        let before = out.len();
+        value_arms(x, out);
+        if out.len() == before && nothing_lit(x).is_none() {
+            out.push(x);
+        }
+    };
+    match &e.kind {
+        ast::ExprKind::Paren(x) => value_arms(x, out),
+        ast::ExprKind::Binary {
+            op: ast::BinaryOp::Nullish | ast::BinaryOp::Or,
+            lhs,
+            rhs,
+        } => {
+            arm(lhs);
+            arm(rhs);
+        }
+        ast::ExprKind::Binary {
+            op: ast::BinaryOp::And,
+            rhs,
+            ..
+        } => arm(rhs),
+        ast::ExprKind::Cond { then, els, .. } => {
+            arm(then);
+            arm(els);
+        }
+        _ => {}
     }
 }
 
