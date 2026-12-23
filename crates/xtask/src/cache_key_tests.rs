@@ -191,3 +191,28 @@ fn what_the_dependencies_are_built_with_moves_the_key() {
     assert!(moves(|r| r.edit("Cargo.lock", "1.0.0", "1.0.1")));
     assert!(moves(|r| r.edit("rust-toolchain.toml", "1.90.0", "1.91.0")));
 }
+
+/// Every run whose jobs pack what clang compiled (clang-objects.sh) must have noted before what
+/// it restored, or it packs nothing and `main`'s entry goes stale: trains, which are dispatched
+/// runs, packed nothing until 2026-12-23. Those runs write nothing to sccache's store, where only
+/// their own branch could read it.
+#[test]
+fn a_queue_entry_and_a_train_note_clangs_objects_and_leave_sccaches_alone() {
+    let read = |p: &str| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        std::fs::read_to_string(root.join(p)).unwrap()
+    };
+    let setup = read(".github/actions/setup/action.yml");
+    let both = "(github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch')";
+    let note = setup
+        .split("- name: note clang's objects")
+        .nth(1)
+        .and_then(|s| s.split("clang-objects.sh\" list").next())
+        .expect("setup's step that notes the objects");
+    assert!(note.contains(both), "{note}");
+    let goldens = read(".github/workflows/queue-goldens.yml");
+    let pack = goldens.split("clang-objects.sh pack").next().unwrap();
+    assert!(pack[pack.len() - 400..].contains(both));
+    assert!(setup
+        .contains("merge_group | workflow_dispatch) echo \"SCCACHE_GHA_RW_MODE=READ_ONLY\" ;;"));
+}

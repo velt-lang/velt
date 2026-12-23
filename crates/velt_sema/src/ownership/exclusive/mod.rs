@@ -54,6 +54,7 @@ mod may_dispose;
 pub(super) use may_dispose::Disposes;
 mod method_setter;
 mod overlap;
+mod pattern_borrow;
 mod runs_code;
 pub(crate) use runs_code::code_written;
 mod share_value_reads;
@@ -70,7 +71,7 @@ use crate::ctx::Ctx;
 use crate::defs::FnKind;
 use crate::hir::{
     Callee, Capture, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalDef, LocalId,
-    PassMode, Pat, PatKind, Stmt, StmtKind as S, TyKind, UseMode,
+    PassMode, Pat, Stmt, StmtKind as S, TyKind,
 };
 use crate::ownership::validate::place_text;
 use crate::visit::{self, VisitMut};
@@ -120,6 +121,7 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
         });
         crate::value_params::compute(fns, &let_borrow::Checking(cx))
     };
+    let captured = captured_names(cx, &fns, &value_params, &stores);
     for d in fns {
         if closures.is_none() && !cx.modules[cx.fn_info(d).module].is_std && as_value(cx, d) {
             closures = Some(Closures::of(cx));
@@ -140,7 +142,14 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
         // A constructor's `this` is a new object, which no param can be.
         let ctor = cx.fn_info(d).kind == FnKind::Ctor;
         let groups = alias_groups(cx, &f, !ctor, true);
-        let aliases = aliasing_params(cx, d, &f);
+        let mut aliases = aliasing_params(cx, d, &f);
+        aliases.extend(
+            captured
+                .get(&d)
+                .into_iter()
+                .flatten()
+                .map(|(l, p)| (*l, p.clone())),
+        );
         let held = crate::ownership::held_closures(cx, &f.body.block);
         let col = Collector {
             cx,
@@ -150,6 +159,7 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
             value_params: &value_params,
             stores: &stores,
             params: &groups,
+            names: false,
         };
         let_borrow::check_body(
             &col,
@@ -199,6 +209,42 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
             share_capture(cx, c, outer, counted);
         }
     }
+}
+
+/// [`uses::captured_names`] of the closures of the program's functions.
+fn captured_names(
+    cx: &Ctx,
+    fns: &[DefId],
+    value_params: &crate::value_params::ValueParams,
+    stores: &stores::Stores,
+) -> FxHashMap<DefId, Aliases> {
+    let mut out = FxHashMap::default();
+    let by_ref = |c: &&Capture| matches!(c.mode, PassMode::Borrow | PassMode::BorrowMut);
+    let closure = |d: DefId| cx.fn_info(d).kind == FnKind::Closure;
+    let two = fns.iter().any(|&d| {
+        closure(d)
+            && matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if f.captures.iter().filter(by_ref).count() > 1)
+    });
+    if !two {
+        return out;
+    }
+    for &d in fns.iter().filter(|&&d| !closure(d)) {
+        let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+            continue;
+        };
+        let col = Collector {
+            cx,
+            locals: &f.body.locals,
+            aliases: &Aliases::default(),
+            held: &FxHashMap::default(),
+            value_params,
+            stores,
+            params: &FxHashMap::default(),
+            names: false,
+        };
+        uses::captured_names(&col, &f.body.block, &mut out);
+    }
+    out
 }
 
 /// Is `w`'s place inside an object that is an element of the array `u` is (`queue` and
@@ -306,6 +352,7 @@ impl Checker<'_, '_> {
             value_params: self.value_params,
             stores: self.stores,
             params: self.param_groups,
+            names: false,
         }
     }
 
@@ -316,30 +363,7 @@ impl Checker<'_, '_> {
     /// alternatives of an or-pattern, where one binding may match different parts) a binding
     /// points to all of `place`.
     fn bind(&mut self, pat: &Pat, place: &Place, flat: bool) {
-        let part = |step: Proj| {
-            let mut p = place.clone();
-            if !flat {
-                p.proj.push(step);
-            }
-            p
-        };
-        match &pat.kind {
-            PatKind::Binding(l, UseMode::Borrow | UseMode::BorrowMut) => {
-                self.aliases.insert(*l, place.clone());
-            }
-            PatKind::Tuple(ps) => (ps.iter().enumerate())
-                .for_each(|(i, p)| self.bind(p, &part(Proj::Field(i as u32)), flat)),
-            PatKind::Array { elems, .. } => (elems.iter().enumerate())
-                .for_each(|(i, p)| self.bind(p, &part(Proj::Elem(i as u32)), flat)),
-            PatKind::Adt { fields } => {
-                (fields.iter()).for_each(|(i, p)| self.bind(p, &part(Proj::Field(*i)), flat))
-            }
-            PatKind::Variant { args: ps, .. } | PatKind::Or(ps) => {
-                ps.iter().for_each(|p| self.bind(p, place, true))
-            }
-            PatKind::Some(p) => self.bind(p, place, flat),
-            _ => {}
-        }
+        uses::bind_aliases(&mut self.aliases, pat, place, flat);
     }
 
     /// `held`: the call runs a non-escaping closure held in a local, whose borrowed captures
@@ -629,8 +653,9 @@ impl VisitMut for Checker<'_, '_> {
                         iteration::share_moved_iterated(&col, &p, self.soft, body);
                         let uses = iteration::body_uses(&col, body);
                         let hit = iteration::modified_while_iterating(&uses, &p, &text, iter.span);
+                        *share_elems = iteration::replaces_bound(&uses, &p, binding)
+                            || iteration::replaced_through_names(&col, &p, binding, body);
                         self.errors.extend(hit);
-                        *share_elems = iteration::replaces_bound(&uses, &p, binding);
                         // The array or what owns it given to a function value, which may empty it
                         // or replace it: the loop holds the array itself, and shares each element.
                         let col = self.collector();
