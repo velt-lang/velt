@@ -38,22 +38,56 @@ import {
 } from "velt/lang/hooks/keys";
 import {
   RECORD_SET,
+  RECORD_SET_SYM,
   RECORD_SYM_DELETE,
+  RECORD_SYM_ENTRIES,
   RECORD_SYM_GET,
   RECORD_SYM_HAS,
   RECORD_SYM_SET,
 } from "velt/lang/hooks/keys";
 
-/** `{ ...o }` of an `any` `o` into `r`: a proxy's enumerable own entries, else `spreadAny`. */
-export function spreadAnyProxy(r: Record<string, any>, o: any): void {
+/**
+ * `{ ...o }` of an `any` `o` into `r`: a proxy's enumerable own entries, else `spreadAny`, and the
+ * symbol keys of a record. Those of another object are members: that object is the result, for
+ * `spreadAnySym` (`undefined` for any other value).
+ */
+export function spreadAnyProxy(r: Record<string, any>, o: any): any {
   const recv: any = o;
   if (o instanceof Proxy) {
-    for (const [k, v] of proxyEntries(o, recv, null)) {
-      r[RECORD_SET](k, v);
+    for (const k of o[PROXY_OWN_KEYS]()) {
+      const d = o[PROXY_GET_OWN_PROPERTY_DESCRIPTOR](k);
+      if (d !== undefined && d.enumerable === true) {
+        const v = o[PROXY_GET](k, recv);
+        if (typeof k === "symbol") {
+          r[RECORD_SET_SYM](k as symbol, v);
+        } else {
+          r[RECORD_SET](k as string, v);
+        }
+      }
     }
-    return;
+    return undefined;
   }
   spreadAny(r, o);
+  if (o instanceof Record) {
+    const own: any = o[RECORD_SYM_ENTRIES]();
+    if (own !== undefined) {
+      for (const e of own as any[]) {
+        r[RECORD_SET_SYM](e[0] as symbol, e[1]);
+      }
+    }
+    return undefined;
+  }
+  return o !== null && typeof o === "object" ? o : undefined;
+}
+
+/**
+ * The part of `{ ...o }` of an `any` `o` into `r` that is the symbol constant `key`, which names the
+ * member `name` of some object type of the program; `o` is what `spreadAnyProxy` gave.
+ */
+export function spreadAnySym(r: Record<string, any>, o: any, name: string, key: symbol): void {
+  if (o !== undefined && name in o) {
+    r[RECORD_SET_SYM](key, o[name]);
+  }
 }
 
 /** `const { a, ...rest } = o` of an `any` `o`: a proxy's other enumerable own entries, else `restAny`. */

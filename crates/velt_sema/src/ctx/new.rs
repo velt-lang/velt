@@ -246,6 +246,7 @@ impl<'m> Ctx<'m> {
             subclasses: None,
             adt_defs: Default::default(),
             symbol_keys: Default::default(),
+            symbol_members: None,
             matching_context: false,
             checking: vec![],
             ret_checks: vec![],
