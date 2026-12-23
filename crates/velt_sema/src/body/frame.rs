@@ -241,6 +241,9 @@ pub(crate) struct Frame {
     /// The `catch` variables that are an `any`, in a program whose calls through `any` throw
     /// (`throws::any_calls`): without those the variable may have a type its uses rely on.
     pub any_caught: Vec<LocalId>,
+    /// The `catch` variables whose type holds a `TypeError` for the errors of Velt's own checks
+    /// alone (`expr::catch_any`): thrown again, it is none of the function's errors.
+    pub fault_catch: Vec<LocalId>,
     /// The temporaries of optional chains on an `any` (`o.m?.()`), with how a `TypeError`
     /// names the value each holds (`o.m`; dynamic_member.rs `callee_text`).
     pub chain_texts: Vec<(LocalId, String)>,
@@ -350,6 +353,10 @@ pub(crate) struct Frame {
     /// a `T | undefined` that starts `undefined`, and read through a check
     /// ([`FnCx::late_let_read`]).
     pub late_lets: rustc_hash::FxHashSet<LocalId>,
+    /// The parameters declared `never`, held as `any` (`never_params`).
+    pub never_params: rustc_hash::FxHashSet<LocalId>,
+    /// Where the arguments of the call being checked read one of them (`never_params`).
+    pub never_args: Vec<velt_common::Span>,
     /// For a `const` of an `x || a` (`x: T`, `a: any`), the local holding its value as a `T`,
     /// `null` when it is none, and the one holding that other value (any_cases.rs).
     pub typed_cases: rustc_hash::FxHashMap<LocalId, (LocalId, LocalId)>,
@@ -457,6 +464,7 @@ impl Frame {
             tries: vec![],
             caught: vec![],
             any_caught: vec![],
+            fault_catch: vec![],
             chain_texts: vec![],
             any_calls: 0,
             frozen_faults: 0,
@@ -501,6 +509,8 @@ impl Frame {
             new_consts: FxHashMap::default(),
             untyped_lets: FxHashMap::default(),
             late_lets: Default::default(),
+            never_params: Default::default(),
+            never_args: vec![],
             typed_cases: Default::default(),
             destructured_discriminants: FxHashMap::default(),
             groups: Default::default(),

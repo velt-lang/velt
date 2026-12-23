@@ -101,6 +101,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/tuple_view",
     // A `number` stored into an integer array's element (#3182), demanded where sema finds one.
     "std/lang/hooks/int_store",
+    // `Math.min`, `Math.max` and `Math.sign` of `f32`s (#3375), demanded by sema for such a call.
+    "std/lang/hooks/math_f32",
     // `console.log(fmt, x)` with a format string known only as the program runs (#4542),
     // demanded by sema where it writes such a line.
     "std/lang/hooks/console_format_plan",
@@ -116,6 +118,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/share_off",
     // The weak core (#3145), demanded by a weak collection's intrinsic (`Construct::Weak`).
     "std/lang/hooks/weak",
+    // The arguments kept for parameters declared `never` (#5414), demanded by a function with one.
+    "std/lang/hooks/never_args",
     // The table of function properties (#2196), demanded by a write through `any`
     // (`Construct::FnProps`).
     "std/lang/hooks/fn_props",
