@@ -389,7 +389,10 @@ impl FnCx<'_, '_> {
         let facts = if is_and { when_true } else { when_false };
         // No `bool` hint unless one is expected: `a && a.b && a.b.c` chains values.
         let hint = exp.filter(|t| *t == b);
+        // `v && x` is `v`'s own `null` in Node (`cast_null.rs`).
+        self.null_kept_by_and = is_and && hint.is_none();
         let l = self.chain_operand(lhs, |s| s.test_operand(lhs, hint, Want::Borrow));
+        self.null_kept_by_and = false;
         if self.rejected(l.ty) {
             self.report_condition(&l);
             self.scoped(&facts, |s| s.expr(rhs, None, Want::Borrow));

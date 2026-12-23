@@ -248,7 +248,6 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         }
         (Some(e), None) => {
             self_typed(&mut fcx, d, e);
-            fcx.module_cast(e);
             Some(fcx.untyped_global_init(e, mutable))
         }
         (None, Some(t)) if weak => Some(fcx.weak_global_null(t, decl_span)),

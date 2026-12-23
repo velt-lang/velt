@@ -29,8 +29,8 @@ console.log(owners({
 function show(x) {
     return x == null ? "nothing" : `id ${x.id}`;
 }
-function optional(x) {
-    return x == null ? "nothing" : `id ${x.id}`;
+function result(held) {
+    return held.v;
 }
 function variable(held) {
     const v = held.v;
@@ -40,7 +40,7 @@ function variable(held) {
         id: 7
     }).id, (v || {
         id: 8
-    }).id, show(v), optional(v));
+    }).id, show(v));
     console.log(v, `${v}`, String(v), "+" + v);
     const a = v;
     const copy = v;
@@ -56,13 +56,10 @@ function variable(held) {
     if (v === undefined) {
         console.log("left out");
     }
-    const field = {
-        n: held.v
-    };
-    const list = [
-        held.v
-    ];
-    console.log(show(field.n), show(list[0]), show(held.v));
+    const typed = v;
+    let set;
+    set = held.v;
+    console.log(show(typed), show(set), show(result(held)), show(held.v));
 }
 variable({
     v: null

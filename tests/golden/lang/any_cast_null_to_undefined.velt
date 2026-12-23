@@ -25,8 +25,8 @@ function show(x: N | undefined): string {
   return x == null ? "nothing" : `id ${x.id}`;
 }
 
-function optional(x?: N): string {
-  return x == null ? "nothing" : `id ${x.id}`;
+function result(held: any): N | undefined {
+  return held.v as (N | undefined);
 }
 
 function variable(held: any): void {
@@ -39,7 +39,7 @@ function variable(held: any): void {
     typeof v === "object",
     typeof v === "undefined",
   );
-  console.log(v?.id, (v ?? { id: 7 }).id, (v || { id: 8 }).id, show(v), optional(v));
+  console.log(v?.id, (v ?? { id: 7 }).id, (v || { id: 8 }).id, show(v));
   console.log(v, `${v}`, String(v), "+" + v);
   const a: any = v;
   const copy = v;
@@ -51,9 +51,10 @@ function variable(held: any): void {
   if (v === undefined) {
     console.log("left out");
   }
-  const field: { n: N | undefined } = { n: held.v as (N | undefined) };
-  const list: (N | undefined)[] = [held.v as (N | undefined)];
-  console.log(show(field.n), show(list[0]), show(held.v as (N | undefined)));
+  const typed: N | undefined = v;
+  let set: N | undefined;
+  set = held.v as (N | undefined);
+  console.log(show(typed), show(set), show(result(held)), show(held.v as (N | undefined)));
 }
 
 variable({ v: null });
@@ -91,15 +92,17 @@ function assigned(held: any): void {
 }
 
 assigned({ v: null });
+
 function filled(held: any): void {
-  let v = held.v as number | undefined;
-  let w = held.w as string | undefined;
-  let x = held.v as number | undefined;
+  let v = held.v as (number | undefined);
+  let w = held.w as (string | undefined);
+  let x = held.v as (number | undefined);
   v ??= 3;
   w ||= "w";
   x &&= 4;
   console.log(v === null, v, w === null, w, x === null, x);
 }
+
 filled({ v: null, w: null });
 filled({});
 filled({ v: 1 });

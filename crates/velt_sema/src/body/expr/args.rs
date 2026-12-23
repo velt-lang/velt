@@ -164,8 +164,7 @@ impl FnCx<'_, '_> {
             let e = self.cx.ty.without_error_types(e);
             self.cx.match_context(c.ret, e, &mut context);
         }
-        let stopping = self.null_for_defaults(c, args);
-        let args = stopping.as_deref().unwrap_or(args);
+        let nulls = self.null_args(c, args);
         for (a, p) in args.iter().zip(&c.params) {
             if p.default.is_some() {
                 self.optional_slot(a, crate::body::OptionalSlot::Param);
@@ -186,6 +185,7 @@ impl FnCx<'_, '_> {
         self.cx.type_level.tuple_rest_miss = None;
         let flags = (collect, system, ret_core, c_fn);
         let checked = self.args_in_rounds(c, &mut slots, &context, args, flags);
+        self.null_ok.truncate(nulls);
         self.c_args = CCall::No;
         let reported = self.cx.diags.len() > args_before;
         // An argument's `never` (`Promise.reject(e)`, a `never[]`) decides its slot before the

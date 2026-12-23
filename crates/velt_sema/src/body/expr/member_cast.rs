@@ -15,14 +15,7 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> hir::Expr {
-        let whole = super::setters::synth(
-            ast::ExprKind::Cast {
-                expr: Box::new(expr.clone()),
-                ty: ty.clone(),
-            },
-            span,
-        );
-        if let Some(h) = self.cast_null_value(&whole) {
+        if let Some(h) = self.cast_null_value(expr, ty, span) {
             return h;
         }
         let outer = self.cx.objects.never_made.operand_keeps.take();

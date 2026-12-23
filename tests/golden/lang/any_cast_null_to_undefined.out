@@ -2,24 +2,24 @@ a < b < c (null, object)
 a < b (not null, undefined)  (null, object)  (not null, undefined)
 falsy true true true false
 false true object true false
-undefined 7 8 nothing nothing
+undefined 7 8 nothing
 null null null +null
 true false true true object
-nothing nothing nothing
+nothing nothing nothing nothing
 falsy true true false true
 true false undefined false true
-undefined 7 8 nothing nothing
+undefined 7 8 nothing
 undefined undefined undefined +undefined
 false true false false undefined
 left out
-nothing nothing nothing
+nothing nothing nothing nothing
 truthy false false false false
 true true object true false
-3 3 3 id 3 id 3
+3 3 3 id 3
 { id: 3 } [object Object] [object Object] +[object Object]
 false false false false object
 id 3
-id 3 id 3 id 3
+id 3 id 3 id 3 id 3
 true object
 null null
 null +null

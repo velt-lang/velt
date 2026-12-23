@@ -1,17 +1,28 @@
 //! A `null` in a value held as `any` that is cast to `T | undefined` (#5572):
 //! `held.parent as Node | undefined`. TypeScript lets it through, and Node goes on with the
-//! `null`. A `T | undefined` holds no `null`, so the cast gives `undefined`, which is as falsy,
-//! `== null` and without members.
+//! `null`. A `T | undefined` holds no `null`, so the cast stops with a `TypeError`, except where
+//! the program can go on as Node does.
 //!
-//! A variable the cast initializes (or is assigned to) stays the `null` it is in Node where the
-//! program can tell the two apart: next to it, in the same scope, a hidden `v#null` says whether
-//! the value was `null`, and `v === null`, `v === undefined`, `typeof v` and `v` as an `any` (what
-//! prints it) ask that first. Taken from the variable into a place declared `T | undefined` (a
-//! parameter, a field, a result), it is `undefined`.
+//! A variable the cast initializes takes the `null`: its value is `undefined`, and next to it, in
+//! the same scope, a hidden `v#null` says whether it was `null`. The variable's type and what
+//! tests narrow it to are those of any other `T | undefined`, and a read of it stops with the
+//! cast's `TypeError` when it holds a `null`, except in the places below.
 //!
-//! Only the cast's own value: a `null` in a field, an element or a parameter of the cast type
-//! still stops with a `TypeError`, since a default there would take an `undefined` for a missing
-//! value.
+//! **The places that take a `null`**, of the cast itself or of such a variable (all others stop):
+//!
+//! | place | gives | here |
+//! |---|---|---|
+//! | `=== null`, `=== undefined`, `===` another value | what Node gives | `cast_null_compare`, `cast_null_eq` |
+//! | `typeof` | `"object"` | `or_cast_null` |
+//! | truthiness, `== null`, `??`, `\|\|`, `?.`, the left of `&&` in a condition | what Node gives | `null_tested` |
+//! | `console.log`, a template, `String()`, string `+` | `null` | `shown_cast_null` |
+//! | converted to an `any`, `unknown` or `T \| null \| undefined` | the `null` | `or_cast_null` |
+//! | `const w = v`, `v = <cast>` | `w`, `v` hold the `null` | `cast_null_decl`, `cast_null_assign` |
+//! | a variable with a written type, a written result type, an assignment | `undefined` | `null_place` |
+//! | a parameter of a function called by its name, with no default and not optional | `undefined` | `null_args` |
+//!
+//! After `v !== undefined` or `typeof v`, which a `null` passes, the reads of `v` as a `T` are
+//! checked too (`null_kept`); after a test a `null` fails (`if (v)`, `v != null`) they need not be.
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -60,8 +71,7 @@ impl FnCx<'_, '_> {
         let diags = self.cx.diags.len();
         let target = self.resolve(ty);
         self.cx.diags.truncate(diags);
-        (self.takes_null(target) && !self.strict_casts.contains(&strip_parens(e).span))
-            .then_some(())?;
+        self.takes_null(target).then_some(())?;
         let operand = self.remembered_type(expr)?;
         self.cx.dynamic(operand).is_some().then_some((expr, ty))
     }
@@ -143,7 +153,7 @@ impl FnCx<'_, '_> {
     }
 
     /// The untyped `const name = held.parent as T | undefined` (`simple_decl`): declared here
-    /// (`true`) when the cast may take a `null`.
+    /// (`true`) when the cast may take a `null`. One with a written type is a place for it.
     pub(crate) fn cast_null_let(
         &mut self,
         v: &ast::VarDecl,
@@ -152,9 +162,13 @@ impl FnCx<'_, '_> {
         span: Span,
         out: &mut Vec<hir::Stmt>,
     ) -> bool {
-        let (None, Some(e)) = (ann, &v.init) else {
+        let Some(e) = &v.init else {
             return false;
         };
+        if ann.is_some() {
+            self.null_place(e);
+            return false;
+        }
         let Some(init) = self.cast_null_decl(name, e, out) else {
             return false;
         };
@@ -183,8 +197,12 @@ impl FnCx<'_, '_> {
             span: name.span,
         };
         if let Some(of) = self.null_flag(e) {
-            let h = self.expr(&of, Some(bool_), Want::Move);
-            self.hidden_local(flag, h, true, out);
+            // A narrowed one is copied as its `T` (`cast_null_read`).
+            if !(self.named_local(strip_parens(e))).is_some_and(|l| self.is_narrowed(l)) {
+                let h = self.expr(&of, Some(bool_), Want::Move);
+                self.hidden_local(flag, h, true, out);
+                self.null_place(e);
+            }
             return None;
         }
         let cast = self.cast_to_undefined(e)?;
@@ -196,8 +214,9 @@ impl FnCx<'_, '_> {
         Some(Self::null_as_undefined(flag, cast, e.span))
     }
 
-    /// `v = value` of a variable with a hidden one, which takes whether `value` is a cast's
-    /// `null`. `None` for any other assignment.
+    /// `target = value` (or `op=`). A variable with a hidden one takes whether `value` is a
+    /// cast's `null`; `v ??= d` and `v ||= d` replace a `null`, and any other operator leaves one.
+    /// Any other target takes `undefined` for it. `None` when nothing is to be done.
     pub(super) fn cast_null_assign(
         &mut self,
         op: Option<ast::BinaryOp>,
@@ -206,76 +225,94 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> Option<(hir::Expr, bool)> {
-        // `v ??= d` and `v ||= d` take `d` for a `null`, and `v &&= d` leaves it.
-        let fills = matches!(op, Some(ast::BinaryOp::Nullish | ast::BinaryOp::Or));
-        let ands = op == Some(ast::BinaryOp::And);
-        if std::mem::take(&mut self.null_flag_written) || (op.is_some() && !fills && !ands) {
-            return None;
+        if op.is_none() {
+            self.null_place(value);
         }
         let flag = self.null_flag(target)?;
         let ast::ExprKind::Ident(id) = &strip_parens(target).kind else {
             return None;
         };
-        if ands {
-            // `v && (v = d)`: a `null` stays.
-            let set = ast::ExprKind::Assign {
-                op: None,
-                target: Box::new(target.clone()),
-                value: Box::new(value.clone()),
-            };
-            let kind = ast::ExprKind::Binary {
-                op: ast::BinaryOp::And,
-                lhs: Box::new(target.clone()),
-                rhs: Box::new(synth(set, span)),
-            };
-            return Some((self.expr(&synth(kind, span), None, Want::Move), true));
+        if self.null_set.contains(&id.name) {
+            return None;
         }
+        use ast::BinaryOp as B;
         let mut lets = vec![];
-        let (test, value) = if fills {
-            (boolean(false, span), value.clone())
-        } else if let Some(cast) = self.cast_to_undefined(value) {
-            let (test, cast) = self.split_cast(cast, span, &mut lets);
-            (test, Self::null_as_undefined(flag.clone(), cast, span))
-        } else if let Some(of) = self.null_flag(value) {
-            (of, value.clone())
-        } else {
-            // The value may read the variable as it was.
-            let reads = self.arrow_scans.free_names(value);
-            let value = match reads.binary_search(&id.name).is_ok() {
-                true => {
-                    let ty = self.narrowed_or_declared(target);
-                    let h = self.expr_coerce(value, ty, Want::Move);
-                    let name = ast::Ident {
-                        name: format!("{HELD}{}", self.f.locals.len()),
-                        span: value.span,
-                    };
-                    self.hidden_local(name.clone(), h, false, &mut lets);
-                    synth(ast::ExprKind::Ident(name), value.span)
+        let test = match op {
+            None => match self.cast_to_undefined(value) {
+                Some(cast) => {
+                    let (test, cast) = self.split_cast(cast, span, &mut lets);
+                    let value = Self::null_as_undefined(flag.clone(), cast, span);
+                    self.null_flag_set(&flag, &test, span, &mut lets);
+                    let r = self.assign_null_set(&id.name, op, target, &value, as_value, span);
+                    return Some((self.with_lets(lets, r.0), r.1));
                 }
-                false => value.clone(),
-            };
-            (boolean(false, span), value)
+                None => self
+                    .null_flag(value)
+                    .unwrap_or_else(|| boolean(false, span)),
+            },
+            Some(B::Nullish | B::Or) => boolean(false, span),
+            Some(_) => {
+                return Some(self.assign_null_set(&id.name, op, target, value, as_value, span))
+            }
         };
-        let set = self.assign(None, &flag, &test, span);
-        lets.push(hir::Stmt {
+        // The value may read the variable as it was: what it holds is set after it.
+        let (h, valued) = self.assign_null_set(&id.name, op, target, value, as_value, span);
+        let unit = h.ty == self.cx.ty.unit;
+        let kept = (!unit).then(|| {
+            let l = self.new_local(
+                "<assigned>",
+                h.ty,
+                false,
+                span,
+                crate::body::LocalKind::Temp,
+            );
+            (l, h.ty)
+        });
+        let kind = match kept {
+            Some((local, _)) => S::Let {
+                local,
+                init: Some(h),
+            },
+            None => S::Expr(h),
+        };
+        lets.push(hir::Stmt { kind, span });
+        self.null_flag_set(&flag, &test, span, &mut lets);
+        let value = match kept {
+            Some((l, ty)) => self.mk(H::Local(l, hir::UseMode::Move), ty, span),
+            None => self.unit_expr(span),
+        };
+        Some((self.with_lets(lets, value), valued))
+    }
+
+    /// `flag = test;`.
+    fn null_flag_set(
+        &mut self,
+        flag: &ast::Expr,
+        test: &ast::Expr,
+        span: Span,
+        out: &mut Vec<hir::Stmt>,
+    ) {
+        let set = self.assign(None, flag, test, span);
+        out.push(hir::Stmt {
             kind: S::Expr(set),
             span,
         });
-        self.null_flag_written = true;
-        let (h, valued) = self.assign_as(op, target, &value, as_value, span);
-        self.null_flag_written = false;
-        Some((self.with_lets(lets, h), valued))
     }
 
-    /// The type an assignment to variable `target` takes.
-    fn narrowed_or_declared(&mut self, target: &ast::Expr) -> TyId {
-        let ast::ExprKind::Ident(id) = &strip_parens(target).kind else {
-            return self.cx.ty.error;
-        };
-        match self.lookup_local(&id.name, id.span) {
-            Some(l) => self.f.locals[l.0 as usize].ty,
-            None => self.cx.ty.error,
-        }
+    /// The assignment itself, of a variable whose hidden one is set beside it.
+    fn assign_null_set(
+        &mut self,
+        name: &str,
+        op: Option<ast::BinaryOp>,
+        target: &ast::Expr,
+        value: &ast::Expr,
+        as_value: bool,
+        span: Span,
+    ) -> (hir::Expr, bool) {
+        self.null_set.push(name.to_string());
+        let r = self.assign_as(op, target, value, as_value, span);
+        self.null_set.pop();
+        r
     }
 
     /// `e`, a variable with a hidden one or a cast that may take a `null`, where the program can
@@ -343,7 +380,10 @@ impl FnCx<'_, '_> {
             return None;
         }
         let (test, value) = match self.null_flag(e) {
-            Some(flag) => (flag, e.clone()),
+            Some(flag) => {
+                self.null_place(e);
+                (flag, e.clone())
+            }
             None => {
                 let cast = self.cast_to_undefined(e)?;
                 self.split_cast(cast, e.span, lets)
@@ -409,73 +449,158 @@ impl FnCx<'_, '_> {
         Some(self.with_lets(lets, h))
     }
 
+    /// `f` with the reads of variables with hidden ones as they are: it asks the hidden ones.
+    fn null_sure(&mut self, f: impl FnOnce(&mut Self) -> hir::Expr) -> hir::Expr {
+        let outer = std::mem::replace(&mut self.null_flag_read, true);
+        let h = f(self);
+        self.null_flag_read = outer;
+        h
+    }
+
     /// The program told `e`, a variable with a hidden one, apart from `undefined`
-    /// (`v !== undefined`, `typeof v`): its value may be `null` where that narrows it, so it is
-    /// checked where it is used (`checked_copies`).
+    /// (`v !== undefined`, `typeof v`), which a `null` passes.
     pub(crate) fn note_null_kept(&mut self, e: &ast::Expr) {
         if self.null_flag(e).is_some() {
             if let Some(l) = self.named_local(strip_parens(e)) {
-                self.f.checked_copies.insert(l);
+                self.f.null_kept.insert(l);
             }
         }
     }
 
-    /// Does the variable `name` have a hidden one?
-    pub(crate) fn holds_cast_null(&self, name: &str, span: Span) -> bool {
-        self.null_flag(&ident(name.to_string(), span)).is_some()
+    /// May variable `l`, narrowed to its `T`, be `null` (`note_null_kept`)?
+    fn is_null_kept(&self, l: LocalId) -> bool {
+        let mut l = l;
+        for f in std::iter::once(&self.f).chain(self.outer.iter().rev()) {
+            if f.null_kept.contains(&l) {
+                return true;
+            }
+            match f.captures.iter().find(|c| c.inner == l) {
+                Some(c) => l = c.outer,
+                None => return false,
+            }
+        }
+        false
     }
 
-    /// The arguments `args` of a call of `c`: a parameter with a default would take it for the
-    /// `undefined` a cast's `null` becomes, where Node passes the `null`. There a cast stops with
-    /// its `TypeError`, and a variable holding one stops too. `None` when there is none.
-    pub(super) fn null_for_defaults(
+    /// `e` is in a place that has `undefined` for a `null`: a written type's. Not a variable
+    /// narrowed to its `T`, which the place takes as one.
+    pub(crate) fn null_place(&mut self, e: &ast::Expr) {
+        let narrowed = |s: &mut Self| {
+            let l = s.named_local(strip_parens(e));
+            l.is_some_and(|l| s.is_narrowed(l))
+        };
+        if !(self.null_flags && narrowed(self)) {
+            self.takes_null_at(e);
+        }
+    }
+
+    fn takes_null_at(&mut self, e: &ast::Expr) {
+        let e = strip_parens(e);
+        if self.null_flags || matches!(e.kind, ast::ExprKind::Cast { .. }) {
+            self.null_ok.push(e.span);
+        }
+    }
+
+    /// `e` is tested (`test_operand`): a `null` is as falsy and nullish as `undefined`. Not the
+    /// left of a `&&` whose value is used, which is the `null` itself in Node.
+    pub(crate) fn null_tested(&mut self, e: &ast::Expr) {
+        // (`v &&= d` is checked as `v = v && d`, which leaves the hidden one as it is.)
+        let set = matches!(&e.kind, ast::ExprKind::Ident(i) if self.null_set.contains(&i.name));
+        if !std::mem::take(&mut self.null_kept_by_and) || set {
+            self.takes_null_at(e);
+        }
+    }
+
+    /// The arguments `args` of a call of `c` that give `undefined` for a `null`: those for a
+    /// parameter of a function called by its name, with no default. (An optional one may have a
+    /// default in the function a value or an overriding method is.) How long the list was.
+    pub(super) fn null_args(&mut self, c: &super::args::Callable, args: &[ast::Expr]) -> usize {
+        let before = self.null_ok.len();
+        if c.what.starts_with("function `") {
+            for (a, p) in args.iter().zip(&c.params) {
+                if p.default.is_none() && self.cx.ty.nothing_of(p.ty) == Some(Nothing::Undefined) {
+                    self.null_place(a);
+                }
+            }
+        }
+        before
+    }
+
+    /// Does the cast or name at `span` give `undefined` for a `null`?
+    fn null_taken(&self, span: Span) -> bool {
+        self.null_flag_read || self.null_ok.contains(&span)
+    }
+
+    /// A read of variable `l` that stops when it holds a `null`; `None` for one that takes it, or
+    /// that can't be one.
+    pub(crate) fn cast_null_read(
         &mut self,
-        c: &super::args::Callable,
-        args: &[ast::Expr],
-    ) -> Option<Vec<ast::Expr>> {
-        let mut out: Option<Vec<ast::Expr>> = None;
-        for (k, (a, p)) in args.iter().zip(&c.params).enumerate() {
-            let takes_default = (p.default.as_ref()).is_some_and(|d| !self.is_undefined_lit(d));
-            if !takes_default {
-                continue;
-            }
-            if let ast::ExprKind::Cast { .. } = &strip_parens(a).kind {
-                self.strict_casts.insert(strip_parens(a).span);
-            } else if let Some(flag) = self.null_flag(a) {
-                let msg =
-                    "TypeError: `null` cast from an `any` passed for a parameter with a default";
-                let msg = synth(ast::ExprKind::Lit(ast::Lit::Str(msg.into())), a.span);
-                let stop = ast::ExprKind::Call {
-                    callee: Box::new(ident("panic".into(), a.span)),
-                    type_args: vec![],
-                    args: vec![msg],
-                    optional: false,
-                };
-                let kind = ast::ExprKind::Cond {
-                    cond: Box::new(flag),
-                    then: Box::new(synth(stop, a.span)),
-                    els: Box::new(a.clone()),
-                };
-                out.get_or_insert_with(|| args.to_vec())[k] = synth(kind, a.span);
-            }
+        l: LocalId,
+        want: Want,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        if !self.null_flags || want == Want::BorrowMut && !self.is_narrowed(l) {
+            return None;
         }
-        out
+        let name = ident(self.f.locals[l.0 as usize].name.clone(), span);
+        let flag = self.null_flag(&name)?;
+        if self.named_local(&name) != Some(l) || self.null_flag_read {
+            return None;
+        }
+        let ty = self.local_ty(l);
+        let narrowed = self.is_narrowed(l);
+        if narrowed && !self.is_null_kept(l) {
+            return None;
+        }
+        if self.null_taken(span) {
+            // As it is, narrowed or not.
+            let mode = self.use_mode(ty, want);
+            return narrowed.then(|| self.mk(H::Local(l, mode), ty, span));
+        }
+        if want == Want::BorrowMut {
+            return Some(self.checked_narrowed_read(l, ty, want, span));
+        }
+        let bool_ = self.cx.ty.bool_;
+        let cond = self.expr(&flag, Some(bool_), Want::Move);
+        let mut els = None;
+        self.null_sure(|s| {
+            let h = s.local_expr(l, Want::Borrow, span);
+            els = Some(s.share_if_place(h));
+            s.unit_expr(span)
+        });
+        let els = els?;
+        let null = synth(ast::ExprKind::Lit(ast::Lit::Null), span);
+        let any = self.any_ty()?;
+        let null = self.expr_coerce(&null, any, Want::Move);
+        let then = self.cast_dynamic(null, els.ty);
+        let ty = els.ty;
+        let kind = H::If {
+            cond: Box::new(cond),
+            then: Box::new(then),
+            els: Box::new(els),
+        };
+        Some(self.mk(kind, ty, span))
     }
 
-    /// `e` initializes a module variable without a written type, which has no hidden one: a cast
-    /// that would take a `null` stops with its `TypeError`.
-    pub(crate) fn module_cast(&mut self, e: &ast::Expr) {
-        if let ast::ExprKind::Cast { .. } = &strip_parens(e).kind {
-            self.strict_casts.insert(strip_parens(e).span);
+    /// `expr as ty` at `span` where a `null` is taken as `undefined`.
+    pub(super) fn cast_null_value(
+        &mut self,
+        expr: &ast::Expr,
+        ty: &ast::TypeExpr,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        if !self.null_ok.contains(&span) {
+            return None;
         }
-    }
-
-    /// `expr as ty` that may take a `null`, where a `T | undefined` is wanted.
-    pub(super) fn cast_null_value(&mut self, cast: &ast::Expr) -> Option<hir::Expr> {
-        let parts = self.cast_to_undefined(cast)?;
+        let kind = ast::ExprKind::Cast {
+            expr: Box::new(expr.clone()),
+            ty: ty.clone(),
+        };
+        let cast = synth(kind, span);
+        let parts = self.cast_to_undefined(&cast)?;
         let mut lets = vec![];
-        let (test, value) = self.split_cast(parts, cast.span, &mut lets);
-        let e = Self::null_as_undefined(test, value, cast.span);
+        let (test, value) = self.split_cast(parts, span, &mut lets);
+        let e = Self::null_as_undefined(test, value, span);
         let h = self.expr(&e, None, Want::Move);
         Some(self.with_lets(lets, h))
     }
