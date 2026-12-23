@@ -188,6 +188,9 @@ pub enum Intrinsic {
     /// does a `T` own anything dropping it releases (strings, arrays, objects, closures with a heap
     /// environment)? If not, a bit copy is an independent value. The value is not evaluated.
     NeedsDrop,
+    /// std only: `dropMayDispose<T>(value: borrow T) -> bool`, a constant: may dropping a `T` run a
+    /// `[Symbol.dispose]` of the program's? The value is not evaluated.
+    DropMayDispose,
     /// std only (std/lang/intrinsics/task.velt): `moduleStateUsed() -> bool`, a constant: has the
     /// program module state (`Program::module_state`) or functions that may have properties through
     /// `any`, so its tasks may take the module lock (rt_abi.md "Module state")? velt/net's

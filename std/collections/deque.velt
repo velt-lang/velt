@@ -13,8 +13,8 @@ import {
   arraySwap,
   arrayTruncate,
   arrayWithCapacity,
+  dropMayDispose,
   holdsNull,
-  needsDrop,
   nullAs,
 } from "velt/lang/intrinsics";
 
@@ -122,7 +122,7 @@ export class Deque<T> {
     this.head = 0;
     this.count = 0;
     const empty: T | undefined = undefined;
-    if (needsDrop(empty)) {
+    if (dropMayDispose(empty)) {
       // All at once, from a deque that is empty already: a `[Symbol.dispose]` may look at it.
       arrayTruncate(this.slots, 0);
       return;

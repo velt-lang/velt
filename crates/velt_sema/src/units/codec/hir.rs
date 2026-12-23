@@ -654,6 +654,7 @@ enums! {
         264 => RecordShapeTag,
         265 => RecordShapeKeyStr,
         266 => ArrayClearPair,
+        267 => DropMayDispose,
         // Free: 175; the next new one is 267 (a tag is a `u16`, #4702).
     }
 }

@@ -1,13 +1,13 @@
 // velt/lang/map (internal): the prelude `Map`'s hash table as it changes size (std/prelude/map.velt):
-// removing a slot, resizing, compacting the entries, and dropping them all.
+// removing a slot, resizing, compacting the entries, and forgetting them all.
 
 import {
-  arrayClearPair,
   arrayReserve,
   arraySwap,
   arrayTruncate,
   arrayWithCapacity,
   arrayZeroed,
+  dropMayDispose,
   hash,
   holdsNull,
   keyEq,
@@ -46,7 +46,7 @@ export function mapResize<K, V>(m: Map<K, V>, capacity: usize) {
   if (m.dead > 0) {
     mapCompact(m);
     // A `[Symbol.dispose]` of a dead key it dropped may have added entries.
-    while (m._size * 4 > capacity * 3) {
+    while (dropMayDispose(m.entryKeys[0]) && m._size * 4 > capacity * 3) {
       capacity = capacity * 2;
     }
   }
@@ -173,16 +173,16 @@ export function mapMarkLive<K, V>(m: Map<K, V>, moved: u64[]) {
 }
 
 /**
- * Drops all entries of `m`, whose slots are empty already. They go last: a `[Symbol.dispose]` that
- * a key's or value's drop runs may read or change the map, and finds it empty.
+ * Makes `m` count no entries, as a step of dropping them all. The caller drops their keys and values
+ * last (`arrayClearPair`): a `[Symbol.dispose]` one of them has may read or change the map, and
+ * finds it empty.
  */
-export function mapDropEntries<K, V>(m: Map<K, V>) {
+export function mapForgetEntries<K, V>(m: Map<K, V>) {
   const next = mapNextSeq(m);
   m._size = 0;
   m.dead = 0;
   mapSeqTail(m, 0, next);
   m.renumbers++;
-  arrayClearPair(m.entryKeys, m.entryValues);
 }
 
 /** Appends a new entry; `s` is `lookup`'s miss result for `key`. */
@@ -191,7 +191,7 @@ export function mapAppend<K, V>(m: Map<K, V>, key: K, value: V, p: u64, s: i64) 
   if ((m._size + 1) * 4 > m.slots.length * 3) {
     mapResize(m, m.slots.length == 0 ? INITIAL_SLOTS : m.slots.length * 2);
     s = m.lookup(key, p);
-    if (s >= 0) {
+    if (dropMayDispose(key) && s >= 0) {
       // Added meanwhile, by a `[Symbol.dispose]` of a dead key the resize dropped.
       m.entryValues[s as usize] = value;
       return;

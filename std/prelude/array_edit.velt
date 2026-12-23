@@ -11,6 +11,7 @@ import {
   arraySwap,
   arrayTruncate,
   arrayWithCapacity,
+  dropMayDispose,
   mayAlias,
   share,
 } from "velt/lang/intrinsics";
@@ -85,7 +86,7 @@ extend<T> Array<T> {
     const count = hi - from < len - to ? hi - from : len - to;
     // An element replaced may be dropped, and its `[Symbol.dispose]` shorten the array (as in
     // `fill`): what is past the length then is left out.
-    const shrinks = mayAlias(this);
+    const shrinks = dropMayDispose(this[0]) && mayAlias(this);
     if (from < to && to < from + count) {
       // Back to front, so no element is overwritten before it is copied.
       for (let i = count; i > 0; i--) {

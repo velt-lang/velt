@@ -170,6 +170,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::Transfer
         | I::NeedsTransfer
         | I::NeedsDrop
+        | I::DropMayDispose
         | I::ModuleStateUsed
         | I::MayAlias
         | I::IsUnique
