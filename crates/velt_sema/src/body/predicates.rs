@@ -540,9 +540,15 @@ impl FnCx<'_, '_> {
         r.is_static.then_some(r.def)
     }
 
+    /// Notes what `const l = init` (checked as `h`) holds, for the reads of `l`.
+    pub(super) fn note_const_init(&mut self, l: LocalId, init: &ast::Expr, h: &hir::Expr) {
+        self.note_held_iter(l, init, h);
+        self.note_predicate_const(l, init);
+    }
+
     /// Notes the type predicate of the arrow `init` that `const` local `l` holds, or the strings
     /// it is known to be.
-    pub(super) fn note_predicate_const(&mut self, l: LocalId, init: &ast::Expr) {
+    fn note_predicate_const(&mut self, l: LocalId, init: &ast::Expr) {
         self.note_const_strings(l, init);
         let Some((ret, params)) = arrow_result(init) else {
             return;
