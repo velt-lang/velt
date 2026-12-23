@@ -91,6 +91,7 @@ pub(crate) mod lazy_std;
 pub(crate) mod literal_hosts;
 pub(crate) mod literal_locals;
 mod lock_copy;
+pub(crate) mod number_reads;
 mod type_guards;
 mod weak_copy;
 mod weak_globals;
@@ -164,7 +165,7 @@ pub(crate) use driver::{
     holds_promise_by_value, printable, promise_in_state,
 };
 pub(crate) use expr::REPORTED;
-pub(crate) use frame::Frame;
+pub(crate) use frame::{Frame, LoopCx};
 pub(crate) use generated_bodies::check_generated;
 pub(crate) use pattern_defaults::UNDEFINED_OR;
 
@@ -193,39 +194,6 @@ pub(crate) enum LocalKind {
     Elem,
     /// A captured variable inside a closure body.
     Capture,
-}
-
-/// An enclosing loop or `switch` (a `break` target).
-#[derive(Clone)]
-pub(crate) struct LoopCx {
-    pub label: Option<String>,
-    pub has_continue: bool,
-    /// A `switch` (`break` exits it; `continue` skips it and targets the loop around it).
-    pub is_switch: bool,
-    /// Some `break` targets this entry.
-    pub has_break: bool,
-    /// A `continue` from inside a `switch` targets this loop: its HIR loop needs a label.
-    pub needs_label: bool,
-    /// Label given to the HIR loop when the source has none but one is needed.
-    pub synth_label: String,
-    /// The number of scopes open where the entry starts.
-    pub depth: usize,
-    /// For a `switch`: the narrowing state at each `break` that leaves it, folded into the
-    /// scopes open at the `switch` (`switch::case_bodies` joins them).
-    pub break_states: Vec<locals::NarrowState>,
-    /// What is known at each `continue` of the loop, where that is asked (`for_start`).
-    pub continue_states: Option<Vec<locals::NarrowState>>,
-}
-
-impl LoopCx {
-    /// The label of the HIR loop built for this entry.
-    pub fn hir_label(&self) -> Option<String> {
-        match &self.label {
-            Some(l) => Some(l.clone()),
-            None if self.needs_label || self.is_switch => Some(self.synth_label.clone()),
-            None => None,
-        }
-    }
 }
 
 #[derive(Default, Clone)]
@@ -585,6 +553,9 @@ pub(crate) struct FnCx<'a, 'm> {
     pub forward: forward_trials::Trials,
     /// Locals declared from integer literals and their uses (`literal_locals`).
     pub literal: literal_locals::LiteralLocals,
+    /// What gives a method's receiver, and the values before this one, their `f32`s (`number_reads`).
+    pub f32_receiver: Vec<Span>,
+    pub f32_beside: Vec<Span>,
     /// The uses of an `any` that remembers a type (`any_fallback`).
     pub any_uses: any_fallback::AnyUses,
     /// The span of the JSX element whose template may be its string (`expr/jsx/list_fold.rs`),
@@ -758,6 +729,8 @@ impl<'a, 'm> FnCx<'a, 'm> {
             field_retag: false,
             view_receiver: false,
             literal: Default::default(),
+            f32_receiver: vec![],
+            f32_beside: vec![],
             any_uses,
             jsx_list_fold: None,
             jsx_list_folded: false,

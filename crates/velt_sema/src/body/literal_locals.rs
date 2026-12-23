@@ -265,7 +265,7 @@ fn within(inner: Span, outer: Span) -> bool {
 
 impl FnCx<'_, '_> {
     /// The declaration span of local `l` (through the captures of enclosing closures).
-    fn decl_span(&self, l: LocalId) -> Span {
+    pub(super) fn decl_span(&self, l: LocalId) -> Span {
         let mut id = l;
         let mut depth = self.outer.len();
         loop {
@@ -331,6 +331,7 @@ impl FnCx<'_, '_> {
     /// `let x = init` without a type declared `local`: a candidate when `init` is built from
     /// literals and candidates.
     pub(crate) fn literal_decl(&mut self, local: LocalId, name: &str, init: &hir::Expr) {
+        self.note_f32_decl(self.f.locals[local.0 as usize].span, init);
         let Some(cands) = self.scan(init) else {
             return;
         };

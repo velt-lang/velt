@@ -181,6 +181,7 @@ fn analyze(
     // As in `crate::check_with`: borrowing in held closures never rejects a program.
     let (mut rounds, mut retried) = (0, false);
     let mut before_kept: Option<(crate::ctx::Ctx, bool)> = None;
+    let mut retries = crate::body::kept_literals::retries::Retries::default();
     loop {
         if let Some(grown) = cx.fn_sites.grown() {
             rounds += 1;
@@ -193,16 +194,17 @@ fn analyze(
             (seeds, rounds, retried) = (s, 0, false);
             cx = new_cx(true, &seeds, false);
         } else {
-            let errors = crate::error_count(&cx) > 0;
-            if let Some((c, r)) = before_kept.take() {
-                // With kept literal types it has other errors: the check without them.
-                if errors && !crate::body::kept_literals::only_fewer(&c.diags, &cx.diags) {
-                    (cx, retried) = (c, r);
-                }
+            if crate::error_count(&cx) == 0 {
                 break;
             }
-            let Some(k) = (errors.then(|| crate::body::kept_literals::narrow(&mut cx))).flatten()
-            else {
+            let next = retries.next(&mut cx);
+            // It has errors the check before it hadn't: that one, without what it assumed.
+            if let Some((c, r)) = before_kept.take() {
+                if !crate::body::kept_literals::only_fewer(&c.diags, &cx.diags) {
+                    (cx, retried) = (c, r);
+                }
+            }
+            let Some((_, k)) = next else {
                 break;
             };
             *kept.borrow_mut() = k;

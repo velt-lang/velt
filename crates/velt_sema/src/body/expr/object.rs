@@ -22,7 +22,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         let exp = self.array_expected(exp);
-        self.array_lit_in(elems, exp, span)
+        self.beside_f32s(&[], |s| s.array_lit_in(elems, exp, span))
     }
 
     /// The type an array literal is checked against when `exp` is expected.
@@ -107,6 +107,8 @@ impl FnCx<'_, '_> {
                     Some(m) if h.ty == m => m,
                     _ => self.cx.widened(h.ty),
                 };
+                // What the others take their type from (`number_reads`).
+                self.f32_beside.extend(self.f32_places(&h));
                 out[first] = Some(h);
                 // `[1, null]` is a `(number | null)[]`.
                 self.with_literal_nothings(elems, t)
@@ -114,7 +116,10 @@ impl FnCx<'_, '_> {
         };
         // `[x, y]` with `x: A` (narrowed) and `y: A | null`: an `(A | null)[]`, as in TS.
         let elem = match exp_elem {
-            None => self.nullable_elem(elems, &mut out, elem),
+            None => {
+                let elem = self.number_beside_f32(elems, &mut out, elem, span);
+                self.nullable_elem(elems, &mut out, elem)
+            }
             Some(_) => elem,
         };
         let elem = match exp_elem {
