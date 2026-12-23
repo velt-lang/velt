@@ -1,0 +1,15 @@
+export type Tags = { box: { side?: number }; line: { side?: number } };
+
+function shout(what: string): string {
+  console.log("never evaluated:", what);
+  return what;
+}
+
+const WORD = shout("tags constant");
+let uses = shout("tags let").length;
+console.log("tags");
+
+export function isWord(s: string): boolean {
+  uses += 1;
+  return s === WORD;
+}
