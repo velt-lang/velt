@@ -319,6 +319,7 @@ impl FnCx<'_, '_> {
             let l = self.declare_local_mut(&name, *ty, LocalKind::Param, false);
             declared.push(l);
         }
+        self.closure_never_prologue(params, &ptys, &mut locals);
         self.default_prologue(
             params
                 .iter()
