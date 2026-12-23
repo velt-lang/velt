@@ -1,50 +1,55 @@
 // The errors of an overriding generator have to be those of the generator it overrides (#5935):
 // they are part of its type, and a call through the base class reads the result of either.
-// TypeScript, which has no error types, accepts these.
-class Quiet {
-  *all(): Generator<string> {
-    yield "a";
-  }
-}
-class Throws extends Quiet {
-  override *all(): Generator<string> {
-    yield "b";
-    throw new Error("b");
-  }
-}
-class Loud {
-  *all(): Generator<string> {
-    yield "a";
+// Generators written without error types share one; these are written differently, or give an
+// `Iterable<T>`, whose values throw nothing. Refused where the program calls the method through
+// the base class. Node runs the programs, as TypeScript has no error types.
+class Written {
+  *all(): Generator<string, RangeError> {
     throw new RangeError("a");
   }
-}
-class Nothing extends Loud {
-  override *all(): Generator<string> {
-    yield "b";
+  *some(): Generator<string> {
+    yield "a";
   }
 }
-class Between extends Loud {}
-class Other extends Between {
+class Other extends Written {
+  override *all(): Generator<string, TypeError> {
+    throw new TypeError("b");
+  }
+  override *some(): Generator<string, RangeError> {
+    throw new RangeError("b");
+  }
+}
+class More extends Written {
   override *all(): Generator<string> {
-    yield "b";
+    throw new TypeError("b");
+  }
+  override *some(): Generator<string> {
     throw new TypeError("b");
   }
 }
-abstract class Shape {
-  abstract parts(): Generator<string>;
-  abstract later(): AsyncGenerator<string>;
+class Base {
   each(): Iterable<string> {
     return ["base"];
   }
 }
-class Square extends Shape {
-  *parts(): Generator<string> {
-    throw new Error("parts");
-  }
-  async *later(): AsyncGenerator<string> {
-    throw new Error("later");
-  }
+class Over extends Base {
   override *each(): Iterable<string> {
     throw new Error("each");
   }
 }
+class Pair<A, B> {
+  constructor(public a: A, public b: B) {}
+  *both(): Generator<A, RangeError> {
+    yield this.a;
+  }
+}
+class Two<S> extends Pair<S, S> {
+  override *both(): Generator<S, TypeError> {
+    yield this.b;
+  }
+}
+function read(w: Written, b: Base, p: Pair<string, string>): void {
+  console.log(w.all().next(), w.some().next(), [...b.each()], p.both().next());
+}
+read(new Other(), new Over(), new Two("a", "b"));
+read(new More(), new Base(), new Pair("a", "b"));

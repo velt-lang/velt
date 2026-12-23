@@ -588,16 +588,7 @@ fn check_override_sig(
         }
         false => mr,
     };
-    // A generator's signature keeps its result with `E = never` and a written `E` as its
-    // `throws` (`generator_sig`): against a method that is none, the result as written.
-    let (gen, base_gen) = (cx.fn_info(m.def), cx.fn_info(base.def()).is_generator);
-    let mr = match gen.is_generator && !base_gen {
-        true => {
-            let e = gen.declared_throws.and_then(|t| t.ty);
-            cx.with_generator_error(mr, e.unwrap_or(cx.ty.never))
-        }
-        false => mr,
-    };
+    let mr = crate::throws::slot_generators::share(cx, (m.def, mr), (base.def(), br), &args);
     // `Promise<T>` results written without error types reject with what either is given
     // (`throws::promise_sites`).
     let site = |cx: &Ctx, d: DefId| {

@@ -1,6 +1,4 @@
-generator_override_errors.velt:10:13: error: the generator of `Throws.all` throws `Error`, but that of `Quiet.all`, which it overrides, throws nothing
-generator_override_errors.velt:22:13: error: the generator of `Nothing.all` throws nothing, but that of `Loud.all`, which it overrides, throws `RangeError`
-generator_override_errors.velt:28:13: error: the generator of `Other.all` throws `TypeError`, but that of `Loud.all`, which it overrides, throws `RangeError`
-generator_override_errors.velt:41:4: error: the generator of `Square.parts` throws `Error`, but that of `Shape.parts`, which it overrides, throws nothing
-generator_override_errors.velt:44:10: error: the generator of `Square.later` throws `Error`, but that of `Shape.later`, which it overrides, throws nothing
-generator_override_errors.velt:47:13: error: the generator of `Square.each` throws `Error`, but that of `Shape.each`, which it overrides, throws nothing
+generator_override_errors.velt:24:5: error: `More.all` throws `TypeError`, which its `throws` clause does not allow
+generator_override_errors.velt:15:13: error: the generator of `Other.all` throws `TypeError`, but that of `Written.all`, which it overrides, throws `RangeError`
+generator_override_errors.velt:18:13: error: the generator of `Other.some` throws `RangeError`, but that of `Written.some`, which it overrides, throws `RangeError | TypeError`
+generator_override_errors.velt:36:13: error: the generator of `Over.each` throws `Error`, but that of `Base.each`, which it overrides, throws nothing

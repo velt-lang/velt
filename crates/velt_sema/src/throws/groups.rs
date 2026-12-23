@@ -74,8 +74,9 @@ pub(crate) struct Groups {
     of: FxHashMap<DefId, usize>,
     slots: FxHashMap<(DefId, u32), usize>,
     pub list: Vec<Group>,
-    /// Each vtable entry that replaces another one: the overridden method and the override.
-    pub overrides: Vec<(DefId, DefId)>,
+    /// Each vtable entry that replaces another one: its slot, the overridden method and the
+    /// override.
+    pub overrides: Vec<(u32, DefId, DefId)>,
 }
 
 impl Groups {
@@ -324,7 +325,7 @@ fn link_vtables(
     cx: &mut Ctx,
     uf: &mut UnionFind,
     bounds: &mut Vec<(Node, GroupBound)>,
-    overrides: &mut Vec<(DefId, DefId)>,
+    overrides: &mut Vec<(u32, DefId, DefId)>,
 ) -> Vec<DefId> {
     let mut roots = vec![];
     // The classes and structs of the modules the program has (`lazy_std::defs_of`).
@@ -347,7 +348,7 @@ fn link_vtables(
                 Some(b) => {
                     uf.union(Node::Def(b), Node::Def(m));
                     if b != m {
-                        overrides.push((b, m));
+                        overrides.push((slot as u32, b, m));
                     }
                 }
                 None => {

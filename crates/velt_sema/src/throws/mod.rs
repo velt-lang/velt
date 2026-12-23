@@ -34,7 +34,7 @@ mod proxy_fields;
 mod recheck;
 mod sets;
 mod site_twins;
-mod slot_generators;
+pub(crate) mod slot_generators;
 mod source_sites;
 mod std_callers;
 mod std_values;
