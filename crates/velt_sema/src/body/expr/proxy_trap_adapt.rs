@@ -57,9 +57,12 @@ impl FnCx<'_, '_> {
     /// none, and whose body (`frame`) throws only a trap's errors: a wrapper arrow
     /// `(a, b) => byRank(a, b)` passed as a comparator. Typed by what its body throws instead,
     /// so that its conversion to the expected type goes through the adapter
-    /// ([`Self::adapt_trap_uncaught`]). Any other closure keeps the expected type's.
+    /// ([`Self::adapt_trap_uncaught`]). Any other closure keeps the expected type's. So does the
+    /// one a conversion from `any` makes (`dynamic_as_fn`): what the function it calls throws is
+    /// not a trap's, though both may be an `any` (#5901). It goes to the errors inferred for the
+    /// function type, as in a program without a trap.
     pub(super) fn trap_only_closure(&mut self, declared: Option<TyId>, frame: &Frame) -> bool {
-        if declared != Some(self.cx.ty.never) {
+        if declared != Some(self.cx.ty.never) || self.dyn_fn.forwarding {
             return false;
         }
         match self.body_error_now(frame) {
