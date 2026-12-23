@@ -161,6 +161,8 @@ impl FnCx<'_, '_> {
             members
         } else {
             match self.cx.ty.kind(t).clone() {
+                // A record prints its entries.
+                TyKind::Adt(d, args) if Some(d) == self.cx.prelude_adt("Record") => args,
                 TyKind::Adt(d, args) => {
                     let fields: Vec<TyId> = self.cx.adt(d)?.fields.iter().map(|f| f.ty).collect();
                     fields
