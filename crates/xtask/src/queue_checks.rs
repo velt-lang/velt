@@ -9,12 +9,14 @@
 /// job the tests alone took 71 (Linux), 129 (Windows) and 89 minutes (macOS) in the train of
 /// 2026-12-22 12:19. Linux has 7 because a runner can be half as slow again as the others: with 5,
 /// one shard took 30 minutes and the others 20 in the train of 2026-12-23 10:15, with tests that
-/// weigh the same in other runs, and smaller shards lose less to it. Every runner in [`crate::os::QUEUE_OSES`] needs an entry: queue-tests.yml
-/// fails when an OS has no shards.
+/// weigh the same in other runs, and smaller shards lose less to it. macOS has 7 because its 5 took
+/// 17 to 26 minutes in the train of 2026-12-23 15:55 and ended at 48.9, when Linux was done after
+/// 39. Every runner in [`crate::os::QUEUE_OSES`] needs an entry: queue-tests.yml fails when an OS
+/// has no shards.
 pub const TEST_SHARDS: &[(&str, usize)] = &[
     ("ubuntu-latest", 7),
     ("windows-latest", 8),
-    ("macos-latest", 5),
+    ("macos-latest", 7),
 ];
 
 /// The counts where Windows and macOS check only the OS-sensitive subset

@@ -7,13 +7,14 @@
 //! - collects pattern bindings that bind by reference (`UseMode::Borrow`/`BorrowMut`): they hold a
 //!   pointer to the matched part instead of a copy.
 
+use super::whole::Whole;
 use velt_sema::hir::{self, LocalId, PassMode, UseMode};
 
 /// Decides an `if`'s condition when it is fixed per instantiation (see `FlagScan::pick`).
 pub(super) type Pick<'a> = dyn FnMut(&hir::Expr) -> Option<bool> + 'a;
 
 pub(super) struct FlagScan<'h, 'p> {
-    hir: &'h hir::Program,
+    hir: Whole<'h>,
     /// Which branch lowering takes of an `if` on a condition fixed per instantiation (expr.rs
     /// `const_cond`: `HoldsDynamic`, `stdUsed`, a CPU check): `Some(true)` for the `then`, `None`
     /// for a condition decided when the program runs. Without it both branches count as
@@ -66,7 +67,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
     /// Scans `body`, only the branch lowering takes of an `if` on a condition fixed per
     /// instantiation (`pick`): the code of that branch is straight-line code of its block.
     pub(super) fn run_picking(
-        hir: &'h hir::Program,
+        hir: Whole<'h>,
         body: &hir::Body,
         pick: Option<&'p mut Pick<'p>>,
     ) -> Scan {
@@ -235,7 +236,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
     /// What can suspend the function while it evaluates `e`, an expression of a body with
     /// `locals` locals: does it hold an `await`, and does it hold a `yield` (not in a closure, a
     /// function of its own)?
-    pub(super) fn suspends(hir: &'h hir::Program, e: &hir::Expr, locals: usize) -> (bool, bool) {
+    pub(super) fn suspends(hir: Whole<'h>, e: &hir::Expr, locals: usize) -> (bool, bool) {
         let mut s = FlagScan {
             hir,
             pick: None,
