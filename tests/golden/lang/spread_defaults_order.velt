@@ -1,0 +1,40 @@
+// Spreads finished field by field (a source with optional or nullable fields) in static and own field
+// initializers, default values, nested and generic functions and elements of arrays: the object
+// lists its keys in the order JavaScript adds them (#5565: a default value and a field initializer
+// listed them in another).
+type P = { a?: number | null; b?: number | null; c?: number };
+
+const show = (x: P) => JSON.stringify(x);
+const cba: P = { c: 1, b: null, a: 3 };
+const bac: P = { b: 1, a: 2, c: 3 };
+
+class S {
+  static start: P = { ...cba, ...bac };
+  static make: (b: number) => P = (b) => ({ ...cba, b });
+  own: P[] = [
+    { ...cba, b: 5 },
+    { ...bac, ...cba },
+  ];
+  get now(): P {
+    return { ...cba, c: 9 };
+  }
+}
+
+const list = (n: number): P[] => [
+  { ...cba, a: n },
+  { ...bac, a: n },
+];
+
+function outer(k: number) {
+  const inner = (p: P = { ...cba, b: k }) => p;
+  return [inner(), inner(bac)].map(show).join();
+}
+
+const both = <T>(t: T, p: P = { ...bac, ...cba }): [T, P] => [t, p];
+const idx = (xs: P[], i: number, j: number): P => ({ ...xs[i], ...xs[j] });
+let x: P = { ...cba };
+x.b = 7;
+const y = ((q: "s" | "t"): P & { q: "s" | "t" } => ({ ...x, q }))("t");
+console.log(show(S.start), show(S.make(2)), new S().own.map(show).join(), show(new S().now));
+console.log(list(4).map(show).join(), outer(6), show(both("z")[1]));
+console.log(show(idx([cba, bac], 0, 1)), show(idx([cba, bac], 1, 0)), show(x), JSON.stringify(y));
