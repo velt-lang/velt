@@ -183,14 +183,16 @@ fn macho_args(req: &LinkRequest, kit: &Kit) -> Vec<OsString> {
     args.extend(native::static_objects(req.native));
     args.extend(native::lld_shared_args(req.native));
     args.push("-lSystem".into());
-    // The C libraries of `declare c` functions (frameworks resolve to the kit's stubs). libc,
-    // libm and libiconv are in libSystem.
-    let in_libsystem = ["-lSystem", "-lc", "-lm", "-liconv"];
-    let libs = native::c_lib_args(req.c_libs, &in_libsystem);
-    args.extend(host_libs::macho_search_args(req, kit, &libs));
-    args.extend(libs);
+    // The C libraries of `declare c` functions, from the kit's stubs or the host's SDK
+    // (`host_libs::macos_libs`).
+    args.extend(macho_c_libs(req));
     args.push(req.runtime_lib.into());
     args
+}
+
+/// The C libraries a Mach-O program links besides libSystem, which has libc, libm and libiconv.
+pub(crate) fn macho_c_libs(req: &LinkRequest) -> Vec<OsString> {
+    native::c_lib_args(req.c_libs, &["-lSystem", "-lc", "-lm", "-liconv"])
 }
 
 #[cfg(test)]

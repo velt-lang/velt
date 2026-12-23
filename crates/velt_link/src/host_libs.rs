@@ -7,6 +7,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use crate::kit::{Arch, Kit, KitKind};
+use crate::macos_sdk::Roots;
 use crate::LinkRequest;
 
 /// `ld.lld`'s `-L` arguments for the libraries `libs` (`-lz`) of a program, which the kit hasn't.
@@ -21,21 +22,31 @@ pub(crate) fn elf_search_args(req: &LinkRequest, arch: Arch, libs: &[OsString]) 
         .collect()
 }
 
-/// `ld64.lld`'s arguments for the libraries and frameworks of a program that the kit hasn't:
-/// the SDK of the Xcode command line tools as a second root, after the kit.
-pub(crate) fn macho_search_args(req: &LinkRequest, kit: &Kit, libs: &[OsString]) -> Vec<OsString> {
-    if !is_host(req) || in_macos_kit(kit, libs) {
-        return vec![];
+/// What `ld64.lld` gets for the libraries and frameworks of a program that the kit hasn't: the
+/// directories of `$LIBRARY_PATH`, and the macOS SDK as roots after the kit, kept to the end of
+/// the link.
+pub(crate) struct MacosLibs {
+    pub(crate) search: Vec<OsString>,
+    pub(crate) roots: Option<Roots>,
+}
+
+/// [`MacosLibs`] of `req` with `kit`; `None` when the kit has all its libraries.
+pub(crate) fn macos_libs(req: &LinkRequest, kit: &Kit) -> Result<Option<MacosLibs>, String> {
+    let libs = crate::lld::macho_c_libs(req);
+    if !is_host(req) || in_macos_kit(kit, &libs) {
+        return Ok(None);
     }
     let path = std::env::var_os("LIBRARY_PATH");
-    let mut args: Vec<OsString> = library_path(path.as_deref())
-        .filter(|d| d.is_dir())
-        .map(|d| search_arg(&d))
-        .collect();
-    if let Some(sdk) = macos_sdk() {
-        args.extend(["-syslibroot".into(), sdk.into()]);
-    }
-    args
+    let search = (library_path(path.as_deref()).filter(|d| d.is_dir())).map(|d| search_arg(&d));
+    let mut copies = req.output.as_os_str().to_owned();
+    copies.push(".sdk");
+    let roots = crate::macos_sdk::find()?
+        .map(|sdk| Roots::new(sdk, &libs, copies.into()))
+        .transpose()?;
+    Ok(Some(MacosLibs {
+        search: search.collect(),
+        roots,
+    }))
 }
 
 fn is_host(req: &LinkRequest) -> bool {
@@ -87,26 +98,6 @@ fn in_macos_kit(kit: &Kit, libs: &[OsString]) -> bool {
         }
     }
     true
-}
-
-/// The macOS SDK: `$SDKROOT`, else that of the developer directory chosen (`$DEVELOPER_DIR`,
-/// `xcode-select`) or of an Xcode or command line tools where they are installed. Looked up
-/// without `xcrun`, which asks to install the tools where there are none.
-fn macos_sdk() -> Option<PathBuf> {
-    let env = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
-    let developer = [
-        env("DEVELOPER_DIR").map(PathBuf::from),
-        Some("/var/db/xcode_select_link".into()),
-        Some("/Library/Developer/CommandLineTools".into()),
-        Some("/Applications/Xcode.app/Contents/Developer".into()),
-    ];
-    let sdks = developer.into_iter().flatten().flat_map(|d| {
-        [
-            d.join("SDKs/MacOSX.sdk"),
-            d.join("Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"),
-        ]
-    });
-    (env("SDKROOT").map(PathBuf::from).into_iter().chain(sdks)).find(|d| d.join("usr/lib").is_dir())
 }
 
 #[cfg(test)]

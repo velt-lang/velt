@@ -32,8 +32,16 @@ pub fn explain(
 
 /// Does the linker's `line` say it found no library `name`: `unable to find library -lz` (lld),
 /// `cannot find -lz` (GNU ld), `library not found for -lz` and `library 'z' not found` (Apple's),
-/// `cannot open input file 'z.lib'` (`link.exe`)?
+/// `cannot open input file 'z.lib'` (`link.exe`)? Or no `framework:Metal`: `framework not found
+/// for -framework Metal` (lld), `framework 'Metal' not found` and `framework not found Metal`
+/// (Apple's).
 fn not_found(line: &str, name: &str) -> bool {
+    if let Some(framework) = name.strip_prefix("framework:") {
+        return line.contains("not found")
+            && (line.contains(&format!("framework '{framework}'"))
+                || line.trim_end().ends_with(&format!("framework {framework}"))
+                || (line.trim_end()).ends_with(&format!("framework not found {framework}")));
+    }
     if !["find", "not found", "open"]
         .iter()
         .any(|w| line.contains(w))
@@ -54,7 +62,10 @@ fn note(library: &str, packages: &[&str], target: &str) -> String {
         [one] => format!(", linked by package `{one}`,"),
         many => format!(", linked by packages `{}`,", many.join("`, `")),
     };
-    let start = format!("\nthe system library `{library}`{by} was not found");
+    let start = match library.strip_prefix("framework:") {
+        Some(framework) => format!("\nthe system framework `{framework}`{by} was not found"),
+        None => format!("\nthe system library `{library}`{by} was not found"),
+    };
     if !velt_link::same_target(target, &velt_link::host_triple()) {
         return format!(
             "{start}: a build for `{target}` has only the platform's own libraries to link with"
@@ -92,6 +103,15 @@ mod tests {
             assert!(not_found(line, "z"), "{line}");
             assert!(!not_found(line, "zstd"), "{line}");
         }
+        for line in [
+            "ld64.lld: error: framework not found for -framework Metal",
+            "ld: framework 'Metal' not found",
+            "ld: framework not found Metal",
+        ] {
+            assert!(not_found(line, "framework:Metal"), "{line}");
+            assert!(!not_found(line, "framework:MetalKit"), "{line}");
+            assert!(!not_found(line, "framework:Meta"), "{line}");
+        }
         assert!(!not_found("ld: cannot find -lzstd: No such file", "z"));
         assert!(!not_found("undefined symbol: -lz", "z"));
     }
@@ -106,6 +126,8 @@ mod tests {
         assert_eq!(text.matches("was not found").count(), 1, "{text}");
         let text = note("z", &["tiny"], "x86_64-unknown-linux-gnu");
         assert!(text.contains("the system library `z`, linked by package `tiny`,"));
+        let text = note("framework:Metal", &["a", "b"], "x86_64-unknown-linux-gnu");
+        assert!(text.contains("the system framework `Metal`, linked by packages `a`, `b`,"));
         let other = explain("undefined symbol: f".into(), None, &libs, &host);
         assert_eq!(other, "undefined symbol: f");
     }

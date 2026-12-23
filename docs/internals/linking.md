@@ -178,7 +178,9 @@ directly (`fmod` and the other math functions, `memcpy`, …). The stubs hold na
 other content of Apple's SDK files); whether the list of names may be shipped is the same question
 as for Zig, which ships Apple's `.tbd` files themselves. lld signs arm64 executables ad hoc, as
 Apple's `ld` does. A library or framework the kit has no stub for comes from the SDK of the command
-line tools or Xcode, as a second `-syslibroot` after the kit (`host_libs.rs`). `-platform_version macos <min> <min>` with the runtime's minimums (11.0 arm64,
+line tools or Xcode, as a second `-syslibroot` after the kit (`host_libs.rs`). lld refuses a stub that
+names a target it doesn't know (`arm64e.x1-macos` in the macOS 27 SDK), so the stubs the program
+needs, with those they re-export, are first copied without such targets (`macos_sdk.rs`). `-platform_version macos <min> <min>` with the runtime's minimums (11.0 arm64,
 10.12 x86_64), or `MACOSX_DEPLOYMENT_TARGET` when it is newer.
 
 A native package's library that needs another system library or framework fails to link with

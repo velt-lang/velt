@@ -700,6 +700,26 @@ fn links_a_library_the_kit_has_not(setup: &Setup, bundled: &velt_link::bundled::
     }
     linked.unwrap_or_else(|e| panic!("no library of $LIBRARY_PATH:\n{e}"));
     assert_runs(&exe);
+    #[cfg(target_os = "macos")]
+    links_from_the_sdk(setup, bundled);
+}
+
+/// A library and a framework of the macOS SDK that the kit has no stub for, one of which
+/// re-exports others (Foundation: CoreFoundation and libobjc). SDKs since macOS 27's name targets
+/// in their stubs that lld doesn't know (`macos_sdk`).
+#[cfg(target_os = "macos")]
+fn links_from_the_sdk(setup: &Setup, bundled: &velt_link::bundled::Bundled) {
+    let objects = [setup.obj.clone()];
+    let c_libs = ["-lz", "-framework", "Foundation"].map(String::from);
+    let exe = setup.dir.join("bundled_sdk");
+    let request = velt_link::LinkRequest {
+        c_libs: &c_libs,
+        ..setup.request(&objects, &exe, false)
+    };
+    velt_link::link_bundled(&request, bundled)
+        .unwrap_or_else(|e| panic!("no library of the SDK:\n{e}"));
+    assert_runs(&exe);
+    assert!(!setup.dir.join("bundled_sdk.sdk").exists(), "stubs left");
 }
 
 /// `$VELT_LINKER=<program>` runs that program with the system linker's arguments.
