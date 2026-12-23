@@ -160,33 +160,100 @@ pub(super) fn inner_aliases<'s>(
     col: &Collector,
     stmts: impl Iterator<Item = &'s Stmt>,
 ) -> Option<Aliases> {
-    struct Inner<'c, 'a, 'm>(&'c Collector<'a, 'm>, Aliases);
-    impl Inner<'_, '_, '_> {
-        fn bind(&mut self, pat: &Pat, value: &Expr, element: bool) {
-            let col = Collector {
-                aliases: &self.1,
-                ..*self.0
-            };
-            if let Some((mut p, _)) = col.place_of(value) {
-                if element {
-                    p.proj.push(Proj::Index);
-                }
-                bind_aliases(&mut self.1, pat, &p, false);
-            }
-        }
-    }
-    impl Visit for Inner<'_, '_, '_> {
-        fn stmt(&mut self, s: &Stmt) {
-            match &s.kind {
-                StmtKind::LetPat { pat, init } => self.bind(pat, init, false),
-                StmtKind::ForOf { binding, iter, .. } => self.bind(binding, iter, true),
-                _ => {}
-            }
-        }
-    }
-    let mut v = Inner(col, col.aliases.clone());
+    let mut v = Names::of(col);
     stmts.for_each(|s| visit_ref::stmt(s, &mut v));
-    (v.1.len() > col.aliases.len()).then_some(v.1)
+    (v.names.len() > col.aliases.len()).then_some(v.names)
+}
+
+/// The names bound by reference in the code visited, with the closures it makes.
+struct Names<'c, 'a, 'm> {
+    col: &'c Collector<'a, 'm>,
+    names: Aliases,
+    closures: Vec<DefId>,
+}
+
+impl<'c, 'a, 'm> Names<'c, 'a, 'm> {
+    fn of(col: &'c Collector<'a, 'm>) -> Self {
+        Names {
+            col,
+            names: col.aliases.clone(),
+            closures: vec![],
+        }
+    }
+
+    fn bind(&mut self, pat: &Pat, value: &Expr, element: bool) {
+        let col = Collector {
+            aliases: &self.names,
+            ..*self.col
+        };
+        if let Some((mut p, _)) = col.place_of(value) {
+            if element {
+                p.proj.push(Proj::Index);
+            }
+            bind_aliases(&mut self.names, pat, &p, false);
+        }
+    }
+}
+
+impl Visit for Names<'_, '_, '_> {
+    fn stmt(&mut self, s: &Stmt) {
+        match &s.kind {
+            StmtKind::LetPat { pat, init } => self.bind(pat, init, false),
+            StmtKind::ForOf { binding, iter, .. } => self.bind(binding, iter, true),
+            _ => {}
+        }
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        if let E::Closure(d) = e.kind {
+            self.closures.push(d);
+        }
+    }
+}
+
+/// What the variables each closure made in `body` (and in those closures) captures by reference
+/// refer to, where two of them reach one object: `t` and `this` of `const t = this.t; run(() => {
+/// const old = this.t.o; t.o = … })`. The function around the closure binds the name, so the
+/// closure's own statements don't tell. `col`'s aliases are the function's own.
+pub(super) fn captured_names(col: &Collector, body: &Block, out: &mut FxHashMap<DefId, Aliases>) {
+    let mut v = Names::of(col);
+    visit_ref::block(body, &mut v);
+    let around = Collector {
+        aliases: &v.names,
+        ..*col
+    };
+    for d in v.closures {
+        let Some(Def::Fn(f)) = &col.cx.defs[d.0 as usize] else {
+            continue;
+        };
+        let refs: Vec<(LocalId, Place)> = (f.captures.iter())
+            .filter(|c| matches!(c.mode, PassMode::Borrow | PassMode::BorrowMut))
+            .map(|c| (c.inner, around.root(c.outer)))
+            .collect();
+        let mut names = Aliases::default();
+        for (l, p) in &refs {
+            // The variable that holds the most of what this one refers to, the first of equals.
+            let whole = (refs.iter())
+                .filter(|(o, q)| {
+                    let (n, m) = (q.proj.len(), p.proj.len());
+                    o != l && (n < m || n == m && o.0 < l.0) && q.overlaps(p)
+                })
+                .min_by_key(|(o, q)| (q.proj.len(), o.0));
+            if let Some((o, q)) = whole {
+                let proj = p.proj[q.proj.len()..].to_vec();
+                names.insert(*l, Place { root: *o, proj });
+            }
+        }
+        let inner = Collector {
+            aliases: &names,
+            locals: &f.body.locals,
+            ..*col
+        };
+        captured_names(&inner, &f.body.block, out);
+        if !names.is_empty() {
+            out.insert(d, names);
+        }
+    }
 }
 
 impl Collector<'_, '_> {

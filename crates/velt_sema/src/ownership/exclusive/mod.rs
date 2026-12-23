@@ -121,6 +121,7 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
         });
         crate::value_params::compute(fns, &let_borrow::Checking(cx))
     };
+    let captured = captured_names(cx, &fns, &value_params, &stores);
     for d in fns {
         if closures.is_none() && !cx.modules[cx.fn_info(d).module].is_std && as_value(cx, d) {
             closures = Some(Closures::of(cx));
@@ -141,7 +142,14 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
         // A constructor's `this` is a new object, which no param can be.
         let ctor = cx.fn_info(d).kind == FnKind::Ctor;
         let groups = alias_groups(cx, &f, !ctor, true);
-        let aliases = aliasing_params(cx, d, &f);
+        let mut aliases = aliasing_params(cx, d, &f);
+        aliases.extend(
+            captured
+                .get(&d)
+                .into_iter()
+                .flatten()
+                .map(|(l, p)| (*l, p.clone())),
+        );
         let held = crate::ownership::held_closures(cx, &f.body.block);
         let col = Collector {
             cx,
@@ -201,6 +209,42 @@ pub(crate) fn check_exclusive(cx: &mut Ctx) {
             share_capture(cx, c, outer, counted);
         }
     }
+}
+
+/// [`uses::captured_names`] of the closures of the program's functions.
+fn captured_names(
+    cx: &Ctx,
+    fns: &[DefId],
+    value_params: &crate::value_params::ValueParams,
+    stores: &stores::Stores,
+) -> FxHashMap<DefId, Aliases> {
+    let mut out = FxHashMap::default();
+    let by_ref = |c: &&Capture| matches!(c.mode, PassMode::Borrow | PassMode::BorrowMut);
+    let closure = |d: DefId| cx.fn_info(d).kind == FnKind::Closure;
+    let two = fns.iter().any(|&d| {
+        closure(d)
+            && matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if f.captures.iter().filter(by_ref).count() > 1)
+    });
+    if !two {
+        return out;
+    }
+    for &d in fns.iter().filter(|&&d| !closure(d)) {
+        let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+            continue;
+        };
+        let col = Collector {
+            cx,
+            locals: &f.body.locals,
+            aliases: &Aliases::default(),
+            held: &FxHashMap::default(),
+            value_params,
+            stores,
+            params: &FxHashMap::default(),
+            names: false,
+        };
+        uses::captured_names(&col, &f.body.block, &mut out);
+    }
+    out
 }
 
 /// Is `w`'s place inside an object that is an element of the array `u` is (`queue` and
