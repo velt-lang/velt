@@ -276,15 +276,16 @@ mod tests {
     fn the_workflows_pass_the_list_to_the_shards() {
         let read = |p: &str| std::fs::read_to_string(root().join(p)).unwrap();
         let ci = read(".github/workflows/ci.yml");
-        for want in [
-            "changed_tests: ${{ steps.plan.outputs.changed_tests }}".to_string(),
-            format!("{VAR}: ${{{{ needs.queue-plan.outputs.changed_tests }}}}"),
-            "changed: ${{ needs.queue-plan.outputs.changed_tests }}".to_string(),
-        ] {
-            assert_eq!(ci.matches(&want).count(), 1, "ci.yml: `{want}`");
+        assert!(ci.contains("changed_tests: ${{ steps.plan.outputs.changed_tests }}"));
+        let passed = "changed: ${{ needs.queue-plan.outputs.changed_tests }}";
+        assert_eq!(ci.matches(passed).count(), 2, "ci.yml: `{passed}`");
+        for shards in ["queue-goldens.yml", "queue-tests.yml"] {
+            let text = read(&format!(".github/workflows/{shards}"));
+            assert!(
+                text.contains(&format!("{VAR}: ${{{{ inputs.changed }}}}")),
+                "{shards}"
+            );
         }
-        let goldens = read(".github/workflows/queue-goldens.yml");
-        assert!(goldens.contains(&format!("{VAR}: ${{{{ inputs.changed }}}}")));
         assert!(read("crates/veltc/tests/golden_first/mod.rs").contains(&format!("\"{VAR}\"")));
         // Neither list is part of what a golden's run checks: one in the key made every train
         // with changed tests build and run again what the train before had passed.

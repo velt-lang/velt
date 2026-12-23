@@ -18,6 +18,9 @@ impl FnCx<'_, '_> {
             self.note_trusted_read(l, span);
         }
         let ty = self.local_ty(l);
+        if let Some(h) = self.cast_null_read(l, want, span) {
+            return h;
+        }
         // A `weak` local reads its target, never narrowed (`body::weak_locals`).
         if self.is_weak_local(l) {
             return self.weak_local_read(l, ty, span);
@@ -607,6 +610,7 @@ impl FnCx<'_, '_> {
         if self.gated_value(d, &id.name, span)
             || self.type_test_value(d, &id.name, span)
             || self.reject_unsafe_value(d, &id.name, span)
+            || self.gpu_code_value(d, span)
         {
             return self.error_expr(span);
         }
@@ -704,7 +708,7 @@ impl FnCx<'_, '_> {
 
     /// The function type of named function `d` used as a value, with what it is known to throw
     /// (an async function's promise rejects with it).
-    pub(super) fn fn_value_type(
+    pub(crate) fn fn_value_type(
         &mut self,
         d: DefId,
         params: Vec<TyId>,
