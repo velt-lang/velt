@@ -16,6 +16,7 @@
 mod c_headers;
 #[cfg(all(test, unix))]
 mod cache_key_tests;
+mod changed_first;
 mod changes;
 mod check;
 mod comments;
@@ -484,6 +485,7 @@ fn github_output_text(plan: &Plan) -> String {
     text.push_str(&format!("vir_identity={}\n", plan.vir_identity_queue()));
     text.push_str(&format!("vir_identity_pr={}\n", plan.vir_identity_pr()));
     text.push_str(&os_subset::github_lines(plan));
+    text.push_str(&changed_first::github_line(plan));
     text.push_str(&format!("wasm_os={}\n", json(&plan.wasm_oses(oses))));
     text.push_str(&format!("wasm_goldens={wasm}\n"));
     // A pull request's goldens: one job, or the queue's shards when every golden is selected.

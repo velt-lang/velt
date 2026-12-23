@@ -18,9 +18,10 @@ const MAX_PASSES: usize = MAX_BOXING_PASSES + 1;
 ///
 /// The passes until the counted types stop growing only find them (`Cx::facts_only`): their
 /// functions leave out the versions of view loops, which find no shares and were most of a
-/// pass's time in large programs with array views. The pass that finds no more is the program:
-/// the functions it left unversioned are versioned then (deferred_versions.rs), each as its
-/// own `finish` would have.
+/// pass's time in large programs with array views. Once a pass meets a type to count it can't be
+/// the last, and what it builds from there on is its calls alone (`Cx::sketches`). The pass that
+/// finds no more is the program: the functions it left unversioned are versioned then
+/// (deferred_versions.rs), each as its own `finish` would have.
 pub(crate) fn lower_program(
     hir: &hir::Program,
     opts: &LowerOptions,
@@ -54,6 +55,7 @@ struct Handed {
     locs: Option<srcloc::LocMap>,
     value_params: Option<std::rc::Rc<velt_sema::value_params::ValueParams>>,
     field_writes: Option<std::rc::Rc<super::replaceable::FieldWrites>>,
+    known_calls: Option<std::rc::Rc<super::known_calls::KnownCalls>>,
     assigned_fields: Option<super::index_order::AssignedFields>,
     reassigned_slots: Option<rustc_hash::FxHashSet<hir::DefId>>,
     fn_writes: Option<super::write_effects::FnWrites>,
@@ -66,6 +68,7 @@ impl Handed {
             locs: cx.locs.take(),
             value_params: cx.value_params.take(),
             field_writes: cx.field_writes.take(),
+            known_calls: cx.known_calls.take(),
             assigned_fields: cx.assigned_fields.take(),
             reassigned_slots: cx.reassigned_slots.take(),
             fn_writes: cx.fn_writes.take(),
@@ -77,6 +80,7 @@ impl Handed {
     fn give(self, cx: &mut Cx) -> Option<srcloc::LocMap> {
         cx.value_params = self.value_params;
         cx.field_writes = self.field_writes;
+        cx.known_calls = self.known_calls;
         cx.assigned_fields = self.assigned_fields;
         cx.reassigned_slots = self.reassigned_slots;
         cx.fn_writes = self.fn_writes;
@@ -121,6 +125,7 @@ pub(super) fn lower_program_kept<'h>(
     let mut no_await_steps = false;
     let mut entry_no_steps = false;
     let mut handed = Handed::default();
+    let mut may_sketch = true;
     // `VELT_LOWER_WHOLE`: every pass whole, as before facts-only passes (tests compare both).
     let facts_only = std::env::var_os("VELT_LOWER_WHOLE").is_none();
     let profile = std::env::var_os("VELT_LOWER_PROFILE").is_some();
@@ -149,6 +154,7 @@ pub(super) fn lower_program_kept<'h>(
         cx.no_await_steps = no_await_steps;
         cx.entry_no_steps = entry_no_steps;
         cx.facts_only = facts_only;
+        cx.may_sketch = facts_only && may_sketch;
         // The collector's lowering reads the cycle-capable set (`Cx::tracked_class`): a program
         // that has it computes the set on every pass (`ClosedCycles`).
         cx.cycle_facts =
@@ -184,6 +190,13 @@ pub(super) fn lower_program_kept<'h>(
         if next == counted && seeded && next.locks_may_follow_seed() {
             return lower_program_kept(hir, &boxing::without_seed(opts), want_seed, keep);
         }
+        if next == counted && cx.sketches() {
+            // Only a lock shared by value, an error, is never counted: the pass again, whole.
+            may_sketch = false;
+            handed = Handed::take(&mut cx);
+            types = cx.types;
+            continue;
+        }
         if next == counted {
             // The counted types are complete: this pass's functions are the program's, once
             // those left unversioned are versioned.
@@ -195,6 +208,10 @@ pub(super) fn lower_program_kept<'h>(
             eprintln!(
                 "velt-lower: pass {pass} {kind}: view loops versioned in {n} functions, {t} terms kept"
             );
+        }
+        if profile {
+            let n = cx.sketched;
+            eprintln!("velt-lower: pass {pass}: {n} functions built as their calls alone");
         }
         if let Some(mb) = lower_profile::peak_mb().filter(|_| profile) {
             eprintln!("velt-lower: peak {mb} MB after pass {pass}");

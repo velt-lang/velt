@@ -569,6 +569,9 @@ impl FnCx<'_, '_> {
             Ok(g) => return g,
             Err(back) => back,
         };
+        // A promise it holds may reject with anything (#5489).
+        let user = !self.cx.scopes[self.module].is_std;
+        self.cx.seed_any_promise(exp, user);
         self.note_dynamic_iface(exp, span);
         self.note_object_fill(exp);
         self.note_fn_views(exp, span);
