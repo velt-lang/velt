@@ -298,6 +298,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// What checking the arguments of calls in std's bodies by units noted, by the call's span
     /// (`expr::default_args::ArgNote`, #3789), until their call takes them.
     pub undefined_args: Vec<(velt_common::Span, expr::default_args::ArgNote)>,
+    /// The type a union gives a literal's property value, by its span (`expr/union_context.rs`).
+    value_context: FxHashMap<Span, TyId>,
     /// Type whose body is being checked (methods, constructors, defaults, field initializers):
     /// its `private` members are accessible.
     pub owner: Option<DefId>,
@@ -649,6 +651,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             constraints: vec![],
             fn_name: String::new(),
             undefined_args: vec![],
+            value_context: FxHashMap::default(),
             owner: None,
             body_def: None,
             asked_proxy: Default::default(),
