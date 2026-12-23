@@ -184,8 +184,11 @@ impl FnCx<'_, '_> {
         let lhs_as_is = concat && lc && !rc && self.string_operand(rhs);
         let rhs_as_is = concat && rc && !lc && self.string_operand(lhs);
         let marks = (self.as_is_spans.len(), self.payload_spans.len());
-        self.mark_value(lhs, lhs_as_is);
-        self.mark_value(rhs, rhs_as_is);
+        for (e, as_is) in [(lhs, lhs_as_is), (rhs, rhs_as_is)] {
+            if !self.narrowed_literals(e) {
+                self.mark_value(e, as_is);
+            }
+        }
         let r = self.operands_hinted(lhs, rhs, hint, Want::Borrow, numbers);
         self.as_is_spans.truncate(marks.0);
         self.payload_spans.truncate(marks.1);
