@@ -5,7 +5,10 @@
 //! - a trial is answered once per expression, expected type and types of the locals it names;
 //! - inside such a trial, nothing is kept and only types are read, so an arrow already checked
 //!   there with the same inputs gives its type without its body being checked again, and so does
-//!   one tried for what it returns (`arrow_tried`) when that fits what is now expected.
+//!   one tried for what it returns (`arrow_tried`) when that fits what is now expected;
+//! - the bodies of functions a trial had checked on demand stay checked
+//!   (`Mark::rollback_keeping_bodies`), so a chain of functions that each try a value calling the
+//!   next one is checked once (#5545).
 //!
 //! The real check of an argument is not affected: it runs once, outside every trial.
 //!
@@ -16,6 +19,7 @@
 use velt_syntax::ast;
 
 use crate::body::frame::Frame;
+use crate::body::recheck::Mark;
 use crate::body::{FnCx, LocalId, Want};
 use crate::hir::{self, Nothing, TyId, TyKind};
 
@@ -98,7 +102,9 @@ impl FnCx<'_, '_> {
         }
         crate::check_work::add_memo_trial();
         self.memo_trials += 1;
-        let answer = self.trial_with(check);
+        self.cx.rec.keeping_tries += 1;
+        let answer = self.trial_undone_by(Mark::rollback_keeping_bodies, check);
+        self.cx.rec.keeping_tries -= 1;
         self.memo_trials -= 1;
         self.trial_answers.insert(key, answer);
         answer

@@ -263,6 +263,9 @@ impl FnLower<'_, '_> {
                         let msg = self.unset_bound_message(ty, *i);
                         self.test_unset(fp.clone(), fty, &msg);
                     }
+                    if matches!(p.kind, PatKind::Binding(..)) {
+                        self.cx.note_part_out(ty, fty);
+                    }
                     self.bind_pat(p, &fp, fty, register);
                 }
             }
@@ -468,6 +471,7 @@ impl FnLower<'_, '_> {
                 None => self.drop_glue(fp, fty),
             }
         }
+        self.drop_extras(&place, ty);
         if self.cx.is_class(ty) {
             self.object_free(Operand::Copy(place), ty);
         }

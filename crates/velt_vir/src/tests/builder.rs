@@ -538,6 +538,7 @@ impl PB {
             changes_held: Default::default(),
             runs_code: Default::default(),
             code_written: Default::default(),
+            code_writes_values: false,
             weak_crossed: Default::default(),
             key_orders: Default::default(),
             literal_orders: Default::default(),
@@ -581,6 +582,9 @@ impl PB {
             fresh_closures: Default::default(),
             fn_wrappers: Default::default(),
             added_keys: Default::default(),
+            extra_keys: Default::default(),
+            extra_sources: Default::default(),
+            source_members: Default::default(),
         }
     }
 }

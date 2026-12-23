@@ -550,6 +550,32 @@ fn a_build_by_units_lowers_the_error_types_the_program_raises_of_std_functions()
     );
 }
 
+/// An `Error` held as `any`: its glue asks each subclass of `Error` for the member, std's
+/// `DOMException` too, whose module the prelude loads. The walk that finds which of std's
+/// definitions the program needs left out std's own subclasses, so lowering met a member of
+/// `DOMException` left unchecked, and the program was built again whole-program.
+#[test]
+fn a_build_by_units_has_the_members_of_std_subclasses_of_a_class_held_as_any() {
+    let dir = test_dir::TestDir::new();
+    let src = "const e: Error = new RangeError(\"far\");\nconst a: any = e;\nconsole.log(a.name, a.message, a.code);\n";
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let built = velt_by_units(dir.path(), &["build", "main.velt", "-o", "main"]);
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{stderr}");
+    assert!(
+        !stderr.contains("built whole-program"),
+        "lowered by units:\n{stderr}"
+    );
+    let exe = dir
+        .path()
+        .join(format!("main{}", std::env::consts::EXE_SUFFIX));
+    let ran = no_window::command(exe).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n"),
+        "RangeError far undefined\n"
+    );
+}
+
 /// A check by units generates the code of a round once, as a whole-program check does: each of
 /// its app rounds starts from std's unit, which holds no generated module, and gets the modules
 /// the generator made in the check's earlier rounds. Without them a later round generated all

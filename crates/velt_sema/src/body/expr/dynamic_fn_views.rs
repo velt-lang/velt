@@ -20,6 +20,7 @@ use velt_common::Span;
 use crate::body::{FnCx, Frame, LocalKind};
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind, ParamSig};
+use crate::fn_types::{IS, NEW};
 use crate::hir::{self, AdtKind, Def, DefId, ExprKind as H, PassMode, TyId, TyKind, UseMode};
 use crate::resolve::TyEnv;
 
@@ -123,7 +124,12 @@ impl Ctx<'_> {
                 TyKind::Tuple(xs) => xs,
                 TyKind::Adt(d, args) => match &self.info[d.0 as usize] {
                     DefInfo::Adt(a) if a.kind != AdtKind::Class => {
-                        let fields: Vec<TyId> = a.fields.iter().map(|f| f.ty).collect();
+                        // Not a constructor type's (`new () => T`): a class is no function that is
+                        // called through `any`, and its own fields aren't read by a name.
+                        let fields: Vec<TyId> = (a.fields.iter())
+                            .filter(|f| ![NEW, IS].contains(&f.name.as_str()))
+                            .map(|f| f.ty)
+                            .collect();
                         fields.iter().map(|f| self.subst(*f, &args)).collect()
                     }
                     _ => self.union_members(t).unwrap_or_default(),

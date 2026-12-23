@@ -1,0 +1,12 @@
+// A method of a class read as a function-typed member of an intersection's part: not supported yet.
+class C {
+  onClick(x: number): string {
+    return "m" + x;
+  }
+}
+
+function r<P>(p: P & { onClick?: (x: number) => string }): string {
+  return p.onClick?.(3) ?? "none";
+}
+
+console.log(r<C>(new C()));

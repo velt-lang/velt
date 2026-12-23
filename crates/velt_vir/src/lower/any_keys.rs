@@ -180,6 +180,8 @@ impl FnLower<'_, '_> {
         let std_prefix = if std { all } else { self.std_base_fields(d) };
         let vp = self.any_value_place(data, ty);
         let ap = self.field_keys(Some(data), &vp, ty, d, std_prefix);
+        // Those its type lacks too, when it keeps them (extra_keys.rs).
+        self.extras_list(&vp, ty, &ap);
         self.store(out.clone(), Operand::Copy(ap));
         self.ret_status(ST_OK);
     }

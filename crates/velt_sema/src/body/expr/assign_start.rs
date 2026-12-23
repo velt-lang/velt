@@ -3,14 +3,8 @@
 
 use velt_syntax::ast;
 
-use super::assign_paths::is_plain_path;
 use crate::body::FnCx;
 use crate::hir;
-
-/// Does target `t` name the place written after `value` was assigned to it?
-pub(super) fn reads_back(t: &ast::Expr, value: &ast::Expr) -> bool {
-    is_plain_path(t) && !reassigns_root(t, value)
-}
 
 /// Does `value` assign the variable target `t` starts from
 /// (`l.next = l = v`)? Then `t` names another place after it. An assignment in a
