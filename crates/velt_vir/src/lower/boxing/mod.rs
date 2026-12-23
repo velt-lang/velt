@@ -18,6 +18,7 @@ mod kinds;
 mod locks;
 mod module_reach;
 mod notes;
+pub(in crate::lower) mod refs;
 mod replay;
 mod seed;
 mod transfers;
