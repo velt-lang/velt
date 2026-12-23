@@ -1,0 +1,7 @@
+// An error inside a conditional element is reported once, and an array of a written type still
+// refuses an element that is none of it (#5619).
+const on: boolean = Date.now() > 0;
+const a = ["x", on && missing];
+const b: string[] = ["x", on && "y"];
+const c = ["x", on ? "y" : other.name];
+console.log(a, b, c);

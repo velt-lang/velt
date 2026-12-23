@@ -19,7 +19,7 @@
 use velt_syntax::ast;
 
 use crate::body::frame::Frame;
-use crate::body::literal_facts::Known;
+use crate::body::narrow::literal_facts::Known;
 use crate::body::recheck::Mark;
 use crate::body::{FnCx, LocalId, Want};
 use crate::hir::{self, Nothing, TyId, TyKind};

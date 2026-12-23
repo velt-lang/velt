@@ -12,8 +12,8 @@ use std::rc::Rc;
 
 use velt_syntax::ast;
 
-use super::narrow::{literal_of, Fact};
-use super::{FnCx, Scope, Want};
+use super::{literal_of, Fact};
+use crate::body::{FnCx, Scope, Want};
 use crate::hir::{self, ExprKind as H, LocalId, TyId};
 
 /// What a scope knows of a class, interface or `string` local (`Scope::classes`).
@@ -43,14 +43,14 @@ impl Known {
 }
 
 /// What local `l` is known to be in `scopes` (the innermost fact).
-pub(super) fn scope_known(scopes: &[Scope], l: LocalId) -> Option<&Known> {
+pub(in crate::body) fn scope_known(scopes: &[Scope], l: LocalId) -> Option<&Known> {
     (scopes.iter().rev())
         .find_map(|s| (s.classes.iter().rev().find(|(x, _)| *x == l)).map(|(_, k)| k))
 }
 
 /// The literals that a switch's body is entered with, from the cases that reach it.
 #[derive(Default)]
-pub(super) struct CaseLiterals {
+pub(in crate::body) struct CaseLiterals {
     /// `None`: reached with other values too.
     reach: Option<Vec<String>>,
 }
@@ -58,7 +58,11 @@ pub(super) struct CaseLiterals {
 impl CaseLiterals {
     /// The strings with which the body of `case test:` runs; `fell`: the case before falls into
     /// it.
-    pub(super) fn enter(&mut self, test: Option<&ast::Expr>, fell: bool) -> Option<Rc<[String]>> {
+    pub(in crate::body) fn enter(
+        &mut self,
+        test: Option<&ast::Expr>,
+        fell: bool,
+    ) -> Option<Rc<[String]>> {
         let own = test.and_then(literal_of).and_then(|l| match l.lit {
             ast::Lit::Str(s) => Some(s),
             _ => None,
@@ -76,7 +80,7 @@ impl CaseLiterals {
     }
 
     /// The body of the case ran: only an empty one passes its literals on.
-    pub(super) fn leave(&mut self, body: &[ast::Stmt]) {
+    pub(in crate::body) fn leave(&mut self, body: &[ast::Stmt]) {
         if !body.is_empty() {
             self.reach = None;
         }
@@ -85,7 +89,11 @@ impl CaseLiterals {
 
 impl FnCx<'_, '_> {
     /// Facts of `other === "s"` for a `string` (or nullable) local or field path when true.
-    pub(super) fn string_literal_facts(&mut self, other: &ast::Expr, s: &str) -> Vec<Fact> {
+    pub(in crate::body) fn string_literal_facts(
+        &mut self,
+        other: &ast::Expr,
+        s: &str,
+    ) -> Vec<Fact> {
         let found = (self.local_with_members(other))
             .or_else(|| (self.field_with_members(other)).map(|(l, n, t, _)| (l, n, t)));
         let Some((l, nullable, t)) = found else {
@@ -102,7 +110,7 @@ impl FnCx<'_, '_> {
     }
 
     /// The fact that the `string` local the switched value `scrut` reads is one of `values`.
-    pub(super) fn case_literal_fact(
+    pub(in crate::body) fn case_literal_fact(
         &self,
         scrut: &hir::Expr,
         values: Option<Rc<[String]>>,
@@ -116,10 +124,22 @@ impl FnCx<'_, '_> {
         Some(Fact::Literals(l, values?))
     }
 
+    /// [`local_expr`](Self::local_expr) where `exp` is expected.
+    pub(in crate::body) fn local_read(
+        &mut self,
+        l: LocalId,
+        exp: Option<TyId>,
+        want: Want,
+        span: velt_common::Span,
+    ) -> hir::Expr {
+        let h = self.local_expr(l, want, span);
+        self.string_read(l, h, exp, want)
+    }
+
     /// `h`, a read of the `string` local (or field with token) `l`: the literal, when `exp` is a
     /// type of string literals with all that `l` is known to be. Elsewhere it is read as it is: a
     /// call since the test may have changed a field, and Node goes on with what it holds.
-    pub(super) fn string_read(
+    pub(in crate::body) fn string_read(
         &mut self,
         l: LocalId,
         h: hir::Expr,
@@ -149,7 +169,7 @@ impl FnCx<'_, '_> {
     }
 
     /// The strings `vs` that `l` is found to be one of, without those ruled out before.
-    pub(super) fn still_literals(&self, l: LocalId, vs: &Rc<[String]>) -> Rc<[String]> {
+    pub(in crate::body) fn still_literals(&self, l: LocalId, vs: &Rc<[String]>) -> Rc<[String]> {
         let Some(Known::Literals(before)) = scope_known(&self.f.scopes, l) else {
             return vs.clone();
         };
@@ -161,7 +181,7 @@ impl FnCx<'_, '_> {
     }
 
     /// The strings that `e`, a variable or a field path, is known to be one of.
-    pub(super) fn strings_of(&mut self, e: &ast::Expr) -> Option<Rc<[String]>> {
+    pub(in crate::body) fn strings_of(&mut self, e: &ast::Expr) -> Option<Rc<[String]>> {
         let known = match &e.kind {
             ast::ExprKind::Paren(x) => return self.strings_of(x),
             ast::ExprKind::Ident(id) => self.peek_known(&id.name),
@@ -182,7 +202,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `const l = init`: `l` is one of the strings that `init` is known to be.
-    pub(super) fn note_const_strings(&mut self, l: LocalId, init: &ast::Expr) {
+    pub(in crate::body) fn note_const_strings(&mut self, l: LocalId, init: &ast::Expr) {
         if self.local_ty(l) != self.cx.ty.str_ {
             return;
         }
@@ -192,7 +212,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `h`, the key `e` of `o[e]`: the literal, for a `string` known to be some.
-    pub(super) fn literal_index(&mut self, e: &ast::Expr, h: hir::Expr) -> hir::Expr {
+    pub(in crate::body) fn literal_index(&mut self, e: &ast::Expr, h: hir::Expr) -> hir::Expr {
         if h.ty != self.cx.ty.str_ {
             return h;
         }
@@ -208,7 +228,7 @@ impl FnCx<'_, '_> {
 }
 
 /// What `a` and `b` both say: one of either's strings.
-pub(super) fn join_literals(a: &[String], b: &[String]) -> Rc<[String]> {
+pub(in crate::body) fn join_literals(a: &[String], b: &[String]) -> Rc<[String]> {
     let more = b.iter().filter(|v| !a.contains(v));
     a.iter().chain(more).cloned().collect()
 }

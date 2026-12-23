@@ -104,7 +104,7 @@ impl FnCx<'_, '_> {
         let name = s.local.map(|l| self.f.locals[l.0 as usize].name.clone());
         // The state where the previous body fell through into this one.
         let mut fell: Option<super::locals::NarrowState> = None;
-        let mut literals = super::literal_facts::CaseLiterals::default();
+        let mut literals = super::narrow::literal_facts::CaseLiterals::default();
         // The state at each `break` is exact unless a `finally` runs between it and the exit.
         let exact = !cases.iter().any(|c| c.body.iter().any(has_finally));
         for (i, (c, (sel, _))) in cases.iter().zip(sels).enumerate() {

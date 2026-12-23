@@ -2,7 +2,7 @@
 
 use velt_syntax::ast;
 
-use super::literal_facts::{scope_known, Known};
+use super::narrow::literal_facts::{scope_known, Known};
 use super::narrow::Fact;
 
 /// Per open scope: its non-null locals, union member facts and subclass facts (see
@@ -399,20 +399,6 @@ impl FnCx<'_, '_> {
             if let Some(l) = frame_lookup(f, name) {
                 if f.kinds[l.0 as usize] != super::LocalKind::Capture {
                     return f.regex_consts.get(&l).cloned();
-                }
-            }
-        }
-        None
-    }
-
-    /// The type predicate of the arrow the visible `const` local `name` holds
-    /// (`Frame::predicate_consts`), looking through captures, without recording a use.
-    pub(super) fn peek_predicate_const(&self, name: &str) -> Option<(TyId, usize)> {
-        let frames = std::iter::once(&self.f).chain(self.outer.iter().rev());
-        for f in frames {
-            if let Some(l) = frame_lookup(f, name) {
-                if f.kinds[l.0 as usize] != super::LocalKind::Capture {
-                    return f.predicate_consts.get(&l).copied();
                 }
             }
         }

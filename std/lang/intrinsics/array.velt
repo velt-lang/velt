@@ -23,6 +23,13 @@ export declare function arrayZeroed<T>(n: usize): T[];
 export declare function arrayTruncate<T>(xs: Mut<T[]>, length: usize): void;
 
 /**
+ * Drops all elements of both arrays, which are both empty before the first drop: a
+ * `[Symbol.dispose]` it runs finds none of them.
+ */
+@intrinsic
+export declare function arrayClearPair<A, B>(a: Mut<A[]>, b: Mut<B[]>): void;
+
+/**
  * Sets the length to `length` (growing the capacity when it is smaller) without dropping or
  * initializing any element: slots past the old length must be written (`arrayMove`) before they
  * are read, and slots that are not owned any more must be cut off with it before the array is

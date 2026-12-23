@@ -49,37 +49,55 @@ impl FnCx<'_, '_> {
         args: &[ast::Expr],
         span: Span,
     ) -> (Vec<Fact>, Vec<Fact>) {
+        let held = self.guard_const(callee);
+        let guard = match held {
+            Some((t, index)) => Some((Some(t), index)),
+            None => self.predicate_of(callee, false),
+        };
+        let Some((Some(target), index)) = guard else {
+            return (vec![], vec![]);
+        };
+        let Some(arg) = args.get(index) else {
+            return (vec![], vec![]);
+        };
+        // A guard that a constant holds narrows where the program needs it (`asked_guards`), but
+        // for the literals of a `string`, which change nothing until one is expected.
+        if held.is_some() && !self.guards_string(arg, target) {
+            let of = tested_name(arg);
+            if !of.is_some_and(|x| self.cx.note_guard_call(span, Some(&x))) {
+                return (vec![], vec![]);
+            }
+        }
         // On an `any` / `unknown`, the conversion where the value is read checks it.
-        if let Some(facts) = self.dynamic_predicate_call(callee, args) {
+        if let Some(facts) = self.dynamic_predicate_facts(arg, target) {
             return facts;
         }
-        let Some(found) = self.predicate_facts_of(callee, args) else {
-            return self.field_predicate_facts(callee, args).unwrap_or_default();
+        let Some(found) = self.predicate_facts_of(callee, arg, target) else {
+            return self.field_predicate_facts(arg, target).unwrap_or_default();
         };
         let out = (found.when_true.clone(), found.when_false.clone());
         self.f.checked_predicates.insert((span.lo, span.hi), found);
         out
     }
 
-    /// Facts of a predicate call whose argument is an `any` or `unknown` (`dynamic_narrow`).
-    fn dynamic_predicate_call(
-        &mut self,
-        callee: &ast::Expr,
-        args: &[ast::Expr],
-    ) -> Option<(Vec<Fact>, Vec<Fact>)> {
-        let (target, index) = self.predicate_of(callee, false)?;
-        self.dynamic_predicate_facts(args.get(index)?, target?)
+    /// Does a predicate `x is target` make the `string` (or nullable one) `arg` one of some
+    /// literals?
+    fn guards_string(&mut self, arg: &ast::Expr, target: TyId) -> bool {
+        let of = match self.local_with_members(arg) {
+            Some((_, _, u)) => Some(u),
+            None => self.field_with_members(arg).map(|f| f.2),
+        };
+        let literals = self.cx.ty.core(target).unwrap_or(target);
+        of == Some(self.cx.ty.str_) && self.string_literals(literals).is_some()
     }
 
     /// Facts of a predicate call `isA(o.f)` on a field path, whose type is no class: each read
     /// of the field checks the narrowing where it happens (`field_narrow`), so the call does not.
     fn field_predicate_facts(
         &mut self,
-        callee: &ast::Expr,
-        args: &[ast::Expr],
+        arg: &ast::Expr,
+        target: TyId,
     ) -> Option<(Vec<Fact>, Vec<Fact>)> {
-        let (target, index) = self.predicate_of(callee, false)?;
-        let (target, arg) = (target?, args.get(index)?);
         if self.cx.class_of(target).is_some() {
             return None;
         }
@@ -90,11 +108,9 @@ impl FnCx<'_, '_> {
     fn predicate_facts_of(
         &mut self,
         callee: &ast::Expr,
-        args: &[ast::Expr],
+        arg: &ast::Expr,
+        target: TyId,
     ) -> Option<CheckedPredicate> {
-        let (target, index) = self.predicate_of(callee, false)?;
-        let target = target?;
-        let arg = args.get(index)?;
         // The variable itself (not `(x = next())`): the check reads it again after the call.
         if !is_plain_name(arg) {
             return None;
@@ -378,52 +394,79 @@ impl FnCx<'_, '_> {
         p.when_true.iter().for_each(|f| self.narrow(f));
     }
 
-    /// The type predicate's type (`None` for `asserts v`) and parameter index of the function
-    /// `callee` names: of a predicate `v is T`, or with `asserts` of an assertion.
-    fn predicate_of(&mut self, callee: &ast::Expr, asserts: bool) -> Option<(Option<TyId>, usize)> {
-        if let ast::ExprKind::Ident(id) = &callee.kind {
-            if self.is_local_name(&id.name) {
-                let found = self.peek_predicate_const(&id.name).filter(|_| !asserts);
-                return found.map(|(t, index)| (Some(t), index));
-            }
+    /// The type and the parameter's index of the predicate of the constant or function `callee`
+    /// names ([`Self::predicate_of`]).
+    pub(in crate::body) fn guard_of(
+        &mut self,
+        callee: &ast::Expr,
+    ) -> Option<(Option<TyId>, usize)> {
+        match self.guard_const(callee) {
+            Some((t, index)) => Some((Some(t), index)),
+            None => self.predicate_of(callee, false),
         }
+    }
+
+    /// The type predicate's type (`None` for `asserts v`) and parameter index of the function
+    /// `callee` names: of a predicate `v is T`, or with `asserts` of an assertion. `None` for a
+    /// generic function's.
+    fn predicate_of(&mut self, callee: &ast::Expr, asserts: bool) -> Option<(Option<TyId>, usize)> {
+        let (_, ty, index, generic) = self.declared_predicate(callee, asserts)?;
+        (!generic).then_some((ty, index))
+    }
+
+    /// The generic function `callee` names whose predicate `v is T` is one of its first
+    /// parameter, with `T` in terms of its type parameters.
+    pub(in crate::body) fn generic_predicate(
+        &mut self,
+        callee: &ast::Expr,
+    ) -> Option<(DefId, TyId)> {
+        match self.declared_predicate(callee, false)? {
+            (d, Some(ty), 0, true) => Some((d, ty)),
+            _ => None,
+        }
+    }
+
+    /// The function `callee` names, its predicate's type and parameter index, and whether it is
+    /// generic.
+    fn declared_predicate(
+        &mut self,
+        callee: &ast::Expr,
+        asserts: bool,
+    ) -> Option<(DefId, Option<TyId>, usize, bool)> {
         let d = self.predicate_fn(callee)?;
-        let (ret, params, module) = match &self.cx.info[d.0 as usize] {
+        let (decl, module, generics) = match &self.cx.info[d.0 as usize] {
             DefInfo::Fn(f) => match f.source.get() {
-                Some(FnSource::Decl(decl)) if decl.sig.generics.is_empty() => {
-                    let params: Vec<&ast::Ident> =
-                        decl.sig.params.iter().map(|p| &p.name).collect();
-                    (decl.sig.ret.as_ref()?, params, f.module)
-                }
+                Some(FnSource::Decl(decl)) => (decl, f.module, &f.generics.names),
                 _ => return None,
             },
-            // `const isA = (x: T): x is A => …`.
-            DefInfo::Global(g) if !g.mutable => {
-                let (ret, params) = arrow_result(g.src.init?)?;
-                (ret, params, g.module)
-            }
             _ => return None,
         };
         let ast::TypeExprKind::Predicate {
             param,
             ty,
             asserts: a,
-        } = &ret.kind
+        } = &decl.sig.ret.as_ref()?.kind
         else {
             return None;
         };
         if *a != asserts || (ty.is_none() && !asserts) {
             return None;
         }
-        let index = params.iter().position(|p| p.name == param.name)?;
+        let index = decl
+            .sig
+            .params
+            .iter()
+            .position(|p| p.name.name == param.name)?;
+        let generic = !decl.sig.generics.is_empty();
         let Some(ty) = ty else {
-            return Some((None, index));
+            return Some((d, None, index, generic));
         };
         // Resolved again here (its errors were reported with the signature), quietly.
+        let env = TyEnv::new(module, generics);
         let mark = crate::body::recheck::Mark::here(self.cx);
-        let t = self.cx.resolve_type(ty, &TyEnv::new(module, &[]));
+        let t = self.cx.resolve_type(ty, &env);
         mark.rollback(self.cx);
-        (!self.cx.ty.has_error(t)).then_some((Some(t), index))
+        (!self.cx.ty.has_error(t)).then_some((d, Some(t), index, generic))
     }
 }
 
@@ -540,38 +583,6 @@ impl FnCx<'_, '_> {
         r.is_static.then_some(r.def)
     }
 
-    /// Notes what `const l = init` (checked as `h`) holds, for the reads of `l`.
-    pub(super) fn note_const_init(&mut self, l: LocalId, init: &ast::Expr, h: &hir::Expr) {
-        self.note_held_iter(l, init, h);
-        self.note_predicate_const(l, init);
-    }
-
-    /// Notes the type predicate of the arrow `init` that `const` local `l` holds, or the strings
-    /// it is known to be.
-    fn note_predicate_const(&mut self, l: LocalId, init: &ast::Expr) {
-        self.note_const_strings(l, init);
-        let Some((ret, params)) = arrow_result(init) else {
-            return;
-        };
-        let ast::TypeExprKind::Predicate {
-            param,
-            ty: Some(ty),
-            asserts: false,
-        } = &ret.kind
-        else {
-            return;
-        };
-        if let Some(index) = params.iter().position(|p| p.name == param.name) {
-            // Its errors were reported with the arrow.
-            let mark = crate::body::recheck::Mark::here(self.cx);
-            let t = self.resolve(ty);
-            mark.rollback(self.cx);
-            if !self.cx.ty.has_error(t) {
-                self.f.predicate_consts.insert(l, (t, index));
-            }
-        }
-    }
-
     /// Method `name` of the class of `object` (`this`, a local), when it is an instance method.
     fn predicate_method(&mut self, object: &ast::Expr, name: &str) -> Option<DefId> {
         let t = self.peek_ty(object)?;
@@ -584,25 +595,28 @@ impl FnCx<'_, '_> {
 }
 
 /// `x` or `this` (possibly parenthesized).
-/// The written result type and the parameters of arrow `e` (`None`: another expression, no
-/// result type, or a generic arrow).
-fn arrow_result(e: &ast::Expr) -> Option<(&ast::TypeExpr, Vec<&ast::Ident>)> {
-    match &e.kind {
-        ast::ExprKind::Paren(x) => arrow_result(x),
-        ast::ExprKind::Arrow {
-            type_params,
-            params,
-            ret: Some(ret),
-            ..
-        } if type_params.is_empty() => Some((ret, params.iter().map(|p| &p.name).collect())),
-        _ => None,
-    }
-}
-
 fn is_plain_name(e: &ast::Expr) -> bool {
     match &e.kind {
         ast::ExprKind::Ident(_) | ast::ExprKind::This => true,
         ast::ExprKind::Paren(inner) => is_plain_name(inner),
         _ => false,
+    }
+}
+
+/// What a guard's argument `e` is, for `Ctx::note_guard_call`: the variable that `x`, `x.a.b` or
+/// `(x)` starts from, or `.b` for `this.a.b`.
+fn tested_name(e: &ast::Expr) -> Option<String> {
+    match &e.kind {
+        ast::ExprKind::Ident(x) => Some(x.name.clone()),
+        ast::ExprKind::Paren(x) => tested_name(x),
+        ast::ExprKind::Member { object, prop, .. } => match &object.kind {
+            ast::ExprKind::This => Some(format!(".{}", prop.name)),
+            _ => match tested_name(object)? {
+                root if root.starts_with('.') => Some(format!(".{}", prop.name)),
+                root => Some(root),
+            },
+        },
+        ast::ExprKind::Index { object, .. } => tested_name(object),
+        _ => None,
     }
 }

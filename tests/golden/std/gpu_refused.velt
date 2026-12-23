@@ -1,0 +1,102 @@
+// What `@gpu` refuses, each at the line marked `ERROR`: the functions are right as ordinary Velt.
+import { gpu } from "velt/gpu";
+
+@gpu
+function wide(a: f32[], i: u32): void {
+  const third: f64 = 1.0 / 3.0; // ERROR: `f64`: a graphics card has none; write `f32`
+  a[i] = third as f32;
+}
+
+@gpu
+function widened(a: f32[], i: u32): void {
+  a[i] = Math.sqrt(a[i] as f64) as f32; // ERROR: `f64`, though no name here says so but the cast
+}
+
+@gpu
+function named(a: u32[], i: u32): void {
+  const name = `number ${i}`; // ERROR: a string
+  a[i] = name.length as u32;
+}
+
+@gpu
+function thrower(a: f32[], i: u32): void {
+  if (a[i] < 0.0) {
+    throw new RangeError("below 0"); // ERROR: `throw`: nothing there can catch it
+  }
+  a[i] = a[i] * 2.0;
+}
+
+@gpu
+function enclosed(a: f32[], by: f32, i: u32): void {
+  const times = (x: f32): f32 => x * by; // ERROR: a closure: it holds `by`
+  a[i] = times(a[i]);
+}
+
+function factorial(n: u32): u32 {
+  return n <= 1 ? 1 : n * factorial(n - 1); // ERROR: recursion: recursive → factorial → factorial
+}
+
+@gpu
+function recursive(a: u32[], i: u32): void {
+  a[i] = factorial(a[i]);
+}
+
+function even(n: u32): bool {
+  return n === 0
+    ? true
+    : odd(n - 1); // ERROR: recursion through two: roundabout → even → odd → even
+}
+
+function odd(n: u32): bool {
+  return n === 0 ? false : even(n - 1);
+}
+
+@gpu
+function roundabout(a: u32[], i: u32): void {
+  a[i] = even(a[i]) ? 1 : 0;
+}
+
+@gpu
+function allocating(a: f32[], i: u32): void {
+  const two: f32[] = [a[i], 1.0]; // ERROR: an allocation: an array of its own
+  a[i] = two[0] + two[1];
+}
+
+@gpu
+function growing(a: f32[], i: u32): void {
+  if (i === 0) {
+    a.push(1.0); // ERROR: `push`: an array has the length there that it came with
+  }
+}
+
+function deepest(x: f32): f32 {
+  const all: f32[] = [x, x]; // ERROR: an allocation, two calls down: deep → deeper → deepest
+  return all[0] + all[1];
+}
+
+function deeper(x: f32): f32 {
+  return deepest(x) + 1.0;
+}
+
+@gpu
+function deep(a: f32[], i: u32): void {
+  a[i] = deeper(a[i]);
+}
+
+function failing(x: f32): f32 {
+  if (x < 0.0) {
+    throw new RangeError("below 0"); // ERROR: `throw`, two calls down: deep2 → between → failing
+  }
+  return x;
+}
+
+function between(x: f32): f32 {
+  return failing(x) * 0.5;
+}
+
+@gpu
+function deep2(a: f32[], i: u32): void {
+  a[i] = between(a[i]);
+}
+
+console.log("not reached");
