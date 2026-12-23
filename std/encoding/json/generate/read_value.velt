@@ -207,16 +207,26 @@ export function matchChoices(
     const read =
       kind == "string" ? "r.readString()" : kind == "number" ? "r.readF64()" : "readerReadBool(r)";
     out.line(`if (!${read}) { throw ${fail}; }`);
-    for (let j: i64 = 0; j < (of.length as i64); j++) {
-      const c = cs[of[j]];
-      const cond =
+    const tests: string[] = [];
+    const picked: string[] = [];
+    for (const i of of) {
+      const c = cs[i];
+      tests.push(
         kind == "string"
           ? `r.textIs(${c.source})`
           : kind == "number"
             ? `r.lastF64() == ${c.source}`
-            : `r.lastI64() ${c.source == "true" ? "!=" : "=="} 0`;
-      out.line(`${j == 0 ? "" : "} else "}if (${cond}) {`);
-      out.line(`${target} = ${values[of[j]]};`);
+            : `r.lastI64() ${c.source == "true" ? "!=" : "=="} 0`,
+      );
+      picked.push(values[i]);
+    }
+    if ((tests.length as i64) > MAX_CHAIN) {
+      matchMany(out, tests, picked, target, fail);
+      continue;
+    }
+    for (let j: i64 = 0; j < (tests.length as i64); j++) {
+      out.line(`${j == 0 ? "" : "} else "}if (${tests[j]}) {`);
+      out.line(`${target} = ${picked[j]};`);
     }
     out.line(`} else {`);
     out.line(`throw ${fail};`);
@@ -225,6 +235,59 @@ export function matchChoices(
   out.line(`} else {`);
   out.line(`r.skipValue();`);
   out.line(`throw ${fail};`);
+  out.line(`}`);
+}
+
+/** The most choices one `else if` chain tests: each is a level deeper for the parser. */
+const MAX_CHAIN: i64 = 64;
+
+/**
+ * Sets `target` to `values[i]` for the first of `tests` that holds, or throws `fail`, for more
+ * choices than one chain takes: groups of tests one after the other find `i`, and a tree of
+ * comparisons picks the value.
+ */
+function matchMany(
+  out: Output,
+  tests: string[],
+  values: string[],
+  target: string,
+  fail: string,
+): void {
+  const n = tests.length as i64;
+  const at = out.fresh("at");
+  out.line(`let ${at}: i64 = -1;`);
+  for (let from: i64 = 0; from < n; from += MAX_CHAIN) {
+    out.line(`if (${at} < 0) {`);
+    const to = from + MAX_CHAIN < n ? from + MAX_CHAIN : n;
+    for (let j = from; j < to; j++) {
+      out.line(`${j == from ? "" : "} else "}if (${tests[j]}) {`);
+      out.line(`${at} = ${j};`);
+    }
+    out.line(`}`);
+    out.line(`}`);
+  }
+  out.line(`if (${at} < 0) { throw ${fail}; }`);
+  pickValue(out, values, at, target, 0, n);
+}
+
+/** Sets `target` to `values[at]`, where `at` is at least `from` and below `to`. */
+function pickValue(
+  out: Output,
+  values: string[],
+  at: string,
+  target: string,
+  from: i64,
+  to: i64,
+): void {
+  if (to - from == 1) {
+    out.line(`${target} = ${values[from]};`);
+    return;
+  }
+  const middle = (from + to) / 2;
+  out.line(`if (${at} < ${middle}) {`);
+  pickValue(out, values, at, target, from, middle);
+  out.line(`} else {`);
+  pickValue(out, values, at, target, middle, to);
   out.line(`}`);
 }
 

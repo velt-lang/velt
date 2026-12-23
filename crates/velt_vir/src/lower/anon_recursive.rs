@@ -28,7 +28,7 @@ impl Cx<'_> {
                 return None;
             }
             // Itself while its fields are made canonical.
-            self.anon.memo.entry(t).or_insert(t);
+            self.anon.memo.insert_new(t, t);
         }
         let fields = a.fields.iter();
         let key: Vec<ShapeField> = fields

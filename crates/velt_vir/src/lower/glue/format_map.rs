@@ -64,19 +64,20 @@ impl FnLower<'_, '_> {
     }
 
     /// Whether entry position `i` of the prelude `Map` at `map` (of type `ty`, values of type
-    /// `vt`) is live, with the place of its value: `slot` is the entry's `entryValues` element
-    /// (of type `slot_t`). A null slot is a deleted entry unless `vt` includes null (the slot
-    /// type is then `vt` itself and the slot the value); then the map's `[MAP_LIVE_AT]` decides
-    /// (std/prelude/map.velt).
+    /// `vt`) is live, with the place of its value and the type to read it as: `slot` is the
+    /// entry's `entryValues` element (of type `slot_t`). A null slot is a deleted entry unless
+    /// `vt` includes null (the slot type is then `vt` itself and the slot the value) or may be a
+    /// view of a nothing (`null!`, any_view.rs; the slot, read as `slot_t`, holds the nothing);
+    /// then the map's `[MAP_LIVE_AT]` decides (std/prelude/map.velt).
     pub(in crate::lower) fn map_entry_live(
         &mut self,
         map: &Place,
         ty: TyId,
         (i, slot, slot_t, vt): (Operand, &Place, TyId, TyId),
-    ) -> (Operand, Place) {
-        if slot_t != vt {
+    ) -> (Operand, Place, TyId) {
+        if slot_t != vt && !self.holds_view(vt) {
             let live = self.option_is_some(slot, slot_t);
-            return (live, self.some_payload(slot, slot_t));
+            return (live, self.some_payload(slot, slot_t), vt);
         }
         let TyKind::Adt(d, targs) = self.cx.kind(ty) else {
             crate::lower::ice("Map of a non-ADT type")
@@ -86,7 +87,7 @@ impl FnLower<'_, '_> {
         let live = self.temp(Ty::Bool);
         let args = vec![Operand::Copy(map.clone()), i];
         self.call(vir::Callee::Func(f), args, Some(Place::local(live)), false);
-        (Operand::Copy(Place::local(live)), slot.clone())
+        (Operand::Copy(Place::local(live)), slot.clone(), slot_t)
     }
 
     /// `(K, V)` if `ty` is the prelude `Record<K, V>` class (its `Map<K, V>` is field 0).
@@ -500,7 +501,7 @@ impl FnLower<'_, '_> {
         self.count_loop(k, Operand::Copy(Place::local(stop)), |lw, i| {
             let i = lw.order_pos(order, i);
             let slot = lw.elem_place(&values, i.clone(), slot_t);
-            let (live, vp) = lw.map_entry_live(obj, ty, (i.clone(), &slot, slot_t, vt));
+            let (live, vp, vt) = lw.map_entry_live(obj, ty, (i.clone(), &slot, slot_t, vt));
             let (live_bb, skip) = (lw.new_block(), lw.new_block());
             lw.branch(live, live_bb, skip);
             lw.switch_to(live_bb);

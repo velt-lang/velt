@@ -118,7 +118,7 @@ impl<'h> Cx<'h> {
     /// (`{ b: Box<number> | null }` beside a written `{ v: number }`). The forms have the same
     /// layout; this keeps them one type, so values flow between them unconverted.
     pub(super) fn canon(&mut self, t: TyId) -> TyId {
-        if let Some(&c) = self.anon.memo.get(&t) {
+        if let Some(c) = self.anon.memo.get(t) {
             return c;
         }
         if self.is_ph(t) {
@@ -223,7 +223,7 @@ impl<'h> Cx<'h> {
             // A union that reaches itself (`type Json = … | Json[]`) is itself while its members
             // are canonicalized; `canon` records the result when this returns.
             let me = self.intern(TyKind::Adt(d, vec![]));
-            self.anon.memo.entry(me).or_insert(me);
+            self.anon.memo.insert_new(me, me);
             if payloads.iter().all(|p| self.canon(*p) == *p) {
                 return None;
             }
@@ -716,7 +716,7 @@ pub(super) type ShapeField = (String, TyId, bool, bool);
 /// Canonical anonymous object types (`Cx::canon`).
 #[derive(Default)]
 pub(super) struct AnonShapes {
-    pub(super) memo: FxHashMap<TyId, TyId>,
+    pub(super) memo: super::ty_memo::TyMemo,
     /// The type of each shape that sema has no concrete def for.
     reps: FxHashMap<Vec<(String, TyId, bool, bool)>, TyId>,
     /// The same for unions, by sorted member list.
