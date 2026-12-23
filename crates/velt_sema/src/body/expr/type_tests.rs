@@ -342,9 +342,6 @@ impl FnCx<'_, '_> {
             return self.promise_test(s, span);
         }
         if self.is_function_ctor(ty) {
-            if self.cx.ty.is_bottom(s.ty) {
-                return self.bottom_operand(vec![], s, span);
-            }
             return self.function_test(s, span);
         }
         let Some(class) = self.instanceof_class(ty) else {
@@ -375,13 +372,10 @@ impl FnCx<'_, '_> {
         }
         // A union with the traps' error-set variables is tested as written, the variables
         // assumed empty: when one is not, the program is checked again with its set.
-        let mut s = self.without_trap_vars(s);
-        if self.cx.is_object_class(class) {
-            match self.object_test(s, span) {
-                Ok(h) => return h,
-                Err(primitive) => s = primitive,
-            }
-        }
+        let s = match self.object_test(class, s, span) {
+            Ok(test) => return test,
+            Err(s) => self.without_trap_vars(s),
+        };
         let sty = s.ty;
         let inner = self.cx.ty.core(sty).unwrap_or(sty);
         let candidates = self.cx.union_members(inner).unwrap_or_else(|| vec![inner]);

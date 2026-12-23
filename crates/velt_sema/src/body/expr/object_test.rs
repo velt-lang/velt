@@ -22,9 +22,18 @@ impl Ctx<'_> {
 }
 
 impl FnCx<'_, '_> {
-    /// The test (module docs) of the checked operand `s`; back as it was where TypeScript rejects
-    /// it, a primitive.
-    pub(super) fn object_test(&mut self, s: hir::Expr, span: Span) -> Result<hir::Expr, hir::Expr> {
+    /// The test (module docs) of the checked operand `s` for `class`; `s` back where that is not
+    /// `Object`, or where TypeScript rejects it, a primitive.
+    pub(super) fn object_test(
+        &mut self,
+        class: DefId,
+        s: hir::Expr,
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        if !self.cx.is_object_class(class) {
+            return Err(s);
+        }
+        let s = self.without_trap_vars(s);
         let inner = self.cx.ty.core(s.ty).unwrap_or(s.ty);
         let members = self.cx.union_members(inner).unwrap_or_else(|| vec![inner]);
         // A record `Object.create(null)` made is told when the program runs.
@@ -75,6 +84,9 @@ impl FnCx<'_, '_> {
     /// `s instanceof Function`: `typeof s === "function"`, which TypeScript refuses for a value of
     /// a primitive type.
     pub(super) fn function_test(&mut self, s: hir::Expr, span: Span) -> hir::Expr {
+        if self.cx.ty.is_bottom(s.ty) {
+            return self.bottom_operand(vec![], s, span);
+        }
         let inner = self.cx.ty.core(s.ty).unwrap_or(s.ty);
         let members = self.cx.union_members(inner).unwrap_or_else(|| vec![inner]);
         let open = |cx: &Ctx, t: TyId| {
