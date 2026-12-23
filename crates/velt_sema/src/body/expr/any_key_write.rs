@@ -8,6 +8,7 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use super::accessor_rmw::{block, stmt};
+use super::args::want_of;
 use super::assign_paths::is_pure_value;
 use super::record::{record_parts, RecordKey};
 use super::setters::synth;
@@ -19,6 +20,15 @@ const RECORD: &str = "<any-key record>";
 const KEY: &str = "<any-key key>";
 const VALUE: &str = "<any-key value>";
 const NAME: &str = "<any-key name>";
+
+/// [`FnCx::string_key_set`]'s assignment under a string key.
+pub(super) struct StringKeySet {
+    /// Whether the key holds a string.
+    test: hir::Expr,
+    set: hir::Expr,
+    /// The variable naming the array's element, where the key is one, and the element.
+    bound: Option<(LocalId, hir::Expr)>,
+}
 
 impl FnCx<'_, '_> {
     /// The value type of the record `obj` where this is a write `obj[k] = v` with a key `k` typed
@@ -161,53 +171,72 @@ impl FnCx<'_, '_> {
         Ok(self.mk(H::Block(block(stmts, Some(value), span)), v, span))
     }
 
-    /// `r[k] op= n` for a key variable typed `any` and a number: whether `k` holds a string, and
-    /// the assignment under that string, read once for the read and the write. (Any other key is
-    /// converted for each of them, as JavaScript does.) `None` where something else runs or `k`
-    /// may be assigned meanwhile.
-    pub(super) fn string_key_compound(
+    /// `r[k] op= n` for a number `n` under a key typed `any`, a variable or an element of one:
+    /// `set` of the variable naming the string `k` holds, read in the box holding it, once for
+    /// the read and the write (`value`: `n`, or `None` for `r[k]++`). (Any other key is converted
+    /// for each of them, as JavaScript does.) `None` where something else runs or `k` may be
+    /// assigned meanwhile.
+    pub(super) fn string_key_set(
         &mut self,
         obj: &hir::Expr,
-        object: &ast::Expr,
         key: &RecordKey<'_>,
-        op: ast::BinaryOp,
-        value: &ast::Expr,
+        value: Option<&ast::Expr>,
         span: Span,
-    ) -> Option<(hir::Expr, hir::Expr)> {
+        set: impl FnOnce(&mut Self, &ast::Expr) -> hir::Expr,
+    ) -> Option<StringKeySet> {
         let RecordKey::Index(k) = key else {
             return None;
         };
         let (str_, f64_) = (self.cx.ty.str_, self.cx.ty.f64);
-        let number = match &value.kind {
+        let number = value.is_none_or(|value| match &value.kind {
             ast::ExprKind::Lit(ast::Lit::Int { .. } | ast::Lit::Float { .. }) => true,
             ast::ExprKind::Ident(_) => self.trial_type(value) == Some(f64_),
             _ => false,
-        };
+        });
+        let element = matches!(k.kind, ast::ExprKind::Index { .. });
         if !number
-            || !matches!(k.kind, ast::ExprKind::Ident(_))
+            || !(element || matches!(k.kind, ast::ExprKind::Ident(_)))
             || self.record_args(obj.ty) != Some((str_, f64_))
             || !(self.trial_type(k)).is_some_and(|t| self.any_key_type(t))
         {
             return None;
         }
-        let mut held = self.expr(k, None, Want::Borrow);
+        let mut held = unshared_place(self.expr(k, None, Want::Borrow));
         set_place_mode(&mut held, UseMode::Borrow);
-        if !self.only_written_here(&held) {
+        let stays = match &held.kind {
+            // Only a proxy's trap could change the array between the read and the write.
+            H::Index { base, .. } => {
+                quiet_place(&held) && self.only_written_here(base) && !self.uses_proxy()
+            }
+            _ => self.only_written_here(&held),
+        };
+        if !stays {
             return None;
         }
+        let mut bound = None;
+        if element {
+            let l = self.new_local(KEY, held.ty, false, span, LocalKind::Bind);
+            let at = self.mk(H::Local(l, UseMode::Borrow), held.ty, span);
+            bound = Some((l, std::mem::replace(&mut held, at)));
+        }
         let test = self.holds_string(&held);
-        let text = self.coerce(held, str_);
-        let set = self.with_temp(NAME, text, span, span, |cx, name| {
-            let index = ast::ExprKind::Index {
-                object: Box::new(object.clone()),
-                index: Box::new(name.clone()),
-                more: vec![],
-                optional: false,
-            };
-            let (target, name) = (synth(index, span), RecordKey::Index(name));
-            cx.record_assign(obj.clone(), object, name, Some(op), &target, value, span)
-        });
-        Some((test, set))
+        let text = self.mk(H::Downcast(Box::new(held)), str_, span);
+        self.push_scope();
+        // As a `for…of` variable, it never owns what it names: other values may share the box.
+        let l = self.new_local(NAME, str_, false, span, LocalKind::Elem);
+        let scope = self.f.scopes.last_mut().expect("ICE: no scope");
+        scope.names.insert(NAME.to_string(), l);
+        let name = named(NAME, span);
+        let set = set(self, &name);
+        self.pop_scope();
+        let set = self.bound_to(Some((l, text)), set);
+        Some(StringKeySet { test, set, bound })
+    }
+
+    /// `set`, or the assignment `string` where the key holds a string.
+    pub(super) fn pick_string_key(&mut self, string: StringKeySet, set: hir::Expr) -> hir::Expr {
+        let picked = self.pick(string.test, string.set, set);
+        self.bound_to(string.bound, picked)
     }
 
     /// The call of `Record`'s `method` on `obj` under the `any` `key` (checked, and as written),
@@ -295,7 +324,13 @@ impl FnCx<'_, '_> {
         let str_ = self.cx.ty.str_;
         let mut place = key.clone();
         set_place_mode(&mut place, UseMode::Borrow);
-        let text = self.coerce(place, str_);
+        let (def, ..) = self.record_method(obj.ty, method);
+        let c = self.fn_callable(def, format!("method `{method}`"), span);
+        let text = match want_of(c.params[0].mode) {
+            // A key only looked up is read in the box holding it.
+            Want::Borrow => self.mk(H::Downcast(Box::new(place)), str_, span),
+            _ => self.coerce(place, str_),
+        };
         let (rest, checked) = value;
         let text = (written, Some(text));
         let then = self.record_call_text(obj.clone(), method, text, rest, checked.clone(), span);
@@ -304,6 +339,8 @@ impl FnCx<'_, '_> {
             let name = RecordKey::Index(name);
             cx.record_call_at(obj, method, name, rest, checked, span)
         });
+        // The hook that throws a trap's errors gives a `V | undefined`, an `any` at `V = any`.
+        let els = self.coerce(els, then.ty);
         self.pick(test, then, els)
     }
 

@@ -195,7 +195,16 @@ impl FnCx<'_, '_> {
                     self.check_args_loose(std::slice::from_ref(value));
                     return self.error_expr(span);
                 }
-                string = self.string_key_compound(&obj, object, &key, op, value, span);
+                string = self.string_key_set(&obj, &key, Some(value), span, |cx, name| {
+                    let index = ast::ExprKind::Index {
+                        object: Box::new(object.clone()),
+                        index: Box::new(name.clone()),
+                        more: vec![],
+                        optional: false,
+                    };
+                    let (at, name) = (synth(index, span), RecordKey::Index(name));
+                    cx.record_assign(obj.clone(), object, name, Some(op), &at, value, span)
+                });
                 let kind = ast::ExprKind::Binary {
                     op,
                     lhs: Box::new(target.clone()),
@@ -217,8 +226,8 @@ impl FnCx<'_, '_> {
         self.cx.fn_sites.push = outer;
         // The key holds a value now: `r[k]` reads it until the next change (`key_narrow`).
         self.unnarrow_fields(target);
-        if let Some((test, string)) = string {
-            return self.pick(test, string, set);
+        if let Some(string) = string {
+            return self.pick_string_key(string, set);
         }
         if op.is_none() && self.cx.ty.nothing_of(v).is_none() {
             if let Some(t) = self.field_token(target) {

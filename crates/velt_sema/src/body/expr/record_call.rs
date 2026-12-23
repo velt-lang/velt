@@ -324,7 +324,7 @@ impl FnCx<'_, '_> {
 
     /// The `Record` method `method` as resolved on `ty`.
     #[allow(clippy::type_complexity)] // the parts of `Resolved` a keyed call uses
-    fn record_method(
+    pub(super) fn record_method(
         &mut self,
         ty: TyId,
         method: &str,
