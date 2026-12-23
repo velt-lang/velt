@@ -9,7 +9,8 @@
 //   `{ key, value }` entries measured ~20% slower on k-nucleotide: probing reads only keys, and
 //   they pack densest on their own. Values stay `V | null` so a delete drops the value at once.)
 // - A null value marks a deleted entry only where `V` excludes null. When `V` includes null
-//   (`Map<string, number | null>`, a `Record<string, T | null>`), `V | null` is `V` and a live
+//   (`Map<string, number | null>`, a `Record<string, T | null>`; an object type that
+//   may hold a `null!` in this program, whose slot holds null then), `V | null` is `V` and a live
 //   entry may hold null too: such an entry is live when the map has no tombstones (`dead == 0`,
 //   the common case) or a slot of the index points at it (a delete removes the entry's slot at
 //   once, its key stays). `holdsNull` is a constant per instantiation, so maps

@@ -1,0 +1,11 @@
+// `"[Symbol.replace]" in r` of a `RegExp` held as an `any` is `false`, as in Node (#5612), and so
+// it is through a proxy without a `has` trap and `Reflect.has`; a trap sees the string.
+// Node twin: in_symbol_text_regexp.mjs.
+const r: any = /a/g;
+const k: string = "[Symbol.replace]";
+console.log("[Symbol.replace]" in r, k in r, Symbol.replace in r, "exec" in r);
+console.log(Reflect.has(r, k), Reflect.has(r, Symbol.replace), Reflect.has(r, "exec"));
+const plain: any = new Proxy<any>({ a: 1 }, {});
+console.log(k in plain, "a" in plain);
+const traps: any = new Proxy<any>({ a: 1 }, { has: (_t: any, q: any) => String(q).startsWith("[") });
+console.log(k in traps, "[Symbol.split]" in traps, "a" in traps);

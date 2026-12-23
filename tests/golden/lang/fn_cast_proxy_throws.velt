@@ -1,0 +1,53 @@
+// The function cast to a function type reads a typed proxy's field, whose trap throws what a call
+// through `any` throws: it is caught where the cast function is called (#5684).
+interface Ctx {
+  signal?: string;
+}
+
+type Fetcher<T, K = any> = (arg: K, ctx: Ctx) => Promise<T>;
+
+interface Props {
+  base: number;
+}
+
+const src: any = {
+  load(x: any): number {
+    if (x === "bad") {
+      throw new RangeError("bad");
+    }
+    return 1;
+  },
+};
+let state = "ok";
+const props = new Proxy<Props>(
+  { base: 1 },
+  {
+    get(t: Props, k: string | symbol): any {
+      return src.load(state) + t.base;
+    },
+  },
+);
+
+function start<T>(f: (arg: unknown, ctx: Ctx) => Promise<T>, key: unknown): Promise<T> {
+  return f(key, {});
+}
+
+function useData<T>(fetcher: Fetcher<T>, key: unknown): Promise<T> {
+  return start(fetcher as (arg: unknown, ctx: Ctx) => Promise<T>, key);
+}
+
+function load(arg: any, ctx: Ctx): Promise<number> {
+  return Promise.resolve(props.base);
+}
+
+async function main(): Promise<void> {
+  console.log(await useData(load, "x"));
+  state = "bad";
+  try {
+    console.log(await useData(load, "bad"));
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}
+
+main();
