@@ -135,7 +135,7 @@ impl FnLower<'_, '_> {
         if !self.cx.is_class(ty) || (!hint && self.hook(ty, Hook::ToString).is_some()) {
             return false;
         }
-        if !self.cx.has_subclasses(d) || !self.cx.has_header(d) || self.cx.proxiable(ty) {
+        if !self.cx.has_subclasses(d) || !self.cx.has_header(d) {
             return false;
         }
         if self.cx.lay.text_bases.is_none() {
@@ -166,6 +166,13 @@ impl FnLower<'_, '_> {
         }
         let (own, other, done) = (self.new_block(), self.new_block(), self.new_block());
         let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
+        if self.cx.proxiable(ty) {
+            // A tagged proxy (proxy_typed.rs) has no table of the class.
+            let tagged = self.proxy_tagged(obj.clone());
+            let object = self.new_block();
+            self.branch(tagged, other, object);
+            self.switch_to(object);
+        }
         let vt = self.obj_vtable(obj.clone(), ty);
         let f = self.dispatch_class_glue(vt, SLOT_TO_STRING, ty);
         let has = self.non_null(f.clone());

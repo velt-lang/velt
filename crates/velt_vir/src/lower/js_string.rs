@@ -111,7 +111,7 @@ impl FnLower<'_, '_> {
         // Another object, a `Proxy` too, as the element's type is written (`[object Object]`).
         let tag = self.object_tag(ty);
         self.push_view_text(buf, place, false, &mut |lw| match tag {
-            Some(tag) => lw.push_text(buf, tag),
+            Some(tag) => lw.push_tagged(buf, place, ty, tag),
             None => lw.push_js_string(buf, place, ty),
         });
         self.goto(done);
@@ -171,8 +171,11 @@ impl FnLower<'_, '_> {
             self.drop_glue(s, str_);
             self.goto(done);
         }
+        // `other` is lowered twice, and takes the hint when it writes the object.
+        let hint = self.concat_hint;
         for b in [not_view, plain] {
             self.switch_to(b);
+            self.concat_hint = hint;
             other(self);
             self.goto(done);
         }
