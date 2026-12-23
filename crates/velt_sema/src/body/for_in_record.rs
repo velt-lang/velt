@@ -146,7 +146,7 @@ impl FnCx<'_, '_> {
     /// May a call assign variable `name`: a module variable (or an import of one), which any
     /// function may assign, or a local some closure assigns (by name, `Frame::closure_assigned`,
     /// in the function declaring it)?
-    fn assigned_by_calls(&self, name: &str) -> bool {
+    pub(crate) fn assigned_by_calls(&self, name: &str) -> bool {
         std::iter::once(&self.f)
             .chain(self.outer.iter().rev())
             .find(|f| super::locals::frame_lookup(f, name).is_some())

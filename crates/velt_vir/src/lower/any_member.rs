@@ -122,7 +122,7 @@ impl Cx<'_> {
 
     /// The member slots of the `any` table of `ty` (module docs), when the program has them.
     pub(super) fn any_member_entries(&mut self, ty: TyId) -> Vec<(i128, Const)> {
-        if self.hir.dyn_members.is_none() && !self.boxing.any_members {
+        if self.hir.dyn_members.is_none() && !self.boxing.any_members.get() {
             return vec![];
         }
         let mut slots = vec![
@@ -132,14 +132,14 @@ impl Cx<'_> {
             (SLOT_APPLY, Glue::AnyApply),
         ];
         // The write slots only when the program writes through `any` (from the pass before).
-        if self.boxing.any_writes {
+        if self.boxing.any_writes.get() {
             slots.push((super::any_set::SLOT_SET, Glue::AnySet));
             slots.push((super::any_set::SLOT_SET_INDEX, Glue::AnySetIndex));
         }
-        if self.boxing.any_has {
+        if self.boxing.any_has.get() {
             slots.push((super::any_has::SLOT_HAS, Glue::AnyHas));
         }
-        if self.boxing.any_delete {
+        if self.boxing.any_delete.get() {
             slots.push((super::any_delete::SLOT_DELETE, Glue::AnyDelete));
         }
         if self.member_slot() {
@@ -460,6 +460,13 @@ impl FnLower<'_, '_> {
         )
     }
 
+    /// Stop with `before` + the string at address `key` + `after`.
+    pub(super) fn panic_with_key(&mut self, before: &str, key: &Operand, after: &str) {
+        // The process ends: the text is never freed.
+        let (_, allp, _) = self.key_message(before, key, after);
+        self.panic_call(allp);
+    }
+
     /// `AnyGet`: `o[k]` with a string key, or an `any` key read by its `typeof`.
     pub(super) fn any_get(&mut self, o: &hir::Expr, k: &hir::Expr, ty: TyId) -> Operand {
         let ty = self.sub(ty);
@@ -673,7 +680,6 @@ impl FnLower<'_, '_> {
             _ => "the value".to_string(),
         };
         let avt = self.cx.ty(ty);
-        let mut list = None;
         let (argv, argc) = match spread {
             Some(at) => {
                 let v = vals
@@ -684,8 +690,12 @@ impl FnLower<'_, '_> {
                 let held = Place::local(self.copy_to_temp(v, vt));
                 let arr = self.content(&held, at);
                 let argv = Operand::Copy(proj(&arr, Proj::Field(0)));
-                let argc = Operand::Copy(proj(&arr, Proj::Field(1)));
-                list = Some((held, arr, at));
+                let argc = Rvalue::Use(Operand::Copy(proj(&arr, Proj::Field(1))));
+                let argc = self.rvalue_temp(Ty::U64, argc);
+                // The call owns the elements: the array keeps none of them, and its buffer is
+                // freed after the call, also when it throws.
+                self.assign(proj(&arr, Proj::Field(1)), Rvalue::Use(cint(0, Ty::U64)));
+                self.own_place(held, at);
                 (argv, argc)
             }
             None if vals.is_empty() => (cint(0, Ty::Ptr), cint(0, Ty::U64)),
@@ -705,11 +715,6 @@ impl FnLower<'_, '_> {
         };
         let call = (argv, argc, out);
         let st = self.any_call_status((key, ka.as_ref(), this), (data, desc), call, awaits);
-        if let Some((held, arr, at)) = list {
-            // The call owns the elements now: the array keeps none of them.
-            self.assign(proj(&arr, Proj::Field(1)), Rvalue::Use(cint(0, Ty::U64)));
-            self.drop_glue(held, at);
-        }
         self.class_call_check(&st, Place::local(out), ty);
         let what = "TypeError: calling '";
         let tail = "' through `any` is not supported for this value yet (#924)";

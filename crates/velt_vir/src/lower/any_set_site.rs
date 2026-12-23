@@ -145,24 +145,24 @@ impl FnLower<'_, '_> {
                 lw.proxy_set_direct((obj, pty, r), pk, v.clone());
             },
         );
+        // The `any` at `v`, which holds a setter's error after `ST_THREW`.
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let vp = proj(&self.operand_place(v_addr, Ty::Ptr), Proj::Deref(avt));
         let (st, k) = match &key {
             SetKey::Str(k) => {
-                self.any_nullish_check_as(desc, NullKey::Str(k), Some(&v));
+                self.any_nullish_check_as(desc, NullKey::Str(k), Some(&vp));
                 let args = vec![data.clone(), k.clone(), v];
                 let st = self.any_slot(desc.clone(), SLOT_SET, args, vec![Ty::Ptr; 3]);
                 (st, Some(k))
             }
             SetKey::Num(i) => {
-                self.any_nullish_check_as(desc, NullKey::Num(i), Some(&v));
+                self.any_nullish_check_as(desc, NullKey::Num(i), Some(&vp));
                 let args = vec![data.clone(), i.clone(), v];
                 let p = vec![Ty::Ptr, Ty::F64, Ty::Ptr];
                 (self.any_slot(desc.clone(), SLOT_SET_INDEX, args, p), None)
             }
         };
-        // The `any` at `v`, which holds a setter's error after `ST_THREW`.
-        let any = self.cx.any_ty();
-        let avt = self.cx.ty(any);
-        let vp = proj(&self.operand_place(v_addr, Ty::Ptr), Proj::Deref(avt));
         let ok = self.rvalue_temp(
             Ty::Bool,
             Rvalue::Binary(BinOp::Eq, st.clone(), cint(ST_OK, Ty::U8)),

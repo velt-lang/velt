@@ -130,15 +130,6 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// A member of a dynamic value is read or written here (`i`): of `null` or `undefined`, it is
-    /// a `TypeError`, which a `catch` of this function takes (#5594).
-    pub(crate) fn note_nullish_fault(&mut self, i: hir::Intrinsic) {
-        use hir::Intrinsic as I;
-        if matches!(i, I::AnyGet | I::AnyIndex | I::AnySet | I::AnySetIndex) {
-            self.note_cast_fault();
-        }
-    }
-
     /// The errors of a write to a frozen value (std/lang/hooks/frozen.velt) the program has.
     pub(crate) fn frozen_fault_defs(&self) -> Vec<hir::DefId> {
         [
@@ -217,9 +208,9 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// The type of a `catch` whose `try` throws `ety` (not `never`) and calls through `any` or
-    /// makes a runtime fault (`widens`; a member read alone doesn't): `ety | TypeError` when `ety` doesn't hold a `TypeError` and the
-    /// body checks the same with either type (it throws the same and leaves the same narrowing,
+    /// The type of a `catch` whose `try` throws `ety` (not `never`) and calls through `any`, reads
+    /// or writes a member of one, or makes a runtime fault (`widens`): `ety | TypeError` when
+    /// `ety` doesn't hold a `TypeError` and the body checks the same with either type (it throws the same and leaves the same narrowing,
     /// a `throw e` being the usual difference), else `ety` (#4690). Unlike a `never` variable's,
     /// the body is reached with either, so nothing else changes.
     fn widened_catch_type(
@@ -618,7 +609,10 @@ pub(crate) fn plain_try(
         fn expr(&mut self, e: &mut hir::Expr) {
             use hir::ExprKind as H;
             let outer = |l: hir::LocalId| (l.0 as usize) < self.outer;
-            let fault = |e: &hir::Expr| self.faults.is_some_and(|f| fault_call(e, f));
+            // So is a conversion of an `any` to a union or an enum that holds no such value.
+            let fault = |e: &hir::Expr| {
+                e.fails_conversion() || self.faults.is_some_and(|f| fault_call(e, f))
+            };
             // A block, `if` or `match` is `never` when its paths end, in what it holds: a
             // `return`, `break` or `continue` (statements, leaving on paths the `catch`'s doesn't
             // meet) or an expression of type `never` this visit meets too.

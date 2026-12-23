@@ -132,6 +132,7 @@ impl FnLower<'_, '_> {
             if !bare {
                 self.own_place(e.clone(), elem);
             }
+            self.lend_element(binding);
             self.bind_declared((binding, how, share_elems), stores, &e, elem, false);
         }
         // Given to the object its conversion makes, when that is its only use (loop_element.rs).
