@@ -61,6 +61,7 @@ mod callback_sig;
 mod callback_wrap;
 mod cast_errors;
 mod cast_member;
+mod cast_null;
 mod chain;
 mod class_bound;
 mod closure;
@@ -370,6 +371,17 @@ pub(crate) use optional_chain::in_optional_chain;
 impl FnCx<'_, '_> {
     /// Check `e` against `exp`, converting (`WrapSome`/`Upcast`/`ToDyn`) or reporting a mismatch.
     pub fn expr_coerce(&mut self, e: &ast::Expr, exp: TyId, want: Want) -> hir::Expr {
+        // A `null` cast to `T | undefined` is that `null` as an `any` (cast_null.rs).
+        if self.cx.dynamic(exp).is_some() || self.cx.ty.nothing_of(exp) == Some(hir::Nothing::Both)
+        {
+            let null = |s: &mut Self| {
+                let null = setters::synth(ast::ExprKind::Lit(ast::Lit::Null), e.span);
+                s.expr_coerce(&null, exp, Want::Move)
+            };
+            if let Some(h) = self.or_cast_null(e, null, |s, e| s.expr_coerce(e, exp, want)) {
+                return h;
+            }
+        }
         let h = match self.adapted_fn_value(e, exp) {
             Some(h) => h,
             None => self.expr(e, Some(exp), want),

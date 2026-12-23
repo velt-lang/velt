@@ -153,6 +153,10 @@ impl FnCx<'_, '_> {
             n => n.word(),
         });
         let msg = match self.is_checked_copy(l) {
+            // One a cast to `T | undefined` initialized (`expr/cast_null.rs`).
+            true if self.holds_cast_null(&name, span) => {
+                format!("TypeError: `{name}` is null, cast from an `any` to a type without null")
+            }
             // A copy of a checked module variable or field (`checked_copies`).
             true => {
                 format!("TypeError: `{name}` was copied from a checked value, but it is {what}")

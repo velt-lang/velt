@@ -1,0 +1,50 @@
+a < b < c (null, object)
+a < b (not null, undefined)  (null, object)  (not null, undefined)
+falsy true true true false
+false true object true false
+undefined 7 8 nothing nothing
+null null null +null
+true false true true object
+nothing nothing nothing
+falsy true true false true
+true false undefined false true
+undefined 7 8 nothing nothing
+undefined undefined undefined +undefined
+false true false false undefined
+left out
+nothing nothing nothing
+truthy false false false false
+true true object true false
+3 3 3 id 3 id 3
+{ id: 3 } [object Object] [object Object] +[object Object]
+false false false false object
+id 3
+id 3 id 3 id 3
+true object
+null null
+null +null
+undefined none
+false undefined
+undefined undefined
+undefined +undefined
+undefined none
+true
+false 4
+false true undefined
+true null
+false 2
+true null
+false 1
+false undefined
+false 3 false w true null
+false 3 false w false undefined
+false 1 false w false 4
+false true false false false true
+true false false false false true
+true false true true true true
+true false false false false true
+true null 2
+true undefined true object undefined true undefined
+false 1 false function 4 false 2
+[ true, false ]
+true null

@@ -164,6 +164,8 @@ impl FnCx<'_, '_> {
             let e = self.cx.ty.without_error_types(e);
             self.cx.match_context(c.ret, e, &mut context);
         }
+        let stopping = self.null_for_defaults(c, args);
+        let args = stopping.as_deref().unwrap_or(args);
         for (a, p) in args.iter().zip(&c.params) {
             if p.default.is_some() {
                 self.optional_slot(a, crate::body::OptionalSlot::Param);

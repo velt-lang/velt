@@ -518,6 +518,9 @@ impl FnCx<'_, '_> {
         {
             return;
         }
+        if self.cast_null_let(v, name, ann, span, out) {
+            return;
+        }
         // Declared from a literal and used as one integer type: that type (`literal_locals`).
         let decided = ann
             .is_none()

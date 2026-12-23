@@ -220,6 +220,11 @@ impl FnCx<'_, '_> {
                     }
                     return self.typeof_test(x, tag, op == B::NotEq, span);
                 }
+                if strict {
+                    if let Some(h) = self.cast_null_eq(op, lhs, rhs, span) {
+                        return h;
+                    }
+                }
                 if let Some(h) = self.method_value_identity(lhs, rhs, span) {
                     return h;
                 }

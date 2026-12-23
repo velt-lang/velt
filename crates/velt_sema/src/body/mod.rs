@@ -380,6 +380,14 @@ pub(crate) struct FnCx<'a, 'm> {
     /// How many remembered trials (`expr/trial_memo.rs`) are running, what each answered, and the
     /// types of the arrows checked inside them.
     pub memo_trials: u32,
+    /// The assignment being checked has set its variable's hidden one (`expr/cast_null.rs`).
+    null_flag_written: bool,
+    /// Has a variable of this function (or one it is in) a hidden one?
+    null_flags: bool,
+    /// Casts to `T | undefined` that stop at a `null` (`expr/cast_null.rs`).
+    strict_casts: rustc_hash::FxHashSet<Span>,
+    /// The value being checked is not a cast's `null` (`expr/cast_null.rs`).
+    null_flag_read: bool,
     pub trial_answers: FxHashMap<(Span, TyId, Vec<NamedLocal>), Option<TyId>>,
     pub trial_closures: FxHashMap<(Span, Option<TyId>, Vec<NamedLocal>), TyId>,
     pub arrow_trials: FxHashMap<(Span, Vec<NamedLocal>), TyId>,
@@ -668,6 +676,10 @@ impl<'a, 'm> FnCx<'a, 'm> {
             member_choices: FxHashMap::default(),
             dropped_promise: None,
             memo_trials: 0,
+            null_flag_written: false,
+            null_flag_read: false,
+            null_flags: false,
+            strict_casts: Default::default(),
             trial_answers: FxHashMap::default(),
             trial_closures: FxHashMap::default(),
             arrow_trials: FxHashMap::default(),
