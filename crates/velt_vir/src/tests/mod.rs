@@ -38,6 +38,7 @@ mod interp;
 mod is_unique;
 mod js_writer;
 mod keeps_walk;
+mod kept_identity;
 mod keys;
 mod live_superset;
 mod m2_arrays;

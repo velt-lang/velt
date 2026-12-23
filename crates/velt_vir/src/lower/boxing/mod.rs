@@ -337,6 +337,10 @@ pub(super) struct Facts {
     shares: FxHashSet<TyId>,
     /// `(container, value)`: a borrowed place of type `value` reached through a `container`.
     projections: FxHashSet<(TyId, TyId)>,
+    /// `(container, value)`: a part of type `value` moved out of a `container` that was not
+    /// counted when this pass lowered the move. Out of a counted one, whose other owners still
+    /// see the part, it is a share.
+    parts_out: FxHashSet<(TyId, TyId)>,
     /// Object types compared by identity (`==`, same.rs).
     identity: FxHashSet<TyId>,
     /// `any` values compared by identity (`Boxing::any_identity`).
@@ -576,6 +580,17 @@ impl Cx<'_> {
                         work.push(v);
                     }
                 }
+            }
+            // So does a part moved out of a container this pass counts: found here and not by the
+            // next pass, which would find one level of a chain of kept objects at a time (#5602).
+            // Only where an object type is compared: other programs need no part of theirs
+            // counted for it.
+            if !self.facts.identity.is_empty() {
+                let parts: Vec<(TyId, TyId)> = self.facts.parts_out.iter().copied().collect();
+                let out = parts
+                    .into_iter()
+                    .filter(|(c, _)| self.counted_in(&next, *c));
+                work.extend(out.map(|(_, v)| v).filter(|v| !seen.contains(v)));
             }
             if work.is_empty() {
                 self.close_transfers(&mut next);
