@@ -101,6 +101,7 @@ impl<'m> Ctx<'m> {
             field_only: FxHashMap::default(),
             field_only_of: FxHashMap::default(),
             narrowed_fields: vec![],
+            narrowed_methods: vec![],
             shapes_done: false,
             query_locals: vec![],
             bodies_ok: false,
