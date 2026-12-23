@@ -1,0 +1,92 @@
+// `instanceof` narrows a field that isn't `readonly` when its type is a union (#5558), as a test for
+// `null` or of a tag does: which member it holds is checked again where it is read.
+class C {
+  n = 1;
+}
+
+class D extends C {
+  d = "d";
+}
+
+class E1 {
+  e = true;
+}
+
+type T = C | { c: number };
+const x: { t: T } = { t: new C() };
+console.log(x.t instanceof C ? x.t.n : "other");
+console.log(x.t instanceof C ? "C" : x.t.c);
+
+class Box {
+  t: T | null = null;
+  u: C | E1 | string = "s";
+}
+
+function show(b: Box): string {
+  if (b.t instanceof C) {
+    b.t.n++;
+    return "n" + b.t.n;
+  }
+  if (b.t === null) {
+    return "null";
+  }
+  return "c" + b.t.c;
+}
+
+function which(b: Box): string {
+  if (b.u instanceof C) {
+    return `C ${b.u.n}`;
+  }
+  if (b.u instanceof E1) {
+    return `E ${b.u.e}`;
+  }
+  return b.u.toUpperCase();
+}
+
+const b = new Box();
+console.log(show(b), which(b));
+b.t = { c: 5 };
+b.u = new E1();
+console.log(show(b), which(b));
+b.t = new D();
+b.u = new D();
+console.log(show(b), which(b), show(b));
+
+// Reassigned in the branch, by a call too.
+function reset(q: Box): string {
+  if (q.t instanceof C) {
+    q.t = { c: 1 };
+    return "reset";
+  }
+  return "no";
+}
+
+console.log(reset(b), reset(b));
+const deep = { a: { b: x } };
+if (!(deep.a.b.t instanceof C)) {
+  console.log(deep.a.b.t.c);
+} else {
+  console.log(deep.a.b.t.n);
+}
+while (x.t instanceof C) {
+  x.t = { c: x.t.n + 1 };
+}
+console.log(x.t.c);
+let g: { t: T } = { t: new D() };
+console.log(g.t instanceof C && g.t.n > 0, g.t instanceof D);
+
+class G<V> {
+  constructor(public v: V | Error) {}
+  get(): V | string {
+    return this.v instanceof Error ? this.v.message : this.v;
+  }
+}
+
+console.log(new G<number>(4).get(), new G<number>(new Error("bad")).get());
+
+async function later(q: Box): Promise<string> {
+  await null;
+  return q.u instanceof C ? "C" + q.u.n : "no";
+}
+
+later(b).then((s) => console.log(s));

@@ -1,0 +1,38 @@
+//! What a printer is: one language of graphics cards, writing the checked form ([`super::ir`]).
+
+use velt_common::Span;
+
+use super::ir::{Buffer, Const, Func, Item};
+
+/// Printed lines, each with where it stands in Velt.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Text {
+    pub text: String,
+    pub lines: Vec<Span>,
+}
+
+impl Text {
+    pub(crate) fn line(&mut self, depth: usize, line: &str, span: Span) {
+        self.text.extend(std::iter::repeat_n("  ", depth));
+        self.text.push_str(line);
+        self.text.push('\n');
+        self.lines.push(span);
+    }
+}
+
+/// What things outside a function are called in the text ([`super::names`]).
+pub(crate) trait Names {
+    fn item(&self, i: Item) -> String;
+    fn buffer(&self, b: Buffer) -> String;
+}
+
+/// A language the checked form is printed in.
+pub(crate) trait Target {
+    /// Can't a variable be called `name`: a word of the language, or something it has that a
+    /// printed function may use?
+    fn reserved(&self, name: &str) -> bool;
+    fn constant(&self, c: &Const, name: &str) -> Text;
+    /// The function, whose variables are called `vars`; a parameter that is assigned has the name
+    /// of [`super::names::param_symbol`] in its head.
+    fn function(&self, f: &Func, name: &str, vars: &[String], names: &dyn Names) -> Text;
+}

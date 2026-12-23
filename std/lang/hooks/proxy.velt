@@ -15,6 +15,7 @@ import {
   anyEntries,
   anyHasOwn,
   anyValues,
+  keySpellsSymbol,
   restAny,
   restTaken,
   spreadAny,
@@ -187,7 +188,8 @@ export function anyHasKey(o: any, k: any): boolean {
     const s = k as symbol;
     return anyHasSym(o, symbolKeyName(s), s);
   }
-  return k in o;
+  // A proxy's `has` trap answers for any string.
+  return k in o && (o instanceof Proxy || !keySpellsSymbol(o, k));
 }
 
 /** `delete o[k]` of an `any` `o` with a key as `anyGetKey` takes it (strict code). */
