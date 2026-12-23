@@ -280,7 +280,7 @@ impl FnLower<'_, '_> {
                 .starts_with(velt_common::std_modules::CANONICAL_PREFIX),
             _ => false,
         };
-        if self.prelude_record(ty).is_some() && self.cx.hir.null_proto_records {
+        if self.prelude_record(ty).is_some() && self.cx.hir.null_proto_records() {
             // A record made by `Object.create(null)` has no `toString` or `valueOf`: Node's
             // `TypeError` (its map is marked, std/prelude/map.velt `[RECORD_MARK_NULL_PROTO]`).
             let map_ty = self.cx.adt_field_tys(ty)[0];
@@ -434,7 +434,7 @@ impl super::Cx<'_> {
     pub(super) fn prelude_error(&mut self) -> Option<hir::DefId> {
         let hir = self.hir;
         *self.prelude_error.get_or_insert_with(|| {
-            (0..hir.defs.len() as u32)
+            (0..hir.all_defs().len() as u32)
                 .map(hir::DefId)
                 .find(|&d| matches!(hir.def(d), hir::Def::Adt(a) if a.name == PRELUDE_ERROR))
         })

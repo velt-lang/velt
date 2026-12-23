@@ -173,7 +173,7 @@ impl Cx<'_> {
     /// whole program (module docs), so that lowering the edited files again answers anew.
     pub(super) fn forget_answers(&mut self, files: &[velt_common::FileId]) -> Asked {
         let hir = self.hir;
-        let edited = |d: DefId| edited(hir, files, d);
+        let edited = |d: DefId| edited(hir.program(), files, d);
         let quiet: Vec<_> = (self.quiet.iter())
             .filter(|((d, _), _)| edited(*d))
             .map(|(k, v)| (*k, *v))
@@ -260,7 +260,7 @@ impl Cx<'_> {
         }
         let hir = self.hir;
         let now: FxHashSet<_> = (self.by_ref_params.iter())
-            .filter(|(d, _)| edited(hir, &asked.files, *d))
+            .filter(|(d, _)| edited(hir.program(), &asked.files, *d))
             .cloned()
             .collect();
         if now != asked.by_ref {
@@ -339,7 +339,7 @@ impl Cx<'_> {
         if let Some(was) = was.value_params {
             let now = match self.value_params.take() {
                 Some(now) => now,
-                None => std::rc::Rc::new(velt_sema::value_params::of_program(hir)),
+                None => std::rc::Rc::new(velt_sema::value_params::of_program(hir.program())),
             };
             if *now != *was {
                 return differs("which params may reach a function value");
