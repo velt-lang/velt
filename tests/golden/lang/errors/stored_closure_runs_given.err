@@ -1,2 +1,2 @@
-stored_closure_runs_given.velt:9:14: error: cannot use `hooks` here: this call may modify it through another argument
-stored_closure_runs_given.velt:9:3: may be modified through this argument
+stored_closure_runs_given.velt:17:21: error: cannot use `hooks` here: this call may modify it through another argument
+stored_closure_runs_given.velt:17:14: may be modified through this argument

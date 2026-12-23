@@ -1,0 +1,23 @@
+m 1 number
+c blue string
+x 5 number
+o undefined undefined
+n 0 number
+u red string
+1 1 red blue
+{"m":1,"c":"blue","x":5,"n":0,"u":"red","a":[0,1],"t":[1,"red"],"r":{"k":"blue"}} {
+  m: 1,
+  c: 'blue',
+  x: 5,
+  n: 0,
+  u: 'red',
+  a: [ 0, 1 ],
+  t: [ 1, 'red' ],
+  r: { k: 'blue' }
+}
+8 true true
+true red null 5 1
+[ 1, 1 ] [ 1, 'blue' ] { k: 'blue', z: 'red' }
+1 red 1 blue
+blue
+0 [ [ 'm', 1 ], [ 'c', 'blue' ] ]
