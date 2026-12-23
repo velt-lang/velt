@@ -14,6 +14,9 @@
 //!   a standard timer calls its callback with no arguments, so there the required ones may be
 //!   left out too when each admits `undefined`, which they get (`setTimeout(resolve, 10)` with
 //!   a promise's `resolve: (value: unknown) => void`, as in Node);
+//! - a standard callback passes an index, an integer, where `f` takes a `number` or a type
+//!   parameter's value (`xs.map(row)` with `row(x: T, i: number)`): it gets a `number`, as an
+//!   arrow's parameter there is one;
 //! - the expected type returns `void` and `f` returns a value: it is dropped;
 //! - the expected type returns a union with `f`'s result as a member (`(x) => Resp` for
 //!   `(x) => Resp | Promise<Resp>`): it converts;
@@ -85,6 +88,15 @@ pub(super) fn synth(kind: ast::ExprKind, span: velt_common::Span) -> ast::Expr {
     }
 }
 
+/// Is `e` a name or a path of names (`f`, `C.s`)?
+pub(super) fn is_name(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Ident(_) => true,
+        ast::ExprKind::Member { object, .. } => is_name(object),
+        _ => false,
+    }
+}
+
 impl FnCx<'_, '_> {
     /// The function value `arg` adapted to the function type `expected`, when the two differ
     /// in a way TS allows (see the module docs): the value is evaluated once into a hidden local
@@ -134,6 +146,11 @@ impl FnCx<'_, '_> {
             inner != want_ret || self.cx.union_def(inner).is_some()
         };
         let sig = self.named_fn_sig(arg, to_void || widening || task)?;
+        // A generic function that fits as it is, with the index the integer that is passed
+        // (`const ps: [string, i64][] = xs.map(pair)`).
+        if sig.generic && !self.cx.ty.has_error(want_ret) && self.fits_unwrapped(arg, exp) {
+            return None;
+        }
         let ret_known = sig
             .ret
             .filter(|r| !self.cx.ty.is_bottom(*r) && !self.cx.ty.has_error(*r));
@@ -157,6 +174,7 @@ impl FnCx<'_, '_> {
             _ => false,
         };
         if sig.shape() == want
+            && !self.takes_index(&sig.params)
             && !drops_result
             && !widens_result
             && !becomes_task
@@ -240,6 +258,23 @@ impl FnCx<'_, '_> {
             false => {}
         }
         Some(w)
+    }
+
+    /// Does function `arg` check as a value of type `exp`, as it is?
+    fn fits_unwrapped(&mut self, arg: &ast::Expr, exp: TyId) -> bool {
+        let index = self.std_callback.take();
+        let fits = self.trial_with(|s| s.expr_coerce(arg, exp, crate::body::Want::Borrow).ty);
+        self.std_callback = index;
+        fits.is_some()
+    }
+
+    /// Does a function taking `params` get an index of the standard callback it is passed as
+    /// (`std_callback`) for a parameter that is no integer?
+    pub(super) fn takes_index(&self, params: &[TyId]) -> bool {
+        let Some(index) = &self.std_callback else {
+            return false;
+        };
+        (params.iter().zip(index)).any(|(&t, &i)| i && !self.cx.ty.is_int(t))
     }
 
     /// What a wrapper of the function `arg` names calls: a module-level function by its name
