@@ -114,6 +114,14 @@ pub(crate) fn run<'m>(
                 // checked (`crate::freezable`): their writes are checked against the mark.
                 let last = rounds == FN_SITE_ROUNDS;
                 (cx, entry) = new_cx("round: freezable types", held, &seeds, last, &views);
+            } else if crate::object_copies::record_views::grown(
+                &mut cx,
+                &mut assumed.borrow_mut().record_views,
+            ) {
+                // Records passed as records of a wider value type, whose copy a write or an
+                // identity test may tell from them: views of them from the next round on.
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: record views", held, &seeds, last, &views);
             } else if object_views {
                 late_views = late_views_round(late_views);
                 let last = rounds == FN_SITE_ROUNDS;
