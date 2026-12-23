@@ -84,7 +84,7 @@ fn the_guard_finds_an_unguarded_read() {
 
 /// The reads of a type's kind straight from the type table (`types.kind`) that may see a
 /// placeholder and handle it themselves: `Cx::kind` (an ICE), `mentions_params`, the shape
-/// questions mapping through `ph_rep`, and `type_key_in` (a placeholder's name). Every other
+/// questions mapping through `ph_rep`, and the spelling of a type (a placeholder's name). Every other
 /// read goes through `Cx::raw_kind`, an ICE on a placeholder.
 const RAW_KIND_READS: &[(&str, &str)] = &[
     ("types.rs", "        match self.types.kind(t) {"),
@@ -98,7 +98,7 @@ const RAW_KIND_READS: &[(&str, &str)] = &[
         "        matches!(self.types.kind(t), TyKind::Ptr(_))",
     ),
     ("type_kinds.rs", "                self.types.kind(t),"),
-    ("keys.rs", "        match self.types.kind(t) {"),
+    ("type_spelling.rs", "        let kind = cx.types.kind(t);"),
 ];
 
 fn raw_reads(dir: &std::path::Path, out: &mut Vec<String>) {

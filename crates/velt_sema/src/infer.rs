@@ -216,16 +216,7 @@ impl Ctx<'_> {
         // `symbol & { __type?: T }`, against `symbol & { __type?: number }` binds `T = number`).
         if let Some(tag) = self.brand_tag(actual) {
             let have = self.public_fields(tag);
-            for &p in &flat {
-                if !self.is_object_type(p) {
-                    continue;
-                }
-                for f in self.public_fields(p) {
-                    if let Some(a) = have.iter().find(|a| a.name == f.name) {
-                        self.match_ty(f.ty, a.ty, slots);
-                    }
-                }
-            }
+            self.match_part_fields(&flat, &have, slots);
         }
         let whole = match self.brand_base(actual) {
             Some(base) => Some(base),
@@ -257,17 +248,7 @@ impl Ctx<'_> {
         }
         let parts = &flat[..];
         let fields = self.public_fields(actual);
-        let mut ok = true;
-        for &p in parts {
-            if !self.is_object_type(p) {
-                continue;
-            }
-            for f in self.public_fields(p) {
-                if let Some(a) = fields.iter().find(|a| a.name == f.name) {
-                    ok &= self.match_ty(f.ty, a.ty, slots);
-                }
-            }
-        }
+        let ok = self.match_part_fields(parts, &fields, slots);
         for &p in parts {
             if let TyKind::Param(i) = self.ty.kind(p) {
                 let i = *i as usize;
@@ -299,7 +280,8 @@ impl Ctx<'_> {
             }
             for f in self.public_fields(p) {
                 if let Some(a) = fields.iter().find(|a| a.name == f.name) {
-                    ok &= self.match_ty(f.ty, a.ty, slots);
+                    let from = self.inferred_from(&f, a);
+                    ok &= self.match_ty(f.ty, from, slots);
                     covered.push(f.name);
                 }
             }
@@ -777,7 +759,7 @@ struct IfaceImpls {
 }
 
 impl ImplIndex {
-    fn extend(&mut self, impls: &[ImplDef]) {
+    pub(crate) fn extend(&mut self, impls: &[ImplDef]) {
         for (i, imp) in impls.iter().enumerate().skip(self.indexed) {
             let e = self.by_iface.entry(imp.iface).or_default();
             if imp.generics == 0 {
@@ -790,7 +772,7 @@ impl ImplIndex {
     }
 
     /// The non-generic impl of `iface` for `t`, and every generic impl of `iface`.
-    fn candidates(&self, iface: DefId, t: TyId) -> (Option<u32>, Vec<u32>) {
+    pub(crate) fn candidates(&self, iface: DefId, t: TyId) -> (Option<u32>, Vec<u32>) {
         match self.by_iface.get(&iface) {
             Some(e) => (e.exact.get(&t).copied(), e.generic.clone()),
             None => (None, vec![]),

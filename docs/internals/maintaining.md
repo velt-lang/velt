@@ -217,7 +217,8 @@ not a reason for another round.
   doctests, `velt fmt`, std-lint and the smoke test) and run the tests in shards
   (`check (<os>) tests <i>/<n>`), each building for itself and running every n-th test. The counts
   (`TEST_SHARDS` in `crates/xtask/src/queue_checks.rs`) make them end about when the golden shards
-  do.
+  do. Each test and golden shard runs the goldens and tests the change adds or edits first
+  (`VELT_CHANGED_TESTS`, `crates/xtask/src/changed_first.rs`), and stops when one fails.
 - `ci.yml`'s scheduled run checks the whole gate on Windows and macOS once a day (without the
   WebAssembly goldens, which the nightly's `wasm-goldens` runs there), and opens or updates the
   issue "main fails on <OS>" when that fails or doesn't finish in its jobs' time limits, with the
