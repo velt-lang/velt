@@ -609,21 +609,19 @@ fn held(cx: &mut Ctx, t: TyId, insts: &Insts) -> Option<Vec<TyId>> {
 /// of its call sites being listed for the right construct (velt_common `hook_demand.rs`).
 /// `CatchUnwind` is its own bit: it demands std's panic path, which only a program that catches
 /// needs (and a source generator must not reach); so are `PowFloat`, std's `pow`, `PowInt`, its
-/// integer `powI64`, `Clock`,
-/// `Weak`: it demands the weak core, which only a program with weak collections needs, and which
-/// prints nothing, `Mutex`, std's inline lock, `MutexHeld`, its count in a `velt dev` build
-/// (a program that prints a number must not load it), `Transfer`, std's transfer map, `FnProps`,
-/// std's table of function properties, for a program that writes through `any`, `NativeCallback`,
-/// velt/ffi's callback slots, `CFunction`, a thunk's wait for output, `ErrorMessage`, std's
-/// `errorMessage` for the `any` glue of a program with `get message()` on an error class,
-/// `AddedProps`, std's table of properties added to objects, for a program that adds one,
+/// integer `powI64`, `Clock`, `Weak`: it demands the weak core, which only a program with weak
+/// collections needs, and which prints nothing, `Mutex`, std's inline lock, `MutexHeld`, its count
+/// in a `velt dev` build (a program that prints a number must not load it), `Transfer`, std's
+/// transfer map, `FnProps`, std's table of function properties, for a program that writes through
+/// `any`, `NativeCallback`, velt/ffi's callback slots, `CFunction`, a thunk's wait for output,
+/// `ErrorMessage`, std's `errorMessage` for the `any` glue where an error class has a `message`
+/// getter, `AddedProps`, std's table of added properties, for a program that adds one,
 /// `FormatHidden`, the glue's `%o` branches for a program with `%o`, and `Cycles`, std's cycle
-/// collector, for a program with a class that may hold a cycle. `TextFloat` is its own too,
-/// which `Dynamic` implies: a numeric key read through `any` is a float's text. A program that
-/// converts, formats or prints nothing that may hold a float checks no float hook. `WriteFloat`, `console.log`'s float
-/// writers, is its own as well, so that a program that prints only floats checks none of the text
-/// hooks; `TextFloat` implies it (an optional float printed alone is written by them too, and a
-/// type that may hold a float may be such a value).
+/// collector, for a class that may hold a cycle. `TextFloat` is its own too, which `Dynamic`
+/// implies: a numeric key read through `any` is a float's text. A program that converts, formats or
+/// prints nothing that may hold a float checks no float hook. `WriteFloat`, `console.log`'s float
+/// writers, is its own too: a program that prints only floats checks no text hook; `TextFloat`
+/// implies it (they also write an optional float printed alone, which its type may be).
 pub(super) fn demanded_for(present: ConstructSet) -> ConstructSet {
     let alone = Construct::CatchUnwind.bit()
         | Construct::PowFloat.bit()
