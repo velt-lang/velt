@@ -145,7 +145,8 @@ runs:
     # compiles all of them again, however little changed. Keyed by each crate's sources and flags
     # in the Actions cache; a failure there is only a miss (SCCACHE_IGNORE_SERVER_IO_ERROR). A merge
     # queue entry reads and doesn't write: its branch is deleted when it ends and no other can read
-    # what it saved, at 600-900 MiB an entry, which would push out what others can use. Pushes to
+    # what it saved, at 600-900 MiB an entry, which would push out what others can use. So does a
+    # dispatched run, a merge train's. Pushes to
     # `main` save what every other run reads, and a pull request's later pushes read its own.
     # sccache only makes the build faster: when it can't be fetched (GitHub's release download
     # answering 504, #2594), the job builds without it instead of failing.
@@ -161,9 +162,9 @@ runs:
           echo "RUSTC_WRAPPER=sccache"
           echo "SCCACHE_GHA_ENABLED=true"
           echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1"
-          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
-            echo "SCCACHE_GHA_RW_MODE=READ_ONLY"
-          fi
+          case "$GITHUB_EVENT_NAME" in
+            merge_group | workflow_dispatch) echo "SCCACHE_GHA_RW_MODE=READ_ONLY" ;;
+          esac
         } >> "$GITHUB_ENV"
     - uses: actions/cache/restore@v4
       if: inputs.code-cache == 'true' && inputs.tools == 'true' && runner.os == 'Linux'
@@ -176,11 +177,12 @@ runs:
       shell: bash
       run: echo "VELT_BUILD_CACHE_SIZE=4G" >> "$GITHUB_ENV"
     # A queue entry reads this cache and doesn't write it: what it adds goes to the push to main
-    # that follows as an artifact (clang-objects.sh).
+    # that follows as an artifact (clang-objects.sh). A dispatched run too: a merge train's, whose
+    # tree the push may carry.
     - name: note clang's objects
       if: >-
         inputs.code-cache == 'true' && inputs.tools == 'true' && runner.os == 'Linux'
-        && github.event_name == 'merge_group'
+        && (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch')
       continue-on-error: true
       shell: bash
       run: bash "${GITHUB_ACTION_PATH//\\//}/clang-objects.sh" list

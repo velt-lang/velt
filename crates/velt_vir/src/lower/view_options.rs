@@ -43,32 +43,49 @@ impl FnLower<'_, '_> {
 
     /// The payload `p` (of type `pty`) an `UnwrapSome` of the option type `oty` reads: a null
     /// pointer (the option's nothing, where a narrowing assumed a value) becomes a view of
-    /// `null`, owned by a slot of the frame's temporaries, so what follows sees `null`.
-    pub(super) fn unwrapped_view(&mut self, p: Operand, pty: TyId, oty: TyId) -> Operand {
+    /// `null`, so what follows sees `null`. One moved out (`taken`: of a variable; or an owned
+    /// temporary, `f()!`) is the result's own, as the view then is; the view for one read in place
+    /// is owned by a slot of the frame's temporaries.
+    pub(super) fn unwrapped_view(
+        &mut self,
+        p: Operand,
+        pty: TyId,
+        oty: TyId,
+        taken: bool,
+    ) -> Operand {
         if self.dead() || pty == oty || !self.view_option_payload(pty) {
             return p;
         }
         if self.cx.view_fn().is_none() {
             return p;
         }
+        let owned = matches!(&p, Operand::Copy(at) if self.take_temp(at)) || taken;
         let pv = self.rvalue_temp(Ty::Ptr, Rvalue::Use(p));
         let zero = super::cint(0, Ty::Ptr);
         let zero = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, pv.clone(), zero));
         // The view's owner: a `T | null` slot, whose drop releases it and skips its nothing.
-        let opt = self.cx.intern(TyKind::Option(pty, Nothing::Null));
-        let slot = self.temp(Ty::Ptr);
-        self.assign(Place::local(slot), Rvalue::Use(super::cint(0, Ty::Ptr)));
-        self.own_temp(slot, opt);
+        let slot = (!owned).then(|| {
+            let opt = self.cx.intern(TyKind::Option(pty, Nothing::Null));
+            let slot = self.temp(Ty::Ptr);
+            self.assign(Place::local(slot), Rvalue::Use(super::cint(0, Ty::Ptr)));
+            self.own_temp(slot, opt);
+            slot
+        });
         let out = Place::local(self.temp(Ty::Ptr));
         self.assign(out.clone(), Rvalue::Use(pv));
         let (yes, join) = (self.new_block(), self.new_block());
         self.branch(zero, yes, join);
         self.switch_to(yes);
         let view = self.null_view();
-        self.assign(Place::local(slot), Rvalue::Use(view.clone()));
+        if let Some(slot) = slot {
+            self.assign(Place::local(slot), Rvalue::Use(view.clone()));
+        }
         self.assign(out.clone(), Rvalue::Use(view));
         self.goto(join);
         self.switch_to(join);
+        if owned {
+            self.own_place(out.clone(), pty);
+        }
         Operand::Copy(out)
     }
 

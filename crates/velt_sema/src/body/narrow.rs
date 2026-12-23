@@ -432,8 +432,11 @@ impl FnCx<'_, '_> {
             if let Some(token) = self.nullable_instance_field(e, class) {
                 return (vec![Fact::NonNull(token)], vec![]);
             }
-            self.note_mutable_test(e);
-            return (vec![], vec![]);
+            let facts = self.union_instance_field(e, class);
+            if !facts.as_ref().is_some_and(|(_, whole)| *whole) {
+                self.note_mutable_test(e);
+            }
+            return facts.map(|(f, _)| f).unwrap_or_default();
         };
         let members = self.cx.union_members(u);
         let parts = members.clone().unwrap_or_else(|| vec![u]);

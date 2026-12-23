@@ -440,6 +440,8 @@ pub(crate) struct Ctx<'m> {
     pub nested_locals: FxHashMap<DefId, Vec<String>>,
     /// The compile-time decorators checked so far (`crate::decorators`).
     pub decorator_uses: FxHashMap<crate::hir::DecoratorTarget, Vec<crate::hir::Decorator>>,
+    /// The functions marked `@gpu` and the calls of `gpuCode` (`crate::gpu`).
+    pub gpu: crate::gpu::Gpu,
     /// The functions C calls (`@export`, `crate::decorators::export`) checked so far.
     pub c_exports: Vec<crate::hir::CExport>,
     /// The functions converted to C function pointers (`CFunction<F>`, #2187 step 5) and where:
@@ -653,6 +655,13 @@ pub(crate) struct Ctx<'m> {
     pub literal_types: FxHashMap<DefId, FxHashMap<Span, TyId>>,
     /// What the last check of a body found about those locals.
     pub literal_found: FxHashMap<DefId, crate::body::literal_locals::LiteralLocals>,
+    /// The type each field of an anonymous object type falls back to that holds the `any` of an
+    /// `x || a` (`body::any_fallback`), by the field's name.
+    pub any_fields: FxHashMap<(DefId, String), TyId>,
+    /// The expressions and statements of a function whose operands convert to what their `any`
+    /// remembers, and those its last check found.
+    pub any_uses: FxHashMap<DefId, FxHashSet<Span>>,
+    pub any_uses_found: FxHashMap<DefId, Vec<Span>>,
     /// Modules whose parse reported errors (`velt check` goes on with the recovered syntax
     /// trees, [`crate::check_recovered`]), with the words of their source: a name missing from
     /// one may be a declaration the parser dropped (`collect::exports::maybe_dropped`).

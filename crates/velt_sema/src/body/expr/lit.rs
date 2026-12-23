@@ -3,6 +3,7 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use super::any_hints::{holds_join, is_nothing};
 use super::any_text::Hint;
 use crate::any::Dynamic;
 use crate::body::{FnCx, Want};
@@ -523,7 +524,16 @@ impl FnCx<'_, '_> {
                 parts.push(self.str_lit(q, span));
             }
             if let Some(e) = exprs.get(i) {
-                let h = self.printed_expr(e);
+                let h = match self.printed_expr(e) {
+                    h if self.any_uses.off => h,
+                    h => match self.per_branch_template(h) {
+                        Ok(text) => {
+                            parts.push(text);
+                            continue;
+                        }
+                        Err(h) => h,
+                    },
+                };
                 if self.reject_symbol_text(&h) || self.reject_ptr_text(&h) {
                     parts.push(self.error_expr(h.span));
                     continue;
@@ -563,6 +573,10 @@ impl FnCx<'_, '_> {
     /// `h` as JS's `String(h)` writes it (a template literal part, `String(x)`; `what` names
     /// it in errors): a `string` itself, else an `Intrinsic::ToString` of it.
     pub(crate) fn js_text(&mut self, h: hir::Expr, what: &str) -> hir::Expr {
+        let h = match self.per_branch_text(h) {
+            Ok(text) => return text,
+            Err(h) => h,
+        };
         let h = self.unbrand(h);
         match self.param_text(h, what, Hint::String, false) {
             Ok(text) => text,
@@ -712,63 +726,6 @@ impl FnCx<'_, '_> {
         }
         acc.span = span;
         acc
-    }
-}
-
-/// Is `e` a conditional, `&&`, `||` or `??`, whose value that is an `any` stays one where an
-/// `any` is expected (`any_join`)?
-fn joins_any(e: &ast::Expr) -> bool {
-    match &e.kind {
-        ast::ExprKind::Paren(inner) => joins_any(inner),
-        ast::ExprKind::Cond { .. } => true,
-        ast::ExprKind::Binary { op, .. } => matches!(
-            op,
-            ast::BinaryOp::And | ast::BinaryOp::Or | ast::BinaryOp::Nullish
-        ),
-        _ => false,
-    }
-}
-
-/// Is `e` the literal `null` or `undefined`, or an array literal of only those (`[[null], null]`)?
-fn is_nothing(e: &ast::Expr) -> bool {
-    match &e.kind {
-        ast::ExprKind::Paren(inner) => is_nothing(inner),
-        ast::ExprKind::Lit(ast::Lit::Null | ast::Lit::Undefined) => true,
-        ast::ExprKind::Array(xs) => !xs.is_empty() && xs.iter().all(is_nothing),
-        _ => false,
-    }
-}
-
-/// Is `e` a [`joins_any`] expression, or a literal holding or spreading one?
-fn holds_join(e: &ast::Expr) -> bool {
-    match &e.kind {
-        _ if joins_any(e) => true,
-        ast::ExprKind::Paren(x) | ast::ExprKind::Spread(x) => holds_join(x),
-        ast::ExprKind::Array(xs) => xs.iter().any(holds_join),
-        ast::ExprKind::Object(props) => props.iter().any(|p| match p {
-            ast::ObjectProp::KeyValue(_, v) | ast::ObjectProp::Spread(v) => holds_join(v),
-            _ => false,
-        }),
-        _ => false,
-    }
-}
-
-/// Does the field value `e` of an object literal converted to an `any` take the `any` as its
-/// expected type: the literal `null` or `undefined` (in parentheses or not; the field takes any
-/// value later), a conditional, `&&`, `||` or `??`
-/// (whose `any` value stays one), or an object or array literal holding or spreading one?
-pub(super) fn dynamic_hinted(e: &ast::Expr) -> bool {
-    match &e.kind {
-        ast::ExprKind::Paren(inner) => dynamic_hinted(inner),
-        ast::ExprKind::Lit(ast::Lit::Null | ast::Lit::Undefined) => true,
-        _ if joins_any(e) => true,
-        ast::ExprKind::Array(xs) => xs.iter().any(dynamic_hinted),
-        ast::ExprKind::Spread(x) => dynamic_hinted(x),
-        ast::ExprKind::Object(props) => props.iter().any(|p| match p {
-            ast::ObjectProp::KeyValue(_, v) | ast::ObjectProp::Spread(v) => dynamic_hinted(v),
-            _ => false,
-        }),
-        _ => false,
     }
 }
 
