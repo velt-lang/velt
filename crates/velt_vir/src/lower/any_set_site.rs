@@ -4,7 +4,8 @@
 use velt_sema::hir::{self, TyId, TyKind};
 
 use super::any::{TAG_NUMBER, TAG_STRING};
-use super::any_member::{NullKey, ST_OK};
+use super::any_member::ST_OK;
+use super::any_nullish::NullKey;
 use super::any_proxy::ProxyKey;
 use super::any_set::{
     SLOT_SET, SLOT_SET_INDEX, ST_FN_GETTER_ONLY, ST_FN_READ_ONLY, ST_FN_REDEFINE, ST_FROZEN,
@@ -146,13 +147,13 @@ impl FnLower<'_, '_> {
         );
         let (st, k) = match &key {
             SetKey::Str(k) => {
-                self.any_nullish_check_as(desc, NullKey::Str(k), true);
+                self.any_nullish_check_as(desc, NullKey::Str(k), Some(&v));
                 let args = vec![data.clone(), k.clone(), v];
                 let st = self.any_slot(desc.clone(), SLOT_SET, args, vec![Ty::Ptr; 3]);
                 (st, Some(k))
             }
             SetKey::Num(i) => {
-                self.any_nullish_check_as(desc, NullKey::Num(i), true);
+                self.any_nullish_check_as(desc, NullKey::Num(i), Some(&v));
                 let args = vec![data.clone(), i.clone(), v];
                 let p = vec![Ty::Ptr, Ty::F64, Ty::Ptr];
                 (self.any_slot(desc.clone(), SLOT_SET_INDEX, args, p), None)

@@ -100,10 +100,14 @@ impl FnCx<'_, '_> {
     /// moves a variable declared outside it keeps its `catch` from taking the `TypeError` that
     /// lowering throws there ([`plain_try`]): `ToString`'s of a value put in an array, an object or
     /// a call's arguments (#4376), as for an argument of a call through `any` (dynamic_member.rs).
+    /// So is a record viewed with named members (`{ n: number } & Record<string, unknown>`), each
+    /// read of which is checked, and a record such a view is made of (`r as O`, #5594).
     pub(crate) fn shares_in_catch(&self, ty: TyId) -> bool {
         self.f.catch_depth > 0
             && !self.cx.scopes[self.module].is_std
-            && (self.cx.dynamic(ty).is_some() || !self.cx.objects.frozen_keys.is_empty())
+            && (self.cx.dynamic(ty).is_some()
+                || (self.record_args(ty)).is_some_and(|(_, v)| self.cx.dynamic(v).is_some())
+                || !self.cx.objects.frozen_keys.is_empty())
     }
 
     /// A write of a frozen value's type was made here (`hook_calls::Call::emit_fault`): counted
@@ -123,6 +127,15 @@ impl FnCx<'_, '_> {
             || velt_common::std_modules::CAST_CATCH_MODULES.contains(&path)
         {
             self.f.cast_faults += 1;
+        }
+    }
+
+    /// A member of a dynamic value is read or written here (`i`): of `null` or `undefined`, it is
+    /// a `TypeError`, which a `catch` of this function takes (#5594).
+    pub(crate) fn note_nullish_fault(&mut self, i: hir::Intrinsic) {
+        use hir::Intrinsic as I;
+        if matches!(i, I::AnyGet | I::AnyIndex | I::AnySet | I::AnySetIndex) {
+            self.note_cast_fault();
         }
     }
 

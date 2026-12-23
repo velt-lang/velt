@@ -23,8 +23,9 @@
 
 use velt_sema::hir::{self, Nothing, TyId, TyKind};
 
-use super::any::{SLOT_NUMBER, TAG_NULL, TAG_NUMBER, TAG_STRING, TAG_UNDEFINED};
+use super::any::{SLOT_NUMBER, TAG_NUMBER, TAG_STRING};
 use super::any_awaited::Awaits;
+use super::any_nullish::NullKey;
 use super::any_proxy::ProxyKey;
 use super::glue::{Glue, VtableKey};
 use super::operand::proj;
@@ -461,56 +462,6 @@ impl FnLower<'_, '_> {
         )
     }
 
-    /// `TypeError: Cannot read properties of undefined (reading 'k')` (Node's text) when the
-    /// descriptor `desc` holds `null` / `undefined`; `key` is the key string's address, or a
-    /// number key (formatted only on that path).
-    pub(super) fn any_nullish_check(&mut self, desc: &Operand, key: NullKey<'_>) {
-        self.any_nullish_check_as(desc, key, false);
-    }
-
-    /// `any_nullish_check`; `setting`: for a write (`Cannot set properties of undefined
-    /// (setting 'k')`).
-    pub(super) fn any_nullish_check_as(&mut self, desc: &Operand, key: NullKey<'_>, setting: bool) {
-        let tag = self.any_tag_of(desc.clone());
-        let one = cint(TAG_NULL as i128, Ty::U64);
-        let nil = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Le, tag.clone(), one));
-        let (bad, ok) = (self.new_block(), self.new_block());
-        self.branch(nil, bad, ok);
-        self.switch_to(bad);
-        let undef = cint(TAG_UNDEFINED as i128, Ty::U64);
-        let is_undef = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, undef));
-        let (u, n) = (self.new_block(), self.new_block());
-        self.branch(is_undef, u, n);
-        for (b, word) in [(u, "undefined"), (n, "null")] {
-            self.switch_to(b);
-            let (verb, ing) = if setting {
-                ("set", "setting")
-            } else {
-                ("read", "reading")
-            };
-            let head = format!("TypeError: Cannot {verb} properties of {word}");
-            let k = match key {
-                NullKey::Str(k) => k.clone(),
-                NullKey::Num(i) => {
-                    let ks = self.temp(Ty::Agg(STR_AGG));
-                    let ka = self.addr(Place::local(ks));
-                    self.float_text_into(i.clone(), Place::local(ks));
-                    ka
-                }
-            };
-            self.panic_with_key(&format!("{head} ({ing} '"), &k, "')");
-            self.terminate(Terminator::Unreachable);
-        }
-        self.switch_to(ok);
-    }
-
-    /// Stop with `before` + the string at address `key` + `after`.
-    pub(super) fn panic_with_key(&mut self, before: &str, key: &Operand, after: &str) {
-        // The process ends: the text is never freed.
-        let (_, allp, _) = self.key_message(before, key, after);
-        self.panic_call(allp);
-    }
-
     /// `AnyGet`: `o[k]` with a string key, or an `any` key read by its `typeof`.
     pub(super) fn any_get(&mut self, o: &hir::Expr, k: &hir::Expr, ty: TyId) -> Operand {
         let ty = self.sub(ty);
@@ -780,13 +731,4 @@ impl FnLower<'_, '_> {
         }
         self.own_value(Operand::Copy(Place::local(out)), ty)
     }
-}
-
-/// The key a `TypeError` for a `null` / `undefined` receiver names.
-#[derive(Clone, Copy)]
-pub(super) enum NullKey<'a> {
-    /// The address of the key string.
-    Str(&'a Operand),
-    /// A number key (an `f64`).
-    Num(&'a Operand),
 }

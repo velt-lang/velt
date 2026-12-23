@@ -103,6 +103,7 @@ impl FnCx<'_, '_> {
         ty: TyId,
         span: Span,
     ) -> hir::Expr {
+        self.note_nullish_fault(i);
         let user = !self.cx.scopes[self.module].is_std;
         let path = self.cx.modules[self.module].path.as_str();
         if user || ANY_CALL_MODULES.contains(&path) {
