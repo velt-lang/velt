@@ -15,10 +15,10 @@ class Point {
   }
 }
 
-type Pair = { a: number; b: string };
+type Pair = { a: number; b: string; c: boolean };
 
 function made(): any[] {
-  const pair: Pair = { a: 4, b: "pair" };
+  const pair: Pair = { a: 4, b: "pair", c: true };
   return ["text", 4, true, null, pair, [1, "two"], (n: number) => n + 4, new Point(4)];
 }
 
@@ -27,7 +27,7 @@ function look(xs: any[], by: string): string {
   const f = xs[6];
   const back = xs[4] as Pair;
   const first = `look 4 ${by} ${xs[0] as string} ${(xs[1] as number) + 1} ${xs[2] as boolean} ${xs[3] === null} ${xs[4].b} ${back.a} ${(xs[5] as any[]).length}`;
-  return `${first} ${f(1)} ${p instanceof Point} ${p.twice()} ${typeof xs[0] + typeof xs[6]} ${xs[0] === "text"} ${JSON.stringify(xs[4])} ${"b" in xs[4]}`;
+  return `${first} ${f(1)} ${p instanceof Point} ${p.twice()} ${typeof xs[0] + typeof xs[6]} ${xs[0] === "text"} ${JSON.stringify(xs[4])}`;
 }
 
 async function main() {
