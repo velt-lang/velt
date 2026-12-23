@@ -14,6 +14,14 @@ crate::units::codec::structs! {
         units, units_loaded,
     }
 }
+crate::units::codec::structs! {
+    Walk {
+        promises, refs, types, texts, conversions, into_any, any_written, formats, prints_float,
+        hidden, prints, thrown, ifaces, kinds, generators, async_host, host_text, constructs,
+        tasks, module_state, stub_calls, std_noted, std_guarded, targs, sets_left, set_read,
+        last_type,
+    }
+}
 crate::units::codec::enums! {
     @fielded Gate {
         0 => Adt(f0),
