@@ -97,9 +97,10 @@ pub(crate) struct Frame {
     /// The sites of the throw sources that only a call `o.m(args)` counted (its traps', `proxy.rs`
     /// `any_op`): a `catch` thrown nothing else also takes a `TypeError` (`proxy_call_catch_type`).
     pub proxy_call_srcs: Vec<Span>,
-    /// Body of a closure checked against a function type (a `then` handler, a `sort`
-    /// comparator): a typed proxy's field read in it throws its trap's error only to a `catch`
-    /// in it (`proxy_field_src`).
+    /// Body of a closure whose function type can't take a trap's error (a `sort` comparator, a
+    /// type written with a `throws` that names others): a typed proxy's field read in it throws
+    /// its trap's error only to a `catch` in it (`proxy_field_src`). Not one stored as a function
+    /// type written without `throws`, whose errors are inferred (`Ctx::infers_any_error`).
     pub proxy_kept: bool,
     /// Body of a closure whose function type allows no `ReferenceError` (a callback stored as
     /// `(x: T) => void`): a read of a `const` before its declaration ran stops the program
