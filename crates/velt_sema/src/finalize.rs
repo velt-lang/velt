@@ -115,6 +115,7 @@ pub(crate) fn finish_fn(cx: &mut Ctx, i: usize) {
     // A synchronous forwarder to an async method: its group's errors reject the promise
     // it returns, they are not thrown by the call (throws/groups.rs `Group::promise`).
     if cx.try_fn(d).is_some_and(|f| !f.is_async) && cx.throw_groups().in_promise_group(d) {
+        crate::collect::forwarders::widen_forwarded(cx, d, throws);
         throws = None;
     }
     let gen_ret = match &cx.defs[i] {

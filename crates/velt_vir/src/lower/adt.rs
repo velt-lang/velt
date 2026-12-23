@@ -270,7 +270,7 @@ impl FnLower<'_, '_> {
             // in place, it is dropped after the statement.
             super::types::VariantAt::Whole => {
                 let v = self.consume(&args[0]);
-                if self.dead() || !self.cx.needs_drop(ty) {
+                if self.dead() || !self.cx.tracked(ty) {
                     return v;
                 }
                 let vt = self.cx.ty(ty);

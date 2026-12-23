@@ -120,7 +120,7 @@ pub(crate) struct Assumed {
     pub(crate) made_rounds: usize,
     pub(crate) made_off: bool,
     /// The array literals that keep their elements' literal types (`crate::body::kept_literals`).
-    pub(crate) kept_literals: Vec<(velt_common::Span, Vec<crate::hir::LitValue>)>,
+    pub(crate) kept_literals: crate::body::kept_literals::Kept,
     pub(in super::super) constructs: ConstructSet,
     /// Live from the start: classes of values reported when thrown and not caught, and bodies
     /// that the code those passes make reaches, by `DefId` and name. Each is a collected
@@ -368,7 +368,7 @@ pub(super) fn hook_class(cx: &Ctx, index: usize) -> Option<DefId> {
 }
 
 /// Demands hook `index`'s module and marks the hook live: whether it wasn't.
-fn mark_hook(cx: &mut Ctx, index: usize) -> bool {
+pub(crate) fn mark_hook(cx: &mut Ctx, index: usize) -> bool {
     // A check nothing lowers demands no hook (`crate::body::lazy_std::lowers`).
     if !crate::body::lazy_std::lowers(cx) {
         return false;

@@ -215,6 +215,13 @@ passes, so type ids stay valid). A program without shares lowers once. `ShareKin
 | interface value | the data's share entry in the vtable (`SLOT_SHARE`): count + 1 of a counted object, or of the heap box holding a primitive or a value that is never changed in place (`lower/any_borrowed.rs`) | — |
 | `shared<T>` | its own atomic count | — |
 
+A share is only recorded where a value is seen to have an owner, so lowering follows the owner of
+every value with an object in it that the program changes (`Cx::tracked`), also one of numbers,
+which owns nothing and frees nothing (`Cx::needs_drop`). Whatever keeps a value then takes it over
+from a temporary made for it or from a variable that is done with it, and anything else is a share:
+a form of expression nobody thought of counts the type instead of copying the object. Code that
+releases values asks `needs_drop`, so an object type nobody shares costs nothing.
+
 Hashing an object type or an array as a `Map` key counts it, so its pointer is the object
 wherever the map moves it. Granularity is per type: one share of `T[]` anywhere counts every
 `T[]` of the program.
@@ -231,7 +238,10 @@ In `crates/velt_vir/src/lower/rc.rs`, `boxes.rs` and `share.rs`:
 - **share**: `count += 1`, non-atomic, inline, no runtime call;
 - **release**: `if count == 1 { drop the contents; free } else { count -= 1 }`: the unique case
   reads the count and never writes it; `[Symbol.dispose]()` runs as part of dropping the
-  contents;
+  contents. A container is without an element before the element's drop runs (#5714): a dispose
+  may read and change it. An assignment stores before it drops the old value, and `length = n`,
+  `clear` and `delete` take the elements out first (`array/clear.rs`; std's `Map` drops last,
+  when its table is whole again);
 - **deep clone** (`x.clone()`): a fresh box (count 1) with a deep copy of the contents; shared
   substructures are duplicated (`structuredClone` keeps the aliasing within the copy);
 - **move**: copies the pointer.
