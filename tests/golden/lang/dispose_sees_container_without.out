@@ -1,0 +1,125 @@
+dispose looks at it
+len0 a,|aabbcc|abc|abc|o|abc 0 3 3 3,b,|aabbcc|abc|abc|o|abc 0 3 3 3,c,|aabbcc|abc|abc|o|abc 0 3 3 3 |aabbcc|abc|abc|o|abc 0 3 3 3
+len1 b,a|aabbcc|abc|abc|o|abc 1 3 3 3,c,a|aabbcc|abc|abc|o|abc 1 3 3 3 a|aabbcc|abc|abc|o|abc 1 3 3 3
+pop c,ab|aabbcc|abc|abc|o|abc 2 3 3 3 ab|aabbcc|abc|abc|o|abc 2 3 3 3
+shift a,bc|aabbcc|abc|abc|o|abc 2 3 3 3 bc|aabbcc|abc|abc|o|abc 2 3 3 3
+splice a,c|aabbcc|abc|abc|o|abc 1 3 3 3,b,c|aabbcc|abc|abc|o|abc 1 3 3 3 c|aabbcc|abc|abc|o|abc 1 3 3 3
+splicein b,anc|aabbcc|abc|abc|o|abc 3 3 3 3 anc|aabbcc|abc|abc|o|abc 3 3 3 3
+fill a,fbc|aabbcc|abc|abc|o|abc 3 3 3 3,b,ffc|aabbcc|abc|abc|o|abc 3 3 3 3,c,fff|aabbcc|abc|abc|o|abc 3 3 3 3 fff|aabbcc|abc|abc|o|abc 3 3 3 3
+elem b,aec|aabbcc|abc|abc|o|abc 3 3 3 3 aec|aabbcc|abc|abc|o|abc 3 3 3 3
+newarr a,|aabbcc|abc|abc|o|abc 0 3 3 3,b,|aabbcc|abc|abc|o|abc 0 3 3 3,c,|aabbcc|abc|abc|o|abc 0 3 3 3 |aabbcc|abc|abc|o|abc 0 3 3 3
+mclear a,abc||abc|abc|o|abc 3 0 3 3,b,abc||abc|abc|o|abc 3 0 3 3,c,abc||abc|abc|o|abc 3 0 3 3 abc||abc|abc|o|abc 3 0 3 3
+mdel a,abc|bbcc|abc|abc|o|abc 3 2 3 3 abc|bbcc|abc|abc|o|abc 3 2 3 3
+mdellast c,abc|aabb|abc|abc|o|abc 3 2 3 3 abc|aabb|abc|abc|o|abc 3 2 3 3
+mset b,abc|aabmcc|abc|abc|o|abc 3 3 3 3 abc|aabmcc|abc|abc|o|abc 3 3 3 3
+mnew a,abc||abc|abc|o|abc 3 0 3 3,b,abc||abc|abc|o|abc 3 0 3 3,c,abc||abc|abc|o|abc 3 0 3 3 abc||abc|abc|o|abc 3 0 3 3
+sclear a,abc|aabbcc||abc|o|abc 3 3 0 3,b,abc|aabbcc||abc|o|abc 3 3 0 3,c,abc|aabbcc||abc|o|abc 3 3 0 3 abc|aabbcc||abc|o|abc 3 3 0 3
+kclear a,abc|aabbcc|abc||o|abc 3 3 3 0,b,abc|aabbcc|abc||o|abc 3 3 3 0,c,abc|aabbcc|abc||o|abc 3 3 3 0 abc|aabbcc|abc||o|abc 3 3 3 0
+kdel a,abc|aabbcc|abc||o|abc 3 3 3 0,b,abc|aabbcc|abc||o|abc 3 3 3 0,c,abc|aabbcc|abc||o|abc 3 3 3 0 abc|aabbcc|abc||o|abc 3 3 3 0
+mdelall a,abc|bbcc|abc|abc|o|abc 3 2 3 3,b,abc|cc|abc|abc|o|abc 3 1 3 3,c,abc||abc|abc|o|abc 3 0 3 3 abc||abc|abc|o|abc 3 0 3 3
+one o,abc|aabbcc|abc|abc|-|abc 3 3 3 3 abc|aabbcc|abc|abc|-|abc 3 3 3 3
+one2 o,abc|aabbcc|abc|abc|p|abc 3 3 3 3 abc|aabbcc|abc|abc|p|abc 3 3 3 3
+rdel a,abc|aabbcc|abc|abc|o|bc 3 3 3 3 abc|aabbcc|abc|abc|o|bc 3 3 3 3
+rset b,abc|aabbcc|abc|abc|o|abc 3 3 3 3 abc|aabbcc|abc|abc|o|abc 3 3 3 3
+rnew a,abc|aabbcc|abc|abc|o| 3 3 3 3,b,abc|aabbcc|abc|abc|o| 3 3 3 3,c,abc|aabbcc|abc|abc|o| 3 3 3 3 abc|aabbcc|abc|abc|o| 3 3 3 3
+filt a,b|aabbcc|abc|abc|o|abc 1 3 3 3,c,b|aabbcc|abc|abc|o|abc 1 3 3 3 b|aabbcc|abc|abc|o|abc 1 3 3 3
+dispose empties everything
+len0 a,a,a,a,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0 ||||o|abc 0 0 0 0
+len1 b,a,a,a,a,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0 ||||o|abc 0 0 0 0
+pop c,a,a,a,a,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0 ||||o|abc 0 0 0 0
+shift a,b,a,a,a,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0 ||||o|abc 0 0 0 0
+splice a,c,a,a,a,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0 ||||o|abc 0 0 0 0
+splicein b,a,a,a,a,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,n,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0 ||||o|abc 0 0 0 0
+fill a,b,a,a,a,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,f,||||o|abc 0 0 0 0 ||||o|abc 0 0 0 0
+elem b,a,a,a,a,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,e,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0 ||||o|abc 0 0 0 0
+newarr a,a,a,a,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0 ||||o|abc 0 0 0 0
+mclear a,a,a,a,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0 ||||o|abc 0 0 0 0
+mdel a,a,b,a,a,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0 ||||o|abc 0 0 0 0
+mdellast c,a,a,a,a,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0 ||||o|abc 0 0 0 0
+mset b,a,a,a,a,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,m,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0 ||||o|abc 0 0 0 0
+mnew a,a,a,a,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0 ||||o|abc 0 0 0 0
+sclear a,a,a,a,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0 ||||o|abc 0 0 0 0
+kclear a,a,a,a,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0 ||||o|abc 0 0 0 0
+kdel a,a,a,a,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0 ||||o|abc 0 0 0 0
+mdelall a,a,b,a,a,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0 ||||o|abc 0 0 0 0
+one o,a,a,a,a,||||-|abc 0 0 0 0,b,||||-|abc 0 0 0 0,c,||||-|abc 0 0 0 0,||||-|abc 0 0 0 0,b,||||-|abc 0 0 0 0,c,||||-|abc 0 0 0 0,||||-|abc 0 0 0 0,b,||||-|abc 0 0 0 0,c,||||-|abc 0 0 0 0,||||-|abc 0 0 0 0,b,||||-|abc 0 0 0 0,c,||||-|abc 0 0 0 0,||||-|abc 0 0 0 0 ||||-|abc 0 0 0 0
+one2 o,a,a,a,a,||||p|abc 0 0 0 0,b,||||p|abc 0 0 0 0,c,||||p|abc 0 0 0 0,||||p|abc 0 0 0 0,b,||||p|abc 0 0 0 0,c,||||p|abc 0 0 0 0,||||p|abc 0 0 0 0,b,||||p|abc 0 0 0 0,c,||||p|abc 0 0 0 0,||||p|abc 0 0 0 0,b,||||p|abc 0 0 0 0,c,||||p|abc 0 0 0 0,||||p|abc 0 0 0 0 ||||p|abc 0 0 0 0
+rdel a,a,a,a,a,||||o|bc 0 0 0 0,b,||||o|bc 0 0 0 0,c,||||o|bc 0 0 0 0,||||o|bc 0 0 0 0,b,||||o|bc 0 0 0 0,c,||||o|bc 0 0 0 0,||||o|bc 0 0 0 0,b,||||o|bc 0 0 0 0,c,||||o|bc 0 0 0 0,||||o|bc 0 0 0 0,b,||||o|bc 0 0 0 0,c,||||o|bc 0 0 0 0,||||o|bc 0 0 0 0 ||||o|bc 0 0 0 0
+rset b,a,a,a,a,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0 ||||o|abc 0 0 0 0
+rnew a,a,a,a,a,||||o| 0 0 0 0,b,||||o| 0 0 0 0,c,||||o| 0 0 0 0,||||o| 0 0 0 0,b,||||o| 0 0 0 0,c,||||o| 0 0 0 0,||||o| 0 0 0 0,b,||||o| 0 0 0 0,c,||||o| 0 0 0 0,||||o| 0 0 0 0,b,||||o| 0 0 0 0,c,||||o| 0 0 0 0,||||o| 0 0 0 0,b,||||o| 0 0 0 0,c,||||o| 0 0 0 0 ||||o| 0 0 0 0
+filt a,a,a,a,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0,||||o|abc 0 0 0 0,b,||||o|abc 0 0 0 0,c,||||o|abc 0 0 0 0 ||||o|abc 0 0 0 0
+dispose takes itself out
+len0 a,a,|bbcc|abc|abc|o|abc 0 2 3 3,|bbcc|abc|abc|o|abc 0 2 3 3,b,b,|cc|abc|abc|o|abc 0 1 3 3,|cc|abc|abc|o|abc 0 1 3 3,c,c,||abc|abc|o|abc 0 0 3 3,||abc|abc|o|abc 0 0 3 3 ||abc|abc|o|abc 0 0 3 3
+len1 b,b,a|aacc|abc|abc|o|abc 1 2 3 3,a|aacc|abc|abc|o|abc 1 2 3 3,c,c,a|aa|abc|abc|o|abc 1 1 3 3,a|aa|abc|abc|o|abc 1 1 3 3 a|aa|abc|abc|o|abc 1 1 3 3
+pop c,c,ab|aabb|abc|abc|o|abc 2 2 3 3,ab|aabb|abc|abc|o|abc 2 2 3 3 ab|aabb|abc|abc|o|abc 2 2 3 3
+shift a,a,bc|bbcc|abc|abc|o|abc 2 2 3 3,bc|bbcc|abc|abc|o|abc 2 2 3 3 bc|bbcc|abc|abc|o|abc 2 2 3 3
+splice a,a,c|bbcc|abc|abc|o|abc 1 2 3 3,c|bbcc|abc|abc|o|abc 1 2 3 3,b,b,c|cc|abc|abc|o|abc 1 1 3 3,c|cc|abc|abc|o|abc 1 1 3 3 c|cc|abc|abc|o|abc 1 1 3 3
+splicein b,b,anc|aacc|abc|abc|o|abc 3 2 3 3,anc|aacc|abc|abc|o|abc 3 2 3 3 anc|aacc|abc|abc|o|abc 3 2 3 3
+fill a,a,fbc|bbcc|abc|abc|o|abc 3 2 3 3,fbc|bbcc|abc|abc|o|abc 3 2 3 3,b,b,ffc|cc|abc|abc|o|abc 3 1 3 3,ffc|cc|abc|abc|o|abc 3 1 3 3,c,c,fff||abc|abc|o|abc 3 0 3 3,fff||abc|abc|o|abc 3 0 3 3 fff||abc|abc|o|abc 3 0 3 3
+elem b,b,aec|aacc|abc|abc|o|abc 3 2 3 3,aec|aacc|abc|abc|o|abc 3 2 3 3 aec|aacc|abc|abc|o|abc 3 2 3 3
+newarr a,a,|bbcc|abc|abc|o|abc 0 2 3 3,|bbcc|abc|abc|o|abc 0 2 3 3,b,b,|cc|abc|abc|o|abc 0 1 3 3,|cc|abc|abc|o|abc 0 1 3 3,c,c,||abc|abc|o|abc 0 0 3 3,||abc|abc|o|abc 0 0 3 3 ||abc|abc|o|abc 0 0 3 3
+mclear a,abc||abc|abc|o|abc 3 0 3 3,b,abc||abc|abc|o|abc 3 0 3 3,c,abc||abc|abc|o|abc 3 0 3 3 abc||abc|abc|o|abc 3 0 3 3
+mdel a,abc|bbcc|abc|abc|o|abc 3 2 3 3 abc|bbcc|abc|abc|o|abc 3 2 3 3
+mdellast c,abc|aabb|abc|abc|o|abc 3 2 3 3 abc|aabb|abc|abc|o|abc 3 2 3 3
+mset b,m,abc|aacc|abc|abc|o|abc 3 2 3 3,abc|aacc|abc|abc|o|abc 3 2 3 3 abc|aacc|abc|abc|o|abc 3 2 3 3
+mnew a,abc||abc|abc|o|abc 3 0 3 3,b,abc||abc|abc|o|abc 3 0 3 3,c,abc||abc|abc|o|abc 3 0 3 3 abc||abc|abc|o|abc 3 0 3 3
+sclear a,a,abc|bbcc||abc|o|abc 3 2 0 3,abc|bbcc||abc|o|abc 3 2 0 3,b,b,abc|cc||abc|o|abc 3 1 0 3,abc|cc||abc|o|abc 3 1 0 3,c,c,abc|||abc|o|abc 3 0 0 3,abc|||abc|o|abc 3 0 0 3 abc|||abc|o|abc 3 0 0 3
+kclear a,a,abc|bbcc|abc||o|abc 3 2 3 0,abc|bbcc|abc||o|abc 3 2 3 0,b,b,abc|cc|abc||o|abc 3 1 3 0,abc|cc|abc||o|abc 3 1 3 0,c,c,abc||abc||o|abc 3 0 3 0,abc||abc||o|abc 3 0 3 0 abc||abc||o|abc 3 0 3 0
+kdel a,a,abc|bbcc|abc||o|abc 3 2 3 0,abc|bbcc|abc||o|abc 3 2 3 0,b,b,abc|cc|abc||o|abc 3 1 3 0,abc|cc|abc||o|abc 3 1 3 0,c,c,abc||abc||o|abc 3 0 3 0,abc||abc||o|abc 3 0 3 0 abc||abc||o|abc 3 0 3 0
+mdelall a,abc|bbcc|abc|abc|o|abc 3 2 3 3,b,abc|cc|abc|abc|o|abc 3 1 3 3,c,abc||abc|abc|o|abc 3 0 3 3 abc||abc|abc|o|abc 3 0 3 3
+one o,abc|aabbcc|abc|abc|-|abc 3 3 3 3 abc|aabbcc|abc|abc|-|abc 3 3 3 3
+one2 o,abc|aabbcc|abc|abc|p|abc 3 3 3 3 abc|aabbcc|abc|abc|p|abc 3 3 3 3
+rdel a,a,abc|bbcc|abc|abc|o|bc 3 2 3 3,abc|bbcc|abc|abc|o|bc 3 2 3 3 abc|bbcc|abc|abc|o|bc 3 2 3 3
+rset b,b,abc|aacc|abc|abc|o|abc 3 2 3 3,abc|aacc|abc|abc|o|abc 3 2 3 3 abc|aacc|abc|abc|o|abc 3 2 3 3
+rnew a,a,abc|bbcc|abc|abc|o| 3 2 3 3,abc|bbcc|abc|abc|o| 3 2 3 3,b,b,abc|cc|abc|abc|o| 3 1 3 3,abc|cc|abc|abc|o| 3 1 3 3,c,c,abc||abc|abc|o| 3 0 3 3,abc||abc|abc|o| 3 0 3 3 abc||abc|abc|o| 3 0 3 3
+filt a,a,b|bbcc|abc|abc|o|abc 1 2 3 3,b|bbcc|abc|abc|o|abc 1 2 3 3,c,c,b|bb|abc|abc|o|abc 1 1 3 3,b|bb|abc|abc|o|abc 1 1 3 3 b|bb|abc|abc|o|abc 1 1 3 3
+dispose adds others
+len0 a,b,c x|aabbccxy|abcz|abcw|o|abc 1 4 4 4
+len1 b,c ax|aabbccxy|abcz|abcw|o|abc 2 4 4 4
+pop c abx|aabbccxy|abcz|abcw|o|abc 3 4 4 4
+shift a bcx|aabbccxy|abcz|abcw|o|abc 3 4 4 4
+splice a,b cx|aabbccxy|abcz|abcw|o|abc 2 4 4 4
+splicein b ancx|aabbccxy|abcz|abcw|o|abc 4 4 4 4
+fill a,b,c fffx|aabbccxy|abcz|abcw|o|abc 4 4 4 4
+elem b aecx|aabbccxy|abcz|abcw|o|abc 4 4 4 4
+newarr a,b,c x|aabbccxy|abcz|abcw|o|abc 1 4 4 4
+mclear a,b,c abcx|xy|abcz|abcw|o|abc 4 1 4 4
+mdel a abcx|bbccxy|abcz|abcw|o|abc 4 3 4 4
+mdellast c abcx|aabbxy|abcz|abcw|o|abc 4 3 4 4
+mset b abcx|aabmccxy|abcz|abcw|o|abc 4 4 4 4
+mnew a,b,c abcx|xy|abcz|abcw|o|abc 4 1 4 4
+sclear a,b,c abcx|aabbccxy|z|abcw|o|abc 4 4 1 4
+kclear a,b,c abcx|aabbccxy|abcz|w|o|abc 4 4 4 1
+kdel a,b,c abcx|aabbccxy|abcz|w|o|abc 4 4 4 1
+mdelall a,b,c abcx|xy|abcz|abcw|o|abc 4 1 4 4
+one o abcx|aabbccxy|abcz|abcw|-|abc 4 4 4 4
+one2 o abcx|aabbccxy|abcz|abcw|p|abc 4 4 4 4
+rdel a abcx|aabbccxy|abcz|abcw|o|bc 4 4 4 4
+rset b abcx|aabbccxy|abcz|abcw|o|abc 4 4 4 4
+rnew a,b,c abcx|aabbccxy|abcz|abcw|o| 4 4 4 4
+filt a,c bx|aabbccxy|abcz|abcw|o|abc 2 4 4 4
+dispose replaces the containers
+len0 a,a,b,c,a,b,c,a,b,c,b,c ||||o|abc 0 0 0 0
+len1 b,a,b,c,a,b,c,a,b,c,c,a ||||o|abc 0 0 0 0
+pop c,a,b,a,b,c,a,b,c,a,b,c ||||o|abc 0 0 0 0
+shift a,a,b,c,a,b,c,a,b,c,b,c ||||o|abc 0 0 0 0
+splice a,a,b,c,a,b,c,a,b,c,b,c ||||o|abc 0 0 0 0
+splicein b,a,b,c,a,b,c,a,b,c,a,n,c ||||o|abc 0 0 0 0
+fill a,a,b,c,a,b,c,a,b,c,b,c,f ||||o|abc 0 0 0 0
+elem b,a,b,c,a,b,c,a,b,c,a,e,c ||||o|abc 0 0 0 0
+newarr a,a,b,c,a,b,c,a,b,c,b,c ||||o|abc 0 0 0 0
+mclear a,a,b,c,a,b,c,a,b,c,b,c ||||o|abc 0 0 0 0
+mdel a,a,b,c,a,b,c,a,b,c,b,c ||||o|abc 0 0 0 0
+mdellast c,a,b,c,a,b,c,a,b,c,a,b ||||o|abc 0 0 0 0
+mset b,a,b,c,a,b,c,a,b,c,a,m,c ||||o|abc 0 0 0 0
+mnew a,a,b,c,a,b,c,a,b,c,b,c ||||o|abc 0 0 0 0
+sclear a,a,b,c,a,b,c,a,b,c,b,c ||||o|abc 0 0 0 0
+kclear a,a,b,c,a,b,c,a,b,c,b,c ||||o|abc 0 0 0 0
+kdel a,a,b,c,a,b,c,a,b,c,b,c ||||o|abc 0 0 0 0
+mdelall a,a,b,c,a,b,c,a,b,c,b,c ||||o|abc 0 0 0 0
+one o,a,b,c,a,b,c,a,b,c,a,b,c ||||-|abc 0 0 0 0
+one2 o,a,b,c,a,b,c,a,b,c,a,b,c ||||p|abc 0 0 0 0
+rdel a,a,b,c,a,b,c,a,b,c,a,b,c ||||o|bc 0 0 0 0
+rset b,a,b,c,a,b,c,a,b,c,a,b,c ||||o|abc 0 0 0 0
+rnew a,a,b,c,a,b,c,a,b,c,a,b,c,b,c ||||o| 0 0 0 0
+filt a,a,b,c,a,b,c,a,b,c,b,c ||||o|abc 0 0 0 0

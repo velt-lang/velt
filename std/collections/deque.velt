@@ -9,7 +9,14 @@
 // cloned or copied. A `T` holding `null` (`Deque<i64 | null>`) keeps its `null` apart from an
 // empty slot; a `T` holding `undefined` is a compile error (it could not be told from one).
 
-import { arraySwap, arrayWithCapacity, holdsNull, nullAs } from "velt/lang/intrinsics";
+import {
+  arraySwap,
+  arrayTruncate,
+  arrayWithCapacity,
+  holdsNull,
+  needsDrop,
+  nullAs,
+} from "velt/lang/intrinsics";
 
 // First ring capacity once a deque receives its first element.
 const INITIAL_CAPACITY: usize = 8;
@@ -112,11 +119,17 @@ export class Deque<T> {
 
   /** Removes every element (keeps the buffer). */
   clear() {
+    this.head = 0;
+    this.count = 0;
+    const empty: T | undefined = undefined;
+    if (needsDrop(empty)) {
+      // All at once, from a deque that is empty already: a `[Symbol.dispose]` may look at it.
+      arrayTruncate(this.slots, 0);
+      return;
+    }
     for (let i: usize = 0; i < this.slots.length; i++) {
       this.slots[i] = undefined;
     }
-    this.head = 0;
-    this.count = 0;
   }
 
   /** Clones of the elements, front to back. */

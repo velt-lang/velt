@@ -669,6 +669,7 @@ fn effect_of(i: Intrinsic) -> Option<String> {
         | I::ArraySwap
         | I::ArrayRemove
         | I::ArrayTruncate
+        | I::ArrayClearPair
         | I::Hash
         | I::KeyEq
         | I::KeyOf

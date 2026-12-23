@@ -38,6 +38,7 @@ export {
 export {
   arrayByteLength,
   arrayBytesWritten,
+  arrayClearPair,
   arrayCopyBytes,
   arrayDataAddress,
   arrayMove,

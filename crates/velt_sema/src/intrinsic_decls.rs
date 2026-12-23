@@ -49,6 +49,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("stdUsed", Op(I::StdUsed)),
     // array.velt
     ("arrayByteLength", Op(I::ArrayByteLength)),
+    ("arrayClearPair", Op(I::ArrayClearPair)),
     ("arrayCopyBytes", Op(I::ArrayCopyBytes)),
     ("arrayDataAddress", Op(I::ArrayDataAddress)),
     ("arrayReadAddress", Op(I::ArrayReadAddress)),

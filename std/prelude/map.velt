@@ -234,14 +234,15 @@ export class Map<K, V> implements ReadonlySetLike<K> {
       // Newest entry: pop it instead of leaving a tombstone. The next entry takes its position
       // with a new sequence number.
       const next = mapNextSeq(this);
-      this.entryKeys.pop();
-      this.entryValues.pop();
+      // Dropped at the end, when the map is whole again: a `[Symbol.dispose]` may look at it.
+      const oldKey = this.entryKeys.pop();
+      const oldValue = this.entryValues.pop();
       mapSeqTail(this, e, next);
       this.renumbers++;
       return true;
     }
-    this.entryValues[e] = null;
     this.dead++;
+    this.entryValues[e] = null;
     if (this.dead > COMPACT_MIN_DEAD && this.dead > this._size) {
       // Compacting renumbers every slot, so shrink an index that has become mostly empty
       // first: that keeps repeated compactions of a draining map proportional to its size.
@@ -261,9 +262,9 @@ export class Map<K, V> implements ReadonlySetLike<K> {
   /** Removes all entries. */
   clear() {
     this.edits++;
-    mapDropEntries(this);
     this.slots = [];
     this.shift = 64;
+    mapDropEntries(this);
   }
 
   /**

@@ -1,0 +1,204 @@
+// check: no leaks
+// A `[Symbol.dispose]` run as a container drops an element finds the container without it, and may
+// read or change the container (#5714): each way of dropping one (`length`, `splice`, `fill`,
+// `clear`, `delete`, an element, entry or field replaced), with a dispose that looks at every
+// container, empties them all, takes itself out, adds to them or replaces them.
+let log: string[] = [];
+
+class Reg {
+  items: Item[] = [];
+  map: Map<string, Item> = new Map<string, Item>();
+  set: Set<Item> = new Set<Item>();
+  keys: Map<Item, number> = new Map<Item, number>();
+  one: Item | null = null;
+  rec: Record<string, Item> = {};
+  back: ((r: Reg, i: Item) => void) | null = null;
+}
+
+class Item {
+  reg: Reg;
+  id: string;
+  constructor(reg: Reg, id: string) {
+    this.reg = reg;
+    this.id = id + " long text for the heap";
+  }
+  [Symbol.dispose](): void {
+    const r = this.reg;
+    const f = r.back;
+    log.push(this.id.slice(0, 1));
+    if (f !== null) {
+      f(r, this);
+    }
+  }
+}
+
+function look(r: Reg): string {
+  let s = "";
+  for (const i of r.items) {
+    s += i.id.slice(0, 1);
+  }
+  s += "|";
+  for (const [k, v] of r.map) {
+    s += k.slice(0, 1) + v.id.slice(0, 1);
+  }
+  s += "|";
+  for (const v of r.set) {
+    s += v.id.slice(0, 1);
+  }
+  s += "|";
+  for (const [k, v] of r.keys) {
+    s += k.id.slice(0, 1);
+  }
+  s += "|" + (r.one === null ? "-" : r.one.id.slice(0, 1)) + "|" + Object.keys(r.rec).join("");
+  return s + ` ${r.items.length} ${r.map.size} ${r.set.size} ${r.keys.size}`;
+}
+
+function fill(r: Reg): void {
+  for (const k of ["a", "b", "c"]) {
+    r.items.push(new Item(r, k));
+    r.map.set(k, new Item(r, k));
+    r.set.add(new Item(r, k));
+    r.keys.set(new Item(r, k), 1);
+    r.rec[k] = new Item(r, k);
+  }
+  r.one = new Item(r, "o");
+}
+
+function run(name: string, back: (r: Reg, i: Item) => void, act: (r: Reg) => void): void {
+  const r = new Reg();
+  fill(r);
+  r.back = back;
+  log = [];
+  act(r);
+  r.back = null;
+  console.log(name, log.join(","), look(r));
+  r.items = [];
+  r.map = new Map<string, Item>();
+  r.set = new Set<Item>();
+  r.keys = new Map<Item, number>();
+  r.one = null;
+  r.rec = {};
+}
+
+const acts: Map<string, (r: Reg) => void> = new Map<string, (r: Reg) => void>();
+acts.set("len0", (r) => {
+  r.items.length = 0;
+});
+acts.set("len1", (r) => {
+  r.items.length = 1;
+});
+acts.set("pop", (r) => {
+  r.items.pop();
+});
+acts.set("shift", (r) => {
+  r.items.shift();
+});
+acts.set("splice", (r) => {
+  r.items.splice(0, 2);
+});
+acts.set("splicein", (r) => {
+  r.items.splice(1, 1, new Item(r, "n"));
+});
+acts.set("fill", (r) => {
+  const x = new Item(r, "f");
+  r.items.fill(x);
+});
+acts.set("elem", (r) => {
+  r.items[1] = new Item(r, "e");
+});
+acts.set("newarr", (r) => {
+  r.items = [];
+});
+acts.set("mclear", (r) => {
+  r.map.clear();
+});
+acts.set("mdel", (r) => {
+  r.map.delete("a");
+});
+acts.set("mdellast", (r) => {
+  r.map.delete("c");
+});
+acts.set("mset", (r) => {
+  r.map.set("b", new Item(r, "m"));
+});
+acts.set("mnew", (r) => {
+  r.map = new Map<string, Item>();
+});
+acts.set("sclear", (r) => {
+  r.set.clear();
+});
+acts.set("kclear", (r) => {
+  r.keys.clear();
+});
+acts.set("kdel", (r) => {
+  for (const k of [...r.keys.keys()]) {
+    r.keys.delete(k);
+  }
+});
+acts.set("mdelall", (r) => {
+  r.map.delete("a");
+  r.map.delete("b");
+  r.map.delete("c");
+});
+acts.set("one", (r) => {
+  r.one = null;
+});
+acts.set("one2", (r) => {
+  r.one = new Item(r, "p");
+});
+acts.set("rdel", (r) => {
+  delete r.rec["a"];
+});
+acts.set("rset", (r) => {
+  r.rec["b"] = new Item(r, "q");
+});
+acts.set("rnew", (r) => {
+  r.rec = {};
+});
+acts.set("filt", (r) => {
+  r.items = r.items.filter((i) => i.id.startsWith("b"));
+});
+
+function all(name: string, back: (r: Reg, i: Item) => void): void {
+  console.log("dispose " + name);
+  for (const [k, act] of acts) {
+    run(k, back, act);
+  }
+}
+
+all("looks at it", (r, i) => {
+  log.push(look(r));
+});
+all("empties everything", (r, i) => {
+  r.items.length = 0;
+  r.map.clear();
+  r.set.clear();
+  r.keys.clear();
+  log.push(look(r));
+});
+all("takes itself out", (r, i) => {
+  const at = r.items.indexOf(i);
+  if (at >= 0) {
+    r.items.splice(at, 1);
+  }
+  r.map.delete(i.id.slice(0, 1));
+  r.set.delete(i);
+  r.keys.delete(i);
+  log.push(look(r));
+});
+all("adds others", (r, i) => {
+  if (r.items.length < 6) {
+    r.back = null;
+    r.items.push(new Item(r, "x"));
+    r.map.set("x", new Item(r, "y"));
+    r.set.add(new Item(r, "z"));
+    r.keys.set(new Item(r, "w"), 2);
+  }
+});
+all("replaces the containers", (r, i) => {
+  r.back = null;
+  r.items = [];
+  r.map = new Map<string, Item>();
+  r.set = new Set<Item>();
+  r.keys = new Map<Item, number>();
+});

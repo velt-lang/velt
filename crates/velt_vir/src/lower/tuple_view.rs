@@ -129,6 +129,40 @@ impl Cx<'_> {
         self.drop_runs_no_code_in(t, &mut vec![])
     }
 
+    /// May a drop of a value of `t` run a `[Symbol.dispose]` of the program's, or one of the
+    /// standard library's that calls a function it holds (a `DisposableStack`'s)? Such code may
+    /// read or change the container the value is dropped from.
+    pub(super) fn drop_may_dispose(&mut self, t: TyId) -> bool {
+        if !self.needs_drop(t) {
+            return false;
+        }
+        let any = match self.program_disposes {
+            Some(any) => any,
+            None => {
+                let any = self.program_has_dispose();
+                self.program_disposes = Some(any);
+                any
+            }
+        };
+        any && !self.drop_runs_no_code(t)
+    }
+
+    /// Has the program a class or struct whose drop runs such code?
+    fn program_has_dispose(&mut self) -> bool {
+        let hir = self.hir;
+        hir.defs.iter().any(|d| {
+            let hir::Def::Adt(a) = d else { return false };
+            let Some(m) = a.dispose.filter(|_| !a.absent) else {
+                return false;
+            };
+            let std = match hir.def(m) {
+                hir::Def::Fn(f) => (self.locs.as_ref()).is_some_and(|l| l.is_std(f.span)),
+                _ => false,
+            };
+            !std || a.name.ends_with("DisposableStack")
+        })
+    }
+
     fn drop_runs_no_code_in(&mut self, t: TyId, seen: &mut Vec<TyId>) -> bool {
         let t = self.ph_rep(t);
         if !self.needs_drop(t) || seen.contains(&t) {

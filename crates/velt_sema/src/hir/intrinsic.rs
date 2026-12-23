@@ -55,6 +55,9 @@ pub enum Intrinsic {
     ArrayRemove,
     /// `(xs (modified), len: usize)` drop elements past `len`
     ArrayTruncate,
+    /// std only: `(a: A[] (modified), b: B[] (modified))` both arrays emptied, then the elements
+    /// dropped: a `[Symbol.dispose]` run by a drop finds neither of them (`Map`'s keys and values).
+    ArrayClearPair,
     /// std only: `(dst (modified), d: usize, src: borrow T[], s: usize, n: usize)` — the bits of
     /// `src[s..s + n)` written to `dst[d..d + n)` (both bounds-checked, different arrays): nothing
     /// dropped or shared, `src` keeps stale copies. A raw move for algorithms keeping each element

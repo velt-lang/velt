@@ -2,6 +2,7 @@
 // removing a slot, resizing, compacting the entries, and dropping them all.
 
 import {
+  arrayClearPair,
   arrayReserve,
   arraySwap,
   arrayTruncate,
@@ -44,6 +45,10 @@ export function mapRemoveSlot<K, V>(m: Map<K, V>, hole: usize) {
 export function mapResize<K, V>(m: Map<K, V>, capacity: usize) {
   if (m.dead > 0) {
     mapCompact(m);
+    // A `[Symbol.dispose]` of a dead key it dropped may have added entries.
+    while (m._size * 4 > capacity * 3) {
+      capacity = capacity * 2;
+    }
   }
   const slots: u64[] = arrayZeroed(capacity);
   let bits: u64 = 0;
@@ -129,8 +134,6 @@ export function mapCompact<K, V>(m: Map<K, V>) {
       shifted = true;
     }
   }
-  arrayTruncate(m.entryKeys, w);
-  arrayTruncate(m.entryValues, w);
   if (seqPos.length == 0) {
     m.seqPos = null;
     m.seqOff = null;
@@ -147,6 +150,10 @@ export function mapCompact<K, V>(m: Map<K, V>) {
       m.slots[s] = (word & ~POS_MASK) | moved[((word & POS_MASK) - 1) as usize];
     }
   }
+  // The dead keys go last, when the map is whole again: a `[Symbol.dispose]` their drop runs may
+  // read or change it. The dead values are null.
+  arrayTruncate(m.entryValues, w);
+  arrayTruncate(m.entryKeys, w);
 }
 
 /**
@@ -165,14 +172,17 @@ export function mapMarkLive<K, V>(m: Map<K, V>, moved: u64[]) {
   }
 }
 
+/**
+ * Drops all entries of `m`, whose slots are empty already. They go last: a `[Symbol.dispose]` that
+ * a key's or value's drop runs may read or change the map, and finds it empty.
+ */
 export function mapDropEntries<K, V>(m: Map<K, V>) {
   const next = mapNextSeq(m);
-  arrayTruncate(m.entryKeys, 0);
-  arrayTruncate(m.entryValues, 0);
   m._size = 0;
   m.dead = 0;
   mapSeqTail(m, 0, next);
   m.renumbers++;
+  arrayClearPair(m.entryKeys, m.entryValues);
 }
 
 /** Appends a new entry; `s` is `lookup`'s miss result for `key`. */
@@ -181,6 +191,11 @@ export function mapAppend<K, V>(m: Map<K, V>, key: K, value: V, p: u64, s: i64) 
   if ((m._size + 1) * 4 > m.slots.length * 3) {
     mapResize(m, m.slots.length == 0 ? INITIAL_SLOTS : m.slots.length * 2);
     s = m.lookup(key, p);
+    if (s >= 0) {
+      // Added meanwhile, by a `[Symbol.dispose]` of a dead key the resize dropped.
+      m.entryValues[s as usize] = value;
+      return;
+    }
   }
   if (m.entryKeys.length >= MAX_ENTRIES) {
     panic("Map: too many entries");
@@ -314,6 +329,6 @@ export function mapDeleteFresh<K, V>(m: Map<K, V>, key: K) {
   m.edits++;
   mapRemoveSlot(m, m.slotOf(hash(key) * FIB, n - 1));
   m._size--;
-  m.entryKeys.pop();
-  m.entryValues.pop();
+  const oldKey = m.entryKeys.pop();
+  const oldValue = m.entryValues.pop();
 }
