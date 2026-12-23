@@ -184,6 +184,7 @@ mod hooks;
 mod host;
 mod impl_lookup;
 mod index_order;
+mod intrinsic_parts;
 mod intrinsics;
 mod job;
 mod js_string;
