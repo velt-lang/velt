@@ -140,6 +140,8 @@ fn c_type(a: &AdtInfo) -> bool {
 #[derive(Clone, Debug)]
 struct Sig {
     closure: bool,
+    /// Its first param is `this`.
+    this: bool,
     captures: usize,
     params: Vec<LocalId>,
 }
@@ -148,6 +150,7 @@ fn sig(cx: &Ctx, d: DefId) -> Option<Sig> {
     match &cx.defs[d.0 as usize] {
         Some(Def::Fn(f)) => Some(Sig {
             closure: cx.fn_info(d).kind == FnKind::Closure,
+            this: f.self_ty.is_some(),
             captures: f.captures.len(),
             params: f.params.iter().map(|p| p.local).collect(),
         }),
@@ -255,6 +258,14 @@ impl Ctx<'_> {
         }
     }
 
+    /// Is `d` a function with a body and no `this`?
+    pub(crate) fn takes_no_this(&self, d: DefId) -> bool {
+        match self.kept_code(d) {
+            Some(k) => k.sig.as_ref().is_some_and(|s| !s.this),
+            None => matches!(&self.defs[d.0 as usize], Some(Def::Fn(f)) if f.self_ty.is_none()),
+        }
+    }
+
     /// The locals of the params of function `d`, and how many of them, the first, are captures;
     /// none for another definition.
     pub(crate) fn param_locals(&self, d: DefId) -> (Cow<'_, [LocalId]>, usize) {
@@ -283,7 +294,7 @@ impl Ctx<'_> {
 
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
 super::codec::structs! {
-    Sig { closure, captures, params, }
+    Sig { closure, this, captures, params, }
     Head { owner, generator, }
     Seed { helper, gates, }
 }

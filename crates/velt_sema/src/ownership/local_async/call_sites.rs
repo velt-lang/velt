@@ -300,10 +300,10 @@ pub(super) fn forward(cx: &Ctx, g: &Graph) -> Forward {
 /// (dispatch, an interface), a closure or a function used as a value (calls through function
 /// values), nor a function nothing calls (`main`, what the host calls).
 fn results_followed(cx: &Ctx, g: &Graph, d: DefId) -> bool {
-    let free = matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if f.self_ty.is_none());
-    free && !g.parent.contains_key(&d)
+    !g.parent.contains_key(&d)
         && !g.held.referenced.contains(&d)
         && g.held.direct.get(&d).copied().unwrap_or(false)
+        && cx.takes_no_this(d)
 }
 
 /// The graph's edges forward ([`forward`]), and the nodes whose values reach a sink directly.

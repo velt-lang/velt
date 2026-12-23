@@ -146,13 +146,14 @@ fn mark_forced(cx: &Ctx, g: &mut Graph) {
     let fwd = super::super::call_sites::forward(cx, g);
     for (n, node) in g.nodes.iter().enumerate() {
         let Node::Lit(c) = *node else { continue };
-        let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
+        let (params, captures) = cx.param_locals(c);
+        if params.len() == captures {
             continue;
-        };
+        }
         let wired = super::super::call_sites::held_in_locals(g, &fwd, n)
             .is_some_and(|seen| seen.iter().all(|&m| !unwired_callee(g, m)));
-        for p in f.params.iter().skip(f.captures.len()) {
-            if let Some(&i) = g.ids.get(&Node::Local(c, p.local)) {
+        for &p in params.iter().skip(captures) {
+            if let Some(&i) = g.ids.get(&Node::Local(c, p)) {
                 g.forced[i] = !wired;
             }
         }
