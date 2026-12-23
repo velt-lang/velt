@@ -217,6 +217,7 @@ impl Cx<'_> {
     fn bits(&mut self, t: TyId) -> u32 {
         let answers = [
             self.needs_drop(t),
+            self.tracked(t),
             self.has_null_niche(t),
             self.is_class(t),
             self.boxed(t),

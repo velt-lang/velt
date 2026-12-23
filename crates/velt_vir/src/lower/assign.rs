@@ -77,7 +77,7 @@ impl FnLower<'_, '_> {
         self.unset_exempt = Some(place.span);
         let p = self.place_expr_with(place, &mut pre);
         self.held_targets.truncate(held);
-        let v = match self.cx.needs_drop(ty) {
+        let v = match self.cx.tracked(ty) {
             true => self.detach(v, place.ty),
             false => v,
         };
@@ -126,7 +126,7 @@ impl FnLower<'_, '_> {
             Some(i) => i,
             None => self.expr(index),
         };
-        let v = match self.cx.needs_drop(ty) {
+        let v = match self.cx.tracked(ty) {
             true => self.detach(v, place.ty),
             false => v,
         };
@@ -243,7 +243,7 @@ impl FnLower<'_, '_> {
     /// Before the old value of a droppable place is dropped, copy a new value that is still a
     /// reference into memory (e.g. a field moved out of the old value) into its own temporary.
     pub(super) fn detach(&mut self, v: Operand, ty: TyId) -> Operand {
-        if !self.needs_drop(ty) {
+        if !self.tracked(ty) {
             return v;
         }
         match v {
