@@ -1,0 +1,56 @@
+get x
+get a
+set x5
+get a
+has x
+has a
+descriptor x
+descriptor x
+delete x
+7
+get a
+set ok5
+get a
+has ok
+has a
+descriptor ok
+descriptor ok
+delete ok
+get no
+get a
+'set' on proxy: trap returned falsish for property 'no'
+get a
+has no
+has a
+descriptor no
+descriptor no
+'deleteProperty' on proxy: trap returned falsish for property 'no'
+undefined
+1
+written
+added
+true
+true
+true
+true
+deleted
+get Symbol(s)
+'set' on proxy: trap returned falsish for property 'Symbol(s)'
+has Symbol(s)
+descriptor Symbol(s)
+delete Symbol(s)
+get q
+set q5
+has q
+descriptor q
+delete q
+undefined
+written
+true
+true
+deleted
+1
+written
+true
+true
+deleted

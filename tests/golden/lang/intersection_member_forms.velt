@@ -1,0 +1,122 @@
+// check: no leaks
+// Type arguments that hold a member of `P & { extra?: string }` in another form: read with several
+// type arguments of the same object, by subclasses and accessors, unions, options and maps, in
+// async functions, and written through an interface value. Expected output: Node's.
+function read<P, S>(props: P & { extra?: S }): S | undefined {
+  return props.extra;
+}
+
+type A = { extra: "x" };
+console.log(
+  read<A, string>({ extra: "x" }),
+  read<A, string | number>({ extra: "x" }),
+  read<A, "x" | "y">({ extra: "x" }),
+  read<A, "x">({ extra: "x" }),
+);
+const f: string | undefined = read<A, string>({ extra: "x" });
+const g: string | number | undefined = read<A, string | number>({ extra: "x" });
+console.log(f?.length, typeof g);
+
+class C {
+  extra = "c";
+}
+
+class D extends C {
+  extra = "d";
+}
+
+class E2 {
+  get extra(): string {
+    return "acc";
+  }
+}
+
+class E3 {
+  private hidden = 1;
+  get extra(): string {
+    return "acc" + this.hidden;
+  }
+}
+
+function text<P>(props: P & { extra?: string }): string | undefined {
+  return props.extra;
+}
+
+const cs: C[] = [new C(), new D()];
+for (const c of cs) {
+  console.log(text<C>(c));
+}
+console.log(text<E2>(new E2()));
+console.log(text<E3>(new E3()));
+type U = { k: "a"; extra: number } | { k: "b"; extra: string } | { k: "c"; extra: boolean };
+
+function r<P>(x: P & { extra: number | string | boolean }): number | string | boolean {
+  return x.extra;
+}
+
+console.log(
+  r<U>({ k: "a", extra: 1 }),
+  r<U>({ k: "b", extra: "s" }),
+  r<U>({ k: "c", extra: true }),
+);
+type V = { t: "x"; items: number[] } | { t: "y"; items: number[]; z?: string };
+
+function i<P>(x: P & { items: number[] }): number {
+  x.items.push(9);
+  return x.items.length;
+}
+
+const v: V = { t: "y", items: [1] };
+console.log(i<V>(v), v.items);
+
+function u<P>(x: (P & { extra?: string }) | null): string {
+  return x?.extra ?? "nil";
+}
+
+console.log(u<{ s: number }>(null), u<{ s: number }>({ s: 1, extra: "q" }));
+
+function m<P>(m: Map<string, P & { extra?: string }>): string {
+  return m.get("a")?.extra ?? "nil";
+}
+
+console.log(m<{ s: number }>(new Map([["a", { s: 1, extra: "mm" }]])), m<{ s: number }>(new Map()));
+
+interface M {
+  extra: string;
+  n: number;
+  area(): number;
+}
+
+function set<P>(props: P & { n: number }): number {
+  props.n = 5;
+  return props.n;
+}
+
+const shape: M = {
+  extra: "m",
+  n: 1,
+  area() {
+    return this.n;
+  },
+};
+console.log(set<M>(shape), shape.n, shape.area());
+
+async function run<P>(
+  props: P & { load?: () => Promise<string>; extra?: string },
+): Promise<string> {
+  const a = await (props.load?.() ?? Promise.resolve("none"));
+  await Promise.resolve();
+  const f = () => props.extra;
+  return a + (f() ?? "-") + (props.extra ?? "+");
+}
+
+async function main() {
+  console.log(await run<{ s: number }>({ s: 1, load: async () => "L", extra: "E" }));
+  console.log(await run<{ s: number }>({ s: 1 }));
+  console.log(await run<{ extra: string }>({ extra: "R" }));
+  console.log(await run<{ extra: "q" | "r" }>({ extra: "q" }));
+  const rs = await Promise.all([1, 2].map((i) => run<{ i: number }>({ i, extra: `x${i}` })));
+  console.log(rs);
+}
+
+main();
