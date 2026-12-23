@@ -44,6 +44,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             throws: None,
             div_zero_bbs: vec![],
             ref_bindings: FxHashSet::default(),
+            held_fns: FxHashMap::default(),
             frozen: FxHashSet::default(),
             frozen_args: false,
             proj_hold: None,
