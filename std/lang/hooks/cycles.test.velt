@@ -20,9 +20,9 @@ import {
   SLOT,
   S_OBJ,
   S_SET,
-  TS_NEW,
   TS_THRESHOLD,
   dropSet,
+  joins,
   newSet,
   ownSet,
   trackedCount,
@@ -357,14 +357,14 @@ describe("the cycle collector", () => {
       cycleSafepoint();
     }
     expect(cycleCollections() - runs).toBe(0);
-    expect(ld(set + TS_NEW) < th).toBe(true);
+    expect(joins(set) < th).toBe(true);
   });
 
   it("sets the threshold to twice what a collection left, at least the first one", () => {
     setUp();
     cycleCollect();
     const set = ownSet();
-    expect(ld(set + TS_NEW)).toBe(0);
+    expect(joins(set)).toBe(0);
     const th = ld(set + TS_THRESHOLD);
     const kept: usize[] = [];
     for (let i: usize = 0; i < th; i++) {
@@ -375,9 +375,9 @@ describe("the cycle collector", () => {
     }
     const left = trackedCount(set);
     // The last join reached the threshold: the next safe point's collection left every object.
-    expect(ld(set + TS_NEW)).toBe(th);
+    expect(joins(set)).toBe(th);
     cycleSafepoint();
-    expect(ld(set + TS_NEW)).toBe(0);
+    expect(joins(set)).toBe(0);
     expect(ld(set + TS_THRESHOLD)).toBe(left * 2);
     for (const o of kept) {
       release(o);
@@ -443,7 +443,7 @@ describe("the cycle collector", () => {
     const x = newObj(y, 0, 0);
     const set = ownSet();
     const fill: usize[] = [];
-    while (ld(set + TS_NEW) + 1 < ld(set + TS_THRESHOLD)) {
+    while (joins(set) + 1 < ld(set + TS_THRESHOLD)) {
       const o = newObj(0, 0, 0);
       retain(o);
       release(o);

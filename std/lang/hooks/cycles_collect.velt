@@ -175,7 +175,7 @@ function run(set: usize, compacted: usize): usize {
   const left = held - freed;
   st(set + ts.TS_THRESHOLD, left * 2 > ts.FIRST_THRESHOLD ? left * 2 : ts.FIRST_THRESHOLD);
   st(set + ts.TS_LEFT, left);
-  st(set + ts.TS_NEW, 0);
+  ts.setJoins(set, 0);
   st(set + ts.TS_BUSY, 0);
   return freed;
 }

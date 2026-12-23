@@ -35,6 +35,8 @@ const SLOT_SHIFT: u32 = 35;
 const TRACKED_COUNT: i128 = (1 << SLOT_SHIFT) - 1;
 /// A slot's bytes, as a shift.
 const SLOT_BYTES: i128 = 5;
+/// The low bits of a slot's number that are its index in its segment.
+const SEGMENT_BITS: u32 = 15;
 
 /// The `LOCAL` bit of a lock-set object's count word (std's read_mode.velt), and its count
 /// without it.
@@ -310,10 +312,11 @@ impl FnLower<'_, '_> {
     pub(super) fn unique_of(&mut self, p: Operand, ty: TyId) -> Operand {
         if !self.cx.lock_counted(ty) {
             let c = Operand::Copy(self.count_place(p));
-            let c = match self.cx.tracked_class(ty) {
-                true => self.tracked_count(c),
-                false => c,
-            };
+            if self.cx.tracked_class(ty) {
+                let less = Rvalue::Binary(BinOp::Sub, c, cint(1, Ty::U64));
+                let less = self.rvalue_temp(Ty::U64, less);
+                return self.tracked_zero(less);
+            }
             let one = Rvalue::Binary(BinOp::Eq, c, cint(1, Ty::U64));
             return self.rvalue_temp(Ty::Bool, one);
         }
@@ -560,6 +563,14 @@ impl FnLower<'_, '_> {
         self.rvalue_temp(Ty::U64, k)
     }
 
+    /// Whether the count in the count word `c` of a tracked object is 0: asked of the word less 1
+    /// (a count is never 0), which is one shift where a comparison with 1 needs the mask first.
+    fn tracked_zero(&mut self, c: Operand) -> Operand {
+        let k = self.tracked_count(c);
+        let zero = Rvalue::Binary(BinOp::Eq, k, cint(0, Ty::U64));
+        self.rvalue_temp(Ty::Bool, zero)
+    }
+
     /// The release of a tracked cycle-capable object (#3119), `desc` its descriptor's address: a
     /// count of 1 is the last reference (`last`); any other is decremented, and an object in no
     /// tracked set (no slot number in its count word: never released while shared, or sent from
@@ -567,14 +578,12 @@ impl FnLower<'_, '_> {
     fn release_tracked(&mut self, p: Operand, desc: Operand, last: impl FnOnce(&mut Self)) {
         let c = self.count_place(p.clone());
         let n = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(c.clone())));
-        let k = self.tracked_count(n.clone());
-        let one = Rvalue::Binary(BinOp::Eq, k, cint(1, Ty::U64));
-        let one = self.rvalue_temp(Ty::Bool, one);
+        let m = Rvalue::Binary(BinOp::Sub, n.clone(), cint(1, Ty::U64));
+        let m = self.rvalue_temp(Ty::U64, m);
+        let one = self.tracked_zero(m.clone());
         let (last_bb, dec_bb, join) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(one, last_bb, dec_bb);
         self.switch_to(dec_bb);
-        let m = Rvalue::Binary(BinOp::Sub, n.clone(), cint(1, Ty::U64));
-        let m = self.rvalue_temp(Ty::U64, m);
         self.assign(c, Rvalue::Use(m));
         let none = Rvalue::Binary(BinOp::Le, n, cint(TRACKED_COUNT, Ty::U64));
         let none = self.rvalue_temp(Ty::Bool, none);
@@ -617,29 +626,32 @@ impl FnLower<'_, '_> {
         self.switch_to(done);
     }
 
-    /// The slot whose number is in the count word `word`: std's cycles_slots.velt `slotAt`. The
-    /// slots with the numbers `2^k` and up are a segment, whose address (less that of slot
-    /// `2^k` from its start) is word `k` of the table at the program's `Cx::cycle_slots_word`,
-    /// which std sets before it hands out a number, and never changes.
+    /// The slot whose number is in the count word `word`: std's cycles_slots.velt `slotAt`. Its
+    /// upper bits are its segment's index in the table at the program's `Cx::cycle_slots_word`,
+    /// which std sets before it hands out a number, and never changes; the lower ones are its
+    /// index in the segment.
     fn tracked_slot(&mut self, word: Operand) -> Operand {
-        let op = |lw: &mut Self, op, a, b| lw.rvalue_temp(Ty::U64, Rvalue::Binary(op, a, b));
-        let n = op(self, BinOp::Shr, word, cint(i128::from(SLOT_SHIFT), Ty::U64));
-        let z = self.math_op(crate::math::MathOp::Clz64, vec![n.clone()]);
-        let k = op(self, BinOp::Sub, cint(63, Ty::U64), z);
-        let k = op(self, BinOp::Shl, k, cint(3, Ty::U64));
+        let op = |lw: &mut Self, op, a, b| {
+            let r = Rvalue::Binary(op, a, cint(b, Ty::U64));
+            lw.rvalue_temp(Ty::U64, r)
+        };
+        let k = i128::from(SLOT_SHIFT + SEGMENT_BITS);
+        let k = op(self, BinOp::Shr, word.clone(), k);
+        let k = op(self, BinOp::Shl, k, 3);
+        let at = op(self, BinOp::Shr, word, i128::from(SLOT_SHIFT) - SLOT_BYTES);
+        let at = op(self, BinOp::BitAnd, at, ((1 << SEGMENT_BITS) - 1) << SLOT_BYTES);
         let table = Operand::Const(Const::Static(self.cx.cycle_slots_word()), Ty::Ptr);
         let load = AtomicCall::Load {
             bits: 64,
             order: Order::Relaxed,
         };
         let table = self.atomic_call(load, vec![table]);
-        let at = op(self, BinOp::Add, table, k);
-        let at = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(at, Ty::Ptr));
-        let at = self.operand_place(at, Ty::Ptr);
-        let seg = Rvalue::Use(Operand::Copy(proj(&at, Proj::Deref(Ty::U64))));
+        let seg = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, table, k));
+        let seg = self.rvalue_temp(Ty::Ptr, Rvalue::Cast(seg, Ty::Ptr));
+        let seg = self.operand_place(seg, Ty::Ptr);
+        let seg = Rvalue::Use(Operand::Copy(proj(&seg, Proj::Deref(Ty::U64))));
         let seg = self.rvalue_temp(Ty::U64, seg);
-        let off = op(self, BinOp::Shl, n, cint(SLOT_BYTES, Ty::U64));
-        let slot = op(self, BinOp::Add, seg, off);
+        let slot = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, seg, at));
         self.rvalue_temp(Ty::Ptr, Rvalue::Cast(slot, Ty::Ptr))
     }
 

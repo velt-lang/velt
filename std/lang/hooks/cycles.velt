@@ -38,7 +38,7 @@ import { collect, collectCompacted } from "./cycles_collect";
 import * as ts from "./cycles_roots";
 import { numberOf, setWord } from "./cycles_slots";
 import { setTable } from "./cycles_table";
-import { DUE, STATE } from "./cycles_due";
+import { STATE } from "./cycles_due";
 import { xferActive } from "./transfer";
 import { ownerSet, setTaskEnd, takeTaskSet, taskSet } from "#cycles-owner";
 
@@ -66,7 +66,7 @@ export function cycleUntrack(obj: usize): void {
 export function cycleCollectDue(): void {
   STATE.set(0);
   const set = ownerSet();
-  if (set !== 0 && ld(set + ts.TS_NEW) >= ld(set + ts.TS_THRESHOLD) && !xferActive()) {
+  if (set !== 0 && ts.joins(set) >= ld(set + ts.TS_THRESHOLD) && !xferActive()) {
     due(set);
   }
 }
@@ -83,15 +83,18 @@ export function cycleAdopt(obj: usize, desc: usize): void {
   if (xferActive()) {
     return;
   }
-  const set = ownSet();
-  if (ts.add(set, obj, desc) === 0) {
+  const set = ownerSet();
+  if (set === 0) {
+    adoptFirst(obj, desc);
     return;
   }
-  const n = ld(set + ts.TS_NEW) + 1;
-  st(set + ts.TS_NEW, n);
-  if (n >= ld(set + ts.TS_THRESHOLD)) {
-    STATE.set(STATE.get() | DUE);
-  }
+  ts.add(set, obj, desc);
+}
+
+/** `cycleAdopt` of the running owner's first object. */
+@noInline
+function adoptFirst(obj: usize, desc: usize): void {
+  ts.add(ownSet(), obj, desc);
 }
 
 /**
@@ -109,7 +112,7 @@ function due(set: usize): void {
     // Compacted just now, each object's count in its slot.
     collectCompacted(set, live);
   } else {
-    st(set + ts.TS_NEW, grown);
+    ts.setJoins(set, grown);
   }
 }
 

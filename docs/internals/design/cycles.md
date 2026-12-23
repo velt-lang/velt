@@ -334,9 +334,11 @@ slots never move except when a collection compacts the set and writes each moved
 number. The object's free empties its slot with one store, inline, without finding its owner; so
 does a transfer that moves it in place to another task, which also clears its number (the receiving
 task adopts it at its own shared release). Slots are in segments that never move
-(`cycles_slots.velt`): segment `k` has the numbers from `2^k` to `2^(k+1) - 1`, so a slot is found
-from its number with one load from a table of segments, on any thread and with no lock. A chunk a
-set gives back serves another set; the segments stay with the process. There are 2^29 numbers, and
+(`cycles_slots.velt`), 32,768 slots (1 MiB, whose pages the system gives as they are used) in each,
+so a slot is found from its number with one load from a table of segments, on any thread and with
+no lock. A join costs no more than a slot: it adds a word of its chunk to the slot's address for
+the number, and is counted only where the chunk ends or the threshold is reached (`TS_LIMIT`). A
+chunk a set gives back serves another set; the segments stay with the process. There are 2^29 numbers, and
 an object that finds none left stays in no set. Uniqueness tests and transfers compare the count
 without the number.
 

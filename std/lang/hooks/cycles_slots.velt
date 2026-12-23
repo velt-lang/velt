@@ -3,33 +3,41 @@
 // the number of its slot above them (0: in no set), so tracking takes no word of its own in the
 // object (docs/internals/design/cycles.md "Tracked sets").
 //
-// Slots are in segments that are never moved nor given back: segment `k` has the numbers `2^k` to
-// `2^(k+1) - 1`, and is allocated when the first of them is handed out. So a number's slot is one
-// load and a shift away (`slotAt`), with no lock, on whatever thread its object is, and lowering
-// does the same inline (velt_vir rc.rs `untrack`), through the program's word that holds the
-// table's address (`setWord`).
+// Slots are in segments of `SEGMENT` slots that are never moved nor given back, each allocated (a
+// zeroed block, whose pages the system gives as they are used) when its first number is handed
+// out. So a number's slot is one load from the table of segments away (`slotAt`), with no lock, on
+// whatever thread its object is, and lowering does the same inline (velt_vir rc.rs `untrack`),
+// through the program's word that holds the table's address (`setWord`).
 //
-// Sets take slots in chunks of consecutive numbers, whose first slot is the chunk's own header. A
+// Sets take slots in chunks of consecutive numbers, whose first slot is the chunk's own header:
+// it holds what makes a slot's address its number (`CH_BIAS`), so a join computes no number. A
 // chunk a set gives back is kept for the next one: this thread's pool first, then the process's
 // list. All blocks are the C library's (weak_mem.velt `alloc`), outside the leak counters.
 
 import { alloc, free, ld, ld64, lock, st, st64, unlock } from "./weak_mem";
-import { clz64 } from "velt/lang/intrinsics/bits";
 import { inline, noInline } from "velt/lang/intrinsics";
 
 /** The count's bits in a tracked object's count word (2^35 references are 256 GB of pointers). */
 const COUNT_BITS: u64 = 35;
 export const COUNT: u64 = 0x7_ffff_ffff;
+/** A slot's bytes (its words: cycles_roots.velt). */
+export const SLOT: usize = 32;
+/** From a slot's address to its number's place in a count word: `COUNT_BITS` less `SLOT`'s 5. */
+const TO_NUMBER: u64 = 30;
+
+/** A segment's slots (1 MiB of them), and the segments there can be. */
+const SEGMENT: usize = 0x8000;
+const SEGMENTS: usize = 0x4000;
 /** The slot numbers end here (29 bits): past them, an object stays in no set. */
 const NUMBERS: usize = 0x2000_0000;
 
-/** A slot's bytes (its words: cycles_roots.velt). */
-export const SLOT: usize = 32;
-
-/** A chunk's header: the next chunk (0: none), its slots' end, and its header's own number. */
+/**
+ * A chunk's header: the next chunk (0: none), its slots' end, and what added to `s * 2^TO_NUMBER`
+ * is slot `s`'s number in its place in a count word (all modulo 2^64).
+ */
 export const CH_NEXT: usize = 0;
 export const CH_END: usize = 8;
-const CH_NUM: usize = 16;
+export const CH_BIAS: usize = 16;
 /** A chunk's first slot. */
 export const CH_SLOTS: usize = 32;
 
@@ -38,13 +46,13 @@ const FIRST_CHUNK: usize = 128;
 /** Those of every later one (16 KiB). */
 const CHUNK: usize = 512;
 
-/** The process's slots: each segment's address less that of its first number, then: */
-const G_LOCK: usize = 256;
-/** The first number not handed out (0: none was). */
-const G_NEXT: usize = 264;
-/** The chunks given back, linked by `CH_NEXT`. */
-const G_FREE: usize = 272;
-const G: usize = 280;
+/** The process's slots: the segments' addresses (0: not made yet), then a lock, */
+const G_LOCK: usize = SEGMENTS * 8;
+/** the first number not handed out (0: none was), */
+const G_NEXT: usize = SEGMENTS * 8 + 8;
+/** and the chunks given back, linked by `CH_NEXT`. */
+const G_FREE: usize = SEGMENTS * 8 + 16;
+const G: usize = SEGMENTS * 8 + 24;
 
 /** The process's slots (`G_*`), made with the first chunk; 0 before. */
 const SLOTS = new Atomic<u64>(0);
@@ -66,17 +74,23 @@ export function numberOf(o: usize): usize {
   return (ld64(o - 8) >> COUNT_BITS) as usize;
 }
 
-/** Makes `n` the number in object `o`'s count word; its count stays. */
+/** Takes the slot's number out of object `o`'s count word; its count stays. */
 @inline("always")
-export function setNumber(o: usize, n: usize): void {
-  st64(o - 8, (ld64(o - 8) & COUNT) | ((n as u64) << COUNT_BITS));
+export function clearNumber(o: usize): void {
+  st64(o - 8, ld64(o - 8) & COUNT);
+}
+
+/** Puts the number of slot `s` into the count word of object `o`, which has none. */
+@inline("always")
+export function putNumber(o: usize, s: usize, bias: u64): void {
+  st64(o - 8, ld64(o - 8) + bias + ((s as u64) << TO_NUMBER));
 }
 
 /** The slot with number `n` (not 0). */
 @inline("always")
 export function slotAt(n: usize): usize {
-  const k = 63 - clz64(n as u64);
-  return (ld64(SLOTS.load("relaxed") as usize + k * 8) + (n as u64) * (SLOT as u64)) as usize;
+  const seg = ld((SLOTS.load("relaxed") as usize) + (n / SEGMENT) * 8);
+  return seg + (n & (SEGMENT - 1)) * SLOT;
 }
 
 /** Object `o`'s slot, or 0 in no set. */
@@ -84,12 +98,6 @@ export function slotAt(n: usize): usize {
 export function slotOfObject(o: usize): usize {
   const n = numberOf(o);
   return n === 0 ? 0 : slotAt(n);
-}
-
-/** The number of slot `s` of chunk `ch`. */
-@inline("always")
-export function numberIn(ch: usize, s: usize): usize {
-  return ld(ch + CH_NUM) + (s - ch) / SLOT;
 }
 
 /** The process's slots, made when there are none. */
@@ -114,22 +122,20 @@ function carve(g: usize, n: usize): usize {
     at = FIRST_CHUNK;
   }
   // A chunk lies in one segment: one that would cross into the next starts there.
-  let end: usize = 1 << (64 - clz64(at as u64));
-  while (at + n > end) {
-    at = end;
-    end = end * 2;
+  const left = SEGMENT - (at & (SEGMENT - 1));
+  if (n > left) {
+    at += left;
   }
   if (at + n > NUMBERS) {
     return 0;
   }
   st(g + G_NEXT, at + n);
-  const k = 63 - clz64(at as u64);
-  const first: usize = 1 << k;
-  if (ld64(g + k * 8) === 0) {
-    st64(g + k * 8, (alloc(first * SLOT) as u64) - (first as u64) * (SLOT as u64));
+  const seg = g + (at / SEGMENT) * 8;
+  if (ld(seg) === 0) {
+    st(seg, alloc(SEGMENT * SLOT));
   }
-  const ch = (ld64(g + k * 8) + (at as u64) * (SLOT as u64)) as usize;
-  st(ch + CH_NUM, at);
+  const ch = ld(seg) + (at & (SEGMENT - 1)) * SLOT;
+  st64(ch + CH_BIAS, ((at as u64) << COUNT_BITS) - ((ch as u64) << TO_NUMBER));
   st(ch + CH_END, ch + n * SLOT);
   return ch;
 }
