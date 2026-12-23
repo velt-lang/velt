@@ -379,6 +379,12 @@ impl FnLower<'_, '_> {
                 unit()
             }
             (I::Panic, [a]) => {
+                // A union or enum no member of which an `any` holds: caught as an `AnyTo`'s is.
+                if let hir::ExprKind::Lit(hir::Lit::Str(s)) = &a.kind {
+                    if hir::failed_conversion(s).is_some_and(|m| self.throw_type_error(m)) {
+                        return unit();
+                    }
+                }
                 // A literal message shows a symbol key as Node does (`panic_lit`).
                 let v = match &a.kind {
                     hir::ExprKind::Lit(hir::Lit::Str(s)) => self.panic_lit(s),
@@ -405,6 +411,7 @@ impl FnLower<'_, '_> {
                 | I::ArraySwap
                 | I::ArrayRemove
                 | I::ArrayTruncate
+                | I::ArrayClearPair
                 | I::ArrayMove
                 | I::ArrayCopyBytes
                 | I::ArrayDataAddress
@@ -463,6 +470,13 @@ impl FnLower<'_, '_> {
             }
             (I::NeedsDrop, [a]) => {
                 Operand::Const(crate::vir::Const::Bool(self.needs_drop(a.ty)), Ty::Bool)
+            }
+            (I::DropMayDispose, [a]) => {
+                let t = self.sub(a.ty);
+                Operand::Const(
+                    crate::vir::Const::Bool(self.cx.drop_may_dispose(t)),
+                    Ty::Bool,
+                )
             }
             (I::IsUnique, [a]) => self.is_unique(a),
             (I::DropDisposed, [a]) => {
@@ -538,6 +552,7 @@ impl FnLower<'_, '_> {
                 Operand::Const(crate::vir::Const::Bool(b), Ty::Bool)
             }
             (I::AnyTo, [a]) => self.any_to(a, ty),
+            (I::AnyTo, [a, kept]) if super::any_number::is_true(kept) => self.any_to_kept(a, ty),
             (I::AnyTo, [a, text]) => {
                 let text = match &text.kind {
                     hir::ExprKind::Lit(hir::Lit::Str(s)) => s.clone(),
