@@ -6,6 +6,7 @@ use velt_syntax::ast;
 
 use super::args::Callable;
 use super::error_slots::error_only;
+use super::eval_effects::Effects;
 use crate::body::places::set_place_mode;
 use crate::body::{FnCx, Want};
 use crate::ctx::Item;
@@ -174,9 +175,11 @@ impl FnCx<'_, '_> {
                 index,
                 more,
                 optional,
-            } if more.is_empty() && self.literal_dynamic_key(object, index).is_some() => {
+            } if more.is_empty() && self.literal_dynamic_key(object, index, args).is_some() => {
                 let prop = ast::Ident {
-                    name: self.literal_dynamic_key(object, index).unwrap_or_default(),
+                    name: self
+                        .literal_dynamic_key(object, index, args)
+                        .unwrap_or_default(),
                     span: index.span,
                 };
                 self.member_call(object, &prop, *optional, type_args, args, exp, span)
@@ -194,11 +197,15 @@ impl FnCx<'_, '_> {
     }
 
     /// The string literal `index` as the member of `object`, a variable or a path of fields of type
-    /// `any`. Not an array index (`fs["1"](…)`), which reads an element.
+    /// `any`, for a call with `args`. Not an array index (`fs["1"](…)`), which reads an element,
+    /// and not where an argument has an effect or reads what one could change: JavaScript reads
+    /// the member first, and a getter, a `get` trap or an assignment to the member shows the order,
+    /// where the member call evaluates its arguments first.
     pub(super) fn literal_dynamic_key(
         &mut self,
         object: &ast::Expr,
         index: &ast::Expr,
+        args: &[ast::Expr],
     ) -> Option<String> {
         let ast::ExprKind::Lit(ast::Lit::Str(key)) = &index.kind else {
             return None;
@@ -207,7 +214,8 @@ impl FnCx<'_, '_> {
             return None;
         }
         let t = self.peek_ty(object)?;
-        (self.cx.dynamic(t) == Some(crate::any::Dynamic::Any)).then(|| key.clone())
+        let any = self.cx.dynamic(t) == Some(crate::any::Dynamic::Any);
+        (any && args.iter().all(|a| self.effects(a) == Effects::Constant)).then(|| key.clone())
     }
 
     /// Is this `it.return(v)` with one argument on a generator or an iterator of the prelude:
