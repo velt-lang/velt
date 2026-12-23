@@ -127,6 +127,7 @@ impl<'m> Ctx<'m> {
             value_of_classes: (0, Vec::new()),
             to_primitive_classes: (0, Vec::new()),
             runs_code: FxHashSet::default(),
+            reaches_writes: FxHashSet::default(),
             hooked_classes: FxHashSet::default(),
             glue_bodies: FxHashSet::default(),
             replaced_unions: FxHashSet::default(),
