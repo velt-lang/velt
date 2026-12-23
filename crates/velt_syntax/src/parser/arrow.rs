@@ -161,7 +161,10 @@ impl<'a> Parser<'a> {
             );
         }
         let (ret, throws) = if self.eat(Tok::Colon) {
-            (Some(self.parse_ret_type()?), self.parse_throws_clause()?)
+            (
+                Some(self.parse_ret_type_in(true)?),
+                self.parse_throws_clause_in(true)?,
+            )
         } else {
             (None, None)
         };
