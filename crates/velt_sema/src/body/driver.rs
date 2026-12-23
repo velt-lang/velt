@@ -11,6 +11,11 @@ use crate::defs::{BodyState, DefInfo, FnKind, FnSource, RetSource};
 use crate::hir::{self, Def, DefId, ExprKind as H, TyId};
 use crate::resolve::TyEnv;
 
+#[path = "own_errors.rs"]
+mod own_errors;
+#[path = "self_typed.rs"]
+mod self_typed;
+
 /// How many times a body is checked again for the types of its locals declared from literals
 /// (`literal_locals`): one decision may let another local be decided.
 const LITERAL_PASSES: usize = 3;
@@ -24,7 +29,7 @@ pub(crate) fn check_bodies(cx: &mut Ctx) {
 /// What follows checking the bodies: deferred std reached, deferred returns, the checks of what
 /// the bodies recorded. Also after the app's bodies in a check by units (`crate::units`).
 pub(crate) fn finish_bodies(cx: &mut Ctx, from: u32) {
-    super::own_errors::report_lost(cx);
+    own_errors::report_lost(cx);
     // What the checked code refers to of the standard library's deferred definitions.
     super::lazy_std::reach(cx);
     super::returns::check_deferred(cx);
@@ -253,7 +258,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
             Some(h)
         }
         (Some(e), None) => {
-            super::self_typed::self_typed(&mut fcx, d, e);
+            self_typed::self_typed(&mut fcx, d, e);
             Some(fcx.untyped_global_init(e, mutable))
         }
         (None, Some(t)) if weak => Some(fcx.weak_global_null(t, decl_span)),
@@ -297,7 +302,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
             return ensure_global(cx, d);
         }
     }
-    super::own_errors::note(cx, d, &mark);
+    own_errors::note(cx, d, &mark);
     let ty = ann.or(init.as_ref().map(|i| i.ty)).unwrap_or(cx.ty.error);
     // Kept as well when a function value in the initializer reads the constant.
     let mut stored = mutable || kept || cx.global(d).is_some_and(|g| g.stored);
@@ -482,7 +487,7 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
     if copy_of.is_some() {
         drop_repeated_diags(cx, def, diags_before);
     }
-    super::own_errors::note(cx, def, &mark);
+    own_errors::note(cx, def, &mark);
     recheck::record(cx, def, &mark, inferred);
     recheck::leave(cx, mark.lens());
     cx.defs[def.0 as usize] = Some(Def::Fn(fndef));

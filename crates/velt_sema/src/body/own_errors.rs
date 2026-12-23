@@ -5,7 +5,7 @@
 
 use velt_common::Diagnostic;
 
-use super::recheck::Mark;
+use crate::body::recheck::Mark;
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo};
 use crate::hir::DefId;

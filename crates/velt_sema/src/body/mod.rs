@@ -91,8 +91,6 @@ pub(crate) mod lazy_std;
 pub(crate) mod literal_hosts;
 pub(crate) mod literal_locals;
 mod lock_copy;
-mod own_errors;
-mod self_typed;
 mod type_guards;
 mod weak_copy;
 mod weak_globals;

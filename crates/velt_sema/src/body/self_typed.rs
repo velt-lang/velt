@@ -1,6 +1,6 @@
 //! The type of a module constant that functions in its own initializer read.
 
-use super::FnCx;
+use crate::body::FnCx;
 use crate::defs::DefInfo;
 use crate::hir::{DefId, TyKind};
 
