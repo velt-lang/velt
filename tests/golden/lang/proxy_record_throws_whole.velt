@@ -1,0 +1,197 @@
+// What a proxy's traps throw while a typed record operation reads the whole record reaches the
+// `catch` around it (#5424): `Object.values` / `entries` / `keys`, `for...in`, spreads, rest,
+// `Object.assign`, `Reflect.ownKeys` and `JSON.stringify`.
+type Rec = Record<string, number>;
+
+const log: string[] = [];
+let fail = "";
+
+function hit(what: string): void {
+  log.push(what);
+  if (fail !== "" && what.startsWith(fail)) {
+    throw new Error("trap " + what);
+  }
+}
+
+const p: any = new Proxy({ a: 1, b: 2 } as Rec, {
+  get(t: any, k: string | symbol): any {
+    hit("get " + String(k));
+    return t[k];
+  },
+  set(t: any, k: string | symbol, v: any): boolean {
+    hit("set " + String(k));
+    t[k] = v;
+    return true;
+  },
+  ownKeys(t: any): (string | symbol)[] {
+    hit("ownKeys");
+    return Reflect.ownKeys(t);
+  },
+  getOwnPropertyDescriptor(t: any, k: string | symbol): PropertyDescriptor | undefined {
+    hit("descriptor " + String(k));
+    return Reflect.getOwnPropertyDescriptor(t, k);
+  },
+});
+const r = p as Rec;
+
+function values(x: Rec): string {
+  try {
+    return Object.values(x).join();
+  } catch (e) {
+    return "caught " + (e as Error).message;
+  }
+}
+
+function entries(x: Rec): string {
+  let s = "";
+  for (const [k, v] of Object.entries(x)) {
+    s += k + v;
+  }
+  return s;
+}
+
+function keys(x: Rec): string {
+  return Object.keys(x).join();
+}
+
+function forIn(x: Rec): string {
+  let s = "";
+  for (const k in x) {
+    s += k;
+  }
+  return s;
+}
+
+function forInCalls(x: Rec): string {
+  let s = "";
+  for (const k in x) {
+    s += String(x[k]);
+  }
+  return s;
+}
+
+function spread(x: Rec): string {
+  const c: Rec = { z: 0, ...x };
+  return Object.keys(c).join() + Object.values(c).join();
+}
+
+function spreadMaybe(x: Rec | null): string {
+  const c: Rec = { ...x };
+  return Object.keys(c).join();
+}
+
+function spreadOther(x: Rec): string {
+  const c: Record<string, number | string> = { ...x, s: "s" };
+  return Object.values(c).join();
+}
+
+function rest(x: Rec): string {
+  const { a, ...others } = x;
+  return String(a) + Object.keys(others).join();
+}
+
+function assignFrom(x: Rec): string {
+  const c: Rec = { z: 0 };
+  Object.assign(c, x);
+  return Object.keys(c).join();
+}
+
+function json(x: Rec): string {
+  try {
+    return JSON.stringify(x);
+  } catch (e) {
+    return "caught " + (e as Error).message;
+  }
+}
+
+function own(x: Rec): string {
+  return Reflect.ownKeys(x).length.toString();
+}
+
+function each(name: string, at: string): string {
+  fail = at;
+  try {
+    switch (name) {
+      case "values":
+        return values(r);
+      case "entries":
+        return entries(r);
+      case "keys":
+        return keys(r);
+      case "forIn":
+        return forIn(r);
+      case "forInCalls":
+        return forInCalls(r);
+      case "spread":
+        return spread(r);
+      case "spreadMaybe":
+        return spreadMaybe(r) + spreadMaybe(null);
+      case "spreadOther":
+        return spreadOther(r);
+      case "rest":
+        return rest(r);
+      case "assignFrom":
+        return assignFrom(r);
+      case "own":
+        return own(r);
+      default:
+        return json(r);
+    }
+  } catch (e) {
+    return "caught " + (e as Error).message;
+  } finally {
+    fail = "";
+  }
+}
+
+const plain: Rec = { a: 1, b: 2 };
+console.log(values(plain), entries(plain), keys(plain), forIn(plain), forInCalls(plain));
+console.log(spread(plain), spreadMaybe(plain), spreadOther(plain), rest(plain), assignFrom(plain));
+console.log(own(plain), json(plain));
+for (const name of ["values", "entries", "keys", "forIn", "forInCalls", "spread", "spreadMaybe"]) {
+  for (const at of ["", "ownKeys", "descriptor b", "get b"]) {
+    console.log(name, at, each(name, at));
+  }
+}
+for (const name of ["spreadOther", "rest", "assignFrom", "own", "json"]) {
+  for (const at of ["", "ownKeys", "descriptor b", "get b"]) {
+    console.log(name, at, each(name, at));
+  }
+}
+
+// Into a proxy: each key read, then written.
+fail = "set b";
+log.length = 0;
+try {
+  Object.assign(r, plain);
+} catch (e) {
+  console.log("assign", (e as Error).message, log.join());
+}
+fail = "";
+log.length = 0;
+Object.assign(r, { c: 3 } as Rec);
+console.log(log.join(), p.c);
+
+// The keys in the order the `ownKeys` trap lists them, array indices too.
+const listed: any = new Proxy({ "1": 1, b: 2 } as Rec, {
+  ownKeys(t: any): (string | symbol)[] {
+    return ["b", "1"];
+  },
+});
+console.log(JSON.stringify(listed as Rec), JSON.stringify({ in: listed as Rec }));
+console.log(Object.keys(listed as Rec).join(), entries(listed as Rec));
+
+// A replacer walks what the traps give, and what they throw reaches the `catch`.
+function replaced(x: Rec): string {
+  try {
+    return JSON.stringify(x, (key: string, v: JsonValue) => (key === "a" ? undefined : v));
+  } catch (e) {
+    return "caught " + (e as Error).message;
+  }
+}
+
+for (const at of ["", "ownKeys", "get b"]) {
+  fail = at;
+  console.log("replaced", at, replaced({ a: 1, b: 2 }), replaced(r));
+}
+fail = "";
