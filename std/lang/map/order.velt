@@ -105,8 +105,15 @@ export struct MapSegment {
 /** The segment that holds position `e`, in a map that has segments. */
 @noInline
 export function mapSegmentAt<K, V>(m: Map<K, V>, e: usize): MapSegment {
-  const k = mapSegmentOf(m, e);
-  return { off: mapSegmentOff(m, k), end: mapSegmentEnd(m, k) };
+  // Locals, not `m.seqPos!`: a frozen map's arrays are read without taking a count.
+  const seqPos = m.seqPos;
+  const seqOff = m.seqOff;
+  if (seqPos === null || seqOff === null) {
+    return { off: 0, end: MAX_ENTRIES };
+  }
+  const k = mapSegmentOf(m, e) as usize;
+  const next = k + 1;
+  return { off: seqOff[k], end: next < seqPos.length ? seqPos[next] : MAX_ENTRIES };
 }
 
 /** The first position whose entry's sequence number is at least `seq` (past the end if none). */
