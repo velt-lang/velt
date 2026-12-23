@@ -29,13 +29,23 @@ struct Edges<'a, 'm> {
     params: FxHashMap<DefId, Vec<LocalId>>,
     /// The function expressions given to a call of std, which passes them what it is given.
     callbacks: FxHashSet<DefId>,
+    /// The object types asked about ([`super::held_written`]), and which of them a value of a type
+    /// holds.
+    held: &'a [DefId],
+    holding: RefCell<FxHashMap<TyId, Vec<u32>>>,
     names: RefCell<FxHashMap<String, u32>>,
     carries: RefCell<FxHashMap<TyId, bool>>,
     flow: Flow,
 }
 
-/// The flow of the program (module docs); `std`: the files of std.
-pub(super) fn flow(cx: &Ctx, std: &FxHashSet<FileId>, shapes: FxHashSet<Vec<String>>) -> Flow {
+/// The flow of the program (module docs); `std`: the files of std; `held`: the object types whose
+/// objects made dynamic have a place ([`Place::Held`]).
+pub(super) fn flow(
+    cx: &Ctx,
+    std: &FxHashSet<FileId>,
+    shapes: FxHashSet<Vec<String>>,
+    held: &[DefId],
+) -> Flow {
     let fns: Vec<(DefId, &FnDef)> = (cx.defs.iter().enumerate())
         .filter_map(|(i, d)| match d {
             Some(Def::Fn(f)) if !std.contains(&f.span.file) => Some((DefId(i as u32), f)),
@@ -50,6 +60,8 @@ pub(super) fn flow(cx: &Ctx, std: &FxHashSet<FileId>, shapes: FxHashSet<Vec<Stri
         f: None,
         params: params.collect(),
         callbacks: FxHashSet::default(),
+        held,
+        holding: RefCell::default(),
         names: RefCell::default(),
         carries: RefCell::default(),
         flow: Flow::default(),
@@ -133,6 +145,34 @@ impl<'a> Edges<'a, '_> {
         out
     }
 
+    /// The types of `held` a value of type `t` may be or hold.
+    fn holds(&self, t: TyId) -> Vec<u32> {
+        if self.held.is_empty() {
+            return vec![];
+        }
+        if let Some(known) = self.holding.borrow().get(&t) {
+            return known.clone();
+        }
+        let (mut seen, mut work) = (FxHashSet::default(), vec![t]);
+        let mut out = vec![];
+        while let Some(t) = work.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            let kind = self.cx.ty.kind(t);
+            work.extend(crate::types::contents(kind));
+            if let TyKind::Adt(d, _) = kind {
+                out.extend(self.held.iter().position(|h| h == d).map(|k| k as u32));
+                let fields = self.cx.adt(*d).into_iter().flat_map(|a| &a.fields);
+                work.extend(fields.map(|f| f.ty));
+                let variants = self.cx.enum_info(*d).into_iter().flat_map(|e| &e.variants);
+                work.extend(variants.flat_map(|v| v.payload.iter().copied()));
+            }
+        }
+        self.holding.borrow_mut().insert(t, out.clone());
+        out
+    }
+
     /// The place of field `at` of `d` (`None`: a tuple's or another type's part).
     fn field(&self, mut d: DefId, at: usize) -> Option<Place> {
         let name = &self.cx.adt(d)?.fields.get(at)?.name;
@@ -213,8 +253,13 @@ impl<'a> Edges<'a, '_> {
             | E::UnwrapSome(x, _)
             | E::UnwrapVariant { expr: x, .. }
             | E::Upcast(x)
-            | E::Downcast(x)
-            | E::ToDyn { expr: x, .. } => self.sources(x, out),
+            | E::Downcast(x) => self.sources(x, out),
+            E::ToDyn { expr: x, .. } => {
+                for k in self.holds(x.ty) {
+                    add(Place::Held(k));
+                }
+                self.sources(x, out)
+            }
             _ => {}
         }
     }
@@ -490,6 +535,17 @@ impl Visit for Edges<'_, '_> {
                 Callee::Def(d, _) if self.params.contains_key(d) => self.call(*d, args),
                 Callee::Def(d, _) => {
                     let method = matches!(self.cx.defs.get(d.0 as usize), Some(Some(Def::Fn(f))) if f.self_ty.is_some());
+                    // `Reflect.set(x, k, v)` and the like write to their first argument, and a
+                    // record's methods to the record.
+                    let reflect = self.cx.prelude_adt("Reflect").and_then(|r| self.cx.adt(r));
+                    let writes = reflect.is_some_and(|r| r.methods.values().any(|m| m.def == *d))
+                        || method
+                            && (args.first())
+                                .is_some_and(|x| record_args(self.cx, self.core(x.ty)).is_some());
+                    if let (Some(x), true) = (args.first(), writes) {
+                        let of = self.of(x);
+                        self.flow.written.push((e.span, of));
+                    }
                     self.call_std(args, method)
                 }
                 Callee::Intrinsic(Intrinsic::Yield) => {
@@ -526,7 +582,13 @@ impl Visit for Edges<'_, '_> {
                 },
             },
             E::New { def, args, .. } => match self.cx.adt(*def) {
-                Some(a) if self.std.contains(&a.span.file) => self.call_std(args, false),
+                Some(a) if self.std.contains(&a.span.file) => {
+                    // A proxy hands its target to the traps, which are called through values.
+                    if Some(*def) == self.cx.prelude_adt("Proxy") {
+                        args.iter().for_each(|a| self.flow(a, Place::Heap));
+                    }
+                    self.call_std(args, false)
+                }
                 Some(a) => {
                     if let Some(c) = a.ctor {
                         self.call(c, args);

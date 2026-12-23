@@ -23,6 +23,7 @@
 //! lowering then builds each such object's word from its sources' words at run time.
 
 use crate::hir::DefId;
+use crate::object_copies::Write;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// The types whose keys are listed in an order other than their declaration's: the field
@@ -245,44 +246,50 @@ pub(crate) fn may_carry_order_in(cx: &crate::ctx::Ctx, d: DefId) -> bool {
 
 /// A write that isn't an assignment of the type's own field adds an absent optional field last
 /// too: one through `any` (`u.p = 2`, `u[k] = v`, `Reflect.set` in a proxy's trap), through the
-/// type of a cast, which may be a view of the object, and through an interface. Each object type
-/// whose objects it may reach (those held as `any`, those that implement an interface) and that
-/// has an optional field it may name carries its objects' own order (an [`OPTIONAL_WRITE`]
-/// entry). Noted once every body is checked.
+/// type of a cast, which may be a view of the object, and through an interface. An object type
+/// with an optional field such a write may name carries its objects' own order (an
+/// [`OPTIONAL_WRITE`] entry) where the write may reach one of them: held as a dynamic value
+/// (`crate::element_flow::held_written`), or of a type that implements an interface. The order
+/// costs a word in each object. Noted once every body is checked.
 pub(crate) fn note_dynamic_writes(cx: &mut crate::ctx::Ctx) {
     let targets = &cx.object_impls.views.targets;
-    let (mut any, mut iface): (FxHashSet<&str>, FxHashSet<&str>) = Default::default();
-    for w in &cx.object_copies.writes {
-        match w.ty {
-            _ if w.dynamic => any.insert(&w.name),
-            Some(t) if targets.contains(&t) => any.insert(&w.name),
-            Some(_) => false,
-            None => iface.insert(&w.name),
-        };
-    }
-    if any.is_empty() && iface.is_empty() {
-        return;
-    }
-    // An empty name: a key known only at run time.
-    let names = |a: &crate::defs::AdtInfo, names: &FxHashSet<&str>| {
-        let all = names.contains("");
-        (a.fields.iter()).any(|f| f.optional && (all || names.contains(f.name.as_str())))
-    };
-    let reached = (cx.object_impls.seen.iter().map(|&t| (t, &any)))
-        .chain(cx.impls.iter().map(|i| (i.ty, &iface)));
-    let mut found: Vec<DefId> = reached
-        .filter_map(|(t, written)| match *cx.ty.kind(t) {
-            crate::hir::TyKind::Adt(d, _) if !written.is_empty() => Some((d, written)),
-            _ => None,
-        })
-        .filter(|&(d, written)| {
-            may_carry_order_in(cx, d) && cx.adt(d).is_some_and(|a| names(a, written))
-        })
-        .map(|(d, _)| d)
+    let all = &cx.object_copies.writes;
+    let dynamic: Vec<&Write> = (all.iter())
+        .filter(|w| w.dynamic || w.ty.is_some_and(|t| targets.contains(&t)))
         .collect();
-    found.sort_unstable();
-    found.dedup();
-    let notes = found.into_iter().map(|d| (d, OPTIONAL_WRITE.to_vec()));
+    let through_iface: Vec<&Write> = (all.iter())
+        .filter(|w| !w.dynamic && w.ty.is_none())
+        .collect();
+    // An empty name: a key known only at run time.
+    let names = |d: DefId, w: &Write| {
+        (cx.adt(d).into_iter().flat_map(|a| &a.fields))
+            .any(|f| f.optional && (w.name.is_empty() || w.name == f.name))
+    };
+    let written = |types: &mut dyn Iterator<Item = crate::hir::TyId>, by: &[&Write]| {
+        let mut out: Vec<DefId> = types
+            .filter_map(|t| match *cx.ty.kind(t) {
+                crate::hir::TyKind::Adt(d, _) => Some(d),
+                _ => None,
+            })
+            .filter(|&d| may_carry_order_in(cx, d) && by.iter().any(|w| names(d, w)))
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    };
+    let held = written(&mut cx.object_impls.seen.iter().copied(), &dynamic);
+    let mut found = written(&mut cx.impls.iter().map(|i| i.ty), &through_iface);
+    if !held.is_empty() {
+        let by = crate::element_flow::held_written(cx, &held, &dynamic);
+        found.extend(
+            (held.iter().zip(by))
+                .filter(|(&d, by)| by.iter().any(|w| names(d, w)))
+                .map(|(&d, _)| d),
+        );
+    }
+    let notes: Vec<_> = (found.into_iter())
+        .map(|d| (d, OPTIONAL_WRITE.to_vec()))
+        .collect();
     cx.key_orders.extend(notes);
 }
 
