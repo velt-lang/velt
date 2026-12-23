@@ -38,6 +38,11 @@ export function ioDue(e: usize, mode: u32): bool {
     // The round's look finds nothing to fire (sched_park.velt `roundIdle`).
     return false;
   }
+  if (yr.marked(e) && yr.putOff(e, IO_INTERVAL)) {
+    // The countdown ran out before the round was reached (#4630).
+    reactorLook(e, mode);
+    return true;
+  }
   if (mode === 0) {
     // With the I/O tick, a lazy worker 0's progress (sched_monitor.velt `lazyDuties`).
     m.st(e + t.E_LOOKS, m.ld(e + t.E_LOOKS) + 1);
@@ -135,6 +140,37 @@ function ioTick(e: usize, b: usize, round: bool): void {
     q.unlock(e, mode);
   }
   tickTurned(e);
+}
+
+/**
+ * A look at worker `e`'s reactor alone, in the middle of a round of yields whose look was put off
+ * (sched_yield_round.velt `putOff`): what is due is sent and, with sockets registered, ready events
+ * are delivered, as `ioTick` does. No timer fires and the inbox waits: they come at the round's
+ * look, and the round stays marked.
+ */
+@noInline
+function reactorLook(e: usize, mode: u32): void {
+  if (mode === 0) {
+    m.st(e + t.E_LOOKS, m.ld(e + t.E_LOOKS) + 1);
+  }
+  const b = m.ld(e + t.E_IO);
+  m.st32(e + t.E_DISPATCH, t.D_INPUT);
+  if (io.anyDue(b)) {
+    w.flushDue(b);
+  }
+  if (m.load(b + io.IO_LIVE) !== 0) {
+    io.look(b);
+    if (io.anyDue(b)) {
+      w.flushDue(b);
+    }
+  }
+  m.st32(e + t.E_DISPATCH, 0);
+  if (m.ld(e + t.E_SPAWNED) !== 0 && m.ld(e + t.E_IHEAD) !== 0) {
+    const qm = m.ld32(e + t.E_MODE);
+    q.lock(e, qm);
+    sf.spawnsFirst(e);
+    q.unlock(e, qm);
+  }
 }
 
 /** Reactor turns a fair pass's wait goes at most without a look at the clock. */
