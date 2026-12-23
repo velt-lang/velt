@@ -34,7 +34,7 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
     import \"velt/lang/hooks/tuple_elements\";\n\
     import \"velt/test/registry\";\nimport \"velt/test/run\";\nimport \"velt/host/promise\";\n\
     import \"velt/ffi/ptr\";\nimport \"velt/ffi/str_bytes\";\nimport \"velt/ffi/c_string\";\n\
-    import \"velt/ffi/export\";\nimport \"velt/ffi/c_function\";\n\
+    import \"velt/ffi/export\";\nimport \"velt/gpu/gpu\";\nimport \"velt/ffi/c_function\";\n\
     import \"velt/ffi/native_callback\";\nimport \"velt/ffi/c_str\";\n\
     import \"velt/lang/hooks/locale_compare\";\nimport \"velt/lang/hooks/sched\";\n\
     import \"velt/lang/hooks/locale_case\";\n\
