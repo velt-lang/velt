@@ -20,7 +20,8 @@ impl FnCx<'_, '_> {
         if is_null_lit(a) {
             return self.str_lit("null", span);
         }
-        let h = self.expr(a, None, Want::Borrow);
+        let shown = self.shown_cast_null(a, |s, e| s.expr(e, None, Want::Borrow));
+        let h = shown.unwrap_or_else(|| self.expr(a, None, Want::Borrow));
         if self.reject_ptr_text(&h) {
             return self.error_expr(span);
         }

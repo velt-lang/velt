@@ -1,0 +1,12 @@
+element row | item | new | new
+shifted row | second
+nested inner | left | right
+loop item | inner
+loop new 0 | new 0
+try row
+called row | item | inner
+parameter row | inner
+array a | b
+closure row
+this row | box
+in place row,a,b | row,a,b | second | item | second,item

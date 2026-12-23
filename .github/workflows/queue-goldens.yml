@@ -98,6 +98,12 @@ on:
           change adds or edits, which the subset runs too (`os_extra` of the plan).
         type: string
         default: ""
+      changed:
+        description: >-
+          `VELT_CHANGED_TESTS` for the golden shards: the goldens the change adds or edits, which
+          each shard checks first (crates/xtask/src/changed_first.rs).
+        type: string
+        default: ""
       fail-fast:
         description: >-
           A failed job cancels the caller's whole run (the merge queue; the nightly's jobs are
@@ -265,6 +271,7 @@ jobs:
           VELT_VIR_IDENTITY: ${{ inputs.identity_shards != '[]' && 'skip' || inputs.vir_identity }}
           VELT_OS_SCOPE: ${{ inputs.scope }}
           VELT_OS_EXTRA: ${{ inputs.extra }}
+          VELT_CHANGED_TESTS: ${{ inputs.changed }}
           # A golden's own time limit (crates/veltc/tests/golden.rs, default 120 s): its
           # `--release` run links the debug runtime the archive carries (#3095), and a heavy one
           # on a slow runner reached 120 s (std/abort_signal_timeout_dropped on macOS,
