@@ -106,7 +106,7 @@ impl FnCx<'_, '_> {
         }
         let payload = self.present_payload(h.ty);
         let union = self.cx.union_members(payload.unwrap_or(h.ty));
-        if payload.is_none() && union.is_none() {
+        if payload.is_none() && union.is_none() && h.ty != self.cx.ty.str_ {
             return h;
         }
         let Some((root, path)) = self.member_path(object, prop, false) else {
@@ -118,6 +118,9 @@ impl FnCx<'_, '_> {
         // A test the path's `weak` field kept from narrowing it: an error at this read gets the
         // note (`refuse_fact`).
         self.note_refused_read(t, h.span);
+        if h.ty == self.cx.ty.str_ {
+            return self.string_read(t, h, exp, want);
+        }
         // A field path of a local (not of a module variable, without a `r[k]` key).
         // One a cast was assigned to reads like those (`cast_narrowed`).
         let local_path = self.token_global_ty(root).is_none()
@@ -200,9 +203,10 @@ impl FnCx<'_, '_> {
                     variant,
                     mode,
                 };
-                self.mk(kind, m, span)
+                let h = self.mk(kind, m, span);
+                self.string_read(t, h, exp, want)
             }
-            None => h,
+            None => self.string_read(t, h, exp, want),
         }
     }
 
@@ -647,6 +651,15 @@ impl FnCx<'_, '_> {
             None => self.keyed_view(e)?,
         };
         self.member_path(object, &prop, create)
+    }
+
+    /// The token of field path `e`, when a test in this function made one.
+    pub(super) fn path_token(&mut self, e: &ast::Expr) -> Option<LocalId> {
+        if self.f.field_tokens.is_empty() {
+            return None;
+        }
+        let (root, path) = self.field_path(e, false)?;
+        self.find_token(root, &path)
     }
 
     fn member_path(

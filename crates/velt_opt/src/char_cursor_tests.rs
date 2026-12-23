@@ -38,6 +38,11 @@ enum Extra {
     Nested,
     /// The string is in memory at a pointer the loop computes each step (`ptradd q, 0`).
     MovingPointer,
+    /// The string is the second field of a local (`o.1`, a `string | null`'s), its pointer
+    /// assigned `&o.1` again in each step, as lowering does.
+    FieldOfLocal,
+    /// As `FieldOfLocal`, and the loop writes the local's first field (`o.0 = 0`).
+    FieldOfLocalWritten,
     /// The local's address is stored in memory (`*pe = &l`, as a closure's environment holds
     /// it), and the loop stores a string through the pointer it loads back (`*(*pe) = s2`).
     Escapes,
@@ -51,6 +56,29 @@ enum Extra {
     /// The address handed to a call through a function pointer, which stores it
     /// (`(stash)(&l, &e)`), loaded back from where it went.
     EscapesIndirect,
+    /// The string a parameter, and `strAppend(&t, p)`: the loop appends it to a local of its own.
+    AppendFrom,
+    /// The string a parameter, and `strConcat(p, p, &t)`.
+    ConcatFrom,
+    /// The string a parameter, and `strConcat(&t, &t, p)`: the loop writes the string.
+    ConcatInto,
+    /// The string a parameter, and `sliceWide(p, 0, 1, &t)` (prebuilt).
+    SliceFrom,
+    /// The pointer to the local's string assigned twice, and `sliceWide(p, 0, 1, &l)`: the slice
+    /// replaces the string.
+    SliceIntoBase,
+    /// The string a parameter, and a builder's `strbufNew(16, &t)`.
+    BuilderFrom,
+    /// The string a parameter, and a builder's `strPushText(&t, p)`, which gets the string's
+    /// pointer.
+    BuilderGets,
+    /// The string a parameter, and `strAppend(p, &t)`: the loop appends to the string itself.
+    AppendTo,
+    /// The pointer to the local's string assigned twice (memory whose bases are `l`), and
+    /// `strAppend(&t, p)`.
+    AppendFromBase,
+    /// As `AppendFromBase`, with `strAppend(&l, p)` through another pointer to the local.
+    AppendToBase,
 }
 
 /// Where the translation is: the program's Velt functions, or the object's entry points.
@@ -156,6 +184,26 @@ fn program(extra: Extra, form: Form) -> Program {
         false,
     );
     let clone = pb.ext("velt_hook_str_clone", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
+    let append = pb.ext("velt_hook_str_append", &[Ty::Ptr, Ty::Ptr], Ty::Unit, false);
+    let concat = pb.ext(
+        "velt_hook_str_concat",
+        &[Ty::Ptr, Ty::Ptr, Ty::Ptr],
+        Ty::Unit,
+        false,
+    );
+    let slice = pb.ext(
+        "velt_hook_string_slice",
+        &[Ty::Ptr, Ty::I64, Ty::I64, Ty::Ptr],
+        Ty::Unit,
+        false,
+    );
+    let strbuf_new = pb.ext("velt_hook_strbuf_new", &[Ty::U64, Ty::Ptr], Ty::Unit, false);
+    let push_text = pb.ext(
+        "velt_hook_str_push_text",
+        &[Ty::Ptr, Ty::Ptr],
+        Ty::Unit,
+        false,
+    );
     let read_callee = match form {
         Form::Func => {
             let w = pb.add(wide());
@@ -167,6 +215,7 @@ fn program(extra: Extra, form: Form) -> Program {
         }
     };
     let env = pb.agg("env", 8, 8, &[(Ty::Ptr, 0)]);
+    let opt = pb.agg("opt", 32, 8, &[(Ty::U64, 0), (Ty::Agg(STR), 8)]);
     // `id(p) = p`, and `stash(p, at)`: `*at = p`.
     let id = pb.add({
         let mut t = FuncBuilder::internal("id", &[Ty::Ptr], Ty::Ptr);
@@ -191,20 +240,30 @@ fn program(extra: Extra, form: Form) -> Program {
         t.ret(b, Operand::Const(Const::Unit, Ty::Unit));
         t.finish()
     });
-    let params: &[Ty] = match extra {
-        Extra::Param | Extra::StoreString | Extra::MovingPointer => &[Ty::I64, Ty::Ptr, Ty::Ptr],
-        _ => &[Ty::I64],
+    let params: &[Ty] = if in_memory(extra) {
+        &[Ty::I64, Ty::Ptr, Ty::Ptr]
+    } else {
+        &[Ty::I64]
     };
     let mut f = FuncBuilder::new("f", params, Ty::I64, Linkage::Export);
     let n = f.param(0);
     let entry = f.block();
     let s = f.local(Ty::Agg(STR));
+    let o = f.local(Ty::Agg(opt));
     let p = match extra {
-        Extra::Param | Extra::StoreString => f.param(1),
-        Extra::MovingPointer => f.local(Ty::Ptr),
+        Extra::MovingPointer | Extra::FieldOfLocal | Extra::FieldOfLocalWritten => f.local(Ty::Ptr),
+        _ if in_memory(extra) => f.param(1),
         _ => {
             let p = f.local(Ty::Ptr);
             f.assign(entry, p, Rvalue::AddrOf(Place::local(s)));
+            let twice = [
+                Extra::AppendFromBase,
+                Extra::AppendToBase,
+                Extra::SliceIntoBase,
+            ];
+            if twice.contains(&extra) {
+                f.assign(entry, p, Rvalue::AddrOf(Place::local(s)));
+            }
             p
         }
     };
@@ -272,6 +331,15 @@ fn program(extra: Extra, form: Form) -> Program {
         let q = f.param(1);
         let at = bin(BinOp::PtrAdd, copy_local(q), int(0, Ty::U64));
         f.assign(body, p, at);
+    }
+    if matches!(extra, Extra::FieldOfLocal | Extra::FieldOfLocalWritten) {
+        f.assign(body, p, Rvalue::AddrOf(field(o, 1)));
+        if extra == Extra::FieldOfLocalWritten {
+            f.push(
+                body,
+                Stmt::Assign(field(o, 0), Rvalue::Use(int(0, Ty::U64))),
+            );
+        }
     }
     let mut at = read(&mut f, body, i, d);
     if extra == Extra::TwoCalls {
@@ -343,6 +411,40 @@ fn program(extra: Extra, form: Form) -> Program {
                 Stmt::Assign(deref(back, Ty::Agg(STR)), Rvalue::Use(copy_local(s2))),
             );
         }
+        Extra::AppendFrom | Extra::AppendTo | Extra::AppendFromBase | Extra::AppendToBase => {
+            // `t`, a local string of the loop's own, or `&l` through a pointer of its own.
+            let (t, tp) = (f.local(Ty::Agg(STR)), f.local(Ty::Ptr));
+            let target = if extra == Extra::AppendToBase { s } else { t };
+            f.assign(entry, tp, Rvalue::AddrOf(Place::local(target)));
+            let args = match extra {
+                Extra::AppendTo => vec![copy_local(p), copy_local(tp)],
+                _ => vec![copy_local(tp), copy_local(p)],
+            };
+            at = f.call(at, Callee::Extern(append), args, None);
+        }
+        Extra::ConcatFrom | Extra::ConcatInto | Extra::SliceFrom | Extra::SliceIntoBase => {
+            let (t, tp) = (f.local(Ty::Agg(STR)), f.local(Ty::Ptr));
+            let target = if extra == Extra::SliceIntoBase { s } else { t };
+            f.assign(entry, tp, Rvalue::AddrOf(Place::local(target)));
+            let (callee, args) = match extra {
+                Extra::ConcatFrom => (concat, vec![copy_local(p), copy_local(p), copy_local(tp)]),
+                Extra::ConcatInto => (concat, vec![copy_local(tp), copy_local(tp), copy_local(p)]),
+                _ => {
+                    let (a, b) = (int(0, Ty::I64), int(1, Ty::I64));
+                    (slice, vec![copy_local(p), a, b, copy_local(tp)])
+                }
+            };
+            at = f.call(at, Callee::Extern(callee), args, None);
+        }
+        Extra::BuilderFrom | Extra::BuilderGets => {
+            let (t, tp) = (f.local(Ty::Agg(STR)), f.local(Ty::Ptr));
+            f.assign(entry, tp, Rvalue::AddrOf(Place::local(t)));
+            let (callee, args) = match extra {
+                Extra::BuilderFrom => (strbuf_new, vec![int(16, Ty::U64), copy_local(tp)]),
+                _ => (push_text, vec![copy_local(tp), copy_local(p)]),
+            };
+            at = f.call(at, Callee::Extern(callee), args, None);
+        }
         Extra::StoreString => {
             let q = f.param(2);
             let s2 = f.local(Ty::Agg(STR));
@@ -378,6 +480,23 @@ fn program(extra: Extra, form: Form) -> Program {
     p
 }
 
+/// Whether `f` takes the string's pointer as a parameter (and another pointer after it).
+fn in_memory(extra: Extra) -> bool {
+    matches!(
+        extra,
+        Extra::Param
+            | Extra::StoreString
+            | Extra::MovingPointer
+            | Extra::AppendFrom
+            | Extra::ConcatFrom
+            | Extra::ConcatInto
+            | Extra::SliceFrom
+            | Extra::BuilderFrom
+            | Extra::BuilderGets
+            | Extra::AppendTo
+    )
+}
+
 /// `program(extra, form)` before and after the pass, and whether it changed `f`.
 fn run_pass(extra: Extra, form: Form) -> (Program, Program, bool) {
     let p = program(extra, form);
@@ -395,10 +514,7 @@ fn run_pass(extra: Extra, form: Form) -> (Program, Program, bool) {
 fn sum(program: &Program, extra: Extra, n: u64) -> i64 {
     let mut interp = Interp::new(program, TestHost);
     let mut args = vec![n];
-    if matches!(
-        extra,
-        Extra::Param | Extra::StoreString | Extra::MovingPointer
-    ) {
+    if in_memory(extra) {
         let a = interp.mem.alloc_heap(24, 8).unwrap();
         let b = interp.mem.alloc_heap(24, 8).unwrap();
         args.extend([a, b]);
@@ -414,7 +530,12 @@ mod ascii;
 #[test]
 fn a_loop_over_a_string_it_keeps_steps_from_its_last_read() {
     for form in FORMS {
-        for extra in [Extra::Nothing, Extra::Param, Extra::CloneFrom] {
+        for extra in [
+            Extra::Nothing,
+            Extra::Param,
+            Extra::CloneFrom,
+            Extra::FieldOfLocal,
+        ] {
             let (p, q, changed) = run_pass(extra, form);
             assert!(changed, "{extra:?} {form:?}");
             assert_eq!(sum(&p, extra, 6), 0, "{extra:?} {form:?} before");
@@ -467,6 +588,7 @@ fn a_loop_that_may_change_its_string_keeps_the_plain_call() {
     for form in FORMS {
         for extra in [
             Extra::AssignField,
+            Extra::FieldOfLocalWritten,
             Extra::AssignWhole,
             Extra::PassToExtern,
             Extra::MovingPointer,
@@ -476,6 +598,42 @@ fn a_loop_that_may_change_its_string_keeps_the_plain_call() {
             Extra::EscapesAggregate,
             Extra::EscapesCall,
             Extra::EscapesIndirect,
+        ] {
+            let (p, q, changed) = run_pass(extra, form);
+            assert!(!changed, "{extra:?} {form:?}");
+            assert_eq!(sum(&q, extra, 6), sum(&p, extra, 6), "{extra:?} {form:?}");
+        }
+    }
+}
+
+#[test]
+fn a_loop_that_appends_its_string_s_pieces_to_another_steps_from_its_last_read() {
+    // #2223: `escapeHtml(s)` slices its parameter and appends the pieces to a local.
+    for form in FORMS {
+        for extra in [
+            Extra::AppendFrom,
+            Extra::ConcatFrom,
+            Extra::SliceFrom,
+            Extra::BuilderFrom,
+            Extra::AppendFromBase,
+        ] {
+            let (p, q, changed) = run_pass(extra, form);
+            assert!(changed, "{extra:?} {form:?}");
+            assert_eq!(sum(&p, extra, 6), 0, "{extra:?} {form:?} before");
+            assert_eq!(sum(&q, extra, 6), 5, "{extra:?} {form:?} after");
+        }
+    }
+}
+
+#[test]
+fn a_loop_that_appends_to_its_own_string_keeps_the_plain_call() {
+    for form in FORMS {
+        for extra in [
+            Extra::AppendTo,
+            Extra::AppendToBase,
+            Extra::ConcatInto,
+            Extra::SliceIntoBase,
+            Extra::BuilderGets,
         ] {
             let (p, q, changed) = run_pass(extra, form);
             assert!(!changed, "{extra:?} {form:?}");
@@ -563,4 +721,11 @@ fn a_program_without_char_code_at_has_nothing_to_do() {
     let at = p.funcs.iter().position(|f| f.symbol == name).unwrap();
     p.funcs[at].symbol = "other".into();
     assert!(Cursor::find(&mut p).is_none());
+}
+
+#[test]
+fn the_slice_it_recognizes_is_the_string_slice_hook() {
+    // Named as a std item (recognized, not called), it must stay the hook's item.
+    assert_eq!(SLICE_WIDE, velt_common::std_hook!(string_slice));
+    assert!(CUT_WIDE.starts_with(velt_common::std_module!(lang_string_positions)));
 }

@@ -441,6 +441,10 @@ impl FnCx<'_, '_> {
             None if super::ops::untyped(rhs) && self.cx.ty.is_numeric(value_ty) => {
                 Some(if literal { self.cx.ty.f64 } else { value_ty })
             }
+            // `s || null`: a `null` alone, as an `undefined` is one.
+            None if super::matching::nothing_lit(rhs) == Some(hir::Nothing::Null) => {
+                Some(self.cx.ty.null_alone())
+            }
             None => None,
         };
         if test == Test::Object && !is_and {
@@ -472,7 +476,7 @@ impl FnCx<'_, '_> {
             let r = self.coerce(r, b);
             return self.logic_op(is_and, l, r, span);
         }
-        self.operand_value(is_and, l, r, exp, rhs, span)
+        self.operand_value(is_and, (lhs, l), (rhs, r), exp, span)
     }
 
     pub(super) fn logic_op(
@@ -497,10 +501,9 @@ impl FnCx<'_, '_> {
     fn operand_value(
         &mut self,
         is_and: bool,
-        l: hir::Expr,
-        r: hir::Expr,
+        (lhs, l): (&ast::Expr, hir::Expr),
+        (rhs, r): (&ast::Expr, hir::Expr),
         exp: Option<TyId>,
-        rhs: &ast::Expr,
         span: Span,
     ) -> hir::Expr {
         let (lty, lspan) = (l.ty, l.span);
@@ -546,6 +549,10 @@ impl FnCx<'_, '_> {
         // literal member is then only some members (`s || "c"` with `s: "" | "a"` is `"a" | "c"`).
         let left = self.narrow_operand(left, !is_and);
         let left = self.boolean_operand(left, !is_and, exp);
+        let left = match is_and {
+            true => left,
+            false => self.truthy_and(lhs, left),
+        };
         let (left, r) = match exp {
             None if super::ops::untyped(rhs) => self.number_operand(left, r),
             // `n || d` with `d: number`: the integer literal type is that `number` too.
