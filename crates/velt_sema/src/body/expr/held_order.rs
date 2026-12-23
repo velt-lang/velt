@@ -57,7 +57,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Hold each of `sources` that a later part may replace (module docs).
-    pub(super) fn hold_sources(
+    pub(super) fn hold_orders(
         &mut self,
         sources: Vec<Held>,
         props: &[ast::ObjectProp],

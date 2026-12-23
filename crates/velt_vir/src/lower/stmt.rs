@@ -42,6 +42,7 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return;
         }
+        let _here = velt_common::ice::at(s.span);
         let prev = self.enter_span(s.span);
         self.stmt_at(s);
         self.restore_loc(prev);
@@ -133,7 +134,8 @@ impl FnLower<'_, '_> {
         if self.init_local(local) {
             self.declare_init_local(local, init);
         }
-        if init.is_some_and(|e| self.let_held_source(local, e)) {
+        if init.is_some_and(|e| self.let_held_source(local, e) || self.let_spread_source(local, e))
+        {
             return;
         }
         if let Some(bare) = self.info[local.0 as usize].cursor {

@@ -188,10 +188,10 @@ impl super::Cx<'_> {
     /// Is `t` an overload set's object type: anonymous, with fields `#0`, `#1`, … and
     /// `#fn` last (sema's `typeof_generic.rs`)?
     pub(super) fn is_overload_set(&self, t: TyId) -> bool {
-        let TyKind::Adt(d, _) = self.kind(t) else {
+        let TyKind::Adt(d, _) = self.raw_kind(t) else {
             return false;
         };
-        let hir::Def::Adt(a) = self.hir.def(d) else {
+        let hir::Def::Adt(a) = self.hir.def(*d) else {
             return false;
         };
         a.kind == hir::AdtKind::Anon

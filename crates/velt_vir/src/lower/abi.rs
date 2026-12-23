@@ -27,10 +27,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
             many_strict: false,
             many_scoped: false,
             locals: vec![],
-            blocks: vec![],
+            // Most functions have a few blocks: room for them at once, not grown to in steps.
+            blocks: Vec::with_capacity(8),
             half_locals: Default::default(),
             inline_calls: vec![],
-            block_locs: vec![],
+            block_locs: Vec::with_capacity(8),
             loc: None,
             caller_loc: None,
             caller_arg: None,
@@ -120,6 +121,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cancelling: false,
             proxy_routes: false,
             held_orders: vec![],
+            spread_reads: None,
+            spread_vars: vec![],
             any_call_routes: false,
             cast_routes: false,
             slot_catch: false,
@@ -143,14 +146,23 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw
     }
 
+    /// The function `work` asks for; an internal error of it names the function or type.
     pub(super) fn build(cx: &'c mut Cx<'h>, work: &Work) -> Function {
+        velt_common::ice::noting(
+            cx,
+            |cx| FnLower::build_work(cx, work),
+            |cx| cx.place_of(work),
+        )
+    }
+
+    fn build_work(cx: &'c mut Cx<'h>, work: &Work) -> Function {
         match work {
             // `Cx::build_now` builds the inner `Work` in checked mode.
             Work::Checked(w)
             | Work::Read(w)
             | Work::ReadOwn(w)
             | Work::ByMode(w)
-            | Work::Deferred(w) => Self::build(cx, w),
+            | Work::Deferred(w) => Self::build_work(cx, w),
             Work::Fn(def, targs) => Self::lower_fn(cx, *def, targs, None, 0, &[]),
             Work::Tracked(def, targs, at) => Self::lower_fn(cx, *def, targs, Some(*at), 0, &[]),
             Work::Frozen(def, targs, mask, at, fns) => {
@@ -594,6 +606,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             if lazy_return {
                 self.lazy_call = true;
             }
+            self.note_spread_reads(s, (&block.stmts[i + 1..], block.value.as_deref()));
             self.stmt(s);
             if unit_super == Some(i) {
                 self.unit_super_inits();

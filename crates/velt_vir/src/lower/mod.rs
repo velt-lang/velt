@@ -74,6 +74,7 @@ mod array;
 mod array_view;
 mod array_view_index;
 mod array_view_ops;
+mod ask;
 mod assign;
 mod assign_target;
 mod async_context;
@@ -237,12 +238,14 @@ mod ret_abi;
 mod rt;
 mod rw_calls;
 mod same;
+mod scalar_ty;
 mod sequence;
 mod set_identity;
 mod shape;
 mod share;
 mod simd;
 mod spread_object;
+mod spread_source;
 mod spread_update;
 mod spread_word;
 mod srcloc;
@@ -565,6 +568,10 @@ struct FnLower<'c, 'h> {
     proxy_routes: bool,
     /// The spread sources whose key order was read early (held_order.rs).
     held_orders: Vec<held_order::HeldOrder>,
+    /// How the spread source the next statement declares is read (spread_source.rs).
+    spread_reads: Option<velt_sema::spread_sources::Reads>,
+    /// The spreads' source variables declared so far.
+    spread_vars: Vec<spread_source::SourceVar>,
     /// The body of a function of a user module or of a standard library module that calls
     /// through `any` on its caller's behalf (`ANY_CALL_MODULES`): its calls through `any` throw
     /// what the callee throws, as velt_sema counts them (any_threw.rs).
