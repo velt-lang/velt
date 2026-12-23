@@ -1,0 +1,11 @@
+{"a":{"n":60},"b":{"n":60},"c":{"n":60}} 60
+{"a":"wwwwwwwwwwwwwwwwwwwwwwwwwwwwww","b":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"} a,b vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
+no b
+vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv y
+stop
+okokokokokokokokokokokokokokokokokokokok y
+{"a":"qqqqqqqqqqqqqqqqqqqqqqqqqqqqqq","b":7,"c":"wwwwwwwwwwwwwwwwwwwwwwwwwwwwww"} qqqqqqqqqqqqqqqqqqqqqqqqqqqqqq 7
+{"a":"x","b":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv","c":"wwwwwwwwwwwwwwwwwwwwwwwwwwwwww"} vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv wwwwwwwwwwwwwwwwwwwwwwwwwwwwww true
+vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv wwwwwwwwwwwwwwwwwwwwwwwwwwwwww set a,set b,get a
+vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv wwwwwwwwwwwwwwwwwwwwwwwwwwwwww a,b
+vvvvvvvvvvvvvvvvvvvv2 vvvvvvvvvvvvvvvvvvvv1 2

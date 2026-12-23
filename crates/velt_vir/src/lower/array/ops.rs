@@ -260,6 +260,14 @@ impl FnLower<'_, '_> {
                 self.truncate(&arr, elem, nv);
                 unit()
             }
+            (I::ArrayClearPair, [b]) => {
+                let bty = self.sub(b.ty);
+                let bv = self.projection_base(b, BoxHold::No);
+                let bp = self.place_of(bv, bty);
+                let other = self.content(&bp, bty);
+                self.clear_pair((&arr, aty), (&other, bty));
+                unit()
+            }
             (I::ArraySetLen, [n]) => {
                 let (nv, nt) = (self.expr(n), self.vty(n.ty));
                 let nv = self.cast_to(nv, nt, Ty::U64);
@@ -741,26 +749,6 @@ impl FnLower<'_, '_> {
         self.assign(proj(arr, Proj::Field(1)), Rvalue::Use(last));
         let ty = elem;
         self.owned_result(Some(res), ty)
-    }
-
-    /// Drop elements `n..len` and set `len = n` (when `n < len`).
-    pub(in crate::lower) fn truncate(&mut self, arr: &Place, elem: TyId, n: Operand) {
-        let len = self.rvalue_temp(Ty::U64, Rvalue::Use(Self::arr_field(arr, 1)));
-        let shorter = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, n.clone(), len.clone()));
-        let (cut_bb, join) = (self.new_block(), self.new_block());
-        self.branch(shorter, cut_bb, join);
-        self.switch_to(cut_bb);
-        if self.cx.needs_drop(elem) {
-            let k = self.temp(Ty::U64);
-            self.assign(Place::local(k), Rvalue::Use(n.clone()));
-            self.count_loop(k, len, |lw, k| {
-                let p = lw.elem_place(arr, k, elem);
-                lw.drop_glue(p, elem);
-            });
-        }
-        self.assign(proj(arr, Proj::Field(1)), Rvalue::Use(n));
-        self.goto(join);
-        self.switch_to(join);
     }
 }
 
