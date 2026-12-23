@@ -66,7 +66,7 @@ impl FnCx<'_, '_> {
             .iter()
             .map(|a| self.expr_coerce(a, f64_, Want::Move))
             .collect();
-        let (d, ty, vals) = match self.math_args_f32(args, vals) {
+        let (d, ty, vals) = match self.math_args_f32(args, vals, span) {
             Ok(vals) => match self.math_minmax_f32(helper == ix::math_min2, span) {
                 Some(d) => (d, self.f32_ty(), vals),
                 // A check that loads no module (the editor's): the numbers' function, rounded.

@@ -21,7 +21,7 @@ impl Cx<'_> {
     /// Close `next.dyn_to_any` (module docs).
     pub(super) fn close_dyn_to_any(&mut self, next: &mut Boxing) {
         // Without members by name the glue boxes no member.
-        let Some(members) = self.hir.dyn_members.as_ref() else {
+        let Some(members) = self.hir.dyn_members() else {
             return;
         };
         if next.dyn_to_any == self.boxing.dyn_to_any
@@ -30,12 +30,12 @@ impl Cx<'_> {
             return;
         }
         let mut impls: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
-        for i in &self.hir.impls {
+        for i in self.hir.all_impls() {
             impls.entry(i.iface).or_default().push(i.ty);
         }
         // A class's glue hands an object of a subclass to that class's (`any_subclass_dispatch`).
         let mut subclasses: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-        for (k, def) in self.hir.defs.iter().enumerate() {
+        for (k, def) in self.hir.all_defs().iter().enumerate() {
             let hir::Def::Adt(a) = def else { continue };
             if let Some(TyKind::Adt(base, _)) = a.base.map(|b| self.raw_kind(b)) {
                 subclasses.entry(*base).or_default().push(DefId(k as u32));

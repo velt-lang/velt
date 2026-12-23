@@ -499,6 +499,13 @@ impl FnCx<'_, '_> {
         self.widens_promise(et, elem) || self.generator_widens(et, elem)
     }
 
+    /// Is a spread of `et` elements into an array of `elem` one of `f32`s (or `f16`s) into
+    /// numbers, which hold each exactly?
+    pub(super) fn float_spread(&self, et: TyId, elem: TyId) -> bool {
+        let f64_ = self.cx.ty.f64;
+        self.cx.ty.is_float(et) && et != f64_ && self.float_elem(elem) == Some(f64_)
+    }
+
     /// The float type of an array element type `number` or `number | null` (integers spread
     /// into it convert, as JS numbers).
     fn float_elem(&self, elem: TyId) -> Option<TyId> {

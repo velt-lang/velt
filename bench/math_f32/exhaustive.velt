@@ -13,13 +13,27 @@ function check(from: u32, count: u32): u32[] {
   for (let i: u32 = 0; i < count; i++) {
     const x = f32.fromBits(from + i);
     const n = x as number;
-    if (differs(Math.sqrt(x), Math.sqrt(n) as f32)) bad[0]++;
-    if (differs(Math.abs(x), Math.abs(n) as f32)) bad[1]++;
-    if (differs(Math.floor(x), Math.floor(n) as f32)) bad[2]++;
-    if (differs(Math.ceil(x), Math.ceil(n) as f32)) bad[3]++;
-    if (differs(Math.trunc(x), Math.trunc(n) as f32)) bad[4]++;
-    if (differs(Math.round(x), Math.round(n) as f32)) bad[5]++;
-    if (differs(Math.sign(x), Math.sign(n) as f32)) bad[6]++;
+    if (differs(Math.sqrt(x), Math.sqrt(n) as f32)) {
+      bad[0]++;
+    }
+    if (differs(Math.abs(x), Math.abs(n) as f32)) {
+      bad[1]++;
+    }
+    if (differs(Math.floor(x), Math.floor(n) as f32)) {
+      bad[2]++;
+    }
+    if (differs(Math.ceil(x), Math.ceil(n) as f32)) {
+      bad[3]++;
+    }
+    if (differs(Math.trunc(x), Math.trunc(n) as f32)) {
+      bad[4]++;
+    }
+    if (differs(Math.round(x), Math.round(n) as f32)) {
+      bad[5]++;
+    }
+    if (differs(Math.sign(x), Math.sign(n) as f32)) {
+      bad[6]++;
+    }
   }
   return bad;
 }

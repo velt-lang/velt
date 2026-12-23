@@ -34,7 +34,7 @@ function maths(o: f32[], a: readonly f32[], b: readonly f32[], @index i: u32): v
   o[k + 20] = Math.round(ties(i)) + Math.pow(2.0, 10.0 * HALF);
   o[k + 21] = x ** 3.0 * 0.01;
   o[k + 22] = mix(x, y, smooth(0.0, 1.0, Math.abs(x) * 0.1));
-  o[k + 23] = clamp(x, -1.0, 1.0);
+  o[k + 23] = clamp(x, -1.0, 1.0) + Math.min(y) - Math.max(y);
 }
 
 /** Halves, and the largest number below one: `floor(x + 0.5)` would give 1 for it. */

@@ -6,4 +6,5 @@ function f(x: f32, n: number, i: i32): f32 {
   const c: f32 = Math.min(x, i);
   return a + b + c;
 }
+
 console.log(f(1, 2, 3));

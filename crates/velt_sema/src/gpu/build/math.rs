@@ -85,6 +85,14 @@ impl Builder<'_, '_> {
             Some((last, rest)) if matches!(&last.kind, H::ArrayLit(xs) if xs.is_empty()) => rest,
             _ => args,
         };
+        // `Math.min(x)` and `Math.max(x)`, whose second parameter is infinite when left out, are `x`.
+        if let ("min" | "max", [x, left_out]) = (name, args) {
+            let other = self.value(left_out).and_then(|v| v.to(Ty::F32));
+            if matches!(other, Some(Lit::F32(y)) if y.is_infinite() && (y > 0.0) == (name == "min"))
+            {
+                return self.math_arg(x);
+            }
+        }
         let mut vals: Vec<Val> = vec![];
         for a in args {
             let at = self.f.out.len();

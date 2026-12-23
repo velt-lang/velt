@@ -7,6 +7,12 @@
 //! `number` function, which takes an `f32` as the number it is. No signatures say so (std's `Math`
 //! declares the functions on `number`): overloads would check every call of `Math` twice, and this
 //! only looks at the arguments a call has converted already.
+//!
+//! An `f32` a call gives may be in a value whose type is fixed before a number meets it
+//! (`const v = xs.map((e) => Math.abs(e)); v.push(n)`, a `Set`, a field, a `Promise`). So when a
+//! check ends with errors, a later one (`kept_literals::retries`) has the calls whose values reach
+//! an error as the functions of numbers they are in JavaScript. The other calls of the program
+//! keep giving `f32`s.
 
 use rustc_hash::FxHashSet;
 use velt_common::std_hooks::{hook_index, HOOKS};
@@ -72,10 +78,6 @@ struct Seen {
 }
 
 impl FnCx<'_, '_> {
-    fn is_f32(&self, t: TyId) -> bool {
-        matches!(self.cx.ty.kind(t), TyKind::Float(FloatTy::F32))
-    }
-
     pub(super) fn f32_ty(&mut self) -> TyId {
         self.cx.ty.intern(TyKind::Float(FloatTy::F32))
     }
@@ -84,7 +86,7 @@ impl FnCx<'_, '_> {
     /// numbers.
     pub(super) fn note_f32_spread(&mut self, et: TyId, elem: TyId, spread: Span) {
         if self.is_f32(et) && self.float_spread(et, elem) {
-            self.f32_spreads.insert(spread);
+            self.literal.f32_spreads.insert(spread);
         }
     }
 
@@ -140,11 +142,12 @@ impl FnCx<'_, '_> {
     }
 
     /// The arguments `vals` of a function of numbers (`args`, each converted to `number`) as
-    /// `f32`s when the call is one of `f32`s; `Err` gives them back.
+    /// `f32`s when the call, at `span`, is one of `f32`s; `Err` gives them back.
     pub(super) fn math_args_f32(
         &mut self,
         args: &[ast::Expr],
         vals: Vec<hir::Expr>,
+        span: Span,
     ) -> Result<Vec<hir::Expr>, Vec<hir::Expr>> {
         // Without an `f32` in sight nothing else is looked at.
         let mut seen = Seen::default();
@@ -157,7 +160,7 @@ impl FnCx<'_, '_> {
         args.iter().for_each(|a| literals(a, &mut lits));
         let mut seen = Seen::default();
         vals.iter().for_each(|h| self.see(h, &lits, &mut seen));
-        if seen.number || !seen.f32 {
+        if seen.number || !seen.f32 || !self.math_gives_f32(span) {
             return Err(vals);
         }
         Ok(vals.into_iter().map(|h| self.as_f32(h, &lits)).collect())
@@ -184,7 +187,7 @@ impl FnCx<'_, '_> {
             .iter()
             .any(|a| matches!(a.kind, ast::ExprKind::Spread(_)));
         if spread {
-            if !self.math_spread_f32(args, &mut ck.args) {
+            if !self.math_spread_f32(args, &mut ck.args, span) {
                 return self.def_call(def, ck, span);
             }
         } else {
@@ -192,7 +195,7 @@ impl FnCx<'_, '_> {
             let Some(given) = given_args(&mut ck.args, args.len()) else {
                 return self.def_call(def, ck, span);
             };
-            let given = match self.math_args_f32(args, given) {
+            let given = match self.math_args_f32(args, given, span) {
                 Ok(given) => given,
                 Err(given) => {
                     put_back(&mut ck.args, given, named);
@@ -263,12 +266,15 @@ impl FnCx<'_, '_> {
     /// arguments of the named parameters, then the array of the rest. The function runs on numbers
     /// either way (its result is rounded), so only the literals change here, to the `f32` nearest
     /// each.
-    fn math_spread_f32(&mut self, args: &[ast::Expr], vals: &mut [hir::Expr]) -> bool {
+    fn math_spread_f32(&mut self, args: &[ast::Expr], vals: &mut [hir::Expr], span: Span) -> bool {
         let f64_ = self.cx.ty.f64;
         let (spreads, plain): (Vec<_>, Vec<_>) = args
             .iter()
             .partition(|a| matches!(a.kind, ast::ExprKind::Spread(_)));
-        if !spreads.iter().all(|a| self.f32_spreads.contains(&a.span)) {
+        if !spreads
+            .iter()
+            .all(|a| self.literal.f32_spreads.contains(&a.span))
+        {
             return false;
         }
         let mut lits = vec![];
@@ -292,7 +298,7 @@ impl FnCx<'_, '_> {
                 }
             });
         }
-        if seen.number || found < plain.len() {
+        if seen.number || found < plain.len() || !self.math_gives_f32(span) {
             return false;
         }
         for v in vals.iter_mut() {
@@ -310,14 +316,6 @@ impl FnCx<'_, '_> {
             });
         }
         true
-    }
-
-    /// Is a spread of `et` elements into an array of `elem` one of `f32`s (or `f16`s) into
-    /// numbers, which hold each exactly?
-    pub(super) fn float_spread(&self, et: TyId, elem: TyId) -> bool {
-        self.cx.ty.is_float(et)
-            && et != self.cx.ty.f64
-            && self.cx.ty.core(elem).unwrap_or(elem) == self.cx.ty.f64
     }
 
     /// `Math.min(a, b, …)` or `Math.max(a, b, …)` of `f32`s: the function of two (std/lang/hooks/

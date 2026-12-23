@@ -474,6 +474,8 @@ pub(crate) struct Ctx<'m> {
     /// used, each with the function using it (`None`: outside any) (`body::static_copy_uses`).
     pub copy_diags: Vec<(DefId, Diagnostic)>,
     pub copy_uses: Vec<(Option<DefId>, DefId)>,
+    /// The diagnostics of what is checked once, at its first use (`body::once_errors`).
+    pub once_diags: FxHashMap<DefId, Vec<Diagnostic>>,
     /// Interface values converted to the object type of their shape, checked once the bodies are
     /// (`body::expr::iface_from_object::check_unwraps`).
     pub unwraps: Vec<crate::body::expr::iface_from_object::Unwrap>,
@@ -653,6 +655,8 @@ pub(crate) struct Ctx<'m> {
     /// Integer types decided for locals declared from literals, by function and declaration
     /// span (`body::literal_locals`).
     pub literal_types: FxHashMap<DefId, FxHashMap<Span, TyId>>,
+    /// The `f32`s joined with numbers (`body::number_reads`).
+    pub number_joins: crate::body::number_reads::NumberJoins,
     /// What the last check of a body found about those locals.
     pub literal_found: FxHashMap<DefId, crate::body::literal_locals::LiteralLocals>,
     /// The type each field of an anonymous object type falls back to that holds the `any` of an

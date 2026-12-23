@@ -23,14 +23,18 @@ function values(): f32[] {
 
 function one(name: string, f: (x: f32) => f32): void {
   let h = 2166136261;
-  for (const x of values()) h = mix(h, f(x));
+  for (const x of values()) {
+    h = mix(h, f(x));
+  }
   console.log(name, h);
 }
 
 function two(name: string, f: (x: f32, y: f32) => f32): void {
   const xs = values();
   let h = 2166136261;
-  for (let i = 0; i < xs.length; i++) h = mix(h, f(xs[i], xs[(i * 7 + 3) % xs.length]));
+  for (let i = 0; i < xs.length; i++) {
+    h = mix(h, f(xs[i], xs[(i * 7 + 3) % xs.length]));
+  }
   console.log(name, h);
 }
 
@@ -72,13 +76,41 @@ two("min5", (x, y) => Math.min(x, 1.5, y, -y, 100));
 function show(x: f32): string {
   return Object.is(x as number, -0) ? "-0" : `${x}`;
 }
+
 const edges: f32[] = [
-  0, -0.0, 0.5, -0.5, 0.49999997, -0.49999997, 1.5, -1.5, 2.5, -2.5, 8388607.5, -8388607.5, 8388609,
-  16777216, 3e38, -3e38, 1e-45, -1e-45, Infinity as f32, -Infinity as f32, NaN as f32,
+  0,
+  -0.0,
+  0.5,
+  -0.5,
+  0.49999997,
+  -0.49999997,
+  1.5,
+  -1.5,
+  2.5,
+  -2.5,
+  8388607.5,
+  -8388607.5,
+  8388609,
+  16777216,
+  3e38,
+  -3e38,
+  1e-45,
+  -1e-45,
+  Infinity as f32,
+  -Infinity as f32,
+  NaN as f32,
 ];
 for (const x of edges) {
   const rounded = [Math.floor(x), Math.ceil(x), Math.trunc(x), Math.round(x)].map(show).join(" ");
-  console.log(show(x), "|", rounded, "|", show(Math.sqrt(x)), show(Math.abs(x)), show(Math.sign(x)));
+  console.log(
+    show(x),
+    "|",
+    rounded,
+    "|",
+    show(Math.sqrt(x)),
+    show(Math.abs(x)),
+    show(Math.sign(x)),
+  );
 }
 for (const x of edges) {
   const lows = [0, -0.0, 1, NaN as f32].map((y) => show(Math.min(x, y as f32)));

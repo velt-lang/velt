@@ -497,6 +497,7 @@ impl FnCx<'_, '_> {
         let outer = std::mem::replace(&mut self.cx.fn_sites.push, stored);
         let mark = self.undefined_args.len();
         self.guard_async_defaults = self.async_fn(def);
+        self.f32_receiver = self.f32_places(&recv);
         let mut ck = self.check_call(&c, slots, args, exp, span);
         if self.cx.fn_info(def).this.is_some() {
             self.note_left_out((def, false), args, span, mark);

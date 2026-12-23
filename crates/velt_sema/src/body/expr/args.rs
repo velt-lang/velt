@@ -103,6 +103,7 @@ impl FnCx<'_, '_> {
         let c_fn = std::mem::take(&mut self.c_args);
         let guarded = std::mem::take(&mut self.guard_async_defaults) && self.throwing_default(c);
         let signature_result = self.signature_result_hint.take();
+        let receiver = std::mem::take(&mut self.f32_receiver);
         let explicit = std::mem::take(&mut self.explicit_type_spans)
             .filter(|(at, _)| *at == span)
             .map_or_else(Vec::new, |(_, s)| s);
@@ -183,7 +184,9 @@ impl FnCx<'_, '_> {
         let args_before = self.cx.diags.len();
         self.cx.type_level.tuple_rest_miss = None;
         let flags = (collect, system, ret_core, c_fn);
-        let checked = self.args_in_rounds(c, &mut slots, &context, args, flags);
+        let checked = self.beside_f32s(&receiver, |s| {
+            s.args_in_rounds(c, &mut slots, &context, args, flags)
+        });
         self.null_ok.truncate(nulls);
         self.c_args = CCall::No;
         let reported = self.cx.diags.len() > args_before;
@@ -220,6 +223,7 @@ impl FnCx<'_, '_> {
             .chain((c.params.iter().zip(&checked)).map(|(p, h)| (p.ty, h.ty, h.span)))
             .collect();
         let type_args = self.solve_slots(c, &slots, quiet, span, &sites);
+        self.join_args(c, &type_args, &checked, &receiver);
         let before = self.cx.diags.len();
         let mut hargs = vec![];
         let mut pre = guarded.then(|| self.f.tries.push(vec![])).map(|()| vec![]);
@@ -318,6 +322,31 @@ impl FnCx<'_, '_> {
             type_args,
             guard,
             expanded,
+        }
+    }
+
+    /// `pair(x, n)` of a `<T>(a: T, b: T)` and `[x].concat([n])`, with an `f32` `x` and a number
+    /// `n`: `T` is a number (`number_reads`). `receiver`: what gives a method's receiver its
+    /// `f32`s.
+    fn join_args(
+        &mut self,
+        c: &Callable,
+        type_args: &[TyId],
+        checked: &[hir::Expr],
+        receiver: &[Span],
+    ) {
+        if !type_args.iter().any(|&t| self.may_hold_f32(t)) {
+            return;
+        }
+        let mut places = vec![];
+        for (p, h) in c.params.iter().zip(checked) {
+            if super::iface_adapt::has_params(self.cx, p.ty) {
+                places.push(self.f32_places(h));
+            }
+        }
+        for (p, h) in c.params.iter().zip(checked) {
+            let target = self.cx.subst(p.ty, type_args);
+            self.join_passed(target, h.ty, receiver, &places);
         }
     }
 
@@ -594,6 +623,7 @@ impl FnCx<'_, '_> {
             self.fresh_call |= self.gives_widening(c, &args[i], p.ty);
             self.match_arg(p.ty, candidate, slots);
             self.any_arg_error_slot(p.ty, h.ty, slots);
+            self.f32_beside.extend(self.f32_places(&h));
             self.infer_from_generic(p.ty, given_ty, slots);
             self.never_element(p.ty, h.ty, slots);
             let explicit = |k: u32| given.get(k as usize).copied().unwrap_or(true);
