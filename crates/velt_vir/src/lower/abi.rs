@@ -27,10 +27,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
             many_strict: false,
             many_scoped: false,
             locals: vec![],
-            blocks: vec![],
+            // Most functions have a few blocks: room for them at once, not grown to in steps.
+            blocks: Vec::with_capacity(8),
             half_locals: Default::default(),
             inline_calls: vec![],
-            block_locs: vec![],
+            block_locs: Vec::with_capacity(8),
             loc: None,
             caller_loc: None,
             caller_arg: None,

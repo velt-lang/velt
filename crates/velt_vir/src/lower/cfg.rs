@@ -287,8 +287,9 @@ impl FnLower<'_, '_> {
         }
         let map = |b: BlockId| remap[b.0 as usize].unwrap_or_else(|| ice("jump to a dead block"));
         let with_locs = self.cx.locs.is_some();
-        let mut blocks = vec![];
-        let mut locs = vec![];
+        let live = self.live.iter().filter(|l| **l).count();
+        let mut blocks = Vec::with_capacity(live);
+        let mut locs = Vec::with_capacity(if with_locs { live } else { 0 });
         let pending = self.blocks.into_iter().zip(self.block_locs);
         for (i, ((stmts, term), (mut stmt_locs, term_loc))) in pending.enumerate() {
             if self.live[i] {
