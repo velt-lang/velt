@@ -313,6 +313,11 @@ fn zero(t: Ty) -> &'static str {
 
 fn lit(l: Lit) -> String {
     match l {
+        // The largest number: its shortest decimal text is above it, which is out of range.
+        Lit::F32(x) if x.abs() == f32::MAX => {
+            let sign = if x < 0.0 { "-" } else { "" };
+            format!("{sign}0x1.fffffep+127f")
+        }
         // The shortest text that reads back as the same number.
         Lit::F32(x) => format!("{x:?}f"),
         // The number without its sign is out of range.
