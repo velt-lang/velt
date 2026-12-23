@@ -275,7 +275,10 @@ impl FnLower<'_, '_> {
         ty: TyId,
         transfer: bool,
     ) -> Operand {
-        if !transfer {
+        // `f(...args)` of an `f: (...args: A) => R` where `A` is a tuple: its elements are
+        // arguments of their own (`rest_tuple_args.rs`), which only the calls below pass.
+        let spread = self.rest_tuple_arg(f, args);
+        if !transfer && !spread {
             if let Some(v) = self.proxy_field_call(f, args, ty) {
                 return v;
             }
@@ -292,10 +295,11 @@ impl FnLower<'_, '_> {
                 let code = self.cx.func(Work::Fn(def, self.targs.clone()));
                 let env = Operand::Copy(Place::local(env));
                 let ret = self.sub(ty);
+                self.spread_last = spread;
                 return self.call_ptr(cfunc(code), env, args, None, (ret, throws, false));
             }
         }
-        if !transfer {
+        if !transfer && !spread {
             if let Some(v) = self.call_known_fn(f, args, ty, throws) {
                 return v;
             }
@@ -305,6 +309,7 @@ impl FnLower<'_, '_> {
             let fp = self.place_of(fv, fty);
             let (code, env) = self.shared_call_env(&fp, fty);
             let ret = self.sub(ty);
+            self.spread_last = spread;
             return self.call_ptr(code, env, args, None, (ret, throws, false));
         }
         let ret_ty = self.sub(ty);
@@ -343,6 +348,7 @@ impl FnLower<'_, '_> {
         );
         let ret = self.sub(ty);
         // The callee is unknown: every non-Copy argument is a plain borrow.
+        self.spread_last = spread;
         self.call_ptr(code, env, args, None, (ret, throws, transfer))
     }
 
