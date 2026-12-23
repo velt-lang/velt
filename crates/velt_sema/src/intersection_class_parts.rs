@@ -91,9 +91,9 @@ impl Ctx<'_> {
         let span = self.adt(class).map_or(Span::DUMMY, |a| a.span);
         let methods = (found.iter())
             .map(|(name, ty)| {
-                (self.own_getter(class, base, name, *ty, span)).unwrap_or_else(|| {
-                    self.dynamic_getter(class, base, name, *ty, (any_ty, imp), span)
-                })
+                let any = (any_ty, imp);
+                (self.own_getter(class, base, name, *ty, any, span))
+                    .unwrap_or_else(|| self.dynamic_getter(class, base, name, *ty, any, span))
             })
             .collect();
         // Never called: a write that reaches the class is reported (`crate::part_access`).
@@ -119,13 +119,15 @@ impl Ctx<'_> {
     }
 
     /// The same by the getter `name` the class has, whose errors the read then throws (#5583);
-    /// `None` when it has none that gives a `ty`.
+    /// `None` when it has none that gives a `ty`. A typed proxy's is read as by a
+    /// [`Self::dynamic_getter`], whose name this one has.
     fn own_getter(
         &mut self,
         d: DefId,
         self_ty: TyId,
         name: &str,
         ty: TyId,
+        any: (TyId, u32),
         span: Span,
     ) -> Option<DefId> {
         let (_, args) = self.class_of(self_ty)?;
@@ -151,7 +153,20 @@ impl Ctx<'_> {
         };
         let qual = self.adt(d).map(|a| a.qual_name.clone())?;
         let throws = vec![ThrowSrc::Call(get, owner, span)];
-        let (def, this) = self.member_getter(d, self_ty, format!("{qual}.<{name}>"), ty, throws);
+        let (def, this) =
+            self.member_getter(d, self_ty, format!("{qual}.<any {name}>"), ty, throws);
+        let proxied = (self.program_constructs_proxies()).then(|| {
+            // A typed proxy answers through its `get` trap (`body::expr::proxy_getters`).
+            let is = hir::Expr {
+                kind: H::Call {
+                    callee: Callee::Intrinsic(Intrinsic::IsTypedProxy),
+                    args: vec![this.clone()],
+                },
+                ty: self.ty.bool_,
+                span,
+            };
+            (is, self.read_by_name(def, this.clone(), name, ty, any))
+        });
         let mut value = hir::Expr {
             kind: H::Call {
                 callee,
@@ -163,6 +178,17 @@ impl Ctx<'_> {
         if wraps {
             value = hir::Expr {
                 kind: H::WrapSome(Box::new(value)),
+                ty,
+                span,
+            };
+        }
+        if let Some((is, read)) = proxied {
+            value = hir::Expr {
+                kind: H::If {
+                    cond: Box::new(is),
+                    then: Box::new(read),
+                    els: Box::new(value),
+                },
                 ty,
                 span,
             };
@@ -220,7 +246,22 @@ impl Ctx<'_> {
             .map_or_else(String::new, |a| a.qual_name.clone());
         let fname = format!("{qual}.<any {name}>");
         let (def, this) = self.member_getter(d, self_ty, fname.clone(), ty, vec![]);
-        let (any, imp) = any;
+        let value = self.read_by_name(def, this, name, ty, any);
+        self.defs[def.0 as usize] = Some(Def::Fn(getter_def(fname, 0, self_ty, ty, value, span)));
+        def
+    }
+
+    /// Member `name` of the object `this`, read through `any` in function `def` and converted to
+    /// `ty`.
+    fn read_by_name(
+        &mut self,
+        def: DefId,
+        this: hir::Expr,
+        name: &str,
+        ty: TyId,
+        (any, imp): (TyId, u32),
+    ) -> hir::Expr {
+        let (self_ty, span) = (this.ty, this.span);
         self.note_dyn_members(Some(def));
         let call = |i: Intrinsic, args: Vec<hir::Expr>, ty: TyId| hir::Expr {
             kind: H::Call {
@@ -245,8 +286,6 @@ impl Ctx<'_> {
             span,
         };
         let read = call(Intrinsic::AnyGet, vec![boxed, key], any);
-        let value = call(Intrinsic::AnyTo, vec![read], ty);
-        self.defs[def.0 as usize] = Some(Def::Fn(getter_def(fname, 0, self_ty, ty, value, span)));
-        def
+        call(Intrinsic::AnyTo, vec![read], ty)
     }
 }
