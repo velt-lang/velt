@@ -19,6 +19,8 @@ mod concat_operands;
 mod keyed_stores;
 #[path = "scaling/locked_generators.rs"]
 mod locked_generators;
+#[path = "scaling/part_access.rs"]
+mod part_access;
 #[path = "scaling/promise_tuples.rs"]
 mod promise_tuples;
 #[path = "scaling/stringify_args.rs"]
@@ -31,9 +33,9 @@ use std::sync::{Mutex, MutexGuard};
 use common::hir_walk::func;
 use common::process_work;
 use common::programs::{err_src, load_src, load_src_at, ok_src, repo_root, Loaded};
-use struct_tuples::{any_wrappers, growing_source, implementations};
+use struct_tuples::{any_wrappers, growing_source, implementations, instantiation_counters};
+use velt_sema::check_work;
 use velt_sema::hir::PassMode;
-use velt_sema::{check_work, instantiation_work, InstantiationWork};
 
 /// `n` generated units; `g{i}` calls `g{i-1}` except for every `chain`-th unit, which modifies
 /// the array itself (so the modification travels up `chain` calls).
@@ -262,17 +264,6 @@ fn counted_work<const K: usize>(loaded: &Loaded, counters: &impl Fn() -> [u64; K
     assert!(program.is_some(), "{}", loaded.render(&diags));
     let end = counters();
     std::array::from_fn(|i| end[i] - start[i])
-}
-
-/// The instantiation checks' counters.
-fn instantiation_counters() -> [u64; 4] {
-    let InstantiationWork {
-        record_keys,
-        json,
-        promise_copies,
-        struct_tuples,
-    } = instantiation_work();
-    [record_keys, json, promise_copies, struct_tuples]
 }
 
 /// Each instantiation check's work per unit (above an empty program's) must not grow by more

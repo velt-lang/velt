@@ -48,7 +48,11 @@ impl FnCx<'_, '_> {
         // loaded `Proxy`, whose global brings that module, can hold one. Elsewhere the call is
         // `false`, so no loading of std (on demand, up front or checked whole) demands the
         // module, which would load `Proxy` and change how every operation on `any` is lowered.
-        if h.name == "deep_eq_proxy" && !self.uses_proxy() {
+        // `JSON.stringify`'s writer of a proxy comes with a program that names `Proxy` too
+        // (std/prelude/global/proxy_record.velt), not with std's own use of it for object views.
+        let absent = h.name == "json_write_proxy"
+            && crate::collect::exports::std_module(self.cx, &h.module()).is_none();
+        if absent || h.name == "deep_eq_proxy" && !self.uses_proxy() {
             self.check_args_loose(rest);
             return self.mk(
                 hir::ExprKind::Lit(hir::Lit::Bool(false)),
