@@ -101,6 +101,7 @@ pub(crate) use weak_copy::{weak_capture_error, weak_copy_error, weak_copy_error_
 mod chain_facts;
 mod literal_patterns;
 mod locals;
+mod loop_source;
 mod loops;
 pub(crate) mod moved_const;
 mod must_return;
