@@ -130,6 +130,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             user_body: false,
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
             record_fill: 0,
+            copied_members: false,
             element: None,
             any_memo: None,
             items_up: None,

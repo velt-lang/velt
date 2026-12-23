@@ -270,6 +270,37 @@ impl FnLower<'_, '_> {
         super::unit()
     }
 
+    /// `base.f = value` where `f` is of one literal (`t: "x"`), which has no storage: the value
+    /// goes to a proxy's `set` trap, and an object itself has nothing to store.
+    pub(super) fn proxy_assign_literal(
+        &mut self,
+        (base, bty, index): (&hir::Expr, TyId, u32),
+        value: &hir::Expr,
+    ) -> Operand {
+        let ptr = self.proxy_hold(base, bty, value);
+        self.consume(value);
+        if self.dead() {
+            return super::unit();
+        }
+        let (name, fty) = self.proxy_field(bty, index);
+        let val = self.param_slot(fty);
+        self.proxy_split(
+            &ptr,
+            |lw, u| {
+                if name.starts_with('#') {
+                    return lw.proxy_private(&name);
+                }
+                lw.view_member_error(&u, &name, true);
+                let key = lw.proxy_key_addr(&name);
+                let vp = lw.addr(val.clone());
+                let f = lw.cx.func(Work::Glue(Glue::ProxySet, fty));
+                lw.call(Callee::Func(f), vec![u, key, vp], None, false);
+            },
+            |_| {},
+        );
+        super::unit()
+    }
+
     /// Store the owned `v` into field `index` of the `bty` object itself (not a proxy), at `fp`:
     /// a weak field takes its slot (weak_fields.rs).
     fn proxy_hot_store(
