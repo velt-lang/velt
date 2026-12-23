@@ -5,7 +5,7 @@ use super::*;
 
 /// Program-level lowering state.
 pub(super) struct Cx<'h> {
-    pub(super) hir: &'h hir::Program,
+    pub(super) hir: Whole<'h>,
     /// The prelude's `Proxy` class type, once looked up (proxy_throws.rs).
     pub(super) prelude_proxy: Option<Option<TyId>>,
     /// The prelude's `Proxy.__view` (any_view.rs), once looked up.

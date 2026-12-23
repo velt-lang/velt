@@ -60,7 +60,7 @@ impl FnLower<'_, '_> {
     /// leak counters (nor the C library that asks for them).
     pub(super) fn fn_props_exit(&mut self) {
         let name = velt_common::std_hook!(fn_props_exit);
-        let demanded = (self.cx.hir.hooks_demanded)
+        let demanded = (self.cx.hir.hooks_demanded())
             .contains(velt_common::std_hooks::hook_index::fn_props_exit);
         let live = demanded && self.cx.std_hook_live(name).is_some();
         let js = super::host::js_host(&self.cx.target);

@@ -19,7 +19,7 @@ impl FnLower<'_, '_> {
     /// `addressCall3` passes its arguments (`n` too: on wasm32 a call by address of another type
     /// traps).
     pub(super) fn build_module_copy(cx: &mut Cx<'_>) -> Function {
-        let slots = (cx.hir.module_state.as_ref())
+        let slots = (cx.hir.module_state())
             .map(|m| m.slots.clone())
             .unwrap_or_default();
         let mut lw = FnLower::bare(cx, vec![]);
@@ -106,6 +106,6 @@ impl FnLower<'_, '_> {
 impl Cx<'_> {
     /// Is slot `slot` one of a `workers.process` module's (`hir::ModuleState::process`)?
     pub(super) fn process_slot(&self, slot: u32) -> bool {
-        (self.hir.module_state.as_ref()).is_some_and(|m| m.process.binary_search(&slot).is_ok())
+        (self.hir.module_state()).is_some_and(|m| m.process.binary_search(&slot).is_ok())
     }
 }
