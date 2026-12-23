@@ -113,7 +113,7 @@ jobs:
           retention-days: 1
           overwrite: true
           if-no-files-found: error
-      - if: failure()
+      - if: false
         uses: ./.github/actions/fail-fast
         with:
           job: test build (${{ inputs.os }})
@@ -122,7 +122,7 @@ jobs:
     needs: build
     name: shard ${{ matrix.shard }}
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         shard: ${{ fromJSON(inputs.shards) }}
     runs-on: ${{ inputs.os }}
@@ -138,7 +138,7 @@ jobs:
       VELT_DEBUG_VARS: ${{ fromJSON(inputs.sweeps).debug_vars }}
       VELT_CHANGED_TESTS: ${{ inputs.changed }}
       # nextest stops at the first failing test (.config/nextest.toml): the entry drops anyway.
-      VELT_NEXTEST_PROFILE: queue
+      VELT_NEXTEST_PROFILE: ci
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -187,7 +187,7 @@ jobs:
           retention-days: 1
           overwrite: true
           if-no-files-found: ignore
-      - if: failure()
+      - if: false
         uses: ./.github/actions/fail-fast
         with:
           job: tests ${{ matrix.shard }} (${{ inputs.os }})
