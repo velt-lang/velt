@@ -97,6 +97,9 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         let std = self.cx.scopes[self.module].is_std;
+        if matches!(i, hir::Intrinsic::AnyGet | hir::Intrinsic::AnyIndex) {
+            self.f.any_reads += 1;
+        }
         if i == hir::Intrinsic::AnyGet {
             match args.get(1).map(|k| &k.kind) {
                 Some(H::Lit(hir::Lit::Str(name))) => self.note_named_read(&name.clone()),
