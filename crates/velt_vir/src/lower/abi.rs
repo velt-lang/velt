@@ -556,6 +556,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.any_call_routes =
             self.user_body || in_module(&velt_common::std_modules::ANY_CALL_MODULES);
         self.cast_routes = in_module(&velt_common::std_modules::CAST_CATCH_MODULES);
+        // Before a param moves into its cell: a state dropped unstarted still holds the value.
+        if self.asyncx.is_some() {
+            self.cancel_before_start(f);
+        }
         // Outermost scope: owned params, dropped on every return.
         self.push_scope(ScopeKind::Block);
         for p in &f.params[f.captures.len()..] {
@@ -566,9 +570,6 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 self.mark_init(p.local);
                 self.register_local_drop(p.local);
             }
-        }
-        if self.asyncx.is_some() {
-            self.cancel_before_start(f);
         }
         self.push_scope(ScopeKind::Block);
         self.enter_span(f.span);
