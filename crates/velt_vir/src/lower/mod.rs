@@ -273,6 +273,7 @@ mod tuple_view;
 mod type_kinds;
 #[cfg(test)]
 pub(crate) use type_kinds::keeps_queries;
+mod ty_memo;
 mod type_spelling;
 mod type_tests;
 mod types;
