@@ -316,8 +316,7 @@ impl FnCx<'_, '_> {
             }
             // A record key has rules of its own (a key may be missing; `record_logical.rs`).
             if let Some(AssignTarget::Record(obj)) = checked {
-                let (object, key) = super::record::record_parts(target);
-                let e = self.record_logical(obj, object, key, op, value, as_value, span);
+                let e = self.record_logical(obj, target, op, value, as_value, span);
                 return (e, as_value);
             }
             if as_value && super::assign_paths::is_pure_place(target) {
