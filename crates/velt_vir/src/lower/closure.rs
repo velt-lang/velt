@@ -443,6 +443,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     }
                 }
             };
+            let own = f.body.locals[c.inner.0 as usize].boxed && c.mode == PassMode::Owned;
+            let v = match own && self.info[c.outer.0 as usize].vir.is_some() {
+                true => self.capture_cell(c.outer, v),
+                false => v,
+            };
             self.assign(slot, Rvalue::Use(v));
             if c.mode == PassMode::Owned && !c.share && !self.frozen.contains(&c.outer) {
                 self.mark_moved(c.outer);
