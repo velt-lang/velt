@@ -41,6 +41,15 @@ console.log(found.name, (text || undefined));
 // The other nothing is ruled out, the target's own stays.
 const kept = (n > 1 ? null : undefined);
 console.log(kept, (n > 1 ? undefined : "x"));
+// A `void` is an `undefined`: nothing to rule out.
+function nothing(c) {
+    return (c ? undefined : undefined);
+}
+nothing(true);
+function plain(u) {
+    return u;
+}
+plain(undefined);
 // SignalX's fetch handler.
 function handler(run) {
     return async (path, ...rest) => {

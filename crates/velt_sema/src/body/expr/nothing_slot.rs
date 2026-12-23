@@ -80,6 +80,11 @@ impl FnCx<'_, '_> {
         let Some(n) = arm_nothings(e) else {
             return target;
         };
+        // `(c ? undefined : undefined) as void`: a `void` is an `undefined`, nothing to rule out
+        // (`FnCx::assert_value`).
+        if target == self.cx.ty.unit && n == Nothing::Undefined {
+            return self.cx.ty.undefined();
+        }
         if self.cx.dynamic(target).is_some() || self.cx.ty.has_error(target) {
             return target;
         }

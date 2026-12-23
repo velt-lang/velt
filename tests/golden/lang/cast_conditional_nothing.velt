@@ -55,6 +55,19 @@ console.log(found.name, (text || undefined) as string);
 const kept = (n > 1 ? null : undefined) as string | null;
 console.log(kept, (n > 1 ? undefined : "x") as (string | undefined));
 
+// A `void` is an `undefined`: nothing to rule out.
+function nothing(c: boolean): void {
+  return (c ? undefined : undefined) as void;
+}
+
+nothing(true);
+
+function plain(u: undefined): void {
+  return u as void;
+}
+
+plain(undefined);
+
 // SignalX's fetch handler.
 function handler<P>(
   run: (p: P, path: string) => Promise<string>,
