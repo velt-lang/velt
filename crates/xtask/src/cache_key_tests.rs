@@ -204,10 +204,6 @@ fn what_the_dependencies_are_built_with_moves_the_key() {
     assert!(moves(|r| r.edit("rust-toolchain.toml", "1.90.0", "1.91.0")));
 }
 
-/// Every run whose jobs pack what clang compiled (clang-objects.sh) must have noted before what
-/// it restored, or it packs nothing and `main`'s entry goes stale: trains, which are dispatched
-/// runs, packed nothing until 2026-12-23. Those runs write nothing to sccache's store, where only
-/// their own branch could read it.
 /// A change that moves the key gets main's, to start from its entry; one that keeps it gets none.
 #[test]
 fn a_moved_key_falls_back_to_mains() {
@@ -253,6 +249,10 @@ fn a_moved_key_falls_back_to_mains() {
     }
 }
 
+/// Every run whose jobs pack what clang compiled (clang-objects.sh) must have noted before what
+/// it restored, or it packs nothing and `main`'s entry goes stale: trains, which are dispatched
+/// runs, packed nothing until 2026-12-23. Those runs write nothing to sccache's store, where only
+/// their own branch could read it.
 #[test]
 fn a_queue_entry_and_a_train_note_clangs_objects_and_leave_sccaches_alone() {
     let read = |p: &str| {
