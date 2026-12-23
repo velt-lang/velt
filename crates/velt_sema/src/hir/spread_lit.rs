@@ -1,0 +1,22 @@
+//! What only a spread literal's `AdtLit` has.
+
+use super::{Expr, ExprKind, LocalId};
+
+/// What a spread literal's `AdtLit` says besides its fields. Here, on the literal, so that
+/// whatever renumbers or copies a body's locals does these too.
+#[derive(Clone, Debug, Default)]
+pub struct SpreadLit {
+    /// The variables its key order plan reads its sources from (`key_order::PLAN_SOURCE` names
+    /// one by its index here).
+    pub sources: Vec<LocalId>,
+    /// Fields are set after it is built, in the temporary its `let` declares
+    /// (`key_order::SPREAD_RESULT`).
+    pub finished_later: bool,
+}
+
+impl Expr {
+    /// Is this a spread literal whose fields are set after it is built (`SpreadLit`)?
+    pub fn finished_later(&self) -> bool {
+        matches!(&self.kind, ExprKind::AdtLit { spread: Some(s), .. } if s.finished_later)
+    }
+}

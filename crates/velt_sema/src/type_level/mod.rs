@@ -252,7 +252,6 @@ impl Ctx<'_> {
                 self.type_level.failed_sites.insert(w);
             }
             self.type_level.reduced.insert(t, r);
-            self.link_part_ifaces(r);
             return r;
         };
         let span = self
@@ -481,7 +480,7 @@ impl Ctx<'_> {
     }
 
     /// `t` without `undefined` (`T | undefined` → `T`).
-    fn without_undefined(&mut self, t: TyId) -> TyId {
+    pub(crate) fn without_undefined(&mut self, t: TyId) -> TyId {
         match *self.ty.kind(t) {
             TyKind::Option(p, Nothing::Undefined) => p,
             TyKind::Option(p, Nothing::Both) => self.ty.option_of(p, Nothing::Null),

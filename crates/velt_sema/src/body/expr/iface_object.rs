@@ -665,6 +665,7 @@ impl FnCx<'_, '_> {
                 type_args,
                 fields,
                 converted: hir::Conversion::No,
+                spread: None,
             },
             ty,
             span,
