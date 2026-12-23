@@ -47,7 +47,7 @@ impl FnCx<'_, '_> {
                 return vec![];
             }
             let have = match as_arrow(e) {
-                Some(arrow) => self.arrow_beside(arrow, (&params, rest), slots),
+                Some(arrow) => self.arrow_beside(arrow, (&params, ret, rest), slots),
                 None if matches!(e.kind, ast::ExprKind::Ident(_)) => self.remembered_type(e),
                 None => None,
             };
@@ -67,17 +67,24 @@ impl FnCx<'_, '_> {
     }
 
     /// The type arrow `e` has where a function of `params` is expected, whatever it returns, when
-    /// the types of the parameters it leaves unwritten are known.
+    /// the types of the parameters it leaves unwritten are known. Only a `ret` that is a tuple
+    /// types what it returns: an array literal is one by its context (`open_tuple_in`).
     fn arrow_beside(
         &mut self,
         e: &ast::Expr,
-        (params, rest): (&[TyId], bool),
+        (params, ret, rest): (&[TyId], TyId, bool),
         slots: &[Option<TyId>],
     ) -> Option<TyId> {
         let ast::ExprKind::Arrow { params: own, .. } = &e.kind else {
             return None;
         };
-        if own.is_empty() || own.iter().all(|p| p.ty.is_some()) {
+        let unknown = self.cx.ty.error;
+        let shape = self.cx.subst_known(ret, slots);
+        let ret = match self.open_tuple_in(shape, 0) {
+            true => shape,
+            false => unknown,
+        };
+        if ret == unknown && own.iter().all(|p| p.ty.is_some()) {
             return self.remembered_type(e);
         }
         let params: Vec<TyId> = (params.iter())
@@ -86,10 +93,9 @@ impl FnCx<'_, '_> {
         if params.iter().any(|t| self.cx.ty.has_error(*t)) {
             return None;
         }
-        let unknown = self.cx.ty.error;
         let expected = self.cx.ty.intern(TyKind::FnPtr {
             params,
-            ret: unknown,
+            ret,
             throws: unknown,
             rest,
         });
