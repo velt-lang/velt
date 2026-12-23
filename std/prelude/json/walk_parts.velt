@@ -12,13 +12,13 @@ import { identity } from "velt/reflect";
  * functions (velt_vir any_reflect.rs `ALL_MEMBERS`): 2^32. The name before is how many there are, ""
  * for an object without such a member.
  */
-export const ALL_MEMBERS: i64 = 4294967296;
+export const __ALL_MEMBERS: i64 = 4294967296;
 
 /**
  * A member of JSON data as the replacer gets it: a string, a number, a boolean or `null` as
  * itself, an array or an object as the `JsonValue` it is.
  */
-export function jsonLive(m: JsonValue): any {
+export function __jsonLive(m: JsonValue): any {
   if (m.isNull()) {
     return null;
   }
@@ -38,7 +38,7 @@ export function jsonLive(m: JsonValue): any {
  * A number as its type writes it: an integer exactly, a float as JavaScript does (`null` when
  * not finite).
  */
-export function writeNumber(w: StringBuilder, v: any, repr: string): void {
+export function __writeNumber(w: StringBuilder, v: any, repr: string): void {
   if (repr == "f64" || repr == "f32" || repr == "f16" || repr == "bf16") {
     appendJsonNumber(w, v as f64);
   } else if (repr.startsWith("u")) {
@@ -53,7 +53,7 @@ export function writeNumber(w: StringBuilder, v: any, repr: string): void {
  * walked already. The walk keeps its own stack of the values it is in, not the visit stack of
  * velt/reflect, so a `JSON.stringify(this)` the replacer makes writes the holder as Node does.
  */
-export function enter(v: any, seen: u64[]): u64 throws TypeError {
+export function __enter(v: any, seen: u64[]): u64 throws TypeError {
   const id = identity(v);
   if (id != 0) {
     if (seen.includes(id)) {
@@ -65,7 +65,7 @@ export function enter(v: any, seen: u64[]): u64 throws TypeError {
 }
 
 /** Ends what `enter` started for the value with identity `id`. */
-export function leave(id: u64, seen: u64[]): void {
+export function __leave(id: u64, seen: u64[]): void {
   if (id != 0) {
     seen.pop();
   }

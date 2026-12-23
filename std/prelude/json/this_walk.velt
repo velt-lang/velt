@@ -41,7 +41,13 @@ import { lent } from "velt/lang/intrinsics/decorators";
 import { jsonFaulted, jsonStopIfFaulted } from "velt/lang/hooks/json_fault";
 import { callOn } from "velt/lang/this_fn";
 import { relayout } from "velt/encoding/json/relayout";
-import { ALL_MEMBERS, enter, jsonLive, leave, writeNumber } from "velt/prelude/json/walk_parts";
+import {
+  __ALL_MEMBERS,
+  __enter,
+  __jsonLive,
+  __leave,
+  __writeNumber,
+} from "velt/prelude/json/walk_parts";
 
 /**
  * `jsonStringifyThis` laid out with `space` (std/prelude/json/layout.velt's
@@ -199,7 +205,7 @@ function serializeValue(
   } else if (kind == "boolean") {
     w.append((v as bool) ? "true" : "false");
   } else if (kind == "number") {
-    writeNumber(w, v, t.repr);
+    __writeNumber(w, v, t.repr);
   } else if (kind == "string") {
     appendJsonString(w, v as string);
   } else if (kind == "array" || kind == "tuple") {
@@ -211,7 +217,7 @@ function serializeValue(
     // one a `toJSON` returned, whose own `toJSON` isn't called.
     w.append("{}");
   } else if (kind == "object" || kind == "class" || kind == "struct") {
-    const all = entryName(v, ALL_MEMBERS - 1);
+    const all = entryName(v, __ALL_MEMBERS - 1);
     if (all == "") {
       serializeMembers(w, v, null, call, seen, depth);
     } else {
@@ -237,7 +243,7 @@ function serializeElements(
   seen: u64[],
   depth: i64,
 ): void throws RangeError | TypeError {
-  const id = enter(v, seen);
+  const id = __enter(v, seen);
   const n = entryCount(v);
   w.append("[");
   for (let i: i64 = 0; i < n; i++) {
@@ -257,7 +263,7 @@ function serializeElements(
     }
   }
   w.append("]");
-  leave(id, seen);
+  __leave(id, seen);
 }
 
 // The members of the object `v` (in `order`, for a record), each replaced with `v` as its holder
@@ -271,7 +277,7 @@ function serializeMembers(
   seen: u64[],
   depth: i64,
 ): void throws RangeError | TypeError {
-  const id = enter(v, seen);
+  const id = __enter(v, seen);
   const n = entryCount(v);
   if (n < 0) {
     unsupported();
@@ -307,7 +313,7 @@ function serializeMembers(
     serializeValue(w, r, call, seen, depth + 1);
   }
   w.append("}");
-  leave(id, seen);
+  __leave(id, seen);
 }
 
 // `serializeMembers` for an object some of whose `count` members hold functions, which its entries
@@ -321,10 +327,10 @@ function serializeAllMembers(
   seen: u64[],
   depth: i64,
 ): void throws RangeError | TypeError {
-  const id = enter(v, seen);
+  const id = __enter(v, seen);
   const names: string[] = [];
   for (let k: i64 = 0; k < count; k++) {
-    names.push(entryName(v, ALL_MEMBERS + k));
+    names.push(entryName(v, __ALL_MEMBERS + k));
   }
   let next = "{";
   // The entries are in the same order.
@@ -337,7 +343,7 @@ function serializeAllMembers(
     } else {
       x = v[names[k]];
     }
-    if (typeof x === "undefined" && entryOptional(v, ALL_MEMBERS + k)) {
+    if (typeof x === "undefined" && entryOptional(v, __ALL_MEMBERS + k)) {
       continue;
     }
     const r = replaced(v, names[k], x, call, depth + 1);
@@ -350,11 +356,11 @@ function serializeAllMembers(
     }
   }
   w.append(next == "{" ? "{}" : "}");
-  leave(id, seen);
+  __leave(id, seen);
 }
 
 // The `JsonValue` `v` (JSON data): an array's or an object's members replaced in turn, with `v`
-// as their holder, each as `jsonLive` gives it; anything else as its text.
+// as their holder, each as `__jsonLive` gives it; anything else as its text.
 @noInline
 function serializeJson(
   w: StringBuilder,
@@ -368,7 +374,7 @@ function serializeJson(
     w.append(j.stringify());
     return;
   }
-  const id = enter(v, seen);
+  const id = __enter(v, seen);
   if (j.isArray()) {
     const n = j.len();
     w.append("[");
@@ -379,7 +385,7 @@ function serializeJson(
       const m = j.at(i);
       let x: any = undefined;
       if (m != null) {
-        x = jsonLive(m!);
+        x = __jsonLive(m!);
       }
       if (!serializeValue(w, replaced(v, `${i}`, x, call, depth + 1), call, seen, depth + 1)) {
         w.append("null");
@@ -394,7 +400,7 @@ function serializeJson(
       const m = j.get(k);
       let x: any = undefined;
       if (m != null) {
-        x = jsonLive(m!);
+        x = __jsonLive(m!);
       }
       const r = replaced(v, k, x, call, depth + 1);
       if (!jsonPresent(r)) {
@@ -410,5 +416,5 @@ function serializeJson(
     }
     w.append("}");
   }
-  leave(id, seen);
+  __leave(id, seen);
 }
