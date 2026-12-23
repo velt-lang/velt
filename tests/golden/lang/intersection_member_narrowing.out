@@ -1,0 +1,13 @@
+W1 W1
+5 8
+kk1 none
+9 5
+orand orand qand
+vvv
+3
+0-x
+-,false,0,0,0,undefined,0,undefined,undefined,false,true
+S,true,1,1,2,6+7,4,6,7,true,false,1ss,5,6,6,inst1,5.0,arr2,1,s,as
+101 3 first { v: 2, w: 'W!' } [ 'first', 'z', 'more' ] { v: 101 } true
+101 2 new { k: 1, inner: { v: 101 }, list: [ 'new', 'more' ] }
+none a1 b-

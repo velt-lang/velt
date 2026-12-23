@@ -24,6 +24,7 @@ static DECORATOR_SCOPE_STEPS: AtomicU64 = AtomicU64::new(0);
 static LOCAL_CLOSURE_STEPS: AtomicU64 = AtomicU64::new(0);
 static MOVE_LOOP_STATE: AtomicU64 = AtomicU64::new(0);
 static LITERAL_SLOTS: AtomicU64 = AtomicU64::new(0);
+static PART_IMPL_STEPS: AtomicU64 = AtomicU64::new(0);
 
 /// Adds `n` to `counter`.
 fn add(counter: &AtomicU64, n: u64) {
@@ -84,6 +85,12 @@ pub(crate) fn add_literal_slot() {
     add(&LITERAL_SLOTS, 1);
 }
 
+/// Adds `n` implementations the lookup for an intersection's member looked at, or tried to make
+/// (`part_access`).
+pub(crate) fn add_part_impl_steps(n: u64) {
+    add(&PART_IMPL_STEPS, n);
+}
+
 /// The work of these kinds done in this process so far (checks run at the same time may lose
 /// counts). A deterministic cost measure, like [`crate::InstantiationWork`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -114,6 +121,9 @@ pub struct CheckWork {
     /// Functions made for literals held as `any` to be the interfaces cast to
     /// (`literal_ifaces_via_any`).
     pub literal_slots: u64,
+    /// Implementations looked at, or tried to make, for the accesses of an intersection's member
+    /// at each instantiation (`part_access`).
+    pub part_impl_steps: u64,
 }
 
 /// See [`CheckWork`].
@@ -129,5 +139,6 @@ pub fn check_work() -> CheckWork {
         local_closure_steps: LOCAL_CLOSURE_STEPS.load(Ordering::Relaxed),
         move_loop_state: MOVE_LOOP_STATE.load(Ordering::Relaxed),
         literal_slots: LITERAL_SLOTS.load(Ordering::Relaxed),
+        part_impl_steps: PART_IMPL_STEPS.load(Ordering::Relaxed),
     }
 }

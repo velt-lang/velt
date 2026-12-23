@@ -16,7 +16,8 @@ use velt_common::{Diagnostic, Span};
 use crate::body::LocalKind;
 use crate::ctx::Ctx;
 use crate::hir::{
-    Def, DefId, Expr, ExprKind as E, FnDef, LocalId, PassMode, TyId, TyKind, UseMode,
+    Block, Def, DefId, Expr, ExprKind as E, FnDef, LocalId, PassMode, Stmt, StmtKind, TyId, TyKind,
+    UseMode,
 };
 
 /// Is `t` a function value (`(..) => T`, or one that may be null)?
@@ -54,26 +55,54 @@ pub(super) fn escape_closure(cx: &mut Ctx, def: DefId) -> bool {
     true
 }
 
-/// The closure literal argument `e` passes: the literal itself, or the one an adapter holds
-/// (`{ const f = (…) => …; (p…) => f(p…) }`, an arrow converted to the parameter's function type,
-/// sema's `adapt_fn`). The adapter owns a heap environment of its own, so what decides whether the
-/// literal may stay in the caller's frame is the same as for the literal passed directly: kept by
-/// the callee, it would point into a frame that is gone (#2327).
-pub(super) fn literal_arg(e: &Expr) -> Option<DefId> {
+/// Every closure literal the function value `e` is made of: the literal itself, one in a branch,
+/// or one a conversion holds (`{ const f = (…) => …; (p…) => f(p…) }`, an arrow converted to the
+/// parameter's function type, sema's `adapt_fn`, `wrap` and `unwrapping_adapter`). What a
+/// conversion's wrapper looks like is not asked: whatever it holds lives as long as it does, so
+/// where the callee keeps the value, all of them must own their captures, or they would point
+/// into a frame that is gone (#2327, #5596). The arguments of a call in `e` are that call's.
+pub(in crate::ownership) fn made_of(e: &Expr) -> Vec<DefId> {
+    let mut out = vec![];
+    add_made_of(e, &mut out);
+    out
+}
+
+fn add_made_of(e: &Expr, out: &mut Vec<DefId>) {
     match &e.kind {
-        E::Closure(def) => Some(*def),
-        E::Block(b) if matches!(b.value.as_deref(), Some(v) if matches!(v.kind, E::Closure(_))) => {
-            match b.stmts.as_slice() {
-                [crate::hir::Stmt {
-                    kind:
-                        crate::hir::StmtKind::Let {
-                            init: Some(init), ..
-                        },
-                    ..
-                }] => literal_arg(init),
-                _ => None,
+        E::Closure(def) => out.push(*def),
+        E::Upcast(x) | E::Downcast(x) | E::WrapSome(x) | E::UnwrapSome(x, _) | E::Cast(x) => {
+            add_made_of(x, out)
+        }
+        E::Block(b) => {
+            for s in &b.stmts {
+                if let StmtKind::Let { init: Some(x), .. } = &s.kind {
+                    add_made_of(x, out);
+                }
+            }
+            if let Some(v) = &b.value {
+                add_made_of(v, out);
             }
         }
+        E::If { then, els, .. } => {
+            add_made_of(then, out);
+            add_made_of(els, out);
+        }
+        E::Match { arms, .. } => arms.iter().for_each(|a| add_made_of(&a.body, out)),
+        _ => {}
+    }
+}
+
+/// The function a conversion's block `b` holds and its wrapper calls ([`made_of`]): a block that
+/// binds one function and gives another is a conversion of it, whatever the wrapper looks like.
+pub(super) fn converted<'e>(cx: &Ctx, b: &'e Block) -> Option<&'e Expr> {
+    let gives = b.value.as_deref().is_some_and(|v| is_fn(cx, v.ty));
+    match b.stmts.as_slice() {
+        [Stmt {
+            kind: StmtKind::Let {
+                init: Some(init), ..
+            },
+            ..
+        }] if gives && is_fn(cx, init.ty) => Some(init),
         _ => None,
     }
 }

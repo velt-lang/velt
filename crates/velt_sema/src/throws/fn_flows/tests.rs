@@ -226,3 +226,48 @@ fn a_site_of_an_undone_closure_is_not_a_target_of_its_span() {
     cx.forget_closure_def(c);
     assert_eq!(targets(&cx), Some(vec![taken]));
 }
+
+/// The closures calling an `any` as each function type a write through `any` may convert to are
+/// at one span (`dynamic_write_views`). What one throws goes to the sites of its own type, not to
+/// a generic site another of them was stored into that only looks like it: `(x: T) => void` with
+/// errors, beside `(f: () => void) => void` (#5615).
+#[test]
+fn a_closure_calling_an_any_throws_into_the_sites_of_its_own_type() {
+    let mut cx = Ctx::new(&[], 0);
+    let ty = &mut cx.ty;
+    let (never, unit, err) = (ty.never, ty.unit, ty.str_);
+    let mut takes = |param: TyId, throws: TyId| {
+        ty.intern(TyKind::FnPtr {
+            params: vec![param],
+            ret: unit,
+            throws,
+            rest: false,
+        })
+    };
+    let hook = takes(unit, never);
+    let (plain, grown) = (takes(hook, never), takes(hook, err));
+    let t = cx.ty.intern(TyKind::Param(0));
+    let mut takes = |throws: TyId| {
+        cx.ty.intern(TyKind::FnPtr {
+            params: vec![t],
+            ret: unit,
+            throws,
+            rest: false,
+        })
+    };
+    let (topic, quiet_topic) = (takes(err), takes(never));
+    let at = |lo: u32| Span::new(FileId(0), lo, lo + 10);
+    let (subs, mounted, created, loud) = (at(100), at(200), at(300), at(400));
+    cx.fn_sites.sites = vec![(subs, topic), (mounted, plain), (created, plain)];
+    assert_eq!(cx.sites_beside(&[subs], plain), [mounted, created]);
+    // An earlier check found one of its own: that one, as before.
+    assert!(cx.sites_beside(&[subs, mounted], plain).is_empty());
+    // Of two sites written alike, one that takes a function that throws has a type of its own.
+    cx.fn_sites.sites = vec![(subs, topic), (mounted, plain), (loud, grown)];
+    assert_eq!(cx.sites_beside(&[subs], plain), [mounted]);
+    assert_eq!(cx.sites_beside(&[subs], grown), [subs, loud]);
+    // A type inferred from a literal, no site's: it takes no errors of a site it only looks like.
+    assert!(!cx.instance_with_errors(topic, plain));
+    assert!(cx.instance_with_errors(topic, grown));
+    assert!(cx.instance_with_errors(quiet_topic, plain));
+}

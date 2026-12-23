@@ -1,0 +1,42 @@
+<ltr>
+<rtl>
+rtl,ltr
+3 1,2
+2
+null
+rtl [ undefined, 'rtl' ]
+[ 'ltr', 'rtl', 'rtl' ]
+ltr,x,other
+x,ltr,other
+ltr,s,other
+ltr,rtl,up
+ltr,rtl,up,any
+ltr,rtl
+ltr,rtl
+ltr,zz,k
+rtl
+2 true
+2
+ltr,rtl,more
+rtl { d: [ 'ltr', 'rtl' ] }
+<ltr>,<rtl>
+ltr,rtl
+1
+ltr ltr
+rtl rtl rtl [ 'ltr', 'rtl' ] LTR
+LTR
+RTL
+[ 'ltr', 'ltr', 'other' ]
+[ 'ltr', 'rtl' ]
+[ 'rtl', 'rtl' ]
+[ 'ltr', 'free' ]
+[ 'rtl', 'x', 'y' ]
+[ 1, 2, 7 ]
+[ true, false, false ]
+[ [ 'ltr', 'rtl' ], [ 'ltr' ] ] [ 'ltr', 'rtl', 'ltr' ]
+[ [ 'ltr', 1 ], [ 'rtl', 2 ] ]
+1
+1
+2
+one
+ltr 2
