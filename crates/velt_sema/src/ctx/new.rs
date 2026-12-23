@@ -229,6 +229,7 @@ impl<'m> Ctx<'m> {
             reported_captures: vec![],
             reported_mutations: vec![],
             in_shared: vec![],
+            texts_written: vec![],
             crossing_callbacks: vec![],
             ide: None,
             recovered: FxHashMap::default(),
@@ -280,6 +281,9 @@ impl<'m> Ctx<'m> {
             decorator_scopes: Default::default(),
             literal_types: FxHashMap::default(),
             literal_found: FxHashMap::default(),
+            any_fields: FxHashMap::default(),
+            any_uses: FxHashMap::default(),
+            any_uses_found: FxHashMap::default(),
         }
     }
 }

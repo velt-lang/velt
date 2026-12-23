@@ -1,0 +1,160 @@
+// `held.parent as Node | undefined` of an `any` that holds `null` (#5572): the cast's own value
+// takes the `null`, and a variable it initializes keeps it, as in Node.
+type Owner = { name: string; parent?: unknown };
+type N = { id?: number; parent?: unknown };
+
+class Box {
+  x = 1;
+}
+
+// The owners above `leaf`, as a renderer walks them for the text of an error.
+function owners(leaf: unknown): string {
+  const names: string[] = [];
+  let owner = leaf as (Owner | undefined);
+  while (owner) {
+    names.push(owner.name);
+    owner = owner.parent as typeof owner;
+  }
+  return `${names.join(" < ")} (${owner === null ? "null" : "not null"}, ${typeof owner})`;
+}
+
+console.log(owners({ name: "a", parent: { name: "b", parent: { name: "c", parent: null } } }));
+console.log(owners({ name: "a", parent: { name: "b" } }), owners(null), owners(undefined));
+
+function show(x: N | undefined): string {
+  return x == null ? "nothing" : `id ${x.id}`;
+}
+
+function result(held: any): N | undefined {
+  return held.v as (N | undefined);
+}
+
+function variable(held: any): void {
+  const v = held.v as (N | undefined);
+  console.log(v ? "truthy" : "falsy", !v, v == null, v === null, v === undefined);
+  console.log(
+    v !== null,
+    v !== undefined,
+    typeof v,
+    typeof v === "object",
+    typeof v === "undefined",
+  );
+  console.log(v?.id, (v ?? { id: 7 }).id, (v || { id: 8 }).id, show(v));
+  console.log(v, `${v}`, String(v), "+" + v);
+  const a: any = v;
+  const copy = v;
+  const inner = () => [copy === null, v === null, typeof copy].join(" ");
+  console.log(a === null, a === undefined, inner());
+  if (v !== undefined && v !== null) {
+    console.log("id", v.id);
+  }
+  if (v === undefined) {
+    console.log("left out");
+  }
+  const typed: N | undefined = v;
+  let set: N | undefined;
+  set = held.v as (N | undefined);
+  console.log(show(typed), show(set), show(result(held)), show(held.v as (N | undefined)));
+}
+
+variable({ v: null });
+variable({});
+variable({ v: { id: 3 } });
+
+function direct(held: any): void {
+  console.log((held.v as (string | undefined)) === null, typeof (held.v as (string | undefined)));
+  console.log(held.v as (string | undefined), `${held.v as string | undefined}`);
+  console.log(String(held.v as (number | undefined)), "+" + (held.v as (string | undefined)));
+  console.log((held.v as (N | undefined))?.id, (held.v as (string | undefined)) ?? "none");
+}
+
+direct({ v: null });
+direct({});
+
+function assigned(held: any): void {
+  let m = held.v as (number | undefined);
+  console.log(m === null);
+  m = 4;
+  console.log(m === null, m);
+  m = undefined;
+  console.log(m === null, m === undefined, typeof m);
+  m = held.v as (number | undefined);
+  console.log(m === null, m);
+  const set = () => {
+    m = 2;
+  };
+  set();
+  console.log(m === null, m);
+  for (const h of [held, { v: 1 }, {}] as any[]) {
+    const x = h.v as (number | undefined);
+    console.log(x === null, x);
+  }
+}
+
+assigned({ v: null });
+
+function filled(held: any): void {
+  let v = held.v as (number | undefined);
+  let w = held.w as (string | undefined);
+  let x = held.v as (number | undefined);
+  v ??= 3;
+  w ||= "w";
+  x &&= 4;
+  console.log(v === null, v, w === null, w, x === null, x);
+}
+
+filled({ v: null, w: null });
+filled({});
+filled({ v: 1 });
+
+function same(h: any, o: N | undefined): void {
+  const v = h.v as (N | undefined);
+  const w = h.w as (N | undefined);
+  console.log(v === w, v !== w, v === o, o === v, (h.v as (N | undefined)) === o, v === h.v);
+}
+
+const node: N = { id: 1 };
+same({ v: null }, undefined);
+same({ v: null, w: null }, undefined);
+same({ v: node, w: node }, node);
+same({}, node);
+
+// Evaluated once.
+let calls = 0;
+
+function once(): any {
+  calls++;
+  return null;
+}
+
+function evaluated(): void {
+  const v = once() as (N | undefined);
+  console.log(v === null, once() as (N | undefined), calls);
+}
+
+evaluated();
+
+function kinds(h: any): void {
+  const b = h.b as (Box | undefined);
+  const g = h.g as ((() => number) | undefined);
+  const l = h.l as (number[] | undefined);
+  console.log(b === null, b?.x, g === null, typeof g, g?.(), l === null, l?.length);
+}
+
+kinds({ b: null, g: null, l: null });
+kinds({ b: new Box(), g: () => 4, l: [1, 2] });
+
+async function later(h: any): Promise<void> {
+  const v = h.v as (N | undefined);
+  await null;
+  console.log(v === null, v);
+}
+
+function* each(h: any): Generator<boolean> {
+  const v = h.v as (N | undefined);
+  yield v === null;
+  yield v === undefined;
+}
+
+console.log([...each({ v: null })]);
+await later({ v: null });

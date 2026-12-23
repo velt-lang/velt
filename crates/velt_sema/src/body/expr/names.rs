@@ -18,6 +18,9 @@ impl FnCx<'_, '_> {
             self.note_trusted_read(l, span);
         }
         let ty = self.local_ty(l);
+        if let Some(h) = self.cast_null_read(l, want, span) {
+            return h;
+        }
         // A `weak` local reads its target, never narrowed (`body::weak_locals`).
         if self.is_weak_local(l) {
             return self.weak_local_read(l, ty, span);
@@ -335,6 +338,9 @@ impl FnCx<'_, '_> {
                 id.span,
             );
             return self.error_expr(id.span);
+        }
+        if let Some(f) = self.boolean_value(id, exp) {
+            return f;
         }
         match crate::global_this::global_spelling(&id.name) {
             "console" | "process" | "panic" | "Math" | "spawn" | "sleep" | "yieldNow"

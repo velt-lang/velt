@@ -526,6 +526,8 @@ pub(crate) struct Ctx<'m> {
     pub reported_mutations: Vec<(String, velt_common::Span)>,
     /// Closures followed to a `shared(...)` by `ownership::local_async` (`ownership::many`).
     pub in_shared: Vec<DefId>,
+    /// The lists and unions whose text is being written in place (body/expr/to_primitive_text.rs).
+    pub texts_written: Vec<TyId>,
     /// Callbacks a library runs on other threads, checked for changes through calls once
     /// mutation inference is done (`ownership::local_async::changes`).
     pub crossing_callbacks: Vec<crate::ownership::Crossing>,
@@ -651,6 +653,13 @@ pub(crate) struct Ctx<'m> {
     pub literal_types: FxHashMap<DefId, FxHashMap<Span, TyId>>,
     /// What the last check of a body found about those locals.
     pub literal_found: FxHashMap<DefId, crate::body::literal_locals::LiteralLocals>,
+    /// The type each field of an anonymous object type falls back to that holds the `any` of an
+    /// `x || a` (`body::any_fallback`), by the field's name.
+    pub any_fields: FxHashMap<(DefId, String), TyId>,
+    /// The expressions and statements of a function whose operands convert to what their `any`
+    /// remembers, and those its last check found.
+    pub any_uses: FxHashMap<DefId, FxHashSet<Span>>,
+    pub any_uses_found: FxHashMap<DefId, Vec<Span>>,
     /// Modules whose parse reported errors (`velt check` goes on with the recovered syntax
     /// trees, [`crate::check_recovered`]), with the words of their source: a name missing from
     /// one may be a declaration the parser dropped (`collect::exports::maybe_dropped`).

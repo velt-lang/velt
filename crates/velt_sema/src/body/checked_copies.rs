@@ -263,6 +263,9 @@ impl FnCx<'_, '_> {
     }
 
     fn printed_expr_in(&mut self, e: &ast::Expr) -> hir::Expr {
+        if let Some(h) = self.shown_cast_null(e, Self::printed_expr_in) {
+            return h;
+        }
         let views = self.uses_proxy();
         if !self.has_breakable_narrowing() {
             return self.chain_object(e, views, |s| s.expr(e, None, Want::Borrow));

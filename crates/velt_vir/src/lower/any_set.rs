@@ -27,6 +27,7 @@
 
 use velt_sema::hir::{DynMember, DynMemberKind, LitValue, TyId, TyKind};
 
+use super::any_fits::Fits;
 use super::any_glue::OBJECT_PROTO;
 use super::any_member::{ST_OK, ST_UNSUPPORTED};
 use super::any_proxy::ProxyKey;
@@ -90,6 +91,20 @@ impl FnLower<'_, '_> {
         let val = self.any_unbox(&tmp, any, t);
         self.any_write = false;
         val
+    }
+
+    /// [`Self::any_set_value`] of a type any_fits.rs takes out of the `any` (`fit_only`); a value
+    /// that doesn't fit it is refused.
+    fn any_set_fit(&mut self, v: vir::Local, t: TyId) -> Operand {
+        let vp = self.any_out(v);
+        let yes = self.new_block();
+        self.when_fits(&vp, t, Fits::Field, yes);
+        self.any_set_refuse(v, ST_UNSUPPORTED);
+        self.switch_to(yes);
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let tmp = Place::local(self.copy_to_temp(Operand::Copy(vp), avt));
+        self.fit_value(&tmp, t)
     }
 
     /// A member, an element or a record value of type `t` that holds only `undefined` or `null`
@@ -261,9 +276,12 @@ impl FnLower<'_, '_> {
                     let f = self.cx.fn_def(r.def);
                     let pt = f.params.get(1).map(|p| p.ty);
                     match pt.map(|t| self.cx.subst(t, &r.targs)) {
-                        Some(pt) if self.cx.any_unboxable(pt) => {
+                        Some(pt) if self.cx.any_unboxable(pt) || self.fit_only(pt) => {
                             self.refuse_kept_nothing(v, pt, false);
-                            let val = self.any_set_value(v, pt);
+                            let val = match self.cx.any_unboxable(pt) {
+                                true => self.any_set_value(v, pt),
+                                false => self.any_set_fit(v, pt),
+                            };
                             let vt = self.cx.ty(pt);
                             let slot = Place::local(self.temp(vt));
                             self.store(slot.clone(), val);

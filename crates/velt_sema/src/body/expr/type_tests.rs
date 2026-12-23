@@ -43,6 +43,11 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.global_typeof_value(operand, span) {
             return h;
         }
+        self.note_null_kept(operand);
+        let object = |s: &mut Self| s.str_lit("object", span);
+        if let Some(h) = self.or_cast_null(operand, object, |s, e| s.typeof_value(e, span)) {
+            return h;
+        }
         let s = self.type_test_operand(operand);
         if self.reject_ptr_typeof(&s) {
             return self.error_expr(span);
@@ -336,6 +341,9 @@ impl FnCx<'_, '_> {
         if self.is_promise_ctor(ty) {
             return self.promise_test(s, span);
         }
+        if self.is_function_ctor(ty) {
+            return self.function_test(s, span);
+        }
         let Some(class) = self.instanceof_class(ty) else {
             return self.error_expr(span);
         };
@@ -364,7 +372,10 @@ impl FnCx<'_, '_> {
         }
         // A union with the traps' error-set variables is tested as written, the variables
         // assumed empty: when one is not, the program is checked again with its set.
-        let s = self.without_trap_vars(s);
+        let s = match self.object_test(class, s, span) {
+            Ok(test) => return test,
+            Err(s) => self.without_trap_vars(s),
+        };
         let sty = s.ty;
         let inner = self.cx.ty.core(sty).unwrap_or(sty);
         let candidates = self.cx.union_members(inner).unwrap_or_else(|| vec![inner]);

@@ -7,10 +7,12 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::{Diagnostic, Span};
 
+use crate::body::places::place_root;
 use crate::body::LocalKind;
 use crate::ctx::Ctx;
 use crate::hir::{
-    Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalDef, LocalId, PassMode, UseMode,
+    Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalDef, LocalId, PassMode, Pat,
+    PatKind, UseMode,
 };
 use crate::visit;
 
@@ -30,6 +32,7 @@ pub(crate) fn validate_moves(cx: &mut Ctx) {
         let soft: FxHashSet<Span> = cx.fn_info(d).soft_moves.iter().copied().collect();
         let shared = shared_captures_in(cx, &mut f.body.block);
         keep_moved_constants(cx, &mut f.body.block, &soft);
+        let borrowed = borrowed_names(&f.body.block);
         let copy: Vec<bool> = f.body.locals.iter().map(|l| cx.is_copy(l.ty)).collect();
         // The block is walked and changed while the validator reads the rest of `f` (its locals
         // and parameters, never the block): taken out rather than copied, a copy of every
@@ -49,6 +52,7 @@ pub(crate) fn validate_moves(cx: &mut Ctx) {
             fixed,
             keeps_fn_params,
             shared: &shared,
+            borrowed: &borrowed,
         };
         visit::exprs_mut(&mut block, &mut |e: &mut Expr| {
             if soft.contains(&e.span) && soft::is_moved_place(e) {
@@ -63,7 +67,9 @@ pub(crate) fn validate_moves(cx: &mut Ctx) {
                 }
                 let mut invalid = vec![];
                 v.check(e, &mut invalid);
-                if !invalid.is_empty() {
+                // A string taken out of a value a name refers to (`const { o = "" } = xs[0]`).
+                let refers = place_root(e).is_some_and(|l| borrowed.contains(&l));
+                if !invalid.is_empty() || refers {
                     match super::fn_values::borrowed_fn_copy(
                         v.cx,
                         d,
@@ -154,6 +160,23 @@ fn shared_captures_in(cx: &mut Ctx, b: &mut crate::hir::Block) -> FxHashMap<DefI
         .collect()
 }
 
+/// The names a pattern in `b` still binds by reference into the value taken apart: a string a
+/// closure captures, or one taken out of the name's own parts, leaves its binding so
+/// (`super::infer`, `moved_roots`).
+fn borrowed_names(b: &crate::hir::Block) -> FxHashSet<LocalId> {
+    struct Names(FxHashSet<LocalId>);
+    impl crate::visit_ref::Visit for Names {
+        fn pat(&mut self, p: &Pat) {
+            if let PatKind::Binding(l, UseMode::Borrow | UseMode::BorrowMut) = p.kind {
+                self.0.insert(l);
+            }
+        }
+    }
+    let mut v = Names(FxHashSet::default());
+    crate::visit_ref::block(b, &mut v);
+    v.0
+}
+
 struct Validator<'a, 'c, 'm> {
     cx: &'c Ctx<'m>,
     d: DefId,
@@ -161,6 +184,8 @@ struct Validator<'a, 'c, 'm> {
     kinds: &'a [LocalKind],
     /// Shared captures per closure created in the body.
     shared: &'a FxHashMap<DefId, Vec<LocalId>>,
+    /// The names bound by reference ([`borrowed_names`]).
+    borrowed: &'a FxHashSet<LocalId>,
     /// Per local: is its type copyable?
     copy: &'a [bool],
     fixed: bool,
@@ -279,7 +304,7 @@ impl Validator<'_, '_, '_> {
     }
 
     /// The shared variables closure `c` captures by value but may not move (those captures
-    /// become shares).
+    /// become shares): a borrowed one, or a name that refers into another value.
     fn shared_captures_pinned(&self, c: DefId) -> Vec<LocalId> {
         let shared = self.shared.get(&c).cloned().unwrap_or_default();
         shared
@@ -287,7 +312,7 @@ impl Validator<'_, '_, '_> {
             .filter(|&outer| {
                 let mut invalid = vec![];
                 self.root(outer, None, Span::default(), &mut invalid);
-                !invalid.is_empty()
+                !invalid.is_empty() || self.borrowed.contains(&outer)
             })
             .collect()
     }
