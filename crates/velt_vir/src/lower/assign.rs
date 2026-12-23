@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 
 use velt_sema::hir::{self, LocalId, TyId, TyKind};
 
+use super::array_view::ViewSync;
 use super::{unit, FnLower};
 use crate::vir::{Operand, Place, Rvalue, Ty};
 
@@ -92,7 +93,7 @@ impl FnLower<'_, '_> {
         unit()
     }
 
-    /// `xs[i] = v` on an array (not a view) where `i` may be its length: an append there, as
+    /// `xs[i] = v` on an array where `i` may be its length: an append there, as
     /// JavaScript grows the array by one (#1526); any other index is the checked store of an
     /// element, which panics past the end. `None` (nothing emitted) for any other target, and
     /// in std code, which never writes at the length (that panicked) and whose loops would pay
@@ -112,13 +113,13 @@ impl FnLower<'_, '_> {
         let bty = self.sub(base.ty);
         if !self.user_body
             || !matches!(self.cx.kind(bty), TyKind::Array(_))
-            || self.cx.array_view(bty)
             || self.captured_root(place)
             || self.cx.ty(ty) == Ty::Unit
         {
             return None;
         }
         let arr = self.index_target_base(base, index, pre, true);
+        let mark = self.view_writes_mark();
         if !self.captured_root(base) {
             self.target_barrier(&arr, bty);
         }
@@ -131,16 +132,35 @@ impl FnLower<'_, '_> {
             false => v,
         };
         let ity = self.vty(index.ty);
-        // The header itself, for an array boxed in a counted object of its own.
-        let hdr = self.content(&arr, bty);
         let (append, done) = (self.new_block(), self.new_block());
         let prev = self.enter_span(place.span);
-        let p = self.elem_place_checked_or(&hdr, bty, i, ity, Some(append));
+        let at = (Some(i.clone()), Some(mark), Some(append));
+        let (hdr, p) = match self.view_index_elem(&arr, bty, index, at.0, at.1, at.2) {
+            Some(p) => (None, p),
+            None => {
+                // The header itself, for an array boxed in a counted object of its own.
+                let hdr = self.content(&arr, bty);
+                let p = self.elem_place_checked_or(&hdr, bty, i, ity, Some(append));
+                (Some(hdr), p)
+            }
+        };
         self.restore_loc(prev);
         let drops = self.cx.needs_drop(ty);
         self.store_assigned_absent(value, place, p, v.clone(), ty, shared, drops);
         self.goto(done);
         self.switch_to(append);
+        // A view appends to its mirror, brought to the original's length first (as a `push`);
+        // the element goes back to the original after the assignment (`view_write_at`).
+        let hdr = match hdr {
+            Some(hdr) => hdr,
+            None => {
+                // Retained before the branch (`view_index_elem`), where a hop is.
+                let hops = std::mem::replace(&mut self.retain_hops, false);
+                let mirror = self.content_with(&arr, bty, ViewSync::Len);
+                self.retain_hops = hops;
+                mirror
+            }
+        };
         // The append is one call of an out-of-line, rare helper: the loops that store elements
         // keep their size and their facts (a call that writes only that array's header).
         let a = self.addr(hdr);

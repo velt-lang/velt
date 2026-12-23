@@ -73,7 +73,7 @@ impl FnLower<'_, '_> {
             false => given,
         };
         let prev = self.enter_span(span);
-        let p = match self.view_index_elem(arr, t, index, given.clone(), Some(mark)) {
+        let p = match self.view_index_elem(arr, t, index, given.clone(), Some(mark), None) {
             Some(p) => p,
             None => {
                 self.restore_loc(prev);
@@ -93,6 +93,8 @@ impl FnLower<'_, '_> {
     /// for any other array type.
     /// A view's own header has length 0, so an index below the header's length is a plain
     /// array's element, reached as in any array; only past it is the view bit tested.
+    /// An index equal to the array's length (a view's: its original's) goes to `at_len`, when
+    /// given (`assign_at_length`, #5902).
     pub(super) fn view_index_elem(
         &mut self,
         arr: &Place,
@@ -100,6 +102,7 @@ impl FnLower<'_, '_> {
         index: &hir::Expr,
         given: Option<Operand>,
         mark: Option<usize>,
+        at_len: Option<vir::BlockId>,
     ) -> Option<Place> {
         if !self.cx.array_view(t) {
             return None;
@@ -131,6 +134,17 @@ impl FnLower<'_, '_> {
         self.switch_to(slow);
         if mark.is_some() {
             self.undefined_set_at(&hdr, t, i.clone(), ity);
+        }
+        if let Some(at_len) = at_len {
+            // `arr` is retained above, where a hop is.
+            let hops = std::mem::replace(&mut self.retain_hops, false);
+            let n = self.view_len(arr, t);
+            self.retain_hops = hops;
+            let eq = Rvalue::Binary(BinOp::Eq, iu.clone(), n);
+            let eq = self.rvalue_temp(Ty::Bool, eq);
+            let past = self.new_block();
+            self.branch(eq, at_len, past);
+            self.switch_to(past);
         }
         let m = self.view_inline(hdr, t, ViewSync::Slots(vec![iu]));
         let p = self.elem_place_checked(&m, t, i, ity);
