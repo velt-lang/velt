@@ -8,14 +8,17 @@ use super::operand::proj;
 use super::{cint, ice, unit, FnLower, VtableKey};
 use crate::vir::{Const, Operand, Place, Proj, Rvalue, Stmt, Ty};
 
+/// Where a literal is and what it says of the objects it is made from (`AdtLit::spread`).
+pub(super) type LitAt<'e> = (velt_common::Span, Option<&'e hir::spread_lit::SpreadLit>);
+
 impl FnLower<'_, '_> {
     /// `at`: the literal's span, which `hir::Program::literal_orders` gives the order it writes
-    /// its keys in by (key_order_word.rs).
+    /// its keys in by (key_order_word.rs), and its `SpreadLit`, whose sources a spread's plan reads.
     pub(super) fn adt_lit(
         &mut self,
         ty: TyId,
         fields: &[hir::Expr],
-        at: Option<velt_common::Span>,
+        (at, spread): LitAt,
     ) -> Operand {
         let ty = self.sub(ty);
         if self.cx.is_class(ty) {
@@ -42,12 +45,14 @@ impl FnLower<'_, '_> {
                 return self.build_agg(ty, vec![b]);
             }
         }
-        // A spread literal of a type whose objects each carry their own key order: its word,
-        // from its sources', read before the fields move them (spread_word.rs).
-        let plan = at
-            .and_then(|at| self.cx.spread_plan(at))
-            .filter(|_| self.cx.order_slot(ty).is_some());
-        let spread = plan.map(|p| self.spread_word(&p, fields, ty));
+        // A spread literal of a type whose objects each carry their own key order, or an object
+        // made of another one: its word, from its sources', read before the fields move them
+        // (spread_word.rs).
+        let copied = spread.is_some_and(|s| s.copied.is_some());
+        let word = match self.cx.order_slot(ty) {
+            Some(_) => self.made_word(at, spread, fields, ty),
+            None => None,
+        };
         // A `presence` field given `FieldAbsent` is `null` with its flag clear; any other value
         // sets the flag (the flags are stored after the fields, `Cx::presence_slot`).
         let mut ops = match self.unread_set_fn(ty) {
@@ -71,10 +76,12 @@ impl FnLower<'_, '_> {
             }
         }
         // The order this literal writes its keys in, when each object of its type has its own.
-        let written = at.and_then(|at| self.cx.literal_order(at));
-        if let Some(w) = spread.or_else(|| self.order_operand(ty, written.as_deref())) {
+        let written = self.cx.literal_order(at).filter(|_| !copied);
+        if let Some(w) = word.or_else(|| self.order_operand(ty, written.as_deref())) {
             ops.push(w);
         }
+        // A literal has no keys its type lacks (extra_keys.rs).
+        ops.extend(self.no_extras(ty));
         self.build_agg(ty, ops)
     }
 
@@ -99,9 +106,16 @@ impl FnLower<'_, '_> {
         // (a spread): its keys in declaration order (key_order_word.rs). The fills from an
         // `any` build theirs with [`Self::filled_object`].
         let mut ops = ops;
-        if self.cx.order_slot(ty).is_some() && ops.len() + 1 == self.cx.part_types(ty).len() {
+        let parts = self.cx.part_types(ty).len();
+        let extras = self.cx.extras_slot(ty).is_some();
+        let before_extras = parts - usize::from(extras);
+        if self.cx.order_slot(ty).is_some() && ops.len() + 1 == before_extras {
             let w = self.order_operand(ty, None).unwrap_or_else(unit);
             ops.push(w);
+        }
+        // Nor the keys its type lacks (extra_keys.rs).
+        if extras && ops.len() == before_extras {
+            ops.extend(self.no_extras(ty));
         }
         let ops = self.stored_fields(ty, ops);
         let t = self.temp(Ty::Agg(a));
@@ -126,8 +140,13 @@ impl FnLower<'_, '_> {
             ice("an object type that is no aggregate")
         };
         if let Some(slot) = self.cx.order_slot(ty) {
-            if ops.len() != slot as usize + 1 {
+            if ops.len() < slot as usize + 1 {
                 ice("an object of a type with per-object key order filled without its word")
+            }
+        }
+        if let Some(slot) = self.cx.extras_slot(ty) {
+            if ops.len() != slot as usize + 1 {
+                ice("an object of a type that keeps extra keys filled without them")
             }
         }
         let t = self.temp(Ty::Agg(a));
