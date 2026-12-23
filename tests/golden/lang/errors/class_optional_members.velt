@@ -1,0 +1,26 @@
+// A class whose method does not fit an interface's optional one, and one whose subclass has the
+// optional member it lacks: its objects would read as without it.
+interface A {
+  go(): void;
+  setup?(n: number): string;
+  b?: string;
+}
+
+class WrongParameter implements A {
+  b = "";
+  go(): void {}
+  setup(n: string): string {
+    return n;
+  }
+}
+
+class Below implements A {
+  go(): void {}
+}
+
+class Has extends Below {
+  b = "q";
+}
+
+const all: A[] = [new WrongParameter(), new Has()];
+console.log(all.length);

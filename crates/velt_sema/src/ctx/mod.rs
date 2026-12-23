@@ -393,6 +393,8 @@ pub(crate) struct Ctx<'m> {
     pub cpu_targets: FxHashMap<DefId, crate::hir::CpuTargets>,
     /// Dispatch groups for error types (`crate::throws`), built on first use.
     pub groups: Option<crate::throws::Groups>,
+    /// Getters of interface fields that read a method, until their bodies are checked.
+    pub method_getters: Vec<crate::collect::optional_members::MethodGetter>,
     /// Bodies that may hold object literals implementing interfaces (`body::literal_hosts`).
     pub literal_hosts: crate::body::literal_hosts::LiteralHosts,
     /// What the methods of the object literals being checked throw, by interface slot, before

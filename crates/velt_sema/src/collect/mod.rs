@@ -52,6 +52,7 @@ mod iterable;
 mod lookup;
 mod nested;
 mod operators;
+pub(crate) mod optional_members;
 mod program_slots;
 pub(crate) mod ret_infer;
 mod script_imports;

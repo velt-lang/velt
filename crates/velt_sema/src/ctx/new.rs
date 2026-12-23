@@ -176,6 +176,7 @@ impl<'m> Ctx<'m> {
             frozen_reads: false,
             cpu_targets: FxHashMap::default(),
             groups: None,
+            method_getters: vec![],
             literal_hosts: Default::default(),
             provisional_slots: vec![],
             literal_ifaces: Default::default(),

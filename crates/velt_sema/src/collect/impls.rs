@@ -226,6 +226,13 @@ fn field_getters(
                 v.push(src);
                 v
             });
+        } else if let Some((g, src)) =
+            super::optional_members::slots(cx, (p.d, p.self_ty), &f, want)
+        {
+            getters.push(g);
+            if let Some(setters) = setters.as_mut() {
+                setters.push(src);
+            }
         } else {
             let tn = cx.display(want);
             let (cname, iname) = (&p.cname, &p.iname);
