@@ -153,6 +153,24 @@ impl FnCx<'_, '_> {
         ety: TyId,
         span: Span,
     ) -> (Option<LocalId>, hir::Block) {
+        // `catch ({ message }) { … }`: `catch (<caught>) { const { message } = <caught>; … }`.
+        if let Some(p) = pat.filter(|p| !matches!(p.kind, ast::PatternKind::Ident(_))) {
+            let name = ast::Ident {
+                name: "<caught>".into(),
+                span: p.span,
+            };
+            let mut stmts = vec![destructured(p, name.clone())];
+            stmts.extend(blk.stmts.iter().cloned());
+            let blk = ast::Block {
+                stmts,
+                span: blk.span,
+            };
+            let whole = ast::Pattern {
+                kind: ast::PatternKind::Ident(name),
+                ..p.clone()
+            };
+            return self.handler(srcs, Some(&whole), &blk, ety, span);
+        }
         self.push_scope_until(blk.span.hi);
         let local = match pat.map(|p| (&p.kind, p.span)) {
             Some((ast::PatternKind::Ident(n), _)) => {
@@ -167,11 +185,6 @@ impl FnCx<'_, '_> {
                 }
                 Some(l)
             }
-            Some((_, pspan)) => {
-                self.cx
-                    .err("destructuring a caught value is not supported yet", pspan);
-                None
-            }
             None if ety != self.cx.ty.never => {
                 let n = ast::Ident {
                     name: "<caught>".into(),
@@ -179,7 +192,7 @@ impl FnCx<'_, '_> {
                 };
                 Some(self.declare_local(&n, ety, LocalKind::Const))
             }
-            None => None,
+            _ => None,
         };
         let hb = self.block(blk);
         self.pop_scope();
@@ -269,4 +282,21 @@ fn only_rethrown(blk: &ast::Block, name: &str) -> bool {
     };
     velt_syntax::visit::walk_expr(&wrapped, &mut u);
     u.uses == u.thrown
+}
+
+/// `const <pattern> = <name>;`
+fn destructured(pattern: &ast::Pattern, name: ast::Ident) -> ast::Stmt {
+    let span = pattern.span;
+    ast::Stmt {
+        kind: ast::StmtKind::Var(ast::VarDecl {
+            kind: ast::VarKind::Const,
+            pattern: pattern.clone(),
+            ty: None,
+            init: Some(super::callback::synth(ast::ExprKind::Ident(name), span)),
+            span,
+            c_const: false,
+            c_global: None,
+        }),
+        span,
+    }
 }

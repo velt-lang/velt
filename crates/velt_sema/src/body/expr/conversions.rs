@@ -6,6 +6,7 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use super::ctor_objects::{arrow_param, call_ident, ident_expr};
+use super::setters::synth;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, Callee, DefId, ExprKind as H, TyId, TyKind};
 
@@ -123,7 +124,20 @@ impl FnCx<'_, '_> {
         if crate::global_this::global_spelling(&id.name) != "Boolean" {
             return None;
         }
+        self.conversion_value(id, exp)
+    }
+
+    /// The arrow `(x) => f(x)` for the conversion `f` that `id` names (`Boolean`, `String`:
+    /// `xs.map(String)`) where a function type is expected; `None` for another type.
+    pub(super) fn conversion_value(
+        &mut self,
+        id: &ast::Ident,
+        exp: Option<TyId>,
+    ) -> Option<hir::Expr> {
         let exp = exp?;
+        if self.cx.ctor_sig(exp).is_some() {
+            return None;
+        }
         let f = self.cx.ty.core(exp).unwrap_or(exp);
         if !matches!(self.cx.ty.kind(f), TyKind::FnPtr { params, .. } if !params.is_empty()) {
             return None;
@@ -137,8 +151,42 @@ impl FnCx<'_, '_> {
             body: ast::ArrowBody::Expr(Box::new(body)),
             is_async: false,
         };
-        let arrow = super::setters::synth(arrow, id.span);
+        let arrow = synth(arrow, id.span);
         Some(self.expr(&arrow, Some(exp), Want::Move))
+    }
+
+    /// `Date.now` read as a value in a program: `() => Date.now()`, whose
+    /// result is a `number` as a call's is there (the method's own is an integer).
+    pub(super) fn clock_value(
+        &mut self,
+        object: &str,
+        prop: &ast::Ident,
+        exp: Option<TyId>,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        if prop.name != "now" || self.cx.scopes[self.module].is_std {
+            return None;
+        }
+        let callee = ast::ExprKind::Member {
+            object: Box::new(ident_expr(object, span)),
+            prop: prop.clone(),
+            optional: false,
+        };
+        let call = ast::ExprKind::Call {
+            callee: Box::new(synth(callee, span)),
+            type_args: vec![],
+            args: vec![],
+            optional: false,
+        };
+        let arrow = ast::ExprKind::Arrow {
+            type_params: vec![],
+            params: vec![],
+            ret: None,
+            throws: None,
+            body: ast::ArrowBody::Expr(Box::new(synth(call, span))),
+            is_async: false,
+        };
+        Some(self.expr(&synth(arrow, span), exp, Want::Move))
     }
 
     /// At most one argument, as TypeScript requires (the others are reported and checked).

@@ -34,6 +34,8 @@ impl<'a> Printer<'a> {
                 cat![end, text(slice(self.src, e.span))]
             }
             ExprKind::Ident(id) => text(id.name.clone()),
+            // `new.target`, which the parser gives as `this.constructor`.
+            ExprKind::This if slice(self.src, e.span) == "new" => "new".into(),
             ExprKind::This => "this".into(),
             ExprKind::Super => "super".into(),
             ExprKind::Unary { op, expr } => self.unary(*op, expr),

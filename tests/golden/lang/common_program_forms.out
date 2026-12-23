@@ -1,0 +1,22 @@
+a 3 false -1 bc c
+x 2 true 1 [ 'yz' ] yz
+b 8
+3 two 2
+1h2m5s 3 M 120
+[ [ 'h', 3600 ], [ 'm', 60 ], [ 's', 1 ] ] 60
+1 undefined 3600
+false 2
+h
+-2
+{ id: 1 } 2
+[ '1', '2.5' ] 3 null,true
+true 5
+Shape true
+Square false
+AppError NotFound
+NotFound page
+SyntaxError
+12 x +
+1h 2 h
+20m 21 m
+kv

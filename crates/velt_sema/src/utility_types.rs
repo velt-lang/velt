@@ -218,6 +218,18 @@ impl Ctx<'_> {
         if let Some(e) = self.array_rest_key(t, k, key.span) {
             return e;
         }
+        // `(typeof OPS)[number]`, `Row[number]`: the element of an array, or any of a tuple's.
+        if matches!(self.ty.kind(k), TyKind::Float(_) | TyKind::Int(_)) {
+            if let Some(e) = self.ty.array_elem(t) {
+                return e;
+            }
+            if let TyKind::Tuple(elems) = self.ty.kind(t).clone() {
+                return match elems.is_empty() {
+                    true => self.ty.never,
+                    false => self.union_of(&elems, false, key.span),
+                };
+            }
+        }
         let op = "an indexed access type";
         let written = match &object.kind {
             ast::TypeExprKind::Named { path, .. } if path.len() == 1 => Some(path[0].name.clone()),
