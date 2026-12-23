@@ -670,7 +670,12 @@ impl Ctx<'_> {
         match (self.ty.opt_payload(a), self.ty.opt_payload(b)) {
             (Some(x), Some(y)) => {
                 let m = self.meet(x, y, module, depth + 1)?;
-                return Ok(self.ty.option(m));
+                // The nothings both allow: `T | null` & `U | undefined` has none.
+                let nothing = match (self.ty.nothing_of(a), self.ty.nothing_of(b)) {
+                    (Some(n), Some(k)) => n.meet(k),
+                    _ => None,
+                };
+                return Ok(nothing.map_or(m, |n| self.ty.option_of(m, n)));
             }
             (Some(x), None) => return self.meet(x, b, module, depth + 1),
             (None, Some(y)) => return self.meet(a, y, module, depth + 1),

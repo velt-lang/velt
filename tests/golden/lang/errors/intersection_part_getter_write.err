@@ -1,0 +1,3 @@
+intersection_part_getter_write.velt:9:3: error: this generic function writes `n` of a `M & { n: f64 }` at this instantiation, and a value of the program gives it with a getter and no setter
+  = note: Node throws a `TypeError` for such a value; add `set n(v)` to it
+  = note: in `set` at this instantiation: `P = M`

@@ -65,9 +65,19 @@ impl FnCx<'_, '_> {
         };
         let mut stmts = vec![];
         self.push_scope();
+        let part = self
+            .iface_field_of(obj.ty, &prop.name)
+            .is_some_and(|f| f.part);
         let recv = self.receiver_once(obj, object, later, &mut stmts);
-        let e = self.accessor_rmw_in(recv, prop, rmw, as_value, span, &mut stmts);
+        // A member of an intersection's part is narrowed as a field is (`crate::part_access`).
+        let mut present = !matches!(rmw, Rmw::Logical(..));
+        let narrowed = (part && present).then_some(object);
+        let to = (as_value, &mut present, narrowed);
+        let e = self.accessor_rmw_in(recv, prop, rmw, to, span, &mut stmts);
         self.pop_scope();
+        if part {
+            self.part_member_assigned(object, prop, present, None);
+        }
         e
     }
 
@@ -76,7 +86,7 @@ impl FnCx<'_, '_> {
         recv: hir::Expr,
         prop: &ast::Ident,
         rmw: Rmw,
-        as_value: bool,
+        (as_value, present, narrowed): (bool, &mut bool, Option<&ast::Expr>),
         span: Span,
         stmts: &mut Vec<hir::Stmt>,
     ) -> hir::Expr {
@@ -87,7 +97,10 @@ impl FnCx<'_, '_> {
                 let msg = super::asserted_rmw::ASSERT_MSG;
                 self.checked_present(read, msg, None, false, span)
             }
-            Ok(read) => read,
+            Ok(read) => match narrowed {
+                Some(object) => self.narrowed_field(object, prop, read, Want::Borrow, None),
+                None => read,
+            },
             Err(_) => return self.error_expr(span),
         };
         let old_ty = old_val.ty;
@@ -143,7 +156,9 @@ impl FnCx<'_, '_> {
                     old,
                     old_ty,
                 };
-                return self.logical_value(recv, prop, v, lv, span, stmts);
+                let e = self.logical_value(recv, prop, v, lv, span, stmts);
+                *present = op != ast::BinaryOp::And && self.cx.ty.opt_payload(e.ty).is_none();
+                return e;
             }
             Rmw::Logical(op, v) => (v.clone(), Some(self.decides(op, old_ref(), span))),
         };
@@ -152,6 +167,11 @@ impl FnCx<'_, '_> {
             Some(new) => new,
             None => self.expr(&value, Some(old_ty), Want::Move),
         };
+        if let Rmw::Logical(op, _) = rmw {
+            *present = op != ast::BinaryOp::And
+                && self.cx.ty.opt_payload(new_val.ty).is_none()
+                && self.cx.dynamic(new_val.ty).is_none();
+        }
         let new = self.bind_temp(NEW, new_val, &mut set);
         let call = self.setter_call(recv, prop, &new_ref, span);
         set.push(stmt(hir::StmtKind::Expr(call), span));
