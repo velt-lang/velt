@@ -487,7 +487,7 @@ impl FnCx<'_, '_> {
         if self.cx.dynamic(lty) == Some(crate::any::Dynamic::Any) {
             return self.dynamic_place_rmw(place, DynRmw::Assign(op, value), false, span);
         }
-        if let Some(h) = self.union_local_compound(&place, op, target, value, span) {
+        if let Some(h) = self.narrowed_compound(&place, op, target, value, span) {
             return h;
         }
         // A class, struct, vector or type parameter: its operator methods (`operator_assign`).
@@ -687,6 +687,9 @@ impl FnCx<'_, '_> {
         if self.untyped_update(&place, span) {
             return self.error_expr(span);
         }
+        if let Some(h) = self.narrowed_update(&place, (op, prefix), target, as_value, span) {
+            return h;
+        }
         let place = match self.place_update_operator(place, op, prefix, as_value, span) {
             Ok(h) => return h,
             Err(place) => place,
@@ -758,7 +761,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `++x` as a value: `{ x += 1; x }`; `x++`: `{ let tmp = x; x += 1; tmp }`.
-    fn update_value(
+    pub(super) fn update_value(
         &mut self,
         ca: hir::Expr,
         read: hir::Expr,
