@@ -40,9 +40,11 @@ pub(crate) mod any_fallback;
 mod any_loops;
 mod any_take;
 mod arrow_scans;
+mod asked_guards;
 mod assign_ends;
 mod assign_narrow;
 pub(crate) mod assigned;
+mod capture_cx;
 mod checked_copies;
 pub(crate) mod closure_arrays;
 mod closure_assigned;
@@ -78,6 +80,7 @@ mod gated;
 mod generated_bodies;
 mod generators;
 mod global_narrow;
+mod guard_consts;
 mod index_keys;
 mod inline_markers;
 pub(crate) mod iter_helpers;
@@ -93,6 +96,7 @@ mod type_guards;
 mod weak_copy;
 mod weak_globals;
 mod weak_locals;
+pub(crate) use capture_cx::CaptureCx;
 pub(crate) use generators::GenCopy;
 pub(crate) use lock_copy::{
     captured_fn_lock_copy_error, copies_for_task, fn_lock_copy_error, lock_copy_error,
@@ -113,6 +117,7 @@ mod object_rest;
 mod param_patterns;
 mod pattern;
 mod pattern_defaults;
+mod pattern_tuples;
 pub(crate) mod places;
 mod predicate_covers;
 mod predicate_unrelated;
@@ -246,24 +251,6 @@ pub(crate) struct Scope {
     pub hi: u32,
 }
 
-/// A captured variable of a closure frame.
-#[derive(Clone)]
-pub(crate) struct CaptureCx {
-    pub outer: LocalId,
-    pub inner: LocalId,
-    pub mutated: bool,
-    /// Where the closure first mutates it (for async closures, where that is an error).
-    pub mutated_at: Option<Span>,
-    /// The variable itself is given a value, not only a part of what it holds.
-    pub replaced: bool,
-    /// The variable was narrowed where the closure was created, and the closure body starts
-    /// from that narrowing (so the body must not assign it).
-    pub narrowed: bool,
-    /// That narrowing: it holds in the whole body, also past branches that started before the
-    /// capture was made (`FnCx::restore_narrowing`).
-    pub start: locals::Narrowing,
-}
-
 /// A promise an async function returns (`expr::tasks`, `async_returned`): the `return` stores
 /// it in `slot` (`T | null`) and leaves the body's scopes with `break` [`ADOPT_LABEL`]; then
 /// `value` (reading `bind`, the promise moved out of `slot`) is returned.
@@ -297,6 +284,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// What checking the arguments of calls in std's bodies by units noted, by the call's span
     /// (`expr::default_args::ArgNote`, #3789), until their call takes them.
     pub undefined_args: Vec<(velt_common::Span, expr::default_args::ArgNote)>,
+    /// The type a union gives a literal's property value, by its span (`expr/union_context.rs`).
+    value_context: FxHashMap<Span, TyId>,
     /// Type whose body is being checked (methods, constructors, defaults, field initializers):
     /// its `private` members are accessible.
     pub owner: Option<DefId>,
@@ -491,6 +480,9 @@ pub(crate) struct FnCx<'a, 'm> {
     pub raw_read: Option<Span>,
     /// The `for` loops whose start value tells nothing of their variables (`for_start`).
     pub widened_loops: rustc_hash::FxHashSet<Span>,
+    /// The array elements that did not fit the type the first one gave, with that type
+    /// (`mixed_elem`).
+    pub checked_alone: rustc_hash::FxHashSet<(Span, TyId)>,
     /// The optional chain being checked may give `undefined` for a view of a nothing in a slot
     /// whose type has none (`nothing_slot.rs`): its value is expected where `undefined` fits.
     pub chain_nothing: bool,
@@ -645,6 +637,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             constraints: vec![],
             fn_name: String::new(),
             undefined_args: vec![],
+            value_context: FxHashMap::default(),
             owner: None,
             body_def: None,
             asked_proxy: Default::default(),
@@ -737,6 +730,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             refused_reads: vec![],
             raw_read: None,
             widened_loops: Default::default(),
+            checked_alone: Default::default(),
             chain_nothing: false,
             test_span: None,
             chain_span: None,

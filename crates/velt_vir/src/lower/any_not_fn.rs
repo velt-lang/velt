@@ -93,11 +93,12 @@ impl FnLower<'_, '_> {
     /// [`key_message`](Self::key_message) shows it) to the `catch` of this function that takes
     /// it (module docs), ending the block; `false`, with nothing emitted, where none does. A
     /// `TypeError` Node raises itself whose message names a key known only when the program
-    /// runs (a proxy's `set` trap answering `false`, #3917).
+    /// runs (a proxy's `set` trap answering `false`, #3917). `made`: the string local `key` is in
+    /// where it was made for the message, dropped here.
     pub(super) fn throw_type_error_key(
         &mut self,
         before: &str,
-        key: &Operand,
+        (key, made): (&Operand, Option<vir::Local>),
         after: &str,
     ) -> bool {
         if !self.throws_type_error_text() {
@@ -105,7 +106,7 @@ impl FnLower<'_, '_> {
         }
         let str_ty = self.cx.intern(TyKind::Str);
         let (all, _, temps) = self.key_message(before, key, after);
-        for t in temps {
+        for t in temps.into_iter().chain(made) {
             self.drop_glue(Place::local(t), str_ty);
         }
         self.throw_type_error_text(TypeErrorText::Str(Operand::Copy(Place::local(all))))
