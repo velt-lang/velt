@@ -107,6 +107,7 @@ impl Cx<'_> {
                 break;
             }
         }
+        self.close_nothings(next, &casts);
         let traced = targets.into_iter().filter(|&t| match self.raw_kind(t) {
             TyKind::Adt(_, args) if self.is_class(t) => args.is_empty(),
             _ => next.proxy_types.contains(&t),
@@ -114,6 +115,27 @@ impl Cx<'_> {
         next.proxy_traced.extend(traced.collect::<Vec<_>>());
         let pty = self.intern(TyKind::Adt(proxy, vec![]));
         next.proxy_traced.insert(pty);
+    }
+
+    /// The proxiable types whose values may be a view of a nothing the program writes: those a
+    /// literal one is converted to (a class: its whole hierarchy), and what they are upcast to.
+    fn close_nothings(&mut self, next: &mut Boxing, casts: &[(TyId, TyId)]) {
+        let mut work: Vec<TyId> = self.facts.nothing_targets.iter().copied().collect();
+        while let Some(t) = work.pop() {
+            if !self.proxiable_in(next, t) || self.nothing_in(next, t) {
+                continue;
+            }
+            match self.raw_kind(t) {
+                TyKind::Adt(d, _) if self.is_class(t) => {
+                    next.nothing_roots.insert(self.class_root(*d));
+                }
+                _ => {
+                    next.nothing_types.insert(t);
+                }
+            }
+            let of = |from: TyId| self.nothing_in(next, from);
+            work.extend(casts.iter().filter(|c| of(c.0)).map(|c| c.1));
+        }
     }
 
     /// Into `out`: the class and object types a value of type `t` converted out of an `any`
@@ -164,6 +186,14 @@ impl Cx<'_> {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Is `t` one of [`Self::close_nothings`]'s types in `b`?
+    pub(super) fn nothing_in(&self, b: &Boxing, t: TyId) -> bool {
+        match self.raw_kind(t) {
+            TyKind::Adt(d, _) if self.is_class(t) => b.nothing_roots.contains(&self.class_root(*d)),
+            _ => b.nothing_types.contains(&t),
         }
     }
 

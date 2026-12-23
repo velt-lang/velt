@@ -11,6 +11,19 @@ use super::FnLower;
 use crate::vir::{BinOp, Callee, Operand, Place, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
+    /// `Intrinsic::HoldsNull` of `t`: is `t` a `T | null`, or a type the program puts a nothing
+    /// into (`null!`)?
+    pub(super) fn holds_nothing(&mut self, t: TyId) -> bool {
+        matches!(self.cx.kind(t), TyKind::Option(..)) || self.nothing_view(t)
+    }
+
+    /// May a value of type `t` be a view of a nothing the program writes ([`Cx::may_be_nothing`])?
+    ///
+    /// [`Cx::may_be_nothing`]: super::Cx::may_be_nothing
+    pub(super) fn nothing_view(&mut self, t: TyId) -> bool {
+        self.holds_view(t) && self.cx.may_be_nothing(t)
+    }
+
     /// Is `t` a pointer type that may hold a view, whose options this file keeps view-free?
     fn view_option_payload(&mut self, t: TyId) -> bool {
         self.holds_view(t) && self.cx.ty(t) == Ty::Ptr
@@ -127,7 +140,7 @@ impl FnLower<'_, '_> {
     }
 
     /// A new view of `null`, tagged (any_view.rs `any_nothing_view`).
-    fn null_view(&mut self) -> Operand {
+    pub(super) fn null_view(&mut self) -> Operand {
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let p = Place::local(self.temp(avt));

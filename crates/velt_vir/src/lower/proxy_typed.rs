@@ -87,6 +87,23 @@ impl Cx<'_> {
         }
     }
 
+    /// May a value of the concrete type `t` be a view of a nothing the program writes (`null!`,
+    /// any_view.rs)? One that comes out of an `any` at run time isn't counted.
+    pub(super) fn may_be_nothing(&self, t: TyId) -> bool {
+        self.proxiable(t) && self.nothing_in(&self.boxing, self.ph_rep(t))
+    }
+
+    /// Record the `AnyTo` of `a` to the concrete type `t` where `a` may be a literal nothing.
+    pub(super) fn note_nothing_target(&mut self, a: &hir::Expr, t: TyId) {
+        if gives_nothing(a) {
+            let t = match self.kind(t) {
+                TyKind::Option(core, _) => core,
+                _ => t,
+            };
+            self.facts.nothing_targets.insert(t);
+        }
+    }
+
     /// Record an upcast from `from` to `to` (rule 2: a proxiable `from` makes `to` proxiable).
     pub(super) fn note_proxy_cast(&mut self, from: TyId, to: TyId) {
         if from != to {
@@ -118,6 +135,24 @@ impl Cx<'_> {
         let mut out: Vec<String> = roots.chain(types).collect();
         out.sort();
         out
+    }
+}
+
+/// May the dynamic value `e` be a nothing written there (`null!`, `null as unknown as T`,
+/// `c ? null! : x`)?
+fn gives_nothing(e: &hir::Expr) -> bool {
+    use hir::ExprKind as K;
+    match &e.kind {
+        K::Lit(hir::Lit::Null) => true,
+        K::ToDyn { expr, .. } | K::Upcast(expr) => gives_nothing(expr),
+        K::Call {
+            callee: hir::Callee::Intrinsic(hir::Intrinsic::AnyTo),
+            args,
+        } => args.first().is_some_and(gives_nothing),
+        K::If { then, els, .. } => gives_nothing(then) || gives_nothing(els),
+        K::Match { arms, .. } => arms.iter().any(|a| gives_nothing(&a.body)),
+        K::Block(b) => b.value.as_deref().is_some_and(gives_nothing),
+        _ => false,
     }
 }
 

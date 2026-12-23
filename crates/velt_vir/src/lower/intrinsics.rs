@@ -486,13 +486,16 @@ impl FnLower<'_, '_> {
             (I::IsExactClass, [a]) => self.exact_class_test(a),
             (I::HoldsNull, [a]) => {
                 let t = self.sub(a.ty);
-                let holds = matches!(self.cx.kind(t), hir::TyKind::Option(..));
-                Operand::Const(crate::vir::Const::Bool(holds), Ty::Bool)
+                Operand::Const(crate::vir::Const::Bool(self.holds_nothing(t)), Ty::Bool)
             }
             (I::NullAs, []) => {
                 let t = self.sub(ty);
                 if matches!(self.cx.kind(t), hir::TyKind::Option(..)) {
                     return self.none_value(t);
+                }
+                if self.holds_nothing(t) {
+                    let view = self.null_view();
+                    return self.own_value(view, t);
                 }
                 // Behind a `HoldsNull` test that is false here: never runs.
                 self.panic_msg("ICE: null as a type without null");
@@ -537,7 +540,11 @@ impl FnLower<'_, '_> {
                 let b = self.cx.holds_dynamic_or_class(t);
                 Operand::Const(crate::vir::Const::Bool(b), Ty::Bool)
             }
-            (I::AnyTo, [a]) => self.any_to(a, ty),
+            (I::AnyTo, [a]) => {
+                let t = self.sub(ty);
+                self.cx.note_nothing_target(a, t);
+                self.any_to(a, ty)
+            }
             (I::AnyTo, [a, text]) => {
                 let text = match &text.kind {
                     hir::ExprKind::Lit(hir::Lit::Str(s)) => s.clone(),

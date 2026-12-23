@@ -352,6 +352,24 @@ impl FnLower<'_, '_> {
         Operand::Copy(out)
     }
 
+    /// The hash of the object at `p` (of type `ty`), given `h`, its identity's: a view of a
+    /// nothing hashes as every other view of one, as `same_nothing` compares them.
+    pub(super) fn nothing_hash(&mut self, p: &Place, ty: TyId, h: Operand) -> Operand {
+        if !self.nothing_view(ty) {
+            return h;
+        }
+        let out = Place::local(self.temp(Ty::U64));
+        self.assign(out.clone(), Rvalue::Use(h));
+        let nil = self.view_nothing(Operand::Copy(p.clone()), true);
+        let (yes, join) = (self.new_block(), self.new_block());
+        self.branch(nil, yes, join);
+        self.switch_to(yes);
+        self.assign(out.clone(), Rvalue::Use(cint(0, Ty::U64)));
+        self.goto(join);
+        self.switch_to(join);
+        Operand::Copy(out)
+    }
+
     /// Does the option at `p` (of type `ty`) hold a value, as a pattern and `=== null` see it.
     /// An option never holds a view of a nothing (view_options.rs): it is the option's own test.
     pub(super) fn option_present(&mut self, p: &Place, ty: TyId) -> Operand {

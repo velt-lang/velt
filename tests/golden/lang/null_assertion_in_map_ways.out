@@ -1,0 +1,15 @@
+returned 2 1 Map(2) { 'x' => null, 'y' => { a: 1 } }
+generic 2 1 Map(2) { 'x' => null, 'y' => { b: 1 } }
+put 2 1 Map(2) { 'y' => { c: 1 }, 'x' => null }
+chosen 4 2 Map(4) {
+  'k0' => null,
+  'k1' => { d: 1 },
+  'k2' => null,
+  'k3' => { d: 3 }
+}
+cast 2 1 Map(2) { 'x' => null, 'y' => { e: 1 } }
+any 2 1 Map(2) { 'y' => { f: 1 }, 'x' => null }
+undefined 2 [ 'y', 'x' ] true
+derived 2 1 Map(2) { 'x' => null, 'y' => Derived { h: 1 } }
+wide 2 1 Map(2) { 'x' => null, 'y' => { i: 1 } }
+field 2 1 Map(2) { 'x' => null, 'y' => { k: 1 } }
