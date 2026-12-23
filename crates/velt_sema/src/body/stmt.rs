@@ -701,11 +701,9 @@ impl FnCx<'_, '_> {
         if v.kind == ast::VarKind::Using {
             self.check_disposable(ty, false, v.span);
         }
-        // `let u: string | number = "x"` holds a `string` until it is assigned (TS).
-        let cast = self.declared_by_cast(v.init.as_ref(), init.as_ref());
         self.note_enum_local(local, v.ty.as_ref(), ty);
-        if let (Some(_), Some(h), false) = (ann, &init, cast) {
-            self.narrow_to_assigned(local, ty, h);
+        if let (Some(_), Some(h)) = (ann, &init) {
+            self.narrow_to_declared(local, ty, v.init.as_ref(), h);
         }
         self.note_checked_copy(local, v.ty.is_none(), v.init.as_ref());
         let init = init.map(|h| self.held_in_cases(local, h, out));

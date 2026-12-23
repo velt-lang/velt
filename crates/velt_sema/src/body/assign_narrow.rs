@@ -9,7 +9,7 @@ use velt_syntax::ast;
 
 use super::narrow::Fact;
 use super::FnCx;
-use crate::hir::{self, ExprKind as H, LocalId, Nothing};
+use crate::hir::{self, ExprKind as H, LocalId, Nothing, TyId};
 
 impl FnCx<'_, '_> {
     /// `target = value` (`place = v` checked) narrows the target like a check would (TS): to
@@ -195,9 +195,19 @@ impl FnCx<'_, '_> {
 }
 
 impl FnCx<'_, '_> {
-    /// Is the initializer `e` of a declaration, checked as `init`, a cast that gives a value?
-    pub(super) fn declared_by_cast(&self, e: Option<&ast::Expr>, init: Option<&hir::Expr>) -> bool {
-        e.is_some_and(is_cast) && !init.is_some_and(|h| self.never_comes(h))
+    /// `let u: string | number = "x"` holds a `string` until it is assigned (TS): local `l` of type
+    /// `ty`, declared with a type and the initializer `e`, checked as `init`. A cast that gives a
+    /// value has the type it names.
+    pub(super) fn narrow_to_declared(
+        &mut self,
+        l: LocalId,
+        ty: TyId,
+        e: Option<&ast::Expr>,
+        init: &hir::Expr,
+    ) {
+        if !e.is_some_and(is_cast) || self.never_comes(init) {
+            self.narrow_to_assigned(l, ty, init);
+        }
     }
 }
 
