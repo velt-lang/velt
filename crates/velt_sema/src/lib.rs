@@ -54,6 +54,7 @@ mod atomic_copies;
 mod augment_scope;
 pub mod back_links;
 mod body;
+mod bound_fields;
 mod brands;
 mod c_memory;
 mod call_sigs;
@@ -95,6 +96,7 @@ mod generic_fns;
 mod generic_override_sites;
 mod generic_spread;
 mod global_this;
+mod gpu;
 mod hand_back;
 #[cfg(test)]
 mod hasher_tests;

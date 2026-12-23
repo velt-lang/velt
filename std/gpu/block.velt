@@ -1,0 +1,36 @@
+// velt/gpu (internal): where the values of a call lie in a uniform block.
+
+import type { GpuBlockField } from "velt/gpu/block_field";
+import type { GpuParam } from "velt/gpu/param";
+
+/** Where the values of a call lie in one uniform block. */
+export struct GpuBlock {
+  fields: GpuBlockField[];
+  /** The bytes of the whole block. */
+  size: i64;
+}
+
+/** `at`, or the next multiple of `align` after it. */
+function aligned(at: i64, align: i64): i64 {
+  return (at + align - 1) / align * align;
+}
+
+/**
+ * Lays `params` out in one uniform block, in their order: where a struct of the graphics card's
+ * language with a field `symbol` of type `type.stored` for each has them. Leave out the buffers and
+ * what the entry point passes itself, as the index.
+ */
+export function gpuBlock(params: readonly GpuParam[]): GpuBlock {
+  const fields: GpuBlockField[] = [];
+  let end: i64 = 0;
+  let most: i64 = 4;
+  for (const param of params) {
+    const offset = aligned(end, param.type.align);
+    fields.push({ param, offset });
+    end = offset + param.type.size;
+    if (param.type.align > most) {
+      most = param.type.align;
+    }
+  }
+  return { fields, size: aligned(end, most) };
+}
