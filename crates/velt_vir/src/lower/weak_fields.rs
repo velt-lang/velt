@@ -81,7 +81,7 @@ impl Cx<'_> {
         let d = *d;
         let targets = self.weak_targets.get_or_init(|| {
             let mut out = FxHashSet::default();
-            for def in &self.hir.defs {
+            for def in self.hir.all_defs() {
                 let hir::Def::Adt(a) = def else { continue };
                 for f in a.fields.iter().filter(|f| f.weak) {
                     if let TyKind::Option(t, _) = self.raw_kind(f.ty) {
