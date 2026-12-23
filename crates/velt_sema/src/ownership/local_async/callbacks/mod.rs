@@ -155,8 +155,7 @@ pub(super) fn check_crossing_callbacks(cx: &mut Ctx, g: &Graph, flags: &[u8]) ->
         .map(|(c, ..)| *c)
         .collect();
     // Whether closure `c` crosses itself, not only in what a crossing value holds.
-    let crosses =
-        |c: &DefId| (g.ids.get(&Node::Lit(*c))).is_some_and(|&n| flags[n] & CROSSES != 0);
+    let crosses = |c: &DefId| (g.ids.get(&Node::Lit(*c))).is_some_and(|&n| flags[n] & CROSSES != 0);
     // An async closure an installed value reaches stays on its task (`Boundary::Install` is no
     // crossing for what the value holds), so [`super`] reports nothing for it.
     let kept: FxHashSet<DefId> = (reached.iter())
