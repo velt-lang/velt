@@ -260,6 +260,11 @@ impl FnCx<'_, '_> {
                 (Some(_), true) => Some((k - nothings) as u32),
                 _ => None,
             };
+            // `null | undefined` alone has no value besides its nothings.
+            if member == Some(self.cx.ty.never) {
+                partial = true;
+                continue;
+            }
             if variant.is_some_and(|v| live.as_ref().is_some_and(|l| !l.contains(&v))) {
                 partial = true;
                 continue;
