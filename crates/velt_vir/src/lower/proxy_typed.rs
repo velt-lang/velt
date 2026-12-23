@@ -620,7 +620,7 @@ impl FnLower<'_, '_> {
     /// In `field_place` on the proxiable `ty`: a tagged pointer reached by an operation that
     /// does not run traps yet stops with a `TypeError` rather than reading the `Proxy` object.
     pub(super) fn proxy_guard(&mut self, base: &Place) {
-        if self.dead() {
+        if self.dead() || self.is_spread_place(base) {
             return;
         }
         let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(base.clone())));

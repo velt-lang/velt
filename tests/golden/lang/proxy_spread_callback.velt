@@ -1,0 +1,54 @@
+// A spread of a value that may be a typed proxy compiles in a function that can't throw: a
+// trap's error is never a compile error (#4711).
+interface P {
+  a: number;
+  b: string;
+}
+
+const t: P = { a: 1, b: "x" };
+const p: P = new Proxy(t, {
+  get(o, k, r) {
+    if (k === "zz") {
+      throw new Error("no");
+    }
+    return Reflect.get(o, k, r);
+  },
+});
+const xs: P[] = [p, { a: 0, b: "y" }];
+xs.sort((x, y) => {
+  const c = { ...x };
+  return c.a - y.a;
+});
+console.log(xs[0].b);
+const r = xs.map((x) => ({ ...x, q: 1 }));
+console.log(r[1].q, r.length);
+Promise.resolve(p).then((v) => {
+  const c = { ...v };
+  console.log(c.b);
+});
+type F = (x: P) => P;
+const f: F = (x) => ({ ...x });
+
+function named(x: P): P {
+  return { ...x };
+}
+
+const g: F = named;
+console.log(f(p).a, g(p).b);
+
+class J {
+  p: P = p;
+  toJSON(): P {
+    return { ...this.p };
+  }
+}
+
+console.log(JSON.stringify(new J()));
+
+async function h(x: P): Promise<P> {
+  const y = { ...x };
+  await null;
+  return { ...y, b: "h" };
+}
+
+h(p).then((v) => console.log(v.b));
