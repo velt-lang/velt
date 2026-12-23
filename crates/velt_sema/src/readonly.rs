@@ -34,10 +34,11 @@ pub(crate) fn erase(
         cx.name_unions_as_written(&[]);
     }
     // A read-only array is a twin of `T[]` of the same kind, which `erase_ty` interns as `T[]`;
-    // a `T | void` the twin of `T | undefined`.
+    // a `T | void` the twin of `T | undefined`, an `any` that remembers a type one of `any`.
     if cx.readonly_twins.is_empty()
         && !cx.ty.has_readonly_arrays()
         && !cx.ty.has_void_unions()
+        && !cx.ty.has_any_fallbacks()
         && cx.brands.is_empty()
         && cx.fn_sites.vars.is_empty()
         && !cx.any_unknown_views
@@ -471,6 +472,18 @@ pub(crate) fn erase_ty(
     };
     cache.insert(t, r);
     r
+}
+
+impl Ctx<'_> {
+    /// Are `a` and `b` anonymous defs with the same field names, in order?
+    pub(crate) fn same_anon_shape(&self, a: DefId, b: DefId) -> bool {
+        let names = |d: DefId| {
+            self.adt(d)
+                .filter(|x| x.kind == AdtKind::Anon)
+                .map(|x| x.fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>())
+        };
+        a != b && names(a).is_some_and(|n| Some(n) == names(b))
+    }
 }
 
 #[cfg(test)]

@@ -36,6 +36,7 @@ mod patterns;
 mod postfix;
 mod primary;
 mod recovery;
+mod result_types;
 mod script;
 pub(crate) mod script_names;
 mod static_blocks;
@@ -133,6 +134,9 @@ pub(crate) struct Parser<'a> {
     /// `in` there is the loop's (`for (k in o)`), not the operator (`"k" in o`), as in
     /// JavaScript's grammar (`[~In]`).
     no_in: bool,
+    /// At the end of an arrow function's result type, where the `=>` after a `(…)` may be the
+    /// arrow's (`result_types`).
+    arrow_result: bool,
     /// Ambient declarations read so far, when the caller asked for them (`ambient`).
     pub(crate) ambient: Option<Vec<crate::Ambient>>,
     /// Build-time constants: the identifier expression (or shorthand property) starting at
@@ -229,6 +233,7 @@ impl<'a> Parser<'a> {
             global_this_keys: true,
             spelled_global_this: false,
             no_in: false,
+            arrow_result: false,
             ambient: None,
             define_at: None,
             saw_module_syntax: false,
