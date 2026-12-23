@@ -352,8 +352,12 @@ impl FnCx<'_, '_> {
             let quiet = self.quiet_std_call(s);
             // A typed proxy's field read reached after the variable's use: its error is never
             // a compile error (`FnCx::proxy_field_src`).
-            let proxy_field = matches!(s, ThrowSrc::Call(_, a, at)
-                if a.is_empty() && self.proxy_field_spans.contains(at));
+            let proxy_field = match s {
+                ThrowSrc::Call(_, a, at) => a.is_empty() && self.proxy_field_spans.contains(at),
+                // The `TypeError` of a write its trap refuses (`refusal_src`).
+                ThrowSrc::Direct(_, at) => self.proxy_field_spans.contains(at),
+                _ => false,
+            };
             if !quiet && !proxy_field {
                 return false;
             }

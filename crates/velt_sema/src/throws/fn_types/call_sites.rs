@@ -50,7 +50,9 @@ impl Ctx<'_> {
     pub(crate) fn infers_any_error(&self, t: TyId) -> bool {
         // (An optional member's type, `f?: F`, is an option.)
         let f = self.ty.core(t).unwrap_or(t);
-        self.sites_may_grow() && self.takes_any_error(f)
+        self.sites_may_grow()
+            && (self.takes_any_error(f)
+                || !self.written_throws_fns.contains(&f) && self.open_site_instance(f))
     }
 
     /// May the sets of the program's sites still grow: is this not its last check?

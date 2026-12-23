@@ -417,6 +417,9 @@ impl FnCx<'_, '_> {
             // `std_hooks::fault_variants`): its `try` is typed as a frozen write's is
             // (catch_any.rs); what else the function throws counts as it does.
             self.note_frozen_fault();
+            if let Some(trap) = velt_common::std_hooks::refused_trap(&self.cx.fn_info(d).name) {
+                self.refusal_src(trap, span);
+            }
         }
         if !self.rejects_through_promise(d) {
             self.throw_src(ThrowSrc::Call(d, targs.to_vec(), span));

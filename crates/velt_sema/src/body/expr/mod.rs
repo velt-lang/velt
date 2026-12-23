@@ -277,6 +277,7 @@ mod proxy_call;
 mod proxy_field_errors;
 pub(crate) mod proxy_method_values;
 mod proxy_record_errors;
+mod proxy_refusals;
 mod proxy_trap_adapt;
 mod push_held;
 mod push_items;

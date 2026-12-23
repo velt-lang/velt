@@ -571,6 +571,9 @@ struct FnLower<'c, 'h> {
     /// The body of a function of a standard library module whose `catch` takes a conversion's
     /// `TypeError` (`CAST_CATCH_MODULES`), routed as in a user body (any_not_fn.rs).
     cast_routes: bool,
+    /// A write to a proxy is lowered: the `TypeError` of one its `set` trap refuses may leave the
+    /// function (any_not_fn.rs `leaves_with_faults`).
+    refusing: bool,
     /// Lowering the call of a slot that catches the callee's error (any_threw.rs
     /// `call_catching`): a `Proxy` method's error goes to its scope (`finish_ready_call`).
     slot_catch: bool,

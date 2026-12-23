@@ -5,7 +5,8 @@
 //! `TypeError` already (its type is `Error`, `TypeError`, a union with one, or `unknown` /
 //! `any`, from what the rest of the `try` body throws). Anywhere else (no such `catch` around
 //! the call in its function, a `finally` block, glue, the standard library) it stops the
-//! process with the same message: the error never leaves the function.
+//! process with the same message: the error never leaves the function, but where the function's own
+//! error type takes that of a write a proxy's trap refuses (`leaves_with_faults`).
 
 use velt_common::Span;
 use velt_sema::hir::{self, TyId, TyKind};
@@ -185,9 +186,19 @@ impl FnLower<'_, '_> {
             ScopeKind::Try { ty, .. } => Some(Some(*ty)),
             ScopeKind::Uncaught | ScopeKind::CatchesNothing => Some(None),
             _ => None,
-        })??;
+        });
+        let leaves = || self.leaves_with_faults().filter(|_| self.refusing);
+        let to = to.unwrap_or_else(leaves)?;
         let (d, te) = self.type_error_def()?;
         self.takes_error(to, te).then_some((d, te))
+    }
+
+    /// The error type of this function, where the `TypeError` of a write or a `delete` a proxy's
+    /// trap refuses may leave it when no `catch` in it takes it: in a program that counts what the
+    /// traps throw, where it is part of what a function throws (velt_sema `proxy_refusals.rs`,
+    /// #5474). No other fault is.
+    pub(super) fn leaves_with_faults(&self) -> Option<TyId> {
+        self.throws.filter(|_| self.cx.hir.proxy_field_errors)
     }
 
     /// The prelude's `TypeError` class and its type (looked up once per program).

@@ -9,16 +9,24 @@ impl Ctx<'_> {
     /// parameters (and deferred types) matching anything, and error types ignored. A part of
     /// `used` that is a reported type error matches nothing: it would match every site.
     pub(in crate::throws) fn site_matches(&self, g: TyId, used: TyId, depth: u32) -> bool {
+        self.site_matches_as(g, used, false, depth)
+    }
+
+    /// [`Self::site_matches`]; `open`: `used` is the type a call checks its argument against while
+    /// it infers its type arguments, whose parts not known yet (as a type error's are) stand where
+    /// `g` has a type parameter.
+    fn site_matches_as(&self, g: TyId, used: TyId, open: bool, depth: u32) -> bool {
         if g == used {
             return true;
         }
         if depth > 32 {
             return false;
         }
-        let m = |a: TyId, b: TyId| self.site_matches(a, b, depth + 1);
+        let m = |a: TyId, b: TyId| self.site_matches_as(a, b, open, depth + 1);
         let all =
             |a: &[TyId], b: &[TyId]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| m(*x, *y));
         match (self.ty.kind(g), self.ty.kind(used)) {
+            (TyKind::Param(_), TyKind::Error) => open,
             (_, TyKind::Error) => false,
             (TyKind::Param(_) | TyKind::Op(..) | TyKind::Error, _) => true,
             (
@@ -52,6 +60,19 @@ impl Ctx<'_> {
             (TyKind::Tuple(xs), TyKind::Tuple(ys)) => all(xs, ys),
             _ => false,
         }
+    }
+
+    /// Is `t` a function type a call checks a closure against before it knows its type arguments
+    /// (`f: () => T` of `run<T>(f)`), of a parameter written without `throws` whose errors `t` has?
+    pub(super) fn open_site_instance(&self, t: TyId) -> bool {
+        let TyKind::FnPtr { throws: b, .. } = self.ty.kind(t) else {
+            return false;
+        };
+        self.fn_sites.generic_sites.iter().any(|&g| {
+            matches!(self.ty.kind(g), TyKind::FnPtr { throws: a, .. }
+                if a == b || self.has_type_params(*a))
+                && self.site_matches_as(g, t, true, 0)
+        })
     }
 
     /// Can a closure of function type `used` be stored where site type `g` is written, as

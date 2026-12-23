@@ -48,12 +48,15 @@ impl FnCx<'_, '_> {
         traps.is_some() && self.cx.error_outside(traps, Some(e)).is_none()
     }
 
-    /// Does the error type `t` a closure is checked against hold what the `get` and `set` traps
-    /// throw, as one inferred from what is stored into the function type does once a check
-    /// before found it?
-    pub(super) fn allows_trap_errors(&mut self, t: TyId) -> bool {
+    /// Does a closure checked against function type `exp`, of errors `throws`, keep what the `get`
+    /// and `set` traps throw in it (`Frame::proxy_kept`)? Not where `exp` infers its errors, nor
+    /// where `throws` holds the traps', as one inferred does once a check before found them.
+    pub(super) fn keeps_trap_errors(&mut self, exp: Option<TyId>, throws: Option<TyId>) -> bool {
+        if throws.is_none() || exp.is_some_and(|t| self.cx.infers_any_error(t)) {
+            return false;
+        }
         let traps = self.trap_errors();
-        traps.is_some() && self.cx.error_outside(Some(t), traps).is_none()
+        traps.is_none() || self.cx.error_outside(throws, traps).is_some()
     }
 
     /// What the program's `get` and `set` traps throw, as known now.
@@ -64,6 +67,10 @@ impl FnCx<'_, '_> {
                 let t = crate::throws::throws_now(self.cx, m, &[]);
                 traps = self.cx.join_errors(traps, t);
             }
+        }
+        for trap in super::proxy_refusals::REFUSING {
+            let t = self.refusal_error(trap);
+            traps = self.cx.join_errors(traps, t);
         }
         traps
     }

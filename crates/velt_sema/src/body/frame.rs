@@ -102,6 +102,9 @@ pub(crate) struct Frame {
     /// its trap's error only to a `catch` in it (`proxy_field_src`). Not one stored as a function
     /// type written without `throws`, whose errors are inferred (`Ctx::infers_any_error`).
     pub proxy_kept: bool,
+    /// Body of a closure whose `throws` clause leaves out the `TypeError` of a write a proxy's trap
+    /// refuses: it throws that only to a `catch` in it (`expr::proxy_refusals`).
+    pub refusals_kept: bool,
     /// Body of a closure whose function type allows no `ReferenceError` (a callback stored as
     /// `(x: T) => void`): a read of a `const` before its declaration ran stops the program
     /// there, as an uncaught error would, unless a `catch` in the body takes it (`late_consts`).
@@ -393,6 +396,7 @@ impl Frame {
             err_fixed: false,
             proxy_call_srcs: vec![],
             proxy_kept: false,
+            refusals_kept: false,
             tdz_kept: false,
             fn_expr_name: None,
             finally_depth: 0,

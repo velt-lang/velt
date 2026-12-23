@@ -124,7 +124,15 @@ const KNOWN: &[(&str, Kind)] = &[
     // `catch` around a call takes either).
     (
         "golden/lang/proxy_record_throws_nowhere.velt",
-        Kind::Vir("main::{closure#9} env"),
+        Kind::Vir("Result<OptionU<f64>, std/prelude/errors::Error>::Ok"),
+    ),
+    // Callbacks of generic functions whose closures throw what a proxy's trap throws, a refused
+    // write's `TypeError` or an error of their own (#5474): with variables each function's
+    // callback type holds what its own closures throw; the one set found without them holds all
+    // three (the output is the same).
+    (
+        "golden/lang/proxy_trap_error_generic_callbacks.velt",
+        Kind::Vir("tuple"),
     ),
     (
         "golden/std/bigint_errors.velt",
