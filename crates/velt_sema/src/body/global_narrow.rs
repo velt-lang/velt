@@ -13,6 +13,10 @@
 //! was assigned), and so does a loop that assigns it, from the loop on. Closures and nested
 //! functions start without the facts of the function they are made in.
 //!
+//! A variable of a union type tested by `typeof`, by a literal or by a type predicate reads as
+//! the member that is left, and a `string` as the literal it is known to be (`literal_facts`),
+//! both checked where they are read, on a reference of the read's own.
+//!
 //! The token is also the root of narrowed field paths of the variable (`field_narrow`):
 //! `if (R.t !== null) R.t.name` on a module `const R`.
 
@@ -85,6 +89,23 @@ impl FnCx<'_, '_> {
         Some(token)
     }
 
+    /// Module variable `e` of a union type or `string` (or a nullable one), for a test of what it
+    /// holds: its token, whether it is nullable, its type without the nothings, and those.
+    pub(super) fn global_with_members(
+        &mut self,
+        e: &ast::Expr,
+    ) -> Option<(LocalId, bool, TyId, Option<hir::Nothing>)> {
+        let d = self.module_var(e)?;
+        let g = self.cx.global(d).filter(|g| !g.weak)?;
+        let (ty, nothing) = (g.ty, self.cx.ty.nothing_of(g.ty));
+        let core = self.cx.ty.core(ty);
+        let u = core.unwrap_or(ty);
+        if u != self.cx.ty.str_ && self.cx.union_def(u).is_none() {
+            return None;
+        }
+        Some((self.global_token(e)?, core.is_some(), u, nothing))
+    }
+
     /// The token of nullable module variable `e`, for a null or truthiness test.
     pub(crate) fn nullable_global(&mut self, e: &ast::Expr) -> Option<LocalId> {
         let d = self.module_var(e)?;
@@ -136,13 +157,28 @@ impl FnCx<'_, '_> {
         }
         let found = self.f.global_tokens.iter().find(|t| t.def == d);
         let t = found.map(|t| t.token)?;
-        if !self.is_narrowed(t) {
+        let nullable = self.cx.ty.core(raw).is_some();
+        if nullable && !self.is_narrowed(t) {
+            return None;
+        }
+        let u = self.cx.ty.core(raw).unwrap_or(raw);
+        let string = u == self.cx.ty.str_ && self.is_known_string(t);
+        let member = self.global_member(t, u).filter(|_| want != Want::BorrowMut);
+        if !nullable && !string && member.is_none() {
             return None;
         }
         let g = self.cx.global(d)?;
         let ty = g.ty;
         // The name as written (`cur`, not the qualified `state::cur`).
         let name = g.name.rsplit("::").next().unwrap_or(&g.name).to_string();
+        if !nullable {
+            let taken = if member.is_some() { Want::Move } else { want };
+            let read = self.global_read(d, taken, span);
+            return Some(match member {
+                Some(m) => self.taken_member(read, m, &name, span),
+                None => self.string_read(t, read, exp, want),
+            });
+        }
         self.present_payload(ty)?;
         let what = self.cx.ty.nothing_of(ty).map_or("null", |n| match n {
             hir::Nothing::Both => "null or undefined",
@@ -152,11 +188,89 @@ impl FnCx<'_, '_> {
             format!("TypeError: `{name}` was checked, but it was set to {what} before this read");
         // Taken by value: another reference to what the module state keeps (`global_read`).
         let read = match want {
+            _ if member.is_some() => self.global_read(d, Want::Move, span),
             Want::Move => self.global_read(d, Want::Move, span),
             _ => self.mk(H::Global(d), ty, span),
         };
         // As `x!` reads it (`non_null`), which keeps the value alive for its use when a call
         // clears the variable meanwhile (#1161).
-        Some(self.checked_present(read, &msg, None, false, span))
+        let h = self.checked_present(read, &msg, None, false, span);
+        Some(match member {
+            Some(m) => self.taken_member(h, m, &name, span),
+            None => self.string_read(t, h, exp, want),
+        })
+    }
+
+    /// The one member (variant, type) of union `u` that the module variable with token `t` is
+    /// narrowed to.
+    fn global_member(&mut self, t: LocalId, u: TyId) -> Option<(u32, TyId)> {
+        let members = self.cx.union_members(u)?;
+        match self.allowed_members(t)?.as_slice() {
+            [v] => Some((*v, members[*v as usize])),
+            _ => None,
+        }
+    }
+
+    /// The member `(variant, m)` of `read`, a union value of its own (another reference to what
+    /// module variable `name` holds), checked where it is read: a call since the test may have
+    /// set the variable to a value of another type.
+    fn taken_member(
+        &mut self,
+        read: hir::Expr,
+        (variant, m): (u32, TyId),
+        name: &str,
+        span: Span,
+    ) -> hir::Expr {
+        use hir::PatKind as P;
+        let ty = read.ty;
+        let (def, _) = (self.cx.union_def(ty)).expect("ICE: a narrowed module variable is a union");
+        let held = self.new_local("<module variable>", ty, false, span, LocalKind::Temp);
+        let (sub, value) = if self.cx.lit_value(m).is_some() {
+            (self.pat(P::Wildcard, m, span), self.lit_const(m, span))
+        } else {
+            let copy = self.cx.is_copy(m);
+            let mode = if copy {
+                hir::UseMode::Copy
+            } else {
+                hir::UseMode::Borrow
+            };
+            let b = self.new_local("<checked member>", m, false, span, LocalKind::Bind);
+            let read = self.mk(H::Local(b, mode), m, span);
+            let value = match copy {
+                true => read,
+                false => self.intrinsic(hir::Intrinsic::Share, vec![read], m, span),
+            };
+            (self.pat(P::Binding(b, mode), m, span), value)
+        };
+        let msg = format!(
+            "TypeError: `{name}` was checked, but it was set to a value of another type before this read"
+        );
+        let msg = self.str_lit(&msg, span);
+        let never = self.cx.ty.never;
+        let fail = self.intrinsic(hir::Intrinsic::Panic, vec![msg], never, span);
+        let args = vec![sub];
+        let arm = |pat, body| hir::Arm {
+            pat,
+            guard: None,
+            body,
+        };
+        let arms = vec![
+            arm(self.pat(P::Variant { def, variant, args }, ty, span), value),
+            arm(self.pat(P::Wildcard, ty, span), fail),
+        ];
+        let scrutinee = Box::new(self.mk(H::Local(held, hir::UseMode::Borrow), ty, span));
+        let value = self.mk(H::Match { scrutinee, arms }, m, span);
+        let block = hir::Block {
+            stmts: vec![hir::Stmt {
+                kind: hir::StmtKind::Let {
+                    local: held,
+                    init: Some(read),
+                },
+                span,
+            }],
+            value: Some(Box::new(value)),
+            span,
+        };
+        self.mk(H::Block(block), m, span)
     }
 }

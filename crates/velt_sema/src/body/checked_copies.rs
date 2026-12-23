@@ -422,14 +422,15 @@ impl FnCx<'_, '_> {
         token.filter(|t| self.is_narrowed(*t))
     }
 
-    /// The member a `typeof` test narrowed `inner` to, when it is a field path of a module
-    /// variable or an `r[k]` (a field path of a local is read as its payload, as before).
+    /// The member a `typeof` test narrowed `inner` to, when it is a module variable, a field path
+    /// of one or an `r[k]` (a field path of a local is read as its payload, as before).
     fn member_source(&mut self, inner: &ast::Expr) -> Option<Vec<u32>> {
-        // A copy of a copy (`const d = c`).
+        // A copy of a copy (`const d = c`), or of a module variable.
         if let ast::ExprKind::Ident(_) = &inner.kind {
-            let l = self
-                .named_local(inner)
-                .filter(|l| self.is_checked_copy(*l))?;
+            let l = match self.named_local(inner) {
+                Some(l) => Some(l).filter(|l| self.is_checked_copy(*l)),
+                None => self.existing_global_token(inner),
+            }?;
             return self.allowed_members(l).filter(|vs| vs.len() == 1);
         }
         if !matches!(
