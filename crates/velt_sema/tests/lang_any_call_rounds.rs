@@ -84,6 +84,19 @@ fn flagged_in_one_round_when_converted_first() {
     // it but for the generator (`throws::any_call_fns`).
     let held = "const f: any = check;\nfunction* g(): Generator<number> {\n  yield f(1) as number;\n}\nconst it: Iterator<number> = g();\nconsole.log(it.next().value);\n";
     assert_eq!(rounds(held), (3, true));
+    // A callback under a lock may not throw, whatever else has its shape: the flag stays
+    // (`checks::clause_violation`).
+    let golden = |name: &str| {
+        let p = format!(
+            "{}/../../tests/golden/lang/{name}.velt",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::read_to_string(p).unwrap()
+    };
+    assert_eq!(rounds(&golden("any_call_under_lock")), (3, true));
+    // What a recursion threw in a check that counted the calls too early is no `any` of the
+    // program's own in the next (`infer_fns`).
+    assert_eq!(rounds(&golden("any_call_rethrown_early")), (3, true));
     // A program with an error of its own is not checked more often.
     let wrong = "const f: any = check;\nf(1);\nconst n: number = \"a\";\n";
     let before = velt_sema::check_rounds();
