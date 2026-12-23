@@ -428,7 +428,9 @@ impl Moves<'_> {
             // Every move that may have happened is blamed: soft ones become shares; any other
             // makes this use an error.
             let sites = s.moved_at(i);
-            let hard = sites.iter().find(|(_, kind)| *kind != MoveKind::Soft);
+            // The first in the file is named: their order depends on the way here.
+            let hard = (sites.iter().filter(|(_, kind)| *kind != MoveKind::Soft))
+                .min_by_key(|(at, _)| (at.lo, at.hi));
             if self.report {
                 match hard {
                     None if !sites.is_empty() => {
