@@ -1,0 +1,4 @@
+1 2 true true
+Cannot assign to read only property 'b' of object '#<Object>'
+Cannot assign to read only property 'a' of object '#<Object>'
+1 2

@@ -286,6 +286,10 @@ pub(crate) struct Ctx<'m> {
     /// `[Symbol.toPrimitive]`, `toJSON`, inspect) of theirs, a base's or a subclass's: found by
     /// `ownership::exclusive` (runs_code.rs) for it and for lowering.
     pub runs_code: FxHashSet<DefId>,
+    /// `runs_code`, and the functions that may run a known one changing a param it only borrows,
+    /// which another param of its caller may be too: `hir::Program::runs_code`, for lowering only
+    /// (no check refuses a program for them).
+    pub reaches_writes: FxHashSet<DefId>,
     pub hooked_classes: FxHashSet<DefId>,
     pub glue_bodies: FxHashSet<DefId>, // `hir::Program::glue_bodies` (body/expr/object_own.rs)
     pub replaced_unions: FxHashSet<DefId>, // union defs readonly erasure replaced (union_layouts)

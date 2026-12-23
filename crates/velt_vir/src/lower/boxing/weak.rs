@@ -13,6 +13,7 @@ use rustc_hash::FxHashSet;
 
 use velt_sema::hir::{DefId, TyId, TyKind};
 
+use super::refs::RefsWalk;
 use super::Boxing;
 use crate::lower::Cx;
 
@@ -120,161 +121,6 @@ impl Cx<'_> {
             .collect()
     }
 
-    /// The counted types an inline value of `t` refers to directly, as the trace glue visits
-    /// them (`b`: the counted types; `None`: this pass's).
-    pub(in crate::lower) fn weak_refs_inline(&mut self, b: Option<&Boxing>, t: TyId) -> Vec<TyId> {
-        let mut out = vec![];
-        self.refs_inline(b, t, &mut out, &mut FxHashSet::default());
-        out
-    }
-
-    fn refs_inline(
-        &mut self,
-        b: Option<&Boxing>,
-        t: TyId,
-        out: &mut Vec<TyId>,
-        seen: &mut FxHashSet<TyId>,
-    ) {
-        let counted = match b {
-            Some(b) => self.counted_in(b, t),
-            None => self.counted(t),
-        };
-        if counted {
-            if !out.contains(&t) {
-                out.push(t);
-            }
-            // A typed proxy (#823) is its `Proxy` object, which the trace glue visits instead.
-            let proxy = b.unwrap_or(&self.boxing).proxy_class;
-            if let Some(d) = proxy.filter(|_| self.proxiable_in(b.unwrap_or(&self.boxing), t)) {
-                let pty = self.intern(TyKind::Adt(d, vec![]));
-                if !out.contains(&pty) {
-                    out.push(pty);
-                }
-            }
-            return;
-        }
-        if !seen.insert(t) {
-            return;
-        }
-        match self.kind(t) {
-            TyKind::Option(e, _) | TyKind::Array(e) => self.refs_inline(b, e, out, seen),
-            // A dynamic value may hold any counted type a dynamic value holds (issue #926);
-            // the trace glue asks its descriptor (weak_object.rs). So may an interface value
-            // whose tables keep `any` tables.
-            TyKind::Dyn(d, _)
-                if self.is_dynamic(t)
-                    || (b.unwrap_or(&self.boxing).weak_object
-                        && b.unwrap_or(&self.boxing).dyn_to_any.contains(&d)) =>
-            {
-                let bx = b.unwrap_or(&self.boxing);
-                if bx.weak_object {
-                    let mut tys: Vec<TyId> = bx.dyn_types.iter().copied().collect();
-                    tys.sort_by_key(|t| t.0);
-                    for d in tys {
-                        let counted = match b {
-                            Some(b) => self.counted_in(b, d),
-                            None => self.counted(d),
-                        };
-                        if counted {
-                            if !out.contains(&d) {
-                                out.push(d);
-                            }
-                        } else if matches!(self.kind(d), TyKind::FnPtr { .. }) {
-                            // A function value in its box, which the `any` owns alone: what
-                            // its environment owns (weak_object.rs `trace_dyn`).
-                            self.refs_inline(b, d, out, seen);
-                        }
-                    }
-                }
-            }
-            // A function value: what the environments of the closures made at its key own
-            // (glue/trace_env.rs). An environment is counted, so what it owns are the children
-            // of a child; listing them here is what the weak-capable walk needs, and the trace
-            // glue visits a function value exactly when this finds something.
-            TyKind::FnPtr { .. } => {
-                let closures = self.traced_closures(b, t);
-                for (def, targs) in closures {
-                    for (ct, _) in self.env_owned(def, &targs) {
-                        self.refs_inline(b, ct, out, seen);
-                    }
-                }
-            }
-            // An interface value: the object its data points to, one of the class instances its
-            // implementation tables were built for (glue/trace_dyn.rs).
-            TyKind::Dyn(i, _) if !self.is_dynamic(t) => {
-                for (_, c) in self.iface_counted(b, i) {
-                    if !out.contains(&c) {
-                        out.push(c);
-                    }
-                }
-            }
-            // An uncounted object: its owner holds the only reference, so what its fields
-            // refer to is the owner's (glue/trace.rs `trace_value`). One with a vtable may be any
-            // built class of its hierarchy, whose table has its trace glue.
-            TyKind::Adt(..) if self.is_class(t) => {
-                let classes = match self.traceable(t) {
-                    true => vec![t],
-                    false => self.hierarchy_classes(b, t),
-                };
-                for c in classes {
-                    for f in self.adt_edge_tys(c) {
-                        self.refs_inline(b, f, out, seen);
-                    }
-                }
-            }
-            TyKind::Adt(..) | TyKind::Tuple(_) | TyKind::Result(..) => {
-                for p in self.part_types(t) {
-                    self.refs_inline(b, p, out, seen);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// The counted types an object of the counted type `t` refers to directly (what its trace
-    /// glue visits); none for an opaque one.
-    pub(in crate::lower) fn weak_refs_of(&mut self, b: Option<&Boxing>, t: TyId) -> Vec<TyId> {
-        // A class with a vtable: what any built class of its hierarchy refers to.
-        if !self.traceable(t) {
-            let mut out = vec![];
-            for c in self.hierarchy_classes(b, t) {
-                for r in self.weak_refs_exact(b, c) {
-                    if !out.contains(&r) {
-                        out.push(r);
-                    }
-                }
-            }
-            return out;
-        }
-        self.weak_refs_exact(b, t)
-    }
-
-    /// The counted types an object of exactly the counted type `t` refers to directly: what its
-    /// own trace glue visits (`Glue::ObjTrace` for a class with a vtable).
-    pub(in crate::lower) fn weak_refs_exact(&mut self, b: Option<&Boxing>, t: TyId) -> Vec<TyId> {
-        let mut out = vec![];
-        let mut seen = FxHashSet::default();
-        let mut parts = match self.kind(t) {
-            TyKind::Adt(..) if self.is_class(t) => self.adt_edge_tys(t),
-            TyKind::Array(e) => vec![e],
-            _ => self.part_types(t),
-        };
-        // A generator object also holds its function's state (async_fn/gen_trace.rs).
-        if self.is_generator_obj(t) {
-            let bx = b.unwrap_or(&self.boxing);
-            parts.extend(bx.gen_types.get(&t).cloned().unwrap_or_default());
-        }
-        for p in parts {
-            self.refs_inline(b, p, &mut out, &mut seen);
-        }
-        for c in self.proxy_traced_as(b, t) {
-            if !out.contains(&c) {
-                out.push(c);
-            }
-        }
-        out
-    }
-
     /// For the `Proxy` class `t`: the counted types its target is traced as (glue/trace.rs,
     /// `Boxing::proxy_traced`); none for any other type.
     pub(in crate::lower) fn proxy_traced_as(&mut self, b: Option<&Boxing>, t: TyId) -> Vec<TyId> {
@@ -328,11 +174,12 @@ impl Cx<'_> {
             // Every type converted to a dynamic type may reach a weak `object` key.
             seeds.extend(next.dyn_types.iter().copied());
         }
-        let mut work = vec![];
+        // One walk for all of them: what it met before is in `work` already.
+        let mut walk = RefsWalk::default();
         for s in seeds {
-            let refs = self.weak_refs_inline(Some(next), s);
-            work.extend(refs);
+            self.walk_refs(Some(next), s, &mut walk);
         }
+        let mut work = std::mem::take(&mut walk.found);
         // Only the weak sets change below; the counted types are fixed.
         let snapshot = next.clone();
         let mut seen = FxHashSet::default();
@@ -349,7 +196,8 @@ impl Cx<'_> {
                     next.weak.insert(t);
                 }
             }
-            work.extend(self.weak_refs_of(Some(&snapshot), t));
+            self.walk_object_refs(Some(&snapshot), t, &mut walk);
+            work.append(&mut walk.found);
         }
     }
 

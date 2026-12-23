@@ -42,6 +42,45 @@ impl FnCx<'_, '_> {
         Some(token)
     }
 
+    /// `object.prop`, a member of an intersection's part (`crate::part_access`), was assigned:
+    /// what was known of it no longer holds, and it is not null when `present` is, or holds
+    /// what the checked value `stored` (of the member's type) is.
+    pub(crate) fn part_member_assigned(
+        &mut self,
+        object: &ast::Expr,
+        prop: &ast::Ident,
+        present: bool,
+        stored: Option<&hir::Expr>,
+    ) {
+        let Some((root, path)) = self.member_path(object, prop, true) else {
+            return;
+        };
+        let below: Vec<LocalId> = (self.f.field_tokens.iter())
+            .filter(|t| t.root == root && t.path.starts_with(&path))
+            .map(|t| t.token)
+            .collect();
+        for t in below {
+            self.unnarrow(t);
+        }
+        if !present && stored.is_none() {
+            return;
+        }
+        let token = match self.find_token(root, &path) {
+            Some(t) => t,
+            None => {
+                let unit = self.cx.ty.unit;
+                let token =
+                    self.new_local("<narrowed field>", unit, false, prop.span, LocalKind::Temp);
+                self.f.field_tokens.push(FieldToken { root, path, token });
+                token
+            }
+        };
+        match stored {
+            Some(v) if !present => self.narrow_to_assigned(token, v.ty, v),
+            _ => self.narrow(&super::narrow::Fact::NonNull(token)),
+        }
+    }
+
     /// `h`, the value of `object.prop`, as its payload if a condition proved it non-null, and
     /// as the union member a `typeof` test narrowed it to. A read narrowed to several members
     /// (or to members but not past its `null`) where `exp` is not its declared type reads as
@@ -348,7 +387,7 @@ impl FnCx<'_, '_> {
         let mut t = self.narrowed_local_ty(root);
         for name in &path {
             let t0 = self.cx.ty.core(t).unwrap_or(t);
-            t = self.cx.field_seen_from(t0, name, None)?.1;
+            t = self.path_step_ty(t0, name, None)?;
         }
         let p = self.cx.ty.core(t)?;
         let yes = matches!(
@@ -387,6 +426,18 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// The type of field `name` of a `t`, a step of a field path: also a member of an
+    /// intersection's part (`crate::part_access`).
+    fn path_step_ty(&mut self, t: TyId, name: &str, owner: Option<hir::DefId>) -> Option<TyId> {
+        match self.cx.field_seen_from(t, name, owner) {
+            Some((_, t)) => Some(t),
+            None => self
+                .iface_field_of(t, name)
+                .filter(|f| f.part)
+                .map(|f| f.ty),
+        }
+    }
+
     /// `typeof x.f === tag` on field path `e` of a local (#1264): its token, whether its type is
     /// nullable, the type without the nothings, and the nothings.
     pub(super) fn field_with_members(
@@ -405,7 +456,7 @@ impl FnCx<'_, '_> {
             // Through a nullable step (`typeof c?.headers`, tested as `c.headers` where `c` is
             // known to hold a value: `typeof_split`).
             let step = self.cx.ty.core(t).unwrap_or(t);
-            (_, t) = self.cx.field_seen_from(step, &path[k], owner)?;
+            t = self.path_step_ty(step, &path[k], owner)?;
         }
         let token = self.field_token(e)?;
         let nothing = self.cx.ty.nothing_of(t);
