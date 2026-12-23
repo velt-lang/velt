@@ -88,6 +88,7 @@ mod ctor_name;
 mod ctor_objects;
 mod ctor_values;
 pub(super) mod default_args;
+mod differing_objects;
 mod discriminated;
 mod discriminated_cast;
 mod dispose_call;

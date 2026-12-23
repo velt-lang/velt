@@ -347,6 +347,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// error (`expr::proxy_field_errors`): a `catch` taking Node's `TypeError` doesn't weigh
     /// them (`expr::catch_any`), as they are never a compile error.
     pub proxy_field_spans: rustc_hash::FxHashSet<Span>,
+    /// The array literals of object literals that the first element's type did not fit
+    /// (`expr::differing_objects`).
+    pub differing: rustc_hash::FxHashSet<Span>,
     /// What scans of each arrow's syntax found (`arrow_scans`).
     pub arrow_scans: arrow_scans::ArrowScans,
     /// Checking an expression outside any body (a field initializer, a parameter default, a
@@ -640,6 +643,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             concat_marks: Default::default(),
             catch_choices: FxHashMap::default(),
             proxy_field_spans: Default::default(),
+            differing: Default::default(),
             arrow_scans: Default::default(),
             detached: false,
             immediate_hint: None,
