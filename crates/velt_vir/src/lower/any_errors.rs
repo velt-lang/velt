@@ -373,17 +373,7 @@ impl FnLower<'_, '_> {
         }
         // `Glue::AnyUnboxTry`: the message goes to the caller, which throws it.
         if let Some(out) = self.cast_fail.msg.clone() {
-            if let Some((p, t)) = self.cast_fail.drop.clone() {
-                self.drop_glue(p, t);
-            }
-            let lit = self.str_lit(msg);
-            let str_ty = self.cx.intern(TyKind::Str);
-            self.any_box_into(lit, str_ty, &out);
-            self.emit_return(Some(Operand::Const(
-                crate::vir::Const::Bool(false),
-                Ty::Bool,
-            )));
-            return;
+            return self.cast_failed_shared(msg, out, None);
         }
         if !self.routes_type_error() {
             self.panic_msg(&format!("TypeError: {msg}"));
@@ -391,7 +381,7 @@ impl FnLower<'_, '_> {
             return;
         }
         if let Some((slot, at)) = self.cast_error_slot() {
-            return self.cast_failed_shared(msg, slot, at);
+            return self.cast_failed_shared(msg, slot, Some(at));
         }
         // The `any` the conversion took goes before the error leaves.
         if let Some((p, t)) = self.cast_fail.drop.clone() {
@@ -400,10 +390,11 @@ impl FnLower<'_, '_> {
         self.throw_type_error(msg);
     }
 
-    /// `cast_failed` where the throw is shared (`cast_error_slot`): the message is set here, and
-    /// the conversion's one failure block drops its `any`, boxes the message and goes on to the
-    /// `try`'s throw. Ends the block.
-    fn cast_failed_shared(&mut self, msg: &str, slot: Place, at: (usize, vir::BlockId)) {
+    /// `cast_failed` where its end is shared: the message is set here, and the conversion's one
+    /// failure block drops its `any`, boxes the message at `slot` and goes on to the throw of the
+    /// `try` at `at` (`cast_error_slot`), or in `Glue::AnyUnboxTry` (no `at`) back to the caller:
+    /// one such end per conversion, not one per kind of value it refuses. Ends the block.
+    fn cast_failed_shared(&mut self, msg: &str, slot: Place, at: Option<(usize, vir::BlockId)>) {
         let str_ty = self.cx.intern(TyKind::Str);
         let text = match self.cast_fail.text {
             Some(l) => l,
@@ -421,7 +412,10 @@ impl FnLower<'_, '_> {
                 lw.drop_glue(p, t);
             }
             lw.any_box_into(Operand::Copy(Place::local(text)), str_ty, &slot);
-            lw.cast_failed_boxed(slot.clone(), at);
+            match at {
+                Some(at) => lw.cast_failed_boxed(slot.clone(), at),
+                None => lw.emit_return(Some(Operand::Const(vir::Const::Bool(false), Ty::Bool))),
+            }
         };
         let Some((base, known, boxed)) = self.cast_fail.site else {
             return fail(self);
