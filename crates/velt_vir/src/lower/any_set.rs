@@ -154,11 +154,13 @@ impl FnLower<'_, '_> {
         Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(op, tag, own)))
     }
 
-    /// Is `t` an integer type, or that or-null?
-    pub(super) fn integer_number(&self, t: TyId) -> bool {
+    /// Is `t` an integer type, that or-null, or a union a number becomes an integer in
+    /// (`i32 | string`; not `i32 | number`)?
+    pub(super) fn integer_number(&mut self, t: TyId) -> bool {
         match self.cx.kind(t) {
             TyKind::Int(_) => true,
             TyKind::Option(x, _) => self.integer_number(x),
+            _ if self.cx.is_union(t) => self.union_integer(t).is_some(),
             _ => false,
         }
     }
@@ -616,6 +618,8 @@ impl FnLower<'_, '_> {
     pub(super) fn any_unbox_union(&mut self, p: &Place, from: TyId, ty: TyId) -> Operand {
         // A record member views an object of another type (union_record_view.rs).
         self.cx.note_inner_records(ty);
+        // Kept or refused, a number is (any_number.rs): its members' own conversions aren't.
+        let exact = std::mem::take(&mut self.any_write);
         let vt = self.cx.ty(ty);
         let out = Place::local(self.temp(vt));
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
@@ -758,10 +762,14 @@ impl FnLower<'_, '_> {
             self.goto(done);
             self.switch_to(next);
         }
+        if exact {
+            self.union_number_exact(p, from, ty, &out, done);
+        }
         // An object or array of another type: a view of it as the union's member, or the
         // `TypeError` (any_unbox_slow.rs).
         self.any_unbox_rest(p, from, ty, &out, done);
         self.switch_to(done);
+        self.any_write = exact;
         Operand::Copy(out)
     }
 }
