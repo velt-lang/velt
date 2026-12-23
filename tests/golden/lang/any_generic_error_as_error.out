@@ -1,0 +1,4 @@
+1 a { q: 1 } undefined
+n 3 undefined
+o { code: 'E' } E
+6 6 true

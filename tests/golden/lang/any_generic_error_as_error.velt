@@ -1,0 +1,54 @@
+// check: no leaks
+// A generic error class's own field, read from the caught value, and an object made in a generic
+// function, held as its base class (#5504).
+class B {
+  k = 1;
+}
+
+class G<T> extends B {
+  constructor(public v: T) {
+    super();
+  }
+}
+
+interface HasV {
+  v: number;
+}
+
+function wrap<T>(v: T): B {
+  return new G<T>(v);
+}
+
+function read(b: B): unknown {
+  return (b as any).v;
+}
+
+console.log(read(wrap(1)), read(wrap("a")), read(wrap({ q: 1 })), read(new B()));
+
+class Err<T> extends Error {
+  constructor(m: string, public info: T) {
+    super(m);
+  }
+}
+
+function boom(i: number): void {
+  if (i === 0) {
+    throw new Err<number>("n", 3);
+  }
+  if (i === 1) {
+    throw new Err<{ code: string }>("o", { code: "E" });
+  }
+}
+
+for (let i = 0; i < 2; i++) {
+  try {
+    boom(i);
+  } catch (e: unknown) {
+    const x: any = e;
+    console.log(x.message, x.info, x.info.code);
+  }
+}
+const w = wrap(4);
+const p = w as any as HasV;
+p.v = 6;
+console.log(read(w), p.v, (w as any) === (p as any));

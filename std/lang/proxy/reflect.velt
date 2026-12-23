@@ -5,7 +5,7 @@ import { ArrayMethod, proxyArrayMethod } from "velt/lang/proxy/array";
 import { inheritedMethod } from "velt/lang/proxy/inherited";
 import { stdUsed } from "velt/lang/intrinsics";
 import { cutHoles, forgetHole, recordHole } from "velt/lang/proxy/holes";
-import { anyDeletePlain } from "velt/lang/hooks/any_object";
+import { anyDeletePlain, keySpellsSymbol } from "velt/lang/hooks/any_object";
 import {
   PROXY_ARRAY_CALL,
   PROXY_DEFINE_PROPERTY,
@@ -179,7 +179,7 @@ export class Reflect {
       const i = arrayElement(key);
       return i < (target.length as number) && !arrayHole(target, i);
     }
-    return key in target;
+    return key in target && (target instanceof Proxy || !keySpellsSymbol(target, key));
   }
 
   /**

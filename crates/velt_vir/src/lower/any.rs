@@ -193,7 +193,7 @@ impl Cx<'_> {
         // `SLOT_NUMBER` (any_exact.rs, `any_numeric_body`, `any_key_number`, `===` of two
         // numbers) call it only on a value tagged as a number. Booleans' and numbers' entries
         // are a few instructions.
-        if self.boxing.any_number
+        if self.boxing.any_number.get()
             || matches!(
                 self.raw_kind(ty),
                 TyKind::Bool | TyKind::Int(_) | TyKind::Float(_)
@@ -205,15 +205,15 @@ impl Cx<'_> {
             ));
         }
         e.extend(self.any_member_entries(ty));
-        if self.boxing.any_keys {
+        if self.boxing.any_keys.get() {
             let f = Const::Func(self.func(Work::Glue(Glue::AnyKeys, ty)));
             e.push((super::any_keys::SLOT_KEYS, f));
         }
-        if self.boxing.any_try_writes {
+        if self.boxing.any_try_writes.get() {
             let f = Const::Func(self.func(Work::Glue(Glue::AnyTrySet, ty)));
             e.push((super::any_try_set::SLOT_TRY_SET, f));
         }
-        if self.boxing.any_reflect {
+        if self.boxing.any_reflect.get() {
             let f = Const::Func(self.func(Work::Glue(Glue::AnyReflect, ty)));
             e.push((super::any_reflect::SLOT_REFLECT, f));
         }

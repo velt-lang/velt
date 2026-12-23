@@ -23,15 +23,14 @@
 
 use velt_sema::hir::{self, Nothing, TyId, TyKind};
 
-use super::any::{SLOT_NUMBER, TAG_NULL, TAG_NUMBER, TAG_STRING, TAG_UNDEFINED};
+use super::any::{SLOT_NUMBER, TAG_NUMBER, TAG_STRING};
 use super::any_awaited::Awaits;
+use super::any_nullish::NullKey;
 use super::any_proxy::ProxyKey;
 use super::glue::{Glue, VtableKey};
 use super::operand::proj;
 use super::{cint, ice, Cx, FnLower, Work};
-use crate::vir::{
-    self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG,
-};
+use crate::vir::{self, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 pub(super) const SLOT_GET: i128 = 5;
 pub(super) const SLOT_INDEX: i128 = 6;
@@ -123,7 +122,7 @@ impl Cx<'_> {
 
     /// The member slots of the `any` table of `ty` (module docs), when the program has them.
     pub(super) fn any_member_entries(&mut self, ty: TyId) -> Vec<(i128, Const)> {
-        if self.hir.dyn_members.is_none() && !self.boxing.any_members {
+        if self.hir.dyn_members.is_none() && !self.boxing.any_members.get() {
             return vec![];
         }
         let mut slots = vec![
@@ -133,14 +132,14 @@ impl Cx<'_> {
             (SLOT_APPLY, Glue::AnyApply),
         ];
         // The write slots only when the program writes through `any` (from the pass before).
-        if self.boxing.any_writes {
+        if self.boxing.any_writes.get() {
             slots.push((super::any_set::SLOT_SET, Glue::AnySet));
             slots.push((super::any_set::SLOT_SET_INDEX, Glue::AnySetIndex));
         }
-        if self.boxing.any_has {
+        if self.boxing.any_has.get() {
             slots.push((super::any_has::SLOT_HAS, Glue::AnyHas));
         }
-        if self.boxing.any_delete {
+        if self.boxing.any_delete.get() {
             slots.push((super::any_delete::SLOT_DELETE, Glue::AnyDelete));
         }
         if self.member_slot() {
@@ -467,49 +466,6 @@ impl FnLower<'_, '_> {
         )
     }
 
-    /// `TypeError: Cannot read properties of undefined (reading 'k')` (Node's text) when the
-    /// descriptor `desc` holds `null` / `undefined`; `key` is the key string's address, or a
-    /// number key (formatted only on that path).
-    pub(super) fn any_nullish_check(&mut self, desc: &Operand, key: NullKey<'_>) {
-        self.any_nullish_check_as(desc, key, false);
-    }
-
-    /// `any_nullish_check`; `setting`: for a write (`Cannot set properties of undefined
-    /// (setting 'k')`).
-    pub(super) fn any_nullish_check_as(&mut self, desc: &Operand, key: NullKey<'_>, setting: bool) {
-        let tag = self.any_tag_of(desc.clone());
-        let one = cint(TAG_NULL as i128, Ty::U64);
-        let nil = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Le, tag.clone(), one));
-        let (bad, ok) = (self.new_block(), self.new_block());
-        self.branch(nil, bad, ok);
-        self.switch_to(bad);
-        let undef = cint(TAG_UNDEFINED as i128, Ty::U64);
-        let is_undef = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, undef));
-        let (u, n) = (self.new_block(), self.new_block());
-        self.branch(is_undef, u, n);
-        for (b, word) in [(u, "undefined"), (n, "null")] {
-            self.switch_to(b);
-            let (verb, ing) = if setting {
-                ("set", "setting")
-            } else {
-                ("read", "reading")
-            };
-            let head = format!("TypeError: Cannot {verb} properties of {word}");
-            let k = match key {
-                NullKey::Str(k) => k.clone(),
-                NullKey::Num(i) => {
-                    let ks = self.temp(Ty::Agg(STR_AGG));
-                    let ka = self.addr(Place::local(ks));
-                    self.float_text_into(i.clone(), Place::local(ks));
-                    ka
-                }
-            };
-            self.panic_with_key(&format!("{head} ({ing} '"), &k, "')");
-            self.terminate(Terminator::Unreachable);
-        }
-        self.switch_to(ok);
-    }
-
     /// Stop with `before` + the string at address `key` + `after`.
     pub(super) fn panic_with_key(&mut self, before: &str, key: &Operand, after: &str) {
         // The process ends: the text is never freed.
@@ -730,7 +686,6 @@ impl FnLower<'_, '_> {
             _ => "the value".to_string(),
         };
         let avt = self.cx.ty(ty);
-        let mut list = None;
         let (argv, argc) = match spread {
             Some(at) => {
                 let v = vals
@@ -741,8 +696,12 @@ impl FnLower<'_, '_> {
                 let held = Place::local(self.copy_to_temp(v, vt));
                 let arr = self.content(&held, at);
                 let argv = Operand::Copy(proj(&arr, Proj::Field(0)));
-                let argc = Operand::Copy(proj(&arr, Proj::Field(1)));
-                list = Some((held, arr, at));
+                let argc = Rvalue::Use(Operand::Copy(proj(&arr, Proj::Field(1))));
+                let argc = self.rvalue_temp(Ty::U64, argc);
+                // The call owns the elements: the array keeps none of them, and its buffer is
+                // freed after the call, also when it throws.
+                self.assign(proj(&arr, Proj::Field(1)), Rvalue::Use(cint(0, Ty::U64)));
+                self.own_place(held, at);
                 (argv, argc)
             }
             None if vals.is_empty() => (cint(0, Ty::Ptr), cint(0, Ty::U64)),
@@ -762,11 +721,6 @@ impl FnLower<'_, '_> {
         };
         let call = (argv, argc, out);
         let st = self.any_call_status((key, ka.as_ref(), this), (data, desc), call, awaits);
-        if let Some((held, arr, at)) = list {
-            // The call owns the elements now: the array keeps none of them.
-            self.assign(proj(&arr, Proj::Field(1)), Rvalue::Use(cint(0, Ty::U64)));
-            self.drop_glue(held, at);
-        }
         self.class_call_check(&st, Place::local(out), ty);
         let what = "TypeError: calling '";
         let tail = "' through `any` is not supported for this value yet (#924)";
@@ -786,13 +740,4 @@ impl FnLower<'_, '_> {
         }
         self.own_value(Operand::Copy(Place::local(out)), ty)
     }
-}
-
-/// The key a `TypeError` for a `null` / `undefined` receiver names.
-#[derive(Clone, Copy)]
-pub(super) enum NullKey<'a> {
-    /// The address of the key string.
-    Str(&'a Operand),
-    /// A number key (an `f64`).
-    Num(&'a Operand),
 }
