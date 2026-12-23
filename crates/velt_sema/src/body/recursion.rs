@@ -36,8 +36,6 @@ pub(crate) struct RecState {
     pub keeping_tries: u32,
     /// Module constants and `let`s checked so far, in order.
     pub(super) globals_done: Vec<DefId>,
-    /// The errors each function and constant was checked with (`own_errors`).
-    pub(crate) own_errors: Vec<(DefId, Vec<Diagnostic>)>,
 }
 
 /// The first use of a function before its return type is known (preferring one in a `return`
