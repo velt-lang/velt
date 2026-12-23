@@ -1,0 +1,15 @@
+// check: no leaks
+// A record made by `Object.create(null)` is no `instanceof Object` (#5410).
+const bare: Record<string, number> = Object.create(null);
+const rec: Record<string, number> = { a: 1 };
+const x: any = bare;
+console.log(x instanceof Object, bare instanceof Object, rec instanceof Object);
+const y: any = rec;
+console.log(y instanceof Object, ([] as any) instanceof Object, (3 as any) instanceof Object);
+const z: any = null;
+const g: any = () => 1;
+console.log(
+  z instanceof Object,
+  g instanceof Object,
+  (new Map<string, number>() as any) instanceof Object,
+);

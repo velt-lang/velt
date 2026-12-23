@@ -1,0 +1,8 @@
+2.5 2.5 2 1 2 1 true 7
+x y true true 5 1
+[] [ 4, 5 ] [ [ 1 ], [] ] [ 'x', 'y' ] [ 2, 'b' ] { b: 2 } { c: 3 }
+2 { x: 4 } 9 [] text 2
+1 [ 6 ]
+null undefined [ 'm' ] null null null null 12 3
+on 2 level 2
+level max

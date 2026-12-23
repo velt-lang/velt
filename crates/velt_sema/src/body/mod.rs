@@ -34,8 +34,13 @@
 //! - **Ternary** → `ExprKind::If`. Statement `if` without braces is a one-statement block.
 
 mod added_bodies;
+mod any_branches;
+mod any_cases;
+pub(crate) mod any_fallback;
+mod any_loops;
 mod any_take;
 mod arrow_scans;
+mod asked_guards;
 mod assign_ends;
 mod assign_narrow;
 pub(crate) mod assigned;
@@ -74,9 +79,11 @@ mod gated;
 mod generated_bodies;
 mod generators;
 mod global_narrow;
+mod guard_consts;
 mod index_keys;
 mod inline_markers;
 pub(crate) mod iter_helpers;
+mod joined_literal;
 pub(crate) mod kept_literals;
 mod key_narrow;
 mod late_consts;
@@ -108,6 +115,7 @@ mod object_rest;
 mod param_patterns;
 mod pattern;
 mod pattern_defaults;
+mod pattern_tuples;
 pub(crate) mod places;
 mod predicate_covers;
 mod predicate_unrelated;
@@ -290,6 +298,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// What checking the arguments of calls in std's bodies by units noted, by the call's span
     /// (`expr::default_args::ArgNote`, #3789), until their call takes them.
     pub undefined_args: Vec<(velt_common::Span, expr::default_args::ArgNote)>,
+    /// The type a union gives a literal's property value, by its span (`expr/union_context.rs`).
+    value_context: FxHashMap<Span, TyId>,
     /// Type whose body is being checked (methods, constructors, defaults, field initializers):
     /// its `private` members are accessible.
     pub owner: Option<DefId>,
@@ -385,6 +395,16 @@ pub(crate) struct FnCx<'a, 'm> {
     /// How many remembered trials (`expr/trial_memo.rs`) are running, what each answered, and the
     /// types of the arrows checked inside them.
     pub memo_trials: u32,
+    /// The variables whose hidden one the assignment being checked sets (`expr/cast_null.rs`).
+    null_set: Vec<String>,
+    /// Has a variable of this function (or one it is in) a hidden one?
+    null_flags: bool,
+    /// The casts and names, by span, that give `undefined` for a `null` (`expr/cast_null.rs`).
+    null_ok: Vec<Span>,
+    /// The operand tested next is the left one of a `&&` whose value is used.
+    null_kept_by_and: bool,
+    /// The value being checked is not a cast's `null` (`expr/cast_null.rs`).
+    null_flag_read: bool,
     pub trial_answers: FxHashMap<(Span, TyId, Vec<NamedLocal>), Option<TyId>>,
     pub trial_closures: FxHashMap<(Span, Option<TyId>, Vec<NamedLocal>), TyId>,
     pub arrow_trials: FxHashMap<(Span, Vec<NamedLocal>), TyId>,
@@ -474,6 +494,9 @@ pub(crate) struct FnCx<'a, 'm> {
     pub raw_read: Option<Span>,
     /// The `for` loops whose start value tells nothing of their variables (`for_start`).
     pub widened_loops: rustc_hash::FxHashSet<Span>,
+    /// The array elements that did not fit the type the first one gave, with that type
+    /// (`mixed_elem`).
+    pub checked_alone: rustc_hash::FxHashSet<(Span, TyId)>,
     /// The optional chain being checked may give `undefined` for a view of a nothing in a slot
     /// whose type has none (`nothing_slot.rs`): its value is expected where `undefined` fits.
     pub chain_nothing: bool,
@@ -562,6 +585,8 @@ pub(crate) struct FnCx<'a, 'm> {
     pub forward: forward_trials::Trials,
     /// Locals declared from integer literals and their uses (`literal_locals`).
     pub literal: literal_locals::LiteralLocals,
+    /// The uses of an `any` that remembers a type (`any_fallback`).
+    pub any_uses: any_fallback::AnyUses,
     /// The span of the JSX element whose template may be its string (`expr/jsx/list_fold.rs`),
     /// and whether it was.
     pub jsx_list_fold: Option<Span>,
@@ -617,6 +642,7 @@ pub(crate) struct FnCx<'a, 'm> {
 
 impl<'a, 'm> FnCx<'a, 'm> {
     pub fn new(cx: &'a mut Ctx<'m>, module: usize, env: TyEnv, frame: Frame) -> Self {
+        let any_uses = any_fallback::AnyUses::of(cx, module);
         FnCx {
             cx,
             module,
@@ -625,6 +651,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             constraints: vec![],
             fn_name: String::new(),
             undefined_args: vec![],
+            value_context: FxHashMap::default(),
             owner: None,
             body_def: None,
             asked_proxy: Default::default(),
@@ -678,6 +705,11 @@ impl<'a, 'm> FnCx<'a, 'm> {
             member_choices: FxHashMap::default(),
             dropped_promise: None,
             memo_trials: 0,
+            null_set: vec![],
+            null_flags: false,
+            null_ok: vec![],
+            null_kept_by_and: false,
+            null_flag_read: false,
             trial_answers: FxHashMap::default(),
             trial_closures: FxHashMap::default(),
             arrow_trials: FxHashMap::default(),
@@ -712,6 +744,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             refused_reads: vec![],
             raw_read: None,
             widened_loops: Default::default(),
+            checked_alone: Default::default(),
             chain_nothing: false,
             test_span: None,
             chain_span: None,
@@ -725,6 +758,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             field_retag: false,
             view_receiver: false,
             literal: Default::default(),
+            any_uses,
             jsx_list_fold: None,
             jsx_list_folded: false,
             jsx_list_trial: false,

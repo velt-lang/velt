@@ -1,0 +1,120 @@
+//! What the cache takes, as every process sharing it knows it without looking at each file: a count
+//! in `<layout>/size`, to which each process adds what it stored when it ends a build, and which a
+//! collection sets to what it left. Without it each build knew only what it stored itself, so any
+//! number of small ones took the cache past its limit until the next hourly collection.
+//!
+//! The count is a guess on the high side (entries stored again, rounded sizes), but for the partly
+//! used blocks of the packs: a collection comes early rather than late.
+
+use std::fs;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+/// The count's file.
+const SIZE: &str = "size";
+/// Held by the process that collects.
+const COLLECTING: &str = "gc.lock";
+
+/// What the count's file says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Size {
+    /// Bytes the cache takes.
+    bytes: u64,
+    /// Bytes the last collection left.
+    left: u64,
+}
+
+impl Size {
+    /// Whether the cache is to be collected. One that a collection could not bring under `limit` (it
+    /// leaves what builds may be using) first grows by a quarter of it again: another look at once
+    /// would find the same.
+    pub(crate) fn is_over(self, limit: u64) -> bool {
+        match self.left <= limit {
+            true => self.bytes > limit,
+            false => self.bytes > self.left.saturating_add(limit / 4),
+        }
+    }
+
+    fn parse(text: &str) -> Option<Size> {
+        let mut numbers = text.split_whitespace().map(str::parse);
+        let (bytes, left) = (numbers.next()?.ok()?, numbers.next()?.ok()?);
+        Some(Size { bytes, left })
+    }
+}
+
+/// Starts the count at nothing where there is none: whether this process did. For a cache that holds
+/// nothing yet (its first builds need no look at every shard, about 2 ms of each on a CI run), and
+/// before one without a count is measured. `false` too where it can't be written.
+pub(crate) fn start(dir: &Path) -> bool {
+    let mut started = false;
+    let size = update(dir, |size| {
+        started = size.is_none();
+        size.or(Some(Size::default()))
+    });
+    started && size.is_some()
+}
+
+/// Adds `grown` to the count of the layout directory `dir` and gives it. `None` when there is no
+/// count (a cache of a velt that kept none) or it can't be kept.
+pub(crate) fn add(dir: &Path, grown: u64) -> Option<Size> {
+    update(dir, |size| {
+        size.map(|size| Size {
+            bytes: size.bytes.saturating_add(grown),
+            ..size
+        })
+    })
+}
+
+/// The count, if there is one.
+pub(crate) fn read(dir: &Path) -> Option<Size> {
+    update(dir, |size| size)
+}
+
+/// After a collection that left `left` bytes: the count was `before` when it started, so what other
+/// processes have added since still counts.
+pub(crate) fn settle(dir: &Path, before: Option<Size>, left: u64) {
+    update(dir, |size| {
+        let bytes = |size: Option<Size>| size.unwrap_or_default().bytes;
+        let since = bytes(size).saturating_sub(bytes(before));
+        Some(Size {
+            bytes: left.saturating_add(since),
+            left,
+        })
+    });
+}
+
+/// The count changed by `change`, under its file's lock, which is held for a read and a write.
+fn update(dir: &Path, change: impl FnOnce(Option<Size>) -> Option<Size>) -> Option<Size> {
+    fs::create_dir_all(dir).ok()?;
+    let mut file = open(dir.join(SIZE)).ok()?;
+    file.lock().ok()?;
+    let mut text = String::new();
+    file.read_to_string(&mut text).ok()?;
+    let old = Size::parse(&text);
+    let size = change(old);
+    if size != old {
+        let text = size.map(|s| format!("{} {}\n", s.bytes, s.left));
+        file.set_len(0).ok()?;
+        file.seek(SeekFrom::Start(0)).ok()?;
+        file.write_all(text.unwrap_or_default().as_bytes()).ok()?;
+    }
+    size
+}
+
+/// Waits for a collection under way in another process, and keeps others from starting one until
+/// the returned file is dropped.
+pub(crate) fn collecting(dir: &Path) -> std::io::Result<fs::File> {
+    fs::create_dir_all(dir)?;
+    let file = open(dir.join(COLLECTING))?;
+    file.lock()?;
+    Ok(file)
+}
+
+fn open(path: PathBuf) -> std::io::Result<fs::File> {
+    fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)
+}

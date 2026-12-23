@@ -27,6 +27,24 @@ use super::sequence::{any_operand, Later};
 use super::{unit, FnLower};
 use crate::vir::{Operand, Place, Ty};
 
+/// Does evaluating `e` convert an `any` to another type?
+pub(super) fn converts_any(e: &hir::Expr) -> bool {
+    use hir::{Callee, ExprKind as K, Intrinsic};
+    let any_to = matches!(
+        &e.kind,
+        K::Call {
+            callee: Callee::Intrinsic(Intrinsic::AnyTo),
+            ..
+        }
+    );
+    if any_to || e.fails_conversion() {
+        return true;
+    }
+    let mut found = false;
+    super::frame_envs::children(e, &mut |x| found = found || converts_any(x));
+    found
+}
+
 impl FnLower<'_, '_> {
     /// `consume` each of `es` in order, snapshotting a value that a later one may change
     /// (`[xs[0], grow(xs)]` reads `xs[0]` before `grow` reallocates `xs`, #580). A value stays
@@ -87,7 +105,7 @@ impl FnLower<'_, '_> {
         later: Later,
         pending: &mut Vec<Place>,
     ) {
-        if !later.memory || self.dead() || !self.tracked(ty) {
+        if !later.may_throw() || self.dead() || !self.tracked(ty) {
             return;
         }
         let ty = self.sub(ty);
@@ -104,7 +122,7 @@ impl FnLower<'_, '_> {
         later: Later,
         pending: &mut Vec<Place>,
     ) -> Operand {
-        if !later.memory || self.dead() || !self.tracked(ty) {
+        if !later.may_throw() || self.dead() || !self.tracked(ty) {
             return v;
         }
         let vt = self.vty(ty);
@@ -124,7 +142,7 @@ impl FnLower<'_, '_> {
         pending: &mut Vec<Place>,
     ) -> Operand {
         match self.vty(ty) {
-            Ty::Agg(_) if !later.memory || self.dead() || !self.tracked(ty) => v,
+            Ty::Agg(_) if !later.may_throw() || self.dead() || !self.tracked(ty) => v,
             vt @ Ty::Agg(_) => {
                 let tmp = self.copy_to_temp(v, vt);
                 self.pending_owned(Place::local(tmp), ty, later, pending);

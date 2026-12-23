@@ -15,7 +15,6 @@ mod slow;
 mod tokens;
 
 use std::collections::HashMap;
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -26,6 +25,7 @@ use lsp_types::notification::{
 };
 use lsp_types::request::{RegisterCapability, Request as _};
 use lsp_types::{FileChangeType, PublishDiagnosticsParams, Url};
+use velt_common::ice::caught;
 
 use crate::analysis::{self, Analysis};
 use crate::disk_index::DiskIndex;
@@ -219,7 +219,7 @@ impl Server<'_> {
 
     fn notification(&mut self, n: Notification) {
         let method = n.method.clone();
-        let handled = catch_unwind(AssertUnwindSafe(|| self.document_notification(n)));
+        let handled = caught(|| self.document_notification(n));
         match handled {
             Ok(Ok(())) => {}
             Ok(Err(e)) => eprintln!("velt-lsp: bad `{method}` notification: {e}"),
@@ -313,7 +313,7 @@ impl Server<'_> {
             .map(|(uri, _)| uri.clone())
             .collect();
         for uri in due {
-            let analyzed = catch_unwind(AssertUnwindSafe(|| self.refresh(&uri)));
+            let analyzed = caught(|| self.refresh(&uri));
             if analyzed.is_err() {
                 self.pending.remove(&uri);
                 eprintln!("velt-lsp: internal error while analyzing {uri}");

@@ -34,7 +34,7 @@ impl FnLower<'_, '_> {
     /// Is `ty` a function type whose values may carry properties (a program with writes
     /// through `any`)?
     pub(super) fn fn_props(&self, ty: TyId) -> bool {
-        self.cx.boxing.any_writes
+        self.cx.boxing.any_writes.get()
             && matches!(self.cx.kind(ty), TyKind::FnPtr { .. } | TyKind::Closure(_))
     }
 
@@ -63,7 +63,7 @@ impl FnLower<'_, '_> {
             .contains(velt_common::std_hooks::hook_index::fn_props_exit);
         let live = demanded && self.cx.std_hook_live(name).is_some();
         let js = super::host::js_host(&self.cx.target);
-        if live && !js && (self.cx.boxing.any_writes || self.cx.fn_identity()) {
+        if live && !js && (self.cx.boxing.any_writes.get() || self.cx.fn_identity()) {
             self.fn_props_scoped(|lw| {
                 hooks::fn_props_exit(lw, Construct::FnProps).emit(lw);
             });
@@ -224,7 +224,7 @@ impl FnLower<'_, '_> {
         let vp = self.any_value_place(data, ty);
         self.fn_identity_into(&vp);
         // A wrapper's properties are those of the function it wraps (closure/fn_wrappers.rs).
-        let vp = match self.cx.boxing.fn_wrappers {
+        let vp = match self.cx.boxing.fn_wrappers.get() {
             true => {
                 let root = self.fn_root(&vp);
                 self.fn_identity_into(&root);
@@ -282,10 +282,10 @@ impl FnLower<'_, '_> {
         let (_, absent) = self.fn_prop_find(data, key, ty);
         self.ret_status(yes);
         self.switch_to(absent);
-        self.has_names(key, FN_PROTO_NAMES, yes);
+        self.has_known(key, FN_PROTO_NAMES);
         // A declared function's own `prototype` or an arrow's none: not known here.
         self.has_names(key, FN_OWN_UNKNOWN, super::any_has::HAS_UNSUPPORTED);
-        self.has_names(key, &OBJECT_PROTO, yes);
+        self.has_known(key, &OBJECT_PROTO);
         self.ret_status(no);
     }
 

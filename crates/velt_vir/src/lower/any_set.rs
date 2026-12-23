@@ -27,6 +27,7 @@
 
 use velt_sema::hir::{DynMember, DynMemberKind, LitValue, TyId, TyKind};
 
+use super::any_fits::Fits;
 use super::any_glue::OBJECT_PROTO;
 use super::any_member::{ST_OK, ST_UNSUPPORTED};
 use super::any_proxy::ProxyKey;
@@ -92,6 +93,20 @@ impl FnLower<'_, '_> {
         val
     }
 
+    /// [`Self::any_set_value`] of a type any_fits.rs takes out of the `any` (`fit_only`); a value
+    /// that doesn't fit it is refused.
+    fn any_set_fit(&mut self, v: vir::Local, t: TyId) -> Operand {
+        let vp = self.any_out(v);
+        let yes = self.new_block();
+        self.when_fits(&vp, t, Fits::Field, yes);
+        self.any_set_refuse(v, ST_UNSUPPORTED);
+        self.switch_to(yes);
+        let any = self.cx.any_ty();
+        let avt = self.cx.ty(any);
+        let tmp = Place::local(self.copy_to_temp(Operand::Copy(vp), avt));
+        self.fit_value(&tmp, t)
+    }
+
     /// A member, an element or a record value of type `t` that holds only `undefined` or `null`
     /// (`{ m: undefined }`, `m` read from a variable) has no storage: any other value written to
     /// it is refused, not lost. `keep`: a refusal leaves `*v` to the caller.
@@ -139,11 +154,13 @@ impl FnLower<'_, '_> {
         Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(op, tag, own)))
     }
 
-    /// Is `t` an integer type, or that or-null?
-    pub(super) fn integer_number(&self, t: TyId) -> bool {
+    /// Is `t` an integer type, that or-null, or a union a number becomes an integer in
+    /// (`i32 | string`; not `i32 | number`)?
+    pub(super) fn integer_number(&mut self, t: TyId) -> bool {
         match self.cx.kind(t) {
             TyKind::Int(_) => true,
             TyKind::Option(x, _) => self.integer_number(x),
+            _ if self.cx.is_union(t) => self.union_integer(t).is_some(),
             _ => false,
         }
     }
@@ -261,9 +278,12 @@ impl FnLower<'_, '_> {
                     let f = self.cx.fn_def(r.def);
                     let pt = f.params.get(1).map(|p| p.ty);
                     match pt.map(|t| self.cx.subst(t, &r.targs)) {
-                        Some(pt) if self.cx.any_unboxable(pt) => {
+                        Some(pt) if self.cx.any_unboxable(pt) || self.fit_only(pt) => {
                             self.refuse_kept_nothing(v, pt, false);
-                            let val = self.any_set_value(v, pt);
+                            let val = match self.cx.any_unboxable(pt) {
+                                true => self.any_set_value(v, pt),
+                                false => self.any_set_fit(v, pt),
+                            };
                             let vt = self.cx.ty(pt);
                             let slot = Place::local(self.temp(vt));
                             self.store(slot.clone(), val);
@@ -598,6 +618,8 @@ impl FnLower<'_, '_> {
     pub(super) fn any_unbox_union(&mut self, p: &Place, from: TyId, ty: TyId) -> Operand {
         // A record member views an object of another type (union_record_view.rs).
         self.cx.note_inner_records(ty);
+        // Kept or refused, a number is (any_number.rs): its members' own conversions aren't.
+        let exact = std::mem::take(&mut self.any_write);
         let vt = self.cx.ty(ty);
         let out = Place::local(self.temp(vt));
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
@@ -723,10 +745,14 @@ impl FnLower<'_, '_> {
             self.goto(done);
             self.switch_to(next);
         }
+        if exact {
+            self.union_number_exact(p, from, ty, &out, done);
+        }
         // An object or array of another type: a view of it as the union's member, or the
         // `TypeError` (any_unbox_slow.rs).
         self.any_unbox_rest(p, from, ty, &out, done);
         self.switch_to(done);
+        self.any_write = exact;
         Operand::Copy(out)
     }
 }

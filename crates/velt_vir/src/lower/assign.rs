@@ -75,7 +75,7 @@ impl FnLower<'_, '_> {
             }
         }
         self.unset_exempt = Some(place.span);
-        let p = self.place_expr_with(place, &mut pre);
+        let p = self.place_after(pin.as_ref(), place, &mut pre);
         self.held_targets.truncate(held);
         let v = match self.cx.tracked(ty) {
             true => self.detach(v, place.ty),

@@ -238,7 +238,10 @@ In `crates/velt_vir/src/lower/rc.rs`, `boxes.rs` and `share.rs`:
 - **share**: `count += 1`, non-atomic, inline, no runtime call;
 - **release**: `if count == 1 { drop the contents; free } else { count -= 1 }`: the unique case
   reads the count and never writes it; `[Symbol.dispose]()` runs as part of dropping the
-  contents;
+  contents. A container is without an element before the element's drop runs (#5714): a dispose
+  may read and change it. An assignment stores before it drops the old value, and `length = n`,
+  `clear` and `delete` take the elements out first (`array/clear.rs`; std's `Map` drops last,
+  when its table is whole again);
 - **deep clone** (`x.clone()`): a fresh box (count 1) with a deep copy of the contents; shared
   substructures are duplicated (`structuredClone` keeps the aliasing within the copy);
 - **move**: copies the pointer.
@@ -286,7 +289,11 @@ object another way and replace or free what the borrow points to. Such borrows a
   reached by no other reference, but an argument may hand it to the function (`t.cb(t)`) or
   replace the function before the call (`t.cb(swap(t))`): a function read from a field or an
   element is also kept when an argument's type can lead to a function, or an argument runs code
-  that can reach the holder (`callee.rs` `callee_handed`).
+  that can reach the holder (`callee.rs` `callee_handed`). It is not when no function value of the
+  program writes the holder, an object the function is read through, or one on an argument's way
+  to a function (`kept_by_all`, by sema's `Program::code_written`, #5501): `this.ls[i](this)` of
+  listeners that only read costs no count. A kept function's share is released in the caller, by
+  a decrement of its environment's count unless it is the last (`release_held_fn`).
 
 Every stabilized borrow is a fact: a container that becomes counted makes the values borrowed
 through it counted too, so uncounted values stay reachable only through unique owners.
