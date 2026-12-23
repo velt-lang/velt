@@ -40,6 +40,7 @@ mod not_found_notes;
 mod reserved;
 pub(crate) use reserved::{reserved_key, reserved_key_message, reserved_prefixes};
 mod alias_expand;
+mod alike_orders;
 mod anon;
 mod any;
 mod any_defaults;

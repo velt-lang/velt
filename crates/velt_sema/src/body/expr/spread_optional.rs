@@ -32,6 +32,7 @@ impl FnCx<'_, '_> {
         let opt = self.temp("<spread>", h, lets);
         let there = self.null_test(opt.clone(), false, span);
         let base = self.mk(H::UnwrapSome(Box::new(opt), UseMode::Borrow), core, span);
+        let proxy = self.proxy_source(&base, Some(&there), span, lets);
         let (fields, kind) = match self.cx.adt(d) {
             Some(a) => (a.fields.clone(), a.kind),
             None => return Ok(vec![]),
@@ -49,6 +50,10 @@ impl FnCx<'_, '_> {
             let fty = self.cx.subst(f.ty, &args);
             let rty = self.cx.ty.option_of(fty, hir::Nothing::Undefined);
             let read = self.field_read(&base, i as u32, fty, false, span);
+            let read = match &proxy {
+                Some(p) => self.proxy_spread_read(p, &f.name, read, span),
+                None => read,
+            };
             let read = self.coerce(read, rty);
             let missing = self.nothing_value(hir::Nothing::Undefined, rty, span);
             let value = H::If {
@@ -69,6 +74,10 @@ impl FnCx<'_, '_> {
                 (true, false) => self.null_test(field, false, span),
                 (false, false) => self.mk(H::Lit(hir::Lit::Bool(true)), bool_, span),
             };
+            let own = match &proxy {
+                Some(p) => self.proxy_spread_has(p, &f.name, own, span),
+                None => own,
+            };
             let no = self.mk(H::Lit(hir::Lit::Bool(false)), bool_, span);
             let guard = H::If {
                 cond: Box::new(there.clone()),
@@ -81,8 +90,13 @@ impl FnCx<'_, '_> {
                 own: false,
                 place: None,
                 guard: Some(self.mk(guard, bool_, span)),
+                given: None,
+                proxy: None,
             };
             out.push((f.name.clone(), value, src));
+        }
+        if let Some(p) = &proxy {
+            self.note_proxy_order(p, &mut out, span, lets);
         }
         Ok(out)
     }

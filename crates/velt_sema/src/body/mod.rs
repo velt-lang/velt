@@ -444,6 +444,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// `proxy_split`): `x`, a proxy, holds none of its type's fields, so it may become an `any`
     /// even when the type holds a lock.
     pub typed_proxy_branch: bool,
+    /// The keys the spread being checked leaves out, those an object pattern took before its
+    /// `...rest` (`object_rest.rs`): a proxy's traps don't run for them.
+    pub rest_taken: Vec<String>,
     /// How many `unsafe { … }` blocks and expressions lexically enclose the code being checked:
     /// closures inside one are unsafe code too, a nested `function` is not (`unsafe_code.rs`).
     pub unsafe_depth: u32,
@@ -699,6 +702,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             c_handle_arg: None,
             proxy_keys_inner: false,
             typed_proxy_branch: false,
+            rest_taken: vec![],
             unsafe_depth: 0,
             explicit_type_spans: None,
             signature_result_hint: None,

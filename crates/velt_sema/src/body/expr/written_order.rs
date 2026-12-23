@@ -256,6 +256,11 @@ impl<'e> FnCx<'_, '_> {
         }
         let read = std::mem::replace(h, self.error_expr(span));
         let read = self.shared_read(read);
+        if let Some(given) = src.given.clone() {
+            // A key a proxy lacks (`spread_proxy.rs`) is an error only where the field is used.
+            *h = self.bound_if(&given, read, span, stmts);
+            return;
+        }
         let mode = self.use_mode(read.ty, Want::Move);
         let mut t = self.temp("<spread>", read, stmts);
         if src.place.is_some() {
@@ -264,6 +269,27 @@ impl<'e> FnCx<'_, '_> {
         }
         set_place_mode(&mut t, mode);
         *h = t;
+    }
+
+    /// `read`, which can be read only where `given`, bound to a temporary: its value, else the
+    /// `TypeError` of an `undefined` in its field.
+    fn bound_if(
+        &mut self,
+        given: &hir::Expr,
+        read: hir::Expr,
+        span: Span,
+        stmts: &mut Vec<hir::Stmt>,
+    ) -> hir::Expr {
+        let ty = read.ty;
+        let maybe = self.only_if(given, read, span);
+        let mode = self.use_mode(maybe.ty, Want::Move);
+        let mut t = self.temp("<spread>", maybe, stmts);
+        set_place_mode(&mut t, mode);
+        if t.ty == ty {
+            return t;
+        }
+        let fail = self.spread_undefined_error(ty, span);
+        self.undefined_keeps(t, fail, span)
     }
 
     /// A field moved out of a spread source read as a share instead: binding it early must not
