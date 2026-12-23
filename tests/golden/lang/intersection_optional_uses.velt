@@ -1,0 +1,126 @@
+// check: no leaks
+// What a generic body does with `props: P & { extra?: string }`: destructure, spread, `in`,
+// `Object.keys`, `JSON.stringify`, `as any`, write (also `undefined`), return. Expected output:
+// Node's.
+function d2<P>(props: P & { extra?: string; n: number }): string {
+  const { extra, n } = props;
+  return `${extra} ${n}`;
+}
+
+function sp<P>(props: P & { extra?: string }) {
+  return { ...props };
+}
+
+function has<P extends object>(props: P & { extra?: string }): boolean {
+  return "extra" in props;
+}
+
+function keys<P extends object>(props: P & { extra?: string }): string[] {
+  return Object.keys(props);
+}
+
+function js<P>(props: P & { extra?: string }): string {
+  return JSON.stringify(props);
+}
+
+function asAny<P>(props: P & { extra?: string }): any {
+  return (props as any).extra;
+}
+
+function wr<P>(props: P & { extra?: string }): string | undefined {
+  props.extra = "written";
+  const r = props.extra;
+  props.extra = undefined;
+  return r + "," + props.extra;
+}
+
+function inc<P>(props: P & { n?: number }): number {
+  props.n = (props.n ?? 0) + 1;
+  return props.n ?? -7;
+}
+
+function ret<P>(props: P & { extra?: string }): P & { extra?: string } {
+  props.extra ??= "ret";
+  return props;
+}
+
+function len<P>(props: P & { extra?: string }): number | undefined {
+  if (props.extra) {
+    return props.extra.length;
+  }
+  return props.extra?.length;
+}
+
+type S = { size: number };
+console.log(d2<S>({ size: 1, n: 2 }), d2<S>({ size: 1, n: 2, extra: "e" }));
+console.log(
+  sp<S>({ size: 1 }),
+  sp<S>({ size: 1, extra: "e" }),
+  sp<S>({ size: 1, extra: undefined }),
+);
+console.log(
+  has<S>({ size: 1 }),
+  has<S>({ size: 1, extra: "e" }),
+  has<S>({ size: 1, extra: undefined }),
+);
+console.log(
+  keys<S>({ size: 1 }),
+  keys<S>({ size: 1, extra: "e" }),
+  js<S>({ size: 1 }),
+  js<S>({ size: 1, extra: "e" }),
+);
+console.log(asAny<S>({ size: 1 }), asAny<S>({ size: 1, extra: "e" }));
+const o: S & { extra?: string } = { size: 1 };
+console.log(wr<S>(o), o, "extra" in o);
+const c: S & { n?: number } = { size: 1 };
+console.log(inc<S>(c), inc<S>(c), c.n);
+const r = ret<S>({ size: 4 });
+console.log(r.extra, r.size, len<S>({ size: 1 }), len<S>({ size: 1, extra: "four" }));
+
+function run<P>(props: P & { onClick?: (n: number) => string; items?: string[] }): string {
+  return (props.onClick?.(3) ?? "no") + (props.items?.join("-") ?? "x") + (props.items?.[0] ?? "y");
+}
+
+console.log(
+  run<{ s: number }>({ s: 1, onClick: (n) => "c" + n, items: ["p", "q"] }),
+  run<{ s: number }>({ s: 1 }),
+);
+let total = 0;
+
+function each<P>(props: P & { onEach?: (p: P) => void; p: P }): void {
+  props.onEach?.(props.p);
+}
+
+each<{ v: number }>({
+  v: 1,
+  p: { v: 4 },
+  onEach: (p) => {
+    total += p.v;
+  },
+});
+console.log(total);
+type Props<T> = T & { children?: string; key?: number };
+type FC<T> = (p: Props<T>) => string;
+
+function hoc<T>(inner: FC<T>): FC<T> {
+  return (p) => `<${p.key ?? "-"}>${inner(p)}${p.children ?? ""}`;
+}
+
+const Btn: FC<{ label: string }> = ({ label, children }) => `${label}:${children}`;
+const W = hoc(Btn);
+console.log(W({ label: "l" }), W({ label: "l", children: "c", key: 0 }));
+
+function kids<T>(xs: Props<T>[]): (string | undefined)[] {
+  return xs.map((x) => x.children);
+}
+
+console.log(kids<{ a: number }>([{ a: 1 }, { a: 2, children: "z" }]));
+
+function count<P>(props: P & { extra?: string }): number {
+  if (props.extra) {
+    return props.extra.length;
+  }
+  return 0;
+}
+
+console.log(count<{ s: number }>({ s: 1, extra: "abc" }));
