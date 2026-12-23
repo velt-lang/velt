@@ -5,7 +5,8 @@ use rustc_hash::FxHashMap;
 
 use velt_common::Span;
 
-use crate::hir::{self, LocalId, TyId};
+use super::narrow::literal_facts::Known;
+use crate::hir::{self, LocalId};
 
 /// An enclosing loop or `switch` (a `break` target).
 #[derive(Clone)]
@@ -49,8 +50,8 @@ pub(crate) struct Scope {
     pub excluded: Vec<(LocalId, crate::hir::Nothing)>,
     /// Union locals narrowed to some of their variants inside this scope (see `narrow::Fact`).
     pub members: Vec<(LocalId, Vec<u32>)>,
-    /// Class (or interface) locals known by `instanceof` to hold this subclass inside this scope.
-    pub classes: Vec<(LocalId, TyId)>,
+    /// Locals known to be of a subclass (`instanceof`), or one of some literals (`literal_facts`).
+    pub classes: Vec<(LocalId, Known)>,
     /// Union locals that hold the member they are narrowed to because it was assigned to them
     /// (never a view, `crate::union_views`).
     pub held: Vec<LocalId>,
