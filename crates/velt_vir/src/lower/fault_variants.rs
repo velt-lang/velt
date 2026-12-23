@@ -19,6 +19,7 @@ impl FnLower<'_, '_> {
     pub(super) fn fault_variant_call(
         &mut self,
         def: DefId,
+        targs: &[TyId],
         name: &str,
         args: &[hir::Expr],
     ) -> Option<Operand> {
@@ -32,7 +33,7 @@ impl FnLower<'_, '_> {
         if !self.takes_error(to, throws) || !self.same_modes(def, v) {
             return None;
         }
-        Some(self.call_def(v, vec![], vec![], args))
+        Some(self.call_def(v, targs.to_vec(), vec![], args))
     }
 
     /// The error type of the innermost `catch` of this function around this point (`finally`

@@ -128,11 +128,15 @@ pub(crate) fn expr<V: VisitMut + ?Sized>(e: &mut Expr, v: &mut V) {
             expr(els, v);
         }
         E::Block(b) => block(b, v),
-        E::AdtLit { fields: xs, .. }
-        | E::Variant { args: xs, .. }
-        | E::ArrayLit(xs)
-        | E::Tuple(xs)
-        | E::New { args: xs, .. } => xs.iter_mut().for_each(|a| expr(a, v)),
+        E::AdtLit { fields, spread, .. } => {
+            fields.iter_mut().for_each(|a| expr(a, v));
+            if let Some(s) = spread {
+                s.sources.iter_mut().for_each(|l| v.local(l));
+            }
+        }
+        E::Variant { args: xs, .. } | E::ArrayLit(xs) | E::Tuple(xs) | E::New { args: xs, .. } => {
+            xs.iter_mut().for_each(|a| expr(a, v))
+        }
         E::Match { scrutinee, arms } => {
             expr(scrutinee, v);
             for a in arms.iter_mut() {
@@ -236,15 +240,36 @@ pub(crate) fn remap_expr_locals(e: &mut Expr, map: &[LocalId]) {
     expr(e, &mut Remap(map));
 }
 
-/// Per local id: its type (`None`: no `let` or pattern gives one) and whether it is assigned.
+/// What an expression checked outside any body says of one of its locals.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Detached {
+    /// Its type (`None`: no `let` or pattern gives one).
+    pub ty: Option<TyId>,
+    /// Is it assigned?
+    pub mutable: bool,
+    /// Is it the temporary a spread literal is finished in (`key_order::SPREAD_RESULT`)?
+    pub spread: bool,
+}
+
+impl Detached {
+    /// The name of the local of a body it becomes.
+    pub(crate) fn name(&self) -> &'static str {
+        match self.spread {
+            true => crate::key_order::SPREAD_RESULT,
+            false => "<default>",
+        }
+    }
+}
+
+/// By local id.
 #[derive(Default)]
-struct Declared(Vec<(Option<TyId>, bool)>);
+struct Declared(Vec<Detached>);
 
 impl Declared {
-    fn at(&mut self, l: LocalId) -> &mut (Option<TyId>, bool) {
+    fn at(&mut self, l: LocalId) -> &mut Detached {
         let i = l.0 as usize;
         if self.0.len() <= i {
-            self.0.resize(i + 1, (None, false));
+            self.0.resize(i + 1, Detached::default());
         }
         &mut self.0[i]
     }
@@ -257,29 +282,31 @@ impl VisitMut for Declared {
             init: Some(e),
         } = &s.kind
         {
-            self.at(*local).0 = Some(e.ty);
+            let at = self.at(*local);
+            at.ty = Some(e.ty);
+            at.spread = e.finished_later();
         }
     }
 
     fn expr(&mut self, e: &mut Expr) {
         if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &e.kind {
             if let E::Local(l, _) = place.kind {
-                self.at(l).1 = true;
+                self.at(l).mutable = true;
             }
         }
         // A local declared without an initializer, or a `catch` variable: the type it is read
         // with (an async call's guard, `async_defaults.rs`).
         if let E::Local(l, _) = e.kind {
             let at = self.at(l);
-            if at.0.is_none() {
-                at.0 = Some(e.ty);
+            if at.ty.is_none() {
+                at.ty = Some(e.ty);
             }
         }
     }
 
     fn pat(&mut self, p: &mut Pat) {
         if let PatKind::Binding(l, _) = p.kind {
-            self.at(l).0 = Some(p.ty);
+            self.at(l).ty = Some(p.ty);
         }
     }
 
@@ -291,14 +318,13 @@ impl VisitMut for Declared {
 /// The locals of `e`, an expression checked outside any function body
 /// (`body::driver::detached`: a field initializer, a parameter's default). They are all its own
 /// temporaries (a `Record` literal's, ...), numbered from 0 in a frame no body has, so the body
-/// `e` is placed in must give them locals of its own. Per local: its type (`None`: no `let` or
-/// pattern gives one) and whether it is assigned. Empty: `e` has none.
+/// `e` is placed in must give them locals of its own. Empty: `e` has none.
 ///
 /// The type comes from the `let` or binding pattern that declares the local, so a `let`
 /// without an initializer or a `catch` local (typed by neither) would come back as `None`, and
 /// `FnCx::adopt_detached` would give it the error type. Sema does not produce either in an
 /// initializer or default today (hir_encodings.md, field defaults).
-pub(crate) fn detached_locals(e: &mut Expr) -> Vec<(Option<TyId>, bool)> {
+pub(crate) fn detached_locals(e: &mut Expr) -> Vec<Detached> {
     let mut d = Declared::default();
     expr(e, &mut d);
     d.0
