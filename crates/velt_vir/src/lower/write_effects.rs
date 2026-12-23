@@ -12,14 +12,17 @@
 //! added to what every piece of code may store.
 //!
 //! Whether a call assigns a variable of the program (`FnLower::variable_writes`) is summarized
-//! apart: there an arrow a module's `const` holds is known as a function is, and what std keeps
-//! for a thread (the state of stdout) is no variable.
+//! apart: there an arrow a module's `const` holds, itself or in an object literal only read by its
+//! fields, is known as a function is, and what std keeps for a thread (the state of stdout) is no
+//! variable.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, AdtKind, Intrinsic, TyKind};
 
 use super::index_order::root_of;
-use super::module_state::{reassigned_slots, walk_expr_writes, walk_writes};
+use super::module_state::{
+    reassigned_slots, walk_block_all, walk_expr_all, walk_expr_writes, walk_writes,
+};
 use super::FnLower;
 
 /// What evaluating some code may store.
@@ -42,9 +45,8 @@ pub(super) struct Writes {
 enum Asked<'a> {
     /// Whether it may store into a place, or let other code run that does.
     Places,
-    /// Whether it may assign a variable of the program (`FnLower::variable_writes`), with the
-    /// module variables some code assigns as a whole.
-    Variables(&'a FxHashSet<hir::DefId>),
+    /// Whether it may assign a variable of the program (`FnLower::variable_writes`).
+    Variables(&'a Fixed),
 }
 
 impl Writes {
@@ -111,10 +113,16 @@ impl Writes {
                 hir::Callee::Intrinsic(Intrinsic::ThreadLocalSet | Intrinsic::SharedSet)
                     if matches!(asked, Asked::Variables(_)) => {}
                 hir::Callee::Intrinsic(i) => self.intrinsic(*i, args),
-                hir::Callee::Indirect(f) => match const_arrow(hir, asked, f) {
-                    Some(d) => calls.push(d),
-                    None => self.all = true,
-                },
+                hir::Callee::Indirect(f) => {
+                    let known = match asked {
+                        Asked::Variables(fixed) => fixed.called(hir, f),
+                        Asked::Places => None,
+                    };
+                    match known {
+                        Some(d) => calls.push(d),
+                        None => self.all = true,
+                    }
+                }
                 _ => self.all = true,
             },
             H::Await(_) => self.all = true,
@@ -181,18 +189,127 @@ impl Writes {
     }
 }
 
-/// The closure a module's variable holds (`const next = (i: number) => …`), where `f` reads one
-/// nothing assigns: a call of it runs that body as a function's does.
-fn const_arrow(hir: &hir::Program, asked: Asked<'_>, f: &hir::Expr) -> Option<hir::DefId> {
-    let (Asked::Variables(assigned), hir::ExprKind::Global(d)) = (asked, &f.kind) else {
-        return None;
-    };
-    match hir.def(*d) {
-        hir::Def::Global(g) if !assigned.contains(d) => match g.init.kind {
-            hir::ExprKind::Closure(c) => Some(c),
-            _ => None,
-        },
+/// A module variable, or a field reached from it by field reads (`ops.math.next`).
+type Path = (hir::DefId, Vec<u32>);
+
+/// The path `e` reads.
+fn path(e: &hir::Expr) -> Option<Path> {
+    match &e.kind {
+        hir::ExprKind::Global(d) => Some((*d, vec![])),
+        hir::ExprKind::Field { base, index, .. } => {
+            let (d, mut fields) = path(base)?;
+            fields.push(*index);
+            Some((d, fields))
+        }
         _ => None,
+    }
+}
+
+/// What tells which function a call through a module variable runs.
+#[derive(Default, PartialEq, Eq)]
+struct Fixed {
+    /// The variables assigned as a whole somewhere.
+    assigned: FxHashSet<hir::DefId>,
+    /// The paths used otherwise than to read a field: another name may write into the object.
+    given: FxHashSet<Path>,
+}
+
+impl Fixed {
+    fn of(hir: &hir::Program) -> Fixed {
+        let mut uses = FxHashMap::default();
+        for def in &hir.defs {
+            let mut f = |e: &hir::Expr| other_uses(e, &mut uses);
+            match def {
+                hir::Def::Fn(d) => walk_block_all(&d.body.block, &mut f),
+                hir::Def::Global(g) => walk_expr_all(&g.init, &mut f),
+                hir::Def::Adt(a) => {
+                    for x in a.fields.iter().filter_map(|f| f.default.as_ref()) {
+                        walk_expr_all(x, &mut f);
+                    }
+                    for x in &a.inherited_inits {
+                        walk_expr_all(&x.init, &mut f);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Fixed {
+            assigned: reassigned_slots(hir),
+            given: (uses.into_iter().filter(|u| u.1 != 0))
+                .map(|u| u.0)
+                .collect(),
+        }
+    }
+
+    /// The function a call of `f` runs, where `f` reads a module variable that holds an arrow
+    /// (`const next = (i: number) => …`), or a field of the object literal one holds
+    /// (`const ops = { next }`).
+    fn called(&self, hir: &hir::Program, f: &hir::Expr) -> Option<hir::DefId> {
+        let mut at = f;
+        // A constant initialized with another: each step goes to one written before.
+        for _ in 0..8 {
+            at = match &at.kind {
+                hir::ExprKind::Closure(d) | hir::ExprKind::FnRef(d, _) => return Some(*d),
+                // The same function, held twice.
+                hir::ExprKind::Call {
+                    callee: hir::Callee::Intrinsic(Intrinsic::Share),
+                    args,
+                } => args.first()?,
+                _ => self.value(hir, at)?,
+            };
+        }
+        None
+    }
+
+    /// The expression whose value `e` reads, where no code changes it.
+    fn value<'h>(&self, hir: &'h hir::Program, e: &hir::Expr) -> Option<&'h hir::Expr> {
+        let (d, fields) = path(e)?;
+        let hir::Def::Global(g) = hir.def(d) else {
+            return None;
+        };
+        if self.assigned.contains(&d) {
+            return None;
+        }
+        let mut at = &g.init;
+        let mut object = (d, vec![]);
+        for i in fields {
+            let hir::ExprKind::AdtLit {
+                fields,
+                spread: None,
+                ..
+            } = &at.kind
+            else {
+                return None;
+            };
+            if self.given.contains(&object) {
+                return None;
+            }
+            at = fields.get(i as usize)?;
+            object.1.push(i);
+        }
+        Some(at)
+    }
+}
+
+/// Count in `uses` the uses of each path in `e` (itself, not its parts) other than to read a
+/// field: each use, less those as the object of a field that is read.
+fn other_uses(e: &hir::Expr, uses: &mut FxHashMap<Path, i32>) {
+    use hir::ExprKind as H;
+    // The object of the field `e` is.
+    let object = |e: &hir::Expr| match &e.kind {
+        H::Field { base, mode, .. } if *mode != hir::UseMode::BorrowMut => path(base),
+        _ => None,
+    };
+    if let H::Assign { place, .. } | H::CompoundAssign { place, .. } = &e.kind {
+        if let Some(p) = object(place) {
+            *uses.entry(p).or_default() += 1;
+        }
+    }
+    if let Some(p) = path(e) {
+        *uses.entry(p).or_default() += 1;
+    }
+    if let Some(p) = object(e) {
+        *uses.entry(p).or_default() -= 1;
     }
 }
 
@@ -201,10 +318,9 @@ fn const_arrow(hir: &hir::Program, asked: Asked<'_>, f: &hir::Expr) -> Option<hi
 #[derive(PartialEq, Eq)]
 pub(super) struct FnWrites {
     places: Summary,
-    /// The same asked for the variables of the program only ([`Asked::Variables`]), with the ones
-    /// of modules assigned as a whole.
+    /// The same asked for the variables of the program only ([`Asked::Variables`]).
     variables: Summary,
-    assigned: FxHashSet<hir::DefId>,
+    fixed: Fixed,
 }
 
 /// [`FnWrites`] for one question.
@@ -216,11 +332,11 @@ struct Summary {
 
 /// [`FnWrites`] of the program.
 pub(super) fn fn_writes(hir: &hir::Program) -> FnWrites {
-    let assigned = reassigned_slots(hir);
+    let fixed = Fixed::of(hir);
     FnWrites {
         places: summary(hir, Asked::Places),
-        variables: summary(hir, Asked::Variables(&assigned)),
-        assigned,
+        variables: summary(hir, Asked::Variables(&fixed)),
+        fixed,
     }
 }
 
@@ -316,7 +432,7 @@ impl FnLower<'_, '_> {
         let table = self.cx.fn_writes.get_or_insert_with(|| fn_writes(hir));
         let (summary, asked) = match variables {
             false => (&table.places, Asked::Places),
-            true => (&table.variables, Asked::Variables(&table.assigned)),
+            true => (&table.variables, Asked::Variables(&table.fixed)),
         };
         let mut calls = vec![];
         walk_expr_writes(e, &mut |x| {

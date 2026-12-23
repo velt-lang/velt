@@ -32,7 +32,8 @@ fn assert_all_freed(golden: &str) {
 }
 
 /// `q` stays inline in its variable where the call on the right can't replace it: called through
-/// a module's `const` arrow, or std's `parseInt`, it costs no block more than a `function` does.
+/// a module's `const` arrow, itself or in an object literal, or std's `parseInt`, it costs no
+/// block more than a `function` does.
 #[test]
 fn an_owner_the_call_leaves_alone_is_no_object_of_its_own() {
     let made = |callee: &str, call: &str| {
@@ -58,9 +59,17 @@ if (run() === 0) throw new Error();
     let function = made("function g(i: number): number { return i % 11; }", "g(i)");
     let arrow = made("const g = (i: number): number => i % 11;", "g(i)");
     let std = made("", "parseInt(\"7\")");
+    let object = made(
+        "const g = (i: number): number => i % 11; const ops = { in: { g } };",
+        "ops.in.g(i)",
+    );
     assert!(
         arrow <= function + 1,
         "{arrow} blocks, {function} with a function"
+    );
+    assert!(
+        object <= function + 2,
+        "{object} blocks, {function} with a function"
     );
     assert!(
         std <= function + 1,
