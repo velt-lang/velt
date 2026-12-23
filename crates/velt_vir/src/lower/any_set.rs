@@ -32,6 +32,7 @@ use super::any_glue::OBJECT_PROTO;
 use super::any_member::{ST_OK, ST_UNSUPPORTED};
 use super::any_proxy::ProxyKey;
 use super::glue::Glue;
+use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::FnLower;
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -433,6 +434,15 @@ impl FnLower<'_, '_> {
             return self.any_set_refuse_or_keep(v, keep);
         };
         self.refuse_kept_nothing(v, val, keep);
+        if self.record_defined(ty).is_some() {
+            let this = ty::Record::arg(self.any_this(data, ty));
+            let k = ty::Str::arg(Operand::Copy(Place::local(key)));
+            let x = ty::Any::arg(Operand::Copy(Place::local(v)));
+            hooks::record_defined_set(self, [val], this, k, x).emit(self);
+            let (p, any) = (self.any_out(v), self.cx.any_ty());
+            self.drop_glue(p, any);
+            return self.ret_status(ST_OK);
+        }
         let x = self.any_set_value(v, val);
         let vt = self.cx.ty(val);
         let slot = Place::local(self.temp(vt));

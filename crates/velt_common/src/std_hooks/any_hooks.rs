@@ -101,6 +101,11 @@ macro_rules! with_any_hooks {
             record_shaped => lang_hooks_record_shaped, "RecordShaped", class, lowered;
             /// A record literal of the program's code with a shape (`velt_sema` `record_literal.rs`).
             record_shaped_new => lang_hooks_record_shaped, "recordShapedNew", sig(<A>(u64, move [A]) -> Record(string, A));
+            /// A string key read, written and tested through `any` on a record in a program that can
+            /// define properties on records (`velt_vir` `any_record.rs`, `any_set.rs`, `any_has.rs`).
+            record_defined_get => lang_record_defined_any, "recordDefinedGet", sig(<A>(&Record(string, A), &string) -> any), lowered;
+            record_defined_set => lang_record_defined_any, "recordDefinedSet", sig(<A>(&mut Record(string, A), &string, &any) -> void), lowered;
+            record_defined_in => lang_record_defined_any, "recordDefinedIn", sig(<A>(&Record(string, A), &string) -> bool), lowered;
             /// `KEY in x` of a record held as an `any`, with a well-known symbol (`velt_vir` `any_has.rs`).
             record_symbol_in => lang_record_symbol_in, "recordSymbolIn", sig(<A>(&Record(string, A), symbol) -> bool), lowered;
             /// A shaped record turned into a plain one, before glue reads its map.

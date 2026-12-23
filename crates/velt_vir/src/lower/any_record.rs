@@ -9,6 +9,7 @@ use super::any_glue::OBJECT_PROTO;
 use super::any_member::{SLOT_APPLY, ST_OK, ST_UNSUPPORTED};
 use super::any_ready::Ready;
 use super::glue::VtableKey;
+use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
@@ -428,8 +429,26 @@ impl FnLower<'_, '_> {
             self.ret_status(ST_UNSUPPORTED);
             self.switch_to(next);
         }
-        self.record_get_into(&r, (data, key), out, ty);
+        match self.record_defined(ty) {
+            Some(v) => {
+                let this = ty::Record::arg(self.any_this(data, ty));
+                let k = ty::Str::arg(Operand::Copy(Place::local(key)));
+                hooks::record_defined_get(self, [v], this, k).emit_to(self, out.clone());
+            }
+            None => self.record_get_into(&r, (data, key), out, ty),
+        }
         self.ret_status(ST_OK);
+    }
+
+    /// The values' type of the record type `ty` in a program that can define properties on
+    /// records (std/lang/record/defined_any.velt is loaded, #6004): a string key read, written or
+    /// tested through `any` may name an accessor there, and goes through that module's hooks.
+    pub(super) fn record_defined(&mut self, ty: TyId) -> Option<TyId> {
+        let hook =
+            &velt_common::std_hooks::HOOKS[velt_common::std_hooks::hook_index::record_defined_get];
+        self.cx.std_hook_if_loaded(&hook.qualified())?;
+        let (k, v) = self.prelude_record(ty)?;
+        matches!(self.cx.kind(k), TyKind::Str).then_some(v)
     }
 
     /// The record type `ty`'s `[RECORD_GET]`, ready to call from glue, when its keys are strings.
@@ -490,7 +509,14 @@ impl FnLower<'_, '_> {
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let held = Place::local(self.temp(avt));
-        self.record_get_into(&r, (data, key), &held, ty);
+        match self.record_defined(ty) {
+            Some(v) => {
+                let this = ty::Record::arg(self.any_this(data, ty));
+                let k = ty::Str::arg(Operand::Copy(Place::local(key)));
+                hooks::record_defined_get(self, [v], this, k).emit_to(self, held.clone());
+            }
+            None => self.record_get_into(&r, (data, key), &held, ty),
+        }
         let (fd, fdesc) = self.any_parts(Operand::Copy(held.clone()), any);
         self.this_fn_method_call((&held, any, &fd, &fdesc), (data, argv, argc, out), ty);
         let a = [argv, argc, out].map(|l| Operand::Copy(Place::local(l)));
