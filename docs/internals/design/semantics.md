@@ -284,7 +284,11 @@ object another way and replace or free what the borrow points to. Such borrows a
   reached by no other reference, but an argument may hand it to the function (`t.cb(t)`) or
   replace the function before the call (`t.cb(swap(t))`): a function read from a field or an
   element is also kept when an argument's type can lead to a function, or an argument runs code
-  that can reach the holder (`callee.rs` `callee_handed`).
+  that can reach the holder (`callee.rs` `callee_handed`). It is not when no function value of the
+  program writes the holder, an object the function is read through, or one on an argument's way
+  to a function (`kept_by_all`, by sema's `Program::code_written`, #5501): `this.ls[i](this)` of
+  listeners that only read costs no count. A kept function's share is released in the caller, by
+  a decrement of its environment's count unless it is the last (`release_held_fn`).
 
 Every stabilized borrow is a fact: a container that becomes counted makes the values borrowed
 through it counted too, so uncounted values stay reachable only through unique owners.

@@ -4,7 +4,7 @@
 //! plain pointer when
 //!
 //! - `s` holds one value from its declaration to the end of its scope, which `p`'s lies in: it is
-//!   never assigned, moved or captured (`flags::Scan::steady`), whole or, unless it is counted
+//!   never assigned, moved or captured (`flags::Scan::fate`), whole or, unless it is counted
 //!   itself (what leaves it is a share), in part; and it is a param,
 //!   a variable of its own, or a binding by reference known to live as long (`LInfo::held`). What
 //!   holds any other binding (a loop's element) may go first.
@@ -27,6 +27,7 @@
 
 use velt_sema::hir::{self, LocalId, TyId, TyKind, UseMode};
 
+use super::flags::{GOES, PARTED};
 use super::place::part_root;
 use super::stabilize::shared_place;
 use super::FnLower;
@@ -39,6 +40,10 @@ impl FnLower<'_, '_> {
         local: LocalId,
         init: &'e hir::Expr,
     ) -> Option<&'e hir::Expr> {
+        // The common cases first: most variables are given no field, or change.
+        if self.info[local.0 as usize].fate & GOES != 0 {
+            return None;
+        }
         let place = match &init.kind {
             // The last use of the field: out of a counted object, a share as well (place.rs).
             hir::ExprKind::Field {
@@ -123,16 +128,19 @@ impl FnLower<'_, '_> {
         kind && self.cx.ty(ty) == Ty::Ptr && !self.cx.lock_counted(object)
     }
 
-    /// Does `l` keep the object it is given to the end of its scope (`LInfo::steady`)? A part
+    /// Does `l` keep the object it is given to the end of its scope (`LInfo::fate`)? A part
     /// moved out of a counted one is a share, and leaves it whole.
     fn steady(&mut self, l: LocalId) -> bool {
         let info = &self.info[l.0 as usize];
-        let (steady, parted, ty) = (info.steady, info.parted, info.ty);
+        let (fate, ty) = (info.fate, info.ty);
+        if fate & GOES != 0 {
+            return false;
+        }
         let object = match self.cx.kind(ty) {
             TyKind::Option(inner, _) => inner,
             _ => ty,
         };
-        steady && (!parted || self.cx.counted(object))
+        fate & PARTED == 0 || self.cx.counted(object)
     }
 
     /// Is `l` a param of the function being lowered (not a capture)?

@@ -121,7 +121,7 @@ impl<'h> Cx<'h> {
     }
 
     fn field_written_as(&mut self, base: TyId, index: u32, moves: bool) -> bool {
-        if self.boxing.any_writes || self.has_proxies() {
+        if self.boxing.any_writes.get() || self.has_proxies() {
             return true;
         }
         if self.field_writes.is_none() {

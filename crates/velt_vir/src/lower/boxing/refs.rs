@@ -152,7 +152,7 @@ impl Cx<'_> {
         if counted {
             w.found(t);
             // A typed proxy (#823) is its `Proxy` object, which the trace glue visits instead.
-            let proxy = b.unwrap_or(&self.boxing).proxy_class;
+            let proxy = b.unwrap_or(&self.boxing).proxy_class.get();
             if let Some(d) = proxy.filter(|_| self.proxiable_in(b.unwrap_or(&self.boxing), t)) {
                 let pty = self.intern(TyKind::Adt(d, vec![]));
                 w.found(pty);
@@ -175,10 +175,10 @@ impl Cx<'_> {
             // whose tables keep `any` tables.
             TyKind::Dyn(d, _)
                 if self.is_dynamic(t)
-                    || (b.unwrap_or(&self.boxing).weak_object
+                    || (b.unwrap_or(&self.boxing).weak_object.get()
                         && b.unwrap_or(&self.boxing).dyn_to_any.contains(&d)) =>
             {
-                if b.unwrap_or(&self.boxing).weak_object && self.enter_ref(w, Node::Held) {
+                if b.unwrap_or(&self.boxing).weak_object.get() && self.enter_ref(w, Node::Held) {
                     let from = w.at.replace(Node::Held);
                     self.walk_held(b, w);
                     w.at = from;
@@ -228,7 +228,7 @@ impl Cx<'_> {
 
     /// The types a dynamic value may hold.
     fn walk_held(&mut self, b: Option<&Boxing>, w: &mut RefsWalk) {
-        let mut tys: Vec<TyId> = (b.unwrap_or(&self.boxing).dyn_types.iter().copied()).collect();
+        let mut tys: Vec<TyId> = (b.unwrap_or(&self.boxing).dyn_types.all().copied()).collect();
         tys.sort_by_key(|t| t.0);
         for d in tys {
             let counted = match b {
@@ -255,7 +255,7 @@ impl Cx<'_> {
         // A generator object also holds its function's state (async_fn/gen_trace.rs).
         if self.is_generator_obj(t) {
             let bx = b.unwrap_or(&self.boxing);
-            parts.extend(bx.gen_types.get(&t).cloned().unwrap_or_default());
+            parts.extend(bx.gen_types.of(&t).cloned().unwrap_or_default());
         }
         parts
     }

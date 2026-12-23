@@ -52,10 +52,8 @@ pub(super) struct LInfo {
     /// `Some(false)`, in a program where a field read may run a proxy trap, counts what it is
     /// given (its values are borrowed places all the same).
     pub(super) cursor: Option<bool>,
-    /// The local holds one value to the end of its scope, and parts of it are moved out
-    /// (`flags::Scan`).
-    pub(super) steady: bool,
-    pub(super) parted: bool,
+    /// Whether the local holds the value it is given to the end of its scope (`flags::Scan`).
+    pub(super) fate: u8,
     /// A binding by reference whose object lives to the end of its scope: held by a count of its
     /// own, or by what it was read from (lent_read.rs `held_place`).
     pub(super) held: bool,
