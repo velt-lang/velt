@@ -5,6 +5,10 @@ use crate::defs::DefInfo;
 use crate::hir::{AdtKind, TyId, TyKind};
 use crate::types::{display_key, int_name};
 
+/// The most types written in one: what is left of a larger one is `…`. Aliases without a name of
+/// their own (`L<T>`) that mention each other several times double their text at each step (#5605).
+const MOST_SHOWN: u32 = 2_000;
+
 impl Ctx<'_> {
     /// Human-readable type for diagnostics.
     pub fn display(&self, t: TyId) -> String {
@@ -44,6 +48,19 @@ impl Ctx<'_> {
 
     /// Display `t` with `Param(i)` named `names[i]`.
     pub(crate) fn display_in(&self, t: TyId, names: &[String]) -> String {
+        let shown = self.types_shown.get();
+        if shown >= MOST_SHOWN {
+            return "…".into();
+        }
+        self.types_shown.set(shown + 1);
+        let text = self.display_part(t, names);
+        if shown == 0 {
+            self.types_shown.set(0);
+        }
+        text
+    }
+
+    fn display_part(&self, t: TyId, names: &[String]) -> String {
         let list = |s: &Self, ts: &[TyId]| {
             ts.iter()
                 .map(|t| s.display_in(*t, names))

@@ -135,7 +135,7 @@ unit_fields! {
     ],
     memo: [
         marked_aliases, ext_lookup, impl_index, ext_memo, ext_exists_memo, ext_memo_impls,
-        canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, primitive_statics, classes_below, groups,
+        canon_memo, canon_errors, error_member_memo, error_outside_memo, canon_keys, canon_parts, primitive_statics, classes_below, groups,
         shared_memo, pure_fns, subclasses, native_libraries, value_of_classes, to_primitive_classes,
         decorator_scopes, export_memo, crossing_seen, units_walked, units_walked_defs, erase_twins,
         prelude_classes, adt_defs, ordered_classes, key_order_seen, erasure,
@@ -147,7 +147,7 @@ unit_fields! {
         assigned_objects, unset_fields, ctor_this_calls, replaced_unions, module_slots, global_cycles,
         fn_value_depth,
         typing_globals, display_params, dropped_closures, frozen_elems,
-        literal_hosts, literal_display,
+        literal_hosts, literal_display, types_shown,
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
         in_shared, crossing_callbacks, matching_context, checking, ret_checks, overridden,
         moved_consts, borrow_pass_errors, fresh_checks, fn_hiding, param_field_writes,
@@ -198,6 +198,12 @@ mod fresh {
     impl<T> Fresh for Option<T> {
         fn shape(&self) -> String {
             format!("some: {}", self.is_some())
+        }
+    }
+
+    impl<T: Copy + Fresh> Fresh for std::cell::Cell<T> {
+        fn shape(&self) -> String {
+            self.get().shape()
         }
     }
 
@@ -268,6 +274,7 @@ mod special {
                 deferring: _,
                 stuck: _,
                 callable_params: _,
+                expanded: _,
                 op_sites,
                 failed_sites,
                 op_modules,

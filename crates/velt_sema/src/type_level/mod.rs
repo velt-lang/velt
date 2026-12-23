@@ -51,6 +51,18 @@ pub(crate) const UNKNOWN: u32 = INFER_BASE - 2;
 /// The most members a template literal type may expand to (TypeScript stops at 100 000).
 pub(super) const MAX_TEMPLATE_MEMBERS: usize = 10_000;
 
+/// The aliases expanded within the outermost use of one ([`State::expanded`]). Only there: what
+/// a name means may change between two uses, as declarations are filled in.
+#[derive(Clone, Default)]
+pub(crate) struct Expanded {
+    /// By alias, type arguments, and whether an argument of an alias around it is still a type
+    /// parameter or an async function's or a generator's result is being resolved
+    /// (`State::deferring`, `FnSites`), which its own types depend on.
+    pub(crate) types: rustc_hash::FxHashMap<(u32, Vec<TyId>, [bool; 3]), TyId>,
+    /// How often an alias still being expanded was mentioned: what holds one isn't known yet.
+    pub(crate) open: u32,
+}
+
 /// The state of type-level evaluation, kept in `Ctx`.
 #[derive(Clone, Default)]
 pub(crate) struct State {
@@ -96,6 +108,9 @@ pub(crate) struct State {
     /// the alias's parameters (`TyOp::Inline`), instead of the whole alias: the spans of those
     /// function types.
     pub(crate) callable_params: Vec<Span>,
+    /// While an alias is expanded: what the aliases it mentions expanded to, so each is expanded
+    /// once in it however often it is mentioned (`Ctx::expand_alias`, #5605).
+    pub(crate) expanded: Expanded,
     /// Where each deferred type was first written (reductions report there).
     pub(crate) op_sites: rustc_hash::FxHashMap<TyId, Span>,
     /// The sites of the deferred intersections (`op_sites`) one reduction of which was

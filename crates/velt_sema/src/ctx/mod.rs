@@ -324,6 +324,8 @@ pub(crate) struct Ctx<'m> {
     /// unions are the spellings `union_written` prefers to a body's own types.
     pub decl_spelling: u32,
     pub canon_keys: FxHashMap<TyId, std::rc::Rc<str>>, // `Ctx::canon_key`, per type (canon_key.rs)
+    /// The object types and unions in those, as they are written there.
+    pub canon_parts: std::cell::RefCell<FxHashMap<TyId, std::rc::Rc<str>>>,
     pub recursive_unions: FxHashMap<u32, Option<TyId>>, // by alias (crate::recursive_unions)
     /// Generic recursive union aliases (`crate::recursive_unions`): whether alias `a` is one,
     /// and its union at each list of arguments.
@@ -410,6 +412,8 @@ pub(crate) struct Ctx<'m> {
     /// The literal interfaces being displayed (`display.rs`): one inside its own members
     /// (`add(): this`) shows as `this`.
     pub literal_display: std::cell::RefCell<Vec<DefId>>,
+    /// How many types the message being written shows so far (`display.rs`).
+    pub types_shown: std::cell::Cell<u32>,
     /// The adapters converting generic interface values to `unknown` type arguments
     /// (`body/expr/iface_adapt.rs`), made on first use.
     pub iface_adapters: FxHashMap<

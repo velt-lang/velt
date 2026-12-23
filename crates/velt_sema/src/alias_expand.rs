@@ -65,6 +65,7 @@ impl Ctx<'_> {
         let (module, decl) = (info.module, info.decl);
         let outer: Vec<TyId> = args.drain(..info.outer.len().min(args.len())).collect();
         if self.aliases[a as usize].expanding {
+            self.type_level.expanded.open += 1;
             // With its defaults (`type D<T = number> = string | T | D[]`).
             let own = self.with_defaults(DefaultsOf::Alias(a), module, &decl.generics, args);
             let full = [outer, own].concat();
@@ -85,13 +86,37 @@ impl Ctx<'_> {
         if let Some(own) = self.recursive_union(a, args.clone(), t.span) {
             return own;
         }
-        self.alias_body(a, args, t.span)
+        // Mentioned again in the outermost alias: the same type, and its mistakes are reported.
+        let given = [
+            self.type_level.deferring > 0,
+            self.fn_sites.async_ret,
+            self.fn_sites.generator_ret,
+        ];
+        let key = (a, args, given);
+        if let Some(&ty) = self.type_level.expanded.types.get(&key) {
+            return ty;
+        }
+        let open = self.type_level.expanded.open;
+        let ty = self.alias_body(a, key.1.clone(), t.span);
+        let known = open == self.type_level.expanded.open;
+        if known && self.type_level.alias_site.is_some() {
+            self.type_level.expanded.types.insert(key, ty);
+        }
+        ty
+    }
+
+    /// Takes back the diagnostics after the first `reported`, and the expansions, some of which
+    /// reported them.
+    fn forget_reported(&mut self, reported: usize) {
+        self.diags.truncate(reported);
+        self.type_level.expanded.types.clear();
     }
 
     /// The body of alias `a` (with as many `args` as it has parameters) at `args`, used at
     /// `span`. A conditional, mapped, indexed access or template literal type in it that needs
     /// an argument that is still a type parameter makes it the deferred `TyKind::Op` (#934).
     pub(crate) fn alias_body(&mut self, a: u32, args: Vec<TyId>, span: Span) -> TyId {
+        crate::check_work::add_alias_body();
         let info = &self.aliases[a as usize];
         let decl = info.decl;
         let module = info.module;
@@ -119,7 +144,7 @@ impl Ctx<'_> {
             // `((props: F<T>) => R) & { __setup: S<T> }` (a function with properties, #921):
             // only its call signature's parameter types wait for the arguments, so a generic
             // body can build and use the value (`const f = fn as A<T>; f.__setup = …`).
-            self.diags.truncate(reported);
+            self.forget_reported(reported);
             self.type_level.stuck = false;
             let outer = std::mem::replace(&mut self.type_level.callable_params, calls);
             body = self.resolve_type(&decl.ty, &env);
@@ -132,11 +157,12 @@ impl Ctx<'_> {
         }
         if outermost {
             self.type_level.alias_site = None;
+            self.type_level.expanded.types.clear();
         }
         self.aliases[a as usize].expanding = false;
         if stuck {
             // Evaluated again, and reported, once the arguments are known.
-            self.diags.truncate(reported);
+            self.forget_reported(reported);
             return self.deferred_alias(a, args, span);
         }
         let top = matches!(self.scopes[module].items.get(&decl.name.name), Some(crate::ctx::Item::Alias(x)) if *x == a);
