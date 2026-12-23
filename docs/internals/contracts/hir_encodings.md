@@ -184,7 +184,7 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   `Promise.any(ps)` are `Call { Def(promiseAllSettled / promiseAny, [T]) }` of the prelude's
   async functions (std/prelude/promise.velt), so a directly awaited `Promise.any` throws its
   `AggregateError` like any async call. `new Promise<T, E>(arrow)` is a `Call` of the prelude's
-  `promiseNew` (or `promiseNewResolveOnly`) with two more arguments: the compiler-internal
+  `promiseNew` (an executor without a `reject` parameter too) with two more arguments: the compiler-internal
   `Intrinsic::SourceLocation` (no arguments; lowered to the `"path:line:col"` string of its
   span) and a `bool` literal, true when the `new Promise` is the direct operand of `Await`.
   `Promise.withResolvers<T, E>()` is `Call { Def(promiseWithResolvers, [T, E]) }`.
@@ -317,9 +317,17 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   class instance (`LetPat` binding by `UseMode::Borrow`, `const cur = queue[head]`) is marked
   too when the rest of its block writes no field or element of a non-scalar type and runs no
   code of the program, in a function without closures: lowering then takes no share of it even
-  through a counted object or array. The check reads the whole function (a `let`) or the rest
-  of the block (a `const`): one call anywhere in it, a `console.log` included, leaves every
-  variable counted.
+  through a counted object or array. So are the names a pattern of a `const` or of a `for...of`
+  binds by `UseMode::Borrow` (`const { name, list } = CFG`), of any type, when the rest of the block
+  or the body also writes no string and grows no array of non-scalars; otherwise lowering gives each
+  name a share of its own, unless it can prove that nothing writes a field on the way to its part:
+  no code of the program does once others may see the object, or neither the function (the body of
+  the loop) nor what it calls does; code it can't see through may write anything (`velt_vir`
+  `lower/replaceable.rs`, `ctor_writes.rs`). A binding by `UseMode::BorrowMut` is one whose part of
+  the value the rest of its block may change through the value itself (`const { name } = o; o.name =
+  v`, `ownership/exclusive/pattern_borrow.rs`): it refers to a share of its own. The check reads the
+  whole function (a `let`) or the rest of the block (a `const`): one call anywhere in it, a
+  `console.log` included, leaves every variable counted.
 - `for...of` over an iterable (a type with `[Symbol.iterator]()`, docs/internals/design/
   iteration.md) has no HIR form of its own: sema emits a `Block` with `let <iterator@N> =
   src[Symbol.iterator]()`, a `<open@N>` flag and a `Try { finally }` around a `While` that calls
@@ -1521,6 +1529,13 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   ones it names are. Forms written alike in one definition are one `n` (a key read's or write's
   requirement, below, is its own). Like `TyOp::Alias` it is reduced per instantiation
   (`Program::type_ops`).
+- `x.m` and `x.m = v` with `x: P & { m?: S }` are `ParamMethod` calls of the getter and setter slots
+  of an interface made of the object part, whose field has the type `m` reads as (`S | undefined`).
+  Sema records the requirement `TyOp::Convert(n)` from `x`'s type to that interface (with the
+  member's name as a string literal type for a write): at each instantiation `x`'s type implements
+  the interface, its getters converting the value where it holds the member as another type
+  (`crate::part_access`), or the access is an error. An interface value type may have such an
+  implementation too; lowering then calls it, not the value's own table.
 - `x[k]` and `x[k] = v` with `x` of a type parameter `T` and `k` of a key type known only per
   instantiation (a type parameter `K extends keyof T`, or `keyof T`) are `Call`s of
   `Intrinsic::KeyRead(x, k)` (type `T[K]`, the `TyOp::Inline` form the signature writes) and
@@ -1875,7 +1890,13 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   throws `any` (sema counts it as a throw source of the enclosing `try` or function), except
   outside a `try` with a `catch` in a closure whose function type can take no `any` error (one written with a `throws`, a typed `sort`) and in
   the methods glue calls (`toString`, `toJSON`, `get message()`), where it is reported as
-  uncaught as in another program. A comparator of a typed array's `sort` or `toSorted` that
+  uncaught as in another program. A program that converts an `any` to a promise type is one too when a
+  value converted to `any` holds a promise that rejects; the `Promise<T>` written without an
+  error type an `any` is stored into then takes `any`'s errors (`Ctx::seed_any_promise`,
+  #5489). Where the type that takes the promise is not known (a field of a returned object, the
+  right side of `??`, a closure in a field or an array), every `Promise<T>` of that type written
+  without an error type does (`Ctx::seed_loose_promises`); where that gives a compile error, the
+  program is checked again without it. A comparator of a typed array's `sort` or `toSorted` that
   throws `any` through what it calls sorts through `sortDynamic` / `toSortedDynamic`
   (std/prelude/sort.velt), found by a check of the program and applied by the next one. The call
   slots then return 4 (the function threw; `*out` holds its error boxed as an `any`), which a
@@ -1890,7 +1911,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   in a user body counts as throwing what its trap throws (#4396) only in a program whose own code
   makes a proxy with a handler other than an empty object literal; `Program::proxy_field_errors`
   is set when a body counted one, and velt_vir then routes those reads' and writes' errors
-  (`lower/proxy_routed.rs`). Without it they run through the glue, as before.
+  (`lower/proxy_routed.rs`). Without it they run through the glue, as before. An operation on a
+  record that may be a view of a proxy counts the same way ("Record views", below). A function
+  whose written `throws` clause doesn't allow such an error loses those of its own reads only
+  (`throws/proxy_field_fns.rs`).
 - Member writes: `x.f = v` / `x["f"] = v` / `x[k] = v` with a `string` or
   `any` key is `AnySet(x, key, v)`, with a number key `AnySetIndex(x, i as f64, v)`, of type
   `void`; `x` is borrowed and `v` boxed and moved in. Used as a value, the assignment is a block
@@ -2153,13 +2177,23 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `false`) and the others no code at all. The glue that
   reads field 0 directly (formatting, `AnyReflect`, deep copy) syncs a view first, and a deep copy
   or a view sent to another task is a plain record (field 4 zero).
+  std's `Record` methods throw nothing, so in a program whose proxies may have the trap an
+  operation runs, the program's own code runs it at the operation (#5424, velt_sema
+  `body/expr/proxy_record_errors.rs`), and the body throws what the trap throws. A keyed read,
+  write or test with a string key, and `Object.keys`, stay calls of the `Record` method, before
+  which velt_vir tests for a view of a proxy and calls the `Proxy` method
+  (`lower/record_routed.rs`), where that throws. Any other operation (a delete, `in` and a
+  symbol key, `Object.values` and `entries`, a spread, `Object.assign`, own keys and
+  descriptors, a `for...in` step) calls the hook of std/lang/hooks/proxy_record.velt that stands
+  for the method. `JSON.stringify` reads a view of a proxy, or a proxy held as `any`, as
+  it writes it, keeps the first error a trap throws and runs no trap after it
+  (std/encoding/json/generate/entries.velt, std/lang/hooks/proxy_json.velt); the calling function
+  throws that error, as any other operation's (`json_trap_src`). Node's own `TypeError`s, for a
+  `set` or `deleteProperty` trap that answers `false` too, stay faults: only a `catch` of the
+  function that holds the operation takes one. In glue and in std's code given a record (printing one, say) a trap's error still
+  ends the process, as does what a getter of a source that is no proxy throws in any view operation.
   Identity: std's table of object views (rt_abi.md "Views"), keyed by the source object's
   address with bit 0 set; the view's drop removes its entry and releases the source.
-  An error that a source's trap or getter throws during a view operation is uncaught (#5424;
-  Node's `catch` takes it): the intrinsics are in std's `Record` methods, which throw nothing,
-  and lowering calls their hooks as glue. Routing it needs per-instance throws for those methods
-  in view types, so that other record types' reads stay non-throwing and no `throws` clause
-  gains an error.
 - Tuple views (#3055, velt_vir `lower/tuple_view.rs`, std/lang/hooks/tuple_view.velt;
   additive): the tuple types that `AnyTo` targets in the program's own code, and the tuple types
   among their elements, are boxed *tuple view types*. Sema writes an existing tuple used where a
@@ -2328,13 +2362,18 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   assignment of an optional field; for a spread literal (`{ ...a, k: v }`) its plan,
   `[u32::MAX - 2, part...]` (`key_order::SPREAD_PLAN`), the parts in the order the literal adds
   them: a field index of the result for a key written, or `u32::MAX - 3` (`PLAN_SOURCE`), the
-  source type, the variable the source is or is read from (its `LocalId`, `u32::MAX` when
-  none), the number of steps from it to the source and that many pairs (a field
-  `(type, field index)` or an array element `(u32::MAX, index variable)`), a count and that
+  source type, the variable the source is or is read from (its index in the literal's
+  `SpreadLit::sources`, `u32::MAX` when none), the number of steps from it to the source and that
+  many pairs (a field `(type, field index)`, an array element `(u32::MAX, index variable)`, the
+  variable again an index in `sources`, or the object an option holds `(u32::MAX - 1, 0)`, whose
+  keys are added only while it holds one), a count and that
   many `(index in the result, index in the source)` pairs for a source's keys. Sema reads a
   spread source that is a call, an `await` or a module binding into a temporary, and an index
   of one that is not a variable into a temporary too, each once, so every source is such a
-  path.
+  path. An object made of another one (an object conversion, a fresh object widened) and a spread
+  of values known only per instantiation note a plan with those sources. An entry of an
+  anonymous object type under type parameters (`{ t: T }`) is also there for every type an
+  instance of it may be (`{ t: number }`; velt_sema `key_order_shapes`).
   Lowering (velt_sema `key_order`) merges them into one order per type (a plan expanded with
   its sources' orders, a key added again keeping its first place), or decides that each object
   of the type carries its own (literals that disagree, an optional field assigned, a spread of
@@ -2351,6 +2390,14 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   optional fields, read before the literal moves them. The fields a spread literal sets after it
   is built go to a temporary named `<spread result>` (`key_order::SPREAD_RESULT`), whose writes
   leave the word alone.
+- `ExprKind::AdtLit::spread` (additive, #5565): a spread literal's `SpreadLit`, `None` for any other
+  literal. `sources` are the variables its plan reads, so that renumbering a closure's locals or
+  placing a default value in a body changes them with the rest (a plan is found by the literal's
+  span, which every copy of a default shares). `finished_later`: fields are set after it is
+  built, in the temporary above; a default's temporaries take their names from it where they
+  become locals of a body. `copied` (additive, #5592): no spread, but the object at these fields of
+  `sources[0]` as another type (`converted`, or a fresh object widened); the literal's word is
+  that object's, not one `literal_orders` has for the span.
 - `Intrinsic::KeyOrderWord(x)` (additive, #1593), `(borrow T) -> u64`: generated code's
   `__keyOrder(x)` (docs/internals/design/source-generators.md), the word of `x` described under
   `Program::key_orders`; the declaration order for a type whose objects carry none.

@@ -158,6 +158,11 @@ export const RECORD_IN_ANY = Symbol("recordInAny");
 export const RECORD_IS_NULL_PROTO = Symbol("recordIsNullProto");
 /** `Record`: what `keyNames` does for the compiler. */
 export const RECORD_KEY_NAMES = Symbol("recordKeyNames");
+/** `Record`: a view of a proxy as JSON writes it (std/lang/hooks/proxy_record.velt). */
+export const RECORD_JSON = Symbol("recordJson");
+/** `Record`: the keys JSON writes for such a view, and the value of one, read when written. */
+export const RECORD_JSON_KEYS = Symbol("recordJsonKeys");
+export const RECORD_JSON_AT = Symbol("recordJsonAt");
 /** `Record`: the start of `for (k in r)`, a walk of its keys (std/prelude/record_walk.velt). */
 export const RECORD_KEY_WALK = Symbol("recordKeyWalk");
 /** `Record`: the next step of a `for (k in r)` walk. */
@@ -179,6 +184,8 @@ export const RECORD_SIZE = Symbol("recordSize");
  * `Object.defineProperty` defined, which a spread leaves out.
  */
 export const RECORD_SPREAD_TAKES = Symbol("recordSpreadTakes");
+/** `Record`: a shaped record turned into a plain one (std/lang/hooks/record_shaped.velt). */
+export const RECORD_UNSHAPE = Symbol("recordUnshape");
 /** `Record`: what `values` does for the compiler. */
 export const RECORD_VALUES = Symbol("recordValues");
 /** `Record`: what `accessor` does for the compiler. */

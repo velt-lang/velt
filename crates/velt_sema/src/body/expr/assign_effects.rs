@@ -7,10 +7,13 @@
 //! field or a getter, and `x + 1` runs `x`'s `valueOf` where `x` is an `any`. Whatever isn't known
 //! to run nothing of the program's counts as able to replace the array.
 
+use velt_common::Span;
 use velt_syntax::ast;
 use velt_syntax::operators::SET_INDEX;
 
 use super::assign_paths::{is_hoisted, is_literal, is_plain_path, strip_parens};
+use super::setters::{side_effect_free, synth};
+use crate::body::places::is_place;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyId, TyKind};
 use crate::visit_ref;
@@ -63,6 +66,60 @@ impl FnCx<'_, '_> {
         t
     }
 
+    /// Can't `target`, assigned `value`, be read back for the assignment's value as it is written:
+    /// no plain path, one through a narrowed value, which `value` may clear, or a member whose
+    /// object a getter gives or `value` may replace (#5549)?
+    pub(super) fn not_read_back(&mut self, target: &ast::Expr, value: &ast::Expr) -> bool {
+        !is_plain_path(target)
+            || (self.has_breakable_narrowing() && self.through_narrowed(target))
+            || self.member_object_changes(target, value)
+    }
+
+    /// Is `target` a member of an object that isn't the same when `target` is read again after
+    /// `value` was assigned to it: a getter gives it, or `value` may put another in its place?
+    fn member_object_changes(&mut self, target: &ast::Expr, value: &ast::Expr) -> bool {
+        let ast::ExprKind::Member { object, .. } = &strip_parens(target).kind else {
+            return false;
+        };
+        if self.never_replaced(object) {
+            return false;
+        }
+        let h = self.peeked(object);
+        // `r.x` of a record gives an entry that may be missing.
+        let ty = self.cx.ty.opt_payload(h.ty).unwrap_or(h.ty);
+        self.is_reference(ty)
+            && (self.code_in(&h) || self.runs_code(value, Use::Stored { into_any: false }))
+    }
+
+    /// `target op= value` on a record's key, the record and the key bound first where reading the
+    /// target twice, as `r[k] = r[k] op value` does, runs something twice. `None` when it doesn't.
+    pub(super) fn record_compound_once(
+        &mut self,
+        op: ast::BinaryOp,
+        target: &ast::Expr,
+        value: &ast::Expr,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        self.push_scope();
+        let mut stmts = vec![];
+        let t = self.read_twice(target, &mut stmts).or_else(|| {
+            let mut t = strip_parens(target).clone();
+            let (ast::ExprKind::Index { object, .. } | ast::ExprKind::Member { object, .. }) =
+                &mut t.kind
+            else {
+                return None;
+            };
+            if side_effect_free(object) {
+                return None;
+            }
+            **object = self.bind_hoisted(object, &mut stmts);
+            Some(t)
+        });
+        let h = t.map(|t| self.assign(Some(op), &t, value, span));
+        self.pop_scope();
+        h.map(|h| self.with_temps_value(stmts, h))
+    }
+
     /// Target `t` of `??=`, `||=` or `&&=`, which reads it and may then write it, as one that can
     /// be read twice: what runs something in its path or its index (a getter, `next()`) is bound
     /// first, in order. `None` when nothing does.
@@ -105,8 +162,7 @@ impl FnCx<'_, '_> {
 
     /// Path `e` as one that gives the same object when it is read again: as it is when nothing
     /// runs (`later`: code of the program's runs before that), else with the object bound to a
-    /// temporary, each part before the index that comes after it. A tuple is part of the object
-    /// that holds it, which is bound instead.
+    /// temporary, each part before the index that comes after it.
     fn fixed_path(&mut self, e: &ast::Expr, later: bool, stmts: &mut Vec<hir::Stmt>) -> ast::Expr {
         if is_hoisted(e) || self.never_replaced(e) {
             return e.clone();
@@ -154,8 +210,20 @@ impl FnCx<'_, '_> {
         if !later && !runs {
             return e;
         }
+        if matches!(self.cx.ty.kind(h.ty), TyKind::Tuple(_)) && self.names_held(&e) {
+            return self.bind_tuple(&e, stmts);
+        }
         if self.is_reference(h.ty) {
             return self.bind_hoisted(&e, stmts);
+        }
+        // A record's entry read by its name: there, or the assignment to a member of it stops.
+        let entry = self.cx.ty.opt_payload(h.ty);
+        if entry.is_some_and(|t| self.is_reference(t)) && self.is_record_entry(&e) {
+            let there = synth(ast::ExprKind::NonNull(Box::new(e.clone())), e.span);
+            return match entry.map(|t| self.cx.ty.kind(t)) {
+                Some(TyKind::Tuple(_)) => self.bind_tuple(&there, stmts),
+                _ => self.bind_hoisted(&there, stmts),
+            };
         }
         if let ast::ExprKind::Member { object, .. }
         | ast::ExprKind::Index { object, .. }
@@ -167,11 +235,40 @@ impl FnCx<'_, '_> {
         e
     }
 
+    /// Does `e` name a value held somewhere, a variable, field, element or a record's entry
+    /// (through `!` and `as`), not one a call made?
+    fn names_held(&mut self, e: &ast::Expr) -> bool {
+        let mut e = strip_parens(e);
+        while let ast::ExprKind::NonNull(x) | ast::ExprKind::Cast { expr: x, .. } = &e.kind {
+            e = strip_parens(x);
+        }
+        let h = self.peeked(e);
+        // A field read through an interface's or bound's getter slot (`iface_field`).
+        let slot = matches!(
+            &h.kind,
+            H::Call {
+                callee: Callee::ParamMethod { .. } | Callee::Dyn { .. },
+                ..
+            }
+        ) && matches!(e.kind, ast::ExprKind::Member { .. });
+        slot || is_place(&h) || self.is_record_entry(e)
+    }
+
+    /// Is `e` an entry of a record, `r.x` or `r[k]`?
+    fn is_record_entry(&mut self, e: &ast::Expr) -> bool {
+        let (ast::ExprKind::Member { object, .. } | ast::ExprKind::Index { object, .. }) = &e.kind
+        else {
+            return false;
+        };
+        let ty = self.peeked(object).ty;
+        self.record_args(ty).is_some()
+    }
+
     /// Is a value of type `t` a reference to an object, which a temporary holding it shares: not
-    /// a tuple, a struct or a union, whose copy it would be?
+    /// a struct or a union, whose copy it would be? A tuple is one once it has a second name.
     fn is_reference(&self, t: TyId) -> bool {
         match self.cx.ty.kind(t) {
-            TyKind::Array(_) | TyKind::Dyn(..) => true,
+            TyKind::Array(_) | TyKind::Tuple(_) | TyKind::Dyn(..) => true,
             TyKind::Adt(d, _) => self.cx.enum_info(*d).is_none() && !self.cx.declared_struct(t),
             _ => false,
         }
@@ -272,6 +369,21 @@ impl FnCx<'_, '_> {
         h
     }
 
+    /// May evaluating the checked `index` put another array in the place `base` of `base[index]`:
+    /// does it run code of the program's, or assign an object somewhere itself (`xs[(xs = ys, 0)]`)?
+    pub(super) fn may_replace_array(&mut self, index: &hir::Expr, base: &hir::Expr) -> bool {
+        if self.const_local(base) {
+            return false;
+        }
+        let mut assigns = false;
+        visit_ref::exprs_in(index, &mut |e| {
+            if let H::Assign { place, .. } = &e.kind {
+                assigns |= !self.is_primitive(place.ty);
+            }
+        });
+        assigns || self.code_in(index)
+    }
+
     /// May the checked `h` (a variable, member, element or literal, or an operator on such) run
     /// code of the program's? A call may, but one of std's or the compiler's on values that
     /// hold none (`xs.length`, an element of a typed array); and any read of an object where a
@@ -282,6 +394,7 @@ impl FnCx<'_, '_> {
         visit_ref::exprs_in(h, &mut |e| match &e.kind {
             H::Call { callee, args } => match callee {
                 Callee::Intrinsic(Intrinsic::ArrayLen | Intrinsic::StrLen) => {}
+                Callee::Intrinsic(i) if crate::effects::runs_user_code(*i) => runs = true,
                 Callee::Intrinsic(_) => calls.push(args.iter().map(|a| a.ty).collect()),
                 Callee::Def(d, _) if crate::any_iface_sites::std_def(self.cx, *d) => {
                     calls.push(args.iter().map(|a| a.ty).collect())
