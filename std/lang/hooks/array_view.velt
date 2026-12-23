@@ -44,21 +44,23 @@ export function arrayViewNew<T>(target: any): ArrayView<T> {
 export function arrayViewCheck<T>(v: ArrayView<T>): any {
   const t = v.target;
   const seen = v.seen;
-  const n = t.length as number;
+  const n = originalLength(t);
   if ((seen.length as number) > n) {
     seen.truncate(n as i64);
   }
   for (let j = 0; j < n; j++) {
-    const cur: any = t[j];
+    const cur = originalItem(t, j);
     const i = j as usize;
     if (i < seen.length && mirrorKeeps(seen[i], cur)) {
       continue;
     }
     try {
+      // Converted in one place: this is made for every element type a program converts to.
+      const x = cur as T;
       if (i < seen.length) {
-        seen[i] = cur as T;
+        seen[i] = x;
       } else {
-        seen.push(cur as T);
+        seen.push(x);
       }
     } catch (e) {
       const m: any = (e as Error).message;
@@ -66,6 +68,18 @@ export function arrayViewCheck<T>(v: ArrayView<T>): any {
     }
   }
   return undefined;
+}
+
+/**
+ * The length and an element of a view's original: read through `any`, with the errors that may
+ * stop it, once for the program and not for each element type (`arrayViewCheck`).
+ */
+function originalLength(target: any): number {
+  return target.length as number;
+}
+
+function originalItem(target: any, i: number): any {
+  return target[i];
 }
 
 /**
