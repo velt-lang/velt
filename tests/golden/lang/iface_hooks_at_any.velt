@@ -1,0 +1,131 @@
+// An object whose hooks take an interface type, used at `any` type arguments: a
+// call converts the argument to the interface, as `v as Box` of an `any` does (#5671).
+interface Named<T> {}
+
+interface Box {
+  title: string;
+  focus(): void;
+}
+
+interface Binding<T = any> {
+  value: T;
+  oldValue?: T;
+}
+
+interface Hooks<T = any, El = any> extends Named<T> {
+  created?(el: El, b: Binding<T>): void;
+  updated?(el: El, b: Binding<T>): string;
+  mark?: true;
+}
+
+class Input implements Box {
+  title = "input";
+  focused = 0;
+  focus(): void {
+    this.focused++;
+  }
+}
+
+function define<T = any, El = any>(d: Hooks<T, El>): Hooks<T, El> {
+  d.mark = true;
+  return d;
+}
+
+const show = define<boolean, Box>({
+  created(el, { value }) {
+    el.focus();
+    el.title = value ? "on" : "off";
+  },
+  updated(el, { value, oldValue }) {
+    if (value === oldValue) {
+      throw new RangeError("same");
+    }
+    return el.title + " " + String(oldValue) + " -> " + String(value);
+  },
+});
+
+const registry = new Map<string, Hooks>();
+
+function register(name: string, d: Hooks): void {
+  registry.set(name, d);
+}
+
+register("show", show);
+
+function mount(name: string, el: any, value: any): void {
+  const d = registry.get(name);
+  if (d && d.created) {
+    d.created(el, { value });
+  }
+}
+
+function update(name: string, el: any, value: any, oldValue: any): void {
+  const d = registry.get(name);
+  try {
+    if (d && d.updated) {
+      console.log(d.updated(el, { value, oldValue }));
+    }
+  } catch (e) {
+    console.log("caught", (e as Error).message);
+  }
+}
+
+const input = new Input();
+const literal = {
+  title: "literal",
+  calls: 0,
+  focus() {
+    this.calls++;
+  },
+};
+mount("show", input, true);
+mount("show", literal, false);
+console.log(input.title, input.focused, literal.title, literal.calls);
+update("show", input, false, true);
+update("show", literal, true, true);
+console.log(registry.get("show")?.mark, registry.get("none") === undefined);
+
+// A result of the interface type, a callback taking it, and one that may be `undefined`.
+interface Uses<T = any, El = any> extends Named<T> {
+  made?(v: T): El;
+  visit?(el: El, f: (el: El) => string): string;
+  maybe?(el: El | undefined): string;
+}
+
+const typed: Uses<string, Box> = {
+  made(v) {
+    const i = new Input();
+    i.title = v;
+    return i;
+  },
+  visit(el, f) {
+    return f(el) + "!";
+  },
+  maybe(el) {
+    return el ? el.title : "none";
+  },
+};
+const uses: Uses = typed;
+if (uses.made) {
+  console.log(uses.made("made").title);
+}
+if (uses.visit) {
+  console.log(uses.visit(new Input(), (el) => el.title));
+}
+if (uses.maybe) {
+  console.log(uses.maybe(undefined), uses.maybe(new Input()));
+}
+
+// A class implementing a generic interface at an interface type, used at `unknown`.
+interface Handler<T, R> {
+  handle(t: T): R;
+}
+class Titles implements Handler<Box, string> {
+  handle(t: Box): string {
+    t.focus();
+    return "title " + t.title;
+  }
+}
+const titles: Handler<Box, string> = new Titles();
+const all: Handler<unknown, unknown>[] = [titles];
+console.log(all[0].handle(input), input.focused);
