@@ -372,7 +372,7 @@ impl FnCx<'_, '_> {
         if self.reserved_keys(props) {
             return self.error_expr(span);
         }
-        if super::record_literal::has_computed_entry(props) || self.spreads_record(props) {
+        if super::record_literal::has_computed_entry(props) || self.spreads_record(props, exp) {
             // `{ [k]: v }` with a key known only at run time, or `{ ...r }` of a record:
             // TypeScript's type has a string index signature (`{ [x: string]: V }`), which is a
             // `Record<string, V>`.
@@ -395,6 +395,7 @@ impl FnCx<'_, '_> {
         let dynamic = self.hint(exp).is_some_and(|t| self.cx.dynamic(t).is_some());
         for (name, value) in &ps {
             let h = self.prop_value_site(name, *value, dynamic, (fields.len(), &mut ms));
+            let h = if dynamic { h } else { self.held_to_first(h) };
             fields.push((name.name.clone(), h.ty));
             hs.push(h);
         }
@@ -416,12 +417,16 @@ impl FnCx<'_, '_> {
     }
 
     /// Does an object literal with `props` spread a record (`{ ...r, a: 1 }`)?
-    fn spreads_record(&mut self, props: &[ast::ObjectProp]) -> bool {
+    fn spreads_record(&mut self, props: &[ast::ObjectProp], exp: Option<TyId>) -> bool {
+        let dynamic = self.hint(exp).is_some_and(|t| self.cx.dynamic(t).is_some());
         props.iter().any(|p| match p {
             // An `any` (or `object`) spread too: its keys are known only at run time.
-            ast::ObjectProp::Spread(e) => self
-                .trial_type(e)
-                .is_some_and(|t| self.record_args(t).is_some() || self.spreads_dynamic(t)),
+            ast::ObjectProp::Spread(e) => self.trial_type(e).is_some_and(|t| {
+                // An overloaded function's result, where no `any` is expected (`held_to_first`).
+                let held = self.cx.ty.overload_first(t).filter(|_| !dynamic);
+                let t = held.unwrap_or(t);
+                self.record_args(t).is_some() || self.spreads_dynamic(t)
+            }),
             _ => false,
         })
     }
