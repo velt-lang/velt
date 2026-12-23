@@ -144,6 +144,7 @@ mod for_of_shared;
 mod foreign;
 mod frame_envs;
 mod keep_pretest;
+mod lent_read;
 mod lent_variant;
 mod loop_element;
 mod lower_profile;

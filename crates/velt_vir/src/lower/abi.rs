@@ -522,6 +522,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn declare_drop_flags(&mut self, f: &FnDef, scan: &super::flags::Scan) {
         for (i, &zero) in scan.zero_parts.iter().enumerate() {
             self.info[i].zero_parts = zero;
+            self.info[i].steady = scan.steady[i];
+            self.info[i].parted = scan.parted[i];
         }
         for (i, &needs_flag) in scan.flagged.iter().enumerate() {
             if self.info[i].droppable && needs_flag {
@@ -706,6 +708,10 @@ impl LInfo {
             fixed: false,
             weak: None,
             cursor: None,
+            steady: false,
+            parted: false,
+            held: false,
+            uncounted: false,
         }
     }
 }

@@ -29,6 +29,9 @@ pub(super) struct FlagScan<'h, 'p> {
     part_moved: Vec<bool>,
     /// A field moved out of the local inside a conditional region.
     cond_part: Vec<bool>,
+    /// Given a value after its declaration, captured by a closure, or asked for the count of its
+    /// object (`isUnique`, a `using` cleanup).
+    changed: Vec<bool>,
     ref_bindings: Vec<LocalId>,
     awaits: bool,
     /// An async generator's `yield` (`Intrinsic::Yield`) seen.
@@ -44,6 +47,11 @@ pub(super) struct Scan {
     /// statically (it has a drop flag, or a field is moved in a conditional region)? See
     /// `LInfo::zero_parts`.
     pub zero_parts: Vec<bool>,
+    /// Per HIR local: it holds one value from its declaration to the end of its scope (never
+    /// assigned, moved or captured, nor its count asked), though a part may be moved out
+    /// (`parted`). See lent_read.rs.
+    pub steady: Vec<bool>,
+    pub parted: Vec<bool>,
     /// The body has an `await` (one lowering takes): an async function without one never
     /// suspends (async_fn/context.rs).
     pub awaits: bool,
@@ -69,6 +77,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             cond_assign: vec![false; n],
             part_moved: vec![false; n],
             cond_part: vec![false; n],
+            changed: vec![false; n],
             ref_bindings: vec![],
             awaits: false,
             yields: false,
@@ -78,8 +87,11 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             .map(|i| s.cond_move[i] || (s.cond_assign[i] && (s.moved[i] || s.uninit[i])))
             .collect();
         let zero_parts = (0..n).map(|i| flagged[i] || s.cond_part[i]).collect();
+        let steady = (0..n).map(|i| !(s.moved[i] || s.changed[i])).collect();
         Scan {
             flagged,
+            steady,
+            parted: s.part_moved,
             ref_bindings: s.ref_bindings,
             zero_parts,
             awaits: s.awaits,
@@ -230,6 +242,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             cond_assign: vec![false; locals],
             part_moved: vec![false; locals],
             cond_part: vec![false; locals],
+            changed: vec![false; locals],
             ref_bindings: vec![],
             awaits: false,
             yields: false,
@@ -292,6 +305,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
                 match &place.kind {
                     K::Local(id, _) => {
                         let i = id.0 as usize;
+                        self.changed[i] = true;
                         self.cond_assign[i] |= self.depth > self.decl[i];
                     }
                     _ => self.expr(place),
@@ -299,8 +313,9 @@ impl<'h, 'p> FlagScan<'h, 'p> {
             }
             K::CompoundAssign { place, value, .. } => {
                 self.expr(value);
-                if !matches!(place.kind, K::Local(..)) {
-                    self.expr(place);
+                match place.kind {
+                    K::Local(id, _) => self.changed[id.0 as usize] = true,
+                    _ => self.expr(place),
                 }
             }
             K::Unary { expr, .. }
@@ -327,6 +342,11 @@ impl<'h, 'p> FlagScan<'h, 'p> {
                 self.nested(|s| s.expr(rhs));
             }
             K::Call { callee, args } => {
+                use hir::Intrinsic as I;
+                if let hir::Callee::Intrinsic(I::IsUnique | I::DropDisposed) = callee {
+                    let asked = args.first().and_then(super::place::part_root);
+                    asked.iter().for_each(|l| self.changed[l.0 as usize] = true);
+                }
                 if let hir::Callee::Indirect(c) = callee {
                     self.expr(c);
                 }
@@ -372,6 +392,7 @@ impl<'h, 'p> FlagScan<'h, 'p> {
     fn closure(&mut self, def: hir::DefId) {
         if let hir::Def::Fn(f) = self.hir.def(def) {
             for c in &f.captures {
+                self.changed[c.outer.0 as usize] = true;
                 if c.mode == PassMode::Owned {
                     self.move_local(c.outer);
                 }
