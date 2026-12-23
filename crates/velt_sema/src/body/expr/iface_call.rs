@@ -265,7 +265,7 @@ impl FnCx<'_, '_> {
             srcs.push(ThrowSrc::Direct(w, span));
         }
         let e = crate::body::returns::srcs_now(self.cx, &srcs);
-        self.cx.throw_checks.push(ThrowCheck {
+        self.throw_check(ThrowCheck {
             srcs,
             observed: e,
             exact: true,
