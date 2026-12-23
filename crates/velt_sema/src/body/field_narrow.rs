@@ -431,12 +431,31 @@ impl FnCx<'_, '_> {
     /// The type of field `name` of a `t`, a step of a field path: also a member of an
     /// intersection's part (`crate::part_access`).
     fn path_step_ty(&mut self, t: TyId, name: &str, owner: Option<hir::DefId>) -> Option<TyId> {
+        // An element of an array or a tuple (`key_narrow`).
+        if let Some(key) = name.strip_prefix('\0') {
+            return match self.cx.ty.kind(t) {
+                hir::TyKind::Array(e) => Some(*e),
+                hir::TyKind::Tuple(ts) => {
+                    let i: usize = key.strip_prefix('#')?.parse().ok()?;
+                    ts.get(i).copied()
+                }
+                _ => None,
+            };
+        }
         match self.cx.field_seen_from(t, name, owner) {
             Some((_, t)) => Some(t),
             None => self
                 .iface_field_of(t, name)
                 .filter(|f| f.part)
-                .map(|f| f.ty),
+                .map(|f| f.ty)
+                // `r["a"]` of a record.
+                .or_else(|| {
+                    let (_, v) = self.record_args(t)?;
+                    Some(match self.cx.ty.nothing_of(v) {
+                        None => self.cx.ty.option_of(v, hir::Nothing::Undefined),
+                        Some(_) => v,
+                    })
+                }),
         }
     }
 
@@ -580,7 +599,7 @@ impl FnCx<'_, '_> {
     /// parentheses ok). The root may be the token of a module variable (`global_narrow`),
     /// made when `create` (for a test) and missing.
     fn field_path(&mut self, e: &ast::Expr, create: bool) -> Option<(LocalId, Vec<String>)> {
-        if let ast::ExprKind::Paren(inner) = &e.kind {
+        if let ast::ExprKind::Paren(inner) | ast::ExprKind::NonNull(inner) = &e.kind {
             return self.field_path(inner, create);
         }
         // `x["a"]` (a constant key) is the same path as `x.a`; `x[k]` has `k` on it
@@ -598,6 +617,11 @@ impl FnCx<'_, '_> {
         prop: &ast::Ident,
         create: bool,
     ) -> Option<(LocalId, Vec<String>)> {
+        // `x!.f` is a path of what `x` holds.
+        let mut object = object;
+        while let ast::ExprKind::NonNull(x) = &object.kind {
+            object = x;
+        }
         let (root, mut path) = match &object.kind {
             ast::ExprKind::Member { .. }
             | ast::ExprKind::Index { .. }

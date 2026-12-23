@@ -34,7 +34,11 @@ impl FnCx<'_, '_> {
     /// The members of the union local behind `e` (`x.prop`) by what their field `prop` holds,
     /// when each member the local may still hold has the field with a [`Disc`] type.
     fn field_discs(&mut self, e: &ast::Expr) -> Option<Discs> {
-        let (object, prop) = super::expr::member::member_view(e)?;
+        let (mut object, prop) = super::expr::member::member_view(e)?;
+        // `x!.kind` tells what `x` is.
+        while let ast::ExprKind::NonNull(x) = &object.kind {
+            object = x;
+        }
         // Each class's `#kind` is its own member: never a discriminant shared by a union.
         if prop.name.starts_with(ast::PRIVATE_NAME_PREFIX) {
             return None;

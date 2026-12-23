@@ -9,9 +9,20 @@
 
 use velt_syntax::ast;
 
-use super::FnCx;
+use super::switch::cases::strip_parens;
+use super::{FnCx, Want};
+use crate::hir;
 
 impl FnCx<'_, '_> {
+    /// The operand `inner` of `inner!`, borrowed. `xs[0]!` needs the value, so an element is read
+    /// as what a test narrowed it to.
+    pub(crate) fn asserted_read(&mut self, inner: &ast::Expr) -> hir::Expr {
+        match strip_parens(inner).kind {
+            ast::ExprKind::Index { .. } => self.payload_expr(inner, None, Want::Borrow),
+            _ => self.expr(inner, None, Want::Borrow),
+        }
+    }
+
     /// `object[k]` where `k` names a `const` local (in parentheses or not): the object and the
     /// path element that stands for the key (the key itself when `k` holds one literal).
     pub(crate) fn keyed_view<'e>(
@@ -39,12 +50,20 @@ impl FnCx<'_, '_> {
         Some((object, prop))
     }
 
-    /// The path element of key `index` when it names a `const` local (`for (const k in r)`,
+    /// The path element of key `index` when it is a number or names a `const` local (`for (const k in r)`,
     /// `const name = …`): nothing can make it another key between a test and a read.
     pub(crate) fn key_prop(&mut self, index: &ast::Expr) -> Option<ast::Ident> {
         let mut inner = index;
         while let ast::ExprKind::Paren(x) = &inner.kind {
             inner = x;
+        }
+        // An element at a fixed index (`es[0].kind === "file"`, #5632). As for a `const` key, a call
+        // or a write through another index may change it: its reads are checked again.
+        if let ast::ExprKind::Lit(ast::Lit::Int { value, .. }) = &inner.kind {
+            return Some(ast::Ident {
+                name: format!("\0#{value}"),
+                span: index.span,
+            });
         }
         if !matches!(inner.kind, ast::ExprKind::Ident(_)) {
             return None;
