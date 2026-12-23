@@ -104,6 +104,7 @@ mod chain_facts;
 mod literal_patterns;
 mod locals;
 mod loops;
+mod mk;
 pub(crate) mod moved_const;
 mod must_return;
 pub(crate) mod narrow;
@@ -782,26 +783,5 @@ impl<'a, 'm> FnCx<'a, 'm> {
             tdz_thrown: Default::default(),
             printed_arg: None,
         }
-    }
-
-    pub fn mk(&self, kind: hir::ExprKind, ty: TyId, span: Span) -> hir::Expr {
-        hir::Expr { kind, ty, span }
-    }
-
-    /// Error-typed placeholder expression.
-    pub fn error_expr(&self, span: Span) -> hir::Expr {
-        self.mk(hir::ExprKind::Lit(hir::Lit::Unit), self.cx.ty.error, span)
-    }
-
-    pub fn unit_expr(&self, span: Span) -> hir::Expr {
-        self.mk(hir::ExprKind::Lit(hir::Lit::Unit), self.cx.ty.unit, span)
-    }
-
-    pub fn local_ty(&self, l: LocalId) -> TyId {
-        self.f.locals[l.0 as usize].ty
-    }
-
-    pub fn local_kind(&self, l: LocalId) -> LocalKind {
-        self.f.kinds[l.0 as usize]
     }
 }
