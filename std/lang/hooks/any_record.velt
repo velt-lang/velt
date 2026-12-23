@@ -235,6 +235,19 @@ export function recordViewInOne(s: RecordViewSource, k: string): bool {
   return k in s.target;
 }
 
+/**
+ * The elements of the array `v` holds, or the values of the object it holds: what the source's own
+ * write looks at to tell whether a field of an array or record type takes `v` (velt_vir
+ * lower/any_fits.rs).
+ */
+export function recordViewItems(v: any): any[] {
+  const items: any[] = [];
+  for (const k of Object.keys(v)) {
+    items.push(anyEntry(v, k));
+  }
+  return items;
+}
+
 /** `v` written to the source under `k` (a `TypeError` where it can't hold it). */
 export function recordViewSetOne(s: RecordViewSource, k: string, v: any) {
   const t = s.target;

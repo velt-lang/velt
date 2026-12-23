@@ -185,6 +185,12 @@ impl FnLower<'_, '_> {
         if let hir::ExprKind::Field { base, .. } = &place.kind {
             let t = self.sub(base.ty);
             self.cx.inst.written.insert(t);
+            // A part of a tuple or an object the value assigned may replace, of a type with type
+            // parameters (velt_sema `replaced_holders`): this instance's is counted too.
+            if t != base.ty && self.cx.hir.counted_objects.contains(&base.ty) {
+                self.cx.note_tuple_copy(t);
+                self.cx.note_share(t);
+            }
         }
     }
 
