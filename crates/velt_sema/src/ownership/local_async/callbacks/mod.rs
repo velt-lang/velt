@@ -154,12 +154,15 @@ pub(super) fn check_crossing_callbacks(cx: &mut Ctx, g: &Graph, flags: &[u8]) ->
         .filter(|(c, ..)| matches!(&cx.defs[c.0 as usize], Some(Def::Fn(f)) if f.is_async))
         .map(|(c, ..)| *c)
         .collect();
+    // Whether closure `c` crosses itself, not only in what a crossing value holds.
+    let crosses =
+        |c: &DefId| (g.ids.get(&Node::Lit(*c))).is_some_and(|&n| flags[n] & CROSSES != 0);
     // An async closure an installed value reaches stays on its task (`Boundary::Install` is no
     // crossing for what the value holds), so [`super`] reports nothing for it.
     let kept: FxHashSet<DefId> = (reached.iter())
         .filter(|(c, _, w)| w.boundary == Boundary::Install && requests.contains(c))
         .map(|(c, ..)| *c)
-        .filter(|c| (g.ids.get(&Node::Lit(*c))).is_some_and(|&n| flags[n] & CROSSES == 0))
+        .filter(|c| !crosses(c))
         .collect();
     // What a task's own async closure assigns is reported as its capture by [`super`].
     let by_tasks: FxHashSet<(velt_common::FileId, u32)> = (requests.difference(&kept))
@@ -172,6 +175,11 @@ pub(super) fn check_crossing_callbacks(cx: &mut Ctx, g: &Graph, flags: &[u8]) ->
             continue;
         };
         if in_library(cx, c) {
+            continue;
+        }
+        // An installed closure's changes, and those of the closures it makes, are reported by
+        // [`super`].
+        if w.boundary == Boundary::Install && crosses(&c) {
             continue;
         }
         // A task's closure (and a crossing one) assigning what it captured is reported by
