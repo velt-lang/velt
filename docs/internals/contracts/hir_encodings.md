@@ -1522,8 +1522,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   it to `D` is an `AnyTo`, which lowering makes, for an `any` holding a `Record<string, any>` and
   an object type `D`, a new `D` of the record's entries (each converted as `AnyTo` converts it; a
   required field whose key the record lacks is a `TypeError` naming it, an optional one is
-  absent). `AnyTo` of an `any` holding a string to a string literal type, or a union of them,
-  checks the string's content.
+  absent). `AnyTo` of an `any` to a literal type, or a union with one, checks the string's content,
+  the number or the boolean it holds (velt_vir `lower/any_literal.rs`); a value of a literal type
+  is held as that string, number or boolean.
 - `TyOp::Inline(n)` (additive): a conditional, mapped, indexed access, `keyof` or utility type
   (`Partial`, `Required`, `Readonly`, `Pick`, `Omit`) written in a generic definition, not in an
   alias, whose evaluation needs a type parameter (`{ [K in keyof M]: Topic<M[K]> }` in a
@@ -2042,7 +2043,16 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `any` is `proxyNewAny(t, h)`. In a program whose own code has a `new Proxy`, `Object.keys(x)` of a
   class instance or object `x` is `IsTypedProxy(x) ? proxyKeysOf(x) : Object.keys(x)`
   (`Intrinsic::IsTypedProxy`, made by sema: a test of the pointer's tag bit, `false` for a type that
-  cannot hold a proxy) and a spread `{ ...x }` first calls `proxySpreadCheck(x)`. Reflection on a
+  cannot hold a proxy). A spread `{ ...x }` (and an object pattern's `...rest`) of such an `x` makes
+  the same test, once: `const <source> = IsTypedProxy(x) ? proxySpreadFields(x, names, taken) as T :
+  x`, an `AnyTo` of a list, which no other `AnyTo` is (velt_sema's `spread_sources.rs`). Lowering
+  gives the variable `x` itself, not counted, or an object of the proxy's entries
+  (`Glue::SpreadCopy`, spread_source.rs), and the literal reads its fields either way as those of a
+  plain object. `FieldPresent` of a required field of it says whether the proxy has the key; the
+  key order comes from the entries (`key_order::PLAN_PROXY`). A class instance's entries are a list
+  instead (`proxySpread(x, taken)`), and each field, its presence and the order are looked up in it
+  (`proxySpreadGet`, `proxySpreadHas`, `proxySpreadOrder`; `spread_proxy.rs`).
+  Reflection on a
   proxy for `JSON.stringify` (`AnyReflect`'s hook operation) gives what `[PROXY_JSON](self)`
   returns. The prelude's own dynamic operations don't set `Program::dyn_members`; a `new Proxy` or a
   `Reflect.*` call in the program's own code does, and a `Reflect.set` call counts as a write of
@@ -2357,7 +2367,7 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   result type. Each returns the closure calling `f` through `any` that a conversion of an `any`
   to `F` makes in sema. Lowering calls the one whose result is the target when an `AnyTo` it
   makes inside another conversion (a field of an object type filled from a record or object, an
-  array view's element) meets a function of another type than `F`, if only for what it throws;
+  array view's element, a record's value, a type parameter's type at an instantiation) meets a function of another type than `F`, if only for what it throws;
   it passes the `any`, which the function takes. The glue of a write or a call through `any`
   (`AnySet`, `AnySetIndex`, `AnyCall`, `AnyApply`) converts a value to a member's or a parameter's
   type the same way (#5444): sema lists those function types too, where they are written without
