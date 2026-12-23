@@ -1,0 +1,51 @@
+// What runs under a lock may not throw, and what it calls through `any` ends the process if it
+// does. Another function type of the same shape, which does take errors, changes nothing: the
+// rest of the program catches what its own calls through `any` throw.
+class Queue {
+  waiting: number = 0;
+}
+
+function boom(n: number): number {
+  if (n > 1) {
+    throw new RangeError("too many: " + n);
+  }
+  return n;
+}
+
+function count(q: Queue, f: any, n: number): void {
+  q.waiting += f(n) as number;
+}
+
+/** A function type written like the one a lock takes. */
+function visit(q: Queue, fn: (q: Queue) => void): void {
+  fn(q);
+}
+
+function step(queue: shared<Mutex<Queue>>, f: any, n: number): void {
+  queue.with((q) => {
+    count(q, f, n);
+  });
+}
+
+const f: any = boom;
+const queue = shared(new Mutex(new Queue()));
+step(queue, f, 1);
+step(queue, f, 1);
+queue.with((q) => console.log("waiting", q.waiting));
+
+const own = new Queue();
+try {
+  visit(own, (q) => {
+    count(q, f, 1);
+    count(q, f, 2);
+  });
+} catch (e) {
+  console.log("visit", (e as Error).message, own.waiting);
+}
+try {
+  f(3);
+} catch (e) {
+  console.log("direct", (e as Error).message);
+}
+step(queue, f, 1);
+queue.with((q) => console.log("waiting", q.waiting));

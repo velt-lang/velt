@@ -77,6 +77,11 @@ pub(super) fn crossing_fns(
                         .collect();
                     work.extend(impls);
                 }
+                // What it rejects with is a value the program threw (`throws_dynamic`).
+                TyKind::Promise(v, e) if is_dynamic(cx, e) => {
+                    dynamic.thrown.push(w);
+                    work.push(v);
+                }
                 k => work.extend(crate::types::contents(&k)),
             }
         }
@@ -94,6 +99,8 @@ pub(super) struct Dynamic {
     /// Why an object crosses that has a field holding dynamic values some other way (a
     /// `Box<any>`), which take what the program made dynamic.
     pub holders: Vec<Why>,
+    /// Why a promise crosses that rejects with a dynamic type.
+    pub thrown: Vec<Why>,
 }
 
 impl Dynamic {
@@ -317,17 +324,50 @@ pub(super) fn mentions_param(cx: &Ctx, t: TyId) -> bool {
 }
 
 /// Does `t` mention a dynamic type (`any`, `unknown`, `object`, `Function`), which may hold any
-/// value, a closure included?
+/// value, a closure included? Not as what a function throws or a promise rejects with: only
+/// what the program throws comes out there ([`throws_dynamic`]).
 pub(super) fn mentions_dynamic(cx: &Ctx, t: TyId) -> bool {
-    let Some(defs) = cx.any else {
-        return false;
-    };
-    let mut found = false;
-    cx.ty.visit(t, &mut |k| {
-        found |= matches!(k, TyKind::Dyn(d, _)
-            if *d == defs.any || *d == defs.unknown || *d == defs.object || *d == defs.function);
-    });
-    found
+    dynamic_parts(cx, t).0
+}
+
+/// Does `t` mention a function that throws, or a promise that rejects with, a dynamic type: the
+/// `any` of a call through `any` (`throws::any_calls`), most often?
+pub(super) fn throws_dynamic(cx: &Ctx, t: TyId) -> bool {
+    dynamic_parts(cx, t).1
+}
+
+/// Is a dynamic type mentioned in `t` as a value, and as an error?
+fn dynamic_parts(cx: &Ctx, t: TyId) -> (bool, bool) {
+    let (mut value, mut error) = (false, false);
+    if cx.any.is_none() {
+        return (value, error);
+    }
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut work = vec![(t, false)];
+    while let Some((t, thrown)) = work.pop() {
+        if !seen.insert((t, thrown)) {
+            continue;
+        }
+        if is_dynamic(cx, t) {
+            value |= !thrown;
+            error |= thrown;
+            continue;
+        }
+        match cx.ty.kind(t) {
+            TyKind::FnPtr {
+                params,
+                ret,
+                throws,
+                ..
+            } => {
+                work.extend(params.iter().chain([ret]).map(|&p| (p, thrown)));
+                work.push((*throws, true));
+            }
+            &TyKind::Promise(v, e) => work.extend([(v, thrown), (e, true)]),
+            k => work.extend(crate::types::children(k).into_iter().map(|p| (p, thrown))),
+        }
+    }
+    (value, error)
 }
 
 /// Is `t` itself a dynamic type (`any`, `unknown`, `object`, `Function`, or one of them or
