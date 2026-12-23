@@ -182,14 +182,23 @@ export function arrayViewSyncAt<T>(v: ArrayView<T>, i: usize) {
   const t = v.target;
   const seen = v.seen;
   const n = t.length as number;
-  if ((seen.length as number) > n) {
+  const k = i as number;
+  const m = seen.length;
+  if (i === m) {
+    // The next one, as a loop over the view reads them.
+    if (k < n) {
+      seen.push(t[k] as T);
+    } else if (k > n) {
+      seen.truncate(n as i64);
+    }
+    return;
+  }
+  if ((m as number) > n) {
     seen.truncate(n as i64);
   }
-  const k = i as number;
   if (k >= n) {
     return;
   }
-  const m = seen.length;
   if (i < m) {
     const cur: any = t[k];
     if (!mirrorKeeps(seen[i], cur)) {
