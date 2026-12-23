@@ -173,7 +173,7 @@ impl FnLower<'_, '_> {
     /// and worker 0 kept it (the lock is std's now, sched_module.velt; #2196 9c).
     pub(super) fn sched_block_on(&mut self, poll: Operand, state: Operand) {
         let (poll, state) = (self.as_usize(poll), self.as_usize(state));
-        let stay = cint(i128::from(self.cx.boxing.fn_props), Ty::U64);
+        let stay = cint(i128::from(self.cx.boxing.fn_props.get()), Ty::U64);
         let (poll, state, stay) = (
             ty::USize::arg(poll),
             ty::USize::arg(state),
@@ -498,7 +498,7 @@ impl FnLower<'_, '_> {
                 (Job::HostMain, [poll, state, size, _align, finish]) => {
                     let [poll, state, finish] =
                         [poll, state, finish].map(|o| self.as_usize(o.clone()));
-                    let stay = cint(i128::from(self.cx.boxing.fn_props), Ty::U64);
+                    let stay = cint(i128::from(self.cx.boxing.fn_props.get()), Ty::U64);
                     hooks::sched_host_main(
                         self,
                         ty::USize::arg(poll),

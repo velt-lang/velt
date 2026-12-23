@@ -97,7 +97,10 @@ pub(crate) fn field_defaults(cx: &mut Ctx, d: DefId) {
     let saved = std::mem::replace(&mut cx.display_params, names.clone());
     for (i, f) in fields.iter().enumerate() {
         let Some(ast_field) = decl.fields.iter().find(|af| {
-            af.name.name == f.name || cx.resolve_key(module, &af.name).ok() == Some(f.name.clone())
+            // A static field may have an instance field's name.
+            !af.is_static
+                && (af.name.name == f.name
+                    || cx.resolve_key(module, &af.name).ok() == Some(f.name.clone()))
         }) else {
             continue;
         };
@@ -133,7 +136,7 @@ pub(crate) fn field_defaults(cx: &mut Ctx, d: DefId) {
         let Some(e) = decl
             .fields
             .iter()
-            .find(|af| af.name.name == r.name)
+            .find(|af| !af.is_static && af.name.name == r.name)
             .and_then(|af| af.default.as_ref())
         else {
             continue;
@@ -554,7 +557,15 @@ fn check_body(cx: &mut Ctx, def: DefId, src: FnSource) -> hir::FnDef {
     let in_return = std::mem::take(&mut cx.rec.in_return);
     let names = cx.fn_info(def).generics.names.clone();
     let saved = std::mem::replace(&mut cx.display_params, names);
-    let fndef = check_fn(cx, def, src);
+    let fndef = velt_common::ice::noting(
+        cx,
+        |cx| check_fn(cx, def, src),
+        |cx| velt_common::ice::Place {
+            doing: "checking",
+            name: cx.fn_info(def).name.clone(),
+            span: cx.fn_info(def).name_span,
+        },
+    );
     cx.display_params = saved;
     cx.rec.in_return = in_return;
     cx.checking.pop();

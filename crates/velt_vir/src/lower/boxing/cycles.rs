@@ -597,7 +597,7 @@ impl Cx<'_> {
                 out.extend(tys.into_iter().map(Node::Ty));
                 // A function's properties (`f.self = f` through `any`) are `any` values its
                 // environment owns (std/lang/hooks/fn_props.velt).
-                if self.boxing.fn_props {
+                if self.boxing.fn_props.get() {
                     out.push(Node::Dynamics);
                 }
             }

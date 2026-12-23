@@ -19,7 +19,8 @@ use velt_syntax::ast;
 use crate::body::narrow::Fact;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{
-    self, BinOp, DefId, ExprKind as H, Intrinsic, LitValue, PatKind as P, TyId, TyKind, UseMode,
+    self, BinOp, DefId, ExprKind as H, Intrinsic, LitValue, LogicOp, PatKind as P, TyId, TyKind,
+    UseMode,
 };
 
 /// How a value of some type is tested.
@@ -389,7 +390,10 @@ impl FnCx<'_, '_> {
         let facts = if is_and { when_true } else { when_false };
         // No `bool` hint unless one is expected: `a && a.b && a.b.c` chains values.
         let hint = exp.filter(|t| *t == b);
+        // `v && x` is `v`'s own `null` in Node (`cast_null.rs`).
+        self.null_kept_by_and = is_and && hint.is_none();
         let l = self.chain_operand(lhs, |s| s.test_operand(lhs, hint, Want::Borrow));
+        self.null_kept_by_and = false;
         if self.rejected(l.ty) {
             self.report_condition(&l);
             self.scoped(&facts, |s| s.expr(rhs, None, Want::Borrow));
@@ -468,11 +472,7 @@ impl FnCx<'_, '_> {
     }
 
     fn logic_op(&self, is_and: bool, l: hir::Expr, r: hir::Expr, span: Span) -> hir::Expr {
-        let op = if is_and {
-            hir::LogicOp::And
-        } else {
-            hir::LogicOp::Or
-        };
+        let op = if is_and { LogicOp::And } else { LogicOp::Or };
         let kind = H::Logical {
             op,
             lhs: Box::new(l),

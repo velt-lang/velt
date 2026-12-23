@@ -46,6 +46,7 @@ use velt_sema::hir::{DefId, TyId};
 
 use super::shapes::Shapes;
 use super::Boxing;
+use crate::lower::ask::Known;
 use crate::lower::Cx;
 
 /// The counted types of a lowered program, in a form that outlives its type table.
@@ -210,12 +211,12 @@ impl Boxing {
     /// (`lower_program_seeded`): rare, and it costs that program the passes the seed saved.
     pub(in crate::lower) fn locks_may_follow_seed(&self) -> bool {
         !self.lock_values.is_empty()
-            && (self.weak_object
+            && (self.weak_object.get()
                 || !self.weak_roots.is_empty()
                 || !self.weak.is_empty()
                 || !self.proxy_roots.is_empty()
                 || !self.proxy_types.is_empty()
-                || self.proxy_class.is_some())
+                || self.proxy_class.get().is_some())
     }
 }
 
@@ -295,54 +296,54 @@ impl Cx<'_> {
             s.filter_map(|d| self.seed_def_name(*d)).collect()
         };
         let flags: [bool; FLAG_COUNT] = [
-            *any_identity,
-            *fn_identity,
-            *generic_any,
-            *any_writes,
-            *fn_props,
-            *any_has,
-            *shared_fns,
-            *any_delete,
-            *any_keys,
-            *any_reflect,
-            *any_number,
-            *read_indirect,
-            *any_members,
-            *fn_wrappers,
-            *any_applies,
-            *any_promise_types,
-            *any_try_writes,
-            *array_owners,
-            *rest_wrappers,
-            *cycle_walks,
+            any_identity.get(),
+            fn_identity.get(),
+            generic_any.get(),
+            any_writes.get(),
+            fn_props.get(),
+            any_has.get(),
+            shared_fns.get(),
+            any_delete.get(),
+            any_keys.get(),
+            any_reflect.get(),
+            any_number.get(),
+            read_indirect.get(),
+            any_members.get(),
+            fn_wrappers.get(),
+            any_applies.get(),
+            any_promise_types.get(),
+            any_try_writes.get(),
+            array_owners.get(),
+            rest_wrappers.get(),
+            cycle_walks.get(),
         ];
         CountedSeed {
             types: vec![
-                types(&mut boxes.iter()),
-                types(&mut interior.iter()),
-                types(&mut identity_dyns.iter()),
-                types(&mut transferred.iter()),
-                types(&mut array_views.iter()),
-                types(&mut lock_values.iter()),
-                types(&mut lock_boxes.iter()),
-                types(&mut set_fns.iter()),
-                types(&mut record_views.iter()),
-                types(&mut frozen_arrays.iter()),
-                types(&mut tuple_views.iter()),
-                types(&mut record_shaped.iter()),
+                types(&mut boxes.all()),
+                types(&mut interior.all()),
+                types(&mut identity_dyns.all()),
+                types(&mut transferred.all()),
+                types(&mut array_views.all()),
+                types(&mut lock_values.all()),
+                types(&mut lock_boxes.all()),
+                types(&mut set_fns.all()),
+                types(&mut record_views.all()),
+                types(&mut frozen_arrays.all()),
+                types(&mut tuple_views.all()),
+                types(&mut record_shaped.all()),
             ],
             defs: vec![
-                defs(&mut roots.iter()),
-                defs(&mut recursive.iter()),
-                defs(&mut dyn_to_any.iter()),
-                defs(&mut lock_roots.iter()),
+                defs(&mut roots.all()),
+                defs(&mut recursive.all()),
+                defs(&mut dyn_to_any.all()),
+                defs(&mut lock_roots.all()),
                 defs(&mut cycles.0.iter().flat_map(|c| c.walked.iter())),
             ],
             flags: flags.to_vec(),
-            any_call_keys: any_call_keys.clone(),
-            unseeded_types: vec![types(&mut weak.iter()), types(&mut proxy_types.iter())],
-            unseeded_defs: vec![defs(&mut weak_roots.iter()), defs(&mut proxy_roots.iter())],
-            unseeded_flags: vec![*weak_object],
+            any_call_keys: any_call_keys.all().cloned().collect(),
+            unseeded_types: vec![types(&mut weak.all()), types(&mut proxy_types.all())],
+            unseeded_defs: vec![defs(&mut weak_roots.all()), defs(&mut proxy_roots.all())],
+            unseeded_flags: vec![weak_object.get()],
             known: self.known_names(),
             shapes: self.shapes(),
         }
@@ -404,7 +405,7 @@ impl Cx<'_> {
         if !cycle_roots.is_empty() {
             (b.cycles.0.get_or_insert_with(Default::default).walked).extend(cycle_roots);
         }
-        let flags: [&mut bool; FLAG_COUNT] = [
+        let flags: [&mut Known<bool>; FLAG_COUNT] = [
             &mut b.any_identity,
             &mut b.fn_identity,
             &mut b.generic_any,
