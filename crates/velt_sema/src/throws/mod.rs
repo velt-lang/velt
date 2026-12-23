@@ -243,6 +243,10 @@ fn group_now(cx: &mut Ctx, g: usize, visited: &mut Visited) -> Option<TyId> {
     for m in group.members {
         let t = own_now(cx, m, visited).filter(|t| !cx.mentions_params(*t));
         acc = cx.join_errors(acc, t);
+        if group.promise {
+            let t = infer::returned_rejection(cx, m);
+            acc = cx.join_errors(acc, t);
+        }
     }
     for srcs in provisional {
         let t = srcs_now_in(cx, &srcs, visited).filter(|t| !cx.mentions_params(*t));

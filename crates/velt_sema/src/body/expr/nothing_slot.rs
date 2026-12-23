@@ -35,15 +35,20 @@ impl FnCx<'_, '_> {
         self.cx.object_copies.proxies = true;
     }
 
-    /// May a value of type `t` be a view of a nothing: a class instance or an object type, the
-    /// types that hold a tagged pointer. A test of one is decided in lowering, where such a
-    /// value exists only in a program with `Program::nothing_slots` or `new Proxy`.
+    /// May a value of type `t` be a view of a nothing: a class instance, an object type (also an
+    /// interface of fields alone, or an alias that names itself, `collect::field_only`), or an
+    /// interface value, which holds the object of a class that implements it? A test of one is
+    /// decided in lowering, where such a value exists only in a program with
+    /// `Program::nothing_slots` or `new Proxy`.
     pub(super) fn may_hold_nothing(&self, t: TyId) -> bool {
         match self.cx.ty.kind(t) {
-            TyKind::Adt(d, _) => self
-                .cx
-                .adt(*d)
-                .is_some_and(|a| matches!(a.kind, AdtKind::Class | AdtKind::Anon)),
+            TyKind::Adt(d, _) => {
+                self.cx
+                    .adt(*d)
+                    .is_some_and(|a| matches!(a.kind, AdtKind::Class | AdtKind::Anon))
+                    || self.cx.field_only_of.contains_key(d)
+            }
+            TyKind::Dyn(..) => self.cx.dynamic(t).is_none(),
             _ => false,
         }
     }

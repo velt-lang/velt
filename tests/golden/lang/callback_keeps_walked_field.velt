@@ -1,0 +1,149 @@
+// A method walks an array of its object, and the callback stores the array, or the object it is in,
+// under another name, through which the array then grows (#5472): each element stays what the
+// callback was given, as in Node.
+
+type R = { s: string; n: number };
+
+let kept: R[] | null = null;
+let held: Holder | null = null;
+
+function add(q: R[]): void {
+  for (let i = 0; i < 9; i++) {
+    q.push({ s: `added ${i}, longer than a short string`, n: i });
+  }
+}
+
+function grow(): void {
+  if (kept !== null && kept.length < 5) {
+    add(kept);
+  }
+}
+
+function growHeld(): void {
+  if (held !== null && held.xs.length < 5) {
+    add(held.xs);
+  }
+}
+
+class Holder {
+  xs: R[] = [
+    { s: "the first text, on the heap", n: 1 },
+    { s: "the second text, on the heap", n: 2 },
+  ];
+
+  get items(): R[] {
+    return this.xs;
+  }
+
+  store(): void {
+    held = this;
+  }
+
+  variableCase(): string {
+    let t = "";
+    this.xs.forEach((x) => {
+      kept = this.xs;
+      grow();
+      t += x.s + x.n;
+    });
+    return t;
+  }
+
+  getterCase(): string {
+    let t = "";
+    this.xs.forEach((x) => {
+      kept = this.items;
+      grow();
+      t += x.s + x.n;
+    });
+    return t;
+  }
+
+  selfCase(): string {
+    let t = "";
+    this.xs.forEach((x) => {
+      held = this;
+      growHeld();
+      t += x.s + x.n;
+    });
+    return t;
+  }
+
+  methodCase(): string {
+    let t = "";
+    this.xs.forEach((x) => {
+      this.store();
+      growHeld();
+      t += x.s + x.n;
+    });
+    return t;
+  }
+
+  patternCase(): string {
+    let t = "";
+    this.xs.forEach((x) => {
+      const { xs } = this;
+      kept = xs;
+      grow();
+      t += x.s + x.n;
+    });
+    return t;
+  }
+
+  listCase(): string {
+    let t = "";
+    this.xs.forEach((x) => {
+      const a = [this.xs];
+      if (a[0].length < 5) {
+        add(a[0]);
+      }
+      t += x.s + x.n;
+    });
+    return t;
+  }
+
+  objectCase(): string {
+    let t = "";
+    this.xs.forEach((x) => {
+      const o = { a: this.xs };
+      if (o.a.length < 5) {
+        add(o.a);
+      }
+      t += x.s + x.n;
+    });
+    return t;
+  }
+
+  closureCase(): string {
+    let t = "";
+    this.xs.forEach((x) => {
+      const g = (): R[] => this.xs;
+      const k = g();
+      if (k.length < 5) {
+        add(k);
+      }
+      t += x.s + x.n;
+    });
+    return t;
+  }
+}
+
+function show(name: string, run: (h: Holder) => string): void {
+  kept = null;
+  held = null;
+  const h = new Holder();
+  console.log(`${name}: ${run(h)} ${h.xs.length}`);
+}
+
+function main(): void {
+  show("variable", (h) => h.variableCase());
+  show("getter", (h) => h.getterCase());
+  show("self", (h) => h.selfCase());
+  show("method", (h) => h.methodCase());
+  show("pattern", (h) => h.patternCase());
+  show("list", (h) => h.listCase());
+  show("object", (h) => h.objectCase());
+  show("closure", (h) => h.closureCase());
+}
+
+main();

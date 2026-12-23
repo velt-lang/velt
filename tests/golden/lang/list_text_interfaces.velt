@@ -1,0 +1,65 @@
+// Interface values in the text of a list, and as an operand of a string `+` (#5402).
+// check: no leaks
+interface G {
+  n: number;
+  go(): void;
+}
+
+class A implements G {
+  n: number = 1;
+  go(): void {}
+}
+
+class T implements G {
+  n: number = 2;
+  go(): void {}
+  toString(): string {
+    return "T!";
+  }
+}
+
+class V implements G {
+  n: number = 3;
+  go(): void {}
+  valueOf(): number {
+    return 33;
+  }
+  toString(): string {
+    return "V!";
+  }
+}
+
+const gs: G[] = [new A(), new T(), new V()];
+console.log(gs.join("|"));
+console.log(`${gs}`);
+console.log(String(gs[1]), `${gs[0]}`, "" + gs[2], gs[1] + "x");
+console.log(gs.toString(), "" + gs);
+const tp: [G, number] = [new T(), 1];
+console.log(tp.join("/"), `${tp}`);
+const on: (G | null)[] = [null, new T()];
+console.log(on.join("-"));
+const u: G | string = gs[1];
+console.log("" + u);
+
+function jn<T>(xs: T[]): string {
+  return xs.join("+") + " " + `${xs}`;
+}
+
+console.log(jn(gs));
+console.log(jn(on));
+
+class W {
+  g: G;
+  constructor(g: G) {
+    this.g = g;
+  }
+}
+
+console.log([new W(gs[0])].join(), [{ g: gs[1] }].join(), "" + new W(gs[0]));
+let acc = "";
+for (const g of gs) {
+  acc += g;
+}
+console.log(acc);
+const mg: Map<string, G> = new Map([["a", gs[2]]]);
+console.log("" + mg.get("a"), "" + mg.get("b"));
