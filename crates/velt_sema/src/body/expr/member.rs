@@ -317,6 +317,13 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> hir::Expr {
+        let obj = match want {
+            Want::BorrowMut => obj,
+            _ => match self.per_branch_member(obj, prop, span) {
+                Ok(h) => return h,
+                Err(obj) => obj,
+            },
+        };
         let obj = match self.dynamic_or_brand_get(obj, &prop.name, want, span) {
             Ok(h) => return h,
             Err(obj) => obj,
@@ -328,7 +335,9 @@ impl FnCx<'_, '_> {
         let obj = self.widen_literal_receiver(obj, &prop.name);
         // `xs.length` on a `number[] | string[]` (#5142): each member's own length.
         let obj = match prop.name == "length" && want != Want::BorrowMut {
-            true => match self.array_union_length(obj, span) {
+            true => match (self.array_union_length(obj, span))
+                .or_else(|obj| self.text_or_array_length(obj, prop, span))
+            {
                 Ok(h) => return h,
                 Err(obj) => obj,
             },

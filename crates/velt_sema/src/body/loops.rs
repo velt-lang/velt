@@ -95,6 +95,9 @@ impl FnCx<'_, '_> {
         label: Option<&ast::Ident>,
         out: &mut Vec<hir::Stmt>,
     ) {
+        if self.loop_by_case(s, label, out) {
+            return;
+        }
         let span = s.span;
         match &s.kind {
             ast::StmtKind::While { cond, body } => {

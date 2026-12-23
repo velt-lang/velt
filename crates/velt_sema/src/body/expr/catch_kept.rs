@@ -25,7 +25,7 @@
 //! The `catch` and the code after the `try` are checked with it, so a `catch` may take a call
 //! through `any`'s `TypeError` when the body only loses facts ([`only_lost`]).
 
-use crate::body::locals::NarrowState;
+use crate::body::locals::{tested, NarrowState};
 use crate::body::FnCx;
 use crate::hir::LocalId;
 
@@ -62,6 +62,7 @@ impl FnCx<'_, '_> {
             for (s, (n, m, c, x)) in self.f.scopes.iter_mut().zip(&t.before) {
                 if n.contains(&l) && !s.narrowed.contains(&l) {
                     s.narrowed.push(l);
+                    s.narrowed.extend(n.iter().filter(|x| **x == tested(l)));
                 }
                 for f in m.iter().filter(|f| f.0 == l) {
                     if !s.members.contains(f) {

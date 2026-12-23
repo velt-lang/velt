@@ -115,8 +115,10 @@ impl FnCx<'_, '_> {
         // note (`refuse_fact`).
         self.note_refused_read(t, h.span);
         // A field path of a local (not of a module variable, without a `r[k]` key).
-        let local_path =
-            self.token_global_ty(root).is_none() && !path.iter().any(|p| p.starts_with('\0'));
+        // One a cast was assigned to reads like those (`cast_narrowed`).
+        let local_path = self.token_global_ty(root).is_none()
+            && !path.iter().any(|p| p.starts_with('\0'))
+            && !self.cast_narrowed(t);
         let allowed = self.allowed_members(t);
         let member = match (&union, allowed.as_deref()) {
             (Some(ms), Some(&[v])) => Some((v, ms[v as usize])),

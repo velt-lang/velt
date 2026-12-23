@@ -149,10 +149,19 @@ impl velt_codegen_cl::CodeCache for ClangProbes {
     }
 }
 
-/// Keep the cache under its limit, after a build that stored entries (at most hourly).
-pub fn collect_garbage_if_due() {
-    if let Some(cache) = cache() {
-        cache.collect_garbage_if_due();
+/// A batch of the cache's writes ([`Cache::batch`]) for a build or check: at its end they are
+/// written, and the cache is kept under its limit.
+pub fn batch() -> Option<KeptUnderLimit> {
+    cache().map(|cache| KeptUnderLimit(cache, Some(cache.batch())))
+}
+
+/// The guard of [`batch`].
+pub struct KeptUnderLimit(&'static Cache, Option<velt_build_cache::Batch<'static>>);
+
+impl Drop for KeptUnderLimit {
+    fn drop(&mut self) {
+        self.1 = None;
+        self.0.collect_garbage_if_due();
     }
 }
 

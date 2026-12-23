@@ -19,6 +19,7 @@
 use velt_syntax::ast;
 
 use crate::body::frame::Frame;
+use crate::body::locals::tested;
 use crate::body::recheck::Mark;
 use crate::body::{FnCx, LocalId, Want};
 use crate::hir::{self, Nothing, TyId, TyKind};
@@ -29,6 +30,8 @@ pub(crate) struct NamedLocal {
     ty: TyId,
     /// Narrowed to its payload.
     payload: bool,
+    /// By a test, not only by assigning a cast (`FnCx::cast_narrowed`).
+    tested: bool,
     excluded: Vec<Nothing>,
     members: Option<Vec<u32>>,
     class: Option<TyId>,
@@ -41,6 +44,7 @@ impl NamedLocal {
         NamedLocal {
             ty,
             payload: scopes().any(|s| s.narrowed.contains(&l)),
+            tested: scopes().any(|s| s.narrowed.contains(&tested(l))),
             excluded: scopes()
                 .flat_map(|s| s.excluded.iter())
                 .filter(|(x, _)| *x == l)

@@ -27,6 +27,12 @@ pub(in crate::body) fn frame_lookup(f: &Frame, name: &str) -> Option<LocalId> {
         .find_map(|s| s.names.get(name).copied())
 }
 
+/// The mark in a scope's `narrowed` that `l`, which is there too, was tested (or assigned a value
+/// that shows it is not null), not only assigned a cast (`FnCx::cast_narrowed`): no local's id.
+pub(crate) fn tested(l: LocalId) -> LocalId {
+    LocalId(u32::MAX - l.0)
+}
+
 /// Narrowing of local `l` in frame `f`: (non-null, union members, subclass).
 fn frame_narrowing(f: &Frame, l: LocalId) -> Narrowing {
     let non_null = f.scopes.iter().any(|s| s.narrowed.contains(&l));
@@ -483,6 +489,22 @@ impl FnCx<'_, '_> {
         self.f.scopes.iter().any(|s| s.narrowed.contains(&l))
     }
 
+    /// Is `l`, which a call may set to `null` again (`may_be_cleared`), not null only because a
+    /// cast was assigned to it (`this.v = x as string`)? Its reads take the payload where only
+    /// that will do (`this.v.length`), and the value as it is anywhere else (`String(this.v)`,
+    /// `{ v: this.v }`), which prints `null` after such a call, as in JavaScript.
+    pub(crate) fn cast_narrowed(&self, l: LocalId) -> bool {
+        self.is_narrowed(l) && !self.is_narrowed(tested(l)) && self.may_be_cleared(l)
+    }
+
+    /// May a call set `l` to `null` after a test of it: is it the token of a field path or of a
+    /// module variable, or a variable a closure assigns?
+    pub(crate) fn may_be_cleared(&self, l: LocalId) -> bool {
+        self.token_path(l).is_some()
+            || self.f.global_tokens.iter().any(|t| t.token == l)
+            || self.closure_assignment(l).is_some()
+    }
+
     /// Is `T | null | undefined` local `l` known not to hold nothing `n` here?
     pub fn excludes(&self, l: LocalId, n: crate::hir::Nothing) -> bool {
         self.f.scopes.iter().any(|s| s.excluded.contains(&(l, n)))
@@ -494,7 +516,10 @@ impl FnCx<'_, '_> {
             return;
         }
         match fact {
-            Fact::NonNull(l) => self.innermost_scope().narrowed.push(*l),
+            Fact::NonNull(l) => self.innermost_scope().narrowed.extend([*l, tested(*l)]),
+            Fact::Excludes(l, crate::hir::Nothing::Both) => {
+                self.innermost_scope().narrowed.push(*l)
+            }
             Fact::Excludes(l, n) => {
                 let other = match n {
                     crate::hir::Nothing::Null => crate::hir::Nothing::Undefined,
@@ -504,7 +529,7 @@ impl FnCx<'_, '_> {
                 let scope = self.innermost_scope();
                 scope.excluded.push((*l, *n));
                 if both {
-                    scope.narrowed.push(*l);
+                    scope.narrowed.extend([*l, tested(*l)]);
                 }
             }
             Fact::Members(l, vs) => {
@@ -599,8 +624,11 @@ impl FnCx<'_, '_> {
         let narrowed = s
             .narrowed
             .iter()
-            .filter(|l| outer(l))
-            .map(|l| Fact::NonNull(*l));
+            .filter(|l| self.f.locals.get(l.0 as usize).is_some() && outer(l))
+            .map(|l| match s.narrowed.contains(&tested(*l)) {
+                true => Fact::NonNull(*l),
+                false => Fact::Excludes(*l, crate::hir::Nothing::Both),
+            });
         let excluded = s
             .excluded
             .iter()
@@ -644,7 +672,7 @@ impl FnCx<'_, '_> {
         for c in f.captures.iter().filter(|c| c.narrowed) {
             let (non_null, members, class) = &c.start;
             if *non_null && !root.narrowed.contains(&c.inner) {
-                root.narrowed.push(c.inner);
+                root.narrowed.extend([c.inner, tested(c.inner)]);
             }
             if let Some(vs) = members {
                 if !root.members.iter().any(|(l, _)| *l == c.inner) {
@@ -711,7 +739,11 @@ impl FnCx<'_, '_> {
         let fields = self.field_tokens_of(l);
         for s in &mut self.f.scopes {
             // A field path of `l` names a field of the old object: its facts go too.
-            s.narrowed.retain(|x| *x != l && !fields.contains(x));
+            s.narrowed.retain(|x| {
+                ![*x, tested(*x)]
+                    .iter()
+                    .any(|x| *x == l || fields.contains(x))
+            });
             s.members.retain(|(x, _)| *x != l && !fields.contains(x));
             s.classes.retain(|(x, _)| *x != l && !fields.contains(x));
             s.held.retain(|x| *x != l);

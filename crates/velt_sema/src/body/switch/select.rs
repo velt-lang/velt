@@ -57,6 +57,10 @@ impl FnCx<'_, '_> {
             (ScrutKind::Plain, Some(_)) if self.cx.ty.is_storage_float(s.expr.ty) => {
                 self.guard_sel(s, test)
             }
+            // An `any` or `unknown` compares as `===` does.
+            (ScrutKind::Plain, Some(_)) if self.cx.dynamic(s.expr.ty).is_some() => {
+                self.guard_sel(s, test)
+            }
             (ScrutKind::Plain, Some(l)) => self.plain_lit_sel(s, &l, test.span),
             (ScrutKind::Enum(d), _) => match self.enum_member_of(*d, test) {
                 Some(v) => self
@@ -168,6 +172,18 @@ impl FnCx<'_, '_> {
                 _ => !n.has_null(),
             });
         if self.cx.ty.opt_payload(s.expr.ty).is_none() || lacks {
+            // A variable that holds another value here, of a type that has this nothing
+            // (`v = x as string` for a `string | null`): TypeScript accepts the `case`.
+            let declared = s.local.and_then(|l| {
+                let ty = self.local_ty(l);
+                self.cx.ty.nothing_of(ty)
+            });
+            if declared.is_some_and(|n| match word {
+                "undefined" => n.has_undefined(),
+                _ => n.has_null(),
+            }) {
+                return self.never_sel(s, span);
+            }
             let tn = self.cx.display(s.expr.ty);
             let mut d = Diagnostic::error(
                 format!("`case {word}` on a value of type `{tn}`, which is never {word}"),

@@ -19,7 +19,8 @@ pub(crate) enum Fact {
     /// The `T | null` local is not null.
     NonNull(LocalId),
     /// The `T | null | undefined` local is not this nothing (`x !== undefined`, `x !== null`);
-    /// with both excluded it is narrowed as by `NonNull`.
+    /// with both excluded it is narrowed as by `NonNull`. `Nothing::Both`: a value cast to a
+    /// type without them was assigned to it (`FnCx::cast_narrowed`).
     Excludes(LocalId, Nothing),
     /// The union local (or, for `U | null`, its payload when not null) is one of these variants.
     Members(LocalId, Vec<u32>),
@@ -354,19 +355,7 @@ impl FnCx<'_, '_> {
         }
         // `any` / `unknown`: read as the primitive type the tag names.
         if let Some(l) = self.own_dynamic_local(e) {
-            {
-                let t = match tag {
-                    "number" => self.cx.ty.f64,
-                    "string" => self.cx.ty.str_,
-                    "boolean" => self.cx.ty.bool_,
-                    // TypeScript's `Function` (issue #926): called through the descriptor.
-                    "function" => return (self.dynamic_to_function_fact(e), vec![]),
-                    // TypeScript's `object | null` (issue #926), which is `object` here.
-                    "object" => return (self.dynamic_to_object_fact(e), vec![]),
-                    _ => return (vec![], vec![]),
-                };
-                return (vec![Fact::Class(l, t)], vec![]);
-            }
+            return (self.dynamic_tag_facts(l, tag), vec![]);
         }
         let (l, nullable, u, nothing) = match self.local_with_members(e) {
             Some((l, nullable, u)) => (l, nullable, u, self.cx.ty.nothing_of(self.local_ty(l))),

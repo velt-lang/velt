@@ -34,6 +34,10 @@
 //! - **Ternary** → `ExprKind::If`. Statement `if` without braces is a one-statement block.
 
 mod added_bodies;
+mod any_branches;
+mod any_cases;
+pub(crate) mod any_fallback;
+mod any_loops;
 mod any_take;
 mod arrow_scans;
 mod assign_ends;
@@ -77,6 +81,7 @@ mod global_narrow;
 mod index_keys;
 mod inline_markers;
 pub(crate) mod iter_helpers;
+mod joined_literal;
 pub(crate) mod kept_literals;
 mod key_narrow;
 mod late_consts;
@@ -203,8 +208,7 @@ pub(crate) struct LoopCx {
     pub synth_label: String,
     /// The number of scopes open where the entry starts.
     pub depth: usize,
-    /// The narrowing state at each `break` that leaves a `switch`, folded into the scopes open
-    /// at the `switch` (`switch::case_bodies` joins them), or a loop that `continue_states` asks.
+    /// What is known at each `break` out of a `switch` (`case_bodies`) or a loop that is asked.
     pub break_states: Vec<locals::NarrowState>,
     /// What is known at each `continue` of the loop, where that is asked (`loop_facts`).
     pub continue_states: Option<Vec<locals::NarrowState>>,
@@ -357,6 +361,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The span of the callback arrow of a timer call (`setTimeout(() => …, ms)`) that is not
     /// `async`: it is checked as an async arrow (`expr/timer_task.rs`).
     pub void_task: Option<Span>,
+    /// The executor of the `new Promise` being checked, when what it throws adds to the errors
+    /// the promise rejects with (`expr/promise_new.rs`).
+    pub open_executor: Option<Span>,
     /// An arrow whose rest parameter is checked as an ordinary last parameter holding the
     /// packed arguments (`expr/rest_shapes.rs`).
     pub packed_rest: Option<Span>,
@@ -383,6 +390,16 @@ pub(crate) struct FnCx<'a, 'm> {
     /// How many remembered trials (`expr/trial_memo.rs`) are running, what each answered, and the
     /// types of the arrows checked inside them.
     pub memo_trials: u32,
+    /// The variables whose hidden one the assignment being checked sets (`expr/cast_null.rs`).
+    null_set: Vec<String>,
+    /// Has a variable of this function (or one it is in) a hidden one?
+    null_flags: bool,
+    /// The casts and names, by span, that give `undefined` for a `null` (`expr/cast_null.rs`).
+    null_ok: Vec<Span>,
+    /// The operand tested next is the left one of a `&&` whose value is used.
+    null_kept_by_and: bool,
+    /// The value being checked is not a cast's `null` (`expr/cast_null.rs`).
+    null_flag_read: bool,
     pub trial_answers: FxHashMap<(Span, TyId, Vec<NamedLocal>), Option<TyId>>,
     pub trial_closures: FxHashMap<(Span, Option<TyId>, Vec<NamedLocal>), TyId>,
     pub arrow_trials: FxHashMap<(Span, Vec<NamedLocal>), TyId>,
@@ -470,11 +487,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// A variable read that a null or truthiness test makes (`if (x)`, `x == null`): it reads
     /// the variable as it is, without the check `checked_narrowed_read` adds.
     pub raw_read: Option<Span>,
-    /// The variables that a check of a loop found to lose what was known before it, by the loop
-    /// (`loop_facts`).
+    /// By loop, the variables that lose in it what was known before it (`loop_facts`).
     pub widened_loops: rustc_hash::FxHashMap<Span, Vec<String>>,
-    /// The next loop entered records what is known at its `continue`s and `break`s
-    /// (`loop_facts`), left in `loop_exits` when it ends.
+    /// The next loop entered leaves what its `continue`s and `break`s know in `loop_exits`.
     pub asks_exits: bool,
     pub loop_exits: Option<loop_facts::LoopExits>,
     /// The optional chain being checked may give `undefined` for a view of a nothing in a slot
@@ -565,6 +580,8 @@ pub(crate) struct FnCx<'a, 'm> {
     pub forward: forward_trials::Trials,
     /// Locals declared from integer literals and their uses (`literal_locals`).
     pub literal: literal_locals::LiteralLocals,
+    /// The uses of an `any` that remembers a type (`any_fallback`).
+    pub any_uses: any_fallback::AnyUses,
     /// The span of the JSX element whose template may be its string (`expr/jsx/list_fold.rs`),
     /// and whether it was.
     pub jsx_list_fold: Option<Span>,
@@ -620,6 +637,7 @@ pub(crate) struct FnCx<'a, 'm> {
 
 impl<'a, 'm> FnCx<'a, 'm> {
     pub fn new(cx: &'a mut Ctx<'m>, module: usize, env: TyEnv, frame: Frame) -> Self {
+        let any_uses = any_fallback::AnyUses::of(cx, module);
         FnCx {
             cx,
             module,
@@ -671,6 +689,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             held_recheck: Vec::new(),
             callee_effects: None,
             void_task: None,
+            open_executor: None,
             packed_rest: None,
             rest_entry: None,
             wrap_entry: None,
@@ -680,6 +699,11 @@ impl<'a, 'm> FnCx<'a, 'm> {
             member_choices: FxHashMap::default(),
             dropped_promise: None,
             memo_trials: 0,
+            null_set: vec![],
+            null_flags: false,
+            null_ok: vec![],
+            null_kept_by_and: false,
+            null_flag_read: false,
             trial_answers: FxHashMap::default(),
             trial_closures: FxHashMap::default(),
             arrow_trials: FxHashMap::default(),
@@ -729,6 +753,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             field_retag: false,
             view_receiver: false,
             literal: Default::default(),
+            any_uses,
             jsx_list_fold: None,
             jsx_list_folded: false,
             jsx_list_trial: false,
