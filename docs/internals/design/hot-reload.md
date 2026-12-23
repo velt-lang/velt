@@ -125,6 +125,9 @@ state is never migrated: it is kept as it is, or started over (decision 2).
 **Stable function keys.** A function's key does not depend on compilation order: generic
 instances spell out their type arguments (`sum<i64>`), glue is keyed by its type's name, and
 closures are `<fn>::{closure#N}` (stable while the closures in a function keep their order).
+A type is spelled by what it is made of, never by a number a check gave it, and a larger part of it
+that is mentioned again is written once: `{ p: #0={ … }; q: #0 }` (velt_vir
+`lower/type_spelling.rs`).
 
 ### Phase 4: a warm front end
 

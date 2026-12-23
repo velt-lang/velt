@@ -256,6 +256,7 @@ mod tuple_view;
 mod type_kinds;
 #[cfg(test)]
 pub(crate) use type_kinds::keeps_queries;
+mod type_spelling;
 mod type_tests;
 mod types;
 mod undefined_array;

@@ -147,6 +147,7 @@ impl<'h> Cx<'h> {
             dyn_modes_memo: FxHashMap::default(),
             mutex_memo: FxHashMap::default(),
             anon: Default::default(),
+            spellings: Default::default(),
             generated_canon: None,
             cur_def: None,
             cur_mode: super::LkMode::Plain,
