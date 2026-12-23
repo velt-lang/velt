@@ -296,8 +296,9 @@ The library uses `symbol`, never a name it guesses; `name` is Velt's, for messag
 
 ### Helpers
 
-A helper needs no mark and is printed because a marked function calls it. A marked helper is also
-checked by itself, whether or not something calls it.
+A helper needs no mark and is printed because a marked function calls it. It may come from another
+module or package, of the same workspace or installed: packages are compiled from their source. A
+marked helper is also checked by itself, whether or not something calls it.
 
 A helper that takes a `T[]` names a variable of the module, too, so it is printed once for each
 buffer, or combination of buffers, it is called with. Each copy has a tag of its own:
@@ -350,7 +351,7 @@ written is refused as everywhere in Velt, and WebGPU refuses such a binding, too
   innermost loop, `return`, `switch` over whole numbers (a `case` that runs on into the next is an
   error), the operators, conversions with `as` between these types, and calls of functions that keep
   to the same rules, generic ones included.
-- `x.toBits()` and `f32.fromBits(n)`.
+- `Math` on `f32` (below), `**` on `f32`, `x.toBits()` and `f32.fromBits(n)`.
 - `let [a, b]: [u32, u32] = [n, 0]` is two variables; a tuple that is kept, passed or returned is an
   error.
 - Constants of the module that are a number, a `bool`, or an array of them written out
@@ -401,6 +402,59 @@ WGSL's order inside a statement is Velt's: the target of an assignment, then the
 arguments from the left. A call that writes to a buffer is still printed as a statement of its own,
 with what was read before it kept in a `let`, so the order doesn't depend on what a driver makes of
 the text.
+
+### `Math`
+
+A call of `Math` with `f32`s gives an `f32` ([#3375](https://github.com/velt-lang/velt/issues/3375))
+and prints as the graphics card's own function: `abs`, `sign`, `min`, `max`, `floor`, `ceil`,
+`trunc`, `sqrt`, `exp`, `log`, `log2`, `sin`, `cos`, `tan`, their inverses and hyperbolic forms, and
+`atan2`. Where there is one that means something else, or none, the text says what Velt means:
+
+| Velt | In the text |
+|---|---|
+| `Math.round(x)` | `floor(x)`, and 1 more from a half on. WGSL's `round` takes a half to the even number, and `floor(x + 0.5)` rounds its sum |
+| `Math.pow(x, 2.0)` | `x * x` |
+| `Math.pow(x, 3.0)` | `pow(abs(x), 3.0)` with the sign of `x`: WGSL's `pow` is for a base above 0 only |
+| `Math.pow(x, 0.5)`, a fraction written out | `pow(x, 0.5)`. For a base below 0, where Velt gives `NaN`, it may be any value |
+| `Math.pow(x, y)` | `pow(abs(x), y)`, with the sign where `y` is odd, and 1 where it is 0. For a base below 0 and a fraction, which is `NaN` in Velt, it gives the power of `abs(x)` |
+| `Math.hypot(x, y)` | `sqrt(x * x + y * y)`, which may overflow where Velt's doesn't |
+
+`cbrt`, `expm1`, `log1p`, `log10`, `random` and the functions on integers are errors. `min` and
+`max` may give either value where one is a `NaN`.
+
+**How exact they are.** This is what the [WGSL specification](https://www.w3.org/TR/WGSL/) promises
+at worst; a device may do better. One ULP is one step of the last digit.
+
+| | Error there |
+|---|---|
+| `floor`, `ceil`, `trunc`, `abs`, `sign`, `min`, `max` | none |
+| `+`, `-`, `*` | rounded up or down, where the processor takes the nearest |
+| `/` | 2.5 ULP |
+| `sqrt` | that of `1 / inverseSqrt(x)`: 2 ULP, then the division |
+| `exp` | `3 + 2 * abs(x)` ULP |
+| `log2` | 3 ULP; from 0.5 to 2 an absolute 2^-21 |
+| `pow` | that of `exp2(y * log2(x))`, which grows with the exponent |
+| `sin`, `cos` | an absolute 2^-11 (0.0005), **for `x` from -π to π only**; nothing is promised outside |
+
+So a test compares `sin` and `cos` with an absolute tolerance, and a program brings a large angle,
+such as a growing time, into that range first. `exp` and `pow` need a relative tolerance.
+
+**`fract`, `clamp` and `mix`** aren't in JavaScript's `Math`. As ordinary functions they print as
+arithmetic, which is how the specification defines WGSL's own, so those would be no more exact:
+
+```ts
+function fract(x: f32): f32 {
+  return x - Math.floor(x);
+}
+
+function clamp(x: f32, low: f32, high: f32): f32 {
+  return Math.min(Math.max(x, low), high);
+}
+
+function mix(a: f32, b: f32, t: f32): f32 {
+  return a * (1 - t) + b * t;
+}
+```
 
 ### Two more examples
 
@@ -557,10 +611,6 @@ it, and the check starts from the decorator's uses, so it does nothing there.
 - **`bool[]` as `array<u32>`.** Every upload would convert the array, unseen.
 
 ## Not yet implemented
-
-- **`Math` on `f32`** ([#3375](https://github.com/velt-lang/velt/issues/3375)): it prints as the
-  graphics card's own functions, and where one means something else (`pow` of a number below 0,
-  `round`) as what Velt means.
 
 These extend the design without changing it:
 
