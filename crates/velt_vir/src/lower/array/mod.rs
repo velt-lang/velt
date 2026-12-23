@@ -25,6 +25,7 @@
 //! rest), whose length is within the limit already, or build a literal.
 
 mod builtins;
+mod clear;
 mod ops;
 mod spread_param;
 mod zeroed;
