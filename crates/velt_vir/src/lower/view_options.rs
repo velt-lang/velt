@@ -212,7 +212,7 @@ impl FnLower<'_, '_> {
     /// The payload `p` (of type `pty`) read out of an option where it is `there`
     /// (`payload_there`); its nothing, where a narrowing assumed a value, becomes a view of
     /// `null`, so what follows sees `null`. One moved out (`taken`: of a variable; or an owned
-    /// temporary, `f()!`) is the result's own, as the view then is; the view for one read in place
+    /// temporary, `f()!`) takes the view as its own; the view for one read in place
     /// is owned by a slot of the frame's temporaries.
     pub(super) fn or_null_view(
         &mut self,
@@ -227,7 +227,8 @@ impl FnLower<'_, '_> {
         if self.dead() || !(self.view_option_payload(pty) || self.parts_hold_view(pty)) {
             return p;
         }
-        let owned = matches!(&p, Operand::Copy(at) if self.take_temp(at)) || taken;
+        let pending = matches!(&p, Operand::Copy(at) if self.take_temp(at));
+        let owned = pending || taken;
         let vt = self.cx.ty(pty);
         let out = Place::local(self.temp(vt));
         self.assign(out.clone(), Rvalue::Use(p));
@@ -256,7 +257,8 @@ impl FnLower<'_, '_> {
         }
         self.goto(join);
         self.switch_to(join);
-        if owned {
+        // What is moved out of a variable is nobody's yet: whoever consumes it takes it.
+        if pending {
             self.own_place(out.clone(), pty);
         }
         Operand::Copy(out)
