@@ -45,7 +45,7 @@ type IfaceCall = (usize, DefId, u32, Vec<TyId>, Vec<TyId>, Span);
 /// its calls of generic interface methods through a bound (the receiver's type, the interface,
 /// the slot, where).
 #[derive(Default)]
-struct Unit {
+pub(crate) struct Unit {
     convs: Vec<(TyId, Span)>,
     /// The conversions of a typed value through `any` (`v as X`, `a as A & B`): the value's
     /// type, the target and where the value is ([`instantiated_casts`]).
@@ -340,7 +340,7 @@ fn depth(cx: &mut Ctx, t: TyId, d: u32) -> u32 {
 
 /// The units of the program: each function, each module constant's initializer and each type's
 /// field initializers (keyed by the type, which `new` and literals instantiate).
-fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
+pub(crate) fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
     // In a check by units, std's code the program has (`lazy_std::walks`), and the classes of
     // the modules it loads (`lazy_std::defs_of`): the rest never runs for the program, as lazy
     // std doesn't load it, and reading a definition of std's unit decodes it.

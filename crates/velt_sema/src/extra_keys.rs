@@ -33,6 +33,9 @@ pub(crate) fn may_exceed(
     written: &[Option<String>],
     keyed: bool,
 ) -> bool {
+    if std::env::var_os("PLANA").is_some() {
+        return true;
+    }
     let sources = KeySources::live(cx, held, written, keyed);
     // A target known per instantiation may be a type without the keys.
     let generic = targets.types.iter().any(|&t| cx.has_type_params(t));
@@ -172,7 +175,11 @@ pub(crate) fn program_types(
     }
     let mut keep = |cx: &mut Ctx, t: TyId| may_keep(cx, t);
     let (targets, sources) = crate::any_iface_sites::conversions_and_keys(cx, &mut keep);
+    let any_all = targets.any;
     let mut out = targets_of(cx, targets);
+    if std::env::var_os("PLANA").is_some() {
+        plan_a(cx, &out, any_all, &sources);
+    }
     out.retain(|&d| sources.may_exceed(cx, d));
     if out.is_empty() {
         return Default::default();
@@ -276,4 +283,57 @@ fn this_use(cx: &Ctx, f: DefId, keepers: &[DefId]) -> ThisUse {
         n if n == v.fields.len() && v.fields.iter().all(kept) => ThisUse::KeptKeys,
         _ => ThisUse::Yes,
     }
+}
+
+fn plan_a(cx: &mut Ctx, targets: &[DefId], any_all: bool, sources: &KeySources) {
+    struct W<'c, 'a> {
+        cx: &'c Ctx<'a>,
+        out: Vec<(DefId, String)>,
+        anyw: usize,
+    }
+    impl visit_ref::Visit for W<'_, '_> {
+        fn expr(&mut self, e: &Expr) {
+            let place = match &e.kind {
+                E::Assign { place, .. } | E::CompoundAssign { place, .. } => place,
+                E::Call { callee: crate::hir::Callee::Intrinsic(crate::hir::Intrinsic::AnySet), .. } => {
+                    self.anyw += 1;
+                    return;
+                }
+                _ => return,
+            };
+            let mut p = &**place;
+            while let E::UnwrapSome(b, _) | E::UnwrapVariant { expr: b, .. } | E::Downcast(b) = &p.kind {
+                p = b;
+            }
+            if let E::Field { base, index, .. } = &p.kind {
+                if let TyKind::Adt(d, _) = self.cx.ty.kind(base.ty) {
+                    if let Some(f) = self.cx.adt(*d).and_then(|a| a.fields.get(*index as usize)) {
+                        self.out.push((*d, f.name.clone()));
+                    }
+                }
+            }
+        }
+    }
+    let units: Vec<DefId> = crate::any_iface_sites::collect(cx).into_iter().map(|u| u.0).collect();
+    let mut w = W { cx, out: vec![], anyw: 0 };
+    for d in units {
+        if crate::any_iface_sites::std_def(cx, d) {
+            continue;
+        }
+        if let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) {
+            visit_ref::block(&f.body.block, &mut w);
+        }
+    }
+    let kept = targets.iter().filter(|&&d| sources.may_exceed(cx, d)).count();
+    let mut lines = vec![];
+    for &d in targets {
+        let a = cx.adt(d).unwrap();
+        let direct: Vec<&String> = w.out.iter().filter(|x| x.0 == d).map(|x| &x.1).collect();
+        let any: Vec<&String> = a.fields.iter().map(|f| &f.name).filter(|n| sources.writes(n)).collect();
+        if !direct.is_empty() || !any.is_empty() {
+            lines.push(format!("PLANA-T {} fields={} kept={} direct={:?} any={:?}", a.fields.iter().map(|f| f.name.as_str()).take(6).collect::<Vec<_>>().join(","), a.fields.len(), sources.may_exceed(cx, d), direct, any));
+        }
+    }
+    eprintln!("PLANA targets={} all={} kept={} open={} anysets={} join={}", targets.len(), any_all, kept, sources.writes("\0none"), w.anyw, lines.len());
+    for l in lines { eprintln!("{l}"); }
 }

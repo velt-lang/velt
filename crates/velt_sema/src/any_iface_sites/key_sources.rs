@@ -91,6 +91,10 @@ impl KeySources {
         self.open || !self.written.is_empty() || !self.shapes.is_empty()
     }
 
+    pub(crate) fn writes(&self, name: &str) -> bool {
+        self.written.contains(name)
+    }
+
     fn write(&mut self, written: &[Option<String>]) {
         for k in written {
             match k {
