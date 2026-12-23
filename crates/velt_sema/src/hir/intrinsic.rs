@@ -55,6 +55,9 @@ pub enum Intrinsic {
     ArrayRemove,
     /// `(xs (modified), len: usize)` drop elements past `len`
     ArrayTruncate,
+    /// std only: `(a: A[] (modified), b: B[] (modified))` both arrays emptied, then the elements
+    /// dropped: a `[Symbol.dispose]` run by a drop finds neither of them (`Map`'s keys and values).
+    ArrayClearPair,
     /// std only: `(dst (modified), d: usize, src: borrow T[], s: usize, n: usize)` — the bits of
     /// `src[s..s + n)` written to `dst[d..d + n)` (both bounds-checked, different arrays): nothing
     /// dropped or shared, `src` keeps stale copies. A raw move for algorithms keeping each element
@@ -185,6 +188,9 @@ pub enum Intrinsic {
     /// does a `T` own anything dropping it releases (strings, arrays, objects, closures with a heap
     /// environment)? If not, a bit copy is an independent value. The value is not evaluated.
     NeedsDrop,
+    /// std only: `dropMayDispose<T>(value: borrow T) -> bool`, a constant: may dropping a `T` run a
+    /// `[Symbol.dispose]` of the program's? The value is not evaluated.
+    DropMayDispose,
     /// std only (std/lang/intrinsics/task.velt): `moduleStateUsed() -> bool`, a constant: has the
     /// program module state (`Program::module_state`) or functions that may have properties through
     /// `any`, so its tasks may take the module lock (rt_abi.md "Module state")? velt/net's
@@ -644,7 +650,8 @@ pub enum Intrinsic {
     /// `(x: borrow any) -> T | undefined` (`Expr::ty`, an option of the function type `T`), made by
     /// sema only: the function `x` holds (a new reference to it) when it is of exactly type `T`,
     /// else `undefined`. A conversion of an `any` to a function type gives that function itself,
-    /// and otherwise a closure calling it through `any`. Additive (#379).
+    /// and otherwise a closure calling it through `any`. Of a struct type: a copy of it. Additive
+    /// (#379).
     AnyToExact,
     /// `(x: borrow any) -> string`: JavaScript's `typeof x`.
     AnyTypeof,

@@ -104,6 +104,7 @@ impl FnCx<'_, '_> {
     }
 
     pub fn stmt(&mut self, s: &ast::Stmt, out: &mut Vec<hir::Stmt>) {
+        let _here = velt_common::ice::at(s.span);
         // `super(args)` only where it runs exactly once on every path (`ctor::super_sites`): a
         // statement of the constructor's body itself, or one per branch of an `if` / `else`;
         // never in a loop, `try` or a branch the other path skips.
@@ -643,6 +644,7 @@ impl FnCx<'_, '_> {
         self.note_trusted_local(local, ann, init.as_ref());
         self.note_this_alias((local, name.span), kind, v.ty.as_ref(), init.as_ref());
         self.note_marks(local, v.ty.as_ref(), v.init.as_ref());
+        self.note_guard_const(local, kind, v);
         if let (None, Some(e), Some(h)) = (&v.ty, &v.init, &init) {
             self.note_readonly_init(local, e, h);
         }

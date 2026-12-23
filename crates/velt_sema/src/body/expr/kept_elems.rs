@@ -199,6 +199,22 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// The literal type of the plain literal `e` under an `as const`, `"b"` of `{ t: "b" as const }`
+    /// or of `{ t: "b" } as const`, where the program needs it (`crate::body::kept_literals`); else
+    /// `None`, and the literal is noted as one that could have it.
+    pub(crate) fn kept_literal(&mut self, e: &ast::Expr) -> Option<TyId> {
+        let e = strip_parens(e);
+        if !super::widening_consts::plain_lit(e) {
+            return None;
+        }
+        let v = self.cx.lit_value_of(&literal_of(e)?, e.span)?;
+        if self.cx.keeps_literals(e.span) {
+            return Some(self.cx.lit_type(v));
+        }
+        self.cx.note_kept_candidate(e.span, vec![v]);
+        None
+    }
+
     /// The union of the literal types `tys`.
     pub(super) fn join_kept(&mut self, tys: &[TyId], span: Span) -> TyId {
         match tys {

@@ -40,9 +40,12 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/any_literal_chain.velt",
         Kind::Vir("_Ganyget_116_7b_20next_3a_20dyn_20std_2fprelude_2fdynamic_3a_3aany_3b_20step_3a_20fn_28_29_20_3d_3e_20f64_20throws_20never_20_7d"),
     ),
+    // Functions held as `any` become a type whose method returns a promise: with variables, that
+    // promise may reject with anything, without them with nothing, so the layouts come in another
+    // order (#2602; the output is the same).
     (
         "golden/lang/any_method_named_record.velt",
-        Kind::Vir("fn wrapper env"),
+        Kind::Vir("Result<void, dyn std/prelude/dynamic::any>::Ok"),
     ),
     (
         "golden/lang/ctor_value_identity.velt",
@@ -117,25 +120,18 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/generator_default_typed_value.velt",
         Kind::Rounds,
     ),
-    // The handler defines no `has` trap: with variables, the function type of std's
-    // `has?: (…) => boolean`, written without `throws`, throws `never`; the set found without
-    // them holds `any`, as the sets of the traps the handler defines do, so the layout of the
-    // handler's `Option` of that function type and the names of its glue differ (the output is
-    // the same).
+    // Record operations of a proxy with a `get` trap that throws an `Error` and an `ownKeys` trap
+    // that throws a `TypeError`, in functions stored as types written without `throws`, which take
+    // the errors (#5474): with variables a type holds those of its own functions, `Error`; the set
+    // found without them holds the `TypeError` of another's too (the output is the same, and a
+    // `catch` around a call takes either).
     (
-        "golden/lang/proxy_array_method_errors_caught.velt",
-        Kind::Vir("option"),
+        "golden/lang/proxy_record_throws_nowhere.velt",
+        Kind::Vir("main::{closure#9} env"),
     ),
     (
         "golden/std/bigint_errors.velt",
         Kind::Vir("Error | RangeError | PanicError::Error"),
-    ),
-    // The comparators passed as values (#4483): with variables, the function type
-    // `(a: Item, b: Item) => number` written without `throws` holds the `SigxError` the typed
-    // proxy's `get` trap throws, which the set found without them misses (the output is the same).
-    (
-        "golden/lang/proxy_typed_field_fallback_shapes.velt",
-        Kind::Vir(" (Item, Item) => f64 throws SigxError }"),
     ),
     // A generic function type whose result is a `Promise<T>` written without `throws` (#4785):
     // its promise site is a method's result, which has no variable (`throws::promise_vars`).
@@ -187,6 +183,22 @@ const KNOWN: &[(&str, Kind)] = &[
     // closure throws is solved in one more check (#2602). One round however many such callbacks
     // there are (4 against 3 with 1, 5, 20 and 40 of them). The VIR is the same.
     ("golden/lang/any_callback_params.velt", Kind::Rounds),
+    // An `async` closure held as `any` becomes an overload set of signatures that return promises:
+    // with variables these may reject with anything, without them with nothing (#2602, as
+    // `any_method_named_record.velt`; the output is the same).
+    (
+        "golden/lang/overload_set_casts_async.velt",
+        Kind::Vir(
+            "Result<Promise<f64, dyn std/prelude/dynamic::any>, dyn std/prelude/dynamic::any>::Ok",
+        ),
+    ),
+    // `down`, a module constant holding an arrow, and the function `up` call each other: a check
+    // without variables reports that `down` depends on itself. With variables it builds, and
+    // prints what Node does (#2602).
+    (
+        "golden/lang/pattern_names_loop.velt",
+        Kind::Builds(true),
+    ),
 ];
 
 /// Where the VIR starts in what [`vir`] returns for a program that builds.

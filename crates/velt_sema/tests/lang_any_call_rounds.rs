@@ -76,6 +76,19 @@ fn flagged_in_one_round_when_converted_first() {
     let (n, p) = checked(&unconverted);
     assert_eq!((n, p.any_calls_throw), (1, false));
     assert_eq!(dynamic_sorts(&p), Vec::<String>::new());
+    // A clause of a string takes the string the `any` holds (velt_vir `any_error_into`): the
+    // flag stays.
+    let clause = "const f: any = check;\nfunction via(x: number): number throws string {\n  if (x > 9) throw \"big\";\n  return f(x) as number;\n}\nconsole.log(via(1));\n";
+    assert_eq!(rounds(clause), (1, true));
+    // A generator held as an `Iterator` can't throw an `any`: checked without the flag, then with
+    // it but for the generator (`throws::any_call_fns`).
+    let held = "const f: any = check;\nfunction* g(): Generator<number> {\n  yield f(1) as number;\n}\nconst it: Iterator<number> = g();\nconsole.log(it.next().value);\n";
+    assert_eq!(rounds(held), (3, true));
+    // A program with an error of its own is not checked more often.
+    let wrong = "const f: any = check;\nf(1);\nconst n: number = \"a\";\n";
+    let before = velt_sema::check_rounds();
+    common::programs::err_src(&format!("{THROWER}{wrong}"));
+    assert_eq!(velt_sema::check_rounds() - before, 2);
     // Generic methods called through `any`, one that throws next to one that takes an `async`
     // callback: the callback types whose throws aren't known yet are one type, whose one
     // conversion settles all of them at once, not one in each round.
