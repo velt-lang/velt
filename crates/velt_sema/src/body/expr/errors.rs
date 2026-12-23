@@ -54,7 +54,13 @@ impl FnCx<'_, '_> {
         if catch.is_some() {
             self.open_try_kept(outer, before.clone());
         }
+        let try_off = self.f.any_try_off;
+        if catch.is_some() {
+            let off = &self.cx.fn_sites.seeds.any_calls_off_in;
+            self.f.any_try_off = off.contains(&body.span);
+        }
         let b = self.block(body);
+        self.f.any_try_off = try_off;
         if catch.is_some() {
             self.close_try_kept();
         }
@@ -153,6 +159,11 @@ impl FnCx<'_, '_> {
                 let l = self.declare_local(n, ety, LocalKind::Const);
                 if only_rethrown(blk, &n.name) {
                     self.f.caught.push((l, srcs));
+                }
+                if self.cx.any_type() == Some(ety)
+                    && (self.cx.any_calls_flagged() || self.cx.fn_sites.any_now.live)
+                {
+                    self.f.any_caught.push(l);
                 }
                 Some(l)
             }

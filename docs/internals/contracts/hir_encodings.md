@@ -710,7 +710,8 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
     returns / throws and the match is exhaustive). Case values are `Lit` patterns (inside `Some`
     on `T | null`, `None` for `case null`), `Variant { args: [Wildcard] }` (or `[]` for enums)
     for discriminants / `typeof` tags / literal members / enum members, and `Binding` + guard
-    `binding == value` for other expressions;
+    `binding == value` for other expressions, and for every case of an `any` or `unknown`
+    (`AnyStrictEq`);
   - or, when a non-empty body falls through into another, `let <case>: i64 = match (x) { case_i
     => i, _ => default index or n }` followed by `if (<case> <= i) { body_i }` per case (the last
     body unconditionally when the switch is exhaustive);
@@ -1909,7 +1910,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   slots then return 4 (the function threw; `*out` holds its error boxed as an `any`), which a
   call in a user function throws as `throw` does and any other caller reports as uncaught. In
   another program the slots run a throwing function so that its error ends the process with
-  Node's `Uncaught …` report. The `AnyCall` slot of a string, an array, a number
+  Node's `Uncaught …` report. These errors are never a compile error: an `any` leaving for an error type
+  without one goes on as the value of that type it holds, else as uncaught (`any_error_into`), and
+  a program whose check with them has errors is checked without them, then with them off only in
+  the functions and `try` bodies the errors come from (`throws/any_call_fns.rs`, #5681). The `AnyCall` slot of a string, an array, a number
   or a boolean dispatches by name to the hook `anyStr_<name>(s, args)`,
   `anyArr_<name><T>(a, args)`, `anyNum_<name>(n, args)` and `anyBool_<name>(b, args)`
   (std/lang/hooks/any_methods.velt; the arguments packed into an `any[]`, the result an `any`),
