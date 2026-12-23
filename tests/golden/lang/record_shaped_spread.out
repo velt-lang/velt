@@ -1,0 +1,51 @@
+p {"a":1,"b":"changed","c":false,"children":["x",1],"key":"k1"} a,b,c,children,key a,b,c,children,key 5 true
+q {"a":10,"b":"row","c":false,"children":["x",1],"key":"k1"} a,b,c,children,key a,b,c,children,key 5 true
+deleted b {"a":2,"c":true,"children":["x",2],"key":"k2"} a,c,children,key a,c,children,key 4 false
+deleted again {"a":2,"c":true,"children":["x",2],"key":"k2"} a,c,children,key a,c,children,key 4 false
+re-added b {"a":2,"c":true,"children":["x",2],"key":"k2","b":"back"} a,c,children,key,b a,c,children,key,b 5 true
+spread of deleted {"b":"row","c":false,"children":["x",3],"key":"k3"} b,c,children,key b,c,children,key 4 true
+re-added a in copy {"b":"row","c":false,"children":["x",3],"key":"k3","a":1} b,c,children,key,a b,c,children,key,a 5 true
+source after {"b":"row","c":false,"children":["x",3],"key":"k3"} b,c,children,key b,c,children,key 4 true
+spread and keys {"a":4,"b":"over","c":true,"children":["x",4],"key":"k4","extra":1} a,b,c,children,key,extra a,b,c,children,key,extra 6 true
+into non-empty {"first":0,"a":4,"b":"row","c":true,"children":["x",4],"key":"k4"} first,a,b,c,children,key first,a,b,c,children,key 6 true
+split x,5 k5
+component {"a":5,"b":"row","c":false} a,b,c a,b,c 3 true
+split undefined k6
+component without children {"a":6,"b":"row","c":true} a,b,c a,b,c 3 true
+three deep {"a":7,"b":"row","c":false,"children":["x",7],"key":"k7"} a,b,c,children,key a,b,c,children,key 5 true
+rest of rest 8 true
+r2 {"b":"row","children":["x",8],"key":"k8"} b,children,key b,children,key 3 true
+loop 0 {"a":0,"b":"row","c":true} a,b,c a,b,c 3 true
+loop 100 {"a":100,"b":"row","c":true} a,b,c a,b,c 3 true
+loop 200 {"a":200,"b":"row","c":true} a,b,c a,b,c 3 true
+total 44850
+all deleted {}   0 false
+then a new key {"z":1} z z 1 false
+peek deleted a,c,children,key a=11 c=false children=x,11 key=k11 false undefined
+peek re-added a,c,children,key,b a=11 c=false children=x,11 key=k11 b=again true again
+peek copy c,children,key,b c=false children=x,11 key=k11 b=again true again
+peek copy re-added c,children,key,b,a c=written children=x,11 key=k11 b=again a=a again true again
+peek source a,c,children,key,b a=11 c=false children=x,11 key=k11 b=again true again
+peek rest a,b,c,key a=12 b=row c=true key=k12 true row
+peek rest re-added a,b,c,key,children a=12 b=row c=true key=k12 children=1 true row
+shown after {"a":12,"b":"row","c":true,"key":"k12","children":1} a,b,c,key,children a,b,c,key,children 5 true
+two spreads a,b,children,key,c,extra a=13 b=row children=x,14 key=k14 c=true extra=e true row
+two spreads shown {"a":13,"b":"row","children":["x",14],"key":"k14","c":true,"extra":"e"} a,b,children,key,c,extra a,b,children,key,c,extra 6 true
+walk while unshaped b,c,children,key 8
+copies of own shapes c,children c=true children=x,16 false undefined
+and their copy children,key children=x,16 key=k16 false undefined
+and the source b,c,children,key b=row c=true children=x,16 key=k16 true row
+appended a,b,c,children,key,x,y a=17 b=row c=false children=x,17 key=k17 x=x1 y=y1 true row
+heap key a,b,c,children,key,x,y,heap_key_built_at_run_time a=17 b=row c=false children=x,17 key=k17 x=x1 y=y1 heap_key_built_at_run_time=2 true row
+26
+re-added after append a,c,children,key,extra,b a=18 c=true children=x,18 key=k18 extra=3 b=again true again
+spread of appended a,c,children,key,extra,b,more a=18 c=true children=x,18 key=k18 extra=3 b=again more=4 true again
+source of spread a,c,children,key,extra,b a=18 c=true children=x,18 key=k18 extra=3 b=again true again
+digit key a,b,c,children,key,9lives a=19 b=row c=false children=x,19 key=k19 9lives=9 true row
+index key 7,a,b,c,children,key 7=7 a=22 b=row c=true children=x,22 key=k22 true row
+eight keys a,b,c,children,key,f,g,h a=20 b=row c=true children=x,20 key=k20 f=1 g=2 h=3 true row
+nine keys a,b,c,children,key,f,g,h,i a=20 b=row c=true children=x,20 key=k20 f=1 g=2 h=3 i=4 true row
+walk while appending a,b,c,children,key a,b,c,children,key,added
+appended shown {"a":18,"c":true,"children":["x",18],"key":"k18","extra":3,"b":"again"} a,c,children,key,extra,b a,c,children,key,extra,b 6 true
+deleted in a loop {"b":"row"} b b 1 true
+{ b: 'row' }
