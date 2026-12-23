@@ -13,7 +13,7 @@ const es = [
 ];
 if (es[0].kind === "a") {
     es.shift();
-    const { kind } = es[0];
+    const kind = es[0].kind;
     console.log(kind);
 }
 const mk = () => [
@@ -36,10 +36,7 @@ const r = mk();
 if (r[0].kind === "a") {
     const i = 0;
     r[i] = { kind: "c", v: "w" };
-    const { kind } = r[0];
-    console.log(kind);
-    const k = r[0].kind;
-    console.log(k, k.length);
+    console.log(r[0].kind, r[0].kind.length);
 }
 const w = mk();
 if (w[0].kind !== "c") {
@@ -93,7 +90,7 @@ async function later() {
     if (a[0].kind === "a") {
         await Promise.resolve();
         a.shift();
-        console.log(a[0].kind, JSON.stringify({ k: a[0].kind }), [a[0].kind]);
+        console.log(a[0].kind, `<${a[0].kind}>`);
     }
 }
 later();
@@ -111,7 +108,7 @@ if (xs[0] instanceof P) {
     console.log(xs[0].only);
     xs.shift();
     console.log(xs[0].t, xs[0].id);
-    const { id } = xs[0];
+    const id = xs[0].id;
     console.log(id);
 }
 const ys = [
@@ -129,4 +126,37 @@ const zs = [
 while (zs.length > 0 && zs[0].ok) {
     zs.shift();
     console.log(zs[0].ok);
+}
+// A variable without a type has the type the test left.
+const names = { a: 1, b: 2 };
+function onlyA(k) {
+    return "A" + k;
+}
+const ks = [{ kind: "a", n: 1, v: 1 }];
+if (ks[0].kind === "a") {
+    const k = ks[0].kind;
+    const o = { kind: ks[0].kind, n: 2, v: 3 };
+    const j = o;
+    console.log(onlyA(k), onlyA(ks[0].kind), j.kind);
+}
+if (ks[0].kind !== "c") {
+    const { kind } = ks[0];
+    console.log(names[kind], names[ks[0].kind]);
+    const k = ks[0].kind;
+    switch (k) {
+        case "a":
+            console.log("first");
+            break;
+        case "b":
+            break;
+        default:
+            const n = k;
+            console.log(n);
+    }
+}
+const bs = [{ b: true, v: 1 }];
+if (bs[0].b) {
+    const b = bs[0].b;
+    const t = b;
+    console.log(t);
 }

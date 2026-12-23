@@ -507,8 +507,8 @@ impl FnCx<'_, '_> {
     }
 
     /// The union that field path `e` is declared as, when a test narrowed it to some of the
-    /// members, and whether the path has an element on it (`xs[0]`, `r[k]`).
-    pub(super) fn narrowed_union_path(&mut self, e: &ast::Expr) -> Option<(TyId, bool)> {
+    /// members.
+    pub(super) fn narrowed_union_path(&mut self, e: &ast::Expr) -> Option<TyId> {
         let path = matches!(
             e.kind,
             ast::ExprKind::Member { .. } | ast::ExprKind::Index { .. }
@@ -518,8 +518,7 @@ impl FnCx<'_, '_> {
         let left = self.allowed_members(token)?;
         let (_, nullable, u, _) = self.field_with_members(e)?;
         let all = self.cx.union_members(u)?.len();
-        let element = (path.iter()).any(|p| p.starts_with('\0') || p.parse::<usize>().is_ok());
-        (!nullable && left.len() < all).then_some((u, element))
+        (!nullable && left.len() < all).then_some(u)
     }
 
     /// `Array.isArray(e)` on a field path (`Array.isArray(g.codec) ? g.codec.slice() : []`).
