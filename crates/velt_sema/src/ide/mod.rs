@@ -133,8 +133,8 @@ fn analyze(
     let modules = overloaded.as_ref().map_or(modules, |o| &o.modules[..]);
     let closures = crate::nested_closures::rewrite(modules);
     let modules = closures.as_ref().map_or(modules, |c| &c.modules[..]);
-    // The array literals found too narrow (`crate::kept_literals`).
-    let widened = std::cell::RefCell::new(vec![]);
+    // The array literals that keep their literal types (`crate::kept_literals`).
+    let kept = std::cell::RefCell::new(vec![]);
     let new_cx = |held_borrows: bool, seeds: &crate::throws::FnTypeSeeds, last: bool| {
         let mut cx = crate::ctx::Ctx::new(modules, root.min(modules.len().saturating_sub(1)));
         cx.fn_sites = crate::throws::FnSites::new(seeds.clone(), last);
@@ -159,7 +159,7 @@ fn analyze(
             cx.kept_nested = c.kept.clone();
             cx.set_closure_groups(&c.groups);
         }
-        crate::kept_literals::assume(&mut cx, &widened.borrow());
+        crate::kept_literals::assume(&mut cx, &kept.borrow());
         cx.ide = Some(Box::default());
         if !modules.is_empty() {
             crate::analyze_bodies(&mut cx);
@@ -180,6 +180,7 @@ fn analyze(
     }
     // As in `crate::check_with`: borrowing in held closures never rejects a program.
     let (mut rounds, mut retried) = (0, false);
+    let mut before_kept: Option<(crate::ctx::Ctx, bool)> = None;
     loop {
         if let Some(grown) = cx.fn_sites.grown() {
             rounds += 1;
@@ -188,13 +189,24 @@ fn analyze(
         } else if !retried && crate::retry_sharing(&cx) {
             retried = true;
             cx = new_cx(false, &seeds, rounds == crate::FN_SITE_ROUNDS);
-        } else if crate::kept_literals::grown(&mut cx, &mut widened.borrow_mut()) {
-            cx = new_cx(!retried, &seeds, rounds == crate::FN_SITE_ROUNDS);
         } else if let Some(s) = cx.without_any_calls().or_else(|| cx.without_proxy_fields()) {
             (seeds, rounds, retried) = (s, 0, false);
             cx = new_cx(true, &seeds, false);
         } else {
-            break;
+            let errors = crate::error_count(&cx) > 0;
+            if let Some((c, r)) = before_kept.take() {
+                // With kept literal types it has other errors: the check without them.
+                if errors && !crate::kept_literals::only_fewer(&c.diags, &cx.diags) {
+                    (cx, retried) = (c, r);
+                }
+                break;
+            }
+            let Some(k) = (errors.then(|| crate::kept_literals::narrow(&mut cx))).flatten() else {
+                break;
+            };
+            *kept.borrow_mut() = k;
+            let c = new_cx(!retried, &seeds, rounds == crate::FN_SITE_ROUNDS);
+            before_kept = Some((std::mem::replace(&mut cx, c), retried));
         }
     }
     let refused = crate::script_locals::refused(&cx, root);

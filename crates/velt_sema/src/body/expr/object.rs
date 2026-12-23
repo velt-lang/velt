@@ -74,13 +74,7 @@ impl FnCx<'_, '_> {
             .iter()
             .any(|e| matches!(e.kind, ast::ExprKind::Spread(_)))
         {
-            let reported = self.cx.diags.len();
-            let h = self.spread_array(elems, exp_elem, span);
-            if let Some(e) = exp_elem.filter(|_| self.cx.diags.len() > reported) {
-                let row = self.cx.ty.array(e);
-                self.note_kept_row(row);
-            }
-            return h;
+            return self.spread_array(elems, exp_elem, span);
         }
         if elems.is_empty() {
             // Nothing says what it holds (`JSON.stringify([])`, `[].length`): `never[]`, as in TS.
@@ -95,12 +89,9 @@ impl FnCx<'_, '_> {
                 if let Some(t) = self.all_nothings_ty(elems) {
                     return self.nothings_array(elems, t, span);
                 }
-                // `["ltr" as const, "rtl" as const]` is a `("ltr" | "rtl")[]` (`kept_elems`).
-                let partial = raw_elem.is_some_and(|r| self.cx.union_members(r).is_some());
-                if first_hint.is_none() && !partial {
-                    if let Some(t) = self.kept_elems(elems, &mut out, span) {
-                        return self.kept_array(elems, out, t, span);
-                    }
+                // `["ltr" as const, "rtl" as const]` as a `("ltr" | "rtl")[]` (`kept_elems`).
+                if let Some(t) = self.kept_elems(elems, &mut out, span) {
+                    return self.kept_array(elems, out, t, span);
                 }
                 let first = first_typed_elem(elems);
                 // A literal that the expected element type still being inferred has as a member
@@ -166,8 +157,8 @@ impl FnCx<'_, '_> {
         // code), none of which a literal has. The editor's analysis takes the general path.
         let literals = matches!(self.cx.ty.kind(elem), TyKind::Int(_) | TyKind::Float(_))
             && !self.cx.recording();
+        self.note_kept_expected(elems, elem, span);
         let mut hs = vec![];
-        let reported = self.cx.diags.len();
         for (i, e) in elems.iter().enumerate() {
             let h = match out[i].take() {
                 Some(h) => self.coerce(h, elem),
@@ -185,9 +176,6 @@ impl FnCx<'_, '_> {
             hs.push(h);
         }
         let ty = self.cx.ty.array(elem);
-        if self.cx.diags.len() > reported {
-            self.note_kept_row(ty);
-        }
         self.mk(H::ArrayLit(hs), ty, span)
     }
 

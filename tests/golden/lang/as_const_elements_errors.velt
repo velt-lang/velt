@@ -1,0 +1,12 @@
+// Another error is reported by itself, without those that literal types solve (#5562).
+type Dir = "ltr" | "rtl";
+
+function run(d: Dir): string {
+  return d;
+}
+
+for (const d of ["ltr" as const, "rtl" as const]) {
+  console.log(run(d));
+}
+const n: number = "text";
+console.log(n);

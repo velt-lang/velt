@@ -71,7 +71,7 @@ impl FnCx<'_, '_> {
                 let probe = v.clone();
                 self.trial_with(|lw| {
                     let h = lw.share_if_place(probe);
-                    lw.coerce_read(h, any).ty
+                    lw.coerce(h, any).ty
                 })
                 .is_some()
             });
@@ -224,7 +224,7 @@ impl FnCx<'_, '_> {
             }
             false => {
                 let h = self.share_if_place(h);
-                let h = self.coerce_read(h, any);
+                let h = self.coerce(h, any);
                 hooks::console_formats_any(ty::Any::of(h)).emit(self, bool_, span)
             }
         };
@@ -233,7 +233,7 @@ impl FnCx<'_, '_> {
             true => self.widen_value(h),
             false => {
                 let h = self.share_if_place(h);
-                let h = self.coerce_read(h, any);
+                let h = self.coerce(h, any);
                 hooks::console_format_string(ty::Any::of(h)).emit(self, str_, span)
             }
         };
@@ -280,7 +280,7 @@ impl FnCx<'_, '_> {
             let v = self.held_value(h);
             scalars &= self.is_scalar(v.ty);
             let v = self.share_if_place(v);
-            list.push(self.coerce_read(v, any));
+            list.push(self.coerce(v, any));
         }
         let list_ty = self.cx.ty.array(any);
         let list = self.mk(H::ArrayLit(list), list_ty, span);

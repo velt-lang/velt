@@ -1,5 +1,5 @@
-// An array literal of literal types that becomes an `any` or `unknown` takes any value, as in
-// TypeScript (#5562); one that is only printed keeps its literal types.
+// An array literal of literal types that becomes an `any` or `unknown`, seen or not where it is
+// written, takes any value, as in TypeScript (#5562).
 type Dir = "ltr" | "rtl";
 
 interface V {
@@ -87,3 +87,36 @@ const bb = [v.kind];
 add(aa);
 const bd: Dir = bb[0];
 console.log(aa, bd);
+
+// made `any` where the literal is not seen
+function keep<T>(x: T): any {
+  return x;
+}
+
+const q = keep([v.kind]);
+q.push("g");
+console.log(q);
+const wrapped = keep({ xs: [v.kind] });
+wrapped.xs.push("h");
+console.log(wrapped);
+
+class Maker {
+  g() {
+    return [v.kind, v.kind];
+  }
+}
+
+const mk: any = new Maker();
+const mg = mk.g();
+mg.push("zz");
+console.log(mg);
+
+function give<T>(x: T, f: (y: any) => void): void {
+  f(x);
+}
+
+const given = [v.kind];
+give(given, (y) => {
+  y.push("i");
+});
+console.log(given);

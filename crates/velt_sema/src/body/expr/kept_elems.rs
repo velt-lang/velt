@@ -1,8 +1,9 @@
 //! The element type of an array literal with no type from context whose elements all have
-//! literal types that TypeScript does not widen (#5562, `crate::kept_literals`): their union.
-//! `"x" as const` is such an element, and so is a value whose declared type is a literal type or
-//! a union of them (`[v.kind]`). One plain literal (`"x"`), or a `const` declared from one
-//! (`widening_consts`), widens the whole array: `["ltr" as const, "rtl"]` is a `string[]`.
+//! literal types that TypeScript does not widen (#5562, `crate::kept_literals`): their union,
+//! where the program needs it. `"x" as const` is such an element, and so is a value whose
+//! declared type is a literal type or a union of them (`[v.kind]`). One plain literal (`"x"`),
+//! or a `const` declared from one (`widening_consts`), widens the whole array: `["ltr" as
+//! const, "rtl"]` is a `string[]`.
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -12,7 +13,6 @@ use super::object_builtins::strip_parens;
 use crate::body::narrow::{literal_of, nothing_word};
 use crate::body::{FnCx, Want};
 use crate::hir::{self, TyId};
-use crate::kept_literals::Held;
 
 impl FnCx<'_, '_> {
     /// The element type of array literal `elems` at `span` when all its elements keep their
@@ -24,8 +24,7 @@ impl FnCx<'_, '_> {
         out: &mut [Option<hir::Expr>],
         span: Span,
     ) -> Option<TyId> {
-        let may = |e: &ast::Expr| nothing_word(e).is_some() || may_keep(e);
-        if !elems.iter().all(may) || self.cx.kept_literals_widened(span) {
+        if !self.cx.keeps_literals(span) {
             return None;
         }
         let mut tys: Vec<TyId> = vec![];
@@ -44,7 +43,6 @@ impl FnCx<'_, '_> {
         }
         tys.extend(self.cx.kept_literals_with(span));
         let u = self.join_kept(&tys, span);
-        self.cx.note_kept_literals(span, u);
         Some(self.with_literal_nothings(elems, u))
     }
 
@@ -122,9 +120,9 @@ impl FnCx<'_, '_> {
             let ast::ExprKind::Array(xs) = &strip_parens(e).kind else {
                 return None;
             };
-            rows.push((strip_parens(e).span, xs, self.cx.ty.array_elem(t)?));
+            rows.push((xs, self.cx.ty.array_elem(t)?));
         }
-        let parts: Vec<TyId> = rows.iter().map(|r| r.2).collect();
+        let parts: Vec<TyId> = rows.iter().map(|r| r.1).collect();
         let wide = self.cx.widened(*parts.first()?);
         let literals = parts.iter().all(|&p| self.cx.widened(p) == wide);
         if literals && parts.contains(&wide) {
@@ -132,29 +130,72 @@ impl FnCx<'_, '_> {
             return Some(self.cx.ty.array(wide));
         }
         let elem = if literals {
-            let u = self.join_kept(&parts, span);
-            for (at, ..) in &rows {
-                self.cx.note_kept_literals(*at, u);
-            }
-            u
+            self.join_kept(&parts, span)
         } else {
-            let inner: Vec<ast::Expr> = rows.iter().flat_map(|r| r.1.iter().cloned()).collect();
+            let inner: Vec<ast::Expr> = rows.iter().flat_map(|r| r.0.iter().cloned()).collect();
             let tys: Vec<TyId> = (rows.iter())
-                .flat_map(|r| std::iter::repeat_n(r.2, r.1.len()))
+                .flat_map(|r| std::iter::repeat_n(r.1, r.0.len()))
                 .collect();
             self.join_kept_rows(&inner, &tys, span)?
         };
         Some(self.cx.ty.array(elem))
     }
 
-    /// An element of an array literal expected to be a `row` does not convert to its element
-    /// type: `row` may be the type of another literal (`c ? [v.kind] : ["none"]`), which then
-    /// is too narrow.
-    pub(super) fn note_kept_row(&mut self, row: TyId) {
-        let wide = (self.cx.ty.array_elem(row)).map(|e| self.cx.widened(e));
-        if let Some(w) = wide {
-            let found = self.cx.ty.array(w);
-            self.cx.note_kept_mismatch(row, found, None);
+    /// The literals that the elements of an array literal could keep so far (`None`: one of them
+    /// keeps none), with those of the next, `e` checked as a `ty`.
+    pub(super) fn kept_beside(
+        &mut self,
+        kept: Option<Vec<hir::LitValue>>,
+        e: &ast::Expr,
+        ty: TyId,
+    ) -> Option<Vec<hir::LitValue>> {
+        let mut kept = kept?;
+        if nothing_word(e).is_none() {
+            let more = may_keep(e).then(|| self.kept_values(e, ty));
+            kept.extend(more.flatten()?);
+        }
+        Some(kept)
+    }
+
+    /// Notes the array literal at `span` if its elements could keep literal types
+    /// ([`Self::kept_beside`], `crate::kept_literals`).
+    pub(super) fn note_kept(&mut self, kept: Option<Vec<hir::LitValue>>, span: Span) {
+        if let Some(ls) = kept.filter(|ls| !ls.is_empty()) {
+            self.cx.note_kept_candidate(span, ls);
+        }
+    }
+
+    /// Notes the array literal at `span`, whose elements are expected to be `elem`, if they could
+    /// keep literal types: the type may be a literal's beside it (`[["ltr" as const], ["rtl" as
+    /// const]]`), which then keeps them too. Which they are is not known for `[v.kind]`, whose
+    /// elements are not checked yet.
+    pub(super) fn note_kept_expected(&mut self, elems: &[ast::Expr], elem: TyId, span: Span) {
+        let base = self.cx.ty.core(elem).unwrap_or(elem);
+        let wide = base == self.cx.ty.str_ || base == self.cx.ty.bool_;
+        let may = |e: &ast::Expr| nothing_word(e).is_some() || may_keep(e);
+        if (wide || self.cx.ty.is_numeric(base)) && elems.iter().all(may) {
+            let mut literals = vec![];
+            for e in elems {
+                let t = self.as_const_type(e);
+                literals.extend(t.and_then(|t| self.cx.literals_of(t)).into_iter().flatten());
+            }
+            self.cx.note_kept_candidate(span, literals);
+        }
+    }
+
+    /// The literals element `e`, checked as a `ty`, could keep.
+    fn kept_values(&mut self, e: &ast::Expr, ty: TyId) -> Option<Vec<hir::LitValue>> {
+        if let ast::ExprKind::Cond { then, els, .. } = &strip_parens(e).kind {
+            let mut ls = self.kept_values(then, ty)?;
+            ls.extend(self.kept_values(els, ty)?);
+            return Some(ls);
+        }
+        if let Some(t) = self.as_const_type(e) {
+            return self.cx.literals_of(t);
+        }
+        match self.cx.widened(ty) == ty || self.widening_expr(e) {
+            true => None,
+            false => self.cx.literals_of(ty),
         }
     }
 
@@ -164,36 +205,6 @@ impl FnCx<'_, '_> {
             [t, rest @ ..] if rest.iter().all(|r| r == t) => *t,
             _ => self.cx.union_of(tys, false, span),
         }
-    }
-
-    /// `h` converts to `exp`, which may be an `any` or hold one (`Ctx::note_kept_dynamic`).
-    pub(super) fn note_kept_any(&mut self, h: &hir::Expr, exp: TyId) {
-        if h.ty != exp && self.cx.keeps_literals() {
-            let value = self.kept_value(h);
-            self.cx.note_kept_dynamic(h.ty, exp, value);
-        }
-    }
-
-    /// `h` made an `any` that is only read (printed): an array literal in it keeps its literal
-    /// types, as nothing is written to it (`Ctx::note_kept_dynamic`).
-    pub(super) fn coerce_read(&mut self, h: hir::Expr, any: TyId) -> hir::Expr {
-        let outer = self.cx.kept_literals_only_read(true);
-        let h = self.coerce(h, any);
-        self.cx.kept_literals_only_read(outer);
-        h
-    }
-
-    /// Where `h` is written, and where the variable that it is, is declared.
-    pub(super) fn kept_value(&self, h: &hir::Expr) -> Held {
-        let decl = match &h.kind {
-            hir::ExprKind::Local(l, _) => Some(self.decl_span(*l)),
-            hir::ExprKind::Global(d) => match self.cx.info.get(d.0 as usize) {
-                Some(crate::defs::DefInfo::Global(g)) => Some(g.span),
-                _ => None,
-            },
-            _ => None,
-        };
-        Held { at: h.span, decl }
     }
 
     /// The literal type of `"x" as const`, `1 as const` or `true as const`.

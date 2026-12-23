@@ -138,9 +138,6 @@ impl FnCx<'_, '_> {
             .rposition(|p| p.default.is_none() && p.ty != self.cx.ty.unit)
             .map_or(0, |i| i + 1);
         if args.len() < min || args.len() > c.params.len() {
-            // `xs.sort()`: `T` is known from the receiver.
-            let known: Vec<TyId> = slots.iter().flatten().copied().collect();
-            self.cx.note_kept_method(&known);
             self.arg_count_error(&c.what, min, c.params.len(), args.len(), span);
             self.check_args_loose(args);
             return self.failed_call(c, &slots);

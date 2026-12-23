@@ -2,277 +2,238 @@
 //! `["ltr" as const, "rtl" as const]` is a `("ltr" | "rtl")[]`, and so is `[a, b]` of two values
 //! declared so (`body/expr/kept_elems.rs` tells which).
 //!
-//! TypeScript also lets such an array be used as a `string[]`, which Velt refuses for an array
-//! that other code still sees with the narrower element type (`widen_fresh.rs`). An array
-//! literal says no such type itself, so one whose literal types make the program an error that
-//! way takes the type it is used as: `string[]`, or `("ltr" | "rtl")[]` for a `["ltr" as const]`
-//! ([`Wider`]). A round that reports a mismatch of a value holding such an array ([`Ctx::note_kept_mismatch`]), of a method only the wider array has, or of
-//! an array made `any`, is followed by one with a wider type for
-//! the array ([`grown`]): the literal that initializes the variable found there, or when the
-//! round after still reports one, every kept array of that element type. A program without such an error takes no round.
+//! TypeScript also lets such an array be used as a `string[]`, and lets anything be written to
+//! it once it is an `any`, both of which stop a Velt array of literal types. So an array
+//! literal is of the wide type (`string[]`) until the program needs the other: each one that
+//! could keep its literal types is noted ([`Ctx::note_kept_candidate`]), and so is each
+//! mismatch that literal types would solve ([`Ctx::ask_literals`]: `string` where a `Dir` is
+//! expected). When a check ends with errors and some of them ask, the program is checked once
+//! more with the array literals those values come from (`flow`) keeping their literal types
+//! ([`narrow`]). If that check has errors too, the first one's are reported, or
+//! those of them it still has ([`only_fewer`]). A program without errors is checked as if this were not
+//! here.
 
 use rustc_hash::FxHashSet;
-use velt_common::Span;
+use velt_common::{Diagnostic, Diagnostics, Span};
 
 use crate::ctx::Ctx;
-use crate::hir::{LitValue, TyId, TyKind};
+use crate::hir::{LitValue, TyId};
 
-/// The value a literal array is looked for in: where it is written, and where the variable that
-/// it is, is declared.
-#[derive(Clone, Copy)]
-pub(crate) struct Held {
-    pub(crate) at: Span,
-    pub(crate) decl: Option<Span>,
-}
+#[path = "kept_literals_flow.rs"]
+mod flow;
 
-/// How deep a mismatched type is searched for a kept array.
+/// How deep the types of a mismatch are compared.
 const MAX_DEPTH: u32 = 8;
-
-/// The element type of an array literal found too narrow: the base type of its elements
-/// (`string`), or a union with these literals.
-#[derive(Clone, PartialEq)]
-pub(crate) enum Wider {
-    Base,
-    With(Vec<LitValue>),
-}
 
 /// This round's state (module docs).
 #[derive(Clone, Default)]
 pub(crate) struct KeptLiterals {
-    /// The array literals the rounds before found too narrow, by their spans.
-    widened: Vec<(Span, Wider)>,
-    /// The array literals of this round that keep their literal types, and their element type.
-    kept: Vec<(Span, TyId)>,
-    /// The array literals of this round a mismatch was reported for.
-    mismatched: Vec<(Span, Wider)>,
-    /// Those a value held as `any` or `unknown` may hold.
-    dynamic: Vec<Span>,
-    /// The value being made `any` is only read.
-    only_read: bool,
+    /// The array literals that keep their literal types in this round, each with the literals
+    /// its element type has besides its elements' (`["ltr" as const]` used as a `Dir[]`).
+    narrowed: Vec<(Span, Vec<LitValue>)>,
+    /// The array literals of this round that could, with their elements' literals (none: not
+    /// known).
+    candidates: Vec<(Span, Vec<LitValue>)>,
+    asked: Vec<Ask>,
+}
+
+/// A mismatch that literal types would solve.
+#[derive(Clone)]
+struct Ask {
+    /// Where the value is, if the array literal is to be found from it.
+    at: Option<Span>,
+    /// The literal types expected of it (none: some, not known which).
+    literals: Vec<LitValue>,
+    /// They are expected inside its type: an array literal needs all of them, as an array
+    /// converts to no other.
+    inside: bool,
 }
 
 crate::units::codec::structs! {
-    KeptLiterals { widened, kept, mismatched, dynamic, only_read, }
-}
-
-crate::units::codec::enums! {
-    Wider {
-        0 => Base,
-        1 => With(literals),
-    }
+    KeptLiterals { narrowed, candidates, asked, }
+    Ask { at, literals, inside, }
 }
 
 impl Ctx<'_> {
-    /// Does an array literal of this round keep its elements' literal types?
-    pub(crate) fn keeps_literals(&self) -> bool {
-        !self.objects.kept_literals.kept.is_empty()
+    /// Does the array literal at `span` keep its elements' literal types in this round?
+    pub(crate) fn keeps_literals(&self, span: Span) -> bool {
+        self.objects.kept_literals.at(span).is_some()
     }
 
-    /// Sets whether the value being made `any` is only read, and gives what it was.
-    pub(crate) fn kept_literals_only_read(&mut self, on: bool) -> bool {
-        std::mem::replace(&mut self.objects.kept_literals.only_read, on)
-    }
-
-    /// Did an earlier round find the array literal at `span` too narrow?
-    pub(crate) fn kept_literals_widened(&self, span: Span) -> bool {
-        self.wider(span) == Some(&Wider::Base)
-    }
-
-    fn wider(&self, span: Span) -> Option<&Wider> {
-        let widened = &self.objects.kept_literals.widened;
-        widened.iter().find(|(s, _)| *s == span).map(|(_, w)| w)
-    }
-
-    /// The literal types an earlier round found the array literal at `span` needs besides those
-    /// of its elements.
+    /// The literal types the array literal at `span` has besides its elements'.
     pub(crate) fn kept_literals_with(&mut self, span: Span) -> Vec<TyId> {
-        match self.wider(span).cloned() {
-            Some(Wider::With(vs)) => vs.into_iter().map(|v| self.lit_type(v)).collect(),
-            _ => vec![],
-        }
+        let more = self.objects.kept_literals.at(span).cloned();
+        (more.into_iter().flatten())
+            .map(|v| self.lit_type(v))
+            .collect()
     }
 
-    /// The array literal at `span` keeps its elements' literal types, with elements `elem`.
-    pub(crate) fn note_kept_literals(&mut self, span: Span, elem: TyId) {
-        self.objects.kept_literals.kept.push((span, elem));
-    }
-
-    /// A value of type `found` does not convert to `expected`: the arrays that keep their
-    /// literal types it may hold are why, or a function's parameter of one's element type
-    /// (`dirs.forEach(log)` with `log: (s: string) => void`).
-    pub(crate) fn note_kept_mismatch(&mut self, expected: TyId, found: TyId, value: Option<Held>) {
-        if !self.keeps_literals() {
-            return;
-        }
-        let wider = self.wider_for(expected, found);
-        let mut parts = self.kept_parts(found);
-        if wider == Wider::Base {
-            // `c ? [v.kind] : ["none"]`, `a = b`: the array expected is the narrow one.
-            parts.extend(self.kept_parts(expected));
-            // An element of an array widened by an earlier round, given to one that is not
-            // (`xs.sort(); ys.indexOf(xs[0])`). In the first round it is a value TypeScript
-            // refuses too (`ys.push("other")`).
-            let later = !self.objects.kept_literals.widened.is_empty();
-            if later && self.widened(expected) == found {
-                parts.insert(expected);
-            }
-        }
-        let why = self.kept_with(&parts, value);
+    /// The array literal at `span` could keep the literal types `literals` of its elements.
+    pub(crate) fn note_kept_candidate(&mut self, span: Span, literals: Vec<LitValue>) {
         let k = &mut self.objects.kept_literals;
-        (k.mismatched).extend(why.into_iter().map(|s| (s, wider.clone())));
+        k.candidates.push((span, literals));
     }
 
-    /// A value of type `from` becomes a `to` that is `any` or `unknown`, or holds one: what is
-    /// written to its arrays through that is not known, so an array literal in it has the wide
-    /// type, as TypeScript lets anything be written there. Not a reason to report anything: the
-    /// round that finds it is followed by another all the same.
-    pub(crate) fn note_kept_dynamic(&mut self, from: TyId, to: TyId, value: Held) {
-        if self.objects.kept_literals.only_read {
-            return;
+    /// The value at `at`, a `found`, does not convert to `expected`: noted if it would with the
+    /// literal types it comes from.
+    pub(crate) fn ask_literals(&mut self, expected: TyId, found: TyId, at: Span) {
+        let value = self.literals_wanted(expected, found, 0);
+        // A function's parameter the other way (`dirs.forEach(run)` with `run(d: Dir)`): the
+        // array is not in the value.
+        let traced = value.is_some();
+        let asked = value.or_else(|| self.literals_wanted(found, expected, 0));
+        if let Some((literals, depth)) = asked {
+            self.objects.kept_literals.asked.push(Ask {
+                at: traced.then_some(at),
+                literals,
+                inside: depth > 0,
+            });
         }
-        let mut into = FxHashSet::default();
-        self.type_parts(to, 0, &mut into);
-        if !into.iter().any(|&t| self.dynamic(t).is_some()) {
-            return;
-        }
-        let parts = self.kept_parts(from);
-        let why = self.kept_with(&parts, Some(value));
-        self.objects.kept_literals.dynamic.extend(why);
     }
 
-    /// The types `t` is made of, without itself.
-    fn kept_parts(&mut self, t: TyId) -> FxHashSet<TyId> {
-        let mut parts = FxHashSet::default();
-        self.type_parts(t, 0, &mut parts);
-        parts.remove(&t);
-        parts
+    /// The value at `at` is a key or meets a bound that only a literal type can.
+    pub(crate) fn ask_some_literal(&mut self, at: Span) {
+        self.objects.kept_literals.asked.push(Ask {
+            at: Some(at),
+            literals: vec![],
+            inside: false,
+        });
     }
 
-    /// An error of a method called on, or with parameters of, types `tys`, which the wider array
-    /// may not have: `sort()` without a comparator is a method of `string[]`.
-    pub(crate) fn note_kept_method(&mut self, tys: &[TyId]) {
-        if !self.keeps_literals() {
-            return;
+    /// Where `want` has literal types and `have`, a type of the same form, their base type: the
+    /// literals, and how deep they are.
+    fn literals_wanted(
+        &mut self,
+        want: TyId,
+        have: TyId,
+        depth: u32,
+    ) -> Option<(Vec<LitValue>, u32)> {
+        if want == have || depth > MAX_DEPTH {
+            return None;
         }
-        let mut parts = FxHashSet::default();
-        for &t in tys {
-            self.type_parts(t, 0, &mut parts);
+        let have = self.ty.core(have).unwrap_or(have);
+        let want = self.ty.core(want).unwrap_or(want);
+        if let Some(ls) = self.literals_of(want) {
+            // A number literal is an integer's or a float's; `number[]` holds either.
+            let base = self.widened(want);
+            let same = base == have || (self.ty.is_numeric(base) && self.ty.is_numeric(have));
+            return same.then_some((ls, depth));
         }
-        // `c ? [v.kind] : names`: an array of the union of both element types.
-        for t in parts.clone() {
-            let members = self.union_members(t).unwrap_or_default();
-            let kept: Vec<TyId> = (self.objects.kept_literals.kept.iter())
-                .map(|(_, elem)| *elem)
-                .collect();
-            for k in kept {
-                let of = self.union_members(k).unwrap_or_else(|| vec![k]);
-                if of.iter().all(|m| members.contains(m)) {
-                    parts.insert(k);
-                }
-            }
-        }
-        let why = self.kept_with(&parts, None);
-        let k = &mut self.objects.kept_literals;
-        (k.mismatched).extend(why.into_iter().map(|s| (s, Wider::Base)));
-    }
-
-    /// What an array of type `found` needs to be used as `expected`.
-    fn wider_for(&mut self, expected: TyId, found: TyId) -> Wider {
-        let core = |cx: &Self, t: TyId| cx.ty.core(t).unwrap_or(t);
-        let (mut e, mut f) = (core(self, expected), core(self, found));
-        while let (Some(x), Some(y)) = (self.ty.array_elem(e), self.ty.array_elem(f)) {
-            (e, f) = (core(self, x), core(self, y));
-        }
-        let (Some(want), Some(have)) = (self.literals_of(e), self.literals_of(f)) else {
-            return Wider::Base;
+        let parts = |cx: &mut Self, t: TyId| match cx.kept_fields(t) {
+            Some(fields) => fields,
+            None => crate::types::contents(cx.ty.kind(t)),
         };
-        match have.iter().all(|v| want.contains(v)) {
-            true => Wider::With(want),
-            false => Wider::Base,
+        let (w, h) = (parts(self, want), parts(self, have));
+        if w.len() != h.len() {
+            return None;
         }
+        (w.into_iter().zip(h)).find_map(|(w, h)| self.literals_wanted(w, h, depth + 1))
+    }
+
+    /// The types of an object type's fields, by name.
+    fn kept_fields(&self, t: TyId) -> Option<Vec<TyId>> {
+        let crate::hir::TyKind::Adt(d, args) = self.ty.kind(t) else {
+            return None;
+        };
+        let a = self.adt(*d)?;
+        if !args.is_empty() || a.kind == crate::hir::AdtKind::Class {
+            return None;
+        }
+        let mut fields: Vec<(&str, TyId)> =
+            a.fields.iter().map(|f| (f.name.as_str(), f.ty)).collect();
+        fields.sort();
+        Some(fields.into_iter().map(|(_, t)| t).collect())
     }
 
     /// The values of literal type `t`, or of a union of literal types.
-    fn literals_of(&mut self, t: TyId) -> Option<Vec<LitValue>> {
+    pub(crate) fn literals_of(&mut self, t: TyId) -> Option<Vec<LitValue>> {
         let members = self.union_members(t).unwrap_or_else(|| vec![t]);
         members.into_iter().map(|m| self.lit_value(m)).collect()
     }
+}
 
-    /// The array literals of this round with an element type in `parts` that `value` may hold:
-    /// those written in it, else the one its variable is initialized with (`const dirs = [...]`:
-    /// the first after the name), else all. A round after shows when it was not the variable's,
-    /// and takes all.
-    fn kept_with(&self, parts: &FxHashSet<TyId>, value: Option<Held>) -> Vec<Span> {
-        let k = &self.objects.kept_literals;
-        let all: Vec<Span> = (k.kept.iter())
-            .filter(|(_, elem)| parts.contains(elem))
-            .map(|(span, _)| *span)
-            .collect();
-        let Some(Held { at, decl }) = value else {
-            return all;
+impl KeptLiterals {
+    fn at(&self, span: Span) -> Option<&Vec<LitValue>> {
+        self.narrowed
+            .iter()
+            .find(|(s, _)| *s == span)
+            .map(|(_, l)| l)
+    }
+}
+
+/// The array literals the next check keeps the literal types of (module docs), when this one
+/// ended with errors: those the values of the mismatches come from, whose literals are among
+/// the ones expected. `None` when no error asks, or this check has kept some already.
+pub(crate) fn narrow(cx: &mut Ctx) -> Option<Vec<(Span, Vec<LitValue>)>> {
+    let k = std::mem::take(&mut cx.objects.kept_literals);
+    if !k.narrowed.is_empty() || k.asked.is_empty() || k.candidates.is_empty() {
+        return None;
+    }
+    let flow = flow::Flow::of(cx);
+    let mut out: Vec<(Span, Vec<LitValue>)> = vec![];
+    for ask in &k.asked {
+        let fits = |ls: &[LitValue]| {
+            ask.literals.is_empty() || ls.iter().all(|l| ask.literals.contains(l))
         };
-        let inside = |s: &Span| s.file == at.file && at.lo <= s.lo && s.hi <= at.hi;
-        let written: Vec<Span> = all.iter().copied().filter(inside).collect();
-        if !written.is_empty() {
-            return written;
+        // Whether each is a copy of what is asked for (`[...dirs, "up" as const]`), whose own
+        // type need not be the one expected.
+        let from = ask.at.map_or_else(Vec::new, |at| flow.sources(at));
+        let mut found: Vec<(Span, bool)> = vec![];
+        for (s, _) in k.candidates.iter().filter(|(_, ls)| fits(ls)) {
+            let holds = |f: &&(Span, bool)| flow::inside(*s, f.0);
+            if let Some((part, copied)) = from.iter().filter(holds).min_by_key(|f| f.1) {
+                found.push((*s, *copied || flow.copied(*s, *part)));
+            }
         }
-        let after = |s: &Span| decl.is_some_and(|d| s.file == d.file && s.lo >= d.lo);
-        let own = (all.iter().copied()).filter(after).min_by_key(|s| s.lo);
-        match own.filter(|_| k.widened.is_empty()) {
-            Some(own) => vec![own],
-            None => all,
+        if found.is_empty() && !ask.literals.is_empty() {
+            // It comes from one in a way the walk does not follow.
+            let all = (k.candidates.iter()).filter(|(_, ls)| !ls.is_empty() && fits(ls));
+            found = all.map(|(s, _)| (*s, false)).collect();
+        }
+        for (s, copied) in found {
+            let at = match out.iter().position(|(x, _)| *x == s) {
+                Some(i) => i,
+                None => {
+                    out.push((s, vec![]));
+                    out.len() - 1
+                }
+            };
+            for l in ask.literals.iter().filter(|_| ask.inside && !copied) {
+                if !out[at].1.contains(l) {
+                    out[at].1.push(l.clone());
+                }
+            }
         }
     }
+    (!out.is_empty()).then_some(out)
+}
 
-    /// `t` and the types it is made of.
-    fn type_parts(&mut self, t: TyId, depth: u32, out: &mut FxHashSet<TyId>) {
-        if depth > MAX_DEPTH || !out.insert(t) {
-            return;
-        }
-        let mut parts = crate::types::contents(self.ty.kind(t));
-        if let TyKind::Adt(d, _) = *self.ty.kind(t) {
-            // An object literal's fields (`{ dirs: ["ltr" as const] }`), a union's members.
-            let fields = self.adt(d).filter(|a| a.kind == crate::hir::AdtKind::Anon);
-            parts.extend(fields.iter().flat_map(|a| a.fields.iter().map(|f| f.ty)));
-            // Not a union's literal types: one of them alone is no array's element here.
-            let members = self.union_members(t).unwrap_or_default();
-            parts.retain(|p| !members.contains(p));
-            parts.extend(members.into_iter().filter(|&m| self.lit_value(m).is_none()));
-        }
-        for p in parts {
-            self.type_parts(p, depth + 1, out);
-        }
+/// Of a program that has errors both without kept literal types (`before`) and `with` them: is
+/// each of the second's among the first's? Then those are reported, which leaves out the ones
+/// the literal types solved; else the first's.
+pub(crate) fn only_fewer(before: &[Diagnostic], with: &[Diagnostic]) -> bool {
+    let key = |d: &Diagnostic| {
+        let at = d.labels.first().map(|l| l.span);
+        (d.message.clone(), d.notes.clone(), at)
+    };
+    let known: FxHashSet<_> = before.iter().map(key).collect();
+    with.iter()
+        .filter(|d| d.is_error())
+        .all(|d| known.contains(&key(d)))
+}
+
+/// The diagnostics to report ([`only_fewer`]).
+pub(crate) fn reported(before: Diagnostics, with: Diagnostics) -> Diagnostics {
+    match only_fewer(&before, &with) {
+        true => with,
+        false => before,
     }
 }
 
-/// Did this round report a mismatch of array literals that keep their literal types (module
-/// docs)? Then they are added to `widened` (`lazy_std::Assumed::widened_literals`), and the
-/// program is checked again. One that needs two different types takes its base type, so each
-/// literal is changed twice at most.
-pub(crate) fn grown(cx: &mut Ctx, widened: &mut Vec<(Span, Wider)>) -> bool {
-    let k = &mut cx.objects.kept_literals;
-    let mut found = std::mem::take(&mut k.mismatched);
-    let dynamic = std::mem::take(&mut k.dynamic);
-    if crate::error_count(cx) == 0 {
-        found.clear();
-    }
-    found.extend(dynamic.into_iter().map(|s| (s, Wider::Base)));
-    let mut grown = false;
-    for (s, w) in found {
-        match widened.iter_mut().find(|(x, _)| *x == s) {
-            None => widened.push((s, w)),
-            Some((_, was)) if *was != w && *was != Wider::Base => *was = Wider::Base,
-            Some(_) => continue,
-        }
-        grown = true;
-    }
-    grown
-}
-
-/// Start a round with the array literals the rounds before found too narrow.
-pub(crate) fn assume(cx: &mut Ctx, widened: &[(Span, Wider)]) {
+/// Start a round with the array literals that keep their literal types.
+pub(crate) fn assume(cx: &mut Ctx, narrowed: &[(Span, Vec<LitValue>)]) {
     cx.objects.kept_literals = KeptLiterals {
-        widened: widened.to_vec(),
+        narrowed: narrowed.to_vec(),
         ..KeptLiterals::default()
     };
 }

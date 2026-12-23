@@ -624,7 +624,6 @@ impl FnCx<'_, '_> {
             self.check_args_loose(args);
             return self.error_expr(span);
         }
-        self.cx.note_kept_method(&[recv.ty]);
         let tn = self.cx.display(recv.ty);
         let mut d = Diagnostic::error(
             format!("no method named `{}` found for type `{tn}`", prop.name),

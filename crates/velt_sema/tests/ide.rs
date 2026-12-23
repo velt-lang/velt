@@ -483,18 +483,25 @@ function main() { const f = () => 1; console.log(f.run(2)); }";
     assert_eq!(run.detail, "(method) run<R, E>(x: E): R throws E1");
 }
 
-/// An array literal of `as const` elements keeps their literal types, and is a `string[]` where
-/// the program uses it as one (`kept_literals`): the editor checks it again as `velt check` does.
+/// An array literal of `as const` elements is a `string[]`, and keeps their literal types where
+/// the program needs them (`kept_literals`): the editor checks it again as `velt check` does.
 #[test]
-fn as_const_elements_have_the_type_the_program_uses() {
-    let kept = "function main() {\n  const dirs = [\"ltr\" as const, \"rtl\" as const];\n  console.log(dirs[0]);\n}\n";
-    let (a, file) = analyze(kept);
-    assert!(a.diagnostics().is_empty(), "{:?}", a.diagnostics());
-    let t = a.type_at(file, at(kept, "dirs", 0, 1)).expect("type");
-    assert!(t.contains("\"ltr\"") && t.contains("\"rtl\""), "{t}");
+fn as_const_elements_have_the_type_the_program_needs() {
     let used = "function add(xs: string[]): void { xs.push(\"up\"); }\nfunction main() {\n  const dirs = [\"ltr\" as const, \"rtl\" as const];\n  add(dirs);\n}\n";
     let (a, file) = analyze(used);
     assert!(a.diagnostics().is_empty(), "{:?}", a.diagnostics());
     let t = a.type_at(file, at(used, "dirs", 0, 1)).expect("type");
     assert_eq!(t, "string[]");
+    let needed = "function main() {\n  const dirs = [\"ltr\" as const, \"rtl\" as const];\n  const d: \"ltr\" | \"rtl\" = dirs[0];\n  console.log(d);\n}\n";
+    let (a, file) = analyze(needed);
+    assert!(a.diagnostics().is_empty(), "{:?}", a.diagnostics());
+    let t = a.type_at(file, at(needed, "dirs", 0, 1)).expect("type");
+    assert!(t.contains("\"ltr\"") && t.contains("\"rtl\""), "{t}");
+    // Another error is reported alone, the one the literal types solve is not.
+    let wrong = needed.replace(
+        "console.log(d)",
+        "const n: number = \"x\"; console.log(d, n)",
+    );
+    let (a, _) = analyze(&wrong);
+    assert_eq!(a.diagnostics().len(), 1, "{:?}", a.diagnostics());
 }

@@ -1,4 +1,4 @@
-// Such an array used as a `string[]`, or by a method only a `string[]` has, is one (#5562).
+// Such an array used as a `string[]` is one, beside another that keeps its literal types (#5562).
 function strs(xs: string[]): number {
   xs.push("z");
   return xs.length;

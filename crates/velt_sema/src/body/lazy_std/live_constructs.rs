@@ -119,9 +119,8 @@ pub(crate) struct Assumed {
     pub(crate) made_ifaces: Vec<String>,
     pub(crate) made_rounds: usize,
     pub(crate) made_off: bool,
-    /// The array literals whose elements' literal types the rounds before found too narrow
-    /// (`crate::kept_literals`).
-    pub(crate) widened_literals: Vec<(velt_common::Span, crate::kept_literals::Wider)>,
+    /// The array literals that keep their elements' literal types (`crate::kept_literals`).
+    pub(crate) kept_literals: Vec<(velt_common::Span, Vec<crate::hir::LitValue>)>,
     pub(in super::super) constructs: ConstructSet,
     /// Live from the start: classes of values reported when thrown and not caught, and bodies
     /// that the code those passes make reaches, by `DefId` and name. Each is a collected
@@ -794,7 +793,7 @@ fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Assumed {
-        frozen, made_ifaces, made_rounds, made_off, widened_literals, constructs, defs, record_conversion, tasks,
+        frozen, made_ifaces, made_rounds, made_off, kept_literals, constructs, defs, record_conversion, tasks,
         hooks, module_state, promises, host_text, views, no_views,
     }
 }

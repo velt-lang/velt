@@ -1,5 +1,6 @@
-// An array literal whose elements TypeScript does not widen keeps their literal types (#5562):
-// `["ltr" as const, "rtl" as const]` is a `("ltr" | "rtl")[]`. A plain literal widens it.
+// An array literal whose elements TypeScript does not widen keeps their literal types where the
+// program needs them (#5562): `["ltr" as const, "rtl" as const]` as a `("ltr" | "rtl")[]`. A
+// plain literal widens it.
 type Dir = "ltr" | "rtl";
 
 interface V {

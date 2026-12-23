@@ -52,8 +52,7 @@ impl FnCx<'_, '_> {
                 return;
             }
         }
-        let value = self.kept_value(found);
-        self.cx.note_kept_mismatch(expected, found.ty, Some(value));
+        self.cx.ask_literals(expected, found.ty, found.span);
         if self.array_rest_error(expected, found) {
             return;
         }
