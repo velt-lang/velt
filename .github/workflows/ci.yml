@@ -328,6 +328,7 @@ jobs:
       golden_shards: ${{ steps.plan.outputs.golden_shards || '{}' }}
       # The test shards of each OS (crates/xtask/src/queue_checks.rs).
       queue_test_shards: ${{ steps.plan.outputs.queue_test_shards || '{}' }}
+      queue_unit_apart: ${{ steps.plan.outputs.queue_unit_apart || '[]' }}
       wasm_shards: ${{ steps.plan.outputs.wasm_shards || '{}' }}
       # What Windows and macOS check: `full`, or `subset` when the change touches no OS layer
       # (`VELT_OS_SCOPE`, crates/xtask/src/os_subset.rs; the golden shards above are sized for
@@ -435,6 +436,7 @@ jobs:
     with:
       os: ${{ matrix.os }}
       shards: ${{ toJSON(fromJSON(needs.queue-plan.outputs.queue_test_shards)[matrix.os]) }}
+      unit_apart: ${{ contains(fromJSON(needs.queue-plan.outputs.queue_unit_apart), matrix.os) }}
       scope: ${{ !startsWith(matrix.os, 'ubuntu') && needs.queue-plan.outputs.os_scope || 'full' }}
       extra: ${{ needs.queue-plan.outputs.os_extra }}
       changed: ${{ needs.queue-plan.outputs.changed_tests }}
