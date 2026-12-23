@@ -117,25 +117,18 @@ const KNOWN: &[(&str, Kind)] = &[
         "golden/lang/generator_default_typed_value.velt",
         Kind::Rounds,
     ),
-    // The handler defines no `has` trap: with variables, the function type of std's
-    // `has?: (…) => boolean`, written without `throws`, throws `never`; the set found without
-    // them holds `any`, as the sets of the traps the handler defines do, so the layout of the
-    // handler's `Option` of that function type and the names of its glue differ (the output is
-    // the same).
+    // Record operations of a proxy with a `get` trap that throws an `Error` and an `ownKeys` trap
+    // that throws a `TypeError`, in functions stored as types written without `throws`, which take
+    // the errors (#5474): with variables a type holds those of its own functions, `Error`; the set
+    // found without them holds the `TypeError` of another's too (the output is the same, and a
+    // `catch` around a call takes either).
     (
-        "golden/lang/proxy_array_method_errors_caught.velt",
-        Kind::Vir("option"),
+        "golden/lang/proxy_record_throws_nowhere.velt",
+        Kind::Vir("main::{closure#9} env"),
     ),
     (
         "golden/std/bigint_errors.velt",
         Kind::Vir("Error | RangeError | PanicError::Error"),
-    ),
-    // The comparators passed as values (#4483): with variables, the function type
-    // `(a: Item, b: Item) => number` written without `throws` holds the `SigxError` the typed
-    // proxy's `get` trap throws, which the set found without them misses (the output is the same).
-    (
-        "golden/lang/proxy_typed_field_fallback_shapes.velt",
-        Kind::Vir(" (Item, Item) => f64 throws SigxError }"),
     ),
     // A generic function type whose result is a `Promise<T>` written without `throws` (#4785):
     // its promise site is a method's result, which has no variable (`throws::promise_vars`).
