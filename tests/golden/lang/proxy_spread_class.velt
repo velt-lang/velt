@@ -1,0 +1,42 @@
+// A typed proxy of a class instance, and proxies in proxies, spread and taken apart (#4711).
+class P {
+  x = 1;
+  y = "s";
+  private z = 3;
+  get sum() {
+    return this.x + this.z;
+  }
+  hi() {
+    return "hi" + this.y;
+  }
+}
+
+const log: string[] = [];
+const p = new Proxy(new P(), {
+  get(t, k, r) {
+    log.push(String(k));
+    return Reflect.get(t, k, r);
+  },
+});
+const s = { ...p, w: 1 };
+console.log(s.x, s.y, s.w, log.join());
+
+class Q {
+  a = 1;
+  b = [1, 2];
+  c?: string;
+}
+
+const q = new Proxy(new Q(), {});
+const { a, ...rest } = q;
+console.log(a, rest);
+rest.b.push(3);
+console.log(q.b.length, { ...q }, { c: "d", ...q });
+type Inner = { v: number };
+type Outer = { i: Inner; k: string };
+const inner: Inner = new Proxy({ v: 1 }, { get: (t, k) => k === "v" ? 42 : undefined });
+const outer: Outer = new Proxy({ i: inner, k: "k" }, {});
+const o2 = { ...outer, k: "z" };
+console.log(o2.i.v, o2.i === inner, { ...o2.i, extra: 1 });
+const twice: Outer = new Proxy(outer, {});
+console.log({ ...twice }.k, { ...{ ...twice }.i });

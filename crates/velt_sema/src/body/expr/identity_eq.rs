@@ -249,7 +249,7 @@ impl FnCx<'_, '_> {
         if x == y || std(self.cx, x) || std(self.cx, y) {
             return false;
         }
-        for d in (0..self.cx.info.len() as u32).map(DefId) {
+        for d in (self.cx.unit_base..self.cx.info.len() as u32).map(DefId) {
             if d == x || d == y {
                 continue;
             }

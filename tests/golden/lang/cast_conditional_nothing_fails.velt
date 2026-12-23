@@ -1,0 +1,11 @@
+// The cast stops on the nothing its type doesn't allow, as for a variable of type `A | undefined`.
+interface A {
+  a: number;
+}
+
+function pick(c: boolean): A {
+  return (c ? { a: 1 } : undefined) as A;
+}
+
+console.log(pick(true).a);
+console.log(pick(false).a);
