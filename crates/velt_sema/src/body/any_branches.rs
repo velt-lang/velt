@@ -101,7 +101,7 @@ fn plain_use(e: &ast::Expr) -> bool {
 /// many variables for each.
 enum Before {
     Uses(super::any_fallback::Noted),
-    All(Box<super::expr::closure::TrialFrames>),
+    All(Box<super::expr::trial_frames::TrialFrames>),
 }
 
 /// Is `e` names and literals, also joined by `||` and the like, whose value assigns nothing?
