@@ -282,6 +282,7 @@ impl FnCx<'_, '_> {
             .then_some(self.f.return_site.closure_at)
             .flatten();
         let outer = std::mem::replace(&mut self.cx.fn_sites.closure_return, at);
+        self.null_place(e);
         let h = self.stored_into(site, |s| s.expr_coerce(e, ret, Want::Move));
         self.cx.fn_sites.closure_return = outer;
         h

@@ -2,7 +2,7 @@
 //! table and the statuses): fields, getters and methods of struct / class / object types by
 //! name (`Program::dyn_members`), `length` and elements of arrays, `length` of strings, and
 //! calls of function values. A class object seen through a base class's table is handed to
-//! its own class's glue (its class id), so subclass members are found too. An unsafe member
+//! its own class's glue (any_subclass.rs), so subclass members are found too. An unsafe member
 //! (`DynMemberKind::Unsafe`) is never called: its name is a `TypeError` naming it.
 
 use velt_sema::hir::{self, DefId, DynMember, DynMemberKind, Nothing, TyId, TyKind};
@@ -12,7 +12,7 @@ use super::any_member::{ST_CLASS_CALL, ST_NOT_FN, ST_OK, ST_UNSUPPORTED};
 use super::any_proxy::ProxyKey;
 use super::glue::Glue;
 use super::operand::proj;
-use super::{cint, FnLower, Work};
+use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Callee, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
 
 pub(super) use velt_sema::js_protos::OBJECT_PROTO;
@@ -47,80 +47,6 @@ impl FnLower<'_, '_> {
             }
             _ => None,
         }
-    }
-
-    /// For a class whose objects may be of a subclass: return the result of glue `g` of the
-    /// object's own class (a generic subclass: `ST_UNSUPPORTED`). Continues in the block for
-    /// an object of `d` itself.
-    pub(super) fn any_subclass_dispatch(
-        &mut self,
-        g: Glue,
-        ty: TyId,
-        d: DefId,
-        params: &[vir::Local],
-    ) {
-        self.any_subclass_dispatch_as(g, ty, d, params, (Ty::U8, ST_UNSUPPORTED));
-    }
-
-    /// [`any_subclass_dispatch`](Self::any_subclass_dispatch) of a glue whose result has VIR
-    /// type `ret`, answering `unsupported` for an object of a generic subclass.
-    pub(super) fn any_subclass_dispatch_as(
-        &mut self,
-        g: Glue,
-        ty: TyId,
-        d: DefId,
-        params: &[vir::Local],
-        (ret, unsupported): (Ty, i128),
-    ) {
-        if !self.cx.is_class(ty) || !self.cx.has_header(d) {
-            return;
-        }
-        if !self.cx.has_subclasses(d) {
-            return;
-        }
-        let mut subs = vec![];
-        for i in 0..self.cx.hir.defs.len() {
-            let s = DefId(i as u32);
-            if let hir::Def::Adt(a) = self.cx.hir.def(s) {
-                // A `declare c type` has no class id and no subclasses (#4125).
-                if a.kind == hir::AdtKind::Class && !a.c_type && self.cx.extends(s, d) {
-                    let generics = a.generics;
-                    subs.push((self.cx.class_id(s), s, generics));
-                }
-            }
-        }
-        let vt = self.obj_vtable(Operand::Copy(Place::local(params[0])), ty);
-        let id = self.vtable_class_id(vt);
-        let own = self.new_block();
-        let blocks: Vec<_> = subs.iter().map(|_| self.new_block()).collect();
-        let cases = subs
-            .iter()
-            .zip(&blocks)
-            .map(|((cid, _, _), b)| (*cid as i128, *b))
-            .collect();
-        // `own` is reached by the class id of `d` itself (the cases list the subclasses only).
-        self.terminate(Terminator::Switch {
-            value: id,
-            cases,
-            default: own,
-        });
-        for ((_, s, generics), b) in subs.into_iter().zip(blocks) {
-            self.switch_to(b);
-            if generics != 0 {
-                self.terminate(Terminator::Return(cint(unsupported, ret)));
-                continue;
-            }
-            let sty = self.cx.intern(TyKind::Adt(s, vec![]));
-            let f = self.cx.func(Work::Glue(g, sty));
-            let out = Place::local(self.temp(ret));
-            let args = params
-                .iter()
-                .map(|&p| Operand::Copy(Place::local(p)))
-                .collect();
-            self.call(Callee::Func(f), args, Some(out.clone()), false);
-            self.terminate(Terminator::Return(Operand::Copy(out)));
-        }
-        self.switch_to(own);
     }
 
     /// Stop on the unsafe member `name` (`DynMemberKind::Unsafe`): no `unsafe` block can be around
@@ -158,7 +84,7 @@ impl FnLower<'_, '_> {
         if !velt_common::std_modules::is_std(&class) {
             return vec![];
         }
-        let keys: Vec<String> = (self.cx.boxing.any_call_keys.iter())
+        let keys: Vec<String> = (self.cx.boxing.any_call_keys.all())
             .filter(|k| k.starts_with('\u{FFFF}'))
             .cloned()
             .collect();
@@ -213,7 +139,7 @@ impl FnLower<'_, '_> {
         // A function that never returns (`() => { throw e; }`) has no result to box.
         let never = matches!(self.cx.kind(ret), TyKind::Never);
         let unboxable = !never && !self.cx.any_boxable(ret);
-        if unboxable || (promise && !field && !self.cx.boxing.any_applies) {
+        if unboxable || (promise && !field && !self.cx.boxing.any_applies.get()) {
             self.any_drop_args(argv, 0, argc);
             return self.ret_status(ST_UNSUPPORTED);
         }

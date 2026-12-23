@@ -1549,7 +1549,10 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   union of keys. When those fields have different types, `T[K]` is their union: a read wraps
   the field in its member's variant, and a write evaluates the value once and stores the
   value's member into the field when it is the field's type, else stops the program with a
-  `TypeError` (docs/internals/design/deferred-types.md).
+  `TypeError` (docs/internals/design/deferred-types.md). Of a `Record` they are its `[RECORD_GET]`
+  and `[RECORD_SET]`, and a key of another type than the record's is its text first: `k as keyof T`
+  is a `string | number` there. Of an `any`, a union of strings and numbers names a member the
+  same way.
 - `g(...args)` with `args` of a type known only per instantiation, a type parameter bounded by
   an array or tuple type (`A extends unknown[]`) or a deferred type (`[S] extends [void] ? [] :
   [S]`), spread into a call's rest parameter of `U[]` with `U` dynamic (`unknown`, `any`)
@@ -1818,6 +1821,8 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `match AnyToExact(x) { Some(f) => f, None => <closure calling x through any> }`, so a
   function of exactly `T` stays the one value (identity, `Set` / `Map` keys, round trips) and
   costs no call through `any`.
+  With a struct type `T` (additive) it is a copy of the struct `x` holds, of exactly that type:
+  the test of a struct member of a union an `any` converts to, beside another member without one.
 - A union with a dynamic member is that member (`any | null`, `any | string` are `any`; an
   `unknown` likewise unless `any` is also a member). An `any | null` / `unknown | null` that
   still arises (a generic `T | null` with `T = any`: `Map.get`, `find`, `Channel.receive`, a

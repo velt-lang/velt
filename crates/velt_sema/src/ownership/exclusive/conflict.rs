@@ -27,7 +27,9 @@ pub(super) fn first_conflict(
                 }
                 let by_ref = matches!(u.access, Access::Shared | Access::Unique);
                 let hit = nested_j.iter().find(|w| {
+                    // (A closure's capture made a share only reads: `share_borrowed_captures`.)
                     by_ref
+                        && w.access != Access::Shared
                         && u.place.overlaps(&w.place)
                         && !changes_inside(u, w)
                         && !done_before(j, i, w)

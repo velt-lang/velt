@@ -298,8 +298,11 @@ fn backtrace_walks_through_jit_frames() {
     OUT.with(|o| o.borrow_mut().clear());
     assert_eq!(enter_jit(program.main()), 0);
     let trace = TRACE.with(|t| t.take());
-    assert!(
-        trace.contains("enter_jit"),
-        "the backtrace stops in JIT code:\n{trace}"
-    );
+    // Windows names Rust's functions only from the debug file beside the binary. That file may be
+    // missing (CI runs this test from an archive without it), or give a local function another's
+    // name (a build without debug info). The thread's first frame, which the system names, shows
+    // as well that the walk went through the JIT's.
+    let caller = trace.contains("enter_jit");
+    let start = cfg!(windows) && trace.contains("BaseThreadInitThunk");
+    assert!(caller || start, "the backtrace stops in JIT code:\n{trace}");
 }

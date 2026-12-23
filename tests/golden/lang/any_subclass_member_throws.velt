@@ -1,0 +1,70 @@
+// check: no leaks
+// A method only a subclass has, generic or not, called through `any` on an object held as its base
+// class: what it throws or rejects with reaches the `catch` (#5504).
+abstract class Base {
+  id = 1;
+}
+
+class Box<T> extends Base {
+  constructor(private readonly items: T[]) {
+    super();
+  }
+  async load(i: number): Promise<T> {
+    if (i >= this.items.length) {
+      throw new Error("no item " + i);
+    }
+    return this.items[i];
+  }
+  first(): T {
+    if (this.items.length === 0) {
+      throw new RangeError("empty");
+    }
+    return this.items[0];
+  }
+  map<U>(f: (x: T) => U): Box<U> {
+    return new Box<U>(this.items.map((x) => f(x)));
+  }
+}
+
+class Pair<A, B> extends Box<A> {
+  k2 = "k";
+  constructor(a: A[], public other: B) {
+    super(a);
+  }
+}
+
+function make(k: number): Base {
+  if (k === 0) {
+    return new Box<number>([1, 2]);
+  }
+  if (k === 1) {
+    return new Box<string>([]);
+  }
+  if (k === 2) {
+    return new Pair<string, { q: number }>(["p"], { q: 4 });
+  }
+  return new Pair<number, string[]>([7], ["o"]);
+}
+
+async function main() {
+  for (let k = 0; k < 4; k++) {
+    const x: any = make(k);
+    try {
+      console.log(k, x.first());
+    } catch (e) {
+      console.log(k, (e as Error).name, (e as Error).message);
+    }
+    try {
+      console.log(k, await x.load(0), await x.load(1));
+    } catch (e) {
+      console.log(k, (e as Error).message);
+    }
+    console.log(x.other, x["other"]?.q);
+    if (x.k2 !== undefined) {
+      x.k2 = "w";
+    }
+    console.log(x.k2);
+  }
+}
+
+main();
