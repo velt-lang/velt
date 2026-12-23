@@ -76,7 +76,7 @@ pub(super) fn override_ret(
         });
         return true;
     }
-    cx.same_ty(have, want)
+    cx.same_result(have, want)
 }
 
 /// The result of method `def` implementing an interface method whose result is `want` (in
@@ -92,7 +92,7 @@ pub(super) fn impl_ret(
     if !is_pending(cx, def) {
         let have = cx.fn_info(def).ret;
         let have = cx.subst(have, owner_args);
-        return cx.same_ty(have, want);
+        return cx.same_result(have, want);
     }
     let identity = owner_args
         .iter()

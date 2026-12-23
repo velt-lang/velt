@@ -26,7 +26,7 @@ impl Cx<'_> {
                 _ => super::ice("a conversion to a function type that is no function"),
             };
             // The first one of a type, as made.
-            (hir.any_fn_views.iter().rev())
+            (hir.any_fn_views().all().iter().rev())
                 .map(|&d| (ret(d), d))
                 .collect()
         });
