@@ -188,7 +188,8 @@ impl Cx<'_> {
             // it holds.
             TyKind::Dyn(..) => !self.is_dynamic(t) && !self.is_generic_fn_value(t),
             TyKind::Adt(d, args) => match self.hir.def(*d) {
-                hir::Def::Adt(_) => true,
+                // An `Atomic` is its word, used where it is: an `any` would hold a copy (#5986).
+                hir::Def::Adt(_) => !self.is_atomic(t),
                 // A union whose members are boxable (`string | symbol`, an element of the keys
                 // `Reflect.ownKeys` lists): boxed as the member it holds. A generic one
                 // (`IteratorResult<T>`, what a generator's `next()` returns) too: a member that is

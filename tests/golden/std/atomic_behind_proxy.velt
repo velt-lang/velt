@@ -1,0 +1,57 @@
+// Objects with atomics where a `Proxy` may stand for them (#5986): an array of atomics is read
+// from the object itself, or through the traps of a proxy.
+class Progress {
+  at: Atomic<u64>[] = [new Atomic<u64>(0), new Atomic<u64>(5)];
+  n = 1;
+
+  bump(i: number): void {
+    this.at[i]!.add(2);
+  }
+}
+
+const p = new Progress();
+p.at[0]!.store(3);
+p.bump(1);
+console.log(p.at[0]!.load(), p.at[1]!.load(), p.at.length);
+const plain: Progress = new Proxy(p, {});
+plain.at[0]!.add(1);
+console.log(plain.at[0]!.load(), p.at[0]!.load(), plain.n);
+const seen: string[] = [];
+const traced: Progress = new Proxy(p, {
+  get(o: any, k: any) {
+    seen.push(String(k));
+    return o[k];
+  },
+});
+console.log(traced.at[1]!.load(), traced.at.length, traced.n, seen.join());
+
+// Atomics in the elements of an array and in arrays of arrays, with a proxy nothing makes.
+class Slot {
+  used: Atomic<boolean> = new Atomic<boolean>(false);
+}
+
+class Pool {
+  slots: Slot[] = [new Slot()];
+  grid: Atomic<i32>[][] = [[new Atomic<i32>(1)], [new Atomic<i32>(7)]];
+}
+
+const pool = new Pool();
+pool.slots[0]!.used.store(true);
+pool.grid[0]![0]!.add(4);
+console.log(pool.slots[0]!.used.load(), pool.grid[0]![0]!.load(), pool.grid[1]![0]!.load());
+
+function never(x: any): void {
+  const w = new Proxy(x, {}) as Pool;
+  console.log(w.slots.length, w.grid[0]![0]!.load());
+}
+
+if (performance.now() < 0) {
+  never(null);
+}
+
+// The array itself, through an `any`.
+const xs: Atomic<u64>[] = [new Atomic<u64>(1)];
+const held: any = xs;
+const ys = held as Atomic<u64>[];
+ys[0]!.add(4);
+console.log(xs[0]!.load(), ys[0]!.load(), ys === xs);
