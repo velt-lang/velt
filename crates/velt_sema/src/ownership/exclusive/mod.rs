@@ -588,12 +588,14 @@ impl Checker<'_, '_> {
     }
 }
 
-/// Is `callee` a method of std's that only keeps a closure it is given: an array's `unshift`, a
-/// map's `set` ([`crate::closure_sites::STORING`]), a write of a record's key (`this.on["add"] =
-/// () => { this.n++; }`; a proxy's trap, which might run it, gets the object the closure shares)?
+/// Is `callee` a method of std's that only keeps a closure it is given: an array's `push` and
+/// `unshift`, a map's `set` ([`crate::closure_sites::STORING`]), a write of a record's key
+/// (`this.on["add"] = () => { this.n++; }`; a proxy's trap, which might run it, gets the object the
+/// closure shares)?
 fn keeps_closure(cx: &Ctx, callee: &Callee) -> bool {
-    let Callee::Def(d, _) = callee else {
-        return false;
+    let d = match callee {
+        Callee::Def(d, _) => d,
+        c => return matches!(c, Callee::Intrinsic(Intrinsic::ArrayPush)),
     };
     let info = cx.fn_info(*d);
     if !cx.modules[info.module].is_std || info.this.is_none() {
