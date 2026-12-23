@@ -1,0 +1,26 @@
+fn {"w":1,"t":4} {"w":1,"t":"s"}
+lit {"w":2,"t":1} w,t
+static {"w":1,"t":4} {"w":1,"t":true}
+class {"w":1,"t":4} {"w":1,"t":"x"}
+ext {"b":1,"a":5} {"b":1,"a":5}
+ext2 {"z":1,"b":1,"a":5} {"z":1,"c":3,"b":1,"a":5}
+iface {"n":1,"v":2} {"n":1,"v":"q"}
+write {"b":1,"a":3} b,a
+order {"b":3,"a":1} {"b":3,"a":1} {"a":1,"b":3}
+async {"w":1,"t":4}
+gen { w: 1, t: 4 } {"w":1,"t":4}
+closure { w: 1, t: 3 } { w: 1, t: 'k' }
+two { b: 'b', a: 1 } { b: 2, a: 1 } { a: 1, b: 2 }
+part { b: 1, a: 2, c: 1 } { a: 1, b: 2, c: 1 }
+arr [{"w":1,"t":4},{"t":4},{"t":4,"w":2}]
+nest {"p":{"w":1,"t":4},"q":1}
+ro {"w":1,"t":4}
+forin wt
+{"w":1,"t":4} {"t":4,"w":1}
+w,t t,w
+{"b":1,"a":5}
+{"b":1,"a":5} {"b":1,"a":3}
+{"b":2,"a":1,"c":0} {"b":2,"a":9,"c":0}
+{"busy":true,"items":["a"],"sel":"a"}
+{"items":[],"sel":{"id":1},"busy":false} { items: [], sel: { id: 1 }, busy: false }
+{"busy":false,"items":[],"sel":3} {"busy":true,"items":[],"sel":"z"}

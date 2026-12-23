@@ -1,0 +1,2 @@
+action: restart
+get /: look 4 new text 5 true true pair 4 2 5 true 8 stringfunction true {"a":4,"b":"pair","c":true}

@@ -7,7 +7,7 @@
 //! come last in declaration order. The sources are read before the literal's fields move them.
 
 use velt_sema::hir::{self, DefId, ExprKind as H, TyId, TyKind};
-use velt_sema::key_order::{plan_parts, PlanPart};
+use velt_sema::key_order::{plan_parts, PlanPart, STEP_INDEX, STEP_SOME};
 
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Rvalue, Ty};
@@ -49,9 +49,36 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// The word of the object of `ty` the literal at `at` makes from others (`spread`): a spread's
+    /// from its plan, a converted object's from the object it is.
+    pub(super) fn made_word(
+        &mut self,
+        at: velt_common::Span,
+        spread: Option<&hir::spread_lit::SpreadLit>,
+        fields: &[hir::Expr],
+        ty: TyId,
+    ) -> Option<Operand> {
+        let sources = spread.map_or(&[][..], |s| &s.sources);
+        if let Some(path) = spread.and_then(|s| s.copied.as_deref()) {
+            let path: Vec<[u32; 2]> = path.iter().map(|&(d, i)| [d.0, i]).collect();
+            let source = self.source_local(sources, 0, &path)?;
+            let place = self.place_expr(&source);
+            let st = self.sub(source.ty);
+            return (!self.dead()).then(|| self.parts_word(&[(place, st)], ty));
+        }
+        let plan = self.cx.spread_plan(at)?;
+        Some(self.spread_word((&plan, sources), fields, ty))
+    }
+
     /// The word of an object of `ty` the spread literal with plan `plan` (after the marker)
     /// builds from `fields` (module docs), computed before the fields are consumed.
-    pub(super) fn spread_word(&mut self, plan: &[u32], fields: &[hir::Expr], ty: TyId) -> Operand {
+    /// `sources`: the variables the plan names by index (`SpreadLit::sources`).
+    pub(super) fn spread_word(
+        &mut self,
+        (plan, sources): (&[u32], &[hir::LocalId]),
+        fields: &[hir::Expr],
+        ty: TyId,
+    ) -> Operand {
         let n = self.cx.adt_field_tys(ty).len() as u32;
         let mut parts = plan_parts(plan).peekable();
         // A first source that gives every key, each in its own place and none optional
@@ -64,7 +91,9 @@ impl FnLower<'_, '_> {
             pairs,
         }) = parts.peek()
         {
-            first = self.source_base((*def, *local, path), pairs, fields, n);
+            if !path.iter().any(|s| s[0] == STEP_SOME) {
+                first = self.source_base((*def, *local, path), sources, pairs, fields, n);
+            }
             if let Some(w) = first.as_ref().and_then(|f| self.whole_word(f, n)) {
                 return w;
             }
@@ -80,9 +109,11 @@ impl FnLower<'_, '_> {
                     path,
                     pairs,
                 } => {
+                    // A source that may be missing gives its keys only while it is there.
+                    let missing = self.source_missing(sources, local, path);
                     let base = match first.take() {
                         Some(f) => Some(f),
-                        None => self.source_base((def, local, path), pairs, fields, n),
+                        None => self.source_base((def, local, path), sources, pairs, fields, n),
                     };
                     match base {
                         Some((bp, st, pairs)) => self.place_source(words, &bp, st, &pairs),
@@ -95,10 +126,36 @@ impl FnLower<'_, '_> {
                             }
                         }
                     }
+                    if let Some(next) = missing {
+                        self.goto(next);
+                        self.switch_to(next);
+                    }
                 }
             }
         }
         self.word_end(words, n)
+    }
+
+    /// For a spread source read from an option (`key_order::STEP_SOME`): goes on where the option
+    /// holds an object, and gives the block to go to from there and where it holds none.
+    fn source_missing(
+        &mut self,
+        sources: &[hir::LocalId],
+        local: u32,
+        path: &[[u32; 2]],
+    ) -> Option<vir::BlockId> {
+        let at = path.iter().rposition(|s| s[0] == STEP_SOME)?;
+        let option = self.source_place(sources, local, &path[..at])?;
+        let ty = self.sub(option.ty);
+        let p = self.place_expr(&option);
+        if self.dead() {
+            return None;
+        }
+        let there = self.option_present(&p, ty);
+        let (some, next) = (self.new_block(), self.new_block());
+        self.branch(there, some, next);
+        self.switch_to(some);
+        Some(next)
     }
 
     /// The place and type of a spread source of type `def` (at variable `local` and `path`,
@@ -107,12 +164,13 @@ impl FnLower<'_, '_> {
     fn source_base(
         &mut self,
         (def, local, path): (DefId, u32, &[[u32; 2]]),
+        sources: &[hir::LocalId],
         pairs: &[[u32; 2]],
         fields: &[hir::Expr],
         n: u32,
     ) -> Option<(Place, TyId, Vec<[u32; 2]>)> {
         let pairs: Vec<[u32; 2]> = pairs.iter().copied().filter(|p| p[0] < n).collect();
-        let var = match self.source_local(local, path) {
+        let var = match self.source_local(sources, local, path) {
             Some(e) if self.same_fields(e.ty, def) => Some(e),
             _ => None,
         };
@@ -363,22 +421,45 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// The source at variable `local` (`key_order::NO_LOCAL` when it is none) and the steps
+    /// The source at variable `sources[local]` (`key_order::NO_LOCAL` when it is none) and the steps
     /// `path` takes from it (sema's `SourceAt`): a
     /// field as sema saw it, found here by name, or an array element at the index in a variable.
     /// Two sources of one type (`{ ...p1, ...p2 }`, `{ ...xs[0], ...xs[1] }`) are told apart by
     /// it, as the literal's fields read only the last one's keys.
-    fn source_local(&mut self, local: u32, path: &[[u32; 2]]) -> Option<hir::Expr> {
-        use velt_sema::key_order::STEP_INDEX;
-        let mut e = self.local_read(local)?;
+    fn source_local(
+        &mut self,
+        sources: &[hir::LocalId],
+        local: u32,
+        path: &[[u32; 2]],
+    ) -> Option<hir::Expr> {
+        let e = self.source_place(sources, local, path)?;
+        let t = self.sub(e.ty);
+        matches!(self.cx.kind(t), TyKind::Adt(..)).then_some(e)
+    }
+
+    /// The place at the steps `path` from variable `sources[local]` ([`Self::source_local`]), of any
+    /// type.
+    fn source_place(
+        &mut self,
+        sources: &[hir::LocalId],
+        local: u32,
+        path: &[[u32; 2]],
+    ) -> Option<hir::Expr> {
+        let mut e = self.local_read(*sources.get(local as usize)?)?;
         for &[d, j] in path {
             let bt = self.sub(e.ty);
             let (kind, ty) = match d {
+                STEP_SOME => {
+                    let TyKind::Option(held, _) = self.cx.kind(bt) else {
+                        return None;
+                    };
+                    (H::UnwrapSome(Box::new(e), hir::UseMode::Borrow), held)
+                }
                 STEP_INDEX => {
                     let TyKind::Array(elem) = self.cx.kind(bt) else {
                         return None;
                     };
-                    let index = Box::new(self.local_read(j)?);
+                    let index = Box::new(self.local_read(*sources.get(j as usize)?)?);
                     let base = Box::new(e);
                     let mode = hir::UseMode::Borrow;
                     (H::Index { base, index, mode }, elem)
@@ -405,16 +486,15 @@ impl FnLower<'_, '_> {
             };
             e = self.synthetic(kind, ty);
         }
-        let t = self.sub(e.ty);
-        matches!(self.cx.kind(t), TyKind::Adt(..)).then_some(e)
+        Some(e)
     }
 
     /// A read of variable `local`, when it has storage.
-    fn local_read(&mut self, local: u32) -> Option<hir::Expr> {
-        let info = self.info.get(local as usize)?;
+    fn local_read(&mut self, local: hir::LocalId) -> Option<hir::Expr> {
+        let info = self.info.get(local.0 as usize)?;
         info.vir?;
         let ty = info.ty;
-        let kind = H::Local(hir::LocalId(local), hir::UseMode::Borrow);
+        let kind = H::Local(local, hir::UseMode::Borrow);
         Some(self.synthetic(kind, ty))
     }
 

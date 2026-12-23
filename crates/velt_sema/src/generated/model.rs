@@ -7,6 +7,7 @@ use rustc_hash::FxHashMap;
 use velt_common::Span;
 
 use super::fnv::Fnv128;
+use super::quote::json_quote;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{AdtKind, DefId, LitValue, Nothing, TyId, TyKind};
@@ -137,9 +138,9 @@ pub(crate) struct Builder {
     /// The sema type of each model type.
     tys: Vec<TyId>,
     queue: Vec<TyId>,
-    /// The program's key orders (`crate::key_order`), with the number of noted orders they were
-    /// merged from: merged again when generated code notes more.
-    key_orders: Option<(usize, crate::key_order::KeyOrders)>,
+    /// The program's key orders (`crate::key_order`), with how many noted orders and anonymous
+    /// types they were merged from: merged again when generated code makes more.
+    pub(super) key_orders: Option<(usize, crate::key_order::KeyOrders)>,
 }
 
 impl Builder {
@@ -151,61 +152,6 @@ impl Builder {
             queue: vec![],
             key_orders: None,
         }
-    }
-
-    /// The order the keys of struct or object type `d` are listed in, as lowering lists them
-    /// (`ModelType::key_order`): the program's literals' orders, merged for the type `d` is
-    /// erased to (velt_sema `readonly`), whose fields are `d`'s by name.
-    fn key_order(&mut self, cx: &Ctx, d: DefId) -> (Vec<u32>, bool) {
-        // A class's objects may carry their own order without any literal (key_order.rs).
-        if cx.key_orders.is_empty() && cx.adt(d).is_none_or(|a| a.kind != AdtKind::Class) {
-            return (vec![], false);
-        }
-        // The twin `readonly::erase` gives `d`, also one holding read-only arrays.
-        let twin_of = |x: DefId| {
-            let t = cx.readonly_twins.get(&x).map(|t| t.0);
-            let t = t.map(|t| cx.array_twins.get(&t).copied().unwrap_or(t));
-            t.or_else(|| cx.array_twins.get(&x).copied())
-        };
-        let n = cx.key_orders.len();
-        if self.key_orders.as_ref().is_none_or(|(m, _)| *m != n) {
-            let mut entries = cx.key_orders.clone();
-            entries.extend(crate::readonly::twin_orders(cx, twin_of));
-            let fields = |x: DefId| cx.adt(x).map_or(0, |a| a.fields.len());
-            let eligible = |x: DefId| crate::key_order::may_carry_order_in(cx, x);
-            let orders = crate::key_order::key_orders_in(cx, &entries, fields, eligible);
-            self.key_orders = Some((n, orders));
-        }
-        let Some((_, orders)) = &self.key_orders else {
-            return (vec![], false);
-        };
-        let t = twin_of(d).unwrap_or(d);
-        // The word holds the field indices of the type lowering lays out, `t`, whose fields are
-        // `d`'s in the same order.
-        if orders.per_object(t) {
-            return (vec![], true);
-        }
-        let Some(order) = orders.of(t) else {
-            return (vec![], false);
-        };
-        if t == d {
-            return (order.to_vec(), false);
-        }
-        // The twin's indices, as `d`'s fields by name.
-        let (Some(a), Some(b)) = (cx.adt(d), cx.adt(t)) else {
-            return (vec![], false);
-        };
-        let mapped: Option<Vec<u32>> = (order.iter())
-            .map(|&i| {
-                let name = &b.fields.get(i as usize)?.name;
-                a.fields
-                    .iter()
-                    .position(|f| f.name == *name)
-                    .map(|k| k as u32)
-            })
-            .collect();
-        let mapped = mapped.filter(|m| m.len() == a.fields.len());
-        (mapped.unwrap_or_default(), false)
     }
 
     /// The id of `t`, describing it (and what it reaches) when it is new.
@@ -355,6 +301,9 @@ impl Builder {
             };
             m.qualified_name = cx.adt(d).map(|a| a.qual_name.clone()).unwrap_or_default();
             m.args = args.iter().map(|t| self.id(*t)).collect();
+            // A record with string keys may be a view of a proxy the program makes.
+            let strings = name == "Record" && args.first() == Some(&cx.ty.str_);
+            m.may_be_proxy = strings && cx.program_constructs_proxies();
             if name == "Set" {
                 m.private_field = std_private_field(cx, d).unwrap_or_default();
             }
@@ -776,24 +725,4 @@ impl Model {
         }
         order
     }
-}
-
-/// `s` as a JSON string (also a JavaScript string literal): what `JSON.stringify(s)` writes.
-fn json_quote(s: &str) -> String {
-    let mut out = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
 }

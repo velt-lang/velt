@@ -60,6 +60,8 @@ pub(crate) struct ObjectState {
     pub frozen_found: FxHashSet<String>,
     /// The interfaces the program never makes a value of (`crate::never_made`).
     pub never_made: crate::never_made::NeverMade,
+    /// Array literals that keep their elements' literal types (`crate::body::kept_literals`).
+    pub kept_literals: crate::body::kept_literals::KeptLiterals,
     /// The types of the values given to `Object.isFrozen` (`freezable` module docs).
     pub is_frozen_types: Vec<TyId>,
     /// `Partial<I>` types of interfaces `I` with methods, to `I`'s value type (`utility_partial`).
@@ -352,9 +354,8 @@ impl Ctx<'_> {
     }
 
     /// Does anonymous def `d` reach itself through the fields of object types and unions
-    /// (`interface List<T> { tail?: List<T> }`, #376)? Such an instance stays as it is:
-    /// canonicalizing it would canonicalize its own fields without end, and no written object
-    /// type spells its shape without naming it.
+    /// (`interface List<T> { tail?: List<T> }`, #376)? Such an instance stays as it is: making
+    /// it canonical has no end, and no written object type has its shape without naming it.
     pub(crate) fn reaches_itself(&self, d: DefId) -> bool {
         let object = |x: DefId| {
             self.adt(x)
@@ -790,7 +791,7 @@ pub(crate) fn absent_is_null(ty: &crate::types::Types, kind: AdtKind, f: &FieldI
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     ObjectState {
-        frozen, frozen_defs, freezable, frozen_keys, frozen_found, never_made, is_frozen_types, partial_types, null_proto_records, record_accessors, ctor_reads, record_fills,
+        frozen, frozen_defs, freezable, frozen_keys, frozen_found, never_made, kept_literals, is_frozen_types, partial_types, null_proto_records, record_accessors, ctor_reads, record_fills,
         brands, hidden, layouts, class_values, expansive_cut,
     }
     ShapeField {

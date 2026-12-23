@@ -21,6 +21,14 @@ impl Nothing {
         }
     }
 
+    /// The nothings of `(T | self) & (T | other)`, if any.
+    pub fn meet(self, other: Nothing) -> Option<Nothing> {
+        match (self, other) {
+            (Nothing::Both, n) | (n, Nothing::Both) => Some(n),
+            _ => (self == other).then_some(self),
+        }
+    }
+
     /// Does `other` allow every nothing `self` does?
     pub fn within(self, other: Nothing) -> bool {
         self == other || other == Nothing::Both

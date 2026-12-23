@@ -84,6 +84,7 @@ impl FnCx<'_, '_> {
             // where the generator was named).
             return Some(self.closure(&arrow, Some(ty), true));
         }
+        let once = crate::body::recheck::Once::start(self.cx);
         let mut fcx = crate::body::driver::detached(self.cx, module, &[]);
         let h = fcx.closure(&arrow, Some(ty), true);
         // The arrow captures nothing: one function per generator, named by every read as a
@@ -91,6 +92,7 @@ impl FnCx<'_, '_> {
         match h.kind {
             hir::ExprKind::Closure(c) if self.closure_captures_nothing(c) => {
                 self.cx.generator_values.insert(key, (c, h.ty));
+                once.done(self.cx);
                 Some(self.mk(hir::ExprKind::FnRef(c, vec![]), h.ty, span))
             }
             _ => Some(h),

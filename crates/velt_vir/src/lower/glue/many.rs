@@ -203,6 +203,7 @@ impl FnLower<'_, '_> {
             TyKind::Adt(d, _) if self.cx.is_class(ty) => {
                 let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
                 let done = self.new_block();
+                self.extras_split((place, ty), done, |lw, src, _, any| lw.many_check(src, any));
                 let nn = self.non_null(obj.clone());
                 self.when(nn, done);
                 self.walk_first(obj.clone(), done);

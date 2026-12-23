@@ -10,6 +10,7 @@ import "./any_array_methods";
 import "./any_methods";
 import "./any_object";
 import "./any_ops";
+import "./any_string_patterns";
 import "./any_text";
 import "./array";
 import "./array_view";

@@ -161,6 +161,10 @@ impl FnCx<'_, '_> {
         if writes.contains(&method) {
             self.note_record_write(obj.ty, span);
         }
+        let obj = match self.record_trap_call(obj, method, args, span) {
+            Ok(h) => return h,
+            Err(obj) => obj,
+        };
         let m = ast::Ident {
             name: method.to_string(),
             span,
@@ -222,12 +226,14 @@ impl FnCx<'_, '_> {
         let mut c = self.fn_callable(def, format!("method `{method}`"), span);
         let mut kp = c.params.remove(0);
         let mut kty = self.cx.subst_known(kp.ty, &slots);
+        let mut called = method;
         // In a program that defines accessors, which a record may hold, every key.
         let keyed = keyed_method(method)
             .filter(|_| self.cx.objects.record_accessors && kty == self.cx.ty.str_)
             .filter(|m| self.resolve_method(obj.ty, m).is_some());
         let key = match keyed {
             Some(keyed) => {
+                called = keyed;
                 (def, slots, recv_ty, vslot) = self.record_method(obj.ty, keyed);
                 c = self.fn_callable(def, format!("method `{keyed}`"), span);
                 kp = c.params.remove(0);
@@ -243,6 +249,7 @@ impl FnCx<'_, '_> {
             None => match self.symbolic_key(kty, method, &key, want_of(kp.mode)) {
                 // A symbol or `string | symbol` key: the method that also reaches the symbol table.
                 Ok((h, keyed)) => {
+                    called = keyed;
                     (def, slots, recv_ty, vslot) = self.record_method(obj.ty, keyed);
                     c = self.fn_callable(def, format!("method `{keyed}`"), span);
                     kp = c.params.remove(0);
@@ -253,6 +260,12 @@ impl FnCx<'_, '_> {
                 Err(None) => self.record_key_arg(kty, &key, want_of(kp.mode)),
             },
         };
+        let (obj, key, checked) =
+            match self.record_trap_keyed(obj, called, key, checked, (rest, span)) {
+                Ok(h) => return h,
+                Err(parts) => parts,
+            };
+        self.record_trap_src(obj.ty, called, span);
         let vp = checked.as_ref().map(|_| c.params.remove(0));
         let ck = self.check_call(&c, slots, rest, None, span);
         let kty = self.cx.subst(kp.ty, &ck.type_args);
