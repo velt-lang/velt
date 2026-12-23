@@ -1,0 +1,23 @@
+// A function the package keeps calls one an object it captured holds (#5423): that one runs on the
+// workers too.
+import { installOnWorkers } from "velt/task";
+import { runHook, setHook } from "hooks";
+
+async function main() {
+  let count = 0;
+  const job = {
+    step: (n: number): void => {
+      count += n;
+    },
+  };
+  setHook(() => {
+    job.step(2);
+  });
+  const inst = installOnWorkers((): void => {
+    runHook();
+  });
+  await inst.spawnOn(0, async (f: () => void): Promise<void> => f());
+  console.log(count);
+}
+
+await main();

@@ -8,21 +8,19 @@
 //! captured object (`(v) => log.push(v)`).
 //!
 //! A kept closure is checked when the code on the workers may run it (`worker_writes::
-//! isolate_code`: a call through a function value may run every function of its type that is
-//! used as a value; one in a library's code, those that got to the library:
-//! `super::library_holds`). A variable is left out when only code on the workers makes it.
+//! isolate_from`: a call through a function value may run every function of its type that is
+//! used as a value and may get to a worker: `super::holds`). A variable is left out when only code on the workers makes it.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_common::Diagnostic;
 
 use crate::ctx::Ctx;
-use crate::hir::{Def, DefId, Expr, ExprKind as E, LocalId, TyId};
+use crate::hir::{Def, DefId, Expr, ExprKind as E, LocalId};
 use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::graph::{Graph, CROSSES, STORED};
 use super::labels::share_fix;
-use super::library_holds::LibraryHolds;
 use super::targets::Literals;
 use super::worker_roots::app_props;
 use super::worker_uses::Uses;
@@ -85,24 +83,9 @@ pub(super) fn check_held(
     cx: &mut Ctx,
     list: &mut Vec<Crossing>,
     (isolate, roots): (&Isolate, Vec<DefId>),
-    installed: Vec<TyId>,
     (lits, uses): (&Literals, &Uses),
 ) {
     let ran: FxHashSet<DefId> = isolate.fns.iter().copied().collect();
-    let runs = |x: &Crossing| x.held.is_some() && ran.contains(&x.closure);
-    if !list.iter().any(runs) {
-        list.retain(|x| x.held.is_none());
-        return;
-    }
-    // What the workers run, a library's calls running only what got to it.
-    let mut holds = LibraryHolds::new(cx, lits);
-    installed.into_iter().for_each(|t| holds.add(cx, t));
-    let from = roots.iter().copied();
-    let ran: FxHashSet<DefId> =
-        isolate_from(cx, lits, uses, from, &Default::default(), Some(holds))
-            .fns
-            .into_iter()
-            .collect();
     list.retain(|x| x.held.is_none() || ran.contains(&x.closure));
     if list.iter().all(|x| x.held.is_none()) {
         return;

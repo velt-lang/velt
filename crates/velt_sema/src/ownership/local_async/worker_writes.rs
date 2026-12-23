@@ -30,7 +30,7 @@ use crate::ownership::local_closures::walk::{self, Visit};
 use crate::WorkerClass;
 
 use super::changes::{changes, in_library, Memo};
-use super::library_holds::{gives, library_fn, LibraryHolds, To};
+use super::holds::{gives, library_fn, Given, Holds, To};
 use super::module_installs::initializer;
 use super::reach::constructor;
 use super::targets::{self, Literals, Read};
@@ -68,10 +68,21 @@ pub(super) fn check_worker_writes(cx: &mut Ctx, list: &mut Vec<Crossing>) {
     let mut roots: Vec<DefId> = installed.iter().map(|x| x.closure).collect();
     // A library's own calls run what it installed: the methods of an object it was given.
     roots.extend(spawn_on_runs(cx, values.iter().any(|x| x.object)));
+    roots.extend(values.iter().filter_map(|x| x.package));
     let uses = Uses::scan(cx, &lits);
-    let isolate = isolate_code(cx, &lits, &uses, roots.iter().copied());
-    let given = values.into_iter().flat_map(|x| x.types).collect();
-    super::worker_held::check_held(cx, list, (&isolate, roots), given, (&lits, &uses));
+    let mut holds = Holds::new(cx, &lits);
+    for x in values {
+        for t in x.types {
+            match x.package {
+                Some(_) => holds.add_global(cx, t, false),
+                None => holds.add_installed(cx, t),
+            }
+        }
+    }
+    roots.iter().for_each(|&f| holds.add_captures(cx, f));
+    let from = roots.iter().copied();
+    let isolate = isolate_from(cx, &lits, &uses, from, &FxHashSet::default(), Some(holds));
+    super::worker_held::check_held(cx, list, (&isolate, roots), (&lits, &uses));
     let mut found: FxHashMap<DefId, Vec<Site>> = FxHashMap::default();
     let mut order: Vec<DefId> = vec![];
     let mut rets = Returns::default();
@@ -133,15 +144,15 @@ pub(super) fn isolate_code(
     isolate_from(cx, lits, uses, roots, &FxHashSet::default(), None)
 }
 
-/// [`isolate_code`], not going into the functions of `stop`. `holds`: a call through a function
-/// value in a library's code runs only the program's functions it says (`super::library_holds`).
+/// [`isolate_code`], not going into the functions of `stop`. `holds`: for the workers' code, a call
+/// through a function value runs only those of the program's functions it says (`super::holds`).
 pub(super) fn isolate_from(
     cx: &mut Ctx,
     lits: &Literals,
     uses: &Uses,
     roots: impl Iterator<Item = DefId>,
     stop: &FxHashSet<DefId>,
-    mut holds: Option<LibraryHolds>,
+    mut holds: Option<Holds>,
 ) -> Isolate {
     let is_std = |cx: &Ctx, m: usize| cx.modules[m].is_std;
     let mut seen: FxHashSet<DefId> = stop.clone();
@@ -152,17 +163,20 @@ pub(super) fn isolate_from(
     };
     let mut todo: Vec<DefId> = roots.collect();
     todo.reverse();
-    let mut waiting: Vec<DefId> = vec![];
+    // Function values a call may run if they get to the workers, and whether a library calls.
+    let mut waiting: Vec<(DefId, bool)> = vec![];
     loop {
         let Some(d) = todo.pop() else {
-            // What the libraries hold is known once the code found so far was read.
-            let Some(h) = &holds else { break };
-            waiting.retain(|g| !seen.contains(g));
-            let (got, rest) = waiting.into_iter().partition(|&g| h.holds(cx, g));
-            (todo, waiting) = (got, rest);
-            if todo.is_empty() {
+            // What the workers hold is known once the code found so far was read.
+            let Some(h) = &mut holds else { break };
+            h.follow_captures(cx);
+            waiting.retain(|(g, _)| !seen.contains(g));
+            let (got, rest): (Vec<_>, _) =
+                (waiting.into_iter()).partition(|&(g, library)| h.may_run(cx, g, library));
+            if got.is_empty() {
                 break;
             }
+            (todo, waiting) = (got.into_iter().map(|(g, _)| g).collect(), rest);
             continue;
         };
         if !seen.insert(d) || out.fns.len() >= MAX_FNS {
@@ -191,7 +205,7 @@ pub(super) fn isolate_from(
         }
         let library = library_fn(cx, d);
         if let Some(h) = &mut holds {
-            library_gets(cx, lits, (d, library), &calls, h);
+            held_by(cx, lits, (d, library), &calls, h);
         }
         let mut next: Vec<DefId> = calls.direct;
         next.extend(calls.globals.iter().filter_map(|&g| uses.held_by(g)));
@@ -209,9 +223,10 @@ pub(super) fn isolate_from(
             // Those the program makes, whatever one made outside it does.
             let t = targets::program_values(cx, lits, &want, read);
             let t = t.into_iter().filter(|&g| !uses.only_named(g));
-            let (ours, theirs) = t.partition(|&g| holds.is_some() && library && !library_fn(cx, g));
-            next.extend::<Vec<DefId>>(theirs);
-            waiting.extend::<Vec<DefId>>(ours);
+            let (ours, theirs): (Vec<_>, Vec<_>) =
+                t.partition(|&g| holds.is_some() && !library_fn(cx, g));
+            next.extend(theirs);
+            waiting.extend(ours.into_iter().map(|g| (g, library)));
         }
         for member in calls.members {
             next.extend(any_targets(cx, lits, &member));
@@ -239,32 +254,36 @@ pub(super) fn isolate_from(
     out
 }
 
-/// Adds to `holds` what function `d` of the workers' code (`library`: a library's) lets a library's
-/// code find: what the program's code gives one or returns, and the module variables of a library.
-fn library_gets(
+/// Adds to `holds` what function `d` of the workers' code (`library`: a library's) finds in the
+/// module variables it reads, and what it lets a library find: what the program's code gives one
+/// or returns.
+fn held_by(
     cx: &mut Ctx,
     lits: &Literals,
     (d, library): (DefId, bool),
     calls: &Calls,
-    holds: &mut LibraryHolds,
+    holds: &mut Holds,
 ) {
     let mut found: Vec<TyId> = vec![];
     for &g in &calls.globals {
-        let v = cx.global(g).filter(|v| {
-            cx.scopes[v.module].is_library && cx.modules[v.module].worker_class != WorkerClass::App
-        });
-        if let Some((ty, module)) = v.filter(|v| v.stored).map(|v| (v.ty, v.module)) {
-            holds.add_global(cx, ty, cx.scopes[module].is_std);
+        let Some((ty, module)) = (cx.global(g).filter(|v| v.stored)).map(|v| (v.ty, v.module))
+        else {
+            continue;
+        };
+        let app = cx.modules[module].worker_class == WorkerClass::App;
+        match cx.scopes[module].is_library && !app {
+            true => holds.add_global(cx, ty, cx.scopes[module].is_std),
+            false => holds.add_variable(cx, ty),
         }
     }
     if !library {
         found.extend(cx.try_fn(d).map(|i| i.ret));
-        for (to, tys) in &calls.gives {
+        for (to, x) in &calls.gives {
             if let To::Thrown = to {
-                tys.iter().for_each(|&t| holds.add_thrown(cx, t));
+                x.types.iter().for_each(|&t| holds.add_thrown(cx, t));
             }
             if to.library(cx, lits) {
-                found.extend(tys);
+                found.extend(&x.types);
             }
         }
     }
@@ -287,8 +306,8 @@ struct Calls {
     made: Vec<TyId>,
     /// The types of the arguments of a direct call (its callee) or an intrinsic.
     given: Vec<(Option<DefId>, Vec<TyId>)>,
-    /// What it gives away, by whom to (`super::library_holds`).
-    gives: Vec<(To, Vec<TyId>)>,
+    /// What it gives away, by whom to (`super::holds`).
+    gives: Vec<(To, Given)>,
 }
 
 impl Visit for Calls {

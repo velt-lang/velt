@@ -173,7 +173,7 @@ impl FnLower<'_, '_> {
         self.any_threw_check(&st, &vp, true);
         // A field of a frozen object (#2623): Node's `TypeError`, a runtime fault a `catch` of
         // this function takes (frozen_mark.rs `frozen_key_fault`).
-        if let (Some(k), false) = (k, self.cx.hir.freezable.is_empty()) {
+        if let (Some(k), false) = (k, self.cx.hir.freezable().is_empty()) {
             let frozen = self.rvalue_temp(
                 Ty::Bool,
                 Rvalue::Binary(BinOp::Eq, st.clone(), cint(ST_FROZEN, Ty::U8)),
@@ -266,7 +266,7 @@ impl FnLower<'_, '_> {
 
     /// Is `t` TypeScript's `object` (issue #926)?
     pub(super) fn is_object_ty(&self, t: TyId) -> bool {
-        matches!(self.cx.kind(t), TyKind::Dyn(d, args) if args.is_empty() && Some(d) == self.cx.hir.object)
+        matches!(self.cx.kind(t), TyKind::Dyn(d, args) if args.is_empty() && Some(d) == self.cx.hir.object())
     }
 
     /// `Array.isArray(a)` on an `any`: its table's class id word is `ARRAY_ID`.

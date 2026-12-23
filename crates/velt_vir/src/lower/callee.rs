@@ -125,7 +125,7 @@ impl super::Cx<'_> {
     pub(super) fn impls_of(&mut self, iface: DefId) -> Rc<[u32]> {
         let index = self.iface_impls.get_or_insert_with(|| {
             let mut by_iface: FxHashMap<DefId, Vec<u32>> = FxHashMap::default();
-            for (i, imp) in self.hir.impls.iter().enumerate() {
+            for (i, imp) in self.hir.all_impls().iter().enumerate() {
                 by_iface.entry(imp.iface).or_default().push(i as u32);
             }
             by_iface.into_iter().map(|(k, v)| (k, v.into())).collect()
@@ -136,7 +136,7 @@ impl super::Cx<'_> {
     /// Method `slot` of impl `index` for concrete `ty`: the def and its type args. A default
     /// method takes the interface args plus the implementor as its last type param.
     pub(super) fn impl_method(&mut self, index: u32, ty: TyId, slot: u32) -> (DefId, Vec<TyId>) {
-        let imp = &self.hir.impls[index as usize];
+        let imp = self.hir.imp(index);
         let (iface, pattern, generics) = (imp.iface, imp.ty, imp.generics);
         let method = imp.methods[slot as usize];
         let hir::Def::Interface(idef) = self.hir.def(iface) else {

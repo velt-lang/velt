@@ -17,6 +17,7 @@ use velt_sema::hir::{self, ExprKind as E, StmtKind as S};
 use super::cint;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
+use super::whole::Whole;
 use super::{Cx, FnLower, ScopeKind, Work};
 use crate::vir::{
     self, Const, Function, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator, Ty,
@@ -125,7 +126,7 @@ impl Cx<'_> {
     /// global's type as sema erased it (`{ value: T }` at `number`, from `Rw<number>`) and a
     /// written type of the same shape are one type there (#4728).
     pub(super) fn module_state_ty(&mut self) -> Option<hir::TyId> {
-        let ty = self.hir.module_state.as_ref()?.ty;
+        let ty = self.hir.module_state()?.ty;
         Some(self.canon(ty))
     }
 
@@ -136,8 +137,7 @@ impl Cx<'_> {
         }
         let ms = self
             .hir
-            .module_state
-            .as_ref()
+            .module_state()
             .unwrap_or_else(|| super::ice("module state slot without module state"));
         let slots = ms.slots.clone();
         let ty = self
@@ -359,8 +359,7 @@ impl FnLower<'_, '_> {
     pub(super) fn build_module_init(cx: &mut Cx<'_>, from: u32, to: u32) -> Function {
         let (all, deferred) = cx
             .hir
-            .module_state
-            .as_ref()
+            .module_state()
             .map(|m| (m.slots.clone(), m.deferred))
             .unwrap_or_default();
         let len = all.len();
@@ -474,7 +473,7 @@ impl FnLower<'_, '_> {
     /// Initialize the module state before `main` runs, as Node evaluates the modules first
     /// (the root file's slots excepted: its `main` initializes them, `init_slots`).
     pub(super) fn init_module_state(&mut self) {
-        if self.cx.hir.module_state.is_some() {
+        if self.cx.hir.module_state().is_some() {
             self.whole_block();
         }
     }
@@ -499,9 +498,9 @@ fn ready_count(n: usize, len: usize) -> i128 {
 
 /// The globals some function body or global initializer assigns as a whole (one walk over the
 /// program, only for a program with module state).
-pub(super) fn reassigned_slots(hir: &hir::Program) -> FxHashSet<hir::DefId> {
+pub(super) fn reassigned_slots(hir: Whole<'_>) -> FxHashSet<hir::DefId> {
     let mut out = FxHashSet::default();
-    if hir.module_state.is_none() {
+    if hir.module_state().is_none() {
         return out;
     }
     walk_writes(hir, &mut |_, e| {
@@ -517,8 +516,8 @@ pub(super) fn reassigned_slots(hir: &hir::Program) -> FxHashSet<hir::DefId> {
 /// Call `f` with every expression of every function body and global initializer that may
 /// write a place (an assignment, a compound assignment, a call, an `await`), and the definition it is in
 /// (each closure's body is a function of its own, walked with the others).
-pub(super) fn walk_writes(hir: &hir::Program, f: &mut dyn FnMut(hir::DefId, &hir::Expr)) {
-    for (i, def) in hir.defs.iter().enumerate() {
+pub(super) fn walk_writes(hir: Whole<'_>, f: &mut dyn FnMut(hir::DefId, &hir::Expr)) {
+    for (i, def) in hir.all_defs().iter().enumerate() {
         let d = hir::DefId(i as u32);
         let mut g = |e: &hir::Expr| f(d, e);
         match def {

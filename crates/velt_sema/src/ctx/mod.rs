@@ -474,6 +474,8 @@ pub(crate) struct Ctx<'m> {
     /// used, each with the function using it (`None`: outside any) (`body::static_copy_uses`).
     pub copy_diags: Vec<(DefId, Diagnostic)>,
     pub copy_uses: Vec<(Option<DefId>, DefId)>,
+    /// The diagnostics of what is checked once, at its first use (`body::once_errors`).
+    pub once_diags: FxHashMap<DefId, Vec<Diagnostic>>,
     /// Interface values converted to the object type of their shape, checked once the bodies are
     /// (`body::expr::iface_from_object::check_unwraps`).
     pub unwraps: Vec<crate::body::expr::iface_from_object::Unwrap>,

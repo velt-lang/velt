@@ -24,7 +24,7 @@ impl FnLower<'_, '_> {
     /// every other function, so each value the program takes of one is known.
     pub(super) fn own_fn_values(&mut self) {
         let live = self.cx.std_hook_live(velt_common::std_hook!(fn_prop_owned));
-        let demanded = (self.cx.hir.hooks_demanded)
+        let demanded = (self.cx.hir.hooks_demanded())
             .contains(velt_common::std_hooks::hook_index::fn_prop_owned);
         if !self.cx.boxing.any_writes.get() || !demanded || live.is_none() {
             return;
@@ -62,7 +62,7 @@ impl FnLower<'_, '_> {
 impl Cx<'_> {
     /// The program takes the value of declared function `d`, whose code is `f`.
     pub(super) fn note_fn_value(&mut self, d: hir::DefId, f: vir::FuncId) {
-        let state = self.hir.module_state.as_ref();
+        let state = self.hir.module_state();
         if state.is_some_and(|m| m.fns.binary_search(&d).is_ok()) {
             self.app_fn_values.insert(f.0);
         }
