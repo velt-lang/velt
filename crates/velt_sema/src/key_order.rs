@@ -9,6 +9,7 @@
 //! The order can differ between objects of one type when its literals disagree (one writes
 //! `a, b`, another `b, a`) or when code assigns one of its optional fields (`b.p = 2`, a
 //! `delete`: an absent key that becomes present goes last, so the order depends on what ran;
+//! a write through `any` counts for the types it may reach, [`note_dynamic_writes`];
 //! sema notes each such assignment as an [`OPTIONAL_WRITE`] entry). Such a type is
 //! **per-object** ([`KeyOrders::per_object`]): each object carries its own order in a hidden word
 //! lowering adds to its layout. A type that cannot carry one ([`key_orders`]' `eligible`, or more
@@ -240,6 +241,39 @@ pub(crate) fn may_carry_order_in(cx: &crate::ctx::Ctx, d: DefId) -> bool {
         a.kind == crate::hir::AdtKind::Struct && a.decl.is_some() && !cx.place_struct(d);
     let c_struct = a.c_struct;
     a.kind != crate::hir::AdtKind::Class && !declared_struct && !c_struct
+}
+
+/// A write through `any` (`u.p = 2`, `u[k] = v`, `Reflect.set` in a proxy's trap) adds an absent
+/// optional field last as an assignment of the type's own field does, so each object type the
+/// program holds as `any` that has an optional field such a write may name carries its objects'
+/// own order (an [`OPTIONAL_WRITE`] entry). Noted once every body is checked.
+pub(crate) fn note_dynamic_writes(cx: &mut crate::ctx::Ctx) {
+    let names: FxHashSet<&str> = (cx.object_copies.writes.iter())
+        .filter(|w| w.dynamic)
+        .map(|w| w.name.as_str())
+        .collect();
+    if names.is_empty() {
+        return;
+    }
+    // An empty name: a key known only at run time.
+    let any_name = names.contains("");
+    let mut found: Vec<DefId> = (cx.object_impls.seen.iter())
+        .filter_map(|&t| match cx.ty.kind(t) {
+            crate::hir::TyKind::Adt(d, _) => Some(*d),
+            _ => None,
+        })
+        .filter(|&d| {
+            may_carry_order_in(cx, d)
+                && cx.adt(d).is_some_and(|a| {
+                    (a.fields.iter())
+                        .any(|f| f.optional && (any_name || names.contains(f.name.as_str())))
+                })
+        })
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    cx.key_orders
+        .extend(found.into_iter().map(|d| (d, OPTIONAL_WRITE.to_vec())));
 }
 
 /// The object and struct types the readers of `JSON.parse<T>` build (`readJson<T>`, the
