@@ -7,7 +7,7 @@ use velt_sema::hir::{self, LocalId, TyKind};
 use super::drops::Carried;
 use super::operand::proj;
 use super::{cint, ice, unit, FnLower, LkMode, ScopeKind};
-use crate::vir::{BlockId, Const, Operand, Place, Proj, Rvalue, Terminator};
+use crate::vir::{BlockId, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
     pub(super) fn block(&mut self, b: &hir::Block) {
@@ -352,7 +352,7 @@ impl FnLower<'_, '_> {
             // predicates on a type parameter"): `g(x)` still runs, and only the `else` does.
             self.push_scope(ScopeKind::Temps);
             let c = self.expr(test);
-            self.pop_scope();
+            let c = self.pop_temps(c, Ty::Bool);
             let fail = self.new_block();
             let join = self.new_block();
             self.branch(c, fail, join);
@@ -379,7 +379,7 @@ impl FnLower<'_, '_> {
         }
         self.push_scope(ScopeKind::Temps);
         let c = self.expr(cond);
-        self.pop_scope();
+        let c = self.pop_temps(c, Ty::Bool);
         let then_bb = self.new_block();
         let join = self.new_block();
         let else_bb = if els.is_some() {
@@ -419,7 +419,7 @@ impl FnLower<'_, '_> {
         self.switch_to(cond_bb);
         self.push_scope(ScopeKind::Temps);
         let c = self.expr(cond);
-        self.pop_scope();
+        let c = self.pop_temps(c, Ty::Bool);
         self.branch(c, body_bb, exit);
         self.switch_to(body_bb);
         // The loop scope also covers `step`: sema's do-while encoding puts `if (!c) break;` into
