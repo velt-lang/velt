@@ -90,8 +90,8 @@ fn a_build_starts_from_stds_unit_where_the_program_has_async_code_and_only_there
     // No unit on disk: the build is the whole program's.
     assert!(!served(TASKS[0].0, TASKS[0].1, &disk));
 
-    let out = disk.to_string_lossy();
-    let made = velt(&["cache", "std-unit", "--out", &out], tmp.path(), &disk)
+    let made = velt(&["cache", "warm"], tmp.path(), &disk)
+        .env("VELT_UNITS", "auto")
         .output()
         .unwrap();
     assert!(made.status.success(), "{made:?}");
