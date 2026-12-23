@@ -1,0 +1,204 @@
+// velt/lang/hooks (internal): the string methods that take a pattern, called through `any`
+// (any_methods.velt): `replace`, `replaceAll`, `split`, `match`, `matchAll` and `search`. As in
+// JavaScript, a pattern with a `[Symbol.replace]` (`[Symbol.split]`, …) is asked to do it: a
+// `RegExp`, or a class of the program's. It is asked through `any`, so this module names no
+// `RegExp`, and a program without one has no regex engine. `"[Symbol.replace]" in p` asks for the
+// member by the name the compiler gives it: the value `Symbol.replace` would load `Symbol`.
+//
+// The string is lent to these functions, and a call through `any` takes its arguments: it gets a
+// share (`s.slice(0)`).
+
+import { noInline } from "velt/lang/intrinsics";
+import { anyArg, anyStrArg } from "./any_methods";
+import { anyString } from "./any_text";
+
+/** Whether `p` is an object, which may have a method for the string method to call. */
+function isObject(p: any): bool {
+  return typeof p === "object" && p !== null;
+}
+
+/** Whether `p` is a regular expression (JavaScript's `IsRegExp`). */
+export function anyIsRegExp(p: any): bool {
+  return isObject(p) && "[Symbol.match]" in p && "exec" in p;
+}
+
+/** The `TypeError` of `method` for a regular expression without the `g` flag. */
+function needsGlobal(p: any, method: string) {
+  if (anyIsRegExp(p) && !p.global) {
+    panic(`TypeError: String.prototype.${method} called with a non-global RegExp argument`);
+  }
+}
+
+/** `s.replace(p, w)` for a pattern object `p`, `null` when it is none. */
+function replaceBy(s: string, p: any, w: any): string | null {
+  if (!isObject(p) || !("[Symbol.replace]" in p)) {
+    return null;
+  }
+  if (!anyIsRegExp(p)) {
+    return anyString(p[Symbol.replace](s.slice(0), w), "");
+  }
+  return typeof w === "function"
+    ? replaceCalling(s, p, w)
+    : (p[Symbol.replace](s.slice(0), anyString(w, "")) as string);
+}
+
+/**
+ * `s.replace(p, f)` of a regular expression and a function, which gets the match, its groups, its
+ * offset, the string, and the named groups when the pattern has any.
+ */
+function replaceCalling(s: string, p: any, f: any): string {
+  let matches: any = [];
+  if (p.global) {
+    p.lastIndex = 0;
+    matches = p[Symbol.matchAll](s.slice(0));
+  } else {
+    const m: any = p.exec(s.slice(0));
+    if (m == null) {
+      return s.slice(0);
+    }
+    matches = [m];
+  }
+  let out = "";
+  let last: i64 = 0;
+  const n: number = matches.length;
+  for (let i = 0; i < n; i++) {
+    const m: any = matches[i];
+    const at: number = m.index;
+    const text: string = m[0];
+    const list: any[] = [];
+    const groups: number = m.length;
+    for (let k = 0; k < groups; k++) {
+      list.push(m[k]);
+    }
+    list.push(at);
+    list.push(s.slice(0));
+    if (m.groups !== undefined) {
+      list.push(m.groups);
+    }
+    out += s.slice(last, at as i64) + anyString(f(...list), "");
+    last = (at as i64) + (text.length as i64);
+  }
+  return out + s.slice(last);
+}
+
+/** Whether arguments 0 and 1 are strings: the usual call, which needs none of the tests here. */
+function twoStrings(args: any[]): bool {
+  return args.length >= 2 && typeof args[0] === "string" && typeof args[1] === "string";
+}
+
+export function anyStr_replace(s: string, args: any[]): any {
+  if (twoStrings(args)) {
+    return s.replace(args[0] as string, args[1] as string);
+  }
+  return replaceAnything(s, args);
+}
+
+@noInline
+function replaceAnything(s: string, args: any[]): any {
+  const w = anyArg(args, 1);
+  const by = replaceBy(s, anyArg(args, 0), w);
+  if (by !== null) {
+    return by;
+  }
+  if (typeof w === "function") {
+    return s.replace(anyStrArg(args, 0), (m, at, whole) => anyString(w(m, at, whole), ""));
+  }
+  return s.replace(anyStrArg(args, 0), anyStrArg(args, 1));
+}
+
+export function anyStr_replaceAll(s: string, args: any[]): any {
+  if (twoStrings(args)) {
+    return s.replaceAll(args[0] as string, args[1] as string);
+  }
+  return replaceAllAnything(s, args);
+}
+
+@noInline
+function replaceAllAnything(s: string, args: any[]): any {
+  const w = anyArg(args, 1);
+  needsGlobal(anyArg(args, 0), "replaceAll");
+  const by = replaceBy(s, anyArg(args, 0), w);
+  if (by !== null) {
+    return by;
+  }
+  if (typeof w === "function") {
+    return s.replaceAll(anyStrArg(args, 0), (m, at, whole) => anyString(w(m, at, whole), ""));
+  }
+  return s.replaceAll(anyStrArg(args, 0), anyStrArg(args, 1));
+}
+
+export function anyStr_split(s: string, args: any[]): any {
+  if (args.length === 1 && typeof args[0] === "string") {
+    return s.split(args[0] as string);
+  }
+  return splitAnything(s, args);
+}
+
+@noInline
+function splitAnything(s: string, args: any[]): any {
+  // The limit is `ToUint32` (`-1` is 4294967295), converted before the separator.
+  const p = anyArg(args, 0);
+  const limit = anyArg(args, 1);
+  if (isObject(p) && "[Symbol.split]" in p && !anyIsRegExp(p)) {
+    return p[Symbol.split](s.slice(0), limit);
+  }
+  const lim: number = limit === undefined ? 4294967295 : anyUint32(+limit);
+  if (lim === 0) {
+    const none: string[] = [];
+    return none;
+  }
+  if (p === undefined) {
+    const whole: string[] = [s.slice(0)];
+    return whole;
+  }
+  if (anyIsRegExp(p)) {
+    return p[Symbol.split](s.slice(0), lim);
+  }
+  return s.split(anyStrArg(args, 0), lim);
+}
+
+/** JavaScript's `ToUint32` of the number `n`. */
+function anyUint32(n: number): number {
+  if (n !== n || n === Infinity || n === -Infinity) {
+    return 0;
+  }
+  const r = Math.trunc(n) % 4294967296;
+  return r < 0 ? r + 4294967296 : r;
+}
+
+export function anyStr_match(s: string, args: any[]): any {
+  const p = anyArg(args, 0);
+  if (anyIsRegExp(p) && !p.global) {
+    // With the match's index and groups.
+    const m: any = p.exec(s.slice(0));
+    return m == null ? null : m;
+  }
+  if (isObject(p) && "[Symbol.match]" in p) {
+    return p[Symbol.match](s.slice(0));
+  }
+  needsRegExp("match");
+}
+
+export function anyStr_matchAll(s: string, args: any[]): any {
+  const p = anyArg(args, 0);
+  needsGlobal(p, "matchAll");
+  if (isObject(p) && "[Symbol.matchAll]" in p) {
+    return p[Symbol.matchAll](s.slice(0));
+  }
+  needsRegExp("matchAll");
+}
+
+export function anyStr_search(s: string, args: any[]): any {
+  const p = anyArg(args, 0);
+  if (isObject(p) && "[Symbol.search]" in p) {
+    return p[Symbol.search](s.slice(0));
+  }
+  needsRegExp("search");
+}
+
+/** JavaScript makes a `RegExp` of the pattern, which would put the regex engine in every program. */
+function needsRegExp(method: string): never {
+  panic(
+    `TypeError: calling '${method}' through \`any\` without a RegExp is not supported yet: write \`/…/\` or \`new RegExp(…)\` (#924)`,
+  );
+}

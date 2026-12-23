@@ -1,0 +1,5 @@
+null true null [ 'b' ] null
+null true undefined
+null null 1
+null null
+undefined undefined null undefined

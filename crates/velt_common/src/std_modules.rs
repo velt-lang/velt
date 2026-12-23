@@ -103,6 +103,7 @@ table! {
     lang_hooks_any_ops => "lang/hooks/any_ops",
     lang_hooks_any_promise => "lang/hooks/any_promise",
     lang_hooks_any_record => "lang/hooks/any_record",
+    lang_hooks_any_string_patterns => "lang/hooks/any_string_patterns",
     lang_hooks_any_text => "lang/hooks/any_text",
     lang_hooks_any_values => "lang/hooks/any_values",
     lang_hooks_any_walk => "lang/hooks/any_walk",
