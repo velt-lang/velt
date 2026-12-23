@@ -170,13 +170,8 @@ fn brotli_distance_codes_read_from_the_loops_locals() {
 #[test]
 fn a_function_in_a_field_is_kept_only_where_an_argument_may_replace_it() {
     let vir = vir("field_calls");
-    // A kept function is dropped after the call.
-    let kept = |name: &str| {
-        let mut calls = function(&vir, name)
-            .lines()
-            .filter(|l| l.contains("_Gdrop_"));
-        calls.any(|l| l.contains("fn_28"))
-    };
+    // A kept function's environment is counted up before the call and down after it.
+    let kept = |name: &str| function(&vir, name).contains("-8_i64");
     assert!(kept("4HookM6handed"), "{vir}");
     // Two records, and two arrays of numbers, lead to no function.
     assert!(!kept("4HeapM7records"), "{vir}");
@@ -191,4 +186,22 @@ fn a_destructured_conditional_of_literals_allocates_nothing() {
         let f = function(&vir, f);
         assert!(!f.contains("lloc") && !f.contains("_Gdrop"), "{f}");
     }
+}
+
+#[test]
+fn a_function_called_with_its_owner_is_kept_only_where_a_function_value_may_replace_it() {
+    // Its listeners write a `Count` only, which leads to no function: no count is taken.
+    let quiet = vir("listeners");
+    for name in ["7EmitterM4fire", "7EmitterM6single", "7EmitterM5given"] {
+        let text = function(&quiet, name);
+        assert!(!text.contains("-8_i64"), "{text}");
+    }
+    // One that assigns the field it is called from, by itself, is kept: its share goes down
+    // where the call is, and its environment is dropped with the last one.
+    let handed = vir("field_calls");
+    let text = function(&handed, "4HookM6handed");
+    assert!(
+        text.contains("add ") && text.contains("sub ") && text.contains("-8_i64"),
+        "{text}"
+    );
 }

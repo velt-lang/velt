@@ -194,6 +194,7 @@ impl FnCx<'_, '_> {
         ) {
             self.raw_read = Some(inner.span);
         }
+        self.null_tested(inner);
         // A test of `(u as M).f`: its truthiness where a `bool` is expected, else its value as
         // it is (`x == null`, `x ?? y`, `x?.f`).
         let test = match exp == Some(self.cx.ty.bool_) {

@@ -179,15 +179,21 @@ pub(crate) fn translate_function(
     let mut single = single_assignments(function, &in_memory);
     let (signature, name) = (func.signature.clone(), func.name.clone());
     loop {
-        let attempt = translate_once(
-            module,
-            program,
-            decls,
-            function,
+        let attempt = velt_vir::noting(
             func,
-            builder_ctx,
-            &in_memory,
-            &single,
+            |func| {
+                translate_once(
+                    module,
+                    program,
+                    decls,
+                    function,
+                    func,
+                    builder_ctx,
+                    &in_memory,
+                    &single,
+                )
+            },
+            |_| velt_vir::working_on("compiling", function),
         )
         .inspect_err(|_| {
             // An error half-way (a float variadic argument on SysV x86-64, variadic.rs) leaves
