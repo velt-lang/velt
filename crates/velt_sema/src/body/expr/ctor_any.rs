@@ -8,7 +8,9 @@
 //! constructor as `any`s are to any call, converted to its parameters' types, once each is tested
 //! to fit its parameter when the program runs (ctor_any_fits.rs: `typeof`, `===` of a literal,
 //! `instanceof` of a class, `Array.isArray` and each element's test, one member's test of a
-//! union), so that a conversion never stops the program. A class that can't be constructed with
+//! union), so that a conversion never stops the program, except that of a number to an integer
+//! type that doesn't hold it, which stops as a write through `any` does (`Frame::keep_ints`, #5420).
+//! A class that can't be constructed with
 //! them (an argument that doesn't fit, a parameter type without such a test, such as a tuple of
 //! the entries of a subclass of `Map`, an abstract class, a constructor taking more arguments
 //! than given) throws a `TypeError` saying it is not supported yet (the hook `anyNewClass`,
@@ -179,7 +181,10 @@ impl FnCx<'_, '_> {
         for slots in [vec![None; n], vec![Some(any); n]] {
             let new = |s: &mut Self| s.new_class(c, slots.clone(), (span, None), args, None, span);
             if self.attempt(|s| drop(new(s))) {
+                // The arguments, all `any`s, convert as writes through `any` do (module docs).
+                let outer = std::mem::replace(&mut self.f.keep_ints, true);
                 let h = new(self);
+                self.f.keep_ints = outer;
                 // A type argument inferred from nothing the arguments give (an `any[]` spread's
                 // element for a generic class's `T[]`) is no type: try the next slots.
                 if self.has_error_type(&h) {

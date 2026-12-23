@@ -1,0 +1,44 @@
+// check: heap blocks at most 40
+// check: no leaks
+// Comparing an `any` with a typed value allocates nothing: a field, an element, a call, a string
+// variable and a number (any_eq_unboxed.rs).
+class Item {
+  name = "alpha";
+  size = 1.5;
+  on = true;
+}
+
+const values: any[] = ["alpha", "beta", 1.5, 2, true, null];
+const names: string[] = ["alpha", "beta"];
+const item = new Item();
+const size = (n: number): number => n + 0.5;
+
+function main() {
+  let hits = 0;
+  const name = names[0]!;
+  for (let i = 0; i < 1200; i++) {
+    const v = values[i % 6];
+    if (v === item.name) {
+      hits++;
+    }
+    if (item.size === v) {
+      hits++;
+    }
+    if (v !== item.on) {
+      hits++;
+    }
+    if (names[1]! === v) {
+      hits++;
+    }
+    if (v === size(1)) {
+      hits++;
+    }
+    if (v === name) {
+      hits++;
+    }
+    if (v === i % 3) {
+      hits++;
+    }
+  }
+  console.log(hits);
+}

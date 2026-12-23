@@ -1,11 +1,12 @@
 //! What a `for` loop's start value tells of its variable (#5591): `for (let p: N | null = h; p; p
 //! = p.next)` starts with an `N`, so its condition is true the first time, but not once the
 //! update gave `p` its next value. The facts hold in the loop only when they hold again where
-//! it goes round: `for (let i: number | undefined = 0; i < n; i++)` keeps `i` a number.
+//! it goes round: `for (let i: number | undefined = 0; i < n; i = i + 1)` keeps `i` a number.
 //!
 //! A loop whose start narrows a variable that it assigns is checked with the facts first. When
-//! one is lost at the end of the update (what the body assigns and each `continue` included), that check is undone and the loop checked without them, as a `while` loop is. Any
-//! other loop is checked once.
+//! one is lost at the end of the update (what the body assigns and each `continue` included),
+//! that check is undone and the loop checked without them, as a `while` loop is. Any other loop
+//! is checked once.
 
 use velt_common::Span;
 use velt_syntax::ast;

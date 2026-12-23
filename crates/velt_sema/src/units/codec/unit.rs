@@ -130,6 +130,8 @@ unit_fields! {
         // bodies, never by a later unit's (whose passes look at their unit's functions,
         // `Ctx::unit_fns`). A unit is saved once std is a check of its own, after those passes.
         thread_local_uses, throw_checks, loop_roots, closure_defs, rec,
+        // The marks and calls of the unit being checked: std has none.
+        gpu,
         // Read only by the check of the constructor that made the closure, in the same unit.
         this_free_closures,
         // Found again over every function by each check's `ownership::exclusive` pass.
@@ -151,7 +153,7 @@ unit_fields! {
         typing_globals, display_params, dropped_closures, frozen_elems,
         literal_hosts, literal_display,
         iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
-        in_shared, crossing_callbacks, matching_context, checking, ret_checks, overridden,
+        in_shared, texts_written, crossing_callbacks, matching_context, checking, ret_checks, overridden,
         moved_consts, borrow_pass_errors, fresh_checks, fn_hiding, param_field_writes,
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
         literal_found, any_uses, any_uses_found, late_consts, group_defs, readonly_widening,
