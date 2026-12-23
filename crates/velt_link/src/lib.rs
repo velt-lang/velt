@@ -33,6 +33,7 @@ mod coff_run;
 mod fast_ld;
 mod hook_library;
 mod host;
+mod host_libs;
 pub mod kit;
 mod lld;
 mod macos_ld;
