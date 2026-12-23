@@ -613,7 +613,7 @@ impl Ctx<'_> {
                 .map(|f| {
                     let readonly = if f.readonly { "readonly " } else { "" };
                     let q = if f.optional { "?" } else { "" };
-                    format!("{readonly}{}{q}: {}", f.name, self.display(f.ty))
+                    format!("{readonly}{}{q}: {}", f.name, self.display_short(f.ty))
                 })
                 .collect();
             format!("{{ {} }}", parts.join(", "))

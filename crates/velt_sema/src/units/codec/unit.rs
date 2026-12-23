@@ -281,6 +281,7 @@ mod special {
                 inline,
                 alias_canon,
                 alias_shapes,
+                expanded: _,
             } = self;
             op_sites.enc(w);
             failed_sites.enc(w);
