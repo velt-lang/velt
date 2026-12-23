@@ -189,6 +189,7 @@ mod hooks;
 mod host;
 mod impl_lookup;
 mod index_order;
+mod instance_unions;
 mod intrinsic_parts;
 mod intrinsics;
 mod job;
