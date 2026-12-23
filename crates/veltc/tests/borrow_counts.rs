@@ -100,6 +100,17 @@ fn callees_quiet_for_borrows_get_borrows_without_counts() {
     assert!(lending.contains("_Gdrop_8u8_5b_5d"), "{lending}");
 }
 
+/// `a ??= v` and `a ||= v` test what `a` holds and write only when they assign (#5801): what is kept
+/// is not read, counted and written back.
+#[test]
+fn a_logical_assignment_counts_nothing_it_keeps() {
+    let vir = vir("logical_kept");
+    for name in ["_V5field(", "_V7element("] {
+        let f = function(&vir, name);
+        assert!(!f.contains("_Gshare"), "{f}");
+    }
+}
+
 #[test]
 fn a_throwing_never_call_has_no_ok_path() {
     let vir = vir("never");

@@ -6,12 +6,11 @@ use velt_syntax::ast;
 
 use velt_common::{Diagnostic, Span};
 
-use super::accessor_rmw::{block, stmt};
 use super::assign::AssignTarget;
 use super::assign_paths::is_pure_place;
 use crate::body::narrow::nothing_word;
 use crate::body::{FnCx, Want};
-use crate::hir::{self, DefId, ExprKind as H, TyId, TyKind};
+use crate::hir::{self, DefId, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// What `assign_as` checks first: `a ??= b` (likewise `&&=`, `||=`) on a target whose object
@@ -271,9 +270,9 @@ impl FnCx<'_, '_> {
         value: &ast::Expr,
         span: Span,
     ) -> hir::Expr {
-        // `a ??= b` is `a = a ?? b` (likewise `&&=`, `||=`), and the assignment narrows `a`
-        // as usual. That reads the target twice, which is only right when reading it has no
-        // effect (JS evaluates `xs[f()]` once).
+        // `a ??= b` is `if (a == null) a = b;` (likewise `&&=`, `||=`; `logical_write.rs`). That
+        // evaluates the target twice, which is only right when that has no effect (JS evaluates
+        // `xs[f()]` once).
         // A target in error (`o?.x ??= 1`, an invalid left-hand side) is reported once, below.
         if checked.is_some() && !is_pure_place(target) {
             self.cx.error(
@@ -301,40 +300,12 @@ impl FnCx<'_, '_> {
                 | AssignTarget::Keyed(..),
             ) => {}
         }
-        // `b[i] ||= v` on an integer array: `if (!b[i]) b[i] = v`, whose store converts an `any`
-        // `v` (element_store.rs).
-        // A freezable type's field (`frozen_write.rs`): the same, so that only a write tests the
-        // frozen mark, inside the branch.
-        if let Some(AssignTarget::Place(p)) = &checked {
-            // The write tests the mark again, after its value (`frozen_after_value`).
-            let frozen = self.take_frozen_guard(target.span).is_some();
-            if frozen || self.logical_element_store(p) {
-                let cond = self.decides(op, target.clone(), span);
-                let write = self.assign(None, target, value, span);
-                let stmts = vec![stmt(hir::StmtKind::Expr(write), span)];
-                let unit = self.cx.ty.unit;
-                let then = self.mk(H::Block(block(stmts, None, span)), unit, span);
-                let els = self.mk(H::Block(block(vec![], None, span)), unit, span);
-                let kind = H::If {
-                    cond: Box::new(cond),
-                    then: Box::new(then),
-                    els: Box::new(els),
-                };
-                return self.mk(kind, unit, span);
-            }
-        }
-        let rhs = ast::Expr {
-            id: ast::NodeId(u32::MAX),
-            kind: ast::ExprKind::Binary {
-                op,
-                lhs: Box::new(target.clone()),
-                rhs: Box::new(value.clone()),
-            },
-            span: value.span,
-        };
+        // A freezable type's field (`frozen_write.rs`): only a write tests the frozen mark, inside
+        // the branch, after its value (`frozen_after_value`).
+        self.take_frozen_guard(target.span);
         // The write checks the target again: what it reports twice (a readonly field) once.
         let mark = self.cx.diags.len();
-        let h = self.assign(None, target, &rhs, span);
+        let h = self.logical_write(op, target, value, span);
         let (before, after) = self.cx.diags.split_at(mark);
         let again = |d: &velt_common::Diagnostic| {
             before.iter().any(|b| {
