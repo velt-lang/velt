@@ -89,12 +89,19 @@ impl FnCx<'_, '_> {
                 if let Some(t) = self.all_nothings_ty(elems) {
                     return self.nothings_array(elems, t, span);
                 }
+                // `["ltr" as const, "rtl" as const]` as a `("ltr" | "rtl")[]` (`kept_elems`).
+                if let Some(t) = self.kept_elems(elems, &mut out, span) {
+                    return self.kept_array(elems, out, t, span);
+                }
                 let first = first_typed_elem(elems);
                 // A literal that the expected element type still being inferred has as a member
                 // of its own (`[false]` for `(T | false)[]`) is that member, so it fixes no type
                 // parameter, as in TypeScript.
                 let member = raw_elem.and_then(|r| self.literal_member(r, &elems[first]));
-                let h = self.expr(&elems[first], member.or(first_hint), Want::Move);
+                let h = match out[first].take() {
+                    Some(h) => h,
+                    None => self.expr(&elems[first], member.or(first_hint), Want::Move),
+                };
                 // `[c.kind, "x"]` is a `string[]`: literal types widen for inference.
                 let t = match member {
                     Some(m) if h.ty == m => m,
@@ -150,6 +157,7 @@ impl FnCx<'_, '_> {
         // code), none of which a literal has. The editor's analysis takes the general path.
         let literals = matches!(self.cx.ty.kind(elem), TyKind::Int(_) | TyKind::Float(_))
             && !self.cx.recording();
+        self.note_kept_expected(elems, elem, span);
         let mut hs = vec![];
         for (i, e) in elems.iter().enumerate() {
             let h = match out[i].take() {
