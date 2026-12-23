@@ -1,0 +1,20 @@
+true true s true true 7 { m: 1, c: 'blue', u: 's', w: 'red', l: [ 0, 7 ], nest: { m: 7 } }
+true 7
+z
+5
+true
+null
+red true blue red 1 7 red
+true [ 7 ] blue 2 [ 'blue', 'red' ]
+7 blue [ 0, 7 ] { q: 'red' } number
+0 red red
+0
+0
+7
+true true [ [ 'm', 7 ] ] { m: 7 } { m: 7 }
+7 7 7 1
+0
+undefined
+red
+0 red
+0 8
