@@ -352,7 +352,8 @@ impl FnCx<'_, '_> {
         // A string's `replace` with a pattern of type `any` (`any_pattern_call`): its function's
         // parameters need no types either.
         let text = matches!(&recv.kind, H::ToDyn { expr, .. } if expr.ty == self.cx.ty.str_);
-        let typed_callbacks = text || self.narrowed_dynamic_instance(&recv);
+        let overloaded = self.is_overload_any(&recv, span);
+        let typed_callbacks = text || overloaded || self.narrowed_dynamic_instance(&recv);
         let promise_member = self.promise_member_named(&prop.name, &recv);
         let (recv, any) = self.dynamic_receiver(recv, Some(Some(&prop.name)))?;
         let Some(any) = any else {
@@ -389,7 +390,9 @@ impl FnCx<'_, '_> {
             return Ok(self.any_apply_method(recv, key, text, args, any, span));
         }
         let outer = self.any_callback;
+        let was = std::mem::replace(&mut self.overload_any.callbacks, overloaded);
         let boxed = self.dynamic_args(args, any, typed_callbacks);
+        self.overload_any.callbacks = was;
         self.any_callback = outer;
         let Some(boxed) = boxed else {
             return Ok(self.error_expr(span));
