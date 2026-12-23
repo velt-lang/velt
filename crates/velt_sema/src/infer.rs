@@ -499,6 +499,8 @@ impl Ctx<'_> {
 
     /// Interface args with which `ty` (or a base class of it) implements `iface`.
     pub fn impl_args(&mut self, ty: TyId, iface: crate::hir::DefId) -> Option<Vec<TyId>> {
+        // A read-only array implements what its array does (#5960).
+        let ty = self.ty.mutable_twin(ty);
         self.find_impl(ty, iface).map(|(_, args, _)| args)
     }
 

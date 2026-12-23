@@ -1,0 +1,21 @@
+// Spreads of typed proxies in closures that capture variables, whose own come after them (#4711).
+type T = { id: number; title: string; done: boolean };
+const outer = (k: number, s: string, z: boolean) => {
+  const base: T = { title: "a", id: 1, done: false };
+  const p: T = new Proxy<T>(base, { ownKeys: () => ["done", "title", "id"] });
+  const plain: T = { done: true, title: "q", id: 9 };
+  const other: T = { id: 7, title: "o", done: false };
+  const f = (t: T, u: T) => {
+    const o = { ...t, title: s + k, done: z };
+    return [Object.keys(o).join(), o.id, Object.keys({ ...u, ...t }).join(), k + other.id] as const;
+  };
+  const g = (n: number) => {
+    const { id, ...rest } = n > k ? p : plain;
+    return Object.keys(rest).join() + id + s + z;
+  };
+  console.log(f(p, plain), f(plain, p), g(100), g(0));
+  const h = (n: number) => () => ({ ...p, x: n, y: { ...plain, w: { ...p, k } } });
+  console.log(h(3)());
+  return [p, plain].map((t, i) => (t.id === k ? { ...t, title: s + i, done: z } : { ...t }));
+};
+console.log(outer(1, "s", true).map((t) => Object.keys(t).join()));
