@@ -437,6 +437,10 @@ pub const SPREAD_RESULT: &str = "<spread result>";
 /// (`(STEP_INDEX, index in SpreadLit::sources)`).
 pub const STEP_INDEX: u32 = u32::MAX;
 
+/// A step of a [`PLAN_SOURCE`]'s path: the object an option holds (`(STEP_SOME, 0)`). The source
+/// gives its keys only while the option holds one (`{ ...o }` with `o: T | undefined`).
+pub const STEP_SOME: u32 = u32::MAX - 1;
+
 /// A [`PLAN_SOURCE`] whose source is not a variable of the literal's function.
 pub const NO_LOCAL: u32 = u32::MAX;
 

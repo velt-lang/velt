@@ -102,6 +102,7 @@ mod hook_calls;
 mod hooks;
 pub mod key_order;
 mod key_order_seen;
+mod key_order_shapes;
 mod lock_copies;
 mod never_made;
 mod shown_accessors;

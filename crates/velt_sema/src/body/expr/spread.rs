@@ -416,11 +416,15 @@ impl FnCx<'_, '_> {
         lets: &mut Vec<hir::Stmt>,
     ) -> Result<hir::Expr, hir::Expr> {
         let fields = self.optional_source(h, span, lets)?;
+        let plan = self.plan_sources(&fields);
         let entries = fields
             .into_iter()
             .map(|(n, h, src)| (n, Value::Read(h, src)))
             .collect();
-        Ok(self.spread_anon(entries, span, lets))
+        let mut part = self.spread_anon(entries, span, lets);
+        let sources = self.note_spread_plan(part.ty, &plan, span);
+        set_sources(&mut part, lets, sources);
+        Ok(part)
     }
 
     fn spread_anon(
