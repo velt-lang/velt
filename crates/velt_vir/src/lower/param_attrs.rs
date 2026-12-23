@@ -192,15 +192,19 @@ impl Cx<'_> {
 
     /// May code of the program not known where it runs (a hook, a function value; sema's
     /// `Program::code_written`) write the bytes a param of type `ty` points to: is `ty` a class
-    /// or struct whose objects such code may write (its own or one it reaches), or does it hold
-    /// such a struct inline? A class below the top is another object, whose bytes the param's
+    /// or struct whose objects such code may write (its own or one it reaches), an array or tuple
+    /// where it may write one (`Program::code_writes_values`), or does it hold such a value inline? A class below the top is another object, whose bytes the param's
     /// attributes don't describe (its own class is in the set when such code may write it).
     pub(super) fn code_may_write(&mut self, ty: TyId, depth: u32) -> bool {
-        if self.hir.code_written.is_empty() {
+        if self.hir.code_written.is_empty() && !self.hir.code_writes_values {
             return false;
         }
         if depth > 32 {
             return true;
+        }
+        // An array's header and a tuple's elements, inline in what holds them too (`o.items`).
+        if matches!(self.kind(ty), TyKind::Array(_) | TyKind::Tuple(_)) {
+            return self.hir.code_writes_values;
         }
         if let TyKind::Adt(d, _) = self.kind(ty) {
             let class = matches!(self.hir.def(d), hir::Def::Adt(a) if a.kind == AdtKind::Class);
