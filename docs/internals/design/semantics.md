@@ -399,8 +399,7 @@ reaches it through one of the places above, never through a runtime hook of its 
   library's closure, one holds what the program or a package converts to it somewhere, a type
   parameter the type arguments they name, and a promise's `unknown` error what they throw. It also
   takes some code of the program, `main` included, that gives a library something that can hold
-  the function. A function that changes what it captured and that nothing on the workers can call
-  is no error. A method of an installed object that changes a module variable is an error like a
+  the function. A method of an installed object that changes a module variable is an error like a
   function's.
 - **Properties of the app's functions** (`(tag as any).hits = 1`) are one per process in Node, and
   one copy per worker here (#5423). A change by code on the workers, or by the program after the

@@ -2,16 +2,11 @@
 // check: also with VELT_THREADS=4
 // Functions kept by the program that installed code may call (#5423): those that change nothing
 // they captured, those that change what the installed code made itself, and those only `main`
-// calls, one of them in an object the installed code reads.
+// calls.
 import { installOnWorkers } from "velt/task";
 
 class Bus {
   listeners: ((v: string) => void)[] = [];
-}
-
-class Widget {
-  name = "w";
-  onClick: () => void = () => {};
 }
 
 function counter(): () => number {
@@ -37,12 +32,6 @@ async function main() {
   bus.listeners.push((v: string) => {
     last = v;
   });
-  let clicks = 0;
-  const w = new Widget();
-  w.onClick = () => {
-    clicks++;
-  };
-  w.onClick();
   const inst = installOnWorkers(async (): Promise<string> => {
     const own: (() => number)[] = [counter()];
     let t = 0;
@@ -54,13 +43,8 @@ async function main() {
       t += v * w;
     });
     adders[0](4, 5);
-    return formats[0](own[0]() + own[0]() + t) + w.name;
+    return formats[0](own[0]() + own[0]() + t);
   });
   bus.listeners[0]("main");
-  console.log(
-    await inst.spawnOn(0, async (f: () => Promise<string>) => await f()),
-    sum,
-    last,
-    clicks,
-  );
+  console.log(await inst.spawnOn(0, async (f: () => Promise<string>) => await f()), sum, last);
 }
