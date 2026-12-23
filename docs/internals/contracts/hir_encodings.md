@@ -184,7 +184,7 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   `Promise.any(ps)` are `Call { Def(promiseAllSettled / promiseAny, [T]) }` of the prelude's
   async functions (std/prelude/promise.velt), so a directly awaited `Promise.any` throws its
   `AggregateError` like any async call. `new Promise<T, E>(arrow)` is a `Call` of the prelude's
-  `promiseNew` (or `promiseNewResolveOnly`) with two more arguments: the compiler-internal
+  `promiseNew` (an executor without a `reject` parameter too) with two more arguments: the compiler-internal
   `Intrinsic::SourceLocation` (no arguments; lowered to the `"path:line:col"` string of its
   span) and a `bool` literal, true when the `new Promise` is the direct operand of `Await`.
   `Promise.withResolvers<T, E>()` is `Call { Def(promiseWithResolvers, [T, E]) }`.
@@ -1890,7 +1890,13 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   throws `any` (sema counts it as a throw source of the enclosing `try` or function), except
   outside a `try` with a `catch` in a closure whose function type can take no `any` error (one written with a `throws`, a typed `sort`) and in
   the methods glue calls (`toString`, `toJSON`, `get message()`), where it is reported as
-  uncaught as in another program. A comparator of a typed array's `sort` or `toSorted` that
+  uncaught as in another program. A program that converts an `any` to a promise type is one too when a
+  value converted to `any` holds a promise that rejects; the `Promise<T>` written without an
+  error type an `any` is stored into then takes `any`'s errors (`Ctx::seed_any_promise`,
+  #5489). Where the type that takes the promise is not known (a field of a returned object, the
+  right side of `??`, a closure in a field or an array), every `Promise<T>` of that type written
+  without an error type does (`Ctx::seed_loose_promises`); where that gives a compile error, the
+  program is checked again without it. A comparator of a typed array's `sort` or `toSorted` that
   throws `any` through what it calls sorts through `sortDynamic` / `toSortedDynamic`
   (std/prelude/sort.velt), found by a check of the program and applied by the next one. The call
   slots then return 4 (the function threw; `*out` holds its error boxed as an `any`), which a
@@ -2358,12 +2364,16 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   them: a field index of the result for a key written, or `u32::MAX - 3` (`PLAN_SOURCE`), the
   source type, the variable the source is or is read from (its index in the literal's
   `SpreadLit::sources`, `u32::MAX` when none), the number of steps from it to the source and that
-  many pairs (a field `(type, field index)` or an array element `(u32::MAX, index variable)`, the
-  variable again an index in `sources`), a count and that
+  many pairs (a field `(type, field index)`, an array element `(u32::MAX, index variable)`, the
+  variable again an index in `sources`, or the object an option holds `(u32::MAX - 1, 0)`, whose
+  keys are added only while it holds one), a count and that
   many `(index in the result, index in the source)` pairs for a source's keys. Sema reads a
   spread source that is a call, an `await` or a module binding into a temporary, and an index
   of one that is not a variable into a temporary too, each once, so every source is such a
-  path.
+  path. An object made of another one (an object conversion, a fresh object widened) and a spread
+  of values known only per instantiation note a plan with those sources. An entry of an
+  anonymous object type under type parameters (`{ t: T }`) is also there for every type an
+  instance of it may be (`{ t: number }`; velt_sema `key_order_shapes`).
   Lowering (velt_sema `key_order`) merges them into one order per type (a plan expanded with
   its sources' orders, a key added again keeping its first place), or decides that each object
   of the type carries its own (literals that disagree, an optional field assigned, a spread of
@@ -2385,7 +2395,9 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   placing a default value in a body changes them with the rest (a plan is found by the literal's
   span, which every copy of a default shares). `finished_later`: fields are set after it is
   built, in the temporary above; a default's temporaries take their names from it where they
-  become locals of a body.
+  become locals of a body. `copied` (additive, #5592): no spread, but the object at these fields of
+  `sources[0]` as another type (`converted`, or a fresh object widened); the literal's word is
+  that object's, not one `literal_orders` has for the span.
 - `Intrinsic::KeyOrderWord(x)` (additive, #1593), `(borrow T) -> u64`: generated code's
   `__keyOrder(x)` (docs/internals/design/source-generators.md), the word of `x` described under
   `Program::key_orders`; the declaration order for a type whose objects carry none.

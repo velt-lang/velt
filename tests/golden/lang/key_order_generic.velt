@@ -1,0 +1,228 @@
+// A generic object type's instance lists its keys as the object got them (#5592): the orders its
+// literals, spreads and writes give are noted for the type under its parameters, and the instance
+// is another type (`{ t: T; w?: number }` at `number` is the written `{ t: number; w?: number }`).
+// Functions, methods, statics, classes, closures, generators, `P extends { … }`, parsed objects.
+// Node twin: key_order_generic.mjs.
+type P0 = { a?: string; b?: number };
+
+function m<T>(o: { t?: T; w?: number }, t: T) {
+  return { ...o, t };
+}
+
+console.log("fn", JSON.stringify(m<number>({ w: 1 }, 4)), JSON.stringify(m<string>({ w: 1 }, "s")));
+
+function lit<U>(u: U) {
+  return { ...{ w: 2 }, t: u };
+}
+
+console.log("lit", JSON.stringify(lit<number>(1)), Object.keys(lit("s")).join());
+
+class S {
+  static sm<T>(o: { t?: T; w?: number }, t: T) {
+    return { ...o, t };
+  }
+  im<T>(o: { t?: T; w?: number }, t: T) {
+    return { ...o, t };
+  }
+}
+
+console.log(
+  "static",
+  JSON.stringify(S.sm<number>({ w: 1 }, 4)),
+  JSON.stringify(new S().im<boolean>({ w: 1 }, true)),
+);
+
+class G<T> {
+  o: { t?: T; w?: number };
+  constructor(o: { t?: T; w?: number }) {
+    this.o = o;
+  }
+  set(t: T) {
+    return { ...this.o, t };
+  }
+  later(t: T) {
+    return () => ({ ...this.o, t });
+  }
+}
+
+console.log(
+  "class",
+  JSON.stringify(new G<number>({ w: 1 }).set(4)),
+  JSON.stringify(new G<string>({ w: 1 }).later("x")()),
+);
+
+function ext<P extends { a?: number; b?: number }>(p: P) {
+  return { ...p, a: 5 };
+}
+
+console.log("ext", JSON.stringify(ext({ b: 1 })), JSON.stringify(ext({ b: 1, a: 2 })));
+
+function ext2<P extends { b: number }>(p: P) {
+  return { z: 1, ...p, a: 5 };
+}
+
+console.log("ext2", JSON.stringify(ext2({ b: 1 })), JSON.stringify(ext2({ c: 3, b: 1 })));
+
+interface Box<T> {
+  v?: T;
+  n?: number;
+}
+
+function bx<T>(b: Box<T>, v: T): Box<T> {
+  return { ...b, v };
+}
+
+console.log(
+  "iface",
+  JSON.stringify(bx<number>({ n: 1 }, 2)),
+  JSON.stringify(bx<string>({ n: 1 }, "q")),
+);
+
+function wr<T>(t: T): { a?: T; b?: number } {
+  const r: { a?: T; b?: number } = { b: 1 };
+  r.a = t;
+  return r;
+}
+
+console.log("write", JSON.stringify(wr<number>(3)), Object.keys(wr("s")).join());
+
+function order<T>(t: T) {
+  return { b: t, a: 1 };
+}
+
+function order2<T>(f: boolean, t: T): { a: number; b: T } {
+  return f ? { b: t, a: 1 } : { a: 1, b: t };
+}
+
+console.log(
+  "order",
+  JSON.stringify(order(3)),
+  JSON.stringify(order2<number>(true, 3)),
+  JSON.stringify(order2<number>(false, 3)),
+);
+
+async function am<T>(o: { t?: T; w?: number }, t: T) {
+  const x = await Promise.resolve(t);
+  return { ...o, t: x };
+}
+
+console.log("async", JSON.stringify(await am<number>({ w: 1 }, 4)));
+
+function* gm<T>(o: { t?: T; w?: number }, t: T): Generator<{ t: T; w?: number }> {
+  yield { ...o, t };
+}
+
+for (const x of gm<number>({ w: 1 }, 4)) {
+  console.log("gen", x, JSON.stringify(x));
+}
+const clo = <T>(o: { t?: T; w?: number }) => (t: T) => ({ ...o, t });
+console.log("closure", clo<number>({ w: 1 })(3), clo<string>({ w: 1 })("k"));
+
+function two<A, B>(a: A, b: B, o: { a?: A; b?: B }) {
+  return { ...o, a, b };
+}
+
+console.log(
+  "two",
+  two<number, string>(1, "b", { b: "x" }),
+  two<number, number>(1, 2, { b: 3 }),
+  two<number, number>(1, 2, {}),
+);
+
+function part<T>(o: { a?: T; b: number }) {
+  return { ...o, c: 1 };
+}
+
+console.log("part", part<number>({ b: 1, a: 2 }), part<number>({ a: 1, b: 2 }));
+
+function arr<T>(xs: { t?: T; w?: number }[], t: T) {
+  return xs.map((x) => ({ ...x, t }));
+}
+
+console.log("arr", JSON.stringify(arr<number>([{ w: 1 }, {}, { t: 1, w: 2 }], 4)));
+
+function nest<T>(o: { p: { t?: T; w?: number } }, t: T) {
+  return { p: { ...o.p, t }, q: 1 };
+}
+
+console.log("nest", JSON.stringify(nest<number>({ p: { w: 1 } }, 4)));
+
+function ro<T>(o: { readonly t?: T; readonly w?: number }, t: T) {
+  return { ...o, t };
+}
+
+console.log("ro", JSON.stringify(ro<number>({ w: 1 }, 4)));
+
+function forin<T>(o: { t?: T; w?: number }, t: T): string {
+  let s = "";
+  const r = { ...o, t };
+  for (const k in r) {
+    s += k;
+  }
+  return s;
+}
+
+console.log("forin", forin<number>({ w: 1 }, 4));
+type O = { t?: number; w?: number };
+
+function m2<T>(o: { t?: T; w?: number }, t: T) {
+  return { ...o, t };
+}
+
+const o = JSON.parse<O>('{"w":1,"t":2}');
+const o2 = JSON.parse<O>('{"t":2,"w":1}');
+console.log(JSON.stringify(m2<number>(o, 4)), JSON.stringify(m2<number>(o2, 4)));
+
+function ks<T>(o: { t?: T; w?: number }) {
+  return Object.keys(o).join();
+}
+
+console.log(ks<number>(o), ks<number>(o2));
+
+function up<P extends { a?: number; b?: number }>(p: P): P {
+  return { ...p, a: 5 };
+}
+
+console.log(JSON.stringify(up({ b: 1 } as { a?: number; b?: number })));
+const pq: { a?: number; b?: number } = {};
+pq.b = 1;
+pq.a = 2;
+console.log(JSON.stringify(up(pq)), JSON.stringify({ ...pq, a: 3 }));
+
+function mix<P extends { a?: number }, Q extends { b?: number }>(p: P, q: Q) {
+  return { ...q, ...p, c: 0 };
+}
+
+console.log(
+  JSON.stringify(mix({ a: 1 } as { a?: number }, { b: 2 } as { b?: number })),
+  JSON.stringify(mix({} as { a?: number }, { b: 2, a: 9 })),
+);
+type St<T> = { items: T[]; sel?: T; busy?: boolean };
+
+function setSel<T>(s: St<T>, x: T): St<T> {
+  return { ...s, sel: x };
+}
+
+let s: St<string> = { busy: true, items: ["a"] };
+s = setSel(s, "a");
+console.log(JSON.stringify(s));
+let s2: St<{ id: number }> = { items: [] };
+s2 = setSel(s2, { id: 1 });
+s2 = { ...s2, busy: false };
+console.log(JSON.stringify(s2), s2);
+
+class Store<T> {
+  s: St<T>;
+  constructor() {
+    this.s = { busy: false, items: [] };
+  }
+  set(x: T): this {
+    this.s = { ...this.s, sel: x };
+    return this;
+  }
+  static of<T>(x: T): St<T> {
+    return { ...{ busy: true, items: [] as T[] }, sel: x };
+  }
+}
+
+console.log(JSON.stringify(new Store<number>().set(3).s), JSON.stringify(Store.of("z")));
