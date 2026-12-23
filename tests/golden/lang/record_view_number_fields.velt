@@ -1,0 +1,103 @@
+// A write through an object cast to `Record<string, any>` converts the value to the field's type,
+// as a write through `any` does (#5655): an integer or `f32` field got the bits of the `number`.
+// Node twin: record_view_number_fields.mjs.
+type F = {
+  i8: i8;
+  u8: u8;
+  i32: i32;
+  u32: u32;
+  i64: i64;
+  u64: u64;
+  f32: f32;
+  f64: number;
+  s: string;
+  b: boolean;
+  lit: "x" | "y";
+  opt?: number;
+  optInt?: i32;
+  orNull: i32 | null;
+  either: i32 | string;
+  xs: number[];
+  any: any;
+};
+
+function made(): F {
+  return {
+    i8: 1,
+    u8: 1,
+    i32: 1,
+    u32: 1,
+    i64: 1,
+    u64: 1,
+    f32: 1.5,
+    f64: 1.5,
+    s: "a",
+    b: false,
+    lit: "x",
+    orNull: null,
+    either: "e",
+    xs: [1],
+    any: null,
+  };
+}
+
+const t = made();
+const r = t as Record<string, any>;
+r["i8"] = -8;
+r["u8"] = 255;
+r["i32"] = -7;
+r["u32"] = 4000000000;
+r["i64"] = 2;
+r["u64"] = 9007199254740991;
+r["f32"] = 2.5;
+r["f64"] = 0.1;
+r["s"] = "b" + t.i32;
+r["b"] = true;
+r["lit"] = "y";
+r["opt"] = 4;
+r["optInt"] = 5;
+r["orNull"] = 6;
+r["either"] = 7;
+r["xs"] = [1, 2];
+r["any"] = "any";
+console.log(t.i8, t.u8, t.i32, t.u32, t.i64, t.u64, t.f32, t.f64);
+console.log(t.s, t.b, t.lit, t.opt, t.optInt, t.orNull, t.either, t.xs, t.any);
+
+// A run-time key, a compound write, a read after a write to the object, `Object.assign`.
+for (const k of ["i8", "i32", "i64", "f32", "f64"]) {
+  r[k] = r[k] + 1;
+}
+r["u8"] = r["u8"] - 5;
+r["i32"] = r["i32"] + 1;
+t.i64 = 40;
+r["i64"] = r["i64"] + 2;
+Object.assign(r, { u32: 3, s: "assigned" });
+console.log(t.i8, t.u8, t.i32, t.u32, t.i64, t.f32, t.f64, t.s, r["i64"], r["i32"]);
+r["orNull"] = null;
+r["optInt"] = undefined;
+r["either"] = "text";
+console.log(t.orNull, t.optInt, t.either);
+
+class C {
+  n: i32 = 1;
+  f: f32 = 1;
+  set twice(v: i32) {
+    this.n = v * 2;
+  }
+}
+
+const c = new C();
+const held: any = c;
+const rc = held as Record<string, any>;
+rc["n"] = 3;
+rc["f"] = 0.5;
+console.log(c.n, c.f);
+rc["twice"] = 4;
+console.log(c.n, rc.n);
+
+// A record of integers, seen as a record of any.
+const counts: Record<string, i32> = { a: 1 };
+const rr = counts as Record<string, any>;
+rr["a"] = 5;
+rr["b"] = 6;
+console.log(counts.a, counts.b, Object.keys(counts).join());

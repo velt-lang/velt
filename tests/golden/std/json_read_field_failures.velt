@@ -1,0 +1,97 @@
+// What `JSON.parse<T>` says about a field it cannot read: a required one left out (the first in
+// declaration order, whatever the text lacks), and a value of the wrong kind or out of range for
+// each scalar type, plain, optional and nullable (#5249).
+enum Level {
+  Low,
+  High,
+}
+
+struct Every {
+  f: f64;
+  half: f32;
+  s: string;
+  b: bool;
+  i: i64;
+  u: u64;
+  small: i8;
+  size: usize;
+  delta: isize;
+  value: JsonValue;
+  level: Level;
+  kind: "k";
+  list: i32[];
+}
+
+struct Loose {
+  f?: f64;
+  s?: string;
+  b: bool | null;
+  u?: u16 | null;
+  value?: JsonValue;
+  level?: Level;
+  list: string[] | null;
+}
+
+const good = [
+  `"f":1.5`,
+  `"half":0.25`,
+  `"s":"x"`,
+  `"b":true`,
+  `"i":-9223372036854775808`,
+  `"u":18446744073709551615`,
+  `"small":-128`,
+  `"size":7`,
+  `"delta":-9223372036854775808`,
+  `"value":{"a":[1]}`,
+  `"level":1`,
+  `"kind":"k"`,
+  `"list":[1,2]`,
+];
+
+function every(members: string[]): string {
+  try {
+    return JSON.stringify(JSON.parse<Every>(`{${members.join(",")}}`));
+  } catch (e) {
+    return e.message;
+  }
+}
+
+function loose(text: string, strict: bool): string {
+  try {
+    return JSON.stringify(strict ? (JSON.parse(text) as Loose) : JSON.parse<Loose>(text));
+  } catch (e) {
+    return e.message;
+  }
+}
+
+function main(): void {
+  console.log(every(good));
+  console.log(every([]));
+  // Each field left out, then it and every later one.
+  for (let i: i64 = 0; i < good.length; i++) {
+    console.log(i, every(good.filter((_, k) => k != i)), "|", every(good.slice(0, i)));
+  }
+  // Each field with values its type may not hold.
+  const bad = [`null`, `"no"`, `1.5`, `-1`, `300`, `99999999999999999999`, `[]`, `{}`, `tru`];
+  for (const g of good) {
+    const key = g.slice(0, g.indexOf(":"));
+    const out: string[] = [];
+    for (const b of bad) {
+      const text = every([...good, `${key}:${b}`]);
+      out.push(text.startsWith("{") ? `${b} read` : text);
+    }
+    console.log(key, out.join("; "));
+  }
+  for (const strict of [false, true]) {
+    console.log(loose(`{}`, strict));
+    console.log(loose(`{"b":null,"list":null}`, strict));
+    for (const key of ["f", "s", "b", "u", "value", "level", "list"]) {
+      const out: string[] = [];
+      for (const b of [`null`, `nul`, `"no"`, `70000`, `true`]) {
+        out.push(loose(`{"${key}":${b}}`, strict));
+      }
+      console.log(key, out.join("; "));
+    }
+  }
+}
+// check: no leaks

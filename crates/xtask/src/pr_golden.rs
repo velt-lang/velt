@@ -7,11 +7,7 @@
 //! Linux. A pull request that selects only some goldens keeps the single `golden` job: its build
 //! is most of the work, and one more build for shards would cost more than it saves.
 
-use crate::os;
 use crate::plan::{Goldens, Plan};
-
-/// The runner a pull request's goldens run on (pull requests check Linux only).
-const PR_OS: &str = "ubuntu-latest";
 
 /// How many jobs compare every golden's VIR, std loaded up front and on demand
 /// (crates/veltc/tests/eager_std_identity.rs, `VELT_VIR_IDENTITY=all`), in a pull request that
@@ -20,14 +16,20 @@ const PR_OS: &str = "ubuntu-latest";
 /// it runs beside them instead: every golden is the sample eight times over.
 pub const IDENTITY_SHARDS: usize = 3;
 
+/// How many jobs check the goldens, and the WebAssembly goldens, of such a pull request: in debug
+/// mode only, and nobody waits for it as the pull requests of a train wait, so half the queue's
+/// shards, whose setup then costs half as much.
+const GOLDEN_SHARDS: usize = 6;
+const WASM_SHARDS: usize = 4;
+
 /// The `$GITHUB_OUTPUT` lines for a pull request's goldens: `pr_parts`, the parts of ci.yml's `pr`
 /// matrix (without `golden` when the shards run them), and `pr_golden_shards`,
 /// `pr_wasm_shards`, `pr_identity_shards`, the shards `pr-golden` runs (`VELT_GOLDEN_SHARD`,
 /// `VELT_WASM_SHARD` values; `[]` for none: all three are `[]` unless every golden is selected).
 pub fn github_lines(plan: &Plan) -> String {
     let every = plan.goldens == Goldens::All;
-    let golden = every.then(|| count(os::GOLDEN_SHARDS));
-    let wasm = (every && plan.wasm_goldens()).then(|| count(os::WASM_SHARDS));
+    let golden = every.then_some(GOLDEN_SHARDS);
+    let wasm = (every && plan.wasm_goldens()).then_some(WASM_SHARDS);
     let identity = (every && plan.vir_identity_pr() == "all").then_some(IDENTITY_SHARDS);
     let parts = match every {
         true => r#"["lint","test"]"#,
@@ -39,14 +41,6 @@ pub fn github_lines(plan: &Plan) -> String {
         list(wasm),
         list(identity)
     )
-}
-
-/// The shard count of [`PR_OS`] in `table` (one if it has none).
-fn count(table: &[(&str, usize)]) -> usize {
-    table
-        .iter()
-        .find(|(name, _)| *name == PR_OS)
-        .map_or(1, |&(_, n)| n)
 }
 
 /// `["1/n",…,"n/n"]`, or `[]` for `None`.
@@ -77,15 +71,10 @@ mod tests {
         let mut plan = Plan::everything("test");
         plan.vir_identity_all = true;
         let text = github_lines(&plan);
+        assert_eq!(list(Some(2)), r#"["1/2","2/2"]"#);
         assert_eq!(line(&text, "pr_parts"), r#"["lint","test"]"#);
-        assert_eq!(
-            line(&text, "pr_golden_shards"),
-            list(Some(count(os::GOLDEN_SHARDS)))
-        );
-        assert_eq!(
-            line(&text, "pr_wasm_shards"),
-            list(Some(count(os::WASM_SHARDS)))
-        );
+        assert_eq!(line(&text, "pr_golden_shards"), list(Some(GOLDEN_SHARDS)));
+        assert_eq!(line(&text, "pr_wasm_shards"), list(Some(WASM_SHARDS)));
         assert_eq!(
             line(&text, "pr_identity_shards"),
             list(Some(IDENTITY_SHARDS))
@@ -97,10 +86,7 @@ mod tests {
         plan.skip_wasm_goldens();
         let text = github_lines(&plan);
         assert_eq!(line(&text, "pr_wasm_shards"), "[]");
-        assert_eq!(
-            line(&text, "pr_golden_shards"),
-            list(Some(count(os::GOLDEN_SHARDS)))
-        );
+        assert_eq!(line(&text, "pr_golden_shards"), list(Some(GOLDEN_SHARDS)));
     }
 
     /// Some goldens, or none: the single `golden` job of the `pr` matrix, no shards.
@@ -150,21 +136,5 @@ mod tests {
         ] {
             assert!(goldens.contains(want), "queue-goldens.yml lacks `{want}`");
         }
-    }
-
-    /// The pull request's shards are the queue's Linux shards (`os::golden_shards_json`), and the
-    /// lists cover 1/n to n/n.
-    #[test]
-    fn the_shards_are_the_queues_linux_shards() {
-        for (table, json) in [
-            (os::GOLDEN_SHARDS, os::golden_shards_json(&[PR_OS])),
-            (os::WASM_SHARDS, os::wasm_shards_json(&[PR_OS])),
-        ] {
-            let n = count(table);
-            assert!(n > 1, "{json}");
-            assert_eq!(json, format!("{{\"{PR_OS}\":{}}}", list(Some(n))));
-        }
-        assert_eq!(list(Some(2)), r#"["1/2","2/2"]"#);
-        assert_eq!(list(None), "[]");
     }
 }
