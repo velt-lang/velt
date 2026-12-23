@@ -115,7 +115,7 @@ mod tests {
             "[ \"$UNIT\" = \"$UNIT_WANTED\" ]",
             "--part \"$PART\" --pack tests.tar.zst",
             "--part \"$PART\" --archive tests.tar.zst",
-            "run: cargo xtask check --full --part unit\n",
+            "run: cargo xtask check $SELECT --part unit\n",
         ] {
             assert_eq!(tests.matches(want).count(), 1, "queue-tests.yml: `{want}`");
         }
