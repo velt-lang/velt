@@ -47,7 +47,7 @@ impl super::Cx<'_> {
     /// The pairs of `Program::object_views` whose types lowering tells apart, as it names them.
     pub(super) fn object_view_pairs(&mut self) -> Vec<(TyId, TyId)> {
         let hir = self.hir;
-        (hir.object_views.pairs.iter())
+        (hir.object_views().pairs.iter())
             .map(|&(s, t)| (self.canon(s), self.canon(t)))
             .filter(|(s, t)| s != t)
             .collect()
@@ -56,7 +56,7 @@ impl super::Cx<'_> {
     /// Is the conversion of a value written at `span`, in the function being lowered, one of
     /// `Program::object_views`?
     pub(super) fn view_site(&self, span: velt_common::Span) -> bool {
-        let views = &self.hir.object_views;
+        let views = &self.hir.object_views();
         !views.pairs.is_empty()
             && (views.casts.contains(&span)
                 || self.cur_def.is_some_and(|d| views.getters.contains(&d)))
@@ -195,7 +195,7 @@ impl FnLower<'_, '_> {
     /// Where the `any` at `p` holds an object of one of `sources`: `yes`, whose current block
     /// then goes on with the others.
     fn for_view_sources(&mut self, p: &Place, sources: &[TyId], yes: impl Fn(&mut Self)) {
-        let Some(imp) = self.cx.hir.any_impl.filter(|_| !sources.is_empty()) else {
+        let Some(imp) = self.cx.hir.any_impl().filter(|_| !sources.is_empty()) else {
             return;
         };
         let (hit, no) = (self.new_block(), self.new_block());
@@ -347,6 +347,24 @@ impl FnLower<'_, '_> {
         let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, nils, kind));
         let r = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitOr, eq, same));
         self.assign(out.clone(), Rvalue::Use(r));
+        self.goto(join);
+        self.switch_to(join);
+        Operand::Copy(out)
+    }
+
+    /// The hash of the object at `p` (of type `ty`), given `h`, its identity's: a view of a
+    /// nothing hashes as every other view of one, as `same_nothing` compares them.
+    pub(super) fn nothing_hash(&mut self, p: &Place, ty: TyId, h: Operand) -> Operand {
+        if !self.holds_view(ty) {
+            return h;
+        }
+        let out = Place::local(self.temp(Ty::U64));
+        self.assign(out.clone(), Rvalue::Use(h));
+        let nil = self.view_nothing(Operand::Copy(p.clone()), true);
+        let (yes, join) = (self.new_block(), self.new_block());
+        self.branch(nil, yes, join);
+        self.switch_to(yes);
+        self.assign(out.clone(), Rvalue::Use(cint(0, Ty::U64)));
         self.goto(join);
         self.switch_to(join);
         Operand::Copy(out)
@@ -569,7 +587,7 @@ impl super::Cx<'_> {
         if let Some(f) = self.view_fn {
             return f;
         }
-        let found = self.hir.defs.iter().position(|d| match d {
+        let found = self.hir.all_defs().iter().position(|d| match d {
             hir::Def::Fn(f) => f.name == PROXY_VIEW && f.params.len() == 1,
             _ => false,
         });
@@ -579,8 +597,8 @@ impl super::Cx<'_> {
         // a stub of `Proxy` there). Without it every cast that should make a view would throw
         // `TypeError: the value is not a V`, so the build refuses and is built whole-program
         // (`crate::refusing`).
-        let views = !self.hir.object_views.pairs.is_empty()
-            && (self.hir.hooks_demanded).contains(velt_common::std_hooks::hook_index::view_get);
+        let views = !self.hir.object_views().pairs.is_empty()
+            && (self.hir.hooks_demanded()).contains(velt_common::std_hooks::hook_index::view_get);
         if f.is_none() && views {
             crate::refusing::refuse("the `Proxy` class without `[PROXY_VIEW]`");
         }

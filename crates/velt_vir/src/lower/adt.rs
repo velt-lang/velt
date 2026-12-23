@@ -212,12 +212,12 @@ impl FnLower<'_, '_> {
     /// The immortal `undefined` (`Cx::undefined_box`) costs two stores. Nothing is emitted for
     /// any other field, or where no constructor lets `this` escape.
     fn unset_dynamic_fields(&mut self, obj: &Place, ty: TyId, d: hir::DefId) {
-        if self.cx.hir.unset_fields.is_empty() {
+        if self.cx.hir.unset_fields().is_empty() {
             return;
         }
         let n = self.cx.adt_def(d).fields.len() as u32;
         for i in 0..n {
-            if !self.cx.hir.unset_fields.contains(&(d, i)) {
+            if !self.cx.hir.unset_fields().contains(&(d, i)) {
                 continue;
             }
             let fty = self.cx.member_ty(ty, i);

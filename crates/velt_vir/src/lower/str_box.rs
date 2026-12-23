@@ -72,7 +72,7 @@ impl FnLower<'_, '_> {
             return None;
         }
         let data = self.str_box(s, cty);
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let table = self.vtable_addr(VtableKey::Impl(imp, cty));
         let vt = self.cx.ty(ty);
         let Ty::Agg(a) = vt else {

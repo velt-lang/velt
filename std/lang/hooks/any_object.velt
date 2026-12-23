@@ -369,3 +369,13 @@ export class HasOwnProperty {
     return anyHasOwn(o, key);
   }
 }
+
+/**
+ * Is `k` a string that only spells the name a well-known symbol's member of the object `o` holds is
+ * kept under (`"[Symbol.iterator]"`, velt_sema `reserved.rs`)? `k in o` is then `false`: an object
+ * of a fixed shape has no such string key. A record may have one of its own. Asked where std's own
+ * `in`, which finds the member by that name, has found `k`.
+ */
+export function keySpellsSymbol(o: any, k: any): boolean {
+  return typeof k === "string" && (k as string).startsWith("[Symbol.") && !(o instanceof Record);
+}

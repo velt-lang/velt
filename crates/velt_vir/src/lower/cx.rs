@@ -5,7 +5,7 @@ use super::*;
 
 /// Program-level lowering state.
 pub(super) struct Cx<'h> {
-    pub(super) hir: &'h hir::Program,
+    pub(super) hir: Whole<'h>,
     /// The prelude's `Proxy` class type, once looked up (proxy_throws.rs).
     pub(super) prelude_proxy: Option<Option<TyId>>,
     /// The prelude's `Proxy.__view` (any_view.rs), once looked up.
@@ -236,6 +236,9 @@ pub(super) struct Cx<'h> {
     pub(super) own_clones: Option<FxHashMap<DefId, DefId>>,
     /// Memoized `own_clone` answers per class type (only resource owners' are honoured).
     pub(super) honoured_clones: FxHashMap<TyId, Option<DefId>>,
+    /// Has the program a `[Symbol.dispose]` whose code may look at a container of its own
+    /// (`drop_may_dispose`, tuple_view.rs), found on first use.
+    pub(super) program_disposes: Option<bool>,
     /// Memoized `reaches_fn` and `walk_reenters` answers per type (transfer.rs): each walk glue
     /// of a type asks them again.
     pub(super) reaches_fn_memo: FxHashMap<TyId, bool>,

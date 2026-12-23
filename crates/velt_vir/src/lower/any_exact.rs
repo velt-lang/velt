@@ -1,4 +1,4 @@
-//! `Intrinsic::AnyToExact`: the function an `any` holds when it is of exactly the function type
+//! `Intrinsic::AnyToExact`: the function (or struct) an `any` holds when it is of exactly the type
 //! asked for (sema converts an `any` to a function type to it, and to a closure calling it
 //! through `any` otherwise), so a round trip through `any` keeps the one function.
 
@@ -20,7 +20,7 @@ impl FnLower<'_, '_> {
         let (_, desc) = self.any_parts(v, t);
         let any = self.cx.any_ty();
         let list = self.cx.intern(TyKind::Array(any));
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let want = self.vtable_addr(VtableKey::Impl(imp, list));
         self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want))
     }
@@ -78,7 +78,7 @@ impl FnLower<'_, '_> {
         let out = Place::local(self.temp(Ty::I32));
         self.assign(out.clone(), Rvalue::Use(cint(0, Ty::I32)));
         let f64_ = self.cx.intern(TyKind::Float(hir::FloatTy::F64));
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let want = self.vtable_addr(VtableKey::Impl(imp, f64_));
         let is_f64 = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));
         let (num, other, done) = (self.new_block(), self.new_block(), self.new_block());
@@ -113,7 +113,7 @@ impl FnLower<'_, '_> {
             Operand::Copy(proj(p, Proj::Field(1))),
         );
         let f64_ = self.cx.intern(TyKind::Float(hir::FloatTy::F64));
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let want = self.vtable_addr(VtableKey::Impl(imp, f64_));
         let is_f64 = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want.clone()));
         let (num, zero, done) = (self.new_block(), self.new_block(), self.new_block());
@@ -171,8 +171,9 @@ impl FnLower<'_, '_> {
         self.goto(done);
     }
 
-    /// `AnyToExact(a)` of type `ty` (an option of a function type): a new reference to the
-    /// function `a` holds when its table is that type's, else the nothing.
+    /// `AnyToExact(a)` of type `ty` (an option of a function or struct type): a new reference to
+    /// the function (a copy of the struct) `a` holds when its table is that type's, else the
+    /// nothing.
     pub(super) fn any_to_exact(&mut self, a: &hir::Expr, ty: TyId) -> Operand {
         let ty = self.sub(ty);
         let TyKind::Option(f, _) = self.cx.kind(ty) else {
@@ -186,15 +187,20 @@ impl FnLower<'_, '_> {
         }
         let (data, desc) = self.any_parts(v, t);
         let out = Place::local(self.temp(vt));
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let want = self.vtable_addr(VtableKey::Impl(imp, f));
         let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want));
         let (yes, no, done) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(same, yes, no);
         self.switch_to(yes);
         let fvt = self.cx.ty(f);
-        let dp = self.operand_place(data, Ty::Ptr);
-        let held = Operand::Copy(proj(&dp, Proj::Deref(fvt)));
+        let held = match self.cx.boxed(f) {
+            true => data,
+            false => {
+                let dp = self.operand_place(data, Ty::Ptr);
+                Operand::Copy(proj(&dp, Proj::Deref(fvt)))
+            }
+        };
         let s = self.share_value(held, f);
         // Moved straight into `out` (as `any_unbox` makes an option): a temporary registered
         // for a drop here would be dropped on the other path too, where it was never written.
