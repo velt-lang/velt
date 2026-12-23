@@ -239,16 +239,24 @@ impl FnCx<'_, '_> {
             let str_ = (op == B::Add).then_some(self.cx.ty.str_);
             (self.hint(exp)).filter(|t| self.cx.ty.is_numeric(*t) || Some(*t) == str_)
         };
+        // `==` compares what each side holds, also a narrowed one a call cleared.
+        let as_is = self.as_is_spans.len();
+        if matches!(op, B::Eq | B::NotEq) && self.has_breakable_narrowing() {
+            self.mark_value(lhs, true);
+            self.mark_value(rhs, true);
+        }
         let lit_eq = matches!(op, B::Eq | B::NotEq)
             .then(|| {
                 (self.unique_symbol_eq(lhs, rhs, op == B::NotEq, span))
                     .or_else(|| self.literal_eq(lhs, rhs, op == B::NotEq, span))
             })
             .flatten();
-        let (l, r) = match lit_eq {
-            Some(LitEq::Done(h)) => return h,
+        let operands = match lit_eq {
+            Some(LitEq::Done(h)) => {
+                self.as_is_spans.truncate(as_is);
+                return h;
+            }
             Some(LitEq::Operands(l, r)) => (l, r),
-            // `==` compares the value as it is.
             None if !matches!(op, B::Eq | B::NotEq) => {
                 let mark = self.cast_member_numbers.len();
                 if !matches!(op, B::Add) {
@@ -264,6 +272,8 @@ impl FnCx<'_, '_> {
                 self.erased_operands(l, r)
             }
         };
+        self.as_is_spans.truncate(as_is);
+        let (l, r) = operands;
         // An operand narrowed to no member stops there.
         let (l, r) = match self.never_operands(l, r) {
             Ok(h) => return h,

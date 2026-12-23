@@ -26,7 +26,10 @@ impl FnCx<'_, '_> {
         // A property called as a method gets the object as `this` in Node
         // (`crate::iface_method_values`); a class's own method is no literal's property.
         let names = self.method_call_names(callee);
+        let mark = self.as_is_spans.len();
+        self.mark_written_parts(callee, args);
         let h = self.call_unnoted(callee, type_args, args, optional, exp, span);
+        self.as_is_spans.truncate(mark);
         self.note_method_call(names, &h);
         h
     }

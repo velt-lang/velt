@@ -5,7 +5,7 @@ use velt_syntax::ast;
 
 use super::member::untyped_int;
 use crate::body::{FnCx, Want};
-use crate::hir::{self, ExprKind as H, TyId, TyKind};
+use crate::hir::{self, ExprKind as H, Nothing, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     pub(crate) fn cast(
@@ -73,7 +73,12 @@ impl FnCx<'_, '_> {
             // Read (and cleared) by `type_assertion` before it checks `expr`.
             self.open_promise_cast = super::any_promise_cast::rejects_anything(ty);
             // `this.v as string | null` of a value a call may have cleared: that value.
-            let as_is = self.cx.ty.nothing_of(target).is_some() && self.cast_narrowed_source(expr);
+            let as_is = self.cast_narrowed_source(expr) && {
+                let raw = self.used_as_is(expr, |s| s.peek_ty(expr));
+                let raw = raw.and_then(|t| self.cx.ty.nothing_of(t));
+                (self.cx.ty.nothing_of(target))
+                    .is_some_and(|n| n == Nothing::Both || raw == Some(n))
+            };
             let mark = self.as_is_spans.len();
             if as_is {
                 self.mark_value(expr, true);

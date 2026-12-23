@@ -192,7 +192,7 @@ impl FnCx<'_, '_> {
             || !self.f.global_tokens.is_empty()
             || std::iter::once(&self.f)
                 .chain(self.outer.iter())
-                .any(|f| !f.checked_copies.is_empty())
+                .any(|f| !f.checked_copies.is_empty() || !f.closure_assigned.is_empty())
     }
 
     /// `e` checked where its value is used as it is (`s += x` on a string): a narrowed name or
@@ -247,6 +247,35 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// `f` with `e`'s value, which `f` checks, used as it is: converted to a text or a truth value
+    /// (`String(x)`), tested by `typeof`.
+    pub(crate) fn used_as_is<R>(&mut self, e: &ast::Expr, f: impl FnOnce(&mut Self) -> R) -> R {
+        let mark = self.as_is_spans.len();
+        self.mark_value(e, true);
+        let r = f(self);
+        self.as_is_spans.truncate(mark);
+        r
+    }
+
+    /// Mark `e`'s value, and what it holds as an object or array literal, as used as it is: a
+    /// value only printed or written as JSON, whose type nothing sees.
+    pub(crate) fn mark_shown(&mut self, e: &ast::Expr) {
+        match &e.kind {
+            ast::ExprKind::Paren(x) => self.mark_shown(x),
+            ast::ExprKind::Array(items) => items.iter().for_each(|x| self.mark_shown(x)),
+            ast::ExprKind::Object(props) => {
+                for p in props {
+                    match p {
+                        ast::ObjectProp::KeyValue(_, x) => self.mark_shown(x),
+                        ast::ObjectProp::Shorthand(id) => self.as_is_spans.push(id.span),
+                        _ => {}
+                    }
+                }
+            }
+            _ => self.mark_value(e, true),
+        }
+    }
+
     /// May a read that gives `e`'s value (`mark_value`) read a narrowed value a call cleared?
     pub(crate) fn value_may_read_cleared(&mut self, e: &ast::Expr) -> bool {
         let mut inner = e;
@@ -292,7 +321,7 @@ impl FnCx<'_, '_> {
             return self.chain_object(e, views, |s| s.expr(e, None, Want::Borrow));
         }
         let mark = self.as_is_spans.len();
-        self.mark_value(e, true);
+        self.mark_shown(e);
         let h = self.chain_object(e, views, |s| s.expr(e, None, Want::Borrow));
         self.as_is_spans.truncate(mark);
         h
@@ -602,7 +631,7 @@ impl FnCx<'_, '_> {
         self.mk(kind, m, span)
     }
 
-    /// A read of checked copy `l` (or one `cast_narrowed`) that does not need its payload: the value as it is.
+    /// A read of checked copy `l` (or one `cast_narrowed`, or that a closure assigns) that does not need its payload: the value as it is.
     pub(crate) fn checked_copy_read(
         &mut self,
         l: LocalId,
@@ -610,9 +639,17 @@ impl FnCx<'_, '_> {
         want: Want,
         span: Span,
     ) -> Option<hir::Expr> {
-        if !(self.is_checked_copy(l) || self.cast_narrowed(l))
+        let copy = self.is_checked_copy(l) || self.cast_narrowed(l);
+        if !copy && self.closure_assignment(l).is_none()
             || !(self.is_narrowed(l) || self.allowed_members(l).is_some())
-            || self.needs_payload(span, exp, want, false, self.local_ty(l))
+        {
+            return None;
+        }
+        // A variable a closure assigns is its payload where no type is expected, as a field path.
+        let generic = |t: TyId| matches!(self.cx.ty.kind(t), hir::TyKind::Param(_));
+        let as_is = self.raw_read == Some(span) || self.as_is_spans.contains(&span);
+        if !copy && !as_is && exp.is_some_and(generic)
+            || self.needs_payload(span, exp, want, !copy, self.local_ty(l))
         {
             return None;
         }
