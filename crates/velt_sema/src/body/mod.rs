@@ -470,8 +470,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// A variable read that a null or truthiness test makes (`if (x)`, `x == null`): it reads
     /// the variable as it is, without the check `checked_narrowed_read` adds.
     pub raw_read: Option<Span>,
-    /// The `for` loops whose start value tells nothing of their variables (`for_start`).
-    pub widened_loops: rustc_hash::FxHashSet<Span>,
+    /// The variables that a check of a loop found to lose what was known before it, by the loop
+    /// (`loop_facts`).
+    pub widened_loops: rustc_hash::FxHashMap<Span, Vec<String>>,
     /// The next loop entered records what is known at its `continue`s and `break`s
     /// (`loop_facts`), left in `loop_exits` when it ends.
     pub asks_exits: bool,

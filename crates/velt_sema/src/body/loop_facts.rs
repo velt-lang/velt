@@ -3,9 +3,10 @@
 //! is one: what held before the loop holds again wherever it goes round (the end of the body and
 //! each `continue`).
 //!
-//! A loop that assigns a narrowed variable is checked with what is known first. When a part of
-//! that is lost where the loop goes round, the check is undone and the loop checked without it.
-//! Any other loop is checked once. After the loop holds what every way out of it knows: the
+//! A loop that assigns a narrowed variable is checked with what is known first. When what is known
+//! of some variables is lost where the loop goes round, the check is undone and the loop checked
+//! with what is known of the others (`while (p) { n++; p = p.next; }` keeps `n`), a few times at
+//! most ([`TRIES`]), then without any. Any other loop is checked once. After the loop holds what every way out of it knows: the
 //! condition being false, and each `break`.
 
 use velt_common::Span;
@@ -38,6 +39,10 @@ impl LoopExits {
     }
 }
 
+/// How often a loop is checked with what is known of fewer variables each time, before it is
+/// checked with nothing known.
+const TRIES: usize = 4;
+
 /// The variables a loop assigns, and what is known of them before it.
 pub(super) struct Entry {
     pub state: NarrowState,
@@ -48,22 +53,30 @@ pub(super) struct Entry {
     held: Vec<LocalId>,
 }
 
-/// Does what was known before a loop hold where it goes round?
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Known {
-    /// All of it.
-    Holds,
-    /// All of it, but a union variable that held a member assigned to it (no view of one,
+/// What of the facts known before a loop holds where it goes round.
+#[derive(Default)]
+pub(super) struct Kept {
+    /// The variables some of whose facts are lost there.
+    pub lost: Vec<LocalId>,
+    /// Some union variable that held a member assigned to it (no view of one,
     /// `crate::union_views`) may hold another value of that member's type.
-    Unheld,
-    Lost,
+    pub unheld: bool,
 }
 
-/// A checked loop: `holds`: what was known before it holds wherever it goes round; `exits`: what
-/// is known at each way out of it.
+impl Kept {
+    /// What holds both here and there.
+    pub(super) fn and(mut self, other: Kept) -> Kept {
+        self.lost.extend(other.lost);
+        self.unheld |= other.unheld;
+        self
+    }
+}
+
+/// A checked loop: `kept`: what was known before it that holds wherever it goes round; `exits`:
+/// what is known at each way out of it.
 pub(super) struct Checked<T> {
     pub value: T,
-    pub holds: Known,
+    pub kept: Kept,
     pub exits: Vec<NarrowState>,
 }
 
@@ -113,79 +126,112 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// Does what `entry` knows hold in the state now?
-    pub(super) fn still_known(&self, entry: &Entry) -> Known {
+    /// What `entry` knows that holds in the state now.
+    pub(super) fn still_known(&self, entry: &Entry) -> Kept {
         let now = self.narrow_state();
-        let held = |l| !entry.held.contains(l) || self.holds_assigned_member(*l);
-        match entry.known.iter().all(|&l| implies(&now, &entry.state, l)) {
-            true if entry.known.iter().all(held) => Known::Holds,
-            true => Known::Unheld,
-            false => Known::Lost,
+        let lost = (entry.known.iter().copied()).filter(|&l| !implies(&now, &entry.state, l));
+        Kept {
+            lost: lost.collect(),
+            unheld: entry.held.iter().any(|&l| !self.holds_assigned_member(l)),
         }
     }
 
-    /// Checks the loop at `span` with `check`, which is told whether what `entry` knows is kept
-    /// (module docs). After it holds what is known at every way out.
+    /// Checks the loop at `span` with `check`, which is given what is known before it, and whether
+    /// that is kept in it (module docs). After it holds what is known at every way out.
     pub(super) fn keeping_known<T>(
         &mut self,
-        entry: &Entry,
+        mut entry: Entry,
         span: Span,
-        check: &mut dyn FnMut(&mut Self, bool) -> Checked<T>,
+        check: &mut dyn FnMut(&mut Self, &Entry, bool) -> Checked<T>,
     ) -> T {
-        let first = match entry.known.is_empty() || self.widened_loops.contains(&span) {
-            true => None,
-            false => {
-                let first = self.try_known(entry, check);
-                if first.is_none() {
-                    // A loop around this one that is checked again doesn't try this one again.
-                    self.widened_loops.insert(span);
-                }
-                first
+        // A loop around this one that is checked again starts this one with what it ended with.
+        let dropped = self.widened_loops.get(&span).cloned().unwrap_or_default();
+        let lost: Vec<LocalId> = (entry.known.iter().copied())
+            .filter(|&l| dropped.contains(&self.fact_path(l)))
+            .collect();
+        self.drop_known(&mut entry, &lost);
+        let mut first = None;
+        for tried in 1..=TRIES {
+            if entry.known.is_empty() {
+                break;
             }
-        };
+            let lost = match self.try_known(&entry, check) {
+                Ok(c) => {
+                    first = Some(c);
+                    break;
+                }
+                Err(_) if tried == TRIES => entry.known.clone(),
+                Err(lost) => lost,
+            };
+            let paths: Vec<String> = lost.iter().map(|&l| self.fact_path(l)).collect();
+            self.widened_loops.entry(span).or_default().extend(paths);
+            self.drop_known(&mut entry, &lost);
+        }
         let c = match first {
             Some(c) => c,
             None => {
                 entry.assigned.iter().for_each(|&l| self.unnarrow(l));
-                check(self, false)
+                check(self, &entry, false)
             }
         };
-        self.known_after(entry, c.exits);
+        self.known_after(&entry, c.exits);
         c.value
     }
 
-    /// [`Self::keeping_known`]'s check with what `entry` knows; undone, and `None`, when that is
-    /// lost.
+    /// Nothing is known of `lost` before the loop of `entry` any more.
+    fn drop_known(&mut self, entry: &mut Entry, lost: &[LocalId]) {
+        if lost.is_empty() {
+            return;
+        }
+        lost.iter().for_each(|&l| self.unnarrow(l));
+        entry.state = self.narrow_state();
+        entry.known.retain(|l| !lost.contains(l));
+        entry.held.retain(|l| !lost.contains(l));
+    }
+
+    /// The name of variable or field path `l` (`p`, `this.v`), the same in each check of a loop.
+    fn fact_path(&self, l: LocalId) -> String {
+        match self.token_path(l) {
+            Some((root, path)) => format!("{}.{}", self.fact_path(root), path.join(".")),
+            None => match self.f.global_tokens.iter().find(|t| t.token == l) {
+                Some(t) => format!("::{}", t.name),
+                None => self.f.locals[l.0 as usize].name.clone(),
+            },
+        }
+    }
+
+    /// [`Self::keeping_known`]'s check with what `entry` knows; undone, with the variables whose
+    /// facts are lost, when some are.
     fn try_known<T>(
         &mut self,
         entry: &Entry,
-        check: &mut dyn FnMut(&mut Self, bool) -> Checked<T>,
-    ) -> Option<Checked<T>> {
+        check: &mut dyn FnMut(&mut Self, &Entry, bool) -> Checked<T>,
+    ) -> Result<Checked<T>, Vec<LocalId>> {
         let mark = Mark::here(self.cx);
         let frames = self.trial_frames();
-        let c = check(self, true);
-        if c.holds == Known::Holds {
-            return Some(c);
+        let c = check(self, entry, true);
+        if c.kept.lost.is_empty() && !c.kept.unheld {
+            return Ok(c);
         }
         mark.rollback(self.cx);
         self.restore_trial_frames(frames);
         (self.asks_exits, self.loop_exits) = (false, None);
-        if c.holds == Known::Lost {
-            return None;
+        if !c.kept.lost.is_empty() {
+            return Err(c.kept.lost);
         }
         let frames = self.trial_frames();
         // The variables are read in the loop as if a test had narrowed them.
         for s in &mut self.f.scopes {
             s.held.retain(|l| !entry.known.contains(l));
         }
-        let c = check(self, true);
-        if c.holds != Known::Lost {
-            return Some(c);
+        let c = check(self, entry, true);
+        if c.kept.lost.is_empty() {
+            return Ok(c);
         }
         mark.rollback(self.cx);
         self.restore_trial_frames(frames);
         (self.asks_exits, self.loop_exits) = (false, None);
-        None
+        Err(c.kept.lost)
     }
 
     /// What every one of `exits` knows of the variables the loop assigned holds from here on.
