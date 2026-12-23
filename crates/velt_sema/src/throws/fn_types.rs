@@ -79,6 +79,18 @@ pub(crate) struct FnTypeSeeds {
     /// The program is checked as one that converts no throwing function to `any`, whatever it
     /// converts (`Ctx::without_any_calls`).
     pub(super) any_calls_off: bool,
+    /// The functions (by declaration span) and `try` bodies whose calls through `any` throw
+    /// nothing (`throws::any_call_fns`).
+    pub(crate) any_calls_off_in: FxHashSet<Span>,
+    /// The functions (by declaration span) that throw nothing in a check with `any_calls_off`
+    /// and are only called by name: a call of one in `any_calls_off_in` throws nothing.
+    pub(crate) any_calls_only: FxHashSet<Span>,
+    /// In a check with `any_calls_off`: where the check before it reported errors, and the
+    /// functions it refused (`FnSites::proxy_refused`), from which the next one's
+    /// `any_calls_off_in` is found when this one reports no error.
+    pub(super) any_calls_from: Option<(Vec<Span>, FxHashSet<Span>)>,
+    /// How many checks had an `any_calls_off_in`.
+    pub(super) any_calls_tried: u32,
     /// A typed proxy's field reads throw nothing, their trap's error ending the process as
     /// uncaught (`Ctx::without_proxy_fields`).
     pub(crate) proxy_fields_off: bool,

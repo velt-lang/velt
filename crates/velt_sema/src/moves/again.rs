@@ -6,7 +6,8 @@
 //! again and again, and each level would double the work. A walk that reports nothing only turns
 //! the state it starts in into the state after it, and adds to the states in which the enclosing
 //! loops and `try`s are left; both are remembered here and applied again when the statement is
-//! reached in the same state.
+//! reached in the same state. (The operands taken around a statement, `Moves::taken`, are the same
+//! each time it is reached: they are those before it in the expression it stands in.)
 
 use super::state::{join, Flow, State};
 use super::tries::Exit;

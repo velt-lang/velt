@@ -14,9 +14,11 @@
 //! A throw can leave a `try` body anywhere: its handler starts from the join of the states at
 //! entry, at the end of the body, and at the throw points recorded inside it (`throw`, every call
 //! and construction, `await`, diverging expressions, a rethrow out of a nested handler, a throw
-//! out of a nested `finally`).
+//! out of a nested `finally`). Where an operand of a call or a literal throws, the operands
+//! before it are taken already, though the state moves them only once all are evaluated
+//! (`Moves::operands`): the handler starts with them moved ([`Moves::taken`], #5762).
 
-use super::state::{join, Flow};
+use super::state::{join, Flow, MoveKind};
 use super::Moves;
 use crate::hir::{Block, LocalId};
 
@@ -125,9 +127,22 @@ impl Moves<'_> {
 
     /// A throw (an explicit one, or one out of a nested `finally`) at state `st`.
     pub(super) fn record_throw(&mut self, st: &Flow) {
-        if let Some(top) = self.tries.last_mut() {
-            top.thrown = join(top.thrown.take(), st.clone());
+        let depth = self.tries.len();
+        let Some(top) = self.tries.last_mut() else {
+            return;
+        };
+        let mut thrown = st.clone();
+        if let Some(s) = &mut thrown {
+            // Those of an expression around the `try` stay here: the throw doesn't leave it.
+            for (_, l, path, span) in self.taken.iter().filter(|t| t.0 == depth) {
+                let kind = match self.soft.contains(span) {
+                    true => MoveKind::Soft,
+                    false => MoveKind::Plain,
+                };
+                s.mark_moved(l.0 as usize, path, *span, kind);
+            }
         }
+        top.thrown = join(top.thrown.take(), thrown);
     }
 
     /// `return` at state `st`: through the innermost `finally`, if any.

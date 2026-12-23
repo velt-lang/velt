@@ -82,6 +82,7 @@ pub(super) fn check_fn(t: &Tables, input: &FnInput) -> FnChecked {
         },
         tries: vec![],
         walked: FxHashMap::default(),
+        taken: vec![],
         late: input.late.clone(),
         capturing: false,
         late_reported: FxHashSet::default(),
