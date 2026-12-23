@@ -498,6 +498,8 @@ impl Ctx<'_> {
 
     /// Interface args with which `ty` (or a base class of it) implements `iface`.
     pub fn impl_args(&mut self, ty: TyId, iface: crate::hir::DefId) -> Option<Vec<TyId>> {
+        // A read-only array implements what its array does (#5960).
+        let ty = self.ty.mutable_twin(ty);
         self.find_impl(ty, iface).map(|(_, args, _)| args)
     }
 
@@ -681,9 +683,8 @@ impl Ctx<'_> {
             }
         }
         if self.ext_impls.is_empty() {
-            return self
-                .impl_args(ty, b.iface)
-                .is_some_and(|args| args == b.args);
+            let own = self.impl_args(ty, b.iface);
+            return own.is_some_and(|args| args == b.args) || self.converting_bound(ty, b);
         }
         // `extend` impls check their bounds in this scope (`fitting_impl`).
         let saved = std::mem::replace(&mut self.impl_scope, bounds.to_vec());
@@ -691,7 +692,7 @@ impl Ctx<'_> {
             .impl_args(ty, b.iface)
             .is_some_and(|args| args == b.args);
         self.impl_scope = saved;
-        ok
+        ok || self.converting_bound(ty, b)
     }
 
     /// `frozen_readable_in` of `t` with the type parameters bounded by the prelude's `Frozen` in

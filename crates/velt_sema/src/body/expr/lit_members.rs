@@ -67,6 +67,49 @@ impl FnCx<'_, '_> {
         self.expr_coerce(&value, exp, Want::Move)
     }
 
+    /// The value `left` of `c && x` on the left of `||`, where it is truthy: an `x`, so the type
+    /// of `c` is none of its members (`(c && x) || undefined` is an `X | undefined`, #6029).
+    pub(super) fn truthy_and(&mut self, lhs: &ast::Expr, left: hir::Expr) -> hir::Expr {
+        let ast::ExprKind::Binary {
+            op: ast::BinaryOp::And,
+            lhs: c,
+            rhs: x,
+        } = &super::object_builtins::strip_parens(lhs).kind
+        else {
+            return left;
+        };
+        let Some(members) = self.cx.union_members(left.ty) else {
+            return left;
+        };
+        let Some(x) = self.remembered_type(x) else {
+            return left;
+        };
+        let x = self.cx.ty.core(x).unwrap_or(x);
+        let held = self.cx.union_members(x).unwrap_or_else(|| vec![x]);
+        let mut falsy = vec![];
+        super::nothing_slot::falsy_values(c, &mut falsy);
+        let mut rest = members.clone();
+        for c in falsy {
+            let Some(t) = self.remembered_type(c) else {
+                return left;
+            };
+            let t = self.cx.widened(self.cx.ty.core(t).unwrap_or(t));
+            if !held.contains(&t) {
+                rest.retain(|m| *m != t);
+            }
+        }
+        if rest.is_empty() || rest.len() == members.len() {
+            return left;
+        }
+        let to = match rest[..] {
+            [m] => m,
+            _ => self.cx.union_of(&rest, false, left.span),
+        };
+        let span = left.span;
+        self.narrowing_assertion(left, to, span)
+            .unwrap_or_else(|h| h)
+    }
+
     /// The member of union `u` a literal pattern / operand belongs to, or the note of the
     /// mismatch (naming `u`).
     pub(crate) fn lit_member(

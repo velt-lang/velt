@@ -58,16 +58,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.init_output();
         // In a program that hands C Velt code to call: the threads' stdout buffers are listed,
         // for an uncaught error on a C library's thread (std/lang/hooks/stdout_threads.velt).
-        if lw.cx.hir.c_callbacks {
+        if lw.cx.hir.c_callbacks() {
             super::hook_calls::track_threads(&mut lw).emit(&mut lw);
         }
         // `performance.now()`'s time origin, in a program that reads a clock: as near the start
         // of the process as Velt code gets (std/lang/hooks/clock.velt).
         let clock = velt_common::std_hooks::hook_index::clock_start;
-        if lw.cx.hir.hooks_demanded.contains(clock) {
+        if lw.cx.hir.hooks_demanded().contains(clock) {
             hooks::clock_start(&mut lw, velt_common::std_hooks::Construct::Clock).emit(&mut lw);
         }
-        let Some(def) = lw.cx.hir.entry else {
+        let Some(def) = lw.cx.hir.entry() else {
             lw.exit_main(cint(0, Ty::I32));
             return lw.finish_export();
         };
@@ -104,7 +104,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
         } else {
             let code = lw.call_main(def, None);
-            if lw.cx.hir.module_state.is_some() && lw.module_exit_live() {
+            if lw.cx.hir.module_state().is_some() && lw.module_exit_live() {
                 // The blocks go at a normal end with the debug counters on (module_blocks.velt),
                 // as `sched_finish` drops them in a program that reaches tasks.
                 let c = lw.rvalue_temp(Ty::I32, Rvalue::Use(code.clone()));
@@ -187,7 +187,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let def = lw
             .cx
             .hir
-            .entry
+            .entry()
             .unwrap_or_else(|| super::ice("a main root without a main"));
         lw.push_scope(ScopeKind::Block);
         lw.call_main(def, Some(state));
@@ -221,7 +221,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn build_main_finish(cx: &'c mut super::Cx<'h>) -> Function {
         let mut lw = FnLower::bare(cx, vec![]);
         let state = lw.new_local(Ty::Ptr, Some("state".into()));
-        let def = (lw.cx.hir.entry).unwrap_or_else(|| super::ice("a main root without a main"));
+        let def = (lw.cx.hir.entry()).unwrap_or_else(|| super::ice("a main root without a main"));
         lw.push_scope(ScopeKind::Block);
         let f = lw.cx.fn_def(def);
         let code = if f.is_async {

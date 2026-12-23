@@ -32,7 +32,7 @@ pub(crate) struct ReturnSite {
 
 #[derive(Default, Clone)]
 pub(crate) struct Returns {
-    values: Vec<Value>,
+    pub(super) values: Vec<Value>,
     /// `return null` / `return undefined` (typed once the result is known).
     nulls: Vec<Span>,
     /// Those of them that give `undefined`.
@@ -47,9 +47,9 @@ pub(crate) struct Returns {
 }
 
 #[derive(Clone)]
-struct Value {
+pub(super) struct Value {
     /// Widened type of the returned value (`"a"` → `string`).
-    ty: TyId,
+    pub(super) ty: TyId,
     span: Span,
 }
 
@@ -238,7 +238,7 @@ pub(crate) fn check_deferred(cx: &mut Ctx) {
                 cx.subst(r, &args)
             }
         };
-        if !cx.same_ty(have, want) && !cx.ty.has_error(have) && !cx.ty.has_error(want) {
+        if !cx.same_result(have, want) && !cx.ty.has_error(have) && !cx.ty.has_error(want) {
             cx.err(c.message, c.span);
         }
     }

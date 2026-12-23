@@ -3,6 +3,7 @@
 // `toJSON(key)`, which can contain themselves, which subclasses can be written.
 
 import { Model, Output, Type, Field } from "velt/generate";
+import { unwritten } from "velt/encoding/json/generate/unwritten";
 
 /** `s` as JSON string text: quoted, with `"`, `\` and control characters escaped. */
 export function jsonQuote(s: string): string {
@@ -123,7 +124,8 @@ export function hiddenKey(f: Field): bool {
 }
 
 /**
- * Is the field left out of every object: an ES private field, a symbol key, a function, or a
+ * Is the field left out of every object: an ES private field, a symbol key, a function (one that
+ * may be `null` instead is written then), or a
  * `never` member (it holds no value, so it is written as an `undefined` is: not at all, as
  * `console.log` leaves it out; #3121)?
  */
@@ -135,19 +137,19 @@ export function hidden(model: Model, f: Field): bool {
   if (t.kind == "option") {
     // An option of `never` is the type `null`, and holds it. An optional `never` member
     // (`n?: never`) is always absent, which JSON leaves out as any absent optional member.
-    return model.type(t.args[0]).kind == "function";
+    return t.literal == "undefined" && unwritten(model.type(t.args[0]));
   }
-  return t.kind == "function" || t.kind == "never";
+  return unwritten(t) || t.kind == "never";
 }
 
 /**
  * Is `t` a type whose state is no properties, which JavaScript writes as `{}`: a `Map`, a
- * `Set`, a `WeakMap`, a `WeakSet`, an `ArrayBuffer` or a `DataView` (their bytes are no own
- * properties either)?
+ * `Set`, a `WeakMap`, a `WeakSet`, a `Promise`, an `ArrayBuffer` or a `DataView` (their bytes are
+ * no own properties either)?
  */
 export function writesEmpty(t: Type): bool {
   const k = t.kind;
-  if (k == "map" || k == "set") {
+  if (k == "map" || k == "set" || k == "promise") {
     return true;
   }
   const q = t.qualifiedName;
@@ -386,8 +388,7 @@ export function genericTest(model: Model, t: Type, v: string): string {
 
 /**
  * Can a value of type `id` be written (`seen`: the types being looked at)? A subclass that
- * cannot (a function or a dynamic value in a field, std's private state) is written as the
- * class it is seen as. `raw`: written as a replacer sees it, with no `toJSON` called (a value
+ * cannot (std's private state in a field) is written as the class it is seen as. `raw`: written as a replacer sees it, with no `toJSON` called (a value
  * with one is its fields, or `{}`: always writable).
  */
 export function writable(model: Model, id: i64, seen: i64[], raw: bool = false): bool {
@@ -400,6 +401,9 @@ export function writable(model: Model, id: i64, seen: i64[], raw: bool = false):
     return true;
   }
   if (k == "opaque" && t.qualifiedName == "std/prelude/json/json_value::JsonValue") {
+    return true;
+  }
+  if (unwritten(t) || isDynamic(t) || k == "interface") {
     return true;
   }
   seen.push(id);
@@ -419,7 +423,7 @@ export function writable(model: Model, id: i64, seen: i64[], raw: bool = false):
     return true;
   }
   const m = toJsonMethod(t);
-  if (raw && (m >= 0 || k == "date" || isDynamic(t) || k == "interface" || k == "function")) {
+  if (raw && (m >= 0 || k == "date")) {
     return true;
   }
   if (m >= 0) {

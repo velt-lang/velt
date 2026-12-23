@@ -14,7 +14,8 @@
 //! flow ([`fits`]: a `() => void` closure is never a `() => string`). A closure is reached even
 //! when no code a request may run reads the field holding it (`w.onClick = …` while the handler
 //! reads only `w.name`): each request's copy of `w` copies the closure, and those copies share the
-//! variable it captured across threads. A variable declared in a request (a reached async closure,
+//! variable it captured across threads. Of those, only one [`super`] finds crossing is, which is
+//! exact where it is stored in a field of a function type (#6013). A variable declared in a request (a reached async closure,
 //! or a closure made inside one) is that request's own, and the closures of a library (std, a
 //! package) are not the program's to change, so neither is reported. A reached closure's
 //! assignments include those of the closures it makes.
@@ -117,7 +118,8 @@ pub(super) fn check_crossing_callbacks(cx: &mut Ctx, g: &Graph, flags: &[u8]) ->
         types::crossing_fns(cx, &roots[rooted..], &below, &mut seen, &mut fns, dynamic);
         rooted = roots.len();
         for (n, node) in g.nodes.iter().enumerate() {
-            if !matches!(node, Node::Lit(_)) || flags[n] & STORED == 0 {
+            // One stored in no field that crosses ([`super`]) isn't reached by its type either.
+            if !matches!(node, Node::Lit(_)) || flags[n] & (STORED | CROSSES) != STORED | CROSSES {
                 continue;
             }
             let found = fns
