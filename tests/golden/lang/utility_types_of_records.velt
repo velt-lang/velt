@@ -1,0 +1,110 @@
+// `Partial`, `Required`, `Readonly`, `Pick` and `Omit` of a `Record` (#5677): of literal keys, the
+// object type with those fields; of string keys, a record.
+type Dir = "n" | "s";
+const exits: Partial<Record<Dir, string>> = { n: "attic" };
+console.log(exits.n, exits.s, exits, Object.keys(exits), "s" in exits);
+exits.s = "cellar";
+console.log(exits, exits.s.length);
+const none: Partial<Record<Dir, string>> = {};
+console.log(none, none.n === undefined);
+const get = (d: Dir): string => exits[d] ?? "wall";
+console.log(get("n"), get("s"));
+for (const d of ["n", "s"] as Dir[]) {
+  console.log(d, none[d]);
+}
+none["n"] = "x";
+console.log(none, JSON.stringify(none));
+
+function kept() {
+  const r: Required<Record<Dir, number>> = { n: 1, s: 2 };
+  const ro: Readonly<Record<Dir, number>> = { n: 3, s: 4 };
+  console.log(r, ro, r.n + ro.s);
+  const p: Pick<Record<Dir, number>, "n"> = { n: 5 };
+  const o: Omit<Record<Dir, number>, "n"> = { s: 6 };
+  console.log(p, o, p.n + o.s);
+  const full: Record<Dir, number> = r;
+  console.log(full.n, full);
+  const back: Readonly<Record<Dir, number>> = full;
+  console.log(back.s);
+  type Opt = Partial<Record<Dir, number>>;
+  const q: Required<Opt> = { n: 1, s: 1 };
+  console.log(q);
+}
+
+kept();
+
+function open() {
+  const m: Partial<Record<string, number>> = { a: 1 };
+  const v = m["a"];
+  console.log(v === undefined ? "no" : v + 1, m["zz"], m.b);
+  m.c = 3;
+  m["d"] = undefined;
+  console.log(m, Object.keys(m));
+  delete m.a;
+  console.log(m);
+  const ro: Readonly<Record<string, number>> = { a: 1 };
+  console.log(ro.a, ro["b"], Object.entries(ro));
+  const rq: Required<Record<string, number>> = { z: 1 };
+  rq.y = 2;
+  console.log(rq);
+  for (const [k, x] of Object.entries(m)) {
+    console.log(k, x);
+  }
+}
+
+open();
+
+function keys() {
+  const c: Partial<Record<Color, string>> = { [Color.Red]: "r" };
+  console.log(c[Color.Red], c[Color.Blue], c);
+  interface Ev {
+    click: { x: number };
+    key: { code: string };
+  }
+  type H = Partial<Record<keyof Ev, (n: number) => string>>;
+  const h: H = { click: (n) => "c" + n };
+  console.log(h.click?.(1), h.key?.(2));
+}
+
+enum Color {
+  Red = "red",
+  Blue = "blue",
+}
+
+keys();
+type Pt<T> = Partial<Record<Dir, T>>;
+const g: Pt<number[]> = { s: [1] };
+g.n = [2];
+console.log(g, g.s?.length);
+
+class Grid {
+  exits: Partial<Record<Dir, () => string>> = {};
+  link(d: Dir, f: () => string): this {
+    this.exits[d] = f;
+    return this;
+  }
+  go(d: Dir): string {
+    const f = this.exits[d];
+    return f ? f() : "wall";
+  }
+}
+
+console.log(new Grid().link("n", () => "hall").go("n"), new Grid().go("s"));
+
+interface Opts {
+  env?: Partial<Record<string, string>>;
+  dirs: Pick<Record<string, number>, "a" | "b">;
+}
+
+const o: Opts = { dirs: { a: 1, b: 2 } };
+console.log(o.env?.x, o, o.dirs.a + o.dirs.b);
+o.env = { x: "1" };
+console.log(o.env.x, o.env["y"]);
+const om: Omit<Record<string, number>, "a"> = { b: 1 };
+console.log(om["b"], om);
+const inner: Partial<Record<Dir, Partial<Record<Dir, number>>>> = { n: { s: 1 } };
+console.log(inner.n?.s, inner.s?.n, inner);
+const anyRec: Partial<Record<string, any>> = { a: 1, b: "x" };
+console.log(anyRec.a, anyRec.c, anyRec);
+const nul: Partial<Record<string, number | null>> = { a: null };
+console.log(nul.a, nul.b === undefined);

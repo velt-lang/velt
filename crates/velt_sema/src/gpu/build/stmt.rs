@@ -156,6 +156,14 @@ impl Builder<'_, '_> {
                 }),
             );
         }
+        // An index evaluated once for a place that is read and written: `ns[f(k)] <<= 1`.
+        if let ("<index>", Some(e)) = (local.name.as_str(), init) {
+            let i = self.index_value(e)?;
+            let v = self.var("", i.ty, false, i.known);
+            self.emit(StmtKind::Let(v, Some(i.e)));
+            self.f.slots.insert(l, Slot::Var(v));
+            return Ok(());
+        }
         let ty = match self.plain_ty(local.ty) {
             Some(ty) => ty,
             None => return Err(self.other_variable(&local, init)),

@@ -46,7 +46,7 @@ impl FnLower<'_, '_> {
     /// thread-local load. std's C calls run no Velt code.
     pub(super) fn publish_before_c(&mut self, span: velt_common::Span) {
         let hook = velt_common::std_hook!(publish_output);
-        if !self.cx.hir.c_callbacks
+        if !self.cx.hir.c_callbacks()
             || self.cx.locs.as_ref().is_some_and(|m| m.is_std(span))
             || !self.cx.std_hook_callable(hook)
         {
