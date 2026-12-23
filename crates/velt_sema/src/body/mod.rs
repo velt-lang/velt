@@ -90,6 +90,7 @@ mod late_consts;
 pub(crate) mod lazy_std;
 pub(crate) mod literal_hosts;
 pub(crate) mod literal_locals;
+mod local_kind;
 mod lock_copy;
 pub(crate) mod number_reads;
 mod type_guards;
@@ -171,6 +172,7 @@ pub(crate) use driver::{
 pub(crate) use expr::REPORTED;
 pub(crate) use frame::Frame;
 pub(crate) use generated_bodies::check_generated;
+pub(crate) use local_kind::LocalKind;
 pub(crate) use once_errors::field_defaults;
 pub(crate) use pattern_defaults::UNDEFINED_OR;
 pub(crate) use scopes::{Adopted, CaptureCx, LoopCx, Scope, ADOPT_LABEL};
@@ -181,25 +183,6 @@ pub(crate) enum Want {
     Move,
     Borrow,
     BorrowMut,
-}
-
-/// Role of a local in its function (drives mutability and move-out rules).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LocalKind {
-    Let,
-    Const,
-    /// `using` / `await using`: a `const` that stays in place until the end of its block (it
-    /// cannot be moved out; `crate::moves`).
-    Using,
-    Param,
-    This,
-    Temp,
-    /// Pattern binding of a `match` arm or destructuring `let` (binding mode is inferred).
-    Bind,
-    /// `for...of` element binding (borrows the element).
-    Elem,
-    /// A captured variable inside a closure body.
-    Capture,
 }
 
 /// What an `undefined` would be given for (`FnCx::optional_slots`).
