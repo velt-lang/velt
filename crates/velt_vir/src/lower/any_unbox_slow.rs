@@ -143,7 +143,14 @@ impl FnLower<'_, '_> {
 
     /// The call of `Glue::AnyUnboxTry` of `ty` for the `any` at `p`, its message to `msg`: the
     /// value written to `out`, then on to `done`; the current block is then the one it failed in.
-    fn any_unbox_try_glue(&mut self, p: &Place, ty: TyId, msg: &Place, out: &Place, done: BlockId) {
+    pub(super) fn any_unbox_try_glue(
+        &mut self,
+        p: &Place,
+        ty: TyId,
+        msg: &Place,
+        out: &Place,
+        done: BlockId,
+    ) {
         let f = self
             .cx
             .func_direct(Work::Glue(Glue::AnyUnboxTry, ty), self.mode);
@@ -330,7 +337,7 @@ impl FnLower<'_, '_> {
             self.union_fn_view(p, desc.clone(), ty, n, out, done);
             // A number of another numeric type as the number member (union_number.rs).
             self.union_number(p, ty, n, out, done);
-            if self.cx.boxing.proxies_anywhere {
+            if self.cx.boxing.proxies_anywhere.get() {
                 self.union_object_view(p, desc.clone(), ty, n, out, done);
             } else {
                 // An object of another type as an object member, built from its members.
@@ -350,7 +357,7 @@ impl FnLower<'_, '_> {
         self.any_to_fn_view(p, ty, desc.clone(), out, done);
         // An object implementing the interface, or the interface at other type arguments.
         self.any_to_iface(p, ty, out, done);
-        let views = self.cx.proxiable(ty) && self.cx.boxing.proxies_anywhere;
+        let views = self.cx.proxiable(ty) && self.cx.boxing.proxies_anywhere.get();
         if views {
             // A proxy converted to a type that may hold one: the tagged `Proxy` object.
             let err = self.new_block();

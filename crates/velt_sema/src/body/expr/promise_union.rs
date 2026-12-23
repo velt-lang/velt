@@ -41,7 +41,7 @@ impl FnCx<'_, '_> {
             failed = Some(v.ty);
             // The promise itself, its value read as a `t` (`promiseConvert`, no microtask more).
             if s.cx.ty.promise_payload(v.ty).is_some() {
-                return s.try_coerce(v, target).ok();
+                return s.settling_as(v, target).ok();
             }
             let v = s.try_coerce(v, t).ok()?;
             let mut report = |s: &mut Self, _: &str, expected: TyId, found: &hir::Expr| {
@@ -97,8 +97,11 @@ impl FnCx<'_, '_> {
         let unit = self.cx.ty.unit;
         let t = match value {
             Some(t) => t,
-            // `Promise<void> | undefined`: `void`, as `await` gives (`awaited_members`).
-            None if !values.is_empty() && values.iter().all(|v| *v == unit) => unit,
+            // `Promise<void> | undefined`: `void`, as `await` gives (`awaited_members`), and
+            // `Promise<void> | null` a `null | undefined`.
+            None if !values.is_empty() && values.iter().all(|v| *v == unit) => {
+                nothing.map_or(unit, |n| self.type_or_nothing(unit, n))
+            }
             None if values.len() <= 1 && nothing.is_none() => {
                 values.first().copied().unwrap_or(never)
             }
@@ -165,7 +168,7 @@ impl FnCx<'_, '_> {
         let read = self.mk(H::Local(b, mode), inner, span);
         // A promise is the result itself, its value read as one that may be missing.
         let some = match one {
-            true => self.try_coerce(read, target),
+            true => self.settling_as(read, target),
             false => self.resolve_promise_union(read, Some(t), span),
         };
         let some = match some {
@@ -211,6 +214,21 @@ impl FnCx<'_, '_> {
             arms,
         };
         Ok(self.mk(kind, target, span))
+    }
+
+    /// The promise `p` as a `target` holding its values: a `Promise<void>` settles with
+    /// `undefined` where the target's value may be that.
+    fn settling_as(&mut self, p: hir::Expr, target: TyId) -> Result<hir::Expr, hir::Expr> {
+        let unit = self.cx.ty.unit;
+        let value = (self.cx.ty.promise_payload(target)).filter(|v| *v != unit);
+        let undefined = value.filter(|v| {
+            (self.cx.ty.nothing_of(*v)).is_some_and(|n| n.has_undefined())
+                && self.cx.ty.promise_payload(p.ty) == Some(unit)
+        });
+        match undefined {
+            Some(v) => Ok(self.promise_then(p, target, v, false)),
+            None => self.try_coerce(p, target),
+        }
     }
 
     fn unsupported_resolve(&mut self, m: TyId, t: TyId, span: Span) -> hir::Expr {

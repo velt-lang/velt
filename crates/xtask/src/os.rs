@@ -32,6 +32,7 @@ pub(crate) const PORTABLE_CRATES: &[&str] = &[
     "velt_doc",
     "velt_tscompat",
     "velt_lint",
+    "velt_gpu_check",
 ];
 
 /// Paths outside `crates/` whose behavior differs by OS: the parts of the standard library that
@@ -202,22 +203,16 @@ pub fn wasm_host_reason(paths: &[String]) -> Option<String> {
 pub const QUEUE_OSES: &[&str] = &["ubuntu-latest", "windows-latest", "macos-latest"];
 
 /// How many jobs check the goldens in parallel on each OS in the merge queue
-/// (.github/workflows/queue-goldens.yml), after one job built them. macOS gets two: in one job its
-/// goldens grew to the job's 30-minute limit (2026-10). With 5 macOS runners for everything, more
-/// shards would let queue entries starve each other: when its two shards reached 63 minutes
-/// (2026-11-30), their time limit went up instead (queue-goldens.yml), as the train's `check`
-/// jobs end later anyway. Linux gets six: with two, a shard's goldens (about 38 minutes) and its
-/// half of the VIR identity (about 18) outgrew the job's limit on a ten-PR train (2026-11-20);
-/// with three, a shard's goldens took 65 to 78 minutes and its third of the VIR identity about 5,
-/// and two shards reached the job's 80-minute limit with every golden passed (2026-12-17): six
-/// give each about 45 minutes. Windows gets four: with three, a shard's goldens reached 31 to 33
-/// minutes and, with the whole VIR identity's share, the job's 55-minute limit (2026-11-23).
-/// Neither Linux nor Windows runners are the scarce ones.
+/// (.github/workflows/queue-goldens.yml), after one job built them. A train ends with its longest
+/// job. With 6 shards on Linux, 4 on Windows and 2 on macOS the longest took 50, 56 and 62 minutes
+/// (the train of 2026-12-23 01:30); these halve that. A train's jobs stay at about 60, so two
+/// trains run side by side: 116 jobs ran at once on 2026-12-23 (71 Linux, 30 Windows, 14 macOS),
+/// and more waited for a runner.
 /// Every runner in [`QUEUE_OSES`] needs an entry: the workflow fails when an OS has no shards.
 pub const GOLDEN_SHARDS: &[(&str, usize)] = &[
-    ("ubuntu-latest", 6),
-    ("windows-latest", 4),
-    ("macos-latest", 2),
+    ("ubuntu-latest", 10),
+    ("windows-latest", 8),
+    ("macos-latest", 4),
 ];
 
 /// How many jobs check the WebAssembly goldens (crates/veltc/tests/wasm_goldens.rs) in parallel
@@ -226,13 +221,12 @@ pub const GOLDEN_SHARDS: &[(&str, usize)] = &[
 /// the build of the goldens' job (.github/workflows/queue-goldens.yml). They take about as long
 /// as all the other tests together. The test splits them into 16 functions, which the shards
 /// share. macOS had two shards until their test runs reached 25 minutes and the slower job its
-/// 40-minute limit (2026-11-22); so had Linux, until its slower job took 37 of the 40 minutes on
-/// main and a change that made each golden's build about 5% slower went over (2026-11-29).
-/// Windows has eight: with four, its jobs' test runs took 42 to 53 minutes of the 60 (the
-/// nightly of 2026-12-19), and its runners are not the scarce ones. Every runner in
+/// 40-minute limit (2026-11-22). Windows has eight: with four, its jobs' test runs took 42 to 53
+/// minutes of the 60 (the nightly of 2026-12-19). So has Linux, which runs them in every train:
+/// with four they took 30 to 40 minutes there (2026-12-23). Every runner in
 /// [`QUEUE_OSES`] needs an entry, as for [`GOLDEN_SHARDS`].
 pub const WASM_SHARDS: &[(&str, usize)] = &[
-    ("ubuntu-latest", 4),
+    ("ubuntu-latest", 8),
     ("windows-latest", 8),
     ("macos-latest", 4),
 ];
@@ -258,7 +252,7 @@ pub fn test_shards_json(oses: &[&str]) -> String {
 }
 
 /// The queue's golden shards (`VELT_GOLDEN_SHARD` values) on each of the runners `oses`, as a
-/// JSON object: `{"ubuntu-latest":["1/6",…,"6/6"],…}`. A runner without a [`GOLDEN_SHARDS`] entry
+/// JSON object: `{"ubuntu-latest":["1/10",…,"10/10"],…}`. A runner without a [`GOLDEN_SHARDS`] entry
 /// gets none, which fails the queue (never a silent skip of its goldens).
 pub fn golden_shards_json(oses: &[&str]) -> String {
     shards_json(GOLDEN_SHARDS, oses)
@@ -270,7 +264,7 @@ pub fn wasm_shards_json(oses: &[&str]) -> String {
     shards_json(WASM_SHARDS, oses)
 }
 
-fn shards_json(table: &[(&str, usize)], oses: &[&str]) -> String {
+pub(crate) fn shards_json(table: &[(&str, usize)], oses: &[&str]) -> String {
     let mut entries = vec![];
     for os in oses {
         let Some(&(_, n)) = table.iter().find(|(name, _)| name == os) else {
@@ -288,18 +282,17 @@ mod tests {
 
     #[test]
     fn every_os_gets_its_shards() {
-        assert_eq!(
-            golden_shards_json(&["ubuntu-latest"]),
-            r#"{"ubuntu-latest":["1/6","2/6","3/6","4/6","5/6","6/6"]}"#
-        );
         let all = golden_shards_json(QUEUE_OSES);
         let total: usize = GOLDEN_SHARDS.iter().map(|(_, n)| n).sum();
         assert_eq!(all.matches('/').count(), total);
         assert!(
-            all.contains(r#""windows-latest":["1/4","2/4","3/4","4/4"]"#),
+            all.starts_with(r#"{"ubuntu-latest":["1/10","2/10","#),
             "{all}"
         );
-        assert!(all.contains(r#""macos-latest":["1/2","2/2"]"#), "{all}");
+        assert!(
+            all.contains(r#""macos-latest":["1/4","2/4","3/4","4/4"]"#),
+            "{all}"
+        );
         assert_eq!(golden_shards_json(&["other"]), "{}");
         assert_eq!(golden_shards_json(&[]), "{}");
     }
@@ -325,10 +318,7 @@ mod tests {
             all.contains(r#""macos-latest":["1/4","2/4","3/4","4/4"]"#),
             "{all}"
         );
-        assert_eq!(
-            wasm_shards_json(&["ubuntu-latest"]),
-            r#"{"ubuntu-latest":["1/4","2/4","3/4","4/4"]}"#
-        );
+        assert!(wasm_shards_json(&["ubuntu-latest"]).ends_with(r#""8/8"]}"#));
         assert_eq!(wasm_shards_json(&["other"]), "{}");
     }
 
