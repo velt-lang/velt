@@ -657,7 +657,7 @@ impl FnLower<'_, '_> {
 
     /// Where `base` holds a tagged pointer, `stop` ends the program.
     fn proxy_refused(&mut self, base: &Place, stop: impl FnOnce(&mut Self)) {
-        if self.dead() {
+        if self.dead() || self.is_spread_place(base) {
             return;
         }
         let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(base.clone())));
