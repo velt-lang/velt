@@ -382,3 +382,20 @@ console.log([...gen("g")], new K().go(), mapIt("m", new Map([
 aw("w").then((v) => console.log(v));
 console.log(listDo(list), listWhile(list), slices("abcdef"), appends("a"), unionFor("q"), loses("ab"));
 console.log(counts(5), countsUnion(), down(), continues(list), last([new N(4), null, new N(5)]));
+// A call in the loop that clears the variable: `+` with a string takes what it left.
+let text = "i";
+function clears(x) {
+    text = undefined;
+    return x;
+}
+function cleared() {
+    let out = "";
+    text = "0";
+    for (let i = 0; i < 2; i++) {
+        clears("p");
+        text = text + clears("y");
+        out += text + " ";
+    }
+    return out;
+}
+console.log(cleared());
