@@ -390,7 +390,7 @@ impl FnCx<'_, '_> {
         }
         let msg = "non-null assertion failed: the value is null";
         let read = h.span;
-        let h = self.checked_present(h, msg, exp, keep, span);
+        let h = self.non_null_present(h, msg, exp, keep, span);
         self.same_array_read(h.span, read);
         h
     }
