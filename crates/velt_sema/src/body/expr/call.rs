@@ -6,6 +6,7 @@ use velt_syntax::ast;
 
 use super::args::Callable;
 use super::error_slots::error_only;
+use super::eval_effects::Effects;
 use crate::body::places::set_place_mode;
 use crate::body::{FnCx, Want};
 use crate::ctx::Item;
@@ -171,6 +172,21 @@ impl FnCx<'_, '_> {
                 };
                 self.member_call(object, &prop, *optional, type_args, args, exp, span)
             }
+            // `x["m"](…)` of a dynamic `x`: the member call `x.m(…)`.
+            ast::ExprKind::Index {
+                object,
+                index,
+                more,
+                optional,
+            } if more.is_empty() && self.literal_dynamic_key(object, index, args).is_some() => {
+                let prop = ast::Ident {
+                    name: self
+                        .literal_dynamic_key(object, index, args)
+                        .unwrap_or_default(),
+                    span: index.span,
+                };
+                self.member_call(object, &prop, *optional, type_args, args, exp, span)
+            }
             _ => {
                 let f = match &callee.kind {
                     ast::ExprKind::Paren(inner) => self.immediate_closure(inner),
@@ -181,6 +197,28 @@ impl FnCx<'_, '_> {
                 self.call_value_with(f, type_args, args, exp, span)
             }
         }
+    }
+
+    /// The string literal `index` as the member of `object`, a variable or a path of fields of type
+    /// `any`, for a call with `args`. Not an array index (`fs["1"](…)`), which reads an element,
+    /// and not where an argument has an effect or reads what one could change: JavaScript reads
+    /// the member first, and a getter, a `get` trap or an assignment to the member shows the order,
+    /// where the member call evaluates its arguments first.
+    pub(super) fn literal_dynamic_key(
+        &mut self,
+        object: &ast::Expr,
+        index: &ast::Expr,
+        args: &[ast::Expr],
+    ) -> Option<String> {
+        let ast::ExprKind::Lit(ast::Lit::Str(key)) = &index.kind else {
+            return None;
+        };
+        if (key.parse::<u32>()).is_ok_and(|i| i.to_string() == *key) {
+            return None;
+        }
+        let t = self.peek_ty(object)?;
+        let any = self.cx.dynamic(t) == Some(crate::any::Dynamic::Any);
+        (any && args.iter().all(|a| self.effects(a) == Effects::Constant)).then(|| key.clone())
     }
 
     /// Is this `it.return(v)` with one argument on a generator or an iterator of the prelude:
@@ -413,6 +451,9 @@ impl FnCx<'_, '_> {
         };
         if let Some(decl) = self.cx.fn_info(d).intrinsic {
             return self.intrinsic_call(d, decl, type_args, args, exp, span);
+        }
+        if self.cx.gpu.code == Some(d) {
+            return self.gpu_code_call(d, type_args, args, span);
         }
         if self.takes_this(d) {
             return self.this_fn_call(d, name, None, type_args, args, exp, span);
