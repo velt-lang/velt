@@ -1,23 +1,26 @@
 //! The file-size rule (CONTRIBUTING.md "Coding standards"): Rust sources under `crates/` stay
 //! under 800 lines, test files (a path with a `tests` directory) under 1000.
 //!
-//! One definition for two users: `cargo xtask precheck` checks the changed files with it, and
-//! crates/veltc/tests/standards.rs (which includes this file with `#[path]`) checks every file.
+//! One definition for three users: `cargo xtask precheck` checks the changed files with it,
+//! crates/veltc/tests/standards.rs (which includes this file with `#[path]`) checks every file, and
+//! scripts/tree-check.sh reads the limits (`pub const <name>: usize = <n>;`) to check a pull
+//! request's changed files and a train's merged tree without cargo.
 
 /// The hard limit for source files.
 pub const SRC_LIMIT: usize = 800;
 /// The hard limit for test files.
 pub const TEST_LIMIT: usize = 1000;
-
-/// Files temporarily over the limit, with the milestone that must split them.
-pub const ALLOWED_OVERSIZE: &[(&str, &str)] = &[];
+/// What a file may be over its limit where every file is checked: pull requests that each stay
+/// under it may pass it together, and that must not stop a train. A change of such a file is
+/// checked without the slack, so it splits the file.
+#[allow(dead_code)] // Used by the test and the script, not by xtask.
+pub const TREE_SLACK: usize = 50;
 
 /// Whether the rule covers `rel` (relative to the repository root, `/`-separated).
 pub fn applies(rel: &str) -> bool {
     rel.starts_with("crates/")
         && rel.ends_with(".rs")
         && !rel.split('/').any(|part| part == "target")
-        && !ALLOWED_OVERSIZE.iter().any(|(path, _)| *path == rel)
 }
 
 /// The limit for `rel`.

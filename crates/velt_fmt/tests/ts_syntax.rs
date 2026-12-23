@@ -699,3 +699,14 @@ fn comma_operator() {
     round_trips("for (let i = 0; i < 3; i++, j--) {\n  if ((a, b)) {\n    c;\n  }\n}\n");
     round_trips("const h = (x: number) => (x++, x);\nconst s = `${(a, b)}`;\n");
 }
+
+/// An arrow's result type that is a function type with an unnamed parameter keeps its
+/// parentheses: `(): (string[]) => number => f` is an arrow returning `string[]`.
+#[test]
+fn arrow_result_function_types() {
+    round_trips("const a = (): ((string[]) => number) => f;\n");
+    round_trips("const a = (): ((n: number) => (string[]) => number) => f;\n");
+    round_trips("const a = (): (xs: string[]) => number => f;\n");
+    round_trips("const a = (): string[] => f;\n");
+    round_trips("const a = (): <T>(string[]) => T => f;\n");
+}
