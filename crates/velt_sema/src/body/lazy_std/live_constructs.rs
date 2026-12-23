@@ -121,6 +121,8 @@ pub(crate) struct Assumed {
     pub(crate) made_off: bool,
     /// The array literals that keep their elements' literal types (`crate::body::kept_literals`).
     pub(crate) kept_literals: crate::body::kept_literals::Kept,
+    /// The unions of returned object literals known from the start (`crate::body::literal_unions`).
+    pub(crate) literal_unions: Vec<String>,
     pub(in super::super) constructs: ConstructSet,
     /// Live from the start: classes of values reported when thrown and not caught, and bodies
     /// that the code those passes make reaches, by `DefId` and name. Each is a collected
@@ -141,12 +143,10 @@ pub(crate) struct Assumed {
     /// Hooks (`HOOKS` indexes) that a `hookCall` reached by those passes calls: their modules are
     /// demanded when the call is checked ([`super::hook_stubs`]).
     pub(in super::super) hooks: Vec<usize>,
-    /// The program reads objects through views, which the round before found only once its
-    /// bodies were checked (`Ctx::views_too_late`): `Proxy` is loaded before the bodies, which
-    /// are checked as in a program that makes proxies.
+    /// The program reads objects through views, found only once the bodies were checked
+    /// (`Ctx::views_too_late`): `Proxy` is loaded before them, as in a program that makes proxies.
     pub(crate) views: bool,
-    /// The round before found an operation a view can't do (`Ctx::views_refused`): no conversion
-    /// makes a view.
+    /// An operation a view can't do was found (`Ctx::views_refused`): no conversion makes one.
     pub(crate) no_views: bool,
 }
 
@@ -795,6 +795,6 @@ fn may_view(cx: &Ctx, conversions: &[TyId], into_any: &[(TyId, TyId)]) -> bool {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Assumed {
-        frozen, made_ifaces, made_rounds, made_off, kept_literals, constructs, defs, record_conversion, tasks, hooks, module_state, promises, host_text, views, no_views,
+        frozen, made_ifaces, made_rounds, made_off, kept_literals, literal_unions, constructs, defs, record_conversion, tasks, hooks, module_state, promises, host_text, views, no_views,
     }
 }

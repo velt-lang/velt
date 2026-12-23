@@ -13,8 +13,8 @@
 //!
 //! `c ? { a: 1 } : { a: 1, b: 2 }` has the same type. The literals a function without a written
 //! result type returns stay a union, whose members a test tells apart (`"b" in r`), and a field that
-//! one of them leaves out reads as `undefined` there (`union_field`, `Ctx::literal_unions`,
-//! #5896).
+//! one of them leaves out reads as `undefined` there (`union_field`,
+//! `body::literal_unions`, #5896).
 //!
 //! Only literals join: an element that is a variable or a call keeps its own type, beside which they
 //! are one more in the array's union. An array whose first element's type fits the others has that
@@ -110,8 +110,9 @@ impl FnCx<'_, '_> {
             self.object_elems.differing.insert(span);
             let own = self.object_elems.own;
             let h = self.array_lit_typed(elems, expected, span);
-            // Beside another element, literals that did not fit it join each other.
-            let apart = differ && self.object_elems.own > own;
+            // Literals that did not fit another element join each other, and those of an array of
+            // nothing else do where a spread adds a field.
+            let apart = (differ || only) && self.object_elems.own > own;
             if !mark.own_failed(self.cx) && !apart {
                 self.object_elems.differing.remove(&span);
                 return Some(h);

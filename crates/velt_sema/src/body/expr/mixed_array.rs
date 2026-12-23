@@ -160,6 +160,9 @@ impl FnCx<'_, '_> {
                 ast::ExprKind::Object(props) => beside && !self.surely_fits(props, elem),
                 _ => false,
             };
+        // What a spread adds that `elem` lacks would be left out of an `elem` without an error.
+        let spreads = self.spreads_more(e, elem);
+        let nested = nested || spreads;
         // `elem` is only what the first element suggests: a narrowed module variable or field
         // that a call may have cleared is read as it is (`checked_copies`).
         if !nested && self.as_is_source(e) {
@@ -173,7 +176,7 @@ impl FnCx<'_, '_> {
             is_conditional(e) && self.cx.ty.core(elem).unwrap_or(elem) == self.cx.ty.bool_;
         // One that did not fit before doesn't now, when a literal around it is checked again:
         // each level would double the time.
-        let alone = condition || self.checked_alone.contains(&(e.span, elem));
+        let alone = condition || spreads || self.checked_alone.contains(&(e.span, elem));
         if !alone {
             let mark = Mark::here(self.cx);
             let frames = self.trial_frames();
@@ -186,6 +189,33 @@ impl FnCx<'_, '_> {
             self.checked_alone.insert((e.span, elem));
         }
         self.expr(e, None, Want::Move)
+    }
+
+    /// Is `e` an object literal with a spread of an object that has a field `elem` has none of?
+    fn spreads_more(&mut self, e: &ast::Expr, elem: TyId) -> bool {
+        let ast::ExprKind::Object(props) = &strip_parens(e).kind else {
+            return false;
+        };
+        let known = self.known_fields(elem);
+        props.iter().any(|p| {
+            let ast::ObjectProp::Spread(x) = p else {
+                return false;
+            };
+            let Some(t) = self.remembered_type(x) else {
+                return false;
+            };
+            let t = self.cx.ty.core(t).unwrap_or(t);
+            let own = self.field_names(t).unwrap_or_default();
+            !own.is_empty() && !known.iter().any(|k| own.iter().all(|f| k.contains(f)))
+        })
+    }
+
+    /// The names of the fields of each member of `t`, a union or one type.
+    fn known_fields(&mut self, t: TyId) -> Vec<Vec<String>> {
+        let core = self.cx.ty.core(t).unwrap_or(t);
+        let members = self.cx.union_members(core).unwrap_or_else(|| vec![core]);
+        let names = members.into_iter().map(|m| self.field_names(m));
+        names.map(Option::unwrap_or_default).collect()
     }
 
     /// Is an object literal of `props` surely an `elem`, as its syntax tells: every field of it, each
@@ -223,12 +253,8 @@ impl FnCx<'_, '_> {
         let Some(own) = self.field_names(t) else {
             return false;
         };
-        let core = self.cx.ty.core(elem).unwrap_or(elem);
-        let members = self.cx.union_members(core).unwrap_or_else(|| vec![core]);
-        let own = !members.into_iter().any(|m| {
-            let known = self.field_names(m).unwrap_or_default();
-            own.iter().all(|f| known.contains(f))
-        });
+        let known = self.known_fields(elem);
+        let own = !(known.iter()).any(|k| own.iter().all(|f| k.contains(f)));
         self.object_elems.own += u32::from(own);
         own
     }

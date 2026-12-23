@@ -658,9 +658,9 @@ pub(crate) struct Ctx<'m> {
     /// Integer types decided for locals declared from literals, by function and declaration
     /// span (`body::literal_locals`).
     pub literal_types: FxHashMap<DefId, FxHashMap<Span, TyId>>,
-    /// The unions of the object literals a function of the program returns: a field one of them
-    /// leaves out reads as `undefined` (`body::expr::differing_objects`).
-    pub literal_unions: rustc_hash::FxHashSet<TyId>,
+    /// The unions of the object literals a function of the program returns, in which a field one of
+    /// them leaves out reads as `undefined`.
+    pub(crate) literal_unions: crate::body::literal_unions::LiteralUnions,
     /// What the last check of a body found about those locals.
     pub literal_found: FxHashMap<DefId, crate::body::literal_locals::LiteralLocals>,
     /// The type each field of an anonymous object type falls back to that holds the `any` of an

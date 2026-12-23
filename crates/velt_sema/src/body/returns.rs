@@ -616,7 +616,7 @@ impl FnCx<'_, '_> {
         let span = span.copied().unwrap_or(block.span);
         let core = self.common_type(&tys, span);
         if r.values.iter().all(|v| v.literal || v.ty == never) {
-            self.cx.literal_unions.insert(core);
+            self.cx.returns_literals(core);
         }
         if r.nulls.is_empty() || core == error {
             return core;

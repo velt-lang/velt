@@ -60,8 +60,9 @@ impl FnCx<'_, '_> {
             && fields.iter().all(|f| f.3 != self.cx.ty.unit)
             && self.cx.is_iterator_result(obj.ty);
         // The object literals a function returns (`differing_objects.rs`).
-        let literals = self.cx.literal_unions.contains(&obj.ty) && !fields.is_empty();
-        let value_or_undefined = value_or_undefined || (literals && !without.is_empty());
+        let missing = !without.is_empty() && !fields.is_empty() && !value_or_undefined;
+        let value_or_undefined =
+            value_or_undefined || (missing && self.cx.reads_missing_field(obj.ty));
         if !without.is_empty() && !value_or_undefined {
             return Err(obj);
         }

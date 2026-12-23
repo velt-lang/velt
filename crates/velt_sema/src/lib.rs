@@ -676,6 +676,7 @@ fn check_renaming(
         let a = assumed.borrow();
         never_made::assume(&mut cx, &a.made_ifaces, a.made_off);
         body::kept_literals::assume(&mut cx, &a.kept_literals);
+        body::literal_unions::assume(&mut cx, &a.literal_unions);
         drop(a);
         if let (true, Some(o), units::Stage::Std) = (fresh, &order, stage.get()) {
             units::remap_module_facts(&mut cx, &|m| o.in_std(m));

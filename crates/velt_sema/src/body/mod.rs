@@ -102,6 +102,7 @@ pub(crate) use lock_copy::{
 pub(crate) use weak_copy::{weak_capture_error, weak_copy_error, weak_copy_error_as, Held};
 mod chain_facts;
 mod literal_patterns;
+pub(crate) mod literal_unions;
 mod locals;
 mod loop_source;
 mod loops;
