@@ -333,10 +333,12 @@ own shared release). The count word carries no mark: uniqueness tests, copy-on-w
 transfers see the plain count.
 
 **Descriptors.** Each cycle-capable type gets a static descriptor
-`{ trace, dispose, drop_fields, free }`: the drop glue split where `obj_drop_body`
+`{ trace, dispose, drop_fields, free, hides }`: the drop glue split where `obj_drop_body`
 (`crates/velt_vir/src/lower/glue/drop.rs`) separates the dispose call from the field drops, and
 `free` knowing the block's size. The weak core's trace function is the descriptor's first field,
 so weak maps work with either. A class without a dispose has 0 there.
+`hides` is 1 for a class that may hold references its trace glue does not report (a function, an
+`any`, an interface value, a promise): only the recount after a dispose reads it (below).
 
 **Which blocks a collection may touch.** A trial reads every count in its graph and frees what it
 finds dead, so it is sound only while no other thread reads or writes those counts. The rule: *a
@@ -410,7 +412,11 @@ Node runs no finalizers at exit.
       counted again (steps 1 to 3, less the pins). What the disposes attached and is garbage too
       joins the group, pinned and disposed of in turn. If a member is live now, a dispose stored or
       moved it outside the garbage (resurrection): the program panics, the way Swift traps an
-      object retained during `deinit`.
+      object retained during `deinit`. Not where a member of the garbage holds a block that refers
+      to objects of the set (an array two of them share now, `other.xs = this.xs` in a dispose) or
+      is of a class that `hides` references (a closure a dispose made captures a member): those
+      references count as from outside, so a live member may be garbage. The live members then
+      stay allocated, disposed of and pinned for good, and the rest is freed.
    3. **Drop the fields** of each: references to other members only decrement (they are
       pinned); references out of the cycle are ordinary releases. Then free every block.
 

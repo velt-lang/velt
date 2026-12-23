@@ -55,11 +55,12 @@ export function setUp(): void {
 }
 
 function descriptor(trace: usize, dispose: usize): usize {
-  const d = alloc(32);
+  const d = alloc(40);
   st(d, trace);
   st(d + 8, dispose);
   st(d + 16, fnAddress(dropFields));
   st(d + 24, fnAddress(freeObj));
+  st(d + 32, 0);
   return d;
 }
 

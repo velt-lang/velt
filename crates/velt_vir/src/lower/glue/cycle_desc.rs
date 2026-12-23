@@ -1,7 +1,7 @@
 //! What the cycle collector (#3119; docs/internals/design/cycles.md "The collector", rt_abi.md
-//! "Cycle collector") needs of a cycle-capable class: its descriptor, four words of static data
+//! "Cycle collector") needs of a cycle-capable class: its descriptor, five words of static data
 //! (its trace glue, dispose glue, field drop glue and free glue, each taking the object as one
-//! word), the glue behind the last three, and the program's table of `(trace glue, descriptor)`
+//! word, and whether it may hold what trace glue does not report), the glue behind the last three, and the program's table of `(trace glue, descriptor)`
 //! pairs that std's `cycleTableSet` copies and sorts at the start (`entry.rs`).
 //!
 //! A collection frees its garbage in passes (std's cycles_collect.velt): every object's dispose
@@ -141,8 +141,9 @@ impl FnLower<'_, '_> {
 }
 
 impl super::super::Cx<'_> {
-    /// The descriptor of cycle-capable class `ty` (made once): `{ trace, dispose, fields, free }`,
-    /// `dispose` 0 for a class without a `[Symbol.dispose]()`.
+    /// The descriptor of cycle-capable class `ty` (made once): `{ trace, dispose, fields, free,
+    /// hides }`, `dispose` 0 for a class without a `[Symbol.dispose]()`, `hides` 1 for one
+    /// whose objects may hold references its trace glue does not report ([`Self::hides`]).
     pub(in crate::lower) fn cycle_desc(&mut self, ty: TyId) -> StaticId {
         if let Some(&id) = self.cycle_descs.get(&ty) {
             return id;
@@ -163,15 +164,51 @@ impl super::super::Cx<'_> {
             .filter_map(|(i, g)| Some(((i * 8) as u32, g?)))
             .map(|(at, g)| (at, Const::Func(self.func(Work::Glue(g, ty)))))
             .collect();
+        let mut bytes = vec![0; 40];
+        bytes[32] = u8::from(self.hides(ty));
         let id = StaticId(self.statics.len() as u32);
         self.statics.push(StaticData {
-            bytes: vec![0; 32],
+            bytes,
             align: 8,
             relocs,
             ..Default::default()
         });
         self.cycle_descs.insert(ty, id);
         id
+    }
+
+    /// May an object of class `ty` hold a reference its trace glue does not report: a function's
+    /// captures, what an `any`, an interface value or a promise holds, `shared` values and a record
+    /// view's source? An object of another counted class is reported, and asked for itself.
+    fn hides(&mut self, ty: TyId) -> bool {
+        let mut seen: rustc_hash::FxHashSet<TyId> = Default::default();
+        let mut work = self.adt_edge_tys(ty);
+        while let Some(t) = work.pop() {
+            if !seen.insert(t) {
+                continue;
+            }
+            match self.kind(t) {
+                TyKind::FnPtr { .. }
+                | TyKind::Closure(_)
+                | TyKind::Dyn(..)
+                | TyKind::Promise(..)
+                | TyKind::Shared(_) => return true,
+                TyKind::Array(e) | TyKind::Option(e, _) => work.push(e),
+                TyKind::Adt(..) if self.is_class(t) => {
+                    if self.record_view(t) || !self.traceable(t) {
+                        return true;
+                    }
+                    if !self.counted(t) {
+                        work.extend(self.adt_edge_tys(t));
+                    }
+                }
+                TyKind::Adt(..) | TyKind::Tuple(_) | TyKind::Result(..) => {
+                    work.extend(self.part_types(t));
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     /// The program's table for `cycleTableSet` (made once, by `main`, `entry.rs`): a count word,

@@ -11,11 +11,27 @@
 // A dispose may change the graph: rewire the garbage, attach new objects to it, or store or move a
 // member where the program still reaches it. So after the disposes the references are counted
 // again, as they are then: garbage they added joins the rest (its disposes run too), and a member
-// that is no longer garbage (resurrection) stops the program.
+// that is no longer garbage (resurrection) stops the program. A block the collector doesn't follow
+// (an array two references lead to, a closure's environment) counts as a reference from outside,
+// so where a dispose put a member into one that the garbage holds, whether the program reaches it
+// can't be told: such members stay allocated, disposed of once.
 
 import { addressCall3, addressCallWord, fnAddress, noInline } from "velt/lang/intrinsics";
-import { alloc, free, ld, ld64, st, st64, vat, vecPop, vlen, vpush } from "./weak_mem";
-import { D_DISPOSE, D_DROP, D_FREE, D_TRACE, descOf } from "./cycles_table";
+import {
+  alloc,
+  free,
+  ld,
+  ld64,
+  st,
+  st64,
+  vat,
+  vecPop,
+  vlen,
+  vpush,
+  vset,
+  vtruncate,
+} from "./weak_mem";
+import { D_DISPOSE, D_DROP, D_FREE, D_HIDES, D_TRACE, descOf } from "./cycles_table";
 import * as ts from "./cycles_roots";
 
 /** Collections run and objects they freed, on every thread (`VELT_RC_STATS`, tests). */
@@ -44,7 +60,9 @@ const C_STACK: usize = 16;
 const C_ADDED: usize = 24;
 /** The objects the set held when it was last counted again (`recount`; 0: never). */
 const C_HELD: usize = 32;
-const C: usize = 40;
+/** A block the garbage holds, no object of the set, refers to objects of the set (`inBlock`). */
+const C_BLOCK: usize = 40;
+const C: usize = 48;
 const SUBTRACT: usize = 0;
 const MARK: usize = 1;
 
@@ -256,9 +274,9 @@ function disposeGarbage(c: usize, set: usize, found: usize): usize {
       return dead;
     }
     recount(c, set, dead);
-    from = n;
+    from = vlen(dead) / 2;
     dead = gather(set, dead);
-    if (vlen(dead) / 2 === n) {
+    if (vlen(dead) / 2 === from) {
       return dead;
     }
   }
@@ -267,7 +285,8 @@ function disposeGarbage(c: usize, set: usize, found: usize): usize {
 /**
  * Counts the references of `set` again once disposes ran, the pins of the garbage `dead` left out,
  * and marks its members `DEAD`. One that is live now, or left the set, was stored where the program
- * still reaches it.
+ * still reaches it, unless a block of the garbage may hold it: then the live ones leave `dead` and
+ * keep their pins, so nothing frees them or disposes of them again.
  */
 function recount(c: usize, set: usize, dead: usize): void {
   const held = ts.compact(set);
@@ -285,12 +304,69 @@ function recount(c: usize, set: usize, dead: usize): void {
   }
   findLive(c, set);
   st(c + C_HELD, held + ld(c + C_ADDED));
+  let left: usize = 0;
   for (let j: usize = 0; j < n; j++) {
-    const s = ld(vat(dead, j * 2) - ts.TRACKED_AT);
-    if (ld(s + ts.S_REFS) === LIVE) {
+    const o = vat(dead, j * 2);
+    const s = ld(o - ts.TRACKED_AT);
+    if (ld(s + ts.S_REFS) !== LIVE) {
+      st(s + ts.S_REFS, DEAD);
+      vset(dead, left * 2, o);
+      vset(dead, left * 2 + 1, vat(dead, j * 2 + 1));
+      left++;
+    } else if (left === j && !inBlock(c, dead, n)) {
       resurrected();
     }
-    st(s + ts.S_REFS, DEAD);
+  }
+  vtruncate(dead, left * 2);
+}
+
+/**
+ * Does one of the `n` objects of `dead` refer to a block that is no object of a tracked class and
+ * refers to objects of the set, or to another such block, or may it hold references its trace glue
+ * does not report? Asked once a member is found live.
+ */
+@noInline
+function inBlock(c: usize, dead: usize, n: usize): bool {
+  st(c + C_BLOCK, 0);
+  for (let j: usize = 0; j < n; j++) {
+    const d = vat(dead, j * 2 + 1);
+    if (ld(d + D_HIDES) !== 0) {
+      return true;
+    }
+    const t = ld(d + D_TRACE);
+    if (t !== 0) {
+      // SAFETY: the object's trace glue; every member is alive.
+      unsafe {
+        addressCall3(t, vat(dead, j * 2), fnAddress(visitBlock), c);
+      }
+    }
+  }
+  return ld(c + C_BLOCK) !== 0;
+}
+
+/** `inBlock`'s visit of what a member refers to: a block is looked into. */
+function visitBlock(ctx: u64, child: u64, t: u64): void {
+  if (child !== 0 && t !== 0 && descOf(t as usize) === 0) {
+    // SAFETY: a block's own trace glue, called with it.
+    unsafe {
+      addressCall3(t as usize, child as usize, fnAddress(visitInBlock), ctx as usize);
+    }
+  }
+}
+
+/** `inBlock`'s visit of what a block refers to. */
+function visitInBlock(ctx: u64, child: u64, t: u64): void {
+  if (child === 0 || t === 0) {
+    return;
+  }
+  const c = ctx as usize;
+  if (descOf(t as usize) === 0) {
+    st(c + C_BLOCK, 1);
+    return;
+  }
+  const s = ld((child as usize) - ts.TRACKED_AT);
+  if (s !== ts.UNTRACKED && ld(s + ts.S_SET) === ld(c + C_SET)) {
+    st(c + C_BLOCK, 1);
   }
 }
 
