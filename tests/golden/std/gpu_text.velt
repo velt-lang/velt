@@ -1,0 +1,87 @@
+// velt/gpu: names, several codes in one text, the uniform block, and helpers with arrays.
+import { gpu, gpuBlock, gpuCode, gpuText } from "velt/gpu";
+import type { GpuCode } from "velt/gpu";
+import { bounce as softer } from "./_gpu_bounce";
+import { show } from "./_gpu_shown";
+
+const LIMIT: f32 = 100.0;
+
+function bounce(x: f32): f32 {
+  return x < 0.0 ? -x : x;
+}
+
+/** One copy for each array it is called with. */
+function total(xs: readonly f32[], n: u32): f32 {
+  let sum: f32 = 0.0;
+  for (let k: u32 = 0; k < n; k++) {
+    sum += xs[k];
+  }
+  return sum;
+}
+
+function write(to: f32[], from: readonly f32[], i: u32): void {
+  to[i] = bounce(from[i]) + total(from, 2);
+}
+
+@gpu
+function first(a: f32[], b: f32[], n: u32): void {
+  a[0] = total(a, n) - total(b, n);
+  write(a, b, 1);
+}
+
+// Words the text can't use, or uses for something else.
+@gpu
+function move(
+  from: readonly f32[],
+  self: f32[],
+  min: f32,
+  select: boolean,
+  gpu_id: u32,
+  velt_x: i32,
+  i: u32,
+): void {
+  const $a = softer(from[i]) + bounce(min);
+  i = i + gpu_id;
+  self[i] = select && $a < LIMIT ? $a : velt_x as f32;
+}
+
+/** A value, nothing written. */
+@gpu
+function shade(x: f32, y: f32): f32 {
+  if (x > y) {
+    return bounce(x);
+  } else {
+    return LIMIT;
+  }
+}
+
+/** A library that checks what the code is run with. */
+class Pipeline<A extends unknown[]> {
+  constructor(readonly name: string) {}
+  run(...args: A): string {
+    return `${this.name} ${args.length}`;
+  }
+}
+
+function pipeline<A extends unknown[]>(code: GpuCode<(...args: A) => void>): Pipeline<A> {
+  return new Pipeline<A>(code.name);
+}
+
+const [one, two, three] = [gpuCode(first), gpuCode(move, "wgsl"), gpuCode(shade)];
+show(one);
+show(two);
+show(three);
+const together = gpuText([two.items, three.items, one.items, two.items]);
+console.log(together.split("fn ").length - 1, together.split("const LIMIT").length - 1);
+const block = gpuBlock(two.params.filter((p) => p.kind == "value" && p.name != "i"));
+console.log(
+  block.size,
+  block.fields.map((f) => `${f.param.symbol} ${f.param.type.stored} ${f.offset}`),
+);
+console.log(gpuCode(first).text == one.text, pipeline(one).run([1.0], [2.0], 3));
+
+const a: f32[] = [1.0, -2.0, 3.0];
+const b: f32[] = [4.0, 5.0, -6.0];
+first(a, b, 3);
+move(b, a, 0.5, true, 1, 7, 1);
+console.log(a, b, shade(-1.0, -2.0));

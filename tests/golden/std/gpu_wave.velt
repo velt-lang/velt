@@ -1,0 +1,91 @@
+// `gpuCode` (velt/gpu): the printed text and description, and the function run on the processor.
+//
+import { gpu, gpuCode } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+const PACE: f32 = 0.25; // the square of how far it goes in a step; above 0.5 it blows up
+const KEPT: f32 = 0.998046875; // what a step leaves of it: 1 - 1 / 512
+
+/** The place at `x`, `y`; beyond an edge the one at the edge. (`x` and `y` are whole numbers with a sign: -1 comes up.) */
+function at(h: readonly f32[], wide: i32, high: i32, x: i32, y: i32): f32 {
+  const cx = x < 0 ? 0 : x >= wide ? wide - 1 : x;
+  const cy = y < 0 ? 0 : y >= high ? high - 1 : y;
+  return h[cy * wide + cx];
+}
+
+@gpu
+function spread(
+  next: f32[],
+  now: readonly f32[],
+  last: readonly f32[],
+  wide: i32,
+  high: i32,
+  i: u32,
+): void {
+  const x = (i as i32) % wide;
+  const y = (i as i32) / wide;
+  const own = now[i];
+  const beside = at(now, wide, high, x - 1, y) + at(now, wide, high, x + 1, y);
+  const above = at(now, wide, high, x, y - 1) + at(now, wide, high, x, y + 1);
+  const pull: f32 = (beside + above - own * 4.0) * PACE;
+  next[i] = own + (own - last[i]) * KEPT + pull;
+}
+
+// ---- On the processor
+
+const WIDE: i32 = 96;
+const HIGH: i32 = 64;
+const STEPS: u32 = 500;
+
+/** Still water with a hill in it, not in the middle. */
+function hill(): f32[] {
+  const h: f32[] = [];
+  for (let y: i32 = 0; y < HIGH; y++) {
+    for (let x: i32 = 0; x < WIDE; x++) {
+      const [dx, dy] = [x - 30, y - 20];
+      const far = dx * dx + dy * dy;
+      h.push(far < 64 ? (64 - far) as f32 * 0.015625 : 0.0);
+    }
+  }
+  return h;
+}
+
+function run(backwards: bool, show: bool): u32 {
+  let [last, now, next] = [hill(), hill(), hill()];
+  const count = (WIDE * HIGH) as u32;
+  for (let step: u32 = 0; step < STEPS; step++) {
+    for (let k: u32 = 0; k < count; k++) {
+      spread(next, now, last, WIDE, HIGH, backwards ? count - 1 - k : k);
+    }
+    [last, now, next] = [now, next, last];
+  }
+  if (show) {
+    for (const [x, y] of [
+      [0, 0],
+      [30, 20],
+      [48, 32],
+      [95, 63],
+    ]) {
+      console.log(`at ${x}, ${y}: ${now[y * 96 + x].toFixed(6)}`);
+    }
+    let all = 0.0;
+    for (const h of now) {
+      all += h as f64;
+    }
+    console.log(`all of it ${all.toFixed(4)}`);
+  }
+  let sum: u32 = 0x811c9dc5;
+  for (const h of now) {
+    sum = (sum ^ h.toBits()) * 0x01000193;
+  }
+  return sum;
+}
+
+function main(): void {
+  const sum = run(false, true);
+  console.log(`checksum ${sum.toString(16)}`);
+  console.log(`the order matters: ${run(true, false) !== sum}`);
+}
+
+main();
+show(gpuCode(spread));

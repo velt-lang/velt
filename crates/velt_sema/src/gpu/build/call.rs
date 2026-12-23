@@ -144,7 +144,7 @@ impl Builder<'_, '_> {
             1 => format!("`{}` calls itself", names[0]),
             _ => format!("`{}` calls itself through others", names[0]),
         };
-        let msg = format!("{msg} ({round}), which can't run on the graphics card");
+        let msg = format!("{msg} ({round}): this can't run on the graphics card");
         // Where the round begins, which is the same whoever finds it.
         let at = self.frames.get(k + 1).map_or(span, |f| f.call);
         let rest = self.frames.split_off(k + 1);

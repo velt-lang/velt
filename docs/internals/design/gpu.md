@@ -195,8 +195,8 @@ more when the library asks. The compiler sets no limit; the library compares the
   text is found again by counting the items' lines.
 - A buffer is called `<function>_<parameter>`, the function's name with its tag: `scale_1m0c8p_xs`.
 - Parameters and local variables keep their names. One that WGSL reserves (`from`, `self`) or
-  predeclares (`min`, `vec3f`) gets a `_` behind it. Characters other than ASCII letters, digits and
-  `_` are written as their code. Messages keep Velt's names.
+  the text uses (`min`, `select`) gets a `_` behind it, and a `$` is a `_`. Messages keep Velt's
+  names.
 - **Names beginning with `gpu_` belong to the library.** The text declares none, so whatever the
   library adds under such names meets nothing. Names beginning with `velt_` belong to the compiler,
   for functions a printer may need. A function or variable of the program with such a name gets `_`

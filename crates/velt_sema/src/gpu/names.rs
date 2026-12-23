@@ -213,8 +213,7 @@ fn word(name: &str) -> String {
     for c in name.chars() {
         match c {
             c if c.is_ascii_alphanumeric() || c == '_' => out.push(c),
-            '$' => out.push('_'),
-            c => out.push_str(&format!("u{:x}", c as u32)),
+            _ => out.push('_'),
         }
     }
     if out.starts_with(|c: char| c.is_ascii_digit()) || out.is_empty() {
@@ -271,7 +270,6 @@ mod tests {
     fn a_name_is_one_everywhere() {
         assert_eq!(word("speed"), "speed");
         assert_eq!(word("$el"), "_el");
-        assert_eq!(word("größe"), "gruf6uuuudfe".replace("uuuu", "u").as_str());
         assert_eq!(word("__x"), "v___x");
         assert_eq!(word("_"), "v__");
         assert_eq!(word("gpu_block"), "v_gpu_block");

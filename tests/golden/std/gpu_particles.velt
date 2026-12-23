@@ -1,0 +1,133 @@
+// `gpuCode` (velt/gpu): the printed text and description, and the function run on the processor.
+//
+import { gpu, gpuCode } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+const DT: f32 = 0.015625; // 1 / 64, which f32 holds exactly
+const GRAVITY: f32 = -9.8125;
+const DRAG: f32 = 0.9921875; // what a step leaves of a speed
+const BOUNCE: f32 = 0.625;
+
+/**
+ * A number that looks random, by an index and a step. Whole numbers wrap: `*` on `u32` keeps the lower 32 bits in Velt, and
+ * so it does in WGSL and MSL. No floats: both sides must give the same to the last bit, or a particle begins elsewhere.
+ */
+function random(i: u32, step: u32): u32 {
+  let h: u32 = i * 0x9e3779b1 + step * 0x85ebca77;
+  h = (h ^ (h >> 15)) * 0x2c1b3c6d;
+  h = (h ^ (h >> 12)) * 0x297a2d39;
+  return h ^ (h >> 15);
+}
+
+/** -1 to 1 by ten bits of `h`, from `from` on. Exact: so small a number fits into f32, and it is divided by a power of two. */
+function part(h: u32, from: u32): f32 {
+  return ((h >> from) & 1023) as f32 * 0.001953125 - 1.0;
+}
+
+/** How many steps the particle lives that begins with `h`: 64 to 191. */
+function life(h: u32): u32 {
+  return 64 + (h >> 25);
+}
+
+@gpu
+function move(
+  x: f32[],
+  y: f32[],
+  z: f32[],
+  vx: f32[],
+  vy: f32[],
+  vz: f32[],
+  left: u32[], // steps it still lives: a whole number, so that none ends a step sooner on one side by a rounding
+  step: u32,
+  i: u32,
+): void {
+  if (left[i] === 0) {
+    const h = random(i, step);
+    x[i] = part(h, 0) * 0.25;
+    y[i] = 1.0;
+    z[i] = part(h, 10) * 0.25;
+    vx[i] = part(h, 5) * 2.0;
+    vy[i] = 4.0 + part(h, 15);
+    vz[i] = part(h, 20) * 2.0;
+    left[i] = life(random(step, i));
+    return;
+  }
+  let speed: f32 = (vy[i] + GRAVITY * DT) * DRAG;
+  let high: f32 = y[i] + speed * DT;
+  if (high < 0.0) {
+    high = -high * BOUNCE;
+    speed = -speed * BOUNCE;
+  }
+  vx[i] = vx[i] * DRAG;
+  vz[i] = vz[i] * DRAG;
+  x[i] = x[i] + vx[i] * DT;
+  z[i] = z[i] + vz[i] * DT;
+  y[i] = high;
+  vy[i] = speed;
+  left[i] = left[i] - 1;
+}
+
+// ---- On the processor
+
+const COUNT: u32 = 4096;
+const STEPS: u32 = 600;
+
+function floats(): f32[] {
+  const all: f32[] = [];
+  for (let i: u32 = 0; i < COUNT; i++) {
+    all.push(0.0);
+  }
+  return all;
+}
+
+/** Of the bits of each number, and of where it is. */
+function checksum(h: u32, all: readonly f32[]): u32 {
+  let sum = h;
+  for (const v of all) {
+    sum = (sum ^ v.toBits()) * 0x01000193;
+  }
+  return sum;
+}
+
+/** Runs it, each step from the first index to the last or the other way round; gives the checksum. */
+function run(backwards: bool, show: bool): u32 {
+  const [x, y, z] = [floats(), floats(), floats()];
+  const [vx, vy, vz] = [floats(), floats(), floats()];
+  const left: u32[] = [];
+  for (let i: u32 = 0; i < COUNT; i++) {
+    left.push(i % 64); // they don't all begin at once
+  }
+  for (let step: u32 = 0; step < STEPS; step++) {
+    for (let k: u32 = 0; k < COUNT; k++) {
+      move(x, y, z, vx, vy, vz, left, step, backwards ? COUNT - 1 - k : k);
+    }
+  }
+  if (show) {
+    for (const i of [0, 1, 1000, 4095]) {
+      console.log(
+        `particle ${i}: ${x[i].toFixed(5)} ${y[i].toFixed(5)} ${z[i].toFixed(5)}, ${left[i]} steps left`,
+      );
+    }
+  }
+  let ages: u32 = 0;
+  for (const n of left) {
+    ages = (ages ^ n) * 0x01000193;
+  }
+  if (show) {
+    console.log(`ages ${ages.toString(16)} (whole numbers: the same everywhere)`);
+  }
+  let sum: u32 = 0x811c9dc5;
+  for (const all of [x, y, z, vx, vy, vz]) {
+    sum = checksum(sum, all);
+  }
+  return sum;
+}
+
+function main(): void {
+  const sum = run(false, true);
+  console.log(`checksum ${sum.toString(16)}`);
+  console.log(`the order matters: ${run(true, false) !== sum}`);
+}
+
+main();
+show(gpuCode(move));

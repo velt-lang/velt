@@ -1,0 +1,251 @@
+// The code `gpuCode` (velt/gpu) prints for what the graphics card's language does otherwise or has
+// not: calls that write inside expressions, the forms of loops, `switch`, shifts, overflow, numbers of
+// different signs compared. The checksums are the processor's; run on a graphics card with the same
+// input the whole numbers are the same.
+import { gpu, gpuCode } from "velt/gpu";
+import { show } from "./_gpu_shown";
+
+const LOW: i32 = -2147483648;
+const BIG: u32 = 4294967295;
+const NEG: readonly i32[] = [-2147483648, -1, 0, 7];
+const HALF: f32 = 1.0 / 2.0;
+
+/** Writes, and gives what it wrote. */
+function bump(xs: u32[], i: u32, by: u32): u32 {
+  xs[i] = xs[i] + by;
+  return xs[i];
+}
+
+function mark(xs: u32[], i: u32): void {
+  xs[i] ^= 0x55;
+}
+
+function pure(a: u32): u32 {
+  let n = a & 7;
+  let s: u32 = 0;
+  while (n > 0) {
+    s += n;
+    n--;
+  }
+  return s;
+}
+
+@gpu
+function order(o: u32[], a: u32[], i: u32): void {
+  const k = i * 4;
+  // The target's index, then the value; the old value before the other operand.
+  o[k + (bump(a, k, 1) & 1)] = bump(a, k, 3);
+  a[k + 1] += bump(a, k + 1, 5);
+  o[k + 2] = a[k + 2] * 3 + bump(a, k + 2, 7) * 100 + a[k + 2] * 10000;
+  o[k + 3] =
+    pure(a[k + 3]) +
+    (bump(a, k + 3, 1) > 50 && bump(a, k + 3, 1) > 90 ? bump(a, k + 3, 2) : a[k + 3]);
+  if (a[k] % 2 === 0 || bump(a, k, 11) > 60) {
+    mark(a, k);
+  }
+  let j = i & 3;
+  const t = j++ * 10 + j++ * 100 + j;
+  o[k] ^= t;
+  let [p, q]: [u32, u32] = [a[k], a[k + 1]];
+  [p, q] = [q, p + 1];
+  a[k + 1] = p * 7 + q;
+}
+
+@gpu
+function loops(o: u32[], a: readonly u32[], i: u32): void {
+  let n = a[i] & 255;
+  let s: u32 = 0;
+  do {
+    n--;
+    if (n % 3 === 1) {
+      continue;
+    }
+    s += n;
+    if (s > 3000) {
+      break;
+    }
+  } while (n > 0 && n < 256);
+  for (let j: u32 = 0, m: u32 = 9; j < m; j += 2, m--) {
+    s = s * 3 + j;
+    if (j === 4) {
+      continue;
+    }
+    s ^= m;
+  }
+  while (pure(n) + 1 > 0) {
+    n++;
+    if ((n & 31) === 0) {
+      break;
+    }
+  }
+  let c: u32 = 0;
+  for (const x of a) {
+    if (c >= 5) {
+      break;
+    }
+    s += x & 15;
+    c++;
+  }
+  while (true) {
+    if (s % 2 === 0) {
+      break;
+    }
+    s = s / 2;
+  }
+  for (; s > 100000;) {
+    s = s >> 1;
+  }
+  o[i] = s * 1000 + n;
+}
+
+@gpu
+function cases(o: i32[], a: readonly i32[], i: u32): void {
+  const x = a[i];
+  let r: i32 = 0;
+  for (let k: i32 = 0; k < 6; k++) {
+    switch ((x + k) & 7) {
+      case 0:
+        r += 1;
+        break;
+      case 1:
+      case 2: {
+        if (k === 3) {
+          continue;
+        }
+        r += 20;
+        break;
+      }
+      case 3:
+        if (r > 40) {
+          break;
+        }
+        r -= 7;
+        break;
+      case 4: {
+        let k = r * 2;
+        r = k + 1;
+        break;
+      }
+      default:
+        r ^= 0x30;
+    }
+    r += 1;
+  }
+  switch (x % 4) {
+    case -3:
+      r = -r;
+      break;
+    case -1:
+      r -= 1000;
+      break;
+    case 2:
+      r += 1000;
+      break;
+  }
+  o[i] = r + pick(x);
+}
+
+function pick(x: i32): i32 {
+  switch (x & 3) {
+    case 0:
+      return 5;
+    case 1:
+      return -5;
+    default:
+      return x;
+  }
+}
+
+@gpu
+function bits(o: i32[], u: u32[], a: readonly i32[], b: readonly u32[], i: u32): void {
+  const x = a[i];
+  const n = b[i];
+  const k = i * 8;
+  o[k] = (x << (n as i32)) ^ (x >> (n as i32));
+  o[k + 1] = (x >>> 3) + (x >>> (n as i32)) + ~x;
+  o[k + 2] = x * 2147483647 + LOW - 1;
+  o[k + 3] = x / (((n & 7) as i32) - 9) + x % (((n & 7) as i32) - 9);
+  o[k + 4] = -x + (LOW - 1) + (x < 0 ? -LOW : NEG[n & 3]);
+  o[k + 5] = (n as i32) * -3 - -7;
+  o[k + 6] = (x === LOW || !(x > 5)) !== (n > 9) ? 1 : 0;
+  o[k + 7] = NEG[0] + NEG[3];
+  u[k] = (n << n) | (n >> 35);
+  u[k + 1] = n >>> 1 ^ (n >>> n);
+  u[k + 2] = BIG * n + BIG + 2;
+  u[k + 3] = (x as u32) / ((n & 15) + 1) + (x as u32) % 10;
+  u[k + 4] = 0 - n + ~n;
+  u[k + 5] =
+    (x < b.length ? 1 : 0) +
+    (x >= b.length ? 2 : 0) +
+    (b.length > i ? 4 : 0) +
+    (x === b.length ? 8 : 0) +
+    (i !== a.length ? 16 : 0);
+  u[k + 6] = (b.length as u32) * (NEG.length as u32) + (n > BIG - 5 ? 1 : 0);
+  u[k + 7] = ((x as f32) > 0 ? 1 : 0) + ((true && n > 3) ? 2 : 0);
+}
+
+@gpu
+function numbers(o: f32[], w: i32[], a: readonly f32[], by: f32, on: boolean, i: u32): void {
+  const x = a[i];
+  const min: f32 = -0.0;
+  o[i * 4] = -x * -by - -(x - by) - (x - (by - 1.0)) / (HALF + 1.0);
+  o[i * 4 + 1] = on ? x % 3.0 : 1e-3;
+  o[i * 4 + 2] = (w[i * 4] as f32) * 0.1 + min + 1024 as f32;
+  const select: f32 = x < 0 ? -x : x;
+  o[i * 4 + 3] = select;
+  w[i * 4] = (x * 1000.0) as i32;
+  w[i * 4 + 1] = (x * 1000.0) as u32 as i32;
+  w[i * 4 + 2] = x > 0.0 && !on ? 1 : 2;
+  if (i) {
+    w[i * 4 + 3] = 3;
+  } else {
+    w[i * 4 + 3] = (x >= by) as i32;
+  }
+}
+
+let seed: u32 = 12345;
+
+function next(): u32 {
+  seed = seed * 1664525 + 1013904223;
+  return seed ^ (seed >> 15);
+}
+
+function words(n: u32): u32[] {
+  const out: u32[] = [0, 1, 2147483648, 4294967295, 31, 32, 33];
+  while (out.length < n) {
+    out.push(out.length % 2 == 0 ? next() : next() % 100);
+  }
+  return out;
+}
+
+function sum(xs: readonly u32[]): string {
+  let h: u32 = 0x811c9dc5;
+  for (const x of xs) {
+    h = (h ^ x) * 0x01000193;
+  }
+  return h.toString(16);
+}
+
+const N: u32 = 64;
+const [a, b, c, d] = [words(N * 4), words(N * 4), words(N), words(N * 8)];
+const [e, f] = [words(N).map((x) => x as i32), words(N * 8).map((x) => x as i32)];
+const [g, h]: [f32[], f32[]] = [e.map((x) => (x % 20000) as f32 / 512.0), f.map((x) => 0.0 as f32)];
+for (let i: u32 = 0; i < N; i++) {
+  order(a, b, i);
+  loops(c, b, i);
+  cases(f, e, i);
+}
+console.log(sum(a), sum(b), sum(c), sum(f.map((x) => x as u32)));
+for (let i: u32 = 0; i < N; i++) {
+  bits(f, d, e, c, i);
+}
+console.log(sum(d), sum(f.map((x) => x as u32)));
+for (let i: u32 = 0; i < N; i++) {
+  numbers(h, f, g, 1.5, true, i);
+}
+console.log(sum(f.map((x) => x as u32)), h.slice(8, 12));
+show(gpuCode(order));
+show(gpuCode(loops));
+show(gpuCode(cases));
+show(gpuCode(bits));
+show(gpuCode(numbers));

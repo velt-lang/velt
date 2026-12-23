@@ -590,6 +590,13 @@ impl FnCx<'_, '_> {
             );
             return self.error_expr(span);
         }
+        if self.cx.gpu.code == Some(d) {
+            self.cx.error(
+                Diagnostic::error("`gpuCode` can't be used as a value", span)
+                    .with_note("the code is made while compiling, for the function each call names: call it directly"),
+            );
+            return self.error_expr(span);
+        }
         if crate::decorators::decl_of(f).is_some() {
             self.reject_decorator_value(&id.name, span);
             return self.error_expr(span);
@@ -701,7 +708,7 @@ impl FnCx<'_, '_> {
 
     /// The function type of named function `d` used as a value, with what it is known to throw
     /// (an async function's promise rejects with it).
-    pub(super) fn fn_value_type(
+    pub(crate) fn fn_value_type(
         &mut self,
         d: DefId,
         params: Vec<TyId>,
