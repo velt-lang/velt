@@ -523,3 +523,165 @@ class RevAll2Holder {
 }
 
 new RevAll2Holder().revAll2();
+
+// The function around a callback bound both names.
+function run(f) {
+  f();
+}
+
+                                                                             
+
+class CbThisHolder {
+  t = { v: text("a"), l: [text("a")], o: { q: text("a") }, cbThisId: 1 };
+  go() {
+    const w = this.t;
+    [1].forEach(() => {
+      const v = this.t.v;
+      const l = this.t.l;
+      const o = this.t.o;
+      w.v = text("new");
+      w.l = [text("new")];
+      w.o = { q: text("new") };
+      churn();
+      console.log("cbThis", v, l.join(), o.q);
+    });
+  }
+}
+
+new CbThisHolder().go();
+
+                                                                           
+
+function cbMap(xs) {
+  const w = xs[0];
+  [1].map(() => {
+    const v = xs[0].v;
+    const l = xs[0].l;
+    const o = xs[0].o;
+    w.v = text("new");
+    w.l = [text("new")];
+    w.o = { q: text("new") };
+    churn();
+    console.log("cbMap", v, l.join(), o.q);
+    return 1;
+  });
+}
+
+cbMap([{ v: text("a"), l: [text("a")], o: { q: text("a") }, cbMapId: 1 }]);
+
+                                                                           
+
+function cbRun(xs) {
+  const w = xs[0];
+  run(() => {
+    const v = xs[0].v;
+    const l = xs[0].l;
+    const o = xs[0].o;
+    w.v = text("new");
+    w.l = [text("new")];
+    w.o = { q: text("new") };
+    churn();
+    console.log("cbRun", v, l.join(), o.q);
+  });
+}
+
+cbRun([{ v: text("a"), l: [text("a")], o: { q: text("a") }, cbRunId: 1 }]);
+
+                                                                           
+
+function cbTwo(xs) {
+  const w = xs[0];
+  const y = xs[0];
+  run(() => {
+    const v = y.v;
+    const l = y.l;
+    const o = y.o;
+    w.v = text("new");
+    w.l = [text("new")];
+    w.o = { q: text("new") };
+    churn();
+    console.log("cbTwo", v, l.join(), o.q);
+  });
+}
+
+cbTwo([{ v: text("a"), l: [text("a")], o: { q: text("a") }, cbTwoId: 1 }]);
+
+                                                                                 
+
+function cbNested(xs) {
+  const w = xs[0];
+  run(() => {
+    [1].forEach(() => {
+      const v = xs[0].v;
+      const l = xs[0].l;
+      const o = xs[0].o;
+      w.v = text("new");
+      w.l = [text("new")];
+      w.o = { q: text("new") };
+      churn();
+      console.log("cbNested", v, l.join(), o.q);
+    });
+  });
+}
+
+cbNested([{ v: text("a"), l: [text("a")], o: { q: text("a") }, cbNestedId: 1 }]);
+
+                                                                               
+
+function cbInner(xs) {
+  const w = xs[0];
+  run(() => {
+    const v = xs[0].v;
+    const l = xs[0].l;
+    const o = xs[0].o;
+    [1].forEach(() => {
+      w.v = text("new");
+      w.l = [text("new")];
+      w.o = { q: text("new") };
+      churn();
+    });
+    console.log("cbInner", v, l.join(), o.q);
+  });
+}
+
+cbInner([{ v: text("a"), l: [text("a")], o: { q: text("a") }, cbInnerId: 1 }]);
+
+                                                                             
+
+function cbName(xs) {
+  const w = xs[0];
+  run(() => {
+    const z = xs[0];
+    const v = z.v;
+    const l = z.l;
+    const o = z.o;
+    w.v = text("new");
+    w.l = [text("new")];
+    w.o = { q: text("new") };
+    churn();
+    console.log("cbName", v, l.join(), o.q);
+  });
+}
+
+cbName([{ v: text("a"), l: [text("a")], o: { q: text("a") }, cbNameId: 1 }]);
+
+                                                                                    
+
+class CbBytesHolder {
+  t = { b: new Uint8Array([1]), n: [[1]], f: () => "old", cbBytesId: 1 };
+  go() {
+    const w = this.t;
+    [1].forEach(() => {
+      const b = this.t.b;
+      const n = this.t.n;
+      const f = this.t.f;
+      w.b = new Uint8Array([2]);
+      w.n = [[2]];
+      w.f = () => "new";
+      churn();
+      console.log("cbBytes", b[0], n[0][0], f());
+    });
+  }
+}
+
+new CbBytesHolder().go();
