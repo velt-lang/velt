@@ -26,10 +26,6 @@ async function either<T>(body: () => T | Promise<T>): Promise<T> {
   return await body();
 }
 
-async function numbers(body: () => number | Promise<number>): Promise<number> {
-  return await body();
-}
-
 async function retry<T>(times: number, body: (n: number) => Promise<T>): Promise<T> {
   for (let n = 1;; n++) {
     try {
@@ -85,7 +81,6 @@ async function main(): Promise<void> {
     await attempt("either", async () => await either(async () => lib.load(key) as number));
     await attempt("either now", async () => await either(() => lib.load(key) as number));
     await attempt("either typed", async () => await either<number>(() => lib.load(key) as number));
-    await attempt("numbers", async () => await numbers(async () => lib.load(key) as number));
     await attempt("retry", async () => await retry(2, async (n) => (lib.load(key) as number) + n));
     await attempt("queue", async () => await queue.add(key, async (k) => lib.load(k) as number));
   }

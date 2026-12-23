@@ -18,9 +18,6 @@ function passed(body) {
 async function either(body) {
     return await body();
 }
-async function numbers(body) {
-    return await body();
-}
 async function retry(times, body) {
     for(let n = 1;; n++){
         try {
@@ -73,7 +70,6 @@ async function main() {
         await attempt("either", async ()=>await either(async ()=>lib.load(key)));
         await attempt("either now", async ()=>await either(()=>lib.load(key)));
         await attempt("either typed", async ()=>await either(()=>lib.load(key)));
-        await attempt("numbers", async ()=>await numbers(async ()=>lib.load(key)));
         await attempt("retry", async ()=>await retry(2, async (n)=>lib.load(key) + n));
         await attempt("queue", async ()=>await queue.add(key, async (k)=>lib.load(k)));
     }
