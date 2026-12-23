@@ -9,7 +9,8 @@
 //!   (`any_set_value`), which stops with the `TypeError`;
 //! - a literal type: that value; an enum: the string or number of one of its members;
 //! - `T | null`, `T | undefined`: that nothing, or what `T` takes;
-//! - a union: what one of its members takes;
+//! - a union: what one of its members takes; a number its integer member doesn't hold stops the
+//!   write, as for a field of the integer type;
 //! - an array, a `Record<string, V>`: an array, an object, each element or entry of which its type
 //!   takes. Their conversion looks at an element only when it is read (array_view.rs), so they are
 //!   looked at here (std's `recordViewItems`), unless the value is of the field's own type;
@@ -77,6 +78,11 @@ impl FnLower<'_, '_> {
             };
             for (_, pt) in self.fit_order(t) {
                 self.when_fits(vp, pt, member, yes);
+            }
+            // A number none of them holds goes to the write too, which stops with the `TypeError`.
+            if ask == Fits::Field && self.union_integer(t).is_some() {
+                let desc = Operand::Copy(proj(vp, Proj::Field(1)));
+                self.when_tag(&desc, TAG_NUMBER, yes);
             }
             return;
         }
@@ -320,7 +326,11 @@ impl FnLower<'_, '_> {
     pub(super) fn fit_value(&mut self, p: &Place, t: TyId) -> Operand {
         let any = self.cx.any_ty();
         if !self.fit_only(t) {
-            return self.any_unbox(p, any, t);
+            let outer = self.any_write;
+            self.any_write = self.integer_number(t);
+            let v = self.any_unbox(p, any, t);
+            self.any_write = outer;
+            return v;
         }
         let vt = self.cx.ty(t);
         let done = self.new_block();
@@ -342,6 +352,7 @@ impl FnLower<'_, '_> {
                 self.goto(done);
                 self.switch_to(next);
             }
+            self.union_number_exact(p, any, t, &out, done);
             self.terminate(Terminator::Unreachable);
             self.switch_to(done);
             return Operand::Copy(out);
