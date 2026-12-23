@@ -195,6 +195,29 @@ impl FnCx<'_, '_> {
                 .any(|f| !f.checked_copies.is_empty())
     }
 
+    /// Is `e`, beside a `+` whose other operand a call may have cleared, a string
+    /// (`string_operand`), also as the result of a call (`s + f()`), which is checked for its type
+    /// and undone?
+    pub(crate) fn text_operand(&mut self, e: &ast::Expr) -> bool {
+        let mut inner = e;
+        while let ast::ExprKind::Paren(x) = &inner.kind {
+            inner = x;
+        }
+        if !matches!(
+            inner.kind,
+            ast::ExprKind::Call { .. } | ast::ExprKind::Await(_)
+        ) {
+            return self.string_operand(e);
+        }
+        let mark = super::recheck::Mark::here(self.cx);
+        let frames = self.trial_frames();
+        let t = self.expr(inner, None, Want::Borrow).ty;
+        mark.rollback(self.cx);
+        self.restore_trial_frames(frames);
+        let p = self.cx.ty.core(t).unwrap_or(t);
+        self.cx.widened(p) == self.cx.ty.str_
+    }
+
     /// `e` checked where its value is used as it is (`s += x` on a string): a narrowed name or
     /// path is not taken as its payload, nor one that is a branch of it (`s += c ? x : "z"`).
     pub(crate) fn as_is_expr(&mut self, e: &ast::Expr, exp: Option<TyId>, want: Want) -> hir::Expr {
