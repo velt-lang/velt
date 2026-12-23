@@ -225,6 +225,9 @@ impl FnCx<'_, '_> {
         }
         self.guard_async_defaults = self.async_fn(def);
         let ck = self.check_call(&c, slots, args, exp, span);
+        if cname == "Math" && self.cx.prelude_adt("Math") == Some(d) {
+            return self.math_call(def, &prop.name, args, ck, span);
+        }
         self.def_call(def, ck, span)
     }
 

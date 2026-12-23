@@ -213,6 +213,7 @@ mod literal_union_cast;
 mod literal_union_compare;
 mod logical_stmt;
 mod matching;
+mod math_f32;
 mod math_minmax;
 mod maybe_undefined;
 pub(crate) mod member;

@@ -53,6 +53,8 @@ pub(crate) struct Checked {
     pub type_args: Vec<TyId>,
     /// Where defaults that may throw are placed for an async callee (`async_defaults.rs`).
     pub guard: Option<super::async_defaults::Guard>,
+    /// The arguments with each spread of a known length replaced by its elements, if there was one.
+    pub expanded: Option<Vec<ast::Expr>>,
 }
 
 pub(crate) fn want_of(mode: PassMode) -> Want {
@@ -104,15 +106,10 @@ impl FnCx<'_, '_> {
         let explicit = std::mem::take(&mut self.explicit_type_spans)
             .filter(|(at, _)| *at == span)
             .map_or_else(Vec::new, |(_, s)| s);
-        let expanded;
-        let args = match self.expand_spreads(c, args, span) {
-            Ok(Some(a)) => {
-                expanded = a;
-                &expanded[..]
-            }
-            Ok(None) => args,
-            Err(()) => return self.failed_call(c, &slots),
+        let Ok(expanded) = self.expand_spreads(c, args, span) else {
+            return self.failed_call(c, &slots);
         };
+        let args = expanded.as_deref().unwrap_or(args);
         let tupled = self.rest_param_tuple(c, args, &mut slots);
         let packed;
         let args = match tupled
@@ -122,7 +119,9 @@ impl FnCx<'_, '_> {
             Some((p, skip)) if !skip.is_empty() => {
                 // The call checked there is still the signature's call of its implementation.
                 self.signature_result_hint = signature_result;
-                return self.check_call_skipping(c, skip, slots, &p, exp, span);
+                let mut ck = self.check_call_skipping(c, skip, slots, &p, exp, span);
+                ck.expanded = expanded;
+                return ck;
             }
             Some((p, _)) => {
                 packed = p;
@@ -313,6 +312,7 @@ impl FnCx<'_, '_> {
             ret,
             type_args,
             guard,
+            expanded,
         }
     }
 
@@ -339,6 +339,7 @@ impl FnCx<'_, '_> {
             ret,
             type_args,
             guard: None,
+            expanded: None,
         }
     }
 

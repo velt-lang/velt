@@ -565,6 +565,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// checked to (`widening_consts`: `m ?? "z"` gives `"z"` only when `m` can be nullish).
     pub logical_lhs: Vec<Span>,
     pub logical_lhs_tys: rustc_hash::FxHashMap<Span, TyId>,
+    /// The spreads of `f32`s into arrays of numbers (`expr::math_f32`).
+    pub f32_spreads: rustc_hash::FxHashSet<Span>,
     /// The fixed parameters at a rest position the next `forwarding` passes (`fn_value_as_generic`).
     pub forwarding_items: std::cell::Cell<usize>,
     /// Calls of values held as `any` as function types (`expr::dynamic_fn_throws`).
@@ -666,6 +668,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             fresh_call: false,
             logical_lhs: vec![],
             logical_lhs_tys: Default::default(),
+            f32_spreads: Default::default(),
             forwarding_items: Default::default(),
             dyn_fn: Default::default(),
             forward_unbounded: Default::default(),
