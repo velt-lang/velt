@@ -153,6 +153,7 @@ mod foreign;
 mod frame_envs;
 mod keep_pretest;
 mod known_calls;
+mod lent_read;
 mod lent_variant;
 mod loop_cells;
 mod loop_element;

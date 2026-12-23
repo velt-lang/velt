@@ -268,6 +268,11 @@ object another way and replace or free what the borrow points to. Such borrows a
 - A variable held in a shared cell (`LocalDef::boxed`, shared with the escaping closures that
   capture it) is like a counted container: by-reference `const`s, destructured bindings and
   `for...of` loops over a place rooted in it are stabilized the same way.
+- `const p = s.p` takes no share where `s` holds the object as long as `p` lives
+  (`lent_read.rs`): `s` is a param or variable never assigned, moved or captured, `p` is only
+  read, and no code gives a field on the way another value. What a constructor writes to its own
+  fields counts as no such write, so not for a field of a class in a constructor or in a function
+  that suspends.
 - A module state slot (a module-level `let`, or a module `const` evaluated once) is a cell every
   function reaches. A place inside it is stabilized, and so is the slot itself when a call may
   change what it holds: when some code reassigns it, or when it holds an array (any function may

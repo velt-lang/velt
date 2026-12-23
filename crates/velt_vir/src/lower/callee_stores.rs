@@ -270,7 +270,7 @@ impl Cx<'_> {
             .collect();
         Some(Node {
             stores: Stores {
-                names: s.names.into_iter().collect(),
+                names: s.names.into_iter().chain(s.moved).collect(),
                 tuples: s.tuples,
                 closures: s.closures,
                 params: s.params,
