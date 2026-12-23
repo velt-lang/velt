@@ -12,7 +12,7 @@
 // never read from the original nor converted: the mirror holds another one's value there. Nothing
 // here is called in a program without views.
 
-import { anyProxyTarget, anyZeroSign, inline, needsDrop } from "velt/lang/intrinsics";
+import { anyZeroSign, inline, needsDrop } from "velt/lang/intrinsics";
 
 /** The state of one view: the original array and the mirror of its elements as `T`. */
 export class ArrayView<T> {
@@ -134,8 +134,9 @@ export function arrayViewFlushFrom<T>(v: ArrayView<T>, from: usize) {
       t[k] = now;
     }
   }
-  // A `push` sets `length` too, which a proxy's `set` trap sees.
-  if ((t.length as number) > (n as number) || (grows && anyProxyTarget(t) !== t)) {
+  // A `push` sets `length` too, which a proxy's `set` trap sees (`Array.isArray` in std is true of an
+  // array alone).
+  if (grows ? !Array.isArray(t) : (t.length as number) > (n as number)) {
     t.length = n as number;
   }
 }
