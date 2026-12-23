@@ -269,6 +269,7 @@ fn drop_since(cx: &mut Ctx, m: &Lens, keep: &[(Lens, Lens)]) -> Dropped {
     cx.type_level.expanded.types.clear();
     drop_from!(cx.diags, |l: &Lens| l.diags);
     drop_from!(cx.throw_checks, |l: &Lens| l.throw_checks);
+    drop_from!(cx.thread_local_uses, |l: &Lens| l.thread_local_uses);
     drop_from!(cx.fresh_checks, |l: &Lens| l.fresh_checks);
     drop_from!(cx.fn_hiding, |l: &Lens| l.fn_hiding);
     let c = &mut cx.object_copies;
@@ -729,6 +730,7 @@ mod tests {
         Lens {
             diags: 0,
             throw_checks: 0,
+            thread_local_uses: 0,
             fresh_checks: 0,
             fn_hiding: 0,
             object_copies: [0; 9],
