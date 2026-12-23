@@ -574,8 +574,10 @@ impl FnLower<'_, '_> {
             }
             self.generator_return_value(&m.name, (ty, d), (data, argv, argc), &outp);
             self.generator_next_value(&m.name, (ty, d), (data, argv, argc), &outp);
-            let throwing = m.kind == DynMemberKind::Method;
-            match (m.kind, self.ready_with(ty, &m, throwing)) {
+            match (m.kind, self.ready_with(ty, &m, true)) {
+                (DynMemberKind::Getter, Some(r)) => {
+                    self.any_call_getter(&r, ty, (data, argv, argc, out));
+                }
                 (DynMemberKind::Method, Some(r)) => {
                     let f = self.cx.fn_def(r.def);
                     let params: Vec<TyId> = f.params[1..]
@@ -585,7 +587,9 @@ impl FnLower<'_, '_> {
                         .into_iter()
                         .map(|t| self.cx.subst(t, &r.targs))
                         .collect();
+                    let miss = self.any_lookup(r.def, &params);
                     let args = self.any_method_params(Some(r.def), m.rest, (argv, argc), &params);
+                    self.cast_fail.miss = None;
                     let this = self.any_this(data, ty);
                     match self.slot_catches(r.throws) {
                         Some(e) => {
@@ -597,6 +601,10 @@ impl FnLower<'_, '_> {
                         None => self.any_invoke(&r, this, args, &outp),
                     }
                     self.ret_status(ST_OK);
+                    if let Some(miss) = miss {
+                        self.any_lookup_missed(miss, r.def, (argv, argc), &outp);
+                        self.ret_status(ST_OK);
+                    }
                 }
                 _ => {
                     self.any_drop_args(argv, 0, argc);

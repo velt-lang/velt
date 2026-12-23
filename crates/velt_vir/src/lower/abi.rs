@@ -126,6 +126,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             finally_left: vec![],
             carrying_exits: 0,
             held_targets: vec![],
+            pinned_base: None,
             user_body: false,
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
             record_fill: 0,
@@ -318,6 +319,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if !lw.cx.by_ref_params.contains(&(def, lw.targs.clone())) {
             for p in &f.params {
                 lw.copy_modified_param(f, p);
+                let i = p.local.0 as usize;
+                // One in a cell gets its share as the cell is made (cells.rs `box_param`).
+                if scan.assigned[i] && !f.body.locals[i].boxed {
+                    lw.own_assigned_param(p);
+                }
             }
         }
         let abi = lw.cx.ret_abi(ret, lw.throws);
@@ -541,6 +547,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn declare_drop_flags(&mut self, f: &FnDef, scan: &super::flags::Scan) {
         for (i, &zero) in scan.zero_parts.iter().enumerate() {
             self.info[i].zero_parts = zero;
+            self.info[i].assigned = scan.assigned[i];
         }
         for (i, &needs_flag) in scan.flagged.iter().enumerate() {
             if self.info[i].droppable && needs_flag {
@@ -672,6 +679,21 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.info[l].indirect = false;
     }
 
+    /// A `Copy` param with a counted tuple in it that the body gives another value: the function
+    /// owns what the variable holds (a share of the caller's, then what it is given), which each
+    /// assignment releases. One it only reads or changes in place is lent.
+    fn own_assigned_param(&mut self, p: &hir::Param) {
+        let i = p.local.0 as usize;
+        let (ty, held) = (self.info[i].ty, self.info[i].vir);
+        if p.mode != PassMode::Copy || self.info[i].in_cell || !self.cx.needs_drop(ty) {
+            return;
+        }
+        let Some(l) = held else { return };
+        let v = self.share_value(Operand::Copy(Place::local(l)), ty);
+        self.assign(Place::local(l), Rvalue::Use(v));
+        self.info[i].droppable = true;
+    }
+
     /// The function's declared result is `void`/`never` (possibly wrapped in a `Result`).
     fn returns_unit(&mut self) -> bool {
         let r = self.ret_ty.unwrap_or_else(|| ice("ret"));
@@ -720,6 +742,7 @@ impl LInfo {
             state,
             moved_fields: vec![],
             zero_parts: false,
+            assigned: false,
             cell: false,
             in_cell: false,
             gen: None,

@@ -1,2 +1,0 @@
-callback_changes_walked_array.velt:11:10: error: cannot use `b` here: this call may modify it through another argument
-callback_changes_walked_array.velt:20:13: error: cannot use `b` here: this call may modify it through another argument
