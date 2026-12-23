@@ -64,7 +64,7 @@ impl super::Cx<'_> {
             return on;
         }
         let index = velt_common::std_hooks::hook_index::panic_raise;
-        let on = self.hir.hooks_demanded.contains(index)
+        let on = self.hir.hooks_demanded().contains(index)
             && eh::Catching::of_triple(&self.target).catches()
             && std::env::var("VELT_UNWIND_PADS").map_or(true, |v| v != "0");
         self.unwinding.on = Some(on);

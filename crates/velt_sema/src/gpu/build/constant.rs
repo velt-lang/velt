@@ -111,7 +111,8 @@ impl Builder<'_, '_> {
                         Value::F64(x) => x,
                     })),
                     // The wide types an index passes through.
-                    TyKind::Int(IntTy::USize | IntTy::I64) => x.whole().map(Value::Wide),
+                    TyKind::Int(IntTy::I64) => x.whole().map(Value::Wide),
+                    TyKind::Int(IntTy::USize) => x.whole().filter(|n| *n >= 0).map(Value::Wide),
                     _ => None,
                 }
             }
