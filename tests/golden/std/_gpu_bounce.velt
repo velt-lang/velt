@@ -1,0 +1,4 @@
+// A helper of the name another module's has (gpu_text.velt).
+export function bounce(x: f32): f32 {
+  return x < 0.0 ? -x * 0.5 : x;
+}

@@ -120,7 +120,7 @@ pub(crate) struct Assumed {
     pub(crate) made_rounds: usize,
     pub(crate) made_off: bool,
     /// The array literals that keep their elements' literal types (`crate::body::kept_literals`).
-    pub(crate) kept_literals: Vec<(velt_common::Span, Vec<crate::hir::LitValue>)>,
+    pub(crate) kept_literals: crate::body::kept_literals::Kept,
     pub(in super::super) constructs: ConstructSet,
     /// Live from the start: classes of values reported when thrown and not caught, and bodies
     /// that the code those passes make reaches, by `DefId` and name. Each is a collected

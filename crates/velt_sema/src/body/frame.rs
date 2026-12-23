@@ -346,6 +346,9 @@ pub(crate) struct Frame {
     /// span (`lo`, `hi`), the local and the facts it establishes when the call returns `true`
     /// and `false`. The call checks them at run time (`predicates::predicate_checked`).
     pub checked_predicates: FxHashMap<(u32, u32), predicates::CheckedPredicate>,
+    /// `const isFile = (e: Entry): e is File => …`: the type and the parameter of each such
+    /// local's predicate (`guard_consts`).
+    pub guard_consts: FxHashMap<LocalId, (TyId, usize)>,
     /// Recursive closure groups declared in this frame, or the one whose member it checks
     /// (`closure_group`).
     pub groups: closure_group::GroupFrame,
@@ -467,6 +470,7 @@ impl Frame {
             this_arrays: FxHashMap::default(),
             int_returns_number: false,
             checked_predicates: FxHashMap::default(),
+            guard_consts: FxHashMap::default(),
             truthy_returns: false,
             const_lits: FxHashMap::default(),
             widening_consts: Default::default(),

@@ -1,0 +1,4 @@
+// `x as T | null` of a `T | null | undefined` that is `undefined` stops, as `x as T` does.
+const value = (k: number): number | null | undefined => (k === 0 ? null : k === 1 ? undefined : 7);
+console.log(value(0) as number | null);
+console.log(value(1) as number | null);

@@ -29,6 +29,8 @@ pub(super) struct LInfo {
     /// instead of being recorded in `moved_fields`: set when the static record would be wrong
     /// on some path (drop flags, a field move in a conditional region).
     pub(super) zero_parts: bool,
+    /// The body gives it another value after its declaration (`l = …`).
+    pub(super) assigned: bool,
     /// The local is a shared cell (cells.rs): `vir` holds the cell pointer. When the local is
     /// `droppable` this function owns a reference, and dropping the local releases it (a
     /// captured cell's reference belongs to the closure environment).
