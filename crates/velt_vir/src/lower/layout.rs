@@ -100,6 +100,8 @@ pub(super) struct Layouts {
     pub(super) slot_tables: FxHashMap<(u32, TyId, u32), crate::vir::StaticId>,
     pub(super) generic_slots: FxHashMap<super::glue::SlotKey, super::glue::GenericSlot>,
     pub(super) drop_memo: FxHashMap<TyId, bool>,
+    /// `Cx::tracked` per type.
+    pub(super) tracked_memo: FxHashMap<TyId, bool>,
     /// Foreign (runtime-facing) layouts of types containing boxed values (foreign.rs).
     pub(super) foreign: FxHashMap<TyId, Ty>,
 }
