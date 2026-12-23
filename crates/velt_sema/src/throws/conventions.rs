@@ -41,6 +41,11 @@ pub(super) fn check_group(cx: &mut Ctx, g: &Group) {
         if g.promise && !is_getter && !generic_ret && throws_only_any(cx, m, ret, e) {
             continue;
         }
+        // Its promise rejects with less than the group's: its `Promise<T>` takes the rest, and the
+        // program is checked again with it.
+        if g.promise && !is_getter && !generic_ret && widens_result(cx, m, ret, e) {
+            continue;
+        }
         let diag = match g.promise {
             true if is_getter => getter_cannot_reject(cx, m, e, owner),
             true if generic_ret => generic_cannot_reject(cx, m, e, owner),
@@ -194,4 +199,15 @@ fn returns_errors(cx: &mut Ctx, d: DefId, ret: crate::hir::TyId, e: crate::hir::
         return false;
     };
     super::infer::own_final(cx, d).is_none() && cx.error_outside(Some(rejects), Some(e)).is_none()
+}
+
+/// Synchronous member `d`, whose body throws nothing and whose result `ret` is a `Promise<T>`
+/// written without an error type: adds the group's errors `e` to that site
+/// (`promise_sites`). False when there is none, or the program is not checked again.
+fn widens_result(cx: &mut Ctx, d: DefId, ret: crate::hir::TyId, e: crate::hir::TyId) -> bool {
+    if super::infer::own_final(cx, d).is_some() {
+        return false;
+    }
+    let site = cx.fn_info(d).ret_span.and_then(|s| cx.site_in(s, ret));
+    site.is_some_and(|s| cx.seed_site_with(s, e))
 }
