@@ -328,6 +328,8 @@ pub(crate) struct Frame {
     /// A proxy's trap (or the wrapper of one) whose result typed `any` is tested for truthiness
     /// (`expr/proxy_refusals.rs` `note_answer`).
     pub truthy_any: bool,
+    /// The traps written in this body whose answer is one (`note_answer`), by span.
+    pub trap_answers: rustc_hash::FxHashSet<Span>,
     /// `const k = "a"` without a type: the literal each such local holds, which a `case k:`
     /// selects like the literal itself (TypeScript gives the constant the literal type).
     pub const_lits: FxHashMap<LocalId, velt_syntax::ast::SignedLit>,
@@ -497,6 +499,7 @@ impl Frame {
             guard_consts: FxHashMap::default(),
             truthy_returns: false,
             truthy_any: false,
+            trap_answers: Default::default(),
             const_lits: FxHashMap::default(),
             widening_consts: Default::default(),
             widening_result: 0,

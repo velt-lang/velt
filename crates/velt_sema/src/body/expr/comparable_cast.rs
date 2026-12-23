@@ -397,6 +397,12 @@ impl FnCx<'_, '_> {
             let b = s.cx.brand_base(t).unwrap_or(t);
             s.cx.widened(b)
         };
+        // Two literal types share no value: `{ kind: "some" }` is no `{ kind: "none" }`.
+        if let (TyKind::Literal(x), TyKind::Literal(y)) = (self.cx.ty.kind(a), self.cx.ty.kind(b)) {
+            if x != y {
+                return false;
+            }
+        }
         let (x, y) = (base(self, a), base(self, b));
         if x != y && self.cx.ty.is_numeric(x) && self.cx.ty.is_numeric(y) {
             return false;

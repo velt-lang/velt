@@ -23,8 +23,9 @@
 //! - a place passed `Borrow` must not overlap a place another argument moves;
 //! - no argument may mutate or move (while being evaluated) a place another argument passes by
 //!   reference, except change the inside of a class instance or an array passed so (the callee
-//!   sees the change as JavaScript's would: `this.set(this.src.get(1))`), or change it before
-//!   that argument is evaluated, outside a closure (`console.log(xs.shift(), xs)`, #748).
+//!   sees the change as JavaScript's would: `this.set(this.src.get(1))`, or a method of the
+//!   instance itself, `a === a.bump(1)`, #5924), or change it before that argument is evaluated,
+//!   outside a closure (`console.log(xs.shift(), xs)`, #748).
 //!
 //! An argument that only reads a value JavaScript does not hold by reference (a string, a union,
 //! an object type, `any`) gets a reference of its own instead of a conflict
@@ -505,11 +506,13 @@ impl Checker<'_, '_> {
                 let ty = self.locals[l.0 as usize].ty;
                 by_reference(l) || matches!(self.cx.ty.kind(ty), TyKind::Dyn(..))
             };
+            let kept = callee.is_some_and(|c| keeps_closure(self.cx, c));
             let mut tried = uses.clone();
-            if let Some(caps) = changed::share_changed_captures(&mut tried, object) {
+            if let Some(caps) = changed::share_changed_captures(&mut tried, kept, object) {
                 if first_conflict(&tried, &skip).is_none() {
                     for (c, outer) in caps {
-                        changed_shares.push((c, outer, Some(d.clone()), false, true));
+                        let inside = kept && by_reference(outer);
+                        changed_shares.push((c, outer, Some(d.clone()), inside, true));
                     }
                     uses = tried;
                     conflict = None;
@@ -546,10 +549,17 @@ impl Checker<'_, '_> {
                 uses[i].0.push(u);
             }
             if let Some(err) = first_conflict(&uses, &skip) {
-                let caps = shared.into_iter().map(|(_, c, outer)| (c, outer));
-                for (c, outer) in caps.chain(taken) {
+                for (_, c, outer) in shared {
                     self.shares
                         .push((c, outer, Some(err.clone()), false, false));
+                }
+                // A closure the call only keeps runs after it, so it may change the object it
+                // captured (`this.subs.push(() => { this.n++; })`, #5850), as one bound to a
+                // `const` first may.
+                for (c, outer) in taken {
+                    let inside = by_reference(outer);
+                    self.shares
+                        .push((c, outer, Some(err.clone()), inside, false));
                 }
             }
         }
@@ -603,6 +613,24 @@ impl Checker<'_, '_> {
         let loose = info.kind == FnKind::Closure || self.cx.fn_values.iter().any(|(v, ..)| *v == h);
         loose && info.this.is_none() && info.params.iter().all(|p| p.mode != PassMode::BorrowMut)
     }
+}
+
+/// Is `callee` a method of std's that only keeps a closure it is given: an array's `unshift`, a
+/// map's `set` ([`crate::closure_sites::STORING`]), a write of a record's key (`this.on["add"] =
+/// () => { this.n++; }`; a proxy's trap, which might run it, gets the object the closure shares)?
+fn keeps_closure(cx: &Ctx, callee: &Callee) -> bool {
+    let Callee::Def(d, _) = callee else {
+        return false;
+    };
+    let info = cx.fn_info(*d);
+    if !cx.modules[info.module].is_std || info.this.is_none() {
+        return false;
+    }
+    let name = crate::hir::declared_fn_name(&info.name);
+    crate::closure_sites::STORING.contains(&name)
+        || info.name.rsplit_once("Record.").is_some_and(|(_, m)| {
+            m == velt_common::std_key!(record_set) || m == velt_common::std_key!(record_set_keyed)
+        })
 }
 
 /// Is `callee` a `has`, `get` or `delete` of `Map`, `Set`, `WeakMap` or `WeakSet`? Their key

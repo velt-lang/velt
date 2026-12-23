@@ -26,7 +26,7 @@ impl FnLower<'_, '_> {
         argv: &[Operand],
         ret: TyId,
     ) -> Option<(BlockId, Option<Place>)> {
-        if !self.user_body || self.dead() || !self.cx.hir.proxy_field_errors {
+        if !self.user_body || self.dead() || !self.cx.hir.proxy_field_errors() {
             return None;
         }
         let name = match self.cx.hir.def(def) {
@@ -145,7 +145,7 @@ impl FnLower<'_, '_> {
         args: &[hir::Expr],
         argv: &[Operand],
     ) -> Option<(FuncId, Vec<Operand>, Option<TyId>)> {
-        if !self.user_body || self.dead() || !self.cx.hir.proxy_field_errors {
+        if !self.user_body || self.dead() || !self.cx.hir.proxy_field_errors() {
             return None;
         }
         let hir::Def::Fn(f) = self.cx.hir.def(def) else {

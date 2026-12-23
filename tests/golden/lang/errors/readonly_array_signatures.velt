@@ -1,0 +1,47 @@
+// A read-only array is not a mutable one: a method giving one doesn't implement or override a
+// method that gives a mutable array, as in TypeScript (TS2416). One that takes a mutable array
+// where a read-only one is passed could write to it: TypeScript allows that, Velt doesn't.
+interface Repo {
+  all(): number[];
+  later(): Promise<number[]>;
+  nested(): { l: number[] };
+  some(): readonly [number, ...number[]];
+  other(): readonly string[];
+  sort(xs: readonly number[]): void;
+}
+class Mem implements Repo {
+  all(): readonly number[] {
+    return [1];
+  }
+  async later(): Promise<readonly number[]> {
+    return [1];
+  }
+  nested(): { l: readonly number[] } {
+    return { l: [1] };
+  }
+  some(): number[] {
+    return [];
+  }
+  other(): number[] {
+    return [1];
+  }
+  sort(xs: number[]): void {
+    xs.sort((a, b) => a - b);
+  }
+}
+class Base {
+  m(): number[] {
+    return [];
+  }
+  take(xs: readonly string[]): void {}
+  add(xs: readonly Base[]): void {}
+}
+class Over extends Base {
+  override m(): readonly number[] {
+    return [];
+  }
+  override take(xs: number[]): void {}
+  override add(xs: Base[]): void {
+    xs.push(new Base());
+  }
+}

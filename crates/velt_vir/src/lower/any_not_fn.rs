@@ -201,7 +201,7 @@ impl FnLower<'_, '_> {
     /// traps throw, where it is part of what a function throws (velt_sema `proxy_refusals.rs`,
     /// #5474). No other fault is.
     pub(super) fn leaves_with_faults(&self) -> Option<TyId> {
-        self.throws.filter(|_| self.cx.hir.proxy_field_errors)
+        self.throws.filter(|_| self.cx.hir.proxy_field_errors())
     }
 
     /// The prelude's `TypeError` class and its type (looked up once per program).
@@ -209,7 +209,7 @@ impl FnLower<'_, '_> {
         let hir = self.cx.hir;
         let found = *self.cx.prelude_type_error.get_or_insert_with(|| {
             let name = velt_common::std_item!(prelude_error, "TypeError");
-            (hir.defs.iter())
+            (hir.all_defs().iter())
                 .position(|d| matches!(d, hir::Def::Adt(a) if !a.absent && a.name == name))
                 .map(|i| hir::DefId(i as u32))
         });
