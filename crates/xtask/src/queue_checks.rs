@@ -10,16 +10,16 @@
 /// 2026-12-22 12:19. Every runner in [`crate::os::QUEUE_OSES`] needs an entry: queue-tests.yml
 /// fails when an OS has no shards.
 pub const TEST_SHARDS: &[(&str, usize)] = &[
-    ("ubuntu-latest", 6),
-    ("windows-latest", 10),
-    ("macos-latest", 6),
+    ("ubuntu-latest", 5),
+    ("windows-latest", 8),
+    ("macos-latest", 4),
 ];
 
 /// The counts where Windows and macOS check only the OS-sensitive subset
 /// (`crates/xtask/src/os_subset.rs`), whose tests are fewer.
 const SUBSET_TEST_SHARDS: &[(&str, usize)] = &[
-    ("ubuntu-latest", 6),
-    ("windows-latest", 4),
+    ("ubuntu-latest", 5),
+    ("windows-latest", 3),
     ("macos-latest", 2),
 ];
 
@@ -61,7 +61,7 @@ mod tests {
     fn only_the_oses_checked_get_shards() {
         assert_eq!(github_line(&[], false), "queue_test_shards={}\n");
         let linux = github_line(&["ubuntu-latest"], true);
-        assert!(!linux.contains("windows") && linux.contains(r#""6/6""#));
+        assert!(!linux.contains("windows") && linux.contains(r#""5/5""#));
         // No entry in the table: no shard, which queue-tests.yml refuses.
         assert_eq!(github_line(&["other"], false), "queue_test_shards={}\n");
     }

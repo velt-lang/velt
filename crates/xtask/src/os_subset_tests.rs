@@ -138,7 +138,7 @@ fn the_subset_has_shards_of_its_own_off_linux() {
     let oses = ["ubuntu-latest", "windows-latest", "macos-latest"];
     let subset = golden_shards_json(&oses, true);
     assert!(
-        subset.contains(r#""ubuntu-latest":["1/12","2/12","#),
+        subset.contains(r#""ubuntu-latest":["1/10","2/10","#),
         "{subset}"
     );
     assert!(

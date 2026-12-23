@@ -204,13 +204,14 @@ pub const QUEUE_OSES: &[&str] = &["ubuntu-latest", "windows-latest", "macos-late
 /// How many jobs check the goldens in parallel on each OS in the merge queue
 /// (.github/workflows/queue-goldens.yml), after one job built them. A train ends with its longest
 /// job. With 6 shards on Linux, 4 on Windows and 2 on macOS the longest took 50, 56 and 62 minutes
-/// (the train of 2026-12-23 01:30); these make about 20 to 30 of each, a slow runner half as long
-/// again. The runners are there: 24 macOS jobs ran at once on 2026-12-23.
+/// (the train of 2026-12-23 01:30); these halve that. A train's jobs stay at about 60, so two
+/// trains run side by side: 116 jobs ran at once on 2026-12-23 (71 Linux, 30 Windows, 14 macOS),
+/// and more waited for a runner.
 /// Every runner in [`QUEUE_OSES`] needs an entry: the workflow fails when an OS has no shards.
 pub const GOLDEN_SHARDS: &[(&str, usize)] = &[
-    ("ubuntu-latest", 12),
-    ("windows-latest", 10),
-    ("macos-latest", 6),
+    ("ubuntu-latest", 10),
+    ("windows-latest", 8),
+    ("macos-latest", 4),
 ];
 
 /// How many jobs check the WebAssembly goldens (crates/veltc/tests/wasm_goldens.rs) in parallel
@@ -250,7 +251,7 @@ pub fn test_shards_json(oses: &[&str]) -> String {
 }
 
 /// The queue's golden shards (`VELT_GOLDEN_SHARD` values) on each of the runners `oses`, as a
-/// JSON object: `{"ubuntu-latest":["1/12",…,"12/12"],…}`. A runner without a [`GOLDEN_SHARDS`] entry
+/// JSON object: `{"ubuntu-latest":["1/10",…,"10/10"],…}`. A runner without a [`GOLDEN_SHARDS`] entry
 /// gets none, which fails the queue (never a silent skip of its goldens).
 pub fn golden_shards_json(oses: &[&str]) -> String {
     shards_json(GOLDEN_SHARDS, oses)
@@ -284,11 +285,11 @@ mod tests {
         let total: usize = GOLDEN_SHARDS.iter().map(|(_, n)| n).sum();
         assert_eq!(all.matches('/').count(), total);
         assert!(
-            all.starts_with(r#"{"ubuntu-latest":["1/12","2/12","#),
+            all.starts_with(r#"{"ubuntu-latest":["1/10","2/10","#),
             "{all}"
         );
         assert!(
-            all.contains(r#""macos-latest":["1/6","2/6","3/6","4/6","5/6","6/6"]"#),
+            all.contains(r#""macos-latest":["1/4","2/4","3/4","4/4"]"#),
             "{all}"
         );
         assert_eq!(golden_shards_json(&["other"]), "{}");
