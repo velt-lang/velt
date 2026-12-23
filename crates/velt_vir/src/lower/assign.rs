@@ -7,8 +7,9 @@ use std::collections::VecDeque;
 use velt_sema::hir::{self, LocalId, TyId, TyKind};
 
 use super::array_view::ViewSync;
-use super::{unit, FnLower};
-use crate::vir::{Operand, Place, Rvalue, Ty};
+use super::operand::proj;
+use super::{cint, unit, FnLower};
+use crate::vir::{Operand, Place, Proj, Rvalue, Ty};
 
 impl FnLower<'_, '_> {
     /// `place = value`: evaluate the target's indices, then the new value; drop the old, store.
@@ -135,6 +136,7 @@ impl FnLower<'_, '_> {
         let (append, done) = (self.new_block(), self.new_block());
         let prev = self.enter_span(place.span);
         let at = (Some(i.clone()), Some(mark), Some(append));
+        let iu = i.clone();
         let (hdr, p) = match self.view_index_elem(&arr, bty, index, at.0, at.1, at.2) {
             Some(p) => (None, p),
             None => {
@@ -146,7 +148,17 @@ impl FnLower<'_, '_> {
         };
         self.restore_loc(prev);
         let drops = self.cx.needs_drop(ty);
-        self.store_assigned_absent(value, place, p, v.clone(), ty, shared, drops);
+        let elem = self.elem_ty(bty);
+        // A string for a view type: the append adds an empty one, whose place the store then goes
+        // to, so that the value has one use. With another on the append's path LLVM moves it into
+        // the element word by word (5% of a loop that copies strings).
+        let slot = match hdr.is_none() && matches!(self.cx.kind(elem), TyKind::Str) {
+            true => Some(Place::local(p.local)),
+            false => {
+                self.store_assigned_absent(value, place, p.clone(), v.clone(), ty, shared, drops);
+                None
+            }
+        };
         self.goto(done);
         self.switch_to(append);
         // A view appends to its mirror, brought to the original's length first (as a `push`);
@@ -163,11 +175,27 @@ impl FnLower<'_, '_> {
         };
         // The append is one call of an out-of-line, rare helper: the loops that store elements
         // keep their size and their facts (a call that writes only that array's header).
-        let a = self.addr(hdr);
+        let a = self.addr(hdr.clone());
         let f = self.cx.func(super::work::Work::ArrayAppend(bty));
         // An aggregate element goes through a slot of this path's own (`build_array_append`).
-        let elem = self.elem_ty(bty);
         let vt = self.cx.ty(elem);
+        if let Some(ep) = slot {
+            let empty = Place::local(self.temp(vt));
+            for k in 0..3 {
+                let zero = Rvalue::Use(cint(0, Ty::U64));
+                self.assign(proj(&empty, Proj::Field(k)), zero);
+            }
+            let e = self.addr(empty);
+            self.call(crate::vir::Callee::Func(f), vec![a, e], None, false);
+            let iu = self.view_index(iu, ity);
+            let new = self.elem_place(&hdr, iu, elem);
+            let new = self.addr(new);
+            self.assign(ep, Rvalue::Use(new));
+            self.goto(done);
+            self.switch_to(done);
+            self.store_assigned_absent(value, place, p, v, ty, shared, drops);
+            return Some(unit());
+        }
         let v = match vt {
             Ty::Agg(_) => {
                 let slot = self.copy_to_temp(v, vt);
