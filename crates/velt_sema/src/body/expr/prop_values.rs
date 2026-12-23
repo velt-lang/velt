@@ -86,6 +86,8 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         plain: bool,
     ) -> hir::Expr {
+        // Where a union is expected (`union_context.rs`).
+        let exp = exp.or_else(|| value.and_then(|v| self.context_of(v)));
         if let Some(h) = self.adapted_prop_fn(name, value, exp) {
             return h;
         }

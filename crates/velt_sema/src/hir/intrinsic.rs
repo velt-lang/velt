@@ -646,6 +646,10 @@ pub enum Intrinsic {
     /// `TypeError` naming the expected and found types. `T`: a concrete type, a class or subclass,
     /// `U | null` (`null`, `undefined` give `null`), `any` or `unknown`. An optional literal `text:
     /// string` starts the `TypeError` (`TypeError: <text>: …`; hir_encodings.md "any and unknown").
+    /// A literal `true` in its place instead (std's `anyToKept`, #5420): a number converted to an
+    /// integer type is kept or stops as a write through `any` keeps it (`TypeError: the number
+    /// written through `any` doesn't fit the type <t>`), not cut to an integer (`-0` is 0, as
+    /// for any argument). Additive.
     AnyTo,
     /// `(x: borrow any) -> T | undefined` (`Expr::ty`, an option of the function type `T`), made by
     /// sema only: the function `x` holds (a new reference to it) when it is of exactly type `T`,
@@ -696,7 +700,9 @@ pub enum Intrinsic {
     AnySetIndex,
     /// `(x: borrow any, key: borrow string | any) -> bool`: `key in x` (an `any` key holding a
     /// number: as its string): whether the held value has it (a proxy's `has` trap); a `TypeError`
-    /// for `null` / `undefined` or values not supported yet. Sets `Program::dyn_members`.
+    /// for `null` / `undefined` or values not supported yet. Sets `Program::dyn_members`. A third
+    /// argument `true`: a string key names no symbol's member; a symbol: `key` is the name of its
+    /// member (hir_encodings.md).
     AnyHas,
     /// std only: `(x: borrow any, key: borrow string) -> bool`, `delete x[key]` of a value that is
     /// not a proxy (std/lang/proxy/index.velt, `Reflect.deleteProperty`): a record's entry is

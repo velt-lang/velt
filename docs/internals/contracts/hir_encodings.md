@@ -209,8 +209,9 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   `Def::Fn`s whose `self_ty` is the extended (possibly builtin) type.
 - `Intrinsic::HoldsNull` (`holdsNull(probe)`, std only) is a constant per
   instantiation: whether the probe's type is an option once substituted, so that a generic
-  `T | null` is `T` itself. `Intrinsic::NullAs` (`nullAs<T>()`, no arguments, type
-  `T`) is that `T`'s `null`; std calls it only where `HoldsNull` is true (lowering of any other `T`
+  `T | null` is `T` itself, or a type whose values may be a view of a nothing ("A nothing in a
+  slot"; velt_vir `FnLower::holds_nothing`), as a `T | null` holds that nothing as its own. `Intrinsic::NullAs` (`nullAs<T>()`, no arguments, type `T`) is that `T`'s `null` (a view of
+  it for the second); std calls it only where `HoldsNull` is true (lowering of any other `T`
   is a run-time internal error). Lowering evaluates a condition built from `HoldsNull` with `!`,
   `&&` and `||` itself (`const_cond`): an `if` lowers only the branch taken and `&&` / `||` only
   the operand that decides, so the code of an instantiation for which the test is false is the
@@ -1812,7 +1813,22 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   (`ExprKind::Lit(Lit::Str(text))`), says where the value comes from: a mismatch stops with
   `TypeError: <text>: the value is not a <T> (it is <found>)` (additive; sema writes it for
   the arguments of an overload signature's adapted callback, `crate::overload_adapter`).
-  Lowering reads the text while compiling; it is never evaluated. To a `Record<string, V>`, an
+  Lowering reads the text while compiling; it is never evaluated. The second operand may
+  instead be the literal `true` (`ExprKind::Lit(Lit::Bool(true))`, additive, #5420): a number
+  converted to an integer type (one or-null, or a union with an integer member and no float
+  member, #5563) is then kept when it is such an integer and
+  otherwise stops with `TypeError: the number written through `any` doesn't fit the type <t>`,
+  as an argument passed through `any` to an integer parameter converts, instead of ToIntN (`-0`
+  is 0, where a write, `AnySet`, stops). Sema writes it for the integer arguments of `new` of a
+  class held as `any` (`Frame::keep_ints`, `body/expr/ctor_any.rs`), and std for the
+  values its array hooks store (`anyToKept`: `push`, `unshift`, `splice` through `any`).
+  An argument of a std method called through `any` converts this way where the declared
+  parameter is a type parameter (`set(key: K, value: V)` of `Map`, `add(value: T)` of `Set`,
+  #5563), and is truncated where std declares an integer (`charAt(1.5)`). `has`, `get` and
+  `delete` of `Map`, `Set`, `SortedMap` and `BTreeMap` through `any` have no
+  `TypeError`: a key that doesn't convert to the key type is not there (velt_vir
+  `lower/any_ready.rs`, `any_lookup`).
+  To a `Record<string, V>`, an
   object of another type (an object literal, a class instance, an array, a record of other
   values) gives a new record of its own enumerable entries, each converted to `V` (#1219;
   velt_vir `lower/any_to_record.rs`, the hooks `anyToRecordAny` / `anyToRecord`): a copy, as
@@ -1950,8 +1966,14 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   names an element by its string), of type `bool`; `x` is borrowed. Lowering evaluates `key`
   before `x`, as JavaScript does, although `x` is the first argument. It runs user code (a
   proxy's `has` trap): in `effects::runs_user_code` and `replaced_holders::glue_args`.
-  The `any` tables get slot 11 `AnyHas (data, key) -> u8` (velt_vir `lower/any_has.rs`; 0 no,
-  1 yes, 2 not supported yet) only when the program has such a test.
+  A third argument, the literal `true` (additive), says that a string key is a string: it finds no
+  member kept under a well-known symbol's name (`"[Symbol.iterator]" in x`). Without it the key
+  may be that name (std's own tests). A third argument of type `symbol` is the well-known symbol
+  whose member `key` names (`Symbol.iterator in x`): a record looks for it among its symbol keys.
+  The `any` tables get slot 11 `AnyHas (data, key, symbol) -> u8` (`symbol` null for any other
+  key; velt_vir `lower/any_has.rs`; 0 no,
+  1 yes, 2 not supported yet, 3 a member a well-known symbol names) only when the program has such
+  a test.
 - `Intrinsic::AnyDelete(x, key)` (std only, `anyDelete`) is `delete x[key]` with a
   `string` key on an `any` `x` that is not a proxy (borrowed), of type `bool`: a record's entry
   is removed (its `[RECORD_DELETE]`), an optional field made absent, a key the value does not have
