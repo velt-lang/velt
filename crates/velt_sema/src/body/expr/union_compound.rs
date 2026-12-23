@@ -62,7 +62,8 @@ impl FnCx<'_, '_> {
         Some(self.mk(kind, unit, span))
     }
 
-    /// `target++` / `--target` (`place`) when it is narrowed here to a number, else `None`.
+    /// `target++` / `--target` (`place`) when it is narrowed here to a number, or an error where
+    /// its type isn't known yet (`untyped_update`), else `None`.
     pub(super) fn narrowed_update(
         &mut self,
         place: &hir::Expr,
@@ -71,6 +72,9 @@ impl FnCx<'_, '_> {
         as_value: bool,
         span: Span,
     ) -> Option<hir::Expr> {
+        if self.untyped_update(place, span) {
+            return Some(self.error_expr(span));
+        }
         let (_, old) = self.narrowed_target(place, target)?;
         if !self.cx.ty.is_numeric(old.ty) {
             return None;
