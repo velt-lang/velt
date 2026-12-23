@@ -6,9 +6,10 @@ use velt_common::{std_hook, Diagnostic, Span};
 use super::constant::Value;
 use super::{Builder, Reported, Val, R};
 use crate::ctx::Item;
+use crate::defs::DefInfo;
 use crate::gpu::fold;
 use crate::gpu::ir::{BinOp, Expr, FuncId, Lit, StmtKind, Ty};
-use crate::hir::{self, Callee, Def, DefId, Intrinsic, TyId};
+use crate::hir::{self, Callee, Def, DefId, ExprKind as H, Intrinsic, TyId};
 
 /// A call that is checked and not yet made.
 enum Made {
@@ -56,16 +57,65 @@ impl Builder<'_, '_> {
             Callee::Def(d, type_args) => self.call_def(*d, type_args, args, e),
             Callee::Intrinsic(i) => self.intrinsic(*i, args, e).map(Made::Value),
             _ if self.uses_bad(e) => Err(Reported),
-            Callee::Indirect(_) => Err(self.refuse_with("calls a function value", e.span, |d| {
-                d.with_note(
-                    "which function it is must be known while compiling: write it as a `function` and call that",
-                )
-            })),
+            Callee::Indirect(f) => match self.constant_function(f) {
+                Some((d, type_args)) => self.call_def(d, &type_args, args, e),
+                None => Err(self.refuse_with("calls a function value", e.span, |d| {
+                    d.with_note(
+                        "which function it is must be known while compiling: write it as a `function`, or a `const` of the module that holds one, and call that",
+                    )
+                })),
+            },
             Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. } => Err(self
                 .refuse(
                     "calls a method that is chosen while the program runs",
                     e.span,
                 )),
+        }
+    }
+
+    /// The function that `f`, a constant of a module, holds: `const mix = (a: f32, b: f32) => …`.
+    fn constant_function(&mut self, f: &hir::Expr) -> Option<(DefId, Vec<TyId>)> {
+        let mut e = f.clone();
+        // A constant may be another one: `const lerp = mix`.
+        for _ in 0..16 {
+            let H::Global(g) = e.kind else {
+                return None;
+            };
+            let Some(DefInfo::Global(def)) = self.cx.info.get(g.0 as usize) else {
+                return None;
+            };
+            let init = def.init.as_ref().filter(|_| !def.mutable)?;
+            match &init.kind {
+                H::Closure(d) => {
+                    let d = *d;
+                    let Some(Def::Fn(f)) = &self.cx.defs[d.0 as usize] else {
+                        return None;
+                    };
+                    if !f.captures.is_empty() {
+                        return None;
+                    }
+                    let name = hir::declared_fn_name(&def.name).to_string();
+                    self.arrows.entry(d).or_insert(name);
+                    return Some((d, vec![]));
+                }
+                H::FnRef(d, type_args) => return Some((*d, type_args.clone())),
+                H::Global(_) => e = init.clone(),
+                H::Call {
+                    callee: Callee::Intrinsic(Intrinsic::Share),
+                    args,
+                } if args.len() == 1 => e = args[0].clone(),
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// What messages and the text call `d`, whose qualified name is `full`: an arrow function has
+    /// the name of the constant that holds it.
+    pub(super) fn fn_name(&self, d: DefId, full: &str) -> String {
+        match self.arrows.get(&d) {
+            Some(name) => name.clone(),
+            None => hir::declared_fn_name(full).to_string(),
         }
     }
 
@@ -79,7 +129,7 @@ impl Builder<'_, '_> {
         let (params, name) = match &self.cx.defs[d.0 as usize] {
             Some(Def::Fn(f)) => (
                 f.params.iter().map(|p| p.ty).collect::<Vec<_>>(),
-                hir::declared_fn_name(&f.name).to_string(),
+                self.fn_name(d, &f.name),
             ),
             _ => return self.native(d, args, e).map(Made::Value),
         };
