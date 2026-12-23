@@ -214,6 +214,10 @@ pub(crate) enum Glue {
     /// `(any, up) -> ok`: does the element type take each element of the array, or entry of the
     /// object, the `any` at `any` holds (any_fits.rs)? `up`: the calls it is asked from.
     AnyItemsFit,
+    /// `(any, up)`: stops with the `TypeError` where the array or object the `any` at `any` holds,
+    /// of another type, has a number the container type can't hold (any_kept.rs); `up` as in
+    /// `AnyItemsFit`.
+    AnyNumbersKept,
     JsText,
     ViewDrop,
     MirrorDrop,
@@ -318,6 +322,7 @@ impl Glue {
             Glue::AnyUnbox => "anyunbox",
             Glue::AnyUnboxTry => "anyunboxtry",
             Glue::AnyItemsFit => "anyitemsfit",
+            Glue::AnyNumbersKept => "anynumberskept",
             Glue::JsText => "jstext",
             Glue::ViewDrop => "viewdrop",
             Glue::MirrorDrop => "mirrordrop",
@@ -395,6 +400,7 @@ impl Glue {
             // As `AnyUnbox`, then where the message goes: `false` when the conversion failed.
             Glue::AnyUnboxTry => (vec![Ptr, Ptr, Ptr, Ptr, Ptr], Bool),
             Glue::AnyItemsFit => (vec![Ptr, Ptr], Bool),
+            Glue::AnyNumbersKept => (vec![Ptr, Ptr], Unit),
             Glue::AnyNumberError | Glue::Uncaught => (vec![Ptr], Unit),
             Glue::JsText => (vec![Ptr, Ptr], Unit),
             Glue::ObjToString => (vec![Ptr, Ptr, Bool], Bool),
@@ -497,6 +503,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyUnbox => lw.any_unbox_body(args[0], args[1], (args[2], args[3]), ty),
             Glue::AnyUnboxTry => lw.any_unbox_try_body(&args, ty),
             Glue::AnyItemsFit => lw.items_fit_body(args[0], args[1], ty),
+            Glue::AnyNumbersKept => lw.numbers_kept_body(args[0], args[1], ty),
             Glue::JsText => lw.js_text_body(args[0], a(1), ty),
             Glue::ViewDrop => lw.view_drop_body(args[0], ty),
             Glue::MirrorDrop => {

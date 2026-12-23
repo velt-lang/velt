@@ -353,7 +353,7 @@ impl FnLower<'_, '_> {
 
     /// Is `kept`, the `f64` number `f` as the integer type `ty`, `f`? (`-0` is `0`.) Past the top a
     /// 64-bit integer saturates to a value that reads back as `f`.
-    fn float_kept(&mut self, f: &Operand, kept: &Operand, ty: TyId) -> Operand {
+    pub(super) fn float_kept(&mut self, f: &Operand, kept: &Operand, ty: TyId) -> Operand {
         let back = self.rvalue_temp(Ty::F64, Rvalue::Cast(kept.clone(), Ty::F64));
         let same = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, back, f.clone()));
         let top = match self.cx.ty(ty) {
@@ -428,6 +428,12 @@ impl FnLower<'_, '_> {
             self.terminate(Terminator::Return(no));
             return self.switch_to(good);
         }
+        self.number_misfit(ty);
+        self.switch_to(good);
+    }
+
+    /// Stops with the `TypeError` of a number the integer type `ty` can't hold.
+    pub(super) fn number_misfit(&mut self, ty: TyId) {
         let name = match self.cx.kind(ty) {
             TyKind::Int(k) => format!("{k:?}"),
             _ => "integer".to_string(),
@@ -437,7 +443,6 @@ impl FnLower<'_, '_> {
             name.to_lowercase()
         ));
         self.terminate(Terminator::Unreachable);
-        self.switch_to(good);
     }
 }
 

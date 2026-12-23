@@ -89,6 +89,9 @@ impl FnLower<'_, '_> {
                 let desc = Operand::Copy(proj(vp, Proj::Field(1)));
                 self.when_tag(&desc, TAG_NUMBER, yes);
             }
+            if ask == Fits::Field {
+                self.numbers_kept(vp, t);
+            }
             return;
         }
         let desc = Operand::Copy(proj(vp, Proj::Field(1)));
@@ -113,6 +116,10 @@ impl FnLower<'_, '_> {
                 self.switch_to(other);
                 if ask != Fits::Own {
                     self.when_converts(vp, t, yes);
+                }
+                // A number in it that no element holds stops here, as the write would.
+                if ask == Fits::Field {
+                    self.numbers_kept(vp, t);
                 }
             }
         }
@@ -180,26 +187,47 @@ impl FnLower<'_, '_> {
     /// Does type `e` take each element of the array, or entry of the object, the `any` at `vp`
     /// holds (`Glue::AnyItemsFit`)?
     fn items_fit(&mut self, vp: &Place, e: TyId) -> Operand {
-        let up = match self.items_up {
-            Some(l) => Operand::Copy(Place::local(l)),
-            None => cint(0, Ty::Ptr),
-        };
+        let up = self.items_up_arg();
         let v = self.addr(vp.clone());
         self.call_glue(Glue::AnyItemsFit, e, vec![v, up])
     }
 
-    /// `Glue::AnyItemsFit` of the element type `e`, for the `any` at `v`. Each call notes the value
-    /// it looks into, this function and the note of the call it was made from (`up`; null in the
-    /// outermost): a value that holds itself (`a.push(a)`) meets its own note, and fits there if
-    /// everything else in it does.
+    /// The note of the glue being built, for the glue it asks (`up` of [`Self::note_items`]).
+    pub(super) fn items_up_arg(&mut self) -> Operand {
+        match self.items_up {
+            Some(l) => Operand::Copy(Place::local(l)),
+            None => cint(0, Ty::Ptr),
+        }
+    }
+
+    /// `Glue::AnyItemsFit` of the element type `e`, for the `any` at `v`: a value that holds itself
+    /// fits there if everything else in it does.
     pub(super) fn items_fit_body(&mut self, v: vir::Local, up: vir::Local, e: TyId) {
+        let me = (self.cx).func_direct(Work::Glue(Glue::AnyItemsFit, e), self.mode);
+        self.note_items(v, up, me, Self::ctrue());
+        let any = self.cx.any_ty();
+        let vp = self.deref_param(v, any);
+        let ok = self.each_item_fits(&vp, e);
+        self.terminate(Terminator::Return(ok));
+    }
+
+    /// In a glue that looks into the array or object of the `any` at `v`: each call notes the value
+    /// it looks into, the function `me` and the note of the call it was made from (`up`; null in
+    /// the outermost), so a value that holds itself (`a.push(a)`) meets its own note, where the
+    /// function returns `again`.
+    pub(super) fn note_items(
+        &mut self,
+        v: vir::Local,
+        up: vir::Local,
+        me: vir::FuncId,
+        again: Operand,
+    ) {
         let any = self.cx.any_ty();
         let vp = self.deref_param(v, any);
         // Three words, as a string's: the value, the function, the note above.
         let note = Ty::Agg(STR_AGG);
         let held = Operand::Copy(proj(&vp, Proj::Field(0)));
         let held = self.rvalue_temp(Ty::U64, Rvalue::Cast(held, Ty::U64));
-        let me = (self.cx).func_direct(Work::Glue(Glue::AnyItemsFit, e), self.mode);
         let me = Operand::Const(Const::Func(me), Ty::Ptr);
         let me = self.rvalue_temp(Ty::U64, Rvalue::Cast(me, Ty::U64));
         let at = self.temp(Ty::Ptr);
@@ -236,7 +264,7 @@ impl FnLower<'_, '_> {
         self.assign(Place::local(at), Rvalue::Cast(word(2), Ty::Ptr));
         self.goto(head);
         self.switch_to(found);
-        self.terminate(Terminator::Return(Self::ctrue()));
+        self.terminate(Terminator::Return(again));
         self.switch_to(test);
         let mine = Place::local(self.temp(note));
         let up = Operand::Copy(Place::local(up));
@@ -247,11 +275,9 @@ impl FnLower<'_, '_> {
         let mine_at = self.temp(Ty::Ptr);
         self.assign(Place::local(mine_at), Rvalue::AddrOf(mine));
         self.items_up = Some(mine_at);
-        let ok = self.each_item_fits(&vp, e);
-        self.terminate(Terminator::Return(ok));
     }
 
-    /// The body of [`Self::items_fit_body`] once the value is noted.
+    /// The body of [`Self::items_fit_body`] once the value is noted ([`Self::note_items`]).
     fn each_item_fits(&mut self, vp: &Place, e: TyId) -> Operand {
         let any = self.cx.any_ty();
         let list = self.cx.intern(TyKind::Array(any));
@@ -281,7 +307,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Goes to `yes` when the descriptor `desc` is of a value of the `typeof` tag `tag`.
-    fn when_tag(&mut self, desc: &Operand, tag: u64, yes: BlockId) {
+    pub(super) fn when_tag(&mut self, desc: &Operand, tag: u64, yes: BlockId) {
         let held = self.any_tag_of(desc.clone());
         let is = Rvalue::Binary(BinOp::Eq, held, cint(tag as i128, Ty::U64));
         let is = self.rvalue_temp(Ty::Bool, is);
@@ -404,11 +430,7 @@ impl FnLower<'_, '_> {
     pub(super) fn fit_value(&mut self, p: &Place, t: TyId) -> Operand {
         let any = self.cx.any_ty();
         if !self.fit_only(t) {
-            let outer = self.any_write;
-            self.any_write = self.integer_number(t);
-            let v = self.any_unbox(p, any, t);
-            self.any_write = outer;
-            return v;
+            return self.any_unbox_written(p, t);
         }
         let vt = self.cx.ty(t);
         let done = self.new_block();

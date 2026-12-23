@@ -561,6 +561,7 @@ impl FnLower<'_, '_> {
         if !self.user_body && matches!(self.cx.raw_kind(written), TyKind::Param(_)) {
             self.stop_unless_nothing(&p, from, ty);
         }
+        self.argument_kept(&p, from, ty);
         let r = match self.cx.view_site(a.span) {
             true => self.any_unbox_view(&p, from, ty),
             false => self.any_unbox(&p, from, ty),

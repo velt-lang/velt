@@ -1,0 +1,4 @@
+// So does an array passed to a function called through `any` (#5849).
+const f: any = (xs: i32[]): string => xs.join();
+console.log(f([1, 2]));
+console.log(f([2.5]));
