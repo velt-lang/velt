@@ -185,15 +185,16 @@ const WORDS: &[&str] = &[
     "yield",
 ];
 
-/// The types and functions a printed text uses, which a variable of the name would hide.
+/// The types and functions of the language that a printed text uses or, for `Math`, will use: a
+/// variable of the name would hide it. All from the start, as a name is part of a text's tag.
 const USED: &[&str] = &[
+    "bitcast",
     "f32",
     "i32",
     "u32",
     "bool",
     "array",
     "arrayLength",
-    "bitcast",
     "select",
     "abs",
     "acos",
