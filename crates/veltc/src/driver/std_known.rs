@@ -39,10 +39,14 @@ pub(super) fn open(
     if !scope.check_only || scope.eager_std || scope.units || sess.make_std_known || off() {
         return None;
     }
-    crate::build_cache::root()?;
+    let cache = crate::build_cache::cache()?;
     let std = velt_loader::std_root()?;
     let std_modules = || modules.iter().filter(|m| m.is_std);
-    for (path, key) in [cached(&std), shipped(&std)].into_iter().flatten() {
+    let tables = [(cached(&std), true), (shipped(&std), false)];
+    for (table, own) in tables {
+        let Some((path, key)) = table else {
+            continue;
+        };
         let Ok(bytes) = std::fs::read(&path) else {
             continue;
         };
@@ -54,6 +58,9 @@ pub(super) fn open(
             Some(m) => trace(|| format!("{}: made from another {}", path.display(), m.path)),
             None => {
                 trace(|| format!("{}: used", path.display()));
+                if own {
+                    cache.used_own(&path);
+                }
                 return Some(table);
             }
         }

@@ -13,6 +13,9 @@
 //! stays live while the pointer is in use. Writes through pointers are covered too: the
 //! pointee was address-taken (counted as maybe written) and is live at the write.
 //!
+//! The constructor writes every input before the state starts, also one whose argument the body
+//! never reads (`q = p * 2` before any use of `q`): the inputs interfere with each other.
+//!
 //! Every fact here is per local, so all sets range over the [`Universe`] of the spilled
 //! locals only: the cost is instructions × spilled locals, not instructions × locals.
 
@@ -109,7 +112,16 @@ pub(super) fn interference(
             prev = occ;
         }
     }
+    inputs_apart(&mut interf, &u, s);
     Interference { u, sets: interf }
+}
+
+/// The inputs interfere with each other (module docs).
+fn inputs_apart(interf: &mut [Bits], u: &Universe, s: &Susp) {
+    let inputs = u.project(&s.inputs);
+    for i in inputs.iter() {
+        interf[i].union(&inputs);
+    }
 }
 
 /// Accesses of one statement or terminator, summarized over the spilled locals.
@@ -349,5 +361,6 @@ pub(super) fn interference_reference(
             }
         }
     }
+    inputs_apart(&mut interf, &u, s);
     Interference { u, sets: interf }
 }

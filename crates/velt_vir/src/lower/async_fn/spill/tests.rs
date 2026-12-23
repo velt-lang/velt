@@ -481,7 +481,7 @@ fn interference_matches_all_pairs_over_the_swept_liveness() {
         let s = Susp {
             extra: vec![(seed as usize % nb, (seed as usize * 3) % nb)],
             starts: vec![1 % nb],
-            inputs: vec![seed as usize % n],
+            inputs: vec![seed as usize % n, (seed as usize * 5 + 1) % n],
         };
         // Every local spilled, or two thirds of them.
         let mut spilled = Bits::new(n);
@@ -505,6 +505,12 @@ fn interference_matches_all_pairs_over_the_swept_liveness() {
                 );
             }
         }
+        // The constructor writes both arguments, whether the body reads them or not (#5761).
+        let (a, b) = (s.inputs[0], s.inputs[1]);
+        assert!(
+            got.conflict(a, b) || a == b || !spilled.get(a) || !spilled.get(b),
+            "seed {seed}: the inputs {a} and {b} share a slot"
+        );
     }
 }
 

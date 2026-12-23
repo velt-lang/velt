@@ -21,9 +21,11 @@ pub(super) fn wrap_int(v: i128, ty: Ty) -> i128 {
 
 /// `place` extended by one projection.
 pub(super) fn proj(place: &Place, p: Proj) -> Place {
-    let mut q = place.clone();
-    q.proj.push(p);
-    q
+    // Made at its length: a clone is full, so pushing to it allocates a second time.
+    let mut proj = Vec::with_capacity(place.proj.len() + 1);
+    proj.extend_from_slice(&place.proj);
+    proj.push(p);
+    Place { proj, ..*place }
 }
 
 impl FnLower<'_, '_> {

@@ -36,6 +36,7 @@ mod added_define_fns;
 mod analysis;
 mod ctx_lookup;
 mod lib_dom_names;
+mod literal_ifaces_via_any;
 mod not_found_notes;
 mod reserved;
 pub(crate) use reserved::{reserved_key, reserved_key_message, reserved_prefixes};

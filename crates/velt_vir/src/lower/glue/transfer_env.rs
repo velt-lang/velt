@@ -189,7 +189,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // its environments' entries have the answer. A local async closure shares what it captured
         // with each call instead of copying it, so its call in `shared(...)` gets a copy here, as a
         // sync function's does. A stopgap until shared state stops being copied per call (#2726).
-        if lw.cx.boxing.shared_fns {
+        if lw.cx.boxing.shared_fns.get() {
             lw.answer_call_copy(here, def, targs, &caps, sync || shares);
         }
         // A function in `shared(...)` (the strict walk, many.rs) runs each call on a copy, so a
@@ -358,7 +358,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         // An environment that holds itself (through an array of functions, say) ends: its copy in
         // this transfer takes the place of the sender's reference.
-        if lw.cx.boxing.shared_fns {
+        if lw.cx.boxing.shared_fns.get() {
             let ev = Operand::Copy(Place::local(env));
             let give = ev.clone();
             lw.return_env_copy_then(ev, |lw| lw.release_count(give));
@@ -446,7 +446,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // count word isn't 1 but may still hold its last reference, which only its release can
         // give up: its own drop entry, which takes the three-way sequence (and is the one a
         // function property put in front of it, std/lang/hooks/fn_props.velt).
-        if self.cx.boxing.weak_envs {
+        if self.cx.boxing.weak_envs.get() {
             let hdr = self.cx.closure_agg();
             let ep = self.operand_place(env.clone(), Ty::Ptr);
             let drop = self.rvalue_temp(
