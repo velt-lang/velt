@@ -9,7 +9,7 @@ gpu_refused_more.velt:262:16: error: `@index` applies to a parameter of a functi
 gpu_refused_more.velt:265:17: error: `@index` applies to a `u32`, the number of the run
 
 gpu_refused_more.velt:268:31: error: a function has one `@index`: a run has one number
-  --> gpu_refused_more.velt:268:16: the first is here
+  gpu_refused_more.velt:268:16: the first is here
 
 gpu_refused_more.velt:271:37: error: `by` of a `@gpu` function has a default value
   = note: whoever runs the function on the graphics card gives each value: leave the default out, or give it in a function that calls this one
