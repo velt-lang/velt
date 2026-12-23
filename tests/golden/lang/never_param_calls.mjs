@@ -96,3 +96,4 @@ async function pair(x, y) {
     return both.join() + await p + await q + await slow(x, await slow(y, "in"));
 }
 pair("x", "y").then((s)=>console.log(s));
+Promise.resolve(3).then(label).then((v)=>console.log(v));

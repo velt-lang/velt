@@ -77,6 +77,5 @@ async function main() {
         slow("b")
     ];
     console.log(await both[0], await both[1]);
-    await Promise.resolve(3).then(label).then((v)=>console.log(v));
 }
 main();

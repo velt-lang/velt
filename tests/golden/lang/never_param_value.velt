@@ -81,9 +81,6 @@ console.log(area({ kind: "sq", s: 2 }));
 async function main() {
   const both = [(slow as any)("a"), (slow as any)("b")];
   console.log(await both[0], await both[1]);
-  await Promise.resolve(3)
-    .then(label as unknown as (x: number) => string)
-    .then((v) => console.log(v));
 }
 
 main();

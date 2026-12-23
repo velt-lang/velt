@@ -122,3 +122,6 @@ async function pair(x: never, y: never): Promise<string> {
 }
 
 (pair as any)("x", "y").then((s: string) => console.log(s));
+Promise.resolve(3)
+  .then(label as unknown as (x: number) => string)
+  .then((v) => console.log(v));
