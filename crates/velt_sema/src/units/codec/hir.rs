@@ -656,7 +656,8 @@ enums! {
         266 => ArrayClearPair,
         267 => DropMayDispose,
         268 => KeepsKeys,
-        // Free: 175; the next new one is 269 (a tag is a `u16`, #4702).
+        269 => KeptKey,
+        // Free: 175; the next new one is 270 (a tag is a `u16`, #4702).
     }
 }
 

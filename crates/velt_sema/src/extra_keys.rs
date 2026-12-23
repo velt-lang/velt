@@ -121,7 +121,7 @@ fn may_be_bits(cx: &Ctx, d: DefId, depth: u32) -> bool {
 
 /// Is `d` an object type of the program's (an anonymous one, a field-only interface's, a
 /// `struct` that is never copied as plain bits), not a class, whose objects can keep extra keys?
-fn keeps(cx: &Ctx, d: DefId) -> bool {
+pub(crate) fn keeps(cx: &Ctx, d: DefId) -> bool {
     let Some(a) = cx.adt(d) else {
         return false;
     };

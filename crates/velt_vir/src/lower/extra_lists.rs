@@ -16,7 +16,7 @@ use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Terminator, T
 impl FnLower<'_, '_> {
     /// Has the object at `vp` of type `ty` keys its type lacks (Bool operand)? `None` for a type
     /// whose objects keep none.
-    fn has_extras(&mut self, vp: &Place, ty: TyId) -> Option<Operand> {
+    pub(super) fn has_extras(&mut self, vp: &Place, ty: TyId) -> Option<Operand> {
         let ep = self.extras_place(vp, ty)?;
         let e = Operand::Copy(ep);
         Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, e, cint(0, Ty::Ptr))))
@@ -35,6 +35,77 @@ impl FnLower<'_, '_> {
         }
         let p = self.place_of(v, t);
         self.has_extras(&p, t).unwrap_or(no)
+    }
+
+    /// `KeptKey(x, k, other)`: has the object `x` the key `k`, which its type lacks? `other` is
+    /// the answer for an object with its type's keys alone, `false` without one.
+    pub(super) fn kept_key(
+        &mut self,
+        x: &hir::Expr,
+        k: &hir::Expr,
+        other: Option<&hir::Expr>,
+    ) -> Operand {
+        let t = self.sub(x.ty);
+        let bool_ = self.cx.intern(TyKind::Bool);
+        let expr = |kind, ty| hir::Expr {
+            kind,
+            ty,
+            span: x.span,
+        };
+        // As sema answers `"k" in x` for a type without `k` (`key_in`).
+        let no = || {
+            let arm = hir::Arm {
+                pat: hir::Pat {
+                    kind: hir::PatKind::Wildcard,
+                    ty: x.ty,
+                    span: x.span,
+                },
+                guard: None,
+                body: expr(hir::ExprKind::Lit(hir::Lit::Bool(false)), bool_),
+            };
+            let kind = hir::ExprKind::Match {
+                scrutinee: Box::new(x.clone()),
+                arms: vec![arm],
+            };
+            expr(kind, bool_)
+        };
+        if self.cx.extras_slot(t).is_none() {
+            return match other {
+                Some(e) => self.expr(e),
+                None => self.expr(&no()),
+            };
+        }
+        let v = self.expr(x);
+        if self.dead() {
+            return Operand::Const(Const::Bool(false), Ty::Bool);
+        }
+        let p = self.place_of(v, t);
+        let Some(has) = self.has_extras(&p, t) else {
+            return Operand::Const(Const::Bool(false), Ty::Bool);
+        };
+        let out = Place::local(self.temp(Ty::Bool));
+        let (all, own, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(has, all, own);
+        self.switch_to(all);
+        self.push_scope(ScopeKind::Block);
+        let any = self.cx.any_ty();
+        let o = self.as_any(&p, t);
+        self.own_temp(o.local, any);
+        let has = self.any_has_key(&o, k);
+        self.assign(out.clone(), Rvalue::Use(has));
+        self.pop_scope();
+        self.goto(done);
+        self.switch_to(own);
+        self.push_scope(ScopeKind::Block);
+        let has = match other {
+            Some(e) => self.expr(e),
+            None => Operand::Const(Const::Bool(false), Ty::Bool),
+        };
+        self.assign(out.clone(), Rvalue::Use(has));
+        self.pop_scope();
+        self.goto(done);
+        self.switch_to(done);
+        Operand::Copy(out)
     }
 
     /// The object at `vp` of type `ty` as an `any` of its own, which the caller drops.

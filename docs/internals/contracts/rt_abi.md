@@ -1312,6 +1312,12 @@ the depth limit and the cycle check every object has. Two things are the type's 
 source's: `console.log` shows no class name or `[Object: null prototype]`, and deep equality of two
 converted objects doesn't compare their prototypes.
 
+`Object.keys(x)` of the typed object, and `for…in` and `Object.hasOwn`, which use it, list the kept
+keys as the `AnyKeys` slot does (`Intrinsic::KeysInOrder`). `k in x` of a key the type lacks is
+`Intrinsic::KeptKey(x, k)`: `false` for a type whose objects keep none, else the test of the field
+and the `AnyHas` slot. A union's members are told apart by the keys their types have, so `in` on
+one looks at those alone.
+
 The converted object is not the source (`t === src` is `false`, `true` in Node): a field of the
 type written on one is not seen on the other. So a member of the source's that uses `this` could
 run on neither, and stops with a catchable `TypeError` that says why: calling such a method,
