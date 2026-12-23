@@ -58,7 +58,7 @@ impl Builder<'_, '_> {
             _ if self.uses_bad(e) => Err(Reported),
             Callee::Indirect(_) => Err(self.refuse_with("calls a function value", e.span, |d| {
                 d.with_note(
-                    "which function it is must be known while compiling: call it by its name",
+                    "which function it is must be known while compiling: write it as a `function` and call that",
                 )
             })),
             Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. } => Err(self

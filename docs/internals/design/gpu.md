@@ -296,8 +296,9 @@ The library uses `symbol`, never a name it guesses; `name` is Velt's, for messag
 
 ### Helpers
 
-A helper needs no mark and is printed because a marked function calls it. A marked helper is also
-checked by itself, whether or not something calls it.
+A helper needs no mark and is printed because a marked function calls it. It may come from another
+module or package, of the same workspace or installed: packages are compiled from their source. A
+marked helper is also checked by itself, whether or not something calls it.
 
 A helper that takes a `T[]` names a variable of the module, too, so it is printed once for each
 buffer, or combination of buffers, it is called with. Each copy has a tag of its own:
@@ -417,8 +418,8 @@ and prints as the graphics card's own function: `abs`, `sign`, `min`, `max`, `fl
 | `Math.pow(x, y)` | the same, with the sign where `y` is odd, and 1 where it is 0. For a base below 0 and a fraction, which is `NaN` in Velt, it gives the power of `abs(x)` |
 | `Math.hypot(x, y)` | `sqrt(x * x + y * y)`, which may overflow where Velt's doesn't |
 
-`cbrt`, `expm1`, `log1p`, `log10`, `random` and the functions on integers are errors. `min` and `max`
-may give either value where one is a `NaN`.
+`cbrt`, `expm1`, `log1p`, `log10`, `random` and the functions on integers are errors. `min` and
+`max` may give either value where one is a `NaN`.
 
 **How exact they are.** This is what the [WGSL specification](https://www.w3.org/TR/WGSL/) promises
 at worst; a device may do better. One ULP is one step of the last digit.
