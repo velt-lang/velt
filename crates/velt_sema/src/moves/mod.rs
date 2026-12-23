@@ -670,7 +670,10 @@ impl Moves<'_> {
         }
         let lets = self.open.pop().unwrap_or_default();
         if let Some(s) = st {
-            lets.iter().for_each(|l| s.drop_holder(*l));
+            for l in lets {
+                s.drop_holder(l);
+                s.forget(l);
+            }
         }
     }
 

@@ -56,6 +56,8 @@
 //! - `ext_memo`, `exists_memo`, `own_clones`, `honoured_clones`, `dispose_types`, `value_ids`,
 //!   `anon`, `shapes`, `reaches_fn_memo`, `reenters_memo`: from types, `extend` blocks and class
 //!   methods.
+//! - `fn_replaceable_memo`: from types and `hir::Program::code_written`, which the interface check
+//!   compares with the declarations.
 //! - `generated_canon`: `hir::Program::generated`, which warm sema keeps equal.
 //! - `glue_slots`: a dev build keeps every table entry (`GlueSlots::keep_all`).
 //! - `lay` but the three above: layouts per type and class hierarchy (`value`, `views`,

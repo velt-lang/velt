@@ -278,7 +278,13 @@ impl<'a> Printer<'a> {
         );
         let asyncness = if is_async { "async " } else { "" };
         let type_params = self.generic_params(type_params);
-        let ret = self.return_type(ret);
+        let ret = match ret {
+            // `(): ((string[]) => void) => body`: without them the first `=>` is the arrow's.
+            Some(ty) if method.is_none() && self.ends_in_unnamed_params(ty) => {
+                cat![": (", self.ty(ty), ")"]
+            }
+            ret => self.return_type(ret),
+        };
         let throws = self.throws_clause(throws);
         // An object-literal method `name(params) { body }` (parsed as `name: (params) => {}`).
         if let (Some(name), ArrowBody::Block(b)) = (method, body) {

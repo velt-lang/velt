@@ -524,11 +524,16 @@ impl<'a> Parser<'a> {
     /// so `mut` stays usable as an identifier.
     /// Optional `throws A | B` (a contextual keyword after a return type or parameter list).
     pub(super) fn parse_throws_clause(&mut self) -> PResult<Option<TypeExpr>> {
+        self.parse_throws_clause_in(false)
+    }
+
+    /// [`Self::parse_throws_clause`]; `arrow`: before an arrow's `=>` (`result_types`).
+    pub(super) fn parse_throws_clause_in(&mut self, arrow: bool) -> PResult<Option<TypeExpr>> {
         if !self.at_word("throws") {
             return Ok(None);
         }
         self.bump();
-        Ok(Some(self.parse_type()?))
+        Ok(Some(self.parse_type_in(arrow)?))
     }
 
     pub(super) fn reject_mut_modifier(&mut self) {
