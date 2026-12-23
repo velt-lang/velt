@@ -166,6 +166,7 @@ table! {
     lang_hooks_frozen => "lang/hooks/frozen",
     lang_hooks_proxy => "lang/hooks/proxy",
     lang_hooks_proxy_delete => "lang/hooks/proxy_delete",
+    lang_hooks_proxy_spread => "lang/hooks/proxy_spread",
     lang_hooks_proxy_equal => "lang/hooks/proxy_equal",
     lang_hooks_proxy_json => "lang/hooks/proxy_json",
     lang_hooks_proxy_record => "lang/hooks/proxy_record",
