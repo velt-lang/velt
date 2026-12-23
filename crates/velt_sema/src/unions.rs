@@ -412,6 +412,11 @@ impl Ctx<'_> {
         let mut parts: Vec<String> = (members.iter())
             .map(|t| self.display_applied(*t, &names))
             .collect();
+        // The members of a recursive alias shown by its name: once.
+        if self.in_recursive_member() {
+            let mut seen = rustc_hash::FxHashSet::default();
+            parts.retain(|p| seen.insert(p.clone()));
+        }
         // A union of named types (an error set: `RangeError | TypeError`) is shown sorted by
         // name, so the same type reads the same from every entry file.
         if members.iter().all(|t| self.is_named_ty(*t)) {
