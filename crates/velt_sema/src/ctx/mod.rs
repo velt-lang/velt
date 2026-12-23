@@ -430,6 +430,12 @@ pub(crate) struct Ctx<'m> {
     /// Generator methods implementing an interface method (`Iterable.[Symbol.iterator]`) with an
     /// inferred error type, which must be `never` (the interface's is fixed; throws/checks.rs).
     pub iface_generators: Vec<(crate::hir::DefId, String)>,
+    /// The error of the signature just compared (`collect::impls`), when only its result is
+    /// wrong and may yet convert.
+    pub unless_converts: Option<velt_common::Diagnostic>,
+    /// The entries whose result converts to their own as a call's does, once bodies are checked,
+    /// and the error if it doesn't (`body::expr::converted_results`).
+    pub converted_results: Vec<(crate::hir::DefId, velt_common::Diagnostic)>,
     /// Slot methods of object literals returning the promise of a function value that never
     /// rejects, and that type: made async when their dispatch group's promises may reject
     /// (`collect::forwarders::await_forwarded`).

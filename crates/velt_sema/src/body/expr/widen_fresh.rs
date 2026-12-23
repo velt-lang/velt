@@ -448,7 +448,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `let <name> = init;` appended to `lets`.
-    fn let_temp(
+    pub(super) fn let_temp(
         &mut self,
         name: &str,
         init: hir::Expr,

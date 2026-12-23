@@ -150,7 +150,7 @@ unit_fields! {
         fn_value_depth,
         typing_globals, display_params, dropped_closures, frozen_elems,
         literal_hosts, literal_display,
-        iface_generators, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
+        iface_generators, unless_converts, converted_results, copy_diags, copy_uses, unwraps, reported_captures, reported_mutations,
         in_shared, texts_written, crossing_callbacks, matching_context, checking, ret_checks, overridden,
         moved_consts, borrow_pass_errors, fresh_checks, fn_hiding, param_field_writes,
         param_proxy_targets, deferred_ts_returns, rechecks, literal_types,
