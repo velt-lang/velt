@@ -97,3 +97,32 @@ function tags() {
     return `${before} ${v === "abc"} ${typeof v === "string"} ${typeof v === "object" ? "object" : "other"}`;
 }
 console.log(tags());
+// `+` with the string a call gives takes what the call before it left.
+let text = "i";
+function clears(x) {
+    text = undefined;
+    return x;
+}
+class Text {
+    v = null;
+    clears(x) {
+        this.v = null;
+        return x;
+    }
+    go() {
+        this.v = "0";
+        this.clears("p");
+        this.v = this.v + this.clears("y");
+        return this.v;
+    }
+}
+async function joined() {
+    text = "0";
+    clears("p");
+    text = text + clears("y");
+    const first = text;
+    clears("p");
+    return `${first} ` + (clears("x") + text) + (text + (await Promise.resolve("w")));
+}
+console.log(new Text().go());
+joined().then((s) => console.log(s));
