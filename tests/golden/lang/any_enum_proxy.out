@@ -1,0 +1,17 @@
+true blue 5 undefined 0 1 blue 1
+set m 0
+set c red
+set x 2
+set o 1
+set n null
+set a [ 1 ]
+set r { z: 'red' }
+0 red 2 1 null [ 1 ] { z: 'red' }
+1 red
+set m 0
+set c blue
+0 blue
+0 red
+set m 1
+1 1
+red

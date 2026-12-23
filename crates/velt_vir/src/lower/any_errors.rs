@@ -56,7 +56,7 @@ impl FnLower<'_, '_> {
     /// itself through its fields is written `...` there, and so is what comes after
     /// [`MAX_NAMED`] types, as tsc cuts a type it cannot write out.
     fn ts_name(&mut self, ty: TyId, open: &mut Open) -> String {
-        if let Some(n) = self.cx.hir.type_names.get(&ty) {
+        if let Some(n) = self.cx.hir.type_names().get(&ty) {
             return n.clone();
         }
         let Some(left) = open.left.checked_sub(1) else {
@@ -203,7 +203,7 @@ impl FnLower<'_, '_> {
         let imp = self
             .cx
             .hir
-            .impls
+            .all_impls()
             .iter()
             .find(|m| m.iface == d && m.generics == 0);
         let defs = imp.map(|m| m.methods.clone()).unwrap_or_default();
