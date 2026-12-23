@@ -199,7 +199,7 @@ impl FnLower<'_, '_> {
             }
             K::Call { callee, args } => {
                 // `super.m(args)` (`Program::super_calls`), taken by `call_def`.
-                let sup = self.cx.hir.super_calls.contains(&e.span);
+                let sup = self.cx.hir.super_calls().contains(&e.span);
                 let prev = std::mem::replace(&mut self.super_call, sup);
                 let v = self.call_value(callee, args, e.ty);
                 self.super_call = prev;
@@ -313,7 +313,7 @@ impl FnLower<'_, '_> {
         let hir::Def::Global(g) = self.cx.hir.def(d) else {
             ice(format_args!("global reference to a non-global ({})", d.0))
         };
-        if self.cx.hir.unchecked.contains(&d) {
+        if self.cx.hir.unchecked().contains(&d) {
             ice(format_args!(
                 "`{}` was left unchecked: no checked code reaches it",
                 g.name

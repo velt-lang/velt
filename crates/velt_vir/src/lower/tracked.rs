@@ -38,7 +38,7 @@ impl Cx<'_> {
     fn changed_object(&self, d: hir::DefId) -> bool {
         match self.hir.def(d) {
             hir::Def::Adt(a) => {
-                a.kind != AdtKind::Class && !a.is_copy && self.hir.assigned_objects.contains(&d)
+                a.kind != AdtKind::Class && !a.is_copy && self.hir.assigned_objects().contains(&d)
             }
             _ => false,
         }
