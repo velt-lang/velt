@@ -1,14 +1,14 @@
 //! `await x` where `x` is a union with promise members (`Resp | Promise<Resp, E>`, the result of
 //! a sync-or-async callback) or a promise that may be missing: as in JS a promise is awaited and
 //! any other value is the result as it is, after one step. The result type is the union of the
-//! promises' payloads and the other members (`void` payloads and `null` together give `void`),
-//! with the nothings of `x`. Lowered as a `match` on `x`.
+//! promises' payloads and the other members, with the nothings of `x`: a `Promise<void> | null`
+//! gives `null | undefined`. Lowered as a `match` on `x`.
 
 use velt_common::Span;
 
 use super::super::LocalKind;
 use crate::body::FnCx;
-use crate::hir::{self, DefId, ExprKind as H, PatKind as P, TyId, UseMode};
+use crate::hir::{self, DefId, ExprKind as H, Nothing, PatKind as P, TyId, UseMode};
 
 impl FnCx<'_, '_> {
     /// What `await` gives for a value of type `sty`, a union with a promise member or a promise
@@ -40,38 +40,34 @@ impl FnCx<'_, '_> {
             return None;
         }
         let (unit, never) = (self.cx.ty.unit, self.cx.ty.never);
-        let mut nullable = inner != sty;
-        // The result's nothing: `undefined` for an optional promise read as `undefined` (a
-        // `Record` or `Map` lookup) and for a `void` payload, as in Node.
-        let mut has_null = self.cx.ty.nothing_of(sty).is_some_and(|n| n.has_null());
+        // The nothings of `x`, and the `undefined` a `void` promise gives.
+        let mut nothing = self.cx.ty.nothing_of(sty);
         let mut values = vec![];
         for m in &members {
             let v = self.cx.ty.promise_payload(*m).unwrap_or(*m);
-            if self.cx.ty.nothing_of(v).is_some_and(|n| n.has_null()) {
-                has_null = true;
-            }
             if v == unit {
-                nullable = true;
+                nothing = Some(nothing.map_or(Nothing::Undefined, |n| n.join(Nothing::Undefined)));
             } else if v != never {
                 values.push(v);
             }
         }
-        if values.is_empty() {
-            return Some((def, members, unit));
-        }
-        let t = self.cx.union_of(&values, nullable, span);
-        let ret = match *self.cx.ty.kind(t) {
-            // `null` and `undefined` stay apart, as in Node.
-            _ if self.is_three_state(sty) && self.cx.dynamic(t).is_none() => {
-                let core = self.present_payload(t).unwrap_or(t);
-                self.cx.ty.option_of(core, hir::Nothing::Both)
+        let ret = match (values.is_empty(), nothing) {
+            (true, None | Some(Nothing::Undefined)) => unit,
+            (true, Some(n)) => self.type_or_nothing(never, n),
+            (false, _) => {
+                let t = self.cx.union_of(&values, false, span);
+                nothing.map_or(t, |n| self.type_or_nothing(t, n))
             }
-            hir::TyKind::Option(p, hir::Nothing::Null) if !has_null => {
-                self.cx.ty.option_of(p, hir::Nothing::Undefined)
-            }
-            _ => t,
         };
         Some((def, members, ret))
+    }
+
+    /// `await h` where `h` is a union with a promise member or a promise that may be missing;
+    /// another value as it is.
+    pub(crate) fn await_maybe_promise(&mut self, h: hir::Expr) -> hir::Expr {
+        let span = h.span;
+        self.await_union_with(h, true, span, &mut |s, read, p| s.awaiting(read, p, span))
+            .unwrap_or_else(|h| h)
     }
 
     /// The awaited value of `h`, or `Err(h)` when `h` is not a union with a promise member;
@@ -97,32 +93,9 @@ impl FnCx<'_, '_> {
                 self.throw_src(crate::defs::ThrowSrc::Direct(e, span));
             }
         }
-        let unit_expr = |s: &mut Self| {
-            let block = hir::Block {
-                stmts: vec![],
-                value: None,
-                span,
-            };
-            s.mk(H::Block(block), unit, span)
-        };
-        // The result where there is no value: `unknown | undefined` is `unknown`, which holds the
-        // dynamic one.
-        let nothing = |s: &mut Self, n: hir::Nothing| match s.cx.dynamic(ret) {
-            Some(_) => s.dynamic_nothing(n, ret, span),
-            None => s.nothing_value(n, ret, span),
-        };
-        let absent = match self.cx.ty.nothing_of(sty) {
-            Some(hir::Nothing::Both) => vec![hir::Nothing::Null, hir::Nothing::Undefined],
-            Some(n) => vec![n],
-            None => vec![],
-        };
         let mut arms = vec![];
-        for n in absent {
-            let body = if ret == unit {
-                unit_expr(self)
-            } else {
-                nothing(self, n)
-            };
+        for n in (self.cx.ty.nothing_of(sty).into_iter()).flat_map(Nothing::each) {
+            let body = self.nothing_beside(n, ret, span);
             let body = self.after_step(step, body, span);
             arms.push(hir::Arm {
                 pat: self.one_nothing_pat(n, sty, span),
@@ -177,20 +150,8 @@ impl FnCx<'_, '_> {
                     };
                     self.mk(H::Block(block), unit, span)
                 }
-            } else if vty == unit {
-                let stmt = hir::Stmt {
-                    kind: hir::StmtKind::Expr(value),
-                    span,
-                };
-                let null = nothing(self, hir::Nothing::Undefined);
-                let block = hir::Block {
-                    stmts: vec![stmt],
-                    value: Some(Box::new(null)),
-                    span,
-                };
-                self.mk(H::Block(block), ret, span)
             } else {
-                self.coerce(value, ret)
+                self.beside_nothing(value, ret)
             };
             let step = step && self.cx.ty.promise_payload(*m).is_none();
             let body = self.after_step(step, body, span);

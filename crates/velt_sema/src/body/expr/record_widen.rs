@@ -33,6 +33,13 @@ impl FnCx<'_, '_> {
         else {
             return Err(h);
         };
+        // A type that isn't there was reported where it is written. Its values convert to any
+        // type, those of the copy's own literal too, which was copied again without end (#5860).
+        if self.cx.ty.has_error(h.ty) || self.cx.ty.has_error(target) {
+            let mut h = h;
+            h.ty = exp;
+            return Ok(h);
+        }
         // Values of `any` or `unknown` (either side) and generic records are left to their own
         // rules: a view through `any`, or one conversion per instantiation.
         let generic = self.cx.has_type_params(h.ty) || self.cx.has_type_params(target);

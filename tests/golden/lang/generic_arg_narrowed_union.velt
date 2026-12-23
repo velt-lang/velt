@@ -1,0 +1,59 @@
+// A union variable that a test narrowed to some of its members gives a type parameter those (#5558):
+// `typeof y === "boolean"` takes `boolean` out of `S<T> | boolean` for `g(y)`.
+type S<T> = { t: "z"; v: T } | { t: "y" };
+
+function g<T>(x: S<T>): number {
+  return x.t === "z" ? 1 : 2;
+}
+
+function f<T>(y: S<T> | boolean): number {
+  if (typeof y === "boolean") {
+    return 50;
+  }
+  return g(y);
+}
+
+console.log(f<number>(true), f<number>({ t: "z", v: 1 }));
+
+type U = { k: "a"; n: number } | { k: "b"; s: string };
+
+function id<X>(x: X): X {
+  return x;
+}
+
+function size<X>(x: X[] | string): number {
+  return typeof x === "string" ? -1 : x.length;
+}
+
+function pick(u: U | null | number): string {
+  if (u === null || typeof u === "number") {
+    return "none";
+  }
+  const kept: U = id(u);
+  return kept.k === "a" ? "a" + kept.n : kept.s;
+}
+
+console.log(pick(null), pick(3), pick({ k: "a", n: 1 }), pick({ k: "b", s: "str" }));
+
+function rest(v: string | number | boolean): string {
+  if (typeof v === "boolean") {
+    return "bool";
+  }
+  const both: (string | number)[] = [id(v), v];
+  return String(both.length) + size([v]);
+}
+
+console.log(rest(true), rest("s"), rest(4));
+
+class Box<X> {
+  constructor(public value: X) {}
+}
+
+function boxed(v: string | number | null | undefined): Box<string | number> | null {
+  if (v === null || v === undefined) {
+    return null;
+  }
+  return new Box(v);
+}
+
+console.log(boxed(null), boxed("x")?.value, boxed(2)?.value);

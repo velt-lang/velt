@@ -1,0 +1,92 @@
+// Each way to write a `null` where an object is expected, with a type of its own: the `Map` of
+// that type keeps the entry (#5806).
+const size = <T>(name: string, m: Map<string, T>): void => {
+  let nulls = 0;
+  for (const v of m.values()) if (v === null) nulls++;
+  console.log(name, m.size, nulls, m);
+};
+
+type Returned = { a: number };
+const returned = (): Returned => null!;
+size("returned", new Map<string, Returned>([["x", returned()], ["y", { a: 1 }]]));
+
+type Generic = { b: number };
+function nothing<T>(): T {
+  return null!;
+}
+size("generic", new Map<string, Generic>([["x", nothing<Generic>()], ["y", { b: 1 }]]));
+
+type Put = { c: number };
+function put<T>(m: Map<string, T>): void {
+  m.set("x", null!);
+}
+const puts = new Map<string, Put>([["y", { c: 1 }]]);
+put(puts);
+size("put", puts);
+
+type Chosen = { d: number };
+const chosen = new Map<string, Chosen>();
+for (let i = 0; i < 4; i++) chosen.set("k" + i, i % 2 === 0 ? null! : { d: i });
+size("chosen", chosen);
+
+type Cast = { e: number };
+size("cast", new Map<string, Cast>([["x", null as unknown as Cast], ["y", { e: 1 }]]));
+
+type Loose = { f: number };
+const loose = new Map<string, Loose>([["y", { f: 1 }]]);
+loose.set("x", null as any);
+size("any", loose);
+
+type Undefined = { g: number };
+const missing = new Map<string, Undefined>([["y", { g: 1 }]]);
+missing.set("x", undefined!);
+console.log("undefined", missing.size, [...missing.keys()], missing.has("x"));
+
+class Base {
+  constructor(public h: number) {}
+}
+class Derived extends Base {}
+const derived: Derived = null!;
+size("derived", new Map<string, Base>([["x", derived], ["y", new Derived(1)]]));
+
+type Wide = { i: number; j: string };
+type Narrow = { i: number };
+const wide: Wide = null!;
+size("wide", new Map<string, Narrow>([["x", wide], ["y", { i: 1 }]]));
+
+class Holder {
+  held: { k: number } = null!;
+}
+size("field", new Map([["x", new Holder().held], ["y", { k: 1 }]]));
+
+// Not written where it is converted.
+type Named = { l: number };
+const unnamed = null!;
+size("constant", new Map<string, Named>([["x", unnamed], ["y", { l: 1 }]]));
+
+type Converted = { m: number };
+function convert<A, B>(a: A): B {
+  return a as unknown as B;
+}
+size("converted", new Map([["x", convert<null, Converted>(null)], ["y", { m: 1 }]]));
+
+type FromOther = { o: number };
+size("other", new Map([["x", derived as unknown as FromOther], ["y", { o: 1 }]]));
+
+// Out of an `any`.
+type Row = { p: number };
+const rows: any[] = [{ k: "x", row: null }, { k: "y", row: { p: 1 } }];
+const read = new Map<string, Row>();
+for (const r of rows) read.set(r.k, r.row as Row);
+size("row", read);
+
+// The type is compared by identity, or is a key.
+type Big = { q: number; r: string };
+type Small = { q: number };
+const big: Big = null!;
+const two: Small = { q: 2 };
+const small = new Map<string, Small>([["x", big], ["y", two]]);
+for (const [k, v] of small) console.log(k, v == null, v === two);
+size("small", small);
+const smalls = new Set<Small>([big, two, big]);
+console.log(smalls.size, smalls.has(big), smalls);
