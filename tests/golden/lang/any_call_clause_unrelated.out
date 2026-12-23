@@ -1,0 +1,12 @@
+before caught boom 2
+1 1 1 1 1 1
+string small 5
+string big 11 6
+number 12.5
+enum true
+enum true
+string enum true
+generic class c11 coded
+union text
+union range
+after caught boom 2

@@ -25,7 +25,7 @@
 //! instead, which gives back the message rather than stopping, and throws it there.
 
 mod union_fn_view;
-mod union_literal_fields;
+pub(super) mod union_literal_fields;
 mod union_number;
 mod union_record_view;
 

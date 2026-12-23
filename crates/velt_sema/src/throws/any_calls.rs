@@ -24,7 +24,7 @@
 //! The errors that calls through `any` add are never a compile error, and never change where an
 //! error goes that a program without them catches. A report of the `any` is dropped
 //! ([`Ctx::any_call_report`]) where lowering can send what the `any` holds on as the allowed
-//! error type (objects of its classes); where it can't, or where the check has other errors (a
+//! error type (an object of its classes, a string, a number, an enum's member); where it can't, or where the check has other errors (a
 //! `catch` variable that is an `any` now), the program is checked again without the flag
 //! ([`Ctx::without_any_calls`]), as it was before.
 
@@ -301,16 +301,25 @@ impl Ctx<'_> {
     }
 
     /// Can lowering send an `any` that leaves for error type `t` on as a value of `t` when it
-    /// holds one (velt_vir `any_error_into`: an object of a class, by its class id)? Not a
-    /// string, a number, an array or an object type, nor a generic class, whose type arguments
-    /// its objects don't hold.
+    /// holds one (velt_vir `any_error_into`, `error_values`)? A class's object by its class, or
+    /// for a generic class by the table of that very instantiation; a string, a number, a
+    /// boolean, a literal string and an enum's member by its value. Not an array or an object
+    /// type: a value of another type with the same members converts to it, which nothing it
+    /// holds tells.
     fn any_error_sorted(&mut self, t: TyId) -> bool {
-        self.error_members(t).into_iter().all(|m| {
-            let TyKind::Adt(d, args) = self.ty.kind(m) else {
-                return false;
-            };
-            args.is_empty() && self.adt(*d).is_some_and(|a| a.kind == hir::AdtKind::Class)
-        })
+        self.error_members(t)
+            .into_iter()
+            .all(|m| match self.ty.kind(m) {
+                TyKind::Str | TyKind::Bool | TyKind::Int(_) | TyKind::Float(_) => true,
+                TyKind::Literal(l) => matches!(l, hir::LitValue::Str(_)),
+                TyKind::Adt(d, _) => {
+                    self.adt(*d).is_some_and(|a| a.kind == hir::AdtKind::Class)
+                        || self.union_def(m).is_none()
+                            && (self.enum_info(*d))
+                                .is_some_and(|e| e.variants.iter().all(|v| v.payload.is_empty()))
+                }
+                _ => false,
+            })
     }
 
     /// The seeds to check the program with again when this check, of a program whose calls

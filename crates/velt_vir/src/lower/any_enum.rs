@@ -2,8 +2,9 @@
 //! parameter of a function called through `any`): the member whose string or number the `any`
 //! holds, as `param_any.rs` `any_enum_into` boxes a member, else a `TypeError` naming the enum.
 
-use velt_sema::hir::{DefId, FloatTy, TyId, TyKind};
+use velt_sema::hir::{DefId, FloatTy, LitValue, TyId, TyKind};
 
+use super::any_unbox_slow::union_literal_fields::Lit;
 use super::glue::VtableKey;
 use super::operand::proj;
 use super::{cint, FnLower};
@@ -76,5 +77,32 @@ impl FnLower<'_, '_> {
         self.any_type_error(desc, ty);
         self.switch_to(done);
         Operand::Copy(out)
+    }
+    /// Does the `any` at `p` (of type `from`, borrowed) hold a `t`, a member of an error type
+    /// (`any_error_into`)? For an enum, one of its members' strings or numbers, for a literal
+    /// string its text, else a value of `t` itself.
+    pub(super) fn any_holds_error(&mut self, p: &Place, from: TyId, t: TyId) -> Operand {
+        let texts: Vec<Lit> = match (self.any_unboxes_enum(t), self.cx.kind(t)) {
+            (Some(d), _) => (self.cx.enum_def(d).variants.iter())
+                .map(|m| match &m.str_value {
+                    Some(s) => Lit::Str(s.clone()),
+                    None => Lit::Num(m.discriminant as f64),
+                })
+                .collect(),
+            (None, TyKind::Literal(LitValue::Str(s))) => vec![Lit::Str(s)],
+            _ => return self.any_holds_own(p, from, t),
+        };
+        let held = Place::local(self.temp(Ty::Bool));
+        let join = self.new_block();
+        for l in &texts {
+            let is = self.any_is_lit(p, l);
+            self.assign(held.clone(), Rvalue::Use(is.clone()));
+            let next = self.new_block();
+            self.branch(is, join, next);
+            self.switch_to(next);
+        }
+        self.goto(join);
+        self.switch_to(join);
+        Operand::Copy(held)
     }
 }

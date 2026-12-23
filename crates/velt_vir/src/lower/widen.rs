@@ -234,18 +234,20 @@ impl FnLower<'_, '_> {
 
 impl FnLower<'_, '_> {
     /// The `any` error `v` of calls through `any`, leaving for error type `to`, which does not
-    /// hold `any` (velt_sema `any_call_report`): an object of a class `to` holds (a callee's own
+    /// hold `any` (velt_sema `any_call_report`): a value of a type `to` holds (a callee's own
     /// error, in a union with the `any`) as that member of `to`; any other value is reported as
     /// uncaught here, as in a program whose calls through `any` throw nothing.
     pub(super) fn any_error_into(&mut self, v: Operand, to: TyId) -> Operand {
         let any = self.cx.any_ty();
         let mut classes = vec![];
         self.error_classes(to, &mut classes);
-        // What a proxy's trap throws may be any value (`throw "text"`): as the member of its type.
+        // Any value may be thrown (`throw "text"`): as the member of its type.
         let mut values = vec![];
-        if self.cx.hir.proxy_field_errors {
+        if self.cx.hir.proxy_field_errors || self.cx.hir.any_calls_throw {
             self.error_values(to, &mut values);
         }
+        // One of an enum's members or a literal's text before any number or string.
+        values.sort_by_key(|&t| !self.one_of_few(t));
         if classes.is_empty() && values.is_empty() {
             self.uncaught_error(v, any);
             return unit();
@@ -272,7 +274,7 @@ impl FnLower<'_, '_> {
             self.switch_to(no);
         }
         for t in values {
-            let hit = self.any_holds_own(&Place::local(src), any, t);
+            let hit = self.any_holds_error(&Place::local(src), any, t);
             let (yes, no) = (self.new_block(), self.new_block());
             self.branch(hit, yes, no);
             self.switch_to(yes);
@@ -287,29 +289,44 @@ impl FnLower<'_, '_> {
         Operand::Copy(Place::local(dst))
     }
 
-    /// The strings, numbers and booleans error type `t` holds: itself, or its union's members.
+    /// Is `t` an enum or a literal type, whose values are some of the strings or numbers?
+    fn one_of_few(&self, t: TyId) -> bool {
+        matches!(self.cx.kind(t), TyKind::Literal(_)) || self.any_unboxes_enum(t).is_some()
+    }
+
+    /// The members of error type `t` (itself, or its union's) that are no class without type
+    /// arguments and that an `any` can be told to hold (`any_holds_error`; velt_sema
+    /// `any_error_sorted` has the same list): strings, numbers, booleans, a literal string, an
+    /// enum's members, and an instance of a generic class.
     fn error_values(&mut self, t: TyId, out: &mut Vec<TyId>) {
         if self.cx.is_union(t) {
             for k in 0..self.union_len(t) {
                 let m = self.cx.variant_tys(t, k)[0];
                 self.error_values(m, out);
             }
-        } else if matches!(
-            self.cx.kind(t),
-            TyKind::Str | TyKind::Bool | TyKind::Int(_) | TyKind::Float(_)
-        ) {
+            return;
+        }
+        let value = match self.cx.kind(t) {
+            TyKind::Str | TyKind::Bool | TyKind::Int(_) | TyKind::Float(_) => true,
+            TyKind::Literal(velt_sema::hir::LitValue::Str(_)) => true,
+            TyKind::Adt(_, args) if self.cx.is_class(t) => !args.is_empty(),
+            _ => self.any_unboxes_enum(t).is_some(),
+        };
+        if value {
             out.push(t);
         }
     }
 
-    /// The classes error type `t` holds: itself, or its union's members.
+    /// The classes without type arguments error type `t` holds: itself, or its union's members.
     fn error_classes(&mut self, t: TyId, out: &mut Vec<TyId>) {
         if self.cx.is_union(t) {
             for k in 0..self.union_len(t) {
                 let m = self.cx.variant_tys(t, k)[0];
                 self.error_classes(m, out);
             }
-        } else if self.cx.is_class(t) {
+        } else if self.cx.is_class(t)
+            && matches!(self.cx.kind(t), TyKind::Adt(_, args) if args.is_empty())
+        {
             out.push(t);
         }
     }

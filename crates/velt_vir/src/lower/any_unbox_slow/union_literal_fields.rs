@@ -24,7 +24,7 @@ type Fields = Vec<(String, Lit)>;
 
 /// A literal a member's field has: a string, a boolean or a number.
 #[derive(Clone, PartialEq)]
-enum Lit {
+pub(in crate::lower) enum Lit {
     Str(String),
     Bool(bool),
     Num(f64),
@@ -184,7 +184,7 @@ impl FnLower<'_, '_> {
 
     /// Does the `any` at `fp` (borrowed) hold the string, boolean or number `l`? A number of any
     /// width compares by value, as `===` compares it (any_eq.rs).
-    fn any_is_lit(&mut self, fp: &Place, l: &Lit) -> Operand {
+    pub(in crate::lower) fn any_is_lit(&mut self, fp: &Place, l: &Lit) -> Operand {
         let data = Operand::Copy(proj(fp, Proj::Field(0)));
         let desc = Operand::Copy(proj(fp, Proj::Field(1)));
         let is = match l {

@@ -1,0 +1,157 @@
+// A function whose clause names a string, a number, an enum, a literal or a generic class and that
+// also calls through `any`: only what its own calls throw is told apart by the clause. The rest of
+// the program catches the errors of its calls through `any` (#5681).
+// check: no leaks
+class Coded<T> extends Error {
+  code: T;
+  constructor(code: T) {
+    super("coded");
+    this.code = code;
+  }
+}
+
+enum Level {
+  Low = 1,
+  High = 5,
+}
+
+enum Name {
+  First = "first",
+  Second = "second",
+}
+
+function boom(n: number): number {
+  if (n > 1) {
+    throw new Error("boom " + n);
+  }
+  return n;
+}
+
+const table: any = { boom };
+
+function unrelated(name: string): void {
+  try {
+    table.boom(2);
+  } catch (e) {
+    console.log(name, "caught", (e as Error).message);
+  }
+}
+
+// Each throws an error of its own out of a function without a clause that calls through `any` too.
+function textOr(x: number): number {
+  if (x > 10) {
+    throw "big " + x;
+  }
+  return table.boom(x) as number;
+}
+
+function text(x: number): number throws string {
+  if (x === 5) {
+    throw "small";
+  }
+  return textOr(x);
+}
+
+function digitsOr(x: number): number {
+  if (x > 10) {
+    throw x + 0.5;
+  }
+  return table.boom(x) as number;
+}
+
+function digits(x: number): number throws number {
+  return digitsOr(x);
+}
+
+function levelOr(x: number): number {
+  if (x > 10) {
+    throw x > 20 ? Level.High : Level.Low;
+  }
+  return table.boom(x) as number;
+}
+
+function level(x: number): number throws Level {
+  return levelOr(x);
+}
+
+function namedOr(x: number): number {
+  if (x > 10) {
+    throw Name.Second;
+  }
+  return table.boom(x) as number;
+}
+
+function named(x: number): number throws Name {
+  return namedOr(x);
+}
+
+function codedOr(x: number): number {
+  if (x > 10) {
+    throw new Coded<string>("c" + x);
+  }
+  return table.boom(x) as number;
+}
+
+function coded(x: number): number throws Coded<string> {
+  return codedOr(x);
+}
+
+function eitherOr(x: number): number {
+  if (x > 20) {
+    throw new RangeError("range");
+  }
+  if (x > 10) {
+    throw "text";
+  }
+  return table.boom(x) as number;
+}
+
+function either(x: number): number throws RangeError | string {
+  return eitherOr(x);
+}
+
+unrelated("before");
+console.log(text(1), digits(1), level(1), named(1), coded(1), either(1));
+try {
+  text(5);
+} catch (e) {
+  console.log("string", e, e.length);
+}
+try {
+  text(11);
+} catch (e) {
+  console.log("string", e, e.length);
+}
+try {
+  digits(11);
+} catch (e) {
+  console.log("number", e + 1);
+}
+try {
+  level(11);
+} catch (e) {
+  console.log("enum", e === Level.Low);
+}
+try {
+  level(21);
+} catch (e) {
+  console.log("enum", e === Level.High);
+}
+try {
+  named(11);
+} catch (e) {
+  console.log("string enum", e === Name.Second);
+}
+try {
+  coded(11);
+} catch (e) {
+  console.log("generic class", e.code, e.message);
+}
+for (const x of [11, 21]) {
+  try {
+    either(x);
+  } catch (e) {
+    console.log("union", typeof e === "string" ? e : e.message);
+  }
+}
+unrelated("after");
