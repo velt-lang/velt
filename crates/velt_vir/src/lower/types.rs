@@ -112,8 +112,10 @@ impl<'h> Cx<'h> {
     /// `{ a: U }` at `U = string` is the generic anonymous def applied to `[string]`, while a
     /// written `{ a: string }` is a def of its own. Sema canonicalizes the types it computes
     /// (velt_sema `anon.rs`), but instantiating a generic body happens here. The type of a shape
-    /// is sema's concrete def of it when there is one, else the first one seen. The forms have
-    /// the same layout; this keeps them one type, so values flow between them unconverted.
+    /// is sema's concrete def of it when there is one, else the first one seen. A concrete def
+    /// is one of the forms too: its fields may name a generic instance that has a concrete def
+    /// (`{ b: Box<number> | null }` beside a written `{ v: number }`). The forms have the same
+    /// layout; this keeps them one type, so values flow between them unconverted.
     pub(super) fn canon(&mut self, t: TyId) -> TyId {
         if let Some(&c) = self.anon.memo.get(&t) {
             return c;
@@ -164,7 +166,7 @@ impl<'h> Cx<'h> {
         let mut out = self.intern(k);
         if let TyKind::Adt(d, args) = self.kind(out) {
             let anon = match self.hir.def(d) {
-                hir::Def::Adt(a) if a.kind == AdtKind::Anon && !args.is_empty() => Some(a),
+                hir::Def::Adt(a) if a.kind == AdtKind::Anon => Some(a),
                 _ => None,
             };
             if let Some(t) = self.recursive_shape(d, &args, out) {
