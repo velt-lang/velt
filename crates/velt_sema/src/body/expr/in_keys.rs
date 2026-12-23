@@ -95,6 +95,10 @@ impl FnCx<'_, '_> {
             InKey::Symbol(k) => return self.symbol_presence(t, k, at, report),
             InKey::Str(k) => k.as_str(),
         };
+        // A string never names a symbol-keyed member; a record may have a key of its own so.
+        if crate::property_order::symbol_key(name).is_some() && self.record_args(t).is_none() {
+            return Some(Presence::No);
+        }
         if OBJECT_PROTOTYPE.contains(&name) {
             // A record may be one of a proxy, whose `has` trap answers for these too.
             let proxied = self.uses_proxy()

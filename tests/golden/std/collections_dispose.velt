@@ -1,0 +1,116 @@
+// check: no leaks
+// As dispose_sees_container_without.velt, for the collections of velt/collections (#5714).
+import { Deque, PriorityQueue, SortedMap } from "velt/collections";
+
+const N = 3;
+let log: string[] = [];
+
+class Reg {
+  dq: Deque<Item> = new Deque<Item>();
+  pq: PriorityQueue<Item> = new PriorityQueue<Item>((a, b) => (a.n - b.n) as i64);
+  sm: SortedMap<number, Item> = new SortedMap<number, Item>();
+  back: ((r: Reg, i: Item) => void) | null = null;
+}
+
+class Item {
+  reg: Reg;
+  n: number;
+  id: string;
+  constructor(reg: Reg, n: number) {
+    this.reg = reg;
+    this.n = n;
+    this.id = n + " long text for the heap, long enough";
+  }
+  [Symbol.dispose](): void {
+    const r = this.reg;
+    const f = r.back;
+    log.push("" + this.n);
+    if (f !== null) {
+      f(r, this);
+    }
+  }
+}
+
+function look(r: Reg): string {
+  let s = "";
+  let k = 0;
+  r.dq.forEach((x) => {
+    s += x.id.slice(0, 1);
+    k += x.id.length;
+  });
+  s += "|" + r.pq.length + "|";
+  r.sm.forEach((v, key) => {
+    s += v.id.slice(0, 1);
+    k += v.id.length;
+  });
+  return s + ` ${r.dq.length} ${r.sm.size} ${k}`;
+}
+
+function run(name: string, back: (r: Reg, i: Item) => void, act: (r: Reg) => void): void {
+  const r = new Reg();
+  for (let i = 0; i < N; i++) {
+    r.dq.pushBack(new Item(r, i));
+    r.pq.push(new Item(r, i));
+    r.sm.set(i, new Item(r, i));
+  }
+  r.back = back;
+  log = [];
+  act(r);
+  r.back = null;
+  console.log(name, log.join(",").slice(0, 300), look(r).slice(0, 120));
+  r.dq = new Deque<Item>();
+  r.pq = new PriorityQueue<Item>((a, b) => (a.n - b.n) as i64);
+  r.sm = new SortedMap<number, Item>();
+}
+
+const acts: Map<string, (r: Reg) => void> = new Map<string, (r: Reg) => void>();
+acts.set("dqclear", (r) => {
+  r.dq.clear();
+});
+acts.set("dqpop", (r) => {
+  r.dq.popFront();
+  r.dq.popBack();
+});
+acts.set("pqclear", (r) => {
+  r.pq.clear();
+});
+acts.set("pqpop", (r) => {
+  r.pq.pop();
+});
+acts.set("smclear", (r) => {
+  r.sm.clear();
+});
+acts.set("smdel", (r) => {
+  r.sm.delete(1);
+});
+acts.set("smset", (r) => {
+  r.sm.set(1, new Item(r, 7));
+});
+
+function all(name: string, back: (r: Reg, i: Item) => void): void {
+  console.log("dispose " + name);
+  for (const [k, act] of acts) {
+    run(k, back, act);
+  }
+}
+
+all("looks at them", (r, i) => {
+  log.push(look(r));
+});
+all("empties them", (r, i) => {
+  r.dq.clear();
+  r.pq.clear();
+  r.sm.clear();
+  log.push(look(r));
+});
+all("takes from them", (r, i) => {
+  r.sm.delete(i.n);
+  r.dq.popFront();
+  log.push(look(r));
+});
+all("adds to them", (r, i) => {
+  r.back = null;
+  r.dq.pushBack(new Item(r, 8));
+  r.pq.push(new Item(r, 8));
+  r.sm.set(80, new Item(r, 8));
+});
