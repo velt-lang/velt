@@ -247,6 +247,9 @@ impl FnLower<'_, '_> {
             self.check_half_bits(&symbol);
         }
         self.build_div_zero_blocks();
+        if self.cx.sketches() {
+            return Function::new(symbol, params, ret, Linkage::Internal);
+        }
         if !self.cx.facts_only || self.asyncx.is_some() {
             // A poll function's body is analysed for its state (async_fn/spill), which the
             // calls creating it build: it is always whole.

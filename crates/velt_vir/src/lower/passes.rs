@@ -18,9 +18,10 @@ const MAX_PASSES: usize = MAX_BOXING_PASSES + 1;
 ///
 /// The passes until the counted types stop growing only find them (`Cx::facts_only`): their
 /// functions leave out the versions of view loops, which find no shares and were most of a
-/// pass's time in large programs with array views. The pass that finds no more is the program:
-/// the functions it left unversioned are versioned then (deferred_versions.rs), each as its
-/// own `finish` would have.
+/// pass's time in large programs with array views. Once a pass meets a type to count it can't be
+/// the last, and what it builds from there on has no body at all (`Cx::sketches`). The pass that
+/// finds no more is the program: the functions it left unversioned are versioned then
+/// (deferred_versions.rs), each as its own `finish` would have.
 pub(crate) fn lower_program(
     hir: &hir::Program,
     opts: &LowerOptions,
@@ -121,6 +122,7 @@ pub(super) fn lower_program_kept<'h>(
     let mut no_await_steps = false;
     let mut entry_no_steps = false;
     let mut handed = Handed::default();
+    let mut may_sketch = true;
     // `VELT_LOWER_WHOLE`: every pass whole, as before facts-only passes (tests compare both).
     let facts_only = std::env::var_os("VELT_LOWER_WHOLE").is_none();
     let profile = std::env::var_os("VELT_LOWER_PROFILE").is_some();
@@ -149,6 +151,7 @@ pub(super) fn lower_program_kept<'h>(
         cx.no_await_steps = no_await_steps;
         cx.entry_no_steps = entry_no_steps;
         cx.facts_only = facts_only;
+        cx.may_sketch = facts_only && may_sketch;
         cx.cycle_facts = opts.cycle_sites || (opts.debug_report && debug_counted());
         cx.glue_slots.keep_all = want_seed || glue::demand_off();
         cx.shapes.wanted = shape::wanted(opts.shapes);
@@ -181,6 +184,13 @@ pub(super) fn lower_program_kept<'h>(
         if next == counted && seeded && next.locks_may_follow_seed() {
             return lower_program_kept(hir, &boxing::without_seed(opts), want_seed, keep);
         }
+        if next == counted && cx.sketches() {
+            // Only a lock shared by value, an error, is never counted: the pass again, whole.
+            may_sketch = false;
+            handed = Handed::take(&mut cx);
+            types = cx.types;
+            continue;
+        }
         if next == counted {
             // The counted types are complete: this pass's functions are the program's, once
             // those left unversioned are versioned.
@@ -192,6 +202,12 @@ pub(super) fn lower_program_kept<'h>(
             eprintln!(
                 "velt-lower: pass {pass} {kind}: view loops versioned in {n} functions, {t} terms kept"
             );
+        }
+        if profile {
+            let n = (cx.funcs.iter().flatten())
+                .filter(|f| f.linkage != vir::Linkage::Import && f.blocks.is_empty())
+                .count();
+            eprintln!("velt-lower: pass {pass}: {n} functions left without a body");
         }
         if let Some(mb) = lower_profile::peak_mb().filter(|_| profile) {
             eprintln!("velt-lower: peak {mb} MB after pass {pass}");

@@ -2,7 +2,8 @@
 //! types stop growing only find them and leave out the versions of view loops, which are made
 //! once the last pass is done (deferred_versions.rs), with no pass more. The VIR is the VIR of
 //! lowering every pass whole (`VELT_LOWER_WHOLE`), and the view loops are versioned in the last
-//! pass only.
+//! pass only. A pass that has met a type to count, so another follows, builds no bodies from there
+//! on.
 
 mod no_window;
 mod test_dir;
@@ -112,6 +113,65 @@ fn a_program_without_view_loops_is_lowered_as_before() {
         passes(&err_whole).len(),
         "{err}\n{err_whole}"
     );
+    assert!(
+        vir == all_whole,
+        "the VIR differs from lowering every pass whole"
+    );
+}
+
+/// Per pass of the profile, how many functions it left without a body.
+fn without_body(stderr: &str) -> Vec<usize> {
+    (stderr.lines())
+        .filter_map(|l| l.strip_suffix(" functions left without a body"))
+        .filter_map(|l| l.rsplit_once(": ")?.1.parse().ok())
+        .collect()
+}
+
+/// A class shared between tasks (counted only after the first pass finds the shares), `async`
+/// functions holding values across a suspension, and a generator.
+const TASKS: &str = r#"
+class Log {
+  lines: string[] = [];
+  add(line: string): void {
+    this.lines.push(line);
+  }
+}
+
+async function step(log: Log, name: string, n: number): Promise<number> {
+  const text = `${name}${n}`;
+  await sleep(0);
+  log.add(text);
+  return n * 2;
+}
+
+function* count(to: number): Generator<number> {
+  for (let i = 0; i < to; i++) {
+    yield i;
+  }
+}
+
+const log = new Log();
+let sum = 0;
+for (const n of count(3)) {
+  const [a, b] = await Promise.all([step(log, "a", n), step(log, "b", n)]);
+  sum += a + b;
+}
+console.log(sum, log.lines.length);
+"#;
+
+#[test]
+fn a_pass_that_another_follows_builds_no_bodies() {
+    let (vir, err) = lower(TASKS, &[("VELT_LOWER_PROFILE", "1")]);
+    let left = without_body(&err);
+    assert!(
+        left.len() >= 2,
+        "expected passes that grow the counted types:\n{err}"
+    );
+    assert!(left[0] > 0, "the first pass built every body:\n{err}");
+    assert_eq!(left.last(), Some(&0), "the program lacks bodies:\n{err}");
+    let whole_env = [("VELT_LOWER_WHOLE", "1"), ("VELT_LOWER_PROFILE", "1")];
+    let (all_whole, err_whole) = lower(TASKS, &whole_env);
+    assert_eq!(without_body(&err_whole), vec![0; left.len()], "{err_whole}");
     assert!(
         vir == all_whole,
         "the VIR differs from lowering every pass whole"
