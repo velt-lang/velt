@@ -42,6 +42,7 @@ impl<'h> Cx<'h> {
             link_slots: std::cell::OnceCell::new(),
             prelude_defs: std::cell::OnceCell::new(),
             weak_targets: std::cell::OnceCell::new(),
+            refs: Default::default(),
             to_primitive_classes: std::cell::OnceCell::new(),
             any_call_unions: std::cell::OnceCell::new(),
             cell_checks: false,
