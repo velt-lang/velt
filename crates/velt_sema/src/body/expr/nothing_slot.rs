@@ -460,6 +460,23 @@ impl FnCx<'_, '_> {
     }
 }
 
+/// The operands of `e` whose types its value has where it is falsy: those of `&&` and `||` (the
+/// type of `b || s` has the `boolean` of `b` too).
+pub(super) fn falsy_values<'e>(e: &'e ast::Expr, out: &mut Vec<&'e ast::Expr>) {
+    match &e.kind {
+        ast::ExprKind::Paren(x) => falsy_values(x, out),
+        ast::ExprKind::Binary {
+            op: ast::BinaryOp::And | ast::BinaryOp::Or,
+            lhs,
+            rhs,
+        } => {
+            falsy_values(lhs, out);
+            falsy_values(rhs, out);
+        }
+        _ => out.push(e),
+    }
+}
+
 /// The left sides of the `&&`s whose value `e` may give: they are its value when falsy.
 fn falsy_operands<'e>(e: &'e ast::Expr, out: &mut Vec<&'e ast::Expr>) {
     match &e.kind {
@@ -469,7 +486,7 @@ fn falsy_operands<'e>(e: &'e ast::Expr, out: &mut Vec<&'e ast::Expr>) {
             lhs,
             rhs,
         } => {
-            out.push(lhs);
+            falsy_values(lhs, out);
             falsy_operands(rhs, out);
         }
         ast::ExprKind::Binary {

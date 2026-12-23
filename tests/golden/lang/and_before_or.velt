@@ -29,3 +29,9 @@ console.log(label({ on: true, text: "z" }), label({ on: false, text: "z" }), lab
 const h = (n > 0 && (n > 0 ? "v" : true)) || undefined;
 const i = (n > 0 && n > 5) || undefined;
 console.log(h, i);
+
+// Left sides of different types, and a `null` where no type is written.
+const j = (n > 0 && s && n && p) || undefined;
+const k = (n > 0 && p) || null;
+const l = (n > 5 ? "a" : "") || null;
+console.log(j === p, k?.x, l, ((n > 0 && s && { x: 7 }) as Point).x);

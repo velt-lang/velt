@@ -441,6 +441,10 @@ impl FnCx<'_, '_> {
             None if super::ops::untyped(rhs) && self.cx.ty.is_numeric(value_ty) => {
                 Some(if literal { self.cx.ty.f64 } else { value_ty })
             }
+            // `s || null`: a `null` alone, as an `undefined` is one.
+            None if super::matching::nothing_lit(rhs) == Some(hir::Nothing::Null) => {
+                Some(self.cx.ty.null_alone())
+            }
             None => None,
         };
         if test == Test::Object && !is_and {
