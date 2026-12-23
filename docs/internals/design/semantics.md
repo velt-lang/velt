@@ -115,10 +115,7 @@ match JavaScript.
   slot in `shared<Mutex<…>>` plus a latch; `resolve` and `reject` are heap closures over
   it, which sema lets a literal executor keep (`FnInfo::keeps_fn_params`). A promise abandoned
   unsettled never settles, and a direct `await` of it is reported with the `new Promise` site
-  (`Intrinsic::SourceLocation`). Written without an error type, it rejects with what `reject`
-  is called with and what the executor throws (ignored once the promise is settled), which
-  sema adds to the promise's site (`FnCx::open_reject`, `Ctx::throws_into_promise`).
-  `Promise.withResolvers<T, E>()` is the prelude's
+  (`Intrinsic::SourceLocation`). `Promise.withResolvers<T, E>()` is the prelude's
   `promiseWithResolvers`: the same slot, with `resolve` and `reject` returned as fields.
 
 ### `null`, `undefined` and truthiness
@@ -267,9 +264,11 @@ object another way and replace or free what the borrow points to. Such borrows a
   `for...of` loops over a place rooted in it are stabilized the same way.
 - `const p = s.p` takes no share where `s` holds the object as long as `p` lives
   (`lent_read.rs`): `s` is a param or variable never assigned, moved or captured, `p` is only
-  read, and no code gives a field on the way another value. What a constructor writes to its own
-  fields counts as no such write, so not for a field of a class in a constructor or in a function
-  that suspends.
+  read, and nothing gives a field on the way another value meanwhile. That is so when no code of
+  the program assigns the field, or when the rest of the block that declares `p` doesn't, with
+  what it calls directly (`scope_stores.rs`; code it can't see counts as assigning anything). What
+  a constructor writes to its own fields counts as no assignment in the first answer, so in a
+  constructor, and in a function that suspends, a field of a class needs the second.
 - A module state slot (a module-level `let`, or a module `const` evaluated once) is a cell every
   function reaches. A place inside it is stabilized, and so is the slot itself when a call may
   change what it holds: when some code reassigns it, or when it holds an array (any function may
