@@ -274,10 +274,36 @@ impl Ctx<'_> {
         }
         let span = self.fn_info(d).span;
         let earlier = self.earlier_closure_sites(span, used_as);
+        if self.dynamic_fn_closures.contains(&d) {
+            let own = self.sites_beside(&earlier, used_as);
+            if !own.is_empty() {
+                return own;
+            }
+        }
         match earlier.is_empty() {
             true => self.closure_site(d).into_iter().collect(),
             false => earlier,
         }
+    }
+
+    /// The sites of `used_as`, for a closure calling an `any` as a `used_as`: those of that type
+    /// and those it is an instance of, when none of the sites `earlier` checks found at its span
+    /// has that type. Every function type a write through `any` may convert to has such a closure
+    /// at the same span (`dynamic_write_views`), so those sites may be another closure's:
+    /// `(x: T) => void` matches `(f: () => void) => void` too. Its errors would go there and never
+    /// reach the member that takes the function.
+    fn sites_beside(&self, earlier: &[Span], used_as: TyId) -> Vec<Span> {
+        let sites = &self.fn_sites.sites;
+        if sites
+            .iter()
+            .any(|&(s, g)| g == used_as && earlier.contains(&s))
+        {
+            return vec![];
+        }
+        (sites.iter())
+            .filter(|&&(_, g)| g == used_as || self.instance_with_errors(g, used_as))
+            .map(|&(s, _)| s)
+            .collect()
     }
 
     /// Of the sites earlier checks found for the closures made at `span`
