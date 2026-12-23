@@ -280,7 +280,7 @@ is this algorithm over one small subgraph; the collector generalizes it to a roo
 its graph code.
 
 **Built:** the collector in std (`std/lang/hooks/cycles.velt`, `cycles_collect.velt`,
-`cycles_roots.velt`, `cycles_table.velt`, `#cycles-owner`), with its tests on hand-built objects (`cycles.test.velt`,
+`cycles_roots.velt`, `cycles_table.velt`, `cycles_due.velt`, `#cycles-owner`), with its tests on hand-built objects (`cycles.test.velt`,
 `cycles_test_objects.velt`); the task's set word (`T_CYCLES`) and its collection at the task's end
 in the executor (`sched_cycles.velt`): the executor's object is prebuilt for every program, so it
 reads no fact of the collector and never links it. It zeroes the word at a spawn, tests it when a
@@ -302,6 +302,13 @@ whose classes hold one another in one direction only, or hold callbacks and `any
 checks and links nothing of the collector. The owner's module (`cycles_owner_sched.velt`) finds the
 running task through `worker_here.velt`, which imports nothing of the executor: a program with the
 collector that runs no task loads none of the executor.
+
+The collector is a prebuilt object (velt_common `std_hooks/prebuilt.rs`): its entries take machine
+words, and it reads nothing of a program but the table of descriptors it is given. A build that
+finds the object checks, lowers and compiles none of the collector. The test before each `new`
+(`cycles_due.velt` `cycleSafepoint`) is compiled with the program, which inlines it; the object
+shares its thread-local word. A program that loads one of the collector's modules itself (its own
+tests), and one for a JS host, compiles the collector instead.
 
 **Tracked sets.** CPython's scheme, without its cost at every allocation: a tracked object joins
 its owner's set (the running task's, or its thread's outside every task) only at its first release
