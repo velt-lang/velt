@@ -199,6 +199,8 @@ function numbers(o: f32[], w: i32[], a: readonly f32[], by: f32, on: boolean, @i
   o[i * 4] = -x * -by - -(x - by) - (x - (by - 1.0)) / (HALF + 1.0);
   o[i * 4 + 1] = on ? x % 3.0 : 1e-3;
   o[i * 4 + 2] = (w[i * 4] as f32) * 0.1 + min + 1024 as f32;
+  // The largest and the smallest number, and one that is 0 as an `f32`.
+  o[i * 4 + 2] += x > 1e6 ? 3.4028234663852886e38 : x < -3.4028234663852886e38 ? 1e-45 : 5e-324;
   const select: f32 = x < 0 ? -x : x;
   o[i * 4 + 3] = select;
   w[i * 4] = (x * 1000.0) as i32;

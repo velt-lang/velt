@@ -252,24 +252,25 @@ fn toBits_f89vf7(this_: f32) -> u32 {
   return bitcast<u32>(this_);
 }
 
-fn numbers_cke9rh(by: f32, on: bool, i: u32) {
-  let x: f32 = numbers_cke9rh_a[i];
+fn numbers_z9nrfg(by: f32, on: bool, i: u32) {
+  let x: f32 = numbers_z9nrfg_a[i];
   let min_: f32 = -0.0f;
-  numbers_cke9rh_o[i * 4u] = -x * -by - -(x - by) - (x - (by - 1.0f)) / (HALF_h39xkt + 1.0f);
-  numbers_cke9rh_o[i * 4u + 1u] = select(0.001f, x % 3.0f, on);
-  numbers_cke9rh_o[i * 4u + 2u] = f32(numbers_cke9rh_w[i * 4u]) * 0.1f + min_ + 1024.0f;
+  numbers_z9nrfg_o[i * 4u] = -x * -by - -(x - by) - (x - (by - 1.0f)) / (HALF_h39xkt + 1.0f);
+  numbers_z9nrfg_o[i * 4u + 1u] = select(0.001f, x % 3.0f, on);
+  numbers_z9nrfg_o[i * 4u + 2u] = f32(numbers_z9nrfg_w[i * 4u]) * 0.1f + min_ + 1024.0f;
+  numbers_z9nrfg_o[i * 4u + 2u] += select(select(0.0f, 1e-45f, x < -0x1.fffffep+127f), 0x1.fffffep+127f, x > 1000000.0f);
   let select_: f32 = select(x, -x, x < 0.0f);
-  numbers_cke9rh_o[i * 4u + 3u] = select_;
-  numbers_cke9rh_w[i * 4u] = i32(x * 1000.0f);
-  numbers_cke9rh_w[i * 4u + 1u] = i32(u32(x * 1000.0f));
-  numbers_cke9rh_w[i * 4u + 2u] = select(2i, 1i, (x > 0.0f) && !on);
-  numbers_cke9rh_o[i * 4u + 1u] += fromBits_wqrt14((toBits_f89vf7(x) & 2155872255u) | (127u << 23u));
-  numbers_cke9rh_w[i * 4u + 1u] += -2147483646i;
+  numbers_z9nrfg_o[i * 4u + 3u] = select_;
+  numbers_z9nrfg_w[i * 4u] = i32(x * 1000.0f);
+  numbers_z9nrfg_w[i * 4u + 1u] = i32(u32(x * 1000.0f));
+  numbers_z9nrfg_w[i * 4u + 2u] = select(2i, 1i, (x > 0.0f) && !on);
+  numbers_z9nrfg_o[i * 4u + 1u] += fromBits_wqrt14((toBits_f89vf7(x) & 2155872255u) | (127u << 23u));
+  numbers_z9nrfg_w[i * 4u + 1u] += -2147483646i;
   if (i != 0u) {
-    numbers_cke9rh_w[i * 4u + 3u] = 3i;
+    numbers_z9nrfg_w[i * 4u + 3u] = 3i;
   } else {
-    numbers_cke9rh_w[i * 4u + 3u] = i32(x >= by);
+    numbers_z9nrfg_w[i * 4u + 3u] = i32(x >= by);
   }
 }
 
-{"target":"wgsl","name":"numbers","symbol":"numbers_cke9rh","params":[{"name":"o","symbol":"numbers_cke9rh_o","kind":"buffer","written":true,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"w","symbol":"numbers_cke9rh_w","kind":"buffer","written":true,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"a","symbol":"numbers_cke9rh_a","kind":"buffer","written":false,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"by","symbol":"by","kind":"value","written":false,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"on","symbol":"on","kind":"value","written":false,"index":false,"type":{"name":"bool","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":false,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"result":null,"items":[{"name":"HALF","symbol":"HALF_h39xkt","text":"const HALF_h39xkt: f32 = 0.5f;\n","file":"gpu_order.velt","lines":[12]},{"name":"fromBits","symbol":"fromBits_wqrt14","text":"fn fromBits_wqrt14(b: u32) -> f32 {\n  return bitcast<f32>(b);\n}\n","file":"bits.velt","lines":[40,41,40]},{"name":"toBits","symbol":"toBits_f89vf7","text":"fn toBits_f89vf7(this_: f32) -> u32 {\n  return bitcast<u32>(this_);\n}\n","file":"bits.velt","lines":[36,37,36]},{"name":"numbers","symbol":"numbers_cke9rh","text":"fn numbers_cke9rh(by: f32, on: bool, i: u32) {\n  let x: f32 = numbers_cke9rh_a[i];\n  let min_: f32 = -0.0f;\n  numbers_cke9rh_o[i * 4u] = -x * -by - -(x - by) - (x - (by - 1.0f)) / (HALF_h39xkt + 1.0f);\n  numbers_cke9rh_o[i * 4u + 1u] = select(0.001f, x % 3.0f, on);\n  numbers_cke9rh_o[i * 4u + 2u] = f32(numbers_cke9rh_w[i * 4u]) * 0.1f + min_ + 1024.0f;\n  let select_: f32 = select(x, -x, x < 0.0f);\n  numbers_cke9rh_o[i * 4u + 3u] = select_;\n  numbers_cke9rh_w[i * 4u] = i32(x * 1000.0f);\n  numbers_cke9rh_w[i * 4u + 1u] = i32(u32(x * 1000.0f));\n  numbers_cke9rh_w[i * 4u + 2u] = select(2i, 1i, (x > 0.0f) && !on);\n  numbers_cke9rh_o[i * 4u + 1u] += fromBits_wqrt14((toBits_f89vf7(x) & 2155872255u) | (127u << 23u));\n  numbers_cke9rh_w[i * 4u + 1u] += -2147483646i;\n  if (i != 0u) {\n    numbers_cke9rh_w[i * 4u + 3u] = 3i;\n  } else {\n    numbers_cke9rh_w[i * 4u + 3u] = i32(x >= by);\n  }\n}\n","file":"gpu_order.velt","lines":[195,197,198,199,200,201,202,203,204,205,206,207,208,209,210,209,212,209,195]}]}
+{"target":"wgsl","name":"numbers","symbol":"numbers_z9nrfg","params":[{"name":"o","symbol":"numbers_z9nrfg_o","kind":"buffer","written":true,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"w","symbol":"numbers_z9nrfg_w","kind":"buffer","written":true,"index":false,"type":{"name":"i32","stored":"i32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"a","symbol":"numbers_z9nrfg_a","kind":"buffer","written":false,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"by","symbol":"by","kind":"value","written":false,"index":false,"type":{"name":"f32","stored":"f32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}},{"name":"on","symbol":"on","kind":"value","written":false,"index":false,"type":{"name":"bool","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":false,"fields":[]}},{"name":"i","symbol":"i","kind":"value","written":false,"index":true,"type":{"name":"u32","stored":"u32","size":4,"align":4,"stride":4,"sameInMemory":true,"fields":[]}}],"result":null,"items":[{"name":"HALF","symbol":"HALF_h39xkt","text":"const HALF_h39xkt: f32 = 0.5f;\n","file":"gpu_order.velt","lines":[12]},{"name":"fromBits","symbol":"fromBits_wqrt14","text":"fn fromBits_wqrt14(b: u32) -> f32 {\n  return bitcast<f32>(b);\n}\n","file":"bits.velt","lines":[40,41,40]},{"name":"toBits","symbol":"toBits_f89vf7","text":"fn toBits_f89vf7(this_: f32) -> u32 {\n  return bitcast<u32>(this_);\n}\n","file":"bits.velt","lines":[36,37,36]},{"name":"numbers","symbol":"numbers_z9nrfg","text":"fn numbers_z9nrfg(by: f32, on: bool, i: u32) {\n  let x: f32 = numbers_z9nrfg_a[i];\n  let min_: f32 = -0.0f;\n  numbers_z9nrfg_o[i * 4u] = -x * -by - -(x - by) - (x - (by - 1.0f)) / (HALF_h39xkt + 1.0f);\n  numbers_z9nrfg_o[i * 4u + 1u] = select(0.001f, x % 3.0f, on);\n  numbers_z9nrfg_o[i * 4u + 2u] = f32(numbers_z9nrfg_w[i * 4u]) * 0.1f + min_ + 1024.0f;\n  numbers_z9nrfg_o[i * 4u + 2u] += select(select(0.0f, 1e-45f, x < -0x1.fffffep+127f), 0x1.fffffep+127f, x > 1000000.0f);\n  let select_: f32 = select(x, -x, x < 0.0f);\n  numbers_z9nrfg_o[i * 4u + 3u] = select_;\n  numbers_z9nrfg_w[i * 4u] = i32(x * 1000.0f);\n  numbers_z9nrfg_w[i * 4u + 1u] = i32(u32(x * 1000.0f));\n  numbers_z9nrfg_w[i * 4u + 2u] = select(2i, 1i, (x > 0.0f) && !on);\n  numbers_z9nrfg_o[i * 4u + 1u] += fromBits_wqrt14((toBits_f89vf7(x) & 2155872255u) | (127u << 23u));\n  numbers_z9nrfg_w[i * 4u + 1u] += -2147483646i;\n  if (i != 0u) {\n    numbers_z9nrfg_w[i * 4u + 3u] = 3i;\n  } else {\n    numbers_z9nrfg_w[i * 4u + 3u] = i32(x >= by);\n  }\n}\n","file":"gpu_order.velt","lines":[195,197,198,199,200,201,203,204,205,206,207,208,209,210,211,212,211,214,211,195]}]}
