@@ -195,13 +195,17 @@ impl FnCx<'_, '_> {
     /// `e`, a read of local or field token `l`, as the primitive type `target` a `typeof` test
     /// narrowed it to (`typeof_facts`), when `e` is an open member or a union of those and
     /// `target` (the members `l` is narrowed to): each open member's value converted from
-    /// `any`, checked. `Err` gives `e` back otherwise.
+    /// `any`, checked. A string or number found to be a member of enum `target` is that one
+    /// ([`Self::enum_read`]). `Err` gives `e` back otherwise.
     pub(crate) fn open_view(
         &mut self,
         l: LocalId,
         e: hir::Expr,
         target: TyId,
     ) -> Result<hir::Expr, hir::Expr> {
+        if self.cx.enum_base(target) == Some(e.ty) {
+            return Ok(self.enum_read(l, target, e));
+        }
         if !self.view_target(target) || self.any_ty().is_none() {
             return Err(e);
         }

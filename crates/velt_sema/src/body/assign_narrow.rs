@@ -194,6 +194,13 @@ impl FnCx<'_, '_> {
     }
 }
 
+impl FnCx<'_, '_> {
+    /// Is the initializer `e` of a declaration, checked as `init`, a cast that gives a value?
+    pub(super) fn declared_by_cast(&self, e: Option<&ast::Expr>, init: Option<&hir::Expr>) -> bool {
+        e.is_some_and(is_cast) && !init.is_some_and(|h| self.never_comes(h))
+    }
+}
+
 /// Is `e` (in parentheses or not) a cast, `x as T`?
 pub(crate) fn is_cast(e: &ast::Expr) -> bool {
     match &e.kind {

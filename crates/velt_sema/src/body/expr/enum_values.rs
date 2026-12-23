@@ -42,6 +42,12 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// The enum value `h` as the string or the number it is.
+    pub(super) fn enum_as_base(&mut self, h: hir::Expr) -> hir::Expr {
+        let h = self.enum_as_text(h);
+        self.enum_as_number(h)
+    }
+
     /// A string enum value `h` as its string (the operand of `+`); any other value as it is.
     pub(super) fn enum_as_text(&mut self, h: hir::Expr) -> hir::Expr {
         match self.is_string_enum(h.ty) {
