@@ -103,13 +103,33 @@ impl BinOp {
     }
 }
 
-/// A function every graphics card has, on `f32`.
+/// A function every graphics card has, on `f32`s.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Builtin {
     Abs,
+    Acos,
+    Acosh,
+    Asin,
+    Asinh,
+    Atan,
+    Atan2,
+    Atanh,
     Ceil,
+    Cos,
+    Cosh,
+    Exp,
     Floor,
+    Log,
+    Log2,
+    Max,
+    Min,
+    Pow,
+    Sign,
+    Sin,
+    Sinh,
     Sqrt,
+    Tan,
+    Tanh,
     Trunc,
 }
 

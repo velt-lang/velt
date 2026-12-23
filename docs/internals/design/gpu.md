@@ -273,7 +273,7 @@ written is refused as everywhere in Velt, and WebGPU refuses such a binding, too
   innermost loop, `return`, `switch` over whole numbers (a `case` that runs on into the next is an
   error), the operators, conversions with `as` between these types, and calls of functions that keep
   to the same rules, generic ones included.
-- `x.toBits()` and `f32.fromBits(n)`.
+- `Math` on `f32` (below), `**` on `f32`, `x.toBits()` and `f32.fromBits(n)`.
 - `let [a, b]: [u32, u32] = [n, 0]` is two variables; a tuple that is kept, passed or returned is an
   error.
 - Constants of the module that are a number, a `bool`, or an array of them written out
@@ -321,6 +321,25 @@ WGSL's order inside a statement is Velt's: the target of an assignment, then the
 arguments from the left. A call that writes to a buffer is still printed as a statement of its own,
 with what was read before it kept in a `let`, so the order doesn't depend on what a driver makes of
 the text.
+
+### `Math`
+
+A call of `Math` with `f32`s gives an `f32` ([#3375](https://github.com/velt-lang/velt/issues/3375))
+and prints as the graphics card's own function: `abs`, `sign`, `min`, `max`, `floor`, `ceil`,
+`trunc`, `sqrt`, `exp`, `log`, `log2`, `sin`, `cos`, `tan`, their inverses and hyperbolic forms, and
+`atan2`. Where there is one that means something else, or none, the text says what Velt means:
+
+| Velt | In the text |
+|---|---|
+| `Math.round(x)` | `floor(x)`, and 1 more from a half on. WGSL's `round` takes a half to the even number, and `floor(x + 0.5)` rounds its sum |
+| `Math.pow(x, 2.0)` | `x * x` |
+| `Math.pow(x, 3.0)` | `pow(abs(x), 3.0)` with the sign of `x`: WGSL's `pow` is for a base above 0 only |
+| `Math.pow(x, y)` | the same, with the sign where `y` is odd, and 1 where it is 0. For a base below 0 and a fraction, which is `NaN` in Velt, it gives the power of `abs(x)` |
+| `Math.hypot(x, y)` | `sqrt(x * x + y * y)`, which may overflow where Velt's doesn't |
+
+`cbrt`, `expm1`, `log1p`, `log10`, `random` and the functions on integers are errors. The
+functions are less exact there, by how much depends on the device, and `min` and `max` may give
+either value where one is a `NaN`.
 
 ### Two more examples
 
@@ -472,10 +491,6 @@ it, and the check starts from the decorator's uses, so it does nothing there.
 
 These extend the design without changing it:
 
-- **`Math` on `f32`** ([#3375](https://github.com/velt-lang/velt/issues/3375)): `abs`, `min`, `max`,
-  `floor`, `sqrt`, `sin`, `pow` and the others print as WGSL's own functions where one means the
-  same. WGSL's `sin`, `cos`, `exp` and `pow` are less exact than the processor's, by how much
-  depends on the device, and `min` and `max` may give either value where one is a `NaN`.
 - **Vectors, matrices and structs.** `fields` is filled, `items` holds the structs, a struct in the
   block is aligned to 16, and `sameInMemory` says whether an array can be copied as it is.
 - **Constants of an object** (`Kind.Spark`) and members of an enum, printed as their value.

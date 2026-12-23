@@ -1,0 +1,11 @@
+gpu_math_refused.velt:6:10: error: `f30` calls `Math.cbrt`: this can't run on the graphics card
+  = note: a graphics card has no function for it
+  = note: `f30` is marked `@gpu`
+
+gpu_math_refused.velt:11:10: error: `f31` calls `Math.random`: this can't run on the graphics card
+  = note: a graphics card has no function for it
+  = note: `f31` is marked `@gpu`
+
+gpu_math_refused.velt:16:10: error: `f32` calls `Math.sqrt`: this can't run on the graphics card
+  = note: a graphics card has no function for it
+  = note: `f32` is marked `@gpu`

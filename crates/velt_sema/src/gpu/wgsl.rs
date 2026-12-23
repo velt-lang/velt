@@ -191,18 +191,66 @@ const USED: &[&str] = &[
     "i32",
     "u32",
     "bool",
-    "bitcast",
     "array",
     "arrayLength",
+    "bitcast",
     "select",
     "abs",
+    "acos",
+    "acosh",
+    "asin",
+    "asinh",
+    "atan",
+    "atan2",
+    "atanh",
     "ceil",
+    "cos",
+    "cosh",
+    "exp",
     "floor",
+    "log",
+    "log2",
     "max",
     "min",
+    "pow",
+    "sign",
+    "sin",
+    "sinh",
     "sqrt",
+    "tan",
+    "tanh",
     "trunc",
 ];
+
+fn builtin(f: Builtin) -> &'static str {
+    match f {
+        Builtin::Abs => "abs",
+        Builtin::Acos => "acos",
+        Builtin::Acosh => "acosh",
+        Builtin::Asin => "asin",
+        Builtin::Asinh => "asinh",
+        Builtin::Atan => "atan",
+        Builtin::Atan2 => "atan2",
+        Builtin::Atanh => "atanh",
+        Builtin::Ceil => "ceil",
+        Builtin::Cos => "cos",
+        Builtin::Cosh => "cosh",
+        Builtin::Exp => "exp",
+        Builtin::Floor => "floor",
+        Builtin::Log => "log",
+        Builtin::Log2 => "log2",
+        Builtin::Max => "max",
+        Builtin::Min => "min",
+        Builtin::Pow => "pow",
+        Builtin::Sign => "sign",
+        Builtin::Sin => "sin",
+        Builtin::Sinh => "sinh",
+        Builtin::Sqrt => "sqrt",
+        Builtin::Tan => "tan",
+        Builtin::Tanh => "tanh",
+        Builtin::Trunc => "trunc",
+    }
+}
 
 pub(crate) struct Wgsl;
 
@@ -423,13 +471,7 @@ impl Printer<'_> {
                 format!("select({els}, {then}, {})", self.expr(cond))
             }
             Expr::Builtin(f, xs) => {
-                let f = match f {
-                    Builtin::Abs => "abs",
-                    Builtin::Ceil => "ceil",
-                    Builtin::Floor => "floor",
-                    Builtin::Sqrt => "sqrt",
-                    Builtin::Trunc => "trunc",
-                };
+                let f = builtin(*f);
                 format!("{f}({})", self.list(xs))
             }
             Expr::Call(f, xs) => format!("{}({})", self.names.item(Item::Func(*f)), self.list(xs)),

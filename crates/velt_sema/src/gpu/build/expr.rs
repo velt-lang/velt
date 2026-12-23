@@ -217,6 +217,11 @@ impl Builder<'_, '_> {
             if let Some(l) = self.value(x).and_then(|v| v.to(ty)) {
                 return self.lit(l, e.span);
             }
+            if ty == Ty::F32 {
+                if let Some(v) = self.math_cast(x, e.span) {
+                    return v;
+                }
+            }
             // `xs.length as u32`. No other: a wider number may have more bits than it keeps.
             let mut inner = x;
             while let H::Cast(i) = &inner.kind {

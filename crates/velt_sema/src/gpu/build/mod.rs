@@ -6,6 +6,7 @@
 mod call;
 mod constant;
 mod expr;
+mod math;
 mod ops;
 mod stmt;
 
@@ -82,6 +83,10 @@ struct Body {
     at: Option<Span>,
 }
 
+/// The most copies of one function: three arrays passed in any order down a chain of helpers make 6,
+/// eight would make 40,320.
+const MOST_COPIES: usize = 256;
+
 type Key = (DefId, Vec<TyId>, Vec<Array>);
 
 pub(crate) struct Builder<'c, 'm> {
@@ -141,6 +146,15 @@ impl<'c, 'm> Builder<'c, 'm> {
             Some(DefInfo::Fn(f)) => self.cx.modules.get(f.module).is_some_and(|m| m.is_std),
             _ => false,
         };
+        if self.instances.keys().filter(|k| k.0 == d).count() >= MOST_COPIES {
+            let does = format!(
+                "calls `{}` with more than {MOST_COPIES} combinations of arrays or types",
+                hir::declared_fn_name(&def.name)
+            );
+            return Err(self.refuse_with(&does, call, |d| {
+                d.with_note("each is printed as a function of its own")
+            }));
+        }
         self.frames.push(Frame {
             def: d,
             name: hir::declared_fn_name(&def.name).to_string(),
@@ -166,12 +180,13 @@ impl<'c, 'm> Builder<'c, 'm> {
             };
             return Err(self.refuse(&format!("is {kind}"), def.span));
         }
-        let mut arrays = arrays.iter();
+        let mut arrays = arrays.iter().peekable();
         let mut bad = None;
         for p in &def.params {
-            let made = match self.is_array(p.ty) {
-                true => self.array_param(p, *arrays.next().expect("ICE: an array per parameter")),
-                false => self.value_param(p),
+            let made = match (self.is_array(p.ty), arrays.next_if(|_| self.is_array(p.ty))) {
+                (true, Some(a)) => self.array_param(p, *a),
+                (true, None) => Err(Reported),
+                (false, _) => self.value_param(p),
             };
             bad = bad.or(made.err());
         }
@@ -375,7 +390,12 @@ impl<'c, 'm> Builder<'c, 'm> {
         match e {
             Expr::Lit(_) | Expr::Const(_) | Expr::Len(_) => true,
             Expr::Var(v) => !self.f.vars[v.0].mutable,
-            _ => false,
+            Expr::Unary(_, x) | Expr::Convert(_, x) | Expr::Bits(_, x) => self.stays(x),
+            Expr::Binary(_, a, b) => self.stays(a) && self.stays(b),
+            Expr::Select(xs) => xs.iter().all(|x| self.stays(x)),
+            Expr::Builtin(_, xs) => xs.iter().all(|x| self.stays(x)),
+            Expr::Elem(Array::Const(_), i) => self.stays(i),
+            Expr::Elem(Array::Buffer(_), _) | Expr::Call(..) => false,
         }
     }
 }

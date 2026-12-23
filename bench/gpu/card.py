@@ -57,9 +57,11 @@ def run(job, device):
 def device():
     return wgpu.gpu.request_adapter_sync(power_preference="high-performance").request_device_sync()
 
-def ulps(a, b):
+def apart(a, b, relative):
+    """How far apart; where `relative` is given, 0.001 stands for that part of the number."""
     a, b = a.view(np.float32).astype(np.float64), b.view(np.float32).astype(np.float64)
-    return np.abs(a - b)
+    d = np.where(np.isnan(a) & np.isnan(b), 0, np.abs(a - b))
+    return d if relative is None else d / np.maximum(1, np.abs(b)) * (0.001 / relative)
 
 if __name__ == "__main__":
     lines = open(sys.argv[1]).read().splitlines(); dev = device()
@@ -71,7 +73,7 @@ if __name__ == "__main__":
             if kind != "buffer": continue
             want = np.array(job["after"][name], dtype=np.uint32); g = got[name]
             if ty == "f32":
-                d = ulps(g, want); off = int((d > job.get("tol", 1e-3)).sum()); allow = int(len(want) * job.get("loose", 0))
+                d = apart(g, want, job.get("relative")); off = int((d > job.get("tol", 1e-3)).sum()); allow = int(len(want) * job.get("loose", 0))
                 ok = off <= allow; note = f"most {d.max():.2g}, {off} of {len(want)} off by more than {job.get('tol', 1e-3)}"
             else:
                 off = int((g != want).sum()); allow = int(len(want) * job.get("loose", 0)) if job.get("loose_ints") else 0

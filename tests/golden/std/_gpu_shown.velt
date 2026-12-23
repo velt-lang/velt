@@ -4,7 +4,9 @@ import type { GpuCode } from "velt/gpu";
 
 export function show<F>(code: GpuCode<F>): void {
   console.log(code.text);
-  const items = code.items.map((i) => ({ ...i, file: i.file.slice(i.file.lastIndexOf("/") + 1) }));
+  const items = code.items.map(
+    (i) => ({ ...i, file: i.file.replaceAll("\\", "/").split("/").at(-1) }),
+  );
   const { target, name, symbol, params, result } = code;
   console.log(JSON.stringify({ target, name, symbol, params, result, items }));
 }

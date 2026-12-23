@@ -147,19 +147,43 @@ fn unsigned(op: BinOp, a: u32, b: u32) -> Option<Folded> {
     })
 }
 
-/// A builtin of a constant; none is refused there but one without a result.
-pub(crate) fn builtin(f: Builtin, x: f32) -> Folded {
+/// A builtin of constants, computed in `f64` as Velt does; none is refused there but one without a
+/// result. `None` for a wrong number of them.
+pub(crate) fn builtin(f: Builtin, args: &[f32]) -> Option<Folded> {
+    let x = f64::from(*args.first()?);
+    let y = args.get(1).copied().map(f64::from);
     let value = match f {
         Builtin::Abs => x.abs(),
+        Builtin::Acos => x.acos(),
+        Builtin::Acosh => x.acosh(),
+        Builtin::Asin => x.asin(),
+        Builtin::Asinh => x.asinh(),
+        Builtin::Atan => x.atan(),
+        Builtin::Atanh => x.atanh(),
         Builtin::Ceil => x.ceil(),
+        Builtin::Cos => x.cos(),
+        Builtin::Cosh => x.cosh(),
+        Builtin::Exp => x.exp(),
         Builtin::Floor => x.floor(),
+        Builtin::Log => x.ln(),
+        Builtin::Log2 => x.log2(),
+        Builtin::Sin => x.sin(),
+        Builtin::Sinh => x.sinh(),
         Builtin::Sqrt => x.sqrt(),
+        Builtin::Tan => x.tan(),
+        Builtin::Tanh => x.tanh(),
         Builtin::Trunc => x.trunc(),
-    };
-    Folded {
+        Builtin::Sign if x == 0.0 => x,
+        Builtin::Sign => x.signum(),
+        Builtin::Atan2 => x.atan2(y?),
+        Builtin::Max => x.max(y?),
+        Builtin::Min => x.min(y?),
+        Builtin::Pow => x.powf(y?),
+    } as f32;
+    Some(Folded {
         value: Lit::F32(value),
         same: value.is_finite(),
-    }
+    })
 }
 
 /// `x as ty`, as Velt converts.

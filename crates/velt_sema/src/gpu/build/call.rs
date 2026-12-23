@@ -6,7 +6,7 @@ use velt_common::{Diagnostic, Span};
 use super::constant::Value;
 use super::{Builder, Reported, Val, R};
 use crate::gpu::fold;
-use crate::gpu::ir::{BinOp, Builtin, Expr, FuncId, Lit, StmtKind, Ty};
+use crate::gpu::ir::{BinOp, Expr, FuncId, Lit, StmtKind, Ty};
 use crate::hir::{self, Callee, Def, DefId, Intrinsic, TyId};
 
 /// A call that is checked and not yet made.
@@ -84,6 +84,9 @@ impl Builder<'_, '_> {
         };
         if let Some(k) = self.frames.iter().position(|f| f.def == d) {
             return Err(self.recursion(k, e.span));
+        }
+        if let Some(v) = self.math_hook(d, args, e.span) {
+            return v.map(Made::Value);
         }
         let type_args: Vec<TyId> = type_args.iter().map(|t| self.sub(*t)).collect();
         // The arrays are part of which copy of the function is called; the rest is passed.
@@ -226,42 +229,5 @@ impl Builder<'_, '_> {
         };
         let zero = self.lit(zero, span)?;
         self.plain_binary(BinOp::NotEq, x, zero, span)
-    }
-
-    fn rounding(&mut self, i: Intrinsic, mut x: Val, span: Span) -> R<Val> {
-        let builtin = match i {
-            Intrinsic::Sqrt => Builtin::Sqrt,
-            Intrinsic::Floor => Builtin::Floor,
-            Intrinsic::Ceil => Builtin::Ceil,
-            Intrinsic::Trunc => Builtin::Trunc,
-            Intrinsic::FAbs => Builtin::Abs,
-            _ => {
-                // JavaScript's `round`: a half goes up. `floor(x + 0.5)` would round `x + 0.5`.
-                if !self.stays(&x.e) {
-                    let at = self.f.out.len();
-                    self.keep(&mut x, at);
-                }
-                let down = |x: &Val| Expr::Builtin(Builtin::Floor, vec![x.e.clone()]);
-                let float = |x| Expr::Lit(Lit::F32(x));
-                let two = |op, a, b| Expr::Binary(op, Box::new(a), Box::new(b));
-                let up = two(BinOp::Add, down(&x), float(1.0));
-                let over = two(BinOp::Sub, x.e.clone(), down(&x));
-                let cond = two(BinOp::GtEq, over, float(0.5));
-                return Ok(Val {
-                    e: Expr::Select(Box::new([cond, up, down(&x)])),
-                    ty: Ty::F32,
-                    known: None,
-                });
-            }
-        };
-        if let Some(Lit::F32(k)) = x.known {
-            let made = Expr::Builtin(builtin, vec![x.e]);
-            return self.folded(made, fold::builtin(builtin, k), span);
-        }
-        Ok(Val {
-            e: Expr::Builtin(builtin, vec![x.e]),
-            ty: Ty::F32,
-            known: None,
-        })
     }
 }

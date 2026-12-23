@@ -1,6 +1,7 @@
-//! `@gpu` and `gpuCode` (docs/internals/design/gpu.md): what a marked function may not do, with the
-//! message and the way from the marked function; and the names in the printed text, which nothing
-//! else in a program changes. The printed text itself is in the goldens `tests/golden/std/gpu_*`.
+//! `@gpu` and `gpuCode` (docs/internals/design/gpu.md): that a mistake
+//! is told once and with the way from the marked function, and the names in the printed text, which
+//! nothing else in a program changes. The refusals and the printed texts are in the goldens
+//! `tests/golden/std/gpu_*`.
 
 mod common;
 
@@ -18,56 +19,6 @@ fn err_in(before: &str, body: &str) -> String {
     err(&format!(
         "{before}\n@gpu\nfunction f(x: f32[], n: u32[], k: f32, i: u32): void {{ {body} }}"
     ))
-}
-
-/// What a body does that no graphics card can, and a part of the message.
-const REFUSED: &[(&str, &str, &str)] = &[
-    ("", "const s = `a${i}`;", "`f` makes a string"),
-    ("", "const s = \"a\";", "a string"),
-    ("", "console.log(i);", "`f` prints"),
-    ("", "throw new Error(\"no\");", "`f` throws"),
-    ("", "try { x[i] = 1.0; } finally { n[i] = 1; }", "`f` uses `try`"),
-    ("", "const g = (a: f32): f32 => a * k; x[i] = g(1.0);", "`f` makes a function value"),
-    ("", "function inner(): f32 { return k; } x[i] = inner();", "function value"),
-    ("", "const xs: f32[] = [k, k]; x[i] = xs[0];", "`f` makes an array"),
-    ("", "x.push(1.0);", "`f` changes an array's length"),
-    ("", "const y = x; y[0] = 1.0;", "`f` keeps an array in a variable"),
-    ("", "const v = i > 0 ? x : x; v[0] = 1.0;", "chooses between arrays"),
-    ("", "const p = { a: k }; x[i] = p.a;", "`f` makes an object"),
-    ("class C { v: f32 = 1.0; }", "const c = new C(); x[i] = c.v;", "`f` makes an object"),
-    ("", "const t: [f32, u32] = [k, i]; x[i] = t[0];", "`f` makes a tuple"),
-    ("", "const half = 0.5; x[i] = half as f32;", "a `number` in `half`, which is an `f64`"),
-    ("", "x[i] = (k as f64) as f32;", "`f` uses an `f64`"),
-    ("", "const w: u64 = i as u64; n[i] = w as u32;", "a value of type `u64`"),
-    ("", "const w: u8 = i as u8; n[i] = w as u32;", "a value of type `u8`"),
-    ("", "n[i] = (x.length - 1) as u32;", "an array's `length`, a `number`"),
-    ("let count: u32 = 0;", "n[i] = count;", "reads `count`, a `let` of its module"),
-    ("const K = 0.5;", "x[i] = 1.0; const y = K; n[0] = 1;", "a `number` in `y`"),
-    ("function late(): f32 { return 1.0; } const L: f32 = late();", "x[i] = L;", "whose value isn't written out"),
-    ("", "while (true) { x[i] = 1.0; }", "a loop without an end"),
-    ("", "switch (i) { case 0: x[i] = 1.0; case 1: x[i] = 2.0; }", "a `case` that runs on into the next"),
-    ("", "switch (k) { case 1.0: x[i] = 1.0; break; }", "something other than an `i32` or `u32`"),
-    ("", "a: for (let p: u32 = 0; p < 3; p++) { for (let q: u32 = 0; q < 3; q++) { if (q > p) { break a; } x[q] = 1.0; } }", "leaves an outer loop"),
-    ("", "a: for (let p: u32 = 0; p < 3; p++) { for (let q: u32 = 0; q < 3; q++) { if (q > p) { continue a; } x[q] = 1.0; } }", "goes on with an outer loop"),
-    ("", "n[i] = i / 0;", "divides a whole number by zero"),
-    ("const Z: u32 = 0;", "n[i] %= Z;", "divides a whole number by zero"),
-    ("", "x[i] = 1.0 / 0.0;", "this is infinite"),
-    ("const T: readonly u32[] = [1, 2];", "n[i] = T[2];", "index 2 is outside `T`, which has 2 elements"),
-    ("const T: readonly u32[] = [];", "n[i] = T[i];", "reads `T`, an empty array"),
-];
-
-#[test]
-fn what_no_graphics_card_can_is_an_error() {
-    let marked = "= note: `f` is marked `@gpu`";
-    let mut wrong = vec![];
-    for (before, body, want) in REFUSED {
-        let got = std::panic::catch_unwind(|| err_in(before, body));
-        let got = got.unwrap_or_else(|_| "no error".into());
-        if !(got.contains(want) && got.contains(marked)) {
-            wrong.push(format!("`{body}` should say {want:?}:\n{got}"));
-        }
-    }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]

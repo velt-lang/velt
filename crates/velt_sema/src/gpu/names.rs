@@ -77,28 +77,32 @@ pub(crate) fn name_all(
     let consts = (0..program.consts.len()).map(|c| Item::Const(ir::ConstId(c)));
     let funcs = (0..program.funcs.len()).map(|f| Item::Func(FuncId(f)));
     let items: Vec<Item> = consts.chain(funcs).collect();
-    let texts: FxHashMap<Item, String> = (items.iter())
-        .map(|&i| (i, print(program, target, i, &plain).text))
-        .collect();
-    let whole = |i: Item| -> String { used(program, i).iter().map(|u| &texts[u][..]).collect() };
-    let described: Vec<(Item, String, String)> = (items.iter())
+    let mut hashes = Hashes::default();
+    for &i in &items {
+        hashes.add(program, target, i, &plain);
+    }
+    let described: Vec<(Item, String, u64)> = (items.iter())
         .map(|&i| {
-            let mut all = whole(i);
+            let (own, root) = hashes.done[&i];
             // A helper's copy names the marked function's buffers.
-            if let Some((f, _)) = buffer_root(program, i).and_then(|r| roots.get(&r)) {
-                all.push_str(&whole(Item::Func(*f)));
-            }
-            (i, plain.item(i), all)
+            let root = root
+                .and_then(|r| roots.get(&r))
+                .map(|(f, _)| Item::Func(*f));
+            let h = match root.and_then(|r| hashes.done.get(&r)) {
+                Some((of, _)) => hash(&of.to_le_bytes(), own),
+                None => own,
+            };
+            (i, plain.item(i), h)
         })
         .collect();
     let mut len = TAG_LEN;
     loop {
-        let mut texts: FxHashMap<String, &str> = FxHashMap::default();
+        let mut hashes: FxHashMap<String, u64> = FxHashMap::default();
         let mut items = FxHashMap::default();
         let mut meet = false;
-        for (i, name, all) in &described {
-            let tagged = format!("{name}_{}", tag(all, len));
-            meet |= *texts.entry(tagged.clone()).or_insert(all) != all.as_str();
+        for (i, name, h) in &described {
+            let tagged = format!("{name}_{}", tag(*h, len));
+            meet |= *hashes.entry(tagged.clone()).or_insert(*h) != *h;
             items.insert(*i, tagged);
         }
         if !meet || len >= 2 * TAG_LEN {
@@ -108,15 +112,46 @@ pub(crate) fn name_all(
     }
 }
 
-/// `len` letters and digits that stand for `text`.
-fn tag(text: &str, len: usize) -> String {
+/// Of each item, a hash of its text without tags and of all it uses, and the marked function whose
+/// buffers it or something it uses names.
+#[derive(Default)]
+struct Hashes {
+    done: FxHashMap<Item, (u64, Option<DefId>)>,
+}
+
+impl Hashes {
+    /// Adds `i`, after all it uses: a function is checked, and so numbered, after those it calls.
+    fn add(&mut self, program: &Program, target: &dyn Target, i: Item, plain: &Plain) {
+        let text = print(program, target, i, plain).text;
+        let mut h = hash(text.as_bytes(), FNV_START);
+        let mut root = None;
+        if let Item::Func(f) = i {
+            let uses = uses(&program.funcs[f.0]);
+            root = uses.buffer.map(|b| b.root);
+            for u in uses.items {
+                if let Some((of, r)) = self.done.get(&u) {
+                    h = hash(&of.to_le_bytes(), h);
+                    root = root.or(*r);
+                }
+            }
+        }
+        self.done.insert(i, (h, root));
+    }
+}
+
+const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// FNV-1a of `bytes`, going on from `h`.
+fn hash(bytes: &[u8], h: u64) -> u64 {
+    (bytes.iter()).fold(h, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// `len` letters and digits that stand for `h`.
+fn tag(h: u64, len: usize) -> String {
     const DIGITS: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
-    // FNV-1a, with its bits mixed so that each digit depends on all of the text.
-    let mut h = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    });
-    h = (h ^ (h >> 32)).wrapping_mul(0xd6e8_feb8_6659_fd93);
-    h ^= h >> 32;
+    // Mixed, so that each digit depends on all of it.
+    let h = (h ^ (h >> 32)).wrapping_mul(0xd6e8_feb8_6659_fd93);
+    let h = h ^ (h >> 32);
     (0..len)
         .map(|k| char::from(DIGITS[(h >> (5 * k)) as usize & 31]))
         .collect()
@@ -161,14 +196,6 @@ pub(crate) fn written(program: &Program, i: Item) -> FxHashSet<Buffer> {
         })
         .flatten()
         .collect()
-}
-
-/// The marked function whose buffers `i` names, or a function it uses.
-fn buffer_root(program: &Program, i: Item) -> Option<DefId> {
-    (used(program, i).into_iter()).find_map(|u| match u {
-        Item::Func(f) => uses(&program.funcs[f.0]).buffer.map(|b| b.root),
-        Item::Const(_) => None,
-    })
 }
 
 #[derive(Default)]
@@ -264,7 +291,7 @@ pub(crate) fn param_symbol(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{tag, word};
+    use super::{hash, tag, word, FNV_START};
 
     #[test]
     fn a_name_is_one_everywhere() {
@@ -278,8 +305,9 @@ mod tests {
 
     #[test]
     fn a_tag_stands_for_its_text() {
-        assert_eq!(tag("a", 6), tag("a", 6));
-        assert_ne!(tag("a", 6), tag("b", 6));
-        assert_eq!(tag("a", 6).len(), 6);
+        let of = |text: &str| tag(hash(text.as_bytes(), FNV_START), 6);
+        assert_eq!(of("a"), of("a"));
+        assert_ne!(of("a"), of("b"));
+        assert_eq!(of("a").len(), 6);
     }
 }
