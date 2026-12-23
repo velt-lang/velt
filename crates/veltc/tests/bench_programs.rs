@@ -343,6 +343,41 @@ fn check_std_reaches_internal_files() {
     );
 }
 
+/// `velt check --std` compares the variants of std's own conditional imports; a program's check,
+/// which can't change them, does not.
+#[test]
+fn check_std_compares_std_s_variants() {
+    let root = &root();
+    let tmp = tempfile::tempdir().unwrap();
+    let std = tmp.path().join("std");
+    copy_dir(&root.join("std"), &std);
+    // The variants for the operating systems and the one for JS hosts, which no build here
+    // selects, disagree on `added`.
+    let js = std.join("lang/random/os_js.velt");
+    let mut src = std::fs::read_to_string(&js).unwrap();
+    src.push_str("\n/** Only here. */\nexport function added(): i64 {\n  return 1;\n}\n");
+    std::fs::write(&js, src).unwrap();
+    std::fs::write(
+        tmp.path().join("main.velt"),
+        "console.log(Math.random() < 1);\n",
+    )
+    .unwrap();
+    let check = |what: &str| {
+        let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(["check", what])
+            .current_dir(tmp.path())
+            .env("VELT_STD", &std)
+            .output()
+            .expect("run velt check");
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        (out.status.success(), said)
+    };
+    let (ok, said) = check("--std");
+    assert!(!ok && said.contains("`#os-random`: `added`"), "{said}");
+    let (ok, said) = check("main.velt");
+    assert!(ok, "{said}");
+}
+
 fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in std::fs::read_dir(from).unwrap().flatten() {
