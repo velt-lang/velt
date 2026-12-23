@@ -200,7 +200,7 @@ impl FnLower<'_, '_> {
     /// The `any` table of the `Proxy` class.
     pub(super) fn proxy_table(&mut self) -> Operand {
         let pty = self.cx.proxy_class_ty();
-        let imp = self.cx.hir.any_impl.unwrap_or(0);
+        let imp = self.cx.hir.any_impl().unwrap_or(0);
         self.vtable_addr(super::glue::VtableKey::Impl(imp, pty))
     }
 

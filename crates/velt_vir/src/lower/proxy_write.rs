@@ -200,18 +200,11 @@ impl FnLower<'_, '_> {
             |lw| {
                 let fp = lw.proxy_hot_place(ptr, bty, index);
                 let v = Operand::Copy(Place::local(val));
-                // `delete s.f`: the field's presence flag cleared, as `store_assigned_absent`
-                // clears it where the value is no proxy's.
-                let flag = match absent {
-                    true => lw.presence_place(place, &fp),
-                    false => None,
-                };
+                // `delete s.f`, as `store_assigned_absent` does it where the value is no proxy's.
+                let gone = absent.then(|| fp.clone());
                 lw.proxy_hot_store(place, fp, (bty, index), v, drops);
-                if let Some(fp) = flag {
-                    lw.assign(
-                        fp,
-                        Rvalue::Use(Operand::Const(crate::vir::Const::Bool(false), Ty::Bool)),
-                    );
+                if let Some(fp) = gone {
+                    lw.field_deleted(place, &fp);
                 }
             },
         );

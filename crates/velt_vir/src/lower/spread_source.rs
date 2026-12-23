@@ -429,7 +429,7 @@ impl FnLower<'_, '_> {
 
     /// An absent optional field of type `fty`, into `val`.
     fn absent_into(&mut self, fty: TyId, val: &Place) {
-        let none = match self.cx.hir.any_impl.filter(|_| self.cx.is_dynamic(fty)) {
+        let none = match self.cx.hir.any_impl().filter(|_| self.cx.is_dynamic(fty)) {
             Some(imp) => self.dynamic_undefined_moved(imp, fty),
             None => self.none_value(fty),
         };
