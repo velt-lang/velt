@@ -110,6 +110,7 @@ mod narrow_generic;
 mod narrow_join;
 mod nested_pattern;
 mod object_rest;
+mod once_errors;
 mod param_patterns;
 mod pattern;
 mod pattern_defaults;
@@ -157,12 +158,13 @@ use crate::resolve::TyEnv;
 pub(crate) use added_bodies::check_added;
 pub(crate) use defaults::param_defaults;
 pub(crate) use driver::{
-    check_bodies, ensure_body, ensure_global, field_defaults, finish_bodies,
-    holds_promise_by_value, printable, promise_in_state,
+    check_bodies, ensure_body, ensure_global, finish_bodies, holds_promise_by_value, printable,
+    promise_in_state,
 };
 pub(crate) use expr::REPORTED;
 pub(crate) use frame::Frame;
 pub(crate) use generated_bodies::check_generated;
+pub(crate) use once_errors::field_defaults;
 pub(crate) use pattern_defaults::UNDEFINED_OR;
 
 /// What the consumer of an expression's value does with it (only matters for non-Copy types).
