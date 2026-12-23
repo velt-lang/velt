@@ -67,7 +67,7 @@ impl FnLower<'_, '_> {
         else {
             return;
         };
-        let Some(unknown) = self.cx.hir.unknown else {
+        let Some(unknown) = self.cx.hir.unknown() else {
             return;
         };
         self.cx.note_rest_unwrap();
