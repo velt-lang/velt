@@ -27,7 +27,7 @@ export struct GpuCode<F> {
   loop: GpuLoop | null;
   /** What it returns, `null` for `void`. */
   result: GpuType | null;
-  /** The constants and helpers it uses, and last the function itself. */
+  /** The structs, constants and helpers it uses, and last the function itself. */
   items: GpuItem[];
 
   /** The function, to be called on the processor. */
