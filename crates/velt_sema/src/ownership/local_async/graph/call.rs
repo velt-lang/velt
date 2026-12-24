@@ -41,7 +41,7 @@ impl Walk<'_, '_> {
                 if direct {
                     let n = self.ret_node(*g);
                     self.connect(n, to);
-                    self.std_result(e, *g, args, to);
+                    self.std_result(e, (*g, targs), args, to);
                 } else {
                     self.unknown(e, to);
                 }
@@ -71,6 +71,7 @@ impl Walk<'_, '_> {
                     args: nodes,
                     span: e.span,
                     library: self.library,
+                    owner: self.d,
                     only: cell.then_some(self.d),
                 });
                 if let To::Node(m, _) = to {

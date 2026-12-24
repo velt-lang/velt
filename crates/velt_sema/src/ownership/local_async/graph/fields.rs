@@ -10,10 +10,12 @@
 use crate::defs::DefInfo;
 use velt_common::Span;
 
-use crate::hir::{AdtKind, Callee, DefId, Expr, ExprKind as E, Intrinsic, Lit, LocalId, TyKind};
+use crate::hir::{
+    AdtKind, Callee, DefId, Expr, ExprKind as E, Intrinsic, Lit, LocalId, TyId, TyKind,
+};
 
 use super::super::module_installs::initializer;
-use super::super::{containers, types, unknown_callees};
+use super::super::{containers, from_std, types, unknown_callees};
 use super::{Graph, Node, To, UntypedCall, Walk, STORE, STORED};
 
 /// A store in a member of an `any`, `x.key = v`.
@@ -274,14 +276,41 @@ impl Walk<'_, '_> {
             && (info.name.ends_with("::anyAdd") || !args.iter().any(carries))
     }
 
-    /// The result of the call `e` of `f`, a function of std the graph follows into, goes to `to`.
-    pub(super) fn std_result(&mut self, e: &Expr, f: DefId, args: &[Expr], to: To) {
+    /// Where the values of a dynamic type come from that the call `e` of std's `f` gives to `to`.
+    fn std_gives(&mut self, e: &Expr, f: DefId, targs: &[TyId], args: &[Expr], to: To) {
+        let To::Node(m, _) = to else {
+            return;
+        };
+        let gives = from_std::gives(self.cx, f, targs, args);
+        for c in gives.returned {
+            let r = self.ret_node(c);
+            self.g.srcs[m].push((r, None));
+        }
+        // An element of a container is what was put in it.
+        if gives.other && !containers::reads_element(self.cx, e) {
+            self.g.std_given.insert(m);
+        }
+    }
+
+    /// The result of the call `e` of `f`, a function of std the graph follows into, with the type
+    /// arguments `targs`, goes to `to`.
+    pub(super) fn std_result(
+        &mut self,
+        e: &Expr,
+        (f, targs): (DefId, &[TyId]),
+        args: &[Expr],
+        to: To,
+    ) {
         let Some(info) = self.cx.try_fn(f) else {
             return;
         };
         let (ret, std) = (info.ret, self.cx.scopes[info.module].is_std);
         if !std {
             return;
+        }
+        if !self.std {
+            from_std::filled_fields(self.cx, f, e.ty, &mut self.g.std_fields);
+            self.std_gives(e, f, targs, args, to);
         }
         if let To::Node(m, _) = to {
             if !self.plain_call(f, args) && types::carries_fn(self.cx, e.ty) {

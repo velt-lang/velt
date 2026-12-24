@@ -53,6 +53,7 @@ mod changes;
 mod containers;
 mod dyn_fields;
 mod fed;
+mod from_std;
 mod generic_closures;
 mod gives;
 mod graph;
@@ -541,6 +542,8 @@ struct Propagation {
     sent: Vec<(usize, Why)>,
     /// Crossing nodes that get an element of a container (`Graph::reads`).
     reads: Vec<(usize, Why)>,
+    /// The arguments std passes to crossing parameters, by both nodes (`from_std`).
+    passed: rustc_hash::FxHashSet<(usize, usize)>,
 }
 
 impl Propagation {
@@ -577,6 +580,7 @@ impl Propagation {
             containers: None,
             sent: vec![],
             reads: vec![],
+            passed: Default::default(),
         }
     }
 

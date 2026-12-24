@@ -1,0 +1,12 @@
+any_of_std_sent.velt:17:42: error: this closure modifies captured `t`, so it must stay on the task that created it
+any_of_std_sent.velt:9:10: but it is made a dynamic value (`any`), and a value of a dynamic type is passed here to a function that runs it on other threads
+any_of_std_sent.velt:17:18: made a dynamic value here
+any_of_std_sent.velt:23:42: error: this closure modifies captured `t`, so it must stay on the task that created it
+any_of_std_sent.velt:9:10: but it is made a dynamic value (`any`), and a value of a dynamic type is passed here to a function that runs it on other threads
+any_of_std_sent.velt:23:18: made a dynamic value here
+any_of_std_sent.velt:33:42: error: this closure modifies captured `t`, so it must stay on the task that created it
+any_of_std_sent.velt:9:10: but it is made a dynamic value (`any`), and a value of a dynamic type is passed here to a function that runs it on other threads
+any_of_std_sent.velt:33:18: made a dynamic value here
+any_of_std_sent.velt:39:42: error: this closure modifies captured `t`, so it must stay on the task that created it
+any_of_std_sent.velt:9:10: but it is made a dynamic value (`any`), and a value of a dynamic type is passed here to a function that runs it on other threads
+any_of_std_sent.velt:39:18: made a dynamic value here
