@@ -720,7 +720,7 @@ impl Cx<'_> {
     /// `AnyNumeric`), built last ([`Cx::build_iface_glues`]).
     pub(super) fn late_glue(&mut self, g: Glue, ty: TyId) -> vir::FuncId {
         let id = self.find_late_glue(g, ty);
-        super::record::asked("callee", || super::record::Said::Func(id), || ().say());
+        super::record::called(id);
         id
     }
 
