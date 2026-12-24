@@ -174,6 +174,9 @@ pub(super) struct Boxing {
     /// program, which compiles as before.
     pub(super) weak_object: Known<bool>,
     pub(super) dyn_types: Set<TyId>,
+    /// The function types values held as `any` have, of those a closure calling one of them looks
+    /// for (any_same_fn.rs). Empty in a program where none is held.
+    pub(super) direct_fns: Set<TyId>,
     /// In a program with weak references: the closures of the program by the key of the
     /// function type they were made at, whose environments the trace glue looks into
     /// (glue/trace_env.rs). Empty in every other program.
@@ -465,6 +468,8 @@ pub(super) struct Facts {
     pub(super) weak_object: Note,
     /// Concrete types an `any` table was built for: the types dynamic values hold.
     pub(super) dyn_types: Notes<TyId>,
+    /// The function types looked for in values held as `any` (`Boxing::direct_fns`).
+    fns_asked: Notes<TyId>,
     /// Concrete types converted to `object` straight from a typed value.
     pub(super) object_types: Notes<TyId>,
     /// An `any`, `unknown` or interface value is converted to `object`: it may hold any type
@@ -564,6 +569,7 @@ impl Cx<'_> {
             .extend(self.facts.dyn_to_any.iter().copied());
         self.close_dyn_to_any(&mut next);
         self.close_class_instances(&mut next);
+        self.close_direct_fns(&mut next);
         let dyns = self.facts.identity.iter().copied();
         let dyns: Vec<TyId> = dyns
             .filter(|t| matches!(self.kind(*t), TyKind::Dyn(..)))
