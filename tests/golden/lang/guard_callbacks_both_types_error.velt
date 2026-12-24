@@ -1,0 +1,16 @@
+// What a type guard makes of a `filter` used as the narrowed type and as the elements' own: one
+// array isn't both, so the error is that of the elements' own type.
+type Doc = { kind: "doc"; size: number };
+type Dir = { kind: "dir"; count: number };
+type Entry = Doc | Dir;
+
+function count(es: Entry[]): number {
+  return es.length;
+}
+
+function both(es: Entry[]): number {
+  const docs = es.filter((e) => e.kind === "doc");
+  return docs[0]!.size + count(docs);
+}
+
+console.log(both([{ kind: "doc", size: 1 }]));

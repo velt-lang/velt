@@ -62,14 +62,15 @@ impl FnLower<'_, '_> {
                 Operand::Const(Const::Bool(false), Ty::Bool)
             }
             None => {
-                let imp = self.cx.hir.any_impl.unwrap_or(0);
+                let imp = self.cx.hir.any_impl().unwrap_or(0);
                 let want = self.vtable_addr(VtableKey::Impl(imp, ty));
                 let own = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));
                 let subs = self.generic_base_subclasses(ty);
-                if subs.is_empty() {
+                let insts = self.held_instances(ty);
+                if subs.is_empty() && insts.is_empty() {
                     return own;
                 }
-                self.or_subclass_instance(p, from, own, &subs)
+                self.or_subclass_instance(p, from, own, (&subs, &insts))
             }
         }
     }
@@ -90,7 +91,7 @@ impl FnLower<'_, '_> {
         // of them is the same for every instantiation (`class G<U> extends Box<number>`), which
         // the class test then takes whatever its arguments. With its chain's classes before `ty`.
         let mut found: Vec<(DefId, Vec<DefId>)> = vec![];
-        for i in 0..self.cx.hir.defs.len() {
+        for i in 0..self.cx.hir.all_defs().len() {
             let d = DefId(i as u32);
             let hir::Def::Adt(a) = self.cx.hir.def(d) else {
                 continue;
@@ -125,13 +126,14 @@ impl FnLower<'_, '_> {
             .collect()
     }
 
-    /// `own`, or else whether the `any` at `p` holds an instance of one of the classes `subs`.
+    /// `own`, or else whether the `any` at `p` holds an instance of one of the classes `subs`, or
+    /// an object of one of the instantiations `insts` (any_subclass.rs `held_instances`).
     fn or_subclass_instance(
         &mut self,
         p: &Place,
         from: TyId,
         own: Operand,
-        subs: &[DefId],
+        (subs, insts): (&[DefId], &[TyId]),
     ) -> Operand {
         let desc = Operand::Copy(proj(p, Proj::Field(1)));
         let r = Place::local(self.temp(Ty::Bool));
@@ -146,6 +148,11 @@ impl FnLower<'_, '_> {
         self.switch_to(test_bb);
         for &s in subs {
             let t = self.instance_test(p, from, s);
+            let cur = Operand::Copy(r.clone());
+            self.assign(r.clone(), Rvalue::Binary(BinOp::BitOr, cur, t));
+        }
+        if !insts.is_empty() {
+            let t = self.instance_of_any(p, from, insts);
             let cur = Operand::Copy(r.clone());
             self.assign(r.clone(), Rvalue::Binary(BinOp::BitOr, cur, t));
         }

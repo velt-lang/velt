@@ -580,11 +580,12 @@ impl FnCx<'_, '_> {
     /// Is `xs.join(sep)` of an `xs` of type `t` [`Self::dynamic_list_join`]'s?
     pub(crate) fn joins_dynamic(&mut self, t: TyId) -> bool {
         matches!(self.cx.ty.kind(t), TyKind::Array(_))
-            && self.holds_dynamic_elems(t)
             && self.writes_dynamic_text()
+            && (self.holds_dynamic_elems(t) || self.iface_text(t))
     }
 
-    /// `xs.join(sep)` of an array holding `any`, `unknown` or `object` values (`joins_dynamic`):
+    /// `xs.join(sep)` of an array holding `any`, `unknown` or `object` values or interface values
+    /// (whose class writes them: `iface_text`), as `joins_dynamic` says:
     /// the hook `anyJoin(xs, sep)`, which writes each element as `String(x)` writes it.
     pub(crate) fn dynamic_list_join(
         &mut self,

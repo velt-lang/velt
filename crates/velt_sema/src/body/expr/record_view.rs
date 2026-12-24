@@ -90,6 +90,9 @@ impl FnCx<'_, '_> {
         let Some(view) = hint.filter(|t| self.cx.record_view(*t).is_some()) else {
             return self.record_literal(d, k, v, props, span);
         };
+        // Members whose type the call still infers (`value({ v: "s" })` for an `O<T>`): what the
+        // literal gives them.
+        let mut given: Vec<(String, TyId)> = vec![];
         let pre = props
             .iter()
             .map(|p| {
@@ -102,6 +105,11 @@ impl FnCx<'_, '_> {
                     return None;
                 }
                 let m = self.cx.record_view_member(view, &name.name)?;
+                if self.cx.ty.has_error(m) {
+                    let h = self.prop_value(name, value, Some(m), true);
+                    given.push((name.name.clone(), self.cx.widened(h.ty)));
+                    return Some(self.coerce(h, v));
+                }
                 let h = self.prop_value(name, value, Some(m), true);
                 let errors = self.cx.diags.len();
                 let h = self.coerce(h, m);
@@ -113,7 +121,31 @@ impl FnCx<'_, '_> {
             })
             .collect();
         self.record_view_missing(view, props, span);
-        self.record_literal_with(d, k, v, props, pre, span)
+        let mut h = self.record_literal_with(d, k, v, props, pre, span);
+        if !given.is_empty() {
+            h.ty = self.view_given(view, &given, span).unwrap_or(h.ty);
+        }
+        h
+    }
+
+    /// Record view `view` with the types a literal `given` its members, from which a call infers
+    /// the type parameters of the ones not known yet.
+    fn view_given(&mut self, view: TyId, given: &[(String, TyId)], span: Span) -> Option<TyId> {
+        let (base, tag) = self.cx.record_view(view)?;
+        let hir::TyKind::Adt(d, args) = self.cx.ty.kind(tag).clone() else {
+            return None;
+        };
+        let mut fields: Vec<crate::anon::ShapeField> =
+            (self.cx.adt(d)?.fields.iter().map(crate::anon::shape_field)).collect();
+        for f in &mut fields {
+            let known = given.iter().find(|(n, _)| *n == f.name);
+            f.ty = match known {
+                Some((_, t)) => *t,
+                None => self.cx.subst(f.ty, &args),
+            };
+        }
+        let tag = self.cx.anon_type_with(&fields, self.module);
+        Some(self.cx.record_view_type(base, tag, self.module, span))
     }
 
     /// Reports each required named member of record view `view` that literal `props` leaves
