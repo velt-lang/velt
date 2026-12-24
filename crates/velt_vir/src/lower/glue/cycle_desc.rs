@@ -50,7 +50,7 @@ impl FnLower<'_, '_> {
     }
 
     /// In `main`, before any object is released: the program's descriptor table given to std
-    /// (`cycleTableSet(at, n)`), its count read from the table's first word, which is filled in
+    /// (`cycleTableSet(at, n, slots)`), its count read from the table's first word, which is filled in
     /// once every function is built (`Cx::cycle_table_fill`). Only in a program with a
     /// cycle-capable class.
     pub(in crate::lower) fn register_cycle_table(&mut self) {
@@ -68,11 +68,14 @@ impl FnLower<'_, '_> {
             vir::Ty::U64,
             Rvalue::Binary(BinOp::Add, t, cint(8, vir::Ty::U64)),
         );
+        let slots = static_addr(self.cx.cycle_slots_word());
+        let slots = self.as_usize(slots);
         hooks::cycle_table_set(
             self,
             Construct::Cycles,
             ty::USize::arg(at),
             ty::USize::arg(n),
+            ty::USize::arg(slots),
         )
         .emit(self);
     }
@@ -222,6 +225,25 @@ impl super::super::Cx<'_> {
             }
         }
         false
+    }
+
+    /// The writable word std keeps the address of the tracked objects' slots in (std's
+    /// cycles_slots.velt), which `untrack` finds an object's slot by. Made on first use, memoized
+    /// under a key no content has (alignment 0).
+    pub(in crate::lower) fn cycle_slots_word(&mut self) -> StaticId {
+        let key = (b"cycle slots".to_vec(), 0);
+        if let Some(&id) = self.static_map.get(&key) {
+            return id;
+        }
+        let id = StaticId(self.statics.len() as u32);
+        self.statics.push(StaticData {
+            bytes: vec![0; 8],
+            align: 8,
+            mutable: Some(crate::tls::stable_id("velt.lower.cycle_slots")),
+            ..Default::default()
+        });
+        self.static_map.insert(key, id);
+        id
     }
 
     /// The program's table for `cycleTableSet` (made once, by `main`, `entry.rs`): a count word,
