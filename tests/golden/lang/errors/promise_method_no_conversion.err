@@ -1,0 +1,5 @@
+promise_method_no_conversion.velt:36:9: error: method `a` does not have the same signature as the base class method it overrides
+promise_method_no_conversion.velt:39:18: error: method `n` does not have the same signature as the base class method it overrides
+promise_method_no_conversion.velt:17:9: error: method `a` has a different signature than required by `I`
+promise_method_no_conversion.velt:20:9: error: method `b` has a different signature than required by `I`
+promise_method_no_conversion.velt:23:9: error: method `c` has a different signature than required by `I`

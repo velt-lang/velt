@@ -57,6 +57,14 @@ async function reads(req: HttpRequest, ended: Channel<string>): Promise<number> 
   }
 }
 
+async function collects(req: HttpRequest, ended: Channel<string>): Promise<u8[]> {
+  try {
+    return await req.body();
+  } finally {
+    ended.trySend("read");
+  }
+}
+
 // What it caught, thrown again as an `unknown`: still that error.
 async function again(s: HttpStream, ended: Channel<string>): Promise<void> {
   try {
@@ -72,7 +80,10 @@ async function again(s: HttpStream, ended: Channel<string>): Promise<void> {
 
 // The handler waits for the end of the task without awaiting it, so that the stream stays open.
 async function server(ended: Channel<string>): Promise<HttpServer> {
-  return await serveHttp({ port: 0 }, async (req: HttpRequest, res: HttpResponse) => {
+  return await serveHttp({ port: 0, maxBodySize: 1000 }, async (
+    req: HttpRequest,
+    res: HttpResponse,
+  ) => {
     const signal = res.signal();
     switch (req.path()) {
       case "/stream":
@@ -97,6 +108,17 @@ async function server(ended: Channel<string>): Promise<HttpServer> {
       case "/kept/upload":
         void reads(req, ended);
         break;
+      case "/large":
+        spawn(collects(req, ended));
+        res.send("read elsewhere");
+        return;
+      case "/kept/large":
+        void collects(req, ended);
+        res.send("read elsewhere");
+        return;
+      case "/awaited":
+        res.json(`${(await req.body()).length}`);
+        return;
       default:
         res.send("still here");
         return;
@@ -147,6 +169,51 @@ describe("a response written by a spawned task whose client leaves", () => {
         expect(await timeout(ended.receive(), LIMIT)).toBe("read");
       }
     }
+    expect(await (await fetch(`http://127.0.0.1:${s.port}/`)).text()).toBe("still here");
+    await s.shutdown();
+    ended.close();
+  });
+
+  it("ends a task that reads what is no body, or too much of one", async () => {
+    const ended = channel<string>(8);
+    const s = await server(ended);
+    const chunked = "transfer-encoding: chunked\r\n\r\n";
+    // How it is sent, and what a handler that awaits it answers.
+    const bad: [string, string][] = [
+      [`${chunked}zz\r\n`, "400"],
+      [`${chunked}1\r\nabc\r\n`, "400"],
+      [`${chunked}0\r\nno field\r\n\r\n`, "400"],
+      [`${chunked}1${";x=y".repeat(300)}\r\n`.repeat(30), "400"],
+      ["content-length: 1001\r\n\r\nabc", "413"],
+      [`${chunked}400\r\n${"x".repeat(1024)}\r\n0\r\n\r\n`, "413"],
+    ];
+    for (const [sent, status] of bad) {
+      for (const path of ["/upload", "/kept/upload", "/large", "/kept/large", "/awaited"]) {
+        if (path.endsWith("/upload") && status == "413") {
+          continue;
+        }
+        const c = await connect(`127.0.0.1:${s.port}`);
+        await c.write(`POST ${path} HTTP/1.1\r\nhost: x\r\n${sent}`);
+        if (path == "/awaited") {
+          const answer = Buffer.from(await timeout(c.read(), LIMIT)).toString();
+          expect(answer.slice(0, 13)).toBe(`HTTP/1.1 ${status} `);
+        } else {
+          expect(await timeout(ended.receive(), LIMIT)).toBe("read");
+        }
+        c.close();
+      }
+    }
+    // Over HTTP/2.
+    for (const path of ["/kept/large", "/awaited"]) {
+      const c = await Client.open(s.port);
+      c.headers(1, [":method", "POST", ":scheme", "http", ":path", path, ":authority", "x"], false);
+      c.frame(0, 1, 1, new Array<u8>(1001).fill(120));
+      await c.flush();
+      const head = await timeout(c.until((f) => f.type == 1), LIMIT);
+      expect(head.includes(path == "/awaited" ? ":status=413" : ":status=200")).toBe(true);
+      c.close();
+    }
+    expect(await timeout(ended.receive(), LIMIT)).toBe("read");
     expect(await (await fetch(`http://127.0.0.1:${s.port}/`)).text()).toBe("still here");
     await s.shutdown();
     ended.close();
