@@ -20,7 +20,7 @@ import {
   restTaken,
   spreadAny,
 } from "velt/lang/hooks/any_object";
-import { deleteOrThrow } from "velt/lang/hooks/proxy_delete";
+import { deleteOrThrow, proxySetRefused } from "velt/lang/hooks/proxy_delete";
 import { arrayIndex } from "velt/lang/hooks/record";
 import { noteStdUse } from "velt/lang/intrinsics";
 import {
@@ -193,7 +193,7 @@ export function anySetKeyOrThrow(o: any, k: any, v: any): void {
     const key = k as string;
     const recv: any = o;
     if (!o[PROXY_SET](key, v, recv)) {
-      throw new TypeError(`'set' on proxy: trap returned falsish for property '${key}'`);
+      throw new TypeError(proxySetRefused(o, k));
     }
     return;
   }
@@ -224,7 +224,7 @@ export function anySetSym(o: any, name: string, key: symbol, v: any): void {
   const recv: any = o;
   if (o instanceof Proxy) {
     if (!o[PROXY_SET](key, v, recv)) {
-      panic(`TypeError: 'set' on proxy: trap returned falsish for property '${String(key)}'`);
+      panic(`TypeError: ${proxySetRefused(o, key)}`);
     }
     return;
   }
@@ -243,7 +243,7 @@ export function anySetSymOrThrow(o: any, name: string, key: symbol, v: any): voi
   const recv: any = o;
   if (o instanceof Proxy) {
     if (!o[PROXY_SET](key, v, recv)) {
-      throw new TypeError(`'set' on proxy: trap returned falsish for property '${String(key)}'`);
+      throw new TypeError(proxySetRefused(o, key));
     }
     return;
   }
