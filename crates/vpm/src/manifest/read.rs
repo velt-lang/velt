@@ -315,6 +315,7 @@ impl Reader<'_> {
         let mut manifest = Manifest {
             c_targets: Vec::new(),
             registry: None,
+            registries: BTreeMap::new(),
             package: Package {
                 name: String::new(),
                 version: String::new(),
@@ -382,6 +383,7 @@ impl Reader<'_> {
                         manifest.registry = Some(s.to_string());
                     }
                 }
+                "registries" => manifest.registries = self.registries(v),
                 "dependencies" => manifest.dependencies = self.dependencies(v),
                 "paths" => manifest.paths = self.paths(v),
                 "imports" => manifest.imports = self.imports(v, true),
@@ -513,6 +515,38 @@ impl Reader<'_> {
                 self.error(format!("alias `{}`: {why}", key.name), key.span.to(v.span));
             }
             out.insert(key.name.clone(), target.to_string());
+        }
+        out
+    }
+
+    /// `registries: { acme: "https://…" }`: the registry of each root's packages.
+    fn registries(&mut self, value: &Value) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        for (key, v) in self.object(value, "`registries`").unwrap_or_default() {
+            if !super::is_root(&key.name) {
+                self.error(
+                    format!(
+                        "registries `{}`: the key must be a root, the first segment of packages' names (`acme` of `acme/auth`)",
+                        key.name
+                    ),
+                    key.span,
+                );
+            }
+            let spelled = |name: &str| name.replace('-', "_");
+            if let Some(other) = (out.keys()).find(|o: &&String| spelled(o) == spelled(&key.name)) {
+                self.error(
+                    format!(
+                        "registries `{}`: it is the same root as `{other}` (`-` and `_` count as the same)",
+                        key.name
+                    ),
+                    key.span,
+                );
+            }
+            let Some(url) = self.string(v, &key.name) else {
+                continue;
+            };
+            self.check(check_registry(url), v.span);
+            out.insert(key.name.clone(), url.to_string());
         }
         out
     }

@@ -1,5 +1,6 @@
 //! The checks after one that ended with errors, which read some expressions otherwise: array
-//! literals that keep their literal types (`super`), calls of type guards, and `f32`s beside numbers
+//! literals that keep their literal types (`super`), calls of type guards, defaults that callers
+//! leave out (`super::super::asked_defaults`), and `f32`s beside numbers
 //! (`body/number_reads.rs`). A program whose first check is clean is not checked again.
 //!
 //! Nothing that compiled when each `f32` beside a number kept its type may be refused, and what
@@ -70,7 +71,9 @@ impl Retries {
                     self.joined.retain(|s| !more.contains(s));
                     self.numbers.extend(more);
                     self.asked_numbers = self.numbers.clone();
-                    let asked = !self.asked.literals.is_empty() || !self.asked.guards.is_empty();
+                    let asked = !self.asked.literals.is_empty()
+                        || !self.asked.guards.is_empty()
+                        || !self.asked.left_out.is_empty();
                     if asked || !self.numbers.is_empty() {
                         return Some(("round: kept literals", self.kept(&[])));
                     }

@@ -105,8 +105,13 @@ impl Builder<'_, '_> {
         runs: Option<&str>,
     ) -> R<Option<Vec<VarId>>> {
         let f = &self.program.funcs[func.0];
-        let is_struct = |v: VarId| matches!(f.vars[v.0].ty, Ty::Struct(_));
-        let Some(found) = level::pixel_only(&self.program, func, is_struct) else {
+        let may_be_same = |v: VarId| {
+            matches!(
+                f.vars[v.0].ty,
+                Ty::Struct(_) | Ty::Bool | Ty::F32 | Ty::I32 | Ty::U32
+            )
+        };
+        let Some(found) = level::pixel_only(&self.program, func, may_be_same) else {
             return Ok(None);
         };
         let (read, msg, note) = match (runs, found.wrong) {
@@ -118,7 +123,7 @@ impl Builder<'_, '_> {
             (None, Some(read)) => (
                 read,
                 "this reads a texture with `sample` under a condition that may differ between two pixels: this can't run on the graphics card".into(),
-                "the graphics card takes the level from four pixels beside each other, which all have to come here: read the texture before the condition, or write `sampleLevel` with a level; a condition of constants and of structs the marked function takes is the same for every pixel",
+                "the graphics card takes the level from four pixels beside each other, which all have to come here: read the texture before the condition, or write `sampleLevel` with a level; a condition of constants and of the structs, numbers and `bool`s the marked function takes is the same for every pixel",
             ),
             (None, None) => return Ok(Some(found.uniform)),
         };

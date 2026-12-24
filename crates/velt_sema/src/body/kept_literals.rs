@@ -28,15 +28,18 @@ mod flow;
 #[path = "retries.rs"]
 pub(crate) mod retries;
 
+use super::asked_defaults::LeftOut;
 use super::asked_guards::{self, GuardCalls};
 
 /// What the next check of a program with errors assumes: the array literals that keep their
 /// literal types ([`KeptLiterals::narrowed`]), with none those `super::number_reads` reads
-/// otherwise, and the calls of type guards that narrow (`asked_guards`).
+/// otherwise, the calls of type guards that narrow (`asked_guards`), and the functions whose
+/// defaulted parameters callers may leave out (`asked_defaults`).
 #[derive(Clone, Default)]
 pub(crate) struct Kept {
     literals: Vec<(Span, Vec<LitValue>)>,
     guards: Vec<Span>,
+    left_out: Vec<Span>,
 }
 
 /// Array literals and literals, each with the literals its type has besides its own.
@@ -57,6 +60,8 @@ pub(crate) struct KeptLiterals {
     asked: Vec<Ask>,
     /// The calls of type guards (`asked_guards`).
     pub(crate) guards: GuardCalls,
+    /// The functions whose callers may leave out a parameter (`asked_defaults`).
+    pub(crate) left_out: LeftOut,
 }
 
 /// A mismatch that literal types would solve.
@@ -81,8 +86,8 @@ struct Wanted {
 }
 
 crate::units::codec::structs! {
-    Kept { literals, guards, }
-    KeptLiterals { narrowed, candidates, asked, guards, }
+    Kept { literals, guards, left_out, }
+    KeptLiterals { narrowed, candidates, asked, guards, left_out, }
     Ask { at, literals, inside, }
 }
 
@@ -227,9 +232,11 @@ impl KeptLiterals {
 fn asked(cx: &mut Ctx) -> (Kept, [Kept; 2]) {
     let k = std::mem::take(&mut cx.objects.kept_literals);
     let guards = asked_guards::chosen(cx, &k.guards);
+    let left_out = k.left_out.chosen();
     let [asked, tags, named] = literals(cx, &k).unwrap_or_default().map(|literals| Kept {
         literals,
         guards: guards.clone(),
+        left_out: left_out.clone(),
     });
     (asked, [tags, named])
 }
@@ -334,6 +341,7 @@ pub(crate) fn assume(cx: &mut Ctx, kept: &Kept) {
     cx.objects.kept_literals = KeptLiterals {
         narrowed: kept.literals.clone(),
         guards: GuardCalls::assuming(kept.guards.clone()),
+        left_out: LeftOut::assuming(kept.left_out.clone()),
         ..KeptLiterals::default()
     };
 }
