@@ -69,6 +69,13 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
             crate::visit_ref::block(&f.body.block, &mut v);
             true
         }
+        // An extern the executor serves: its definition is made after this walk
+        // (`finalize::build_defs`), so a program that clears a timer and has no async code would
+        // never load the executor (#6742).
+        (None, DefInfo::Fn(f)) if f.c.is_none() && serves(&f.name) => {
+            w.tasks = true;
+            true
+        }
         (None, DefInfo::Fn(_)) => false,
         (_, DefInfo::Global(g)) => {
             if g.state != crate::defs::BodyState::Done {
@@ -97,12 +104,16 @@ pub(super) fn walk_def(cx: &mut Ctx, d: DefId, w: &mut Walk) -> bool {
         }
         (Some(hir::Def::ExternFn(x)), _) => {
             // The runtime's declaration, not the executor's own `declare c` of the symbol.
-            let sched = velt_common::std_hooks::SCHED_EXTERNS.contains(&x.symbol.as_str());
-            w.tasks |= sched && x.c.is_none();
+            w.tasks |= x.c.is_none() && serves(&x.symbol);
             true
         }
         _ => true,
     }
+}
+
+/// Is `symbol` an extern of std's whose job the executor in Velt does?
+fn serves(symbol: &str) -> bool {
+    velt_common::std_hooks::SCHED_EXTERNS.contains(&symbol)
 }
 
 /// The walk of a function's body: every expression, but the `then` block of an
