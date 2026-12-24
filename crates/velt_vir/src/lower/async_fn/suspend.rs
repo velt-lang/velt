@@ -106,8 +106,13 @@ impl FnLower<'_, '_> {
         if let Some(v) = self.await_any_promise_cast(inner) {
             return v;
         }
-        let fut = self.take_promise(inner);
         let pty = self.sub(inner.ty);
+        if let Some(leaf) = self.awaited_leaf(inner, pty) {
+            self.raw_leaf = true;
+            let fut = self.take_promise(inner);
+            return self.await_heap(fut, leaf);
+        }
+        let fut = self.take_promise(inner);
         self.await_heap(fut, pty)
     }
 
@@ -442,6 +447,14 @@ impl FnLower<'_, '_> {
         true
     }
 
+    /// `check_result` of what an `await` gives.
+    pub(super) fn check_awaited(&mut self, res: vir::Local, ret: TyId, err: TyId) -> Operand {
+        self.awaited_error = true;
+        let v = self.check_result(res, ret, err);
+        self.awaited_error = false;
+        v
+    }
+
     /// Move the result out of a finished state (at `ptr + 0`); a `Result` from a throwing
     /// child is checked like a call result (error → handler or propagate).
     fn take_result(&mut self, ptr: Operand, ret: TyId, throws: Option<TyId>) -> Operand {
@@ -451,7 +464,7 @@ impl FnLower<'_, '_> {
                 let rty = self.cx.intern(TyKind::Result(ret, e));
                 let rv = self.cx.ty(rty);
                 let t = self.copy_to_temp(Operand::Copy(proj(&base, Proj::Deref(rv))), rv);
-                self.check_result(t, ret, e)
+                self.check_awaited(t, ret, e)
             }
             None => match self.cx.ty(ret) {
                 Ty::Unit => unit(),
@@ -575,7 +588,7 @@ impl FnLower<'_, '_> {
             }
         });
         match (res, err) {
-            (Some(r), Some(e)) => self.check_result(r, ty, e),
+            (Some(r), Some(e)) => self.check_awaited(r, ty, e),
             (Some(r), None) => self.owned_result(Some(r), ty),
             (None, _) => unit(),
         }
