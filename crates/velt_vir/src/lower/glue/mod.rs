@@ -675,7 +675,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             return;
         }
         let (s, d) = (self.addr(src), self.addr(dst));
-        match self.cx.kind(ty) {
+        // In an instance shared by shape, a placeholder is a string when its representative is
+        // (they share alike, shape/key.rs); anything else is copied by each type's own glue.
+        match self.cx.kind(self.cx.ph_rep(ty)) {
             TyKind::Str => self.str_clone_at(s, d),
             _ => {
                 let f = self.cx.func_direct(Work::Glue(Glue::Clone, ty), self.mode);

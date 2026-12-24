@@ -77,6 +77,28 @@ fn a_seed_carries_over_to_an_edited_version() {
     );
 }
 
+/// An array literal beside the array type it is given to: the checker makes a twin of `string[]`
+/// (`TyTable::twin`), which has the same name in a seed.
+const TWIN: &str = "function firsts(xs: string[]): string[] { return [xs[0]]; }
+function main() {
+  const a: string[] = [\"a\"];
+  const b = a;
+  const grow = () => { b.push(\"b\"); };
+  grow();
+  console.log(a.length, firsts(a).length);
+}
+";
+
+/// A seed's name counts the type itself, not its twin, which the first pass would find again.
+#[test]
+fn a_seed_names_a_type_and_not_its_twin() {
+    let (cold, seed, _) = lower(TWIN, None);
+    let (warm, again, warm_passes) = lower(TWIN, Some(&seed));
+    assert_eq!(warm_passes, 1, "the seed's types are the program's");
+    assert_eq!(again, seed);
+    assert!(warm == cold, "the same program with and without the seed");
+}
+
 /// [`V1`] after an edit that stops sharing `Node`: one binding, no closure.
 const V3: &str = "class Node { v: number = 0; next: Node | null = null; }
 function main() {
