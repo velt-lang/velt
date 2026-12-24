@@ -368,6 +368,33 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// A `WeakMap` or a `WeakSet` (`kind`): `WeakMap { <items unknown> }`, as Node, which can't
+    /// list what one holds; a subclass's own fields follow (`C [WeakMap] { <items unknown>,
+    /// a: 1 }`).
+    pub(super) fn format_weak(
+        &mut self,
+        buf: &Operand,
+        place: &Place,
+        ty: TyId,
+        kind: &str,
+        depth: &Operand,
+    ) {
+        let mut name = self.cx.type_name(ty);
+        if name != kind {
+            name = format!("{name} [{kind}]");
+        }
+        let shown = self.shown_fields(ty);
+        self.within_depth(buf, depth, &format!("[{name}]"), None, |lw, child| {
+            lw.push_text(buf, &format!("{name} {{ <items unknown>"));
+            for (index, n, t) in &shown {
+                lw.push_key(buf, ", ", n);
+                let fp = lw.field_place(place, ty, *index);
+                lw.format_nested(buf, &fp, *t, &child);
+            }
+            lw.push_text(buf, " }");
+        });
+    }
+
     /// An object that shows no fields: `text` (`Name {}`), or at `%o`'s depth within the limit,
     /// when its class has accessors (`AdtDef::accessors`), `Name { [f]: [Getter] }`. Past the
     /// limit it stays `text`: Node lists a prototype's accessors only within it, and prints an

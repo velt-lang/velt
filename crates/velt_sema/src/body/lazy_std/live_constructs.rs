@@ -355,11 +355,13 @@ pub(super) fn demand_gated(cx: &mut Ctx) -> bool {
 }
 
 /// Notes what the program's own code puts into an `any` (`into_any`, `(value, any)` types): a
-/// value of a type parameter makes an `any` able to hold anything ([`may_cycle`]).
+/// value of a type parameter makes an `any` able to hold anything, an array one that may hold
+/// itself ([`may_cycle`]).
 pub(super) fn note_program_dyn(cx: &mut Ctx, into_any: &[(TyId, TyId)]) {
     for &(t, _) in into_any {
         cx.ty.visit(t, &mut |k| {
-            cx.lazy.dyn_generic |= matches!(k, TyKind::Param(_))
+            cx.lazy.dyn_generic |= matches!(k, TyKind::Param(_));
+            cx.lazy.dyn_array |= matches!(k, TyKind::Array(_));
         });
     }
 }
@@ -417,7 +419,7 @@ fn may_cycle(cx: &mut Ctx) -> bool {
     }
     let seen = (
         (cx.lazy.live.adts.len(), cx.lazy.dyn_held.len()),
-        cx.lazy.dyn_generic,
+        (cx.lazy.dyn_generic, cx.lazy.dyn_array),
         (insts.values().map(|e| e.0.len()).sum(), cx.impls.len()),
     );
     if cx.lazy.cycle_seen != seen {
@@ -472,7 +474,7 @@ type Insts = rustc_hash::FxHashMap<DefId, (Vec<TyId>, bool)>;
 #[derive(Default)]
 struct CycleWalk {
     /// The types on the way from a live type, each with how many objects lowering tracks (class
-    /// and struct instances, `Map`s and `Set`s) come before it.
+    /// and struct instances, `Map`s, `Set`s and arrays) come before it.
     path: rustc_hash::FxHashMap<TyId, u32>,
     /// The types visited whose component isn't complete, with their positions in `stack`.
     at: rustc_hash::FxHashMap<TyId, usize>,
@@ -482,8 +484,7 @@ struct CycleWalk {
 }
 
 /// Does `t` (after `tracked` tracked objects on the way) reach a cycle with a tracked object on
-/// it? `None` if so. A cycle of arrays and `any`s alone is not tracked (lowering checks no array
-/// for one). Otherwise the lowest position in `CycleWalk::stack` the walk from `t` met.
+/// it? `None` if so. Otherwise the lowest position in `CycleWalk::stack` the walk from `t` met.
 fn reaches_back(
     cx: &mut Ctx,
     t: TyId,
@@ -537,10 +538,12 @@ fn same_head(cx: &Ctx, a: TyId, b: TyId) -> bool {
 }
 
 /// Does lowering track a value of type `t` for cycles (`format_once`): a class or struct
-/// instance, a `Map` or a `Set`?
+/// instance, a `Map`, a `Set` or an array? An array of `any`s only where the program puts one
+/// into an `any`: std's own code for `any` has some, which hold no cycle.
 fn is_tracked(cx: &Ctx, t: TyId) -> bool {
     match cx.ty.kind(t) {
         TyKind::Map(..) => true,
+        TyKind::Array(e) => cx.lazy.dyn_array || !matches!(cx.ty.kind(*e), TyKind::Dyn(..)),
         TyKind::Adt(d, _) => cx.adt(*d).is_some(),
         _ => false,
     }

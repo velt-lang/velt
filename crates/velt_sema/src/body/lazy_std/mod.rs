@@ -277,11 +277,13 @@ pub(crate) struct Lazy {
     /// and whether the program's own code puts a type parameter's value into one.
     dyn_held: FxHashSet<TyId>,
     dyn_generic: bool,
+    /// The program's own code puts an array, or a value holding one, into an `any`.
+    dyn_array: bool,
     /// Live types found unable to reach themselves (`live_constructs.rs` `may_cycle`), while
-    /// the live classes, `dyn_held`, `dyn_generic`, the live instantiations of generic
-    /// subclasses and the implementations of interfaces are `cycle_seen`; and whether one can, so the cycle hooks are reached.
+    /// the live classes, `dyn_held`, `dyn_generic`, `dyn_array`, the live instantiations of
+    /// generic subclasses and the implementations of interfaces are `cycle_seen`; and whether one can, so the cycle hooks are reached.
     cycle_closed: FxHashSet<TyId>,
-    cycle_seen: ((usize, usize), bool, (usize, usize)),
+    cycle_seen: ((usize, usize), (bool, bool), (usize, usize)),
     cycles: bool,
     /// Per live type `may_cycle` asked about: whether `console.log` takes it (`printable`).
     printable: FxHashMap<TyId, bool>,
@@ -332,8 +334,9 @@ impl Lazy {
             float_text: false,
             dyn_held: FxHashSet::default(),
             dyn_generic: false,
+            dyn_array: false,
             cycle_closed: FxHashSet::default(),
-            cycle_seen: ((0, 0), false, (0, 0)),
+            cycle_seen: ((0, 0), (false, false), (0, 0)),
             cycles: false,
             printable: FxHashMap::default(),
             live: live::Live::new(),
@@ -705,7 +708,7 @@ crate::units::codec::structs! {
     Lazy {
         on, check_all, jit, check_only, modules, subclasses, user_record, generic_any,
         record_conversion, no_string_record, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
-        dyn_generic, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
+        dyn_generic, dyn_array, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,
         literal_generic_box, literal_scan_from,
         units_live_memo, units_live_constructs, units_loaded_memo,

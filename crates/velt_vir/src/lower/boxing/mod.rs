@@ -707,11 +707,6 @@ impl Cx<'_> {
         }
     }
 
-    /// Is `d` an object type that contains itself (always boxed; its values can form cycles)?
-    pub(super) fn recursive_object(&self, d: DefId) -> bool {
-        self.boxing.recursive.contains(&d)
-    }
-
     /// Is `t` an array or object type stored as a counted box (a `Ptr` to its inline value)?
     pub(super) fn boxed(&self, t: TyId) -> bool {
         let t = self.ph_rep(t);
