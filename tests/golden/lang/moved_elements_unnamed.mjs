@@ -170,3 +170,78 @@ t7();
 t8();
 t9();
 t10();
+class P {
+    q;
+    constructor(q){
+        this.q = q;
+    }
+    [Symbol.toPrimitive](hint) {
+        this.q.shift();
+        return 1;
+    }
+}
+class D {
+    q;
+    constructor(q){
+        this.q = q;
+    }
+    [Symbol.dispose]() {
+        this.q.shift();
+    }
+}
+function* shifts(q) {
+    q.shift();
+    yield 2;
+}
+function* outer(q) {
+    yield* shifts(q);
+}
+function* over(q, it) {
+    yield* it;
+}
+function inner(q, d) {
+    // `using x = d;`, which Node 22 has not.
+    try {
+        void q.length;
+    } finally {
+        d[Symbol.dispose]();
+    }
+}
+function t11() {
+    const q = mk();
+    const p = new P(q);
+    const f = (z)=>`${p}`;
+    if (q[0] !== null) {
+        f(q);
+        const v = q[0];
+        console.log("11", {
+            v
+        });
+    }
+}
+function t12() {
+    const q = mk();
+    const d = new D(q);
+    if (q[0] !== null) {
+        inner(q, d);
+        const v = q[0];
+        console.log("12", {
+            v
+        });
+    }
+}
+function t13() {
+    const q = mk();
+    if (q[0] !== null) {
+        for (const x of over(q, shifts(q))){
+            void x;
+        }
+        const v = q[0];
+        console.log("13", {
+            v
+        });
+    }
+}
+t11();
+t12();
+t13();

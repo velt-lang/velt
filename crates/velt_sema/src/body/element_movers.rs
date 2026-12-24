@@ -72,6 +72,9 @@ const OBJECTS: &[&str] = &["Math", "Number", "String", "console"];
 /// Methods that run without being named: where a value is converted or written.
 const UNNAMED: &[&str] = &["toJSON", "toString", "valueOf"];
 
+/// The methods that a walk runs ([`WALKED`]).
+const ITERATORS: &[&str] = &[ast::SYMBOL_ITERATOR, ast::SYMBOL_ASYNC_ITERATOR];
+
 /// Stands for the program's getters and setters among the names.
 const ACCESSORS: &str = "<accessors>";
 
@@ -143,7 +146,9 @@ impl Movers {
             let new = users.get(n).into_iter().flatten().filter(|u| may.insert(u));
             next.extend(new.copied());
         }
-        let any = proxy || UNNAMED.iter().any(|n| may.contains(n));
+        // `[Symbol.toPrimitive]`, `[Symbol.dispose]`: nothing names them where they run.
+        let symbol = |n: &str| n.starts_with('[') && !ITERATORS.contains(&n);
+        let any = proxy || may.iter().any(|n| UNNAMED.contains(n) || symbol(n));
         Self {
             fns: fns
                 .keys()
@@ -352,7 +357,7 @@ impl<'a> Visit<'a> for Code<'a> {
             E::Index { index, .. } if !matches!(index.kind, E::Lit(ast::Lit::Int { .. })) => {
                 self.named.insert(ACCESSORS);
             }
-            E::Spread(_) => {
+            E::Spread(_) | E::Yield { delegate: true, .. } => {
                 self.named.insert(WALKED);
             }
             E::Object(props) | E::StructLit { props, .. } => {

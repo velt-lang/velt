@@ -1,7 +1,7 @@
 // check: no leaks
 // A tested element whose array a function changes in a way its names don't show: a logical
 // assignment, a getter read by a pattern or by a key, a generator that is walked, a variable that a
-// closure gives another array.
+// closure gives another array, a method named by a symbol, `yield*`.
 type Q = (string | null)[];
 
 class H {
@@ -162,3 +162,72 @@ t7();
 t8();
 t9();
 t10();
+
+class P {
+  constructor(public q: Q) {}
+  [Symbol.toPrimitive](hint: string): number {
+    this.q.shift();
+    return 1;
+  }
+}
+
+class D {
+  constructor(public q: Q) {}
+  [Symbol.dispose](): void {
+    this.q.shift();
+  }
+}
+
+function* shifts(q: Q): Generator<number> {
+  q.shift();
+  yield 2;
+}
+
+function* outer(q: Q): Generator<number> {
+  yield* shifts(q);
+}
+
+function* over(q: Q, it: Generator<number>): Generator<number> {
+  yield* it;
+}
+
+function inner(q: Q, d: D): void {
+  using x = d;
+  void q.length;
+}
+
+function t11(): void {
+  const q = mk();
+  const p = new P(q);
+  const f = (z: Q): string => `${p}`;
+  if (q[0] !== null) {
+    f(q);
+    const v = q[0];
+    console.log("11", { v });
+  }
+}
+
+function t12(): void {
+  const q = mk();
+  const d = new D(q);
+  if (q[0] !== null) {
+    inner(q, d);
+    const v = q[0];
+    console.log("12", { v });
+  }
+}
+
+function t13(): void {
+  const q = mk();
+  if (q[0] !== null) {
+    for (const x of over(q, shifts(q))) {
+      void x;
+    }
+    const v = q[0];
+    console.log("13", { v });
+  }
+}
+
+t11();
+t12();
+t13();
