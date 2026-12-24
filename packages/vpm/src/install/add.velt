@@ -27,7 +27,9 @@ export type Format = (path: string) => void throws VpmError;
 export async function latestVersion(loc: Locations, name: string): Promise<string> throws VpmError {
   const index: PackageIndex | null = await readIndex(loc, name);
   if (index == null) {
-    throw new VpmError(`package \`${name}\` is not in the registry \`${loc.describe()}\``);
+    throw new VpmError(
+      `package \`${name}\` is not in the registry \`${loc.forName(name).describe()}\``,
+    );
   }
   let newest: IndexEntry | null = null;
   try {

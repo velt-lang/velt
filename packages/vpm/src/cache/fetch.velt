@@ -48,7 +48,7 @@ export async function fetchPackage(
   if (holds(dir, checksum)) {
     return dir;
   }
-  const url = loc.remote;
+  const url = loc.forName(name).remote;
   let entries: ArchiveEntry[];
   let from = "registry contents hash to";
   let source = "";
@@ -96,7 +96,7 @@ export async function fetchNative(
     return dir;
   }
   const id = { name, version: version.toString(), target };
-  const url = loc.remote;
+  const url = loc.forName(name).remote;
   let entries: ArchiveEntry[];
   if (url != null) {
     const archive = await new RemoteRegistry(url).nativeArchive(name, id.version, target);

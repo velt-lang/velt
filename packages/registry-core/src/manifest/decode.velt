@@ -9,6 +9,7 @@ import { decodeLint } from "./lint_config";
 import { hasSources } from "./native_config";
 import { Manifest } from "./manifest";
 import { Problems } from "./problems";
+import { decodeRegistries } from "./registries";
 import { ManifestError } from "./manifest_error";
 import { parseManifest } from "./parser";
 import { decodeHost, decodeHostModules, decodeImports, decodeNative } from "./sections";
@@ -84,6 +85,8 @@ class Decoder {
           this.p.check(checkRegistry(s));
           m.registry = s;
         }
+      } else if (key == "registries") {
+        m.registries = decodeRegistries(this.p, v);
       } else if (key == "dependencies") {
         m.dependencies = decodeDependencies(this.p, v);
       } else if (key == "paths") {
