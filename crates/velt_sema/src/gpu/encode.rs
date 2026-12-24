@@ -62,13 +62,17 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
     ];
     // The loop the runs are made of: its variable, and the parameter that counts them.
     match root.split {
-        Some((run, row, count)) => parts.extend([
-            f.vars[run.0].name.clone(),
-            vars[run.0].clone(),
-            count.to_string(),
-            row.map_or(String::new(), |row| vars[row.0].clone()),
-        ]),
-        None => parts.extend(vec![String::new(); 4]),
+        Some(runs) => {
+            let named = |v: Option<VarId>| v.map_or(String::new(), |v| vars[v.0].clone());
+            parts.extend([
+                f.vars[runs.number.0].name.clone(),
+                vars[runs.number.0].clone(),
+                runs.count.to_string(),
+                named(runs.row),
+                named(runs.layer),
+            ]);
+        }
+        None => parts.extend(vec![String::new(); 5]),
     }
     let pixels = match (&root.pixel_only, root.discards) {
         (_, true) => "pd",
@@ -89,6 +93,10 @@ fn print_root(cx: &Ctx, program: &Program, root: &Root, names: &ProgramNames) ->
                 Handle::Texture2d => ("texture", "r", "texture_2d<f32>"),
                 // The format is the library's.
                 Handle::Writable2d => ("texture", "w", "texture_storage_2d<{format}, write>"),
+                Handle::Texture2dArray => ("texture", "r", "texture_2d_array<f32>"),
+                Handle::Writable2dArray => {
+                    ("texture", "w", "texture_storage_2d_array<{format}, write>")
+                }
                 Handle::Cube => ("texture", "r", "texture_cube<f32>"),
                 Handle::Depth2d => ("texture", "r", "texture_depth_2d"),
                 Handle::DepthSamples2d => ("texture", "r", "texture_depth_multisampled_2d"),

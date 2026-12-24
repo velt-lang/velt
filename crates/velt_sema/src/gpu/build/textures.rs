@@ -4,6 +4,7 @@
 
 use velt_common::{std_item, Diagnostic, Span};
 
+use super::own::Texel;
 use super::{Builder, Frame, Reported, Slot, Val, R};
 use crate::defs::DefInfo;
 use crate::gpu::ir::{Array, Buffer, Expr, FuncId, Handle, Lit, StmtKind, TextureOp, Ty, VarId};
@@ -19,15 +20,26 @@ impl Builder<'_, '_> {
         // The method, and the type it is of.
         let (of, method) = f.name.rsplit_once('.')?;
         let op = match (of, method) {
-            (std_item!(gpu_writable_texture_2d, "WritableTexture2D"), "size") => TextureOp::Size,
             (
-                std_item!(gpu_texture_2d, "Texture2D") | std_item!(gpu_texture_cube, "TextureCube"),
+                std_item!(gpu_writable_texture_2d, "WritableTexture2D")
+                | std_item!(gpu_writable_texture_2d_array, "WritableTexture2DArray"),
+                _,
+            ) => match method {
+                "size" => TextureOp::Size,
+                "layers" => TextureOp::Layers,
+                _ => return None,
+            },
+            (
+                std_item!(gpu_texture_2d, "Texture2D")
+                | std_item!(gpu_texture_2d_array, "Texture2DArray")
+                | std_item!(gpu_texture_cube, "TextureCube"),
                 _,
             ) => match method {
                 "sample" => TextureOp::Sample,
                 "sampleLevel" => TextureOp::SampleLevel,
                 "load" => TextureOp::Load,
                 "size" => TextureOp::Size,
+                "layers" => TextureOp::Layers,
                 _ => return None,
             },
             (
@@ -58,7 +70,7 @@ impl Builder<'_, '_> {
         Some(self.read_texture(op, texture, sampler, rest))
     }
 
-    /// `texture.store(at, color)`; `None` for a call of any other function than that.
+    /// `texture.store(at, color)`, or `store(at, layer, color)`; `None` for a call of any other function than that.
     pub(super) fn store_texel(
         &mut self,
         d: DefId,
@@ -66,19 +78,32 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Option<R<()>> {
         let info = self.cx.try_fn(d)?;
-        if info.name != std_item!(gpu_writable_texture_2d, "WritableTexture2D.store") {
-            return None;
-        }
+        let layered = match info.name.as_str() {
+            std_item!(gpu_writable_texture_2d, "WritableTexture2D.store") => false,
+            std_item!(
+                gpu_writable_texture_2d_array,
+                "WritableTexture2DArray.store"
+            ) => true,
+            _ => return None,
+        };
         let [texture, rest @ ..] = args else {
             return None;
         };
         Some(self.named(texture).and_then(|texture| {
-            let [at, color] =
-                <[Val; 2]>::try_from(self.values(rest.iter())?).map_err(|_| Reported)?;
+            let mut vals = self.values(rest.iter())?.into_iter();
+            let mut next = || vals.next().map(|v| v.e).ok_or(Reported);
+            let at = next()?;
+            let layer = layered.then(&mut next).transpose()?;
+            let color = next()?;
             self.f.writes = true;
-            let spot = self.spot(&at.e);
-            self.f.touched.texels.push((texture, spot, span));
-            self.emit(StmtKind::StoreTexel(texture, at.e, color.e));
+            let texel = Texel {
+                texture,
+                at: self.spot(&at),
+                layer: layer.as_ref().map(|l| self.line(l)),
+                span,
+            };
+            self.f.touched.texels.push(texel);
+            self.emit(StmtKind::StoreTexel(texture, at, layer, color));
             Ok(())
         }))
     }

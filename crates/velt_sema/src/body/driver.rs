@@ -155,7 +155,7 @@ pub(super) fn field_init(
     let site = fcx.cx.decl_site(at, ty);
     let mut h = fcx.stored_into(site, |fx| fx.field_init(d, own, e, Some(ty)));
     let throws = std::mem::take(&mut fcx.f.uncaught);
-    super::detached_closures::make_apart(cx, &mut h);
+    super::detached_closures::make_apart(cx, &mut h, names.len());
     (h, throws)
 }
 

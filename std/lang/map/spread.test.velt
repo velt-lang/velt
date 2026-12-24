@@ -190,6 +190,42 @@ describe("a map with other keys", () => {
   });
 });
 
+/** How many keys of `s` it finds, after half of them were deleted. */
+async function foundOf(s: Map<string | Promise<number>, i64 | null>): Promise<string> {
+  let found = 0;
+  let deleted = 0;
+  for (const k of [...s.keys()]) {
+    if (s.has(k)) {
+      found++;
+    }
+    if (found % 2 == 0 && s.delete(k)) {
+      deleted++;
+    }
+  }
+  let seen = 0;
+  s.forEach((_, k) => {
+    if (s.has(k)) {
+      seen++;
+    }
+  });
+  return `${found} ${deleted} ${seen}`;
+}
+
+async function promiseOf(n: number): Promise<number> {
+  return n;
+}
+
+describe("a map with a secret given to a task", () => {
+  it("finds its promises there", async () => {
+    const m = piling<string | Promise<number>, i64 | null>();
+    for (let i = 0; i < 600; i++) {
+      m.set(i % 2 == 0 ? promiseOf(i) : `k${i}`, i % 3 == 0 ? null : 1);
+    }
+    expect(m.shift >= SPREAD).toBe(true);
+    expect(await spawn(foundOf(m))).toBe("600 300 300");
+  });
+});
+
 describe("hashBySecret", () => {
   it("is a string's hash made with the secret, another key's hash times it", () => {
     const secret: u64 = 0x8f3a5c1d2b4e6f79;

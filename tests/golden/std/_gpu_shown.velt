@@ -15,14 +15,18 @@ export function show<F>(code: GpuCode<F>): void {
   const { target, name, symbol, result } = code;
   // Few have to be uniform, and `measured` shows in the text.
   const params = code.params.map(({ uniform, measured, ...rest }) => rest);
-  const loop = code.loop?.row == null ? withoutRow(code.loop) : code.loop;
+  const loop = shown(code.loop);
   const all = JSON.stringify({ target, name, symbol, params, loop, result, items });
   // A field is mostly called the same in the text.
   const field = /"name":"(\w+)","symbol":"(\w+)","type"/g;
   console.log(all.replace(field, (f, n, symbol) => (n == symbol ? `"name":"${n}","type"` : f)));
 }
 
-/** Most loops are over one thing. */
-function withoutRow(loop: GpuLoop | null): { name: string; symbol: string; count: u32 } | null {
-  return loop == null ? null : { name: loop.name, symbol: loop.symbol, count: loop.count };
+/** Most loops are over one thing, and the others have mostly no layers. */
+function shown(loop: GpuLoop | null): object | null {
+  if (loop == null || loop.layer != null) {
+    return loop;
+  }
+  const { layer, row, ...rest } = loop;
+  return row == null ? rest : { ...rest, row };
 }

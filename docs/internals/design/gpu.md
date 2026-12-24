@@ -121,6 +121,8 @@ export struct GpuLoop {
   count: u32;
   /** For pixels the parameter behind it, for the row; else `null`. */
   row: string | null;
+  /** For the pixels of an array of textures the one behind that, for the layer; else `null`. */
+  layer: string | null;
 }
 
 export struct GpuParam {
@@ -705,6 +707,36 @@ smaller)`, and `Sampler` a struct that says how to read between them: `filter` (
 `sampleLevel` works as WebGPU describes it, so a function can be tested without a graphics card. A
 program that only draws makes neither.
 
+**Arrays of textures.** A `Texture2DArray` (`texture_2d_array<f32>`) has layers of one size, and its
+methods take the number of one behind the place: `sample(s, at, layer)`, `sampleLevel(s, at, layer,
+level)` and `load(at, layer, level)`, with `size(level)` and `layers()`. A layer outside is the first or
+the last for the first two; for `load` it is as a pixel outside.
+
+A `WritableTexture2DArray` has `store(at, layer, color)`, `size()` and `layers()`. A function that takes
+one has a third loop, over the layers, around the two over the pixels:
+
+```ts
+import { gpu, vec2i, vec4f } from "velt/gpu";
+import type { WritableTexture2DArray } from "velt/gpu";
+
+/** The six faces of a cube map in one go. */
+@gpu
+function faces(out: WritableTexture2DArray, by: f32): void {
+  for (let face: i32 = 0; face < out.layers(); face++) {
+    const bright = by * (face as f32);
+    for (let y: i32 = 0; y < out.size().y; y++) {
+      for (let x: i32 = 0; x < out.size().x; x++) {
+        out.store(vec2i(x, y), face, vec4f(bright));
+      }
+    }
+  }
+}
+```
+
+Its runs are width times height times layers. `GpuLoop.layer` is the name of the last parameter then,
+behind `row`: the library passes `gpu_id.z`. A store's layer is the loop's variable, as its place is
+`vec2i(x, y)`, and a texture without layers can't be written there, as each layer's turn would.
+
 **A cube map**, `TextureCube` (`texture_cube<f32>`), is what is all around: a sky, or what a surface
 mirrors. `sampleLevel(s, towards, level)`, `sample(s, towards)` and `size(level)` are those of a
 `Texture2D`, with a direction, a `Vec3f` of any length but 0, for the place. On the processor
@@ -1174,7 +1206,7 @@ These extend the design without changing it:
 
 - **Values of an enum type**, as parameters and in arrays.
 - **Leaving an outer loop** from an inner one or a `switch`.
-- **An array written pixel by pixel** in a loop over a texture, and layers of colours.
+- **An array written pixel by pixel** in a loop over a texture.
 - **Atomics, workgroup memory and barriers.**
 - **Indices checked in debug builds:** the text notes the first bad index and its line in a small
   buffer the library reads. That buffer is one more name beginning with `velt_`, given in `GpuCode`.
