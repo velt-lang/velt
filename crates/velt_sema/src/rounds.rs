@@ -39,6 +39,15 @@ pub(crate) type NewCx<'a, 'm> = dyn Fn(
     ) -> (Ctx<'m>, Option<DefId>)
     + 'a;
 
+/// What the rounds before found, for a round that starts from std's unit too.
+pub(crate) fn assume(cx: &mut Ctx, a: &Assumed) {
+    cx.assume_views(a);
+    crate::freezable::assume(cx, &a.frozen);
+    crate::never_made::assume(cx, &a.made_ifaces, a.made_off);
+    body::kept_literals::assume(cx, &a.kept_literals);
+    crate::field_inference::assume(cx, &a.field_types);
+}
+
 /// The rounds of a check, each started by `new_cx`, until none finds more: the last round's
 /// context, entry and bound generated code, or the check's result when it stops early (errors,
 /// a generator that stopped, a demand for generated code).
@@ -69,6 +78,13 @@ pub(crate) fn run<'m>(
             // A refused demand throws the check away (`Ctx::load_refused`): no more rounds.
             if cx.load_refused() {
                 return Err(Box::new(((None, cx.diags), Default::default())));
+            }
+            // The check stopped once it was collected: it knows the types of fields without one now.
+            if let Some(found) = crate::field_inference::next(&mut cx) {
+                assumed.borrow_mut().field_types = found;
+                let last = rounds == FN_SITE_ROUNDS;
+                (cx, entry) = new_cx("round: field types", held, &seeds, last, &views);
+                continue;
             }
             // Views of new families (`union_views`) are checked again together with the growth of
             // the throws sets, in one round.

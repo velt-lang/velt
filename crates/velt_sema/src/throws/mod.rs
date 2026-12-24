@@ -53,6 +53,7 @@ use rustc_hash::FxHashSet;
 
 use velt_common::Span;
 
+pub(crate) use checks::closure_type;
 pub(crate) use fn_types::FnSites;
 pub(crate) use fn_types::FnTypeSeeds;
 pub(crate) use groups::Groups;

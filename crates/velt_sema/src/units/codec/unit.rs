@@ -113,6 +113,8 @@ unit_fields! {
         // The caller's (`decode_unit`), or set again by every check that uses the unit.
         modules, root, gen, units, wasm32, import_targets, unit_imports, loads, std_known,
         make_std_known,
+        // Of the program's classes: a std field without a stated type has it written.
+        field_inference,
         loads_added, unit_base, both_std_end, program_walk, copies_checked, unit_glue, units_stage,
         stack_base, stack_budget, held_borrows, ide, body_records, source_facts, std_missed,
         never_call_memo,

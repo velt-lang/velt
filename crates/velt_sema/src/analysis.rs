@@ -12,6 +12,9 @@ pub(crate) fn analyze(
     opts: CheckOptions,
 ) -> Option<hir::DefId> {
     check_definitions(cx);
+    if crate::field_inference::starts_over(cx) || cx.load_refused() {
+        return None;
+    }
     // A check that keeps itself keeps this point too, once the generated code is checked: a
     // reload checks edited bodies again from here and runs the rest (`reanalyze`), the
     // generated code's check only when the edit demands other instances of it.
@@ -90,6 +93,10 @@ fn check_definitions(cx: &mut ctx::Ctx) {
     timings::pass("object_view_demand", || {
         object_view_demand::demand_proxy(cx)
     });
+    timings::pass("field_inference", || crate::field_inference::infer(cx));
+    if crate::field_inference::starts_over(cx) || cx.load_refused() {
+        return;
+    }
     timings::pass("body::check_bodies", || body::check_bodies(cx));
 }
 

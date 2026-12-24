@@ -155,6 +155,24 @@ pub(super) fn check_field_defaults(cx: &mut Ctx, d: DefId) {
     cx.display_params = saved;
 }
 
+/// The type initializer `e` of field `f` of class `d` is checked to have, as a `let`'s (a
+/// `readonly` one's as a `const`'s): for a field without a written type
+/// (`crate::field_inference`).
+pub(crate) fn field_init_type(cx: &mut Ctx, d: DefId, f: &ast::Field, e: &ast::Expr) -> TyId {
+    let Some(a) = cx.adt(d) else {
+        return cx.ty.error;
+    };
+    let (module, names) = (a.module, a.generics.names.clone());
+    let qual = format!("{}.{}", a.qual_name, f.name.name);
+    let saved = std::mem::replace(&mut cx.display_params, names.clone());
+    let mut fcx = detached(cx, module, &names);
+    fcx.owner = Some(d);
+    fcx.fn_name = qual;
+    let ty = fcx.untyped_global_init(e, !f.readonly).ty;
+    cx.display_params = saved;
+    ty
+}
+
 /// Check a module-level constant (on first use or in declaration order).
 pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     let Some(g) = cx.global(d) else { return };
@@ -215,6 +233,9 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     // A `const` kept in module state from the start (`module_chunks`), like a `let`.
     let kept = g.stored;
     let (ann, init_expr, decl_span) = (g.src.ann, g.src.init, g.src.span);
+    // `static table = new Map([["a", 1]])`: its type arguments come from the initializer.
+    let lacks = |t: &ast::TypeExpr, e| crate::field_inference::lacks_args(cx, module, t, e);
+    let ann = ann.filter(|t| owner.is_none() || !init_expr.is_some_and(|e| lacks(t, e)));
     set_global_state(cx, d, BodyState::InProgress);
     cx.literal_hosts.in_constants += 1;
     let depth = std::mem::take(&mut cx.fn_value_depth);

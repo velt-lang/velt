@@ -168,6 +168,7 @@ impl<'m> Ctx<'m> {
             object_impls: Default::default(),
             hook_adapters: FxHashMap::default(),
             field_defaults_checked: FxHashSet::default(),
+            field_inference: Default::default(),
             closure_counts: FxHashMap::default(),
             dropped_closures: FxHashMap::default(),
             fn_defs: vec![],

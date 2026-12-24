@@ -417,7 +417,7 @@ impl<'a> Parser<'a> {
         self.bump(); // =
         let default = self.parse_assign()?;
         self.name_fn(&name.name, &default);
-        let ty = self.field_type_of(&name, &default).ok_or(Fail)?;
+        let ty = super::field_types::field_type_of(&default);
         let span = self.span_from(lo);
         self.expect_member_end()?;
         Ok(Field {
