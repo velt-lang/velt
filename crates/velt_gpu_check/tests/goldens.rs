@@ -109,10 +109,14 @@ fn pixel_entry(code: &Value, args: &[String], uniform: &[Value]) -> String {
         }
     }
     let name = code["symbol"].as_str().expect("a string");
+    let call = format!("{name}({})", passed.join(", "));
+    let body = match code["result"]["name"] == "vec4<f32>" {
+        true => format!("return {call};"),
+        false => format!("_ = {call}; return vec4<f32>();"),
+    };
     format!(
-        "{constants}@fragment fn gpu_main({}) -> @location(0) vec4<f32> {{ return {name}({}); }}\n",
-        inputs.join(", "),
-        passed.join(", ")
+        "{constants}@fragment fn gpu_main({}) -> @location(0) vec4<f32> {{ {body} }}\n",
+        inputs.join(", ")
     )
 }
 
@@ -176,7 +180,7 @@ fn every_printed_text_is_valid_wgsl() {
         }
     }
     // The values the goldens print today: fewer means a golden isn't read any more.
-    assert!(checked >= 48, "only {checked} texts were found");
+    assert!(checked >= 61, "only {checked} texts were found");
 }
 
 #[test]
