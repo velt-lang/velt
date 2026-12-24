@@ -180,11 +180,20 @@ impl FnCx<'_, '_> {
         }
     }
 
+    /// Is the string with token `t` known to be one of some literals?
+    pub(in crate::body) fn is_known_string(&self, t: LocalId) -> bool {
+        matches!(scope_known(&self.f.scopes, t), Some(Known::Literals(_)))
+    }
+
     /// The strings that `e`, a variable or a field path, is known to be one of.
     pub(in crate::body) fn strings_of(&mut self, e: &ast::Expr) -> Option<Rc<[String]>> {
         let known = match &e.kind {
             ast::ExprKind::Paren(x) => return self.strings_of(x),
-            ast::ExprKind::Ident(id) => self.peek_known(&id.name),
+            ast::ExprKind::Ident(id) if self.is_local_name(&id.name) => self.peek_known(&id.name),
+            ast::ExprKind::Ident(_) => {
+                let t = self.existing_global_token(e)?;
+                scope_known(&self.f.scopes, t).cloned()
+            }
             ast::ExprKind::Member { .. } => {
                 let t = self.path_token(e)?;
                 scope_known(&self.f.scopes, t).cloned()

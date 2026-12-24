@@ -85,7 +85,7 @@
 //! `cur_*`, `user_site`, `fn_sites`, `inst` (its sites), `closure_parents` (each closure's entry is written again
 //! when it is lowered again), `debug`, `map_fields`, `unwinding`. And what feeds
 //! diagnostics (any one refuses the splice): `unavailable`, `unreduced`, `c_clashes`,
-//! `c_clashes_reported`, `std_calls`, `nothing_clashes`, `atomic_copies`, `share_sites`,
+//! `c_clashes_reported`, `std_calls`, `nothing_clashes`, `too_large`, `atomic_copies`, `share_sites`,
 //! `shared_locks`, `share_from`, `inst`'s filled and written object types.
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -321,7 +321,7 @@ impl Cx<'_> {
         }
         if let Some(was) = was.fn_writes {
             let now = (self.fn_writes.take()).unwrap_or_else(|| write_effects::fn_writes(hir));
-            if now != was {
+            if !now.same(&was, hir) {
                 return differs("what a function stores");
             }
             self.fn_writes = Some(now);

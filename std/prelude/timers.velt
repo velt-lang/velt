@@ -206,8 +206,8 @@ export function setImmediate<E>(task: () => Promise<void, E>): Timer {
 }
 
 /** Cancels `t` if its task has not started (same as `t.clear()`). */
-export function clearImmediate(t: Timer) {
-  t.clear();
+export function clearImmediate(t?: Timer) {
+  t?.clear();
 }
 
 // A timeout due `ms` from now: its place in the order of timers is taken now (velt_sched_timer_new).
@@ -221,9 +221,12 @@ function schedule<E>(task: () => Promise<void, E>, ms: i64): Timer {
   return new Timer(state, false);
 }
 
-/** Cancels `t` if its task has not started (same as `t.clear()`). */
-export function clearTimeout(t: Timer) {
-  t.clear();
+/**
+ * Cancels `t` if its task has not started (same as `t.clear()`). Nothing for an `undefined`, as
+ * in JS: a timer that was never set.
+ */
+export function clearTimeout(t?: Timer) {
+  t?.clear();
 }
 
 /**
@@ -241,8 +244,8 @@ export function setInterval<E>(task: () => Promise<void, E>, ms: i64): Timer {
 }
 
 /** Stops the interval `t` (same as `t.clear()`; also cancels a timeout, like JS). */
-export function clearInterval(t: Timer) {
-  t.clear();
+export function clearInterval(t?: Timer) {
+  t?.clear();
 }
 
 // `timer`: its place in the order of timers (released here). Once due, the callback waits for
