@@ -184,7 +184,9 @@ impl FnCx<'_, '_> {
         self.has_key(t, key)
             || self.record_args(t).is_none()
                 && self.cx.dynamic(t).is_none()
-                && self.trial_type(&super::literal_keys::keyed(object, key, object.span)).is_some()
+                && self
+                    .trial_type(&super::literal_keys::keyed(object, key, object.span))
+                    .is_some()
     }
 
     /// The field of `keys` that the string `key` names, each one `reads` (of type `v`): for no
