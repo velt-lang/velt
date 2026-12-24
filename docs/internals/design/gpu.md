@@ -945,7 +945,9 @@ A pixel that is discarded has to go on where one beside it still needs it for th
 - Constants of the module that are a number, a `bool`, a vector, a matrix, a struct, or an array of
   these, written out: `const PRIMES: readonly u32[] = [2, 3, 5]`, `const TAPS: readonly Tap[] = [{ at:
   vec2f(0, 1), weight: 0.5 }, …]`. An array prints as `const …: array<u32, 3>`, with the numbers of a
-  vector in a struct as they lie in memory. Only `vec3f` and the like may be called in one. A constant
+  vector in a struct as they lie in memory. Only `vec3f` and the like may be called in one. An array that the
+  program writes to, or passes or keeps as a whole, is an error unless it is declared `readonly`: the text
+  has the elements it began with. A constant
   or expression that is `NaN` or infinite is an error: WGSL can't write either.
 - A field of a constant object (`GRID.width`, `GRID.cell.size as f32`) and a member of an enum of
   numbers (`Kind.Wall as u32`), printed as the value. The program may do nothing with the object that

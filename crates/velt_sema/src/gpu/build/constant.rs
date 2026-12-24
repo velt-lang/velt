@@ -231,6 +231,8 @@ impl Builder<'_, '_> {
         };
         let (name, ty, mutable) = (g.name.clone(), g.ty, g.mutable);
         let (init, at) = (g.init.clone(), g.span);
+        // The program may change its elements, or did more with it than read them (`crate::kept_consts`).
+        let changes = g.stored && !self.cx.ty.is_readonly_array(ty);
         if mutable {
             let does = format!("reads `{name}`, a `let` of its module");
             return Err(self.refuse(&does, span));
@@ -242,6 +244,13 @@ impl Builder<'_, '_> {
             TyKind::Array(e) => Some(*e),
             _ => None,
         };
+        if elem.is_some() && changes {
+            let does = format!("reads `{name}`, an array that may change");
+            return Err(self.refuse_with(&does, span, |d| {
+                d.with_label(at, "the program writes to it, or passes or keeps it as a whole")
+                    .with_note("the graphics card has the elements that are written out here: declare it `readonly T[]`, or pass the array as a parameter")
+            }));
+        }
         let Some(plain) = self.plain_ty(elem.unwrap_or(ty)) else {
             return Err(self.other_constant(&name, elem.unwrap_or(ty), span, at));
         };
