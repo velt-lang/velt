@@ -27,6 +27,7 @@ mod ctor_name_const;
 mod drop_chain;
 mod drop_struct_fields;
 mod drops;
+mod error_exits;
 mod fingerprint;
 mod for_of_consume;
 mod frame_envs;

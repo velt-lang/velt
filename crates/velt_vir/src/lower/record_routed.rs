@@ -77,7 +77,11 @@ impl FnLower<'_, '_> {
             (velt_common::std_key!(record_get), Some(k)) => {
                 let res = Place::local(self.temp(avt));
                 let at = self.addr(res.clone());
-                self.proxy_get_direct((obj, pty, &r), ProxyKey::Str(k), at);
+                let of = Operand::Copy(Place::local(obj));
+                let args = [of, Operand::Copy(Place::local(k)), at.clone()];
+                if !r.throws.is_some_and(|e| self.proxy_get_try(e, args, any)) {
+                    self.proxy_get_direct((obj, pty, &r), ProxyKey::Str(k), at);
+                }
                 match self.cx.kind(ret) {
                     TyKind::Option(v, _) if v == any => {
                         let some = Operand::Const(Const::Bool(true), Ty::Bool);
