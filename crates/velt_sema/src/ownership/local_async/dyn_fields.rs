@@ -144,19 +144,32 @@ impl Propagation {
 
     /// What the program made dynamic crosses for the reasons in `dynamic` since the last call
     /// (`done`: how many of them and of `thrown` it saw), and for those in `thrown` what it threw.
-    /// False when there are none.
-    pub(super) fn cross_made(&mut self, cx: &Ctx, g: &Graph, done: &mut (usize, usize)) -> bool {
+    /// Of that only what a function that may run off its task threw (`throwers`,
+    /// `settles::throwers`). False when nothing more crosses.
+    pub(super) fn cross_made(
+        &mut self,
+        cx: &Ctx,
+        g: &Graph,
+        throwers: &[Option<Vec<usize>>],
+        done: &mut usize,
+    ) -> bool {
         // The first reason of the batch, or one that ranks before it: a node keeps the first
         // reason it gets, so one is enough.
         let best = |ws: &[Why]| {
             let rest = ws.iter().copied();
             rest.reduce(|best, w| if w.before(&best, cx) { w } else { best })
         };
-        let any = best(&self.dynamic[done.0..]);
-        let thrown = best(&self.thrown[done.1..]);
-        *done = (self.dynamic.len(), self.thrown.len());
-        for d in &g.dynamic {
-            let why = any.or(thrown.filter(|_| d.ty.is_none()));
+        let any = best(&self.dynamic[*done..]);
+        // All of them each time: a closure may cross later than the errors do.
+        let thrown = best(&self.thrown);
+        *done = self.dynamic.len();
+        let mut changed = any.is_some();
+        for (d, by) in g.dynamic.iter().zip(throwers) {
+            let off_task = || match by {
+                None => true,
+                Some(lits) => lits.iter().any(|&n| self.flags[n] & CROSSES != 0),
+            };
+            let why = any.or(thrown.filter(|_| d.ty.is_none() && off_task()));
             let (n, Some(why)) = (d.node, why) else {
                 continue;
             };
@@ -167,9 +180,10 @@ impl Propagation {
                     ..why
                 };
                 self.set(n, CROSSES, Some(w));
+                changed = true;
             }
         }
-        any.is_some() || thrown.is_some()
+        changed
     }
 
     /// The value of node `n` crosses: one of a dynamic type that the graph can't trace

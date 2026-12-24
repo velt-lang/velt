@@ -11,7 +11,7 @@
 //! task shares its captures, as any closure reached through module state does (one task at a time
 //! uses it, under the module lock).
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
 use crate::defs::FnKind;
@@ -59,6 +59,60 @@ fn lits_reaching(cx: &Ctx, g: &Graph, f: DefId) -> Option<Vec<usize>> {
             Some(cs) if !cs.is_empty() => work.extend(cs.iter().copied()),
             _ => return None,
         }
+    }
+    Some(lits)
+}
+
+/// For each [`Graph::dynamic`] entry that is a `throw`, the closure literals whose crossing lets
+/// its function run off its task, or `None` when it may from the start: what the program throws on
+/// its own task is caught there, so another task's errors don't hold it. A dispatched call runs
+/// the methods it may reach, and a function nothing the graph shows calls runs on no other task.
+pub(super) fn throwers(cx: &Ctx, g: &Graph) -> Vec<Option<Vec<usize>>> {
+    let mut by_dispatch: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+    let mut unknown = vec![];
+    for ((targets, ..), &caller) in g.dispatched_calls.iter().zip(&g.dispatch_callers) {
+        match targets.is_empty() {
+            true => unknown.push(caller),
+            false => (targets.iter()).for_each(|t| by_dispatch.entry(*t).or_default().push(caller)),
+        }
+    }
+    let mut memo: FxHashMap<DefId, Option<Vec<usize>>> = FxHashMap::default();
+    (g.dynamic.iter())
+        .map(|d| match d.ty {
+            Some(_) => None,
+            None => (memo.entry(d.owner))
+                .or_insert_with(|| lits_running(cx, g, d.owner, &by_dispatch, &unknown))
+                .clone(),
+        })
+        .collect()
+}
+
+/// The closure literals `f` may run in ([`throwers`]).
+fn lits_running(
+    cx: &Ctx,
+    g: &Graph,
+    f: DefId,
+    by_dispatch: &FxHashMap<DefId, Vec<DefId>>,
+    unknown: &[DefId],
+) -> Option<Vec<usize>> {
+    let mut lits = vec![];
+    let mut seen = FxHashSet::default();
+    let mut work = vec![f];
+    while let Some(f) = work.pop() {
+        if !seen.insert(f) {
+            continue;
+        }
+        if cx.try_fn(f).is_some_and(|i| i.kind == FnKind::Closure) {
+            lits.push(*g.ids.get(&Node::Lit(f))?);
+            continue;
+        }
+        if g.held.referenced.contains(&f) || g.spawned_calls.contains(&f) {
+            return None;
+        }
+        if g.dispatched.binary_search(&f).is_ok() {
+            work.extend(by_dispatch.get(&f).into_iter().flatten().chain(unknown));
+        }
+        work.extend(g.callers.get(&f).into_iter().flatten());
     }
     Some(lits)
 }

@@ -158,6 +158,8 @@ pub(super) struct Graph {
     /// by position (none for the receiver), and the call (span, in a library). A method's
     /// parameter that crosses makes the matching argument cross ([`super::crossing_params`]).
     pub dispatched_calls: Vec<Dispatched>,
+    /// The function making each of them.
+    pub dispatch_callers: Vec<DefId>,
     /// Values of unknown origin, outside std, of a type that mentions a type parameter, that cross
     /// where they are read: the function, the type and why (resolved like `wild` locals).
     pub generic_roots: Vec<(DefId, TyId, Why)>,

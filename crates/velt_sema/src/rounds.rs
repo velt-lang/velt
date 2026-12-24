@@ -179,6 +179,7 @@ pub(crate) fn run<'m>(
         if let Some(s) = off {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
+            timings::started_over_for(&cx.diags);
             (cx, entry) = new_cx("round: without any_calls", held, &seeds, false, &views);
             continue 'check;
         }
@@ -257,6 +258,7 @@ pub(crate) fn run<'m>(
         if let Some(s) = off {
             (first, kept_first) = (None, false);
             (seeds, rounds, held) = (s, 0, true);
+            timings::started_over_for(&cx.diags);
             (cx, entry) = new_cx("round: without any_calls", held, &seeds, false, &views);
             continue 'check;
         }

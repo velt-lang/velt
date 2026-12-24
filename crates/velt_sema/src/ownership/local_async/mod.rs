@@ -129,7 +129,8 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     let mut fns: FxHashMap<TyId, Why> = FxHashMap::default();
     let mut rooted = 0;
     let mut resolved = 0;
-    let mut dyn_done = (0, 0);
+    let mut dyn_done = 0;
+    let throwers = settles::throwers(cx, &g);
     // The types a stored closure literal's type has in its function's instantiations, by the
     // function and the type.
     let mut lit_insts: FxHashMap<(DefId, TyId), Vec<TyId>> = FxHashMap::default();
@@ -214,7 +215,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
         // that reason (a node keeps the first one it gets).
         // Of a type that only throws or rejects with one, what was thrown.
         loop {
-            let more = p.cross_made(cx, &g, &mut dyn_done);
+            let more = p.cross_made(cx, &g, &throwers, &mut dyn_done);
             if !more {
                 break;
             }

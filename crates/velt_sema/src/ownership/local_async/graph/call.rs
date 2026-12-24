@@ -121,6 +121,7 @@ impl Walk<'_, '_> {
                 self.g
                     .dispatched_calls
                     .push((targets, nodes, e.span, self.library));
+                self.g.dispatch_callers.push(self.d);
                 self.unknown(e, to);
             }
             Callee::Intrinsic(i) => self.intrinsic(e, *i, args, to),
