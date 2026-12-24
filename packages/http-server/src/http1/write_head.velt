@@ -23,6 +23,9 @@ export function writeHead(
   if (r.done && !r.clientGone()) {
     throw new Error("the response was already sent");
   }
+  if (custom != null) {
+    r.out.checkValue("content-type", custom);
+  }
   r.done = true;
   const out = r.out;
   // A client that holds its body back until `100 Continue`: a streamed head goes out before

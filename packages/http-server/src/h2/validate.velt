@@ -119,9 +119,14 @@ function tokenByte(c: u8): bool {
     c == 0x7e;
 }
 
+/// Whether byte `c` may be in a path and query: visible ASCII but `#`, which would end
+/// them (RFC 3986).
+function pathByte(c: u8): bool {
+  return c > 0x20 && c < 0x7f && c != 0x23;
+}
+
 /// Whether field `i`'s value is not empty and every byte of it passes `kind`'s check: 0 a
-/// token (`:method`), 1 a path (no control bytes, space or DEL: RFC 3986 has none), 2 an
-/// authority.
+/// token (`:method`), 1 a path (no control bytes, space, DEL or `#`), 2 an authority.
 function valueOf(f: FieldList, i: i64, kind: i64): bool {
   const start = f.heads[i * 4 + 2];
   const end = f.heads[i * 4 + 3];
@@ -130,7 +135,7 @@ function valueOf(f: FieldList, i: i64, kind: i64): bool {
   }
   for (let k = start; k < end; k++) {
     const c = f.buf[k];
-    const ok = kind == 0 ? tokenByte(c) : kind == 1 ? c > 0x20 && c != 0x7f : isAuthorityByte(c);
+    const ok = kind == 0 ? tokenByte(c) : kind == 1 ? pathByte(c) : isAuthorityByte(c);
     if (!ok) {
       return false;
     }
@@ -138,9 +143,25 @@ function valueOf(f: FieldList, i: i64, kind: i64): bool {
   return true;
 }
 
-/// Whether field `i`, a `host`, is empty (as HTTP/1.1 allows) or an authority.
-function hostOk(f: FieldList, i: i64): bool {
-  return f.heads[i * 4 + 2] == f.heads[i * 4 + 3] || valueOf(f, i, 2);
+/// Whether field `i`, a `host`, is the same as field `authority`, the `:authority`: a proxy goes by
+/// the one, a handler reads the other (RFC 9113 §8.3.1). Without an `:authority` (-1): whether it
+/// is an authority, or empty, as HTTP/1.1 allows.
+function hostOk(f: FieldList, i: i64, authority: i64): bool {
+  if (authority < 0) {
+    return f.heads[i * 4 + 2] == f.heads[i * 4 + 3] || valueOf(f, i, 2);
+  }
+  return f.value(i).toLowerCase() == f.value(authority).toLowerCase();
+}
+
+/// Whether field `i`'s value ends in a port (`host:443`), as a CONNECT's `:authority` must.
+function hasPort(f: FieldList, i: i64): bool {
+  const start = f.heads[i * 4 + 2];
+  const end = f.heads[i * 4 + 3];
+  let k = end;
+  while (k > start && f.buf[k - 1] >= 48 && f.buf[k - 1] <= 57) {
+    k--;
+  }
+  return k < end && k > start + 1 && f.buf[k - 1] == 58;
 }
 
 /// A decimal `content-length` value, or -2 when it is not one.
@@ -164,7 +185,7 @@ function lengthOf(f: FieldList, i: i64): i64 {
 /**
  * Checks a request head (RFC 9113 §8.3.1): pseudo-headers first, each known one once, the ones
  * a request needs present (`:method`, `:scheme` and a non-empty `:path`; a CONNECT only
- * `:method` and `:authority`), `:method` a token, `:path` without spaces or control bytes,
+ * `:method` and `:authority`), `:method` a token, `:path` without spaces, `#` or control bytes,
  * `:authority` a host and port, names lowercase, values without CR, LF or NUL, no
  * connection-specific fields, at most one `content-length` value. Gives the positions, or
  * `MALFORMED` (`method` -1) for a head that fails.
@@ -177,6 +198,7 @@ export function checkRequest(f: FieldList): RequestFields {
   let protocol: i64 = -1;
   let contentLength: i64 = -1;
   let regular = false;
+  let host = false;
   for (let i: i64 = 0; i < f.count; i++) {
     if (f.nameLength(i) > 0 && f.nameByte(i) == 0x3a) {
       if (regular) {
@@ -211,9 +233,12 @@ export function checkRequest(f: FieldList): RequestFields {
     if (!nameOk(f, i) || !valueOk(f, i) || connectionSpecific(f, i)) {
       return MALFORMED;
     }
-    // A `host` field is read as the `:authority` is (`header`), so it passes the same check.
-    if (f.nameLength(i) == 4 && f.nameIs(i, "host") && !hostOk(f, i)) {
-      return MALFORMED;
+    // A `host` field is read as the `:authority` is (`header`): one, and no other host.
+    if (f.nameLength(i) == 4 && f.nameIs(i, "host")) {
+      if (host || !hostOk(f, i, authority)) {
+        return MALFORMED;
+      }
+      host = true;
     }
     if (f.nameLength(i) == 14 && f.nameIs(i, "content-length")) {
       const n = lengthOf(f, i);
@@ -231,7 +256,7 @@ export function checkRequest(f: FieldList): RequestFields {
   }
   const connect = f.value(method) == "CONNECT";
   if (connect && protocol < 0) {
-    if (authority < 0 || scheme >= 0 || path >= 0) {
+    if (authority < 0 || scheme >= 0 || path >= 0 || !hasPort(f, authority)) {
       return MALFORMED;
     }
     return fields(method, scheme, authority, path, protocol, contentLength);
@@ -246,9 +271,10 @@ export function checkRequest(f: FieldList): RequestFields {
   }
   const pathStart = f.heads[path * 4 + 2];
   const pathEnd = f.heads[path * 4 + 3];
-  // An origin-form path, or `*` (OPTIONS).
+  // An origin-form path, or `*` for OPTIONS.
   const c = f.buf[pathStart];
-  if (c != 0x2f && !(c == 0x2a && pathEnd - pathStart == 1)) {
+  const star = c == 0x2a && pathEnd - pathStart == 1 && f.value(method) == "OPTIONS";
+  if (c != 0x2f && !star) {
     return MALFORMED;
   }
   return fields(method, scheme, authority, path, protocol, contentLength);
