@@ -455,3 +455,23 @@ fn a_write_in_std_out_of_the_program_s_reach_keeps_no_copy() {
     run_by_units(&golden);
     run_by_units_in("1", &golden);
 }
+
+/// The program's own `ProxyHandler<T>` is the type std's `Proxy` takes in a round without error-set
+/// variables too: the seeded errors of the traps in one and their variable in the other were two
+/// types, and the round after the report lost what the traps throw.
+#[test]
+fn a_handler_of_the_program_is_the_type_std_s_proxy_takes() {
+    run_by_units(&[
+        "lang/proxy_typed_field_handler_destructured",
+        "lang/proxy_rest_throws",
+        "lang/proxy_trap_throws_async",
+    ]);
+}
+
+/// The closures std puts around the traps of a handler held as `any` throw what the program's traps
+/// do: std's unit had them throwing nothing, and a call through the trap read a result they never
+/// wrote.
+#[test]
+fn std_s_closures_around_traps_throw_the_program_s_errors() {
+    run_by_units(&["lang/proxy_method_throws", "lang/proxy_json_key_list_reads"]);
+}
