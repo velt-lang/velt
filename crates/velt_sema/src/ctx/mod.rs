@@ -484,8 +484,8 @@ pub(crate) struct Ctx<'m> {
     /// wrong and may yet convert.
     pub unless_converts: Option<velt_common::Diagnostic>,
     /// The entries whose result converts to their own as a call's does, once bodies are checked,
-    /// and the error if it doesn't (`body::expr::converted_results`).
-    pub converted_results: Vec<(crate::hir::DefId, velt_common::Diagnostic)>,
+    /// (`body::expr::converted_results`).
+    pub converted_results: Vec<crate::body::expr::converted_results::ConvertedResult>,
     /// Entries that call a method taking wider parameters (`body::expr::converted_params`).
     pub converted_params: Vec<crate::body::expr::converted_params::WiderParams>,
     /// Slot methods of object literals returning the promise of a function value that never
