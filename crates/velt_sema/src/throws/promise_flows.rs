@@ -54,9 +54,16 @@ impl Ctx<'_> {
     /// Adds what the async functions are found to throw so far to the sites their promises are
     /// stored into. True when a site's set grew.
     pub(super) fn seed_async_stores(&mut self) -> bool {
-        if self.fn_sites.user_vars || self.fn_sites.is_last() {
+        if self.fn_sites.program_has_vars() || self.fn_sites.is_last() {
             return false;
         }
+        self.bring_async_stores()
+    }
+
+    /// [`Self::seed_async_stores`] in any check. One with error-set variables does it once they
+    /// are solved and their sets are written into the next check's (`Ctx::var_seeds`), which
+    /// would find these errors itself only at its end, and take another check for them.
+    pub(super) fn bring_async_stores(&mut self) -> bool {
         let before = self.fn_sites.added;
         let stores = std::mem::take(&mut self.fn_sites.async_stores);
         for (d, targs, site) in &stores {
@@ -64,6 +71,7 @@ impl Ctx<'_> {
                 continue;
             };
             let e = self.subst(e, targs);
+            let e = self.solved_type(e);
             let members = self.error_members(e);
             let ported: Option<Vec<_>> = members.into_iter().map(|m| self.port_thrown(m)).collect();
             if let Some(ported) = ported {
