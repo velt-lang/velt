@@ -5,6 +5,10 @@ import { gpu, gpuCode } from "velt/gpu";
 struct Vec2 {
   x: f32;
   y: f32;
+
+  times(k: f32, more?: f32, last: f32 = 1): f32 {
+    return this.x * k * (more ?? 1) * last;
+  }
 }
 
 struct Named {
@@ -97,6 +101,7 @@ function maybe_later(k: u32, x?: u32): u32 {
 function left_out(n: u32[], i: u32): void {
   n[0] = later(1);
   n[1] = maybe_later(1);
+  n[2] = ORIGIN.times(2) as u32;
 }
 
 // One error, of the types.
@@ -105,6 +110,21 @@ function changed(x: f32[], i: u32): void {
   const p = both(1.0);
   p.x = 3.0;
   x[0] = p.y;
+}
+
+function two(v: f32): [f32, f32] {
+  return [v, v + 1.0];
+}
+
+// One error for each call: what it was to give is told by it.
+@gpu
+function tuples(x: f32[], i: u32): void {
+  const [a, b] = two(x[i]);
+  x[0] = a + b;
+  let c: f32 = 1.0;
+  let d: f32 = 2.0;
+  [c, d] = two(3.0);
+  x[1] = c + d;
 }
 
 @gpu
