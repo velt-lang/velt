@@ -1,6 +1,7 @@
 //! What the facts decide outright, before narrowing:
 //! - a comparison whose outcome is known becomes a constant, and a branch whose condition is
-//!   known (or one of whose edges the refinement rules out) becomes a jump;
+//!   known (or one of whose edges the refinement rules out) becomes a jump, as does one on
+//!   `x == x`, or a copy of `x`, for an `x` that is never NaN;
 //! - `trunc`/`floor`/`ceil`/`round` of a whole value is the value (also for ±∞ and NaN);
 //! - `abs` of a value that is never negative or `-0` is the value;
 //! - `floatIndex(x)` of a whole `x` in `[0, 2^64)`, never NaN, is `x as u64` (the path the
@@ -239,12 +240,39 @@ fn branch_target(
     }
     let cmp = refine::condition(func, bi)?;
     let x = flow.operand(st, func, &cmp.lhs)?;
+    // `x == x`, what `floatIndex`'s `trunc(x) == x` is for a whole `x`: false for NaN alone.
+    // (A local with a fact is only changed by its own assignments, never through a pointer.)
+    let stmts = &func.blocks[bi].stmts;
+    let of = copied(stmts, &cmp.lhs);
+    if of == copied(stmts, &cmp.rhs) && flow.operand(st, func, of).is_some_and(|f| !f.nan) {
+        let holds = matches!(cmp.op, BinOp::Eq | BinOp::Le | BinOp::Ge) != cmp.negated;
+        return Some(if holds { then } else { els });
+    }
     let y = flow.operand(st, func, &cmp.rhs)?;
     let feasible = |taken: bool| refine::refine(cmp.op, taken != cmp.negated, x, y).is_some();
     match (feasible(true), feasible(false)) {
         (true, false) => Some(then),
         (false, true) => Some(els),
         _ => None,
+    }
+}
+
+/// The local that `op` is a copy of, made in `stmts` and still equal at their end (`trunc(x)` of a
+/// whole `x` is one by now, `folded_statement`); `op` itself otherwise.
+fn copied<'a>(stmts: &'a [Stmt], op: &'a Operand) -> &'a Operand {
+    let sets = |s: &Stmt, l: &Operand| matches!((s, l), (Stmt::Assign(d, _), Operand::Copy(p)) if d.local == p.local);
+    let Some(at) = stmts.iter().rposition(|s| sets(s, op)) else {
+        return op;
+    };
+    match &stmts[at] {
+        Stmt::Assign(d, Rvalue::Use(of @ Operand::Copy(p)))
+            if d.proj.is_empty()
+                && p.proj.is_empty()
+                && !stmts[at..].iter().any(|s| sets(s, of)) =>
+        {
+            of
+        }
+        _ => op,
     }
 }
 
@@ -321,10 +349,7 @@ pub(crate) fn self_comparisons(func: &mut Function) -> bool {
             if !(int && a == b && is_comparison(*op)) {
                 continue;
             }
-            let v = matches!(
-                op,
-                velt_vir::vir::BinOp::Eq | velt_vir::vir::BinOp::Le | velt_vir::vir::BinOp::Ge
-            );
+            let v = matches!(op, BinOp::Eq | BinOp::Le | BinOp::Ge);
             let d = d.clone();
             func.blocks[bi].stmts[si] =
                 Stmt::Assign(d, Rvalue::Use(Operand::Const(Const::Bool(v), Ty::Bool)));

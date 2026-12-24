@@ -101,6 +101,39 @@ try {
 }
 console.log(JSON.stringify(new DOMException("m", "AbortError")));
 
+// Declared without a value, the name has its place among the fields; an error held as an interface.
+class Declared extends Error {
+  before = 1;
+  name: string;
+  after = 2;
+  constructor() {
+    super("declared");
+    this.name = "Declared";
+  }
+}
+interface Told {
+  readonly name: string;
+  tell(): string;
+}
+class Teller extends Error implements Told {
+  name = "Teller";
+  extra = 1;
+  tell(): string {
+    return this.message;
+  }
+}
+class Plain implements Told {
+  name = "Plain";
+  tell(): string {
+    return "plain";
+  }
+}
+console.log(JSON.stringify(new Declared()), Object.keys(new Declared()));
+const told: Told[] = [new Teller("told"), new Plain()];
+for (const t of told) {
+  console.log(Object.keys(t), JSON.stringify(t), t.tell(), Object.hasOwn(t, "name"));
+}
+
 // Its own properties, enumerable or not.
 const any1: any = s;
 console.log(Object.hasOwn(s, "message"), Object.hasOwn(s, "name"), Object.hasOwn(s, "code"));

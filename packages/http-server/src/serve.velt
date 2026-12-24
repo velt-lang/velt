@@ -7,6 +7,7 @@ import { listen, listenTls, reusePortSpreads, spreadsConnections, TcpListener } 
 import { AbortController, AbortSignal, workerCount } from "velt/task";
 import { joinStop } from "velt/dev";
 import { WebSocketKeepAlive } from "velt/net/websocket";
+import { ConnectionLimit } from "./connection_limit";
 import { H2Options, h2Options } from "./h2/options";
 import { acceptAll, acceptEach, acceptOn, OwnListeners } from "./accept";
 import { HEADERS_MS, IDLE_MS, Limits, REQUEST_MS } from "./http1/connection";
@@ -16,6 +17,8 @@ import { HttpRequest } from "./request";
 import { HttpResponse } from "./response";
 import { HttpServeOptions, MAX_BODY } from "./serve_options";
 import { HttpServer } from "./server";
+import { timeLimit } from "./time_limit";
+import { WRITE_MS } from "./unsent";
 
 const DEFAULT_HOST = "127.0.0.1";
 /// A request head (request line and headers) larger than this is refused (431), as Node's
@@ -119,10 +122,11 @@ async function serveOn<E>(
     const o = h2Options(
       maxHead,
       maxBody,
-      opts.idleTimeout ?? IDLE_MS,
-      (opts.requestTimeout ?? REQUEST_MS) as i64,
+      timeLimit(opts.idleTimeout, IDLE_MS),
+      timeLimit(opts.requestTimeout, REQUEST_MS) as i64,
     );
     o.maxConcurrentStreams = (opts.maxConcurrentStreams ?? 128) as i64;
+    o.writeTimeout = timeLimit(opts.writeTimeout, WRITE_MS);
     h2 = o;
   }
   const stop = new AbortController();
@@ -141,12 +145,17 @@ async function serveOn<E>(
     h2.webSockets = webSockets;
   }
   const maxHeaders = (opts.maxHeaders ?? MAX_HEADERS) as i64;
-  const idle = (opts.idleTimeout ?? IDLE_MS) as i64;
+  const idle = timeLimit(opts.idleTimeout, IDLE_MS) as i64;
   const limits =
     ({
-      headMs: (opts.headersTimeout ?? HEADERS_MS) as i64,
-      requestMs: (opts.requestTimeout ?? REQUEST_MS) as i64,
+      headMs: timeLimit(opts.headersTimeout, HEADERS_MS) as i64,
+      requestMs: timeLimit(opts.requestTimeout, REQUEST_MS) as i64,
+      writeMs: timeLimit(opts.writeTimeout, WRITE_MS),
       maxHeaders: maxHeaders,
+      connections:
+        opts.maxConnections === undefined || Number.isNaN(opts.maxConnections)
+          ? null
+          : shared(new Mutex(new ConnectionLimit(opts.maxConnections))),
       webSockets: webSockets,
       parts: shared(new HeadParts()),
       classes: shared(byteClasses()),

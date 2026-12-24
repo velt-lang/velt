@@ -149,7 +149,7 @@ impl<'m> crate::ctx::Ctx<'m> {
         self.modules.push(m);
         self.scopes.push(crate::ctx::ModuleScope {
             is_std: m.is_std,
-            is_library: m.is_std || m.is_dependency,
+            is_library: m.is_std || m.is_dependency(),
             ..Default::default()
         });
         let targets = self.import_targets[declaring].clone();

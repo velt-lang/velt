@@ -38,6 +38,8 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::AnyApplyThis
         | I::AnySet
         | I::AnySetIndex
+        // Replaces the values of fields.
+        | I::SpreadClaims
         // `key in p` runs a proxy's `has` trap (and a proxy's `get` / `set` slots its traps).
         | I::AnyHas
         // A record's `[RECORD_DELETE]` removes an entry.
@@ -184,6 +186,8 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::MayHoldPrimitive
         | I::AnyMethodCalled
         | I::AnyIsList
+        | I::AnyRecordSymbols
+        | I::AnySymbolField
         | I::AnyProxyTarget
         | I::AnyZeroSign
         | I::NoteStdUse
@@ -212,6 +216,8 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::PromiseLazy
         | I::PerfNow
         | I::IsTypedProxy
+        | I::KeepsKeys
+        | I::KeptKey
         | I::DateNow
         | I::SharedAdd
         | I::SharedGet

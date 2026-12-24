@@ -1,0 +1,29 @@
+{"d":1,"head":"h","more":{"z":[1,2]}} {"d":1,"head":"h","more":{"z":[1,2]}}
+{"slots":{"d":1,"head":"h","more":{"z":[1,2]}},"list":[{"d":1,"head":"h","more":{"z":[1,2]}},{"d":2}]}
+[
+  {
+    "d": 1,
+    "head": "h",
+    "more": {
+      "z": [
+        1,
+        2
+      ]
+    }
+  }
+]
+{"head":"h","d":1}
+{"d":1,"more":{"z":[1,2]}}
+{ d: 1, head: 'h', more: { z: [ 1, 2 ] } }
+in [ { d: 1, head: 'h', more: { z: [Array] } } ] { slots: { d: 1, head: 'h', more: { z: [Array] } } } Map(1) { 'k' => { d: 1, head: 'h', more: { z: [Array] } } }
+{ a: { b: { slots: [Object] } } }
+{
+  slots: { d: 1, head: 'h', more: { z: [Array] } },
+  list: [ { d: 1, head: 'h', more: [Object] }, { d: 2 } ]
+}
+{"3":"three","own":{"key":"own","own":true},"a b":null}
+{"d":1,"plain":"p"}
+{"d":1,"head":"changed","added":[1]} { d: 1, head: 'changed', added: [ 1 ] }
+{"only":true} { only: true }
+{} {}
+Converting circular structure to JSON

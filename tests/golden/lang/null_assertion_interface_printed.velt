@@ -1,0 +1,31 @@
+// check: no leaks
+// A `null!` at an interface that only object literals implement, inside what `console.log` prints:
+// an array, a set, a map, another object, a template. It stopped the program with "this operation
+// on a proxy is not supported yet"; alone it printed `null` (#5855).
+interface App {
+  name: string;
+  hello(): string;
+}
+
+interface Ctx {
+  app: App;
+}
+
+function main() {
+  const n: App = null!;
+  const c: Ctx = { app: null! };
+  const a: App = {
+    name: "a",
+    hello() {
+      return "hi";
+    },
+  };
+  console.log(n, c);
+  console.log([n, n], { a: { b: n } });
+  console.log(new Set([n]), new Map([["k", n]]));
+  console.log(`${n}`, [n, n].join("|"), JSON.stringify([n, c]));
+  c.app = a;
+  console.log(c.app.hello(), [n === null, c.app === a]);
+}
+
+main();

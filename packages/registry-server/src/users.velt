@@ -126,7 +126,7 @@ function giveToken(root: string, users: Map<string, string>, name: string): stri
 }
 
 /**
- * Removes user `name`, also from the owners of every package and scope (which keep their other
+ * Removes user `name`, also from the owners of every package and root (which keep their other
  * owners), so a new user of that name owns nothing. Removing the last user opens the registry, so it
  * needs `open`.
  */

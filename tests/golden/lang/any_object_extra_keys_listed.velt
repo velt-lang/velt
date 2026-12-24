@@ -1,76 +1,78 @@
-// `Object.keys` through `any` lists the keys an object converted from `any` has that its type
-// lacks (#5360), in the order of the object it was converted from, array indexes first, and so do
-// `Object.hasOwn`, `Object.values`, `Object.entries` and `for...in`; also of an object converted
-// again to another type. Its Node twin is the `.mjs`.
-
-type P = { a: number; o?: string };
-
-function pass(x: P): any {
-  return x;
+// check: no leaks
+// An object converted from an `any` keeps the keys its type lacks (#5360): `Object.keys`,
+// `for…in`, `in` and `Object.hasOwn` of the typed object find them, in the object's order.
+interface T {
+  d?: number;
+  q?: string;
 }
 
-const s: any = Object.create(null);
-s.z = 1;
-s.a = 2;
-s["7"] = 3;
-s.y = 4;
-const t = pass(s);
-console.log(Object.keys(t), Object.hasOwn(t, "z"), Object.hasOwn(t, "q"), Object.hasOwn(t, "a"));
-for (const k in t) {
-  console.log(k, t[k]);
-}
-t.w = 9;
-t[3] = "three";
-delete t.z;
-t.z = 10;
-console.log(Object.keys(t), Object.values(t));
+type R = { d: number };
 
-class C {
-  a = 1;
-  b = 2;
-  m() {
-    return 1;
+const src = (): any => ({ x: "a", d: 1, y: [1, 2] });
+
+function keys(): void {
+  const t: T = src();
+  const own: T = { q: "s", d: 2 };
+  const r: R = src();
+  const one: R = { d: 4 };
+  console.log(Object.keys(t), Object.keys(own), Object.keys(r), Object.keys(one));
+  for (const x of [t, own]) {
+    let o = "";
+    for (const k in x) {
+      o += `${k} `;
+    }
+    console.log(o, Object.keys(x).length);
   }
 }
 
-const c = pass(new C() as any);
-console.log(Object.keys(c), Object.hasOwn(c, "m"), "m" in c, Object.entries(c));
-const lit = pass({ b: 1, a: 2 } as any);
-console.log(Object.keys(lit), Object.keys(pass({ a: 1 } as any)));
-type Q = { a: number; c?: string };
-
-function again(x: Q): any {
-  return x;
+function tests(): void {
+  const t: T = src();
+  const own: T = { q: "s", d: 2 };
+  const r: R = src();
+  console.log("x" in t, "x" in own, "y" in r, "d" in t, "q" in t, "x" in (src() as T));
+  for (const k of ["x", "z", "d", "toString"]) {
+    console.log(k, k in t, k in own, k in r);
+  }
+  console.log(Object.hasOwn(t, "x"), Object.hasOwn(own, "x"), Object.hasOwn(t, "toString"));
+  console.log(Object.prototype.hasOwnProperty.call(r, "y"));
 }
 
-const q = again(t);
-console.log(Object.keys(q), q.w, q.y, "c" in q);
-
-// Array indexes come first, in ascending order; a key that only looks like one does not.
-const mixed: any = Object.create(null);
-for (const k of [
-  "b",
-  "10",
-  "9",
-  "a",
-  "07",
-  "0",
-  "4294967294",
-  "4294967295",
-  "1.5",
-  "-1",
-  "é",
-  "",
-  "2",
-]) {
-  mixed[k] = 1;
+function branch(v: T | null): string {
+  if (v === null) {
+    return "null";
+  }
+  if ("x" in v) {
+    return `x of ${Object.keys(v).join()}`;
+  }
+  return `none of ${Object.keys(v).join()}`;
 }
-const m = pass(mixed);
-console.log(JSON.stringify(Object.keys(m)));
-m["11"] = 1;
-m["é2"] = 2;
-delete m["9"];
-delete m["zz"];
-delete m.b;
-m.b = 1;
-console.log(JSON.stringify(Object.keys(m)));
+
+function changed(): void {
+  const t: T = src();
+  const a: any = t;
+  a.added = 1;
+  console.log(Object.keys(t), "added" in t);
+  delete a.x;
+  console.log(Object.keys(t), "x" in t);
+}
+
+async function later(t: T): Promise<string> {
+  let o = "";
+  for (const k in t) {
+    o += k;
+    await null;
+  }
+  return o;
+}
+
+// The members of a union are told apart by the keys their types have.
+type Circle = { kind: "circle"; r: number };
+type Square = { kind: "square"; side: number };
+const area = (s: Circle | Square): number => ("r" in s ? s.r * 3 : s.side * s.side);
+
+keys();
+tests();
+console.log(branch(src()), branch({ d: 1 }), branch(null));
+changed();
+console.log(await later(src()));
+console.log(area({ kind: "circle", r: 2 }), area({ kind: "square", side: 3 }));

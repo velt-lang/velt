@@ -22,6 +22,25 @@ export function spreadAny(r: Record<string, any>, o: any): void {
   }
 }
 
+/** Read through `any`, the source of an object converted from an `any` (extra_source.velt): no key a program writes starts so. */
+export const EXTRA_SOURCE = "￿source";
+
+/**
+ * The object that the object `o` holds was converted from (from an `any`, to a type that lacks some
+ * of its keys), or `o`: a read of a local narrowed by a type predicate (velt_sema `names.rs`).
+ */
+export function anyOriginal(o: any): any {
+  let at: any = o;
+  while (at !== null && typeof at === "object") {
+    const src = at[EXTRA_SOURCE];
+    if (src === undefined) {
+      break;
+    }
+    at = src;
+  }
+  return at;
+}
+
 /** Is own key `k` among the keys a rest pattern took (`taken`, each as a pattern gave it)? */
 export function restTaken(taken: any, k: string): boolean {
   for (const t of taken as any[]) {

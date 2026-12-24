@@ -22,6 +22,9 @@
 {"name":"Late"} [ 'name' ] Late: late late
 {"status":2,"name":"Status","detail":["d"]} detailed
 {}
+{"before":1,"name":"Declared","after":2} [ 'before', 'name', 'after' ]
+[ 'name', 'extra' ] {"name":"Teller","extra":1} told true
+[ 'name' ] {"name":"Plain"} plain true
 true true false
 true true true
 false false

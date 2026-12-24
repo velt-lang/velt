@@ -7,6 +7,11 @@
 //! **adapter**: a synthesized method with the base method's parameters that calls the new slot
 //! with the first ones. The inherited slot keeps an entry in the class's slot names under a key
 //! no method has ([`base_key`]), so a subclass inherits both.
+//!
+//! A method that takes wider parameters (#5885, `m(x: number | string)` for `m(x: number)`) gets the
+//! same, its adapter converting the arguments ([`Takes`]).
+
+use velt_common::Diagnostic;
 
 use super::forwarders::{synth_method, Host, Target};
 use super::lookup::Found;
@@ -45,8 +50,54 @@ pub(super) fn takes_first(
     (this_ok && plain(cx, m) && !cx.fn_info(m).rest && plain(cx, b)).then_some(mp.len())
 }
 
+/// Which of the parameters of the method it overrides or implements a method takes, where its
+/// signature is not that method's.
+#[derive(Clone)]
+pub(super) struct Takes {
+    /// The first ones, this many.
+    pub first: usize,
+    /// Its own parameter types when they are wider, which the adapter converts the arguments to
+    /// (`body::expr::converted_params`), and the error if those don't convert.
+    pub wider: Option<(Vec<TyId>, Diagnostic)>,
+}
+
+impl Takes {
+    pub(super) fn first(first: usize) -> Self {
+        Self { first, wider: None }
+    }
+
+    /// Has adapter `entry` convert its arguments.
+    fn convert(self, cx: &mut Ctx, entry: DefId) {
+        if let Some((to, unless)) = self.wider {
+            let w = crate::body::expr::converted_params::WiderParams { entry, to, unless };
+            cx.converted_params.push(w);
+        }
+    }
+}
+
+/// Method `m` (parameter types `mp`) where one with parameters `bp`, a rest parameter among them
+/// or not (`rest`), is expected, when its parameters are others: they may be wider ones, which
+/// the argument's conversion tells once bodies are checked (`unless` is the error if not). Not
+/// for the shapes an adapter does not forward ([`takes_first`]).
+pub(super) fn may_widen(
+    cx: &mut Ctx,
+    (m, mp): (DefId, &[TyId]),
+    (bp, rest): (&[TyId], bool),
+    unless: &Diagnostic,
+) -> Option<Takes> {
+    let f = cx.fn_info(m);
+    let forwards = f.owner.is_some_and(|o| cx.adt(o).is_some()) && !f.rest && !f.returns_this();
+    let known = !mp.iter().chain(bp).any(|&t| cx.ty.has_error(t));
+    // The rest parameter may only be one the method doesn't take.
+    let taken = mp.len() <= bp.len() && !(rest && mp.len() == bp.len());
+    (forwards && known && taken && plain(cx, m)).then(|| Takes {
+        first: mp.len(),
+        wider: Some((mp.to_vec(), unless.clone())),
+    })
+}
+
 /// Is `d` a method an adapter forwards to or stands for ([`takes_first`])?
-fn plain(cx: &Ctx, d: DefId) -> bool {
+pub(super) fn plain(cx: &Ctx, d: DefId) -> bool {
     let f = cx.fn_info(d);
     let owner = (f.owner.and_then(|o| cx.adt(o))).map_or(0, |a| a.generics.len());
     f.generics.len() == owner && !f.is_generator && !f.is_getter
@@ -69,15 +120,16 @@ pub(super) fn implements_first(
 
 /// The entry of interface method `im` (parameter types `want`, result `ret`) in the
 /// implementation by class `d` (its type `self_ty`), whose method `m` takes only the first
-/// `take` of its parameters: a method of `d` with the interface method's parameters that calls
+/// `takes` of its parameters: a method of `d` with the interface method's parameters that calls
 /// `m` with the first ones, through `d`'s vtable when `m` has a slot there.
 pub(super) fn impl_entry(
     cx: &mut Ctx,
     (d, self_ty): (DefId, TyId),
     (m, owner_args): (DefId, Vec<TyId>),
     (im, want, ret): (&IfaceMethod, &[TyId], TyId),
-    take: usize,
+    takes: Takes,
 ) -> DefId {
+    let take = takes.first;
     let params = (im.params.iter().zip(want))
         .map(|(p, &ty)| {
             let mut p = p.clone();
@@ -98,7 +150,9 @@ pub(super) fn impl_entry(
     };
     let host = Host::adt(cx, d);
     let name = format!("{qual}.<dyn {}>", im.name);
-    synth_method(cx, &host, self_ty, name, params, ret, mutates, target)
+    let entry = synth_method(cx, &host, self_ty, name, params, ret, mutates, target);
+    takes.convert(cx, entry);
+    entry
 }
 
 /// The adapter of class `d` for its method `m`, which takes the first `take` parameters of the
@@ -109,7 +163,7 @@ pub(super) fn adapter(
     d: DefId,
     m: DefId,
     base: &Found,
-    (entry, take): (u32, usize),
+    (entry, takes): (u32, Takes),
 ) -> DefId {
     let owner_args = base.owner_args();
     let ret = cx.fn_info(base.def()).ret;
@@ -122,7 +176,7 @@ pub(super) fn adapter(
         (false, false) => cx.subst(ret, &owner_args),
     };
     let pending = pending && !hands_back(cx, base.def());
-    let def = forwarding(cx, d, m, base, (entry, take), ret);
+    let def = forwarding(cx, d, m, base, (entry, takes), ret);
     if pending {
         cx.ret_checks.push(RetCheck {
             def,
@@ -142,7 +196,7 @@ pub(super) fn forwarding(
     d: DefId,
     m: DefId,
     base: &Found,
-    (entry, take): (u32, usize),
+    (entry, takes): (u32, Takes),
     ret: TyId,
 ) -> DefId {
     let owner_args = base.owner_args();
@@ -164,7 +218,7 @@ pub(super) fn forwarding(
     let qual = cx.adt(d).map(|a| a.qual_name.clone()).unwrap_or_default();
     let mutates = (cx.fn_info(m).this.as_ref()).is_some_and(|t| t.mode == PassMode::BorrowMut);
     let host = Host::adt(cx, d);
-    synth_method(
+    let call = synth_method(
         cx,
         &host,
         self_ty,
@@ -175,7 +229,9 @@ pub(super) fn forwarding(
         Target::SlotFirst {
             slot: entry,
             def: m,
-            take,
+            take: takes.first,
         },
-    )
+    );
+    takes.convert(cx, call);
+    call
 }

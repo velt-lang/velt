@@ -29,6 +29,11 @@ pub(super) fn to_velt(m: &Manifest) -> String {
     if let Some(registry) = &m.registry {
         fields.push(format!("registry: {}", string_lit(registry)));
     }
+    if !m.registries.is_empty() {
+        let roots =
+            (m.registries.iter()).map(|(root, url)| format!("{}: {}", key(root), string_lit(url)));
+        fields.push(format!("registries: {}", inline_object(roots)));
+    }
     if !m.dependencies.is_empty() {
         let deps = m
             .dependencies
@@ -180,6 +185,9 @@ pub(super) fn to_json(m: &Manifest) -> Value {
     out.insert("entry".into(), json!(m.package.entry));
     if let Some(registry) = &m.registry {
         out.insert("registry".into(), json!(registry));
+    }
+    if !m.registries.is_empty() {
+        out.insert("registries".into(), json!(m.registries));
     }
     let deps: Map<String, Value> = m
         .dependencies

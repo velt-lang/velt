@@ -101,6 +101,36 @@ try {
     console.log(JSON.stringify(e), e instanceof Status ? e.message : "");
 }
 console.log(JSON.stringify(new DOMException("m", "AbortError")));
+class Declared extends Error {
+    before = 1;
+    name;
+    after = 2;
+    constructor(){
+        super("declared");
+        this.name = "Declared";
+    }
+}
+class Teller extends Error {
+    name = "Teller";
+    extra = 1;
+    tell() {
+        return this.message;
+    }
+}
+class Plain {
+    name = "Plain";
+    tell() {
+        return "plain";
+    }
+}
+console.log(JSON.stringify(new Declared()), Object.keys(new Declared()));
+const told = [
+    new Teller("told"),
+    new Plain()
+];
+for (const t of told){
+    console.log(Object.keys(t), JSON.stringify(t), t.tell(), Object.hasOwn(t, "name"));
+}
 const any1 = s;
 console.log(Object.hasOwn(s, "message"), Object.hasOwn(s, "name"), Object.hasOwn(s, "code"));
 console.log(Object.hasOwn(any1, "message"), Object.hasOwn(any1, "stack"), Object.hasOwn(any1, "name"));
