@@ -5,3 +5,5 @@ xidle,xrun,!
 [{"kind":"run","n":0},{"kind":"run","n":2},{"kind":"done","out":"!"}]
 4 6 0
 AA B1.0 3.0T 4.0null
+{ kind: 'c', l: [ 2 ] }
+c{"kind":"c","l":[2]} n1

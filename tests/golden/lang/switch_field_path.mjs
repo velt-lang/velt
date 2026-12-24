@@ -117,3 +117,36 @@ function kinds(o) {
     }
 }
 console.log(kinds({ v: "a", w: "a" }), kinds({ v: 1, w: "b" }), kinds({ v: true, w: 3 }), kinds({ v: null, w: 4 }));
+class Holder {
+    st = { kind: "a", n: 1 };
+    to(s) {
+        this.st = s;
+    }
+}
+function text(x) {
+    return JSON.stringify(x);
+}
+function changed(o) {
+    switch (o.st.kind) {
+        case "a":
+        case "b": {
+            o.to({ kind: "c", l: [2] });
+            const x = o.st;
+            console.log(o.st);
+            return x.kind + text(o.st);
+        }
+        default:
+            return "d";
+    }
+}
+function others(o) {
+    switch (o.st.kind) {
+        case "c":
+            return "c";
+        default: {
+            const x = o.st;
+            return x.kind === "a" ? "n" + x.n : x.s;
+        }
+    }
+}
+console.log(changed(new Holder()), others(new Holder()));

@@ -9,7 +9,8 @@
 //! A condition `isFile(e)` of a guard that a constant holds (`guard_consts`) is such a call too:
 //! it narrows `e` when an error after it names `e`. So is one that several members of a union
 //! satisfy (`predicates`), the other way around: it narrows to them all, and to the one it names
-//! where the program needs that.
+//! where the program needs that ([`Ctx::note_one_member`]). That is asked when the calls above
+//! narrow already, in a check after theirs (`retries`).
 
 use rustc_hash::FxHashMap;
 use velt_common::Span;
@@ -19,19 +20,25 @@ use crate::ctx::Ctx;
 #[path = "asked_guards_flow.rs"]
 mod flow;
 
+/// Where a call is, with the variable a condition narrows.
+type Call = (Span, Option<String>);
+
 /// This round's calls (module docs).
 #[derive(Clone, Default)]
 pub(crate) struct GuardCalls {
-    /// Those that narrow, sorted.
+    /// Those that narrow, sorted. One with no length stands for the call there narrowing to one
+    /// member (`Ctx::note_one_member`).
     pub(super) narrowed: Vec<Span>,
-    /// Those that could, by where they are, with the variable a condition narrows.
-    candidates: Vec<(Span, Option<String>)>,
+    /// Those that could.
+    candidates: Vec<Call>,
+    /// Those that narrow to several members, written as in `narrowed`.
+    pub(super) several: Vec<Call>,
     /// A test is looked at for what it would narrow: every guard in it counts.
     trying: bool,
 }
 
 crate::units::codec::structs! {
-    GuardCalls { narrowed, candidates, trying, }
+    GuardCalls { narrowed, candidates, several, trying, }
 }
 
 impl GuardCalls {
@@ -42,6 +49,10 @@ impl GuardCalls {
             ..GuardCalls::default()
         }
     }
+
+    fn narrows(&self, call: &Span) -> bool {
+        (self.narrowed.binary_search_by_key(&order(call), order)).is_ok()
+    }
 }
 
 impl Ctx<'_> {
@@ -49,16 +60,27 @@ impl Ctx<'_> {
     /// field path of `this` that ends in `f`). Does it, in this round?
     pub(crate) fn note_guard_call(&mut self, span: Span, variable: Option<&str>) -> bool {
         let g = &mut self.objects.kept_literals.guards;
-        if g.trying
-            || g.narrowed
-                .binary_search_by_key(&order(&span), order)
-                .is_ok()
-        {
+        if g.trying || g.narrows(&span) {
             return true;
         }
         if g.narrowed.is_empty() {
             g.candidates.push((span, variable.map(String::from)));
         }
+        false
+    }
+
+    /// The call at `span` narrows `variable` to several members. Does it to the one its guard names
+    /// alone, in this round?
+    pub(crate) fn note_one_member(&mut self, span: Span, variable: &str) -> bool {
+        let one = Span {
+            hi: span.lo,
+            ..span
+        };
+        let g = &mut self.objects.kept_literals.guards;
+        if g.narrows(&one) {
+            return true;
+        }
+        g.several.push((one, Some(variable.to_string())));
         false
     }
 
@@ -68,14 +90,32 @@ impl Ctx<'_> {
     }
 }
 
-/// The calls of `guards` that the values of the program's errors come from, sorted.
+/// The calls of `guards` that could narrow and the values of the program's errors come from, sorted.
 pub(super) fn chosen(cx: &Ctx, guards: &GuardCalls) -> Vec<Span> {
-    if guards.candidates.is_empty() {
+    among(cx, &guards.candidates)
+}
+
+/// `before`, with the calls narrowing to one member that an error left asks for ([`among`]);
+/// `None` where none does.
+pub(super) fn one_member(cx: &mut Ctx, before: &[Span]) -> Option<Vec<Span>> {
+    let several = std::mem::take(&mut cx.objects.kept_literals.guards.several);
+    let mut calls = among(cx, &several);
+    if calls.is_empty() {
+        return None;
+    }
+    calls.extend(before);
+    calls.sort_by_key(order);
+    Some(calls)
+}
+
+/// Those of `candidates` that the values of the program's errors come from, sorted.
+fn among(cx: &Ctx, candidates: &[Call]) -> Vec<Span> {
+    if candidates.is_empty() {
         return vec![];
     }
     let flow = flow::Flow::of(cx);
     let (mut calls, mut tests): (Vec<Span>, FxHashMap<usize, Vec<Span>>) = Default::default();
-    for (call, variable) in &guards.candidates {
+    for (call, variable) in candidates {
         match variable {
             None => calls.push(*call),
             Some(v) => {

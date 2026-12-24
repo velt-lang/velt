@@ -149,3 +149,44 @@ console.log(
   kinds({ v: true, w: 3 }),
   kinds({ v: null, w: 4 }),
 );
+
+// Several members are left and the field is another one by the time it is read.
+type S = { kind: "a"; n: number } | { kind: "b"; s: string } | { kind: "c"; l: number[] };
+
+class Holder {
+  st: S = { kind: "a", n: 1 };
+  to(s: S): void {
+    this.st = s;
+  }
+}
+
+function text(x: unknown): string {
+  return JSON.stringify(x);
+}
+
+function changed(o: Holder): string {
+  switch (o.st.kind) {
+    case "a":
+    case "b": {
+      o.to({ kind: "c", l: [2] });
+      const x = o.st;
+      console.log(o.st);
+      return x.kind + text(o.st);
+    }
+    default:
+      return "d";
+  }
+}
+
+function others(o: Holder): string {
+  switch (o.st.kind) {
+    case "c":
+      return "c";
+    default: {
+      const x = o.st;
+      return x.kind === "a" ? "n" + x.n : x.s;
+    }
+  }
+}
+
+console.log(changed(new Holder()), others(new Holder()));

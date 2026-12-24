@@ -42,3 +42,19 @@ function mapped(x) {
     return sized(x) ? [x].map((f) => f.size) : [];
 }
 console.log(alone(list[2]), alone(list[1]), mapped(list[2]), mapped(list[1]));
+// A guard that a constant holds.
+const isSized = (e) => "size" in e;
+function which(o) {
+    return isSized(o.e) ? "size " + o.e.size : o.e.to;
+}
+function double(e) {
+    if (isSized(e)) {
+        const f = e;
+        return f.size * 2;
+    }
+    return 0;
+}
+for (const q of list) {
+    console.log(isSized(q) ? q.size : q.to, which({ e: q }));
+}
+console.log(double(list[2]), double(list[1]));

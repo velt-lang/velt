@@ -200,6 +200,16 @@ impl FnCx<'_, '_> {
         if payload.is_some() && raw {
             return h;
         }
+        // The same for a path narrowed to several members by a `switch` (or tested through `x!`):
+        // what is there may be another by now, which is the value where any will do.
+        if some.is_some()
+            && member.is_none()
+            && self.f.asserted_paths.contains(&t)
+            && !asked
+            && !self.needs_payload(span, exp, want, local_path, h.ty)
+        {
+            return h;
+        }
         // A `typeof` narrowing to one member is not needed where the field fits as it is.
         if payload.is_none()
             && member.is_some()

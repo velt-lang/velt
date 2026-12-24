@@ -185,7 +185,7 @@ impl FnCx<'_, '_> {
         // Several members can't be all that one can (`x === f`, `{ ...x }`): where that is an error,
         // the program is checked with the one `target` is, and the call stops at another.
         let one = !covered.is_empty()
-            && tested_name(at.0).is_some_and(|x| self.cx.note_guard_call(at.1, Some(&x)));
+            && tested_name(at.0).is_some_and(|x| self.cx.note_one_member(at.1, &x));
         if !one {
             holds.extend(&covered);
         }
