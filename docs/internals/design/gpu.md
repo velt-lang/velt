@@ -499,7 +499,7 @@ function bounce(at: Vec3f, speed: Vec3f, dt: f32): Vec3f {
 ```
 
 - **Made** by `vec3f(x, y, z)`, of a smaller one, `vec3f(v.xy, z)`, `vec4f(v.xyz, w)`, of one number,
-  `Vec3f.splat(0)`, or written out, `{ x: 0, y: 1, z: 0 }`. `.xy`, `.zw` and `.xyz` read a smaller one.
+  `vec3f(0)` or `Vec3f.splat(0)`, or written out, `{ x: 0, y: 1, z: 0 }`. `.xy`, `.zw` and `.xyz` read a smaller one.
 - **`+ - * /` work part by part**, as in WGSL: `a * b` is a vector, `a.dot(b)` the sum of its parts.
   With a number on either side the compiler splats it, by the rule of velt/simd: a literal takes the
   type, a variable has to be an `f32`. So there is one method for an operator, and none takes a union
