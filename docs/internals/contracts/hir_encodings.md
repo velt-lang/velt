@@ -712,6 +712,20 @@ name in it. A deferred type lowering meets unreduced under such a value is a dia
   narrowed `UnwrapVariant` read of such a union as not supported. Only the families an earlier
   round of checking made views of get `<view>` arms: a round that makes a view of another family
   is checked again with it, so a program that makes no view has no `<view>` variants or arms.
+- An `any` converted to such a union (`x as U`, #5840; also in an array, an option or an object
+  type's field) makes a view too when an object literal the program holds as an `any` has the
+  members the view interface requires, by name (`Ctx::union_view_from_any`): the discriminant may
+  change after the conversion. Such a view needs no shared interface, only methods alike in every
+  member (its interface then extends a `Pick` of them), and the object needs the fields of one
+  member: another member's field it lacks is a `TypeError` when read. The members' interface
+  fields that can be written are writable in it, so that it converts to that interface.
+- Lowering tries `<view>` before the members. Of a union with two or more members told apart by
+  literal fields, a member takes a class instance, or an object whose own fields of those names are
+  of literal types (`Glue::AnyIfaceMember`), and no other object: one that may change is the view or
+  a `TypeError`, never one member for good.
+- A program that doesn't compile with views made from an `any` (a use with no `<view>` arm, a write
+  to a field) is checked again without them (`Ctx::without_views_from_any`): such an object is
+  refused where it converts.
 
 ## switch
 - No HIR statement: sema desugars `switch` (`hir/mod.rs`, sema `body/switch`) into
