@@ -364,6 +364,7 @@ impl FnCx<'_, '_> {
             .or_else(|h| self.generic_assertion(h, target))
             .or_else(|h| self.comparable_cast(h, target, span))
             .or_else(|h| self.generic_fixed_assertion(h, target))
+            .or_else(|h| self.base_class_value_cast(h, target, span))
             .or_else(|h| self.nothing_assertion(h, target, span))
     }
 

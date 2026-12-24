@@ -412,6 +412,16 @@ fn a_conversion_that_changes_a_number_is_kept_or_refused() {
 }
 
 #[test]
+fn a_helper_is_a_function() {
+    let got = err_in("const half = (x: f32): f32 => x / 2;", "x[i] = half(x[i]);");
+    assert!(got.contains("`f` calls a function value"), "{got}");
+    assert!(
+        got.contains("write it as a `function` and call that"),
+        "{got}"
+    );
+}
+
+#[test]
 fn an_optional_parameter_is_told_once() {
     let got = err("@gpu\nfunction f(x: f32[], k?: u32): void { x[0] = 1; }");
     assert!(
