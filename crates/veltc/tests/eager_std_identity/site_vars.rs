@@ -66,10 +66,6 @@ const KNOWN: &[(&str, Kind)] = &[
     ),
     ("golden/lang/jsx_async_package_provider.velt", Kind::Rounds),
     (
-        "golden/lang/throws_fn_type_rethrow_chain.velt",
-        Kind::Builds(true),
-    ),
-    (
         "golden/lang/throws_fn_type_values.velt",
         Kind::Vir("run::{closure#1} env"),
     ),
@@ -218,6 +214,13 @@ const KNOWN: &[(&str, Kind)] = &[
     (
         "golden/lang/any_promise_typed_places.velt",
         Kind::Vir("cx"),
+    ),
+    // Object types with a function field, written more than once: with variables each has one of
+    // its own, so `JSON.stringify` has a writer for each, where those without errors are one type
+    // without them. `main` calls functions of other numbers (#2602; the output is the same).
+    (
+        "golden/std/json_function_members.velt",
+        Kind::Vir("_V4main"),
     ),
 ];
 
