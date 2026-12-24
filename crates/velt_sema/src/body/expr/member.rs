@@ -429,7 +429,11 @@ impl FnCx<'_, '_> {
                     s.array_used_in_place(&v);
                 }
                 let v = s.widen_str_literals(v);
-                s.index_of(v, index, want, span)
+                let exp = s.open_read_type(v.ty, index, exp, span);
+                match s.checked_array_read(v, index, exp, want, span) {
+                    Ok(h) => h,
+                    Err(v) => s.index_of(v, index, want, span),
+                }
             });
         }
         let h = self.process_env_index(object, index, span);
@@ -454,7 +458,8 @@ impl FnCx<'_, '_> {
             self.array_used_in_place(&obj);
         }
         let r = self.in_place_receiver(object, obj);
-        let h = match self.checked_array_read(r.recv, index, exp, want, span) {
+        let read_as = self.open_read_type(r.recv.ty, index, exp, span);
+        let h = match self.checked_array_read(r.recv, index, read_as, want, span) {
             Ok(h) => h,
             Err(recv) => self.index_of(recv, index, want, span),
         };

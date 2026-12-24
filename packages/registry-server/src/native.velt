@@ -9,7 +9,7 @@ import {
   ArchiveError,
   archiveAnswer,
   authorize,
-  isValidDependencyName,
+  isRegistryName,
   NATIVE_TARGETS,
   publishPathProblem,
   readArchive,
@@ -34,6 +34,7 @@ import { callerNow } from "./folder_auth";
 import { nativeDir } from "./layout";
 import { shownError } from "./shown_error";
 import { storedPackage } from "./stored_package";
+import { rootOwners } from "./stored_root";
 import { writeIndex } from "./write_package";
 
 /** Which library a request is about. */
@@ -44,9 +45,7 @@ type Bundle = { entries: ArchiveEntry[]; checksum: string; abi: i64 };
 /** Throws the 400 for a name that can't be part of a path, or a target no library is built for. */
 function checkId(id: NativeId): void throws Refusal {
   if (
-    !isValidDependencyName(id.name) ||
-    !Version.isValid(id.version) ||
-    !NATIVE_TARGETS.includes(id.target)
+    !isRegistryName(id.name) || !Version.isValid(id.version) || !NATIVE_TARGETS.includes(id.target)
   ) {
     throw new Refusal(400, "invalid package name, version or target");
   }
@@ -61,7 +60,10 @@ function checkWriter(root: string, authorization: string | null, name: string): 
       "a valid `Authorization: Bearer <token>` is required (your registry user's token)",
     );
   }
-  authorize(storedPackage(root, name), name, caller);
+  const record = storedPackage(root, name);
+  if (record != null) {
+    authorize(name, record.owners, rootOwners(root, name), caller);
+  }
 }
 
 /** The bundle in `body`, whose checksum the request says is `checksum`, once it is `id`'s. */

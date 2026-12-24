@@ -12,7 +12,8 @@
 import { IoError } from "velt/io/error";
 import { CompressError } from "velt/compress/errors";
 import { BrotliDecoder, brotliDecompress } from "velt/compress/brotli/brotli_decoder";
-import { gunzip, InflateDecoder, inflateHttp } from "velt/compress/inflate/inflate_decoder";
+import { InflateDecoder } from "velt/compress/inflate/inflate_decoder";
+import { gunzip, inflateHttp } from "velt/compress/inflate/one_shot";
 
 /** The most a decoder hands back at once (Node's pieces are at most 16 KiB). */
 export const CHUNK: i64 = 65536;

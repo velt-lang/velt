@@ -40,6 +40,9 @@ pub(crate) struct IndexReads {
     /// A case of the `switch` whose value is checked tells `undefined` from `""`
     /// (`str_index_uses.rs`).
     pub(crate) switch: bool,
+    /// The element read that ends an optional chain whose object may be missing (`xs?.[i]`,
+    /// `o?.xs[i]`): the chain's type has `undefined` for one past the end too.
+    pub(super) open: Option<velt_common::Span>,
 }
 
 impl FnCx<'_, '_> {
