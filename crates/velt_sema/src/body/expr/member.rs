@@ -6,6 +6,7 @@ use velt_syntax::ast;
 
 pub(crate) use super::member_keys::{literal_key, member_view};
 
+use crate::any::Dynamic;
 use crate::body::places::set_place_mode;
 use crate::body::{FnCx, Want};
 use crate::ctx::Item;
@@ -432,17 +433,19 @@ impl FnCx<'_, '_> {
                     s.array_used_in_place(&v);
                 }
                 let v = s.widen_str_literals(v);
+                let exp = s.open_read_type(v.ty, index, exp, span);
                 // The chain's own nothing is an `undefined` too.
                 let undefined = Some(s.cx.ty.undefined());
-                let v = match s.cast_key_of_value(v, index, undefined, span) {
-                    Ok(h) => return h,
-                    Err(v) => v,
-                };
-                let exp = s.open_read_type(v.ty, index, exp, span);
-                match s.checked_array_read(v, index, exp, want, span) {
-                    Ok(h) => h,
-                    Err(v) => s.index_of(v, index, want, span),
-                }
+                s.past_link(object, true, |s| {
+                    let v = match s.cast_key_of_value(v, index, undefined, span) {
+                        Ok(h) => return h,
+                        Err(v) => v,
+                    };
+                    match s.checked_array_read(v, index, exp, want, span) {
+                        Ok(h) => h,
+                        Err(v) => s.index_of(v, index, want, span),
+                    }
+                })
             });
         }
         let key = self.key_const_index(object, index);
@@ -660,7 +663,14 @@ impl FnCx<'_, '_> {
         // A float index is a JS number (`xs[i]` with `i: number`), except a quotient: `xs[n / 2]`
         // is almost always a forgotten `Math.trunc`, so it stays an error below.
         if self.cx.ty.is_float(i.ty) && self.float_division_note(&i).is_none() {
-            i = self.float_index(i);
+            // One that is no position (`xs[-1]`) reads `undefined` where one past the end does
+            // (velt_vir `undefined_past_end`).
+            let holds = matches!(self.cx.dynamic(elem), Some(Dynamic::Any | Dynamic::Unknown));
+            let undefined = holds && want != Want::BorrowMut;
+            i = match undefined && !self.cx.scopes[self.module].is_std {
+                true => self.float_position(i),
+                false => self.float_index(i),
+            };
         }
         if self.cx.ty.is_int(i.ty) && i.ty != usize_ {
             let is = i.span;

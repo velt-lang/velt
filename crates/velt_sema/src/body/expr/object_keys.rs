@@ -279,8 +279,9 @@ impl FnCx<'_, '_> {
         };
         // A value of a class that only declares an optional field (`declare x?: T`, a bodyless
         // `m?(): T`), or that may hold an instance of such a subclass: the dynamic class lists
-        // that key while present, as the keys of an `any` do.
-        if self.declared_only_classes(obj.ty) {
+        // that key while present, as the keys of an `any` do. So for an error, whose class says
+        // which keys it has (velt_vir `error_keys.rs`).
+        if self.keyed_by_instance(obj.ty) {
             if let Some(any) = self.any_ty() {
                 let h = self.share_if_place(obj);
                 match self.box_dynamic(h, any) {
@@ -432,11 +433,13 @@ impl FnCx<'_, '_> {
     }
 
     /// May a value of `t` (a class or an interface classes implement) hold an instance of a class
-    /// with a field it only declares (`FieldInfo::declared_only`)?
-    fn declared_only_classes(&mut self, t: TyId) -> bool {
+    /// whose keys are only known at run time: of one with a field it only declares
+    /// (`FieldInfo::declared_only`), or of an error?
+    fn keyed_by_instance(&mut self, t: TyId) -> bool {
+        let error = self.cx.prelude_adt("Error");
         let declares = |cx: &crate::ctx::Ctx, d: DefId| {
-            cx.adt(d)
-                .is_some_and(|a| a.fields.iter().any(|f| f.declared_only))
+            error.is_some_and(|e| d == e || cx.class_extends(d, e))
+                || (cx.adt(d)).is_some_and(|a| a.fields.iter().any(|f| f.declared_only))
         };
         if let Some((d, _)) = self.cx.class_of(t) {
             let subs = self.class_subclasses(t).unwrap_or_default();
@@ -451,6 +454,15 @@ impl FnCx<'_, '_> {
                 && declares(self.cx, d)
                 && self.holds_class(d, i)
         })
+    }
+
+    /// Is `t` the prelude's `Error` or a class that extends it?
+    pub(super) fn is_error_class(&self, t: TyId) -> bool {
+        let (Some((d, _)), Some(error)) = (self.cx.class_of(t), self.cx.prelude_adt("Error"))
+        else {
+            return false;
+        };
+        d == error || self.cx.class_extends(d, error)
     }
 
     /// The subclasses of class type `t`, deepest first (`None`: not a class, or no subclasses).
