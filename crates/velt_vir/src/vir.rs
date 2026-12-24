@@ -95,6 +95,7 @@ mod externs;
 mod host;
 mod intrinsic;
 mod print;
+mod trim;
 pub use debug::*;
 pub use externs::{CAbi, CParam, CRet, ExternFn};
 pub use host::{HostImport, HostValue, MANIFEST_SECTION};

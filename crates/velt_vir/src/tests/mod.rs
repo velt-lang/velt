@@ -74,6 +74,7 @@ mod std_defs;
 pub(crate) mod std_src;
 mod transfer_passes;
 mod transfer_sites;
+mod trimmed_lists;
 mod verifier;
 mod vir_ext;
 mod vtable_word;
