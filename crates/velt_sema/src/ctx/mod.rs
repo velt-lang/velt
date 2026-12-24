@@ -625,6 +625,8 @@ pub(crate) struct Ctx<'m> {
     pub symbol_keys: crate::symbols::KeyNames,
     /// The symbol constants that name members (`body/expr/spread_symbols.rs`), once asked for.
     pub(crate) symbol_members: Option<std::rc::Rc<Vec<(String, DefId)>>>,
+    /// The types known to hold one an array has the fields of, or not (`view_refusal/lists.rs`).
+    pub(crate) list_view_holders: crate::object_copies::holders::Holders,
     /// Set while [`Ctx::match_context`] runs (`crate::infer`).
     pub matching_context: bool,
     /// The [`Ctx::match_ty`] being run (`crate::infer`).
