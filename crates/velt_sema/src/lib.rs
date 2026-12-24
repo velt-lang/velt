@@ -5,9 +5,8 @@
 //! 1. [`collect`]: a definition per module-level item of every module (prelude modules'
 //!    exports are visible everywhere), type shapes, signatures, vtables, interface impls.
 //! 2. [`body`]: module constants, defaults, then every function body: resolve names, type-check
-//!    bidirectionally (with type-argument inference) and desugar into HIR. Closures become
-//!    their own function defs. [`instantiation_cycles`] then rejects generic recursion whose
-//!    type arguments grow (it would have infinitely many instantiations).
+//!    bidirectionally (with type-argument inference) and desugar into HIR, closures as functions
+//!    of their own. [`instantiation_cycles`] then rejects generic recursion whose types grow.
 //! 3. [`ownership`]: infer which params / receivers / bindings take ownership (fixpoint), patch
 //!    call sites, make string moves soft (strings are values); reject moves out of borrowed places.
 //! 4. [`throws`]: infer each function's thrown type (fixpoint over the call graph); then
