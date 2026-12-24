@@ -97,6 +97,7 @@ pub fn runs_user_code(i: hir::Intrinsic) -> bool {
             | I::AsyncGeneratorResume
             | I::AsyncGeneratorReturn
             | I::AsyncGeneratorDispose
+            | I::GeneratorDispose
     )
 }
 

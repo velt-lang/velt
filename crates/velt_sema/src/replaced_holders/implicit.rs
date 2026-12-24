@@ -561,6 +561,7 @@ pub(crate) fn resumes(i: Intrinsic) -> bool {
             | Intrinsic::AsyncGeneratorResume
             | Intrinsic::AsyncGeneratorReturn
             | Intrinsic::AsyncGeneratorDispose
+            | Intrinsic::GeneratorDispose
     )
 }
 
