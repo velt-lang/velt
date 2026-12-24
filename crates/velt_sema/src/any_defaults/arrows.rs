@@ -9,7 +9,7 @@
 //! A default that throws is applied by the arrow itself instead (`defaults::untyped_param`),
 //! as is one whose parameter's type is written (`by: number = 2`, `defaults::in_callee`).
 
-use crate::body::defaults::takes_undefined;
+use crate::body::defaults::undefined_only;
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, DefInfo, FnKind};
 use crate::hir::{self, Def, DefId, LocalId};
@@ -46,7 +46,7 @@ fn placed_params(cx: &Ctx, d: DefId) -> Vec<usize> {
     let fixed = f.params.len() - usize::from(f.rest);
     (f.params[..fixed].iter().enumerate())
         .filter(|(_, p)| p.default.is_some())
-        .filter(|(_, p)| cx.dynamic(p.ty).is_none() && !takes_undefined(cx, p.ty))
+        .filter(|(_, p)| cx.dynamic(p.ty).is_none() && undefined_only(cx, p.ty).is_none())
         .map(|(i, _)| i)
         .collect()
 }
