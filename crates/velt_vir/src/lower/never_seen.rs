@@ -2,17 +2,16 @@
 //! (velt_sema `iface_adapt_never.rs`: `Arms<string, R>` as an `Arms<never, R>`), an `Upcast`: the
 //! same object, as no function can be called through the target.
 //!
-//! An `any` holding the object as the target (or one of its functions) could call them, with a
-//! function type that says they take `never`. So where the program has such an `any`, the cast stops
-//! with a `TypeError` instead ([`FnLower::never_held_stop`]). What the program's `any` values hold is
-//! known once everything else is lowered, as for `Glue::AnyIface`; a type an `any` is only converted
-//! to counts as held, as when the object with the method is in an `any` that could call it.
+//! An `any` holding the object as the target (or one of its functions) can call them, by a function
+//! type that says they take `never`. So a call through an `any` asks the function's code whether it
+//! does ([`FnLower::never_code_stop`]), and stops with a `TypeError` where it takes a value.
 
 use velt_sema::hir::{AdtKind, Def, TyId, TyKind};
 
 use super::glue::Glue;
+use super::operand::proj;
 use super::FnLower;
-use crate::vir::{Callee, Const, Operand, Place, Terminator, Ty};
+use crate::vir::{self, Callee, Const, Operand, Place, Proj, Terminator, Ty};
 
 impl FnLower<'_, '_> {
     /// Is the `Upcast` of a `from` to a `to` one of these: two object types of the same fields, but
@@ -53,8 +52,7 @@ impl FnLower<'_, '_> {
     /// Is the `Upcast` of a `from` to a `to` one of these that is built as a new value from the
     /// same fields? As with a function with properties ([`FnLower::callable_copy`]), the two types
     /// are counted boxes once the program has been lowered with it, and then the value is the same
-    /// box. (One layout: only a type that an `any` holds has room for more keys, and there the cast
-    /// stops, [`Self::never_held_stop`].)
+    /// box ([`Self::never_layout_stop`]).
     pub(super) fn never_copy(&mut self, from: TyId, to: TyId) -> bool {
         if !self.seen_at_never(from, to) {
             return false;
@@ -66,41 +64,59 @@ impl FnLower<'_, '_> {
         !(self.cx.boxed(from) && self.cx.boxed(to))
     }
 
-    /// Stops at the `Upcast` of a `from` to a `to`, one of these, where an `any` may hold a `to`
-    /// (module docs).
-    pub(super) fn never_held_stop(&mut self, from: TyId, to: TyId) {
+    /// At the `Upcast` of a `from` to a `to`, one of these, that keeps the box: stops with a
+    /// `TypeError` where the two are laid out otherwise, as when the program adds keys through an
+    /// `any` to objects of one of them only.
+    pub(super) fn never_layout_stop(&mut self, from: TyId, to: TyId) {
         if self.dead() || !self.seen_at_never(from, to) {
             return;
         }
-        let f = self.cx.late_glue(Glue::NeverHeld, to);
-        let held = Place::local(self.temp(Ty::Bool));
-        self.call(Callee::Func(f), vec![], Some(held.clone()), false);
-        let (bad, ok) = (self.new_block(), self.new_block());
-        self.branch(Operand::Copy(held), bad, ok);
-        self.switch_to(bad);
+        let at = |cx: &mut super::Cx, t| {
+            let a = cx.value_agg(t);
+            let l = &cx.aggs[a.0 as usize];
+            (l.size, l.fields.iter().map(|f| f.1).collect::<Vec<u32>>())
+        };
+        if at(self.cx, from) == at(self.cx, to) {
+            return;
+        }
         let name = self.any_target_name(from);
         self.panic_msg(&format!(
-            "TypeError: the {name} can't be given to a method made at `never` in a program where an `any` may hold one: not supported yet (#6287)"
+            "TypeError: a {name} can't be given to a method made at `never` in a program that adds keys to one through an `any`: not supported yet (#6287)"
         ));
+        self.terminate(Terminator::Unreachable);
+        let next = self.new_block();
+        self.switch_to(next);
+    }
+
+    /// Before the function at `fp`, held in an `any` as an `fty` of the parameters `params`, is
+    /// called through it: stops with a `TypeError` where the type says it takes `never` and the
+    /// function takes a value, since the call has none to pass (module docs).
+    pub(super) fn never_code_stop(&mut self, fp: &Place, fty: TyId, params: &[TyId]) {
+        if !params.iter().any(|p| self.cx.is_never(*p)) {
+            return;
+        }
+        let f = self.cx.fn_table_of(Glue::FnTakesValue, fty);
+        let code = Operand::Copy(proj(fp, Proj::Field(0)));
+        let takes = Place::local(self.temp(Ty::Bool));
+        self.call(Callee::Func(f), vec![code], Some(takes.clone()), false);
+        let (bad, ok) = (self.new_block(), self.new_block());
+        self.branch(Operand::Copy(takes), bad, ok);
+        self.switch_to(bad);
+        self.panic_msg("TypeError: a value was passed where the function type takes `never`");
         self.terminate(Terminator::Unreachable);
         self.switch_to(ok);
     }
 
-    /// The body of `Glue::NeverHeld` of `ty`.
-    pub(super) fn never_held_body(&mut self, ty: TyId) {
-        let mut held = self.cx.held_as_any(ty);
-        for f in self.cx.adt_field_tys(ty) {
-            let f = match self.cx.kind(f) {
-                TyKind::Option(x, _) => x,
-                _ => f,
-            };
-            let takes_never = match self.cx.kind(f) {
-                TyKind::FnPtr { params, .. } => params.iter().any(|p| self.cx.is_never(*p)),
-                _ => false,
-            };
-            held |= takes_never && self.cx.held_as_any(f);
+    /// The body of `Glue::FnTakesValue` of the function type `ty`.
+    pub(super) fn fn_takes_value_body(&mut self, code: vir::Local, ty: TyId) {
+        let bool_ = |b| Operand::Const(Const::Bool(b), Ty::Bool);
+        if let TyKind::FnPtr { params, .. } = self.cx.kind(ty) {
+            for f in self.cx.codes_taking_values(&params) {
+                let next = self.on_code(code, f);
+                self.terminate(Terminator::Return(bool_(true)));
+                self.switch_to(next);
+            }
         }
-        let held = Operand::Const(Const::Bool(held), Ty::Bool);
-        self.terminate(Terminator::Return(held));
+        self.terminate(Terminator::Return(bool_(false)));
     }
 }
