@@ -267,6 +267,7 @@ impl FnLower<'_, '_> {
                         self.switch_to(slow);
                         if let Some(st) = &st {
                             self.view_frozen_field(st, &kp, &v);
+                            self.view_misfit(st, &v, |_| {});
                         }
                         let status = match st {
                             Some(st) => self.rvalue_temp(Ty::I32, Rvalue::Cast(st, Ty::I32)),
@@ -416,7 +417,7 @@ impl FnLower<'_, '_> {
 
     /// The `any` at `got` (owned) a view's source gave, as the `V | undefined` of type `ty`
     /// (unsubstituted) a read is, registered as a call's result is (else it leaked, #5303).
-    fn view_value(&mut self, got: Place, ty: TyId) -> Operand {
+    pub(super) fn view_value(&mut self, got: Place, ty: TyId) -> Operand {
         // At `V = any`, an option holding the `any` (one holding `undefined` reads as it too).
         let st = self.sub(ty);
         let any = self.cx.any_ty();
@@ -433,7 +434,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The address of the value `v` (moved), as an `any`.
-    fn view_boxed(&mut self, v: &hir::Expr) -> Operand {
+    pub(super) fn view_boxed(&mut self, v: &hir::Expr) -> Operand {
         let vty = self.sub(v.ty);
         let vt = self.cx.ty(vty);
         let v = self.expr(v);
@@ -451,7 +452,7 @@ impl FnLower<'_, '_> {
     /// A view's write the source refused as a field of a frozen object (`ST_FROZEN_FIELD`,
     /// #2623): the `any` at `v` dropped, Node's `TypeError` thrown here (frozen_mark.rs
     /// `frozen_key_fault`). Goes on in the block of any other status.
-    fn view_frozen_field(&mut self, st: &Operand, kp: &Place, v: &Operand) {
+    pub(super) fn view_frozen_field(&mut self, st: &Operand, kp: &Place, v: &Operand) {
         if self.cx.hir.freezable().is_empty() {
             return;
         }
@@ -472,7 +473,7 @@ impl FnLower<'_, '_> {
     /// The source's own write (`Glue::AnyTrySet`, any_try_set.rs) of the `any` at address `v`
     /// under the key at `kp`, through the view whose source is `src`: on to `done` where it took
     /// the value; else the block returned, where `*v` is still the caller's, with the status.
-    fn view_try_own(
+    pub(super) fn view_try_own(
         &mut self,
         src: &Operand,
         kp: &Place,
@@ -529,7 +530,13 @@ impl FnLower<'_, '_> {
 
     /// The source's own read (`AnyGet`, slot 5) of the key at `kp` through the view whose source
     /// is `src`, into the `any` at `got`: on to `done` where it answered; else the block returned.
-    fn view_get_own(&mut self, src: &Operand, kp: &Place, got: &Place, done: BlockId) -> BlockId {
+    pub(super) fn view_get_own(
+        &mut self,
+        src: &Operand,
+        kp: &Place,
+        got: &Place,
+        done: BlockId,
+    ) -> BlockId {
         let slow = self.new_block();
         let Some(sty) = self.cx.view_source_ty() else {
             self.goto(slow);

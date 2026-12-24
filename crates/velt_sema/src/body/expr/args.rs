@@ -325,9 +325,8 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// `pair(x, n)` of a `<T>(a: T, b: T)` and `[x].concat([n])`, with an `f32` `x` and a number
-    /// `n`: `T` is a number (`number_reads`). `receiver`: what gives a method's receiver its
-    /// `f32`s.
+    /// `pair(x, n)` of a `<T>(a: T, b: T)` and `[x].concat([n])`, `x` an `f32`, `n` a number: `T` is
+    /// a number (`number_reads`). `receiver`: what gives a method's receiver its `f32`s.
     fn join_args(
         &mut self,
         c: &Callable,
@@ -550,7 +549,7 @@ impl FnCx<'_, '_> {
                 .unwrap_or(expected);
             let mode = self.callback_mode(&args[i]);
             let arrow = as_arrow(&args[i]);
-            let named = matches!(args[i].kind, ast::ExprKind::Ident(_));
+            let named = super::callback::is_name(&args[i]);
             // An arrow (or a function's adapter) passed to the JS API (also where `cmp | null` is
             // expected): what its parameters and result are in user code (`closure`,
             // `returns::returned`).

@@ -64,6 +64,8 @@ enum Slot {
     CallField(usize, DefId, TyId, usize),
     /// An optional field the literal lacks, of type `.1`.
     Absent(String, TyId),
+    /// [`Slot::Absent`] of a type that may have no `undefined`: a `TypeError` when read.
+    Lacks(String, TyId),
 }
 
 impl Ctx<'_> {
@@ -99,14 +101,15 @@ impl Ctx<'_> {
     }
 
     /// Has the literal's interface `have` a member of the name of each that `iface` requires?
-    fn has_members_of(&self, have: DefId, iface: DefId) -> bool {
+    pub(crate) fn has_members_of(&self, have: DefId, iface: DefId) -> bool {
         let (Some(h), Some(i)) = (self.iface(have), self.iface(iface)) else {
             return false;
         };
         let has =
             |n: &str| h.methods.iter().any(|m| m.name == n) || h.fields.iter().any(|f| f.name == n);
         i.methods.iter().all(|m| has(&m.name))
-            && i.fields.iter().all(|f| f.optional || has(&f.name))
+            && (self.holds_as_view(iface, has))
+                .unwrap_or_else(|| i.fields.iter().all(|f| f.optional || has(&f.name)))
     }
 
     /// The slots of `iface<args>` filled by the members of the literal implementation `imp`.
@@ -178,6 +181,10 @@ impl Ctx<'_> {
                 None if f.optional && self.ty.opt_payload(ty).is_some() => {
                     Slot::Absent(f.name.clone(), ty)
                 }
+                // Of another member of the union this is the view of (`crate::union_views`).
+                None if self.holds_as_view(iface, |_| true).is_some() => {
+                    Slot::Lacks(f.name.clone(), ty)
+                }
                 None => return None,
             };
             slots.push(slot);
@@ -224,6 +231,7 @@ impl Ctx<'_> {
             defs.push(match slot {
                 Slot::Get(g, ty, want) => self.literal_read(d, imp.ty, &name, g, (ty, want)),
                 Slot::Absent(name, want) => absent_getter(self, d, imp.ty, &name, want),
+                Slot::Lacks(name, want) => self.absent_dynamic_getter(d, imp.ty, &name, want),
                 Slot::Call(j, def, takes) => {
                     let target = Target::Default(def, vec![]);
                     self.literal_method(d, imp.ty, &methods[j], &full, target, (def, None, takes))

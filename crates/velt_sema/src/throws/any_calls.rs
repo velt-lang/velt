@@ -156,7 +156,7 @@ impl FnCx<'_, '_> {
                 if !list.iter().any(seen) {
                     self.throw_src(ThrowSrc::AnyCall(span));
                 }
-            } else if self.any_calls_off_here() {
+            } else if !off {
                 self.note_any_off();
             }
         }

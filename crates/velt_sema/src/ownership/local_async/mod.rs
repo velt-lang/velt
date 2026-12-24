@@ -178,7 +178,11 @@ fn infer_local_async_walked(cx: &mut Ctx) {
         changed |= p.cross_fields(cx, &g, &below, dynamic);
         for (n, node) in g.nodes.iter().enumerate() {
             let Node::Lit(c) = *node else { continue };
-            if p.flags[n] & CROSSES != 0 || p.flags[n] & STORED == 0 {
+            let known = p.why[n].filter(|_| p.flags[n] & CROSSES != 0);
+            // A sync closure is matched the same strict way as a wrapper (below): `resolve`'s
+            // `(T) => void` stands for no sync callback the user stores.
+            let sync = matches!(&cx.defs[c.0 as usize], Some(Def::Fn(f)) if !f.is_async);
+            if !Why::sought(known, p.flags[n] & STORED != 0, sync) {
                 continue;
             }
             // A callback wrapper of an async closure (`body/expr/callback.rs`) is matched by the
@@ -186,9 +190,6 @@ fn infer_local_async_walked(cx: &mut Ctx) {
             // `input.onChange = async (v) => …` in a `(v: string) => void` field is not the
             // prelude's `resolve`, a `(T) => void`, but is any `(v: string) => void` that crosses.
             let wrapped = cx.callback_wrappers.get(&c).copied();
-            // A sync closure is matched the same strict way: `resolve`'s `(T) => void` stands for
-            // no sync callback the user stores.
-            let sync = matches!(&cx.defs[c.0 as usize], Some(Def::Fn(f)) if !f.is_async);
             // A closure of a generic function's type (std's `uncaughtGet`, a `() => V`) is what
             // that type is in the function's instantiations (`() => number` from a getter), which
             // a `() => void` can't hold; one still generic matches anything, as before.
@@ -222,7 +223,8 @@ fn infer_local_async_walked(cx: &mut Ctx) {
             let why = (found.into_iter().map(|(_, w)| w))
                 .chain(wild)
                 .min_by_key(|w| w.rank(cx));
-            if let Some(w) = why {
+            let better = |w: &Why| known.is_none_or(|old| w.replaces(&old));
+            if let Some(w) = why.filter(better) {
                 p.set(n, CROSSES, Some(w));
                 changed = true;
             }
@@ -274,11 +276,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
         // its own task, where the change is kept, so settling isn't reported either.
         let sync =
             matches!(&cx.defs[c.0 as usize], Some(Def::Fn(f)) if !f.is_async && !f.is_generator);
-        let handed = |w: &Why| {
-            (w.in_library && w.boundary == Boundary::Spawn)
-                || (sync && w.boundary == Boundary::Channel)
-                || w.boundary == Boundary::Install
-        };
+        let handed = |w: &Why| w.hands_over() && (sync || w.boundary != Boundary::Channel);
         let to_std = (p.why[n]).filter(|w| p.flags[n] & CROSSES != 0 && handed(w));
         if let (Some(w), false) = (to_std, reported.contains(&c)) {
             crossing_sync(cx, c, Some(w));
@@ -598,7 +596,9 @@ impl Propagation {
                 return;
             }
             if let (Some(old), Some(new)) = (self.why[n], why) {
-                if old.library && new.library && new.depth < old.depth {
+                // So does one that hands the value over a reason that doesn't (`Why::hands_over`).
+                let handed = new.replaces(&old);
+                if handed || old.library && new.library && new.depth < old.depth {
                     self.why[n] = Some(new);
                     self.work.push((n, f));
                     // A shallower reason may step out of the library where the deeper one
